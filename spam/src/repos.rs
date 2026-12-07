@@ -5,8 +5,15 @@
 //! ├── list.json          the ordered list (repo_config.rs); replaced atomically
 //! ├── s-<32 hex>.json    a trusted metadata state (repo_trust::TrustedState),
 //! │                      written once under a new name, never modified
+//! ├── c-<32 hex>.pem     the CA certificates of an `https://` repository, a copy
+//! │                      of its `--ca` file (D-120), written once, never modified
 //! └── .tmp-<32 hex>      an interrupted write (removed by `spam check`)
 //! ```
+//!
+//! A CA file belongs to the one list entry that names it (with its SHA-256) and
+//! is removed by `repo remove` after the commit; one that no list names (an
+//! interrupted `repo add` or `repo remove`) is removed by `spam check` as a
+//! writer, like an interrupted write.
 //!
 //! The list is the only thing ever replaced, and its rename is the single
 //! commit point of `repo add`, `repo remove` and `repo update`: a new trusted
@@ -27,10 +34,12 @@ use crate::{
 };
 use alloc::{
     format,
+    rc::Rc,
     string::{String, ToString},
     vec::Vec,
 };
 use sloplibc::ffi;
+use sloptls::TrustAnchors;
 
 pub const DIRECTORY: &str = "repositories";
 pub const LIST: &str = "list.json";
@@ -54,6 +63,39 @@ pub struct Repos {
 
 fn state_file(name: &str) -> String {
     format!("{}.json", name)
+}
+
+fn ca_file(name: &str) -> String {
+    format!("{}.pem", name)
+}
+
+/// The largest CA file (sloptls's trust-anchor file limit, D-115).
+pub const MAX_CA: usize = sloptls::limits::MAX_ANCHOR_FILE;
+
+/// Why a repository's stored files cannot be used: its trusted state, or (an
+/// `https://` repository) its stored CA certificates (`ca`). Either makes the
+/// repository *damaged*: it blocks every name after it, like a repository never
+/// updated, and nothing is fetched from it (D-120: never "unverified").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Damage {
+    pub ca: bool,
+    pub why: String,
+}
+
+impl Damage {
+    fn state(why: &str) -> Damage {
+        Damage { ca: false, why: why.to_string() }
+    }
+
+    fn ca(why: &str) -> Damage {
+        Damage { ca: true, why: why.to_string() }
+    }
+
+    /// The file is missing (a reader retries: a writer may have committed a
+    /// newer list in between).
+    pub fn missing(&self) -> bool {
+        self.why == Unusable::Missing.text()
+    }
 }
 
 impl Repos {
@@ -100,25 +142,62 @@ impl Repos {
             .ok_or(Error::Invalid("missing repositories directory"))
     }
 
-    /// The trusted state of a configured repository, or why it cannot be used
-    /// (the message `damaged` gives). It must be a single-link regular file of
-    /// the scope's owner and mode, have the SHA-256 the list recorded, load as a
-    /// trusted state (D-091) and belong to that repository name.
-    pub fn load_state(&self, entry: &Entry) -> core::result::Result<TrustedState, String> {
+    /// The trusted state of a configured repository, or why it or its stored
+    /// CA certificates cannot be used (the message `damaged` gives). The state
+    /// must be a single-link regular file of the scope's owner and mode, have
+    /// the SHA-256 the list recorded, load as a trusted state (D-091) and belong
+    /// to that repository name; an `https://` repository's CA file must pass
+    /// `ca_bytes` (it is not parsed here: commands that open no connection do
+    /// not need it, D-120).
+    pub fn load_state(&self, entry: &Entry) -> core::result::Result<TrustedState, Damage> {
         let Some(dir) = &self.dir else {
-            return Err(Unusable::Missing.text().to_string());
+            return Err(Damage::state(Unusable::Missing.text()));
         };
         let bytes = read_checked(dir, &state_file(&entry.state), repo_trust::MAX_STATE, self.policy)
-            .map_err(|why| why.text().to_string())?;
+            .map_err(|why| Damage::state(why.text()))?;
         if package::sha256(&bytes) != entry.state_sha256 {
-            return Err("its SHA-256 differs from the one the repository list recorded".to_string());
+            return Err(Damage::state("its SHA-256 differs from the one the repository list recorded"));
         }
         let state = TrustedState::load(&bytes)
-            .map_err(|_| "its content is not a valid trusted metadata state".to_string())?;
+            .map_err(|_| Damage::state("its content is not a valid trusted metadata state"))?;
         if state.repository() != entry.name {
-            return Err("it belongs to another repository".to_string());
+            return Err(Damage::state("it belongs to another repository"));
         }
+        self.ca_bytes(entry)?;
         Ok(state)
+    }
+
+    /// The stored CA file of an `https://` repository (None for any other):
+    /// a single-link regular file of the scope's owner and mode, at most
+    /// `MAX_CA` bytes, with the SHA-256 the list recorded. An `https://`
+    /// repository without one (which `List::parse` refuses) is damaged too.
+    fn ca_bytes(&self, entry: &Entry) -> core::result::Result<Option<Vec<u8>>, Damage> {
+        let Some(ca) = &entry.ca else {
+            return if repo_config::is_https(&entry.url) {
+                Err(Damage::ca("the repository list names no CA file for this https:// repository"))
+            } else {
+                Ok(None)
+            };
+        };
+        let dir = self.dir.as_ref().ok_or_else(|| Damage::ca(Unusable::Missing.text()))?;
+        let bytes = read_checked(dir, &ca_file(&ca.file), MAX_CA, self.policy).map_err(|why| Damage::ca(why.text()))?;
+        if package::sha256(&bytes) != ca.sha256 {
+            return Err(Damage::ca("its SHA-256 differs from the one the repository list recorded"));
+        }
+        Ok(Some(bytes))
+    }
+
+    /// The CA certificates an `https://` repository's servers are verified
+    /// against, parsed once for the command and shared by every connection
+    /// (`Rc`); None for any other repository (D-120). A CA file that fails
+    /// `ca_bytes` or no longer parses makes the repository damaged: nothing is
+    /// fetched from it, never without verification.
+    pub fn anchors(&self, entry: &Entry) -> core::result::Result<Option<Rc<TrustAnchors>>, Damage> {
+        let Some(bytes) = self.ca_bytes(entry)? else {
+            return Ok(None);
+        };
+        let anchors = TrustAnchors::from_pem(&bytes).map_err(|e| Damage::ca(&ca_error(&e)))?;
+        Ok(Some(Rc::new(anchors)))
     }
 
     /// `load_state` as a CLI error (`invalid`, naming the repository and file).
@@ -127,17 +206,54 @@ impl Repos {
             .map_err(|why| error("invalid", self.damaged(entry, &why)))
     }
 
-    /// The message for a damaged state: the repository, the file, why, and what
-    /// to do (and what that costs).
-    pub fn damaged(&self, entry: &Entry, why: &str) -> String {
-        format!(
-            "the trusted metadata state of repository {} ({}/{}) cannot be used: {}; {}",
-            entry.name,
-            self.path,
-            state_file(&entry.state),
-            why,
-            READD
-        )
+    /// The message for a damaged repository: the repository, the file, why, and
+    /// what to do (and what that costs).
+    pub fn damaged(&self, entry: &Entry, damage: &Damage) -> String {
+        match (&entry.ca, damage.ca) {
+            (Some(ca), true) => format!(
+                "the stored CA certificates of repository {} ({}/{}) cannot be used: {}; {}",
+                entry.name,
+                self.path,
+                ca_file(&ca.file),
+                damage.why,
+                READD_CA
+            ),
+            (None, true) => format!(
+                "the stored CA certificates of repository {} cannot be used: {}; {}",
+                entry.name, damage.why, READD_CA
+            ),
+            _ => format!(
+                "the trusted metadata state of repository {} ({}/{}) cannot be used: {}; {}",
+                entry.name,
+                self.path,
+                state_file(&entry.state),
+                damage.why,
+                READD
+            ),
+        }
+    }
+
+    /// Write the CA file of a new `https://` repository (exclusive create with
+    /// the scope's mode, synced) and return how the list names it. Checkpoint
+    /// `repo-ca-written`.
+    pub fn write_ca(&self, bytes: &[u8], hook: Hook) -> Result<repo_config::Ca> {
+        let dir = self.dir()?;
+        let name = fs::random_name("c-")?;
+        dir.write_new_mode(&ca_file(&name), bytes, self.policy.file_mode())?;
+        hook("repo-ca-written")?;
+        Ok(repo_config::Ca { file: name, sha256: package::sha256(bytes) })
+    }
+
+    /// Remove the CA file of a repository the committed list no longer names
+    /// (`repo remove`, after the commit). Checkpoint `repo-ca-removed`.
+    pub fn remove_ca(&self, ca: &repo_config::Ca, hook: Hook) -> Result<()> {
+        let dir = self.dir()?;
+        match dir.unlink(&ca_file(&ca.file)) {
+            Ok(()) | Err(Error::Io(ffi::ENOENT)) => {}
+            Err(e) => return Err(e),
+        }
+        dir.sync()?;
+        hook("repo-ca-removed")
     }
 
     /// Write a new trusted-state file (exclusive create, synced) and return the
@@ -167,10 +283,12 @@ impl Repos {
         hook("commit-synced").map_err(uncertain)
     }
 
-    /// `spam check`: the list and every state it names must load; the directory
-    /// may hold only the list, `s-*.json` states (named or retained) and
-    /// interrupted `.tmp-` writes, which a writer (`repair`) removes. Returns
-    /// the removed names.
+    /// `spam check`: the list and every state and CA file it names must load;
+    /// the directory may hold only the list, `s-*.json` states (named or
+    /// retained), the `c-*.pem` CA files the list names, and interrupted writes:
+    /// `.tmp-` files and CA files no list names (a `repo add` or `repo remove`
+    /// interrupted between the CA file and the commit), which a writer
+    /// (`repair`) removes. Returns the removed names.
     pub fn check(&self, repair: bool) -> Result<Vec<String>> {
         let Some(dir) = &self.dir else {
             return Ok(Vec::new());
@@ -187,6 +305,17 @@ impl Repos {
             if let Some(stem) = name.strip_suffix(".json") {
                 if repo_config::valid_state(stem) {
                     check_owner(dir, &name, self.policy)?;
+                    continue;
+                }
+            }
+            if let Some(stem) = name.strip_suffix(".pem") {
+                if repo_config::valid_ca(stem) {
+                    let named = self.list.entries.iter().any(|e| e.ca.as_ref().is_some_and(|c| c.file == stem));
+                    if named {
+                        check_owner(dir, &name, self.policy)?;
+                    } else if tidy(&name)? {
+                        removed.push(format!("{}/{}", DIRECTORY, name));
+                    }
                     continue;
                 }
             }
@@ -210,6 +339,20 @@ impl Repos {
 
 /// What `remove and add again` costs (review of PR #124, item 2).
 pub const READD: &str = "remove the repository and add it again (this forgets its rollback protection: adding it again trusts any unexpired release the repository directory then serves, even an older one)";
+
+/// The remedy for damaged CA certificates (D-120).
+pub const READD_CA: &str = "remove the repository and add it again with --ca FILE (this forgets its rollback protection: adding it again trusts any unexpired release the repository then serves, even an older one)";
+
+/// A CA file that sloptls refuses, in words: the reason and, when it has one,
+/// the line of the file (D-115: one certificate it cannot parse refuses the
+/// whole file).
+pub fn ca_error(e: &sloptls::AnchorError) -> String {
+    if e.line == 0 {
+        e.kind.message().to_string()
+    } else {
+        format!("line {}: {}", e.line, e.kind.message())
+    }
+}
 
 /// Why a repository file cannot be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,7 +466,7 @@ fn uncertain(e: Error) -> Error {
 /// decision 14; review of PR #124, item 3).
 pub struct Loaded {
     pub entries: Vec<Entry>,
-    pub states: Vec<core::result::Result<TrustedState, String>>,
+    pub states: Vec<core::result::Result<TrustedState, Damage>>,
     pub now: u64,
 }
 

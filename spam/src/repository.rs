@@ -79,8 +79,44 @@ pub enum Net {
     /// A redirect could not be followed: no single `Location`, an invalid
     /// target, a loop or more than five.
     Redirect,
-    /// A redirect to `https://`, which this version cannot follow.
+    /// A redirect to `https://` from a repository without CA certificates (an
+    /// `http://` repository has no `--ca`, so it cannot verify a TLS server).
     Https,
+    /// TLS to an `https://` server failed (D-120).
+    Tls(Tls),
+}
+
+/// Why TLS to an `https://` server failed, as stored in a repository's `result`
+/// code (D-120). The download library's text (`http::tls_text`) gives the
+/// details in messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tls {
+    /// The server's certificate chain does not end at a CA certificate of the
+    /// repository's CA file.
+    UnknownCa,
+    /// The server's certificate does not name the host of the URL.
+    HostName,
+    /// The server's certificate (or one it chains to) has expired.
+    Expired,
+    /// The server's certificate (or one it chains to) is not yet valid.
+    NotYetValid,
+    /// A CA certificate of the repository's CA file has expired.
+    CaExpired,
+    /// A CA certificate of the repository's CA file is not yet valid.
+    CaNotYetValid,
+    /// Another certificate refusal (an algorithm, key size or extension that
+    /// D-115 does not accept).
+    Certificate,
+    /// The server does not support TLS 1.3.
+    Version,
+    /// The connection ended without close_notify before the response was
+    /// complete.
+    Truncated,
+    /// A redirect from `https://` to `http://` (refused as a downgrade, D-119).
+    Downgrade,
+    /// Any other TLS failure (an alert, a protocol error, a handshake timeout is
+    /// `Net::Timeout`).
+    Other,
 }
 
 /// Reads repository files. Paths are relative, `/`-separated and already validated

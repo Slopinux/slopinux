@@ -18,7 +18,7 @@ use crate::{
     repo_http::{self, Request},
     repo_metadata::{Error as MetaError, Target},
     repo_transport::{archive_source, ArchiveSource},
-    repos::{self, Loaded},
+    repos::{self, Loaded, Repos},
     repository::{self, FetchError, LocalDirectory, Selection, Source, Transport},
     resolver::{Package, Requirement, MAX_CANDIDATES},
     store::Hook,
@@ -27,9 +27,11 @@ use crate::{
 use alloc::{
     collections::BTreeSet,
     format,
+    rc::Rc,
     string::{String, ToString},
     vec::Vec,
 };
+use sloptls::TrustAnchors;
 
 /// One repository entry that may be installed: the repository's position in the
 /// list and its signed targets entry.
@@ -174,19 +176,24 @@ pub struct Downloads {
 /// The archives of one install: `wanted[i]` is (the repository's position in
 /// `entries`, its targets entry). Each comes from the cache when it holds a file
 /// with the signed SHA-256 (verified again), else from a local repository
-/// directory (bounded by the signed length, no-follow), else over HTTP: all HTTP
-/// archives of the install in one run of the download library, at most
+/// directory (bounded by the signed length, no-follow), else over the network:
+/// the archives of the install in runs of the download library, at most
 /// `repo_http::CONCURRENCY` at a time, each with its signed length and SHA-256,
-/// into in-memory files (D-118). Every archive is accepted only after
-/// `repository::check_package` (D-091 decision 2). Returns, in order, each
-/// verified archive and whether it came from the cache. One failure fails the
-/// whole install (the downloads already running finish first).
+/// into in-memory files (D-118). All archives of `http://` (and local)
+/// repositories share one run; each `https://` repository's archives have a run
+/// of their own, verified against that repository's CA certificates
+/// (`repos.anchors`, loaded once per repository, D-120), never another's. Every
+/// archive is accepted only after `repository::check_package` (D-091 decision
+/// 2). Returns, in order, each verified archive and whether it came from the
+/// cache. One failure fails the whole install (the downloads of its run that
+/// were already running finish first; no later run starts).
 ///
 /// Checkpoints (D-118): `download-started` when an archive's first attempt
 /// starts and `download-finished` when its download ends, success or not. The
 /// signed lengths together must not exceed 128 MiB (checked before anything is
 /// read). Progress is drawn as `options` says.
 pub fn fetch_all(
+    repos: &Repos,
     entries: &[Entry],
     cache: &Cache,
     wanted: &[(usize, &Target)],
@@ -203,6 +210,9 @@ pub fn fetch_all(
     let mut slots: Vec<Option<(Archive, bool)>> = wanted.iter().map(|_| None).collect();
     let mut requests: Vec<Request> = Vec::new();
     let mut pending: Vec<usize> = Vec::new();
+    // The run each request belongs to: None for http:// and local repositories,
+    // Some(position) for an https:// repository.
+    let mut runs: Vec<Option<usize>> = Vec::new();
     for (i, (position, target)) in wanted.iter().enumerate() {
         let entry = entries.get(*position).ok_or(Error::Invalid("repository position"))?;
         if let Some(archive) = cache.get(target)? {
@@ -217,6 +227,7 @@ pub fn fetch_all(
                     content: Content::Known { size: target.length, sha256: target.sha256 },
                 });
                 pending.push(i);
+                runs.push(repo_config::is_https(&entry.url).then_some(*position));
             }
             ArchiveSource::Unsupported(why) => {
                 return Err(repos::error(
@@ -228,8 +239,20 @@ pub fn fetch_all(
     }
     if !requests.is_empty() {
         let labels: Vec<String> = pending.iter().map(|&i| identity(wanted[i].1)).collect();
-        let results = download(&requests, &labels, progress, hook)?;
+        let mut anchors = |run: Option<usize>| -> Result<Option<Rc<TrustAnchors>>> {
+            let Some(position) = run else {
+                return Ok(None);
+            };
+            let entry = entries.get(position).ok_or(Error::Invalid("repository position"))?;
+            repos
+                .anchors(entry)
+                .map_err(|damage| repos::error("unavailable", repos.damaged(entry, &damage)))
+        };
+        let results = download(&requests, &runs, &mut anchors, &labels, progress, hook)?;
         for (k, result) in results.into_iter().enumerate() {
+            let Some(result) = result else {
+                continue;
+            };
             let i = pending[k];
             let (position, target) = wanted[i];
             let entry = entries.get(position).ok_or(Error::Invalid("repository position"))?;
@@ -275,44 +298,86 @@ fn identity(target: &Target) -> String {
     format!("{}@{}", target.name, target.version)
 }
 
-/// Download the HTTP archives of an install, reporting the checkpoints and,
-/// with `progress`, drawing progress on standard error.
+/// An event of one run with its job renumbered to the install's request index.
+fn renumber<'a>(event: Event<'a>, index: &[usize]) -> Event<'a> {
+    let at = |job: usize| index.get(job).copied().unwrap_or(usize::MAX);
+    match event {
+        Event::Attempt { job, mirror, url } => Event::Attempt { job: at(job), mirror, url },
+        Event::Redirect { job, url } => Event::Redirect { job: at(job), url },
+        Event::Progress { job, done, total } => Event::Progress { job: at(job), done, total },
+        Event::MirrorFailed { job, mirror, error } => Event::MirrorFailed { job: at(job), mirror, error },
+        Event::Finished { job } => Event::Finished { job: at(job) },
+    }
+}
+
+/// Download the network archives of an install, reporting the checkpoints and,
+/// with `progress`, drawing progress on standard error. `runs[i]` is the run of
+/// request `i` (see `fetch_all`); `anchors` gives each run's CA certificates.
+/// The runs go one after another in the order of their first request; after a
+/// failed archive no further run starts.
 fn download(
     requests: &[Request],
+    runs: &[Option<usize>],
+    anchors: &mut dyn FnMut(Option<usize>) -> Result<Option<Rc<TrustAnchors>>>,
     labels: &[String],
     progress: Option<usize>,
     hook: Hook,
-) -> Result<Vec<repo_http::Fetched>> {
+) -> Result<Vec<Option<repo_http::Fetched>>> {
     let sizes: Vec<u64> = requests.iter().map(|r| r.content.max_size()).collect();
     let mut render = progress.map(|width| Progress::new(labels, &sizes, width));
     let mut started = alloc::vec![false; requests.len()];
     let mut stopped: Option<Error> = None;
-    let mut observer = |event: Event<'_>| {
-        if let Some(r) = render.as_mut() {
-            progress::write_stderr(&r.event(&event));
+    let mut order: Vec<Option<usize>> = Vec::new();
+    for run in runs {
+        if !order.contains(run) {
+            order.push(*run);
         }
-        let label = match event {
-            Event::Attempt { job, .. } if !started.get(job).copied().unwrap_or(true) => {
-                started[job] = true;
-                Some("download-started")
+    }
+    let mut results: Vec<Option<repo_http::Fetched>> = requests.iter().map(|_| None).collect();
+    let mut outcome: core::result::Result<(), FetchError> = Ok(());
+    for run in order {
+        if stopped.is_some() || outcome.is_err() || results.iter().flatten().any(|r| r.is_err()) {
+            break;
+        }
+        let index: Vec<usize> = (0..requests.len()).filter(|&i| runs[i] == run).collect();
+        let batch: Vec<Request> =
+            index.iter().map(|&i| Request { urls: requests[i].urls.clone(), content: requests[i].content }).collect();
+        let trust = anchors(run)?;
+        let mut observer = |event: Event<'_>| {
+            let event = renumber(event, &index);
+            if let Some(r) = render.as_mut() {
+                progress::write_stderr(&r.event(&event));
             }
-            Event::Finished { .. } => Some("download-finished"),
-            _ => None,
+            let label = match event {
+                Event::Attempt { job, .. } if !started.get(job).copied().unwrap_or(true) => {
+                    started[job] = true;
+                    Some("download-started")
+                }
+                Event::Finished { .. } => Some("download-finished"),
+                _ => None,
+            };
+            if let (Some(label), None) = (label, &stopped) {
+                if let Err(e) = hook(label) {
+                    stopped = Some(e);
+                }
+            }
         };
-        if let (Some(label), None) = (label, &stopped) {
-            if let Err(e) = hook(label) {
-                stopped = Some(e);
+        match repo_http::download_all(&batch, repo_http::CONCURRENCY, trust, &mut observer) {
+            Ok(fetched) => {
+                for (k, f) in index.iter().zip(fetched) {
+                    results[*k] = Some(f);
+                }
             }
+            Err(e) => outcome = Err(e),
         }
-    };
-    let results = repo_http::download_all(requests, repo_http::CONCURRENCY, &mut observer);
+    }
     if let Some(r) = render.as_mut() {
         progress::write_stderr(&r.finish());
     }
     if let Some(e) = stopped {
         return Err(e);
     }
-    results.map_err(|e| {
+    outcome.map_err(|e| {
         repos::error(
             "fetch",
             format!(
@@ -320,7 +385,10 @@ fn download(
                 repo_config::describe(MetaError::PackageTransport(e))
             ),
         )
-    })
+    })?;
+    // None: a run that did not start because an archive of an earlier run
+    // failed; the caller reports that failure.
+    Ok(results)
 }
 
 /// Read an archive from a local-directory repository (D-114).

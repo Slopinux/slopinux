@@ -206,7 +206,8 @@ impl Prepared {
                     for offer in &found.offers {
                         supplied.push(placeholder(&loaded, offer.repository, offer.target, optional)?);
                     }
-                    Some((loaded, Cache::open(root, &target.shown_state(), target.policy(), false)?))
+                    let cache = Cache::open(root, &target.shown_state(), target.policy(), false)?;
+                    Some((repos, loaded, cache))
                 }
             }
             _ => None,
@@ -263,12 +264,12 @@ impl Prepared {
         let archives = if chosen.is_empty() {
             Vec::new()
         } else {
-            let Some((loaded, cache)) = &repositories else {
+            let Some((repos, loaded, cache)) = &repositories else {
                 return Err(Error::Invalid("repository candidate without repositories"));
             };
             let wanted: Vec<(usize, &crate::repo_metadata::Target)> =
                 chosen.iter().map(|(_, position, entry)| (*position, entry)).collect();
-            repo_install::fetch_all(&loaded.entries, cache, &wanted, downloads)?
+            repo_install::fetch_all(repos, &loaded.entries, cache, &wanted, downloads)?
         };
         let mut fetched = 0usize;
         let indices: Vec<usize> = chosen.iter().map(|c| c.0).collect();

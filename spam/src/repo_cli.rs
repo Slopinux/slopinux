@@ -28,9 +28,11 @@ use crate::{
 use alloc::{
     collections::BTreeMap,
     format,
+    rc::Rc,
     string::{String, ToString},
     vec::Vec,
 };
+use sloptls::TrustAnchors;
 
 fn text(s: &str) -> Json {
     Json::String(s.to_string())
@@ -59,13 +61,12 @@ fn writer(target: &Target, create: bool) -> Result<Option<(Fd, Fd)>> {
 /// may), so the list is read again, up to three times, before such a state is
 /// reported as damaged.
 fn snapshot(target: &Target, now: u64) -> Result<(Repos, Loaded)> {
-    let missing = repos::Unusable::Missing.text();
     let mut tries = 0;
     loop {
         tries += 1;
         let repos = reader(target)?;
         let loaded = Loaded::load(&repos, now);
-        if tries >= 3 || !loaded.states.iter().any(|s| s.as_ref().err().is_some_and(|w| w == missing)) {
+        if tries >= 3 || !loaded.states.iter().any(|s| s.as_ref().err().is_some_and(repos::Damage::missing)) {
             return Ok((repos, loaded));
         }
     }
@@ -95,9 +96,21 @@ fn missing(name: &str) -> Error {
     repos::error("not-found", format!("no repository named {} is configured", name))
 }
 
-/// The repository's transport (repo_transport.rs chooses it by the URL).
-fn transport(url: &str, mirrors: &[String]) -> core::result::Result<RepoTransport, MetaError> {
-    RepoTransport::open(url, mirrors).map_err(|e| MetaError::Transport(Role::Root, e))
+/// The repository's transport (repo_transport.rs chooses it by the URL), with
+/// its CA certificates for an `https://` URL (D-120).
+fn transport(
+    url: &str,
+    mirrors: &[String],
+    anchors: Option<Rc<TrustAnchors>>,
+) -> core::result::Result<RepoTransport, MetaError> {
+    RepoTransport::open(url, mirrors, anchors).map_err(|e| MetaError::Transport(Role::Root, e))
+}
+
+/// A CA file given to `repo add --ca` (D-120): its bytes as read and the CA
+/// certificates they parse to. `cli.rs` reads it with the `--key` path rules.
+pub struct CaFile {
+    pub bytes: Vec<u8>,
+    pub anchors: Rc<TrustAnchors>,
 }
 
 /// A metadata error in words; when the last file fetched over HTTP failed (the
@@ -133,6 +146,7 @@ fn row(entry: &Entry, state: &TrustedState, now: u64) -> (Json, String) {
         ("name", text(&entry.name)),
         ("url", text(&entry.url)),
         ("mirrors", mirrors(entry)),
+        ("ca_sha256", ca_sha256(entry)),
         ("root_sha256", text(&crate::repo_metadata::hex(&entry.root_sha256))),
         ("status", text(status)),
         ("reason", reason.map_or(Json::Null, |r| text(&repo_config::code(r)))),
@@ -167,6 +181,7 @@ fn damaged_row(entry: &Entry, message: &str) -> (Json, String) {
         ("name", text(&entry.name)),
         ("url", text(&entry.url)),
         ("mirrors", mirrors(entry)),
+        ("ca_sha256", ca_sha256(entry)),
         ("root_sha256", text(&crate::repo_metadata::hex(&entry.root_sha256))),
         ("status", text("damaged")),
         ("reason", text(&repo_config::code(MetaError::State))),
@@ -187,13 +202,24 @@ fn mirrors(entry: &Entry) -> Json {
     Json::Array(entry.mirrors.iter().map(|m| text(m)).collect())
 }
 
-/// ` (mirrors: A, B)` when the repository has mirrors.
+/// The SHA-256 of an `https://` repository's stored CA file (null otherwise):
+/// which CA certificates its servers are verified against, read from the list
+/// alone, so `repo list` needs no CA file to be loadable (D-120).
+fn ca_sha256(entry: &Entry) -> Json {
+    entry.ca.as_ref().map_or(Json::Null, |ca| text(&crate::repo_metadata::hex(&ca.sha256)))
+}
+
+/// ` (mirrors: A, B)` when the repository has mirrors, and ` (CA file
+/// sha256 HEX)` for an `https://` repository.
 fn mirrors_text(entry: &Entry) -> String {
-    if entry.mirrors.is_empty() {
-        String::new()
-    } else {
-        format!(" (mirrors: {})", entry.mirrors.join(", "))
+    let mut out = String::new();
+    if !entry.mirrors.is_empty() {
+        out = format!(" (mirrors: {})", entry.mirrors.join(", "));
     }
+    if let Some(ca) = &entry.ca {
+        out.push_str(&format!(" (CA file sha256 {})", crate::repo_metadata::hex(&ca.sha256)));
+    }
+    out
 }
 
 /// `spam repo list`.
@@ -216,21 +242,27 @@ pub fn list(target: &Target) -> Result<Answer> {
     Ok((Json::Array(rows), lines.join("\n")))
 }
 
-/// `spam repo add NAME URL --root-sha256 HEX [--mirror URL …]`: bootstrap trust from the root
-/// metadata file with that SHA-256 (D-091 decision 3), run a complete first
-/// update and only then record the repository (open question 1 of D-114: a
-/// failure adds nothing and creates nothing). Checkpoints: `locked`,
-/// `repo-state-written`, `repo-list-written`, `before-commit`, `committed`,
+/// `spam repo add NAME URL --root-sha256 HEX [--mirror URL …] [--ca FILE]`:
+/// bootstrap trust from the root metadata file with that SHA-256 (D-091
+/// decision 3), run a complete first update and only then record the
+/// repository (open question 1 of D-114: a failure adds nothing and creates
+/// nothing). Checkpoints: `locked`, `repo-state-written`, `repo-ca-written`
+/// (`https://` only), `repo-list-written`, `before-commit`, `committed`,
 /// `commit-synced`.
 ///
 /// `url` and `mirrors` are in their stored form (repo_config::location and
 /// mirrors). Over HTTP every metadata file is fetched from the URL, then each
 /// mirror in order (D-118); nothing is written before the first update passed.
+/// `ca` is given exactly for an `https://` URL (cli.rs checks it): its
+/// certificates verify the first update, and its bytes are stored for the
+/// repository and named by the list with their SHA-256 (D-120).
+#[allow(clippy::too_many_arguments)]
 pub fn add(
     target: &Target,
     name: &str,
     url: &str,
     mirrors: &[String],
+    ca: Option<&CaFile>,
     root_sha256: &[u8; 32],
     hook: Hook,
 ) -> Result<Answer> {
@@ -253,7 +285,11 @@ pub fn add(
             format!("repository {} was not added: {}", name, reason(e, t)),
         )
     };
-    let mut transport = transport(url, mirrors).map_err(|e| refused(e, None))?;
+    if repo_config::is_https(url) != ca.is_some() {
+        return Err(Error::Invalid("--ca is given exactly for an https:// repository"));
+    }
+    let anchors = ca.map(|c| c.anchors.clone());
+    let mut transport = transport(url, mirrors, anchors).map_err(|e| refused(e, None))?;
     let anchored = match repo_trust::bootstrap(name, root_sha256, &mut transport, now) {
         Ok(anchored) => anchored,
         Err(e) => return Err(refused(e, Some(&transport))),
@@ -285,6 +321,15 @@ pub fn add(
         name: name.to_string(),
         url: url.to_string(),
         mirrors: mirrors.to_vec(),
+        // A placeholder no other entry names, until the CA file is written.
+        ca: ca.map(|c| repo_config::Ca {
+            file: ["c-", "c-0"]
+                .iter()
+                .map(|p| format!("{}{}", p, "f".repeat(34 - p.len())))
+                .find(|f| repos.list.entries.iter().all(|e| e.ca.as_ref().is_none_or(|x| &x.file != f)))
+                .unwrap_or_default(),
+            sha256: package_sha256(&c.bytes),
+        }),
         root_sha256: *root_sha256,
         // A placeholder no other entry names, until the state is written.
         state: ["s-", "s-0"]
@@ -305,6 +350,9 @@ pub fn add(
     })?;
     let state = update.state;
     (entry.state, entry.state_sha256) = repos.write_state(&state, hook)?;
+    if let Some(ca) = ca {
+        entry.ca = Some(repos.write_ca(&ca.bytes, hook)?);
+    }
     let mut next = repos.list.clone();
     next.entries.push(entry.clone());
     repos.commit(next, hook)?;
@@ -320,18 +368,32 @@ pub fn add(
     ))
 }
 
+fn package_sha256(bytes: &[u8]) -> [u8; 32] {
+    crate::package::sha256(bytes)
+}
+
 /// `spam repo remove NAME`: drop it from the list (its retained state file is
-/// no longer read). Installed packages stay installed (owner decision 10 of
-/// D-114). Checkpoints: `locked`, `repo-list-written`, `before-commit`,
-/// `committed`, `commit-synced`.
+/// no longer read) and then delete its stored CA file, if it has one (D-120; a
+/// kill in between leaves a CA file no list names, which `spam check` removes).
+/// Installed packages stay installed (owner decision 10 of D-114).
+/// Checkpoints: `locked`, `repo-list-written`, `before-commit`, `committed`,
+/// `commit-synced`, `repo-ca-removed` (`https://` only).
 pub fn remove(target: &Target, name: &str, hook: Hook) -> Result<Answer> {
     let (root, _lock) = writer(target, false)?.ok_or_else(|| missing(name))?;
     hook("locked")?;
     let mut repos = Repos::open(&root, &target.shown_state(), target.policy(), false)?;
     let at = repos.list.find(name).ok_or_else(|| missing(name))?;
     let mut next = repos.list.clone();
-    next.entries.remove(at);
+    let gone = next.entries.remove(at);
     repos.commit(next, hook)?;
+    if let Some(ca) = &gone.ca {
+        // The repository is removed (committed); a failure here only leaves the
+        // file behind, so it is reported as uncertain like a failure after a commit.
+        repos.remove_ca(ca, hook).map_err(|e| match e {
+            Error::Io(n) => Error::CommitUncertain(n),
+            other => other,
+        })?;
+    }
     Ok((
         database::object(&[
             ("ok", Json::Bool(true)),
@@ -390,7 +452,19 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
                 continue;
             }
         };
-        let (state, result, detail) = match transport(&entry.url, &entry.mirrors) {
+        // The CA certificates are parsed once per repository and command and
+        // shared by its connections; ones that cannot be used make it damaged
+        // (not updated), never fetched without them (D-120).
+        let anchors = match repos.anchors(entry) {
+            Ok(anchors) => anchors,
+            Err(why) => {
+                let message = repos.damaged(entry, &why);
+                failed.push(format!("{} ({})", entry.name, message));
+                damaged.push(damaged_row(entry, &message));
+                continue;
+            }
+        };
+        let (state, result, detail) = match transport(&entry.url, &entry.mirrors, anchors) {
             Err(e) => (old.clone(), Err(e), String::new()),
             Ok(mut t) => {
                 let u = repo_trust::update(&old, &mut t, now);

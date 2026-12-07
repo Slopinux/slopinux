@@ -6,7 +6,7 @@ use crate::{
     fs::{self, Error, Result},
     install::{Prepared, Request},
     json::{self, Json},
-    package, profile, query, repo_cli, repo_config,
+    package, profile, query, repo_cli, repo_config, repos,
     scope::{self, Target},
     links::{self, LinkSync},
     store::{self, Access, Hook, Store},
@@ -26,6 +26,7 @@ Versions: versions NAME, current NAME, use NAME@VERSION, pin NAME[@VERSION], unp
 Profiles: profile list, profile create NAME, profile remove NAME [--yes].
 Repositories (per scope, in the order added; the first that has a name wins):
           repo add NAME DIRECTORY|http://URL --root-sha256 HEX [--mirror http://URL ...],
+          repo add NAME https://URL --root-sha256 HEX --ca FILE [--mirror https://URL ...],
           repo list, repo remove NAME,
           repo update [NAME] (also: update [NAME]), search TEXT; info NAME shows a
           repository's entry for a package that is not installed. install NAME
@@ -73,6 +74,8 @@ struct Options {
     root_sha256: Option<String>,
     /// `repo add … --mirror URL` (repeatable, in order; D-118).
     mirrors: Vec<String>,
+    /// `repo add NAME https://… --ca FILE` (D-120).
+    ca: Option<String>,
 }
 fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<Options, String> {
     let _ = args.next();
@@ -95,6 +98,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         extra: None,
         root_sha256: None,
         mirrors: Vec::new(),
+        ca: None,
     };
     let mut positional = false;
     while let Some(raw) = args.next() {
@@ -108,7 +112,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         }
         if !positional && text.starts_with('-') {
             match text {
-                "--root" | "--key" | "--profile" | "--with" | "--root-sha256" | "--mirror" => {
+                "--root" | "--key" | "--profile" | "--with" | "--root-sha256" | "--mirror" | "--ca" => {
                     let value = args
                         .next()
                         .ok_or_else(|| format!("{} requires a value", text))?;
@@ -131,6 +135,11 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                         "--key" => {
                             if o.key.replace(value.to_string()).is_some() {
                                 return Err("duplicate --key".to_string());
+                            }
+                        }
+                        "--ca" => {
+                            if o.ca.replace(value.to_string()).is_some() {
+                                return Err("duplicate --ca".to_string());
                             }
                         }
                         "--root-sha256" => {
@@ -269,6 +278,9 @@ fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
     if !o.mirrors.is_empty() && !add {
         return Err("--mirror is only valid for repo add".to_string());
     }
+    if o.ca.is_some() && !add {
+        return Err("--ca is only valid for repo add (to change a repository's CA file, remove the repository and add it again)".to_string());
+    }
     if !repository {
         return Ok(());
     }
@@ -296,6 +308,17 @@ fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
         };
         let url = repo_config::location(url).map_err(refused)?;
         repo_config::mirrors(&url, &o.mirrors).map_err(refused)?;
+        // D-120: no CA certificates are shipped and there is no default, so an
+        // https:// repository needs its own CA file, and nothing else takes one.
+        match (repo_config::is_https(&url), o.ca.is_some()) {
+            (true, false) => {
+                return Err("an https:// repository needs --ca FILE: the CA certificates (PEM) its servers are verified against; no CA certificates are shipped and there is no default".to_string())
+            }
+            (false, true) => {
+                return Err("--ca is only for an https:// repository URL (an http:// or local repository is not reached over TLS)".to_string())
+            }
+            _ => {}
+        }
         let hex = o.root_sha256.as_deref().ok_or(
             "repo add requires --root-sha256 HEX: the SHA-256 of a root metadata file obtained from a trusted place",
         )?;
@@ -369,6 +392,27 @@ fn target(o: &Options) -> Result<Target> {
         o.profile.as_deref().unwrap_or(scope::DEFAULT),
         fs::environment("HOME").as_deref(),
     )
+}
+/// The CA file of `repo add --ca FILE` (D-120): read under the rules of a
+/// trusted `--key` file (no symbolic link in the path, every ancestor and the
+/// file owned by root or the caller and not writable by group or others, a
+/// single-link regular file), at most sloptls's 4 MiB, and parsed as PEM
+/// certificates (D-115: a certificate that does not parse refuses the file,
+/// with its line).
+fn read_ca(path: &str) -> Result<repo_cli::CaFile> {
+    let refused = |why: String| repos::error("ca", format!("the CA file {} cannot be used: {}", path, why));
+    let bytes = fs::read_external(path, repos::MAX_CA, true).map_err(|e| {
+        refused(match e {
+            Error::Io(n) => fs::errno_text(n).to_string(),
+            Error::Invalid("file exceeds limit" | "expected a bounded single-link regular file") => {
+                "it must be a single-link regular file of at most 4 MiB".to_string()
+            }
+            Error::Invalid(m) => m.replace("key", "CA").to_string(),
+            _ => "it cannot be read safely".to_string(),
+        })
+    })?;
+    let anchors = sloptls::TrustAnchors::from_pem(&bytes).map_err(|e| refused(repos::ca_error(&e)))?;
+    Ok(repo_cli::CaFile { bytes, anchors: alloc::rc::Rc::new(anchors) })
 }
 fn trusted_key(path: &str) -> Result<[u8; 32]> {
     let raw = fs::read_external(path, 128, true)?;
@@ -519,7 +563,8 @@ fn repositories(o: &Options, target: &Target, hook: Hook) -> Result<()> {
                 .as_deref()
                 .and_then(repo_config::digest)
                 .ok_or(Error::Invalid("--root-sha256"))?;
-            (repo_cli::add(target, argument.unwrap_or(""), &url, &mirrors, &digest, hook)?, None)
+            let ca = o.ca.as_deref().map(read_ca).transpose()?;
+            (repo_cli::add(target, argument.unwrap_or(""), &url, &mirrors, ca.as_ref(), &digest, hook)?, None)
         }
         ("repo", Some("remove")) => (repo_cli::remove(target, argument.unwrap_or(""), hook)?, None),
         _ => repo_cli::update(target, argument, hook)?,
