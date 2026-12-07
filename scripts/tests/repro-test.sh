@@ -38,7 +38,7 @@ fail() {
 
 if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
         malloc-debug libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
-        malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
+        malloc-debug-ubsan malloc-test ubsan-trap libc-test-ubsan-initramfs \
         slopinit-test slopinit-selftest slopinit-test-service journal-fuzz \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
@@ -49,7 +49,7 @@ if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
 fi
 if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
         malloc-debug libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
-        malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
+        malloc-debug-ubsan malloc-test ubsan-trap libc-test-ubsan-initramfs \
         slopinit-test slopinit-selftest slopinit-test-service journal-fuzz \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
@@ -81,6 +81,10 @@ compare_pair "ubsan-trap" "$B1/bin/ubsan-trap" "$B2/bin/ubsan-trap"
 compare_pair "libc-test-ubsan-debug" \
     "$B1/bin/libc-test-ubsan-debug" "$B2/bin/libc-test-ubsan-debug"
 compare_pair "malloc-debug-ubsan" "$B1/bin/malloc-debug-ubsan" "$B2/bin/malloc-debug-ubsan"
+for b in malloc-test malloc-test-debug malloc-test-ubsan malloc-test-ubsan-debug \
+    malloc-scale-rust; do
+    compare_pair "$b" "$B1/bin/$b" "$B2/bin/$b"
+done
 compare_pair "libc-test-ubsan initramfs" \
     "$B1/sloplibc-test-ubsan-initramfs.cpio" "$B2/sloplibc-test-ubsan-initramfs.cpio"
 compare_pair "slophello initramfs" \
@@ -176,7 +180,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, ratelimit-test (default/UBSan), journal-fuzz (default/debug/UBSan), the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopinit/slopctl/sloplogd/slopbox/slopuser/login/passwd and the slopuser/passwd test builds with UBSan traps, stage6-disk-test, stage6-journal-record, stage6-crash-writer, slopnet, slopnet-parser-test, resolv-test, the Stage 6 disk and root images (the root image with its ext4 journal), rust-test (Stage 8 #1), spam-unit, spam-fuzz, spam-codec and spam-package (Stage 8 #3/#4), the spam CLI/core test programs and all thirteen initramfs archives are byte-identical"
+    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, the malloc-test programs (four allocator builds and malloc-scale-rust), ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, ratelimit-test (default/UBSan), journal-fuzz (default/debug/UBSan), the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopinit/slopctl/sloplogd/slopbox/slopuser/login/passwd and the slopuser/passwd test builds with UBSan traps, stage6-disk-test, stage6-journal-record, stage6-crash-writer, slopnet, slopnet-parser-test, resolv-test, the Stage 6 disk and root images (the root image with its ext4 journal), rust-test (Stage 8 #1), spam-unit, spam-fuzz, spam-codec and spam-package (Stage 8 #3/#4), the spam CLI/core test programs and all thirteen initramfs archives are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"
