@@ -170,8 +170,12 @@ try:
     dependency = package("needs", dependency="missing")
     wrongarch = package("wrongarch", architecture="aarch64")
     unreadable = package("unreadable", mode="000")
-    linkfirst = package("linkfirst", path="x", target="a/../outside")
-    linksecond = package("linksecond", path="a", target=".")
+    # Every link must resolve inside its own alias tree (D-090 amendment), so the
+    # first link reaches a/f through its dependency; a later default version of
+    # that dependency turns a into "." and the merged active tree would escape.
+    linkbase = package("linkdir", "1.0.0", path="a/f")
+    linkfirst = package("linkfirst", path="x", target="a/../a/f", dependency="linkdir@<2.0.0")
+    linksecond = package("linkdir", "2.0.0", path="a", target=".")
 
     # A private leaf cannot make a writable ancestor trustworthy (the CI workspace
     # failure in PR #100). Only root-owned sticky ancestors have an exception.
@@ -236,11 +240,12 @@ try:
     for archive in [collision, dependency, wrongarch, unreadable]:
         run("install", archive, "--key", key, status=1)
         assert snapshot(state) == before
-    install(linkfirst)
+    value("install", linkfirst, "--with", linkbase, "--key", key)
     merged_before = snapshot(state)
     run("install", linksecond, "--key", key, status=1)
     assert snapshot(state) == merged_before
     value("remove", "linkfirst")
+    value("remove", "linkdir")
     # Stage 8 #7: a second version is added beside the first, not replacing it.
     install(upgrade)
     assert value("info", "alpha")["version"] == "2.0.0"
@@ -360,7 +365,11 @@ try:
         calibration = run(*args, executable=fault)
         steps = [line for line in calibration.stderr.decode().splitlines() if line.startswith("fault-step:")]
         assert steps
-        assert len(steps) == {"install": 15, "remove": 10, "reason": 10}[label], (label, steps)
+        # Stage 8 #7 alias trees (D-090 amendment): one alias-tree-written per exact
+        # alias of the new generation (before: install 15, remove 10, reason 10).
+        trees = {"install": 2, "remove": 0, "reason": 1}[label]
+        assert len(steps) == {"install": 17, "remove": 10, "reason": 11}[label], (label, steps)
+        assert sum(line.endswith(" alias-tree-written") for line in steps) == trees, (label, steps)
         if label == "install":
             assert all(any(name in line for line in steps) for name in
                 ["store-created", "store-extracted", "archive-written", "store-published", "aliases-written"])
@@ -393,6 +402,9 @@ try:
     runpy.run_path(str(root / "scripts/tests/spam-resolver-test.py"))["test"](globals())
     runpy.run_path(str(root / "scripts/tests/spam-versions-test.py"))["test"](globals())
     runpy.run_path(str(root / "scripts/tests/spam-profiles-test.py"))["test"](globals())
+    alias_suite = runpy.run_path(str(root / "scripts/tests/spam-alias-test.py"))["test"]
+    alias_suite(globals())
+    alias_suite(globals(), "work")  # the same trees in a named profile (D-093)
     # No host suite may create or change the system scope's state.
     assert metadata(system_state) == system_before, "a host suite changed /var/lib/spam"
     note = f"; skipped as uid 0: {', '.join(skipped)}" if skipped else ""

@@ -860,7 +860,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   relinked on a default switch, removed, foreign files refusing installs with no
   change and never deleted, `check` repairs, and fault matrices
   with an error and a self-SIGKILL at every checkpoint of installing into a named
-  profile (15), an install adding a link (19), a remove deleting a link (14),
+  profile (17, two `alias-tree-written`), an install adding a link (24, five), a
+  remove deleting a link (18, four), each count and its alias count asserted,
   `profile create` (6) and `profile remove` (5). PR #110 review additions
   (module-level functions in `spam-profiles-test.py`): a deterministic
   remove/install interleaving (`concurrent_profile_remove`: the fault CLI's
@@ -891,6 +892,40 @@ never end up in a runtime image, and the ELF audit enforces that.
   user scope under the test `HOME`, D-093 answer J; the runner fails otherwise),
   and `spam-core` fails if `/var/lib/spam` changed (compared by lstat metadata,
   so a non-root run beside a real, root-owned `/var/lib/spam` works).
+- The D-090 amendment (2026-12-06, PR #106 review: each exact alias is a tree of
+  its version's files plus its dependency closure) adds `alias-cases` to
+  `spam-unit` (closure with no dependencies, a chain, a diamond, a virtual
+  provider, several installed versions of a dependency and a package in several
+  closures; tree contents and partial links; refusal of a file conflict, of
+  disagreeing directory modes, of a file above another member's path, of an
+  escaping, looping or dangling link, and both bounds at and above their limit).
+  `spam-fuzz` has a thirteenth 12,000-input family: generated package sets with
+  dependencies and several versions planned by `aliases::layout` against a
+  separately written brute-force oracle (closure, paths and owners of every tree,
+  where every link resolves, which alias is refused for which reason).
+  `spam-core-run` runs `scripts/tests/spam-alias-test.py`: the reviewer's
+  reproduction (`engine` provides `lib/engine`; `launch` depends on it and
+  provides `bin/launch -> ../lib/engine`) executed through `current/tree`, every
+  alias, a non-default `launch` version and two `engine` versions reached by the
+  edge each `launch` version names; the new refusals with no change on disk;
+  tampering (missing, extra, changed link text, changed mode) at several depths
+  inside alias trees refusing `check`, `verify` and mutations; `check` failing on
+  a link that does not resolve in its expected alias tree; and fault matrices
+  with an error and a self-SIGKILL at every checkpoint of installing a package
+  with its dependency (22, two alias trees), installing a second version (18,
+  three), `use` (13, three) and removing one of two versions (12, two). The
+  existing matrices now count one `alias-tree-written` per exact alias: install
+  17, remove 10, reason 11, dependency install 28, autoremove 11, and in the
+  versions suite 17, 12, 12 and 11. The core QEMU image runs the reviewer's shape
+  as uid/gid 1000 through every alias with two versions of each package.
+  With Stage 8 #8 (D-093) the alias suite runs twice, in the `default` profile and
+  in a named profile (`STATE/profiles/NAME/...`, the same counts: 22, 18, 13, 12);
+  as uid 0 its explicit `--root` follows the system rules, so the exact alias
+  directories are checked as 0755. The profiles suite checks that a retired
+  profile keeps its alias trees. In QEMU root installs the reviewer's shape into
+  the system scope: the exact alias directories are root-owned 0755 and link into
+  `/var/lib/spam/store/`, and uid 1000 runs `bin/launch` through every alias and
+  runs `verify`, `versions` and `check --system` read-only with nothing changed.
 
 ## Continuous integration
 
@@ -937,6 +972,14 @@ copy's `build/reports/` and `build/logs/` as its artifact.
 
 ## Quality gates
 
+PR #99 prompt regressions in `tests/slopsh/test_slopsh.py` run in both shell
+builds through `make check`, including CI's ordinary-user and isolated root jobs.
+Expected privilege marks use the effective UID. Long directory and literal UTF-8
+prompts on 20-, 80- and 240-column PTYs must leave editing space, keep all cursor
+addresses within the real width, and support insertion and horizontal scrolling
+with the correct executed argument. Tiny 1-, 11- and 12-column terminals are
+also exercised. The long-prompt regression failed four cases before the fix.
+
 | To reach state | Required evidence |
 |---|---|
 | COMPILED | Builds with `-Werror` and passes the ELF audit |
@@ -947,3 +990,42 @@ copy's `build/reports/` and `build/logs/` as its artifact.
 
 A failing test is never deleted or weakened to pass a gate. If a test is wrong, fix it in its
 own commit explaining why.
+
+### Development network regression
+
+`make run-network-test` uses a fake QEMU to check that both `make run` and its
+`run-slopsh` alias pass the requested image and `-nic user,model=virtio-net-pci`,
+without port forwarding. It is part of `make check`, requires no kernel modules,
+and failed on the previous runner/image wiring.
+`console-image-test` selects the plain shell archive explicitly so this host check
+still needs no kernel module tree or real guest.
+
+`make run-test-slopsh`, part of `make run-tests`, boots the actual development
+network image and checks `slopnet check` and a gateway echo at the interactive
+prompt before the shell acceptance session. It needs no internet.
+`make run-test-slopsh RUN_INTERNET_TEST=1` additionally checks live DNS, ICMP echo
+and TCP port 443 at `www.kernel.org`. The live test is opt-in because it depends
+on host internet access, ping socket permissions and the remote service.
+
+### Rust minimum version
+
+`make rust-version-test` (part of `make check`) drives the real environment check
+with scratch Rust/Clippy executables and rlib files. It checks acceptance of stable
+Rust 1.96.0 and newer, numeric version ordering (including 1.100.0), rejection of
+older, malformed and prerelease versions, and rejection of mismatched Clippy.
+The real compiler, its rlibs and the resulting binaries still pass the ordinary
+build, Clippy, dependency audit and reproducibility checks (D-099).
+
+### Kernel selection and network drivers (PR #113, D-100)
+
+`make kernel-module-test`, part of `make check`, builds and extracts the real
+network-enabled development archive with synthetic kernel headers and ELF module
+fixtures under `build/`. It checks switching A → older B → A, keeping an unchanged
+archive unchanged, changing a kernel symlink target, fully built-in drivers (even
+without modules.dep), mixed built-in/modular drivers, modular PCI transport and
+its dependencies, missing drivers and dependency cycles. Obsolete staged modules
+must disappear when switching to a built-in configuration. Replacing selected
+direct/transitive modules or editing modules.dep/modules.builtin within the same
+release, even with preserved mtimes, must refresh the archive. No synthetic module
+is loaded on the host or booted in a guest, and the test needs no installed kernel
+or module tree. Actual boot/network behavior still runs in the standard QEMU suites.

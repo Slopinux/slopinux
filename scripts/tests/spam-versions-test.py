@@ -83,8 +83,10 @@ def test(c):
     assert sorted(os.listdir(aliases)) == sorted(a["alias"] for a in table["aliases"])
     assert os.readlink(aliases / "xyz") == "xyz@1.2.3"
     assert os.readlink(aliases / "xyz@1") == "xyz@1.2.3"
-    assert os.readlink(aliases / "xyz@2.0.0") == f"{state}/store/{digest(x200)}/root"
-    assert (aliases / "xyz@1.1.0" / "bin").is_dir()  # resolves into the store root
+    # An exact alias is a directory tree of links (D-090 amendment), not a symlink.
+    assert (aliases / "xyz@2.0.0").is_dir() and not (aliases / "xyz@2.0.0").is_symlink()
+    assert os.readlink(aliases / "xyz@2.0.0/bin/xyz") == f"{state}/store/{digest(x200)}/root/bin/xyz"
+    assert (aliases / "xyz@1.1.0" / "bin").is_dir() and not (aliases / "xyz@1.1.0" / "bin").is_symlink()
     text = human("versions", "xyz")
     assert "xyz 1.2.3 explicit default" in text and "xyz@1 -> xyz@1.2.3" in text
     assert human("current", "xyz").strip() == "xyz@1.2.3"
@@ -108,7 +110,8 @@ def test(c):
     shown = json.loads(at_odd("versions", "xyz", "--json"))
     assert all(a["path"] == f"{profile}/current/aliases/{a['alias']}" for a in shown["aliases"]), shown
     stored = [line.split(" -> ") for line in at_odd("versions", "xyz").splitlines() if " -> /" in line]
-    assert len(stored) == 3 and all(os.readlink(aliases / a) == t for a, t in stored), stored
+    # An exact entry shows the store root its own files link into.
+    assert len(stored) == 3 and all(os.readlink(aliases / a / "bin/xyz") == f"{t}/bin/xyz" for a, t in stored), stored
     assert json.loads(at_odd("current", "xyz", "--json"))["path"] == f"{profile}/current/aliases/xyz"
     assert json.loads(at_odd("files", "xyz@2", "--json")) == value("files", "xyz@2")
     assert json.loads(at_odd("files", "xyz", "--json")) == value("files", "xyz")
@@ -271,13 +274,13 @@ def test(c):
     run("check", status=1)
     run("remove", "tool", status=1)
     restore()
-    (aliases / "xyz@1.1.0").unlink()
+    shutil.rmtree(aliases / "xyz@1.1.0")
     run("check", status=1)
     run("verify", "xyz@1.1.0", status=1)
     assert value("verify", "xyz@2")["ok"]
     restore()
     exact = aliases / "xyz@2.0.0"
-    exact.unlink()
+    shutil.rmtree(exact)
     exact.symlink_to(f"{state}/store/{digest(x110)}/root")
     run("check", status=1)
     run("verify", "xyz", status=1)
@@ -292,18 +295,17 @@ def test(c):
     restore()
     assert value("check")["ok"]
 
-    # use and pin also validate the new merged link graph: x -> a/../outside is
-    # harmless until a default version adds a -> .
+    # use and pin also validate the new merged link graph: x -> a/../a/f resolves
+    # inside lf's alias tree (lf and d 1.0.0) until a default d 2.0.0 adds a -> .
     reset()
-    install(package("lf", path="x", target="a/../outside"))
-    install(package("xyz", "1.0.0"))
-    value("pin", "xyz")
-    install(package("xyz", "2.0.0", path="a", target="."))  # not merged under the pin
-    assert installed() == ["1.0.0", "2.0.0"] and current() == "1.0.0"
-    value("unpin", "xyz")
-    refused("use", "xyz@2", code="package")
-    refused("pin", "xyz@2", code="package")
-    assert current() == "1.0.0" and not value("versions", "xyz")["pinned"]
+    install(package("lf", path="x", target="a/../a/f", dependency="d@<2.0.0"), package("d", "1.0.0", path="a/f"))
+    value("pin", "d")
+    install(package("d", "2.0.0", path="a", target="."))  # not merged under the pin
+    assert installed("d") == ["1.0.0", "2.0.0"] and current("d") == "1.0.0"
+    value("unpin", "d")
+    refused("use", "d@2", code="package")
+    refused("pin", "d@2", code="package")
+    assert current("d") == "1.0.0" and not value("versions", "d")["pinned"]
 
     # Several versions of one dependency and name@version graph output.
     reset()
@@ -357,7 +359,7 @@ def test(c):
 
     # Fault matrices: an injected error and a self-SIGKILL at every checkpoint
     # leave the complete old or the complete new state; a retry completes it.
-    def matrix(label, args, setup, old_state, new_state, expected_steps):
+    def matrix(label, args, setup, old_state, new_state, expected_steps, trees):
         reset()
         setup()
         base = scratch / f"versions-{label}"
@@ -371,6 +373,7 @@ def test(c):
         steps = [line for line in calibration.stderr.decode().splitlines() if line.startswith("fault-step:")]
         assert len(steps) == expected_steps, (label, steps)
         assert any("aliases-written" in line for line in steps)
+        assert sum(line.endswith(" alias-tree-written") for line in steps) == trees, (label, steps)
         assert observed() == new_state, (label, observed())
         for number in range(1, len(steps) + 1):
             for killed in [False, True]:
@@ -390,12 +393,12 @@ def test(c):
         install(x200)
         value("use", "xyz@1.2.3")
     matrix("install second version", ["install", x200, "--key", key], lambda: install(x123),
-           (("1.2.3",), "1.2.3", False), (("1.2.3", "2.0.0"), "2.0.0", False), 15)
+           (("1.2.3",), "1.2.3", False), (("1.2.3", "2.0.0"), "2.0.0", False), 17, 2)
     matrix("use", ["use", "xyz@2"], two,
-           (("1.2.3", "2.0.0"), "1.2.3", False), (("1.2.3", "2.0.0"), "2.0.0", False), 10)
+           (("1.2.3", "2.0.0"), "1.2.3", False), (("1.2.3", "2.0.0"), "2.0.0", False), 12, 2)
     matrix("pin", ["pin", "xyz@2"], two,
-           (("1.2.3", "2.0.0"), "1.2.3", False), (("1.2.3", "2.0.0"), "2.0.0", True), 10)
+           (("1.2.3", "2.0.0"), "1.2.3", False), (("1.2.3", "2.0.0"), "2.0.0", True), 12, 2)
     matrix("remove one of two versions", ["remove", "xyz@1.2.3"], two,
-           (("1.2.3", "2.0.0"), "1.2.3", False), (("2.0.0",), "2.0.0", False), 10)
+           (("1.2.3", "2.0.0"), "1.2.3", False), (("2.0.0",), "2.0.0", False), 11, 1)
     reset()
     print("spam-core: versions/aliases integration PASS", flush=True)

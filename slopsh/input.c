@@ -188,12 +188,20 @@ static int run_input(struct sh_input *input, struct sh_state *shell, struct sh_e
     int shebang = 0;
 
     for (size_t number = 1; !sh_unwinding(shell); number++) {
+        struct sh_prompt prompt = {0};
         if (interactive && used == 0)
             (void)sh_jobs_notify(shell, NULL);
-        input->prompt = used == 0 ? "slopsh$ " : "> ";
+        if (edit != NULL && used == 0) {
+            sh_prompt_build(&edit->config, shell, edit->user, &prompt);
+            input->prompt = prompt.left;
+            input->prompt_right = prompt.right[0] != '\0' ? prompt.right : NULL;
+        } else {
+            input->prompt = used == 0 ? "slopsh$ " : "> ";
+            input->prompt_right = NULL;
+        }
         enum line_result result = LINE_NO_EDITOR;
         if (edit != NULL) {
-            result = sh_edit_read(edit, shell, input->prompt);
+            result = sh_edit_read(edit, shell, input->prompt, input->prompt_right);
             if (result == LINE_NO_EDITOR) {
                 if (used != 0)
                     result = LINE_IO_ERROR;
@@ -214,6 +222,7 @@ static int run_input(struct sh_input *input, struct sh_state *shell, struct sh_e
                 sh_edit_reset(edit);
             used = 0;
             shell->status = 128 + 2;
+            shell->last_duration_ms = 0;
             continue;
         }
         /* `set -o ignoreeof`: Ctrl-D at the prompt does not leave the shell; ten in
@@ -233,6 +242,7 @@ static int run_input(struct sh_input *input, struct sh_state *shell, struct sh_e
                     pending.where = text + edit->length;
                 report_at(input, first_line, text, &pending);
                 shell->status = input->top_level ? 2 : sh_syntax_error_status(shell);
+                shell->last_duration_ms = 0;
                 input->set_status = 1;
             }
             break;
@@ -295,11 +305,18 @@ static int run_input(struct sh_input *input, struct sh_state *shell, struct sh_e
                 used = 0;
                 struct sh_source *outer = sh_current_source;
                 sh_current_source = source;
-                if (list != NULL)          /* a comment or blank line runs nothing */
+                if (list != NULL) {        /* a comment or blank line runs nothing */
                     input->set_status = 1;
-                /* `set -n` checks syntax only; an interactive shell ignores it. */
-                if (interactive || !sh_option(SH_OPT_NOEXEC))
-                    sh_execute(shell, list);
+                    long started = interactive ? sh_prompt_monotonic_ms() : -1;
+                    /* `set -n` checks syntax only; an interactive shell ignores it. */
+                    if (interactive || !sh_option(SH_OPT_NOEXEC))
+                        sh_execute(shell, list);
+                    if (interactive) {
+                        long ended = sh_prompt_monotonic_ms();
+                        shell->last_duration_ms = started >= 0 && ended >= started
+                            ? (unsigned long)(ended - started) : 0;
+                    }
+                }
                 sh_current_source = outer;
                 if (input->top_level && shell->interrupted) {
                     shell->interrupted = 0;
@@ -331,6 +348,7 @@ static int run_input(struct sh_input *input, struct sh_state *shell, struct sh_e
             sh_edit_reset(edit);
         used = 0;
         shell->status = 2;
+        shell->last_duration_ms = 0;
         input->set_status = 1;
         if (!interactive) {
             if (!input->top_level)
@@ -351,6 +369,7 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
             edit = calloc(1, sizeof *edit);
             if (edit != NULL) {
                 const char *home = sh_editor_home(shell);
+                sh_prompt_user(edit->user, sizeof edit->user);
                 sh_editor_config_load(&edit->config, home);
                 sh_history_init(&edit->history, home);
                 sh_edit_reset(edit);
