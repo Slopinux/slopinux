@@ -44,6 +44,8 @@ MANIFEST = [
     ("value", "sloptls::Client::log"),
     ("value", "sloptls::record::Protection::set_sequence"),
     ("value", "sloptls::record::Protection::keys"),
+    ("value", "sloptls::record::Protection::fail_next_seal"),
+    ("value", "sloptls::record::Protection::plaintext_moved"),
     ("value", "sloptls::Client::write_protection"),
     ("value", "sloptls::Client::read_protection"),
     ("value", "sloptls::Client::buffer_capacities"),
