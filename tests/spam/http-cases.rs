@@ -497,9 +497,11 @@ fn tls_error_cases(c: &mut Checks) {
     for (error, code) in &codes {
         c.check(error.code() == *code, &format!("error: code of {:?} is {}", error, code));
     }
-    // A refused certificate and a failing random source stop the job; every other TLS
-    // failure fails the mirror (D-119 open question 1).
-    c.check(tls(cert(ErrorKind::HostNameMismatch)).is_final(), "error: a refused certificate is final");
+    // A failing random source stops the job. A refused certificate fails that mirror
+    // only (owners' answer of 2026-12-07 to D-119 question 1), like every other TLS
+    // failure, and it is never a cut that keeps bytes.
+    c.check(!tls(cert(ErrorKind::HostNameMismatch)).is_final(), "error: a refused certificate fails the mirror only");
+    c.check(!tls(cert(ErrorKind::Expired)).keeps_partial(), "error: a refused certificate keeps nothing");
     c.check(tls(TlsError::Random).is_final(), "error: a failing random source is final");
     c.check(!tls(TlsError::PeerAlert(70)).is_final(), "error: a TLS 1.2-only server fails the mirror");
     c.check(!tls(TlsError::Fatal(Reason::BadRecordMac)).is_final(), "error: a bad record fails the mirror");

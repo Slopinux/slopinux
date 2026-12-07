@@ -218,6 +218,7 @@ pub(super) fn run(c: &mut Checks) {
     order_cases(c);
     close_cases(c);
     backpressure_cases(c);
+    alert_send_failure_cases(c);
 }
 
 fn reference_cases(c: &mut Checks) {
@@ -380,6 +381,37 @@ fn order_cases(c: &mut Checks) {
         c.check(
             matches!(result, Err(StreamError::Tls(TlsError::Certificate(_)))) && refused && s.request.is_empty() && !s.early_data,
             &format!("transport: {}: handshake refused, no request ({:?})", what, result),
+        );
+    }
+}
+
+/// P2 of 2026-12-07: a certificate failure is kept when its alert cannot be sent.
+/// The server's flight arrives; the client refuses the certificate and queues its
+/// alert; sending that alert fails (EPIPE, as after a reset). The handshake must
+/// report the certificate failure, not the socket error.
+fn alert_send_failure_cases(c: &mut Checks) {
+    for (host, anchor, what) in [("other.example", certs::CA, "wrong name"), ("test.example", certs::OTHER_CA, "unknown CA")] {
+        let server = Rc::new(RefCell::new(ScriptServer::new(Script::new(response(10)))));
+        // Send call 0 is the ClientHello; every later send fails.
+        let b = Behaviour { send_error_at: Some(1), ..Behaviour::PLAIN };
+        let fake = Fake { server: server.clone(), b, calls: 0, sends: 0, delivered: 0 };
+        let mut cfg = config(host);
+        cfg.anchors = anchors(anchor);
+        let Ok(mut tls) = TlsStream::new(fake, cfg) else {
+            c.check(false, "alert send failure: stream starts");
+            continue;
+        };
+        let mut scratch = alloc::vec![0u8; 4096];
+        let mut result = Ok(false);
+        for _ in 0..50 {
+            result = tls.handshake(&mut scratch);
+            if result.is_err() {
+                break;
+            }
+        }
+        c.check(
+            matches!(result, Err(StreamError::Tls(TlsError::Certificate(_)))),
+            &format!("alert send failure ({}): the certificate failure is reported, not the socket error ({:?})", what, result),
         );
     }
 }

@@ -511,6 +511,44 @@ fn run_case(rng: &mut Rng, case: &Case, listener: &Fd, port: u16, sink: i32, res
     Ok((Outcome { result, sink: sink_contents(sink), steps, false_wakeups, early_data, request_seen, trace }, server))
 }
 
+/// P2 of 2026-12-07: the connect limit (which covers the handshake) must hold when the
+/// socket is reported ready, not only when the timer path runs: `download::run`
+/// handles a ready descriptor before an expired deadline, so a server that keeps the
+/// socket readable without finishing the handshake would otherwise outlive it. The
+/// server accepts and stays silent; readiness is reported before and after the limit.
+fn ready_after_connect_limit(listener: &Fd, port: u16, sink: i32, resolver: &mut Resolver, anchors: &Rc<TrustAnchors>) -> Result<(), String> {
+    while accept(listener).is_some() {}
+    let url = Url::parse(&format!("https://test.example:{}/f", port)).map_err(|e| format!("url: {}", e))?;
+    let limits = Limits { connect_ms: 2_000, idle_ms: 20_000, total_ms: 60_000 };
+    let start = net::now_ms().map_err(|e| format!("clock: errno {}", e))?;
+    let mut transfer = Transfer::start(url, sink, 0, 1 << 20, None, limits, Some(anchors.clone()), resolver, start)
+        .map_err(|e| format!("ready after the connect limit: start: {}", describe(&e)))?;
+    let mut conn = None;
+    for _ in 0..100 {
+        conn = accept(listener);
+        if conn.is_some() {
+            break;
+        }
+        let mut p = [Pollfd { fd: listener.0, events: c::POLLIN, revents: 0 }];
+        // SAFETY: one initialised pollfd.
+        unsafe { c::poll(p.as_mut_ptr(), 1, 20) };
+    }
+    if conn.is_none() {
+        return Err(String::from("ready after the connect limit: no connection"));
+    }
+    let mut buffer = alloc::vec![0u8; 4096];
+    let before = transfer.on_ready(c::POLLIN, start + 1_000, &mut buffer, resolver);
+    let after = transfer.on_ready(c::POLLIN, start + 2_000, &mut buffer, resolver);
+    match (before, after) {
+        (Ok(_), Err(Error::HandshakeTimeout)) => Ok(()),
+        (b, a) => Err(format!(
+            "ready after the connect limit: before the limit {:?}, at the limit {:?} (expected tls-handshake-timeout)",
+            b.map(|_| ()).map_err(|e| describe(&e)),
+            a.map(|_| ()).map_err(|e| describe(&e))
+        )),
+    }
+}
+
 /// Runs `count` cases (half valid, half hostile) from `seed`. Returns the summary.
 pub fn run(scratch: &str, count: u64, seed: u64) -> Result<String, String> {
     let hosts = format!("{}/hosts", scratch);
@@ -562,6 +600,7 @@ pub fn run(scratch: &str, count: u64, seed: u64) -> Result<String, String> {
                 outcome.trace[outcome.trace.len().saturating_sub(8)..].to_vec()));
         }
     }
+    ready_after_connect_limit(&listener, port, sink.0, &mut resolver, &anchors)?;
     let mut valid = 0;
     let mut by_kind: Vec<(Kind, usize)> = Vec::new();
     let mut endings: Vec<(Ending, usize)> = Vec::new();
