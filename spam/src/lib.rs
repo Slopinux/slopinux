@@ -27,8 +27,12 @@ pub mod database;
 pub mod store;
 pub mod cli;
 pub mod resolver;
+pub mod versions;
+pub mod aliases;
+pub mod query;
 
 mod install;
+mod plan;
 
 pub mod repo_metadata;
 pub mod repo_sign;

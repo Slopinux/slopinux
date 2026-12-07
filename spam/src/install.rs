@@ -1,15 +1,28 @@
 //! Plan a whole local dependency transaction before staging any store objects.
+//! Installing never replaces another installed version (Stage 8 #7, D-090): it
+//! adds a version, and only a different archive of the same name@version replaces
+//! that one record.
 use crate::{
+    aliases,
     database::{self, Database, Reason, Record},
     fs::{self, Error, Result},
     package,
     resolver::{self, Package},
-    store::{Hook, Store},
+    store::{Access, Hook, Store},
+    versions::{self, Spec},
 };
 use alloc::{
+    format,
     string::{String, ToString},
     vec::Vec,
 };
+/// What `install` was asked for: a local archive, or NAME[@SPEC] chosen from the
+/// installed versions and `--with` archives (repositories arrive with #9).
+pub enum Request {
+    File(String),
+    Package(Spec),
+}
+#[derive(Clone)]
 struct Candidate {
     record: Record,
     metadata: Package,
@@ -55,17 +68,27 @@ fn installable(p: &package::VerifiedPackage) -> Result<()> {
 impl Prepared {
     pub fn prepare(
         state: &str,
-        path: &str,
+        request: &Request,
         paths: &[String],
-        key: &[u8; 32],
+        key: Option<&[u8; 32]>,
         optional: bool,
         dry: bool,
     ) -> Result<Self> {
         // Verify all supplied candidates, including unused ones. No untrusted
         // archive can expand the trusted key set or silently be ignored as valid.
-        let mut candidates = Vec::new();
+        let files: Vec<&str> = match request {
+            Request::File(path) => core::iter::once(path.as_str())
+                .chain(paths.iter().map(String::as_str))
+                .collect(),
+            Request::Package(_) => paths.iter().map(String::as_str).collect(),
+        };
+        if !files.is_empty() && key.is_none() {
+            return Err(Error::Invalid("local archives require --key FILE"));
+        }
+        let mut supplied = Vec::new();
         let mut bytes = 0usize;
-        for path in core::iter::once(path).chain(paths.iter().map(String::as_str)) {
+        for path in files {
+            let key = key.ok_or(Error::Invalid("missing key"))?;
             let raw = fs::read_external(path, package::MAX_PACKAGE, false)?;
             bytes = bytes
                 .checked_add(raw.len())
@@ -82,20 +105,37 @@ impl Prepared {
             )?;
             record.with_optional = optional;
             let metadata = Package::parse(verified.metadata(), optional)?;
-            candidates.push(Candidate {
+            supplied.push(Candidate {
                 record,
                 metadata,
                 raw: Some(raw),
             });
         }
-        let mut root = candidates.remove(0);
-        let store = Store::open(state, !dry)?;
+        let file = match request {
+            Request::File(_) => Some(supplied.remove(0)),
+            Request::Package(_) => None,
+        };
+        supplied.sort_by(|a, b| {
+            b.metadata
+                .version
+                .cmp(&a.metadata.version)
+                .then(a.record.name.cmp(&b.record.name))
+                .then(a.record.archive.cmp(&b.record.archive))
+        });
+        // A NAME@SPEC request without archives can only choose an installed
+        // version, so it never creates a missing state directory.
+        let access = if dry {
+            Access::Read
+        } else if file.is_some() || !supplied.is_empty() {
+            Access::Create
+        } else {
+            Access::Write
+        };
+        let store = Store::open(state, access)?;
         let mut installed = Vec::new();
-        let mut keep = Vec::new();
         if let Some(s) = &store {
             s.audit()?;
             for record in &s.db.packages {
-                keep.push(record.name.clone());
                 installed.push(Candidate {
                     record: record.clone(),
                     metadata: s.metadata(record)?,
@@ -103,42 +143,72 @@ impl Prepared {
                 });
             }
         }
-        for c in candidates.iter_mut().chain(core::iter::once(&mut root)) {
-            if let Some(old) = installed.iter().find(|i| i.record.name == c.record.name) {
+        let mut root = match (file, request) {
+            (Some(c), _) => c,
+            (None, Request::Package(spec)) => choose(spec, &installed, &mut supplied)?,
+            (None, Request::File(_)) => return Err(Error::Invalid("missing archive")),
+        };
+        // Reason, protection and optional selection belong to one installed
+        // record; only a replacement archive of that same name@version inherits.
+        for c in supplied.iter_mut().chain(core::iter::once(&mut root)) {
+            if let Some(old) = installed
+                .iter()
+                .find(|i| i.record.identity() == c.record.identity())
+            {
                 c.record.reason = old.record.reason;
                 c.record.protected = old.record.protected;
                 c.record.with_optional |= old.record.with_optional;
-                c.metadata.with_optional = c.record.with_optional;
             } else {
                 c.record.reason = Reason::Dependency;
             }
+            c.metadata.with_optional = c.record.with_optional;
         }
         root.record.reason = Reason::Explicit;
-        candidates.sort_by(|a, b| {
-            b.metadata
-                .version
-                .cmp(&a.metadata.version)
-                .then(a.record.name.cmp(&b.record.name))
-                .then(a.record.archive.cmp(&b.record.archive))
-        });
-        installed.extend(candidates);
-        let root_index = installed.len();
-        installed.push(root);
-        let metadata: Vec<_> = installed.iter().map(|c| c.metadata.clone()).collect();
+        root.record.with_optional |= optional;
+        root.metadata.with_optional = root.record.with_optional;
+        let root_identity = root.record.identity();
+        let (root_name, root_version) = (root.record.name.clone(), root.record.version.clone());
+        let mut candidates: Vec<Candidate> = installed
+            .into_iter()
+            .filter(|c| c.record.identity() != root_identity)
+            .collect();
+        let keep: Vec<usize> = (0..candidates.len()).collect();
+        candidates.extend(supplied);
+        let root_index = candidates.len();
+        candidates.push(root);
+        let metadata: Vec<_> = candidates.iter().map(|c| c.metadata.clone()).collect();
         let selected = resolver::solve(&metadata, root_index, &keep)?;
         let mut db = store
             .as_ref()
             .map(|s| s.db.clone())
             .unwrap_or_else(Database::empty);
+        let old = db.selections.clone();
         db.packages = selected
             .iter()
-            .map(|&i| installed[i].record.clone())
+            .map(|&i| candidates[i].record.clone())
             .collect();
-        db.packages.sort_by(|a, b| a.name.cmp(&b.name));
-        db.owners()?;
-        if db.packages.iter().map(|p| p.files.len()).sum::<usize>() > database::MAX_FILES {
-            return Err(Error::Invalid("installed file limit"));
+        for p in &db.packages {
+            versions::check_component(&p.name, &p.version)?;
         }
+        db.selections = versions::reselect(&old, &db.packages, Some((&root_name, &root_version)))?;
+        db.sort();
+        db.owners()?;
+        db.check_limits()?;
+        // Every alias tree of the new generation (D-090 amendment) is validated
+        // here, before any store object is staged.
+        let metadata = db
+            .packages
+            .iter()
+            .map(|r| {
+                selected
+                    .iter()
+                    .map(|&i| &candidates[i])
+                    .find(|c| c.record.identity() == r.identity())
+                    .map(|c| c.metadata.clone())
+                    .ok_or(Error::Invalid("planned record without metadata"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        aliases::layout(&db, &resolver::graph(&metadata)?)?;
         // Check the final schema/size before any staging. Generation is assigned
         // by publish, so use a valid temporary id only for this pure validation.
         let id = core::mem::replace(&mut db.id, "g-00000000000000000000000000000000".to_string());
@@ -147,14 +217,14 @@ impl Prepared {
         Ok(Self {
             store,
             db,
-            candidates: installed,
+            candidates,
             selected,
         })
     }
     pub fn changed(&self) -> bool {
-        self.store
-            .as_ref()
-            .is_none_or(|s| s.db.packages != self.db.packages)
+        self.store.as_ref().is_none_or(|s| {
+            s.db.packages != self.db.packages || s.db.selections != self.db.selections
+        })
     }
     pub fn commit(&mut self, hook: Hook) -> Result<()> {
         let s = self
@@ -172,4 +242,37 @@ impl Prepared {
         self.db = s.db.clone();
         Ok(())
     }
+}
+/// The newest installed or supplied version matching SPEC (exact, or a partial
+/// series by the alias rules; bare NAME: newest, release preferred). An installed
+/// archive wins over a supplied archive of the same version.
+fn choose(spec: &Spec, installed: &[Candidate], supplied: &mut Vec<Candidate>) -> Result<Candidate> {
+    let mut pool: Vec<(bool, usize)> = Vec::new();
+    let mut found: Vec<crate::version::Version> = Vec::new();
+    for (from_store, list) in [(true, installed), (false, supplied.as_slice())] {
+        for (i, c) in list.iter().enumerate() {
+            if c.record.name == spec.name
+                && !found
+                    .iter()
+                    .any(|v| v.as_str() == c.metadata.version.as_str())
+            {
+                pool.push((from_store, i));
+                found.push(c.metadata.version.clone());
+            }
+        }
+    }
+    let pick = match &spec.version {
+        Some(v) => versions::select(&found, v),
+        None => versions::newest(&found, 0..found.len()),
+    }
+    .ok_or_else(|| {
+        Error::Missing(format!(
+            "{} (no installed version or --with archive matches; repositories are not available yet)",
+            spec.text()
+        ))
+    })?;
+    Ok(match pool[pick] {
+        (true, i) => installed[i].clone(),
+        (false, i) => supplied.remove(i),
+    })
 }

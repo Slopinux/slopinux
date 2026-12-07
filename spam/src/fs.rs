@@ -19,6 +19,10 @@ pub enum Error {
     Conflict(String),
     Dependency(String),
     Busy,
+    /// A bare NAME names several installed versions (Stage 8 #7).
+    Ambiguous(String),
+    /// The operation would move or remove a pinned version (Stage 8 #7).
+    Pinned(String),
     Package(crate::package::Error),
     CommitUncertain(i32),
 }
@@ -37,6 +41,15 @@ pub fn cvt(n: i32) -> Result<i32> {
 }
 pub fn cstr(s: &str) -> Result<CString> {
     CString::new(s).map_err(|_| Error::Invalid("NUL in path"))
+}
+/// Stat one directory-relative path without following a final symlink.
+pub fn lstat(root: &Fd, path: &str) -> Result<ffi::Stat> {
+    let path = cstr(path)?;
+    let mut st = core::mem::MaybeUninit::zeroed();
+    // SAFETY: st has the C ABI size/alignment, and path is terminated.
+    cvt(unsafe { ffi::fstatat(root.0, path.as_ptr(), st.as_mut_ptr(), 0x100) })?;
+    // SAFETY: fstatat succeeded and initialised st.
+    Ok(unsafe { st.assume_init() })
 }
 pub fn uid() -> u32 {
     // SAFETY: geteuid takes no arguments.

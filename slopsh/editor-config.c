@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 enum { CONFIG_MAX = 4096 };
+enum { DURATION_MAX_MS = 86400000UL };
 
 const char *sh_editor_home(const struct sh_state *shell)
 {
@@ -29,30 +30,150 @@ static char *trim(char *text)
     return text;
 }
 
-static int parse_line(char *line, struct sh_editor_config *config)
+/*
+ * Split a value into unquoted text. A double-quoted value keeps its spaces and a
+ * '#' inside the quotes; `\\` and `\"` are the only escapes. An unquoted value
+ * ends at '#' and is trimmed. Control bytes are rejected: a prompt template must
+ * never inject terminal controls.
+ */
+static int parse_value(char *text, const char **result)
 {
-    char *comment = strchr(line, '#');
+    char *start = text;
+    while (*start == ' ' || *start == '\t')
+        start++;
+    if (*start == '"') {
+        char *source = start + 1;
+        char *target = start;
+        while (*source != '\0' && *source != '"') {
+            unsigned char byte = (unsigned char)*source;
+            if (byte == '\\') {
+                source++;
+                if (*source != '\\' && *source != '"')
+                    return -1;
+                *target++ = *source++;
+            } else {
+                if (byte < ' ' || byte == 0x7f)
+                    return -1;
+                *target++ = *source++;
+            }
+        }
+        if (*source != '"')
+            return -1;
+        source++;
+        *target = '\0';
+        while (*source == ' ' || *source == '\t' || *source == '\r')
+            source++;
+        if (*source != '\0' && *source != '#')
+            return -1;
+        *result = start;
+        return 0;
+    }
+    char *comment = strchr(start, '#');
     if (comment != NULL)
         *comment = '\0';
+    char *end = start + strlen(start);
+    while (end > start && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r'))
+        *--end = '\0';
+    *result = start;
+    return 0;
+}
+
+static int on_off(const char *value, int *result)
+{
+    if (strcmp(value, "on") == 0) {
+        *result = 1;
+        return 0;
+    }
+    if (strcmp(value, "off") == 0) {
+        *result = 0;
+        return 0;
+    }
+    return -1;
+}
+
+static int decimal(const char *value, unsigned long *result)
+{
+    if (*value == '\0')
+        return -1;
+    unsigned long number = 0;
+    for (const char *p = value; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9')
+            return -1;
+        if (number > 100000000UL)
+            return -1;
+        number = number * 10 + (unsigned long)(*p - '0');
+        if (number > DURATION_MAX_MS)
+            return -1;
+    }
+    *result = number;
+    return 0;
+}
+
+static int set_template(char *destination, size_t size, const char *value)
+{
+    size_t length = strlen(value);
+    if (length >= size || sh_prompt_template_check(value) < 0)
+        return -1;
+    memcpy(destination, value, length + 1);
+    return 0;
+}
+
+static int parse_line(char *line, struct sh_editor_config *config)
+{
     line = trim(line);
-    if (*line == '\0')
+    if (*line == '\0' || *line == '#')
         return 0;
     char *equals = strchr(line, '=');
     if (equals == NULL)
         return -1;
     *equals = '\0';
     const char *key = trim(line);
-    const char *value = trim(equals + 1);
-    int on = strcmp(value, "on") == 0;
-    if (!on && strcmp(value, "off") != 0)
+    const char *value = NULL;
+    if (parse_value(equals + 1, &value) < 0)
         return -1;
+
     if (strcmp(key, "highlight") == 0)
-        config->highlight = on;
-    else if (strcmp(key, "suggestions") == 0)
-        config->suggestions = on;
-    else
-        return -1;
-    return 0;
+        return on_off(value, &config->highlight);
+    if (strcmp(key, "suggestions") == 0)
+        return on_off(value, &config->suggestions);
+    if (strcmp(key, "prompt") == 0)
+        return set_template(config->prompt, sizeof config->prompt, value);
+    if (strcmp(key, "prompt_right") == 0)
+        return set_template(config->prompt_right, sizeof config->prompt_right, value);
+    if (strcmp(key, "prompt_duration_min_ms") == 0)
+        return decimal(value, &config->prompt_duration_min_ms);
+    if (strcmp(key, "prompt_status") == 0) {
+        if (strcmp(value, "nonzero") == 0)
+            config->prompt_status = SH_PROMPT_STATUS_NONZERO;
+        else if (strcmp(value, "always") == 0)
+            config->prompt_status = SH_PROMPT_STATUS_ALWAYS;
+        else if (strcmp(value, "never") == 0)
+            config->prompt_status = SH_PROMPT_STATUS_NEVER;
+        else
+            return -1;
+        return 0;
+    }
+    if (strcmp(key, "prompt_duration") == 0) {
+        if (strcmp(value, "on") == 0)
+            config->prompt_duration = SH_PROMPT_DURATION_ON;
+        else if (strcmp(value, "off") == 0)
+            config->prompt_duration = SH_PROMPT_DURATION_OFF;
+        else
+            return -1;
+        return 0;
+    }
+    if (strcmp(key, "prompt_colors") == 0) {
+        if (strcmp(value, "auto") == 0)
+            config->prompt_colors = SH_PROMPT_COLORS_AUTO;
+        else if (strcmp(value, "on") == 0)
+            config->prompt_colors = SH_PROMPT_COLORS_ON;
+        else if (strcmp(value, "off") == 0)
+            config->prompt_colors = SH_PROMPT_COLORS_OFF;
+        else
+            return -1;
+        return 0;
+    }
+    return -1;
 }
 
 /* Bound the read itself as well as st_size: another writer may grow the file. */
@@ -80,7 +201,14 @@ static void ignore_untrusted(void)
 
 void sh_editor_config_load(struct sh_editor_config *config, const char *home)
 {
-    *config = (struct sh_editor_config){.highlight = 1, .suggestions = 1};
+    *config = (struct sh_editor_config){
+        .highlight = 1, .suggestions = 1,
+        .prompt = "slopsh$ ", .prompt_right = "",
+        .prompt_status = SH_PROMPT_STATUS_NONZERO,
+        .prompt_duration = SH_PROMPT_DURATION_ON,
+        .prompt_colors = SH_PROMPT_COLORS_AUTO,
+        .prompt_duration_min_ms = 1000
+    };
     if (home == NULL)
         return;
     char path[4096];
