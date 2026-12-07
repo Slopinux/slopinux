@@ -747,7 +747,7 @@ run-test-spam-core: $(SPAM_CORE_INITRAMFS)
 # sloptls_test) over the UBSan-trap builds of slopcrypto and sloplibc, with sloplibc's
 # UBSan start object (Rust's own overflow checks cover the Rust side).
 SLOPTLS_RLIB := $(LIBDIR)/libsloptls.rlib
-$(SLOPTLS_RLIB): $(wildcard sloptls/src/*.rs) $(SLOPLIBC_RLIB)
+$(SLOPTLS_RLIB): $(wildcard sloptls/src/*.rs sloptls/src/client/*.rs) $(SLOPLIBC_RLIB)
 	@mkdir -p $(dir $@) $(RUST_DEPS)
 	@$(BUILD_STEP) $(LOGS)/rustc-sloptls-library.log \
 	    $(RUSTC) $(RUSTFLAGS) --crate-type rlib --crate-name sloptls --extern sloplibc=$(SLOPLIBC_RLIB) \
@@ -769,7 +769,7 @@ CLIPPY_ROOTS += sloptls/src/lib.rs
 # RFC 8448 trace test links it; the production rlib above has none of it
 # (scripts/tests/sloptls-test.sh checks).
 SLOPTLS_HOOKS_RLIB := $(LIBDIR)/hooks/libsloptls.rlib
-$(SLOPTLS_HOOKS_RLIB): $(wildcard sloptls/src/*.rs) $(SLOPLIBC_RLIB)
+$(SLOPTLS_HOOKS_RLIB): $(wildcard sloptls/src/*.rs sloptls/src/client/*.rs) $(SLOPLIBC_RLIB)
 	@mkdir -p $(dir $@) $(RUST_DEPS)
 	@$(BUILD_STEP) $(LOGS)/rustc-sloptls-hooks-library.log \
 	    $(RUSTC) $(RUSTFLAGS) --cfg sloptls_test_hooks --crate-type rlib --crate-name sloptls \
