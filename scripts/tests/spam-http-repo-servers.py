@@ -301,6 +301,8 @@ def next_server(v):
         rows = s.value(st, "update")
         assert rows[0]["last_update"] == "ok" and versions(st)["timestamp"] == 3, (label, rows)
         assert "/repository.json" in m2.paths(), (label, m2.paths())
+        # The new pass starts after the server whose copy failed: it is asked once.
+        assert m1.paths().count("/repository.json") == 1, (label, m1.paths())
         # Every server with that failure: the update ends, naming each server.
         st2, main2, (n1, n2) = client(f"next-{label}-all", bad, bad)
         if rule:
@@ -309,6 +311,8 @@ def next_server(v):
         error = s.error(st2, "update")
         assert row(st2)["last_update"] == code and versions(st2)["timestamp"] == 2, (label, row(st2), error)
         assert f"127.0.0.1:{n1.port}: " in error["message"] and f"127.0.0.1:{n2.port}: " in error["message"], error
+        assert n1.paths().count("/repository.json") == 1 and n2.paths().count("/repository.json") == 1, \
+            (label, n1.paths(), n2.paths())
         moved.append(label)
     # Rows that end the update at once: the download library already asked every
     # server for that file (a transport failure, a missing file, a wrong length or
