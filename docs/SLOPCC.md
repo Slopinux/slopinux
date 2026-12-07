@@ -1037,8 +1037,9 @@ C17 is the reference (owner, 2026-12-07, §1 items 20-22); where GCC 16
   that is no constraint); a `_Noreturn` function that can return is accepted by both.
 
 `slopcc-sema-diff`'s 1,500 function-form cases count the first two as named
-differences (with the fixed seed 25 and 0; over 12 seeds, 18,000 cases, 263 and 20 cases
-changed side when the answers were implemented, and no other difference appeared).
+differences: in its own run 20 and 1 (of 1,500: before the answers 620 were accepted and
+880 rejected by both, now 600 and 879). The function-form generator run alone over 12
+seeds (18,000 cases) gives 263 and 20 cases that changed side, and no other difference.
 Where GCC is stricter than C17, slopcc follows C17 too: an integer constant
 expression (or null pointer constant) whose operand that is not evaluated converts a
 floating constant out of range, such as `1 ? 0 : (char)1e3`, is one for slopcc (6.6p4

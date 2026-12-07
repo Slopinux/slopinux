@@ -4799,8 +4799,9 @@ from the managing agent.*
     the definition). The composite of a prototype and a type without one is the
     prototype (6.2.7p3), so later calls are checked; of two types without one, the
     definition's. The definition keeps its own parameter list (`decl->deftype`) for its
-    body. Over 18,000 generated combinations (`slopcc-sema-diff`, 12 seeds), 263 now
-    differ from GCC by item 20 and 20 by item 21, and no other one.
+    body. Over 18,000 generated combinations (`slopcc-sema-diff`'s function-form
+    generator alone, 12 seeds), 263 now differ from GCC by item 20 and 20 by item 21,
+    and no other one; in the suite's own 1,500 cases 20 and 1.
   - Qualifiers of an array type are its element type's (6.7.3p10): they are moved to
     the element type when a declared type is checked and whenever an array type is
     qualified (a member of array type of a const struct has const elements); an array
