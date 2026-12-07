@@ -455,32 +455,78 @@ never end up in a runtime image, and the ELF audit enforces that.
     recheck, which `sloptls-test` covers except the last.
 - sloptls TLS 1.3 client (Stage 8 #13 part 4, D-117; SLOPTLS.md §10 has the RFC 8446
   conformance table naming the check for each requirement):
-  - `sloptls-test` (and `sloptls-test-ubsan`) also run `tls-unit-cases.rs` and
-    `tls-cases.rs`: the codec; the key schedule and record layer against RFC 8448
+  - `sloptls-test` (and `sloptls-test-ubsan`, production library) also runs
+    `tls-unit-cases.rs`: the codec; the key schedule and record layer against RFC 8448
     §3 and §5 (`rfc8448-trace.rs`, transcribed mechanically from the RFC text by
-    `gen/extract-rfc8448.py`; each value tagged with section and step); and the client
-    against the scripted server of `tls-server.rs` (Ed25519 chain from
-    `gen/gen-tls-certs.py`): successful handshakes for each suite × group (P-256 through
-    a HelloRetryRequest), cookie echo and the second ClientHello's unchanged fields,
-    the first ClientHello's exact extensions, IP hosts, CertificateRequest,
-    re-fragmentation, KeyUpdate both ways, large and 1-byte writes and reads,
-    backpressure, close_notify; and every fatal path with the alert decrypted from the
-    client's output.
-  - `make sloptls-test-run` also runs `sloptls-trace` (test-hooks build of sloptls with
-    slopcrypto's test-only RSA entry): the client replays RFC 8448 §3 and §5 byte for
-    byte (every record it sends, the logged secrets, transcript hashes and verify_data,
-    the decrypted data, the negotiated parameters) and the sequence-number and AES-GCM
-    usage limits. The script checks by symbol that the test hooks and
-    `rsa_verify_test_entry` are absent from `libsloptls.rlib`, `sloptls-test(-ubsan)`,
-    `sloptls-fuzz` and `sloptls-loopback`, and present in the hooks rlib and
-    `sloptls-trace` (so the check is not vacuous).
-  - `sloptls-fuzz` tls family (count/4 handshakes, count/16 post-handshake inputs;
-    `sloptls-fuzz SEED COUNT tls` runs only these families):
-    message mutations before framing, record mutations after it, random record splits
-    and read sizes; oracles: no panic; connected only with byte-identical handshake
-    messages; otherwise a defined error, with the client's alert as its last record
-    (decrypted where the oracle knows the key); unchanged messages under any split give
-    the reference result.
+    `gen/extract-rfc8448.py`; each value tagged with section and step).
+  - `make sloptls-test-run` also runs `sloptls-trace` and `sloptls-trace-ubsan`
+    (test-hooks build of sloptls; slopcrypto's test-only RSA entry): the client replays
+    RFC 8448 §3 and §5 byte for byte (every record it sends, the logged secrets,
+    transcript hashes and verify_data, the decrypted data, the negotiated parameters);
+    the sequence-number and AES-GCM usage limits; and every test against the scripted
+    server of `tls-server.rs` (its own constants, key schedule and record protection in
+    `tls-proto.rs`, written from the RFC, so a wrong library constant is not mirrored;
+    Ed25519 chain from `gen/gen-tls-certs.py`; clients with fixed random bytes through
+    `hooks::Random`): `tls-cases.rs` (successful handshakes for each suite × group,
+    cookie echo and the second ClientHello's unchanged fields, the first ClientHello's
+    exact extensions, IP hosts, CertificateRequest, re-fragmentation, KeyUpdate both
+    ways, large and 1-byte writes and reads, backpressure, close_notify, legacy_version
+    ignored with supported_versions, change_cipher_spec after the server's Finished,
+    application data inside a fragmented post-handshake message, the received record
+    header as additional data, and every fatal path with the alert decrypted from the
+    client's output and `alert_sent`); `tls-io-cases.rs` (the output buffer under the
+    review's pattern — write 16 KiB, consume all but 100 bytes, 6,000 times — and three
+    other consume patterns, every buffer within its bound while 640 KiB are received,
+    60 KeyUpdate requests while silent answered by one KeyUpdate before the next data;
+    order independence: six stream endings — close_notify then ignored bytes, nothing,
+    half a record, a forged record, a fatal alert, a KeyUpdate — each under 228
+    combinations of receive chunk size, read size, eager or lazy reads and four
+    positions of `receive_eof`, all giving the same data, final read result, closure,
+    error and `delivered()`; the review's `[data][close_notify]` case; data readable
+    after a local failure; `close()` in seven handshake states; `alert_sent` truthful);
+    `tls-limit-cases.rs` (each limit of SLOPTLS.md §10.4 at its value and one past:
+    32/33 KeyUpdates in a row, with empty records between, three runs separated by data;
+    16/17 tickets and the review's 32,000 tickets; 64/65 empty records; Certificate
+    messages of 524,332 and 524,333 bytes; a 2^14-byte plaintext record; inner
+    plaintext 2^14 + 1 (also with 8,192 bytes of padding) and 2^14 + 2; ciphertext
+    2^14 + 256 reaching decryption and 2^14 + 257 refused from its header; receive
+    sequence 2^64 − 2 and 2^64 − 1; `write` at `MAX_PENDING_OUTPUT` and one below;
+    `MAX_RECORD` taken behind unread data; 7 and 8 out-of-range P-256 draws; a failing
+    random source).
+  - `make sloptls-hooks-probe` (run by `sloptls-test-run`,
+    `scripts/tests/sloptls-hooks-probe.py`): every test-only public item (a manifest;
+    every item in the source whose attribute mentions `sloptls_test_hooks` must be in
+    it) is used by a probe crate that must compile against the hooks rlib and fail to
+    compile against the production rlib with an error naming it; a control probe must
+    compile against both. Shown not to be vacuous in scratch copies: removing the gate
+    of `Protection::set_sequence`, weakening the gate of `Client::buffer_capacities` to
+    `cfg(any(sloptls_test_hooks, not(sloptls_test_hooks)))`, and adding an unlisted
+    gated method each made it FAIL. `sloptls-test.sh` also checks by symbol that the
+    hooks' symbols are in the hooks rlib, `sloptls-trace(-ubsan)` and `sloptls-fuzz`
+    only, and `rsa_verify_test_entry` in the trace programs only.
+  - `sloptls-fuzz` tls families (`tls-fuzz.rs`; count/4 handshakes, count/16
+    post-handshake inputs; `sloptls-fuzz SEED COUNT tls` runs only these): 12 server
+    setups (both suites; X25519, P-256 after a HelloRetryRequest, with a cookie; with and
+    without CertificateRequest; the server signs with Ed25519 only, slopcrypto has no
+    RSA or ECDSA signing, the loopback covers those keys); every input delivered in a
+    random call order (receive chunk, read size, eager or lazy reads, position of
+    `receive_eof`). Oracles: message mutations give the reference result (data,
+    final read, closure, error, every byte the client sent) iff the server bytes are
+    unchanged, else a failure with nothing delivered and, unless only bytes after the
+    intact handshake were added, before the client's Finished; record mutations are
+    classified before they are applied — harmless (plaintext legacy_record_version,
+    change_cipher_spec at an aligned boundary before the server's Finished, bytes or a
+    repeated close_notify after close_notify) must give the reference result, harmful
+    (any other bit or header change, a protected record's version, CCS elsewhere, an
+    empty or unknown record, truncation, a dropped, repeated or swapped record) must
+    fail having delivered exactly the data of the records before the first affected
+    one, with the alert as the client's last record, and before the client's Finished
+    when the record is part of the handshake; unchanged messages re-fragmented with
+    padding give the reference; post-handshake semantic mutations with exact results
+    (request flipped, request_update 2–255, wrong KeyUpdate length, ticket fields
+    changed, empty ticket, another message type) and byte-level ones (the reference, or
+    a failure after exactly the first data record). The PASS line has the counts per
+    setup and per oracle; minimums are enforced from 1,000 inputs on.
   - `make sloptls-loopback-run` (part of `make check`): `scripts/tests/sloptls-loopback-test.py`
     runs `openssl s_server` on 127.0.0.1 and relays its TCP connection to the standard
     streams of `sloptls-loopback` (the client opens no socket). Twelve scenarios:
@@ -488,9 +534,11 @@ never end up in a runtime image, and the ELF audit enforces that.
     HelloRetryRequest/ECDSA P-384, AES-GCM/P-256 after HelloRetryRequest/Ed25519, each
     with an echo, 1 MiB from the client in one write, 200 one-byte writes, 2,000 lines
     (210 KB) from the server checked by count and FNV-1a hash, and KeyUpdate `K` and
-    `k`; one scenario with `-msg` that sees the client's KeyUpdate answer on the wire;
+    `k`; one scenario with `-msg` that sees exactly one client KeyUpdate per request on
+    the wire, sent with the client's next data;
     the close by the client (close_notify both ways) and by the server (`Q` drops TCP
-    without close_notify: the client reports `Truncated`); an optional
+    without close_notify: the client reports `Truncated` with a `delivered=` count at
+    least the 2,000 lines' bytes); an optional
     CertificateRequest (empty Certificate, handshake completes) and a required one
     (the server's certificate_required); ALPN not agreed (no_application_protocol);
     wrong host name, untrusted CA, expired certificate (s_server reports the client's
@@ -518,6 +566,43 @@ never end up in a runtime image, and the ELF audit enforces that.
     ("pre_shared_key not offered"; 14). The run found two harness bugs, fixed: a test
     loop that spun once the client had failed, and a fuzz mutation that indexed an
     emptied message.
+  - Part 4 fix round 1 (2026-12-07, after merging `a8d6816`): 32 mutants in a scratch
+    copy, each run against `sloptls-test`, `sloptls-trace` and `sloptls-fuzz 0x5115
+    12000 tls`; all 32 fail `sloptls-trace`. They are the fifteen above (moved to the
+    split `client/` files); eleven that restore a behaviour the round fixed (sent
+    output prefix kept: "write 16 KiB, consume all but 100 bytes, 6,000 times: output
+    buffer <= 399480 bytes (now 134258688)"; KeyUpdate answered on every receive: "60
+    KeyUpdate(update_requested) while silent: nothing queued"; `receive_eof` without
+    processing, and processing that waits for reads after EOF: "order independence
+    (CloseNotify)" (31 checks each); abort wiping unread data: "order independence
+    (Nothing)" (17); `close()` during the handshake sending close_notify only: "close()
+    waiting for ServerHello" (38); `alert_sent` claiming unsent alerts (2); empty records
+    ending a run, no ticket cap, no empty-record cap: "the 33rd KeyUpdate after empty
+    records", "ticket 17", "empty record 65" (5 each); legacy_version checked with
+    supported_versions (2)); the review's three survivors (change_cipher_spec after the
+    server's Finished dropped: "change_cipher_spec after the handshake" (5); application
+    data inside a fragmented post-handshake message: 10; additional data with a fixed
+    0x0303: "protected record with legacy_record_version 0x0301" (6)); the
+    CertificateVerify context constant (57; before the scripted server had its own
+    constants this one passed every scripted-server test); and the two the review
+    checked against the fuzz (read sequence number not reset at the application keys:
+    138; KeyUpdate rekeying the wrong direction: 35). The fuzz alone detects 15 of 32,
+    among them both of those two, m11, m13, the context constant and (after its oracle
+    required a changed handshake to stop before the client's Finished) Finished not
+    compared; the other 17 need an input the random mutations cannot build (a
+    CertificateVerify re-signed with the Finished recomputed over it, a TLS 1.2
+    ServerHello with the sentinel, a call pattern) and are left to the named checks.
+    Fuzz runs, all PASS: the default `sloptls-fuzz SEED 12000` at seeds 0x5115, 1, 2, 4
+    (TLS part: 3,000 handshakes, about 250 per setup; at 0x5115: 11 identical and
+    reference, 1,028 message mutations refused, harmless record mutations 121 version /
+    103 CCS / 195 after close_notify / 94 repeated close_notify, 531 harmful refused
+    with the exact prefix, 950 re-fragmented; post-handshake 58/81/64/88/73/82/71/233 by
+    class), and `sloptls-fuzz SEED 400000 tls` (100,000 handshakes and 25,000
+    post-handshake inputs, 8,186 to 8,542 per setup) at seeds 0x5115, 0x77, 0xdead,
+    0x63 (at 0x5115: 261 identical, 32,928 refused, harmless 3,513 / 3,419 / 6,510 /
+    3,220, 17,795 harmful, 33,565 re-fragmented; post-handshake
+    2,476/2,567/2,535/2,451/2,520/2,484/2,424/7,543). Note: the driver seeds with
+    `seed | 1`, so seeds 2 and 3 run the same stream (the round therefore used 4).
 - No QEMU suite for sloptls: it makes no system calls besides memory, so the host run
   executes the same static binary a VM would (D-115, and for part 4's library D-117;
   the loopback suite uses only local processes). The TLS client gets system tests
