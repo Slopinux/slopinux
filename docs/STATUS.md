@@ -770,7 +770,10 @@ next server, next root, pinned root, per-file limit, own servers, set-mirrors);
 the 128 MiB group and the "as built" group pass on both (missing coverage and
 unchanged behaviour). Mutants: 15 new ones, each killed by a named test (N15 only
 after a request-count assertion was added); the reviewer's M04 (no 128 MiB
-pre-check) is now killed by `size_bound`. Existing tests changed: five library
+pre-check) is now killed by `size_bound`; rerun on the merged head, my twelve
+mutants of round 0 and the reviewer's other twelve are all killed again (the
+reviewer's M12, "a local repository's full URL refused", no longer applies: that
+is now the rule). Existing tests changed: five library
 checks (resume rules), the host suite's mirror probe, stale-first and parallel
 cases, two `http-repo-cases` checks (full URLs, a download never started),
 `repo-config-cases`' unknown format (now 4), #124's "format 3 unknown" check.
