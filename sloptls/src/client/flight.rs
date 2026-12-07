@@ -48,10 +48,8 @@ impl Client {
                 other => return Err(Reason::UnsupportedExtension(other).into()),
             }
         }
-        // D-117 open question T-3: the offered protocol must be confirmed.
-        if !self.offer.alpn.is_empty() && self.alpn.is_none() {
-            return Err(Reason::NoApplicationProtocol.into());
-        }
+        // D-117 T-3 (owners' answer of 2026-12-07): no ALPN extension is accepted;
+        // `Negotiated::alpn` is then `Alpn::NotConfirmed`.
         self.transcript.update(msg);
         self.state = State::CertificateOrRequest;
         Ok(())

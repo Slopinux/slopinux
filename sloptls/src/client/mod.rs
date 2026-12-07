@@ -80,14 +80,26 @@ pub enum Status {
     Failed,
 }
 
+/// The server's answer to the ALPN offer (RFC 7301; D-117 T-3, owners' answer of
+/// 2026-12-07): a server that does not confirm "http/1.1" is accepted and the
+/// connection is used for HTTP/1.1 anyway, so the caller must not read a missing
+/// answer as a confirmation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Alpn {
+    /// The server selected this offered protocol.
+    Confirmed(Vec<u8>),
+    /// The server sent no ALPN extension: no protocol was confirmed.
+    NotConfirmed,
+}
+
 /// The parameters of a completed handshake.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Negotiated {
     pub suite: CipherSuite,
     pub group: NamedGroup,
     pub signature_scheme: Option<SignatureScheme>,
-    /// The protocol the server selected with ALPN.
-    pub alpn: Option<Vec<u8>>,
+    /// Whether the server confirmed the offered ALPN protocol (D-117 T-3).
+    pub alpn: Alpn,
     /// Whether the server sent a HelloRetryRequest.
     pub hello_retry: bool,
 }
