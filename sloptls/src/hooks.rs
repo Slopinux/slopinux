@@ -1,7 +1,14 @@
 //! Test-only entry points (D-117), compiled only with `--cfg sloptls_test_hooks`: the
-//! Makefile builds that variant as `build/lib/hooks/libsloptls.rlib` for the RFC 8448
-//! trace tests alone. The production library has none of this: no way to replace the
-//! certificate check, to send a recorded ClientHello or to set a sequence number.
+//! Makefile builds that variant as `build/lib/hooks/libsloptls.rlib` for the test
+//! programs that need them (`sloptls-trace`: the RFC 8448 traces and the scripted-server
+//! tests; `sloptls-fuzz`). The production library has none of this: no way to inject
+//! random bytes, to replace the certificate check, to send a recorded ClientHello or to
+//! set a sequence number. `scripts/tests/sloptls-hooks-probe.py` proves it: every item
+//! compiled only here fails to compile against the production library.
+//!
+//! [`Client::with_random`] takes the random bytes from a [`Random`] the test gives
+//! (fixed bytes make every handshake reproducible); [`Client::with_test_verify`] also
+//! replaces the certificate and CertificateVerify checks.
 //!
 //! A replay sends recorded ClientHello bytes instead of building them (RFC 8448's
 //! clients offer more than this client does, and its transcript hashes depend on
@@ -13,7 +20,7 @@
 use alloc::vec::Vec;
 
 use crate::alert::{Reason, TlsError};
-use crate::client::{Auth, Client, Offer, Share};
+use crate::client::{Auth, Client, Config, Offer, Share};
 use crate::codec::Reader;
 use crate::crypto::{self, Secret};
 use crate::error::{Error, ErrorKind};
@@ -22,6 +29,16 @@ use crate::host::ServerName;
 use crate::message;
 use crate::suite::NamedGroup;
 use crate::time::UnixTime;
+
+/// A random source that could not deliver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RandomFailure;
+
+/// A source of random bytes for a test connection.
+pub trait Random {
+    /// Fills `out` completely, or fails.
+    fn fill(&mut self, out: &mut [u8]) -> Result<(), RandomFailure>;
+}
 
 /// A replacement CertificateVerify check: (leaf certificate DER, scheme, signed
 /// content, signature).
@@ -46,6 +63,19 @@ pub struct Replay {
 }
 
 impl Client {
+    /// [`Client::new`] with the random bytes from `random`.
+    pub fn with_random(config: Config, random: &mut dyn Random) -> Result<Client, TlsError> {
+        Client::create(config, &mut |out: &mut [u8]| random.fill(out).is_ok())
+    }
+
+    /// [`Client::with_random`] with the certificate list and CertificateVerify checked
+    /// by `verify` instead of the trust anchors (`config.anchors` is unused).
+    pub fn with_test_verify(config: Config, random: &mut dyn Random, verify: TestVerify) -> Result<Client, TlsError> {
+        let mut client = Client::with_random(config, random)?;
+        client.set_auth(Auth::Test(verify));
+        Ok(client)
+    }
+
     /// Starts a connection that sends the recorded ClientHello.
     pub fn replay(r: Replay) -> Result<Client, TlsError> {
         let keys = r.keys.iter().map(|(g, k)| (*g, Secret::from_slice(k))).collect();

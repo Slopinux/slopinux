@@ -7,7 +7,7 @@ impl Client {
     // ---------------------------------------------------------------- receiving
 
     /// Processes every complete record in `incoming` while no application data waits
-    /// to be read.
+    /// to be read (after the end of the transport: every complete record).
     pub(super) fn process(&mut self) -> Result<(), TlsError> {
         let result = self.process_records();
         if self.incoming_start > 0 {
@@ -19,7 +19,7 @@ impl Client {
 
     pub(super) fn process_records(&mut self) -> Result<(), TlsError> {
         loop {
-            if self.error.is_some() || self.read_closed || self.plaintext_start < self.plaintext.len() {
+            if self.error.is_some() || self.read_closed || (self.plaintext_start < self.plaintext.len() && !self.eof) {
                 return Ok(());
             }
             let avail = &self.incoming[self.incoming_start..];
@@ -97,8 +97,17 @@ impl Client {
                         if !self.handshake_buf.is_empty() {
                             return Err(Reason::Unexpected("application data inside a handshake message").into());
                         }
+                        if data.is_empty() {
+                            // 5.1 allows empty records; they do not end a run of
+                            // post-handshake messages (T-7).
+                            self.empty_records += 1;
+                            if self.empty_records > MAX_EMPTY_RECORDS {
+                                return Err(Reason::TooManyEmptyRecords.into());
+                            }
+                            return Ok(());
+                        }
                         self.post_handshake_run = 0;
-                        self.plaintext.extend_from_slice(data);
+                        append_wiping(&mut self.plaintext, data);
                         Ok(())
                     }
                     content::CHANGE_CIPHER_SPEC => Err(Reason::Unexpected("protected change_cipher_spec").into()),

@@ -36,6 +36,23 @@ pub const MAX_LABEL: usize = 63;
 pub const MAX_HANDSHAKE_MESSAGE: usize = 1 + 3 + MAX_CHAIN * (3 + MAX_CERTIFICATE_LEN + 2);
 /// Encrypted output the connection queues before `write` stops taking data, in bytes.
 pub const MAX_PENDING_OUTPUT: usize = 4 * crate::record::MAX_RECORD;
+/// Pending output (bytes queued and not yet consumed) never exceeds this: `write`
+/// stops below [`MAX_PENDING_OUTPUT`] before its last record (at most one record more),
+/// and a KeyUpdate and up to two closing alerts are far smaller than another record.
+pub const MAX_OUTPUT: usize = MAX_PENDING_OUTPUT + 2 * crate::record::MAX_RECORD;
+/// The output buffer's allocation never exceeds this, whatever the pattern of
+/// `consume_output` calls: the sent prefix is dropped once it is at least half the
+/// buffer, so the buffer holds less than twice [`MAX_OUTPUT`], and a growing `Vec` at
+/// most doubles that.
+pub const MAX_OUTPUT_BUFFER: usize = 4 * MAX_OUTPUT;
 /// Post-handshake messages (NewSessionTicket, KeyUpdate) accepted in a row without
-/// application data in between (D-117 open question T-7).
+/// non-empty application data in between (D-117 open question T-7).
 pub const MAX_POST_HANDSHAKE_RUN: usize = 32;
+/// NewSessionTicket messages accepted per connection (D-117 T-7). The tickets are
+/// checked and dropped (no resumption); OpenSSL sends two after a handshake, other
+/// servers a few. More can only cost time.
+pub const MAX_TICKETS: usize = 16;
+/// Empty application data records accepted per connection (D-117 T-7). RFC 8446 5.1
+/// allows them; no TLS 1.3 server is known to send them routinely, and each one costs
+/// a decryption while delivering nothing.
+pub const MAX_EMPTY_RECORDS: usize = 64;

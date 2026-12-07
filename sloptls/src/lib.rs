@@ -6,7 +6,7 @@
 //! in the package manager (part 5) builds on it.
 //!
 //! The TLS client ([`client`]): [`Client::new`] with a [`Config`] (host name, trust
-//! anchors, time) and a [`Random`] source; then [`Client::receive`],
+//! anchors, time; the random bytes come from the kernel); then [`Client::receive`],
 //! [`Client::output`]/[`Client::consume_output`], [`Client::read`], [`Client::write`],
 //! [`Client::close`], [`Client::receive_eof`]; failures are [`TlsError`]s.
 //!
@@ -57,7 +57,7 @@ pub mod verify;
 
 pub use alert::{AlertDescription, Reason, TlsError};
 pub use anchors::{AnchorError, AnchorErrorKind, TrustAnchors};
-pub use client::{Client, Config, Negotiated, Random, RandomFailure, Status, SystemRandom};
+pub use client::{Client, Config, Negotiated, Status};
 pub use cert::Certificate;
 pub use error::{Alert, Error, ErrorKind, Position};
 pub use host::ServerName;

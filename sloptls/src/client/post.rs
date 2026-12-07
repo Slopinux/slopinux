@@ -18,6 +18,10 @@ impl Client {
         let list = message::new_session_ticket(body)?;
         extension::parse(list, Message::NewSessionTicket, &self.offer.extensions)?;
         // No resumption (owners' decision): the ticket is checked and dropped.
+        self.tickets += 1;
+        if self.tickets > MAX_TICKETS {
+            return Err(Reason::TooManyPostHandshakeMessages.into());
+        }
         self.count_post_handshake()
     }
 
@@ -59,5 +63,18 @@ impl Client {
     #[cfg(sloptls_test_hooks)]
     pub fn read_protection(&mut self) -> Option<&mut Protection> {
         self.read.as_mut()
+    }
+
+    /// The allocated sizes of the connection's buffers, by name (memory bound tests;
+    /// test builds only).
+    #[cfg(sloptls_test_hooks)]
+    pub fn buffer_capacities(&self) -> [(&'static str, usize); 5] {
+        [
+            ("output", self.output.capacity()),
+            ("incoming", self.incoming.capacity()),
+            ("record", self.record.capacity()),
+            ("handshake", self.handshake_buf.capacity()),
+            ("plaintext", self.plaintext.capacity()),
+        ]
     }
 }

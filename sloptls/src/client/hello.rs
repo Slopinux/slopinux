@@ -30,9 +30,7 @@ impl Client {
         if u16::from(versions[0]) << 8 | u16::from(versions[1]) != message::TLS13 {
             return Err(Reason::Illegal("selected version").into());
         }
-        if sh.legacy_version <= 0x0300 {
-            return Err(Reason::OldVersion.into());
-        }
+        // 4.2.1: with supported_versions present, legacy_version is ignored.
         if sh.session_id != self.offer.session_id.as_slice() {
             return Err(Reason::Illegal("legacy_session_id_echo").into());
         }

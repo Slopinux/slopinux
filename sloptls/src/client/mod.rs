@@ -4,9 +4,10 @@
 //! received ([`Client::receive`], [`Client::receive_eof`]), sends what
 //! [`Client::output`] holds and reports how much went out ([`Client::consume_output`]),
 //! reads decrypted application data with [`Client::read`] and hands data to encrypt to
-//! [`Client::write`]. The time for certificate validation and the random source are
-//! given when the connection is created. This makes every byte of a handshake
-//! reproducible in tests and lets a non-blocking caller drive many connections.
+//! [`Client::write`]. The time for certificate validation is given when the connection
+//! is created; the random bytes always come from the kernel (`slop_getrandom`). A
+//! non-blocking caller can drive many connections. (Only the test build,
+//! `--cfg sloptls_test_hooks`, can inject random bytes, to make handshakes reproducible.)
 //!
 //! States (each received handshake message must be the one the state expects; any
 //! other is a fatal unexpected_message):
@@ -24,6 +25,7 @@
 //!                      application keys --> Connected
 //! Connected         -- application data, NewSessionTicket (ignored), KeyUpdate
 //! any               -- error --> Failed (one fatal alert queued, secrets dropped)
+//! before Connected  -- close() --> Failed (user_canceled and close_notify queued)
 //! ```
 //!
 //! Limits and the open questions behind them are in `docs/SLOPTLS.md` and D-117.
@@ -39,7 +41,7 @@ use crate::error::{Error, Position};
 use crate::extension::{self, Message, TypeSet};
 use crate::host::ServerName;
 use crate::keyschedule;
-use crate::limits::{MAX_CHAIN, MAX_HANDSHAKE_MESSAGE, MAX_PENDING_OUTPUT, MAX_POST_HANDSHAKE_RUN};
+use crate::limits::{MAX_CHAIN, MAX_EMPTY_RECORDS, MAX_HANDSHAKE_MESSAGE, MAX_PENDING_OUTPUT, MAX_POST_HANDSHAKE_RUN, MAX_TICKETS};
 use crate::message::{self, kind, ClientHelloContent};
 use crate::path::verify_server;
 use crate::record::{content, Protection, RecordError, HEADER_LEN, MAX_CIPHERTEXT, MAX_PLAINTEXT, MAX_RECORD};
@@ -55,26 +57,6 @@ mod records;
 
 /// The application protocol offered with ALPN (owners' decision of 2026-12-07).
 pub const ALPN_HTTP11: &[u8] = b"http/1.1";
-
-/// A random source that could not deliver; the value is an errno where one exists.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RandomFailure(pub i32);
-
-/// A source of random bytes. [`SystemRandom`] is the kernel's; tests inject fixed
-/// bytes to replay recorded handshakes.
-pub trait Random {
-    /// Fills `out` completely, or fails.
-    fn fill(&mut self, out: &mut [u8]) -> Result<(), RandomFailure>;
-}
-
-/// getrandom(2) through slopcrypto (`slop_getrandom`).
-pub struct SystemRandom;
-
-impl Random for SystemRandom {
-    fn fill(&mut self, out: &mut [u8]) -> Result<(), RandomFailure> {
-        crypto::getrandom(out).map_err(RandomFailure)
-    }
-}
 
 /// What a connection needs from its caller.
 pub struct Config {
@@ -196,7 +178,19 @@ pub struct Client {
     read_closed: bool,
     write_closed: bool,
     error: Option<TlsError>,
+    /// The alert actually queued when the connection failed ([`Client::alert_sent`]).
+    alert_sent: Option<AlertDescription>,
+    /// The transport ended ([`Client::receive_eof`]).
+    eof: bool,
+    /// Application data bytes delivered by [`Client::read`].
+    delivered: u64,
+    /// Post-handshake messages since the last non-empty application data record.
     post_handshake_run: usize,
+    /// NewSessionTicket messages and empty application data records so far.
+    tickets: usize,
+    empty_records: usize,
+    /// The server asked for a KeyUpdate; one is sent before the next application data
+    /// (RFC 8446 4.6.3: several requests while silent are answered once).
     key_update_due: bool,
     /// Derived values by name (`Client::log`), for the RFC 8448 trace tests.
     #[cfg(sloptls_test_hooks)]
@@ -233,20 +227,49 @@ fn crypto_failure<T>(_: T) -> TlsError {
     TlsError::Fatal(Reason::Crypto)
 }
 
+/// Grows `v` (if needed) by moving its content to a new allocation and wiping the old
+/// one, then appends `data`: decrypted data never stays behind in freed memory.
+pub(crate) fn append_wiping(v: &mut Vec<u8>, data: &[u8]) {
+    if v.capacity() - v.len() < data.len() {
+        let mut bigger = Vec::with_capacity((v.len() + data.len()).max(2 * v.capacity()));
+        bigger.extend_from_slice(v);
+        wipe_all(v);
+        *v = bigger;
+    }
+    v.extend_from_slice(data);
+}
+
+/// Wipes the whole allocation of `v` (its spare capacity too) and empties it.
+pub(crate) fn wipe_all(v: &mut Vec<u8>) {
+    let capacity = v.capacity();
+    v.resize(capacity, 0);
+    crypto::wipe(v);
+    v.clear();
+}
+
 impl Client {
     /// Starts a connection: draws the client random and the key-exchange private keys
-    /// from `random` and queues the first ClientHello in [`Client::output`].
-    pub fn new(config: Config, random: &mut dyn Random) -> Result<Client, TlsError> {
+    /// from the kernel (getrandom(2) through `slop_getrandom`) and queues the first
+    /// ClientHello in [`Client::output`]. [`TlsError::Random`] if the kernel's random
+    /// source fails.
+    pub fn new(config: Config) -> Result<Client, TlsError> {
+        Client::create(config, &mut |out: &mut [u8]| crypto::getrandom(out).is_ok())
+    }
+
+    /// [`Client::new`] with the random bytes from `fill` (false: the source failed).
+    /// Only the test build passes anything but the kernel's source (`hooks.rs`).
+    pub(crate) fn create(config: Config, fill: &mut dyn FnMut(&mut [u8]) -> bool) -> Result<Client, TlsError> {
+        let mut draw = |out: &mut [u8]| if fill(out) { Ok(()) } else { Err(TlsError::Random) };
         let mut client_random = [0u8; 32];
-        random.fill(&mut client_random).map_err(|_| TlsError::Random)?;
+        draw(&mut client_random)?;
         let mut x25519 = Secret::<32>::zero();
-        random.fill(&mut x25519.0).map_err(|_| TlsError::Random)?;
+        draw(&mut x25519.0)?;
         // P-256 private key by rejection sampling (FIPS 186-5 A.2.2): a draw outside
         // [1, n - 1] has probability below 2^-32.
         let mut p256 = Secret::<32>::zero();
         let mut tries = 0;
         loop {
-            random.fill(&mut p256.0).map_err(|_| TlsError::Random)?;
+            draw(&mut p256.0)?;
             if p256_private_in_range(&p256.0) {
                 break;
             }
@@ -319,11 +342,21 @@ impl Client {
             read_closed: false,
             write_closed: false,
             error: None,
+            alert_sent: None,
+            eof: false,
+            delivered: 0,
             post_handshake_run: 0,
+            tickets: 0,
+            empty_records: 0,
             key_update_due: false,
             #[cfg(sloptls_test_hooks)]
             log: Vec::new(),
         }
+    }
+
+    #[cfg(sloptls_test_hooks)]
+    pub(crate) fn set_auth(&mut self, auth: Auth) {
+        self.auth = auth;
     }
 
     #[cfg(sloptls_test_hooks)]
@@ -333,4 +366,15 @@ impl Client {
 
     #[cfg(not(sloptls_test_hooks))]
     fn note(&mut self, _label: &'static str, _value: &[u8]) {}
+}
+
+/// Unread application data, the handshake reassembly buffer and the record scratch
+/// buffer are wiped when the connection is dropped (the secrets wipe themselves,
+/// [`Secret`]). Application data stays readable until then, also after a failure.
+impl Drop for Client {
+    fn drop(&mut self) {
+        wipe_all(&mut self.plaintext);
+        wipe_all(&mut self.handshake_buf);
+        wipe_all(&mut self.record);
+    }
 }

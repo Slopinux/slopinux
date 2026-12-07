@@ -2,10 +2,12 @@
 //!
 //! Every failure the client detects ends the connection with one fatal alert, chosen
 //! as RFC 8446 prescribes for that failure (the [`Reason`] of a [`TlsError::Fatal`]
-//! names the failure; [`Reason::alert`] is the description sent). Certificate failures
-//! keep part 3's [`crate::Error`] and send its alert. A fatal alert from the server,
-//! a transport that ends without close_notify, and misuse of a closed connection are
-//! the other outcomes.
+//! names the failure; [`Reason::alert`] is the description). Certificate failures
+//! keep part 3's [`crate::Error`] and its alert. A fatal alert from the server, a
+//! transport that ends without close_notify, the caller abandoning the handshake, and
+//! misuse of a closed connection are the other outcomes. [`TlsError::alert`] is the
+//! alert a failure calls for; whether it was actually queued (it is not when this side
+//! had already sent close_notify, for example) is `Client::alert_sent`.
 
 use crate::error::{Alert, Error};
 
@@ -126,9 +128,12 @@ pub enum Reason {
     NoApplicationProtocol,
     /// A handshake message over the size limit of [`crate::limits`] (illegal_parameter).
     MessageTooLarge,
-    /// More post-handshake messages in a row than [`crate::limits`] allows
-    /// (unexpected_message).
+    /// More post-handshake messages in a row, or more NewSessionTickets in all, than
+    /// [`crate::limits`] allows (unexpected_message).
     TooManyPostHandshakeMessages,
+    /// More empty application data records than [`crate::limits`] allows
+    /// (unexpected_message).
+    TooManyEmptyRecords,
     /// The sending key reached its usage limit (RFC 8446 5.5) or a sequence number
     /// would wrap (5.3) (internal_error: the connection cannot continue).
     KeyExhausted,
@@ -145,7 +150,7 @@ impl Reason {
         use AlertDescription as A;
         match self {
             Reason::Decode(_) => A::DecodeError,
-            Reason::Unexpected(_) | Reason::TooManyPostHandshakeMessages => A::UnexpectedMessage,
+            Reason::Unexpected(_) | Reason::TooManyPostHandshakeMessages | Reason::TooManyEmptyRecords => A::UnexpectedMessage,
             Reason::BadRecordMac => A::BadRecordMac,
             Reason::RecordOverflow => A::RecordOverflow,
             Reason::Illegal(_) | Reason::Downgrade | Reason::MessageTooLarge => A::IllegalParameter,
@@ -175,6 +180,7 @@ impl Reason {
             Reason::NoApplicationProtocol => "the server did not agree to http/1.1 (ALPN)",
             Reason::MessageTooLarge => "a handshake message from the server is too large",
             Reason::TooManyPostHandshakeMessages => "the server sent too many post-handshake messages",
+            Reason::TooManyEmptyRecords => "the server sent too many empty records",
             Reason::KeyExhausted => "the connection's key usage limit was reached",
             Reason::Crypto => "internal error in the crypto library",
             Reason::ClosedDuringHandshake => "the server closed the connection during the handshake",
@@ -185,17 +191,21 @@ impl Reason {
 /// How a connection failed or why an operation is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TlsError {
-    /// The client found a protocol error and sent `reason.alert()`.
+    /// The client found a protocol error; it calls for `reason.alert()`.
     Fatal(Reason),
     /// The server's certificate, its CertificateVerify, or the certificate key was
-    /// refused (part 3); the client sent `error.alert()`.
+    /// refused (part 3); it calls for `error.alert()`.
     Certificate(Error),
     /// The server sent this alert description (every alert but close_notify is fatal,
-    /// RFC 8446 6); nothing was sent back.
+    /// RFC 8446 6); nothing is sent back.
     PeerAlert(u8),
-    /// The transport ended before the server's close_notify (possible truncation);
-    /// nothing was sent.
+    /// The transport ended before the server's close_notify, after every buffered
+    /// record was processed (possible truncation; D-117 T-8); nothing is sent. The
+    /// application data received before stays readable.
     Truncated,
+    /// The caller closed the connection before the handshake finished; user_canceled
+    /// and close_notify were queued (RFC 8446 6.1).
+    Canceled,
     /// The operation is not possible in this state: writing before the handshake is
     /// complete or after either side closed. Nothing was sent; the connection is not
     /// failed by it.
@@ -205,11 +215,14 @@ pub enum TlsError {
 }
 
 impl TlsError {
-    /// The alert this client sent for the failure, if any.
-    pub fn alert_sent(&self) -> Option<AlertDescription> {
+    /// The alert this failure calls for, if any (user_canceled for [`TlsError::Canceled`],
+    /// which is followed by close_notify). Whether the connection actually queued it
+    /// is `Client::alert_sent`.
+    pub fn alert(&self) -> Option<AlertDescription> {
         match self {
             TlsError::Fatal(r) => Some(r.alert()),
             TlsError::Certificate(e) => Some(e.alert().into()),
+            TlsError::Canceled => Some(AlertDescription::UserCanceled),
             _ => None,
         }
     }
@@ -222,6 +235,7 @@ impl TlsError {
             TlsError::PeerAlert(70) => "the server refused the protocol version (it does not support TLS 1.3; only TLS 1.3 is accepted)",
             TlsError::PeerAlert(_) => "the server sent a fatal alert",
             TlsError::Truncated => "the connection ended without a TLS close_notify (data may be truncated)",
+            TlsError::Canceled => "the TLS handshake was canceled",
             TlsError::NotReady => "the TLS connection is not ready for this operation",
             TlsError::Random => "the system random source failed",
         }

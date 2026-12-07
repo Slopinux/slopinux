@@ -17,9 +17,19 @@ impl Client {
         }
     }
 
-    /// Why the connection failed, if it did.
+    /// Why the connection failed, if it did. Application data authenticated before the
+    /// failure stays readable with [`Client::read`].
     pub fn error(&self) -> Option<TlsError> {
         self.error
+    }
+
+    /// The alert this side queued when the connection failed: the alert the failure
+    /// calls for ([`TlsError::alert`]; user_canceled, followed by close_notify, for
+    /// [`TlsError::Canceled`]), or `None` when none was queued: the server sent a fatal
+    /// alert, the transport ended, this side had already sent close_notify, or the
+    /// sending key could not seal another record.
+    pub fn alert_sent(&self) -> Option<AlertDescription> {
+        self.alert_sent
     }
 
     /// Whether the server sent close_notify (no more application data will come).
@@ -30,6 +40,12 @@ impl Client {
     /// Whether this side sent close_notify (or a fatal alert).
     pub fn is_write_closed(&self) -> bool {
         self.write_closed || self.error.is_some()
+    }
+
+    /// Application data bytes [`Client::read`] has delivered so far (with
+    /// [`TlsError::Truncated`]: how much arrived before the transport ended).
+    pub fn delivered(&self) -> u64 {
+        self.delivered
     }
 
     /// The handshake's parameters, once it is complete.
@@ -48,27 +64,39 @@ impl Client {
 
     /// Bytes to send to the server, in order. After a failure this still holds the
     /// fatal alert (and anything queued before it), which should be sent before the
-    /// transport is closed.
+    /// transport is closed. Never more than [`crate::limits::MAX_OUTPUT`] bytes.
     pub fn output(&self) -> &[u8] {
         &self.output[self.output_start..]
     }
 
-    /// Reports that the first `n` bytes of [`Client::output`] were sent.
+    /// Reports that the first `n` bytes of [`Client::output`] were sent. The sent
+    /// prefix is dropped once it is at least half the buffer, so the buffer stays under
+    /// twice the pending bytes ([`crate::limits::MAX_OUTPUT_BUFFER`]) whatever the
+    /// pattern of calls, and the copying is at most the bytes sent.
     pub fn consume_output(&mut self, n: usize) {
         self.output_start += n.min(self.output.len() - self.output_start);
         if self.output_start == self.output.len() {
             self.output.clear();
             self.output_start = 0;
+        } else if self.output_start >= self.output.len() / 2 {
+            self.output.drain(..self.output_start);
+            self.output_start = 0;
         }
     }
 
-    /// Feeds bytes received from the server. Returns how many were taken: fewer than
-    /// `data.len()` only while decrypted application data waits to be read (one record
-    /// is buffered at most); read it with [`Client::read`] and pass the rest again.
-    /// Bytes after the server's close_notify are taken and ignored (RFC 8446 6.1).
+    /// Feeds bytes received from the server; returns how many were taken. At most one
+    /// record's worth of input ([`MAX_RECORD`] bytes) waits undecrypted, and records
+    /// are decrypted only while no decrypted application data waits to be read. So
+    /// fewer than `data.len()` bytes are taken only when unread data blocks the next
+    /// record and that buffer is full: read with [`Client::read`], then pass the rest
+    /// again. Bytes after the server's close_notify are taken and ignored (RFC 8446
+    /// 6.1). [`TlsError::NotReady`] after [`Client::receive_eof`].
     pub fn receive(&mut self, data: &[u8]) -> Result<usize, TlsError> {
         if let Some(e) = self.error {
             return Err(e);
+        }
+        if self.eof {
+            return Err(TlsError::NotReady);
         }
         let mut used = 0;
         while !self.read_closed {
@@ -85,41 +113,49 @@ impl Client {
         if self.read_closed {
             used = data.len();
         }
-        self.flush_key_update()?;
         Ok(used)
     }
 
-    /// Copies decrypted application data into `out`. `Ok(0)` means none is available
-    /// now; [`Client::is_read_closed`] tells whether more can come.
+    /// Copies decrypted application data into `out`. Data from records authenticated
+    /// before a failure or the end of the transport is delivered first; then `Ok(0)`
+    /// means none is available now ([`Client::is_read_closed`]: the server closed with
+    /// close_notify and none will come), and a failed connection returns its error
+    /// ([`TlsError::Truncated`] when the transport ended without close_notify). Nothing
+    /// from a record at or after a failure is ever delivered.
     pub fn read(&mut self, out: &mut [u8]) -> Result<usize, TlsError> {
-        if let Some(e) = self.error {
-            return Err(e);
-        }
-        if self.plaintext_start == self.plaintext.len() {
-            self.process()?;
+        if self.plaintext_start == self.plaintext.len() && self.error.is_none() {
+            // A failure is kept in `error` and reported once the data before it is read.
+            let _ = self.process();
         }
         let available = &self.plaintext[self.plaintext_start..];
+        if available.is_empty() {
+            return match self.error {
+                Some(e) => Err(e),
+                None => Ok(0),
+            };
+        }
         let n = available.len().min(out.len());
         out[..n].copy_from_slice(&available[..n]);
         self.plaintext_start += n;
+        self.delivered += n as u64;
         if self.plaintext_start == self.plaintext.len() {
             crypto::wipe(&mut self.plaintext);
             self.plaintext.clear();
             self.plaintext_start = 0;
         }
-        self.flush_key_update()?;
         Ok(n)
     }
 
     /// Encrypts application data into [`Client::output`] in records of at most 2^14
     /// bytes. Returns how much was taken: less than `data.len()` when the output holds
     /// [`MAX_PENDING_OUTPUT`] bytes or more (send them first). Only after the
-    /// handshake, and before either side closed.
+    /// handshake, and before either side closed. A KeyUpdate the server asked for is
+    /// sent first (RFC 8446 4.6.3).
     pub fn write(&mut self, data: &[u8]) -> Result<usize, TlsError> {
         if let Some(e) = self.error {
             return Err(e);
         }
-        if self.state != State::Connected || self.write_closed || self.read_closed {
+        if self.state != State::Connected || self.write_closed || self.read_closed || self.eof {
             return Err(TlsError::NotReady);
         }
         self.flush_key_update()?;
@@ -138,10 +174,17 @@ impl Client {
         Ok(n)
     }
 
-    /// Queues close_notify (RFC 8446 6.1): nothing more will be written. Receiving
-    /// continues until the server's close_notify.
+    /// Ends this side of the connection. After the handshake: queues close_notify
+    /// (RFC 8446 6.1); nothing more is written, and receiving continues until the
+    /// server's close_notify. Before the handshake is complete: abandons it; queues
+    /// user_canceled followed by close_notify (6.1), and the connection fails with
+    /// [`TlsError::Canceled`]: it never becomes Connected and sends nothing more.
     pub fn close(&mut self) {
         if self.error.is_some() || self.write_closed {
+            return;
+        }
+        if self.state != State::Connected {
+            self.abort(TlsError::Canceled);
             return;
         }
         // A failure to seal (an exhausted key) leaves nothing more to send anyway.
@@ -149,9 +192,23 @@ impl Client {
         self.write_closed = true;
     }
 
-    /// Reports that the transport delivered its last byte. Before the server's
-    /// close_notify this is [`TlsError::Truncated`] (D-117 open question T-8).
+    /// Reports that the transport delivered its last byte; call it only after every
+    /// received byte was taken by [`Client::receive`]. Every complete record still
+    /// buffered is processed first, also those behind unread application data (at
+    /// most [`MAX_RECORD`] bytes of them). Then: `Ok(())` if the server had sent
+    /// close_notify; otherwise the connection fails with [`TlsError::Truncated`]
+    /// (D-117 T-8), or with the error a buffered record caused. Either way the
+    /// application data received before stays readable with [`Client::read`], and
+    /// [`Client::delivered`] tells how much was read.
     pub fn receive_eof(&mut self) -> Result<(), TlsError> {
+        if let Some(e) = self.error {
+            return Err(e);
+        }
+        self.eof = true;
+        if !self.read_closed {
+            // Processing does not wait for unread data after the end of the transport.
+            let _ = self.process();
+        }
         if let Some(e) = self.error {
             return Err(e);
         }
@@ -163,15 +220,20 @@ impl Client {
 
     // ---------------------------------------------------------------- failure
 
-    /// Ends the connection: queues the fatal alert the error calls for (RFC 8446 6.2),
-    /// drops every secret and buffered plaintext, and remembers the error.
+    /// Ends the connection: queues the alert the error calls for (RFC 8446 6.2; for
+    /// [`TlsError::Canceled`] user_canceled and close_notify, 6.1) unless this side
+    /// already closed, drops every secret and all buffered input, and remembers the
+    /// error. Application data already decrypted stays readable.
     pub(super) fn abort(&mut self, error: TlsError) -> TlsError {
         if let Some(e) = self.error {
             return e;
         }
-        if let Some(alert) = error.alert_sent() {
-            if !self.write_closed {
-                let _ = self.send_alert(alert);
+        if let Some(alert) = error.alert() {
+            if !self.write_closed && self.send_alert(alert).is_ok() {
+                self.alert_sent = Some(alert);
+                if error == TlsError::Canceled {
+                    let _ = self.send_alert(AlertDescription::CloseNotify);
+                }
             }
         }
         self.error = Some(error);
@@ -184,18 +246,17 @@ impl Client {
         self.client_ap = None;
         self.server_ap = None;
         self.keys.clear();
-        crypto::wipe(&mut self.plaintext);
-        self.plaintext.clear();
-        self.plaintext_start = 0;
+        self.key_update_due = false;
         self.incoming.clear();
         self.incoming_start = 0;
-        self.handshake_buf.clear();
+        wipe_all(&mut self.handshake_buf);
         error
     }
 
     pub(super) fn send_alert(&mut self, alert: AlertDescription) -> Result<(), TlsError> {
-        // close_notify is a warning-level closure alert; every error alert is fatal (6).
-        let level = if alert == AlertDescription::CloseNotify { 1 } else { 2 };
+        // The closure alerts (close_notify, user_canceled) are warnings; every error
+        // alert is fatal (6, 6.1, 6.2).
+        let level = if matches!(alert, AlertDescription::CloseNotify | AlertDescription::UserCanceled) { 1 } else { 2 };
         let body = [level, alert.code()];
         if self.write.is_some() {
             self.seal(content::ALERT, &body)
@@ -274,8 +335,9 @@ impl Client {
         Ok(())
     }
 
-    /// Sends the KeyUpdate a server's update_requested calls for (4.6.3), before any
-    /// further application data, and moves to the next client traffic secret.
+    /// Sends the KeyUpdate a server's update_requested calls for (4.6.3), before the
+    /// next application data, and moves to the next client traffic secret. Called by
+    /// `write` only: requests that arrive while this side is silent are answered once.
     pub(super) fn flush_key_update(&mut self) -> Result<(), TlsError> {
         if !self.key_update_due || self.error.is_some() || self.write_closed {
             return Ok(());
