@@ -178,7 +178,7 @@ fn content_range_oracle(text: &str) -> Option<ContentRange> {
     let (range, complete) = rest.split_once('/')?;
     if range == "*" {
         let c = big(complete)?;
-        return (c < LIMIT).then(|| ContentRange::Unsatisfied { complete: c as u64 });
+        return (c < LIMIT).then_some(ContentRange::Unsatisfied { complete: c as u64 });
     }
     let (first, last) = range.split_once('-')?;
     let (first, last) = (big(first)?, big(last)?);
