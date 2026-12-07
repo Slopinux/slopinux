@@ -4100,6 +4100,21 @@ one and mark the old one `Superseded by D-NNN`.
     an earlier update accepted new roots and then failed; storing it means such a
     failure (or an expired final root) cannot make a later update miss a removal.
     A key removed and re-added within one walk is therefore no removal.
+  - *Child references (TUF 5.4.3.2, 5.5.5; PR #109 review, 2026-12-07):* a new
+    timestamp's snapshot reference and a new snapshot's targets reference must not go
+    backward from the reference the trusted parent names, from the stored child or
+    from the child's floor; backward is a lower version or the same version naming
+    another file (length or SHA-256 differs). The first implementation compared only
+    with the downloaded child's version: after an update kept timestamp 2 (naming
+    snapshot 2) but snapshot 2 never arrived, a newer timestamp naming snapshot 1
+    again was accepted, so an attacker who can interrupt one refresh could move the
+    reference back; the same for targets. The trusted parent counts even if expired
+    (TUF uses the trusted file for this check whatever its expiry). The references
+    live in the stored files, so the state format is unchanged. A stored file
+    dropped after a root change takes its reference with it (as TUF, which would no
+    longer load that file), while the floors stay; the recovery reset (key removal)
+    forgets files and floors alike, as TUF 5.3.11 deletes the trusted timestamp and
+    snapshot.
   - *Equal timestamp version (TUF 5.4.3):* a timestamp with the trusted version is no
     change: the new file is discarded and the trusted one is used (its expiry still
     applies, so an expired trusted timestamp cannot be refreshed under the same

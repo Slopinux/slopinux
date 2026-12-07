@@ -985,6 +985,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   sloplibc's first-fit allocator slows down as long-lived blocks accumulate, and a
   cache over all scenarios made the run superlinear (2,000 inputs: 1,114 s before,
   19 s after, same results).
+  Child references (PR #109 review, TUF 5.4.3.2/5.5.5) have named cases for an
+  update interrupted after accepting a timestamp or a snapshot (child missing,
+  unreadable, failing its hash, failing its signature threshold), the state saved
+  and reloaded, then a replay naming the older snapshot or targets (refused); a
+  newer reference (accepted); the same reference again (accepted, child fetched
+  again); the same version naming another file (refused); an expired retained
+  parent (still refuses); a root adding a timestamp key (still refuses) or removing
+  it (recovery reset, accepted). The multi-update fuzz oracle models the rule from
+  the specification over the scenario parameters, releases reuse files of any
+  earlier release, and an interruption is injected after the timestamp or snapshot
+  step in one update of three; that oracle failed the unfixed library at scenario
+  1,314.
   The architecture rule (PR #109 re-review) has named cases for both orders of
   `any` against a concrete architecture, `any` twice, the first and third of three
   entries overlapping, `any` with others inside one entry, an architecture twice in
