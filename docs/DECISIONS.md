@@ -4059,9 +4059,13 @@ one and mark the old one `Superseded by D-NNN`.
   public keys in lowercase hex and are their own identifiers. Documents carry
   `type`, `spec` 1, the repository name, `version`, `issued` and `expires` (integer
   Unix seconds); snapshot and timestamp references fix version, length and SHA-256;
-  targets entries carry kind, name, version, architectures, location (relative path
-  or HTTP(S) URL), length, SHA-256, publisher keys and the dependency, provides and
-  conflicts arrays. Unknown fields are errors. Signatures are embedded rather than in
+  targets entries carry kind, name, version, description (added by D-114),
+  architectures, location (relative path or HTTP(S) URL), length, SHA-256, publisher
+  keys and the dependency, provides and conflicts arrays. Unknown fields are errors.
+  `spec` stays 1 after D-114 added the required `description`: no repository in
+  this format had been published, so no reader has to tell the two apart; package
+  entries of the earlier PR #109 form (without `description`) are now refused as
+  `malformed:targets`. Signatures are embedded rather than in
   a `signatures/` directory so a file can never be paired with another version's
   signatures; SPAM.md maps the §11 suggested names onto this layout. A reader counts
   each listed key once however many signatures it carries; only the signing tools
@@ -5000,7 +5004,8 @@ one and mark the old one `Superseded by D-NNN`.
     names any more are retained, like old generations, until cleanup (#12); an
     update that changes nothing writes no new state.
   - *List format 1:* `{"format":1,"repositories":[{"name","url","root_sha256",
-    "state","checked","result"}]}`, exact fields, at most 16 repositories and 64 KiB;
+    "state","state_sha256","checked","result"}]}` (`state_sha256` since review round
+    1), exact fields, at most 16 repositories and 64 KiB;
     `result` is `ok` or a stable code of the error that ended the last update
     (`expired:timestamp`, `transport:root:not-found`, …), which reads back to the
     same error. Why: the code lets selection report the real reason and keeps the
@@ -5106,6 +5111,96 @@ one and mark the old one `Superseded by D-NNN`.
      or from a package already among the install's candidates, otherwise the
      install fails `dependency` (implemented); (b) also look providers up in the
      repositories (a rule for which repository wins would be needed).
+- **Review round 1 (PR #124, 2026-12-07; independent review relayed by the managing
+  agent; implementation choices, the owner's decisions unchanged):**
+  1. *First repository wins against `provides`.* Discovery assigned each name to its
+     first repository, but the resolver could then satisfy a requirement with a
+     capability (`provides`) of a package from a later repository (reproduced:
+     A lists `libgreet 1.0.0` and `hello` requiring `libgreet;libfoo`, B lists
+     `libfoo 9.0.0` providing `libgreet@9.0.0`; `install hello` installed no
+     `libgreet`). Now discovery returns the names a repository lists as packages
+     (`claimed`), and `resolver::solve_claimed` satisfies a requirement on a claimed
+     name, made by a package that is not a retained installed record, only with a
+     package of that very name (the winning repository's, or an installed one);
+     a capability of another package never stands in for it. Discovery skips a
+     lookup only when an installed package *of that name* satisfies the
+     requirement, so an installed provider no longer hides the name: the winning
+     repository's package is installed beside it, and an unavailable winner fails
+     the install (open question A, implemented as (a)). Requested names were
+     already exact; capabilities no repository lists as a package keep open
+     question 9's rule; local installs (`--with`, archives) keep the plain rule.
+  2. *`repo remove` then `repo add` forgets rollback protection.* The new
+     repository starts from the root file the hash names, with no version floors,
+     so whoever controls the repository directory can then serve any older release
+     whose metadata has not expired (expiry still bounds it). This is today's
+     behaviour, pinned by a test as open question B; `repo remove` and the
+     damaged-state message now say so, and "remove and add again" is documented
+     with that cost.
+  3. *A missing, foreign or replaced state file.* It is now a damaged repository:
+     `repo list` shows it (`status: damaged`, reason `state`, the message naming the
+     file and what re-adding costs); like a never-updated repository it blocks every
+     name after it (`unavailable`, D-091 decision 14); `search` skips it; `repo
+     update` updates the others and reports it (exit 1); `repo remove` works; `check`
+     fails `invalid` naming it. A state file must be a single-link regular file of
+     the scope's owner and file mode, read without following symbolic links. A
+     symbolic link or a socket in the cache is refused as `untrusted` and left in
+     place, like a tampered cached file. A `.tmp-` entry that is not a plain file of
+     the scope's owner is reported (`modified`) and never removed. No Rust debug text
+     of an internal error reaches the user any more: system errors are described
+     (`fs::errno_text`), archive errors too (`package::Error::text`).
+  4. *One candidate bound.* Installed versions and repository entries together are
+     at most 512 for one install (the resolver's bound), with one message; before,
+     installed versions were not counted and the resolver's terse message appeared.
+  5. *Binding of the list to its states (suspicion a).* Each list entry records
+     `state_sha256`, the SHA-256 of its state file, checked on every load, so another
+     or an older state put under the name is refused as damaged. The list's
+     `root_sha256` cannot be checked after `repo add`: it names the first trusted
+     root, which later rotations legitimately replace. Neither binding protects
+     against someone who can write the state directory (the scope's own user, or
+     root): they can rewrite the list too; it protects against mix-ups and stale
+     copies.
+  6. *Terminal-safe output.* Repository and package text may contain format
+     characters (bidirectional overrides, zero-width characters, the byte-order
+     mark) and line or paragraph separators that the metadata rules accept. The
+     signed format is unchanged; every human-readable line SPAM prints now writes
+     each control character (Cc), format character (Cf) and line or paragraph
+     separator (Zl, Zp) as `\u{X}`, and `--json` output writes them as JSON `\uXXXX`
+     escapes (`display.rs`, `json::to_string_terminal`). Backslashes are not escaped.
+  7. *Lockless readers and retired states (suspicion d).* `repo list`, `search` and
+     `info` read the list again (up to three times) when a state it names is missing,
+     so a later cleanup (#12) that deletes states no list names, under the lock and
+     after its list commit, never shows them a damaged repository.
+  8. *Measured (suspicions b, c):* loading trusted metadata is quadratic in the number
+     of targets entries because sloplibc's first-fit allocator walks every block,
+     allocated or free, on each `malloc` and each `free` (`sloplibc/src/stdlib.c`);
+     under Rosetta in the dev container a query took 1.3 s with 500 entries, 5 s with
+     1,000 and 19 s with 2,000, so the format's bound of 16,384 entries would take
+     about 20 minutes. Not changed here (the allocator is another component; SPAM
+     cannot avoid one allocation per entry field); recorded as a known issue and a
+     task. `spam check` hashes every cached archive: 20.5 MB in 0.1 s, linear.
+  9. *Smaller fixes:* `check` reports removed interrupted writes in its own JSON
+     field `removed` and human line; comments cite the right open questions; the
+     test fixture lost a needless borrow inside `format!`.
+- **Further open questions awaiting the owner (review round 1):**
+  - A. (For confirmation; implemented as (a), which decision 7 requires.) May a
+    capability (`provides`) from one repository satisfy a requirement on a name an
+    earlier repository lists as a package? (a) No: only that repository's package of
+    that name; (b) yes. Sub-case: an already *installed* package that provides the
+    name: (a) does not satisfy a requirement on a name a repository lists as a
+    package (implemented: the repository's package is installed beside it, and an
+    unavailable winning repository fails the install); (b) satisfies it, as
+    installed packages satisfy requirements elsewhere. Reproduction in
+    `scripts/tests/spam-repo-rules-test.py` (`provides_rule`).
+  - B. `repo add` of a previously removed name: (a) starts fresh, rollback floors
+    reset, documented (implemented); (b) reuses the retained floors when the name and
+    root hash match; (c) refused unless an explicit flag says to forget the old
+    state. Reproduction: `readd` in the same file.
+  - C. Recovering from a damaged state file: (a) remove and add again (implemented;
+    resets rollback protection); (b) `spam check` falls back to the newest retained
+    state of that repository.
+  - D. Superseded trusted-state files (each up to 24 MiB, one per changing update):
+    (a) kept until the cleanup command of a later item (implemented); (b) deleted
+    after each commit; (c) the last N kept.
 - **Testing:** unit cases for the list format (valid, malformed, boundaries), the
   result codes (every error reads back), URLs, discovery over several repositories
   and the list, state and cache files; three fuzz families (lists, result codes,
@@ -5116,4 +5211,10 @@ one and mark the old one `Superseded by D-NNN`.
   matrices of `repo add` (6 checkpoints), `repo remove` (5), `repo update` (6) and
   install from a repository (24), and the scope lock held at a checkpoint in both
   orders; the QEMU suite `run-test-spam-repo` (criterion 7, signed local repository
-  half, as uid 1000 and in the system scope).
+  half, as uid 1000 and in the system scope). Review round 1 adds
+  `scripts/tests/spam-repo-rules-test.py` (inside the same suite): every route of the
+  `provides` rule, dependency-level selection, the manifest comparison for each
+  field, the cache re-check, damaged, foreign and replaced state files, the
+  candidate bound on both sides with and without installed versions, terminal-safe
+  output, re-adding a removed repository, and a database written by the previous
+  release (format 3, `tests/spam/data/`), with mutants for each new rule.
