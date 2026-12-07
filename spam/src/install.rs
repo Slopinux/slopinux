@@ -4,12 +4,14 @@
 //! that one record.
 use crate::{
     aliases,
+    cache::Cache,
     database::{self, Database, Reason, Record},
-    fs::{self, Error, Policy, Result},
-    package,
+    fs::{self, Error, Fd, Policy, Result},
+    package, repo_install,
+    repos::{self, Loaded, Repos},
     resolver::{self, Package},
     scope::Target,
-    store::{Access, Hook, Store},
+    store::{self, Access, Hook, Store},
     versions::{self, Spec},
 };
 use alloc::{
@@ -18,7 +20,8 @@ use alloc::{
     vec::Vec,
 };
 /// What `install` was asked for: a local archive, or NAME[@SPEC] chosen from the
-/// installed versions and `--with` archives (repositories arrive with #9).
+/// installed versions and `--with` archives or, without `--with`, from the
+/// installed versions and the scope's configured repositories (D-114).
 pub enum Request {
     File(String),
     Package(Spec),
@@ -28,6 +31,12 @@ struct Candidate {
     record: Record,
     metadata: Package,
     raw: Option<Vec<u8>>,
+    /// A repository entry not fetched yet: (repository position, its entry).
+    /// The record is a placeholder (no files) until the resolver selects it.
+    offer: Option<(usize, crate::repo_metadata::Target)>,
+    /// Fetched from a repository (not read from the cache): kept in the cache
+    /// when the install commits.
+    cache: bool,
 }
 pub struct Prepared {
     /// The opened profile; None when it is missing or has no generation yet.
@@ -38,6 +47,10 @@ pub struct Prepared {
     pub db: Database,
     candidates: Vec<Candidate>,
     selected: Vec<usize>,
+    /// The scope root and lock held since planning when the profile had no
+    /// generation yet (`store::open_scope`); `commit` hands them to the store.
+    scope_root: Option<Fd>,
+    lock: Option<Fd>,
 }
 fn installable(p: &package::VerifiedPackage, policy: Policy) -> Result<()> {
     let meta =
@@ -137,24 +150,27 @@ impl Prepared {
                 record,
                 metadata,
                 raw: Some(raw),
+                offer: None,
+                cache: false,
             });
         }
         let file = match request {
             Request::File(_) => Some(supplied.remove(0)),
             Request::Package(_) => None,
         };
-        supplied.sort_by(|a, b| {
-            b.metadata
-                .version
-                .cmp(&a.metadata.version)
-                .then(a.record.name.cmp(&b.record.name))
-                .then(a.record.archive.cmp(&b.record.archive))
-        });
         // Planning never creates anything: a missing or inactive profile is
         // planned as empty and created only by commit, after every check that
-        // can refuse the install has passed.
+        // can refuse the install has passed. NAME without --with also consults
+        // the scope's repositories, read under the scope lock that is then
+        // kept until the commit.
         let access = if dry { Access::Read } else { Access::Write };
-        let store = Store::open(target, access)?;
+        let by_name = matches!(request, Request::Package(_)) && paths.is_empty();
+        let (store, scope_root, lock) = if by_name {
+            let o = store::open_scope(target, access)?;
+            (o.store, o.root, o.lock)
+        } else {
+            (Store::open(target, access)?, None, None)
+        };
         let mut installed = Vec::new();
         if let Some(s) = &store {
             s.audit()?;
@@ -163,9 +179,42 @@ impl Prepared {
                     record: record.clone(),
                     metadata: s.metadata(record)?,
                     raw: None,
+                    offer: None,
+                    cache: false,
                 });
             }
         }
+        let repositories = match (&scope_root, request) {
+            (Some(root), Request::Package(spec)) if by_name => {
+                let repos = Repos::open(root, target.policy(), false)?;
+                if repos.list.entries.is_empty() {
+                    None
+                } else {
+                    let loaded = Loaded::load(&repos, fs::now()?)?;
+                    let metadata: Vec<Package> = installed.iter().map(|c| c.metadata.clone()).collect();
+                    let offers = repo_install::discover(
+                        &loaded.sources(),
+                        &spec.name,
+                        repos::ARCHITECTURE,
+                        &metadata,
+                        optional,
+                    )
+                    .map_err(|stop| repo_install::stopped(stop, &loaded))?;
+                    for offer in &offers {
+                        supplied.push(placeholder(&loaded, offer.repository, offer.target, optional)?);
+                    }
+                    Some((loaded, Cache::open(root, &target.shown_state(), target.policy(), false)?))
+                }
+            }
+            _ => None,
+        };
+        supplied.sort_by(|a, b| {
+            b.metadata
+                .version
+                .cmp(&a.metadata.version)
+                .then(a.record.name.cmp(&b.record.name))
+                .then(a.record.archive.cmp(&b.record.archive))
+        });
         let mut root = match (file, request) {
             (Some(c), _) => c,
             (None, Request::Package(spec)) => choose(spec, &installed, &mut supplied)?,
@@ -201,6 +250,50 @@ impl Prepared {
         candidates.push(root);
         let metadata: Vec<_> = candidates.iter().map(|c| c.metadata.clone()).collect();
         let selected = resolver::solve(&metadata, root_index, &keep)?;
+        // Fetch the chosen repository archives (cache or repository), check each
+        // against its signed entry and replace the placeholder by the real record.
+        let mut fetched = 0usize;
+        for &i in &selected {
+            let Some((position, entry)) = candidates[i].offer.clone() else {
+                continue;
+            };
+            let Some((loaded, cache)) = &repositories else {
+                return Err(Error::Invalid("repository candidate without repositories"));
+            };
+            let configured = loaded
+                .entries
+                .get(position)
+                .ok_or(Error::Invalid("repository position"))?;
+            let (archive, cached) = repo_install::fetch(configured, cache, &entry)?;
+            fetched = fetched
+                .checked_add(archive.bytes.len())
+                .ok_or(Error::Invalid("candidate size overflow"))?;
+            if fetched > package::MAX_PACKAGE {
+                return Err(Error::Invalid("repository archives of one install exceed 128 MiB"));
+            }
+            installable(&archive.package, target.policy())?;
+            let old = &candidates[i];
+            let mut record = Record::from_package(
+                &archive.package,
+                &database::hex(&package::sha256(&archive.bytes)),
+                &database::hex(&archive.key),
+            )?;
+            record.reason = old.record.reason;
+            record.protected = old.record.protected;
+            record.with_optional = old.record.with_optional;
+            record.repository = old.record.repository.clone();
+            let metadata = Package::parse(archive.package.metadata(), record.with_optional)?;
+            if record.identity() != old.record.identity() {
+                return Err(Error::Invalid("fetched archive identity differs from its entry"));
+            }
+            candidates[i] = Candidate {
+                record,
+                metadata,
+                raw: Some(archive.bytes),
+                offer: None,
+                cache: !cached,
+            };
+        }
         let mut db = store
             .as_ref()
             .map(|s| s.db.clone())
@@ -243,6 +336,8 @@ impl Prepared {
             db,
             candidates,
             selected,
+            scope_root,
+            lock,
         })
     }
     pub fn changed(&self) -> bool {
@@ -253,10 +348,14 @@ impl Prepared {
     pub fn commit(&mut self, hook: Hook) -> Result<()> {
         if self.store.is_none() {
             // Planned against a missing or inactive profile: create it now and
-            // take the lock. If another process installed in between, the plan
-            // is stale; nothing of this install was written, so try again.
-            let s = Store::open(&self.target, Access::Create)?
-                .ok_or(Error::Invalid("missing writable store"))?;
+            // take the lock (or use the one held since planning). If another
+            // process installed in between, the plan is stale; nothing of this
+            // install was written, so try again.
+            let s = match self.scope_root.take() {
+                Some(root) => Store::locked(&self.target, root, self.lock.take(), Access::Create)?,
+                None => Store::open(&self.target, Access::Create)?
+                    .ok_or(Error::Invalid("missing writable store"))?,
+            };
             if !s.db.packages.is_empty() || !s.db.selections.is_empty() {
                 return Err(Error::Busy);
             }
@@ -266,6 +365,18 @@ impl Prepared {
             .store
             .as_mut()
             .ok_or(Error::Invalid("missing writable store"))?;
+        // Archives fetched from a repository are kept in the scope's cache
+        // (owner decision 7 of D-114) before anything is staged.
+        if self.selected.iter().any(|&i| self.candidates[i].cache) {
+            let root = s.root_dir()?;
+            let cache = Cache::open(&root, &self.target.shown_state(), self.target.policy(), true)?;
+            for &i in &self.selected {
+                let c = &self.candidates[i];
+                if let (true, Some(raw)) = (c.cache, &c.raw) {
+                    cache.put(raw, hook)?;
+                }
+            }
+        }
         for &i in &self.selected {
             let c = &self.candidates[i];
             if let Some(raw) = &c.raw {
@@ -277,6 +388,38 @@ impl Prepared {
         self.db = s.db.clone();
         Ok(())
     }
+}
+/// A not yet fetched repository entry as a candidate: its record is a
+/// placeholder with the entry's identity, digest and first publisher key and no
+/// files; the resolver uses only its metadata, from the signed entry.
+fn placeholder(
+    loaded: &Loaded,
+    position: usize,
+    entry: &crate::repo_metadata::Target,
+    optional: bool,
+) -> Result<Candidate> {
+    let repository = loaded
+        .entries
+        .get(position)
+        .ok_or(Error::Invalid("repository position"))?;
+    let key = entry.keys.first().ok_or(Error::Invalid("entry without keys"))?;
+    Ok(Candidate {
+        record: Record {
+            name: entry.name.clone(),
+            version: entry.version.clone(),
+            archive: database::hex(&entry.sha256),
+            key: database::hex(key),
+            reason: Reason::Dependency,
+            protected: false,
+            with_optional: optional,
+            files: Vec::new(),
+            repository: Some(repository.name.clone()),
+        },
+        metadata: repo_install::package(entry, optional)?,
+        raw: None,
+        offer: Some((position, entry.clone())),
+        cache: false,
+    })
 }
 /// The newest installed or supplied version matching SPEC (exact, or a partial
 /// series by the alias rules; bare NAME: newest, release preferred). An installed
@@ -302,7 +445,7 @@ fn choose(spec: &Spec, installed: &[Candidate], supplied: &mut Vec<Candidate>) -
     }
     .ok_or_else(|| {
         Error::Missing(format!(
-            "{} (no installed version or --with archive matches; repositories are not available yet)",
+            "{} (no installed version, --with archive or configured repository has a matching version)",
             spec.text()
         ))
     })?;

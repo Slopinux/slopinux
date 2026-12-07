@@ -1,0 +1,466 @@
+//! The repository commands (Stage 8 #9 part 2, D-114): `spam repo add|list|
+//! remove|update`, `spam update`, `spam search` and `spam info` for a package
+//! that is not installed. Each returns the JSON value and the human text the
+//! CLI prints, as `query.rs` does.
+//!
+//! Changes (`add`, `remove`, `update`) take the scope lock and commit by
+//! replacing the repository list (repos.rs). Read-only commands (`repo list`,
+//! `search`, `info`) never take the lock: they read the list once and the
+//! immutable state files it names, so they see the list before or after a
+//! concurrent change, never a mixture; an ordinary user may run them on the
+//! system scope (D-093 answer I).
+use crate::{
+    database,
+    fs::{self, Error, Fd, Result},
+    json::Json,
+    query::Answer,
+    repo_config::{self, Entry},
+    repo_metadata::{Error as MetaError, Role, Target as Offer},
+    repo_trust::{self, TrustedState},
+    repos::{self, Loaded, Repos},
+    repository::{self, LocalDirectory, Selection},
+    scope::Target,
+    store::{self, Hook},
+    version::Version,
+    versions::{self, Spec},
+};
+use alloc::{
+    collections::BTreeMap,
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+
+fn text(s: &str) -> Json {
+    Json::String(s.to_string())
+}
+
+/// The scope root and lock for a change; `create` makes a missing state
+/// directory (only `repo add`). None: no state directory.
+fn writer(target: &Target, create: bool) -> Result<Option<(Fd, Fd)>> {
+    let policy = target.policy();
+    if store::reader(policy) {
+        return Err(Error::Permission(
+            "the system scope's repositories can only be changed by root".to_string(),
+        ));
+    }
+    let Some(root) = store::open_root(&target.state, policy, create, target.public)? else {
+        return Ok(None);
+    };
+    let lock = store::lock(&root, true)?;
+    Ok(Some((root, lock)))
+}
+
+/// The configured repositories for a read-only command (no lock).
+fn reader(target: &Target) -> Result<Repos> {
+    let policy = target.policy();
+    match store::open_root(&target.state, policy, false, target.public)? {
+        None => Ok(Repos::none(policy)),
+        Some(root) => Repos::open(&root, policy, false),
+    }
+}
+
+fn missing(name: &str) -> Error {
+    repos::error("not-found", format!("no repository named {} is configured", name))
+}
+
+fn transport(entry_url: &str) -> core::result::Result<LocalDirectory, MetaError> {
+    LocalDirectory::open(entry_url).map_err(|e| MetaError::Transport(Role::Root, e))
+}
+
+/// `repo list` row of one repository.
+fn row(entry: &Entry, state: &TrustedState, now: u64) -> (Json, String) {
+    let reason = repos::unavailable(entry, state, now);
+    let status = if reason.is_none() { "ok" } else { "unavailable" };
+    let versions = repos::versions(state);
+    let packages = state.last_targets().map_or(0, |t| t.packages.len());
+    let expires = state.current().map(|c| {
+        [
+            state.root().header.expires,
+            c.timestamp.doc.header.expires,
+            c.snapshot.doc.header.expires,
+            c.targets.doc.header.expires,
+        ]
+        .into_iter()
+        .min()
+        .unwrap_or(0)
+    });
+    let message = reason.map(repo_config::describe);
+    let value = database::object(&[
+        ("name", text(&entry.name)),
+        ("url", text(&entry.url)),
+        ("root_sha256", text(&crate::repo_metadata::hex(&entry.root_sha256))),
+        ("status", text(status)),
+        ("reason", reason.map_or(Json::Null, |r| text(&repo_config::code(r)))),
+        ("message", message.as_deref().map_or(Json::Null, text)),
+        ("last_update", text(&entry.result)),
+        ("checked", Json::from_u64(entry.checked)),
+        (
+            "versions",
+            Json::Object(versions.iter().map(|(k, v)| (k.to_string(), Json::from_u64(*v))).collect()),
+        ),
+        ("packages", Json::from_u64(packages as u64)),
+        ("expires", expires.map_or(Json::Null, Json::from_u64)),
+    ]);
+    let human = format!(
+        "{} {} {}{} (targets version {}, {} package entries)",
+        entry.name,
+        entry.url,
+        status,
+        message.map(|m| format!(": {}", m)).unwrap_or_default(),
+        versions[3].1,
+        packages
+    );
+    (value, human)
+}
+
+/// `spam repo list`.
+pub fn list(target: &Target) -> Result<Answer> {
+    let repos = reader(target)?;
+    let now = fs::now()?;
+    let mut rows = Vec::new();
+    let mut lines = Vec::new();
+    for entry in &repos.list.entries {
+        let (value, human) = row(entry, &repos.state(entry)?, now);
+        rows.push(value);
+        lines.push(human);
+    }
+    if lines.is_empty() {
+        lines.push("no repositories configured (add one with spam repo add NAME DIRECTORY --root-sha256 HEX)".to_string());
+    }
+    Ok((Json::Array(rows), lines.join("\n")))
+}
+
+/// `spam repo add NAME URL --root-sha256 HEX`: bootstrap trust from the root
+/// metadata file with that SHA-256 (D-091 decision 3), run a complete first
+/// update and only then record the repository (open question 1 of D-114: a
+/// failure adds nothing). Checkpoints: `locked`, `repo-state-written`,
+/// `repo-list-written`, `before-commit`, `committed`, `commit-synced`.
+pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook: Hook) -> Result<Answer> {
+    let (root, _lock) = writer(target, true)?.ok_or(Error::Invalid("state directory"))?;
+    hook("locked")?;
+    let mut repos = Repos::open(&root, target.policy(), true)?;
+    if repos.list.find(name).is_some() {
+        return Err(repos::error(
+            "exists",
+            format!(
+                "repository {} is already configured (to change it, remove it and add it again)",
+                name
+            ),
+        ));
+    }
+    if repos.list.entries.len() >= repo_config::MAX_REPOSITORIES {
+        return Err(repos::error(
+            "invalid",
+            format!("at most {} repositories can be configured per scope", repo_config::MAX_REPOSITORIES),
+        ));
+    }
+    let now = fs::now()?;
+    let refused = |e: MetaError| {
+        repos::error(
+            "repository",
+            format!("repository {} was not added: {}", name, repo_config::describe(e)),
+        )
+    };
+    let mut transport = transport(url).map_err(refused)?;
+    let anchored = repo_trust::bootstrap(name, root_sha256, &mut transport, now).map_err(refused)?;
+    let update = repo_trust::update(&anchored, &mut transport, now);
+    if let Err(e) = update.result {
+        return Err(repos::error(
+            "repository",
+            format!(
+                "repository {} was not added: its first update failed: {}",
+                name,
+                repo_config::describe(e)
+            ),
+        ));
+    }
+    let state = update.state;
+    let id = repos.write_state(&state, hook)?;
+    let entry = Entry {
+        name: name.to_string(),
+        url: url.to_string(),
+        root_sha256: *root_sha256,
+        state: id,
+        checked: now,
+        result: repo_config::OK.to_string(),
+    };
+    let mut next = repos.list.clone();
+    next.entries.push(entry.clone());
+    repos.commit(next, hook)?;
+    let (value, human) = row(&entry, &state, now);
+    Ok((
+        database::object(&[
+            ("ok", Json::Bool(true)),
+            ("changed", Json::Bool(true)),
+            ("repository", value),
+            ("scope", text(target.kind.text())),
+        ]),
+        format!("repository added: {}", human),
+    ))
+}
+
+/// `spam repo remove NAME`: drop it from the list (its retained state file is
+/// no longer read). Installed packages stay installed (owner decision 10 of
+/// D-114). Checkpoints: `locked`, `repo-list-written`, `before-commit`,
+/// `committed`, `commit-synced`.
+pub fn remove(target: &Target, name: &str, hook: Hook) -> Result<Answer> {
+    let (root, _lock) = writer(target, false)?.ok_or_else(|| missing(name))?;
+    hook("locked")?;
+    let mut repos = Repos::open(&root, target.policy(), false)?;
+    let at = repos.list.find(name).ok_or_else(|| missing(name))?;
+    let mut next = repos.list.clone();
+    next.entries.remove(at);
+    repos.commit(next, hook)?;
+    Ok((
+        database::object(&[
+            ("ok", Json::Bool(true)),
+            ("changed", Json::Bool(true)),
+            ("repository", text(name)),
+            ("scope", text(target.kind.text())),
+        ]),
+        format!(
+            "repository {} removed; packages installed from it stay installed",
+            name
+        ),
+    ))
+}
+
+/// `spam repo update [NAME]` and `spam update [NAME]`: run the TUF update of
+/// each (or the named) repository and persist every resulting state, also
+/// after a failure (D-091 "Persisting"), together with each result, in one
+/// list commit. Returns the report and, when an update failed, the error the
+/// command ends with (exit 1) after the report is printed. Checkpoints:
+/// `locked`, one `repo-state-written` per changed state, `repo-list-written`,
+/// `before-commit`, `committed`, `commit-synced`.
+pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer, Option<Error>)> {
+    let Some((root, _lock)) = writer(target, false)? else {
+        return match name {
+            Some(n) => Err(missing(n)),
+            None => Ok(((Json::Array(Vec::new()), "no repositories configured".to_string()), None)),
+        };
+    };
+    hook("locked")?;
+    let mut repos = Repos::open(&root, target.policy(), false)?;
+    if let Some(n) = name {
+        repos.list.find(n).ok_or_else(|| missing(n))?;
+    }
+    if repos.list.entries.is_empty() {
+        return Ok(((Json::Array(Vec::new()), "no repositories configured".to_string()), None));
+    }
+    let now = fs::now()?;
+    let mut next = repos.list.clone();
+    let mut states = Vec::new();
+    // Every state is loaded before anything is written: a damaged one ends the
+    // command with no change.
+    for entry in &repos.list.entries {
+        states.push(repos.state(entry)?);
+    }
+    let mut failed = Vec::new();
+    let mut report = Vec::new();
+    for (i, old) in states.into_iter().enumerate() {
+        let entry = &mut next.entries[i];
+        if name.is_some_and(|n| n != entry.name) {
+            continue;
+        }
+        let (state, result) = match transport(&entry.url) {
+            Err(e) => (old.clone(), Err(e)),
+            Ok(mut t) => {
+                let u = repo_trust::update(&old, &mut t, now);
+                (u.state, u.result)
+            }
+        };
+        if state != old {
+            entry.state = repos.write_state(&state, hook)?;
+        }
+        entry.checked = now;
+        entry.result = match result {
+            Ok(()) => repo_config::OK.to_string(),
+            Err(e) => {
+                failed.push(format!("{} ({})", entry.name, repo_config::describe(e)));
+                repo_config::code(e)
+            }
+        };
+        report.push((entry.clone(), state));
+    }
+    repos.commit(next, hook)?;
+    let mut rows = Vec::new();
+    let mut lines = Vec::new();
+    for (entry, state) in &report {
+        let (value, human) = row(entry, state, now);
+        rows.push(value);
+        lines.push(if entry.result == repo_config::OK {
+            format!("updated: {}", human)
+        } else {
+            format!(
+                "update failed: {} (what was verified before the failure is saved)",
+                human
+            )
+        });
+    }
+    let error = (!failed.is_empty()).then(|| {
+        repos::error(
+            "repository",
+            format!("repository update failed: {}", failed.join("; ")),
+        )
+    });
+    Ok(((Json::Array(rows), lines.join("\n")), error))
+}
+
+/// Case-insensitive containment (owner decision 8 of D-114).
+fn matches(haystack: &str, needle: &str) -> bool {
+    haystack.to_lowercase().contains(needle)
+}
+
+/// `spam search TEXT`: every package entry usable here whose name or
+/// description contains TEXT, ignoring case, across all repositories of the
+/// scope in list order. A repository that is unavailable now (failed update,
+/// expired, incomplete) is skipped and reported (open question 6 of D-114).
+pub fn search(target: &Target, query: &str) -> Result<Answer> {
+    let repos = reader(target)?;
+    let loaded = Loaded::load(&repos, fs::now()?)?;
+    let needle = query.to_lowercase();
+    let mut results = Vec::new();
+    let mut lines = Vec::new();
+    let mut skipped = Vec::new();
+    for (i, entry) in loaded.entries.iter().enumerate() {
+        let Some(targets) = loaded.verified(i) else {
+            let reason = repos::unavailable(entry, &loaded.states[i], loaded.now)
+                .unwrap_or(MetaError::NoMetadata);
+            skipped.push(database::object(&[
+                ("repository", text(&entry.name)),
+                ("reason", text(&repo_config::code(reason))),
+                ("message", text(&repo_config::describe(reason))),
+            ]));
+            lines.push(format!(
+                "skipped repository {}: {}",
+                entry.name,
+                repo_config::describe(reason)
+            ));
+            continue;
+        };
+        let mut names: BTreeMap<&str, Vec<&Offer>> = BTreeMap::new();
+        for t in &targets.packages {
+            if t.usable_on(repos::ARCHITECTURE) && (matches(&t.name, &needle) || matches(&t.description, &needle)) {
+                names.entry(t.name.as_str()).or_default();
+            }
+        }
+        for name in names.keys() {
+            let offers = targets.versions_for(name, repos::ARCHITECTURE);
+            let Some(newest) = newest(&offers) else {
+                continue;
+            };
+            results.push(database::object(&[
+                ("name", text(name)),
+                ("version", text(&newest.version)),
+                ("versions", Json::Array(offers.iter().map(|t| text(&t.version)).collect())),
+                ("repository", text(&entry.name)),
+                ("description", text(&newest.description)),
+            ]));
+            lines.push(format!(
+                "{} {} ({}): {}",
+                name, newest.version, entry.name, newest.description
+            ));
+        }
+    }
+    if results.is_empty() {
+        lines.push(format!("no package matches {}", query));
+    }
+    Ok((
+        database::object(&[("results", Json::Array(results)), ("skipped", Json::Array(skipped))]),
+        lines.join("\n"),
+    ))
+}
+
+/// The newest offer, a release preferred (the bare-NAME install rule).
+fn newest<'a>(offers: &[&'a Offer]) -> Option<&'a Offer> {
+    let parsed: Vec<Version> = offers.iter().filter_map(|t| Version::parse(&t.version).ok()).collect();
+    if parsed.len() != offers.len() {
+        return None;
+    }
+    versions::newest(&parsed, 0..parsed.len()).map(|i| offers[i])
+}
+
+/// `spam info NAME[@SPEC]` for a package that is not installed: the entry
+/// `install` would choose, from the repository selection would use (the first
+/// that has the name; open question 5 of D-114), with every available version.
+pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
+    let repos = reader(target)?;
+    let loaded = Loaded::load(&repos, fs::now()?)?;
+    let sources = loaded.sources();
+    let not_found = || {
+        Error::Missing(format!(
+            "{} (not installed, and no configured repository has a matching version)",
+            spec.text()
+        ))
+    };
+    let (i, offers) = match repository::select(&sources, &spec.name, repos::ARCHITECTURE) {
+        Selection::Found(i, offers) => (i, offers),
+        Selection::Absent => return Err(not_found()),
+        Selection::Unavailable(i, reason) => {
+            return Err(repos::blocked(&loaded.entries[i], reason, &spec.name))
+        }
+        Selection::Unsupported(i) => return Err(repos::unsupported(&loaded.entries[i], &spec.name)),
+    };
+    let parsed: Vec<Version> = offers
+        .iter()
+        .map(|t| Version::parse(&t.version).map_err(|_| Error::Invalid("entry version")))
+        .collect::<Result<_>>()?;
+    let pick = match &spec.version {
+        Some(v) => versions::select(&parsed, v),
+        None => versions::newest(&parsed, 0..parsed.len()),
+    }
+    .ok_or_else(not_found)?;
+    let t = offers[pick];
+    let entry = &loaded.entries[i];
+    let strings = |items: &[String]| Json::Array(items.iter().map(|s| text(s)).collect());
+    let value = database::object(&[
+        ("name", text(&t.name)),
+        ("version", text(&t.version)),
+        ("installed", Json::Bool(false)),
+        ("repository", text(&entry.name)),
+        ("description", text(&t.description)),
+        ("architecture", strings(&t.architecture)),
+        ("url", text(&t.url)),
+        ("length", Json::from_u64(t.length)),
+        ("sha256", text(&crate::repo_metadata::hex(&t.sha256))),
+        (
+            "keys",
+            Json::Array(t.keys.iter().map(|k| text(&crate::repo_metadata::hex(k))).collect()),
+        ),
+        ("runtime", strings(&t.runtime)),
+        ("build", strings(&t.build)),
+        ("optional", strings(&t.optional)),
+        ("provides", strings(&t.provides)),
+        ("conflicts", strings(&t.conflicts)),
+        ("versions", Json::Array(offers.iter().map(|o| text(&o.version)).collect())),
+    ]);
+    let human = format!(
+        "{} {}\ninstalled: false\nrepository: {}\ndescription: {}\nversions: {}\nruntime: {}\nprovides: {}\nconflicts: {}",
+        t.name,
+        t.version,
+        entry.name,
+        t.description,
+        offers.iter().map(|o| o.version.as_str()).collect::<Vec<_>>().join(", "),
+        t.runtime.join(", "),
+        t.provides.join(", "),
+        t.conflicts.join(", ")
+    );
+    Ok((value, human))
+}
+
+/// `spam check` for the scope's repositories and cache: every configured
+/// repository's state must load, the cache must hold only archives named by
+/// their own SHA-256, and a writer removes `.tmp-` files of interrupted writes.
+/// Returns what was removed.
+pub fn check(target: &Target, repair: bool) -> Result<Vec<String>> {
+    let policy = target.policy();
+    let Some(root) = store::open_root(&target.state, policy, false, target.public)? else {
+        return Ok(Vec::new());
+    };
+    let mut removed = Repos::open(&root, policy, false)?.check(repair)?;
+    removed.extend(
+        crate::cache::Cache::open(&root, &target.shown_state(), policy, false)?.check(repair)?,
+    );
+    Ok(removed)
+}

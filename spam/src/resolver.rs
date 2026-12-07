@@ -105,25 +105,56 @@ impl Package {
             .get("dependencies")
             .filter(|v| v.as_table().is_some())
             .ok_or(Error::Invalid("dependencies metadata"))?;
-        let requirements = |key| -> Result<Vec<Requirement>> {
-            if deps.get(key).is_none() {
+        fn list<'a>(table: &'a toml::Value, key: &str) -> Result<Vec<&'a str>> {
+            if table.get(key).is_none() {
                 return Err(Error::Invalid("missing dependency array"));
             }
-            strings(deps, key)?
-                .iter()
-                .map(|s| Requirement::parse(s))
-                .collect()
-        };
-        let runtime = requirements("runtime")?;
-        let build = requirements("build")?;
-        let optional = requirements("optional")?;
-        let conflicts = strings(p, "conflicts")?
+            strings(table, key)
+        }
+        Self::from_lists(
+            name,
+            version,
+            [
+                &list(deps, "runtime")?,
+                &list(deps, "build")?,
+                &list(deps, "optional")?,
+                &strings(p, "provides")?,
+                &strings(p, "conflicts")?,
+            ],
+            with_optional,
+        )
+    }
+    /// A package from its name, version and the string arrays `runtime`,
+    /// `build`, `optional`, `provides` and `conflicts`, as `parse` reads them
+    /// from package metadata. Repository targets entries repeat exactly these
+    /// arrays (D-091), so a repository candidate is resolved from its signed
+    /// entry before its archive is fetched (D-114).
+    pub fn from_lists<S: AsRef<str>>(
+        name: &str,
+        version: Version,
+        [runtime, build, optional, provides_text, conflicts]: [&[S]; 5],
+        with_optional: bool,
+    ) -> Result<Self> {
+        if !database::identifier(name) {
+            return Err(Error::Invalid("package name"));
+        }
+        if [runtime.len(), build.len(), optional.len(), provides_text.len(), conflicts.len()]
             .iter()
-            .map(|s| Requirement::parse(s))
-            .collect::<Result<Vec<_>>>()?;
+            .any(|&n| n > MAX_EDGES)
+        {
+            return Err(Error::Invalid("dependency metadata limit"));
+        }
+        let requirements = |items: &[S]| -> Result<Vec<Requirement>> {
+            items.iter().map(|s| Requirement::parse(s.as_ref())).collect()
+        };
+        let runtime = requirements(runtime)?;
+        let build = requirements(build)?;
+        let optional = requirements(optional)?;
+        let conflicts = requirements(conflicts)?;
         let mut provides: Vec<Capability> = Vec::new();
-        for s in strings(p, "provides")? {
+        for s in provides_text {
             let (name, version) = s
+                .as_ref()
                 .split_once('@')
                 .ok_or(Error::Invalid("provides requires capability@VERSION"))?;
             if !database::identifier(name) || provides.iter().any(|p| p.name == name) {

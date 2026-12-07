@@ -41,3 +41,9 @@ pub mod repo_metadata;
 pub mod repo_sign;
 pub mod repo_trust;
 pub mod repository;
+
+pub mod repo_config;
+pub mod repos;
+pub mod cache;
+pub mod repo_install;
+pub mod repo_cli;

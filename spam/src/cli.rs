@@ -6,7 +6,7 @@ use crate::{
     fs::{self, Error, Result},
     install::{Prepared, Request},
     json::{self, Json},
-    package, profile, query,
+    package, profile, query, repo_cli, repo_config,
     scope::{self, Target},
     links::{self, LinkSync},
     store::{self, Access, Hook, Store},
@@ -24,8 +24,14 @@ commands: install FILE.slpkg|NAME[@VERSION], remove NAME[@VERSION], list [NAME],
           check, mark-explicit, mark-dependency, protect, unprotect NAME[@VERSION]
 Versions: versions NAME, current NAME, use NAME@VERSION, pin NAME[@VERSION], unpin NAME.
 Profiles: profile list, profile create NAME, profile remove NAME [--yes].
+Repositories (per scope, in the order added; the first that has a name wins):
+          repo add NAME DIRECTORY --root-sha256 HEX, repo list, repo remove NAME,
+          repo update [NAME] (also: update [NAME]), search TEXT; info NAME shows a
+          repository's entry for a package that is not installed. install NAME
+          (without --with) takes NAME and its dependencies from the repositories.
 VERSION is exact or a series (1, 1.2); a bare NAME means the default version.
-An install argument containing '/' or ending in .slpkg is a local archive.
+An install argument containing '/' or ending in .slpkg is a local archive;
+anything else is a package NAME[@VERSION].
 Local archives require --key FILE (raw 32-byte or lowercase hex Ed25519 public key).
 Scope: an ordinary user uses the user scope ($HOME/.local/share/spam, programs linked
 into ~/.local/bin); root uses the system scope (/var/lib/spam, programs in
@@ -51,6 +57,9 @@ struct Options {
     filter: Option<&'static str>,
     candidates: Vec<String>,
     optional: bool,
+    /// The second operand of `repo add NAME DIRECTORY`.
+    extra: Option<String>,
+    root_sha256: Option<String>,
 }
 fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<Options, String> {
     let _ = args.next();
@@ -70,6 +79,8 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         filter: None,
         candidates: Vec::new(),
         optional: false,
+        extra: None,
+        root_sha256: None,
     };
     let mut positional = false;
     while let Some(raw) = args.next() {
@@ -83,7 +94,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         }
         if !positional && text.starts_with('-') {
             match text {
-                "--root" | "--key" | "--profile" | "--with" => {
+                "--root" | "--key" | "--profile" | "--with" | "--root-sha256" => {
                     let value = args
                         .next()
                         .ok_or_else(|| format!("{} requires a value", text))?;
@@ -105,6 +116,11 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                         "--key" => {
                             if o.key.replace(value.to_string()).is_some() {
                                 return Err("duplicate --key".to_string());
+                            }
+                        }
+                        "--root-sha256" => {
+                            if o.root_sha256.replace(value.to_string()).is_some() {
+                                return Err("duplicate --root-sha256".to_string());
                             }
                         }
                         _ => {
@@ -146,9 +162,13 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
             }
         } else if o.command.is_empty() {
             o.command = text.to_string();
-        } else if o.command == "profile" && o.sub.is_none() {
+        } else if matches!(o.command.as_str(), "profile" | "repo") && o.sub.is_none() {
             o.sub = Some(text.to_string());
-        } else if o.argument.replace(text.to_string()).is_some() {
+        } else if o.argument.is_none() {
+            o.argument = Some(text.to_string());
+        } else if o.command == "repo" && o.sub.as_deref() == Some("add") && o.extra.is_none() {
+            o.extra = Some(text.to_string());
+        } else {
             return Err("too many arguments".to_string());
         }
     }
@@ -158,7 +178,19 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         | "mark-dependency" | "protect" | "unprotect" | "deps" | "rdeps" | "graph"
         | "versions" | "current" | "use" | "pin" | "unpin" => Some(true),
         "check" | "autoremove" => Some(false),
-        "list" => None,
+        "list" | "update" => None,
+        "search" => Some(true),
+        "repo" => match o.sub.as_deref() {
+            Some("list") => Some(false),
+            Some("add" | "remove") => Some(true),
+            Some("update") => None,
+            _ => {
+                return Err(
+                    "repo needs list, add NAME DIRECTORY --root-sha256 HEX, remove NAME or update [NAME]"
+                        .to_string(),
+                )
+            }
+        },
         "profile" => match o.sub.as_deref() {
             Some("list") => Some(false),
             Some("create" | "remove") => Some(true),
@@ -181,6 +213,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
             return Err("invalid profile name".to_string());
         }
     }
+    repository_arguments(&o)?;
     if o.command == "use" && !argument.contains('@') {
         return Err("use requires NAME@VERSION".to_string());
     }
@@ -209,6 +242,48 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         return Err("--dry-run requires a mutation".to_string());
     }
     Ok(o)
+}
+/// The rules of the repository commands (D-114): names, the directory, the
+/// root metadata SHA-256, and options that do not apply to them.
+fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
+    let repository = matches!(o.command.as_str(), "repo" | "update" | "search");
+    let add = o.command == "repo" && o.sub.as_deref() == Some("add");
+    if o.root_sha256.is_some() && !add {
+        return Err("--root-sha256 is only valid for repo add".to_string());
+    }
+    if !repository {
+        return Ok(());
+    }
+    if o.profile.is_some() {
+        return Err("repositories belong to the scope, not a profile: --profile does not apply".to_string());
+    }
+    if o.dry {
+        return Err("--dry-run is not available for repository commands".to_string());
+    }
+    if o.command == "search" {
+        if o.argument.as_deref().is_some_and(str::is_empty) {
+            return Err("search TEXT must not be empty".to_string());
+        }
+        return Ok(());
+    }
+    if let Some(name) = o.argument.as_deref() {
+        if !crate::repo_metadata::valid_name(name) {
+            return Err(format!("invalid repository name: {}", name));
+        }
+    }
+    if add {
+        let url = o.extra.as_deref().ok_or("repo add needs NAME DIRECTORY --root-sha256 HEX")?;
+        repo_config::location(url).map_err(|r| match r {
+            repo_config::Refused::Unavailable(m) | repo_config::Refused::Invalid(m) => m.to_string(),
+        })?;
+        let hex = o.root_sha256.as_deref().ok_or(
+            "repo add requires --root-sha256 HEX: the SHA-256 of a root metadata file obtained from a trusted place",
+        )?;
+        if repo_config::digest(hex).is_none() {
+            return Err("--root-sha256 must be 64 lowercase hex digits".to_string());
+        }
+    }
+    Ok(())
 }
 /// An install argument naming a local archive rather than NAME[@VERSION].
 fn archive_path(argument: &str) -> bool {
@@ -247,11 +322,20 @@ fn output(o: &Options, value: Json, human: &str) -> Result<()> {
     };
     result.map_err(|e| Error::Io(e.0))
 }
+/// Commands that change nothing (D-093 answer I: an ordinary user may run them
+/// on the system scope).
+fn read_only(o: &Options) -> bool {
+    match o.command.as_str() {
+        "repo" | "profile" => o.sub.as_deref() == Some("list"),
+        "update" => false,
+        command => !is_mutation(command),
+    }
+}
 /// The scope and state of this invocation (D-093). Privilege refusals are
 /// operational errors; spam never escalates.
 fn target(o: &Options) -> Result<Target> {
     // Read-only commands may query the system scope as an ordinary user.
-    let read_only = !is_mutation(&o.command) && o.sub.as_deref() != Some("create") && o.sub.as_deref() != Some("remove");
+    let read_only = read_only(o);
     let kind = scope::select(fs::uid(), o.user, o.system, read_only).map_err(|r| match r {
         scope::Refusal::Usage(m) => Error::Invalid(m),
         scope::Refusal::Refused(m) => Error::Permission(m.to_string()),
@@ -396,6 +480,28 @@ fn profiles(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     };
     output(o, value, &summary)
 }
+/// `spam repo …`, `spam update` and `spam search` (repo_cli.rs).
+fn repositories(o: &Options, target: &Target, hook: Hook) -> Result<()> {
+    let argument = o.argument.as_deref();
+    let (answer, failure) = match (o.command.as_str(), o.sub.as_deref()) {
+        ("search", _) => (repo_cli::search(target, argument.unwrap_or(""))?, None),
+        ("repo", Some("list")) => (repo_cli::list(target)?, None),
+        ("repo", Some("add")) => {
+            let url = o.extra.as_deref().unwrap_or("");
+            let url = repo_config::location(url).map_err(|_| Error::Invalid("repository URL"))?;
+            let digest = o
+                .root_sha256
+                .as_deref()
+                .and_then(repo_config::digest)
+                .ok_or(Error::Invalid("--root-sha256"))?;
+            (repo_cli::add(target, argument.unwrap_or(""), &url, &digest, hook)?, None)
+        }
+        ("repo", Some("remove")) => (repo_cli::remove(target, argument.unwrap_or(""), hook)?, None),
+        _ => repo_cli::update(target, argument, hook)?,
+    };
+    output(o, answer.0, &answer.1)?;
+    failure.map_or(Ok(()), Err)
+}
 fn execute(o: &Options, hook: Hook) -> Result<()> {
     if o.command == "help" {
         return output(o, text(HELP), HELP);
@@ -406,6 +512,9 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
     let target = target(o)?;
     if o.command == "profile" {
         return profiles(o, &target, hook);
+    }
+    if matches!(o.command.as_str(), "repo" | "update" | "search") {
+        return repositories(o, &target, hook);
     }
     let argument = o.argument.as_deref().unwrap_or("");
     if o.command == "install" {
@@ -468,7 +577,14 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
     } else {
         Access::Read
     };
-    let mut store = Store::open(&target, access)?;
+    // `check` by the scope's owner also repairs the repositories and the cache
+    // (D-114), so it holds the scope lock even when the profile is inactive.
+    let (mut store, _held) = if o.command == "check" && !reader {
+        let opened = store::open_scope(&target, Access::Write)?;
+        (opened.store, (opened.root, opened.lock))
+    } else {
+        (Store::open(&target, access)?, (None, None))
+    };
     let db = store
         .as_ref()
         .map(|s| s.db.clone())
@@ -520,7 +636,12 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
         "current" => query::current(&db, &named()?.name, &target)?,
         "owns" => query::owns(&db, argument, &target)?,
         "files" | "info" | "verify" => {
-            query::package(&o.command, &db, store.as_ref(), named()?, &target)?
+            match query::package(&o.command, &db, store.as_ref(), named()?, &target) {
+                // D-114: info of a package that is not installed shows the
+                // repository's entry (read without the lock this store holds).
+                Err(Error::Missing(_)) if o.command == "info" => repo_cli::info(&target, named()?)?,
+                other => other?,
+            }
         }
         "check" => {
             let mut report = links::Report::default();
@@ -532,6 +653,11 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
                 } else {
                     report = s.repair_links()?;
                 }
+            }
+            // The scope's repositories and cache: a writer removes interrupted
+            // `.tmp-` writes; damaged entries fail the check (D-114).
+            for removed in repo_cli::check(&target, !reader)? {
+                report.repaired.push(format!("remove {}", removed));
             }
             let mut human = "check: PASS".to_string();
             if !report.repaired.is_empty() {
@@ -610,6 +736,7 @@ fn code(e: &Error) -> &'static str {
         Error::OldLayout(_) => "unsupported-layout",
         Error::LinksIncomplete(_) => "links-incomplete",
         Error::Links(_) | Error::LinkDirectory(_) => "invalid",
+        Error::Repo(code, _) => code,
     }
 }
 pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
@@ -661,7 +788,7 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
         Err(e) => {
             let message=match &e {Error::CommitUncertain(n)=>format!("generation switch may already be committed (errno {}); inspect spam check before retrying",n),Error::Invalid(message)=>(*message).to_string(),
                 Error::Missing(name)=>format!("not installed or not owned: {}",name),
-                Error::Dependency(message)|Error::Ambiguous(message)|Error::Pinned(message)|Error::Permission(message)|Error::Confirm(message)|Error::Links(message)|Error::LinkDirectory(message)=>message.clone(),
+                Error::Dependency(message)|Error::Ambiguous(message)|Error::Repo(_,message)|Error::Pinned(message)|Error::Permission(message)|Error::Confirm(message)|Error::Links(message)|Error::LinkDirectory(message)=>message.clone(),
                 Error::Exists(name)=>format!("profile already exists: {}",name),
                 Error::OldLayout(path)=>format!("unsupported state layout: {} is from a SPAM development build before profiles; this version neither reads nor migrates it (move the state directory away and reinstall)",path),
                 Error::LinksIncomplete(n)=>format!("the change is committed, but updating ~/.local/bin failed (errno {}); run spam check to repair the executable links",n),
