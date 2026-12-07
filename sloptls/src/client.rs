@@ -449,8 +449,14 @@ impl Client {
         self.flush_key_update()?;
         let mut n = 0;
         while n < data.len() && self.output.len() - self.output_start < MAX_PENDING_OUTPUT {
+            if !self.write.as_ref().is_some_and(|w| w.may_send_data()) {
+                // RFC 8446 5.3, 5.5; no KeyUpdate is initiated (O-23).
+                return Err(self.abort(Reason::KeyExhausted.into()));
+            }
             let chunk = (data.len() - n).min(self.max_fragment);
-            self.seal(content::APPLICATION_DATA, &data[n..n + chunk])?;
+            if let Err(e) = self.seal(content::APPLICATION_DATA, &data[n..n + chunk]) {
+                return Err(self.abort(e));
+            }
             n += chunk;
         }
         Ok(n)

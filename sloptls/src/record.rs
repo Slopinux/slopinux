@@ -66,15 +66,23 @@ impl Protection {
     /// The protection for `traffic_secret` (7.3); the sequence number starts at 0.
     pub fn new(aead: Aead, traffic_secret: &Secret<32>) -> Result<Protection, RecordError> {
         let keys = keyschedule::traffic_keys(traffic_secret, aead.key_len()).map_err(|_| RecordError::Crypto)?;
+        // The last sequence number is kept for a closing alert (5.3: never wrap).
         let limit = match aead {
             Aead::Aes128Gcm => AES_GCM_RECORD_LIMIT,
-            Aead::ChaCha20Poly1305 => u64::MAX,
+            Aead::ChaCha20Poly1305 => u64::MAX - 1,
         };
         Ok(Protection { aead, keys, seq: 0, limit })
     }
 
     pub fn sequence(&self) -> u64 {
         self.seq
+    }
+
+    /// Whether the key may still protect application data: below the AES-GCM usage
+    /// limit of 5.5 and one record short of the 64-bit sequence space, so that a
+    /// closing alert can still be sent.
+    pub fn may_send_data(&self) -> bool {
+        self.seq < self.limit
     }
 
     /// Sets the sequence number (tests of the overflow and usage limits; test builds
@@ -109,7 +117,7 @@ impl Protection {
         if content.len() > MAX_PLAINTEXT {
             return Err(RecordError::Overflow);
         }
-        if self.seq >= self.limit || self.seq == u64::MAX {
+        if self.seq == u64::MAX {
             return Err(RecordError::Exhausted);
         }
         let length = content.len() + 1 + TAG_LEN;
