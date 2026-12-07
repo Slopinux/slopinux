@@ -351,7 +351,7 @@ slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c
 
 Preprocesses like `-E` (same options, no `-P`), parses the translation unit and writes
 the syntax tree as text. Errors give `FILE:LINE: error: MESSAGE` lines, exit status 1
-and no output. Design decisions: D-099.
+and no output. Design decisions: D-111.
 
 ### What the parser does and what 14c does
 
@@ -696,7 +696,7 @@ disagreed with the type slopcc read in 5 sources.
   interfaces; `cc_parse()` fills `struct parser`'s `top` list with `N_DECL`,
   `N_FUNCDEF`, `N_TAGDEF` and `N_STATIC_ASSERT` items; `slopcc/dump.c` shows how to
   walk every node kind.
-- **Next step: 14c, semantic analysis.** It works on the tree as the parser leaves it:
+- **Next step: 14c, semantic analysis** (its decision record is D-113). It works on the tree as the parser leaves it:
   names are resolved (`node->decl`, `type->tag`, `type->tdef`), declarations are typed,
   expressions are not. What 14c adds and checks is listed in §5 ("What the parser does
   and what 14c does"). Points to keep: insert explicit conversion nodes rather than

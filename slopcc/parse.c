@@ -1,5 +1,5 @@
 /*
- * The parser's base (docs/SLOPCC.md §5, D-099): the token source with lookahead
+ * The parser's base (docs/SLOPCC.md §5, D-111): the token source with lookahead
  * (C17 translation phase 7 starts here: keywords are recognised, pragmas leave the
  * stream), diagnostics, the recursion limit, scopes and the translation unit.
  *

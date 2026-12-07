@@ -2,7 +2,7 @@
 #define SLOPCC_CC_H
 
 /*
- * The slopcc parser (Stage 8 #14b, docs/SLOPCC.md §5, D-099): C17 translation phases
+ * The slopcc parser (Stage 8 #14b, docs/SLOPCC.md §5, D-111): C17 translation phases
  * 5-7 on the preprocessor's token stream, building the syntax tree that semantic
  * analysis (14c) checks and annotates.
  *

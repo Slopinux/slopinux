@@ -3997,10 +3997,10 @@ purpose and is not renumbered.*
   [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html); no implementation
   source from another userspace was copied.
 
-## D-099 — slopcc's parser and syntax tree (Stage 8 #14b)
+## D-111 — slopcc's parser and syntax tree (Stage 8 #14b)
 
-*Numbers D-090 to D-094 and D-098 are allocated to parallel branches; this entry is
-D-099 on purpose and is not renumbered.*
+*Renumbered from D-099 on 2026-12-07: `main` had taken that number for a different
+decision.*
 
 - **Date:** 2026-12-06 · **Status:** agent decision (engineering design inside the
   owner's decisions of D-095; the owner decided on 2026-12-06 that slopcc supports the
