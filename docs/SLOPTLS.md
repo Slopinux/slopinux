@@ -245,7 +245,9 @@ search beyond the server's order; RSASSA-PSS keys.
 ## 9. Tests
 
 `make sloptls-test-run` (part of `make check`) runs `sloptls-test` linked with the
-normal and with the UBSan-trap slopcrypto; `make sloptls-fuzz-run` runs `sloptls-fuzz`.
+normal C libraries and again (`sloptls-test-ubsan`) with the UBSan-trap sloplibc, its
+start object and slopcrypto, which `make ubsan-trap-run` checks like every `-ubsan`
+binary; `make sloptls-fuzz-run` runs `sloptls-fuzz`.
 Clippy covers the library and the three programs (`make analyze`), every binary passes
 the ELF audit and is compared by `repro-check`. Details in TESTING.md.
 

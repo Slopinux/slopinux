@@ -344,7 +344,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopcrypto-test.sh` also fails if `libslopcrypto.a` or `libslopcrypto-ubsan.a`
   contains the test-only RSA entry.
 - `make sloptls-test-run` (part of `make check`, Stage 8 #13 part 3, D-115) — runs
-  `sloptls-test` twice, linked with the normal and with the UBSan-trap slopcrypto
+  `sloptls-test` twice: linked with the normal C libraries, and as `sloptls-test-ubsan`
+  with the UBSan-trap sloplibc (and its start object) and slopcrypto. The variant keeps
+  the crate name `sloptls_test` (the `RUST_PROGRAM` macro's seventh argument), because
+  `ubsan-trap-test.sh` reads any symbol containing "ubsan" as a sanitizer runtime and
+  Rust puts the crate name into every symbol; the suite checks it like every `-ubsan`
+  binary
   (`scripts/tests/sloptls-test.sh`, report `build/reports/sloptls-test-*.txt`). It only
   computes, so it runs on the host. Contents (`tests/sloptls/`): the DER reader (lengths
   and their minimal forms, INTEGER, BOOLEAN, NULL, BIT STRING, OID arcs and limits) and

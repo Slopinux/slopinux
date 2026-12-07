@@ -378,7 +378,7 @@ NIST PKITS. Branch `stage8-13c-x509`, stacked on PR #114. API for part 4/5:
 `make -j6 all` builds and ELF-audits `sloptls-test`, `sloptls-test-ubsan` and
 `sloptls-fuzz`; Clippy (warnings denied, `undocumented_unsafe_blocks`) clean on the library
 and the three programs; `make sloptls-test-run` PASS 839 checks in both builds (normal
-and UBSan-trap slopcrypto); `make sloptls-fuzz-run` PASS (seed 0x5115, 12,000 inputs per
+and UBSan-trap sloplibc and slopcrypto); `make sloptls-fuzz-run` PASS (seed 0x5115, 12,000 inputs per
 family: 3,240 mutated certificates parsed, 11 still signed and all with an unchanged
 tbsCertificate, 12,000 chain mutations, 12,000 PEM files, 12,000 hosts plus 24,000 IP
 round trips; about 9 s under Rosetta). The 109 generated chains were checked against
@@ -387,6 +387,21 @@ round trips; about 9 s under Rosetta). The 109 generated chains were checked aga
 mutants in a scratch copy each failed the suite (TESTING.md). Not run locally (owner's
 rule): `make check`, `make run-tests`, `make repro-check`, the full `make analyze`; CI
 runs them on the pull request.
+**CI fix (2026-12-07):** CI's `make check (root)` on `cfeef70` (run 47767101840) failed
+`ubsan-trap-run`: `sloptls-test-ubsan` was linked with the plain `start.o` and
+`libsloplibc.a` (the `RUST_PROGRAM` macro hard-wired them; only slopcrypto was the UBSan
+build), and its 46 own symbols, mangled with the crate name `sloptls_test_ubsan`,
+matched the suite's "sanitizer runtime" pattern; no foreign symbol was linked in. The
+macro now takes the sloplibc start object, archive and crate name as optional
+arguments (every other program's rule is unchanged, checked against `make -pn`), the
+variant links the UBSan sloplibc and keeps the crate name `sloptls_test`, and
+`ubsan-trap-run` now builds it first. Locally: `make ubsan-trap-run` FAIL before (the
+same three problems, report `ubsan-trap-20261207T065811Z-680.txt`) and PASS after on the
+rebuilt binary (`ubsan-trap-20261207T065934Z-35.txt`: UBSan start object, sloplibc and
+slopcrypto, no plain archive, 0 matching symbols, 501 `ud2`); `make sloptls-test-run`
+PASS 839 checks in both builds; Clippy on the four sloptls targets clean; every
+`#![no_std]` crate root (15) covered by a Clippy target; `make all` up to date with all
+audits; the three sloptls binaries byte-identical across two build directories.
 Next: part 4, the TLS 1.3 record layer and handshake with RFC 8448's traces; then part
 5, `https://` repositories in `spam` with `--ca FILE`.
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,

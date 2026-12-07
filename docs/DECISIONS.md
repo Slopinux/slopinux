@@ -4766,7 +4766,8 @@ one and mark the old one `Superseded by D-NNN`.
     command and checked against `openssl verify` (84 agree, 25 counted exceptions in 19
     named classes; any other disagreement stops the generator); RFC 5280 C.1–C.3 and
     RFC 8448's certificates (`gen/extract-rfc-certs.py`); a fuzz program with a
-    signature oracle; the unit suite also linked with UBSan-trap slopcrypto.
+    signature oracle; the unit suite also linked with the UBSan-trap sloplibc and
+    slopcrypto (`sloptls-test-ubsan`, checked by `ubsan-trap-test.sh`).
   - No QEMU suite: sloptls only computes (no system calls besides memory), so the host
     run executes the same static binary a VM would; system tests come with part 5,
     where `spam` uses it over the network (ROADMAP criteria 7 and 11).
