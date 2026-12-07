@@ -533,7 +533,11 @@ as `bin -> a`, `a -> sbin` give the regular files of the directory reached, and 
 `bin/` entry linking to a file elsewhere is a name. Directories, links that
 resolve to a directory (and everything below either) and links that dangle in the
 active tree are not names (PR #110 re-review; before, every literal non-directory
-manifest entry `bin/NAME` was a name and a symlinked `bin` gave none). The link
+manifest entry `bin/NAME` was a name and a symlinked `bin` gave none). The whole
+lookup of `~/.local/bin/NAME` must stay within the kernel's 40 symbolic links: it
+follows the generated link, `current`, every link of the merged tree on the path
+`bin/NAME` (counted together) and the tree's link of the file into the store, so
+the tree may add at most 37; a longer lookup is not a name. The link
 text goes through `current`, so a generation switch changes what it runs without
 relinking; only added and removed names are linked or unlinked. SPAM's record is
 `profiles/default/links.json`:

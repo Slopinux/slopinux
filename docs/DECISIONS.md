@@ -4220,6 +4220,28 @@ one and mark the old one `Superseded by D-NNN`.
   2026-12-07 (relayed the same way). Alias trees derive no `bin/` names. A `bin` provided
   differently by two packages (a directory and a link, or two links) was and is a
   path conflict refused by the merge. No checkpoint count changed.
+- **PR #110 second re-review fix (2026-12-07, P3, implementation; the owner's
+  rules are unchanged):** the lookup above resolved `bin` and then the expanded
+  prefix plus NAME, each with a fresh budget of 40 links, so a chain within the
+  limit in each segment but over it end to end was linked and the link then
+  failed with ELOOP. Starting a program as `~/.local/bin/NAME` is one kernel
+  lookup with one budget of 40 links (Linux `MAXSYMLINKS`), and it follows
+  exactly: (1) the generated link `~/.local/bin/NAME`; (2) the profile's
+  `current -> generations/g-HEX`; (3) every link of the merged tree from
+  `tree/bin` to the file (`bin` and any chain it starts, NAME and any chain it
+  starts); (4) the tree's entry for a regular file, a link into
+  `STATE/store/DIGEST/root/PATH`. No other link is on the path: SPAM refuses
+  symbolic links in every component of `~/.local/bin` and of the state path, and
+  generations, `tree/`, its directories and store objects are real directories
+  with regular files. So `links::desired` now checks each name with one lookup of
+  `bin/NAME` from the tree root (`database::resolve_within`) allowing at most
+  40 − 3 = 37 links in the tree; a longer lookup is not a name, like any lookup
+  that does not end at a regular file. Verified in the test VM: 37 links in the
+  tree (40 in all) are linked and execute; 38 (41 in all, 20 + 18 per segment)
+  are not linked, and a link with SPAM's text to them fails with ELOOP. The
+  bound applies to `~/.local/bin` names only; programs run through
+  `current/tree/bin` or alias trees are not linked by SPAM. No checkpoint count
+  changed.
 - **PR #110 review fixes (implementation, within the decisions above):**
   - One rule for `~/.local/bin` (review items 2, 3, 5; answers a–c). `links.json`
     (format 1, never released before) holds `directory`, sorted `links` (names

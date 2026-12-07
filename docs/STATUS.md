@@ -317,6 +317,11 @@ absent before and after); `spam-fuzz` binary PASS, fifteen families × 12,000, 1
 `slopuser-auth-test` PASS 53 checks; `run-test-spam-core` PASS 112 checks in 13 s
 of guest time, no panic. CI (three jobs) verifies the complete merged tree.
 
+**Stage 8 #8 PR #110 second re-review fix (2026-12-07, local):** the links of
+`~/.local/bin/NAME` are counted in one budget (D-093 "second re-review fix": the
+generated link, `current`, at most 37 links of the merged tree on `bin/NAME`, the
+file's link into the store; Linux allows 40). Fail-before (test committed first, `086772e`): `spam-unit` failed 1 of 3,247 (the 38-link chain), and the integration test found `tool` linked for a 20 + 18 chain. Pass-after (test VM under TCG): `spam-unit` binary PASS 3,247 as `slop` and root; `executable_link_budget` PASS (37 links in the tree, 40 in all: linked and executes; 38, 41 in all: not linked, a link with SPAM's text fails with ELOOP); `spam-core` PASS 7,563 commands as `slop` and as root (checkpoint counts unchanged: 17, 24, 18, 6, 5, 144 cases; `/var/lib/spam` absent before and after). Not run locally: `make check`, `make run-tests`, `make repro-check`, `make analyze`, Clippy newer than 1.96.0.
+
 **Stage 8 #8 PR #110 re-review fixes (2026-12-07, local):** `~/.local/bin` names
 are now what a lookup of `current/tree/bin/NAME` resolves to in the merged tree
 (`database::resolve` over the validated link graph), so a `bin -> sbin` layout is
