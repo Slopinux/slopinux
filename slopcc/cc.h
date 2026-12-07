@@ -142,6 +142,10 @@ struct tag {
     uint64_t size;
     uint64_t align;
     struct member_ref *index; /* members by name, those of anonymous members included */
+    struct decl *eresume;     /* enum: the first enumerator not yet evaluated, */
+    int64_t enext;            /* the value it gets without `= value`, */
+    unsigned char ehave;      /* whether enext is valid, */
+    unsigned char estarted;   /* and whether evaluation has begun (layout.c) */
 };
 
 /* A member reachable by name in a struct or union (layout.c). */
@@ -149,6 +153,8 @@ struct member_ref {
     struct ident *name;
     struct decl *member;
     uint64_t offset;          /* byte offset of the member in the outer struct or union */
+    struct decl *via;         /* the anonymous member of this tag that contains it, or
+                                 NULL for a direct member */
 };
 
 /* ------------------------------------------------------------ declarations */

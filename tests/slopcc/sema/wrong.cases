@@ -509,3 +509,7 @@ int g(char);
 int a[];
 void f(void) { extern int a[3]; }
 >>> 1
+### flexible-array-member-designated
+struct S { int n; int a[]; };
+struct S s = { .a = {1} };
+>>> 2

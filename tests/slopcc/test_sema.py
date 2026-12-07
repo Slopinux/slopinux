@@ -293,6 +293,18 @@ def generated(binary):
                "} v = { 1, 2, .m16383 = 3, .m7 = 4 };\n"
                "_Static_assert(sizeof v == 65536, \"size\");\n")
     expect("16384 members initialized", ["-fsyntax-only", p], 0, out="", err="")
+    # designators are found through the sorted member index, not by walking the members
+    p = source("member-designators", "struct s {\n" + "".join("    int m%d;\n" % i for i in range(m)) +
+               "} v = {\n" + "".join(".m%d = 1,\n" % ((i * 7919) % m) for i in range(100000)) +
+               "};\n")
+    expect("100000 designators into 16384 members", ["-fsyntax-only", p], 0, out="", err="")
+    # enumerators asked for one by one (struct sizes using the previous one) resume
+    # where evaluation stopped instead of walking from the first
+    p = source("enumerator-structs", "enum E { A0 = 0,\n" + "".join(
+        "A%d = sizeof(struct S%d { char x[A%d + 1]; }),\n" % (i, i, i - 1)
+        for i in range(1, m)) + "};\n_Static_assert(A16383 == 16383, \"last\");\n")
+    expect("16384 enumerators sized by struct definitions", ["-fsyntax-only", p], 0, out="",
+           err="")
     p = source("initializer", "int a[] = {\n" + "0,\n" * 200000 + "};\n"
                "_Static_assert(sizeof a == 800000, \"count\");\n")
     expect("200000-element initializer", ["-fsyntax-only", p], 0, out="", err="")

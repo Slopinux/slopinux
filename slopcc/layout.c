@@ -179,6 +179,7 @@ static int build_index(struct sema *s, struct tag *tag)
             refs[k].name = m->name;
             refs[k].member = m;
             refs[k].offset = m->offset;
+            refs[k].via = NULL;
             k++;
         } else if (is_struct_union(m->type) && !m->bitfield && m->type->tag->complete) {
             const struct tag *in = m->type->tag;
@@ -186,6 +187,7 @@ static int build_index(struct sema *s, struct tag *tag)
             for (i = 0; i < in->nindex; i++) {
                 refs[k] = in->index[i];
                 refs[k].offset += m->offset;
+                refs[k].via = m;
                 k++;
             }
         }
@@ -510,13 +512,18 @@ done:
  * can be used before its enum's definition completes (in a struct defined inside a
  * later enumerator's value). evaluated: 1 done, 2 failed.
  */
+/*
+ * Evaluates the enumerators of `tag` in order, up to `upto` (NULL: all). It resumes
+ * where the previous call stopped (tag->eresume), so evaluating every enumerator
+ * through enum_value() is linear however often earlier ones are asked for.
+ */
 static void eval_enumerators(struct sema *s, struct tag *tag, const struct decl *upto)
 {
-    struct decl *d;
-    int64_t next = 0;
-    int have_next = 1;
+    struct decl *d = tag->estarted ? tag->eresume : tag->enumerators;
+    int64_t next = tag->estarted ? tag->enext : 0;
+    int have_next = tag->estarted ? tag->ehave : 1;
 
-    for (d = tag->enumerators; d != NULL && !sema_stopped(s); d = d->next) {
+    for (; d != NULL && !sema_stopped(s); d = d->next) {
         int64_t value = next;
 
         if (d->evaluated) {
@@ -559,6 +566,10 @@ static void eval_enumerators(struct sema *s, struct tag *tag, const struct decl 
             d->evaluated = 1;
             next = value + 1;
         }
+        tag->eresume = d->next;
+        tag->enext = next;
+        tag->ehave = (unsigned char)have_next;
+        tag->estarted = 1;
         if (d == upto)
             return;
     }

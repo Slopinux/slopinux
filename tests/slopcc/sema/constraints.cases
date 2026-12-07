@@ -737,3 +737,8 @@ FILE:4: error: initializing 'pointer to int' from 'pointer to const int' discard
 FILE:5: error: incompatible pointer types initializing 'pointer to array[2] of int' from 'pointer to const A@1' (C17 6.5.16.1p1)
 FILE:6: error: initializing 'pointer to int' from 'pointer to const int' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
 FILE:6: error: the left operand of assignment is not modifiable: it is const-qualified (C17 6.5.16p2)
+### flexible-array-member-designator
+struct S { int n; int a[]; };
+struct S s = { .a = {1} };
+>>>
+FILE:2: error: the flexible array member 'a' takes no initializer (C17 6.7.2.1p18)

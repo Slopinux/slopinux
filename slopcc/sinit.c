@@ -281,28 +281,30 @@ static int designate(struct ictx *c, size_t base, struct node *d, struct target 
                      "or union (C17 6.7.9p7)", d->name->name, type_str(s, f->type));
                 return -1;
             }
-            /* direct members first, then anonymous members (as GCC) */
+            /* the tag's sorted index (layout.c): a member of an anonymous member is
+             * reached through it, one frame per anonymous level */
             for (;;) {
-                for (m = next_member(f->type->tag->members); m != NULL; m = next_member(m->next)) {
-                    if (m->name == d->name)
-                        break;
-                }
-                if (m != NULL)
-                    break;
-                for (m = next_member(f->type->tag->members); m != NULL; m = next_member(m->next)) {
-                    if (m->name == NULL && is_struct_union(m->type) &&
-                        find_member(m->type->tag, d->name) != NULL)
-                        break;
-                }
-                if (m == NULL) {
+                const struct member_ref *r = find_member(f->type->tag, d->name);
+
+                if (r == NULL) {
                     serr(s, d, "'%s' has no member named '%s' (C17 6.7.9p7)",
                          type_str(s, f->type), d->name->name);
                     return -1;
                 }
+                if (r->via == NULL) {
+                    m = r->member;
+                    break;
+                }
+                m = r->via;
                 f->member = m;
                 if (push(c, m->type, f->offset + m->offset, 0) < 0)
                     return -1;
                 f = &s->frames[s->nframes - 1];
+            }
+            if (m->type->kind == TY_ARRAY && !m->type->alen_known) {
+                serr(s, d, "the flexible array member '%s' takes no initializer "
+                     "(C17 6.7.2.1p18)", d->name->name);
+                return -1;
             }
             f->member = m;
         } else {
