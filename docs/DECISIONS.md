@@ -4070,3 +4070,77 @@ D-099 on purpose and is not renumbered.*
   several syntax errors reports only the first. Recursion over the tree in later
   stages stays bounded by CC_MAX_NEST plus CC_MAX_TREE_DEPTH levels. `make check` gains
   `slopcc-parse-test`, `slopcc-parse` and `slopcc-parse-fuzz`.
+
+## D-113 — slopcc's semantic analysis: types, conversions, constants and layout (Stage 8 #14c)
+
+*Numbers D-100 to D-112 are allocated to other branches; this entry is D-113 on purpose
+and is not renumbered. The parser's decision, written D-099 on this branch, is D-111 on
+`main`.*
+
+- **Date:** 2026-12-07 · **Status:** agent decision (engineering design inside the
+  owner's decisions of D-095: the C subset of Slopinux's sources, the GCC constructs they
+  use, strict elsewhere; plain C17 without floating point in slopcc's own code).
+- **Problem:** sub-item 14c must give every expression its type, insert the implicit
+  conversions, evaluate constant expressions, lay out structs, unions and enums as the
+  x86-64 System V ABI (and GCC) do, connect redeclarations and check the constraints of
+  C17 6.5-6.9, on hostile input, without undefined behaviour in slopcc, and in a form the
+  code generator (14d) and the trap-on-undefined-behaviour instrumentation (14k) can use.
+- **Options considered:** a separate typed tree built from the syntax tree (two trees
+  to keep consistent; rejected) against annotating the parser's tree in place (chosen);
+  rewriting operands to their converted types (14k would lose the types before the
+  conversion; rejected) against explicit conversion nodes (chosen); computing constant
+  values with the host's arithmetic (undefined on overflow, and slopcc must compile
+  itself) against a 128-bit integer type with defined results (chosen); converting
+  floating constants with floating point (not allowed in slopcc's code, and not exact)
+  against exact integer arithmetic on the spelling (chosen); reporting overflow in every
+  constant subexpression (GCC warns; the standard requires a diagnostic only where a
+  constant expression is required) against reporting it where a constant is required
+  (chosen).
+- **Choice:**
+  - The tree is annotated in place (`slopcc/sema.h`): every expression node gets its type
+    (`ety`, qualified for an lvalue), an lvalue flag and a constant class; implicit
+    conversions are `N_CONV` nodes above the operand with a reason (decay, function, null,
+    pointer, promote, arith, assign, default-arg); casts stay `N_CAST`. Lvalue conversion
+    is not a node. Compound assignments record their computation type.
+  - Constants: `CK_INT` (integer constant expression, C17 6.6p6) with its value as
+    128-bit two's complement in the type's width (`cint.c`: every operation defined,
+    signed overflow, division by zero and bad shifts returned as codes), `CK_ARITH`
+    (arithmetic constant expression, floating value left to 14e), address constants
+    recognised by form when a static initializer needs one. An evaluation error is kept
+    on the node and reported where a constant expression is required (array sizes,
+    bit-field widths, enumerators, case labels, `_Static_assert`, `_Alignas`, static
+    initializers); elsewhere the expression is evaluated at run time. A floating constant
+    cast to an integer type is converted exactly from its spelling (`sfloat.c`): rounded
+    to the type's significand (24, 53, 64 bits; to nearest, ties to even) by digit
+    comparisons, then truncated.
+  - Layout when the definition completes (the `N_TAGDEF` item): System V rules for
+    alignment and padding, bit-fields placed at the next free bit unless they would
+    cross a boundary of their type's alignment (unnamed ones do not raise the alignment,
+    zero-width ones pad to the next boundary), flexible array members, anonymous members,
+    `packed`, `aligned`, `_Alignas`; enums are `unsigned int` unless a value is negative
+    (GCC's choice). Each tag keeps a sorted index of every member reachable by name.
+  - Declarations: linkage by C17 6.2.2 with the parser's scope information (`prior` in
+    the same scope, `hidden` visible from outside) and, for hidden ones, the identifier's
+    latest declaration with linkage; the first declaration is the entity (definition
+    seen, used, latest declaration with the composite type); tentative definitions are
+    completed at the end of the translation unit. Initializers are flattened into
+    (offset, type, expression) elements with a frame stack for designators and brace
+    elision.
+  - Errors are located (`FILE:LINE`), analysis continues with an error type that
+    suppresses follow-on reports, up to the 20-error limit. Where GCC accepts more than
+    C17 and the sources do not need it, slopcc reports an error (docs/SLOPCC.md §9).
+  - Bounds: recursion follows the parser's limits; aggregate nesting is limited to 1024
+    levels when a tag is laid out; case values and member names are sorted, labels use an
+    identifier slot, so no check is quadratic; `--dump-types` streams its text in 1 MiB
+    pieces.
+  - Output: `slopcc -fsyntax-only` (analysis, no output) and `slopcc --dump-types` (the
+    analysed tree as text, `slopcc/tdump.c`), the oracle of the case tests.
+- **Why:** annotating the existing tree is the smallest design and keeps every node's
+  location; conversion nodes keep the operand types 14k needs; defined 128-bit arithmetic
+  is exact for every integer type including `__int128` and cannot itself misbehave;
+  layout at definition time cannot recurse; GCC is the reference for everything the ABI
+  leaves to the implementation, and the differential tests compare with it.
+- **Consequences:** 14d gets a fully typed tree with conversions, constant values,
+  member offsets, bit-field positions and flattened initializers. Floating values of
+  constant expressions are computed in 14e. `make check` gains `slopcc-sema-test`,
+  `slopcc-sema`, `slopcc-sema-diff` and `slopcc-sema-fuzz`.

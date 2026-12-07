@@ -1,6 +1,6 @@
 /*
  * slopcc --dump-types: the analysed translation unit as stable text (docs/SLOPCC.md
- * §6, the oracle of tests/slopcc/sema/NAME.types). One construct per line, children
+ * §9, the oracle of tests/slopcc/sema/NAME.types). One construct per line, children
  * indented by two spaces; types in words as in --dump-tree; locations are line
  * numbers (FILE:LINE outside the main file).
  *
