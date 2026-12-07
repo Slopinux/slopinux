@@ -1,5 +1,7 @@
 //! Versioned, deterministic generation database. Parsed state is bounded and
 //! structurally validated; store auditing compares it with signed package archives.
+//! Format 3 (Stage 8 #7, D-090) keeps several versions per name and a selection
+//! (default version and pin) per name. It is the only format read or written.
 use crate::{
     fs::{Error, Result},
     json::{self, Json},
@@ -15,6 +17,8 @@ use alloc::{
 pub const MAX_DATABASE: usize = 8 * 1024 * 1024;
 pub const MAX_PACKAGES: usize = 256;
 pub const MAX_FILES: usize = 4096;
+/// The only database format this build reads and writes (D-090).
+pub const FORMAT: u64 = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
     Explicit,
@@ -48,10 +52,119 @@ pub struct Record {
     pub with_optional: bool,
     pub files: Vec<File>,
 }
+/// Per name: the default version (merged into the active tree) and its pin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selection {
+    pub name: String,
+    pub default: String,
+    pub pinned: bool,
+}
+/// A merged tree: every path with the record that provides it (Stage 8 #5–#7).
+pub type Tree<'a> = BTreeMap<&'a str, (&'a Record, &'a File)>;
+/// Why a set of records cannot form one merged tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Clash {
+    /// Two records provide `path`, and not both as directories with equal modes.
+    Path {
+        path: String,
+        first: String,
+        second: String,
+    },
+    /// `path` of `owner` lies below a non-directory of `parent`.
+    Parent {
+        path: String,
+        owner: String,
+        parent: String,
+    },
+    /// The merged link graph escapes the tree, loops or uses a file as a directory.
+    Links(package::Error),
+    /// (`links_inside` only) the link `path` of `owner` does not resolve to an
+    /// entry of the merged tree.
+    Dangling { path: String, owner: String },
+}
+/// Merge records into one tree and validate it: directories may be shared only
+/// with identical permissions, every other path has exactly one owner, a file is
+/// never another record's ancestor, and the merged link graph is safe. With
+/// `links_inside` every link must also resolve to an entry of the tree. The
+/// active tree (default versions) and every alias tree use this one check.
+pub fn merge<'a>(
+    records: impl IntoIterator<Item = &'a Record>,
+    links_inside: bool,
+) -> core::result::Result<Tree<'a>, Clash> {
+    let paths = merge_paths(records)?;
+    check_links(&paths, links_inside)?;
+    Ok(paths)
+}
+/// The path part of `merge`: owners, shared directories and parents.
+pub fn merge_paths<'a>(
+    records: impl IntoIterator<Item = &'a Record>,
+) -> core::result::Result<Tree<'a>, Clash> {
+    let mut paths: Tree<'a> = BTreeMap::new();
+    for p in records {
+        for f in &p.files {
+            if let Some((owner, old)) = paths.get(f.path.as_str()) {
+                if old.kind != "directory" || f.kind != "directory" || old.mode != f.mode {
+                    return Err(Clash::Path {
+                        path: f.path.clone(),
+                        first: owner.identity(),
+                        second: p.identity(),
+                    });
+                }
+            } else {
+                paths.insert(f.path.as_str(), (p, f));
+            }
+        }
+    }
+    for (path, (owner, _)) in &paths {
+        if let Some((parent, _)) = path.rsplit_once('/') {
+            match paths.get(parent) {
+                Some((_, f)) if f.kind == "directory" => {}
+                above => {
+                    return Err(Clash::Parent {
+                        path: (*path).to_string(),
+                        owner: owner.identity(),
+                        parent: above.map_or_else(|| owner.identity(), |(r, _)| r.identity()),
+                    })
+                }
+            }
+        }
+    }
+    Ok(paths)
+}
+/// The link part of `merge`: the merged link graph is safe and, with
+/// `links_inside`, every link resolves to an entry of the tree.
+pub fn check_links(paths: &Tree, links_inside: bool) -> core::result::Result<(), Clash> {
+    let views: Vec<package::View> = paths
+        .iter()
+        .map(|(path, (_, f))| package::View {
+            path,
+            mode: f.mode,
+            shape: match f.kind.as_str() {
+                "directory" => package::Shape::Directory,
+                "symlink" => package::Shape::Symlink(&f.target),
+                _ => package::Shape::File(0),
+            },
+        })
+        .collect();
+    if links_inside {
+        if let Some(path) = package::dangling(&views).map_err(Clash::Links)? {
+            let owner = paths.get(path).map(|(r, _)| r.identity()).unwrap_or_default();
+            return Err(Clash::Dangling {
+                path: path.to_string(),
+                owner,
+            });
+        }
+    } else {
+        package::validate_views(&views).map_err(Clash::Links)?;
+    }
+    Ok(())
+}
+/// Records are unique and sorted by (name, Version); selections by name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Database {
     pub id: String,
     pub packages: Vec<Record>,
+    pub selections: Vec<Selection>,
 }
 pub fn hex(bytes: &[u8]) -> String {
     let mut s = String::new();
@@ -70,7 +183,7 @@ pub fn unhex32(text: &str) -> Result<[u8; 32]> {
     }
     let mut out = [0; 32];
     let digit = |b: u8| if b <= b'9' { b - b'0' } else { b - b'a' + 10 };
-    for (i, p) in text.as_bytes().chunks_exact(2).enumerate() {
+    for (i, p) in text.as_bytes().as_chunks::<2>().0.iter().enumerate() {
         out[i] = digit(p[0]) * 16 + digit(p[1]);
     }
     Ok(out)
@@ -121,6 +234,10 @@ fn shape(v: &Json, n: usize) -> Result<()> {
     }
 }
 impl Record {
+    /// `name@version`, the unique key of a record.
+    pub fn identity(&self) -> String {
+        crate::versions::identity(&self.name, &self.version)
+    }
     pub fn from_package(p: &VerifiedPackage, archive: &str, key: &str) -> Result<Self> {
         let meta =
             toml::parse(p.metadata().as_bytes()).map_err(|_| Error::Invalid("package metadata"))?;
@@ -203,20 +320,18 @@ impl Record {
             ("files", Json::Array(files)),
         ])
     }
-    fn parse(v: &Json, format: usize) -> Result<Self> {
-        shape(v, if format == 1 { 7 } else { 8 })?;
-        let with_optional = if format == 1 {
-            false
-        } else {
-            v.get("with_optional")
-                .and_then(Json::as_bool)
-                .ok_or(Error::Invalid("database optional flag"))?
-        };
+    fn parse(v: &Json) -> Result<Self> {
+        shape(v, 8)?;
+        let with_optional = v
+            .get("with_optional")
+            .and_then(Json::as_bool)
+            .ok_or(Error::Invalid("database optional flag"))?;
         let name = field(v, "name")?;
         let version = field(v, "version")?;
         if !identifier(name) || Version::parse(version).is_err() {
             return Err(Error::Invalid("database package identity"));
         }
+        crate::versions::check_component(name, version)?;
         let archive = field(v, "archive")?;
         let key = field(v, "key")?;
         unhex32(archive)?;
@@ -304,17 +419,68 @@ impl Database {
         Self {
             id: String::new(),
             packages: Vec::new(),
+            selections: Vec::new(),
         }
     }
     pub fn json(&self) -> Json {
         object(&[
-            ("format", Json::from_u64(2)),
+            ("format", Json::from_u64(FORMAT)),
             ("id", s(&self.id)),
             (
                 "packages",
                 Json::Array(self.packages.iter().map(Record::json).collect()),
             ),
+            (
+                "selections",
+                Json::Array(
+                    self.selections
+                        .iter()
+                        .map(|x| {
+                            object(&[
+                                ("name", s(&x.name)),
+                                ("default", s(&x.default)),
+                                ("pinned", Json::Bool(x.pinned)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
         ])
+    }
+    /// The selection of an installed name.
+    pub fn selection(&self, name: &str) -> Option<&Selection> {
+        self.selections.iter().find(|s| s.name == name)
+    }
+    /// True for the record whose files form its name's part of the active tree.
+    pub fn is_default(&self, record: &Record) -> bool {
+        self.selection(&record.name)
+            .is_some_and(|s| s.default == record.version)
+    }
+    pub fn is_pinned(&self, record: &Record) -> bool {
+        self.selection(&record.name)
+            .is_some_and(|s| s.pinned && s.default == record.version)
+    }
+    /// Canonical record order: name, then Version order (total, equal to text).
+    pub fn sort(&mut self) {
+        self.packages.sort_by(|a, b| {
+            a.name.cmp(&b.name).then_with(|| {
+                match (Version::parse(&a.version), Version::parse(&b.version)) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    _ => a.version.cmp(&b.version),
+                }
+            })
+        });
+        self.selections.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+    /// Validate the record/file bounds shared by parsing and planning.
+    pub fn check_limits(&self) -> Result<()> {
+        if self.packages.len() > MAX_PACKAGES {
+            return Err(Error::Invalid("package limit"));
+        }
+        if self.packages.iter().map(|p| p.files.len()).sum::<usize>() > MAX_FILES {
+            return Err(Error::Invalid("installed file limit"));
+        }
+        Ok(())
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         let bytes = json::to_string(&self.json()).into_bytes();
@@ -329,9 +495,18 @@ impl Database {
             return Err(Error::Invalid("database exceeds size limit"));
         }
         let v = json::parse(bytes).map_err(|_| Error::Invalid("invalid database JSON"))?;
-        shape(&v, 3)?;
-        let format = number(&v, "format")?;
-        if !matches!(format, 1 | 2) || !generation(field(&v, "id")?) {
+        // The format is checked first so an older development database gives this
+        // one explicit error, never a shape error or a silent reinterpretation.
+        if !matches!(v, Json::Object(_)) {
+            return Err(Error::Invalid("database object shape"));
+        }
+        if v.get("format").and_then(Json::as_u64) != Some(FORMAT) {
+            return Err(Error::Invalid(
+                "unsupported database format: only format 3 is read; older development formats are not converted",
+            ));
+        }
+        shape(&v, 4)?;
+        if !generation(field(&v, "id")?) {
             return Err(Error::Invalid("database format or generation"));
         }
         let list = v
@@ -342,63 +517,81 @@ impl Database {
             return Err(Error::Invalid("too many installed packages"));
         }
         let mut packages = Vec::new();
+        let mut previous: Option<Version> = None;
         let mut count = 0usize;
         for item in list {
-            let record = Record::parse(item, format)?;
-            if packages
-                .last()
-                .is_some_and(|p: &Record| p.name >= record.name)
-            {
-                return Err(Error::Invalid("database names not unique and sorted"));
+            let record = Record::parse(item)?;
+            let version =
+                Version::parse(&record.version).map_err(|_| Error::Invalid("database package identity"))?;
+            if packages.last().is_some_and(|p: &Record| {
+                p.name > record.name
+                    || (p.name == record.name && previous.as_ref().is_some_and(|v| *v >= version))
+            }) {
+                return Err(Error::Invalid(
+                    "database versions not unique and sorted",
+                ));
             }
+            previous = Some(version);
             count += record.files.len();
             if count > MAX_FILES {
                 return Err(Error::Invalid("too many installed files"));
             }
             packages.push(record);
         }
+        let list = v
+            .get("selections")
+            .and_then(Json::as_array)
+            .ok_or(Error::Invalid("database selections"))?;
+        let mut selections: Vec<Selection> = Vec::new();
+        for item in list {
+            shape(item, 3)?;
+            let name = field(item, "name")?;
+            let default = field(item, "default")?;
+            let pinned = item
+                .get("pinned")
+                .and_then(Json::as_bool)
+                .ok_or(Error::Invalid("database pin flag"))?;
+            if selections.last().is_some_and(|s| s.name.as_str() >= name) {
+                return Err(Error::Invalid("database selections not unique and sorted"));
+            }
+            if !packages
+                .iter()
+                .any(|p| p.name == name && p.version == default)
+            {
+                return Err(Error::Invalid(
+                    "database default is not an installed version",
+                ));
+            }
+            selections.push(Selection {
+                name: name.to_string(),
+                default: default.to_string(),
+                pinned,
+            });
+        }
+        // Exactly one selection per installed name: every record's name is selected.
+        if packages
+            .iter()
+            .any(|p| !selections.iter().any(|s| s.name == p.name))
+        {
+            return Err(Error::Invalid("installed name without a selection"));
+        }
         let db = Self {
             id: field(&v, "id")?.to_string(),
             packages,
+            selections,
         };
         db.owners()?;
         Ok(db)
     }
-    /// Directories may be shared only with identical permissions; every other
-    /// path has exactly one owner. A file cannot be another package's ancestor.
-    pub fn owners(&self) -> Result<BTreeMap<&str, (&Record, &File)>> {
-        let mut paths: BTreeMap<&str, (&Record, &File)> = BTreeMap::new();
-        for p in &self.packages {
-            for f in &p.files {
-                if let Some((_, old)) = paths.get(f.path.as_str()) {
-                    if old.kind != "directory" || f.kind != "directory" || old.mode != f.mode {
-                        return Err(Error::Conflict(f.path.clone()));
-                    }
-                } else {
-                    paths.insert(f.path.as_str(), (p, f));
-                }
+    /// The active tree merges only default versions. Directories may be shared
+    /// only with identical permissions; every other path has exactly one owner.
+    /// A file cannot be another package's ancestor.
+    pub fn owners(&self) -> Result<Tree<'_>> {
+        merge(self.packages.iter().filter(|p| self.is_default(p)), false).map_err(|c| match c {
+            Clash::Path { path, .. } | Clash::Parent { path, .. } | Clash::Dangling { path, .. } => {
+                Error::Conflict(path)
             }
-        }
-        for path in paths.keys() {
-            if let Some((parent, _)) = path.rsplit_once('/') {
-                if !matches!(paths.get(parent),Some((_,f)) if f.kind=="directory") {
-                    return Err(Error::Conflict((*path).to_string()));
-                }
-            }
-        }
-        let structural: Vec<Entry> = paths
-            .iter()
-            .map(|(path, (_, f))| Entry {
-                path: (*path).to_string(),
-                mode: f.mode,
-                content: match f.kind.as_str() {
-                    "directory" => Content::Directory,
-                    "symlink" => Content::Symlink(f.target.clone()),
-                    _ => Content::File(Vec::new()),
-                },
-            })
-            .collect();
-        package::validate_entries(&structural)?;
-        Ok(paths)
+            Clash::Links(e) => Error::Package(e),
+        })
     }
 }
