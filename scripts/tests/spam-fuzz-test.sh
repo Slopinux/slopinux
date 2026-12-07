@@ -35,7 +35,11 @@ status=none
 if [ ! -x "$BIN" ]; then
     echo "spam-fuzz: FAIL: $BIN is missing; run 'make spam-fuzz-run'" >"$log"
 else
-    ( (ulimit -c 0; timeout "$LIMIT" "$BIN" "$SEED" "$COUNT") </dev/null >"$log" 2>&1
+    # The publisher sequences (D-116) write repositories: in a scratch
+    # directory under BUILD only.
+    scratch="$BUILD/test/spam-fuzz"
+    rm -rf "$scratch" && mkdir -p "$scratch" || exit 1
+    ( (ulimit -c 0; cd "$scratch" && timeout "$LIMIT" "$BIN" "$SEED" "$COUNT") </dev/null >"$log" 2>&1
       inner=$?
       exit "$inner" ) 2>>"$log"
     status=$?
@@ -50,7 +54,7 @@ fi
     echo "test: spam-fuzz (Stage 8 #3/#4, criterion 3)"
     echo "when: $stamp"
     echo "seed: $SEED"
-    echo "inputs per parser: $COUNT (json, toml, version, constraint, gzip/DEFLATE, package, database, arguments, dependency metadata/resolver, NAME@SPEC, alias selection, multi-version resolver, profile names, link plans, link records, alias trees, repository root/timestamp/snapshot/targets metadata, repository trusted state, multi-update repository workflow oracle, repository selection oracle, repository lists, repository result codes, repository command lines; plus single-bit mutation of every repository metadata byte, also with re-signed listings)"
+    echo "inputs per parser: $COUNT (json, toml, version, constraint, gzip/DEFLATE, package, database, arguments, dependency metadata/resolver, NAME@SPEC, alias selection, multi-version resolver, profile names, link plans, link records, alias trees, repository root/timestamp/snapshot/targets metadata, repository trusted state, multi-update repository workflow oracle, repository selection oracle, repository lists, repository result codes, repository command lines, publisher dates, private and public key files, pending plans, publisher command lines; COUNT/4 publisher operations in sequences with injected failures checked by a client; plus single-bit mutation of every repository metadata byte, also with re-signed listings)"
     echo "time limit: $LIMIT s"
     echo "exit status: $status"
     echo "result: $result"
