@@ -25,6 +25,7 @@ Usage: sloptls-loopback-test.py BUILD-DIR
 import datetime
 import os
 import queue
+import re
 import shutil
 import socket
 import subprocess
@@ -234,18 +235,26 @@ def fnv(data):
 
 def key_update(r, command, msg):
     """s_server takes a command only as a line of its own read: pause around it. With
-    -msg, wait for the KeyUpdate on the wire (and for "K" the client's answer)."""
+    -msg, wait for the KeyUpdate on the wire. Returns the number of KeyUpdates the
+    client had sent: the client answers a requested one ("K") before its next
+    application data (RFC 8446 4.6.3), so `answered` checks it after the next echo."""
     sent = r.server_out.text().count(">>> TLS 1.3, Handshake [length 0005], KeyUpdate")
-    answered = r.server_out.text().count("<<< TLS 1.3, Handshake [length 0005], KeyUpdate")
+    before = r.server_out.text().count("<<< TLS 1.3, Handshake [length 0005], KeyUpdate")
     time.sleep(1)
     r.send(command + "\n")
     if msg:
         r.wait(lambda: r.server_out.text().count(">>> TLS 1.3, Handshake [length 0005], KeyUpdate") > sent,
                "s_server's KeyUpdate")
-        if command == "K":
-            r.wait(lambda: r.server_out.text().count("<<< TLS 1.3, Handshake [length 0005], KeyUpdate") > answered,
-                   "the client's KeyUpdate answer")
     time.sleep(1)
+    return before
+
+
+def answered(r, msg, before):
+    """With -msg: the client sent exactly one KeyUpdate since `before` (it answered
+    the request once, with its next data)."""
+    if msg:
+        r.wait(lambda: r.server_out.text().count("<<< TLS 1.3, Handshake [length 0005], KeyUpdate") == before + 1,
+               "the client's KeyUpdate answer")
 
 
 def exchange(r, close_by_server, large=True, msg=False):
@@ -253,15 +262,17 @@ def exchange(r, close_by_server, large=True, msg=False):
     r.send("x-echo hello from openssl\n")
     r.wait(lambda: "echo hello from openssl" in r.server_out.text(), "echo")
     if not large:
-        key_update(r, "K", msg)
+        before = key_update(r, "K", msg)
         r.send("x-echo after requested key update\n")
         r.wait(lambda: "echo after requested key update" in r.server_out.text(), "echo after K")
+        answered(r, msg, before)
         key_update(r, "k", msg)
         r.send("x-echo after key update\n")
         r.wait(lambda: "echo after key update\n" in r.server_out.text(), "echo after k")
-        key_update(r, "K", msg)
+        before = key_update(r, "K", msg)
         r.send("x-echo after a second requested key update\n")
         r.wait(lambda: "echo after a second requested key update" in r.server_out.text(), "echo after K 2")
+        answered(r, msg, before)
         r.send("x-close\n")
         r.event("SERVER-CLOSED")
         r.event("DONE")
@@ -284,9 +295,10 @@ def exchange(r, close_by_server, large=True, msg=False):
         raise Failure("server data: client reports %r, expected %r" % (got, expect))
     r.wait(lambda: ("sum %d %016x" % (len(data), fnv(data))) in r.server_out.text(), "the client's sum line")
     # KeyUpdate requested by the server (K): the client must update both directions.
-    key_update(r, "K", msg)
+    before = key_update(r, "K", msg)
     r.send("x-echo after requested key update\n")
     r.wait(lambda: "echo after requested key update" in r.server_out.text(), "echo after K")
+    answered(r, msg, before)
     key_update(r, "k", msg)
     r.send("x-echo after key update\n")
     r.wait(lambda: "echo after key update\n" in r.server_out.text(), "echo after k")
@@ -295,7 +307,11 @@ def exchange(r, close_by_server, large=True, msg=False):
         # sent (seen with -msg): the client must report truncation (D-117 T-8).
         time.sleep(1)
         r.send("Q\n")
-        r.event("ERROR Truncated")
+        line = r.event("ERROR Truncated")
+        # The data before the end stays delivered and counted (D-117 T-8).
+        m = re.search(r" delivered=(\d+):", line)
+        if not m or int(m.group(1)) < len(data):
+            raise Failure("truncation: delivered count missing or too small in %r" % line)
         if r.finish() != 1:
             raise Failure("client exit status")
         return
@@ -328,7 +344,7 @@ def failing_case(binary, certs, server_args, cert, alert, peer_sees=None, host=H
         line = r.event("ERROR")
         if alert and "alert-sent=%s " % alert not in line:
             raise Failure("expected alert-sent=%s in %r" % (alert, line))
-        if peer and "peer-alert=%s:" % peer not in line:
+        if peer and "peer-alert=%s " % peer not in line:
             raise Failure("expected peer-alert=%s in %r" % (peer, line))
         if r.finish() != 1:
             raise Failure("client exit status")

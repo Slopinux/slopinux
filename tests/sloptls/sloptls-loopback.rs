@@ -36,7 +36,7 @@ use alloc::vec::Vec;
 use sloplibc::ffi;
 use sloplibc::io::write_all;
 use sloplibc::errln;
-use sloptls::{AlertDescription, Client, Config, ServerName, Status, SystemRandom, TlsError, TrustAnchors, UnixTime};
+use sloptls::{AlertDescription, Client, Config, ServerName, Status, TlsError, TrustAnchors, UnixTime};
 
 sloplibc::entry!(sloptls_loopback);
 
@@ -79,9 +79,13 @@ fn alert_name(a: Option<AlertDescription>) -> &'static str {
     a.map_or("none", |a| AlertDescription::name_of(a.code()))
 }
 
-fn fail(e: TlsError) -> i32 {
+/// Reports a failure: the error, the alert this side actually sent, the server's
+/// alert, and how many application data bytes were delivered before it.
+fn fail(e: TlsError, client: Option<&Client>) -> i32 {
     let peer = if let TlsError::PeerAlert(c) = e { AlertDescription::name_of(c) } else { "none" };
-    report(&format!("ERROR {:?} alert-sent={} peer-alert={}: {}", e, alert_name(e.alert_sent()), peer, e.message()));
+    let sent = client.and_then(|c| c.alert_sent());
+    let delivered = client.map_or(0, |c| c.delivered());
+    report(&format!("ERROR {:?} alert-sent={} peer-alert={} delivered={}: {}", e, alert_name(sent), peer, delivered, e.message()));
     1
 }
 
@@ -188,9 +192,9 @@ fn run(args: &[&[u8]]) -> i32 {
     };
     let now = core::str::from_utf8(now).ok().and_then(|n| n.parse::<i64>().ok()).unwrap_or(0);
     let config = Config { server_name, anchors: Rc::new(anchors), now: UnixTime(now) };
-    let client = match Client::new(config, &mut SystemRandom) {
+    let client = match Client::new(config) {
         Ok(c) => c,
-        Err(e) => return fail(e),
+        Err(e) => return fail(e, None),
     };
     let mut s = Session { client, line: Vec::new(), sum_bytes: 0, sum_hash: 0xcbf2_9ce4_8422_2325, closing: false, reported: false };
     let mut buf = alloc::vec![0u8; 1 << 16];
@@ -206,14 +210,16 @@ fn run(args: &[&[u8]]) -> i32 {
             return 1;
         }
         if n == 0 {
+            // The data received before the end stays readable whatever the outcome.
             let r = s.client.receive_eof();
+            let drained = s.drain();
             let _ = s.flush();
-            return match r {
+            return match r.and(drained) {
                 Ok(()) => {
                     report("DONE");
                     0
                 }
-                Err(e) => fail(e),
+                Err(e) => fail(e, Some(&s.client)),
             };
         }
         let data = &buf[..n as usize];
@@ -222,8 +228,9 @@ fn run(args: &[&[u8]]) -> i32 {
             match s.client.receive(&data[at..]) {
                 Ok(k) => at += k,
                 Err(e) => {
+                    let _ = s.drain();
                     let _ = s.flush();
-                    return fail(e);
+                    return fail(e, Some(&s.client));
                 }
             }
             if !s.reported && s.client.status() == Status::Connected {
@@ -243,7 +250,7 @@ fn run(args: &[&[u8]]) -> i32 {
             }
             if let Err(e) = s.drain() {
                 let _ = s.flush();
-                return fail(e);
+                return fail(e, Some(&s.client));
             }
         }
         if s.client.is_read_closed() {
