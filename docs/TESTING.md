@@ -389,10 +389,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   the case files, and every program of
   `sema/wrong.cases` must be rejected by `gcc -std=c17 -pedantic-errors` and by slopcc on
   the given line, every program of `sema/valid.cases` (mostly regression cases of wrong
-  rejections) accepted by both. `slopcc-sema-diff` generates (fixed seed) 3,000
+  rejections) accepted by both, and every program of `sema/gcc-differences.cases` (where
+  slopcc differs from GCC by the owner's decisions of 2026-12-07, D-095 items 20-22)
+  given slopcc's stated verdict and the opposite one by GCC. `slopcc-sema-diff` generates (fixed seed) 3,000
   expressions, 3,000 integer constant expressions, 600 structs and unions and 1,500
   combinations of function declarator forms (prototypes, `()`, old-style definitions,
-  calls and function pointers) and requires GCC to agree on which lines are rejected, on
+  calls and function pointers) and requires GCC to agree on which lines are rejected
+  (except the two named classes the owner decided against GCC, counted: a prototype
+  pointer to a function defined without one, a `...` prototype after an old-style
+  definition), on
   every type (`__builtin_types_compatible_p`), every constant value and every
   undefined evaluation (each compiled on its own and rejected by GCC with overflow and
   shift warnings as errors), and on every layout item that file scope can name; what it

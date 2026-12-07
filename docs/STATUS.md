@@ -65,7 +65,7 @@ supported, the `.S` files assembled as they are, slopcc's own UBSan instrumentat
 `slopas`/`slopld`/archiver commands, strictness, fixed `__DATE__`, no default include
 directories, C-only sloplibc) are recorded in D-095 as owner-approved; ROADMAP
 criterion 12 and sub-items 14a–14n follow them, and the wording the agents added to
-make them testable is **proposed** (SLOPCC.md §8). Sub-item 14a is
+make them testable was approved by the owner on 2026-12-07 (D-095 items 24-29). Sub-item 14a is
 implemented on branch `stage8-14a-slopcc-preprocessor`: `slopcc -E`, a C17
 preprocessor (phases 1-4). Local evidence, 2026-12-06, emulated setup of D-070 (built
 in the x86_64 container, run in the TCG test VM): `make -j8 all` builds and audits
@@ -1749,11 +1749,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    analysis, D-113) is in review on `stage8-14c-slopcc-sema`, stacked on 14b. **The
    compiler is paused after 14c at the user's request (2026-12-07)**; when it resumes,
    next is 14d (integer code generation; handoff in SLOPCC.md §7). The owner answered every
-   compiler question on 2026-12-06 (D-095). Awaiting the owner's confirmation: the
-   archiver's name (`slopar` proposed) and the wording the agents added to the
-   criteria (SLOPCC.md §8: how "built with slopcc alone" is shown, which
-   `libsloplibc.a` the self-hosting stages link, how the optimisation gain is measured,
-   unlocated diagnostics, the C17 6.10.8.3 feature macros, the order of sub-items).
+   compiler question on 2026-12-06 and 2026-12-07 (D-095 items 1-29): the archiver is
+   `sloparc`, the criteria wording the agents added is approved, and no compiler
+   question is open (SLOPCC.md §8).
 3. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
    collects the Slopbox issues (`wc` options,
    `printf` exit status on write errors, `cat` buffering on a terminal), the low-severity

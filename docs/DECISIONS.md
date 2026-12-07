@@ -4162,12 +4162,11 @@ one and mark the old one `Superseded by D-NNN`.
 purpose and is not renumbered.*
 
 - **Date:** 2026-12-06 · **Status:** the owner decisions below (1–7, and the answers
-  8–19 to the follow-up questions) are **owner-approved** (answered by the owner on
-  2026-12-06; 8–19 relayed by the project member who forwards the owner's decisions).
-  The engineering design is the agents' (within those decisions). ROADMAP.md Stage 8
-  criterion 12 and sub-items 14a–14n follow the answers; the wording the agents added
-  to make them testable is **proposed and awaits the owner's confirmation** (listed
-  in docs/SLOPCC.md §8).
+  8–29 to the follow-up questions) are **owner-approved** (answered by the owner on
+  2026-12-06 and 2026-12-07; 8–29 relayed by the project member who forwards the
+  owner's decisions). The engineering design is the agents' (within those decisions).
+  ROADMAP.md Stage 8 criterion 12 and sub-items 14a–14n follow the answers, including
+  the wording the agents added to make them testable (approved as proposed, 24–29).
 - **Problem:** D-064 put an original compiler into Stage 8 and left its scope and
   criteria to the owners. ROADMAP criterion 12 requires them before the work starts.
 - **Owner decisions (2026-12-06):**
@@ -4196,7 +4195,7 @@ purpose and is not renumbered.*
       UBSan trap builds are built with slopcc too (new sub-item 14k).
   13. Commands: separate `slopas` (assembler) and `slopld` (static linker) commands
       exist as well as `slopcc`, the compiler that drives them; the archiver is its own
-      command too (its name, `slopar`, is the agents' proposal). Packaging (separate
+      command too (named `sloparc`, item 23). Packaging (separate
       binaries or one multi-call binary) is left to sub-items 14g/14h.
   14. Strictness: where GCC accepts something the C standard does not require (extra
       tokens after `#else`/`#endif`/`#ifdef`, `$` in identifiers, `#pragma once`, a
@@ -4215,6 +4214,25 @@ purpose and is not renumbered.*
       accepted fully, as C17 defines them; their constraint violations are errors.
   19. A `#pragma` (or `_Pragma`) the Slopinux sources do not use is an error, not
       ignored; accepted are only `GCC diagnostic push`, `pop` and `ignored "STRING"`.
+- **Owner answers to the three questions of the 14c review and to the agents'
+  proposals (2026-12-07, relayed by the project member who forwards the owner's
+  decisions; implemented in D-113 and docs/SLOPCC.md §1, §9):**
+  20. A function defined with an identifier list (or `()`), assigned or compared with a
+      prototype type, follows C17 6.7.6.3p15 as the text reads, not GCC: `int (*p)(double)
+      = f;` with `int f(a) short a; {...}` is rejected.
+  21. A prototype with `...` and an old-style definition with the same named parameters
+      are accepted in both orders, as the C17 text gives.
+  22. What GCC `-pedantic-errors` refuses although C17 makes it no constraint (casting a
+      function pointer to `void *`, a qualified function type through a typedef, `void
+      main`, a `_Noreturn` function that returns) is accepted: C17 is the reference.
+  23. The archiver command is named `sloparc`.
+  24. Criterion 12.4 ("built with slopcc alone"), 25. criterion 12.5 (each self-build
+      stage links the `libsloplibc.a` built by the stage before it, both archives
+      byte-identical), 26. criterion 12.6 (optimisation gain by executed instruction
+      count and `.text` size), 27. criterion 12.1 (the diagnostics allowed without a
+      location, the memory-limit message included), 28. the C17 6.10.8.3 feature
+      macros, 29. the order and acceptance tests of the sub-items: approved as proposed
+      (wording in docs/SLOPCC.md §1 items 24-29 and ROADMAP.md criterion 12).
 - **Engineering design (agent, 2026-12-06; docs/SLOPCC.md §3):**
   - Component `slopcc/`; commands `slopcc` (compiler and driver with `-E`, `-S`, `-c`,
     linking), `slopas`, `slopld` and the archiver (answer 13); `slopcc -c` and linking
@@ -4258,12 +4276,8 @@ purpose and is not renumbered.*
   check every diagnostic's location, read the output back, compare a sample with
   the binary, reach the expansion limit, and take the differential test's runs from
   the real build's compile commands (docs/SLOPCC.md §4, §5).
-- **Open points:** none of the questions asked is open. The archiver's name and the
-  wording the agents added to the criteria (how "slopcc alone" is proven, which
-  `libsloplibc.a` the self-hosting stages link, how the optimisation gain is
-  measured, the diagnostics without a location, the C17 6.10.8.3 feature macros, the
-  order of the sub-items) are proposals awaiting the owner's confirmation, listed with
-  the current state and the alternatives in docs/SLOPCC.md §8.
+- **Open points:** none (2026-12-07): every question asked is answered and every
+  proposal approved (items 20-29).
 - **Consequences:** sloplibc's sources stay as they are (answer 10: slopcc supports
   what they use). `make check` gains `slopcc-test`, `slopcc-diff` and `slopcc-fuzz`;
   `repro-check` and `make analyze` cover slopcc. The 14a differential test uses the
@@ -4713,7 +4727,11 @@ decision.*
 ## D-113 — slopcc's semantic analysis: types, conversions, constants and layout (Stage 8 #14c)
 
 *Numbers D-100 to D-112 are allocated to other branches; this entry is D-113 on purpose
-and is not renumbered. The parser's decision is D-111.*
+and is not renumbered. The parser's decision is D-111. D-110 to D-139 are reserved for
+the Stage 8 branches managed in this effort (D-110 #13 part 2, D-111 the parser, D-112
+the build sandbox, D-113 this sub-item, D-114 to D-116 SPAM repository commands, the
+TLS library and repository publishing); the next compiler sub-item takes its number
+from the managing agent.*
 
 - **Date:** 2026-12-07 · **Status:** agent decision (engineering design inside the
   owner's decisions of D-095: the C subset of Slopinux's sources, the GCC constructs they
@@ -4769,15 +4787,20 @@ and is not renumbered. The parser's decision is D-111.*
     prototype applies the default argument promotions to every argument and does not
     check their number (6.5.2.2p6); a prototype and a type without one are compatible
     when the prototype has no `...` and every parameter type is unchanged by the
-    promotions (6.7.6.3p15). The parameters of an old-style definition are not part of
-    the function's type, as GCC reads the standard (a pointer to a prototype may point to
-    such a function), except when a prototype redeclares it: then the rule for a
-    definition applies (as many parameters, each compatible with the promoted type of
-    the definition's; a `...` prototype is accepted before the definition and refused
-    after it, as GCC does). The composite of a prototype and a type without one is the
-    prototype (6.2.7p3), so later calls are checked; the definition keeps its own
-    parameter list (`decl->deftype`) for its body. 18,000 generated combinations
-    (`slopcc-sema-diff`, 12 seeds) are accepted and rejected exactly as by GCC.
+    promotions (6.7.6.3p15, second sentence: a `()` declarator that is not part of a
+    definition). The type of a definition without a prototype (an identifier list, or
+    `()`, an empty one; marked `type->fndef`) keeps its parameters for compatibility
+    everywhere, as the text reads (owner, 2026-12-07, D-095 item 20; GCC treats it as
+    `()`): a prototype compared with it, in a redeclaration in either order, a pointer
+    conversion, a comparison or an argument, needs as many parameters, each compatible
+    with the promoted type of the definition's (third sentence). That sentence does not
+    mention `...`, and `...` is no parameter, so `int f(int, ...)` and `int f(a) int a;
+    {...}` are compatible in both orders (D-095 item 21; GCC refuses the prototype after
+    the definition). The composite of a prototype and a type without one is the
+    prototype (6.2.7p3), so later calls are checked; of two types without one, the
+    definition's. The definition keeps its own parameter list (`decl->deftype`) for its
+    body. Over 18,000 generated combinations (`slopcc-sema-diff`, 12 seeds), 263 now
+    differ from GCC by item 20 and 20 by item 21, and no other one.
   - Qualifiers of an array type are its element type's (6.7.3p10): they are moved to
     the element type when a declared type is checked and whenever an array type is
     qualified (a member of array type of a const struct has const elements); an array
@@ -4806,8 +4829,9 @@ and is not renumbered. The parser's decision is D-111.*
     200,000 items (or the parser's limit where it is lower).
   - Output: `slopcc -fsyntax-only` (analysis, no output) and `slopcc --dump-types` (the
     analysed tree as text, `slopcc/tdump.c`), the oracle of the case tests.
-- **Open questions for the owner** (from the review of PR #122, 2026-12-07; today's
-  behaviour is kept until answered; docs/SLOPCC.md §8):
+- **The owner's answers (2026-12-07, D-095 items 20-22)** to the questions of the review
+  of PR #122: 1 (b), rejected as the text reads; 2 (b), accepted in both orders; 3 (a),
+  accepted, C17 is the reference. The questions as they were asked:
   1. **Old-style definitions and compatibility.** `int f(a) short a; { return a; }` then
      `int (*p)(double) = f;`: (a) accepted, as GCC and slopcc do now (the parameters of an
      old-style definition are not part of the function's type); (b) rejected, as the
