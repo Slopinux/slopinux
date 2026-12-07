@@ -889,7 +889,8 @@ spam --system repo add main /srv/slopinux-repo --root-sha256 4c56…858e   # as 
 every profile of that scope and changed only by `spam repo` commands; the user
 scope never uses the system scope's repositories, nor the reverse. Order is the
 order of `repo add`; the first repository that has a name wins entirely (D-091
-decisions 7, 11, 14); to reorder, remove and add again. A repository URL is an
+decisions 7, 11, 14); to reorder, remove and add again (note: that forgets the
+repository's rollback protection, see `repo remove` below). A repository URL is an
 absolute local directory (stored normalised; `.`/`..` components, relative paths and
 other schemes are refused); `http://` (#10) and `https://` (#13) are refused with a
 message saying they are not available yet. At most 16 repositories per scope.
@@ -902,13 +903,15 @@ STATE/
 ├── repositories/
 │   ├── list.json          the ordered list (format 1, below); replaced atomically
 │   ├── s-<32 hex>.json    a trusted metadata state (TrustedState, D-091), written once
+│   │                      (single-link regular file, the scope's owner and mode)
 │   └── .tmp-<32 hex>      an interrupted write (spam check removes it)
 └── cache/
     └── <SHA-256>.slpkg    a verified archive, kept until spam cache clean (#12)
 ```
 
 `list.json`: `{"format":1,"repositories":[{"name":N,"url":DIR,"root_sha256":HEX,
-"state":"s-…","checked":UNIX,"result":R},…]}`, exact fields, at most 64 KiB, names
+"state":"s-…","state_sha256":HEX,"checked":UNIX,"result":R},…]}`, exact fields
+(`state_sha256` is the SHA-256 of the named state file, checked on every load), at most 64 KiB, names
 and state files unique, `result` = `ok` or the code of the error that ended the
 last update (`expired:timestamp`, `signature:targets`, `rollback:snapshot`,
 `transport:root:not-found`, `binding:targets`, `root-rotation`, `clock`, …; every
@@ -930,6 +933,10 @@ scope's profiles and named by the archive's signed SHA-256.
   `commit-synced`.
 - `repo remove NAME`: removes it from the list (`not-found` if absent); installed
   packages, their records (which keep the repository's name) and the cache stay.
+  Its rollback protection is forgotten: `repo add` of it again starts from the root
+  file the hash names with no version floors, so whoever controls the repository
+  directory can then serve any older release whose metadata has not expired
+  (expiry still bounds it). The output says so (D-114 open question B).
   Checkpoints: `locked`, `repo-list-written`, `before-commit`, `committed`,
   `commit-synced`.
 - `repo update [NAME]`, `update [NAME]`: runs the TUF update of each (or the named)
@@ -939,8 +946,8 @@ scope's profiles and named by the archive's signed SHA-256.
   failure. Metadata is refreshed only here (decision 5). Checkpoints: `locked`, one
   `repo-state-written` per changed state, `repo-list-written`, `before-commit`,
   `committed`, `commit-synced`.
-- `repo list`: per repository `name`, `url`, `root_sha256`, `status` (`ok` or
-  `unavailable`), `reason` and `message` (why unavailable), `last_update` (the
+- `repo list`: per repository `name`, `url`, `root_sha256`, `status` (`ok`,
+  `unavailable`, or `damaged` when its state file cannot be used), `reason` and `message` (why unavailable), `last_update` (the
   stored result), `checked`, `versions` (`root`, `timestamp`, `snapshot`,
   `targets`), `packages` (entries in the last trusted targets) and `expires` (the
   earliest expiry of the current metadata). Human: one line per repository.
@@ -962,8 +969,14 @@ scope's profiles and named by the archive's signed SHA-256.
 (available repositories in order; an unavailable one stops it with `unavailable`
 when it listed the name or its names are unknown; a name listed only as a recipe is
 `unsupported`), then recursively every runtime requirement (optional ones too with
-`--with-optional`) that no installed package satisfies. A requirement naming a
-capability is never looked up (`provides` never counts, open question 9). The
+`--with-optional`) that no installed package *of that name* satisfies. A
+requirement on a name a repository lists as a package is then satisfied only by a
+package of that name (the winning repository's, or an installed one), never by
+another package's capability, from any repository or installed (D-091 decision 7;
+D-114 open question A, reading (a)); an installed package that only provides the
+name does not stop its lookup. A requirement naming a capability that no repository
+lists as a package is never looked up (`provides` never counts, open question 9)
+and is satisfied by any candidate that provides it. The
 resolver (D-089/D-090) then picks, among installed versions and the discovered
 entries, using each entry's signed metadata only: the root is the newest version
 matching the request (bare NAME: newest release; an installed archive of the same
@@ -976,9 +989,28 @@ and the one generation switch apply; new archives are written to the cache at co
 time, before staging (checkpoint `cache-written` per archive). A dry run fetches
 into memory and writes nothing. The repository's metadata must be current: a
 repository whose last update failed or whose metadata has expired is unavailable
-until `repo update` succeeds (decision 5, open question 2). Bounds: 512 candidates,
-128 MiB of archives per install. The install holds the scope lock from planning to
+until `repo update` succeeds (decision 5, open question 2). Bounds: 512 candidates
+(installed versions and repository entries together, one error), 128 MiB of
+archives per install. The install holds the scope lock from planning to
 commit. Records note their repository (database format 4).
+
+**Damaged state.** A state file that is missing, a symbolic link, a hard link, not
+a regular file, of another owner or mode, of another SHA-256 than the list
+recorded, not a valid trusted state, or of another repository makes that
+repository *damaged*: `repo list` shows it with the file and the remedy (remove and
+add again, which forgets its rollback protection; D-114 open question C); like a
+never-updated repository it blocks every name after it (`unavailable`); `search`
+skips it; `repo update` updates the others and reports it (exit 1); `repo remove`
+works; `check` fails `invalid` naming it. Read-only commands read the list again
+(up to three times) when a state it names is missing before calling it damaged.
+
+**Terminal-safe output.** Every human-readable line writes each control character
+(Unicode Cc), format character (Cf: bidirectional overrides, zero-width
+characters, the byte-order mark, …) and line or paragraph separator (Zl, Zp) as
+`\u{X}` (lowercase hex); other text, backslashes included, is unchanged. `--json`
+output writes the same characters as JSON `\uXXXX` escapes, so it decodes to the
+original text. The metadata rules still accept such characters (a format change
+would be the owner's decision).
 
 **Errors** (exit 1 unless stated): `repository` (metadata verification failed at
 add or update; the message names the D-091 result), `unavailable`, `untrusted` (an
@@ -1000,8 +1032,11 @@ change (`permission`).
 **`spam check`** also checks, for the scope's owner, the list, every state it names
 (it must load and belong to that repository), the owner, mode and type of every
 state and cached file, and every cached archive against the SHA-256 in its name
+(linear in the cache size: 20.5 MB in 0.1 s under Rosetta)
 (`modified` on a mismatch: such a file is never installed). It removes `.tmp-` files
-of interrupted writes in `repositories/` and `cache/` (`repaired`). After an error
+of interrupted writes in `repositories/` and `cache/` (JSON `removed`, human line
+"removed interrupted writes"); a `.tmp-` entry that is not a plain file of the
+scope's owner is reported (`modified`) and left alone. After an error
 or a kill at any checkpoint the list and the cache are consistent and `check`
 passes (tested at every checkpoint).
 
@@ -1015,7 +1050,8 @@ lock), build recipes and `install --build` (#11).
 
 Tests: `spam-unit` (`repo-config-cases`: list format, codes, URLs, discovery, list,
 state and cache files), `spam-fuzz` (lists, codes, repository command lines),
-`spam-core` (`scripts/tests/spam-repo-test.py`) and `run-test-spam-repo`; see
+`spam-core` (`scripts/tests/spam-repo-test.py` and `spam-repo-rules-test.py`) and
+`run-test-spam-repo`; see
 TESTING.md.
 
 ### Development workflow

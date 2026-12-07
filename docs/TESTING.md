@@ -1026,6 +1026,32 @@ never end up in a runtime image, and the ELF audit enforces that.
   system scope (modes checked), uid 1000 runs the program through the system profile,
   reads `repo list`, `search` and `info` with `--system` and is refused `repo add`,
   `repo remove`, `repo update` and `install` there with `/var/lib/spam` unchanged.
+  Review round 1 adds to `repo-config-cases` the claimed-name rule (an installed
+  package or a later repository providing a name a repository lists), an installed
+  version counted toward the bound, and missing, symlinked and hash-mismatched state
+  files; and to `spam-core` `scripts/tests/spam-repo-rules-test.py`, every case
+  through the real `spam` binary: the `provides` rule on seven routes (requested
+  name, dependency, a provider in a later repository, in the same repository, an
+  installed provider, a version constraint, a local `--with` archive unchanged);
+  dependency-level selection (`dep_first_wins`, `dep_unavailable`); a package
+  whose own metadata differs from its targets entry in each of nine fields; the
+  cache (a different archive from the same publisher with identical metadata
+  under the cached name refused and left, then a correct one used); damaged states
+  (missing, symlinked, replaced by the repository's own older state, garbage) for
+  `repo list`, `search`, install of an earlier and a later repository's name,
+  `repo update`, `check` and `repo remove`, and `.tmp-` entries (a plain file
+  removed and reported under "removed interrupted writes", a symlink and a
+  directory reported and left); the 512-candidate bound at 513 entries, 512 plus
+  an installed version and 511 plus one; control, format, bidirectional and
+  separator characters in names, descriptions and errors, human and `--json`; the
+  remove-then-add rollback (open question B, current behaviour pinned); and a
+  format 3 database written by the previous release (`tests/spam/data/`) read by
+  `list`, `info` and `check`, then upgraded to format 4 by an install from a
+  repository. Each new rule has a mutant that the case kills (claimed rule off, an
+  installed provider stopping the lookup, the bound ignoring installed versions,
+  the state SHA-256 unchecked, controls-only escaping, no manifest comparison, the
+  cache trusting any archive of the publisher, dependencies taken from the last
+  repository, an unavailable repository skipped for dependencies).
 
 ## Continuous integration
 
