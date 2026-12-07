@@ -67,6 +67,8 @@ EXCEPTIONS = {
     "serial": "D-115 open question / RFC 5280 4.1.2.2: serial numbers over 20 bytes refused",
     "rsa-even": "slopcrypto refuses an RSA key with an even modulus (it can never verify); "
                 "OpenSSL does not look at the server key's modulus when verifying a chain",
+    "anchor-order": "D-115 open question D: the first anchor that matches by name and key ends "
+                    "the path even when it fails its own checks; OpenSSL finds the other one",
     "der": "strict DER (X.690 11.1, 11.5): an explicitly encoded DEFAULT value is refused",
 }
 
@@ -782,6 +784,23 @@ def build(keys):
     certificate("root-even", "Root A", k["rsa-even"], issuer_key=k["p256"], ca=True)
     case("anchor-even-modulus", ["leaf", "inter"], ["root-even"], "InvalidPublicKey@A")
 
+    # --- finding 6: owners' answer 8 on the anchor, and today's behaviour for the review's
+    # open questions B, C, D and G (D-115), pinned until the owners answer
+    certificate("root-unknown-critical", "Root A", k["p256"], ca=True,
+                extensions=[bc(True), ku("keyCertSign", "cRLSign"), unknown_ext(True),
+                            ski(k["p256"])])
+    case("anchor-unknown-critical", ["leaf", "inter"], ["root-unknown-critical"],
+         "UnknownCriticalExtension@A")
+    case("question-b-pinned-leaf-sent-with-chain", ["leaf", "inter"], ["leaf"],
+         "UnusedCertificates@R1", exception="extra-certs")
+    case("question-d-expired-anchor-first", ["leaf", "inter"], ["root-expired", "root"],
+         "Expired@A", exception="anchor-order")
+    case("question-d-expired-anchor-second", ["leaf", "inter"], ["root", "root-expired"],
+         "ok:p256")
+    certificate("root-p384-sha256", "P-384 Root", k["p384"], ca=True, sig=Sig("ecdsa", "sha256"))
+    case("question-g-anchor-self-signature-mixed-pair", ["p384-leaf", "p384-inter"],
+         ["root-p384-sha256"], "ok:p384")
+
     # --- self-signed and pinned server certificates (owners' answer 6)
     certificate("self-signed", "www.example.test", k["p256-4"],
                 extensions=[bc(True), ku("digitalSignature", "keyCertSign"), eku(SERVER_AUTH),
@@ -799,6 +818,12 @@ def build(keys):
     certificate("self-signed-v1", "www.example.test", k["p256-4"], version=1)
     certificate("leaf-under-v1", "www.example.test", k["p256-3"],
                 issuer=CERTS["self-signed-v1"])
+    # Question C: what `openssl req -x509 -addext subjectAltName=...` makes (cA TRUE, no
+    # keyUsage, no extendedKeyUsage), pinned.
+    certificate("self-signed-no-eku", "www.example.test", k["p256-4"],
+                extensions=[bc(True), san(dns=[HOST]), ski(k["p256-4"])])
+    case("question-c-pinned-without-eku", ["self-signed-no-eku"], ["self-signed-no-eku"],
+         "NotServerAuth@A", exception="leaf-eku")
     case("v1-anchor", ["leaf-under-v1"], ["self-signed-v1"], "UnsupportedVersion@A")
 
     # --- chain length (owners' answer 4: 8 certificates, counting the anchor)
