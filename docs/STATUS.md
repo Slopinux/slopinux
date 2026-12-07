@@ -325,8 +325,9 @@ architecture sets with `any` overlapping everything (it compared literal strings
 so `any` next to `x86_64` was accepted); reader and writer refuse the same
 documents; `unhex` uses `as_chunks` (Clippy 1.99.1's `chunks_exact_to_as_chunks`;
 Clippy 1.99.1 itself was not run, 1.96.0 is clean). Before the fix 10 named unit
-checks failed; after it `spam-unit` 3,452 checks and `spam-fuzz` (new
-targets-architecture family) PASS; a literal-comparison mutant fails 10 unit
+checks failed; after it `spam-unit` 3,452 checks (runner in the test VM, 103 s) and
+`spam-fuzz` 12,000 per family with the new targets-architecture family (3,759 sets
+accepted; runner in the test VM, 1,076 s under TCG) PASS; a literal-comparison mutant fails 10 unit
 checks and the fuzz oracle. Open owner questions: none;
 D-091 decision 14 (a never-updated unavailable repository blocks every name) is an
 agent assumption.
