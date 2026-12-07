@@ -4923,7 +4923,7 @@ one and mark the old one `Superseded by D-NNN`.
   CertificateRequest is answered as RFC 8446 requires of a client without a
   certificate); no revocation checking.
 - **Implementation choices (agent's), each with its reason:**
-  - **Sans-I/O** (`client.rs`): the `Client` consumes received bytes (`receive`,
+  - **Sans-I/O** (`client/`): the `Client` consumes received bytes (`receive`,
     `receive_eof`), produces bytes to send (`output`, `consume_output`) and plaintext
     (`read`), and encrypts (`write`, `close`); it never touches a socket or a clock.
     Reason: every byte of a handshake is reproducible from recorded traces, and the
@@ -4932,18 +4932,21 @@ one and mark the old one `Superseded by D-NNN`.
   - **Modules:** `alert.rs` (descriptions, `Reason`, `TlsError`), `codec.rs` (RFC 8446 §3
     vectors), `crypto.rs` (every new FFI call), `suite.rs`, `keyschedule.rs`, `record.rs`,
     `extension.rs` (the §4.2 table and checks), `message.rs` (ClientHello builder and
-    parsers), `client.rs` (state machine and API), `hooks.rs` (test builds only). Part
-    3 is used in exactly two places of `client.rs` (`verify_server` on the Certificate,
-    `ServerKey::verify` on the CertificateVerify), so its open questions can change
-    without touching the protocol.
-  - **Randomness:** the `Random` trait, with `SystemRandom` = slopcrypto's
-    `slop_getrandom` (getrandom(2) through sloplibc, D-074; vetted and already used by
-    D-110). Everything random is drawn when the connection is created: the client
-    random, the X25519 scalar and a P-256 private key by rejection sampling (FIPS 186-5
-    A.2.2, at most 8 draws; the range check [1, n − 1] is branch-free). Reason: the
-    connection never needs randomness later (a HelloRetryRequest for P-256 uses the key
-    drawn up front), so tests replay handshakes by injecting fixed bytes. Nothing is
-    missing in the project for this.
+    parsers), `client/` (state machine and API, split in fix round 1 without a change of
+    behaviour: `mod.rs` types and construction, `io.rs` caller API, failure and sending,
+    `records.rs` record intake, `hello.rs`, `flight.rs`, `post.rs`), `hooks.rs` (test
+    builds only). Part 3 is used in exactly two places, both in `client/flight.rs`
+    (`verify_server` on the Certificate, `ServerKey::verify` on the CertificateVerify),
+    so its open questions can change without touching the protocol.
+  - **Randomness:** always slopcrypto's `slop_getrandom` (getrandom(2) through sloplibc,
+    D-074; vetted and already used by D-110): `Client::new(config)` takes no random
+    source (fix round 1; the first version took a `Random` argument, so production code
+    could have injected fixed bytes). Everything random is drawn when the connection is
+    created: the client random, the X25519 scalar and a P-256 private key by rejection
+    sampling (FIPS 186-5 A.2.2, at most 8 draws; the range check [1, n − 1] is
+    branch-free). The connection never needs randomness later (a HelloRetryRequest for
+    P-256 uses the key drawn up front), so the test build (`hooks.rs`,
+    `Client::with_random`) replays handshakes by injecting fixed bytes.
   - **Time:** `Config.now` (`UnixTime`), given by the caller; the library never reads
     a clock. **Trust anchors:** `Rc<TrustAnchors>`, so part 5 loads a `--ca` file once
     and shares it among connections without a lifetime on its transfer state.
@@ -4955,30 +4958,68 @@ one and mark the old one `Superseded by D-NNN`.
     traffic secrets, keys, IVs, finished keys) is a `Secret<N>` that `slop_wipe`s itself
     when dropped; private keys are dropped right after ServerHello, the handshake
     secrets after Finished, every key on failure; decrypted plaintext and the record
-    scratch buffer are wiped. Not wiped: copies the compiler leaves in registers or in
-    stack slots of moved values. Finished is compared with `slop_constant_time_equal`;
+    scratch buffer are wiped (when read, and when the `Client` is dropped: `impl Drop`;
+    the plaintext buffer grows by moving to a new allocation and wiping the old one, so
+    no copy stays in freed memory). Decrypted data stays readable after a failure or
+    the end of the transport until it is read or the `Client` is dropped. Not wiped:
+    copies the compiler leaves in registers or in stack slots of moved values. Finished is compared with `slop_constant_time_equal`;
     AEAD tags are compared inside slopcrypto. The padding scan of RFC 8446 5.4 depends on
     the padding length (as every implementation of it does).
-  - **Buffers and limits** (`limits.rs`, `record.rs`): at most one record of received
-    ciphertext (2^14 + 256 + 5 bytes) and one record of decrypted application data are
-    held; while unread application data waits, `receive` takes no more (backpressure);
-    a handshake message may be at most 524,336 bytes (a Certificate with 8 certificates
-    of 64 KiB, part 3's limits); `write` stops taking data while 4 records of output
-    wait; the last sequence number of a key is kept for a closing alert. Reassembly
-    handles messages in place and buffers only an incomplete tail: linear in the input.
+  - **Buffers and limits** (`limits.rs`, `record.rs`): at most one record's worth of
+    received input (2^14 + 256 + 5 bytes) waits undecrypted, and records are decrypted
+    only while no decrypted application data waits (one record), so `receive` takes no
+    more while both are full (backpressure); at the end of the transport the waiting
+    input is decrypted too (less than two records of plaintext in all). A handshake
+    message may be at most 524,332 bytes (1 + 3 + 8 × (3 + 65,536 + 2): a Certificate with
+    8 certificates of 64 KiB, part 3's limits; the first version of this entry said
+    524,336, an arithmetic error; the code always had 524,332). `write` stops taking data
+    while 4 records of output wait; pending output stays under `MAX_OUTPUT` (4 records +
+    2 records) and the output buffer's allocation under `MAX_OUTPUT_BUFFER` (4 ×
+    `MAX_OUTPUT`, 399,480 bytes) whatever the pattern of `consume_output` calls: the
+    sent prefix is dropped once it is at least half the buffer (fix round 1; before, it
+    was dropped only when the buffer was empty, so a caller that always left a few bytes
+    unsent grew it without bound). The last sequence number of a key is kept for a
+    closing alert. Reassembly handles messages in place and buffers only an incomplete
+    tail: linear in the input.
   - **Errors:** one `Reason` per failure, each with exactly one alert (the one RFC 8446
-    names for it) and a user message; certificate and CertificateVerify failures keep
-    part 3's `Error` and its alert; a server alert is `PeerAlert` (no reply); a transport
-    end before close_notify is `Truncated` (no alert). After a failure the output still
-    holds the fatal alert, and nothing more is accepted or produced.
+    names for it, `TlsError::alert`) and a user message; certificate and
+    CertificateVerify failures keep part 3's `Error` and its alert; a server alert is
+    `PeerAlert` (no reply); a transport end before close_notify is `Truncated` (no
+    alert); `close()` before the handshake completes is `Canceled` (user_canceled, then
+    close_notify, RFC 8446 6.1; fix round 1: the first version sent close_notify and
+    then still finished the handshake). `Client::alert_sent` is the alert actually
+    queued, `None` when none could be (this side had sent close_notify, the key could not
+    seal another record, the server's alert, the end of the transport). After a failure
+    the output still holds the alert, nothing more is accepted or produced, and the
+    application data authenticated before the failure is still delivered by `read`,
+    then the error: no failure discards it (a later bad_record_mac cannot reach back),
+    and nothing from a record at or after the failure is delivered.
+  - **End of the transport and call order** (fix round 1): `receive_eof` first
+    processes every complete buffered record, also those behind unread data, so
+    `[data][close_notify]` in one segment is a clean close however the caller
+    interleaves `receive`, `read` and `receive_eof`; `Truncated` only when no
+    close_notify came after everything buffered was processed. `delivered()` counts
+    the bytes `read` returned, so the caller of T-8 can tell "closed with close_notify"
+    (`read` → `Ok(0)` and `is_read_closed`), "ended without close_notify after N bytes"
+    (`Truncated`, `delivered() = N`, all N readable) and "fatal error" (any other
+    error) apart without losing delivered bytes.
   - **Test hooks:** `hooks.rs` exists only with `--cfg sloptls_test_hooks`, in a second
-    rlib (`build/lib/hooks/libsloptls.rlib`) linked only by `sloptls-trace`. It replays
-    recorded ClientHello bytes, replaces the certificate check (RFC 8448's 1,024-bit key
-    is verified through slopcrypto's test-only RSA entry, D-110) and sets sequence
-    numbers. Reason: the production library offers no way to skip certificate
-    validation or to reuse a nonce; `scripts/tests/sloptls-test.sh` checks by symbol
-    that neither the hooks nor `rsa_verify_test_entry` are in the production rlib or
-    any other program, and that they are where they must be (not vacuous).
+    rlib (`build/lib/hooks/libsloptls.rlib`) linked only by `sloptls-trace` (and its
+    UBSan build) and `sloptls-fuzz`. It injects random bytes (`Client::with_random`),
+    replays recorded ClientHello bytes, replaces the certificate check (RFC 8448's
+    1,024-bit key is verified through slopcrypto's test-only RSA entry, D-110; the
+    handshake-message size test uses it for 8 certificates of 64 KiB), sets sequence
+    numbers and reports buffer sizes. Reason: the production library offers no way to
+    choose its random bytes, skip certificate validation or reuse a nonce.
+    `scripts/tests/sloptls-hooks-probe.py` (fix round 1) proves it: every public item
+    in its manifest (and every item whose attribute mentions the cfg in the source must
+    be in the manifest) is used by a probe crate that must compile against the hooks
+    rlib and fail to compile against the production rlib, with a control probe that
+    compiles against both; un-gating, weakening (`cfg(any(..))`) or adding an unlisted
+    gated item each made it fail in a scratch copy. (The first version only checked
+    symbols named `sloptls::hooks::`, which gated methods elsewhere do not have.)
+    `scripts/tests/sloptls-test.sh` still checks by symbol where `rsa_verify_test_entry`
+    and the hooks' symbols are and are not.
   - **RFC 8448 testing:** the traces' clients offer more than this client (three suites,
     five groups, more extensions), and every secret depends on the exact ClientHello
     bytes through the transcript. So the full replay sends the trace's ClientHello
@@ -4987,6 +5028,12 @@ one and mark the old one `Superseded by D-NNN`.
     trace's published inputs in the production test binary. `record_size_limit` (RFC
     8449) is recognised in EncryptedExtensions only because the traces offer it; this
     client never offers it.
+  - **Scripted server** (fix round 1): the test server of the scripted-server tests and
+    the fuzz has its own copy of every protocol constant, its own key schedule and its
+    own record protection (`tests/sloptls/tls-proto.rs`, written from the RFC); only the
+    slopcrypto primitives are shared. Reason: a wrong constant in the library (the
+    CertificateVerify context string, say) was mirrored by a server that used the
+    library's, and no scripted-server test could catch it.
   - **Interoperability testing:** `openssl s_server` over 127.0.0.1, with the bytes
     relayed between the TCP connection and the client program's standard streams (the
     program opens no socket). This makes the `openssl` command a `make check`
@@ -5019,11 +5066,18 @@ one and mark the old one `Superseded by D-NNN`.
     under ChaCha20) the connection ends with internal_error (implemented); (b) send a
     KeyUpdate before the limit.
   - T-7. Limits on what a server may send. (a) at most 32 NewSessionTicket/KeyUpdate
-    messages in a row without application data in between (unexpected_message beyond);
-    handshake messages of at most 524,336 bytes (illegal_parameter beyond); no limit on
-    the number of dropped change_cipher_spec records before the server's Finished (5
-    requires dropping them; each costs 6 bytes of input) (implemented); (b) other
-    numbers; (c) a total number of tickets per connection.
+    messages in a row without non-empty application data in between, at most 16
+    NewSessionTickets and at most 64 empty application data records per connection
+    (unexpected_message beyond each); handshake messages of at most 524,332 bytes
+    (illegal_parameter beyond); no limit on the number of dropped change_cipher_spec
+    records before the server's Finished (5 requires dropping them; each costs 6 bytes
+    of input) (implemented); (b) other numbers. Fix round 1 (2026-12-07): before, an
+    empty record ended a run, so 32,000 tickets in runs of 32 separated by empty
+    records were accepted; now only non-empty data ends a run, and the totals bound
+    what is ignored. The numbers: OpenSSL sends 2 tickets after a handshake and other
+    servers a few, so 16 leaves room and costs nothing (they are dropped); RFC 8446
+    5.1 allows empty records but no TLS 1.3 server is known to send them routinely, and
+    each costs a decryption for nothing.
   - T-8. The transport ends without close_notify. (a) `Truncated`, an error, during
     and after the handshake (implemented); (b) after the handshake, report end of data
     and leave truncation to the HTTP layer (Content-Length).
@@ -5041,9 +5095,31 @@ one and mark the old one `Superseded by D-NNN`.
     change_cipher_spec inside a fragmented handshake message is unexpected_message
     (implemented); (b) treat a warning-level user_canceled as a closure; accept a
     plaintext alert after ServerHello for diagnostics.
+- **Cost of each (a)** (the review of 2026-12-07, for the owners): T-1 rare failures
+  behind old middleboxes; T-2 one extra round trip with servers that only offer P-256;
+  T-3 refuses RFC 7301-compliant servers that ignore ALPN, probably the costliest; T-4
+  none known; T-5 record sizes are visible to traffic analysis; T-6 none in practice
+  (2^24 records ≈ 256 GiB under one AES key); T-7 none known; T-8 every server that
+  drops TCP without close_notify fails even when the HTTP length shows the body is
+  complete, which is common (the caller can now see how much arrived: `delivered()`
+  and the data stay available with `Truncated`, so part 5 can decide); T-9 none for
+  HTTP/1.1; T-10 strictly better than aborting; T-11 diagnostics only.
 - **Against the RFCs:** no conflict found with RFC 8446, RFC 6066 §3, RFC 7301 or RFC
   8449; where a choice is left open the client refuses or does the least, which the
-  RFCs allow. The conformance table is in SLOPTLS.md.
+  RFCs allow. The conformance table is in SLOPTLS.md. Fix round 1 corrected one place
+  where the client was stricter than the text: a ServerHello whose legacy_version is
+  0x0300 or lower was refused although it carried supported_versions; RFC 8446 4.2.1
+  says legacy_version is then ignored, and now it is.
+- **Fix round 1** (review of 2026-12-07; every item reproduced first, each with a test
+  that fails with the old behaviour restored, see TESTING.md): the output buffer bound;
+  KeyUpdate requests answered once, before the next data (RFC 8446 4.6.3), not once per
+  request; the end of the transport and the call order; `close()` during the handshake;
+  production randomness; the hooks probe; the fuzz oracles; three surviving mutants
+  (change_cipher_spec after the server's Finished, application data inside a
+  fragmented post-handshake message, the additional data taken from the received
+  header); the scripted server's own constants; every limit tested at its value and one
+  past; `alert_sent`; `Drop`; the post-handshake totals; legacy_version; the client
+  split into modules.
 - **Consequences:** like the rest of Slopinux's crypto this has had no independent
   security review beyond the project's own agents and is never described as secure or
   production-ready (AGENTS.md §8a). Validation is recorded in STATUS.md.
