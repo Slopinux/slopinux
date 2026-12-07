@@ -385,6 +385,7 @@ static int inline_definition(const struct decl *d)
 void function_definition(struct sema *s, struct node *n)
 {
     struct decl *d = n->decl, *p;
+    struct type *ft;
     struct node *g;
     int ok = 1;
 
@@ -393,23 +394,29 @@ void function_definition(struct sema *s, struct node *n)
                   "(C17 6.9.1p4)", d->name->name);
         return;
     }
+    ft = d->type;
+    if (!is_error(ft) && ft->kind == TY_FUNC)
+        d->deftype = ft; /* the parameters as defined (d->type becomes the composite) */
     declare(s, d, 1);
-    if (is_error(d->type) || d->type->kind != TY_FUNC)
+    if (is_error(d->type) || d->type->kind != TY_FUNC || is_error(ft) ||
+        ft->kind != TY_FUNC)
         return;
     if (d->entity != NULL) {
         if (d->entity->has_def) {
             serr_decl(s, d, "redefinition of '%s'", d->name->name);
             ok = 0;
+        } else {
+            d->entity->def = d;
         }
         d->entity->has_def = 1;
     }
     d->defined = 1;
-    if (!is_void(d->type->base) && !is_complete(d->type->base)) {
+    if (!is_void(ft->base) && !is_complete(ft->base)) {
         serr_decl(s, d, "return type of '%s' is the incomplete type '%s' (C17 6.9.1p3)",
-                  d->name->name, type_str(s, d->type->base));
+                  d->name->name, type_str(s, ft->base));
         ok = 0;
     }
-    for (p = d->type->params; p != NULL; p = p->next) {
+    for (p = ft->params; p != NULL; p = p->next) {
         if (p->name == NULL) {
             serr_decl(s, p, "parameter name omitted in the definition of '%s' (C17 6.9.1p5)",
                       d->name->name);
@@ -424,7 +431,7 @@ void function_definition(struct sema *s, struct node *n)
     if (!ok || d->body == NULL)
         return;
     s->func = d;
-    s->ret = d->type->base;
+    s->ret = ft->base;
     s->gotos = NULL;
     s->inline_def = inline_definition(d);
     if (d->body->decl != NULL)

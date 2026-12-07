@@ -110,6 +110,36 @@ static int same_type(const struct type *a, const struct type *b)
 }
 
 /*
+ * Whether redeclaration d agrees with the earlier declarations (prev, the latest one,
+ * has the composite type of all of them; e is the entity). For a function defined
+ * without a prototype (an identifier list or `()`, d->deftype or e->def) and declared
+ * with one, 6.7.6.3p15's rule for a definition (proto_fits_definition) applies in
+ * place of the rule for `()` to the definition, and in addition to it to a later
+ * prototype, as in GCC; the composite type no longer shows the definition once a
+ * prototype has been merged in.
+ */
+static int redeclaration_ok(const struct decl *d, const struct decl *prev,
+                            const struct decl *e)
+{
+    const struct type *def = d->deftype != NULL ? d->deftype
+                             : e->def != NULL ? e->def->deftype : NULL;
+    const struct type *other = d->deftype != NULL ? prev->type : d->type;
+
+    if (d->kind != D_FUNC || def == NULL || def->proto == FN_PROTOTYPE ||
+        is_error(other) || other->kind != TY_FUNC || other->proto != FN_PROTOTYPE)
+        return compatible(prev->type, d->type);
+    if (!proto_fits_definition(other, def))
+        return 0;
+    /* GCC: a prototype after the definition must also meet the rule for `()` (no
+     * `...`); one before it need not (the definition's rule does not mention `...`) */
+    if (d->deftype == NULL && !compatible(prev->type, d->type))
+        return 0;
+    /* two prototypes (an earlier one in prev's composite type, and d) */
+    return prev->type->proto != FN_PROTOTYPE || d->type->proto != FN_PROTOTYPE ||
+           compatible(prev->type, d->type);
+}
+
+/*
  * Connects d with an earlier declaration of the same entity: kinds, linkage and types
  * must agree; d gets the composite type. 0, or -1 after an error.
  */
@@ -158,13 +188,13 @@ static int merge(struct sema *s, struct decl *d)
                   name_of(d));
         return -1;
     }
-    if (!compatible(prev->type, d->type)) {
+    e = prev->entity != NULL ? prev->entity : prev;
+    if (!redeclaration_ok(d, prev, e)) {
         serr_decl(s, d, "conflicting types for '%s': '%s' and earlier '%s' (C17 6.2.7p2)",
                   name_of(d), type_str(s, d->type), type_str(s, prev->type));
         return -1;
     }
     d->type = composite(s, d->type, prev->type);
-    e = prev->entity != NULL ? prev->entity : prev;
     d->entity = e;
     e->latest = d;
     d->name->ext = d;

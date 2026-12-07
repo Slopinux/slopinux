@@ -453,3 +453,38 @@ void v(int, ...);
 void w(void);
 void f(void) { v(1, w()); }
 >>> 3
+### prototype-not-promoted-vs-empty
+int f(char);
+int f();
+>>> 2
+### variadic-prototype-vs-empty
+int f(int, ...);
+int f();
+>>> 2
+### prototype-vs-empty-definition
+int f(int);
+int f() { return 0; }
+>>> 2
+### prototype-vs-old-style-definition
+int f(char);
+int f(c) char c; { return c; }
+>>> 2
+### old-style-definition-count
+int f(a, b) int a, b; { return a + b; }
+int f(int);
+>>> 2
+### call-through-composite-prototype
+int f();
+int f(int a, int b) { return a + b; }
+int g(void) { return f(1); }
+>>> 3
+### pointer-to-array-qualifiers
+int deps(const char a[][64]);
+char x[3][64];
+int g(void) { return deps(x); }
+>>> 3
+### array-typedef-const-element
+typedef int A[2];
+const A ca = { 1, 2 };
+void f(void) { ca[0] = 3; }
+>>> 3

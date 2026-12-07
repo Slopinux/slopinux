@@ -501,7 +501,8 @@ static void tstmt(struct tdumper *w, unsigned level, const struct node *n)
         break;
     case N_FUNCDEF:
         decl_line(w, level, "definition", n->decl);
-        for (d = n->decl->type->params; d != NULL; d = d->next) {
+        for (d = n->decl->deftype != NULL ? n->decl->deftype->params : NULL; d != NULL;
+             d = d->next) {
             indent(w, level + 1);
             puts_(w, "param ");
             loc(w, d->file, d->line);

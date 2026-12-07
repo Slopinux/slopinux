@@ -164,8 +164,8 @@ static struct type *copy_type(struct sema *s, const struct type *t)
 
 /*
  * t with exactly the qualifiers `quals`. Qualifiers of an array type are its element
- * type's (C17 6.7.3p10): they are added to the element type too, and the array keeps
- * them only so that diagnostics show the type as written (see compatible()).
+ * type's (C17 6.7.3p10): they are added to the element type, and the array keeps them
+ * only when it is shown as a typedef name (`const A`, as written; see compatible()).
  */
 struct type *with_quals(struct sema *s, struct type *t, unsigned quals)
 {
@@ -177,10 +177,14 @@ struct type *with_quals(struct sema *s, struct type *t, unsigned quals)
     if (is_error(c))
         return c;
     c->quals = (unsigned char)quals;
-    if (c->kind == TY_ARRAY && (c->base->quals | quals) != c->base->quals)
-        c->base = with_quals(s, c->base, c->base->quals | quals);
     if (c->tdef != NULL && (c->tdef->type->quals & ~quals) != 0)
         c->tdef = NULL; /* no longer the typedef's type */
+    if (c->kind == TY_ARRAY) {
+        if ((c->base->quals | quals) != c->base->quals)
+            c->base = with_quals(s, c->base, c->base->quals | quals);
+        if (c->tdef == NULL)
+            c->quals = 0; /* shown on the element type */
+    }
     return c;
 }
 
@@ -289,6 +293,47 @@ unsigned object_quals(const struct type *t)
     return q | t->quals;
 }
 
+/*
+ * Whether p is compatible with the type that results from the default argument
+ * promotions of o (6.5.2.2p6): the integer promotions and float to double.
+ */
+static int compatible_promoted(const struct type *p, const struct type *o)
+{
+    int k = -1;
+
+    if (is_error(p) || is_error(o))
+        return 1;
+    if (o->kind == TY_FLOAT)
+        k = TY_DOUBLE;
+    else if (o->kind == TY_ENUM && o->tag->under != 0)
+        k = o->tag->under; /* int or unsigned int: rank of int (6.3.1.1p2) */
+    else if (is_integer(o) && rank(int_kind(o)) < rank(TY_INT))
+        k = TY_INT;
+    if (k < 0)
+        return compatible_unqual(p, o);
+    return p->kind == k || (p->kind == TY_ENUM && p->tag->under == k);
+}
+
+/*
+ * 6.7.6.3p15 for a prototype p and the type of a definition without one (an
+ * identifier list, or `()` in a definition: no parameters): the return types are
+ * compatible, there are as many parameters (a `...` is not counted, as the rule
+ * says and GCC does), each compatible with the promoted type of the definition's.
+ */
+int proto_fits_definition(const struct type *p, const struct type *def)
+{
+    const struct decl *pa, *pd;
+
+    if (p->nparams != def->nparams || !compatible(p->base, def->base))
+        return 0;
+    for (pa = p->params, pd = def->params; pa != NULL && pd != NULL;
+         pa = pa->next, pd = pd->next) {
+        if (!compatible_promoted(pa->type, pd->type))
+            return 0;
+    }
+    return 1;
+}
+
 /* Compatibility ignoring the top-level qualifiers (C17 6.2.7, 6.7.6). */
 int compatible_unqual(const struct type *a, const struct type *b)
 {
@@ -312,8 +357,27 @@ int compatible_unqual(const struct type *a, const struct type *b)
             return 0;
         return !(a->alen_known && b->alen_known) || a->alen == b->alen;
     case TY_FUNC:
-        if (!compatible(a->base, b->base) || a->nparams != b->nparams ||
-            a->variadic != b->variadic)
+        if (!compatible(a->base, b->base))
+            return 0;
+        if (a->proto != FN_PROTOTYPE || b->proto != FN_PROTOTYPE) {
+            /* 6.7.6.3p15: a type without a prototype (`()` or an old-style definition,
+             * whose parameters are not part of its type, as GCC reads it) is compatible
+             * with a prototype without `...` whose parameter types are unchanged by the
+             * default argument promotions; the stricter rule for a redeclaration of a
+             * function defined without a prototype is proto_fits_definition (sdecl.c) */
+            const struct type *p = a->proto == FN_PROTOTYPE ? a : b;
+
+            if (p->proto != FN_PROTOTYPE)
+                return 1;
+            if (p->variadic)
+                return 0;
+            for (pa = p->params; pa != NULL; pa = pa->next) {
+                if (!compatible_promoted(pa->type, pa->type))
+                    return 0;
+            }
+            return 1;
+        }
+        if (a->nparams != b->nparams || a->variadic != b->variadic)
             return 0;
         for (pa = a->params, pb = b->params; pa != NULL && pb != NULL;
              pa = pa->next, pb = pb->next) {
@@ -367,6 +431,22 @@ struct type *composite(struct sema *s, struct type *a, struct type *b)
         struct decl head, *tail = &head, *pa, *pb;
         int changed = 0;
 
+        if (a->proto != FN_PROTOTYPE || b->proto != FN_PROTOTYPE) {
+            /* 6.2.7p3: with one prototype, the composite type is that prototype (with
+             * the composite return type); without one, a */
+            struct type *p = b->proto == FN_PROTOTYPE && a->proto != FN_PROTOTYPE ? b : a;
+            struct type *base = composite(s, a->base, b->base);
+
+            if (p == a && base == a->base)
+                return a;
+            c = copy_type(s, p);
+            if (!is_error(c)) {
+                c->tdef = NULL;
+                c->base = base;
+                c->quals = a->quals;
+            }
+            return c;
+        }
         memset(&head, 0, sizeof head);
         for (pa = a->params, pb = b->params; pa != NULL && pb != NULL;
              pa = pa->next, pb = pb->next) {

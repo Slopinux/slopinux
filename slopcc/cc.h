@@ -219,6 +219,9 @@ struct decl {
     unsigned char had_tentative; /* entity: a tentative definition has been seen */
     struct decl *entity;      /* the first declaration of the same object or function */
     struct decl *latest;      /* entity: its latest declaration (the composite type) */
+    struct decl *def;         /* entity: its function definition */
+    struct type *deftype;     /* function definition: its own type, whose parameters the
+                                 body uses (type becomes the composite type) */
     struct init_elem *elems;  /* the analysed initializer (sinit.c) */
 };
 

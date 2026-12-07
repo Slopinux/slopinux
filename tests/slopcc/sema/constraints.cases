@@ -698,3 +698,42 @@ FILE:4: error: array size must be greater than zero (C17 6.7.6.2p1)
 FILE:4: error: array size must be greater than zero (C17 6.7.6.2p1)
 FILE:4: error: array size must be greater than zero (C17 6.7.6.2p1)
 slopcc: error: too many errors (20), stopping
+### function-forms-compatibility
+int c1(char); int c1();
+int c2(int, ...); int c2();
+int c3(int); int c3() { return 0; }
+int c4(char); int c4(c) char c; { return c; }
+int c5(a, b) int a, b; { return a + b; } int c5(int);
+int c6(l) long l; { return (int)l; } int c6(long, ...);
+int c7(float); int (*p7)() = c7;
+>>>
+FILE:1: error: conflicting types for 'c1': 'function() returning int' and earlier 'function(char) returning int' (C17 6.2.7p2)
+FILE:2: error: conflicting types for 'c2': 'function() returning int' and earlier 'function(int, ...) returning int' (C17 6.2.7p2)
+FILE:3: error: conflicting types for 'c3': 'function() returning int' and earlier 'function(int) returning int' (C17 6.2.7p2)
+FILE:4: error: conflicting types for 'c4': 'old-style function(c: char) returning int' and earlier 'function(char) returning int' (C17 6.2.7p2)
+FILE:5: error: conflicting types for 'c5': 'function(int) returning int' and earlier 'old-style function(a: int, b: int) returning int' (C17 6.2.7p2)
+FILE:6: error: conflicting types for 'c6': 'function(long, ...) returning int' and earlier 'old-style function(l: long) returning int' (C17 6.2.7p2)
+FILE:7: error: incompatible pointer types initializing 'pointer to function() returning int' from 'pointer to function(float) returning int' (C17 6.5.16.1p1)
+### calls-without-prototype
+struct inc;
+extern struct inc x;
+int f();
+int g(a, b) int a, b; { return a + b; }
+int h(); int h(int a, int b) { return a + b; }
+void use(void) { f(x); g(1); h(1); f(use()); }
+>>>
+FILE:6: error: argument 1 has incomplete type 'struct inc@1'
+FILE:6: error: too few arguments to function call, expected 2, have 1 (C17 6.5.2.2p2)
+FILE:6: error: argument 1 has void type 'void'
+### array-typedef-qualifiers
+typedef int A[2];
+const A ca = { 1, 2 };
+struct s { int m[2]; };
+int *p = ca;
+int (*q)[2] = &ca;
+void f(const struct s *ps) { int *r = ps->m; ca[0] = 3; (void)r; }
+>>>
+FILE:4: error: initializing 'pointer to int' from 'pointer to const int' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:5: error: incompatible pointer types initializing 'pointer to array[2] of int' from 'pointer to const A@1' (C17 6.5.16.1p1)
+FILE:6: error: initializing 'pointer to int' from 'pointer to const int' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:6: error: the left operand of assignment is not modifiable: it is const-qualified (C17 6.5.16p2)

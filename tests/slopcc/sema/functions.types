@@ -1,0 +1,162 @@
+enum e@3: unsigned int
+  enumerator 3 E0 = 0
+declaration 3: enum e@3
+function 4 empty: function() returning int [external]
+function 5 proto: function(int, double) returning int [external]
+definition 6 old: old-style function(a: char, b: float, c: pointer to int, d: enum e@3) returning int [external]
+  param 6 a: char
+  param 6 b: float
+  param 6 c: pointer to int
+  param 6 d: enum e@3
+  block 6
+    implicit 6 __func__: array[4] of const char [none, static, definition]
+      init @0: array[4] of const char
+        string "old": array[4] of char lvalue
+    return 6
+      convert assign: int
+        binary +: unsigned int
+          convert arith: unsigned int
+            binary +: int
+              binary +: int
+                convert arith: int
+                  name a@6: char lvalue
+                cast: int
+                  name b@6: float lvalue
+              index: int lvalue
+                name c@6: pointer to int lvalue
+                int 0: int = 0
+          convert arith: unsigned int
+            name d@6: enum e@3 lvalue
+definition 7 later: old-style function(c: char) returning int [external]
+  param 7 c: char
+  block 7
+    implicit 7 __func__: array[6] of const char [none, static, definition]
+      init @0: array[6] of const char
+        string "later": array[6] of char lvalue
+    return 7
+      convert assign: int
+        name c@7: char lvalue
+function 8 later: function(int) returning int [external]
+function 9 before: function(long, ...) returning int [external]
+definition 10 before: function(long, ...) returning int [external]
+  param 10 l: long
+  block 10
+    implicit 10 __func__: array[7] of const char [none, static, definition]
+      init @0: array[7] of const char
+        string "before": array[7] of char lvalue
+    return 10
+      cast: int
+        name l@10: long lvalue
+var 11 fp: pointer to function() returning int [external, static, definition]
+  init @0: pointer to function() returning int
+    convert function: pointer to function(int, double) returning int
+      name proto@5: function(int, double) returning int
+definition 12 none: function() returning int [external]
+  block 12
+    implicit 12 __func__: array[5] of const char [none, static, definition]
+      init @0: array[5] of const char
+        string "none": array[5] of char lvalue
+    return 12
+      call: int
+        convert function: pointer to function() returning int
+          name empty@4: function() returning int
+definition 13 calls: function(c: char, s: short, f: float, b: _Bool, v: enum e@3) returning void [external]
+  param 13 c: char
+  param 13 s: short
+  param 13 f: float
+  param 13 b: _Bool
+  param 13 v: enum e@3
+  block 14
+    implicit 14 __func__: array[6] of const char [none, static, definition]
+      init @0: array[6] of const char
+        string "calls": array[6] of char lvalue
+    expr 15
+      call: int
+        convert function: pointer to function() returning int
+          name empty@4: function() returning int
+        convert default-arg: int
+          name c@13: char lvalue
+        convert default-arg: int
+          name s@13: short lvalue
+        convert default-arg: double
+          name f@13: float lvalue
+        convert default-arg: int
+          name b@13: _Bool lvalue
+        convert default-arg: unsigned int
+          name v@13: enum e@3 lvalue
+        float 1.0L: long double constant
+        convert decay: pointer to char
+          string "x": array[2] of char lvalue
+    expr 16
+      call: int
+        convert function: pointer to old-style function(a: char, b: float, c: pointer to int, d: enum e@3) returning int
+          name old@6: old-style function(a: char, b: float, c: pointer to int, d: enum e@3) returning int
+        convert default-arg: int
+          name c@13: char lvalue
+        convert default-arg: double
+          name f@13: float lvalue
+        int 0: int = 0
+        convert default-arg: unsigned int
+          name v@13: enum e@3 lvalue
+    expr 17
+      call: int
+        convert function: pointer to function(int) returning int
+          name later@8: function(int) returning int
+        convert assign: int
+          name c@13: char lvalue
+    expr 18
+      call: int
+        convert function: pointer to function(long, ...) returning int
+          name before@10: function(long, ...) returning int
+        int 1: long = 1
+        convert default-arg: double
+          name f@13: float lvalue
+    expr 19
+      call: int
+        name fp@11: pointer to function() returning int lvalue
+        convert default-arg: int
+          name c@13: char lvalue
+struct s@21: size 8, align 4
+  member 21 m: array[2] of int @0
+declaration 21: struct s@21
+typedef 22 A: array[2] of int
+var 23 ca: const A@22 [external, static, definition]
+  init @0: const int
+    int 1: int = 1
+  init @4: const int
+    int 2: int = 2
+function 24 deps: function(a: pointer to array[2] of const int) returning int [external]
+definition 25 qual: function(p: pointer to const struct s@21, q: pointer to array[3] of const struct s@21) returning int [external]
+  param 25 p: pointer to const struct s@21
+  param 25 q: pointer to array[3] of const struct s@21
+  block 26
+    implicit 26 __func__: array[5] of const char [none, static, definition]
+      init @0: array[5] of const char
+        string "qual": array[5] of char lvalue
+    return 27
+      binary +: int
+        binary +: int
+          binary +: int
+            deref: const int lvalue
+              convert decay: pointer to const int
+                member ->m @0: array[2] of const int lvalue
+                  name p@25: pointer to const struct s@21 lvalue
+            index: const int lvalue
+              convert decay: pointer to const int
+                name ca@23: const A@22 lvalue
+              int 1: int = 1
+          call: int
+            convert function: pointer to function(a: pointer to array[2] of const int) returning int
+              name deps@24: function(a: pointer to array[2] of const int) returning int
+            address: pointer to array[2] of const int
+              member ->m @0: array[2] of const int lvalue
+                name p@25: pointer to const struct s@21 lvalue
+        index: const int lvalue
+          convert decay: pointer to const int
+            member .m @0: array[2] of const int lvalue
+              index: const struct s@21 lvalue
+                convert decay: pointer to const struct s@21
+                  deref: array[3] of const struct s@21 lvalue
+                    name q@25: pointer to array[3] of const struct s@21 lvalue
+                int 0: int = 0
+          int 1: int = 1

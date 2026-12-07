@@ -335,7 +335,7 @@ static struct node *call(struct sema *s, struct node *n)
         return fail(s, n);
     }
     ft = f->ety->base;
-    param = ft->params;
+    param = ft->proto == FN_PROTOTYPE ? ft->params : NULL;
     for (link = &n->b; *link != NULL; link = &(*link)->next, i++) {
         arg = *link;
         if (param != NULL) {
@@ -344,11 +344,13 @@ static struct node *call(struct sema *s, struct node *n)
             (void)snprintf(what, sizeof what, "passing argument %u of", i + 1);
             arg = assign_conv(s, expr(s, arg), param->type, what, arg);
             param = param->next;
-        } else if (!ft->variadic) {
+        } else if (!ft->variadic && ft->proto == FN_PROTOTYPE) {
             serr(s, arg, "too many arguments to function call, expected %u (C17 6.5.2.2p2)",
                  ft->nparams);
             return fail(s, n);
         } else {
+            /* after the `...`, or any argument without a prototype (6.5.2.2p6-7): the
+             * default argument promotions; the count is not checked without one */
             arg = rexpr(s, arg);
             if (is_error(arg->ety)) {
                 ;
