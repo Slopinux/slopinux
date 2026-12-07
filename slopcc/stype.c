@@ -162,7 +162,11 @@ static struct type *copy_type(struct sema *s, const struct type *t)
     return c;
 }
 
-/* t with exactly the qualifiers `quals`. */
+/*
+ * t with exactly the qualifiers `quals`. Qualifiers of an array type are its element
+ * type's (C17 6.7.3p10): they are added to the element type too, and the array keeps
+ * them only so that diagnostics show the type as written (see compatible()).
+ */
 struct type *with_quals(struct sema *s, struct type *t, unsigned quals)
 {
     struct type *c;
@@ -173,6 +177,8 @@ struct type *with_quals(struct sema *s, struct type *t, unsigned quals)
     if (is_error(c))
         return c;
     c->quals = (unsigned char)quals;
+    if (c->kind == TY_ARRAY && (c->base->quals | quals) != c->base->quals)
+        c->base = with_quals(s, c->base, c->base->quals | quals);
     if (c->tdef != NULL && (c->tdef->type->quals & ~quals) != 0)
         c->tdef = NULL; /* no longer the typedef's type */
     return c;
@@ -266,7 +272,21 @@ int compatible(const struct type *a, const struct type *b)
 {
     if (is_error(a) || is_error(b))
         return 1;
+    if (a->kind == TY_ARRAY && b->kind == TY_ARRAY)
+        return compatible_unqual(a, b); /* qualifiers are the elements' (6.7.3p10) */
     return a->quals == b->quals && compatible_unqual(a, b);
+}
+
+/* The qualifiers of an object of type t: an array's are its element type's (6.7.3p10). */
+unsigned object_quals(const struct type *t)
+{
+    unsigned q = 0;
+
+    while (t->kind == TY_ARRAY) {
+        q |= t->quals;
+        t = t->base;
+    }
+    return q | t->quals;
 }
 
 /* Compatibility ignoring the top-level qualifiers (C17 6.2.7, 6.7.6). */
@@ -574,6 +594,9 @@ int check_type(struct sema *s, struct type *t, const char *file, unsigned line)
             return -1;
         break;
     case TY_ARRAY:
+        /* `const A` for an array typedef A: the elements are const (6.7.3p10) */
+        if ((t->base->quals | t->quals) != t->base->quals)
+            t->base = with_quals(s, t->base, t->base->quals | t->quals);
         if (check_type(s, t->base, file, line) < 0)
             return -1;
         if (t->base->kind == TY_FUNC) {
@@ -609,7 +632,7 @@ int check_type(struct sema *s, struct type *t, const char *file, unsigned line)
     default:
         break;
     }
-    if ((t->quals & Q_RESTRICT) &&
+    if ((t->quals & Q_RESTRICT) && t->kind != TY_ARRAY &&
         !(t->kind == TY_POINTER && t->base->kind != TY_FUNC)) {
         serr_at(s, file, line, "restrict requires a pointer to an object type (C17 6.7.3p2)");
         return -1;

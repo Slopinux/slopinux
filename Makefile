@@ -2402,10 +2402,12 @@ slopcc-sema-fuzz: $(BUILD)/.audit-slopcc-sema-fuzz
 	    -Islopinit -Isloplog $(SLOPCC_FUZZ_SOURCES)
 
 slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
-	@mkdir -p $(BUILD)/test/slopcc/parse-fuzz
+	@rm -rf $(BUILD)/test/slopcc/parse-fuzz
+	@mkdir -p $(BUILD)/test/slopcc/parse-fuzz/gcc
 	@timeout 900 $(SLOPCC_PARSE_FUZZ) $(SLOPCC_PARSE_FUZZ_CASES) \
 	    -w$(BUILD)/test/slopcc/parse-fuzz -Isloplibc/include -Isloplibc/arch/x86_64 \
 	    -Islopinit -Isloplog $(SLOPCC_FUZZ_SOURCES)
+	@CC="$(CC)" $(PYTHON) tests/slopcc/fuzz_gcc_check.py $(BUILD)/test/slopcc/parse-fuzz/gcc
 
 userdb-fuzz: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
              tests/sloplibc/gen/gen-userdb-fuzz.py scripts/tests/userdb-fuzz-test.sh

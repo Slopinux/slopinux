@@ -13,12 +13,18 @@ function 12 f: function(int) returning int [internal]
 definition 13 f: function(x: int) returning int [internal]
   param 13 x: int
   block 13
+    implicit 13 __func__: array[2] of const char [none, static, definition]
+      init @0: array[2] of const char
+        string "f": array[2] of char lvalue
     return 13
       name x@13: int lvalue
 function 14 g: function(cb: pointer to function(int) returning int) returning int [external]
 definition 15 g: function(cb: pointer to function(int) returning int) returning int [external]
   param 15 cb: pointer to function(int) returning int
   block 15
+    implicit 15 __func__: array[2] of const char [none, static, definition]
+      init @0: array[2] of const char
+        string "g": array[2] of char lvalue
     return 15
       call: int
         name cb@15: pointer to function(int) returning int lvalue
@@ -27,6 +33,9 @@ function 16 h: function(void) returning int [external]
 function 17 h: function(void) returning int [external]
 definition 18 use: function(void) returning int [external]
   block 18
+    implicit 18 __func__: array[4] of const char [none, static, definition]
+      init @0: array[4] of const char
+        string "use": array[4] of char lvalue
     return 18
       binary +: int
         binary +: int
@@ -46,6 +55,9 @@ var 19 composite_arr: array[] of int [external, static, tentative]
 var 20 composite_arr: array[3] of int [external, static, definition]
 definition 21 block: function(void) returning void [external]
   block 22
+    implicit 22 __func__: array[6] of const char [none, static, definition]
+      init @0: array[6] of const char
+        string "block": array[6] of char lvalue
     var 23 tent: int [external, static, declaration]
     var 24 counter: int [none, static, definition]
     var 25 r: int [none, automatic, definition]

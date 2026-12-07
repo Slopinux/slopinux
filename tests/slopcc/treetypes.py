@@ -80,8 +80,12 @@ class Reader:
             size = self.balanced("]")
             self.need(" of ")
             return (quals, "array", size, self.type())
+        if self.take("old-style function("):
+            self.params()  # the declared parameter types are not part of the type
+            self.need(" returning ")
+            return (quals, "func", None, self.type())
         if self.take("function("):
-            params = self.params()
+            params = None if self.take(")") else self.params()
             self.need(" returning ")
             return (quals, "func", params, self.type())
         for kw in ("struct ", "union ", "enum "):
@@ -142,6 +146,8 @@ def declarator(t, inner):
         return declarator(base, d)
     if kind == "array":
         return declarator(t[3], "%s[%s]" % (inner, size_expr(t[2])))
+    if t[2] is None:  # no prototype: () or an old-style definition
+        return declarator(t[3], "%s()" % inner)
     params, variadic = t[2]
     ps = [declarator(p, "") for p in params] + (["..."] if variadic else [])
     return declarator(t[3], "%s(%s)" % (inner, ", ".join(ps) if ps else "void"))

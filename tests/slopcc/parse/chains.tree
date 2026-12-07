@@ -1,0 +1,37 @@
+definition 2 f: function(a: int, b: int) returning int
+  block 3
+    implicit 3 __func__: static array[2] of const char
+      = "f"
+    if 4: a@2
+      then:
+        expr 5: (b@2 = 1)
+      else if 6: b@2
+      then:
+        expr 7: (b@2 = 2)
+      else if 8: (a@2 + b@2)
+      then:
+        expr 9: (b@2 = 3)
+      else:
+        expr 11: (b@2 = 4)
+    if 12: a@2
+      then:
+        if 13: b@2
+          then:
+            expr 13: (a@2 = 1)
+          else:
+            expr 13: (a@2 = 2)
+      else if 14: b@2
+      then:
+        expr 14: (a@2 = 3)
+    switch 15: a@2
+      block 15
+        case 16: 1
+        case 16: 2
+        label 16 L
+        default 16
+        case 16: 3
+          expr 17: (b@2++)
+        label 18 M
+        label 18 N
+          expr 19: (b@2--)
+    return 21: b@2

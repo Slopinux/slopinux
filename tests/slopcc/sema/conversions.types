@@ -31,6 +31,9 @@ var 22 bf: struct bits@22 [external, static, definition]
 function 23 vf: function(int, ...) returning int [external]
 definition 25 conv: function(void) returning void [external]
   block 26
+    implicit 26 __func__: array[5] of const char [none, static, definition]
+      init @0: array[5] of const char
+        string "conv": array[5] of char lvalue
     expr 27
       assign =: int
         name i@9: int lvalue

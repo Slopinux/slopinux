@@ -125,6 +125,7 @@ struct type *promoted(struct sema *s, struct type *t);
 struct type *arith_result(struct sema *s, struct type *a, struct type *b);
 int compatible(const struct type *a, const struct type *b);
 int compatible_unqual(const struct type *a, const struct type *b);
+unsigned object_quals(const struct type *t);
 struct type *composite(struct sema *s, struct type *a, struct type *b);
 int type_size(const struct type *t, uint64_t *size);
 uint64_t type_align(const struct type *t);

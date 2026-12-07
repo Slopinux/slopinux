@@ -158,9 +158,11 @@ static int check_format(struct sema *s, const struct decl *d, struct attr *a)
 int check_attrs(struct sema *s, const struct decl *d, int what)
 {
     struct attr *a;
-    int rc = 0;
+    int rc = 0, list;
 
-    for (a = d->attrs; a != NULL; a = a->next) {
+    /* the attributes in the specifiers and those after the declarator */
+    for (list = 0, a = d->attrs; list < 2; list++, a = d->attrs_after)
+    for (; a != NULL; a = a->next) {
         int ok;
 
         switch (a->kind) {

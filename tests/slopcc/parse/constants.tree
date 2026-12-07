@@ -7,6 +7,6 @@ var 12 ch: array[] of int
 var 14 w: array[] of int
   = {L'97', L'-1', u'98', u'65535', U'99', U'128512', L'233', L'233'}
 var 15 s: array[] of pointer to char
-  = {"", "abc", "abc", "tab\x09here", "\"quoted\" \\ back", "AB\x00end", "\xff\x80", "\xc3\xa9", "\xc3\xa9", u8"u8plain", u8"plainu8"}
+  = {"", "abc", "abc", "tab\x09here", "\"quoted\" \\ back", "AB\x00" "end", "\xff\x80", "\xc3\xa9", "\xc3\xa9", u8"u8plain", u8"plainu8"}
 var 19 ws: array[] of pointer to void
   = {L"wide", L"ab", L"ab", u"\xd83d\xde00", U"\x0001f600", L"\x000000e9"}

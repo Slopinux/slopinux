@@ -2,17 +2,26 @@ var 3 g: int [external, static, definition]
 definition 4 ret_long: function(c: char) returning long [external]
   param 4 c: char
   block 4
+    implicit 4 __func__: array[9] of const char [none, static, definition]
+      init @0: array[9] of const char
+        string "ret_long": array[9] of char lvalue
     return 4
       convert assign: long
         name c@4: char lvalue
 definition 5 ret_double: function(i: int) returning double [external]
   param 5 i: int
   block 5
+    implicit 5 __func__: array[11] of const char [none, static, definition]
+      init @0: array[11] of const char
+        string "ret_double": array[11] of char lvalue
     return 5
       convert assign: double
         name i@5: int lvalue
 definition 6 ret_ptr: function(void) returning pointer to void [external]
   block 6
+    implicit 6 __func__: array[8] of const char [none, static, definition]
+      init @0: array[8] of const char
+        string "ret_ptr": array[8] of char lvalue
     return 6
       convert null: pointer to void
         int 0: int = 0
@@ -21,6 +30,9 @@ definition 7 sw: function(uc: unsigned char, l: long long, p: pointer to int) re
   param 7 l: long long
   param 7 p: pointer to int
   block 8
+    implicit 8 __func__: array[3] of const char [none, static, definition]
+      init @0: array[3] of const char
+        string "sw": array[3] of char lvalue
     switch 9
       convert promote: int
         name uc@7: unsigned char lvalue
@@ -48,10 +60,10 @@ definition 7 sw: function(uc: unsigned char, l: long long, p: pointer to int) re
             convert arith: long long = -1
               negate: int = -1
                 int 1: int = 1
-            case 22
-              convert arith: long long = 4294967296
-                int 4294967296: long = 4294967296
-              break 23
+          case 22
+            convert arith: long long = 4294967296
+              int 4294967296: long = 4294967296
+            break 23
     if 25
       name p@7: pointer to int lvalue
       then:

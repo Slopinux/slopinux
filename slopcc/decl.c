@@ -123,12 +123,21 @@ int parse_specifiers(struct parser *p, struct specs *s, int ctx)
         case KW_AUTO: set_storage(p, s, t, SC_AUTO); break;
         case KW_REGISTER: set_storage(p, s, t, SC_REGISTER); break;
         case KW_THREAD_LOCAL:
+            if (ctx == CTX_PARAM)
+                error_at(p, t, "'_Thread_local' not allowed in a parameter declaration");
             if (s->thread_local)
                 error_at(p, t, "duplicate '_Thread_local'");
             s->thread_local = 1;
             break;
-        case KW_INLINE: s->is_inline = 1; break;
-        case KW_NORETURN: s->is_noreturn = 1; break;
+        case KW_INLINE: case KW_NORETURN:
+            if (ctx == CTX_PARAM)
+                error_at(p, t, "%s not allowed in a parameter declaration (C17 6.7.4)",
+                         tok_spell(t, buf, sizeof buf));
+            if (kw == KW_INLINE)
+                s->is_inline = 1;
+            else
+                s->is_noreturn = 1;
+            break;
         case KW_CONST: s->quals |= Q_CONST; break;
         case KW_VOLATILE: s->quals |= Q_VOLATILE; break;
         case KW_RESTRICT: s->quals |= Q_RESTRICT; break;
@@ -164,23 +173,25 @@ int parse_specifiers(struct parser *p, struct specs *s, int ctx)
             continue;
         }
         case KW_ALIGNAS: {
-            struct node *a, **tail;
+            struct node *a;
 
             if (s->at == NULL)
                 s->at = t;
             a = parse_alignas(p);
             if (a == NULL)
                 return -1;
-            for (tail = &s->align; *tail != NULL; tail = &(*tail)->next)
-                ;
-            *tail = a;
+            if (s->align_tail == NULL)
+                s->align_tail = &s->align;
+            *s->align_tail = a;
+            s->align_tail = &a->next;
             continue;
         }
         case KW_ATTRIBUTE:
             if (s->at == NULL)
                 s->at = t;
-            s->attrs = parse_attributes(p, s->attrs);
-            if (p->pp->fatal)
+            if (s->attrs_tail == NULL)
+                s->attrs_tail = &s->attrs;
+            if (parse_attributes(p, &s->attrs_tail) < 0)
                 return -1;
             continue;
         default:
@@ -199,7 +210,7 @@ int parse_specifiers(struct parser *p, struct specs *s, int ctx)
 
 /* ------------------------------------------------------------- declarators */
 
-static int pointer_quals(struct parser *p, unsigned *quals, struct attr **attrs)
+static int pointer_quals(struct parser *p, unsigned *quals)
 {
     for (;;) {
         int kw = tok_keyword(peek(p, 0));
@@ -214,8 +225,11 @@ static int pointer_quals(struct parser *p, unsigned *quals, struct attr **attrs)
             syntax(p, peek(p, 0), "_Atomic is not supported (an optional feature of C17)");
             return -1;
         } else if (kw == KW_ATTRIBUTE) {
-            *attrs = parse_attributes(p, *attrs);
-            if (p->pp->fatal)
+            /* no source writes one; its target (the pointer) has no place in the tree */
+            struct attr *ignored = NULL, **tail = &ignored;
+
+            unsupported(p, peek(p, 0), "__attribute__ inside a declarator");
+            if (parse_attributes(p, &tail) < 0)
                 return -1;
             continue;
         } else {
@@ -242,18 +256,13 @@ static struct dop *array_suffix(struct parser *p)
     struct tok *lb = next(p);
     struct dop *op = new_dop(p, TY_ARRAY, lb);
     unsigned quals = 0;
-    struct attr *ignored = NULL;
 
     if (op == NULL)
         return NULL;
     if (accept_keyword(p, KW_STATIC))
         op->array_static = 1;
-    if (pointer_quals(p, &quals, &ignored) < 0)
+    if (pointer_quals(p, &quals) < 0)
         return NULL;
-    if (ignored != NULL) {
-        syntax(p, lb, "__attribute__ inside an array declarator is not supported");
-        return NULL;
-    }
     op->array_quals = (unsigned char)quals;
     if (!op->array_static && accept_keyword(p, KW_STATIC))
         op->array_static = 1;
@@ -274,7 +283,69 @@ static struct dop *array_suffix(struct parser *p)
     return op;
 }
 
-/* ( parameter-type-list ) after a declarator; at '('. */
+/*
+ * An identifier list (C17 6.7.6.3, 6.9.1): the parameters of an old-style definition,
+ * typed later by its declaration list. A typedef name cannot be one (6.9.1p6); the
+ * caller checks that the list belongs to a definition (6.7.6.3p3).
+ */
+static int identifier_list(struct parser *p, struct dop *op)
+{
+    struct decl *tail = NULL;
+
+    op->proto = FN_OLDSTYLE;
+    for (;;) {
+        struct tok *t = peek(p, 0);
+        struct decl *d, *other;
+        char buf[48];
+
+        if (t->kind != TK_IDENT || t->id->keyword != KW_NONE) {
+            syntax(p, t, "expected an identifier in the identifier list before %s",
+                   tok_spell(t, buf, sizeof buf));
+            return -1;
+        }
+        if (typedef_name(p, t) != NULL) {
+            syntax(p, t, "typedef name %s in an identifier list (C17 6.9.1p6)",
+                   tok_spell(t, buf, sizeof buf));
+            return -1;
+        }
+        (void)next(p);
+        if (++op->nparams > CC_MAX_PARAMS) {
+            syntax(p, t, "more than %u parameters", CC_MAX_PARAMS);
+            return -1;
+        }
+        /* at most CC_MAX_PARAMS names: the quadratic check is bounded */
+        for (other = op->params; other != NULL; other = other->next) {
+            if (other->name == t->id)
+                break;
+        }
+        if (other != NULL) {
+            /* reported once; the repeated name adds no parameter */
+            error_at(p, t, "parameter '%s' appears twice in the identifier list",
+                     t->id->name);
+            op->nparams--;
+            if (!accept(p, P_COMMA))
+                break;
+            continue;
+        }
+        d = cc_alloc(p, sizeof *d);
+        if (d == NULL)
+            return -1;
+        d->kind = D_PARAM;
+        d->name = t->id;
+        d->file = t->file;
+        d->line = t->line;
+        if (tail == NULL)
+            op->params = d;
+        else
+            tail->next = d;
+        tail = d;
+        if (!accept(p, P_COMMA))
+            break;
+    }
+    return expect(p, P_RPAREN, "')' after the identifier list");
+}
+
+/* ( parameter-type-list ), ( identifier-list ) or ( ) after a declarator; at '('. */
 static struct dop *function_suffix(struct parser *p)
 {
     struct tok *lp = next(p);
@@ -285,9 +356,10 @@ static struct dop *function_suffix(struct parser *p)
         return NULL;
     memset(&head, 0, sizeof head);
     if (is_punct(p, P_RPAREN)) {
-        syntax(p, lp, "a function declarator needs a parameter list; write (void) for "
-               "none (old-style declarations are not supported)");
-        return NULL;
+        /* () : no parameter information (C17 6.7.6.3p14; owner, 2026-12-06) */
+        (void)next(p);
+        op->proto = FN_EMPTY;
+        return op;
     }
     if (is_keyword(p, KW_VOID) && is_punct_tok(peek(p, 1), P_RPAREN)) {
         (void)next(p);
@@ -296,9 +368,21 @@ static struct dop *function_suffix(struct parser *p)
     }
     if (enter(p, lp, "parameter list") < 0)
         return NULL;
-    op->pscope = push_scope(p);
+    op->pscope = push_scope(p, SK_PARAMS, lp);
     if (op->pscope == NULL)
         return NULL;
+    {
+        struct tok *t = peek(p, 0), *t1 = peek(p, 1);
+
+        if (t->kind == TK_IDENT && t->id->keyword == KW_NONE && typedef_name(p, t) == NULL &&
+            (is_punct_tok(t1, P_COMMA) || is_punct_tok(t1, P_RPAREN))) {
+            if (identifier_list(p, op) < 0)
+                return NULL;
+            pop_scope(p);
+            leave(p);
+            return op;
+        }
+    }
     for (;;) {
         struct tok *at = peek(p, 0);
         struct declarator dc;
@@ -321,8 +405,7 @@ static struct dop *function_suffix(struct parser *p)
             return NULL;
         if (s.at == NULL) {
             if (at->kind == TK_IDENT && at->id->keyword == KW_NONE)
-                syntax(p, at, "unknown type name %s (old-style identifier lists are not "
-                       "supported)", tok_spell(at, buf, sizeof buf));
+                syntax(p, at, "unknown type name %s", tok_spell(at, buf, sizeof buf));
             else
                 syntax(p, at, "expected a parameter declaration before %s",
                        tok_spell(at, buf, sizeof buf));
@@ -349,7 +432,13 @@ static struct dop *function_suffix(struct parser *p)
         if (t == NULL)
             return NULL;
         d->type = t;
-        d->attrs = parse_attributes(p, dc.attrs != NULL ? dc.attrs : s.attrs);
+        d->attrs = s.attrs;
+        {
+            struct attr **after = &d->attrs_after;
+
+            if (parse_attributes(p, &after) < 0)
+                return NULL;
+        }
         bind_ordinary(p, d);
         tail->next = d;
         tail = d;
@@ -399,7 +488,7 @@ int declarator(struct parser *p, int mode, struct declarator *d)
         unsigned quals = 0;
 
         op = new_dop(p, TY_POINTER, next(p));
-        if (op == NULL || pointer_quals(p, &quals, &d->attrs) < 0)
+        if (op == NULL || pointer_quals(p, &quals) < 0)
             return -1;
         op->quals = (unsigned char)quals;
         if (ptail == NULL)
@@ -420,14 +509,6 @@ int declarator(struct parser *p, int mode, struct declarator *d)
             if (expect(p, P_RPAREN, "')'") < 0)
                 return -1;
             d->name = inner.name;
-            if (inner.attrs != NULL) {
-                struct attr *a = inner.attrs;
-
-                while (a->next != NULL)
-                    a = a->next;
-                a->next = d->attrs;
-                d->attrs = inner.attrs;
-            }
         } else if (mode == DM_NAMED) {
             if (t->kind == TK_EOF)
                 syntax(p, t, "expected an identifier or '(' at end of input");
@@ -491,6 +572,11 @@ struct type *apply(struct parser *p, struct type *t, const struct declarator *dc
         t->params = op->params;
         t->nparams = op->nparams;
         t->variadic = op->variadic;
+        t->proto = op->proto;
+        if (op->proto == FN_OLDSTYLE && op != dc->idlist_ok)
+            pp_error_at(p->pp, op->at->file, op->at->line,
+                        "parameter names without types: an identifier list is only "
+                        "allowed in a function definition (C17 6.7.6.3p3)");
         /* the tree depth also covers array sizes and parameter types (dump.c) */
         depth = t->depth;
         if (op->size != NULL && op->size->depth + 1u > depth)
@@ -507,8 +593,8 @@ struct type *apply(struct parser *p, struct type *t, const struct declarator *dc
     return t;
 }
 
-/* type-name (C17 6.7.7). *deftag (if not NULL) receives a tag it defines. */
-struct type *parse_type_name(struct parser *p, struct tag **deftag)
+/* type-name (C17 6.7.7), without its nesting level (parse_type_name). */
+static struct type *type_name_body(struct parser *p, struct tag **deftag)
 {
     struct tok *at = peek(p, 0);
     struct declarator dc;
@@ -534,6 +620,19 @@ struct type *parse_type_name(struct parser *p, struct tag **deftag)
     return apply(p, s.type, &dc);
 }
 
+/* type-name (C17 6.7.7): one level of nesting. *deftag (if not NULL) receives a tag
+ * it defines. */
+struct type *parse_type_name(struct parser *p, struct tag **deftag)
+{
+    struct type *t;
+
+    if (enter(p, peek(p, 0), "type name") < 0)
+        return NULL;
+    t = type_name_body(p, deftag);
+    leave(p);
+    return t;
+}
+
 /* ------------------------------------------------------------ declarations */
 
 static int decl_kind(const struct specs *s, const struct type *t)
@@ -543,25 +642,118 @@ static int decl_kind(const struct specs *s, const struct type *t)
     return is_function_type(t) ? D_FUNC : D_VAR;
 }
 
+/*
+ * The declaration list of an old-style definition (C17 6.9.1p6): declarations of the
+ * identifiers in the list only, each once, with `register` as the only storage
+ * class and no initializer; every identifier must be declared (C17 has no implicit
+ * int). Each parameter gets its declared type, unpromoted, and comes into scope.
+ */
+static int old_style_declarations(struct parser *p, struct type *ft)
+{
+    struct decl *d;
+    unsigned depth = ft->depth;
+
+    while (!is_punct(p, P_LBRACE)) {
+        struct tok *at = peek(p, 0);
+        struct specs s;
+        char buf[48];
+
+        memset(&s, 0, sizeof s);
+        if (parse_specifiers(p, &s, CTX_PARAM) < 0)
+            return -1;
+        if (s.at == NULL) {
+            syntax(p, at, "expected a parameter declaration or '{' before %s",
+                   tok_spell(at, buf, sizeof buf));
+            return -1;
+        }
+        if (s.storage != SC_NONE && s.storage != SC_REGISTER)
+            error_at(p, at, "a storage class other than 'register' in a parameter "
+                     "declaration");
+        if (accept(p, P_SEMI)) {
+            error_at(p, at, "a parameter declaration without a declarator");
+            continue;
+        }
+        for (;;) {
+            struct declarator dc;
+            struct decl *param;
+
+            memset(&dc, 0, sizeof dc);
+            if (declarator(p, DM_NAMED, &dc) < 0)
+                return -1;
+            for (param = ft->params; param != NULL; param = param->next)
+                if (param->name == dc.name->id)
+                    break;
+            if (param == NULL) {
+                error_at(p, dc.name, "declaration of '%s', which is not in the identifier "
+                         "list", dc.name->id->name);
+                param = cc_alloc(p, sizeof *param); /* parsed, then dropped */
+                if (param == NULL)
+                    return -1;
+            } else if (param->type != NULL) {
+                error_at(p, dc.name, "parameter '%s' declared twice", dc.name->id->name);
+            } else {
+                param->file = dc.name->file;
+                param->line = dc.name->line;
+            }
+            param->type = apply(p, s.type, &dc);
+            if (param->type == NULL)
+                return -1;
+            param->storage = s.storage;
+            param->align = s.align;
+            param->attrs = s.attrs;
+            param->deftag = s.deftag;
+            if (skip_gnu_decl_suffix(p, param) < 0)
+                return -1;
+            if (param->name != NULL)
+                bind_ordinary(p, param);
+            if (param->type->depth + 1u > depth)
+                depth = param->type->depth + 1u;
+            if (accept(p, P_ASSIGN)) {
+                error_at(p, dc.name, "parameter '%s' is initialized", dc.name->id->name);
+                if (parse_initializer(p) == NULL)
+                    return -1;
+            }
+            if (!accept(p, P_COMMA))
+                break;
+        }
+        if (expect(p, P_SEMI, "';' after a parameter declaration") < 0)
+            return -1;
+    }
+    for (d = ft->params; d != NULL; d = d->next) {
+        if (d->type == NULL) {
+            pp_error_at(p->pp, d->file, d->line, "parameter '%s' is not declared (C17 6.9.1p6: "
+                        "there is no implicit int)", d->name->name);
+            d->type = new_type(p, TY_ERROR, NULL);
+            if (d->type == NULL)
+                return -1;
+            bind_ordinary(p, d); /* no second error at each use */
+        }
+    }
+    if (depth > CC_MAX_TREE_DEPTH) {
+        syntax(p, peek(p, 0), "type too complex (limit %u levels)", CC_MAX_TREE_DEPTH);
+        return -1;
+    }
+    ft->depth = (unsigned short)depth;
+    return 0;
+}
+
 static struct node *function_definition(struct parser *p, struct node *n, struct decl *d,
                                         struct dop *fop)
 {
-    struct decl *saved = p->func;
-
     if (d->kind != D_FUNC) {
         syntax(p, peek(p, 0), "a typedef cannot have a function body");
         return NULL;
     }
     n->kind = N_FUNCDEF;
     n->decl = d;
-    p->func = d;
     if (fop->pscope != NULL)
         reopen_scope(p, fop->pscope);
-    else if (push_scope(p) == NULL)
+    else if (push_scope(p, SK_PARAMS, peek(p, 0)) == NULL)
+        return NULL;
+    if (fop->proto == FN_OLDSTYLE && old_style_declarations(p, d->type) < 0)
         return NULL;
     d->body = parse_compound(p, d);
     pop_scope(p);
-    p->func = saved;
     return d->body != NULL ? n : NULL;
 }
 
@@ -587,8 +779,12 @@ struct node *parse_declaration(struct parser *p, int file_scope, struct attr *pr
     }
     memset(&s, 0, sizeof s);
     s.attrs = pre;
-    if (pre != NULL)
+    if (pre != NULL) {
         s.at = at;
+        s.attrs_tail = &s.attrs;
+        while (*s.attrs_tail != NULL)
+            s.attrs_tail = &(*s.attrs_tail)->next;
+    }
     if (parse_specifiers(p, &s, CTX_DECL) < 0)
         return NULL;
     if (s.at == NULL) {
@@ -623,6 +819,10 @@ struct node *parse_declaration(struct parser *p, int file_scope, struct attr *pr
         d->name = dc.name->id;
         d->file = dc.name->file;
         d->line = dc.name->line;
+        if (first && file_scope && dc.tail != NULL && dc.tail->kind == TY_FUNC &&
+            dc.tail->proto == FN_OLDSTYLE &&
+            (is_punct(p, P_LBRACE) || starts_declaration(p)))
+            dc.idlist_ok = dc.tail; /* an old-style definition */
         d->type = apply(p, s.type, &dc);
         if (d->type == NULL && !p->pp->fatal)
             return NULL;
@@ -633,14 +833,6 @@ struct node *parse_declaration(struct parser *p, int file_scope, struct attr *pr
         d->align = s.align;
         d->kind = (unsigned char)decl_kind(&s, d->type);
         d->attrs = s.attrs;
-        if (dc.attrs != NULL) {
-            struct attr *a = dc.attrs;
-
-            while (a->next != NULL)
-                a = a->next;
-            a->next = d->attrs;
-            d->attrs = dc.attrs;
-        }
         if (skip_gnu_decl_suffix(p, d) < 0)
             return NULL;
         if (first)
@@ -648,9 +840,22 @@ struct node *parse_declaration(struct parser *p, int file_scope, struct attr *pr
         bind_ordinary(p, d);
         tail->next = d;
         tail = d;
-        if (first && file_scope && is_punct(p, P_LBRACE) && dc.tail != NULL &&
-            dc.tail->kind == TY_FUNC) {
+        if (first && file_scope && dc.tail != NULL && dc.tail->kind == TY_FUNC &&
+            dc.tail->proto != FN_OLDSTYLE && starts_declaration(p)) {
+            syntax(p, peek(p, 0), "old-style parameter declarations in a prototyped "
+                   "function definition");
+            return NULL;
+        }
+        if (first && file_scope && dc.tail != NULL && dc.tail->kind == TY_FUNC &&
+            (is_punct(p, P_LBRACE) || dc.idlist_ok != NULL)) {
             n->decl = head.next;
+            if (d->attrs_after != NULL) {
+                /* as GCC: the attributes of a definition go in front of it */
+                pp_fatal_at(p->pp, d->attrs_after->file, d->attrs_after->line,
+                            "attributes should be specified before the declarator in a "
+                            "function definition");
+                return NULL;
+            }
             return function_definition(p, n, d, dc.tail);
         }
         first = 0;

@@ -263,7 +263,7 @@ static void object_decl(struct sema *s, struct decl *d, int file_scope)
         }
     } else if (d->storage == SC_STATIC) {
         d->duration = d->thread_local ? SD_THREAD : SD_STATIC;
-        if (s->inline_def && !(d->type->quals & Q_CONST)) {
+        if (s->inline_def && !(object_quals(d->type) & Q_CONST)) {
             serr_decl(s, d, "inline definition of a function with external linkage defines "
                       "the modifiable static object '%s' (C17 6.7.4p3)", name_of(d));
             ok = 0;

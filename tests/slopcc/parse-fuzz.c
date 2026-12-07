@@ -15,10 +15,14 @@
  *    _Generic, initializers with designators, labels, the GCC attributes, builtins
  *    and asm; one in four is then damaged by deleting, repeating or inserting tokens;
  *  - token soup built from C fragments (keywords, punctuators, typedef names,
- *    constants of every kind, broken constants and literals, unbalanced brackets,
- *    deep nesting);
+ *    constants of every kind, broken constants and literals, unbalanced brackets),
+ *    and one in ten inputs a single recursive construct (each of the parser's, see
+ *    docs/SLOPCC.md §5) repeated up to the input size, far past the nesting limit;
  *  - FILEs with one to eight random mutations (C fragments inserted, ranges deleted
- *    or duplicated, bytes changed, truncation).
+ *    or duplicated, bytes changed, truncation);
+ *  - well-formed standard C programs (valid_program): slopcc must accept each one,
+ *    and every fourth is saved under WORKDIR/gcc for `gcc -std=c17 -pedantic-errors`
+ *    (tests/slopcc/fuzz_gcc_check.py), so that what slopcc accepts is checked too.
  *
  * Each run has a memory limit of 64 MiB. A crash or UBSan trap kills the program and
  * a hang is caught by the caller's timeout. For every input the program checks:
@@ -124,10 +128,11 @@ static const char *const base_types[] = {
     "double", "float", "long double", "_Bool", "void *", "const char *", "T", "U",
     "struct S", "union V", "enum E", "unsigned __int128", "__builtin_va_list"
 };
-/* Names in expressions are declared by the prelude of program(); declarators may also
- * use the typedef names T and U, hiding them. */
+/* Names in expressions are declared by the prelude of program(); declarators do not
+ * reuse the typedef names T and U at file scope (that hid them for the rest of the
+ * input and made most programs fail); hiding is exercised in blocks instead. */
 static const char *const names[] = { "a", "b", "c", "x", "y", "p", "s", "f", "g" };
-static const char *const decl_names[] = { "a", "b", "c", "x", "y", "T", "U", "S", "v", "w" };
+static const char *const decl_names[] = { "a", "b", "c", "x", "y", "v", "w", "q", "r", "z" };
 static const char *const binops[] = {
     "+", "-", "*", "/", "%", "<<", ">>", "<", ">", "<=", ">=", "==", "!=", "&", "^", "|",
     "&&", "||", ",", "=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|="
@@ -449,9 +454,15 @@ static void soup(void)
 
     gen_len = 0;
     if (below(10) == 0) {
-        /* deep nesting of one construct */
-        const char *const open[] = { "(", "{", "*", "-", "(int)", "[", "f(", "a ? b : " };
-        size_t which = below(sizeof open / sizeof open[0]), depth = 100 + below(1500);
+        /* deep nesting of one recursive construct, far past the nesting limit */
+        const char *const open[] = {
+            "(", "{", "*", "- ", "(int)", "a[", "f(", "a ? b : ", "sizeof ", "sizeof(",
+            "_Alignas(", "_Alignof(int[", "_Generic(", "(int){", "!", "~", "++", "& ",
+            "if (1) ", "while (1) ", "for (;;) ", "do ", "switch (1) ", "x = ",
+            "__builtin_clzl(", "void (*)(", "struct { ", "sizeof(int[", "{ "
+        };
+        size_t which = below(sizeof open / sizeof open[0]);
+        size_t depth = 100 + below((MAX_INPUT - 200) / strlen(open[which]) - 100);
 
         emit(below(2) ? "int x = " : "void f(void) ");
         for (i = 0; i < depth; i++)
@@ -702,6 +713,200 @@ static double seconds(void)
     return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
 }
 
+
+/* ------------------------------------------- standard C programs for GCC to check */
+
+/*
+ * Well-formed standard C17 (no GCC extensions): typedef names hidden and redeclared in
+ * inner blocks, every statement kind, labels, int expressions over declared lvalues.
+ * slopcc must accept every one, and every SAVE_EVERY-th is written to WORKDIR/gcc for
+ * tests/slopcc/fuzz_gcc_check.py, which requires `gcc -std=c17 -pedantic-errors` to
+ * accept it too, so that a wrong acceptance by slopcc is found.
+ */
+#define SAVE_EVERY 4
+#define MAX_VARS 64
+
+static const char *vars[MAX_VARS];
+static unsigned nvars, label_no;
+static int t_hidden; /* T names a variable here, not the typedef */
+static char var_names[MAX_VARS][16];
+
+static void v_expr(unsigned depth);
+
+static void v_lvalue(void)
+{
+    static const char *const globals[] = { "ga", "gb", "garr[1]", "gs.m", "gs.n[0]", "*gp" };
+
+    if (nvars != 0 && below(2))
+        emit(vars[below(nvars)]);
+    else
+        emit(PICK(globals));
+}
+
+static void v_expr(unsigned depth)
+{
+    static const char *const ops[] = {
+        " + ", " - ", " * ", " & ", " | ", " ^ ", " < ", " > ", " <= ", " >= ", " == ",
+        " != ", " && ", " || "
+    };
+
+    if (depth > 4) {
+        if (below(2))
+            v_lvalue();
+        else
+            emitf("%lu", (unsigned long)below(1000));
+        return;
+    }
+    switch (below(16)) {
+    case 0: case 1:
+        v_expr(depth + 1);
+        emit(PICK(ops));
+        v_expr(depth + 1);
+        break;
+    case 2: emit("-("); v_expr(depth + 1); emit(")"); break; /* never "--" */
+    case 3: emit("!"); v_expr(depth + 1); break;
+    case 4: emit("(int)("); v_expr(depth + 1); emit(")"); break;
+    case 5:
+        emit(t_hidden ? "(int)(" : "(T)(");
+        v_expr(depth + 1);
+        emit(") / 3");
+        break;
+    case 6: emit("("); v_expr(depth + 1); emit(" ? "); v_expr(depth + 1); emit(" : ");
+        v_expr(depth + 1); emit(")"); break;
+    case 7: emit("gf("); v_expr(depth + 1); emit(", "); v_expr(depth + 1); emit(")"); break;
+    case 8: emit("garr[("); v_expr(depth + 1); emit(") & 3]"); break;
+    case 9: emit("(int)sizeof ("); v_expr(depth + 1); emit(")"); break;
+    case 10: emit("_Generic(("); v_expr(depth + 1); emit("), int: 1, default: 2)"); break;
+    case 11: emit("(int){ "); v_expr(depth + 1); emit(" }"); break;
+    case 12: emit("(EA + EC)"); break;
+    case 13: emit(t_hidden ? "(int)_Alignof(int)" : "(int)_Alignof(T)"); break;
+    case 14: emit("("); v_lvalue(); emit(" = "); v_expr(depth + 1); emit(")"); break;
+    default: emit("(("); v_expr(depth + 1); emit("), "); v_expr(depth + 1); emit(")"); break;
+    }
+}
+
+static void v_declare(const char *type)
+{
+    char *name;
+
+    if (nvars == MAX_VARS)
+        return;
+    name = var_names[nvars];
+    (void)snprintf(name, sizeof var_names[0], "l%u", nvars);
+    emit(type);
+    emit(" ");
+    emit(name);
+    emit(" = ");
+    v_expr(2);
+    emit(";\n");
+    vars[nvars++] = name;
+}
+
+static void v_stmt(unsigned depth);
+
+static void v_block(unsigned depth)
+{
+    unsigned saved = nvars;
+    size_t n = below(5), i;
+
+    emit("{\n");
+    for (i = 0; i < n; i++) {
+        if (below(3) == 0)
+            v_declare(below(2) ? "int" : "T");
+        else
+            v_stmt(depth + 1);
+    }
+    emit("}\n");
+    nvars = saved;
+}
+
+static void v_stmt(unsigned depth)
+{
+    if (depth > 4) {
+        v_lvalue();
+        emit(" += 1;\n");
+        return;
+    }
+    switch (below(13)) {
+    case 0: v_block(depth); break;
+    case 1:
+        emit("if ("); v_expr(1); emit(") "); v_stmt(depth + 1);
+        if (below(2)) { emit("else if ("); v_expr(1); emit(") "); v_stmt(depth + 1); }
+        if (below(2)) { emit("else "); v_stmt(depth + 1); }
+        break;
+    case 2: emit("while ("); v_expr(1); emit(") { "); v_stmt(depth + 1); emit("break; }\n"); break;
+    case 3: emit("do "); v_stmt(depth + 1); emit("while (0);\n"); break;
+    case 4: emit("for (int i = 0; i < 3; i++) "); v_stmt(depth + 1); break;
+    case 5:
+        emit("switch ("); v_expr(1); emit(") { case 1: "); v_stmt(depth + 1);
+        emit("break; case 2: case 3: "); v_stmt(depth + 1); emit("default: ; }\n");
+        break;
+    case 6:
+        /* one statement: it may be the body of an if, a loop or a do */
+        emitf("{ goto L%lu;\n", (unsigned long)label_no);
+        emitf("L%lu: ", (unsigned long)label_no++);
+        v_stmt(depth + 1);
+        emit("}\n");
+        break;
+    case 7:
+        /* the typedef name hidden, used as a variable, then a typedef again */
+        emit("{ int T = ");
+        t_hidden = 1; /* in scope from its declarator on: its initializer sees it */
+        v_expr(2);
+        t_hidden = 0;
+        emit("; T = T * 2 + 1; (void)T; { typedef char T; T c = 0; (void)c; } }\n");
+        break;
+    case 8: emit("{ TP q = &ga; T *r = q; (void)r; }\n"); break;
+    case 9: emit("(void)("); v_expr(1); emit(");\n"); break;
+    case 10: emit("{ struct S t = { 1, { 2, 3 }, 0 }; t.m = "); v_expr(2); emit("; }\n"); break;
+    default:
+        v_lvalue();
+        emit(below(2) ? " = " : " += ");
+        v_expr(1);
+        emit(";\n");
+        break;
+    }
+}
+
+static void valid_program(void)
+{
+    size_t n = 1 + below(4), i;
+
+    gen_len = 0;
+    label_no = 0;
+    emit("typedef int T;\ntypedef T *TP;\nstruct S { int m; int n[2]; struct S *next; };\n"
+         "enum E { EA, EB = 2, EC };\nint ga, gb, garr[4], *gp = &ga;\nstruct S gs;\n"
+         "int gf(int u, int v) { return u + v; }\n");
+    for (i = 0; i < n; i++) {
+        nvars = 0;
+        emitf("int f%lu(int x, int y)\n{\n", (unsigned long)i);
+        vars[nvars++] = "x";
+        vars[nvars++] = "y";
+        v_stmt(1);
+        v_stmt(1);
+        emit("return ");
+        v_expr(1);
+        emit(";\n}\n");
+    }
+}
+
+static int save_program(const char *dir, long number)
+{
+    char path[MAX_PATH];
+    FILE *f;
+
+    if (snprintf(path, sizeof path, "%s/gcc/p%06ld.c", dir, number) >= (int)sizeof path)
+        return -1;
+    f = fopen(path, "w");
+    if (f == NULL)
+        return -1;
+    if (fwrite(gen, 1, gen_len, f) != gen_len) {
+        (void)fclose(f);
+        return -1;
+    }
+    return fclose(f) == 0 ? 0 : -1;
+}
+
 static int read_file(const char *path, struct input *in)
 {
     struct stat st;
@@ -730,7 +935,7 @@ static struct result first, again;
 
 int main(int argc, char **argv)
 {
-    long count = 0, i, accepted = 0, rejected = 0, repeats = 0;
+    long count = 0, i, accepted = 0, rejected = 0, repeats = 0, valid = 0, saved = 0;
     const char *p, *work = NULL;
     int a;
 
@@ -782,7 +987,7 @@ int main(int argc, char **argv)
         const char *name = "fuzz.c";
         double start;
 
-        switch (i % 3) {
+        switch (i % 4) {
         case 0:
             program();
             if (below(4) == 0)
@@ -790,6 +995,9 @@ int main(int argc, char **argv)
             break;
         case 1:
             soup();
+            break;
+        case 3:
+            valid_program();
             break;
         default:
             mutate(in);
@@ -806,6 +1014,19 @@ int main(int argc, char **argv)
             accepted++;
         else
             rejected++;
+        if (i % 4 == 3) {
+            if (first.errors != 0) {
+                (void)printf("%s: FAIL: input %ld: a standard C program was rejected:\n%s"
+                             "%.*s\n", NAME, i, first.diag, (int)gen_len, gen);
+                failures++;
+            } else if (valid++ % SAVE_EVERY == 0) {
+                if (save_program(work, i) < 0) {
+                    fail("cannot save a program for the GCC check", i);
+                    return 1;
+                }
+                saved++;
+            }
+        }
         if (i % 97 == 0) {
             repeats++;
             if (run_one(name, gen, gen_len, &again) < 0)
@@ -822,9 +1043,10 @@ int main(int argc, char **argv)
         return 1;
     }
     (void)printf("%s: PASS (%d unmodified files parsed; %ld generated inputs: %ld accepted, "
-                 "%ld rejected with located diagnostics; %ld repeated runs equal; peak arena "
-                 "%lu bytes, limit %lu)\n",
-                 NAME, nfiles, count, accepted, rejected, repeats, (unsigned long)peak,
-                 (unsigned long)FUZZ_MEMORY);
+                 "%ld rejected with located diagnostics; %ld standard C programs all "
+                 "accepted, %ld saved for the GCC check; %ld repeated runs equal; peak "
+                 "arena %lu bytes, limit %lu)\n",
+                 NAME, nfiles, count, accepted, rejected, valid, saved, repeats,
+                 (unsigned long)peak, (unsigned long)FUZZ_MEMORY);
     return 0;
 }

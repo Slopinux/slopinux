@@ -334,7 +334,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   output), and generated cases: the parse mode's command line, `-o`, and every parser
   limit (nesting of expressions, statements, declarators, parameter lists,
   initializers and struct definitions; expression and type tree depth; parameters,
-  arguments, members, enumerators; a translation unit over the 256 MiB arena).
+  arguments, members, enumerators; a translation unit over the 256 MiB arena); 38
+  recursive constructs each 200,000 levels deep (one located "nested too deeply"
+  error, no crash); `else if` chains, `case` labels and labels 100,000 long (accepted,
+  flat in the tree); the tree-depth boundary (accepted at 1024, refused at 1025) for
+  every kind of tree; 200,000-item `_Alignas` and attribute lists in linear time.
+  Before any binary runs it reads the call graph of the parser's sources and fails if
+  a cycle of calls does not pass through a counted nesting level (docs/SLOPCC.md §5,
+  Limits).
   `slopcc-parse` parses every C source of every component and test program with the
   `-I`/`-D`/`-U` options of its real compile command (the runs of `slopcc-diff`, plus
   the four sources no audited binary compiles, with their own options); every run must
@@ -342,15 +349,22 @@ never end up in a runtime image, and the ELF audit enforces that.
   run count has the floor `MIN_RUNS` + 4. GCC is the oracle for the declarations: the
   type slopcc read for every file-scope declaration and typedef and every member of a
   file-scope tagged struct or union is written back as C and checked with
-  `_Static_assert(__builtin_types_compatible_p(...))` on the preprocessed source (at
-  least `MIN_ORACLE` checks). `slopcc-parse-fuzz` runs `slopcc-parse-fuzz` (UBSan traps,
+  `_Static_assert(__builtin_types_compatible_p(__typeof__(NAME) *, CTYPE *))` on the
+  preprocessed source, so qualifiers and array element types are compared too;
+  anonymous structs are reached through their typedef or parent (at least
+  `MIN_ORACLE` checks; every declaration the oracle cannot check is counted by class
+  and printed). `slopcc-parse-fuzz` runs `slopcc-parse-fuzz` (UBSan traps,
   preprocessor and parser in-process): the sources unchanged without error, then
   12,000 generated inputs (grammar-directed random programs, a quarter of them damaged;
   C token soup with deep nesting; mutated sources) under a 64 MiB arena, checking that
   `cc_parse()` fails exactly when errors were reported, an accepted input dumps, every
   diagnostic is `FILE:LINE: error: ...` and their number equals the error count, a
   30 s per-input budget, and that every 97th input gives the same tree and diagnostics
-  again; a hang fails by `timeout 900`.
+  again; a hang fails by `timeout 900`. A quarter of the inputs are well-formed
+  standard C programs (typedef names hidden in inner blocks, every statement kind,
+  labels, expressions) that slopcc must accept; every fourth of them is saved and
+  `tests/slopcc/fuzz_gcc_check.py` requires `gcc -std=c17 -pedantic-errors
+  -fsyntax-only` to accept it too (at least 500), so a wrong acceptance is found.
 - `make slopcc-sema-test`, `make slopcc-sema`, `make slopcc-sema-diff`, `make
   slopcc-sema-fuzz` (all part of `make check`; Stage 8 #14c, D-113, docs/SLOPCC.md §6
   and §9) — slopcc's semantic analysis. `slopcc-sema-test` runs every

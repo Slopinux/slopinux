@@ -13,6 +13,9 @@ var 14 diff: long [external, static, definition]
 definition 16 ptr: function(k: int) returning void [external]
   param 16 k: int
   block 17
+    implicit 17 __func__: array[4] of const char [none, static, definition]
+      init @0: array[4] of const char
+        string "ptr": array[4] of char lvalue
     expr 18
       assign =: pointer to int
         name p@8: pointer to int lvalue

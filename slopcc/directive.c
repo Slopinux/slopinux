@@ -6,9 +6,10 @@
  * Directives: #if #ifdef #ifndef #elif #else #endif #include #define #undef #line
  * #error #pragma and the null directive. Anything else, including GCC's #include_next,
  * #warning, #ident and line markers ("# 12"), is an error in a group that is
- * processed and ignored in a skipped group. #pragma once is refused (see
- * docs/SLOPCC.md); other pragmas are passed on unchanged as TK_PRAGMA tokens, and so
- * is the _Pragma operator (6.10.9).
+ * processed and ignored in a skipped group. Pragmas, from #pragma and from the
+ * _Pragma operator (6.10.9), are passed on unchanged as TK_PRAGMA tokens when they are
+ * one of the GCC diagnostic forms the sources use; any other pragma, #pragma once
+ * included, is an error (pragma_accepted, docs/SLOPCC.md).
  *
  * Include guards: a file whose only content is one #ifndef NAME ... #endif group is
  * recorded with NAME; while NAME is defined, including the file again is skipped
@@ -541,6 +542,32 @@ static void do_error(struct pp *pp, struct lexer *lx, const struct tok *dname)
                  msg.len == 0 ? "" : msg.data);
 }
 
+static int is_word(const struct tok *t, const char *w)
+{
+    return t != NULL && t->kind == TK_IDENT && t->len == strlen(w) &&
+           memcmp(t->text, w, t->len) == 0;
+}
+
+/*
+ * The pragmas slopcc accepts (owner decision of 2026-12-06): only the forms Slopinux's
+ * sources use, `GCC diagnostic push`, `GCC diagnostic pop` and `GCC diagnostic
+ * ignored "STRING"`. They concern GCC's warnings, so the compiler ignores them; any
+ * other pragma would ask for something slopcc does not do, and is an error instead
+ * of being ignored as C17 6.10.6 would allow.
+ */
+static int pragma_accepted(const struct tok *list)
+{
+    const struct tok *op;
+
+    if (!is_word(list, "GCC") || !is_word(list->next, "diagnostic"))
+        return 0;
+    op = list->next->next;
+    if (is_word(op, "push") || is_word(op, "pop"))
+        return op->next == NULL;
+    return is_word(op, "ignored") && op->next != NULL && op->next->kind == TK_STRING &&
+           op->next->text[0] == '"' && op->next->next == NULL;
+}
+
 /* A TK_PRAGMA token for the pragma tokens `list`, located at `where`. */
 static struct tok *make_pragma(struct pp *pp, const struct tok *list, const struct tok *where)
 {
@@ -554,6 +581,12 @@ static struct tok *make_pragma(struct pp *pp, const struct tok *list, const stru
     }
     if (join_tokens(pp, &text, list) < 0)
         return NULL;
+    if (!pragma_accepted(list)) {
+        pp_error_tok(pp, where, "#pragma \"%.*s\" is not supported (only GCC diagnostic "
+                     "push, pop and ignored \"...\")",
+                     (int)(text.len > 60 ? 60 : text.len), text.len == 0 ? "" : text.data);
+        return NULL;
+    }
     t = pp_new_tok(pp, where);
     if (t == NULL)
         return NULL;

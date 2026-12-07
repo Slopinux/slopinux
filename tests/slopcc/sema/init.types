@@ -158,6 +158,9 @@ var 31 cl: pointer to struct pt@3 [external, static, definition]
 var 32 fptr: pointer to function(void) returning int [external, static, definition]
 definition 33 f: function(void) returning int [external]
   block 33
+    implicit 33 __func__: array[2] of const char [none, static, definition]
+      init @0: array[2] of const char
+        string "f": array[2] of char lvalue
     return 33
       int 0: int = 0
 var 34 fptr2: pointer to function(void) returning int [external, static, definition]
@@ -181,6 +184,9 @@ var 37 truth: _Bool [external, static, definition]
 definition 39 local: function(k: int) returning void [external]
   param 39 k: int
   block 40
+    implicit 40 __func__: array[6] of const char [none, static, definition]
+      init @0: array[6] of const char
+        string "local": array[6] of char lvalue
     var 41 p: struct pt@3 [none, automatic, definition]
       init @0: int
         name k@39: int lvalue

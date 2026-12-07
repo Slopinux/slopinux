@@ -7,8 +7,8 @@
    of every ELF-audit stamp), plus the sources no audited binary compiles
    (diff_gcc.NOT_BUILT) with their own options. Each run must exit 0 with nothing on
    standard error; there must be at least diff_gcc.MIN_RUNS + 4 runs. A source in
-   EXCEPTIONS must fail with exactly the listed diagnostics (an open question for the
-   owner; docs/SLOPCC.md §8), so the exception cannot hide anything else.
+   EXCEPTIONS must fail with exactly the listed diagnostics (for an open question for
+   the owner), so the exception cannot hide anything else; there is none now.
 
 2. GCC is the oracle for what the analysis computed (layoutprobe.py): for every run,
    the layout of every file-scope struct and union (sizeof, _Alignof, offsetof of every
@@ -47,16 +47,7 @@ MIN_ORACLE = 5200
 CASE_FLAGS = ["-std=c17"]
 
 # source -> (reason, exact diagnostics with FILE for the source's path)
-EXCEPTIONS = {
-    "slopinit/service.c": (
-        "passes 'char (*)[N]' for a 'const char (*)[N]' parameter: valid in C23 (N2607) "
-        "and accepted by GCC by default, a constraint violation in C17 6.5.16.1p1 "
-        "(-pedantic: \"invalid in ISO C before C23\"); open question for the owner "
-        "(docs/SLOPCC.md §8)",
-        "".join("FILE:%d: error: incompatible pointer types passing argument %d of "
-                "'pointer to array[64] of const char' from 'pointer to array[64] of char' "
-                "(C17 6.5.16.1p1)\n" % (line, arg) for line in (752, 753) for arg in (1, 3))),
-}
+EXCEPTIONS = {}
 
 
 def run_slopcc(args):

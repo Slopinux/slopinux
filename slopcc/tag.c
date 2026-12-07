@@ -23,6 +23,7 @@ static struct tag *new_tag(struct parser *p, int kind, struct tok *name, const s
     tag->name = name != NULL ? name->id : NULL;
     tag->file = where->file;
     tag->line = where->line;
+    tag->scope = p->scope;
     return tag;
 }
 
@@ -45,6 +46,10 @@ static struct tag *tag_for(struct parser *p, int kind, struct tok *name, int def
         error_at(p, name, "'%s' declared as a %s and used as a %s", name->id->name,
                  tag_word(tag->kind), tag_word(kind));
         tag = NULL;
+    } else if (tag != NULL && defining && tag->defining) {
+        /* C17 6.7.2.3p1; a new tag that is not bound keeps the two apart */
+        error_at(p, name, "nested redefinition of '%s %s'", tag_word(kind), name->id->name);
+        return new_tag(p, kind, name, name);
     } else if (tag != NULL && defining && tag->defined) {
         error_at(p, name, "redefinition of '%s %s'", tag_word(kind), name->id->name);
         tag = NULL;
@@ -150,7 +155,12 @@ static int member_declaration(struct parser *p, struct decl **tail, unsigned *co
             if (d->width == NULL)
                 return -1;
         }
-        d->attrs = parse_attributes(p, dc.attrs != NULL ? dc.attrs : d->attrs);
+        {
+            struct attr **after = &d->attrs_after;
+
+            if (parse_attributes(p, &after) < 0)
+                return -1;
+        }
         (*tail)->next = d;
         *tail = d;
         first = 0;
@@ -170,6 +180,7 @@ static struct tag *struct_body(struct parser *p, struct tag *tag, struct tok *lb
     memset(&head, 0, sizeof head);
     tag->def_file = lbrace->file;
     tag->def_line = lbrace->line;
+    tag->defining = 1;
     while (!is_punct(p, P_RBRACE) && peek(p, 0)->kind != TK_EOF) {
         if (member_declaration(p, &tail, &count) < 0) {
             leave(p);
@@ -183,6 +194,7 @@ static struct tag *struct_body(struct parser *p, struct tag *tag, struct tok *lb
         error_at(p, lbrace, "%s with no members (C17 6.7.2.1)", tag_word(tag->kind));
     tag->members = head.next;
     tag->defined = 1;
+    tag->defining = 0;
     return tag;
 }
 
@@ -194,6 +206,7 @@ static struct tag *enum_body(struct parser *p, struct tag *tag, struct tok *lbra
     memset(&head, 0, sizeof head);
     tag->def_file = lbrace->file;
     tag->def_line = lbrace->line;
+    tag->defining = 1;
     while (!is_punct(p, P_RBRACE)) {
         struct tok *name = peek(p, 0);
         struct decl *d;
@@ -217,7 +230,12 @@ static struct tag *enum_body(struct parser *p, struct tag *tag, struct tok *lbra
         d->name = name->id;
         d->file = name->file;
         d->line = name->line;
-        d->attrs = parse_attributes(p, NULL);
+        {
+            struct attr **after = &d->attrs_after;
+
+            if (parse_attributes(p, &after) < 0)
+                return NULL;
+        }
         if (accept(p, P_ASSIGN)) {
             d->value = parse_const_expr(p);
             if (d->value == NULL)
@@ -236,6 +254,7 @@ static struct tag *enum_body(struct parser *p, struct tag *tag, struct tok *lbra
         error_at(p, lbrace, "enum with no enumerators (C17 6.7.2.2)");
     tag->enumerators = head.next;
     tag->defined = 1;
+    tag->defining = 0;
     return tag;
 }
 
@@ -245,11 +264,13 @@ struct type *tag_specifier(struct parser *p, struct specs *s)
     struct tok *kw = next(p), *name = NULL, *t;
     int kind = tok_keyword(kw) == KW_STRUCT ? TY_STRUCT
              : tok_keyword(kw) == KW_UNION ? TY_UNION : TY_ENUM;
-    struct attr *attrs = parse_attributes(p, NULL);
+    struct attr *attrs = NULL, **attrs_tail = &attrs;
     struct tag *tag;
     struct type *type;
     char buf[48];
 
+    if (parse_attributes(p, &attrs_tail) < 0)
+        return NULL;
     t = peek(p, 0);
     if (t->kind == TK_IDENT && t->id->keyword == KW_NONE)
         name = next(p);
@@ -262,15 +283,22 @@ struct type *tag_specifier(struct parser *p, struct specs *s)
         tag = kind == TY_ENUM ? enum_body(p, tag, lbrace) : struct_body(p, tag, lbrace);
         if (tag == NULL)
             return NULL;
-        tag->attrs = parse_attributes(p, attrs);
+        if (parse_attributes(p, &attrs_tail) < 0)
+            return NULL;
+        tag->attrs = attrs; /* in source order: after the keyword, then after the list */
         s->deftag = tag;
         tag_defined(p, tag);
     } else if (name != NULL) {
         tag = tag_for(p, kind, name, 0, is_punct(p, P_SEMI) && s->n_other == 0);
         if (tag == NULL)
             return NULL;
-        if (attrs != NULL)
-            tag->attrs = attrs;
+        if (attrs != NULL) {
+            /* GCC ignores type attributes where the type is not defined, before and
+             * after its definition, without a warning: refused (strictness, D-095) */
+            pp_error_at(p->pp, attrs->file, attrs->line,
+                        "__attribute__ on '%s %s' where it is not defined (GCC ignores it)",
+                        tag_word(kind), name->id->name);
+        }
     } else {
         syntax(p, t, "expected '{' or a tag name after '%s' before %s", tag_word(kind),
                tok_spell(t, buf, sizeof buf));

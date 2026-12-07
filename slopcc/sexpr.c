@@ -135,7 +135,7 @@ static struct node *promote(struct sema *s, struct node *e)
 
 static int quals_kept(const struct type *to, const struct type *from)
 {
-    return (from->quals & ~to->quals) == 0;
+    return (object_quals(from) & ~object_quals(to)) == 0;
 }
 
 /*
@@ -216,18 +216,6 @@ static struct type *string_type(struct sema *s, const struct node *n)
     return array_of(s, basic_type(s, k), len);
 }
 
-static void complete_func_name(struct sema *s, struct decl *d)
-{
-    if (d->type->kind == TY_ARRAY && !d->type->alen_known && s->func != NULL &&
-        s->func->name != NULL) {
-        struct type *t = array_of(s, d->type->base, s->func->name->len + 1);
-
-        if (!is_error(t))
-            d->type = t;
-        d->duration = SD_STATIC;
-    }
-}
-
 static struct node *ident(struct sema *s, struct node *n)
 {
     struct decl *d = n->decl;
@@ -249,8 +237,6 @@ static struct node *ident(struct sema *s, struct node *n)
         n->ety = d->type;
         break;
     case D_VAR: case D_PARAM:
-        if (d->implicit)
-            complete_func_name(s, d);
         if (is_error(d->type))
             return fail(s, n);
         n->ety = d->type;

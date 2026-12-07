@@ -62,6 +62,14 @@ static int attr_align(struct sema *s, const struct attr *a, uint64_t *align)
     return 0;
 }
 
+/* The element type of a (multidimensional) array, else t. */
+static const struct type *elem_type(const struct type *t)
+{
+    while (t->kind == TY_ARRAY)
+        t = t->base;
+    return t;
+}
+
 static int has_attr(const struct attr *a, int kind)
 {
     for (; a != NULL; a = a->next) {
@@ -251,7 +259,8 @@ static int place_bitfield(struct sema *s, struct tag *tag, struct decl *m, struc
     }
     if (bit_width(s, m, type_bits, &width) < 0)
         return -1;
-    if (has_attr(m->attrs, A_ALIGNED) || m->align != NULL) {
+    if (has_attr(m->attrs, A_ALIGNED) || has_attr(m->attrs_after, A_ALIGNED) ||
+        m->align != NULL) {
         sunsupported(s, m->file, m->line, "an alignment on a bit-field");
         return -1;
     }
@@ -305,6 +314,10 @@ static int member_align(struct sema *s, struct decl *m, int packed, uint64_t *ou
         return -1;
     if (attr > a)
         a = attr;
+    if (attr_align(s, m->attrs_after, &attr) < 0)
+        return -1;
+    if (attr > a)
+        a = attr;
     if (m->align != NULL) {
         uint64_t req;
 
@@ -335,7 +348,8 @@ static void layout_record(struct sema *s, struct tag *tag)
         ok = 0;
     for (m = tag->members; m != NULL && !sema_stopped(s); m = m->next) {
         uint64_t a, msize;
-        int mpacked = packed || has_attr(m->attrs, A_PACKED);
+        int mpacked = packed || has_attr(m->attrs, A_PACKED) ||
+                      has_attr(m->attrs_after, A_PACKED);
 
         if (m->kind == D_NONE) {
             if (m->assert_expr != NULL)
@@ -428,8 +442,8 @@ static void layout_record(struct sema *s, struct tag *tag)
             ok = 0;
             continue;
         }
-        if ((m->type->quals & Q_CONST) ||
-            (is_struct_union(m->type) && m->type->tag->has_const))
+        if ((object_quals(m->type) & Q_CONST) || (is_struct_union(elem_type(m->type)) &&
+                                                  elem_type(m->type)->tag->has_const))
             tag->has_const = 1;
         if (agg_depth(m->type) > nest)
             nest = agg_depth(m->type);
@@ -513,7 +527,7 @@ static void eval_enumerators(struct sema *s, struct tag *tag, const struct decl 
             continue;
         }
         d->evaluated = 2;
-        if (d->attrs != NULL)
+        if (d->attrs != NULL || d->attrs_after != NULL)
             serr_decl(s, d, "attribute not allowed on an enumerator");
         if (d->value != NULL) {
             struct node *e = rexpr(s, d->value);

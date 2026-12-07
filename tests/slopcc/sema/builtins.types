@@ -10,6 +10,9 @@ function 5 die: function(int) returning void [external]
 definition 6 slow: function(x: int) returning int [internal]
   param 6 x: int
   block 6
+    implicit 6 __func__: array[5] of const char [none, static, definition]
+      init @0: array[5] of const char
+        string "slow": array[5] of char lvalue
     return 6
       name x@6: int lvalue
 var 7 off: unsigned long [external, static, definition]
@@ -31,6 +34,9 @@ var 10 il: long double [external, static, definition]
 definition 12 vsum: function(n: int, ...) returning int [external]
   param 12 n: int
   block 13
+    implicit 13 __func__: array[5] of const char [none, static, definition]
+      init @0: array[5] of const char
+        string "vsum": array[5] of char lvalue
     var 14 ap: __builtin_va_list [none, automatic, definition]
     var 14 cp: __builtin_va_list [none, automatic, definition]
     var 15 t: int [none, automatic, definition]
@@ -79,6 +85,9 @@ definition 26 misc: function(d: double, ul: unsigned long, u: unsigned int) retu
   param 26 ul: unsigned long
   param 26 u: unsigned int
   block 27
+    implicit 27 __func__: array[5] of const char [none, static, definition]
+      init @0: array[5] of const char
+        string "misc": array[5] of char lvalue
     var 28 r: int [none, automatic, definition]
     var 29 out: long [none, automatic, definition]
     expr 31

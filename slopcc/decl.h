@@ -22,6 +22,7 @@ struct dop {
     struct decl *params;
     unsigned nparams;
     unsigned char variadic;
+    unsigned char proto;      /* enum fn_form */
     struct scope *pscope;     /* the parameters' prototype scope */
 };
 
@@ -29,7 +30,7 @@ struct declarator {
     struct tok *name;         /* NULL when abstract */
     const struct tok *at;     /* where it starts */
     struct dop *head, *tail;
-    struct attr *attrs;
+    struct dop *idlist_ok;    /* the one identifier list allowed (a definition's) */
 };
 
 int parse_specifiers(struct parser *p, struct specs *s, int ctx);

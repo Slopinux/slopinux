@@ -475,6 +475,8 @@ static void tstmt(struct tdumper *w, unsigned level, const struct node *n)
     switch (n->kind) {
     case N_BLOCK:
         with_expr(w, level, "block", n, NULL);
+        if (n->decl != NULL)
+            decl_line(w, level + 1, "implicit", n->decl); /* __func__ */
         for (i = n->a; i != NULL; i = i->next)
             tstmt(w, level + 1, i);
         break;
@@ -520,6 +522,10 @@ static void tstmt(struct tdumper *w, unsigned level, const struct node *n)
     case N_IF:
         with_expr(w, level, "if", n, n->a);
         sub(w, level + 1, "then", n->b);
+        for (i = n->d; i != NULL; i = i->next) {
+            with_expr(w, level + 1, "else if", i, i->a);
+            sub(w, level + 1, "then", i->b);
+        }
         if (n->c != NULL)
             sub(w, level + 1, "else", n->c);
         break;
@@ -528,12 +534,21 @@ static void tstmt(struct tdumper *w, unsigned level, const struct node *n)
                   : "do-while", n, n->a);
         sub(w, level + 1, "body", n->b);
         break;
-    case N_CASE:
-        with_expr(w, level, "case", n, n->a);
-        tstmt(w, level + 1, n->b);
-        break;
-    case N_DEFAULT:
-        with_expr(w, level, "default", n, NULL);
+    case N_CASE: case N_DEFAULT: case N_LABEL:
+        /* a run of labels: each on its own line, then the statement */
+        for (i = n; i != NULL; i = i->d) {
+            if (i->kind == N_LABEL) {
+                indent(w, level);
+                puts_(w, "label ");
+                loc(w, i->file, i->line);
+                put(w, " ", 1);
+                ident(w, i->name);
+                put(w, "\n", 1);
+            } else {
+                with_expr(w, level, i->kind == N_CASE ? "case" : "default", i,
+                          i->kind == N_CASE ? i->a : NULL);
+            }
+        }
         tstmt(w, level + 1, n->b);
         break;
     case N_FOR:
@@ -558,15 +573,13 @@ static void tstmt(struct tdumper *w, unsigned level, const struct node *n)
         }
         sub(w, level + 1, "body", n->d);
         break;
-    case N_GOTO: case N_LABEL:
+    case N_GOTO:
         indent(w, level);
-        puts_(w, n->kind == N_GOTO ? "goto " : "label ");
+        puts_(w, "goto ");
         loc(w, n->file, n->line);
         put(w, " ", 1);
         ident(w, n->name);
         put(w, "\n", 1);
-        if (n->kind == N_LABEL)
-            tstmt(w, level + 1, n->b);
         break;
     case N_CONTINUE: case N_BREAK:
         with_expr(w, level, n->kind == N_CONTINUE ? "continue" : "break", n, NULL);

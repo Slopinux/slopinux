@@ -1,6 +1,6 @@
 /* _Pragma destringizing (C17 6.10.9): a doubled backslash becomes one, \" becomes ",
    the L prefix is dropped; the operand is macro-replaced first (GCC 16 does the same). */
-_Pragma("a \\\\ b \"q\"")
-_Pragma(L"wide")
-#define STR "x"
+_Pragma("GCC diagnostic ignored \"a\\\\b\"")
+_Pragma(L"GCC diagnostic push")
+#define STR "GCC diagnostic pop"
 _Pragma(STR)

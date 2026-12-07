@@ -135,7 +135,6 @@ static void case_label(struct sema *s, struct node *n)
             add_case(s, s->sw, v, n);
         }
     }
-    stmt(s, n->b);
 }
 
 /* ------------------------------------------------------------- statements */
@@ -239,6 +238,32 @@ static void asm_stmt(struct sema *s, struct node *n)
     }
 }
 
+/* One label of a run: case, default or a named label (its statement is the run's). */
+static void label(struct sema *s, struct node *n)
+{
+    switch (n->kind) {
+    case N_CASE:
+        case_label(s, n);
+        break;
+    case N_DEFAULT:
+        if (s->sw == NULL)
+            serr(s, n, "'default' label not within a switch statement (C17 6.8.1p2)");
+        else if (s->sw->dflt != NULL)
+            serr(s, n, "multiple default labels in one switch (C17 6.8.4.2p3)");
+        else
+            s->sw->dflt = n;
+        break;
+    default:
+        if (n->name->label_fn == s->func && n->name->label != NULL) {
+            serr(s, n, "duplicate label '%s' (C17 6.8.1p3)", n->name->name);
+        } else {
+            n->name->label = n;
+            n->name->label_fn = s->func;
+        }
+        break;
+    }
+}
+
 static void stmt(struct sema *s, struct node *n)
 {
     if (n == NULL || sema_stopped(s))
@@ -258,26 +283,30 @@ static void stmt(struct sema *s, struct node *n)
         if (has_other_attr(n->attrs, A_FALLTHROUGH))
             serr(s, n, "only the 'fallthrough' attribute applies to a null statement");
         break;
-    case N_IF:
+    case N_IF: {
+        struct node *arm;
+
         n->a = scalar_cond(s, n->a, "the controlling expression of 'if'");
         stmt(s, n->b);
+        for (arm = n->d; arm != NULL && !sema_stopped(s); arm = arm->next) {
+            arm->a = scalar_cond(s, arm->a, "the controlling expression of 'if'");
+            stmt(s, arm->b);
+        }
         stmt(s, n->c);
         break;
+    }
     case N_SWITCH:
         switch_stmt(s, n);
         break;
-    case N_CASE:
-        case_label(s, n);
-        break;
-    case N_DEFAULT:
-        if (s->sw == NULL)
-            serr(s, n, "'default' label not within a switch statement (C17 6.8.1p2)");
-        else if (s->sw->dflt != NULL)
-            serr(s, n, "multiple default labels in one switch (C17 6.8.4.2p3)");
-        else
-            s->sw->dflt = n;
+    case N_CASE: case N_DEFAULT: case N_LABEL: {
+        struct node *l;
+
+        /* a run of labels before one statement (linked by d, cc.h) */
+        for (l = n; l != NULL; l = l->d)
+            label(s, l);
         stmt(s, n->b);
         break;
+    }
     case N_WHILE: case N_DO:
         n->a = scalar_cond(s, n->a, n->kind == N_WHILE ? "the controlling expression of "
                            "'while'" : "the controlling expression of 'do'");
@@ -293,15 +322,6 @@ static void stmt(struct sema *s, struct node *n)
     case N_GOTO:
         n->c = s->gotos;
         s->gotos = n;
-        break;
-    case N_LABEL:
-        if (n->name->label_fn == s->func && n->name->label != NULL) {
-            serr(s, n, "duplicate label '%s' (C17 6.8.1p3)", n->name->name);
-        } else {
-            n->name->label = n;
-            n->name->label_fn = s->func;
-        }
-        stmt(s, n->b);
         break;
     case N_CONTINUE:
         if (s->loops == 0)
@@ -407,6 +427,8 @@ void function_definition(struct sema *s, struct node *n)
     s->ret = d->type->base;
     s->gotos = NULL;
     s->inline_def = inline_definition(d);
+    if (d->body->decl != NULL)
+        declare(s, d->body->decl, 0); /* __func__ (C17 6.4.2.2) */
     stmt(s, d->body);
     for (g = s->gotos; g != NULL; g = g->c) {
         if (g->name->label_fn != d || g->name->label == NULL)

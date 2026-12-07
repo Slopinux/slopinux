@@ -10,6 +10,8 @@ function 9 f1: F@4
 var 10 T1: unsigned int
 definition 11 scopes: function(void) returning void
   block 12
+    implicit 12 __func__: static array[7] of const char
+      = "scopes"
     var 13 a: T@2
       = 1
     block 14
@@ -26,6 +28,8 @@ definition 11 scopes: function(void) returning void
     expr 25: (T@24 * 4)
 definition 27 enum_hides_typedef: function(void) returning void
   block 28
+    implicit 28 __func__: static array[19] of const char
+      = "enum_hides_typedef"
     define 29: enum @29
       enumerator 29 T = 7
     declaration 29: enum @29

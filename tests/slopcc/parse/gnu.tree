@@ -1,12 +1,14 @@
 typedef 2 va_list: __builtin_va_list
 typedef 3 u128: unsigned __int128
-function 4 exit: function(status: int) returning void [noreturn]
-function 5 printf: function(format: pointer to const char, ...) returning int [format(printf, 1, 2)]
-function 6 vprintf: function(format: pointer to const char, ap: va_list@2) returning int [format(printf, 1, 0)]
+function 4 exit: function(status: int) returning void [after: noreturn]
+function 5 printf: function(format: pointer to const char, ...) returning int [after: format(printf, 1, 2)]
+function 6 vprintf: function(format: pointer to const char, ap: va_list@2) returning int [after: format(printf, 1, 0)]
 definition 7 helper: static function(x: int) returning int [noinline]
   block 7
+    implicit 7 __func__: static array[7] of const char
+      = "helper"
     return 7: x@7
-define 8: struct Packed@8 [aligned(8), packed]
+define 8: struct Packed@8 [packed, aligned(8)]
   member 8 c: char
   member 8 i: int
 declaration 8: struct Packed@8
@@ -16,6 +18,8 @@ define 9: struct Hdr@9
 declaration 9: struct Hdr@9
 definition 10 sum: function(n: int, ...) returning int
   block 11
+    implicit 11 __func__: static array[4] of const char
+      = "sum"
     var 12 ap: va_list@2
     var 12 copy: va_list@2
     var 13 total: int
@@ -29,6 +33,8 @@ definition 10 sum: function(n: int, ...) returning int
     return 21: total@13
 definition 23 maths: function(x: double, y: long double) returning double
   block 24
+    implicit 24 __func__: static array[6] of const char
+      = "maths"
     var 25 v: unsigned long
       = 3
     var 26 over: int
@@ -46,6 +52,8 @@ definition 23 maths: function(x: double, y: long double) returning double
     return 38: ((((((((__builtin_isnan(x@23) + __builtin_isinf(y@23)) + __builtin_clzl(v@25)) + __builtin_bswap32(1:unsigned int)) + __builtin_bswap16(1)) + __builtin_fpclassify(0, 1, 2, 3, 4, x@23)) + __builtin_signbit(y@23)) + __builtin_offsetof(struct Hdr@9, b)) + __builtin_offsetof(struct Hdr@9, a))
 definition 43 root: function(x: double) returning double
   block 44
+    implicit 44 __func__: static array[5] of const char
+      = "root"
     var 45 r: double
     asm 46: "sqrtsd %1, %0"
       output: "=x" (r@45)
@@ -63,4 +71,6 @@ definition 43 root: function(x: double) returning double
     return 50: r@45
 definition 52 wide: function(a: u128@3) returning u128@3
   block 52
+    implicit 52 __func__: static array[5] of const char
+      = "wide"
     return 52: (a@52 * a@52)
