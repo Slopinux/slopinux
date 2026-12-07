@@ -5,7 +5,8 @@
 //! (part 4) and HTTPS in the package manager (part 5) build on it.
 //!
 //! The API for parts 4 and 5:
-//! - [`TrustAnchors::from_pem`]: the trust anchors from a PEM file's bytes;
+//! - [`TrustAnchors::from_pem`]: the trust anchors from a PEM file's bytes, with the
+//!   certificates it had to skip ([`LoadedAnchors::into_parts`]);
 //! - [`ServerName::parse`]: the host name the user asked for (DNS name or IP address);
 //! - [`verify_server`]: the certificate list of a TLS 1.3 Certificate message, in the
 //!   order received, checked for that name at a time the caller gives; returns the
@@ -38,7 +39,7 @@ pub mod scheme;
 pub mod time;
 pub mod verify;
 
-pub use anchors::{AnchorError, AnchorErrorKind, TrustAnchors};
+pub use anchors::{AnchorError, AnchorErrorKind, LoadedAnchors, SkippedAnchor, TrustAnchors};
 pub use cert::Certificate;
 pub use error::{Alert, Error, ErrorKind, Position};
 pub use host::ServerName;
