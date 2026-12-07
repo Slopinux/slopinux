@@ -13,7 +13,7 @@ use spam::{
     json::{self, Json},
     package,
     repo_metadata::{
-        hex, Document, Error, Location, MetaRef, Role, Root, Snapshot, Targets, Timestamp,
+        self, hex, Document, Error, Location, MetaRef, Role, Root, Snapshot, Target, Targets, Timestamp,
         MAX_SIGNATURES, MAX_SNAPSHOT, MAX_TARGETS, MAX_TIMESTAMP,
     },
     repo_sign::{self, Envelope},
@@ -24,6 +24,7 @@ use spam::{
 pub(super) fn run(c: &mut Checks) {
     let keys = Keys::new();
     documents(c, &keys);
+    architectures(c, &keys);
     envelopes(c, &keys);
     thresholds(c, &keys);
     workflow(c, &keys);
@@ -281,6 +282,140 @@ fn documents(c: &mut Checks, keys: &Keys) {
     c.check(Targets::parse("{").err() == Some(Error::Malformed(Role::Targets)), "repo: invalid JSON document is Malformed");
 }
 
+// ------------------------------------------------------------------ architecture overlap
+
+extern "C" {
+    fn clock_gettime(clock: i32, out: *mut sloplibc::ffi::Timespec) -> i32;
+}
+
+/// Monotonic milliseconds (CLOCK_MONOTONIC = 1).
+fn millis() -> u64 {
+    let mut t = sloplibc::ffi::Timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `t` is a writable timespec of the C ABI's layout.
+    if unsafe { clock_gettime(1, &mut t) } != 0 {
+        return 0;
+    }
+    t.tv_sec as u64 * 1000 + t.tv_nsec as u64 / 1_000_000
+}
+
+/// Parses a targets document with `entries` (bypassing the writer's own check) and
+/// the skipped entries `unread` (JSON texts) appended.
+fn parse_entries(base: &Targets, entries: &[Target], unread: &[&str]) -> Result<Targets, Error> {
+    let mut t = base.clone();
+    t.packages = entries.to_vec();
+    t.unread = Vec::new();
+    let mut value = t.to_json();
+    if let Json::Object(members) = &mut value {
+        if let Some(Json::Array(items)) = members.get_mut("packages") {
+            items.extend(unread.iter().map(|u| json::parse(u.as_bytes()).unwrap()));
+        }
+    }
+    Targets::parse(&json::to_string(&value))
+}
+
+/// Review of PR #109 (P2): for one name and version (versions compared as versions),
+/// the architecture sets of all `package` entries are pairwise disjoint, and `any`
+/// overlaps every architecture, `any` included.
+fn architectures(c: &mut Checks, keys: &Keys) {
+    let mut repo = Repo::default();
+    let packages = fx::packages(keys, &mut repo);
+    let base = Release::new(1, packages.clone()).targets_doc();
+    let entry = |version: &str, arch: &[&str]| {
+        let mut t = packages[0].clone();
+        t.version = version.to_string();
+        t.architecture = arch.iter().map(|a| a.to_string()).collect();
+        t
+    };
+    let malformed = Err(Error::Malformed(Role::Targets));
+    let cases: Vec<(Vec<Target>, bool, &str)> = vec![
+        (vec![entry("1.0.0", &["any"]), entry("1.0.0", &["x86_64"])], false, "any before x86_64"),
+        (vec![entry("1.0.0", &["x86_64"]), entry("1.0.0", &["any"])], false, "x86_64 before any"),
+        (vec![entry("1.0.0", &["aarch64", "x86_64"]), entry("1.0.0", &["any"])], false, "any after a two-architecture entry"),
+        (vec![entry("1.0.0", &["any"]), entry("1.0.0", &["any"])], false, "any twice"),
+        (vec![entry("1.0.0", &["x86_64"]), entry("1.0.0", &["aarch64"]), entry("1.0.0", &["riscv64", "x86_64"])], false, "the first and third entry overlapping"),
+        (vec![entry("1.0.0", &["x86_64"]), entry("1.0.0", &["any"]), entry("1.0.0", &["aarch64"])], false, "any between two concrete entries"),
+        (vec![entry("1.0.0", &["any", "x86_64"])], false, "one entry listing any and x86_64"),
+        (vec![entry("1.0.0", &["x86_64", "any"])], false, "one entry listing x86_64 and any"),
+        (vec![entry("1.0.0", &["x86_64", "x86_64"])], false, "one entry listing x86_64 twice"),
+        (vec![entry("1.0.0+a", &["x86_64"]), entry("1.0.0+b", &["x86_64"])], false, "versions equal but for build metadata"),
+        (vec![entry("1.0.0+a", &["any"]), entry("1.0.0", &["aarch64"])], false, "any against a build-metadata twin"),
+        (vec![entry("1.0.0", &["x86_64"]), entry("1.0.0", &["aarch64"]), entry("1.0.0", &["riscv64"])], true, "three disjoint architectures"),
+        (vec![entry("1.0.0", &["x86_64", "aarch64"]), entry("1.0.0", &["riscv64"])], true, "disjoint multi-architecture entries"),
+        (vec![entry("1.0.0", &["any"]), entry("1.2.3", &["x86_64"])], true, "any and x86_64 for different versions"),
+        (vec![entry("1.0.0+a", &["x86_64"]), entry("1.0.0+b", &["aarch64"])], true, "build-metadata twins for disjoint architectures"),
+        (vec![entry("1.0.0", &["any"])], true, "a single any entry"),
+    ];
+    for (entries, ok, what) in &cases {
+        let got = parse_entries(&base, entries, &[]);
+        let expected_ok = got.as_ref().map(|t| t.packages.len()) == Ok(entries.len());
+        c.check(
+            if *ok { expected_ok } else { got == malformed },
+            &format!("repo: targets with {} {} (got {:?})", what, if *ok { "are accepted" } else { "are Malformed" }, got.as_ref().map(|t| t.packages.len())),
+        );
+    }
+    let mut other = entry("1.0.0", &["x86_64"]);
+    other.name = "other".to_string();
+    c.check(
+        parse_entries(&base, &[entry("1.0.0", &["any"]), other], &[]).is_ok(),
+        "repo: any for one name does not overlap another name",
+    );
+    // The writer refuses what the reader refuses.
+    let mut overlap = base.clone();
+    overlap.packages = vec![entry("1.0.0", &["any"]), entry("1.0.0", &["x86_64"])];
+    c.check(overlap.document() == malformed.clone().map(|_: Targets| String::new()), "repo: the writer refuses overlapping architectures");
+    c.check(
+        repo_sign::sign(&overlap, &[fx::seed(5)]) == Err(Error::Malformed(Role::Targets)),
+        "repo: signing refuses a targets document with overlapping architectures",
+    );
+    // Skipped entries (kinds this version does not read) take no part in the rule:
+    // they are never installable, so they cannot shadow a package entry.
+    let recipe = r#"{"kind":"recipe","name":"fixture","version":"1.0.0","architecture":["x86_64"]}"#;
+    let mixed = parse_entries(&base, &[entry("1.0.0", &["x86_64"])], &[recipe, recipe]);
+    c.check(
+        mixed.as_ref().map(|t| (t.packages.len(), t.unread.len())) == Ok((1, 2)),
+        "repo: a skipped recipe with the same name, version and architecture is no overlap",
+    );
+    if let Ok(t) = &mixed {
+        let picked = repository::select(&[repository::Source::Verified(t)], "fixture", "x86_64");
+        c.check(
+            matches!(&picked, repository::Selection::Found(0, v) if v.len() == 1),
+            "repo: selection next to a skipped twin returns the one package entry",
+        );
+    }
+    // Parse level at 1,024 entries of one name and version, each its own
+    // architecture: accepted; with the last overlapping the first: refused. (A whole
+    // 16,384-entry document is not parsed here: sloplibc's allocator walks every
+    // block on each allocation, so building and parsing one is quadratic in the
+    // entries whatever this check does; see STATUS.md.)
+    let many: Vec<Target> = (0..1024).map(|i| entry("1.0.0", &[format!("a{}", i).as_str()])).collect();
+    let mut clash = many.clone();
+    clash.last_mut().unwrap().architecture = vec!["a0".to_string()];
+    c.check(parse_entries(&base, &many, &[]).map(|t| t.packages.len()) == Ok(1024), "repo: 1,024 disjoint entries of one version are accepted");
+    c.check(parse_entries(&base, &clash, &[]) == malformed, "repo: 1,024 entries with the last overlapping the first are refused");
+    // The check itself at the format's 16,384 entries, in bounded time: a pairwise
+    // comparison would make 134 million comparisons.
+    let version = spam::version::Version::parse("1.0.0").unwrap();
+    let names: Vec<String> = (0..repo_metadata::MAX_PACKAGES).map(|i| format!("a{}", i)).collect();
+    let first = vec!["a0".to_string()];
+    let any = vec!["any".to_string()];
+    let start = millis();
+    let disjoint = repo_metadata::disjoint_architectures(names.iter().map(|a| ("fixture", &version, core::slice::from_ref(a))));
+    let last_clashes = repo_metadata::disjoint_architectures(
+        names.iter().take(repo_metadata::MAX_PACKAGES - 1).map(|a| ("fixture", &version, core::slice::from_ref(a))).chain([("fixture", &version, first.as_slice())]),
+    );
+    let last_any = repo_metadata::disjoint_architectures(
+        names.iter().take(repo_metadata::MAX_PACKAGES - 1).map(|a| ("fixture", &version, core::slice::from_ref(a))).chain([("fixture", &version, any.as_slice())]),
+    );
+    let took = millis() - start;
+    c.check(disjoint && !last_clashes && !last_any, "repo: the architecture rule over 16,384 entries (disjoint; last equal to first; last any)");
+    c.check(took < ARCHITECTURE_BOUND_MS, &format!("repo: three 16,384-entry architecture checks within {} ms (took {} ms)", ARCHITECTURE_BOUND_MS, took));
+}
+
+/// Measured 2026-12-07 for the three 16,384-entry checks under Rosetta: 18 ms
+/// (sort-based) against 9,055 ms for a correct but pairwise check (about 400 million
+/// comparisons). QEMU TCG is about ten times slower than Rosetta here.
+const ARCHITECTURE_BOUND_MS: u64 = 1_000;
+
 // ------------------------------------------------------------------ envelopes
 
 fn envelopes(c: &mut Checks, keys: &Keys) {
@@ -527,7 +662,9 @@ fn workflow(c: &mut Checks, keys: &Keys) {
     // A tampered snapshot re-listed by the holder of the timestamp key.
     let mut relisted = repo.clone();
     let bytes = relisted.files[&repository::snapshot_path(1)].clone();
-    let forged = fx::tamper(&bytes, Role::Snapshot, |d| d.replace(&format!("\"issued\":{}", T0), &format!("\"issued\":{}", T0 - 1)));
+    let issued = format!("\"issued\":{}", T0);
+    let earlier = format!("\"issued\":{}", T0 - 1);
+    let forged = fx::tamper(&bytes, Role::Snapshot, |d| d.replace(issued.as_str(), earlier.as_str()));
     c.check(forged != bytes, "repo: the snapshot tamper changed the document");
     let timestamp = fx::sign(
         &Timestamp {
