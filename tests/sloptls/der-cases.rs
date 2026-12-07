@@ -128,7 +128,24 @@ pub fn run(t: &mut Tally) {
     t.eq(gen(b"99991231235959Z"), Ok(UnixTime(253_402_300_799)), "9999-12-31");
     t.eq(gen(b"21000301000000Z"), Ok(UnixTime(civil_to_unix(2100, 3, 1, 0, 0, 0))), "2100-03-01");
     t.eq(gen(b"21000229000000Z"), Err(DerError::BadTime), "2100-02-29 (not leap)");
-    t.eq(gen(b"20491231235959Z"), Err(DerError::BadTime), "GeneralizedTime 2049");
+    // Owners' answer to D-115 O-14 (2026-12-07): GeneralizedTime is accepted for years
+    // before 2050 too, still only as YYYYMMDDHHMMSSZ.
+    t.eq(gen(b"20491231235959Z"), Ok(UnixTime(2_524_607_999)), "GeneralizedTime 2049");
+    t.eq(gen(b"20270101000000Z"), utc(b"270101000000Z"), "GeneralizedTime 2027 equals UTCTime");
+    t.eq(gen(b"19500101000000Z"), Ok(UnixTime(-631_152_000)), "GeneralizedTime 1950");
+    t.eq(gen(b"19000101000000Z"), Ok(UnixTime(-2_208_988_800)), "GeneralizedTime 1900");
+    t.eq(gen(b"19000229000000Z"), Err(DerError::BadTime), "1900-02-29 (not leap)");
+    t.eq(gen(b"00010101000000Z"), Ok(UnixTime(-62_135_596_800)), "0001-01-01");
+    t.eq(gen(b"00010301000000Z"), Ok(UnixTime(-62_130_499_200)), "0001-03-01");
+    t.eq(gen(b"00000101000000Z"), Ok(UnixTime(-62_167_219_200)), "0000-01-01 (proleptic Gregorian)");
+    t.eq(gen(b"00000229000000Z"), Ok(UnixTime(-62_162_121_600)), "0000-02-29 (year 0 is a leap year)");
+    t.eq(gen(b"20000229120000Z"), Ok(UnixTime(951_825_600)), "GeneralizedTime 2000-02-29 noon");
+    t.eq(gen(b"20270101000000.5Z"), Err(DerError::BadTime), "fractional seconds before 2050");
+    t.eq(gen(b"20270101000000.0Z"), Err(DerError::BadTime), "zero fraction before 2050");
+    t.eq(gen(b"20270101000000+0000"), Err(DerError::BadTime), "offset before 2050");
+    t.eq(gen(b"20270101000000"), Err(DerError::BadTime), "local time before 2050");
+    t.eq(gen(b"202701010000Z"), Err(DerError::BadTime), "no seconds before 2050");
+    t.eq(gen(b"2027010100000Z"), Err(DerError::BadTime), "13 digits");
     t.eq(utc(b"280229000000Z"), Ok(UnixTime(1_835_395_200)), "2028-02-29");
     t.eq(utc(b"270229000000Z"), Err(DerError::BadTime), "2027-02-29");
     t.eq(utc(b"270431000000Z"), Err(DerError::BadTime), "April 31");

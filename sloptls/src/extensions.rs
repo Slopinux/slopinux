@@ -1,7 +1,8 @@
 //! Certificate extensions (RFC 5280 section 4.2).
 //!
 //! Processed, with their values checked strictly: basicConstraints (4.2.1.9),
-//! keyUsage (4.2.1.3), extendedKeyUsage (4.2.1.12) and subjectAltName (4.2.1.6).
+//! keyUsage (4.2.1.3), extendedKeyUsage (4.2.1.12) and subjectAltName (4.2.1.6, every
+//! GeneralName form checked, see [`general_name`]).
 //! Recognised and always refused by validation: nameConstraints (owners' answer 3),
 //! policyConstraints, policyMappings and inhibitAnyPolicy (policy processing is not
 //! implemented). certificatePolicies is ignored when non-critical (without policy
@@ -113,9 +114,132 @@ pub const GN_URI: u8 = tag::context_primitive(6);
 pub const GN_IP: u8 = tag::context_primitive(7);
 pub const GN_REGISTERED_ID: u8 = tag::context_primitive(8);
 
-/// Checks GeneralNames (a non-empty SEQUENCE OF GeneralName with known tags) and
-/// returns its contents. Entry values are checked only where validation reads them
-/// (host name matching, in [`crate::host`]); a registeredID must be an OID.
+/// A dNSName in the preferred name syntax (RFC 5280 4.2.1.6; RFC 1034 3.5 as RFC 1123
+/// 2.1 relaxed it): labels of letters, digits and hyphens, 1 to 63 bytes, not starting
+/// or ending with a hyphen, at most 253 bytes in all, no trailing dot. The leftmost
+/// label may instead be exactly `*` (the only wildcard form RFC 9525 6.3 can match).
+pub fn valid_dns_name(name: &[u8]) -> bool {
+    let fixed = name.strip_prefix(b"*.").unwrap_or(name);
+    name.len() <= limits::MAX_HOST_NAME
+        && fixed.split(|&b| b == b'.').all(|label| {
+            !label.is_empty()
+                && label.len() <= limits::MAX_LABEL
+                && label.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'-')
+                && label[0] != b'-'
+                && label[label.len() - 1] != b'-'
+        })
+}
+
+/// Visible ASCII (0x21-0x7e): IA5String without control characters and spaces.
+fn visible_ascii(text: &[u8]) -> bool {
+    text.iter().all(|&b| (0x21..=0x7e).contains(&b))
+}
+
+/// An rfc822Name as a subjectAltName holds it (a Mailbox, RFC 5280 4.2.1.6): visible
+/// ASCII with exactly one `@` and text on both sides of it.
+fn valid_rfc822_name(name: &[u8]) -> bool {
+    let mut parts = name.split(|&b| b == b'@');
+    let (Some(local), Some(domain), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    visible_ascii(name) && !local.is_empty() && !domain.is_empty()
+}
+
+/// A uniformResourceIdentifier (RFC 5280 4.2.1.6: not relative, with a scheme and a
+/// scheme-specific part; RFC 3986 3.1): visible ASCII; a scheme of a letter followed by
+/// letters, digits, `+`, `-` or `.`; a colon; at least one byte after it.
+fn valid_uri(uri: &[u8]) -> bool {
+    let Some(colon) = uri.iter().position(|&b| b == b':') else {
+        return false;
+    };
+    let scheme = &uri[..colon];
+    visible_ascii(uri)
+        && scheme.first().is_some_and(u8::is_ascii_alphabetic)
+        && scheme.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.')
+        && colon + 1 < uri.len()
+}
+
+/// `[n]` EXPLICIT DirectoryString (RFC 5280 4.1.2.4 and 4.2.1.6): one TeletexString,
+/// PrintableString, UniversalString, UTF8String or BMPString, not empty. The
+/// characters are not interpreted.
+fn directory_string(content: &[u8]) -> Result<(), ErrorKind> {
+    let mut r = Reader::new(content);
+    let s = r.read_any()?;
+    r.finish()?;
+    match s.tag {
+        0x13 | 0x14 | 0x0c | 0x1c | 0x1e if !s.content.is_empty() => Ok(()),
+        _ => Err(ErrorKind::Malformed("subjectAltName ediPartyName")),
+    }
+}
+
+/// Checks one GeneralName of a subjectAltName (RFC 5280 4.2.1.6). Every form is checked
+/// when the certificate is parsed, so an entry that is not well formed refuses the
+/// certificate and is never silently skipped when names are matched (review of PR
+/// #123, P2):
+/// - otherName `[0]`: a type OBJECT IDENTIFIER, then `[0]` holding exactly one DER
+///   value (not interpreted);
+/// - rfc822Name `[1]`: [`valid_rfc822_name`];
+/// - dNSName `[2]`: [`valid_dns_name`];
+/// - x400Address `[3]`: the ORAddress components in order: a SEQUENCE, then optionally a
+///   SEQUENCE and a SET (their contents are not interpreted);
+/// - directoryName `[4]`: exactly one Name, checked as the subject is, not empty;
+/// - ediPartyName `[5]`: an optional `[0]` and a required `[1]`, each one non-empty
+///   DirectoryString;
+/// - uniformResourceIdentifier `[6]`: [`valid_uri`];
+/// - iPAddress `[7]`: exactly 4 (IPv4) or 16 (IPv6) bytes;
+/// - registeredID `[8]`: an OBJECT IDENTIFIER.
+///
+/// Any other tag, or a known tag with the wrong constructed bit, is refused.
+fn general_name(t: &der::Tlv<'_>) -> Result<(), ErrorKind> {
+    let bad = |form| Err(ErrorKind::Malformed(form));
+    match t.tag {
+        GN_OTHER_NAME => {
+            let mut r = Reader::new(t.content);
+            der::oid(r.content(tag::OID)?)?;
+            let mut value = r.nested(tag::context_constructed(0))?;
+            r.finish()?;
+            value.read_any()?;
+            value.finish()?;
+        }
+        GN_RFC822 if !valid_rfc822_name(t.content) => return bad("subjectAltName rfc822Name"),
+        GN_DNS if !valid_dns_name(t.content) => return bad("subjectAltName dNSName"),
+        GN_URI if !valid_uri(t.content) => return bad("subjectAltName uniformResourceIdentifier"),
+        GN_RFC822 | GN_DNS | GN_URI => {}
+        GN_X400 => {
+            let mut r = Reader::new(t.content);
+            r.read(tag::SEQUENCE)?;
+            r.optional(tag::SEQUENCE)?;
+            r.optional(tag::SET)?;
+            r.finish()?;
+        }
+        GN_DIRECTORY => {
+            let name = der::single(t.content, tag::SEQUENCE)?;
+            if crate::name::check_name(name.content)? {
+                return bad("subjectAltName directoryName empty");
+            }
+        }
+        GN_EDI_PARTY => {
+            let mut r = Reader::new(t.content);
+            if let Some(assigner) = r.optional(tag::context_constructed(0))? {
+                directory_string(assigner.content)?;
+            }
+            directory_string(r.content(tag::context_constructed(1))?)?;
+            r.finish()?;
+        }
+        GN_IP if t.content.len() != 4 && t.content.len() != 16 => {
+            return bad("subjectAltName iPAddress not 4 or 16 bytes")
+        }
+        GN_IP => {}
+        GN_REGISTERED_ID => {
+            der::oid(t.content)?;
+        }
+        _ => return bad("subjectAltName GeneralName tag"),
+    }
+    Ok(())
+}
+
+/// Checks GeneralNames (a SEQUENCE OF GeneralName with at least one entry, RFC 5280
+/// 4.2.1.6, each checked by [`general_name`]) and returns its contents.
 fn subject_alt_name(value: &[u8]) -> Result<&[u8], ErrorKind> {
     let seq = der::single(value, tag::SEQUENCE)?;
     let mut r = Reader::new(seq.content);
@@ -128,18 +252,7 @@ fn subject_alt_name(value: &[u8]) -> Result<&[u8], ErrorKind> {
         if count > limits::MAX_SUBJECT_ALT_NAMES {
             return Err(ErrorKind::TooLarge(Limit::SubjectAltNames));
         }
-        let t = r.read_any()?;
-        match t.tag {
-            GN_OTHER_NAME | GN_RFC822 | GN_DNS | GN_X400 | GN_EDI_PARTY | GN_URI | GN_IP => {}
-            GN_DIRECTORY => {
-                let name = der::single(t.content, tag::SEQUENCE)?;
-                crate::name::check_name(name.content)?;
-            }
-            GN_REGISTERED_ID => {
-                der::oid(t.content)?;
-            }
-            _ => return Err(ErrorKind::Malformed("GeneralName")),
-        }
+        general_name(&r.read_any()?)?;
     }
     Ok(seq.content)
 }

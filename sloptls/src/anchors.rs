@@ -14,10 +14,21 @@
 //!   the file's contents.
 //! - Base64 (RFC 4648 section 4) only of the standard alphabet, padding only at the
 //!   end, unused bits zero, no blanks or empty lines inside a block, no headers.
-//! - Each block must hold exactly one certificate that [`Certificate::parse`] accepts;
-//!   one bad block refuses the whole file, so a typo never silently drops an anchor.
-//! - At least one certificate, at most [`MAX_ANCHORS`], a file of at most
+//! - A CERTIFICATE block whose bytes [`Certificate::parse`] refuses (not strict DER, a
+//!   profile rule such as a zero or negative serial number, or larger than
+//!   [`MAX_CERTIFICATE_LEN`]) is skipped, and reported with the line of its BEGIN
+//!   boundary and the reason (owners' answer to D-115 question A, 2026-12-07); the other
+//!   certificates are used. A file in which every certificate is skipped is refused
+//!   ([`AnchorErrorKind::NoUsableCertificate`]): the result is never an empty trust
+//!   set. Everything else above (labels, boundaries, base64) is about the file, not one
+//!   certificate, and still refuses the whole file.
+//! - At least one certificate, at most [`MAX_ANCHORS`] CERTIFICATE blocks (skipped ones
+//!   included, so the list of skipped blocks is bounded too), a file of at most
 //!   [`MAX_ANCHOR_FILE`] bytes.
+//!
+//! [`TrustAnchors::from_pem`] returns a [`LoadedAnchors`]: the anchors come out only
+//! together with the skipped blocks ([`LoadedAnchors::into_parts`]), so a caller that
+//! does not show the warnings has to discard them explicitly.
 //!
 //! Every certificate in the file is a trust anchor, self-signed or not. Its self
 //! signature is not verified (RFC 5280 6.1.1 (d) takes the anchor's name and key as
@@ -47,8 +58,9 @@ pub enum AnchorErrorKind {
     /// The file ends inside a block.
     Unterminated,
     BadBase64,
-    /// The block decodes, but not to a certificate this library can parse.
-    Certificate(ErrorKind),
+    /// Every CERTIFICATE block was skipped; the kind is why the first one was (the
+    /// error's line is that block's BEGIN line).
+    NoUsableCertificate(ErrorKind),
 }
 
 /// An error in a trust-anchor file, with the 1-based line it was found on (0 when it
@@ -73,8 +85,40 @@ impl AnchorErrorKind {
             AnchorErrorKind::LabelMismatch => "PEM END label differs from the BEGIN label",
             AnchorErrorKind::Unterminated => "PEM block without an END line",
             AnchorErrorKind::BadBase64 => "invalid base64 in a PEM block",
-            AnchorErrorKind::Certificate(kind) => kind.message(),
+            AnchorErrorKind::NoUsableCertificate(_) => "no certificate in the trust-anchor file can be used",
         }
+    }
+}
+
+/// A CERTIFICATE block of the anchor file that was skipped because the certificate
+/// parser refused it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SkippedAnchor {
+    /// The 1-based line of the block's BEGIN boundary.
+    pub line: usize,
+    /// Why the certificate was refused; [`ErrorKind::message`] explains it.
+    pub kind: ErrorKind,
+}
+
+/// What [`TrustAnchors::from_pem`] read: the anchors and the skipped blocks.
+#[must_use = "the skipped certificates must be shown to the user (LoadedAnchors::into_parts)"]
+#[derive(Clone, Debug)]
+pub struct LoadedAnchors {
+    anchors: TrustAnchors,
+    skipped: Vec<SkippedAnchor>,
+}
+
+impl LoadedAnchors {
+    /// The skipped blocks, in file order (at most [`MAX_ANCHORS`]).
+    pub fn skipped(&self) -> &[SkippedAnchor] {
+        &self.skipped
+    }
+
+    /// The anchors (never empty) and the skipped blocks. There is no way to take the
+    /// anchors alone: a caller that does not report the skipped blocks discards them
+    /// by name.
+    pub fn into_parts(self) -> (TrustAnchors, Vec<SkippedAnchor>) {
+        (self.anchors, self.skipped)
     }
 }
 
@@ -159,14 +203,16 @@ fn boundary_label<'a>(line: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
 
 impl TrustAnchors {
     /// Reads a PEM trust-anchor file (see the module documentation).
-    pub fn from_pem(file: &[u8]) -> Result<TrustAnchors, AnchorError> {
+    pub fn from_pem(file: &[u8]) -> Result<LoadedAnchors, AnchorError> {
         let fail = |kind, line| Err(AnchorError { kind, line });
         if file.len() > MAX_ANCHOR_FILE {
             return fail(AnchorErrorKind::FileTooLarge, 0);
         }
         let mut anchors = TrustAnchors::default();
-        // Inside a block: the BEGIN line number and the base64 collected so far.
-        let mut block: Option<(usize, Vec<u8>)> = None;
+        let mut skipped: Vec<SkippedAnchor> = Vec::new();
+        // Inside a block: the BEGIN line number, the base64 collected so far, and
+        // whether the block is already larger than a certificate may be.
+        let mut block: Option<(usize, Vec<u8>, bool)> = None;
         let mut line_no = 0usize;
         // A file ending in a newline has an empty last piece: not a line.
         let body = file.strip_suffix(b"\n").unwrap_or(file);
@@ -189,12 +235,12 @@ impl TrustAnchors {
                     if label != b"CERTIFICATE" {
                         return fail(AnchorErrorKind::UnexpectedLabel, line_no);
                     }
-                    if anchors.anchors.len() == MAX_ANCHORS {
+                    if anchors.anchors.len() + skipped.len() == MAX_ANCHORS {
                         return fail(AnchorErrorKind::TooManyCertificates, line_no);
                     }
-                    block = Some((line_no, Vec::new()));
+                    block = Some((line_no, Vec::new(), false));
                 }
-                Some((_, text)) => {
+                Some((begin, text, oversize)) => {
                     if line.starts_with(DASHES) {
                         if line.starts_with(BEGIN) {
                             return fail(AnchorErrorKind::BeginInsideBlock, line_no);
@@ -205,11 +251,16 @@ impl TrustAnchors {
                         if label != b"CERTIFICATE" {
                             return fail(AnchorErrorKind::LabelMismatch, line_no);
                         }
-                        let Some(der) = base64_decode(text) else {
-                            return fail(AnchorErrorKind::BadBase64, line_no);
-                        };
-                        if let Err(kind) = anchors.push(der) {
-                            return fail(AnchorErrorKind::Certificate(kind), line_no);
+                        let begin = *begin;
+                        if *oversize {
+                            skipped.push(SkippedAnchor { line: begin, kind: ErrorKind::TooLarge(Limit::CertificateSize) });
+                        } else {
+                            let Some(der) = base64_decode(text) else {
+                                return fail(AnchorErrorKind::BadBase64, line_no);
+                            };
+                            if let Err(kind) = anchors.push(der) {
+                                skipped.push(SkippedAnchor { line: begin, kind });
+                            }
                         }
                         block = None;
                         continue;
@@ -217,10 +268,15 @@ impl TrustAnchors {
                     if line.is_empty() || !line.iter().all(|&c| base64_value(c).is_some() || c == b'=') {
                         return fail(AnchorErrorKind::BadBase64, line_no);
                     }
+                    if *oversize {
+                        continue;
+                    }
                     // Base64 of a certificate at the size limit, rounded up to whole
-                    // groups: refuse larger blocks before collecting them.
+                    // groups: a larger block is skipped without collecting it.
                     if text.len() + line.len() > MAX_CERTIFICATE_LEN.div_ceil(3) * 4 {
-                        return fail(AnchorErrorKind::Certificate(ErrorKind::TooLarge(Limit::CertificateSize)), line_no);
+                        *oversize = true;
+                        *text = Vec::new();
+                        continue;
                     }
                     if text.try_reserve(line.len()).is_err() {
                         return fail(AnchorErrorKind::FileTooLarge, line_no);
@@ -229,13 +285,16 @@ impl TrustAnchors {
                 }
             }
         }
-        if let Some((begin, _)) = block {
+        if let Some((begin, _, _)) = block {
             return fail(AnchorErrorKind::Unterminated, begin);
         }
         if anchors.anchors.is_empty() {
-            return fail(AnchorErrorKind::NoCertificates, 0);
+            return match skipped.first() {
+                Some(s) => fail(AnchorErrorKind::NoUsableCertificate(s.kind), s.line),
+                None => fail(AnchorErrorKind::NoCertificates, 0),
+            };
         }
-        Ok(anchors)
+        Ok(LoadedAnchors { anchors, skipped })
     }
 
     /// Builds anchors from DER certificates (for callers that already hold them, and
