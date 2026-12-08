@@ -210,7 +210,7 @@ the CLI as uid/gid 1000. Test-only fixture/signing keys and the fault CLI are ne
 trusted or selected by production. Host test helpers must be run through their
 runners; never use the default user root when testing installation on the host.
 
-Current continuation notes and PR/CI status are in [SPAM-HANDOFF.md](SPAM-HANDOFF.md).
+Current continuation notes and PR/CI status are in [docs/spam/HANDOFF.md](HANDOFF.md).
 
 ### Dependencies and graph commands (Stage 8 #6, D-089)
 

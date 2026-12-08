@@ -287,7 +287,7 @@ Common conventions every component follows. Expanded as components appear.
 /etc/slop/      configuration
 /etc/slop/services/available/  unit definitions
 /etc/slop/services/enabled/    boot set (symlinks into available/)
-/etc/slop/slopnet/IFACE.conf   network configuration per interface (D-072, SLOPNET.md)
+/etc/slop/slopnet/IFACE.conf   network configuration per interface (D-072, docs/slopnet/README.md)
 /etc/resolv.conf  nameservers, written by slopnet up/dhcp, read by sloplibc's resolver
 /etc/hosts      static names, read before DNS
 /etc/slop/sloplog.conf         journal limits (Stage 6 #7)
@@ -531,7 +531,7 @@ network drivers are requested (D-100).
   validated to point at `../available/<name>.conf`; a wrong target is reported and does
   not enable the unit. Unit files are trusted root-owned input for now; the package
   manager will own them in Stage 8.
-- **Packages:** SPAM (`spam`, D-064, [SPAM.md](SPAM.md)) refuses unsigned or badly
+- **Packages:** SPAM (`spam`, D-064, [docs/spam/README.md](spam/README.md)) refuses unsigned or badly
   signed packages by default; signature is checked before any file is extracted; paths in archives are validated (no `..`, absolute
   paths or symlink escapes).
 - **Network:** no listening services by default. Any listener needs a security review entry

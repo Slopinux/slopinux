@@ -9,14 +9,14 @@ branch; item #7's local validation predates that merge, and CI on the merged hea
 verifies the merged tree.
 PR #100's CI is green and it is ready for review; that CI predates items #6 and #7.
 This is the next-session entry point, not a second specification. The repository,
-[STATUS.md](STATUS.md), [SPAM.md](SPAM.md) and [DECISIONS.md](DECISIONS.md) remain the
+[STATUS.md](../STATUS.md), [docs/spam/README.md](README.md) and [DECISIONS.md](DECISIONS.md) remain the
 sources of truth. Refresh this handoff when the next milestone changes its facts.
 
 ## Start here
 
 1. Read `AGENTS.md`, STATUS.md (top, claims, known issues and next tasks), and
-   [ROADMAP.md](ROADMAP.md) Stage 8, including all 13 owner-confirmed criteria.
-2. Read SPAM.md's implementation notes and unchanged owner specification, especially
+   [ROADMAP.md](../ROADMAP.md) Stage 8, including all 13 owner-confirmed criteria.
+2. Read docs/spam/README.md's implementation notes and unchanged owner specification, especially
    installation reasons (§3), dependency resolution (§9) and transactions (§10).
 3. Read decisions D-064–D-067, D-088–D-090, D-096 and D-097. Do not re-ask settled choices below.
 4. Check the actual branch, working tree, PRs and latest CI before starting. Claim
@@ -158,7 +158,7 @@ Do not break these boundaries while adding the resolver:
 - Keep no-follow walks, ownership/mode checks, bounded regular-file reads and FIFO
   refusal. Same-uid hostile concurrent mutation is outside the private-state model.
 
-Bounds and exact on-disk fields are documented in SPAM.md/D-097/D-090. The database
+Bounds and exact on-disk fields are documented in docs/spam/README.md/D-097/D-090. The database
 is format 3 only (formats 1/2 are refused with an explicit error, never converted),
 at most 8 MiB, 256 installed versions and 4,096 manifest entries across them;
 `name@version` fits one 255-byte path component.

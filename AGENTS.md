@@ -174,10 +174,10 @@ only when a topic outgrows its section, and link it from here.
 | `docs/STATUS.md` | Real state of every component, claims, known issues, next tasks |
 | `docs/DECISIONS.md` | Numbered decision records (date, problem, options, choice, why) |
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
-| `docs/SLOPSH.md` | Slopsh language reference and per-phase implementation reports |
-| `docs/SLOPNET.md` | slopnet commands, output formats, configuration files and limits |
-| `docs/SPAM.md` | SPAM package manager: the owners' specification and the implementation notes |
-| `docs/SPAM-HANDOFF.md` | Current SPAM session handoff: PR stack, CI blocker, next-item entry points and validation workflow |
+| `docs/slopsh/README.md` | Slopsh language reference and per-phase implementation reports |
+| `docs/slopnet/README.md` | slopnet commands, output formats, configuration files and limits |
+| `docs/spam/README.md` | SPAM package manager: the owners' specification and the implementation notes |
+| `docs/spam/HANDOFF.md` | Current SPAM session handoff: PR stack, CI blocker, next-item entry points and validation workflow |
 
 These files were derived from an original project brief that is no longer kept in the
 repository; everything still relevant from it is captured here and in `docs/`.
