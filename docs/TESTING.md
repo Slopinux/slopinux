@@ -1009,7 +1009,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   SYNs to a full accept queue not dropped) prints a SKIP line with the reason. It
   also passes as root (CI's `make check (root)`). A hang of the test program ends
   as a failure line after 60 s. The `spam-unit` and `spam-fuzz` runners allow
-  180 s and 300 s; the scripts give the emulated timings these are derived from.
+  300 s and 2,400 s (with PR #109's repository cases and families); the scripts
+  give the emulated timings these are derived from.
   After the maintainer's review of PR #111: `spam-unit` checks `Content-Range`
   values at the 64-bit edges (`bytes N-18446744073709551615/*` refused, ...614
   accepted); the HTTP response fuzz family puts edge values (0, 1, 2^63-1, 2^63,
