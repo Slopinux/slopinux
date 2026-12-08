@@ -1737,14 +1737,14 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   and `net_failover` modules (D-071), so they are built only by `make run-tests`, not
   by `make check`, and are reproducible only for one kernel. There is no module
   autoloading.
-- slopnet limits (SLOPNET.md): no search domains, cache, EDNS or DNSSEC; the DHCP
+- slopnet limits (docs/slopnet/README.md): no search domains, cache, EDNS or DNSSEC; the DHCP
   client uses no jitter, no ARP probe or DECLINE, no INIT-REBOOT, no option overload
   or relays, takes the first router only, and needs a server that honours the
   broadcast flag; no DHCPv6 or IPv6 autoconfiguration of our own. Commands that
   change the network are tested only in QEMU; on the host only their refusal paths
   are checked, and only when the user is not root and holds no `CAP_NET_ADMIN`
   (`scripts/tests/hostcaps.py`, D-084; AGENTS.md §7). sloplibc has no `struct timeval`,
-  so a C caller of `SO_RCVTIMEO`/`SO_SNDTIMEO` declares it itself (SLOPNET.md shows
+  so a C caller of `SO_RCVTIMEO`/`SO_SNDTIMEO` declares it itself (docs/slopnet/README.md shows
   `poll` instead).
 - The system's `/etc/resolv.conf` and `/etc/hosts` may have any owner (D-084), and
   only the file at the end of root's symlinks is checked, not the directories on the
