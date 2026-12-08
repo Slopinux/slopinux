@@ -5,6 +5,7 @@ use crate::{
     database::{self, Database, Record},
     fs::{Error, Result},
     json::Json,
+    scope::Target,
     store::Store,
     versions::{self, Bare, Link, Spec},
 };
@@ -18,10 +19,6 @@ pub type Answer = (Json, String);
 
 fn text(s: &str) -> Json {
     Json::String(s.to_string())
-}
-/// The state path as shown: the normalised text the alias links are built from.
-fn base(state: &str) -> String {
-    crate::store::normal(state)
 }
 fn record(db: &Database, p: &Record) -> Json {
     database::object(&[
@@ -73,7 +70,7 @@ pub fn list(db: &Database, name: Option<&str>, filter: Option<&str>) -> Result<A
 }
 
 /// `versions NAME`: that name's versions plus its alias table.
-pub fn versions(db: &Database, name: &str, state: &str) -> Result<Answer> {
+pub fn versions(db: &Database, name: &str, target: &Target) -> Result<Answer> {
     require_installed(db, name)?;
     let (rows, human) = list(db, Some(name), None)?;
     let selection = db
@@ -89,7 +86,7 @@ pub fn versions(db: &Database, name: &str, state: &str) -> Result<Answer> {
         let (version, shown) = match &link {
             Link::Store(_) => (
                 alias[prefix.len()..].to_string(),
-                aliases::target(&link, &base(state)),
+                aliases::target(&link, &target.shown_state()),
             ),
             Link::Entry(entry) => (entry[prefix.len()..].to_string(), entry.clone()),
         };
@@ -99,7 +96,7 @@ pub fn versions(db: &Database, name: &str, state: &str) -> Result<Answer> {
             ("version", text(&version)),
             (
                 "path",
-                text(&format!("{}/current/aliases/{}", base(state), alias)),
+                text(&format!("{}/current/aliases/{}", target.shown_profile(), alias)),
             ),
         ]));
     }
@@ -116,7 +113,7 @@ pub fn versions(db: &Database, name: &str, state: &str) -> Result<Answer> {
 }
 
 /// `current NAME`: the default version.
-pub fn current(db: &Database, name: &str, state: &str) -> Result<Answer> {
+pub fn current(db: &Database, name: &str, target: &Target) -> Result<Answer> {
     let s = db
         .selection(name)
         .ok_or_else(|| Error::Missing(name.to_string()))?;
@@ -127,7 +124,7 @@ pub fn current(db: &Database, name: &str, state: &str) -> Result<Answer> {
             ("pinned", Json::Bool(s.pinned)),
             (
                 "path",
-                text(&format!("{}/current/aliases/{}", base(state), name)),
+                text(&format!("{}/current/aliases/{}", target.shown_profile(), name)),
             ),
         ]),
         format!(
@@ -144,7 +141,7 @@ pub fn package(
     db: &Database,
     store: Option<&Store>,
     spec: &Spec,
-    state: &str,
+    target: &Target,
 ) -> Result<Answer> {
     let at = versions::find(db, spec, Bare::Default)?;
     let p = &db.packages[at];
@@ -188,9 +185,9 @@ pub fn package(
             // A default version's files are in the active tree; any other
             // version is reached only through its exact alias entry.
             let root = if db.is_default(p) {
-                format!("{}/current/tree", base(state))
+                format!("{}/current/tree", target.shown_profile())
             } else {
-                format!("{}/current/aliases/{}", base(state), p.identity())
+                format!("{}/current/aliases/{}", target.shown_profile(), p.identity())
             };
             let paths: Vec<String> = p
                 .files
@@ -206,7 +203,13 @@ pub fn package(
 }
 
 /// `deps`, `rdeps` and `graph`: nodes are records, printed as `name@version`.
-pub fn graph(command: &str, db: &Database, store: Option<&Store>, spec: &Spec) -> Result<Answer> {
+pub fn graph(
+    command: &str,
+    db: &Database,
+    store: Option<&Store>,
+    spec: &Spec,
+    profile: &str,
+) -> Result<Answer> {
     let start = versions::find(db, spec, Bare::Default)?;
     let graph = store.ok_or(Error::Invalid("missing state"))?.graph(db)?;
     let id = |i: usize| db.packages[i].identity();
@@ -230,7 +233,7 @@ pub fn graph(command: &str, db: &Database, store: Option<&Store>, spec: &Spec) -
         .filter(|e| nodes.contains(&e.from))
         .collect();
     let value = database::object(&[
-        ("profile", text("default")),
+        ("profile", text(profile)),
         ("root", text(&id(start))),
         (
             "nodes",
@@ -264,11 +267,11 @@ pub fn graph(command: &str, db: &Database, store: Option<&Store>, spec: &Spec) -
 }
 
 /// `owns PATH`: the owners of a path in the active tree (default versions).
-pub fn owns(db: &Database, argument: &str, state: &str) -> Result<Answer> {
+pub fn owns(db: &Database, argument: &str, target: &Target) -> Result<Answer> {
     // The shown (normalised) active-tree path and the --root text as given.
     let prefixes = [
-        format!("{}/current/tree/", base(state)),
-        format!("{}/current/tree/", state.trim_end_matches('/')),
+        format!("{}/current/tree/", target.shown_profile()),
+        format!("{}/current/tree/", target.given_profile()),
     ];
     let path = prefixes
         .iter()
