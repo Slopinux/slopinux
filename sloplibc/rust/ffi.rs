@@ -204,10 +204,8 @@ extern "C" {
         signature_length: size_t,
     ) -> c_int;
 
-    // slopcrypto.h, for the TLS 1.3 protocol in sloptls (Stage 8 #13 part 4, D-117).
-    pub fn slop_sha256_init(ctx: *mut Sha256Ctx);
-    pub fn slop_sha256_update(ctx: *mut Sha256Ctx, data: *const c_void, length: size_t);
-    pub fn slop_sha256_final(ctx: *mut Sha256Ctx, out: *mut u8);
+    // slopcrypto.h, for the TLS 1.3 protocol in sloptls (Stage 8 #13 part 4, D-117);
+    // slop_sha256_init/update/final are declared above with the SPAM ones.
     pub fn slop_hmac_sha256(
         key: *const c_void,
         key_length: size_t,
@@ -281,16 +279,6 @@ extern "C" {
     pub fn slop_reboot(cmd: c_uint) -> c_int;
 }
 
-/// `slop_sha256_ctx` of slopcrypto.h: `unsigned int state[8]; unsigned long
-/// bit_length; unsigned char block[64]; size_t used;` (x86_64 LP64).
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Sha256Ctx {
-    pub state: [c_uint; 8],
-    pub bit_length: u64,
-    pub block: [u8; 64],
-    pub used: size_t,
-}
 const _: () = assert!(core::mem::size_of::<Sha256Ctx>() == 112);
 const _: () = assert!(core::mem::offset_of!(Sha256Ctx, bit_length) == 32);
 const _: () = assert!(core::mem::offset_of!(Sha256Ctx, used) == 104);
