@@ -1,0 +1,616 @@
+# sloplibc decisions
+
+Decisions that apply only to sloplibc. Numbers are shared with every other
+decision file; the rules and the index of all decisions are in
+[docs/DECISIONS.md](../DECISIONS.md).
+
+---
+
+## D-013 — Single-threaded first-fit heap on brk(2)
+
+- **Date:** 2026-12-01 · **Status:** accepted
+- **Problem:** Stage 2 needs `malloc`/`calloc`/`realloc`/`free`; the kernel offers `brk` and
+  `mmap`.
+- **Options:** a `brk`-based arena; per-allocation `mmap`; a size-class/thread-cache design.
+- **Choice:** one process-wide arena grown with `brk(2)` in 64 KiB chunks, a first-fit free
+  list with 32-byte headers, 16-byte payload alignment, splitting and neighbour coalescing
+  (the tests added with this decision cover split adjacency, odd-size alignment, forced
+  realloc moves and shrinks, zeroing, ENOMEM and coalescing). Memory is never returned to
+  the kernel. `malloc(0)` returns NULL; `free(NULL)` is a no-op; an invalid `free()` is a
+  silent no-op in the default build.
+- **Debug mode:** building `stdlib.c` with `-DSLOP_MALLOC_DEBUG=1` (targets
+  `malloc-debug`, `libc-test-debug`) uses 48-byte headers that also store the exact
+  requested size, so guard canaries cover the alignment slack as well as the bytes past the
+  request. Freed payloads are poisoned, coalescing is skipped so each freed block keeps its
+  poison, and calls scan free blocks for writes. A canary overwrite, a double free, a write
+  into freed memory, a `realloc` of a freed pointer or an invalid free aborts with a
+  diagnostic and status 134. `scripts/tests/malloc-debug-test.sh` proves every case, and the
+  full `libc-test` suite runs against both allocator builds.
+- **Why:** smallest auditable design that satisfies the Stage 2 API, needs one syscall and
+  no address-space layout work, and behaves the same in the host test and in QEMU; the
+  opt-in debug build keeps the default allocator small while making the failure modes
+  testable.
+- **Consequence:** neither mode is thread-safe and the heap never shrinks. The default
+  build has no canaries or poisoning (only the opt-in debug mode detects corruption); a
+  double free after the block has already been reused is still invisible, since a
+  quarantine is not implemented. A size-class/`mmap` allocator with always-on checks is
+  future work once threads or untrusted parsers need it.
+
+## D-014 — Strings and ctype: "C" locale only, defined out-of-range behaviour
+
+- **Date:** 2026-12-02 · **Status:** accepted
+- **Problem:** Stage 2 #3 needs `<string.h>` string functions and `<ctype.h>`. The
+  standard leaves several things to the implementation: locales, what the `is*` functions
+  do with an argument that is neither `EOF` nor an `unsigned char` value (undefined
+  behaviour in C17 7.4p1), and how `strtok` keeps its position.
+- **Options (ctype):** a 257-entry lookup table indexed by `c + 1` (out-of-range values
+  read outside the table unless checked); plain range comparisons; locale support.
+- **Choice:**
+  - Only the "C"/POSIX locale exists. Classification is ASCII; bytes 128–255 belong to no
+    class. No `setlocale`, no `_l` variants.
+  - The `is*` functions are range comparisons, return 1 for true and 0 for false, and
+    return 0 for every argument outside `EOF` and 0..255; `tolower`/`toupper` return such
+    an argument unchanged. Functions only, no macros.
+  - String functions compare bytes as `unsigned char` (C17 7.24.4p1). `strstr` is the
+    plain O(n·m) search. None of them can fail, so none sets `errno`; NULL arguments stay
+    undefined behaviour, as in the standard, and are not checked.
+  - `strtok` keeps its position in one static pointer: not thread-safe, not reentrant
+    (two strings cannot be tokenised in interleaved calls). `strtok_r` is added when a
+    component needs it.
+- **Why:** range tests cannot index out of bounds, so the undefined case becomes a
+  harmless defined one at no cost; no component needs a locale; the simplest search is
+  enough until a component shows a hot path.
+- **Evidence:** `tests/sloplibc/libc-test-ctype.c` checks all fourteen functions for every
+  value from `EOF` to 255 against reference character lists taken from the standard (not
+  code ranges) and checks seven out-of-range values; `tests/sloplibc/libc-test-string.c`
+  covers each string function including guard bytes, unsigned comparison, the NUL in
+  `strchr`, partial matches in `strstr`, and `strtok` state across calls and delimiter
+  changes. Both run in `libc-test` on the host (both allocators) and as `/init` in QEMU.
+- **Consequence:** byte-oriented ASCII only; UTF-8 text is handled as opaque bytes. Any
+  future locale or wide-character support needs its own decision.
+
+## D-015 — stdio: buffering rules, exact printf, close-on-exec streams
+
+- **Date:** 2026-12-02 · **Status:** accepted. A first version left floating point out;
+  the owner decided on PR #9 that printf must have it, exactly rounded, in the same PR.
+- **Problem:** Stage 2 #4 needs `<stdio.h>` on top of the new file wrappers. C and POSIX
+  leave the buffering of the standard streams, the flush at exit, `%p`/`%s(NULL)` output
+  and the inheritance of descriptors to the implementation. Floating-point conversion
+  must be exact, which a naive multiply-by-10 loop in `double` cannot achieve.
+- **Choices:**
+  - **Streams.** One `malloc` holds a stream and its `BUFSIZ` (4096) buffer; `fopen`
+    allocates before opening, so a failed allocation leaves nothing to undo. `stdin` and
+    `stdout` have static buffers; `stdout` is line buffered whether or not it is a
+    terminal (no `isatty` yet), `stderr` is unbuffered, files are fully buffered.
+    Refilling `stdin` first flushes pending `stdout`, so prompts appear. The EOF
+    indicator is sticky until `clearerr` (C17 7.21.7.1). Switching an update stream
+    from reading to writing seeks back over the read-ahead (unseekable streams drop it);
+    writing to reading flushes. Pending output is dropped on a write error, with the
+    error indicator set. Writes are retried on `EINTR` and short counts; a write that
+    returns 0 is reported as `EIO` instead of looping.
+  - **Exit flush.** After `main` returns, the startup code calls `slop_exit_flush`, a
+    function pointer stdio sets the first time it buffers output or opens a stream.
+    Binaries without stdio therefore do not link it (`slophello` stayed at 994 bytes
+    of text). `_exit` never flushes. `exit()` (Stage 2 #5) must call the same hook.
+  - **Close-on-exec.** Every `fopen` sets `O_CLOEXEC` (ARCHITECTURE.md §6: children
+    inherit only intended fds). No `e` mode letter is needed. New files get
+    `0666 & ~umask`, as C and POSIX require of `fopen`. Callers that need tighter
+    permissions use `open` with an explicit mode.
+  - **Modes.** `r`/`w`/`a`, then `+`, `b` (ignored) and `x` (with `w` only), each at
+    most once and in any order; anything else fails with `EINVAL`.
+  - **printf.** Supported: flags `-+ #0`, width and precision (digits or `*`),
+    lengths `hh h l ll j z t`, conversions `d i u o x X c s p %` and, for `double`,
+    `f F e E g G a A` (with `l` accepted and ignored, C17 7.21.6.1p7). Each call
+    validates the whole format first, so an unsupported or malformed conversion fails
+    with `EINVAL` before any byte is written. Each conversion's full length is known
+    before it is written, so a width, precision or result above `INT_MAX` fails with
+    `EOVERFLOW` before output (a stream never gets 2 GiB of padding first). `%s` of NULL
+    prints `(null)`, and `%p` prints `0x` plus lowercase hex (`0x0` for NULL). The
+    declarations carry GCC's `format` attribute, so callers get compile-time checks.
+  - **Not supported, deliberately:**
+    - `%n`: it writes through a pointer and is a classic format-string attack vector.
+    - Wide characters (`%lc`, `%ls`): sloplibc has no wide-character support.
+    - Flags on `%%`.
+    - `L` (`long double`): the x87 80-bit format would need its own extraction and a
+      big integer about sixteen times larger, and no component uses it. `L`, and any
+      length other than `l` on a float conversion, fails with `EINVAL`.
+    - **Owner decision, 2026-12-03:** these exclusions are accepted for now (Stage 2
+      criterion 1). They are revisited if a component needs one of them.
+  - **Floating point is exact.** A finite double is m x 2^e. Its decimal expansion is
+    computed exactly: an integer part m x 2^e, and a fraction frac x 5^k / 10^k, which
+    has exactly k digits. This uses a base-10^9 big integer of up to 90 limbs, built on
+    64-bit arithmetic only (no `__int128`, so no libgcc helpers). The digit string is
+    rounded once at the requested position, half to even on exact ties, the
+    round-to-nearest rule glibc also follows. `%g` rounds to P significant digits
+    once, and that result serves both its styles. `%a` rounds dropped mantissa bits
+    half to even, prints the shortest exact form by default and prints subnormals as
+    `0x0.xxxp-1022`. Infinity and NaN print `inf`/`nan` (upper case for `F E G A`),
+    keep their sign and are never zero padded. No floating-point arithmetic is used
+    anywhere.
+  - **Deviation from glibc, following C17:** glibc's `%#g` drops the trailing zeros
+    that `#` requires when rounding carries into a new digit. For example, 999999.5
+    prints as `1.e+06` instead of `1.00000e+06`. Slopinux prints what C17 7.21.6.1
+    specifies, which CPython also prints.
+- **Why:** integers, strings and pointers cover what Stages 3–6 print; floating point is
+  there because the owner requires a complete printf, and it is exact because anything
+  else gives different output from every other C library for some inputs. Validating
+  first means a format nobody supports can never produce half a line.
+- **Evidence:** `tests/sloplibc/libc-test-printf.c` and `libc-test-stdio.c` run on the
+  host (both allocators, plus the limited-memory run for `fopen` `ENOMEM`) and as `/init`
+  in QEMU. `scripts/tests/libc-test.sh` feeds a fixed stdin, compares stdout byte for
+  byte (line buffering, prompt flush, flush after `main`) and checks that stderr is
+  unbuffered. `/dev/full` (`ENOSPC`) and `/proc/self/fdinfo` (`O_CLOEXEC`) are checked
+  on the host only. `tests/sloplibc/libc-test-float.c` checks 10,561 generated cases
+  (`printf-float-cases.h`, data only):
+  - edge values against 77 formats;
+  - precisions up to 1100;
+  - every flag set, width and precision for each float conversion.
+
+  The expected strings come from glibc, cross-checked against CPython for f/e/g; the
+  4 marked cases are the `%#g` deviation above. A scratch differential run compared
+  4.2 million random cases with glibc. Every mismatch was that `%#g` class, and CPython
+  agreed with Slopinux on each. Mutation checks: of 30 injected bugs in streams and
+  integer printf, 27 were caught (two equivalent survivors); a `%.Ns` over-read, the
+  third survivor, is now caught by a guard page. All 17 genuine bugs injected into the
+  float path were caught.
+- **Consequences:** not thread-safe. `getchar` on a terminal sees whole lines (kernel
+  canonical mode), as everywhere. No `fseek`/`ftell`, `setvbuf`, `fgets`, `ungetc`, `fileno`
+  or `perror` yet: each arrives with the first component that needs it.
+
+## D-016 — Environment, termination, exact maths and time with time zones
+
+- **Date:** 2026-12-02 · **Status:** accepted. The owner set the scope of Stage 2 #5
+  on 2026-12-02: "basic maths" means the functions with one exact result, and "time
+  interfaces" means the full set, with time zones.
+- **Environment.**
+  - `getenv` matches whole names only.
+  - The first `setenv` copies `environ`'s pointer array to the heap and records which
+    strings it allocated; only those are ever freed.
+  - If the program assigns `environ`, the next `setenv` copies the new array and
+    keeps the old managed one, because the program may restore it. Freeing it made
+    the debug-allocator run crash.
+  - `unsetenv` removes every duplicate in place and never allocates.
+  - An empty, NULL or `=`-containing name, or a NULL value, fails with `EINVAL`.
+- **Termination.**
+  - `exit` runs up to 32 `atexit` handlers (C17's minimum) in reverse order of
+    registration, then the stdio flush hook (D-015), then `_exit`. A handler
+    registered during `exit` is the newest, so it runs next (C17 7.22.4.4).
+  - Returning from `main` goes through `exit` (C17 5.1.2.2.3).
+  - `abort` unblocks SIGABRT and raises it with `tgkill`. If the process survives,
+    it resets SIGABRT to `SIG_DFL` and raises it again. If the signal still cannot
+    kill it (PID 1), it falls back to `_exit(127)`, which a parent can tell apart
+    from a SIGABRT death (134).
+  - `abort` does not flush stdio. It lives in its own object, so programs that never
+    abort do not link it.
+- **Maths (exact basics).**
+  - `fabs copysign floor ceil trunc round fmod sqrt fmin fmax`, `abs labs llabs div
+    ldiv lldiv`, and the classification macros and constants.
+  - The functions work on the IEEE 754 bit pattern: `fmod` is exact integer long
+    division of the mantissas, and `sqrt` is SSE2 `sqrtsd` (correctly rounded by
+    IEEE 754).
+  - `fmin`/`fmax` ignore a quiet NaN, return a quiet NaN for a signaling one (IEEE
+    754-2008 minNum/maxNum), and order −0 below +0 (C17 F.10.9.2's ideal).
+  - `math_errhandling` is 0: errno is never set; a domain error returns NaN.
+  - Not provided: transcendental functions and `float`/`long double` variants. They
+    come when a component needs them.
+  - **Owner decision, 2026-12-03:** transcendental maths will be useful later, so it is
+    not left out. It becomes Stage 2 #8, the next task after the Stage 2 #7 pull
+    request merges. Its scope (which functions, which types, the accuracy target) is
+    set when the task starts, in a new decision entry.
+- **Time.**
+  - **Functions:** `time clock clock_gettime nanosleep sleep difftime gmtime(_r)
+    timegm localtime(_r) mktime strftime tzset` and `tzname`/`timezone`/`daylight`.
+    `struct tm` has the POSIX.1-2024 `tm_gmtoff` and `tm_zone`. All state is static:
+    single-threaded.
+  - **Zone selection:** `TZ` unset reads `/etc/localtime`; `""` is UTC; `:name` is a
+    file only; anything else is a file if one loads, else a POSIX TZ string.
+    Anything that fails gives UTC, with `tzname` "UTC".
+  - **Zone files:** absolute, or relative to `TZDIR` (default `/usr/share/zoneinfo`,
+    the location tzdata tools expect, ARCHITECTURE.md §7). A relative name with a
+    `..` component is refused.
+  - **TZif files** (RFC 8536, versions 1–4) are hostile input:
+    - every count, index, offset (within ±26 h), isdst/isstd/isut value,
+      abbreviation and footer is validated;
+    - leap-second ("right/") files are refused;
+    - fixed tables are enforced: 256 types, 2,000 transitions, 512 abbreviation
+      bytes, 64 KiB per file.
+
+    They are parsed in C rather than Rust (AGENTS.md §4): the format is small and
+    fixed-layout, and fuzz and limit tests cover it.
+  - **POSIX TZ strings** allow quoted `<...>` names and RFC 8536's −167..167-hour
+    rule times. A DST name without a rule uses `M3.2.0,M11.1.0`.
+  - **Rules are evaluated as DST periods** (corrected after the PR #10 review). Each
+    year k has one period:
+    - [start_k, end_k) when the end comes after the start;
+    - [start_k, end_k+1) when it comes before (southern hemisphere).
+
+    t is in DST if any period covering years k−2..k+1 contains it. Overlapping or
+    touching periods merge, so an end that runs past the next year's start cannot cut
+    that year short, and RFC 8536's all-year DST stays DST. The first version took
+    the latest start-or-end instant instead. With rules like `EST5EDT,0/0,J365/26`,
+    that reported standard time for most of the year.
+  - **`mktime`** collects every offset in effect within two days of the wall-clock
+    time and keeps those that map back to it:
+    - A `tm_isdst` hint picks among them. If none has that flag, the hint is presumed
+      true: the nearest offset with that flag within 536 days, else an hour ahead
+      (DST) or behind (standard).
+    - Without a hint, a repeated time gives the earliest instant, and a skipped time
+      uses the offset from before the gap.
+  - **Caching:** an explicit `tzset()` always re-reads the zone. The implicit calls in
+    `localtime`/`mktime` re-read only when `TZ` changes.
+  - **`strftime`:** the C17 conversions plus POSIX `%s`, and E/O modifiers. Unknown
+    conversions are copied literally. Out-of-range `tm_wday`/`tm_mon` print `?`.
+    `gmtime` names its zone "UTC".
+- **Where Slopinux follows the standards and glibc does not.** Each case is
+  hand-tested:
+  - all-year DST (RFC 8536 §3.3.1);
+  - a footer with no transitions (the footer applies, §3.2);
+  - time type 0 before the first transition (§3.2);
+  - POSIX rules in years before 1970 (glibc does not apply them);
+  - rule periods that cross 1 January, and rules whose start and end swap order
+    between years: glibc evaluates each UTC calendar year on its own, so it reports
+    standard time where a period that began earlier (or starts before 1 January)
+    is still running;
+  - `%C` for years below 1000 (two digits, C17 7.27.3.5);
+  - `daylight` for a zone whose only DST type precedes its transitions;
+  - `mktime` without a hint on repeated or skipped times. glibc's answer there
+    depends on earlier calls; ours is deterministic.
+- **Evidence:** `libc-test-env.c`, `libc-test-math.c` and `libc-test-time.c` run on the
+  host against both allocators and in QEMU.
+  - **Generated tables (data only):**
+    - `math-cases.h`: 5,282 cases from glibc's libm;
+    - `time-cases.h`: 24 zones with 1,168 `localtime`, 1,456 `mktime`, 324 `gmtime`
+      and 261 `strftime` cases from glibc. Its TZif files were built from invented
+      zone data, so no tzdata is copied.
+  - **Script-checked host modes:** `exit`/`atexit`/return-from-main, and `abort` with
+    SIGABRT normal, blocked and inherited-ignored.
+  - **Scratch differential run:** 3 million random maths cases against glibc. The
+    first pass found 22 `fmin`/`fmax` signaling-NaN mismatches, which were fixed;
+    afterwards there were 0.
+  - **Random POSIX rules** (scratch, after the PR #10 fix): 10,000 rules (M/J/n dates,
+    rule times up to ±167 h) over 400,000 instants from 1971 to 2100 against glibc.
+    822 differ, and every one is classified: 810 come from rules whose start and end
+    swap order between years, and 12 lie within hours of 1 January. For the review's
+    three rules, 8 of 15,000 instants differ, all at 1 January.
+  - **Hostile input:** 19 targeted TZif corruptions, well-formed files one step past
+    each table limit (and one inside), and a 4,200-file fuzz loop.
+  - **Mutation checks:**
+    - environment and termination: 12 bugs, 10 caught; the 2 survivors are leaks no
+      test sees;
+    - maths: 11 bugs, 9 caught; 2 equivalent;
+    - time: 28 bugs, all caught; 7 more on the rule-period fix, all caught after two
+      year-range tests were added.
+- **Consequences:**
+  - `EINTR` paths (`sleep`'s remaining time) are untested until signals exist.
+  - Leap-second zones fall back to UTC.
+  - The heap-exhausting tests must run last in `libc-test`: after them, the debug
+    allocator re-checks every freed byte on each call.
+
+## D-017 — UBSan trap build of sloplibc and its test suite
+
+- **Date:** 2026-12-03 · **Status:** accepted.
+- **Problem:** Stage 2 criterion 5a asks for the libc test suite to run with undefined-
+  behaviour checks, without linking a sanitizer runtime (`libubsan` is a third-party
+  runtime library and would fail the ELF audit).
+- **Options:**
+  1. Instrument only the test sources: cheap, but the code under test (sloplibc) would
+     run unchecked.
+  2. Rebuild sloplibc and the test suite with the checks, as a separate library and
+     binary used only for testing.
+  3. Provide Slopinux's own `__ubsan_handle_*` functions to print diagnostics: more
+     useful messages, but more code in the libc for a test-only feature.
+- **Choice:** option 2. Flags (`UBSAN_FLAGS` in the Makefile):
+  `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`. Every check becomes an
+  inline `ud2`, so a hit ends the program with SIGILL (status 132) and no runtime is
+  needed. `float-cast-overflow` is added because a double-to-integer conversion out of
+  range is undefined in C17 and GCC's `undefined` group leaves it out.
+  `float-divide-by-zero` is not enabled: Annex F defines it (infinity or NaN), and the
+  maths code relies on that.
+- **Outputs:** two instrumented libraries, one per allocator, so the debug allocator's
+  `SLOP_MALLOC_DEBUG` code is checked too:
+  - `build/lib/libsloplibc-ubsan.a` (default allocator): `build/bin/libc-test-ubsan`
+    (same tests and script modes as `libc-test`), `build/bin/ubsan-trap` (one probe per
+    kind of check) and `build/sloplibc-test-ubsan-initramfs.cpio`, booted by
+    `make run-test-libc-ubsan`.
+  - `build/lib/libsloplibc-ubsan-debug.a` (debug allocator): `build/bin/libc-test-ubsan-debug`
+    (every `libc-test` script mode) and `build/bin/malloc-debug-ubsan` (the allocator
+    corruption probes, which must still end in the allocator's own abort, 134, never in a
+    trap). Like `libc-test-debug`, these run on the host only.
+
+  All are audited and covered by `repro-check`. None goes into a runtime image.
+- **Why the probe:** a passing instrumented suite proves nothing if the checks are
+  silently missing. `ubsan-trap` performs signed overflow, an out-of-range shift,
+  integer division by zero, an out-of-bounds index, a misaligned load, a null read, an
+  out-of-range float conversion and `__builtin_unreachable`, and each must end with
+  status 132. The same probe built without the flags was checked by hand on 2026-12-03:
+  six modes exit 0, division gives SIGFPE (136) and the null read SIGSEGV (139), so 132
+  can only come from the inserted trap.
+- **Proving the library is instrumented (PR #11 review):** the probes above test only the
+  probe's own code, and the test objects alone contain plenty of traps. So
+  `ubsan-trap-test.sh` also:
+  - runs `libc-abs`, which calls sloplibc's `abs(INT_MIN)` (the overflow happens inside
+    `intmath.c`) and must end with 132;
+  - requires `ud2` in both UBSan libraries (the plain libraries contain none);
+  - requires every UBSan binary's linker map to load its UBSan library and no plain one;
+  - checks `nm`'s exit status and output before trusting "no sanitizer symbols".
+
+  On 2026-12-03, mutated builds were checked to fail: library objects compiled without
+  the flags, the UBSan library built from the plain objects, `libc-test-ubsan` linked
+  against the plain library, and a failing or silent `nm`.
+- **Consequences:**
+  - A trap gives no message saying which check fired; the faulting address must be
+    looked up with `objdump -d` on the binary. Option 3 can be revisited if this becomes
+    painful.
+  - The first run found no undefined behaviour in sloplibc or its tests (761 trap sites
+    in `libc-test-ubsan`).
+
+## D-018 — Transcendental maths: scope, design and test oracle (Stage 2 #8)
+
+- **Date:** 2026-12-03 · **Status:** accepted. The owner set the scope on 2026-12-03
+  (follow-up to D-016).
+- **Scope (owner decision):**
+  - **Functions:** `exp exp2 expm1 log log2 log10 log1p pow sin cos tan asin acos atan
+    atan2 sinh cosh tanh hypot cbrt`, and the exact helpers `frexp ldexp modf scalbn`.
+  - **Types:** `double`, `float` (`…f`) and `long double` (`…l`, the x87 80-bit
+    format: 64-bit significand, 15-bit exponent).
+  - **Accuracy:** error below 1 ulp for every input. Equivalently, the result is one of
+    the two representable numbers around the exact value. Where the exact value is
+    representable (`exp(0)`, `log(1)`, `pow(2, 10)`, …), that value is returned.
+  - Not in scope: the other C17 functions (`erf`, `tgamma`, `asinh`, `fma`, …), and
+    `float`/`long double` variants of the D-016 basics. They come when a component
+    needs them.
+- **Errors and special values:** as in D-016, `math_errhandling` stays 0 and `errno`
+  is never set. Special cases (infinities, NaN, signed zeros, overflow to
+  `±HUGE_VAL`, underflow, `pow`'s table) follow C17 Annex F (F.10).
+- **Design:**
+  1. **One core per function, computed in extended pairs.** A value is an unevaluated
+     sum `hi + lo` of two `long double`s, about 128 significant bits. It is built with
+     error-free transformations: TwoSum (Knuth) and Dekker's product, with Veltkamp
+     splitting at 2^32 + 1 for the 64-bit significand. The x87 has no FMA.
+  2. **Rounding per type.** The `long double` result is the pair's rounded sum. `double`
+     and `float` round that once more. Since the core's error is many orders of
+     magnitude below their ulp, the second rounding stays under 1 ulp.
+  3. **Algorithms:** table-driven argument reduction to a small interval, then a Taylor
+     series with exact rational coefficients (`1/n!`, `1/(2n+1)`, …). No fitted
+     (minimax) polynomials, so every constant can be recomputed and checked from its
+     definition.
+     - **Tables:** `2^(j/N)`, `log(c_j)`, `sin`/`cos` and `atan` at grid points.
+     - **Trig reduction:** large arguments use Payne–Hanek reduction against a table of
+       the bits of 2/π, long enough for the largest `long double` exponent, in 64-bit
+       integer arithmetic. No `__int128`, as in D-015.
+  4. The x87 control word must select 64-bit precision with round-to-nearest. This is
+     Linux's initial state for a process. A test checks it.
+  5. **Originality:** the algorithms are implemented from their published descriptions
+     (Knuth TAOCP vol. 2 §4.2.2; Dekker 1971; Payne & Hanek 1983) and from C17 Annex F,
+     not ported from any libm.
+- **Test oracle:** `tests/sloplibc/gen/gen-math-transcendental.py`, a build-time Python
+  tool using only the standard library's `decimal` (about 600 bits of precision, with
+  π computed to the needed length).
+  - **Per case:** the generator stores the two representable neighbours of the exact
+    value in each type; for exact cases both are the same value.
+  - **Cross-check:** it compares its results with the host glibc libm (through
+    `ctypes`) and stops on a disagreement over 1 ulp, so a bug in the oracle is caught
+    by a second, independent implementation.
+  - **The generator is kept in the repository**, unlike the D-015/D-016 table
+    generators. This oracle is our own arbitrary-precision code, so it must be
+    reviewable and re-runnable. The data is still committed, and `make check` does not
+    run Python against libm.
+- **Outcome (2026-12-03):** all functions in scope are implemented and pass 16,962
+  generated cases in all three types, on the host, under UBSan (both allocators) and in
+  QEMU. Each function group was also checked by mutation: deliberately broken builds
+  (too few series terms, missing table low parts, a narrow 2/pi window, wrong
+  quadrant or parity, unscaled squares, a cancelling formula) must fail the table.
+  - **Bugs found by the cases and fixed before commit:** `log` of the top binade
+    (`ld_pow2(-16383)` out of range), `atan(LDBL_MAX)` (Veltkamp split overflow),
+    `hypot(-0, 0)` (an abs helper that kept -0), and an argument-evaluation-order bug.
+  - **Oracle bugs found by the glibc cross-check or exactness asserts:** decimal
+    conversions rounding to the default 28-digit context (`scaleb`, unary minus), a
+    float-seeded integer root, a non-representable "double" argument, loose error
+    bounds near 1. A representability guard on every case input now stops the generator
+    on the last kind.
+  - **Limits:** a within-1-ulp table cannot see internal errors below about half an ulp
+    (the pairs' low parts of some constants are not needed for faithful results). Speed
+    was not a goal: 0.6-1.4 µs per call (STATUS.md).
+
+## D-049 — Shared configuration parser syntax and limits
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #6).
+- **Problem:** slopinit parses `key = value` unit files and Stage 6 #7 adds
+  `/etc/slop/sloplog.conf`. Two hand-written parsers would drift in whitespace,
+  comments, limits and diagnostics, and a config file is external input to PID 1.
+  The parser needs one documented syntax, bounds that cannot be exhausted by a hostile
+  file, and a duplicate-key policy that keeps slopinit's repeated keys working.
+- **Choices:**
+  - One parser in sloplibc: `slop_config_parse_file` (bounded whole-file read) and
+    `slop_config_parse_buffer` (same syntax over memory), both in `slopconfig.h` with a
+    line callback. There is no static state.
+  - Syntax: `key = value`, split at the first `=`; spaces, tabs and a trailing CR around
+    the key and value are trimmed. A line whose first non-blank character is `#` is a
+    comment, as is a blank line. An inline `#`, a `=` inside the value and quotes are
+    ordinary value bytes: there are no escape sequences, quoted strings or environment
+    expansion.
+  - Bounds: a file is at most 65,535 bytes (`SLOP_CONFIG_MAX_FILE`, the 64 KiB unit
+    buffer minus its terminating NUL) and a line is at most 4,096 bytes without its
+    newline (`SLOP_CONFIG_MAX_LINE`). Over-long files fail with `E2BIG`, over-long lines
+    with `EOVERFLOW`. Embedded NUL bytes, empty keys and lines without `=` fail with
+    `EINVAL`. A missing/unreadable file reports the open/read error.
+  - The file must be a regular file after `fstat`. Symlinks are followed (unit files may
+    be linked), while a FIFO, device or directory fails without blocking; the old
+    slopinit reader could block on a FIFO. This is a stricter failure for input that was
+    never a valid unit.
+  - Errors are `path:line: message`; read errors name the path. The callback receives
+    `path`, the 1-based line, and NUL-terminated key/value pointers that are valid during
+    the call. It returns 0 to continue or non-zero to stop (parser returns 1, with the
+    caller's diagnostic untouched). A parser error returns -1 with `errno` set.
+  - Duplicate policy: the parser delivers repeated keys in file order and never merges
+    or rejects them; the consumer owns the policy. slopinit keeps its exact rules:
+    `arg`, `after`, `requires` and `description` may repeat (`description` last wins),
+    every other key may appear once and a duplicate is an error at its line. The
+    `sloplog.conf` reader in #7 records the same policy for its keys.
+  - Slopsh's per-user `.slopsh.conf` parser is not migrated: it accepts inline `#`
+    comments and only `on`/`off`, so forcing it through this grammar would silently
+    change accepted user configuration. It is a candidate for the Stage 7 cleanup.
+- **Why:** one small grammar and one bounded reader remove a duplicated attack surface
+  and give every component consistent diagnostics. Keeping repeated keys visible to the
+  consumer preserves the existing unit files and lets one-shot keys reject duplicates
+  with an exact line. A 4 KiB line bound is far above every valid unit line (the largest
+  is a 16-name `after`/`requires` list) and the 64 KiB file bound matches the historical
+  unit limit.
+- **Consequences:** slopinit's unit syntax and accepted values are unchanged; only
+  inputs that were never valid (embedded NUL, non-regular files) now fail explicitly.
+  `/etc/slop/sloplog.conf` (#7) and later components use the same parser unless a
+  DECISIONS.md entry records a different syntax. Raising either limit needs a new
+  entry. The generated fuzz suite writes 10,000 deterministic inputs (seed `0x6C0F`) and
+  parses them in the debug, UBSan-trap and default builds under a 90-second limit per
+  build, wired into `make check` as `config-fuzz`.
+
+  **Integration note (2026-12-05, #9):** `sloplogd`'s temporary local parser was replaced
+  by this parser. `sloplog/config.c` keeps the trusted-file check and reports invalid
+  values per line; a syntax error stops the file at that line after keeping earlier
+  values, which is documented in D-053. The host suite checks both a value error and a
+  syntax error with `file:line`.
+
+## D-055 — The first ioctl wrapper takes a pointer argument
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #2b).
+- **Problem:** login needs `TIOCSCTTY` and the shell needs `TIOCGWINSZ`; sloplibc had no
+  general `ioctl` wrapper. POSIX `ioctl` is variadic and accepts either a pointer or a
+  scalar in its third argument.
+- **Choice:** declare `int ioctl(int fd, unsigned long request, void *arg)`. Every caller
+  passes a pointer, `NULL` for `TIOCSCTTY` (whose value is not needed), or a cast for
+  `TIOCSWINSZ`. Constants and `struct winsize` are defined in `sys/ioctl.h`.
+- **Why:** a fixed pointer parameter is type-checked and avoids reading a variadic
+  argument as the wrong width. Slopinux has no caller that needs a non-zero scalar
+  request argument today.
+- **Consequences:** this is not a full POSIX `ioctl`; a future scalar request needs a
+  separate helper or a new decision. The wrapper's third argument is always a pointer.
+
+  **Integration note (2026-12-05, #9):** this entry was originally written as D-048 on
+  the #2b branch; it is D-055 here because D-048 is the console-login decision. The text
+  is unchanged.
+
+## D-062 — sloplibc `errno` defines the codes its functions report
+
+- **Date:** 2026-12-05 · **Status:** accepted (owner, 2026-12-05).
+- **Problem:** Stage 2 criterion 1 requires a decision record and the owner's acceptance
+  for any function left `partial`. The `errno` row had been `partial (only the constants
+  used so far)` since 2026-12-01, with neither. `sloplibc/include/errno.h` defines 37
+  codes; Linux defines about 130.
+- **Options:** define every Linux code (with a `strerror` message and a test) now, or keep
+  the subset and add codes with the first function that reports them.
+- **Choice:** keep the subset. A function that reports a code adds the constant, its
+  `strerror` text and a test that triggers it, in the same change. Stage 9 networking is
+  expected to add the socket codes.
+- **Why:** no sloplibc function can report a code that is not defined (it would not
+  compile), so the subset loses nothing for Slopinux programs. Defining unused codes
+  adds untested entries.
+- **Consequences:** a program written for a full POSIX `errno.h` may fail to compile
+  until its codes are added. Stage 2 criterion 1 is met.
+
+## D-074 — The resolver and TCP connect become a sloplibc API for SPAM
+
+- **Date:** 2026-12-05 · **Status:** implemented (review of PR #67, for Stage 8).
+- **Problem:** Stage 8 is SPAM (D-064), the first component besides slopnet that uses
+  the network, and its first Rust component calls the C sloplibc through FFI (D-065).
+  The resolver lived inside `slopnet` (`resolv.c`, `dns.c`, `cursor.c`), used static
+  buffers, and only `slopnet` could call it. `spam install` runs as an ordinary user.
+  The review also found two `getrandom` wrappers (sloplibc and slopcrypto) and
+  slopnet's own `key = value` parser next to the shared one (D-049).
+- **Choices:**
+  - `sloplibc/include/slopresolv.h` declares `slop_resolve`, `slop_resolve_text`,
+    `slop_resolv_conf_read`, `slop_tcp_connect` and `slop_tcp_connect_addrs`
+    (SLOPNET.md lists them). The functions are re-entrant: no static or global
+    state, every buffer comes from the caller (a 64 KiB `struct
+    slop_resolve_buffer` holds the largest TCP reply), nothing is allocated. A
+    `timeout_ms` argument bounds a whole lookup. The status tells found, no such
+    name, no data, server failure (an error reply or a malformed one), no reply, no
+    nameservers, bad name and local error (with an errno) apart, each with a fixed
+    text. `slopnet lookup`, `ping`, `connect` and `check` call these functions;
+    there is one resolver.
+  - `slop_tcp_connect` resolves both families and tries each address in the
+    resolver's order (hosts-file order, or IPv4 before IPv6 from DNS). Each attempt
+    gets an equal share of the time that is left, so a silent first address cannot
+    use the whole limit. It returns a plain blocking, close-on-exec socket, or a
+    negative errno, so that a later TLS layer can wrap it; TLS is not part of this.
+  - The DNS parser (`sloplibc/src/dns.c`, internal header) and the bounds-checked
+    cursor move into sloplibc; the cursor becomes public (`slopcursor.h`,
+    `slop_cur_*`) because slopnet's netlink and DHCP parsers still use it. The DNS
+    hand-made cases and fuzzing move from `slopnet-parser-test` to `resolv-test`
+    (`make resolv-unit`, `resolv-fuzz`); the scripted DNS server and its cases move to
+    `tests/sloplibc/` (`make resolv-host-test`), which also tests the time limit, file
+    refusals and TCP connect. All run in `make check`.
+  - **Safe for an ordinary user.** The hosts file and resolv.conf are read only if
+    they are regular files of at most 64 KiB, owned by root or the effective user,
+    and not writable by group or others; otherwise the lookup ends with a local
+    error (EINVAL, EFBIG, EACCES). (The owner rule now applies only to files the
+    caller names; superseded for `/etc/hosts` and `/etc/resolv.conf` by D-084.) Opening uses `O_NONBLOCK`, so a FIFO cannot hang
+    the caller. No environment variable (`RES_OPTIONS`, `HOSTALIASES`, ...) is read.
+    The QEMU suites run lookups and TCP connections as root and again as the Stage 6
+    test account `sloptest` (a `usercheck` unit with `user = sloptest`), and check
+    that the account cannot change addresses.
+  - **One `getrandom`.** sloplibc's `getrandom` (sys/random.h) is the only syscall
+    wrapper. slopcrypto's `slop_getrandom` keeps its contract (fill the whole buffer,
+    0 or -1) as a loop over it; libc-test tests the wrapper, slopcrypto-test the loop.
+  - `slopnet up` parses its files with `slop_config_parse_buffer` after reading them
+    with its own ownership and symlink checks (D-072).
+  - `EFBIG` joins sloplibc's errno list (D-062) for the over-large file.
+- **Why:** one resolver with one set of tests; an interface a Rust caller can use
+  through FFI without global state; the checks that matter once the caller is not
+  root.
+- **Consequences:** the resolver keeps its limits (D-073): no search domains, cache,
+  EDNS or DNSSEC. A hosts file over 64 KiB is refused rather than read in part.
+  Addresses from DNS stay IPv4-first; an RFC 6724 ordering is not implemented.
+
+## D-075 — A user-database lookup that finds nothing leaves errno alone (POSIX)
+
+- **Date:** 2026-12-05 · **Status:** implemented (#63). Replaces D-047's sentence "A missing file or entry is `ENOENT`". The rest of D-047 stands.
+- **Problem:** `getpwnam`, `getpwuid`, `getgrnam`, `getgrgid` and `getspnam` (and the `slop_*_file` variants) returned NULL with `errno = ENOENT` when the database was read correctly but had no such entry. POSIX says such a lookup returns NULL and leaves `errno` unchanged. The portable `errno = 0; p = getpwnam(x); if (!p && errno == 0)` therefore reported every unknown user as an error, and a missing file looked the same as a missing entry.
+- **Options considered:** keep `ENOENT` and document the deviation, or follow POSIX. Following POSIX was chosen when the open issues were assigned (the issue left both open).
+- **Choices:**
+  - Not found returns NULL with `errno` exactly as the caller left it: the lookups save it on entry and restore it.
+  - Real failures keep setting `errno`: `ENOENT` for a missing file, `EINVAL` for a malformed entry or an invalid lookup name, `EPERM` for a file the privileged-reader check refuses, `E2BIG`, `EOVERFLOW`, `EISDIR`, `ENOMEM`, and the `open`/`read`/`close` errors.
+  - `getgrouplist`-style helpers and `initgroups` are unchanged: a user in no group is not an error, and a missing `/etc/group` is `ENOENT`.
+  - Every caller in the tree was audited. Callers that tell the cases apart now set `errno = 0` first:
+    - slopinit's `user`/`group` resolution: "user 'x' does not exist" versus "user 'x' cannot be resolved: REASON".
+    - `login`: journal reason "unknown user"/"missing shadow entry" versus "identity database error: FILE: REASON". The console message, the dummy PBKDF2 work and the 2 s delay are identical.
+    - `passwd`: "the user x does not exist", "the account for uid N does not exist", or "cannot look up ...: REASON".
+  - Slopbox `id`/`whoami` never used `errno`; they print the number when no name is found and are unchanged. `slopuser` does not use the lookups.
+- **Why:** portable code and the POSIX contract work unchanged, and a missing database file (`ENOENT`) can no longer be mistaken for a missing account.
+- **Evidence:**
+  - 2026-12-05, on the PR #90 branch (emulated setup of D-070): the libc suite checks `errno == 0` and an unchanged preset `EBADF` after a not-found lookup in all five functions, `ENOENT` for missing passwd, group and shadow files, and the 1 MiB file without entries; the unfixed library failed these 10 checks in every variant. `slopinit-test` (2 new checks) and `passwd-test` (2 new checks) failed before the caller changes and passed after them.
+  - 2026-12-06, on the branch split out of PR #90 after its review (same emulated setup, test VM): `libc-test` in the default and UBSan builds PASS in all four runs each (the debug-allocator builds exceeded the script's 60 s per-run limit under emulation, exit 124); `slopinit-test` (137 checks) and `passwd-test` in the regular and UBSan builds PASS. On x86_64, CI run 47646766846 for PR #103 (2026-12-06, head `5eeda85`): `make check` PASS, including `libc-test` in all four builds (the debug-allocator builds too), `slopinit-test` and `passwd-test` in both builds.
+- **Consequences:** a caller that wants to tell the cases apart must clear `errno` first; `pwd.h`, `grp.h` and `shadow.h` say so. No code in the tree relies on `ENOENT` meaning "no such user" any more.
+
+## D-076 — Trusted reads of passwd, group and shadow for privileged processes
+
+- **Date:** 2026-12-05 (first delivered on PR #90; re-delivered on its own pull request after that PR's review, 2026-12-06) · **Status:** implemented (#61). Amends D-047's bullet "Privileged callers ... must still check ownership, mode and hard-link count of the opened file; the parser checks type, not trust". The library now does that check itself for every privileged reader, on the descriptor it reads. D-048's path checks in `login` and `passwd` stay as an extra layer.
+- **Problem:** since #48, `initgroups()` read `/etc/group` in trusted mode, but `getpwnam`, `getpwuid` and `getspnam` did not. Yet `login`, `passwd` and slopinit's per-service users base privilege decisions on `/etc/passwd` and `/etc/shadow`. Callers could not check the opened file (the descriptor is internal). The path checks in `login` and `passwd` were a check-then-open race, and slopinit did no check at all.
+- **Options considered:**
+  - `_trusted`/checked variants of every lookup: every privileged call site must remember them, and library code calling `getpwnam` bypasses them.
+  - A process-wide switch set at start: forgetting it silently reads untrusted files.
+  - Trusted mode keyed to the effective uid, plus the switch for test builds. Chosen.
+- **Choices:**
+  - A process whose effective uid is 0 always reads passwd, group and shadow in trusted mode. So does any process that called `slop_userdb_require_trusted(owner)` (`<slopuserdb.h>`). `initgroups` is always trusted, as before.
+  - The check is on the opened descriptor (`fstat` after `open(O_NONBLOCK)`). The file must be a regular file owned by the trusted owner (root), not writable by group or others, with exactly one hard link.
+  - For `/etc/shadow` the library also refuses any group or other permission bit (0600 or stricter). A group- or world-readable shadow has already leaked its hashes, and refusing it makes the mistake loud. Every Slopinux image installs shadow 0600 and the writers always write 0600 (confirmed below).
+  - A refused file fails with `EPERM` and a reason (e.g. "/etc/shadow: untrusted file: more than one hard link", D-077), never as "not found".
+  - Deliberately not checked, as for the group file since #48: the containing directory and symlinks in the path. A symlink is followed and its target is checked. `login` and `passwd` still refuse a symlinked file and an unsafe `/etc` with their own path checks (D-048). `login` now runs those checks after the lookups, so the journal names the library's specific reason.
+  - `slop_userdb_require_trusted(owner)` lets the unprivileged test builds exercise the check on scratch files they own: `passwd-test` and `slopuser-test` pass their own uid. The production `passwd`, `slopuser`, `login` and slopinit pass 0.
+  - With effective uid 0 the call refuses any other owner (`EPERM`) and root stays the owner, so a relaxed check can never apply in a privileged process, whatever binary it is. Trusted mode cannot be turned off.
+  - Trusted callers (effective uid 0): slopinit's unit resolution and `initgroups`, `login`, setuid `passwd`, `slopuser` (including `check`), any root shell command.
+  - Unchecked callers (unprivileged, informational): Slopbox `id`/`whoami` run by a user, and the host unit tests that do not opt in.
+- **Why:** keying the check to the effective uid makes the safe path the default for every privileged program, including future ones and library code, with nothing to forget. The switch only exists so unprivileged test builds can run the same code.
+- **No image ships an accessible shadow file (asked for in the PR #90 review, 2026-12-06).** Refusing a group- or world-accessible `/etc/shadow` locks every login, so every shadow file the project produces was traced:
+  - Sources: only `config/slop/login-overlay/etc/shadow` and `config/slop/stage6-overlay/etc/shadow` exist (git stores them 0644, so every builder sets the mode itself). `tests/slopinit/` supplies passwd and group, no shadow; the slopnet guest overlays have no `/etc/shadow`.
+  - `scripts/make-slopinit-initramfs.sh` (the login image and its UBSan build, the only initramfs with an overlay that has a shadow file) copies overlay files as 0644 and then sets `/etc/shadow` to 0600; `scripts/mkcpio.py` stores `st_mode & 07777` and uid/gid 0 for every entry. `scripts/make-initramfs.sh` (slophello, libc-test, rust-test, spam-unit) packs one binary and no `/etc`.
+  - `scripts/make-stage6-root-image.sh` sets 0600; `scripts/make-disk-image.sh --tree` sets 0600 again and chowns the whole tree to 0:0 inside fakeroot before `mke2fs -d`. This covers `build/stage6-root.img`, its UBSan build and the copies that `run-test-stage6-crash` and `run-test-userdb-recovery` boot. The probe image of `run-test-stage6-disk` has no `/etc`. Agent C saw mode 0600 in the built root image with `debugfs stat` on 2026-12-06.
+  - Writers: `slopuser` and `passwd` write shadow only through `slopuser/db.c`, always with mode 0600: `stage_file()` creates the temporary file with `O_CREAT|O_EXCL` under `umask(0)` and mode 0600, then `fchown`s it to the old file's owner and `fchmod`s it to 0600 before any data is written, and renames it over the old file. A new file gets the effective uid (root in the installed tools).
+  - Going forward: `make-disk-image.sh` now reads `/etc/shadow` back from every tree-mode image with `debugfs` and fails the build (removing the image) unless it is a regular file owned 0:0 with no group or other bit. Shown failing on 2026-12-06 in the dev container of D-070: a copy of the script without its `chmod 0600` built images with shadow 0640, 0604 and 0660, and each was refused (0600 and 0400 passed). Every console suite also covers it at run time, because each root login is a trusted read of the shadow file: an image with an accessible shadow could not pass any of them. `run-test-login` and `run-test-stage6-system` additionally assert root:root, 0600 and one link after `passwd` (D-083).
+- **Evidence:**
+  - 2026-12-05, on PR #90's branch (arm64 Mac, x86_64 container, host suites in the TCG test VM of D-070), in QEMU as root (`run-test-libc`): root-owned scratch files are checked. A group- or world-writable, hard-linked or uid-1000-owned passwd, a world-writable group, and a group- or world-readable shadow are refused with `EPERM` and the expected reason. A 0400 shadow is accepted. Root cannot relax the owner. The unfixed library failed 12 of these checks.
+  - Same day and setup, on the host: a child process that opts in checks the same rules with its own uid.
+  - The real ext4 root (`run-test-userdb-recovery`, boot 1; PR #90's branch 2026-12-05 and this branch 2026-12-06, TCG in the dev container): `login` refuses root and a `slopctl reload` of the `user = alice` unit fails, each with the reason in the journal or on the console, for a group-writable, hard-linked and non-root-owned `/etc/passwd` and a group-readable and hard-linked `/etc/shadow`. `slopuser check` reports each. The unit's console diagnostic failed before this change.
+- **Consequences:**
+  - An administrator who runs `chmod 644 /etc/shadow` locks every login until it is fixed (through `slop.rescue`, D-077).
+  - A root process cannot read a database it knows to be unsafe; `slopuser check` reports why.
+  - The directory and symlink limits above remain.
