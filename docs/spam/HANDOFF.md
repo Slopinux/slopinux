@@ -91,7 +91,7 @@ contains). Item #8 is implemented; its local targeted validation is in STATUS.md
 and the full `make check`/`make run-tests` evidence comes from the PR's CI.
 PR #100's CI is green and it is ready for review; that CI predates items #6–#8.
 This is the next-session entry point, not a second specification. The repository,
-[STATUS.md](../STATUS.md), [docs/spam/README.md](README.md) and [DECISIONS.md](DECISIONS.md) remain the
+[STATUS.md](../STATUS.md), [docs/spam/README.md](README.md) and [DECISIONS.md](../DECISIONS.md) (index; SPAM decisions in [spam/DECISIONS.md](DECISIONS.md)) remain the
 sources of truth. Refresh this handoff when the next milestone changes its facts.
 
 ## Start here
