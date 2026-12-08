@@ -126,7 +126,7 @@ int slop_resolv_conf_read(const char *path, struct slop_resolv_conf *conf);
  * answering. A caller that must not hang waits with poll() before each read and
  * write (and sends with MSG_DONTWAIT, since a blocking write of more than the socket
  * buffer holds waits for the peer even after poll() reported room), or sets
- * SO_RCVTIMEO and SO_SNDTIMEO with setsockopt(). SLOPNET.md shows the first way.
+ * SO_RCVTIMEO and SO_SNDTIMEO with setsockopt(). docs/slopnet/README.md shows the first way.
  */
 int slop_tcp_connect(const struct slop_resolve_config *config, const char *host,
                      unsigned int port, int timeout_ms,
