@@ -14,5 +14,6 @@ size_t from_hex(const char *hex, unsigned char *out, size_t capacity);
 void test_sha512(void);
 void test_ed25519(void);
 void test_tls_primitives(void);
+void test_pubkey_primitives(void);
 
 #endif

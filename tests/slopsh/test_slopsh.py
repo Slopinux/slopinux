@@ -2017,7 +2017,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
                      "\\if 2>/dev/null; printf ' %s' $?", output=b"if then done 127 127")
 
     def test_documented_deviations(self):
-        # Each case pins a deviation listed in SLOPSH.md ("Deviations from POSIX").
+        # Each case pins a deviation listed in docs/slopsh/README.md ("Deviations from POSIX").
         for text, message in (
                 ("printf %s `printf x`", b"backquote substitution is not supported"),
                 ("printf a <>f", b"expected redirection operand"),
