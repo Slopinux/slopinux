@@ -137,10 +137,8 @@ pub const POLLHUP: i16 = 0x010;
 
 /// `fcntl.h`
 pub const F_GETFD: c_int = 1;
-pub const F_GETFL: c_int = 3;
 pub const F_SETFL: c_int = 4;
 pub const F_DUPFD_CLOEXEC: c_int = 1030;
-pub const O_ACCMODE: c_int = 3;
 pub const S_IFIFO: c_uint = 0o010000;
 
 /// `signal.h`: the C `struct sigaction` (SIG_DFL/SIG_IGN only, D-030) and `sigset_t`.
@@ -329,7 +327,6 @@ extern "C" {
     pub fn pipe2(fds: *mut c_int, flags: c_int) -> c_int;
     pub fn poll(fds: *mut Pollfd, nfds: u64, timeout: c_int) -> c_int;
     pub fn dup2(oldfd: c_int, newfd: c_int) -> c_int;
-    pub fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
     pub fn setsid() -> pid_t;
     pub fn isatty(fd: c_int) -> c_int;
     pub fn getresuid(ruid: *mut c_uint, euid: *mut c_uint, suid: *mut c_uint) -> c_int;
