@@ -1,4 +1,4 @@
-//! Native indexed .slpkg v1 container (D-096, docs/SPAM.md). Verification is a
+//! Native indexed .slpkg v1 container (D-096, docs/spam/README.md). Verification is a
 //! separate phase with no filesystem access; only its immutable result extracts.
 use crate::{
     gzip,
@@ -181,13 +181,54 @@ fn metadata(input: &str) -> Result<(), Error> {
     Ok(())
 }
 pub(crate) fn validate_entries(entries: &[Entry]) -> Result<(), Error> {
+    let views: Vec<View> = entries.iter().map(Entry::view).collect();
+    resolve_links(&views).map(|_| ())
+}
+/// What the structural checks need of one entry, borrowed: merged trees are
+/// validated without copying every path (Stage 8 #7 alias trees).
+#[derive(Clone, Copy)]
+pub(crate) enum Shape<'a> {
+    File(usize),
+    Directory,
+    Symlink(&'a str),
+}
+pub(crate) struct View<'a> {
+    pub path: &'a str,
+    pub mode: u32,
+    pub shape: Shape<'a>,
+}
+impl Entry {
+    fn view(&self) -> View<'_> {
+        View {
+            path: &self.path,
+            mode: self.mode,
+            shape: match &self.content {
+                Content::File(data) => Shape::File(data.len()),
+                Content::Directory => Shape::Directory,
+                Content::Symlink(target) => Shape::Symlink(target),
+            },
+        }
+    }
+}
+/// `validate_entries` over borrowed views.
+pub(crate) fn validate_views(views: &[View]) -> Result<(), Error> {
+    resolve_links(views).map(|_| ())
+}
+/// The checks of `validate_entries`, plus the path of the first symlink (in entry
+/// order) that does not resolve to an existing entry: a component of its
+/// resolution is missing. Used for alias trees (Stage 8 #7, D-090), whose links
+/// must resolve inside the tree; packages and the active tree may contain them.
+pub(crate) fn dangling<'a>(views: &[View<'a>]) -> Result<Option<&'a str>, Error> {
+    resolve_links(views)
+}
+fn resolve_links<'a>(entries: &[View<'a>]) -> Result<Option<&'a str>, Error> {
     if entries.len() > MAX_ENTRIES {
         return Err(Error::Limit);
     }
-    let mut map: BTreeMap<&str, &Content> = BTreeMap::new();
+    let mut map: BTreeMap<&str, Shape> = BTreeMap::new();
     let mut total = 0usize;
     for (i, entry) in entries.iter().enumerate() {
-        if !valid_path(&entry.path) {
+        if !valid_path(entry.path) {
             return Err(Error::Path);
         }
         if i > 0 && entries[i - 1].path >= entry.path {
@@ -197,14 +238,14 @@ pub(crate) fn validate_entries(entries: &[Entry]) -> Result<(), Error> {
             return Err(Error::Mode);
         }
         if let Some((parent, _)) = entry.path.rsplit_once('/') {
-            if !matches!(map.get(parent), Some(Content::Directory)) {
+            if !matches!(map.get(parent), Some(Shape::Directory)) {
                 return Err(Error::Parent);
             }
         }
-        let len = match &entry.content {
-            Content::File(data) => data.len(),
-            Content::Directory => 0,
-            Content::Symlink(target) => {
+        let len = match entry.shape {
+            Shape::File(len) => len,
+            Shape::Directory => 0,
+            Shape::Symlink(target) => {
                 if entry.mode != 0o777
                     || target.is_empty()
                     || target.len() > 4095
@@ -221,12 +262,13 @@ pub(crate) fn validate_entries(entries: &[Entry]) -> Result<(), Error> {
         if total > MAX_UNPACKED {
             return Err(Error::Limit);
         }
-        map.insert(entry.path.as_str(), &entry.content);
+        map.insert(entry.path, entry.shape);
     }
     // Resolve links as the kernel does, expanding links BEFORE handling '..'.
     // Lexically normalising first would permit a -> '.'; b -> 'a/../outside'.
+    let mut dangling = None;
     for e in entries {
-        if let Content::Symlink(target) = &e.content {
+        if let Shape::Symlink(target) = e.shape {
             let mut resolved: Vec<&str> = e
                 .path
                 .rsplit_once('/')
@@ -255,7 +297,7 @@ pub(crate) fn validate_entries(entries: &[Entry]) -> Result<(), Error> {
                         }
                         let path = resolved.join("/");
                         match map.get(path.as_str()) {
-                            Some(Content::Symlink(to)) => {
+                            Some(Shape::Symlink(to)) => {
                                 hops += 1;
                                 if hops > 40 {
                                     return Err(Error::Symlink);
@@ -265,17 +307,20 @@ pub(crate) fn validate_entries(entries: &[Entry]) -> Result<(), Error> {
                                     pending.push_front(c);
                                 }
                             }
-                            Some(Content::File(_)) if !pending.is_empty() => {
+                            Some(Shape::File(_)) if !pending.is_empty() => {
                                 return Err(Error::Symlink)
                             }
-                            _ => {}
+                            Some(_) => {}
+                            None => {
+                                dangling.get_or_insert(e.path);
+                            }
                         }
                     }
                 }
             }
         }
     }
-    Ok(())
+    Ok(dangling)
 }
 fn object(fields: &[(&str, Json)]) -> Json {
     Json::Object(

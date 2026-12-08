@@ -7,7 +7,7 @@ use alloc::{
     vec::Vec,
 };
 use spam::{
-    database::{self, Database, Record},
+    database::{self, Database, Record, Selection},
     json::{self, Json},
     package,
 };
@@ -21,24 +21,29 @@ pub(super) fn run(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(),
         &database::hex(&key),
     )
     .unwrap();
+    // Two versions of one name, so selections and version order are exercised.
+    let mut second = record.clone();
+    second.version = "1.10.0-rc.1".to_string();
     let db = Database {
         id: "g-00000000000000000000000000000000".to_string(),
-        packages: alloc::vec![record],
+        packages: alloc::vec![record, second],
+        selections: alloc::vec![Selection {
+            name: "fixture".to_string(),
+            default: "1.2.3".to_string(),
+            pinned: true,
+        }],
     };
     let base = db.encode().unwrap();
     for i in 0..count {
         let mut bytes = base.clone();
-        if i % 5 == 0 {
+        // Every fifth input is first turned into an older development format;
+        // whatever the later mutation, it must never be accepted as format 3.
+        let legacy = i % 5 == 0;
+        if legacy {
             let mut value = json::parse(&bytes).unwrap();
             if let Json::Object(ref mut root) = value {
-                root.insert("format".to_string(), Json::from_u64(1));
-                if let Some(Json::Array(records)) = root.get_mut("packages") {
-                    for record in records {
-                        if let Json::Object(fields) = record {
-                            fields.remove("with_optional");
-                        }
-                    }
-                }
+                root.insert("format".to_string(), Json::from_u64(1 + rng.below(2) as u64));
+                root.remove("selections");
             }
             bytes = json::to_string(&value).into_bytes();
         }
@@ -51,15 +56,23 @@ pub(super) fn run(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(),
             _ => {
                 let mut value = json::parse(&bytes).unwrap();
                 if let Json::Object(ref mut root) = value {
-                    let key = ["format", "id", "packages", "unknown"][rng.below(4)];
-                    let field = match rng.below(5) {
+                    let field = match rng.below(6) {
                         0 => Json::Null,
                         1 => Json::from_u64(rng.next()),
                         2 => Json::String("../../escape".to_string()),
                         3 => Json::Array(Vec::new()),
+                        4 => Json::String("1.2.3".to_string()),
                         _ => Json::String("g-00000000000000000000000000000000".to_string()),
                     };
-                    root.insert(key.to_string(), field);
+                    if rng.chance(50) {
+                        let key = ["format", "id", "packages", "selections", "unknown"][rng.below(5)];
+                        root.insert(key.to_string(), field);
+                    } else if let Some(Json::Array(list)) = root.get_mut("selections") {
+                        if let Some(Json::Object(s)) = list.first_mut() {
+                            let key = ["name", "default", "pinned", "extra"][rng.below(4)];
+                            s.insert(key.to_string(), field);
+                        }
+                    }
                 }
                 bytes = json::to_string(&value).into_bytes();
             }
@@ -68,6 +81,9 @@ pub(super) fn run(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(),
         let second = Database::parse(&bytes);
         match (first, second) {
             (Ok(a), Ok(b)) if a == b => {
+                if legacy {
+                    return Err(format!("old database format accepted {}", i));
+                }
                 *accepted += 1;
                 if Database::parse(
                     &a.encode()
@@ -113,6 +129,20 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         b"--verbose",
         b"--user",
         b"--system",
+        b"versions",
+        b"current",
+        b"use",
+        b"pin",
+        b"unpin",
+        b"fixture@1",
+        b"fixture@1.2.3",
+        b"./fixture.slpkg",
+        b"profile",
+        b"create",
+        b"work",
+        b"--yes",
+        b"../bad",
+        b".hidden",
     ];
     for i in 0..count {
         let n = 1 + rng.below(10);
@@ -132,6 +162,27 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         }
         if first.is_ok() {
             *accepted += 1;
+            // Stage 8 #8: an accepted command line never combines --user with
+            // --system, and every --profile value is a valid profile name.
+            // `--help` and `--version` end parsing early and do nothing.
+            let positional = refs
+                .iter()
+                .position(|a| *a == b"--" || *a == b"--help" || *a == b"--version")
+                .unwrap_or(refs.len());
+            let options = &refs[..positional];
+            if refs[positional..].first().is_some_and(|a| *a != b"--") {
+                continue;
+            }
+            if options.contains(&&b"--user"[..]) && options.contains(&&b"--system"[..]) {
+                return Err(format!("--user with --system accepted {}", i));
+            }
+            for pair in options.windows(2) {
+                if pair[0] == b"--profile"
+                    && !core::str::from_utf8(pair[1]).is_ok_and(spam::scope::valid_profile)
+                {
+                    return Err(format!("invalid --profile accepted {}", i));
+                }
+            }
         }
     }
     Ok(())

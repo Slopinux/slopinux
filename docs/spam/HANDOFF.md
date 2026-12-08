@@ -1,23 +1,28 @@
-# SPAM handoff — Stage 8 #6
+# SPAM handoff — Stage 8 #8
 
-Updated 2026-12-06 on `codex/spam-dependencies`, based on
-[PR #100](https://github.com/Slopinux/slopinux/pull/100), head `4855fbf`.
-Item #6 is implemented; its local validation is recorded in STATUS.md.
-PR #100's CI is green and it is ready for review; that CI predates item #6.
+Updated 2026-12-07 on `stage8-8-profiles`
+([PR #110](https://github.com/Slopinux/slopinux/pull/110), based on `main`).
+Items #6 and #7 are merged into `main` (#7 as PR #106, `bbc1175`, which this branch
+contains). Item #8 is implemented; its local targeted validation is in STATUS.md
+and the full `make check`/`make run-tests` evidence comes from the PR's CI.
+PR #100's CI is green and it is ready for review; that CI predates items #6–#8.
 This is the next-session entry point, not a second specification. The repository,
-[STATUS.md](STATUS.md), [SPAM.md](SPAM.md) and [DECISIONS.md](DECISIONS.md) remain the
+[STATUS.md](../STATUS.md), [docs/spam/README.md](README.md) and [DECISIONS.md](../DECISIONS.md) (index; SPAM decisions in [spam/DECISIONS.md](DECISIONS.md)) remain the
 sources of truth. Refresh this handoff when the next milestone changes its facts.
 
 ## Start here
 
 1. Read `AGENTS.md`, STATUS.md (top, claims, known issues and next tasks), and
-   [ROADMAP.md](ROADMAP.md) Stage 8, including all 13 owner-confirmed criteria.
-2. Read SPAM.md's implementation notes and unchanged owner specification, especially
+   [ROADMAP.md](../ROADMAP.md) Stage 8, including all 13 owner-confirmed criteria.
+2. Read docs/spam/README.md's implementation notes and unchanged owner specification, especially
    installation reasons (§3), dependency resolution (§9) and transactions (§10).
-3. Read decisions D-064–D-067, D-088, D-089, D-096 and D-097. Do not re-ask settled choices below.
+3. Read decisions D-064–D-067, D-088–D-090, D-093, D-096 (container) and D-097
+   (store and generations). Do not re-ask settled choices below.
 4. Check the actual branch, working tree, PRs and latest CI before starting. Claim
    one task in STATUS.md. PR #100's CI blocker is resolved on `4855fbf`; recheck
-   the checks if its head changes. The next implementation item is #7.
+   the checks if its head changes. The next implementation item on this chain is
+   the integration of repositories (#9 part 2) once the repository metadata library
+   PR (D-091) lands.
 
 ## Branches and review status
 
@@ -30,10 +35,12 @@ sources of truth. Refresh this handoff when the next milestone changes its facts
   only item #5. Both PRs are open and ready for review; neither is merged.
 - The owner merges protected `main`. Merge #98 first, then retarget #100 to `main`
   **before deleting its base branch**. Never rewrite pushed history; merge updates.
-- Item #6 is [PR #102](https://github.com/Slopinux/slopinux/pull/102), branch
-  `codex/spam-dependencies`, based on #100 (`codex/spam-core`), ready for review.
-  CI is pending. After #100 merges, retarget #102 to `main` before deleting
-  its base branch. Keep the existing PR stack intact.
+- Items #6 (PR #102) and #7 (PR #106) are merged into `main`.
+- Item #8 is [PR #110](https://github.com/Slopinux/slopinux/pull/110), branch
+  `stage8-8-profiles`, based on `main`. PR #121 (the build sandbox) is stacked on it.
+- Parallel branches add new modules only: repository metadata (`spam/src/repo*`,
+  D-091), the HTTP client (`spam/src/http*`, `url.rs`, `download.rs`, D-092), TLS
+  primitives in `slopcrypto/` (D-094) and a compiler in `slopcc/` (D-095).
 - Check the current head rather than assuming these recorded SHAs remain the tips.
 
 ## PR #100 CI workspace fix (D-088)
@@ -93,17 +100,22 @@ and CI evidence above predates that merge.
 | #4 | Signed native indexed `.slpkg` v1, gzip/DEFLATE, verified safe extraction | `spam/src/{package,gzip,deflate,deflate_write,extract}.rs` |
 | #5 | Real CLI, local install/update/remove, manifests, reasons/protection, queries, atomic generations | `spam/main.rs`, `spam/src/{cli,database,fs,store}.rs` |
 | #6 | Local-candidate dependency resolver, constraints/capabilities/conflicts/cycles, graph queries and autoremove | `spam/src/{resolver,install}.rs`, CLI/store |
-| #7–#14 | Not implemented | ROADMAP.md |
+| #7 | Several versions per name, alias trees (D-090 amendment), default/pin policy, `use`/`current`/`versions`/`pin`/`unpin`, `install NAME@SERIES` | `spam/src/{versions,aliases,plan,query}.rs`, database/resolver/install |
+| #8 | User/system scopes, named profiles sharing one store per scope, `profile list/create/remove`, `--profile`, `~/.local/bin` links, system bin on the login `PATH` | `spam/src/{scope,profile,links}.rs`, store/cli, `slopuser/auth.c` (`auth_login_path`) |
+| #9–#14 | Not implemented (repository/HTTP/TLS/compiler libraries on parallel branches) | ROADMAP.md |
 
-CLI commands: `install FILE --key FILE [--with FILE ...] [--with-optional]`,
-`remove NAME`, `list`, `info NAME`, `owns PATH`, `files NAME`, `verify NAME`, `check`,
-`mark-explicit NAME`, `mark-dependency NAME`, `protect NAME`, `unprotect NAME`,
-`deps NAME`, `rdeps NAME`, `graph NAME` and `autoremove`. JSON and mutation dry-run
-are implemented. Local install requires an explicitly trusted Ed25519 public key;
-all supplied candidates use it. Installed candidates retain their accepted keys.
-Current scope remains one active version per name and one default **user** profile.
-System/named scopes, version selection, repositories, rollback/history and cleanup
-are not implemented. Unsupported operations fail; there are no installation scripts.
+CLI commands: `install FILE|NAME[@SPEC] [--key FILE] [--with FILE ...] [--with-optional]`,
+`remove`, `info`, `files`, `verify`, `mark-explicit`, `mark-dependency`, `protect`,
+`unprotect`, `deps`, `rdeps`, `graph` (each NAME or NAME@SPEC), `list [NAME]`,
+`owns PATH`, `check`, `autoremove`, `versions NAME`, `current NAME`,
+`use NAME@SPEC`, `pin NAME[@SPEC]`, `unpin NAME`, `profile list`,
+`profile create NAME`, `profile remove NAME [--yes]`; every command takes
+`--user`/`--system` and `--profile NAME`. JSON and mutation dry-run are
+implemented. `--key` is required exactly when an archive (FILE or `--with`) is
+supplied; all supplied candidates use it, installed versions keep their accepted
+keys. Scopes and profiles: D-093. Repositories, rollback/history and cleanup
+are not implemented. Unsupported operations fail;
+there are no installation scripts.
 
 ## Settled architecture and invariants
 
@@ -119,11 +131,17 @@ The owner has accepted:
 - Initially reject owner-unreadable regular files and owner-unreadable/unsearchable
   directories for user-profile installation; preserve package modes (D-097).
 
-State defaults to `$HOME/.local/share/spam`, or an explicit private absolute
-`--root`. Active files are at `STATE/current/tree/`; ~/.local/bin integration is #8.
-`store/<archive SHA-256>/` holds `package.slpkg` and extracted `root/`.
-`generations/g-<32 hex digits>/` holds the complete `database.json` and `tree/`.
-`current -> generations/g-...` is the sole activation pointer. Regular active
+State is `$HOME/.local/share/spam` (user scope), `/var/lib/spam` (system scope)
+or an explicit absolute `--root`. Active files are at
+`STATE/profiles/NAME/current/tree/` (D-093; the old top-level `STATE/current` layout
+is refused with `unsupported-layout`). `store/<archive SHA-256>/` (shared by the
+scope's profiles) holds `package.slpkg` and extracted `root/`.
+`profiles/NAME/generations/g-<32 hex digits>/` holds the complete `database.json`, `tree/`
+(default versions merged) and `aliases/` (D-090 as amended 2026-12-06:
+`NAME@VERSION/` is a tree of links like `tree/` holding that version's files
+plus its dependency closure, linking into the scope's shared `store/`;
+`NAME`/`NAME@M`/`NAME@M.m` are symlinks to an exact entry).
+`profiles/NAME/current -> generations/g-...` is the profile's sole activation pointer. Regular active
 files link to the store; package symlinks keep their relative targets. SPAM does
 not mutate a published store object's contents; user changes are detected.
 
@@ -145,11 +163,13 @@ Do not break these boundaries while adding the resolver:
 - Keep no-follow walks, ownership/mode checks, bounded regular-file reads and FIFO
   refusal. Same-uid hostile concurrent mutation is outside the private-state model.
 
-Bounds and exact on-disk fields are documented in SPAM.md/D-097. The database writes
-version 2 (v1 remains readable), at most 8 MiB, 256 active packages and 4,096 manifest entries across them.
+Bounds and exact on-disk fields are documented in docs/spam/README.md/D-097/D-090. The database
+is format 3 only (formats 1/2 are refused with an explicit error, never converted),
+at most 8 MiB, 256 installed versions and 4,096 manifest entries across them;
+`name@version` fits one 255-byte path component.
 The archive bounds are 128 MiB compressed, 256 MiB unpacked and a 1 MiB index.
 
-## Item #6 contracts and next implementation: item #7
+## Item #6 contracts
 
 D-089/SPAM.md document the owner-approved metadata and local candidate policy:
 `name` or `name@CONSTRAINT`, `[package] provides = ['cap@VERSION']` and
@@ -161,11 +181,10 @@ Every supplied archive is verified, including unused candidates. There is no
 repository catalogue or implicit filesystem/network discovery.
 
 Graphs are reconstructed from the signed retained archives and each record's
-`with_optional` boolean. New databases are v2; v1 loads with optional false and is
-not rewritten by reads. Optional selection/reasons/protection survive replacement;
-new automatic packages are dependencies and only an explicit request promotes one.
-Do not silently remove old database support. Constraints must keep using
-`version.rs::VersionReq` and its pre-release rules.
+`with_optional` boolean. Optional selection/reasons/protection belong to one record
+and survive a replacement archive of the same name@version; new automatic packages
+are dependencies and only an explicit request promotes one. Constraints must keep
+using `version.rs::VersionReq` and its pre-release rules.
 
 `resolver::solve` selects a complete candidate set; `resolver::graph` reconstructs
 actual acyclic provider edges, and `Graph::closure/reachable` drive queries and
@@ -176,17 +195,66 @@ objects, then calls `Store::publish` once. Never publish once per dependency.
 Catalogue bounds: 512 entries, 4,096 aggregate metadata entries, 100,000 shared
 search/provider attempts; supplied archives total 128 MiB. Bounds fail explicitly.
 
-Next is **#7: multiple selectable versions, aliases, version selection and pinning**.
-The current record/database/store assumes one active version per package name;
-name uniqueness and the resolver's one-version constraint are deliberate #6 limits.
-Plan a compatible schema and explicit active-version model before changing these.
-Preserve complete dependency graphs, reasons/protection, signed metadata checks,
-file ownership/link validation, atomic activation and v1/v2 readability. Named/system
-profiles and ~/.local/bin integration are #8; repositories/keyrings are #9–#10.
-Extend the generated inputs and fault matrices with any changed schema/commands.
-Do not turn version selection into an untested alias or a successful no-op.
+## Item #7 contracts (D-090) and next implementation: item #8
+
+The owner's ten answers are D-090; do not re-ask them. Records are unique by
+name@version; `selections` holds one `{name, default, pinned}` per name. Pure
+policy lives in `versions.rs`: `aliases()` (series = newest SemVer member, a
+release preferred; generic versions exact only; exact text wins over a series),
+`reselect()` (explicit install selects unless pinned, dependencies never move a
+default, a removed default moves to the newest remaining release, a pinned
+version cannot be removed), `find()` (bare NAME = default; `remove` needs it
+unique). `aliases.rs` plans (`layout`: closure, merged trees validated by
+`database::merge`, links resolving inside each tree, bounds), builds and audits
+the per-generation directory; `plan.rs` holds
+remove/autoremove/reason/use/pin/unpin plans; `query.rs` the read-only outputs.
+The resolver treats installed records as fixed members and adds versions by
+identity; graph edges go to the newest matching version of a name. Every
+generation-publishing fault matrix includes the `aliases-written` checkpoint and
+one `alias-tree-written` per exact alias (D-090 amendment; matrices assert both
+counts). Two refusals of that amendment await the owner's confirmation (D-090).
+
+## Item #8 contracts (D-093)
+
+The owner's thirteen answers are D-093; do not re-ask them. `scope.rs` is pure:
+`select(uid, user, system, read_only)` (root without a flag = system, `--user`
+as root = root's own user scope, `--system` as a user only for read-only
+commands, both = usage), `valid_profile`, `Target` (state,
+profile, `bin` = `~/.local/bin` only for the user default profile without
+`--root`). `Store::open(&Target, access)` opens the root (refusing the old
+layout), takes the one scope-wide `.lock`, then `profiles/NAME`; a named profile
+must exist. `fs::Policy::{Private, Shared}` holds the per-scope modes (system:
+root, 0755/0644). `install::permitted` enforces decision 10 before staging.
+`links.rs`: pure `decide(record, current, desired, observed)` (one rule for
+created and pending names, releases and adoption), the write-ahead `links.json`
+(`links` and `pending`), `LinkSync` (plan, intent, apply, `check` report),
+`Store::link_plan` (called by cli before staging, and by publish) and
+`Store::repair_links` (`check`). `profile.rs`: list/create/remove with one
+rename each; `remove` decides under the scope lock. Every publish of the default
+user profile adds four link checkpoints. D-093 records the relayed answers to
+I–N and (a)–(h); no item #8 question is open.
+
+Next on this chain is **#9 part 2: repository integration** once the metadata
+library PR (D-091) lands: `install NAME` and `versions NAME` gain repository
+candidates and keyrings; keep D-093's per-profile independence. Where repository
+configuration lives (per scope or per profile) is not decided; ask the owner.
 
 ## Verification and workflow
+
+Item #7 local evidence (2026-12-06, arm64 Mac, test VM under TCG; the owner's rule
+is that full suites run on CI): `make -j6 all`, Clippy for the SPAM crates touched,
+`spam-unit` 3,040 checks PASS, `spam-fuzz` twelve families × 12,000 PASS,
+`spam-core` 2,485 commands PASS (new matrices: install second version 15, use 10,
+pin 10, remove one of two versions 10 checkpoints, error and SIGKILL at each),
+`run-test-spam-core` 60 checks PASS. Two isolated mutants (series selection without
+release preference; dependency stealing the default) failed unit/fuzz/core. Not
+run locally: `make check`, `make run-tests`, `make repro-check`, `make analyze`.
+
+Alias tree amendment (D-090, PR #106 review) local evidence (2026-12-06, test VM
+under TCG): fail-before on `4cf2e8e` (CLI ENOENT through `current/aliases/launch/`,
+QEMU 7 of 75 checks FAIL); after: `spam-unit` 3,113 checks, thirteen fuzz families
+× 12,000, `spam-core` 4,056 commands (4,055 as root), `run-test-spam-core` 75
+checks PASS; two isolated mutants caught. Details in STATUS.md.
 
 Item #6 local evidence (2026-12-06): `make check` PASS with 2,952 unit checks,
 nine 12,000-input fuzz families, 1,046 core commands, 186 C/12 Rust analysis,

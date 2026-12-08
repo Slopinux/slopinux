@@ -28,7 +28,10 @@ Never rely on memory of earlier sessions or other agents. The repository is the 
    for anything that affects the image or the QEMU path).
 2. Update `docs/STATUS.md`: component states, what changed, known issues, next tasks.
    Remove your claim from *In progress*.
-3. Record any non-trivial technical decision in `docs/DECISIONS.md`.
+3. Record any non-trivial technical decision: in `docs/DECISIONS.md` if it affects the whole
+   project or more than one component, otherwise in `docs/<component>/DECISIONS.md`.
+   Numbers are global; take the next free one from the index in `docs/DECISIONS.md` and any
+   open PR, and add the entry's row to that index (`make decisions-check` verifies it).
 4. Update `docs/DEPENDENCIES.md` if any tool or dependency was added or removed.
 5. Commit (see §6). Leave the tree buildable. Another agent with no context must be able
    to continue from the docs alone.
@@ -161,7 +164,9 @@ Full model in `docs/ARCHITECTURE.md` §9. The rules every agent applies:
 ## 9. Documentation map
 
 Keep the doc set small. Update the right file instead of creating new ones; add a new doc
-only when a topic outgrows its section, and link it from here.
+only when a topic outgrows its section, and link it from here. Project-wide docs live in
+`docs/`; a component's own docs live in `docs/<component>/` (reference in `README.md`,
+decisions in `DECISIONS.md`), named after its top-level source directory.
 
 | File | Contents |
 |---|---|
@@ -172,12 +177,13 @@ only when a topic outgrows its section, and link it from here.
 | `docs/ARCHITECTURE.md` | Boot flow, toolchain, ELF audit, syscall layer, SSI conventions, filesystem layout, build system, security model |
 | `docs/TESTING.md` | Test categories, how tests are run, quality gates |
 | `docs/STATUS.md` | Real state of every component, claims, known issues, next tasks |
-| `docs/DECISIONS.md` | Numbered decision records (date, problem, options, choice, why) |
+| `docs/DECISIONS.md` | Project-wide decision records (date, problem, options, choice, why) and the index of every decision number |
+| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit, sloplog, slopbox, slopsh, slopuser, slopcrypto, slopnet, spam) |
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
-| `docs/SLOPSH.md` | Slopsh language reference and per-phase implementation reports |
-| `docs/SLOPNET.md` | slopnet commands, output formats, configuration files and limits |
-| `docs/SPAM.md` | SPAM package manager: the owners' specification and the implementation notes |
-| `docs/SPAM-HANDOFF.md` | Current SPAM session handoff: PR stack, CI blocker, next-item entry points and validation workflow |
+| `docs/slopsh/README.md` | Slopsh language reference and per-phase implementation reports |
+| `docs/slopnet/README.md` | slopnet commands, output formats, configuration files and limits |
+| `docs/spam/README.md` | SPAM package manager: the owners' specification and the implementation notes |
+| `docs/spam/HANDOFF.md` | Current SPAM session handoff: PR stack, CI blocker, next-item entry points and validation workflow |
 
 These files were derived from an original project brief that is no longer kept in the
 repository; everything still relevant from it is captured here and in `docs/`.

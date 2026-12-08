@@ -15,6 +15,7 @@ pub mod args;
 pub mod ffi;
 pub mod heap;
 pub mod io;
+pub mod net;
 pub mod rt;
 
 pub use io::Errno;

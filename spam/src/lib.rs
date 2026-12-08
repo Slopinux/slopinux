@@ -27,5 +27,18 @@ pub mod database;
 pub mod store;
 pub mod cli;
 pub mod resolver;
+pub mod versions;
+pub mod aliases;
+pub mod query;
+pub mod scope;
+pub mod links;
+pub mod profile;
 
 mod install;
+mod plan;
+
+pub mod url;
+pub mod http_response;
+pub mod net;
+pub mod http;
+pub mod download;

@@ -33,6 +33,8 @@ pub const EEXIST: c_int = 17;
 pub const EAGAIN: c_int = 11;
 pub const O_RDWR: c_int = 2;
 pub const O_NONBLOCK: c_int = 0o4000;
+pub const O_ACCMODE: c_int = 0o3;
+pub const F_GETFL: c_int = 3;
 pub const S_IFMT: c_uint = 0o170000;
 pub const S_IFREG: c_uint = 0o100000;
 pub const S_IFDIR: c_uint = 0o040000;
@@ -74,6 +76,16 @@ pub struct Dirent {
 #[repr(C)]
 pub struct DIR {
     _private: [u8; 0],
+}
+
+/// `slopcrypto.h`: the streaming SHA-256 context.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Sha256Ctx {
+    pub state: [c_uint; 8],
+    pub bit_length: u64,
+    pub block: [u8; 64],
+    pub used: size_t,
 }
 
 /// `sys/reboot.h`
@@ -118,6 +130,7 @@ extern "C" {
     pub fn symlinkat(target: *const c_char, dirfd: c_int, path: *const c_char) -> c_int;
     pub fn fchmod(fd: c_int, mode: c_uint) -> c_int;
     pub fn fsync(fd: c_int) -> c_int;
+    pub fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
 
     pub fn fstat(fd: c_int, st: *mut Stat) -> c_int;
     pub fn fstatat(fd: c_int, path: *const c_char, st: *mut Stat, flags: c_int) -> c_int;
@@ -125,7 +138,10 @@ extern "C" {
     pub fn renameat(oldfd: c_int, old: *const c_char, newfd: c_int, new: *const c_char) -> c_int;
     pub fn unlinkat(fd: c_int, path: *const c_char, flags: c_int) -> c_int;
     pub fn flock(fd: c_int, operation: c_int) -> c_int;
+    pub fn getuid() -> c_uint;
+    pub fn getgid() -> c_uint;
     pub fn geteuid() -> c_uint;
+    pub fn getegid() -> c_uint;
     pub fn getcwd(buffer: *mut c_char, size: size_t) -> *mut c_char;
     pub fn getenv(name: *const c_char) -> *mut c_char;
     pub fn fdopendir(fd: c_int) -> *mut DIR;
@@ -135,6 +151,9 @@ extern "C" {
 
     // slopcrypto.h (linked only by programs using slopcrypto)
     pub fn slop_sha256(data: *const c_void, length: size_t, out: *mut u8);
+    pub fn slop_sha256_init(ctx: *mut Sha256Ctx);
+    pub fn slop_sha256_update(ctx: *mut Sha256Ctx, data: *const c_void, length: size_t);
+    pub fn slop_sha256_final(ctx: *mut Sha256Ctx, out: *mut u8);
     pub fn slop_ed25519_public_key(seed: *const u8, key: *mut u8);
     pub fn slop_ed25519_sign(
         seed: *const u8,
@@ -173,3 +192,5 @@ const _: () = assert!(core::mem::size_of::<Stat>() == 144);
 const _: () = assert!(core::mem::offset_of!(Stat, st_mode) == 24);
 const _: () = assert!(core::mem::offset_of!(Stat, st_size) == 48);
 const _: () = assert!(core::mem::offset_of!(Dirent, d_name) == 19);
+const _: () = assert!(core::mem::size_of::<Sha256Ctx>() == 112);
+const _: () = assert!(core::mem::offset_of!(Sha256Ctx, used) == 104);

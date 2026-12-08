@@ -18,6 +18,7 @@
 //!
 //! Stage 8 #4 also checks bounded gzip/DEFLATE decoding and signed/unsigned
 //! containers, including deterministic refusal and verify/rebuild invariants.
+//! Stage 8 #10 adds URLs and HTTP responses (http-fuzz.rs).
 //!
 //! Prints `spam-fuzz: PASS (...)` or the first failing input in hex; exit 0 or 1.
 
@@ -43,8 +44,18 @@ mod package_fuzz;
 mod database_fuzz;
 #[path = "resolver-fuzz.rs"]
 mod resolver_fuzz;
+#[path = "versions-fuzz.rs"]
+mod versions_fuzz;
+#[path = "scope-fuzz.rs"]
+mod scope_fuzz;
+#[path = "alias-fuzz.rs"]
+mod alias_fuzz;
 #[path = "package-fixture.rs"]
 mod package_fixture;
+#[path = "http-fixture.rs"]
+mod http_fixture;
+#[path = "http-fuzz.rs"]
+mod http_fuzz;
 
 /// xorshift64*: fast, deterministic, good enough to drive generators.
 struct Rng(u64);
@@ -97,7 +108,7 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
         return 2;
     };
     let mut rng = Rng(seed | 1);
-    let mut stats = [0usize; 9];
+    let mut stats = [0usize; 18];
     let result = fuzz_json(&mut rng, count, &mut stats[0])
         .and_then(|()| fuzz_toml(&mut rng, count, &mut stats[1]))
         .and_then(|()| fuzz_versions(&mut rng, count, &mut stats[2]))
@@ -106,12 +117,21 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
         .and_then(|()| package_fuzz::run(&mut rng, count, &mut stats[5]))
         .and_then(|()| database_fuzz::run(&mut rng, count, &mut stats[6]))
         .and_then(|()| database_fuzz::arguments(&mut rng, count, &mut stats[7]))
-        .and_then(|()| resolver_fuzz::run(&mut rng, count, &mut stats[8]));
+        .and_then(|()| resolver_fuzz::run(&mut rng, count, &mut stats[8]))
+        .and_then(|()| versions_fuzz::specs(&mut rng, count, &mut stats[9]))
+        .and_then(|()| versions_fuzz::aliases(&mut rng, count, &mut stats[10]))
+        .and_then(|()| versions_fuzz::resolver(&mut rng, count, &mut stats[11]))
+        .and_then(|()| scope_fuzz::profiles(&mut rng, count, &mut stats[12]))
+        .and_then(|()| scope_fuzz::link_plans(&mut rng, count, &mut stats[13]))
+        .and_then(|()| scope_fuzz::records(&mut rng, count, &mut stats[14]))
+        .and_then(|()| alias_fuzz::run(&mut rng, count, &mut stats[15]))
+        .and_then(|()| http_fuzz::urls(&mut rng, count, &mut stats[16]))
+        .and_then(|()| http_fuzz::responses(&mut rng, count, &mut stats[17]));
     match result {
         Ok(()) => {
             let printed = outln!(
-                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {}, resolver {})",
-                seed, count, stats[0], stats[1], stats[2], stats[3], stats[4], stats[5], stats[6], stats[7], stats[8]
+                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {}, resolver {}, name@spec {}, alias entries {}, multi-version resolver {}, profile names {}, link plans {}, link records {}, alias trees {}, url {}, http response {})",
+                seed, count, stats[0], stats[1], stats[2], stats[3], stats[4], stats[5], stats[6], stats[7], stats[8], stats[9], stats[10], stats[11], stats[12], stats[13], stats[14], stats[15], stats[16], stats[17]
             );
             i32::from(printed.is_err())
         }
