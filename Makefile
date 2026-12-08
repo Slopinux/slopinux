@@ -541,7 +541,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run analyze analyze-test mkcpio-test hostcaps-test \
+        malloc-debug malloc-debug-run analyze analyze-test mkcpio-test hostcaps-test decisions-check decisions-check-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -584,7 +584,7 @@ all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
      $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS) $(RUST_TEST_AUDIT) \
-     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest \
+     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam-http-test \
      $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-fuzz
 
 # ---------------------------------------------------------------------------
@@ -670,7 +670,7 @@ endef
 
 $(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs))
 
-# SPAM (Stage 8, docs/SPAM.md): the library crate `spam` and its test programs.
+# SPAM (Stage 8, docs/spam/README.md): the library crate `spam` and its test programs.
 SPAM_RLIB := $(LIBDIR)/libspam.rlib
 $(SPAM_RLIB): $(wildcard spam/src/*.rs) $(SLOPLIBC_RLIB)
 	@mkdir -p $(dir $@) $(RUST_DEPS)
@@ -696,6 +696,12 @@ $(eval $(call RUST_PROGRAM,spam,spam/main.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-core-fixture,tests/spam/spam-core-fixture.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-fault,tests/spam/spam-fault.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-core-selftest,tests/spam/spam-core-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-http-test,tests/spam/spam-http-test.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+
+# Stage 8 #10 (D-092): the HTTP client against a fixture server on loopback.
+.PHONY: spam-http-run
+spam-http-run: $(BUILD)/.audit-spam-http-test
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/spam-http-test.py
 
 .PHONY: spam-core-run
 spam-core-run: $(BUILD)/.audit-spam $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-fixture $(SLOPHELLO_AUDIT)
@@ -2365,6 +2371,13 @@ mkcpio-test:
 hostcaps-test:
 	@$(PYTHON) scripts/tests/hostcaps-test.py
 
+# Decision records: unique numbers and an index that matches the headings (D-122).
+decisions-check:
+	@$(PYTHON) scripts/check-decisions.py docs
+
+decisions-check-test:
+	@$(PYTHON) scripts/tests/decisions-check-test.py
+
 slopinit-test-run: $(SLOPINIT_TEST_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopinit-test.sh
 
@@ -2436,7 +2449,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
-       sloptls-test-run sloptls-fuzz-run elf-audit-test
+       spam-http-run sloptls-test-run sloptls-fuzz-run elf-audit-test decisions-check decisions-check-test
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check

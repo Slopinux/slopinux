@@ -1041,6 +1041,66 @@ never end up in a runtime image, and the ELF audit enforces that.
   directory mode tampering, and exact remove/reason checkpoint counts (10 each).
   Local results: `spam-unit` 3,041 checks, `spam-core` 2,548 commands,
   `run-test-spam-core` 64 checks.
+- Stage 8 #8 (D-093) adds `scope-cases` to `spam-unit` (scope selection by uid
+  and flags, profile names, state/profile/`~/.local/bin` paths, link planning:
+  add, remove, unchanged, foreign, tampered, repair; the link record; the
+  pre-profile layout refused as `unsupported-layout`). `spam-fuzz` has three more
+  12,000-input families: profile names and HOME-derived paths against an
+  independent rule, link planning against a set-based oracle that also applies
+  the plan to a model directory, and the link record parser; the argument family
+  gained `profile`/`--profile`/`--yes` tokens and the invariants "never `--user`
+  with `--system`" and "every accepted `--profile` value is valid".
+  `spam-core-run` runs `scripts/tests/spam-profiles-test.py` (HOME always under
+  `build/test/spam-core`): the new layout, the old layout refused with no change,
+  every `profile` subcommand and the new flags with success, usage errors and
+  failures in human and JSON output, dry runs, two profiles with different
+  versions, defaults, pins, reasons and dependency graphs (criterion 6), decision
+  8 (another profile's package never satisfies a requirement), the scope-wide
+  lock, `profile remove` with and without `--yes`, `~/.local/bin` links created,
+  relinked on a default switch, removed, foreign files refusing installs with no
+  change and never deleted, `check` repairs, and fault matrices
+  with an error and a self-SIGKILL at every checkpoint of installing into a named
+  profile (17, two `alias-tree-written`), an install adding a link (24, five), a
+  remove deleting a link (18, four), each count and its alias count asserted,
+  `profile create` (6) and `profile remove` (5). PR #110 review additions
+  (module-level functions in `spam-profiles-test.py`): a deterministic
+  remove/install interleaving (`concurrent_profile_remove`: the fault CLI's
+  `SPAM_TEST_HOLD=LABEL` holds `profile remove` at `checked` or an install at
+  `locked` while the other process runs), a first install refused with no state
+  created, released links (D-093 a), adopted links and a missing, truncated,
+  unsorted and hand-edited `links.json` (b), a symlinked, group/other-writable or
+  (as root) foreign `~/.local/bin` and a symlinked `~/.local` (c), and a matrix
+  where, after an error or SIGKILL at every link checkpoint, the user creates a
+  file with the pending name or an unrelated name (item 2). The re-review added
+  `linked_bin_shapes`: the reviewer's `bin -> sbin` shape (install links and runs
+  `~/.local/bin/mytool`, `check` clean, repairs and adopts it, removing the layout
+  package unlinks it, a foreign entry refuses a new install), `bin -> usr/bin`, a
+  chain `bin -> a -> sbin`, a link to a directory inside `bin/` (no names), a `bin/`
+  link to a file elsewhere (linked), and a link that dangles only while another
+  version is the default (unlinked by `use`, linked again); `scope-cases` checks
+  the same derivation on constructed databases, plus `bin -> .`, a file or missing
+  target for `bin`, and escaping, looping and through-a-file links refused with the
+  tree. The tests that encoded the old
+  layout use `STATE/profiles/default/...` now; `list --profile other` and
+  `--system` as a user changed deliberately from usage errors to `not-found` and
+  `permission` (exit 1). The core QEMU image also runs the system scope as root
+  (`--system` and no flag, modes of `/var/lib/spam`, decision-10 refusals including
+  a group-writable directory, a named system profile, root's own `--user` scope
+  under its `HOME`) and as uid/gid 1000 runs the system program through `login`'s
+  `PATH`, runs every read-only query against the system scope (also while root
+  holds the lock with a pending pointer, and after root installs) while every
+  change is refused, cannot write system state, installs its own copy that
+  shadows the system one in `~/.local/bin`, and changes nothing under
+  `/var/lib/spam`; setuid-root and setgid-root copies of `spam` refuse to run; a
+  `~/.local/bin` owned by another user and a `HOME` inside another user's home
+  are refused with nothing created.
+  `slopuser-auth-test` checks `auth_login_path`; `run-test-login` checks the
+  session's `PATH` (in the console initramfs alice's home belongs to uid 0, so her
+  `PATH` has no `~/.local/bin`, D-093 answer d). As uid 0 (CI's root job) every
+  host `spam` invocation must name its own `--root` or use `--user` (root's own
+  user scope under the test `HOME`, D-093 answer J; the runner fails otherwise),
+  and `spam-core` fails if `/var/lib/spam` changed (compared by lstat metadata,
+  so a non-root run beside a real, root-owned `/var/lib/spam` works).
 - The D-090 amendment (2026-12-06, PR #106 review: each exact alias is a tree of
   its version's files plus its dependency closure) adds `alias-cases` to
   `spam-unit` (closure with no dependencies, a chain, a diamond, a virtual
@@ -1067,6 +1127,66 @@ never end up in a runtime image, and the ELF audit enforces that.
   17, remove 10, reason 11, dependency install 28, autoremove 11, and in the
   versions suite 17, 12, 12 and 11. The core QEMU image runs the reviewer's shape
   as uid/gid 1000 through every alias with two versions of each package.
+  With Stage 8 #8 (D-093) the alias suite runs twice, in the `default` profile and
+  in a named profile (`STATE/profiles/NAME/...`, the same counts: 22, 18, 13, 12);
+  as uid 0 its explicit `--root` follows the system rules, so the exact alias
+  directories are checked as 0755. The profiles suite checks that a retired
+  profile keeps its alias trees. In QEMU root installs the reviewer's shape into
+  the system scope: the exact alias directories are root-owned 0755 and link into
+  `/var/lib/spam/store/`, and uid 1000 runs `bin/launch` through every alias and
+  runs `verify`, `versions` and `check --system` read-only with nothing changed.
+
+- Stage 8 #10 part 1 (D-092, HTTP client library). `spam-unit` adds URL parsing and
+  RFC 3986 joins, exact request bytes, the response parser over valid and malformed
+  inputs (each with its `ParseError`, parsed whole and byte by byte with identical
+  results), the head/field/interim/chunk-line/trailer bounds at and one past each
+  limit, and `Content-Range`. `spam-fuzz` adds two 12,000-input families: URLs
+  (round trip, no injected CR/LF/space in the request) and HTTP responses (whole,
+  bytewise and randomly split inputs must agree; unmutated generated responses must
+  yield exactly the framed body; oversized heads end in `HeadTooLarge`).
+  `make spam-http-run` (part of `make check`) runs the audited `spam-http-test`
+  program against `tests/spam/httpfixture.py`, a Python standard-library server on
+  127.0.0.1 with scripted responses: plain, chunked and close-delimited downloads,
+  the size bound exactly and one byte over (nothing kept), wrong `Content-Length`,
+  truncated chunked bodies, malformed chunks, oversized headers, `Content-Length`
+  with `chunked`, stalled/silent/dripping servers (idle and total limits), 5 and 6
+  redirects in all `Location` forms, loops, `https://` and missing `Location`, 404
+  and 500 then a second mirror, all mirrors failing, resume after a cut connection
+  on the next mirror (206), resume of a partial file, a 200 answer to `Range`, a
+  bad `Content-Range`, 416 for complete and too-long files, 8 downloads 3 at a time
+  and 3 one at a time (the server's observed peak must equal the limit), a hosts-file
+  name with its `Host` field, invalid concurrency, and no descriptor left open after
+  any run. It needs only loopback, no root and no network; time limits are 0.5–2 s.
+  Report in `build/reports/spam-http-*.txt`. Isolated mutants that ignore the size
+  bound or accept `Content-Length` with `chunked` make it (and `spam-unit`) fail.
+  After PR #111's review it also covers: jobs with a known size and SHA-256 (correct
+  plain and chunked files; a wrong prefix resumed by an honest mirror, caught and
+  refetched from zero by a third; a wrong file under `Content-Length: size+1`; a
+  wrong complete file answered with `416`; a wrong file outright; every mirror
+  wrong, ending with an empty sink; a verified `200` restart; a write-only sink
+  refused); a server flooding 1-byte chunks (the total limit fires); a lookup
+  against a silent nameserver (bounded by the total limit); an unsafe hosts file (one
+  final local error); the progress event after a rollback; close-delimited,
+  chunked, over-long and wrong-total 206 answers and `bytes N-L/*`;
+  `Content-Encoding`; a 206 without `Range`; `Range` carried over a redirect; a
+  redirect to another port; a connect time-out and the per-address share (a
+  listener with a full accept queue on 127.0.0.3); an IPv6 literal on `::1`;
+  concurrency 16; 16 and 17 mirrors; 4,097 jobs; a shared and a non-regular sink;
+  the descriptor count during a run. A case the machine cannot provide (no `::1`, or
+  SYNs to a full accept queue not dropped) prints a SKIP line with the reason. It
+  also passes as root (CI's `make check (root)`). A hang of the test program ends
+  as a failure line after 60 s. The `spam-unit` and `spam-fuzz` runners allow
+  180 s and 300 s; the scripts give the emulated timings these are derived from.
+  After the maintainer's review of PR #111: `spam-unit` checks `Content-Range`
+  values at the 64-bit edges (`bytes N-18446744073709551615/*` refused, ...614
+  accepted); the HTTP response fuzz family puts edge values (0, 1, 2^63-1, 2^63,
+  2^64-2, 2^64-1, 2^64, 20+ digits, long leading zeros; the same in hex for chunk
+  sizes) into `Content-Length`, chunk sizes and a generated `Content-Range`, which
+  it checks against a 128-bit oracle; the loopback suite sends those ranges,
+  `Content-Length: 18446744073709551615` and maximal chunk sizes through the real
+  downloader (which must end the attempt with an error, not abort), and refuses
+  two jobs writing one file through one path opened twice, a hard link, a `dup`,
+  and a first and third job, leaving every file's old content untouched.
 
 ## Continuous integration
 

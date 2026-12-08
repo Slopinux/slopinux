@@ -1,5 +1,5 @@
 //! Package versions and version constraints (SPAM specification §5 and §9; the
-//! rules are in docs/SPAM.md).
+//! rules are in docs/spam/README.md).
 //!
 //! A version is either a Semantic Version 2.0.0 (`1.2.3`, `1.0.0-rc.1+build.5`) or,
 //! for software that does not follow SemVer, a *generic* version (`2024.1`, `9.6p1`,

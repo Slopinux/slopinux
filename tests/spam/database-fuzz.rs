@@ -137,6 +137,12 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         b"fixture@1",
         b"fixture@1.2.3",
         b"./fixture.slpkg",
+        b"profile",
+        b"create",
+        b"work",
+        b"--yes",
+        b"../bad",
+        b".hidden",
     ];
     for i in 0..count {
         let n = 1 + rng.below(10);
@@ -156,6 +162,27 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         }
         if first.is_ok() {
             *accepted += 1;
+            // Stage 8 #8: an accepted command line never combines --user with
+            // --system, and every --profile value is a valid profile name.
+            // `--help` and `--version` end parsing early and do nothing.
+            let positional = refs
+                .iter()
+                .position(|a| *a == b"--" || *a == b"--help" || *a == b"--version")
+                .unwrap_or(refs.len());
+            let options = &refs[..positional];
+            if refs[positional..].first().is_some_and(|a| *a != b"--") {
+                continue;
+            }
+            if options.contains(&&b"--user"[..]) && options.contains(&&b"--system"[..]) {
+                return Err(format!("--user with --system accepted {}", i));
+            }
+            for pair in options.windows(2) {
+                if pair[0] == b"--profile"
+                    && !core::str::from_utf8(pair[1]).is_ok_and(spam::scope::valid_profile)
+                {
+                    return Err(format!("invalid --profile accepted {}", i));
+                }
+            }
         }
     }
     Ok(())
