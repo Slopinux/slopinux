@@ -6,7 +6,7 @@
 //! package file is ever copied into an alias tree.
 use crate::{
     database::{self, Clash, Database, Tree},
-    fs::{self, Error, Fd, Result},
+    fs::{self, Error, Fd, Policy, Result},
     resolver::Graph,
     store::{self, Hook},
     versions::{self, Link},
@@ -174,9 +174,11 @@ pub fn target(link: &Link, state: &str) -> String {
 
 /// Fill a new, empty aliases directory and sync it: one synced tree per exact
 /// alias (checkpoint `alias-tree-written` after each), then the partial links.
-pub fn build(dir: &Fd, layout: &Layout, state: &str, hook: Hook) -> Result<()> {
+/// Each exact alias directory gets the scope's directory mode (D-093: 0700 in a
+/// user scope, 0755 in the system scope); entries below it keep package modes.
+pub fn build(dir: &Fd, layout: &Layout, state: &str, policy: Policy, hook: Hook) -> Result<()> {
     for (alias, tree) in &layout.trees {
-        let root = dir.mkdir(alias)?;
+        let root = dir.mkdir_mode(alias, policy.dir_mode())?;
         store::build_tree(&root, &tree.files, state)?;
         hook("alias-tree-written")?;
     }
@@ -186,10 +188,11 @@ pub fn build(dir: &Fd, layout: &Layout, state: &str, hook: Hook) -> Result<()> {
     dir.sync()
 }
 
-/// Check one partial entry: a symlink owned by the caller with exactly the expected text.
-pub fn check_entry(dir: &Fd, alias: &str, link: &str) -> Result<()> {
+/// Check one partial entry: a symlink owned by the scope's owner (D-093: the
+/// caller, or root in the system scope) with exactly the expected text.
+pub fn check_entry(dir: &Fd, alias: &str, link: &str, policy: Policy) -> Result<()> {
     let st = fs::lstat(dir, alias).map_err(|_| Error::Dirty(format!("aliases/{}", alias)))?;
-    if st.st_uid != fs::uid()
+    if st.st_uid != policy.owner()
         || st.st_mode & ffi::S_IFMT != ffi::S_IFLNK
         || dir.readlink(alias)? != link
     {
@@ -198,13 +201,14 @@ pub fn check_entry(dir: &Fd, alias: &str, link: &str) -> Result<()> {
     Ok(())
 }
 
-/// Open an exact alias directory: a real directory owned by the caller, mode 0700.
-pub fn open_tree(dir: &Fd, alias: &str) -> Result<Fd> {
+/// Open an exact alias directory: a real directory owned by the scope's owner
+/// with the scope's directory mode (0700 user, 0755 system).
+pub fn open_tree(dir: &Fd, alias: &str, policy: Policy) -> Result<Fd> {
     let dirty = || Error::Dirty(format!("aliases/{}", alias));
     let st = fs::lstat(dir, alias).map_err(|_| dirty())?;
-    if st.st_uid != fs::uid()
+    if st.st_uid != policy.owner()
         || st.st_mode & ffi::S_IFMT != ffi::S_IFDIR
-        || st.st_mode & 0o7777 != 0o700
+        || st.st_mode & 0o7777 != policy.dir_mode()
     {
         return Err(dirty());
     }
@@ -221,16 +225,16 @@ pub fn inside(alias: &str, e: Error) -> Error {
 
 /// Check one exact alias tree completely, as the active tree is checked: every
 /// entry present with the right type, link text, mode and owner, nothing extra.
-pub fn audit_tree(dir: &Fd, alias: &str, tree: &Alias, state: &str) -> Result<()> {
-    let root = open_tree(dir, alias)?;
-    store::audit_profile(&root, "", &tree.files, state).map_err(|e| inside(alias, e))
+pub fn audit_tree(dir: &Fd, alias: &str, tree: &Alias, state: &str, policy: Policy) -> Result<()> {
+    let root = open_tree(dir, alias, policy)?;
+    store::audit_profile(&root, "", &tree.files, state, policy.owner()).map_err(|e| inside(alias, e))
 }
 
 /// The directory must hold exactly the expected entries: a missing, modified or
 /// unmanaged entry at any depth is reported like a dirty active tree.
-pub fn audit(dir: &Fd, layout: &Layout, state: &str) -> Result<()> {
+pub fn audit(dir: &Fd, layout: &Layout, state: &str, policy: Policy) -> Result<()> {
     let st = dir.stat()?;
-    if st.st_uid != fs::uid() || st.st_mode & 0o7777 != 0o700 {
+    if st.st_uid != policy.owner() || st.st_mode & 0o7777 != policy.dir_mode() {
         return Err(Error::Dirty("aliases".to_string()));
     }
     let mut expected: Vec<&String> = layout.trees.keys().chain(layout.links.keys()).collect();
@@ -242,10 +246,10 @@ pub fn audit(dir: &Fd, layout: &Layout, state: &str) -> Result<()> {
         ));
     }
     for (alias, tree) in &layout.trees {
-        audit_tree(dir, alias, tree, state)?;
+        audit_tree(dir, alias, tree, state, policy)?;
     }
     for (alias, exact) in &layout.links {
-        check_entry(dir, alias, exact)?;
+        check_entry(dir, alias, exact, policy)?;
     }
     Ok(())
 }

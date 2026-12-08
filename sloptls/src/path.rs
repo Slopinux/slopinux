@@ -23,7 +23,7 @@
 //! all in the path. The path, counting its anchor, has at most [`MAX_CHAIN`]
 //! certificates (O-12).
 //!
-//! **Validation**, in the order of RFC 5280 section 6.1 (the table in docs/SLOPTLS.md
+//! **Validation**, in the order of RFC 5280 section 6.1 (the table in docs/sloptls/README.md
 //! lists every step and what is done with it). The anchor is checked first, while the
 //! path is built ([`check_anchor`]), then each certificate from the one the anchor
 //! issued down to the server's. The current time

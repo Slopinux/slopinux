@@ -2,7 +2,10 @@
 BUILD-confined spam-core runner. Each exact alias is a tree of links holding the
 version's files plus its dependency closure, so relative links between packages
 work through every alias (PR #106 review finding); refusals, tampering at several
-depths inside alias trees, and the fault matrices of the new checkpoints.
+depths inside alias trees, and the fault matrices of the new checkpoints. Stage 8 #8
+(D-093): the trees live in a profile's generation (`STATE/profiles/NAME/...`) and
+link into the scope's shared store; `test` runs once in `default` and once in a
+named profile. As uid 0 an explicit --root follows the system rules (0755).
 """
 import hashlib
 import json
@@ -11,14 +14,29 @@ import shutil
 import subprocess
 
 
-def test(c):
-    run, value, package, key = c["run"], c["value"], c["package"], c["key"]
+def test(c, name="default"):
+    package, key = c["package"], c["key"]
     state, env, fault, snapshot, scratch = c["state"], c["env"], c["fault"], c["snapshot"], c["scratch"]
-    aliases = state / "current/aliases"
+    named = [] if name == "default" else ["--profile", name]
+    prof = state / "profiles" / name
+    aliases = prof / "current/aliases"
+    # Exact alias directories have the scope's directory mode (D-093).
+    tree_mode = 0o755 if c["ROOT"] else 0o700
 
-    def reset():
+    def run(*args, **kw):
+        return c["run"](*args, *named, **kw)
+
+    def value(*args, **kw):
+        return c["value"](*args, *named, **kw)
+
+    def wipe():
         if state.exists():
             shutil.rmtree(state)
+
+    def reset():
+        wipe()
+        if named:
+            c["run"]("profile", "create", name)
 
     def install(p, *candidates, **kw):
         args = ["install", p, "--key", key]
@@ -55,7 +73,7 @@ def test(c):
     # depends on engine, which provides lib/engine.
     reset()
     install(launch1, engine1)
-    assert runs(state / "current/tree/bin/launch")
+    assert runs(prof / "current/tree/bin/launch")
     for alias in ["launch", "launch@1", "launch@1.0", "launch@1.0.0"]:
         assert runs(aliases / alias / "bin/launch"), alias
         assert resolves(aliases / alias / "bin/launch", engine1), alias
@@ -64,7 +82,7 @@ def test(c):
     assert os.readlink(aliases / "launch@1.0.0/bin/launch") == "../lib/engine"
     assert sorted(os.listdir(aliases / "engine@1.0.0")) == ["lib"]  # no reverse dependencies
     assert value("check")["ok"] and value("verify", "launch@1.0.0")["ok"]
-    assert value("files", "launch") == [f"{state}/current/tree/bin", f"{state}/current/tree/bin/launch"]
+    assert value("files", "launch") == [f"{prof}/current/tree/bin", f"{prof}/current/tree/bin/launch"]
 
     # Two versions of launch: the non-default one works through its alias.
     install(launch2)
@@ -73,10 +91,10 @@ def test(c):
     value("use", "launch@2")
     for alias in ["launch@1.0.0", "launch@1", "launch@2.0.0", "launch"]:
         assert runs(aliases / alias / "bin/launch"), alias
-    assert value("files", "launch@1") == [f"{state}/current/aliases/launch@1.0.0/bin",
-                                          f"{state}/current/aliases/launch@1.0.0/bin/launch"]
+    assert value("files", "launch@1") == [f"{prof}/current/aliases/launch@1.0.0/bin",
+                                          f"{prof}/current/aliases/launch@1.0.0/bin/launch"]
     shown = value("versions", "launch")["aliases"]
-    assert all(a["path"] == f"{state}/current/aliases/{a['alias']}" for a in shown)
+    assert all(a["path"] == f"{prof}/current/aliases/{a['alias']}" for a in shown)
 
     # Two versions of engine: each launch version reaches the engine version its
     # dependency edge names, default or not.
@@ -93,7 +111,7 @@ def test(c):
         assert runs(aliases / alias / "bin/launch"), alias
         assert resolves(aliases / alias / "bin/launch", archive), alias
     # The active tree merges default versions only (engine 1.0.0 here).
-    assert resolves(state / "current/tree/bin/launch", engine1)
+    assert resolves(prof / "current/tree/bin/launch", engine1)
     for spec in ["launch@1.0.0", "launch@2.0.0", "engine@1.0.0", "engine@2.0.0"]:
         assert value("verify", spec)["ok"], spec
     value("remove", "launch@1.0.0")
@@ -138,7 +156,7 @@ def test(c):
     shutil.copytree(state, backup, symlinks=True)
 
     def restore():
-        reset()
+        wipe()
         shutil.copytree(backup, state, symlinks=True)
 
     tree = aliases / "launch@1.0.0"
@@ -157,7 +175,7 @@ def test(c):
         ("changed file link", lambda: replace_link(tree / "lib/engine", f"{state}/store/{digest(launch1)}/root/bin/launch")),
         ("changed partial link", lambda: replace_link(aliases / "launch@1", "launch@2.0.0")),
         ("exact tree as link", lambda: (shutil.rmtree(tree), tree.symlink_to(f"{state}/store/{digest(launch1)}/root"))),
-        ("changed tree mode", lambda: tree.chmod(0o755)),
+        ("changed tree mode", lambda: tree.chmod(0o700 if tree_mode == 0o755 else 0o755)),
         ("changed directory mode", lambda: (tree / "lib").chmod(0o700)),
         ("changed nested mode", lambda: (aliases / "engine@1.0.0/lib").chmod(0o750)),
     ]
@@ -183,7 +201,7 @@ def test(c):
     optional = package("launch", "3.0.0", path="bin/launch", target="../lib/engine", optional="engine")
     value("install", optional, "--with", engine1, "--with-optional", "--key", key)
     assert runs(aliases / "launch@3.0.0/bin/launch") and value("check")["ok"]
-    db_path = state / os.readlink(state / "current") / "database.json"
+    db_path = prof / os.readlink(prof / "current") / "database.json"
     data = json.loads(db_path.read_text())
     for record in data["packages"]:
         if record["name"] == "launch":
@@ -210,7 +228,7 @@ def test(c):
         assert observe() == new_state, (label, observe())
         for number in range(1, len(steps) + 1):
             for killed in [False, True]:
-                reset()
+                wipe()
                 shutil.copytree(base, state, symlinks=True)
                 injected = dict(env, SPAM_TEST_STEP=str(number), SPAM_TEST_KILL="1" if killed else "0")
                 run(*args, executable=fault, status=-9 if killed else 1, environment=injected)
@@ -220,7 +238,7 @@ def test(c):
                     run(*args)
                 assert observe() == new_state and value("check")["ok"]
                 assert runs(aliases / "launch@1.0.0/bin/launch")
-        c["matrix"].append(f"{label}: {len(steps)} checkpoints ({trees} alias trees), error and SIGKILL at each")
+        c["matrix"].append(f"{label} ({name}): {len(steps)} checkpoints ({trees} alias trees), error and SIGKILL at each")
 
     def launched():
         return (tuple(r["version"] for r in value("list", "launch")), value("current", "launch")["version"])
@@ -239,7 +257,7 @@ def test(c):
             assert [r["name"] for r in value("list")] in [[], ["engine", "launch"]], (number, killed)
             install(launch1, engine1)
             assert runs(aliases / "launch@1.0.0/bin/launch") and value("check")["ok"]
-    c["matrix"].append(f"alias: install with a dependency: {len(steps)} checkpoints (2 alias trees), error and SIGKILL at each")
+    c["matrix"].append(f"alias: install with a dependency ({name}): {len(steps)} checkpoints (2 alias trees), error and SIGKILL at each")
     matrix("alias: install a second version", ["install", launch2, "--key", key],
            lambda: install(launch1, engine1), launched,
            (("1.0.0",), "1.0.0"), (("1.0.0", "2.0.0"), "2.0.0"), 18, 3)
@@ -251,5 +269,6 @@ def test(c):
            (("1.0.0", "2.0.0"), "2.0.0"), (("1.0.0", "2.0.0"), "1.0.0"), 13, 3)
     matrix("alias: remove one of two versions", ["remove", "launch@2.0.0"], both, launched,
            (("1.0.0", "2.0.0"), "2.0.0"), (("1.0.0",), "1.0.0"), 12, 2)
+    assert (aliases / "launch@1.0.0").stat().st_mode & 0o7777 == tree_mode
     reset()
-    print("spam-core: alias trees integration PASS", flush=True)
+    print(f"spam-core: alias trees integration PASS (profile {name})", flush=True)

@@ -16,14 +16,15 @@ decision that the owners accepted. Change the specification only on the owners' 
 
 ## Implementation notes
 
-**State:** work items #1–#7 are implemented: Rust/crypto foundations, parsers,
+**State:** work items #1–#8 are implemented: Rust/crypto foundations, parsers,
 signed `.slpkg` packages, the local CLI with atomic generations, dependency
-resolution/graph queries/autoremove (D-089), and several installed versions with
-automatic aliases, `use`/`current`/`versions` and pinning (D-090). The current
-scope is the default user profile with signed local candidates; named/system
-profiles and repositories remain #8–#10. See STATUS.md for validation evidence;
-it predates the merge of `main` (2026-12-06), which brings `run-tests` to 22 QEMU
-suites, and CI verifies the merged tree.
+resolution/graph queries/autoremove (D-089), several installed versions with
+automatic aliases, `use`/`current`/`versions` and pinning (D-090), and user and
+system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
+Candidates are signed local archives; repositories remain #9–#10. See STATUS.md
+for validation evidence;
+the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
+verifies the merged tree.
 
 ### Fixed by decisions
 
@@ -122,32 +123,38 @@ revocation and rotation are future work item #9.
 
 The default state is `$HOME/.local/share/spam`; `--root /absolute/private/state`
 selects another independent state directory. Normal commands support `--user`,
-`--profile default`, `--json`, `--verbose`, and `--yes` (commands are noninteractive).
+`--system`, `--profile NAME`, `--json`, `--verbose`, and `--yes` (commands are
+noninteractive); scopes and profiles are described in "Scopes and profiles" below.
 `--dry-run` previews mutations without creating state or publishing a generation.
-Other profiles/system scope are not implemented yet; they are refused explicitly.
 State paths must be absolute UTF-8 without `.`/`..` components. State/managed
 folders must belong to the caller and have no group/other permission bits.
 Ancestors must belong to root or the caller and not allow group/other writes,
 except root-owned sticky directories. The owner is responsible for same-uid
 concurrent changes. `HOME` is required unless an explicit root is supplied.
 
-The initial layout is:
+The layout of #5–#7 had `current` and `generations/` directly in `STATE`. Since #8
+(D-093) they belong to a profile, and that older layout is refused (see "Scopes and
+profiles"); `STATE/current/...` below and in the #6/#7 sections means
+`STATE/profiles/NAME/current/...`:
 
 ```text
 STATE/
 ├── .lock
-├── current -> generations/g-<32 hex digits>
-├── store/<archive SHA-256>/
+├── store/<archive SHA-256>/          shared by the scope's profiles
 │   ├── package.slpkg
 │   └── root/                     extracted package contents
-└── generations/g-<32 hex digits>/
-    ├── database.json
-    └── tree/                     merged directories and file/symlink entries
+└── profiles/NAME/
+    ├── current -> generations/g-<32 hex digits>
+    └── generations/g-<32 hex digits>/
+        ├── database.json
+        ├── tree/                 merged directories and file/symlink entries
+        └── aliases/              (#7)
 ```
 
-Run installed programs through `STATE/current/tree/bin/PROGRAM` (or its packaged
-relative location). Install/remove print the active tree root. Stable ~/.local/bin
-integration and named/system profiles arrive with #8; core does not alter them.
+Run installed programs through `~/.local/bin/PROGRAM` (user scope, default
+profile), the login `PATH` (system scope), or
+`STATE/profiles/NAME/current/tree/bin/PROGRAM`. Install/remove print the active
+tree root.
 Regular active file links refer to the matching package-store path. Directories
 can be shared only when their permissions agree; other file conflicts are refused.
 Package symlinks keep their original relative targets, and the complete merged
@@ -210,7 +217,7 @@ the CLI as uid/gid 1000. Test-only fixture/signing keys and the fault CLI are ne
 trusted or selected by production. Host test helpers must be run through their
 runners; never use the default user root when testing installation on the host.
 
-Current continuation notes and PR/CI status are in [SPAM-HANDOFF.md](SPAM-HANDOFF.md).
+Current continuation notes and PR/CI status are in [docs/spam/HANDOFF.md](HANDOFF.md).
 
 ### Dependencies and graph commands (Stage 8 #6, D-089)
 
@@ -412,8 +419,222 @@ any link validation and before staging; exceeding them gives error code
 trees exceed 65,536 entries in one generation`. The measurement behind the
 generation bound is in D-090. Every retained generation keeps its alias trees
 (old generations are kept until cleanup, #12).
-Generic versions have no series aliases. Repository versions in `versions`,
-named/system profiles and `~/.local/bin` integration are later items (#8, #9).
+Generic versions have no series aliases. Repository versions in `versions` are
+a later item (#9). Since #8 every path above is per profile
+(`STATE/profiles/NAME/current/aliases/`, D-093) and the limits apply per profile.
+
+### Scopes and profiles (Stage 8 #8, D-093)
+
+The owner's answers of 2026-12-06 are recorded in D-093. Examples:
+
+```sh
+spam install ./tool.slpkg --key ./publisher.pub         # ordinary user: user scope
+~/.local/bin/tool                                        # linked by spam
+spam install --system ./tool.slpkg --key ./publisher.pub # as root (root's default)
+spam profile create work
+spam install ./tool-1.slpkg --key ./publisher.pub --profile work
+spam list --profile work
+spam profile list
+spam profile remove work --yes
+```
+
+**Scopes.** An ordinary user without a flag uses the **user scope**,
+`$HOME/.local/share/spam` (private: 0700 directories, 0600 files, owned by the
+user, D-097/D-088 rules). Root without a flag uses the **system scope**,
+`/var/lib/spam` (root-owned, directories exactly 0755, files 0644, `.lock` 0600;
+missing ancestors are created 0755 and every component of `/var/lib/spam` must be
+searchable by everyone; an explicit `--root` is exempt). `--user` and `--system` select explicitly; both together are a usage
+error (exit 2). An ordinary user may run read-only queries against the system
+scope (answer I, below); every change to it (`install`, `remove`, reason, version
+and `profile create|remove` commands, also with `--dry-run`) is error
+`permission` (exit 1). `--user` as root is root's own user scope under root's
+`HOME` (answer J), with every user-scope rule (a `HOME` of `/` is refused).
+`spam` never escalates and is never setuid: before it looks at any argument or
+environment variable it refuses to run, exit 1, when the real and effective user
+or group ids differ. Scopes are independent: a requirement is satisfied only
+inside the selected profile, never by another scope or profile, and nothing
+modifies another profile. Profile names are case-sensitive (`Default` and
+`default` are different profiles; answer e).
+`--root DIR` selects an independent state directory with the same layout under
+the selected scope's permission rules; it never links into `~/.local/bin`, also
+when DIR happens to be the default user state (answers M and f). It is meant for
+tests and alternative states; using it on the default user state leaves that
+state's links unchanged until the next ordinary mutation or `check`.
+
+**Read-only system queries (answer I).** `list`, `info`, `files`, `owns`,
+`versions`, `current`, `deps`, `rdeps`, `graph`, `verify`, `check` and `profile
+list` with `--system` work for an ordinary user. Such a query never writes or
+creates anything and does not take the scope lock (`.lock` is root's, 0600): it
+reads the profile's `current` pointer once and answers from that generation,
+whose files are never changed after publication (generations are only added, and
+nothing is deleted before cleanup #12). So a query while root mutates gives the
+state before or after root's commit, never a mixture, and is never `busy`. State
+must still be root-owned with the system modes. `check` by an ordinary user
+audits that generation but repairs nothing: its JSON has `"read_only": true` and
+`"pending_pointer"` (true when root's operation is running or was interrupted);
+the human output says that nothing was repaired. Root's own queries keep taking
+the lock (`busy` while another root command runs).
+
+**Layout** (both scopes):
+
+```text
+STATE/
+├── .lock                            one lock for the whole scope
+├── store/<archive SHA-256>/         shared by all profiles of the scope
+└── profiles/
+    ├── default/                     always exists (created on first install)
+    │   ├── current -> generations/g-HEX
+    │   ├── generations/g-HEX/{database.json,tree/,aliases/}  aliases/NAME@VERSION/ is a link tree
+    │   └── links.json               user scope only: ~/.local/bin record
+    ├── NAME/                        spam profile create NAME
+    ├── .create-HEX/                 an interrupted profile create (ignored)
+    └── .removed-NAME-HEX/           a removed profile, retained until cleanup (#12)
+```
+
+A state directory with `current`, `current.next` or `generations` at its top is
+the pre-profile layout of #5–#7: every command refuses it with error code
+`unsupported-layout` (exit 1) and the message "unsupported state layout: …
+neither reads nor migrates it (move the state directory away and reinstall)".
+Nothing is created or changed.
+
+**Profiles.** Each profile has its own database, default versions, pins,
+per-record reasons, dependency graph, `tree/` and `aliases/`; one store object
+serves every profile that installed that archive. Store objects are never
+modified after publication and are reused by digest after an audit. Every command
+takes `--profile NAME` (default `default`). Names are 1–64 ASCII letters, digits,
+`.`, `_`, `-`, starting with a letter or digit; an invalid name is a usage error.
+A named profile must be created first (otherwise `not-found`, nothing created).
+
+- `profile list` (no `--profile`): every profile with `name`, `packages`,
+  `active` (true only for `default`) and `path` (its `current/tree`).
+- `profile create NAME [--dry-run]`: stages `profiles/.create-HEX/` with
+  `generations/` and renames it to `NAME` (one commit point); `default` or an
+  existing name is error `exists`.
+- `profile remove NAME [--yes] [--dry-run]`: refuses `default` (`invalid`),
+  audits the profile like every mutation (`modified` when dirty), needs `--yes`
+  while it has packages (`confirm`), and renames it to
+  `profiles/.removed-NAME-HEX/` (one commit point). No data is deleted.
+- Output: `ok`, `changed`, `dry_run`, `would_change`, `plan`
+  (`create-profile`/`remove-profile` with `name` and `packages`), `path`,
+  `profile`, `scope`. Transaction output of other mutations also has `profile`
+  and `scope`; the active path is `STATE/profiles/NAME/current/tree`.
+
+`default` is always the active profile; there is no command to switch it. Only
+`default` is integrated: in the user scope through `~/.local/bin`, in the system
+scope through `PATH`. `spam env` (#12) will build on named profiles.
+
+**Executables.** User scope, default profile, default state only: for every NAME
+for which a lookup of `current/tree/bin/NAME` ends at a regular file of the merged
+tree, SPAM keeps
+`~/.local/bin/NAME -> STATE/profiles/default/current/tree/bin/NAME`. The lookup
+follows the merged tree's validated links at every component, as the kernel
+does, using the manifests only: `bin -> sbin`, `bin -> usr/bin` or a chain such
+as `bin -> a`, `a -> sbin` give the regular files of the directory reached, and a
+`bin/` entry linking to a file elsewhere is a name. Directories, links that
+resolve to a directory (and everything below either) and links that dangle in the
+active tree are not names (PR #110 re-review; before, every literal non-directory
+manifest entry `bin/NAME` was a name and a symlinked `bin` gave none). The whole
+lookup of `~/.local/bin/NAME` must stay within the kernel's 40 symbolic links: it
+follows the generated link, `current`, every link of the merged tree on the path
+`bin/NAME` (counted together) and the tree's link of the file into the store, so
+the tree may add at most 37; a longer lookup is not a name. The link
+text goes through `current`, so a generation switch changes what it runs without
+relinking; only added and removed names are linked or unlinked. SPAM's record is
+`profiles/default/links.json`:
+`{"directory": "/home/u/.local/bin", "format": 1, "links": [...], "pending": [...]}`
+(sorted names; `links` are names whose link SPAM created or adopted, `pending`
+names it is about to link; at most 4,096 names in both together and 1 MiB). An
+entry is **SPAM's link** only when it is a symlink owned by the user whose text is
+byte for byte the text above for that name. One rule (answers a and b, review
+item 2) decides every name; nothing that is not SPAM's link is ever created over,
+changed or removed:
+
+- A name the operation **newly** wants (the resulting generation provides it and
+  the active one does not) that another entry occupies refuses that operation with
+  `conflict` (decision 4), before anything is staged or written — on a first
+  install too, when no state exists yet and none is created.
+- A recorded or pending name occupied by another entry is **released**: dropped
+  from the record, the entry left alone, and the operation continues. Plans show
+  `{"action": "release", "name", "path", "reason"}` with reason `replaced` (SPAM
+  had created that link) or `occupied` (an interrupted operation had only intended
+  to create it). Unrelated operations are never refused because of it.
+- SPAM's exact link for a name the resulting generation provides that is not
+  recorded (for example after `links.json` was lost) is **adopted**: plan action
+  `adopt`, `check` reports `adopt NAME`. Nothing else is adopted (another owner,
+  another text, or a name the generation does not provide).
+- A missing link for a wanted name is created (`link`); SPAM's link for a name no
+  longer wanted is removed (`unlink`). A released name that becomes free is linked
+  again by the next operation or `check`.
+- `~/.local/bin` is created 0700 when missing. When it (or a directory above it)
+  is a symbolic link or not a directory, is not owned by the user, is writable by
+  group or others, or cannot be examined, SPAM never creates or removes links in
+  it (answer c): only an operation that changes the names the default profile
+  provides is refused (error `invalid`, a message naming the directory and the
+  reason); every other operation proceeds with a `links-skipped` plan entry, and
+  `check` passes with a warning.
+- A `links.json` SPAM cannot read back (truncated, hand-edited out of order, a
+  symlink, another directory) refuses every default-profile mutation with error
+  `invalid` naming the file and saying to run `spam check`; `check` rebuilds it
+  (`rebuild links.json (reason)`) by adopting SPAM's exact links. A missing record
+  counts as empty. A record that would exceed the limits is refused at planning
+  time (error `invalid`, "too many executables for ~/.local/bin"), so SPAM never
+  writes a record it would refuse to read.
+
+The links are a second, non-atomic step after the pointer rename. The record is
+written ahead: before the rename it holds SPAM's current links in `links` and the
+names about to be linked in `pending` (checkpoint `links-intent`); after it SPAM
+removes stale links (`links-removed`), adds new ones (`links-added`) and records
+exactly the linked names with an empty `pending` (`links-recorded`). A pending
+name is SPAM's only if the generation that wanted it is active and the entry is
+exactly SPAM's link; otherwise it is dropped (never removed), so an interruption
+followed by the user creating a file of that name is released, not misreported
+as a changed link. A failure after the rename is error `links-incomplete`
+(exit 1). `spam check` (for the owner of the scope it takes the lock and may
+write, answer h) and the next mutation finish the links from the record; `check`
+reports `repaired` (`rebuild …`, `remove NAME`, `add NAME`, `adopt NAME`),
+`released` (`name`, `path`, `reason`), `occupied` (paths of wanted names another
+entry holds, not linked) and `warnings`; the human output adds a line for each.
+
+System scope: the system `default` profile's `current/tree/bin` is on every login
+session's `PATH` (`login`: `$HOME/.local/bin`, then
+`/var/lib/spam/profiles/default/current/tree/bin`, then `/bin`), so it switches
+atomically with the generation. `login` leaves the first entry out when the home
+is `/` or is not a directory owned by the account (a no-follow stat at login; a
+missing home counts as not owned; answer d). Services started by slopinit keep
+`PATH=/bin`.
+
+**Permissions.** User scope: D-097 (owner-readable files, owner-readable and
+searchable directories). System scope (decision 10): files readable by everyone
+(0444), directories readable and searchable by everyone (0555), and no group- or
+other-writable entry, checked at install time before staging. An extracted
+system store root is set to 0755.
+
+**Locking.** One nonblocking scope-wide lock: while any `spam` holds it, every
+other command on any profile of that scope gets `busy`. Two profiles are never
+changed concurrently, so the shared store needs no separate lock.
+
+**Alias trees in profiles.** Each profile generation has its own `aliases/`
+(D-090 amendment): an exact alias `NAME@VERSION/` is a tree of links whose file
+links point into the scope's shared `STATE/store/`, the same form as `tree/`. In
+the system scope the exact alias directories are root-owned 0755 like every
+other system directory; the packages' own directories inside keep their modes
+(decision 10 already refuses group/other-writable or not world-readable ones).
+An ordinary user's read-only system queries (`check`, `verify`, `versions`, and
+running a program through `current/aliases/...`) read and validate the trees
+without the lock. `~/.local/bin` links always go through `current/tree/bin`.
+
+**Checkpoints.** Generation publishing has one `alias-tree-written` per exact
+alias of the new generation (D-090 amendment), e.g. 17 for installing a second
+package into a profile with one; the default user profile adds `links-intent`
+before `pointer-created` and `links-removed`, `links-added`, `links-recorded`
+after `commit-synced` (the core suite's link matrices: 24 with five exact
+aliases, 18 with four). `profile create`: `locked`,
+`profile-staged`, `profile-prepared`, `before-commit`, `committed`,
+`commit-synced` (6); `profile remove`: `locked`, `checked`, `before-commit`,
+`committed`, `commit-synced` (5). `profile remove` takes the scope lock before it
+looks at the profile and decides everything under it (exists, database, audit,
+package count, `--yes`), so a concurrent install into a profile that looked empty
+either gets `busy` or makes the removal need `--yes` (PR #110 review).
 
 ### Development workflow
 
@@ -443,6 +664,151 @@ version. The experimental Rust-rewrite branch is not accepted; only its build/au
 pieces were taken in #75. The competing C sloppkg PR #78 is closed without merging;
 #4 did not reuse its implementation. Non-blocking follow-up #81 is recorded in
 STATUS.md; #79, #80 and #82 were fixed on `main`.
+
+### HTTP client (Stage 8 #10 part 1, D-092)
+
+A library only (`spam/src/{url,http_response,net,http,download}.rs`); no `spam`
+command uses it yet. Owner decisions (D-092): at most **5 redirects** per request;
+mirrors tried **in the configured order**; parallel downloads **in one process** on
+non-blocking sockets with a validated concurrency (1–16; the product default is 5,
+as in pacman, applied by the integration PR); a mirror whose content is wrong
+**fails** and the next one starts from zero. Trust never comes from the transport:
+signed metadata gives the expected size and SHA-256, and the library checks them.
+
+**Jobs.** `download::Job { urls, sink, content, resume }`. `Content::Known { size,
+sha256 }` is what every package and every file a snapshot lists uses: the sink
+(open read-write) never exceeds `size`, and success is reported only after the
+whole file has exactly that size and SHA-256. Every sink must be a regular file
+(pipes, devices and sockets are refused), and no two jobs may write the same file:
+the same descriptor, or descriptors with the same device and inode (the path opened
+twice, a hard link, a `dup`), refuse the whole run with `invalid` before any sink is
+truncated. `Content::Bounded { max_size }` is
+for a file nobody can know beforehand (TUF-style timestamp metadata): only the
+bound is enforced and the caller verifies the content.
+
+**Supported subset.** `http://host[:port]/path?query` URLs (DNS names, dotted IPv4,
+bracketed IPv6; an empty port means 80; no user information; RFC 3986 characters
+and `%HH` escapes; dot segments removed; a fragment is checked and dropped);
+`https://` fails with "HTTPS is not supported yet", every other scheme with
+"unsupported URL scheme". `GET` with `Host`, `User-Agent: spam`, `Accept-Encoding:
+identity`, `Range: bytes=N-` when resuming and `Connection: close`; one connection
+per request. Responses: HTTP/1.x status lines, `Content-Length` (leading zeros
+allowed), a single `Transfer-Encoding: chunked` (empty list elements ignored;
+extensions and trailers checked and ignored), close-delimited bodies, no body for
+1xx/204/304, interim 1xx responses skipped.
+
+**Limits and time-outs.** Head 16 KiB, 64 fields, 4 interim responses, chunk-size
+line 1 KiB, trailer 4 KiB and 16 fields, URL 4 KiB. Per attempt on a mirror
+(monotonic clock): connect limit for the lookup and all addresses (each address
+gets an equal share of what is left), idle limit for any period without a byte
+sent or received, total limit for the attempt including redirects and lookups;
+each 1 ms–24 h, defaults 15 s / 30 s / 1 h (`http::Limits::DEFAULT`). The total
+limit is checked on every event, so even a server that never stops sending cannot
+outlive it. **There is no overall limit per download** (owner): a job takes at
+most mirrors × total limit plus the time to hash the file, and a run of J jobs
+with concurrency C at most ⌈J/C⌉ times that. The resolver's 64 KiB buffer is
+allocated once on the heap. Lookups and hashing a finished file are synchronous
+and pause the other transfers while they run (a lookup at most for the smaller of
+the connect and the total time left).
+
+**Redirects.** 301, 302, 303, 307, 308 with exactly one `Location`, resolved per
+RFC 3986 §5.2 (absolute, `//host`, `/path`, relative and `?query` forms). A target
+already visited in the chain is `redirect-loop`; the 6th redirect is
+`too-many-redirects`; `https://` is `https-unsupported` and fails only that
+mirror. `Range` is carried to the target. **A redirect may lead to any host and
+port, including loopback (`127.0.0.1`, `::1`) and private addresses** (owner):
+a mirror can make SPAM send a plain `GET` with the fixed headers to a service on
+the user's machine or network. Nothing but the request line, `Host` and the fixed
+fields is sent, and what comes back is verified like any download; the
+integration should still keep this in mind (for example when reporting errors).
+
+**What success means.** The sink never exceeds the size bound. A `Content-Length`
+body succeeds only when complete; a chunked body only after its last chunk; a 206
+only when it reaches the end its `Content-Range` names; a body without a stated
+length ends when the server closes (owner) and could be short. For
+`Content::Known` every success is then checked against the size and SHA-256 of
+what is actually in the sink, including bytes kept from an earlier mirror and the
+`416` and `200` paths below, so a short or mixed file is never reported as
+success. For `Content::Bounded` that check is the caller's.
+
+**Resume.** `resume` keeps the sink's content (unless it is longer than the size
+bound) and asks for the rest with `Range`. A 206 must carry exactly one
+`Content-Range: bytes N-LAST/COMPLETE` starting at N and reaching the end, with a
+matching length and `LAST + 1` representable in 64 bits (so `LAST` below
+18446744073709551615); a 200 restarts the file from zero; a 416 `bytes */N` with N equal
+to the sink's length completes the download without data (then verified); any
+other 416 fetches the whole file once more. No `If-Range`.
+
+**Mirrors and what the sink keeps.** Each job lists 1–16 URLs (`Url::child` joins
+a mirror base URL and a relative path). Failures that belong to a mirror move to
+the next one: lookup, connect, time-outs, HTTP status, malformed response,
+redirect errors, size bound, range errors, content coding, and a wrong file
+(`mismatch`). Local failures end the job at once: sink I/O, descriptor or memory
+exhaustion, `poll`/clock errors, an unusable hosts file or resolv.conf, invalid
+arguments. After a failed attempt the sink holds: nothing after a `mismatch` (the
+next mirror starts from zero); the received prefix after a cut (I/O error, idle or
+total time-out, the server closing early, also a close-delimited 206 that stops
+short), which the next mirror resumes; its content unchanged after a sink error;
+otherwise its length before the attempt. The observer gets that length in a
+`Progress` event. If `run` itself fails (`poll` or the clock) the running sinks
+keep what they had, within their bounds and never reported complete. A failure
+lists every attempt's mirror and error.
+
+**Progress.** `download::run` reports `Attempt`, `Redirect`, `Progress { done,
+total }` (bytes in the sink, total once known; also after a failed attempt),
+`MirrorFailed` and `Finished` events; it renders nothing.
+
+**Errors** (`http::Error`, stable `code()` names):
+
+| Code | Meaning | Next mirror? |
+|---|---|---|
+| `bad-url` / `https-unsupported` | invalid mirror URL or redirect target; HTTPS | yes |
+| `resolve` | the name did not resolve (`slop_resolve` status) | yes |
+| `connect` / `connect-timeout` | every address failed or the connect limit passed | yes |
+| `io` | `send`/`recv` failed (e.g. reset) | yes, partial kept |
+| `idle-timeout` / `total-timeout` | idle or total limit | yes, partial kept |
+| `protocol` | malformed response or early close (a `ParseError`) | yes; partial kept only for `Truncated` |
+| `status` | any other status (404, 500, a 416 not handled above, …) | yes |
+| `missing-location` / `too-many-redirects` / `redirect-loop` | redirect errors | yes |
+| `too-large` | the file would exceed the size bound | yes |
+| `bad-content-range` / `unexpected-partial` / `length-mismatch` | range errors | yes |
+| `content-coding` | a `Content-Encoding` other than identity | yes |
+| `mismatch` | the finished file has the wrong size or SHA-256 | yes, from zero |
+| `sink` / `local` / `invalid` | local failure or invalid arguments | no |
+
+`ParseError` distinguishes: no response, truncated, head too large, too many fields
+or interim responses, bare CR/LF, bad status line, unsupported version, bad status
+code, 101, obs-fold, missing colon, bad field name, whitespace before a colon, bad
+field value, bad or duplicate `Content-Length`, `Content-Length` with
+`Transfer-Encoding`, unsupported transfer coding, `Transfer-Encoding` in HTTP/1.0,
+bad chunk size, chunk line too long, bad chunk extension, bad chunk end, trailer
+too large.
+
+**Numbers from the network.** Every length, chunk size and `Content-Range` value
+is parsed with an overflow check and every value derived from one (range end and
+length, the sink length plus received bytes, deadlines) uses checked or saturating
+arithmetic; a number that does not fit ends that attempt with an error, never an
+abort (the program is built with `panic = "abort"` and overflow checks).
+
+**Deliberately not implemented or stricter than the RFCs:** HTTPS (#13), proxies,
+cookies, authentication, content codings, keep-alive/pooling, pipelining, HTTP/2,
+conditional requests and `If-Range`, retries on the same mirror, IDNs, IPv6 zone
+identifiers; host names with a trailing dot (`a.example.`) are refused; lines
+ending in a bare LF are refused (RFC 9112 §2.2 allows accepting them); duplicate
+`Content-Length` fields are refused even when equal (RFC 9110 §8.6 allows
+accepting them).
+
+**Still to do in the integration PR:** use the client for HTTP repositories and
+`spam install` (passing size and SHA-256 from signed metadata), apply the
+concurrency default of 5, choose cache/`.part` paths, render progress, and add the
+QEMU end-to-end test of criterion 7 (HTTP repository served by the test host).
+
+**Tests.** `spam-unit` (URLs, joins, request bytes, the response parser whole and
+byte by byte, every `ParseError`, `Content-Range`, error classes); `spam-fuzz` URL
+and HTTP response families (12,000 inputs each, results independent of how the
+input is split, an oracle for unmutated generated responses); `make spam-http-run`
+drives `spam-http-test` against the loopback fixture server
+`tests/spam/httpfixture.py` (TESTING.md lists the cases).
 
 ### Package format version 1 (Stage 8 #4, D-096)
 
