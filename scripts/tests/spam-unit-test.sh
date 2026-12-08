@@ -16,7 +16,10 @@ BIN=$BUILD/bin/spam-unit
 # Hang guard, not a performance budget. Derived from measurement (TESTING.md, Stage 8
 # #9): 3,301 checks took 98 s under QEMU TCG in the documented local test VM with other
 # VMs sharing the CPU (the 3,229 checks before took 71 s there, already above the old
-# 60 s); 300 s is about three times that. SPAM_UNIT_HOST_TIMEOUT overrides it.
+# 60 s); 300 s is about three times that. On main the suite without the repository
+# cases took 52 s for 3,355 checks in the D-070 test VM (2026-12-06) under a 180 s
+# limit; 300 s covers both sets of cases together. A native host needs a few
+# seconds. SPAM_UNIT_HOST_TIMEOUT overrides it.
 LIMIT=${SPAM_UNIT_HOST_TIMEOUT:-300}
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs

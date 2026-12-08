@@ -1,4 +1,4 @@
-//! Signature envelopes of repository metadata files (D-091, docs/SPAM.md).
+//! Signature envelopes of repository metadata files (D-091, docs/spam/README.md).
 //!
 //! A metadata file is the JSON object `{"signatures":[...],"signed":"DOCUMENT"}` with
 //! exactly these two fields. `signed` is the document's text as a JSON string; the

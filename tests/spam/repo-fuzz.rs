@@ -1167,7 +1167,7 @@ fn arch_candidate(rng: &mut Rng, base: &Target) -> Vec<Target> {
 
 const ARCH_POOL: [&str; 4] = ["x86_64", "aarch64", "any", "riscv64"];
 
-/// The architecture rule written from its text (D-091, SPAM.md), pairwise: for one
+/// The architecture rule written from its text (D-091, docs/spam/README.md), pairwise: for one
 /// name and version of equal precedence, architecture sets are disjoint and `any`
 /// overlaps everything; within an entry no architecture twice and `any` only alone.
 fn arch_rule(packages: &[Target]) -> bool {

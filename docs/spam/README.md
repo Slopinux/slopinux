@@ -1152,6 +1152,151 @@ pieces were taken in #75. The competing C sloppkg PR #78 is closed without mergi
 #4 did not reuse its implementation. Non-blocking follow-up #81 is recorded in
 STATUS.md; #79, #80 and #82 were fixed on `main`.
 
+### HTTP client (Stage 8 #10 part 1, D-092)
+
+A library only (`spam/src/{url,http_response,net,http,download}.rs`); no `spam`
+command uses it yet. Owner decisions (D-092): at most **5 redirects** per request;
+mirrors tried **in the configured order**; parallel downloads **in one process** on
+non-blocking sockets with a validated concurrency (1–16; the product default is 5,
+as in pacman, applied by the integration PR); a mirror whose content is wrong
+**fails** and the next one starts from zero. Trust never comes from the transport:
+signed metadata gives the expected size and SHA-256, and the library checks them.
+
+**Jobs.** `download::Job { urls, sink, content, resume }`. `Content::Known { size,
+sha256 }` is what every package and every file a snapshot lists uses: the sink
+(open read-write) never exceeds `size`, and success is reported only after the
+whole file has exactly that size and SHA-256. Every sink must be a regular file
+(pipes, devices and sockets are refused), and no two jobs may write the same file:
+the same descriptor, or descriptors with the same device and inode (the path opened
+twice, a hard link, a `dup`), refuse the whole run with `invalid` before any sink is
+truncated. `Content::Bounded { max_size }` is
+for a file nobody can know beforehand (TUF-style timestamp metadata): only the
+bound is enforced and the caller verifies the content.
+
+**Supported subset.** `http://host[:port]/path?query` URLs (DNS names, dotted IPv4,
+bracketed IPv6; an empty port means 80; no user information; RFC 3986 characters
+and `%HH` escapes; dot segments removed; a fragment is checked and dropped);
+`https://` fails with "HTTPS is not supported yet", every other scheme with
+"unsupported URL scheme". `GET` with `Host`, `User-Agent: spam`, `Accept-Encoding:
+identity`, `Range: bytes=N-` when resuming and `Connection: close`; one connection
+per request. Responses: HTTP/1.x status lines, `Content-Length` (leading zeros
+allowed), a single `Transfer-Encoding: chunked` (empty list elements ignored;
+extensions and trailers checked and ignored), close-delimited bodies, no body for
+1xx/204/304, interim 1xx responses skipped.
+
+**Limits and time-outs.** Head 16 KiB, 64 fields, 4 interim responses, chunk-size
+line 1 KiB, trailer 4 KiB and 16 fields, URL 4 KiB. Per attempt on a mirror
+(monotonic clock): connect limit for the lookup and all addresses (each address
+gets an equal share of what is left), idle limit for any period without a byte
+sent or received, total limit for the attempt including redirects and lookups;
+each 1 ms–24 h, defaults 15 s / 30 s / 1 h (`http::Limits::DEFAULT`). The total
+limit is checked on every event, so even a server that never stops sending cannot
+outlive it. **There is no overall limit per download** (owner): a job takes at
+most mirrors × total limit plus the time to hash the file, and a run of J jobs
+with concurrency C at most ⌈J/C⌉ times that. The resolver's 64 KiB buffer is
+allocated once on the heap. Lookups and hashing a finished file are synchronous
+and pause the other transfers while they run (a lookup at most for the smaller of
+the connect and the total time left).
+
+**Redirects.** 301, 302, 303, 307, 308 with exactly one `Location`, resolved per
+RFC 3986 §5.2 (absolute, `//host`, `/path`, relative and `?query` forms). A target
+already visited in the chain is `redirect-loop`; the 6th redirect is
+`too-many-redirects`; `https://` is `https-unsupported` and fails only that
+mirror. `Range` is carried to the target. **A redirect may lead to any host and
+port, including loopback (`127.0.0.1`, `::1`) and private addresses** (owner):
+a mirror can make SPAM send a plain `GET` with the fixed headers to a service on
+the user's machine or network. Nothing but the request line, `Host` and the fixed
+fields is sent, and what comes back is verified like any download; the
+integration should still keep this in mind (for example when reporting errors).
+
+**What success means.** The sink never exceeds the size bound. A `Content-Length`
+body succeeds only when complete; a chunked body only after its last chunk; a 206
+only when it reaches the end its `Content-Range` names; a body without a stated
+length ends when the server closes (owner) and could be short. For
+`Content::Known` every success is then checked against the size and SHA-256 of
+what is actually in the sink, including bytes kept from an earlier mirror and the
+`416` and `200` paths below, so a short or mixed file is never reported as
+success. For `Content::Bounded` that check is the caller's.
+
+**Resume.** `resume` keeps the sink's content (unless it is longer than the size
+bound) and asks for the rest with `Range`. A 206 must carry exactly one
+`Content-Range: bytes N-LAST/COMPLETE` starting at N and reaching the end, with a
+matching length and `LAST + 1` representable in 64 bits (so `LAST` below
+18446744073709551615); a 200 restarts the file from zero; a 416 `bytes */N` with N equal
+to the sink's length completes the download without data (then verified); any
+other 416 fetches the whole file once more. No `If-Range`.
+
+**Mirrors and what the sink keeps.** Each job lists 1–16 URLs (`Url::child` joins
+a mirror base URL and a relative path). Failures that belong to a mirror move to
+the next one: lookup, connect, time-outs, HTTP status, malformed response,
+redirect errors, size bound, range errors, content coding, and a wrong file
+(`mismatch`). Local failures end the job at once: sink I/O, descriptor or memory
+exhaustion, `poll`/clock errors, an unusable hosts file or resolv.conf, invalid
+arguments. After a failed attempt the sink holds: nothing after a `mismatch` (the
+next mirror starts from zero); the received prefix after a cut (I/O error, idle or
+total time-out, the server closing early, also a close-delimited 206 that stops
+short), which the next mirror resumes; its content unchanged after a sink error;
+otherwise its length before the attempt. The observer gets that length in a
+`Progress` event. If `run` itself fails (`poll` or the clock) the running sinks
+keep what they had, within their bounds and never reported complete. A failure
+lists every attempt's mirror and error.
+
+**Progress.** `download::run` reports `Attempt`, `Redirect`, `Progress { done,
+total }` (bytes in the sink, total once known; also after a failed attempt),
+`MirrorFailed` and `Finished` events; it renders nothing.
+
+**Errors** (`http::Error`, stable `code()` names):
+
+| Code | Meaning | Next mirror? |
+|---|---|---|
+| `bad-url` / `https-unsupported` | invalid mirror URL or redirect target; HTTPS | yes |
+| `resolve` | the name did not resolve (`slop_resolve` status) | yes |
+| `connect` / `connect-timeout` | every address failed or the connect limit passed | yes |
+| `io` | `send`/`recv` failed (e.g. reset) | yes, partial kept |
+| `idle-timeout` / `total-timeout` | idle or total limit | yes, partial kept |
+| `protocol` | malformed response or early close (a `ParseError`) | yes; partial kept only for `Truncated` |
+| `status` | any other status (404, 500, a 416 not handled above, …) | yes |
+| `missing-location` / `too-many-redirects` / `redirect-loop` | redirect errors | yes |
+| `too-large` | the file would exceed the size bound | yes |
+| `bad-content-range` / `unexpected-partial` / `length-mismatch` | range errors | yes |
+| `content-coding` | a `Content-Encoding` other than identity | yes |
+| `mismatch` | the finished file has the wrong size or SHA-256 | yes, from zero |
+| `sink` / `local` / `invalid` | local failure or invalid arguments | no |
+
+`ParseError` distinguishes: no response, truncated, head too large, too many fields
+or interim responses, bare CR/LF, bad status line, unsupported version, bad status
+code, 101, obs-fold, missing colon, bad field name, whitespace before a colon, bad
+field value, bad or duplicate `Content-Length`, `Content-Length` with
+`Transfer-Encoding`, unsupported transfer coding, `Transfer-Encoding` in HTTP/1.0,
+bad chunk size, chunk line too long, bad chunk extension, bad chunk end, trailer
+too large.
+
+**Numbers from the network.** Every length, chunk size and `Content-Range` value
+is parsed with an overflow check and every value derived from one (range end and
+length, the sink length plus received bytes, deadlines) uses checked or saturating
+arithmetic; a number that does not fit ends that attempt with an error, never an
+abort (the program is built with `panic = "abort"` and overflow checks).
+
+**Deliberately not implemented or stricter than the RFCs:** HTTPS (#13), proxies,
+cookies, authentication, content codings, keep-alive/pooling, pipelining, HTTP/2,
+conditional requests and `If-Range`, retries on the same mirror, IDNs, IPv6 zone
+identifiers; host names with a trailing dot (`a.example.`) are refused; lines
+ending in a bare LF are refused (RFC 9112 §2.2 allows accepting them); duplicate
+`Content-Length` fields are refused even when equal (RFC 9110 §8.6 allows
+accepting them).
+
+**Still to do in the integration PR:** use the client for HTTP repositories and
+`spam install` (passing size and SHA-256 from signed metadata), apply the
+concurrency default of 5, choose cache/`.part` paths, render progress, and add the
+QEMU end-to-end test of criterion 7 (HTTP repository served by the test host).
+
+**Tests.** `spam-unit` (URLs, joins, request bytes, the response parser whole and
+byte by byte, every `ParseError`, `Content-Range`, error classes); `spam-fuzz` URL
+and HTTP response families (12,000 inputs each, results independent of how the
+input is split, an oracle for unmutated generated responses); `make spam-http-run`
+drives `spam-http-test` against the loopback fixture server
+`tests/spam/httpfixture.py` (TESTING.md lists the cases).
+
 ### Package format version 1 (Stage 8 #4, D-096)
 
 The owner chose a native indexed container with each regular file compressed
