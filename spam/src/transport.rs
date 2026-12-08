@@ -18,7 +18,7 @@
 //!   available without the socket, or [`Input::End`] after the server's close_notify.
 //!   A transport that ended without close_notify, and every TLS failure, come back as
 //!   [`StreamError::Tls`] after the data authenticated before it (the client's three
-//!   outcomes, docs/SLOPTLS.md §10.3); what that means for the response is the HTTP
+//!   outcomes, docs/sloptls/README.md §10.3); what that means for the response is the HTTP
 //!   layer's single decision (`http::judge_tls_end`).
 //! - A readable socket that yields no plaintext (handshake records, tickets, a partial
 //!   record) gives [`Input::Wait`]; `poll` wakes the caller again only when more bytes

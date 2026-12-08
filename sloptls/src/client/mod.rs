@@ -28,7 +28,7 @@
 //! before Connected  -- close() --> Failed (user_canceled and close_notify queued)
 //! ```
 //!
-//! Limits and the open questions behind them are in `docs/SLOPTLS.md` and D-117.
+//! Limits and the open questions behind them are in `docs/sloptls/README.md` and D-117.
 
 use alloc::rc::Rc;
 use alloc::vec::Vec;

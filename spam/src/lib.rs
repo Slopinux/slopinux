@@ -1,4 +1,4 @@
-//! SPAM, the Slop PAcker Manager (docs/SPAM.md): the library behind the `spam`
+//! SPAM, the Slop PAcker Manager (docs/spam/README.md): the library behind the `spam`
 //! command. Stage 8 #3 adds the parsers every later part needs: the TOML subset for
 //! files people write, JSON for generated metadata, and versions with constraints.
 //!
@@ -30,6 +30,9 @@ pub mod resolver;
 pub mod versions;
 pub mod aliases;
 pub mod query;
+pub mod scope;
+pub mod links;
+pub mod profile;
 
 mod install;
 mod plan;

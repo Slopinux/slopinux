@@ -572,3 +572,50 @@ const char *auth_tty_label(char *buffer, size_t size)
     (void)snprintf(buffer, size, "%s", name);
     return buffer;
 }
+
+int auth_login_path(const char *home, uid_t uid, char *out, size_t size)
+{
+    char directory[4096];
+    struct stat st;
+    size_t length = 0;
+    size_t i;
+    int usable;
+    int written;
+
+    usable = home != NULL && home[0] == '/';
+    if (usable) {
+        length = strlen(home);
+        for (i = 0; i < length; i++) {
+            unsigned char c = (unsigned char)home[i];
+
+            if (c == ':' || c < 0x20 || c == 0x7f)
+                usable = 0;
+        }
+        while (length > 0 && home[length - 1] == '/')
+            length--;
+        /* The root directory is nobody's home for PATH purposes. */
+        if (length == 0 || length >= sizeof directory)
+            usable = 0;
+    }
+    if (usable) {
+        /* Only a real directory (not followed) that the account owns; without
+         * the trailing slashes, which would make the stat follow a link. */
+        memcpy(directory, home, length);
+        directory[length] = '\0';
+        if (fstatat(AT_FDCWD, directory, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+            !S_ISDIR(st.st_mode) || st.st_uid != uid)
+            usable = 0;
+    }
+    if (usable)
+        written = snprintf(out, size, "%.*s/.local/bin:%s:/bin", (int)length, home,
+                           AUTH_SYSTEM_BIN);
+    else
+        written = snprintf(out, size, "%s:/bin", AUTH_SYSTEM_BIN);
+    if (written < 0 || (size_t)written >= size) {
+        if (size > 0)
+            out[0] = '\0';
+        errno = E2BIG;
+        return -1;
+    }
+    return 0;
+}

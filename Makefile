@@ -541,7 +541,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run analyze analyze-test mkcpio-test hostcaps-test \
+        malloc-debug malloc-debug-run analyze analyze-test mkcpio-test hostcaps-test decisions-check decisions-check-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -671,7 +671,7 @@ endef
 
 $(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs))
 
-# SPAM (Stage 8, docs/SPAM.md): the library crate `spam` and its test programs.
+# SPAM (Stage 8, docs/spam/README.md): the library crate `spam` and its test programs.
 SPAM_RLIB := $(LIBDIR)/libspam.rlib
 # sloptls's rule is below; spam's rlib depends on it, so the name is set here.
 SLOPTLS_RLIB := $(LIBDIR)/libsloptls.rlib
@@ -2447,6 +2447,13 @@ mkcpio-test:
 hostcaps-test:
 	@$(PYTHON) scripts/tests/hostcaps-test.py
 
+# Decision records: unique numbers and an index that matches the headings (D-122).
+decisions-check:
+	@$(PYTHON) scripts/check-decisions.py docs
+
+decisions-check-test:
+	@$(PYTHON) scripts/tests/decisions-check-test.py
+
 slopinit-test-run: $(SLOPINIT_TEST_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopinit-test.sh
 
@@ -2518,7 +2525,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
-       spam-http-run spam-https-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test
+       spam-http-run spam-https-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test decisions-check decisions-check-test
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check

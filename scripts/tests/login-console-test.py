@@ -253,6 +253,12 @@ def run(make):
         check("login sets HOME/USER/LOGNAME/SHELL/TERM/PWD",
               console.wait_for(b"/home/alice|alice|alice|/bin/slopsh|linux|"
                                b"/home/alice\r\n"))
+        # D-093 decision 11 and owner answer (d): ~/.local/bin only for a home the
+        # account owns. Every entry of this initramfs belongs to uid 0 (mkcpio.py),
+        # so alice's home is root's and PATH is the system SPAM profile, then /bin.
+        console.type(b"printf '%s\\n' \"$PATH\"\n")
+        check("login leaves ~/.local/bin out of PATH for a home alice does not own",
+              console.wait_for(b"\r\n/var/lib/spam/profiles/default/current/tree/bin:/bin\r\n"))
         console.type(b"id\n")
         check("id resolves alice through /etc/passwd",
               console.wait_for(b"uid=1000(alice) gid=1000(alice)"))

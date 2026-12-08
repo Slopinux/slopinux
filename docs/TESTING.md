@@ -507,7 +507,7 @@ never end up in a runtime image, and the ELF audit enforces that.
     text, the anchor key position, otherName contents, the size limit of ignored
     certificates, the error choice of D, the unreported oversized block and the
     equivalent mutant, which `sloptls-test` covers except the last.
-- sloptls TLS 1.3 client (Stage 8 #13 part 4, D-117; SLOPTLS.md §10 has the RFC 8446
+- sloptls TLS 1.3 client (Stage 8 #13 part 4, D-117; docs/sloptls/README.md §10 has the RFC 8446
   conformance table naming the check for each requirement):
   - `sloptls-test` (and `sloptls-test-ubsan`, production library) also runs
     `tls-unit-cases.rs`: the codec; the key schedule and record layer against RFC 8448
@@ -538,7 +538,7 @@ never end up in a runtime image, and the ELF audit enforces that.
     positions of `receive_eof`, all giving the same data, final read result, closure,
     error and `delivered()`; the review's `[data][close_notify]` case; data readable
     after a local failure; `close()` in seven handshake states; `alert_sent` truthful);
-    `tls-limit-cases.rs` (each limit of SLOPTLS.md §10.4 at its value and one past:
+    `tls-limit-cases.rs` (each limit of docs/sloptls/README.md §10.4 at its value and one past:
     32/33 KeyUpdates in a row, with empty records between, three runs separated by data;
     16/17 tickets and the review's 32,000 tickets; 64/65 empty records; Certificate
     messages of 524,332 and 524,333 bytes; a 2^14-byte plaintext record; inner
@@ -678,7 +678,7 @@ never end up in a runtime image, and the ELF audit enforces that.
     plaintext is copied, which `Protection::grew_with_plaintext` observes in the test
     build independently of the allocator; after a forced failure,
     `Protection::fail_next_seal`, the output is as before and the record's span is
-    zero). What this cannot show is in SLOPTLS.md §10.9. The loopback has a 13th
+    zero). What this cannot show is in docs/sloptls/README.md §10.9. The loopback has a 13th
     scenario: an anchor file whose first block is not a certificate gives a WARNING
     naming line 1 and the connection still succeeds.
 - No QEMU suite for sloptls: it makes no system calls besides memory, so the host run
@@ -1217,6 +1217,66 @@ never end up in a runtime image, and the ELF audit enforces that.
   directory mode tampering, and exact remove/reason checkpoint counts (10 each).
   Local results: `spam-unit` 3,041 checks, `spam-core` 2,548 commands,
   `run-test-spam-core` 64 checks.
+- Stage 8 #8 (D-093) adds `scope-cases` to `spam-unit` (scope selection by uid
+  and flags, profile names, state/profile/`~/.local/bin` paths, link planning:
+  add, remove, unchanged, foreign, tampered, repair; the link record; the
+  pre-profile layout refused as `unsupported-layout`). `spam-fuzz` has three more
+  12,000-input families: profile names and HOME-derived paths against an
+  independent rule, link planning against a set-based oracle that also applies
+  the plan to a model directory, and the link record parser; the argument family
+  gained `profile`/`--profile`/`--yes` tokens and the invariants "never `--user`
+  with `--system`" and "every accepted `--profile` value is valid".
+  `spam-core-run` runs `scripts/tests/spam-profiles-test.py` (HOME always under
+  `build/test/spam-core`): the new layout, the old layout refused with no change,
+  every `profile` subcommand and the new flags with success, usage errors and
+  failures in human and JSON output, dry runs, two profiles with different
+  versions, defaults, pins, reasons and dependency graphs (criterion 6), decision
+  8 (another profile's package never satisfies a requirement), the scope-wide
+  lock, `profile remove` with and without `--yes`, `~/.local/bin` links created,
+  relinked on a default switch, removed, foreign files refusing installs with no
+  change and never deleted, `check` repairs, and fault matrices
+  with an error and a self-SIGKILL at every checkpoint of installing into a named
+  profile (17, two `alias-tree-written`), an install adding a link (24, five), a
+  remove deleting a link (18, four), each count and its alias count asserted,
+  `profile create` (6) and `profile remove` (5). PR #110 review additions
+  (module-level functions in `spam-profiles-test.py`): a deterministic
+  remove/install interleaving (`concurrent_profile_remove`: the fault CLI's
+  `SPAM_TEST_HOLD=LABEL` holds `profile remove` at `checked` or an install at
+  `locked` while the other process runs), a first install refused with no state
+  created, released links (D-093 a), adopted links and a missing, truncated,
+  unsorted and hand-edited `links.json` (b), a symlinked, group/other-writable or
+  (as root) foreign `~/.local/bin` and a symlinked `~/.local` (c), and a matrix
+  where, after an error or SIGKILL at every link checkpoint, the user creates a
+  file with the pending name or an unrelated name (item 2). The re-review added
+  `linked_bin_shapes`: the reviewer's `bin -> sbin` shape (install links and runs
+  `~/.local/bin/mytool`, `check` clean, repairs and adopts it, removing the layout
+  package unlinks it, a foreign entry refuses a new install), `bin -> usr/bin`, a
+  chain `bin -> a -> sbin`, a link to a directory inside `bin/` (no names), a `bin/`
+  link to a file elsewhere (linked), and a link that dangles only while another
+  version is the default (unlinked by `use`, linked again); `scope-cases` checks
+  the same derivation on constructed databases, plus `bin -> .`, a file or missing
+  target for `bin`, and escaping, looping and through-a-file links refused with the
+  tree. The tests that encoded the old
+  layout use `STATE/profiles/default/...` now; `list --profile other` and
+  `--system` as a user changed deliberately from usage errors to `not-found` and
+  `permission` (exit 1). The core QEMU image also runs the system scope as root
+  (`--system` and no flag, modes of `/var/lib/spam`, decision-10 refusals including
+  a group-writable directory, a named system profile, root's own `--user` scope
+  under its `HOME`) and as uid/gid 1000 runs the system program through `login`'s
+  `PATH`, runs every read-only query against the system scope (also while root
+  holds the lock with a pending pointer, and after root installs) while every
+  change is refused, cannot write system state, installs its own copy that
+  shadows the system one in `~/.local/bin`, and changes nothing under
+  `/var/lib/spam`; setuid-root and setgid-root copies of `spam` refuse to run; a
+  `~/.local/bin` owned by another user and a `HOME` inside another user's home
+  are refused with nothing created.
+  `slopuser-auth-test` checks `auth_login_path`; `run-test-login` checks the
+  session's `PATH` (in the console initramfs alice's home belongs to uid 0, so her
+  `PATH` has no `~/.local/bin`, D-093 answer d). As uid 0 (CI's root job) every
+  host `spam` invocation must name its own `--root` or use `--user` (root's own
+  user scope under the test `HOME`, D-093 answer J; the runner fails otherwise),
+  and `spam-core` fails if `/var/lib/spam` changed (compared by lstat metadata,
+  so a non-root run beside a real, root-owned `/var/lib/spam` works).
 - The D-090 amendment (2026-12-06, PR #106 review: each exact alias is a tree of
   its version's files plus its dependency closure) adds `alias-cases` to
   `spam-unit` (closure with no dependencies, a chain, a diamond, a virtual
@@ -1243,6 +1303,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   17, remove 10, reason 11, dependency install 28, autoremove 11, and in the
   versions suite 17, 12, 12 and 11. The core QEMU image runs the reviewer's shape
   as uid/gid 1000 through every alias with two versions of each package.
+  With Stage 8 #8 (D-093) the alias suite runs twice, in the `default` profile and
+  in a named profile (`STATE/profiles/NAME/...`, the same counts: 22, 18, 13, 12);
+  as uid 0 its explicit `--root` follows the system rules, so the exact alias
+  directories are checked as 0755. The profiles suite checks that a retired
+  profile keeps its alias trees. In QEMU root installs the reviewer's shape into
+  the system scope: the exact alias directories are root-owned 0755 and link into
+  `/var/lib/spam/store/`, and uid 1000 runs `bin/launch` through every alias and
+  runs `verify`, `versions` and `check --system` read-only with nothing changed.
 
 - Stage 8 #10 part 1 (D-092, HTTP client library). `spam-unit` adds URL parsing and
   RFC 3986 joins, exact request bytes, the response parser over valid and malformed

@@ -47,7 +47,7 @@ fi
     echo "test: spam-fuzz (Stage 8 #3/#4, criterion 3)"
     echo "when: $stamp"
     echo "seed: $SEED"
-    echo "inputs per parser: $COUNT (json, toml, version, constraint, gzip/DEFLATE, package, database, arguments, dependency metadata/resolver, NAME@SPEC, alias selection, multi-version resolver, alias trees, URL, HTTP response)"
+    echo "inputs per parser: $COUNT (json, toml, version, constraint, gzip/DEFLATE, package, database, arguments, dependency metadata/resolver, NAME@SPEC, alias selection, multi-version resolver, profile names, link plans, link records, alias trees, URL, HTTP response)"
     echo "exit status: $status"
     echo "result: $result"
     echo "log: $log"

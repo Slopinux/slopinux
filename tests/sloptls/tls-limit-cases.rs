@@ -1,4 +1,4 @@
-//! Stage 8 #13 part 4 (D-117), fix round 1: every limit of docs/SLOPTLS.md 10.4 at its
+//! Stage 8 #13 part 4 (D-117), fix round 1: every limit of docs/sloptls/README.md 10.4 at its
 //! value (accepted) and one past it (refused, with the documented alert), where the
 //! other suites did not already test both sides.
 //!

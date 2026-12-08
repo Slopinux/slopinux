@@ -771,7 +771,7 @@ freed before plaintext was copied, and compiler-made copies.
 
 ### 10.10 The first caller: SPAM's download library (part 5, D-119)
 
-`spam/src/transport.rs` drives the `Client` under SPAM's `poll` loop (docs/SPAM.md,
+`spam/src/transport.rs` drives the `Client` under SPAM's `poll` loop (docs/spam/README.md,
 "HTTPS in the download library"). How it uses the API, for the next caller:
 
 - `Client::new(Config { server_name: ServerName::parse(url_host)?, anchors, now })`
