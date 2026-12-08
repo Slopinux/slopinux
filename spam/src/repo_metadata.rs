@@ -1,4 +1,4 @@
-//! Signed repository metadata documents (Stage 8 #9, D-091; format in docs/SPAM.md,
+//! Signed repository metadata documents (Stage 8 #9, D-091; format in docs/spam/README.md,
 //! "Repository metadata"). The four roles follow The Update Framework's model: root
 //! (identity and keys), timestamp (freshness), snapshot (consistent repository
 //! version) and targets (packages). This module parses and writes the documents;
@@ -672,7 +672,7 @@ fn strings_json(items: &[String]) -> Json {
     Json::Array(items.iter().map(|s| Json::String(s.clone())).collect())
 }
 
-/// The architecture rule of targets documents (D-091, SPAM.md): for one package name
+/// The architecture rule of targets documents (D-091, docs/spam/README.md): for one package name
 /// and version (versions compared as versions, so SemVer build metadata does not make
 /// two versions different), the architecture sets of all `package` entries are
 /// pairwise disjoint, where `any` overlaps every architecture, `any` included.

@@ -40,8 +40,9 @@ resolves names through `/etc/hosts` and DNS, keeps a DHCPv4 lease, and offers `p
 networking. [SPAM](docs/spam/README.md) now provides signed local package installation/removal,
 atomic database/file-tree generations, installation reasons, protection, ownership
 queries and verification, dependency resolution with autoremove, and several
-installed versions per package with automatic aliases, `use` and `pin`, in a
-default user profile. System/named profiles and repositories remain later work items. See
+installed versions per package with automatic aliases, `use` and `pin`, in user
+and system scopes with named profiles; programs are linked into `~/.local/bin` or,
+for the system scope, on every login `PATH`. Repositories remain later work items. See
 [`docs/STATUS.md`](docs/STATUS.md) for the real, per-component state.
 
 ## Building and running

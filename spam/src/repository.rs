@@ -2,7 +2,7 @@
 //! with a local-directory implementation, package trust checks (decision 2 of D-091)
 //! and the multi-repository selection rule (decision 7).
 //!
-//! Layout below a repository root (docs/SPAM.md, "Repository metadata"):
+//! Layout below a repository root (docs/spam/README.md, "Repository metadata"):
 //!
 //! - `repository.json`: the timestamp role, the only file without a version in its
 //!   name and the entry point of every update;

@@ -83,12 +83,59 @@ branch_table='
     poly1305.o   block                 0         helper  -
     poly1305.o   carry_all             0         helper  -
     poly1305.o   store_le32            0         helper  -
+    p256.o       slop_p256_public_key  5         root    ec_curve_init,memcpy,memset,slop_wipe
+    p256.o       slop_p256_ecdh        6         root    ec_curve_init,ec_point_decode,memcpy,memset,slop_wipe
+    p256.o       check_private_key     0         main    slop_wipe
+    ecp.o        ec_scalarmult         2         main    slop_wipe
+    ecp.o        ec_point_add          0         main    slop_wipe
+    ecp.o        ec_point_double       0         main    slop_wipe
+    ecp.o        ec_point_select       0         main    -
+    ecp.o        ec_point_infinity     8         main    -
+    ecp.o        ec_point_affine       2         main    slop_wipe
+    ecp.o        fmul                  0         helper  -
+    ecp.o        fadd                  0         helper  -
+    ecp.o        fsub                  0         helper  -
+    ecp.o        fcopy                 0         helper  -
+    ecp.o        ec_point_is_infinity  0         helper  -
+    bignum.o     bn_from_bytes         8         main    -
+    bignum.o     bn_to_bytes           3         main    -
+    bignum.o     bn_less_than          2         main    -
+    bignum.o     bn_is_zero            4         main    -
+    bignum.o     bn_select             2         main    -
+    bignum.o     bn_add                2         main    -
+    bignum.o     bn_sub                2         main    -
+    bignum.o     bn_mod_add            2         main    -
+    bignum.o     bn_mod_sub            5         main    -
+    bignum.o     bn_mont_mul           10        main    -
+    bignum.o     bn_mont_from          4         main    -
+    bignum.o     bn_mont_invert_prime  8         main    -
+    bignum.o     bn_mont_pow_public    10        main    -
+    bignum.o     reduce_once           3         helper  -
 '
 # The ladder's branch is its loop over the 255 bits, scalarmult's the loop over 256,
 # GHASH's the loop over 128; slop_poly1305_final branches only on the public length of
 # the last block. slop_aes128_encrypt's two are the round loop and the column loop of
 # mix_columns (inlined, with xtime); sub_bytes's four are the byte loops of loading and
 # storing its two 64-bit words.
+# P-256 ECDH (Stage 8 #13 part 2, D-110): everything the private key or a value derived
+# from it reaches, from the two public functions down. Their own branches test NULL
+# arguments and public outcomes (key in range or not, peer key valid or not, result at
+# infinity or not); ec_curve_init (public constants) and ec_point_decode (the peer's
+# public key, validated in variable time) are allowed callees, not checked.
+# check_private_key, the point addition, doubling and select have none;
+# ec_scalarmult's two are its loop over the scalar bits (entry test, back edge);
+# ec_point_affine's test whether the caller wants x and y. Every bignum count is loops
+# over the public limb or byte count (bn_from_bytes also tests whether a byte index is
+# beyond the limbs), except bn_mont_pow_public, which also branches on each bit of its
+# exponent: here only the public p - 2 of the inversion (bn_mont_invert_prime). ECDSA
+# and RSA verification handle only public data and are deliberately not in this table.
+# The two public functions are of kind "root": every function reachable from a root
+# through the calls and jumps of the objects (relocation symbols and call targets, not
+# descending into a caller's allowed callees) must be in the table, or the check fails,
+# so the table cannot silently miss an out-of-line function. An inlined call is not
+# visible in the object; its code is counted in its caller, and the inlined functions
+# of this path are listed as helpers (fmul, fadd, fsub, fcopy, ec_point_is_infinity,
+# reduce_once) from reading the source.
 
 # Lines "F object function branches" and "E object function callee" ("*": indirect)
 # from objdump -dr of one object: a call or jump leaves the function when its target,
@@ -124,6 +171,7 @@ END { flush(); if (cur != "") print "F", obj, cur, n + 0 }
 # Reads the table, then the scan lines; prints one line per problem.
 branch_judge='
 FNR == NR { if (NF == 5) { want[$2] = $3; kind[$2] = $4; home[$2] = $1; allow[$2] = "," $5 "," } next }
+$1 == "E" { out[$3] = out[$3] SUBSEP $4 }
 $1 == "F" {
     if (($3 in found) && found[$3] != $2) dup[$3] = 1
     found[$3] = $2; count[$3] = $4; next
@@ -147,6 +195,22 @@ END {
         else if (!(e[2] in want) && index(allow[e[1]], "," e[2] ",") == 0)
             print e[1] " calls " e[2] ", which is neither checked nor allowed"
     }
+    # Reachability from the roots, derived from the scanned calls and jumps.
+    sp = 0
+    for (f in want) if (kind[f] == "root") { reach[f] = 1; stack[++sp] = f }
+    while (sp > 0) {
+        f = stack[sp--]
+        k = split(out[f], callee, SUBSEP)
+        for (j = 2; j <= k; j++) {
+            g = callee[j]
+            if (g == "*" || index(allow[f], "," g ",") != 0 || (g in reach)) continue
+            reach[g] = 1; stack[++sp] = g
+        }
+    }
+    for (g in reach) {
+        if (!(g in want)) print g ": reachable from a root but missing from the table"
+        else print "REACHED " g
+    }
 }
 '
 
@@ -169,7 +233,10 @@ printf '%s\n' "$branch_table" | awk 'NF == 5 { print $2 }' | while read -r f; do
     awk -v f="$f" '$1 == "F" && $3 == f { print f ": " $4 " conditional branch(es)" }' \
         "$scan"
 done >>"$log"
-problems=$(printf '%s\n' "$branch_table" | awk "$branch_judge" - "$scan" | sort -u)
+judged=$(printf '%s\n' "$branch_table" | awk "$branch_judge" - "$scan" | sort -u)
+reached=$(printf '%s\n' "$judged" | grep -c '^REACHED ')
+echo "functions reachable from the roots (all in the table): $reached" >>"$log"
+problems=$(printf '%s\n' "$judged" | grep -v '^REACHED ')
 if [ -n "$problems" ]; then
     printf '%s\n' "$problems" | while read -r line; do
         echo "slopcrypto-test: FAIL: $line" >&2
@@ -179,6 +246,25 @@ if [ -n "$problems" ]; then
 fi
 rm -f "$scan"
 
+# D-110 (the owners' answer 1): the test-only RSA entry with the 1024-bit minimum is
+# linked into the test binaries only. The production archives must not define or
+# reference it, and the public header must not declare it.
+for archive in "$BUILD/lib/libslopcrypto.a" "$BUILD/lib/libslopcrypto-ubsan.a"; do
+    if [ ! -f "$archive" ]; then
+        fail "missing archive $archive"
+    elif ! symbols=$(nm "$archive" 2>>"$log"); then
+        fail "nm failed on $archive"
+    elif printf '%s\n' "$symbols" | grep -q 'rsa_verify_test_entry'; then
+        fail "$(basename "$archive") contains the test-only RSA entry"
+    elif ! printf '%s\n' "$symbols" | grep -q ' T rsa_verify$'; then
+        fail "$(basename "$archive"): no rsa_verify, so the symbol check above proves nothing"
+    fi
+done
+if grep -q 'rsa_verify_test_entry\|SLOPCRYPTO_RSA_TEST_ENTRY' slopcrypto/include/slopcrypto.h; then
+    fail "the public header mentions the test-only RSA entry"
+fi
+echo "test-only RSA entry absent from both archives and the public header" >>"$log"
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -186,7 +272,7 @@ else
 fi
 
 {
-    echo "test: slopcrypto vectors (SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, SHA-512, Ed25519, SHA-384, HKDF-SHA256, ChaCha20-Poly1305, AES-128-GCM, X25519) and branch checks"
+    echo "test: slopcrypto vectors (SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, SHA-512, Ed25519, SHA-384, HKDF-SHA256, ChaCha20-Poly1305, AES-128-GCM, X25519, P-256 ECDH, ECDSA P-256/P-384 and RSA PKCS#1 v1.5/PSS verification) and branch checks"
     echo "when: $stamp"
     echo "binaries: slopcrypto-test, slopcrypto-test-ubsan"
     echo "result: $result"
