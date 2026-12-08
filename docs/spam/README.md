@@ -227,7 +227,7 @@ the CLI as uid/gid 1000. Test-only fixture/signing keys and the fault CLI are ne
 trusted or selected by production. Host test helpers must be run through their
 runners; never use the default user root when testing installation on the host.
 
-Current continuation notes and PR/CI status are in [SPAM-HANDOFF.md](SPAM-HANDOFF.md).
+Current continuation notes and PR/CI status are in [docs/spam/HANDOFF.md](HANDOFF.md).
 
 ### Dependencies and graph commands (Stage 8 #6, D-089)
 
@@ -1681,7 +1681,7 @@ covers the lookup, the TCP connect and the TLS handshake; the idle limit applies
 the handshake too, so a server that stalls inside the handshake, or keeps it alive
 with change_cipher_spec records, is stopped. sloptls bounds records (2^14 bytes of
 plaintext), handshake messages (512 KiB), post-handshake messages and empty records
-(docs/SLOPTLS.md §10.4). Per TLS connection at most about 0.6 MiB of buffers; one
+(docs/sloptls/README.md §10.4). Per TLS connection at most about 0.6 MiB of buffers; one
 socket per transfer; with 5 transfers at most 5 sockets and about 3.1 MiB (D-119).
 
 **Errors a user sees** (`Display` of `http::Error`): "unknown CA: the server's
@@ -1834,7 +1834,7 @@ re-confirmation, see D-115/D-117/D-119):
   constraints or policy extensions in the path. The server certificate names the host
   in subjectAltName (dNSName for names, iPAddress for IP addresses; the subject CN is
   not used); keyUsage, if present, allows digitalSignature; extendedKeyUsage, if
-  present, includes serverAuth; it is not a CA certificate. Full rules: SLOPTLS.md §4–§6.
+  present, includes serverAuth; it is not a CA certificate. Full rules: docs/sloptls/README.md §4–§6.
 - One full handshake per file; the server may end each response with close_notify
   (preferred) or without it after a response complete by its own length
   (`Content-Length` or chunked); a close-delimited body needs close_notify.

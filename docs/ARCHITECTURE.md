@@ -178,7 +178,7 @@ The second Rust library is `sloptls/` (crate `sloptls`, `build/lib/libsloptls.rl
 D-115): X.509 parsing, chain validation and host names, later the TLS 1.3 client. It
 links like `spam` (rlib plus `libslopcrypto.a`), declares its slopcrypto functions in the
 shared `sloplibc/rust/ffi.rs`, and keeps all its `unsafe` code in `sloptls/src/verify.rs`.
-Its API, limits and RFC 5280 step table are in [SLOPTLS.md](SLOPTLS.md).
+Its API, limits and RFC 5280 step table are in [docs/sloptls/README.md](sloptls/README.md).
 
 ## 5. Syscall layer
 
@@ -299,7 +299,7 @@ Common conventions every component follows. Expanded as components appear.
 /etc/slop/      configuration
 /etc/slop/services/available/  unit definitions
 /etc/slop/services/enabled/    boot set (symlinks into available/)
-/etc/slop/slopnet/IFACE.conf   network configuration per interface (D-072, SLOPNET.md)
+/etc/slop/slopnet/IFACE.conf   network configuration per interface (D-072, docs/slopnet/README.md)
 /etc/resolv.conf  nameservers, written by slopnet up/dhcp, read by sloplibc's resolver
 /etc/hosts      static names, read before DNS
 /etc/slop/sloplog.conf         journal limits (Stage 6 #7)
@@ -550,7 +550,7 @@ network drivers are requested (D-100).
   validated to point at `../available/<name>.conf`; a wrong target is reported and does
   not enable the unit. Unit files are trusted root-owned input for now; the package
   manager will own them in Stage 8.
-- **Packages:** SPAM (`spam`, D-064, [SPAM.md](SPAM.md)) refuses unsigned or badly
+- **Packages:** SPAM (`spam`, D-064, [docs/spam/README.md](spam/README.md)) refuses unsigned or badly
   signed packages by default; signature is checked before any file is extracted; paths in archives are validated (no `..`, absolute
   paths or symlink escapes). `spam` is never setuid and never gains privileges: an
   ordinary user works only in their user scope (private state owned by them, D-097);
@@ -594,7 +594,7 @@ docs/        project documentation
 scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
-sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/SLOPTLS.md)
+sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopuser/    account tool, getty, login and passwd (Stage 6)
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)

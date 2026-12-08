@@ -771,7 +771,7 @@ freed before plaintext was copied, and compiler-made copies.
 
 ### 10.10 The first caller: SPAM's download library (part 5, D-119)
 
-`spam/src/transport.rs` drives the `Client` under SPAM's `poll` loop (docs/SPAM.md,
+`spam/src/transport.rs` drives the `Client` under SPAM's `poll` loop (docs/spam/README.md,
 "HTTPS in the download library"). How it uses the API, for the next caller:
 
 - `Client::new(Config { server_name: ServerName::parse(url_host)?, anchors, now })`
@@ -823,7 +823,7 @@ stored copy once per repository and command. Certificate errors become the store
 codes `net-tls-unknown-ca`, `-host-name`, `-expired`, `-not-yet-valid`,
 `-ca-expired`/`-ca-not-yet-valid` (an `Error` whose `position` is `Anchor`: a
 certificate of the CA file itself), `-certificate`, `-version`, `-truncated`,
-`-downgrade` and `-other` (SPAM.md "HTTPS repositories").
+`-downgrade` and `-other` (docs/spam/README.md "HTTPS repositories").
 
 Notes from this caller, for the API: (1) `from_pem` cannot be told which certificates
 are CAs and which are pinned leaves, and a file of only skipped certificates is an

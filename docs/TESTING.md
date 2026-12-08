@@ -507,7 +507,7 @@ never end up in a runtime image, and the ELF audit enforces that.
     text, the anchor key position, otherName contents, the size limit of ignored
     certificates, the error choice of D, the unreported oversized block and the
     equivalent mutant, which `sloptls-test` covers except the last.
-- sloptls TLS 1.3 client (Stage 8 #13 part 4, D-117; SLOPTLS.md §10 has the RFC 8446
+- sloptls TLS 1.3 client (Stage 8 #13 part 4, D-117; docs/sloptls/README.md §10 has the RFC 8446
   conformance table naming the check for each requirement):
   - `sloptls-test` (and `sloptls-test-ubsan`, production library) also runs
     `tls-unit-cases.rs`: the codec; the key schedule and record layer against RFC 8448
@@ -538,7 +538,7 @@ never end up in a runtime image, and the ELF audit enforces that.
     positions of `receive_eof`, all giving the same data, final read result, closure,
     error and `delivered()`; the review's `[data][close_notify]` case; data readable
     after a local failure; `close()` in seven handshake states; `alert_sent` truthful);
-    `tls-limit-cases.rs` (each limit of SLOPTLS.md §10.4 at its value and one past:
+    `tls-limit-cases.rs` (each limit of docs/sloptls/README.md §10.4 at its value and one past:
     32/33 KeyUpdates in a row, with empty records between, three runs separated by data;
     16/17 tickets and the review's 32,000 tickets; 64/65 empty records; Certificate
     messages of 524,332 and 524,333 bytes; a 2^14-byte plaintext record; inner
@@ -678,7 +678,7 @@ never end up in a runtime image, and the ELF audit enforces that.
     plaintext is copied, which `Protection::grew_with_plaintext` observes in the test
     build independently of the allocator; after a forced failure,
     `Protection::fail_next_seal`, the output is as before and the record's span is
-    zero). What this cannot show is in SLOPTLS.md §10.9. The loopback has a 13th
+    zero). What this cannot show is in docs/sloptls/README.md §10.9. The loopback has a 13th
     scenario: an anchor file whose first block is not a certificate gives a WARNING
     naming line 1 and the connection still succeeds.
 - No QEMU suite for sloptls: it makes no system calls besides memory, so the host run

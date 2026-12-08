@@ -10,7 +10,7 @@ through `make run-tests`.
 
 Stage 5 covers Phases 1, 2 and 5 (Unix shell and interactive editing); Phases 3, 4
 and 6 (typed scripting, structured pipelines, Slopbox structured output) are Stage 11
-([ROADMAP](ROADMAP.md#stage-5--slopsh), D-026).
+([ROADMAP](../ROADMAP.md#stage-5--slopsh), D-026).
 
 ```sh
 build/bin/slopsh -c 'name="Slopinux"; /bin/printf "Hello, %s\n" "$name"'
@@ -132,7 +132,7 @@ prompt_colors = auto
 ```
 
 The built-in defaults are `prompt = "slopsh$ "` and an empty `prompt_right`, so
-a file is needed to change the prompt. [config/slop/slopsh-root.conf](../config/slop/slopsh-root.conf)
+a file is needed to change the prompt. [config/slop/slopsh-root.conf](../../config/slop/slopsh-root.conf)
 is the same example written for `/root/.slopsh.conf`; it is not installed by an
 image. Tokens:
 
@@ -1316,7 +1316,7 @@ them. `make slopsh-fuzz` fed the syntax-only stdin path 12,288 generated inputs
 (12,122 distinct, seed `0x5a10`) in 5.08 seconds on 2026-12-04, including 1,024
 known-valid and 1,024 known-incomplete grammar cases. No crashes, traps or
 timeouts occurred. Both test targets are part of `make check`. See
-[TESTING.md](TESTING.md#running-tests) for the time limits and failure reports.
+[TESTING.md](../TESTING.md#running-tests) for the time limits and failure reports.
 
 ### Phase 5 increment: highlighting, suggestions and configuration (Stage 5 #9, D-042)
 
