@@ -1,5 +1,5 @@
 /*
- * 128-bit integer arithmetic for constant evaluation (docs/SLOPCC.md §9, D-113).
+ * 128-bit integer arithmetic for constant evaluation (docs/slopcc/README.md §9, D-113).
  *
  * The values of the input program's integer constant expressions are computed here,
  * in the width and signedness of their type (8 to 128 bits), with results defined by

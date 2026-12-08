@@ -1,0 +1,367 @@
+# slopcc decisions
+
+Decisions that apply only to slopcc. Numbers are shared with every other
+decision file; the rules and the index of all decisions are in
+[docs/DECISIONS.md](../DECISIONS.md).
+
+---
+
+## D-095 — slopcc: the original Slopinux C compiler (Stage 8 #14)
+
+*Numbers D-088 to D-094 are allocated to parallel branches; this entry is D-095 on
+purpose and is not renumbered.*
+
+- **Date:** 2026-12-06 · **Status:** the owner decisions below (1–7, and the answers
+  8–29 to the follow-up questions) are **owner-approved** (answered by the owner on
+  2026-12-06 and 2026-12-07; 8–29 relayed by the project member who forwards the
+  owner's decisions). The engineering design is the agents' (within those decisions).
+  ROADMAP.md Stage 8 criterion 12 and sub-items 14a–14n follow the answers, including
+  the wording the agents added to make them testable (approved as proposed, 24–29).
+- **Problem:** D-064 put an original compiler into Stage 8 and left its scope and
+  criteria to the owners. ROADMAP criterion 12 requires them before the work starts.
+- **Owner decisions (2026-12-06):**
+  1. Language: a C subset large enough for Slopinux's own C code (not a new language).
+  2. Done for Stage 8 when it builds sloplibc, slopbox and slopsh, the results pass
+     their existing test suites, and it builds itself (self-hosting).
+  3. Written in C, so that it can compile itself.
+  4. Parts: preprocessor, compiler, assembler and static linker, all original.
+  5. Basic optimisation is required (not none).
+  6. Delivered as a SPAM package (a build dependency that recipes declare), not part
+     of the base image.
+  7. It starts now, in parallel with the remaining SPAM work.
+- **Owner answers to the follow-up questions (2026-12-06):**
+  8. Basic optimisation is the fixed list — constant folding and propagation,
+     dead-code elimination, register allocation — each with tests, plus a measured
+     gain: the self-compiled compiler at least 2x faster and at least 25% smaller than
+     when built without optimisation.
+  9. All of Slopinux's C components are in scope, not only sloplibc, slopbox and
+     slopsh: slopinit, sloplog, slopcrypto, slopuser, slopnet, slophello and the C test
+     programs build with slopcc and pass their suites too.
+  10. slopcc supports every GCC construct the sources use: `__attribute__`, the
+      `__builtin_*` functions, `__int128` and `__asm__` (a subset sufficient for the
+      existing uses). No source is rewritten to avoid them.
+  11. sloplibc's two assembly files are accepted by slopcc's assembler (not rewritten).
+  12. slopcc implements trap-on-undefined-behaviour instrumentation itself, so the
+      UBSan trap builds are built with slopcc too (new sub-item 14k).
+  13. Commands: separate `slopas` (assembler) and `slopld` (static linker) commands
+      exist as well as `slopcc`, the compiler that drives them; the archiver is its own
+      command too (named `sloparc`, item 23). Packaging (separate
+      binaries or one multi-call binary) is left to sub-items 14g/14h.
+  14. Strictness: where GCC accepts something the C standard does not require (extra
+      tokens after `#else`/`#endif`/`#ifdef`, `$` in identifiers, `#pragma once`, a
+      variadic macro called with no variable arguments, signed overflow and too-large
+      constants in `#if`, directives inside macro arguments, backslash-space-new-line),
+      slopcc reports an error. A source that needs one of these is a finding to report,
+      not a reason to relax slopcc silently.
+  15. `__DATE__` and `__TIME__` stay fixed to the epoch values; `SOURCE_DATE_EPOCH` is
+      not followed.
+  16. No default include directories; recipes pass the paths explicitly.
+  17. "slopcc builds sloplibc" means the C library `libsloplibc.a`; the Rust interface
+      crate `sloplibc/rust/` stays with rustc.
+- **Owner answers to the two questions of the 14b review (2026-12-06, relayed the same
+  way as 8–17; implemented and detailed in D-111 and docs/slopcc/README.md §1):**
+  18. Empty parameter lists (`int f();`) and old-style (K&R) function definitions are
+      accepted fully, as C17 defines them; their constraint violations are errors.
+  19. A `#pragma` (or `_Pragma`) the Slopinux sources do not use is an error, not
+      ignored; accepted are only `GCC diagnostic push`, `pop` and `ignored "STRING"`.
+- **Owner answers to the three questions of the 14c review and to the agents'
+  proposals (2026-12-07, relayed by the project member who forwards the owner's
+  decisions; implemented in D-113 and docs/slopcc/README.md §1, §9):**
+  20. A function defined with an identifier list (or `()`), assigned or compared with a
+      prototype type, follows C17 6.7.6.3p15 as the text reads, not GCC: `int (*p)(double)
+      = f;` with `int f(a) short a; {...}` is rejected.
+  21. A prototype with `...` and an old-style definition with the same named parameters
+      are accepted in both orders, as the C17 text gives.
+  22. What GCC `-pedantic-errors` refuses although C17 makes it no constraint (casting a
+      function pointer to `void *`, a qualified function type through a typedef, `void
+      main`, a `_Noreturn` function that returns) is accepted: C17 is the reference.
+  23. The archiver command is named `sloparc`.
+  24. Criterion 12.4 ("built with slopcc alone"), 25. criterion 12.5 (each self-build
+      stage links the `libsloplibc.a` built by the stage before it, both archives
+      byte-identical), 26. criterion 12.6 (optimisation gain by executed instruction
+      count and `.text` size), 27. criterion 12.1 (the diagnostics allowed without a
+      location, the memory-limit message included), 28. the C17 6.10.8.3 feature
+      macros, 29. the order and acceptance tests of the sub-items: approved as proposed
+      (wording in docs/slopcc/README.md §1 items 24-29 and ROADMAP.md criterion 12).
+- **Engineering design (agent, 2026-12-06; docs/slopcc/README.md §3):**
+  - Component `slopcc/`; commands `slopcc` (compiler and driver with `-E`, `-S`, `-c`,
+    linking), `slopas`, `slopld` and the archiver (answer 13); `slopcc -c` and linking
+    invoke `slopas` and `slopld`.
+  - Pipeline: preprocessor → recursive-descent parser building a typed syntax tree →
+    semantic analysis → per-function three-address IR on virtual registers in basic
+    blocks → optimiser → x86-64 back end with linear-scan register allocation → AT&T
+    assembly text → original assembler (ELF64 relocatable objects) → original static
+    linker and archiver (static `ET_EXEC`, the Makefile's link model). Assembly text
+    in between lets each stage be tested against the GNU tools on identical input and
+    matches the syntax of sloplibc's two `.S` files.
+  - The compiler's own code stays plain C17 without GCC extensions (below), although
+    slopcc will support the extensions Slopinux's other sources use (answer 10).
+  - The compiler's own code is plain C17 without GCC extensions, VLAs, bit-fields or
+    floating point (docs/slopcc/README.md §3), so self-hosting does not depend on the extensions.
+  - Preprocessor (14a): macro replacement with hide sets on token streams (C17
+    6.10.3.4), one capped arena (256 MiB) per translation unit, explicit limits that
+    end in a fatal `FILE:LINE` diagnostic (docs/slopcc/README.md §4), no output at all after an
+    error. Trigraphs are replaced (C17 still requires it, as `gcc -std=c17` does).
+    `#pragma once` is refused rather than ignored (the sources do not use it).
+    `__DATE__`/`__TIME__` are fixed values for reproducible output (C17 6.10.8.1
+    allows it). The predefined target macros are exactly those Slopinux's headers use
+    plus the target identity, with GCC's values; `__GNUC__` is not defined. Include
+    files that are not regular files are refused, so a FIFO or device cannot hang it.
+    A file fully wrapped in one `#ifndef` guard is not re-read while the guard is
+    defined.
+- **Why:** a staged plan with one acceptance test per pull request keeps a large
+  project reviewable and every step testable against GCC, which is a permitted
+  build-time tool (DEPENDENCIES.md). Hide sets give the C17 no-recursion rule in a
+  form that is easy to test against the standard's own examples.
+- **Review fixes of the 14a pull request (2026-12-06, agents):** universal character
+  names outside literals and `$` next to identifier characters are located errors
+  (they were split silently into several tokens); every `-D`/`-U` option is its own
+  `<command line>` line read without phases 1-2 (one option could swallow the next);
+  the `-E` output reads back as the same tokens (separation of trigraphs, `\`+`u`,
+  `$`; `/**/` after a line-final `\`; escaped `#line` file names that `#line` now
+  reads back; a `#` from macro replacement is not put first on an output line, with
+  one documented exception); a file ending in a backslash without a new-line and a
+  form feed or vertical tab inside a directive (C17 6.10p5) are errors; the silent
+  failure paths of `#include` and the push functions have diagnostics. The tests now
+  check every diagnostic's location, read the output back, compare a sample with
+  the binary, reach the expansion limit, and take the differential test's runs from
+  the real build's compile commands (docs/slopcc/README.md §4, §5).
+- **Open points:** none (2026-12-07): every question asked is answered and every
+  proposal approved (items 20-29).
+- **Consequences:** sloplibc's sources stay as they are (answer 10: slopcc supports
+  what they use). `make check` gains `slopcc-test`, `slopcc-diff` and `slopcc-fuzz`;
+  `repro-check` and `make analyze` cover slopcc. The 14a differential test uses the
+  build compiler (`$(CC) -E`) with the real build's options as the reference.
+
+## D-111 — slopcc's parser and syntax tree (Stage 8 #14b)
+
+*Renumbered from D-099 on 2026-12-07: `main` had taken that number for a different
+decision.*
+
+- **Date:** 2026-12-06 · **Status:** agent decision (engineering design inside the
+  owner's decisions of D-095; the owner decided on 2026-12-06 that slopcc supports the
+  GCC constructs the sources use).
+- **Problem:** sub-item 14b needs a parser for C17 and the GCC syntax of Slopinux's
+  sources, a tree the later stages consume, a way to test it exactly, and bounds that
+  hold on hostile input.
+- **Options considered:** a parser generator (no: no third-party tool in the
+  compiler, and C's typedef ambiguity needs the symbol table inside the parser anyway);
+  recursive descent with scopes kept while parsing (chosen); parsing first and
+  resolving names in a later pass (impossible for C: `T * x;` cannot be parsed without
+  knowing whether `T` is a typedef in scope); error recovery that resynchronises at `;`
+  and `}` (more messages per run, but cascades and loops that must be proven to
+  progress on any input) against stopping at the first syntax error (chosen).
+- **Choice:**
+  - Recursive descent, precedence climbing for binary operators; the token source is
+    the preprocessor's `pp_next()` with up to three tokens of lookahead; keywords are
+    marked on the shared identifier table, pragmas leave the stream there (the
+    preprocessor passes on only the `GCC diagnostic` forms the sources use and refuses
+    every other pragma, relayed owner answer of 2026-12-06, docs/slopcc/README.md §1 item 19).
+  - Scopes while parsing (C17 6.2.1): each identifier has a stack of bindings for the
+    ordinary name space and one for tags; a scope is the list of its bindings, popped
+    in O(bindings). The parser binds every declaration from the end of its declarator,
+    tags at their first appearance, enumeration constants after their enumerator, and
+    re-opens a function's prototype scope as the outermost scope of its body. So every
+    identifier node points to its declaration and every struct type to one `struct
+    tag`; the parser reports what it finds while binding (undeclared identifier, tag
+    redefinition and kind mismatch); everything else is 14c (docs/slopcc/README.md §5).
+  - Declarators are collected as a list of derivations and applied inside out:
+    pointers, then suffixes right to left, then the nested declarator's derivations.
+    Types are values (qualifying or naming one copies it; a typedef name is a copy
+    that records the typedef for printing), struct and union identity is the tag.
+  - Tree: one `struct node` with a kind, file, line and generic operand slots; no
+    conversions are inserted and operands stay as written (14c adds explicit
+    conversion nodes, so the operand types before conversion stay available for the
+    trap-on-undefined-behaviour instrumentation of 14k). Struct, union and enum
+    definitions become `N_TAGDEF` items of the enclosing block or translation unit at
+    the point they are completed, so a dump lists them flat.
+  - Memory: everything comes from the translation unit's capped arena (256 MiB).
+    Bounds: one combined nesting limit of 512, counted by twelve functions, such that
+    every cycle of the parser's call graph passes through a counted call (true by
+    construction and checked on the source by `slopcc-parse-test`, which reads the
+    call graph; the two exceptions, `parse_binary`'s precedence levels and the
+    file-scope-only call of `function_definition`, are bounded); a depth limit of
+    exactly 1024 for expression and type trees, where array sizes, parameter types,
+    type operands and designators count into the depth, so no later recursive walk
+    over the tree can exhaust the stack; counts of parameters, arguments, members,
+    enumerators, tokens and string length. Sequences that are not nesting — `else if`
+    chains, runs of labels, `_Alignas` and attribute lists — are built in loops in
+    linear time and stored flat.
+  - Errors: a syntax error is fatal (after it the token source returns end of input, so
+    every loop ends); errors that leave the grammar intact are reported and parsing
+    goes on (at most 20). "Not supported yet" diagnostics are separate (their own
+    limit of 200, not counted in the 20) and only cover GCC syntax no source uses.
+  - GCC constructs (owner, 2026-12-06): `__attribute__` in specifier lists, after
+    declarators, after `struct`/`union`/`enum` and their lists, and as a statement;
+    the attributes `noreturn`, `noinline`, `fallthrough`, `format`, `packed`,
+    `aligned` are kept in the tree, any other is an error. `__builtin_*` calls from a
+    fixed table (`va_arg` takes a type name, `offsetof` a type name and a member
+    designator) with their signatures for 14c; `__builtin_va_list` is a predefined
+    typedef for `struct __va_list_tag [1]` as in the x86-64 SysV ABI. `__int128` is an
+    integer type. `__asm__` statements with operands and clobbers.
+  - Test form: `slopcc --dump-tree` writes the tree as stable text (types in words,
+    every identifier with the line of its declaration), the oracle of hand-written
+    cases. The whole-source test checks the declared types against GCC with
+    `__builtin_types_compatible_p` on the preprocessed sources.
+- **Why:** a C parser cannot be correct without the scopes, so keeping them in the
+  parser is the smallest correct design; stopping at the first syntax error makes
+  termination on hostile input easy to show and the diagnostics exact; one combined
+  recursion limit and a tree-depth limit bound the C stack of this and every later
+  stage with two numbers.
+- **Deliberate limits** (kept after the 14b review, as the managing agent relayed):
+  - one syntax error per run (above);
+  - locations are lines only: no columns, so the trap messages of 14k will name lines
+    only unless columns are added later (docs/slopcc/README.md §7);
+  - multi-character character constants are refused (as in `#if`; no source uses
+    them, and their value is implementation-defined);
+  - a struct, union or enum tag declared in a parameter list is accepted without a
+    warning (its scope ends with the list, C17 6.2.1p4; GCC warns);
+  - the hard limits: nesting 512 (bounds the C stack of the parser), tree depth 1024
+    (bounds every later recursive walk over expressions and types), 1,024 parameters
+    and 1,024 arguments (bound the per-call work of 14c's argument checks and the
+    parameter lists of a dump line). After the flattening above, the length of a
+    statement list, an `else if` chain or a label run is bounded only by the token
+    limit and the arena, and costs linear time.
+- **Function forms and pragmas** (relayed owner answers, docs/slopcc/README.md §1 items 18-19):
+  `f()`, prototypes and old-style definitions are all accepted and kept apart in the
+  tree (`type->proto`), with the constraint violations of C17 6.7.6.3 and 6.9.1 as
+  errors; every pragma but `GCC diagnostic push|pop|ignored "..."` is an error in
+  `-E` and in the parser.
+- **Consequences:** 14c works on a tree whose names are resolved and whose declarations
+  are typed, and adds expression types, conversions and constant values. A file with
+  several syntax errors reports only the first. Recursion over the tree in later
+  stages stays bounded by CC_MAX_NEST plus CC_MAX_TREE_DEPTH levels. `make check` gains
+  `slopcc-parse-test`, `slopcc-parse` and `slopcc-parse-fuzz`.
+
+## D-113 — slopcc's semantic analysis: types, conversions, constants and layout (Stage 8 #14c)
+
+*Numbers D-100 to D-112 are allocated to other branches; this entry is D-113 on purpose
+and is not renumbered. The parser's decision is D-111. D-110 to D-139 are reserved for
+the Stage 8 branches managed in this effort (D-110 #13 part 2, D-111 the parser, D-112
+the build sandbox, D-113 this sub-item, D-114 to D-116 SPAM repository commands, the
+TLS library and repository publishing); the next compiler sub-item takes its number
+from the managing agent.*
+
+- **Date:** 2026-12-07 · **Status:** agent decision (engineering design inside the
+  owner's decisions of D-095: the C subset of Slopinux's sources, the GCC constructs they
+  use, strict elsewhere; plain C17 without floating point in slopcc's own code).
+- **Problem:** sub-item 14c must give every expression its type, insert the implicit
+  conversions, evaluate constant expressions, lay out structs, unions and enums as the
+  x86-64 System V ABI (and GCC) do, connect redeclarations and check the constraints of
+  C17 6.5-6.9, on hostile input, without undefined behaviour in slopcc, and in a form the
+  code generator (14d) and the trap-on-undefined-behaviour instrumentation (14k) can use.
+- **Options considered:** a separate typed tree built from the syntax tree (two trees
+  to keep consistent; rejected) against annotating the parser's tree in place (chosen);
+  rewriting operands to their converted types (14k would lose the types before the
+  conversion; rejected) against explicit conversion nodes (chosen); computing constant
+  values with the host's arithmetic (undefined on overflow, and slopcc must compile
+  itself) against a 128-bit integer type with defined results (chosen); converting
+  floating constants with floating point (not allowed in slopcc's code, and not exact)
+  against exact integer arithmetic on the spelling (chosen); reporting overflow in every
+  constant subexpression (GCC warns; the standard requires a diagnostic only where a
+  constant expression is required) against reporting it where a constant is required
+  (chosen).
+- **Choice:**
+  - The tree is annotated in place (`slopcc/sema.h`): every expression node gets its type
+    (`ety`, qualified for an lvalue), an lvalue flag and a constant class; implicit
+    conversions are `N_CONV` nodes above the operand with a reason (decay, function, null,
+    pointer, promote, arith, assign, default-arg); casts stay `N_CAST`. Lvalue conversion
+    is not a node. Compound assignments record their computation type.
+  - Constants: `CK_INT` (integer constant expression, C17 6.6p6) with its value as
+    128-bit two's complement in the type's width (`cint.c`: every operation defined,
+    signed overflow, division by zero and bad shifts returned as codes), `CK_ARITH`
+    (arithmetic constant expression, floating value left to 14e), address constants
+    recognised by form when a static initializer needs one. An evaluation error is kept
+    on the node and reported where a constant expression is required (array sizes,
+    bit-field widths, enumerators, case labels, `_Static_assert`, `_Alignas`, static
+    initializers); elsewhere the expression is evaluated at run time. A floating constant
+    cast to an integer type is converted exactly from its spelling (`sfloat.c`): rounded
+    to the type's significand (24, 53, 64 bits; to nearest, ties to even) by digit
+    comparisons, then truncated.
+  - Layout when the definition completes (the `N_TAGDEF` item): System V rules for
+    alignment and padding, bit-fields placed at the next free bit unless they would
+    cross a boundary of their type's alignment (unnamed ones do not raise the alignment,
+    zero-width ones pad to the next boundary), flexible array members, anonymous members,
+    `packed`, `aligned`, `_Alignas`; enums are `unsigned int` unless a value is negative
+    (GCC's choice). Each tag keeps a sorted index of every member reachable by name.
+  - Declarations: linkage by C17 6.2.2 with the parser's scope information (`prior` in
+    the same scope, `hidden` visible from outside) and, for hidden ones, the identifier's
+    latest declaration with linkage; the first declaration is the entity (definition
+    seen, used, latest declaration with the composite type); tentative definitions are
+    completed at the end of the translation unit. Initializers are flattened into
+    (offset, type, expression) elements with a frame stack for designators and brace
+    elision.
+  - Functions without a prototype (the owner's answer of 2026-12-06: `()` declarations
+    and old-style definitions are accepted fully): a call through a type without a
+    prototype applies the default argument promotions to every argument and does not
+    check their number (6.5.2.2p6); a prototype and a type without one are compatible
+    when the prototype has no `...` and every parameter type is unchanged by the
+    promotions (6.7.6.3p15, second sentence: a `()` declarator that is not part of a
+    definition). The type of a definition without a prototype (an identifier list, or
+    `()`, an empty one; marked `type->fndef`) keeps its parameters for compatibility
+    everywhere, as the text reads (owner, 2026-12-07, D-095 item 20; GCC treats it as
+    `()`): a prototype compared with it, in a redeclaration in either order, a pointer
+    conversion, a comparison or an argument, needs as many parameters, each compatible
+    with the promoted type of the definition's (third sentence). That sentence does not
+    mention `...`, and `...` is no parameter, so `int f(int, ...)` and `int f(a) int a;
+    {...}` are compatible in both orders (D-095 item 21; GCC refuses the prototype after
+    the definition). The composite of a prototype and a type without one is the
+    prototype (6.2.7p3), so later calls are checked; of two types without one, the
+    definition's. The definition keeps its own parameter list (`decl->deftype`) for its
+    body. Over 18,000 generated combinations (`slopcc-sema-diff`'s function-form
+    generator alone, 12 seeds), 263 now differ from GCC by item 20 and 20 by item 21,
+    and no other one; in the suite's own 1,500 cases 20 and 1.
+  - Qualifiers of an array type are its element type's (6.7.3p10): they are moved to
+    the element type when a declared type is checked and whenever an array type is
+    qualified (a member of array type of a const struct has const elements); an array
+    type keeps them only where a typedef name shows them (`const A`, the written form
+    for diagnostics), and compatibility of two array types compares the elements only.
+  - Redeclarations (review of PR #122): every declaration of an entity must be
+    compatible with the composite type of all earlier ones, hidden ones included
+    (6.2.7p2, kept as the entity's `etype`, the type 14d emits); a declaration's own
+    type takes in only what a visible earlier declaration says (6.2.7p4). A tentative
+    definition is completed with the composite type as of the latest file-scope
+    declaration (6.9.2p2; with what hidden earlier declarations said, as GCC does). The
+    6.7.4p3 checks of a possible inline definition are recorded and reported at the end
+    of the translation unit, only if no later declaration made it external (6.7.4p7).
+  - Errors are located (`FILE:LINE`), analysis continues with an error type that
+    suppresses follow-on reports, up to the 20-error limit. Where GCC accepts more than
+    C17 and the sources do not need it, slopcc reports an error (docs/slopcc/README.md §9).
+  - Bounds: recursion follows the parser's limits (statement nesting 512, tree and type
+    depth 1024, 16,384 members or enumerators, 1024 parameters); `else if` chains and
+    runs of labels are walked in loops; aggregate nesting is limited to 1024 levels when
+    a tag is laid out; case values and member names are sorted, labels use an identifier
+    slot, lists are appended at a kept tail, growable arrays double, designators use the
+    member index, enumerators resume where evaluation stopped and a `_Generic` selection
+    has at most 1024 associations (their types are compared pairwise), so no check is
+    quadratic; `--dump-types`
+    streams its text in 1 MiB pieces. Every input-controlled sequence is tested with
+    200,000 items (or the parser's limit where it is lower).
+  - Output: `slopcc -fsyntax-only` (analysis, no output) and `slopcc --dump-types` (the
+    analysed tree as text, `slopcc/tdump.c`), the oracle of the case tests.
+- **The owner's answers (2026-12-07, D-095 items 20-22)** to the questions of the review
+  of PR #122: 1 (b), rejected as the text reads; 2 (b), accepted in both orders; 3 (a),
+  accepted, C17 is the reference. The questions as they were asked:
+  1. **Old-style definitions and compatibility.** `int f(a) short a; { return a; }` then
+     `int (*p)(double) = f;`: (a) accepted, as GCC and slopcc do now (the parameters of an
+     old-style definition are not part of the function's type); (b) rejected, as the
+     rule of 6.7.6.3p15 for "a function definition that contains an identifier list"
+     reads (`double` is not compatible with the promoted `short`, `int`).
+  2. **A prototype with `...` against an old-style definition.** `int f(int, ...);` before
+     `int f(a) int a; { return a; }` is accepted, the same prototype after the definition
+     is refused: (a) GCC's order-dependent answer, as now; (b) accept in both orders, as
+     the text of 6.7.6.3p15 gives (its rule for a definition does not mention `...`);
+     (c) reject in both orders.
+  3. **What GCC `-pedantic-errors` refuses although C17 makes it no constraint:** a cast
+     between a function pointer and `void *` (`(void *)f`, `(void (*)(void))p`), `const F
+     f;` for a function type `F` (`typedef int F(void);`), `void main(void)`, a
+     `_Noreturn` function that can return: (a) accept, as now; (b) reject like GCC.
+- **Why:** annotating the existing tree is the smallest design and keeps every node's
+  location; conversion nodes keep the operand types 14k needs; defined 128-bit arithmetic
+  is exact for every integer type including `__int128` and cannot itself misbehave;
+  layout at definition time cannot recurse; GCC is the reference for everything the ABI
+  leaves to the implementation, and the differential tests compare with it.
+- **Consequences:** 14d gets a fully typed tree with conversions, constant values,
+  member offsets, bit-field positions and flattened initializers. Floating values of
+  constant expressions are computed in 14e. `make check` gains `slopcc-sema-test`,
+  `slopcc-sema`, `slopcc-sema-diff` and `slopcc-sema-fuzz`.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GCC cross-check of the semantic-analysis fuzz (make slopcc-sema-fuzz; docs/SLOPCC.md §6).
+"""GCC cross-check of the semantic-analysis fuzz (make slopcc-sema-fuzz; docs/slopcc/README.md §6).
 
 slopcc-sema-fuzz saves every fourth type-directed program it generated in DIR as
 pNNNNNN-acc.c (slopcc accepted it) or pNNNNNN-rej.c (rejected; its diagnostics in
@@ -13,7 +13,7 @@ verdicts must agree:
     (GCC_STRICTER: C17 6.6p4 constrains evaluated values only);
   - a program slopcc rejects, GCC must reject, unless every slopcc diagnostic is one of
     the rules where slopcc is stricter than GCC by the owner's decision (STRICT,
-    docs/SLOPCC.md §9 "Stricter than GCC"); those are counted and printed by class.
+    docs/slopcc/README.md §9 "Stricter than GCC"); those are counted and printed by class.
 
 At least MIN_PROGRAMS must be there.
 
@@ -33,7 +33,7 @@ PRELUDE = ("__extension__ typedef __int128 slop_i128; "
 DIAG = re.compile(r"^[^:]+:\d+: error: (.*)$")
 
 # Where slopcc rejects and GCC accepts because slopcc follows C17 strictly (owner,
-# docs/SLOPCC.md §1 item 14 and §9): slopcc's message -> class. Each is counted.
+# docs/slopcc/README.md §1 item 14 and §9): slopcc's message -> class. Each is counted.
 STRICT = [
     (r"^bit-field (?:.* )?has type .* \(only _Bool, int, signed int and unsigned int, "
      r"C17 6\.7\.2\.1p5\)$", "a bit-field of another integer type (6.7.2.1p5)"),

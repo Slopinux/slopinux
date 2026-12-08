@@ -1,5 +1,5 @@
 /*
- * Semantics of the __builtin_* calls (builtin.c has the table; docs/SLOPCC.md §5 lists
+ * Semantics of the __builtin_* calls (builtin.c has the table; docs/slopcc/README.md §5 lists
  * every use in the sources). The result types follow GCC's documentation of each
  * builtin; where GCC accepts an argument that makes the builtin's behaviour undefined
  * or meaningless (va_arg of a type changed by the default argument promotions, a

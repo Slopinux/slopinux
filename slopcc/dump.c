@@ -1,5 +1,5 @@
 /*
- * slopcc --dump-tree: the syntax tree as stable text (docs/SLOPCC.md §5, "Tree
+ * slopcc --dump-tree: the syntax tree as stable text (docs/slopcc/README.md §5, "Tree
  * dump"), one construct per line, children indented by two spaces. Locations are
  * line numbers, `FILE:LINE` outside the main file.
  *

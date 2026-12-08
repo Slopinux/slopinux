@@ -291,7 +291,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   also ran 20 seeds x 200,000 inputs per parser with no failure, and a deliberately
   broken JSON writer made it fail.
 - `make slopcc-test`, `make slopcc-diff`, `make slopcc-fuzz` (all part of `make check`;
-  Stage 8 #14a, docs/SLOPCC.md §6) — the slopcc preprocessor. `slopcc-test` runs every
+  Stage 8 #14a, docs/slopcc/README.md §6) — the slopcc preprocessor. `slopcc-test` runs every
   `tests/slopcc/cases/*.c.in` through `slopcc -E` and its UBSan trap build
   `slopcc-ubsan` against exact expected output (`.out`), the standard's expected
   tokens (`.tok`, the C17 6.10.3.3/6.10.3.4/6.10.3.5/6.10.9 examples) or exact
@@ -302,8 +302,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   `#include` depth 64, 4096 `#include`s, `#if` depth 256, 256 macro parameters,
   argument nesting 256, expression depth 256, runaway expansion against the 256 MiB
   arena, 20 errors; the expansion limit is tested in `slopcc-fuzz`, and the
-  replacement-list overflow guard cannot be reached, SLOPCC.md §4) and a FIFO and a
-  directory as include files. SLOPCC.md §6 maps every paragraph of C17 6.10 to its
+  replacement-list overflow guard cannot be reached, docs/slopcc/README.md §4) and a FIFO and a
+  directory as include files. docs/slopcc/README.md §6 maps every paragraph of C17 6.10 to its
   cases. `slopcc-diff` takes its runs from the real build: `make -n -B` (a dry run) of
   every ELF-audit stamp gives the compile command of every C object of every audited
   binary; each source is preprocessed by `$(CC) -E` with that command's options and
@@ -327,7 +327,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `NAME.c`: `make analyze` compiles every `*.c` as a program source, and `slopcc-test`
   fails on a `*.c` under `tests/slopcc/cases/`.
 - `make slopcc-parse-test`, `make slopcc-parse`, `make slopcc-parse-fuzz` (all part of
-  `make check`; Stage 8 #14b, docs/SLOPCC.md §5-§6) — the slopcc parser.
+  `make check`; Stage 8 #14b, docs/slopcc/README.md §5-§6) — the slopcc parser.
   `slopcc-parse-test` runs every `tests/slopcc/parse/*.c.in` through
   `slopcc --dump-tree` and `slopcc-ubsan` against the exact tree (`.tree`, status 0) or
   diagnostics (`.err`, status 1), every malformed translation unit of
@@ -341,7 +341,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   flat in the tree); the tree-depth boundary (accepted at 1024, refused at 1025) for
   every kind of tree; 200,000-item `_Alignas` and attribute lists in linear time.
   Before any binary runs it reads the call graph of the parser's sources and fails if
-  a cycle of calls does not pass through a counted nesting level (docs/SLOPCC.md §5,
+  a cycle of calls does not pass through a counted nesting level (docs/slopcc/README.md §5,
   Limits).
   `slopcc-parse` parses every C source of every component and test program with the
   `-I`/`-D`/`-U` options of its real compile command (the runs of `slopcc-diff`, plus
@@ -368,7 +368,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `tests/slopcc/fuzz_gcc_check.py` requires `gcc -std=c17 -pedantic-errors
   -fsyntax-only` to accept it too (at least 500), so a wrong acceptance is found.
 - `make slopcc-sema-test`, `make slopcc-sema`, `make slopcc-sema-diff`, `make
-  slopcc-sema-fuzz` (all part of `make check`; Stage 8 #14c, D-113, docs/SLOPCC.md §6
+  slopcc-sema-fuzz` (all part of `make check`; Stage 8 #14c, D-113, docs/slopcc/README.md §6
   and §9) — slopcc's semantic analysis. `slopcc-sema-test` runs every
   `tests/slopcc/sema/*.c.in` through `slopcc --dump-types` and `slopcc-ubsan` against the
   exact analysed tree (`.types`), every case of `sema/constraints.cases` against its exact
@@ -402,7 +402,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   undefined evaluation (each compiled on its own and rejected by GCC with overflow and
   shift warnings as errors), and on every layout item that file scope can name; what it
   does not compare is counted in its output: values GCC gives a bit-field type of its
-  own (docs/SLOPCC.md §9) and layout items of anonymous tags no file-scope name reaches.
+  own (docs/slopcc/README.md §9) and layout items of anonymous tags no file-scope name reaches.
   `slopcc-sema-fuzz` runs `slopcc-sema-fuzz` (UBSan traps; preprocessor, parser,
   analysis and dump in-process): the sources unchanged without error, then 12,000
   generated inputs (two thirds type-directed random programs, every other one with a
@@ -446,7 +446,30 @@ never end up in a runtime image, and the ELF audit enforces that.
   a zeroed output; small-order X25519 values refused; streaming against one-shot at
   every split point, seal/open round trips over 0–300 bytes, counter and length
   limits. `slopcrypto-test.sh` also checks the disassembly of the X25519 ladder, the
-  AES S-box and the GHASH multiplication for conditional branches.
+  AES S-box and the GHASH multiplication for conditional branches. Stage 8 #13 part 2
+  (D-110) adds `slopcrypto-test-pubkey*.c`: the bignum core against Python integers
+  (1–64 limbs), the P-256/P-384 constants and group law, P-256 ECDH (RFC 5903 8.1, and
+  8.2 for P-384 through the internal multiplication), ECDSA (RFC 6979 A.2.5/A.2.6) and
+  RSA PKCS#1 v1.5/PSS, with OpenSSL and model cross-checks (`pubkey-cases.h` from
+  `gen-pubkey-cases.py`; RFC values from `extract-rfc-pubkey.py`). Every negative case
+  is checked for its reason (internal result codes) and its public errno, and every RSA
+  row was checked against `openssl pkeyutl -verify` when generated (counted exceptions
+  only where the owners' rules are stricter). Single-bit changes: every bit of the RFC
+  5903 peer key, of one 2,048-bit RSA signature, message and modulus per padding, and,
+  for the RFC 6979 "sample" cases, every bit of the first, middle and last byte of r, of
+  s and of the key plus every bit of the message. Not covered any more: the other bytes
+  of r, s and the key (about 1,400 full verifications, half of the suite's time). That
+  is enough because each position class is exercised (the first, middle and last limb
+  of r and s, prefix, X and Y of the key) and the arithmetic does not depend on which
+  bit of a limb changes; RSA keeps the full sweep. The owners' answers of D-110 are each
+  pinned on both sides ("D-110 answer N" in `-rsa.c` and `-ecdsa.c`), including the
+  test-only 1,024-bit RSA entry (`rsa-test-entry.o`, `rsa.c` compiled with
+  `-DSLOPCRYPTO_RSA_TEST_ENTRY` into the test binaries only). The branch table covers the
+  secret-dependent ECDH path from its two roots `slop_p256_public_key`/`slop_p256_ecdh`
+  down and fails if a function reachable from a root (derived from the objects' calls
+  and relocations) is missing; ECDSA and RSA verification (public data) are not in it.
+  `slopcrypto-test.sh` also fails if `libslopcrypto.a` or `libslopcrypto-ubsan.a`
+  contains the test-only RSA entry.
 - `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs
   to the UBSan build's `-n` syntax-only stdin path. Byte and token sequences,
   valid and deliberately incomplete grammar, and truncated and mutated
@@ -978,6 +1001,66 @@ never end up in a runtime image, and the ELF audit enforces that.
   directory mode tampering, and exact remove/reason checkpoint counts (10 each).
   Local results: `spam-unit` 3,041 checks, `spam-core` 2,548 commands,
   `run-test-spam-core` 64 checks.
+- Stage 8 #8 (D-093) adds `scope-cases` to `spam-unit` (scope selection by uid
+  and flags, profile names, state/profile/`~/.local/bin` paths, link planning:
+  add, remove, unchanged, foreign, tampered, repair; the link record; the
+  pre-profile layout refused as `unsupported-layout`). `spam-fuzz` has three more
+  12,000-input families: profile names and HOME-derived paths against an
+  independent rule, link planning against a set-based oracle that also applies
+  the plan to a model directory, and the link record parser; the argument family
+  gained `profile`/`--profile`/`--yes` tokens and the invariants "never `--user`
+  with `--system`" and "every accepted `--profile` value is valid".
+  `spam-core-run` runs `scripts/tests/spam-profiles-test.py` (HOME always under
+  `build/test/spam-core`): the new layout, the old layout refused with no change,
+  every `profile` subcommand and the new flags with success, usage errors and
+  failures in human and JSON output, dry runs, two profiles with different
+  versions, defaults, pins, reasons and dependency graphs (criterion 6), decision
+  8 (another profile's package never satisfies a requirement), the scope-wide
+  lock, `profile remove` with and without `--yes`, `~/.local/bin` links created,
+  relinked on a default switch, removed, foreign files refusing installs with no
+  change and never deleted, `check` repairs, and fault matrices
+  with an error and a self-SIGKILL at every checkpoint of installing into a named
+  profile (17, two `alias-tree-written`), an install adding a link (24, five), a
+  remove deleting a link (18, four), each count and its alias count asserted,
+  `profile create` (6) and `profile remove` (5). PR #110 review additions
+  (module-level functions in `spam-profiles-test.py`): a deterministic
+  remove/install interleaving (`concurrent_profile_remove`: the fault CLI's
+  `SPAM_TEST_HOLD=LABEL` holds `profile remove` at `checked` or an install at
+  `locked` while the other process runs), a first install refused with no state
+  created, released links (D-093 a), adopted links and a missing, truncated,
+  unsorted and hand-edited `links.json` (b), a symlinked, group/other-writable or
+  (as root) foreign `~/.local/bin` and a symlinked `~/.local` (c), and a matrix
+  where, after an error or SIGKILL at every link checkpoint, the user creates a
+  file with the pending name or an unrelated name (item 2). The re-review added
+  `linked_bin_shapes`: the reviewer's `bin -> sbin` shape (install links and runs
+  `~/.local/bin/mytool`, `check` clean, repairs and adopts it, removing the layout
+  package unlinks it, a foreign entry refuses a new install), `bin -> usr/bin`, a
+  chain `bin -> a -> sbin`, a link to a directory inside `bin/` (no names), a `bin/`
+  link to a file elsewhere (linked), and a link that dangles only while another
+  version is the default (unlinked by `use`, linked again); `scope-cases` checks
+  the same derivation on constructed databases, plus `bin -> .`, a file or missing
+  target for `bin`, and escaping, looping and through-a-file links refused with the
+  tree. The tests that encoded the old
+  layout use `STATE/profiles/default/...` now; `list --profile other` and
+  `--system` as a user changed deliberately from usage errors to `not-found` and
+  `permission` (exit 1). The core QEMU image also runs the system scope as root
+  (`--system` and no flag, modes of `/var/lib/spam`, decision-10 refusals including
+  a group-writable directory, a named system profile, root's own `--user` scope
+  under its `HOME`) and as uid/gid 1000 runs the system program through `login`'s
+  `PATH`, runs every read-only query against the system scope (also while root
+  holds the lock with a pending pointer, and after root installs) while every
+  change is refused, cannot write system state, installs its own copy that
+  shadows the system one in `~/.local/bin`, and changes nothing under
+  `/var/lib/spam`; setuid-root and setgid-root copies of `spam` refuse to run; a
+  `~/.local/bin` owned by another user and a `HOME` inside another user's home
+  are refused with nothing created.
+  `slopuser-auth-test` checks `auth_login_path`; `run-test-login` checks the
+  session's `PATH` (in the console initramfs alice's home belongs to uid 0, so her
+  `PATH` has no `~/.local/bin`, D-093 answer d). As uid 0 (CI's root job) every
+  host `spam` invocation must name its own `--root` or use `--user` (root's own
+  user scope under the test `HOME`, D-093 answer J; the runner fails otherwise),
+  and `spam-core` fails if `/var/lib/spam` changed (compared by lstat metadata,
+  so a non-root run beside a real, root-owned `/var/lib/spam` works).
 - The D-090 amendment (2026-12-06, PR #106 review: each exact alias is a tree of
   its version's files plus its dependency closure) adds `alias-cases` to
   `spam-unit` (closure with no dependencies, a chain, a diamond, a virtual
@@ -1004,6 +1087,66 @@ never end up in a runtime image, and the ELF audit enforces that.
   17, remove 10, reason 11, dependency install 28, autoremove 11, and in the
   versions suite 17, 12, 12 and 11. The core QEMU image runs the reviewer's shape
   as uid/gid 1000 through every alias with two versions of each package.
+  With Stage 8 #8 (D-093) the alias suite runs twice, in the `default` profile and
+  in a named profile (`STATE/profiles/NAME/...`, the same counts: 22, 18, 13, 12);
+  as uid 0 its explicit `--root` follows the system rules, so the exact alias
+  directories are checked as 0755. The profiles suite checks that a retired
+  profile keeps its alias trees. In QEMU root installs the reviewer's shape into
+  the system scope: the exact alias directories are root-owned 0755 and link into
+  `/var/lib/spam/store/`, and uid 1000 runs `bin/launch` through every alias and
+  runs `verify`, `versions` and `check --system` read-only with nothing changed.
+
+- Stage 8 #10 part 1 (D-092, HTTP client library). `spam-unit` adds URL parsing and
+  RFC 3986 joins, exact request bytes, the response parser over valid and malformed
+  inputs (each with its `ParseError`, parsed whole and byte by byte with identical
+  results), the head/field/interim/chunk-line/trailer bounds at and one past each
+  limit, and `Content-Range`. `spam-fuzz` adds two 12,000-input families: URLs
+  (round trip, no injected CR/LF/space in the request) and HTTP responses (whole,
+  bytewise and randomly split inputs must agree; unmutated generated responses must
+  yield exactly the framed body; oversized heads end in `HeadTooLarge`).
+  `make spam-http-run` (part of `make check`) runs the audited `spam-http-test`
+  program against `tests/spam/httpfixture.py`, a Python standard-library server on
+  127.0.0.1 with scripted responses: plain, chunked and close-delimited downloads,
+  the size bound exactly and one byte over (nothing kept), wrong `Content-Length`,
+  truncated chunked bodies, malformed chunks, oversized headers, `Content-Length`
+  with `chunked`, stalled/silent/dripping servers (idle and total limits), 5 and 6
+  redirects in all `Location` forms, loops, `https://` and missing `Location`, 404
+  and 500 then a second mirror, all mirrors failing, resume after a cut connection
+  on the next mirror (206), resume of a partial file, a 200 answer to `Range`, a
+  bad `Content-Range`, 416 for complete and too-long files, 8 downloads 3 at a time
+  and 3 one at a time (the server's observed peak must equal the limit), a hosts-file
+  name with its `Host` field, invalid concurrency, and no descriptor left open after
+  any run. It needs only loopback, no root and no network; time limits are 0.5–2 s.
+  Report in `build/reports/spam-http-*.txt`. Isolated mutants that ignore the size
+  bound or accept `Content-Length` with `chunked` make it (and `spam-unit`) fail.
+  After PR #111's review it also covers: jobs with a known size and SHA-256 (correct
+  plain and chunked files; a wrong prefix resumed by an honest mirror, caught and
+  refetched from zero by a third; a wrong file under `Content-Length: size+1`; a
+  wrong complete file answered with `416`; a wrong file outright; every mirror
+  wrong, ending with an empty sink; a verified `200` restart; a write-only sink
+  refused); a server flooding 1-byte chunks (the total limit fires); a lookup
+  against a silent nameserver (bounded by the total limit); an unsafe hosts file (one
+  final local error); the progress event after a rollback; close-delimited,
+  chunked, over-long and wrong-total 206 answers and `bytes N-L/*`;
+  `Content-Encoding`; a 206 without `Range`; `Range` carried over a redirect; a
+  redirect to another port; a connect time-out and the per-address share (a
+  listener with a full accept queue on 127.0.0.3); an IPv6 literal on `::1`;
+  concurrency 16; 16 and 17 mirrors; 4,097 jobs; a shared and a non-regular sink;
+  the descriptor count during a run. A case the machine cannot provide (no `::1`, or
+  SYNs to a full accept queue not dropped) prints a SKIP line with the reason. It
+  also passes as root (CI's `make check (root)`). A hang of the test program ends
+  as a failure line after 60 s. The `spam-unit` and `spam-fuzz` runners allow
+  180 s and 300 s; the scripts give the emulated timings these are derived from.
+  After the maintainer's review of PR #111: `spam-unit` checks `Content-Range`
+  values at the 64-bit edges (`bytes N-18446744073709551615/*` refused, ...614
+  accepted); the HTTP response fuzz family puts edge values (0, 1, 2^63-1, 2^63,
+  2^64-2, 2^64-1, 2^64, 20+ digits, long leading zeros; the same in hex for chunk
+  sizes) into `Content-Length`, chunk sizes and a generated `Content-Range`, which
+  it checks against a 128-bit oracle; the loopback suite sends those ranges,
+  `Content-Length: 18446744073709551615` and maximal chunk sizes through the real
+  downloader (which must end the attempt with an error, not abort), and refuses
+  two jobs writing one file through one path opened twice, a hard link, a `dup`,
+  and a first and third job, leaving every file's old content untouched.
 
 ## Continuous integration
 

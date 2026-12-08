@@ -1,6 +1,6 @@
 /*
  * slopcc-parse-fuzz: generated inputs for the slopcc parser (Stage 8 #14b,
- * docs/SLOPCC.md §6 "Tests"). Built with UBSan traps; runs the preprocessor, the
+ * docs/slopcc/README.md §6 "Tests"). Built with UBSan traps; runs the preprocessor, the
  * parser and the tree dump in-process.
  *
  *   slopcc-parse-fuzz COUNT -wWORKDIR [-Idir]... FILE...
@@ -17,7 +17,7 @@
  *  - token soup built from C fragments (keywords, punctuators, typedef names,
  *    constants of every kind, broken constants and literals, unbalanced brackets),
  *    and one in ten inputs a single recursive construct (each of the parser's, see
- *    docs/SLOPCC.md §5) repeated up to the input size, far past the nesting limit;
+ *    docs/slopcc/README.md §5) repeated up to the input size, far past the nesting limit;
  *  - FILEs with one to eight random mutations (C fragments inserted, ranges deleted
  *    or duplicated, bytes changed, truncation);
  *  - well-formed standard C programs (valid_program): slopcc must accept each one,

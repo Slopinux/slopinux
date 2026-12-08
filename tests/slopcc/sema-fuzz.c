@@ -1,6 +1,6 @@
 /*
  * slopcc-sema-fuzz: generated inputs for slopcc's semantic analysis (Stage 8 #14c,
- * docs/SLOPCC.md §6 "Tests", D-113). Built with UBSan traps; runs the preprocessor,
+ * docs/slopcc/README.md §6 "Tests", D-113). Built with UBSan traps; runs the preprocessor,
  * the parser, semantic analysis and the --dump-types text in-process.
  *
  *   slopcc-sema-fuzz COUNT -wWORKDIR [-Idir]... FILE...

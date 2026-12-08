@@ -2,7 +2,7 @@
 #define SLOPCC_CC_H
 
 /*
- * The slopcc parser (Stage 8 #14b, docs/SLOPCC.md §5, D-111): C17 translation phases
+ * The slopcc parser (Stage 8 #14b, docs/slopcc/README.md §5, D-111): C17 translation phases
  * 5-7 on the preprocessor's token stream, building the syntax tree that semantic
  * analysis (14c) checks and annotates.
  *
@@ -32,7 +32,7 @@
 
 #include "pp.h"
 
-/* Limits (docs/SLOPCC.md §5, "Limits"). Exceeding one is a fatal error. */
+/* Limits (docs/slopcc/README.md §5, "Limits"). Exceeding one is a fatal error. */
 #define CC_MAX_NEST       512u   /* recursion: statements, expressions, declarators, ... */
 #define CC_MAX_TREE_DEPTH 1024u  /* depth of an expression or type tree (see dump.c) */
 #define CC_MAX_PARAMS     1024u  /* parameters of one function declarator */

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GCC cross-check of the parser fuzz (make slopcc-parse-fuzz; docs/SLOPCC.md §6).
+"""GCC cross-check of the parser fuzz (make slopcc-parse-fuzz; docs/slopcc/README.md §6).
 
 slopcc-parse-fuzz writes every fourth well-formed standard C program it generated, and
 that slopcc accepted, to DIR. The build compiler must accept each of them too with

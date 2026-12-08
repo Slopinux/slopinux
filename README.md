@@ -32,16 +32,17 @@ that a user and a journal record created in boot 1 survive into boot 2.
 `slopbox` provides the core utilities
 (`ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc
 uname date env id whoami find grep sort ps kill df mount umount dmesg insmod sleep`) in one audited
-multi-call binary. [Slopsh](docs/SLOPSH.md) runs scripts, text pipelines and ordered
+multi-call binary. [Slopsh](docs/slopsh/README.md) runs scripts, text pipelines and ordered
 redirections, with job control and an editor with history and completion.
-[slopnet](docs/SLOPNET.md) configures interfaces, addresses and routes over netlink,
+[slopnet](docs/slopnet/README.md) configures interfaces, addresses and routes over netlink,
 resolves names through `/etc/hosts` and DNS, keeps a DHCPv4 lease, and offers `ping`,
 `connect` and `check`; `make run-tests` boots it with a virtio card on QEMU user
-networking. [SPAM](docs/SPAM.md) now provides signed local package installation/removal,
+networking. [SPAM](docs/spam/README.md) now provides signed local package installation/removal,
 atomic database/file-tree generations, installation reasons, protection, ownership
 queries and verification, dependency resolution with autoremove, and several
-installed versions per package with automatic aliases, `use` and `pin`, in a
-default user profile. System/named profiles and repositories remain later work items. See
+installed versions per package with automatic aliases, `use` and `pin`, in user
+and system scopes with named profiles; programs are linked into `~/.local/bin` or,
+for the system scope, on every login `PATH`. Repositories remain later work items. See
 [`docs/STATUS.md`](docs/STATUS.md) for the real, per-component state.
 
 ## Building and running
@@ -100,7 +101,7 @@ not HTTPS. `slopnet connect -W 5 www.kernel.org 443` checks TCP reachability to 
 HTTPS port; it does not perform TLS. The image needs the selected kernel's matching
 module tree (as the network test images do). No root privileges or host network
 changes are needed. Internet ping also depends on the host's ping socket permissions
-and the destination accepting ICMP; see [SLOPNET.md](docs/SLOPNET.md#development-boot).
+and the destination accepting ICMP; see [docs/slopnet/README.md](docs/slopnet/README.md#development-boot).
 
 Every pull request and every push to `main` runs `make check` and `make run-tests` on
 GitHub Actions (`.github/workflows/ci.yml`, D-085).
@@ -120,10 +121,10 @@ its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9
 | sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
 | slopbox | Multi-call core utilities (filesystem, text, process, disk and kernel-log commands) |
 | slopsh | Native shell: prompt, simple scripts, variables, text pipes and redirections |
-| spam | SPAM (Slop PAcker Manager): packages, repositories, profiles; see docs/SPAM.md |
+| spam | SPAM (Slop PAcker Manager): packages, repositories, profiles; see docs/spam/README.md |
 | slopcrypto | Hashing, signatures, randomness for package verification |
 | slopnet | Interfaces, addresses, routes, DNS resolver, DHCP client and diagnostics |
-| slopcc | Original C compiler (Stage 8 #14, in progress, paused after semantic analysis: so far the preprocessor, `slopcc -E`, the parser, `slopcc --dump-tree`, and semantic analysis, `slopcc -fsyntax-only` and `--dump-types`; no code generation yet); see docs/SLOPCC.md |
+| slopcc | Original C compiler (Stage 8 #14, in progress, paused after semantic analysis: so far the preprocessor, `slopcc -E`, the parser, `slopcc --dump-tree`, and semantic analysis, `slopcc -fsyntax-only` and `--dump-types`; no code generation yet); see docs/slopcc/README.md |
 
 Details: [`docs/VISION.md`](docs/VISION.md), [`docs/ROADMAP.md`](docs/ROADMAP.md),
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).

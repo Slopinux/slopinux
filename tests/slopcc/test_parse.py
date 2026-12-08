@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""slopcc parser cases (make slopcc-parse-test; docs/SLOPCC.md §5).
+"""slopcc parser cases (make slopcc-parse-test; docs/slopcc/README.md §5).
 
 Run on build/bin/slopcc and on its UBSan trap build build/bin/slopcc-ubsan, from the
 repository root:
@@ -139,7 +139,7 @@ def generated(binary):
     write(ok_c, "#define V 7\nint v = V;\n")
     expect("no mode", [ok_c], 2,
            err="slopcc: only -E (preprocess), --dump-tree (parse), -fsyntax-only and "
-               "--dump-types (analyse) are implemented; compiling is not (docs/SLOPCC.md)\n" +
+               "--dump-types (analyse) are implemented; compiling is not (docs/slopcc/README.md)\n" +
                USAGE)
     expect("-P with --dump-tree", ["--dump-tree", "-P", ok_c], 2,
            err="slopcc: -P is only valid with -E\n" + USAGE)
@@ -206,7 +206,7 @@ def generated(binary):
 DEEP = 200000
 NESTED = re.compile(r"^[^\n]*:1: error: [^\n]* nested too deeply \(limit 512 levels of nesting\)\n$")
 
-# Every recursive construct of the parser (docs/SLOPCC.md §5, "Limits"): its opening
+# Every recursive construct of the parser (docs/slopcc/README.md §5, "Limits"): its opening
 # text, the innermost text and its closing text. Each is repeated DEEP times (far past
 # the nesting limit, inside the 16 MiB file limit); the parser must stop with one
 # located "nested too deeply" diagnostic, never crash.
@@ -367,7 +367,7 @@ def recursion_counted():
     """Every cycle of the parser's call graph passes through a call made while a level
     of nesting is counted — between a function's enter() (CC_MAX_NEST) and its last
     leave() — apart from BOUNDED_CYCLES: the C stack is then bounded by construction
-    (docs/SLOPCC.md §5, Limits). Calls before enter() or after the last leave() do not
+    (docs/slopcc/README.md §5, Limits). Calls before enter() or after the last leave() do not
     count, so a function that counts only on some paths does not hide a cycle."""
     bodies = {}
     for name in PARSER_SOURCES:

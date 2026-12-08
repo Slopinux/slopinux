@@ -1,6 +1,6 @@
 /*
  * GCC's __builtin_* names that Slopinux's sources use (owner decision of 2026-12-06;
- * docs/SLOPCC.md §5 lists each use and the sub-item that generates its code).
+ * docs/slopcc/README.md §5 lists each use and the sub-item that generates its code).
  *
  * Each builtin is parsed as a call-like expression (N_BUILTIN) with a fixed number
  * of operands; va_arg takes a type name and offsetof a type name and a member

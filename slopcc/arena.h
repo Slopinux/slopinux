@@ -2,7 +2,7 @@
 #define SLOPCC_ARENA_H
 
 /*
- * slopcc memory: one arena per translation unit (docs/SLOPCC.md, "Memory and limits").
+ * slopcc memory: one arena per translation unit (docs/slopcc/README.md, "Memory and limits").
  * Every allocation of the compiler comes from an arena whose total size is capped, so
  * hostile input ends with a diagnostic instead of exhausting the machine. Nothing is
  * freed individually; cc_arena_release() returns everything at once.

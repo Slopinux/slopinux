@@ -1,4 +1,4 @@
-"""Preprocessing-token reader for preprocessed C text (slopcc tests, docs/SLOPCC.md).
+"""Preprocessing-token reader for preprocessed C text (slopcc tests, docs/slopcc/README.md).
 
 Splits the output of `slopcc -E` or `gcc -E` into C17 preprocessing tokens so that two
 outputs can be compared independently of white space. Line markers (`# 12 "f"` from

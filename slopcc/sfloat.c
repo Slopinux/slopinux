@@ -1,7 +1,7 @@
 /*
  * Floating constants converted to integer types, for the casts that C17 6.6p6 allows
  * in integer constant expressions (`(int)2.5`). slopcc's own code uses no floating
- * point (docs/SLOPCC.md §3): the constant's spelling is evaluated exactly with
+ * point (docs/slopcc/README.md §3): the constant's spelling is evaluated exactly with
  * integer arithmetic, as C requires: first the constant is rounded to its type
  * (float: 24-bit significand, double: 53, long double: the x87 64; round to nearest,
  * ties to even, the default mode of C17 F.8.4 that GCC uses for constants), then

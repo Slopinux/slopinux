@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""slopcc semantic analysis cases (make slopcc-sema-test; docs/SLOPCC.md §6).
+"""slopcc semantic analysis cases (make slopcc-sema-test; docs/slopcc/README.md §6).
 
 Run on build/bin/slopcc and on its UBSan trap build build/bin/slopcc-ubsan, from the
 repository root:
@@ -208,7 +208,7 @@ def generated(binary):
     ok_types = "var 2 v: int [external, static, definition]\n  init @0: int\n    int 7: int = 7\n"
     expect("no mode", [ok_c], 2,
            err="slopcc: only -E (preprocess), --dump-tree (parse), -fsyntax-only and "
-               "--dump-types (analyse) are implemented; compiling is not (docs/SLOPCC.md)\n" +
+               "--dump-types (analyse) are implemented; compiling is not (docs/slopcc/README.md)\n" +
                USAGE)
     expect("-fsyntax-only", ["-fsyntax-only", ok_c], 0, out="", err="")
     expect("--dump-types", ["--dump-types", ok_c], 0, out=ok_types, err="")
@@ -280,7 +280,7 @@ def generated(binary):
         "typedef T%d T%d;\n" % (i - 1, i) for i in range(1, n)) +
         "T%d v = 1;\n_Static_assert(sizeof v == 4, \"size\");\n" % (n - 1))
     expect("chain of 200000 typedefs", ["-fsyntax-only", p2], 0, out="", err="")
-    # the parser allows 16384 enumerators, members and 1024 parameters (docs/SLOPCC.md §5)
+    # the parser allows 16384 enumerators, members and 1024 parameters (docs/slopcc/README.md §5)
     p2 = source("enumerators", "enum e { A0,\n" + "".join(
         "A%d = A%d + 1,\n" % (i, i - 1) for i in range(1, 16384)) +
         "};\n_Static_assert(A16383 == 16383, \"last\");\n")

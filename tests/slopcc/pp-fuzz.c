@@ -1,6 +1,6 @@
 /*
  * slopcc-pp-fuzz: generated inputs for the slopcc preprocessor (Stage 8 #14,
- * docs/SLOPCC.md "Tests"). Built with UBSan traps; runs the preprocessor in-process.
+ * docs/slopcc/README.md "Tests"). Built with UBSan traps; runs the preprocessor in-process.
  *
  *   slopcc-pp-fuzz COUNT -wWORKDIR -xSLOPCC [-Idir]... FILE...
  *

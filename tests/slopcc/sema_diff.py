@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Differential test of slopcc's semantic analysis against the build compiler with
-generated probe programs (make slopcc-sema-diff; docs/SLOPCC.md §6).
+generated probe programs (make slopcc-sema-diff; docs/slopcc/README.md §6).
 
 A fixed-seed generator writes three kinds of programs:
 
@@ -19,7 +19,7 @@ A fixed-seed generator writes three kinds of programs:
                (overflow, division by zero, shift out of range) must be rejected by
                GCC as well when it is made an error (-Werror with -Woverflow,
                -Wshift-overflow=2, ...), every one, one compile each. A value GCC
-               gives a bit-field type of its own (docs/SLOPCC.md §9) is counted, not
+               gives a bit-field type of its own (docs/slopcc/README.md §9) is counted, not
                compared.
   layouts      STRUCTS random struct and union definitions (members of every type,
                arrays, nested and anonymous members, bit-fields of every width, unnamed

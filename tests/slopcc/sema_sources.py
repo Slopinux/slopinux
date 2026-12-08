@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Whole-source test of slopcc's semantic analysis (make slopcc-sema; docs/SLOPCC.md §6).
+"""Whole-source test of slopcc's semantic analysis (make slopcc-sema; docs/slopcc/README.md §6).
 
 1. Every C source of every component and every C test program is analysed by
    `slopcc --dump-types` with the -I, -D and -U options of its real compile command:

@@ -2,7 +2,7 @@
 #define SLOPCC_SEMA_H
 
 /*
- * Semantic analysis (Stage 8 #14c, docs/SLOPCC.md §9, D-113): types of expressions,
+ * Semantic analysis (Stage 8 #14c, docs/slopcc/README.md §9, D-113): types of expressions,
  * conversions, constant expressions, object and struct layout of the x86-64 System V
  * ABI, linkage, redeclarations, initializers and the constraints of C17 6.5-6.9.
  *
