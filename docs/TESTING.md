@@ -319,7 +319,30 @@ never end up in a runtime image, and the ELF audit enforces that.
   a zeroed output; small-order X25519 values refused; streaming against one-shot at
   every split point, seal/open round trips over 0–300 bytes, counter and length
   limits. `slopcrypto-test.sh` also checks the disassembly of the X25519 ladder, the
-  AES S-box and the GHASH multiplication for conditional branches.
+  AES S-box and the GHASH multiplication for conditional branches. Stage 8 #13 part 2
+  (D-110) adds `slopcrypto-test-pubkey*.c`: the bignum core against Python integers
+  (1–64 limbs), the P-256/P-384 constants and group law, P-256 ECDH (RFC 5903 8.1, and
+  8.2 for P-384 through the internal multiplication), ECDSA (RFC 6979 A.2.5/A.2.6) and
+  RSA PKCS#1 v1.5/PSS, with OpenSSL and model cross-checks (`pubkey-cases.h` from
+  `gen-pubkey-cases.py`; RFC values from `extract-rfc-pubkey.py`). Every negative case
+  is checked for its reason (internal result codes) and its public errno, and every RSA
+  row was checked against `openssl pkeyutl -verify` when generated (counted exceptions
+  only where the owners' rules are stricter). Single-bit changes: every bit of the RFC
+  5903 peer key, of one 2,048-bit RSA signature, message and modulus per padding, and,
+  for the RFC 6979 "sample" cases, every bit of the first, middle and last byte of r, of
+  s and of the key plus every bit of the message. Not covered any more: the other bytes
+  of r, s and the key (about 1,400 full verifications, half of the suite's time). That
+  is enough because each position class is exercised (the first, middle and last limb
+  of r and s, prefix, X and Y of the key) and the arithmetic does not depend on which
+  bit of a limb changes; RSA keeps the full sweep. The owners' answers of D-110 are each
+  pinned on both sides ("D-110 answer N" in `-rsa.c` and `-ecdsa.c`), including the
+  test-only 1,024-bit RSA entry (`rsa-test-entry.o`, `rsa.c` compiled with
+  `-DSLOPCRYPTO_RSA_TEST_ENTRY` into the test binaries only). The branch table covers the
+  secret-dependent ECDH path from its two roots `slop_p256_public_key`/`slop_p256_ecdh`
+  down and fails if a function reachable from a root (derived from the objects' calls
+  and relocations) is missing; ECDSA and RSA verification (public data) are not in it.
+  `slopcrypto-test.sh` also fails if `libslopcrypto.a` or `libslopcrypto-ubsan.a`
+  contains the test-only RSA entry.
 - `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs
   to the UBSan build's `-n` syntax-only stdin path. Byte and token sequences,
   valid and deliberately incomplete grammar, and truncated and mutated
@@ -951,6 +974,58 @@ never end up in a runtime image, and the ELF audit enforces that.
   the system scope: the exact alias directories are root-owned 0755 and link into
   `/var/lib/spam/store/`, and uid 1000 runs `bin/launch` through every alias and
   runs `verify`, `versions` and `check --system` read-only with nothing changed.
+
+- Stage 8 #10 part 1 (D-092, HTTP client library). `spam-unit` adds URL parsing and
+  RFC 3986 joins, exact request bytes, the response parser over valid and malformed
+  inputs (each with its `ParseError`, parsed whole and byte by byte with identical
+  results), the head/field/interim/chunk-line/trailer bounds at and one past each
+  limit, and `Content-Range`. `spam-fuzz` adds two 12,000-input families: URLs
+  (round trip, no injected CR/LF/space in the request) and HTTP responses (whole,
+  bytewise and randomly split inputs must agree; unmutated generated responses must
+  yield exactly the framed body; oversized heads end in `HeadTooLarge`).
+  `make spam-http-run` (part of `make check`) runs the audited `spam-http-test`
+  program against `tests/spam/httpfixture.py`, a Python standard-library server on
+  127.0.0.1 with scripted responses: plain, chunked and close-delimited downloads,
+  the size bound exactly and one byte over (nothing kept), wrong `Content-Length`,
+  truncated chunked bodies, malformed chunks, oversized headers, `Content-Length`
+  with `chunked`, stalled/silent/dripping servers (idle and total limits), 5 and 6
+  redirects in all `Location` forms, loops, `https://` and missing `Location`, 404
+  and 500 then a second mirror, all mirrors failing, resume after a cut connection
+  on the next mirror (206), resume of a partial file, a 200 answer to `Range`, a
+  bad `Content-Range`, 416 for complete and too-long files, 8 downloads 3 at a time
+  and 3 one at a time (the server's observed peak must equal the limit), a hosts-file
+  name with its `Host` field, invalid concurrency, and no descriptor left open after
+  any run. It needs only loopback, no root and no network; time limits are 0.5–2 s.
+  Report in `build/reports/spam-http-*.txt`. Isolated mutants that ignore the size
+  bound or accept `Content-Length` with `chunked` make it (and `spam-unit`) fail.
+  After PR #111's review it also covers: jobs with a known size and SHA-256 (correct
+  plain and chunked files; a wrong prefix resumed by an honest mirror, caught and
+  refetched from zero by a third; a wrong file under `Content-Length: size+1`; a
+  wrong complete file answered with `416`; a wrong file outright; every mirror
+  wrong, ending with an empty sink; a verified `200` restart; a write-only sink
+  refused); a server flooding 1-byte chunks (the total limit fires); a lookup
+  against a silent nameserver (bounded by the total limit); an unsafe hosts file (one
+  final local error); the progress event after a rollback; close-delimited,
+  chunked, over-long and wrong-total 206 answers and `bytes N-L/*`;
+  `Content-Encoding`; a 206 without `Range`; `Range` carried over a redirect; a
+  redirect to another port; a connect time-out and the per-address share (a
+  listener with a full accept queue on 127.0.0.3); an IPv6 literal on `::1`;
+  concurrency 16; 16 and 17 mirrors; 4,097 jobs; a shared and a non-regular sink;
+  the descriptor count during a run. A case the machine cannot provide (no `::1`, or
+  SYNs to a full accept queue not dropped) prints a SKIP line with the reason. It
+  also passes as root (CI's `make check (root)`). A hang of the test program ends
+  as a failure line after 60 s. The `spam-unit` and `spam-fuzz` runners allow
+  180 s and 300 s; the scripts give the emulated timings these are derived from.
+  After the maintainer's review of PR #111: `spam-unit` checks `Content-Range`
+  values at the 64-bit edges (`bytes N-18446744073709551615/*` refused, ...614
+  accepted); the HTTP response fuzz family puts edge values (0, 1, 2^63-1, 2^63,
+  2^64-2, 2^64-1, 2^64, 20+ digits, long leading zeros; the same in hex for chunk
+  sizes) into `Content-Length`, chunk sizes and a generated `Content-Range`, which
+  it checks against a 128-bit oracle; the loopback suite sends those ranges,
+  `Content-Length: 18446744073709551615` and maximal chunk sizes through the real
+  downloader (which must end the attempt with an error, not abort), and refuses
+  two jobs writing one file through one path opened twice, a hard link, a `dup`,
+  and a first and third job, leaving every file's old content untouched.
 
 ### Build sandbox suites (Stage 8 #11 part 1, D-112)
 

@@ -1,4 +1,4 @@
-//! The isolated build sandbox (Stage 8 #11 part 1, D-112; docs/SPAM.md "Build
+//! The isolated build sandbox (Stage 8 #11 part 1, D-112; docs/spam/README.md "Build
 //! sandbox"). `run` executes one untrusted build script for the calling ordinary user,
 //! as the fixed build ID (`BUILD_UID`/`BUILD_GID`) in new user, mount, PID, network,
 //! UTS and IPC namespaces, inside a fresh root that
@@ -64,7 +64,7 @@ pub enum Outcome {
 
 macro_rules! steps {
     ($($variant:ident = $code:literal $name:literal,)*) => {
-        /// A setup step, in the order they run (docs/SPAM.md lists what each does).
+        /// A setup step, in the order they run (docs/spam/README.md lists what each does).
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum Step { $($variant = $code,)* }
         impl Step {

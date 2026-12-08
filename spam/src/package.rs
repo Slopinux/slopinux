@@ -1,4 +1,4 @@
-//! Native indexed .slpkg v1 container (D-096, docs/SPAM.md). Verification is a
+//! Native indexed .slpkg v1 container (D-096, docs/spam/README.md). Verification is a
 //! separate phase with no filesystem access; only its immutable result extracts.
 use crate::{
     gzip,
