@@ -590,7 +590,7 @@ Directories are created when first needed (git does not keep empty directories).
 
 ```
 AGENTS.md  README.md  LICENSE  Makefile
-docs/        project documentation
+docs/        project documentation; docs/<component>/ holds one component's reference and decisions (D-122)
 scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/

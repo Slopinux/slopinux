@@ -1,6 +1,21 @@
 # Status
 
-Last updated: 2026-12-07. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-08. Only verified facts go here (see AGENTS.md §5).
+
+**Docs layout (D-122, 2026-12-08).** Decisions are split: project-wide ones and the
+index of every number stay in `docs/DECISIONS.md` (33 entries + D-122); component-only ones
+moved unchanged to `docs/<component>/DECISIONS.md` (sloplibc 12, slopsh 20, slopinit 6,
+sloplog 3, slopbox 2, slopuser 8, slopcrypto 4, slopnet 5, spam 7). Component references
+moved to `docs/slopsh/README.md`, `docs/slopnet/README.md`, `docs/spam/README.md` and
+`docs/spam/HANDOFF.md`. New `make decisions-check` and `make decisions-check-test` (in
+`make check`) PASS; all relative Markdown links resolve. The open PRs #108–#130 are being
+updated to the new layout by merging `main`. Not split yet: this file's session log and
+`TESTING.md`'s per-component sections.
+
+**PR #111 after the merge of #110 (2026-12-08).** Merged `main` at
+`7e1e8c3` into the HTTP client branch. The combined SPAM fuzz runner passed
+12,000 inputs per family across all eighteen families, including profile names,
+link plans, link records, alias trees, URLs and HTTP responses.
 
 **Slopsh prompt configuration (owner request, D-101):** `~/.slopsh.conf` now
 configures the left and right prompt (`{user}`, `{cwd}`, `{mark}`, `{status}`,
@@ -389,6 +404,60 @@ of `LinkSync` into `links.rs` kept `spam-unit` 3,166 and `spam-core` 3,506
 identical. Not run locally: `make check`, `make run-tests`, `make repro-check`,
 `make analyze`, `run-test-login` (its PATH expectation changed with answer d).
 
+**Stage 8 #10 part 1 (D-092, 2026-12-06):** the HTTP/1.1 client and download
+library is implemented on `stage8-10a-http-client` (library only; no `spam`
+command uses it yet). Owner decisions: at most 5 redirects, mirrors in configured
+order, parallel downloads in one process on non-blocking sockets (concurrency
+1–16 as a parameter; the owner's product default of 5 is applied by the
+integration PR). New modules `spam/src/{url,http_response,net,http,download}.rs`
+and the FFI module `sloplibc/rust/net.rs` (no sloplibc C change). **Local results
+only, on the merged tree `b4489ee` plus docs, in the test VM (TCG on the arm64
+Mac):** `spam-unit` PASS 3,355 checks (368 of them new for HTTP), as uid 1000;
+`spam-fuzz` PASS, 12,000 inputs in each of eleven families including the new URL
+(3,782 accepted) and HTTP response (8,482 accepted) families, as uid 1000, 103 s
+under TCG (the runner's limit is 120 s; native CI is far faster); `spam-http`
+(`make spam-http-run`'s runner) PASS 137 checks as uid 1000 and again PASS 137 as
+root, 15 s each. `make -j4 all` (ELF audit of every binary, including
+`spam-http-test`) and Clippy on `spam`, `sloplibc`, `spam-unit`, `spam-fuzz` and
+`spam-http-test` PASS. Two isolated mutants outside the repository were caught:
+ignoring the size bound failed 6 `spam-http` checks; accepting `Content-Length`
+with `chunked` failed 2 `spam-unit` checks and 1 `spam-http` check. Not run
+locally (owner's rule; CI proves them): `make check`, `make check (root)`, `make
+run-tests`, `make analyze`, `repro-check`.
+**PR #111 review round (2026-12-06):** the owner's answers are in D-092 (no open
+question). Jobs now carry `Content::Known { size, sha256 }` (or
+`Content::Bounded`); a wrong file fails that mirror, empties the sink and the next
+mirror starts from zero. Review fixes: the total limit is checked on every event
+(A); a `socket()` family error fails only that address (B); lookups get at most
+the total time left and the clock is read per transfer (C); resolver-file errors
+are final (D); a progress event reports the cut-back length (E); precise rollback
+rules, a close-delimited 206 cut short keeps its bytes (F); empty list elements,
+zero-padded numbers and an empty port are accepted, other strict choices are listed
+in docs/spam/README.md (G); the loopback suite has 256 checks (H); runner limits 180 s / 300 s
+(I). **Local results (test VM under TCG):** an isolated copy with exactly these
+fixes reverted failed 9 `spam-unit` and 16 loopback checks (the flood case ran 30 s,
+the slow lookup 5.0 s); the final tree: `spam-unit` PASS 3,380 checks (51 s), uid
+1000; `spam-fuzz` PASS 11 × 12,000 inputs (103 s), uid 1000; loopback suite PASS 256
+checks as uid 1000 (27 s) and PASS 256 as root (26 s), no SKIP; `make -j4 all` with
+every ELF audit and Clippy on `sloplibc`, `spam`, the `spam` program, `spam-unit`,
+`spam-fuzz` and `spam-http-test` PASS; every intermediate commit of the round
+builds. Not run locally: `make check`, `make check (root)`, `make run-tests`, `make
+analyze`, `repro-check` (CI).
+**PR #111 maintainer review (2026-12-07):** (P1) `Content-Range: bytes
+N-18446744073709551615/*` made `Transfer` compute `last + 1` and abort with an
+overflow panic; the parser now refuses an unrepresentable range end and the range
+end and length are derived with checked arithmetic; the other network-derived
+arithmetic was audited (D-092). (P2) two jobs whose sinks are the same file (one path
+opened twice, a hard link, a `dup`) now refuse the run before any sink is touched.
+**Local results (test VM under TCG):** before the fixes, `spam-unit` failed 4
+checks, `spam-fuzz` stopped on `bytes 2-18446744073709551615/*` (the extended
+generator finds it), and the loopback suite failed 6 checks (two aborts with
+`attempt to add with overflow` at `http.rs:630`) and then 8 for P2; after the fixes
+`spam-unit` PASS 3,520 checks (67 s), `spam-fuzz` PASS 15 families × 12,000 inputs
+(125 s), the loopback suite PASS 299 checks as uid 1000 and as root (26 s each), and
+Clippy 1.96.0 on `sloplibc`, `spam`, the `spam` program, `spam-unit`, `spam-fuzz`
+and `spam-http-test` PASS. Clippy 1.99.1 is not installed here and was not run.
+
 **Stage 8 #9 part 1 (D-091, 2026-12-06, PR #109, branch `stage8-9a-repo-metadata`,
 now targeting `main`):** library only, no `spam` command and no QEMU path of its own
 yet (its unit cases also run inside the `spam-unit` QEMU image). Signed repository
@@ -643,60 +712,6 @@ publisher operations committed, 76 architecture variants, 130 rule refusals, 99
 pending releases tampered with); QEMU `run-test-spam-publish` 45 checks PASS (14 s).
 Disabling the client's fast-forward recovery reset makes 7 of the new unit checks
 fail. Not run locally: the same four targets as above.
-
-**Stage 8 #10 part 1 (D-092, 2026-12-06):** the HTTP/1.1 client and download
-library is implemented on `stage8-10a-http-client` (library only; no `spam`
-command uses it yet). Owner decisions: at most 5 redirects, mirrors in configured
-order, parallel downloads in one process on non-blocking sockets (concurrency
-1–16 as a parameter; the owner's product default of 5 is applied by the
-integration PR). New modules `spam/src/{url,http_response,net,http,download}.rs`
-and the FFI module `sloplibc/rust/net.rs` (no sloplibc C change). **Local results
-only, on the merged tree `b4489ee` plus docs, in the test VM (TCG on the arm64
-Mac):** `spam-unit` PASS 3,355 checks (368 of them new for HTTP), as uid 1000;
-`spam-fuzz` PASS, 12,000 inputs in each of eleven families including the new URL
-(3,782 accepted) and HTTP response (8,482 accepted) families, as uid 1000, 103 s
-under TCG (the runner's limit is 120 s; native CI is far faster); `spam-http`
-(`make spam-http-run`'s runner) PASS 137 checks as uid 1000 and again PASS 137 as
-root, 15 s each. `make -j4 all` (ELF audit of every binary, including
-`spam-http-test`) and Clippy on `spam`, `sloplibc`, `spam-unit`, `spam-fuzz` and
-`spam-http-test` PASS. Two isolated mutants outside the repository were caught:
-ignoring the size bound failed 6 `spam-http` checks; accepting `Content-Length`
-with `chunked` failed 2 `spam-unit` checks and 1 `spam-http` check. Not run
-locally (owner's rule; CI proves them): `make check`, `make check (root)`, `make
-run-tests`, `make analyze`, `repro-check`.
-**PR #111 review round (2026-12-06):** the owner's answers are in D-092 (no open
-question). Jobs now carry `Content::Known { size, sha256 }` (or
-`Content::Bounded`); a wrong file fails that mirror, empties the sink and the next
-mirror starts from zero. Review fixes: the total limit is checked on every event
-(A); a `socket()` family error fails only that address (B); lookups get at most
-the total time left and the clock is read per transfer (C); resolver-file errors
-are final (D); a progress event reports the cut-back length (E); precise rollback
-rules, a close-delimited 206 cut short keeps its bytes (F); empty list elements,
-zero-padded numbers and an empty port are accepted, other strict choices are listed
-in docs/spam/README.md (G); the loopback suite has 256 checks (H); runner limits 180 s / 300 s
-(I). **Local results (test VM under TCG):** an isolated copy with exactly these
-fixes reverted failed 9 `spam-unit` and 16 loopback checks (the flood case ran 30 s,
-the slow lookup 5.0 s); the final tree: `spam-unit` PASS 3,380 checks (51 s), uid
-1000; `spam-fuzz` PASS 11 × 12,000 inputs (103 s), uid 1000; loopback suite PASS 256
-checks as uid 1000 (27 s) and PASS 256 as root (26 s), no SKIP; `make -j4 all` with
-every ELF audit and Clippy on `sloplibc`, `spam`, the `spam` program, `spam-unit`,
-`spam-fuzz` and `spam-http-test` PASS; every intermediate commit of the round
-builds. Not run locally: `make check`, `make check (root)`, `make run-tests`, `make
-analyze`, `repro-check` (CI).
-**PR #111 maintainer review (2026-12-07):** (P1) `Content-Range: bytes
-N-18446744073709551615/*` made `Transfer` compute `last + 1` and abort with an
-overflow panic; the parser now refuses an unrepresentable range end and the range
-end and length are derived with checked arithmetic; the other network-derived
-arithmetic was audited (D-092). (P2) two jobs whose sinks are the same file (one path
-opened twice, a hard link, a `dup`) now refuse the run before any sink is touched.
-**Local results (test VM under TCG):** before the fixes, `spam-unit` failed 4
-checks, `spam-fuzz` stopped on `bytes 2-18446744073709551615/*` (the extended
-generator finds it), and the loopback suite failed 6 checks (two aborts with
-`attempt to add with overflow` at `http.rs:630`) and then 8 for P2; after the fixes
-`spam-unit` PASS 3,520 checks (67 s), `spam-fuzz` PASS 15 families × 12,000 inputs
-(125 s), the loopback suite PASS 299 checks as uid 1000 and as root (26 s each), and
-Clippy 1.96.0 on `sloplibc`, `spam`, the `spam` program, `spam-unit`, `spam-fuzz`
-and `spam-http-test` PASS. Clippy 1.99.1 is not installed here and was not run.
 
 **Stage 8 #10 part 2 (D-118, 2026-12-07, branch `stage8-10b-http-repos`, stacked on
 PR #126 and containing PR #111):** `http://` repositories in the commands. `spam repo
