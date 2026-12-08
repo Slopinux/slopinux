@@ -4743,7 +4743,6 @@ one and mark the old one `Superseded by D-NNN`.
   [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html); no implementation
   source from another userspace was copied.
 
-
 ## D-098 — Internet access in the default development boot
 
 - **Date:** 2026-12-06
@@ -4917,3 +4916,188 @@ one and mark the old one `Superseded by D-NNN`.
   Tiny 1/11/12-column terminals are tested too. `make -j4 check` PASS, including
   171 tests in each shell build, analysis, audits, fuzzing and reproducibility.
   Final QEMU and CI evidence is recorded in STATUS.md.
+
+## D-110 — Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification
+
+- **Date:** 2026-12-07 · **Status:** implementation choices are the agent's, inside the
+  owners' decisions of D-094; what is accepted (key sizes, exponent, hash pairs,
+  encodings) is the owners' decision of 2026-12-07, recorded under *Owner answers*.
+  (The number: D-098 to D-101 are taken on `main`, so this entry is D-110.)
+- **Problem:** D-094 part 2: the TLS 1.3 client needs P-256 key exchange (RFC 8446
+  sections 4.2.7, 4.2.8.2, 7.4.2) and, for CertificateVerify and X.509, ECDSA over
+  P-256/P-384 and RSA signature verification.
+- **Implementation (agent's choices):**
+  - Public interface, in `slopcrypto.h`: `slop_p256_public_key`, `slop_p256_ecdh`,
+    `slop_ecdsa_p256_sha256_verify`, `slop_ecdsa_p384_sha384_verify`,
+    `slop_rsa_pkcs1_v15_verify` and `slop_rsa_pss_verify`. Verification only: no
+    signing, no RSA private-key operation, no encryption. The internals (`bignum.h`,
+    `ecp.h`, `rsa.h` in `slopcrypto/src/`) keep external linkage for the white-box
+    tests and stay out of the public header, as D-094 settled for part 1.
+  - Errors, following part 1's convention (0 or -1 with errno): `slop_p256_ecdh` gives
+    EBADMSG for bad data from the peer (a key not in uncompressed form, a coordinate
+    >= p, a point off the curve, a result at infinity: RFC 8446 requires an
+    illegal_parameter alert, as for X25519's low-order values) and EINVAL for the
+    caller's errors (NULL, a private key outside [1, n − 1]); the output is zeroed on
+    every error with valid pointers. The verification functions give EBADMSG when the
+    signature does not verify (r or s out of range, wrong RSA signature length,
+    signature >= modulus, bad encoding, mismatch) and EINVAL when the key cannot be
+    used (malformed or off-curve EC key; RSA modulus or exponent outside the policy;
+    unknown hash; NULL): the key comes from a certificate, so EINVAL there means "this
+    key is unusable", which the X.509 layer reports differently from a bad signature.
+    Internally `ecdsa_verify_digest` and `rsa_verify` return a distinct reason for each
+    failure, so the tests check why an input is refused, not only that it is.
+  - Aliasing (stated in `slopcrypto.h`): the ECDH outputs may overlap any input (they
+    are written last); verification only reads, so its inputs may overlap freely.
+  - Files: `bignum.c` (bounded integers), `ecp.c` (P-256/P-384 points), `p256.c`
+    (key pairs, ECDH), `ecdsa.c`, `rsa.c`.
+  - Numbers: arrays of 64-bit limbs, at most 64 (4,096 bits), the limb count passed
+    explicitly. Products in `unsigned __int128` (the x86_64 `mul`, no helper), no
+    division anywhere. Modular multiplication is Montgomery's, interleaved limb by
+    limb; one implementation serves the P-256 and P-384 fields and orders and every RSA
+    modulus. R mod m comes from doubling 2^(bits−1), R² mod m from 64 more doublings and
+    a short Montgomery power, so no division or precomputed table is needed. The curve
+    constants p, n, b, G are converted from RFC 5903 section 3 by the committed
+    `tests/slopcrypto/gen/extract-rfc-pubkey.py` (the test recomputes p from its
+    formula, checks G on the curve and n G = O); the Montgomery constants are computed
+    from them on every call (no cache).
+  - Curves: Jacobian coordinates with formulas derived in `ecp.c` from the affine group
+    law of SEC 1 2.2.1 (a = −3). `ec_point_add` always computes the sum and the doubling
+    and selects among sum, 2p, p and q with masks, so it is correct for p = q, p = −q
+    and the point at infinity without a branch. Public keys are accepted only in the
+    uncompressed form 0x04 ‖ X ‖ Y (TLS 1.3 requires it); validation is SEC 1 3.2.2.1
+    (coordinates below p, on the curve; cofactor 1 makes that sufficient).
+  - P-256 private keys: 32 big-endian bytes from the caller (from `slop_getrandom`,
+    like X25519's scalar), which must be in [1, n − 1]; otherwise EINVAL and the caller
+    draws new bytes (probability below 2^−32): the rejection method of FIPS 186-5 A.2.2
+    / SEC 1 3.2.1, with no reduction of a secret.
+  - ECDSA (FIPS 186-5 6.4.2, SEC 1 4.1.4): r and s are fixed-width big-endian (DER is
+    the X.509 layer's job), each in [1, n − 1]; the digest is truncated to the bit
+    length of n and reduced once; u1 G + u2 Q at infinity fails; x is reduced mod n
+    before the comparison. The double scalar multiplication interleaves the bits of u1
+    and u2 (variable time: all inputs are public) on the same masked addition.
+  - RSA (RFC 8017): the policy is one block in `slopcrypto.h`
+    (`SLOP_RSA_MIN_MODULUS_BITS` 2048, `SLOP_RSA_MAX_MODULUS_BITS` 4096,
+    `SLOP_RSA_PUBLIC_EXPONENT` 65537, hashes SHA-256/384/512) and is checked before any
+    arithmetic: modulus minimally encoded (no leading zero byte), odd, of an accepted
+    bit length (any length in the range); exponent exactly 01 00 01; signature exactly k
+    bytes and below n. PKCS#1 v1.5 builds the entire expected block
+    00 01 FF…FF 00 ‖ DigestInfo ‖ H (DER with NULL parameters, the RFC 8017 9.2
+    prefixes) and compares all k bytes, so trailing data, short padding, other
+    DigestInfo encodings and garbage are refused. PSS uses MGF1 with the message hash
+    and a salt as long as the hash (RFC 8446 4.2.3), with every check of
+    EMSA-PSS-VERIFY including emLen = k − 1 when the modulus bit length is 1 mod 8. The
+    same functions serve `rsa_pss_rsae_*` and `rsa_pss_pss_*`; which X.509 key types map
+    to them is the X.509 layer's decision.
+  - **Which code is secret-dependent.** Only P-256 key generation and ECDH handle a
+    secret (the private key and everything derived from it). That path is constant time
+    by construction, not measured: the range check uses masks, `ec_scalarmult` runs 256
+    double/add/masked-select steps for every scalar, the bignum functions branch only on
+    the public limb count, and the inversion to affine coordinates is Fermat's with the
+    public exponent p − 2. It is in the branch table of `slopcrypto-test.sh` (part 1's
+    table, D-094): from `slop_p256_public_key` and `slop_p256_ecdh` down to every bignum
+    function they reach, each with its exact count of conditional branches and its
+    allowed callees (`ec_curve_init` on public constants and `ec_point_decode` on the
+    peer's public key are allowed, not checked). The two public functions are marked
+    as roots: the check derives the set of functions reachable from them from the
+    objects' calls, jumps and relocations (not descending into allowed callees) and
+    fails when a reachable function is missing from the table (20 reachable today), so
+    the claim "every function the secret reaches is in the table" holds by construction
+    for out-of-line code; inlined functions are counted in their callers and listed as
+    helpers from the source (`ec_point_is_infinity`, `fmul`, `fadd`, `fsub`, `fcopy`,
+    `reduce_once`). Mutants in a scratch copy: a branch on the scalar bit in
+    `ec_scalarmult` and a short-circuit range check in `check_private_key` each made
+    the table fail ("ec_scalarmult has 3 conditional branch(es), expected 2";
+    "check_private_key has 2 … expected 0"); deleting the `bn_mont_from` row made it
+    fail twice ("bn_mont_from: reachable from a root but missing from the table" and
+    "ec_point_affine calls bn_mont_from, which is neither checked nor allowed").
+    Wiping, for parity with `x25519.c`'s ladder: `ec_scalarmult` (its copy of the
+    point, the accumulator and the sum), `ec_point_add` and `ec_point_double` (every
+    coordinate temporary and intermediate point), `ec_point_affine` (the inverses) and
+    `check_private_key` (the scalar) wipe with `slop_wipe` (volatile stores the compiler
+    keeps). Not wiped: the limb buffers inside the bignum functions (`bn_mont_mul`'s
+    accumulator, `reduce_once`'s difference, `bn_mont_pow_public`'s power), as
+    `fe25519.c`'s field functions are not wiped either; wiping there would double the
+    cost of every multiplication. Registers and stack spills are not wiped. **ECDSA and RSA
+    verification handle only public data, are not constant time and are deliberately
+    not in the table** (the ECDSA double scalar multiplication branches on u1 and u2;
+    `ec_point_decode` returns early). Not guaranteed: what other compilers emit, and
+    data-independent timing of `mul` on every CPU; timing has not been measured.
+  - Not done: P-384 ECDH, compressed points, signing of any kind, RSA keys outside the
+    policy. Performance is modest (generic limb loops): under the emulated test VM one
+    P-384 verification takes about 8 ms; native x86_64 is several times faster.
+  - Vectors: RFC 5903 8.1 (P-256 ECDH) and 8.2 (P-384 i G, r G, r i G through the
+    internal multiplication); RFC 6979 A.2.5 and A.2.6 (U = x G and the SHA-256/384/512
+    signatures of "sample" and "test" as verification vectors; the non-matching hashes
+    through the digest-level function, which exercises truncation and short digests),
+    converted from the RFC text by `extract-rfc-pubkey.py`. There is no short official
+    RSA vector inside the accepted sizes (RFC 8448's RSA key has 1,024 bits), so RSA
+    rests on cross-checks: `tests/slopcrypto/gen/gen-pubkey-cases.py` produces
+    `pubkey-cases.h` from OpenSSL (the `openssl` command) and an exact-integer Python
+    model written from the same specifications: bignum results for 1–64 limbs, 12
+    OpenSSL ECDH pairs, 16 OpenSSL ECDSA signatures, ECDSA edge cases on chosen digests
+    (the last addition a doubling, the sum at infinity, x >= n reduced, small s and
+    s + n, e = 0, e = n, long and short digests, keys out of range or off the curve, r
+    and s at 0, n, n + 1, 2^bits − 1), RSA keys of 2,048, 2,049, 2,050, 3,072 and 4,096
+    bits with PKCS#1 v1.5 and PSS signatures for each hash, keys of 2,051–2,055 bits for
+    the PSS top-bit classes, keys of 1,024, 2,047 and 4,097 bits, and malformed
+    encodings signed with the private exponent (131 RSA rows). The
+    generator records what happened in the header it writes: the committed run used
+    "OpenSSL 4.1.1 1 Dec 2026" (`openssl version`), whose `genpkey` returned a modulus
+    one bit short for 2,049, 2,051, 2,053, 2,055 and 4,097 bits; those keys come from
+    the model's Miller–Rabin primes and are handed to OpenSSL to sign with. OpenSSL is
+    also the oracle for every RSA row: `openssl pkeyutl -verify` (PKCS#1 v1.5, or PSS
+    with salt length = digest length and MGF1 of the same hash) must accept exactly the
+    rows expected valid; the generator stops on any disagreement except a named,
+    counted exception class. In the committed run it agreed on 128 of 131 rows; the 3
+    exceptions are the 1,024-, 2,047- and 4,097-bit keys, which OpenSSL verifies and
+    the owners' answer 1 refuses. OpenSSL refused the DigestInfo without NULL and the
+    BER long-form length, as D-110 does. PSS top bits: of the 8 emLen − emBits masked
+    bits only the lowest can ever be set, because RSAVP1 gives m < n < 2^modBits; it is
+    tested for every class from 1 to 7 masked bits (2,048 and 2,050–2,055 bits).
+  - Test-only RSA entry (for RFC 8448's 1,024-bit key, the owners' answer 1): the Makefile
+    compiles `slopcrypto/src/rsa.c` a second time with `-DSLOPCRYPTO_RSA_TEST_ENTRY`
+    into `rsa-test-entry.o`, linked only into the test binaries. That object defines no
+    public function and one symbol, `rsa_verify_test_entry` (internal `rsa.h`), with a
+    minimum of 1,024 bits instead of 2,048; everything else is the same source.
+    `libslopcrypto.a` and `libslopcrypto-ubsan.a` are built from the normal compilation
+    only; `slopcrypto-test.sh` fails if either archive defines or references
+    `rsa_verify_test_entry` (and checks that it does define `rsa_verify`, so the check
+    is not vacuous) or if `slopcrypto.h` mentions it. A mutant that added the object to
+    the archive failed that check in both archives. A test binary of another component
+    (sloptls in part 3) reaches it the same way: compile `rsa.c` with the macro into the
+    test binary, declare `rsa_verify_test_entry` (or include `slopcrypto/src/rsa.h`).
+- **Owner answers (2026-12-07, relayed by the project member who forwards the owners'
+  decisions).** Each is pinned by tests on both sides of the line, named "D-110 answer
+  N" in `slopcrypto-test-pubkey-rsa.c` and `-ecdsa.c`; the code already behaved this way
+  except answer 1's test-only entry, which was added.
+  1. RSA keys only from 2,048 to 4,096 bits. RFC 8448's 1,024-bit test key does not
+     change that; tests may bypass the limit through the test-only entry above, which
+     production code cannot reach. Tests: 2,048 and 4,096 bits accepted; 1,024, 2,047
+     and 4,097 refused (EINVAL); the test entry accepts 1,024 and 2,047 and still
+     refuses 4,097.
+  2. RSA public exponent only 65,537. Tests: 01 00 01 accepted; 3, 65,539, 2^24 + 1 and
+     00 01 00 01 refused (EINVAL).
+  3. ECDSA only as P-256 with SHA-256 and P-384 with SHA-384; mixed pairs refused. The
+     public functions take no hash parameter. Tests: RFC 6979's matching signatures
+     accepted; its P-256/SHA-384 and P-384/SHA-256 signatures refused (EBADMSG) by the
+     public functions while the internal digest-level check shows them valid.
+  4. PKCS#1 v1.5 DigestInfo without the NULL parameter refused. Tests: the model
+     encoding with NULL accepted; without NULL, and with a BER long-form length,
+     refused (EBADMSG).
+  5. RSA-PSS with a salt length other than the hash length, or an MGF1 hash other than
+     the message hash, refused. Tests: OpenSSL's PSS with salt = digest accepted; salt
+     lengths 0, 20, 33 and maximum, and MGF1 with SHA-512 under SHA-256, refused
+     (EBADMSG).
+  6. Compressed EC points refused, uncompressed only. Tests: the RFC 6979 keys
+     accepted uncompressed; their compressed forms (33/49 bytes, and the 02/03 prefix
+     in a buffer of the uncompressed length) refused by ECDSA (EINVAL) and by P-256
+     ECDH (EBADMSG).
+  Against RFC 8446: no conflict found. TLS 1.3 requires uncompressed key shares
+  (4.2.8.2), salt = digest length for RSA-PSS signatures (4.2.3), fixed curve/hash
+  pairs for its ECDSA schemes (4.2.3), and mandates rsa_pkcs1_sha256 (certificates),
+  rsa_pss_rsae_sha256 and ecdsa_secp256r1_sha256 (9.1), all supported; it sets no
+  minimum RSA size that the 2,048-bit floor would contradict. A certificate chain
+  using a smaller key, another exponent or a mixed pair will be refused by design.
+- **Consequences:** like the rest of slopcrypto this code has had no independent
+  review and is never described as secure or production-ready (AGENTS.md §8a).
+  Validation is recorded in STATUS.md.
