@@ -1882,7 +1882,7 @@ decision file; the rules and the index of all decisions are in
       (`no-metadata-progress`); a file without a known SHA-256 is never resumed
       across servers (`splice()`); after a failed archive no further download
       starts (`stop_after_failure()`).
-- **Choices (agent engineering within the decisions; reference in SPAM.md "HTTP
+- **Choices (agent engineering within the decisions; reference in docs/spam/README.md "HTTP
   repositories"):**
   - **One selection point.** `repo_transport.rs` alone turns a stored URL into a
     transport (`RepoTransport::open`: local directory or `repo_http::HttpRepository`)
