@@ -1,5 +1,5 @@
 //! A documented subset of TOML 1.0 for the files people write: `package.toml`,
-//! recipes and configuration (D-064; the subset is specified in docs/SPAM.md).
+//! recipes and configuration (D-064; the subset is specified in docs/spam/README.md).
 //!
 //! Supported: comments, `key = value` with bare, quoted and dotted keys, `[table]`,
 //! `[[array.of.tables]]`, basic and literal strings (single line), decimal integers

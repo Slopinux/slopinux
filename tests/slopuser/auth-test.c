@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "auth.h"
@@ -161,6 +162,85 @@ static void test_line_reader(void)
     }
 }
 
+/* D-093 decision 11 and owner answer (d): the login PATH puts ~/.local/bin first,
+ * then the system SPAM profile, then /bin; ~/.local/bin only for a home that is not
+ * "/" and is a real directory (no-follow) owned by the account. The fixtures live in
+ * the working directory (the runner's scratch directory under build/). */
+static void test_login_path(void)
+{
+    static const char *system_part =
+        "/var/lib/spam/profiles/default/current/tree/bin:/bin";
+    static const char *unusable[] = {"", "home/alice", "/home/a:b", "/home/a\nb",
+                                     "/home/a\x7f", ".", "/", "//", NULL};
+    char base[1024];
+    char owned[1200];
+    char slashed[1200];
+    char expected[1400];
+    char other[1200];
+    char path[4300];
+    char tiny[16];
+    char long_home[4096];
+    uid_t me = geteuid();
+    size_t i;
+    int fd;
+
+    if (getcwd(base, sizeof base) == NULL) {
+        check(0, "login PATH: working directory");
+        return;
+    }
+    (void)snprintf(owned, sizeof owned, "%s/login-home", base);
+    (void)snprintf(slashed, sizeof slashed, "%s/login-home//", base);
+    (void)snprintf(expected, sizeof expected, "%s/.local/bin:%s", owned, system_part);
+    check(mkdir(owned, 0700) == 0 || errno == EEXIST, "login PATH: home fixture");
+    check(auth_login_path(owned, me, path, sizeof path) == 0 && strcmp(path, expected) == 0,
+          "login PATH: ~/.local/bin, then the system profile, then /bin");
+    check(auth_login_path(slashed, me, path, sizeof path) == 0 && strcmp(path, expected) == 0,
+          "login PATH: trailing slashes are dropped");
+    check(auth_login_path(owned, me + 1, path, sizeof path) == 0 && strcmp(path, system_part) == 0,
+          "login PATH: a home owned by another user adds no user entry");
+    (void)snprintf(other, sizeof other, "%s/login-missing", base);
+    check(auth_login_path(other, me, path, sizeof path) == 0 && strcmp(path, system_part) == 0,
+          "login PATH: a home that does not exist adds no user entry");
+    (void)snprintf(other, sizeof other, "%s/login-link", base);
+    (void)unlink(other);
+    check(symlink("login-home", other) == 0, "login PATH: symlink fixture");
+    check(auth_login_path(other, me, path, sizeof path) == 0 && strcmp(path, system_part) == 0,
+          "login PATH: a home that is a symbolic link adds no user entry");
+    (void)snprintf(other, sizeof other, "%s/login-file", base);
+    fd = open(other, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    check(fd >= 0 && close(fd) == 0, "login PATH: file fixture");
+    check(auth_login_path(other, me, path, sizeof path) == 0 && strcmp(path, system_part) == 0,
+          "login PATH: a home that is not a directory adds no user entry");
+    check(auth_login_path("/", 0, path, sizeof path) == 0 && strcmp(path, system_part) == 0,
+          "login PATH: a home of / adds no user entry, also for root");
+    for (i = 0; i < sizeof unusable / sizeof unusable[0]; i++)
+        check(auth_login_path(unusable[i], me, path, sizeof path) == 0 &&
+                  strcmp(path, system_part) == 0,
+              "login PATH: an unusable home adds no user entry");
+    errno = 0;
+    check(auth_login_path(owned, me, tiny, sizeof tiny) == -1 &&
+              errno == E2BIG && tiny[0] == '\0',
+          "login PATH: a short buffer fails with E2BIG and an empty string");
+    /* The longest home (4095 bytes, nested owned directories) still fits. */
+    i = (size_t)snprintf(long_home, sizeof long_home, "%s", owned);
+    while (i + 2 < sizeof long_home) {
+        size_t part = sizeof long_home - 2 - i;
+
+        if (part > 200)
+            part = 200;
+        long_home[i] = '/';
+        memset(long_home + i + 1, 'd', part);
+        i += 1 + part;
+        long_home[i] = '\0';
+        if (mkdir(long_home, 0700) != 0 && errno != EEXIST)
+            break;
+    }
+    check(strlen(long_home) == sizeof long_home - 1 &&
+              auth_login_path(long_home, me, path, sizeof path) == 0 &&
+              strlen(path) == 4095 + strlen("/.local/bin:") + strlen(system_part),
+          "login PATH: the longest home still fits login's buffer");
+}
+
 /* Write `text` into a new pipe and close its write end, so reading fds[0] returns
  * `text` and then end of file. 0, or -1 with both ends closed. */
 static int feed(int fds[2], const char *text)
@@ -286,6 +366,7 @@ int main(int argc, char **argv)
     test_locked();
     test_roundtrip();
     test_line_reader();
+    test_login_path();
     test_wipes();
     if (failures != 0) {
         (void)fprintf(stderr, "slopuser-auth-test: FAIL (%d of %d checks)\n",

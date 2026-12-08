@@ -7,7 +7,7 @@
  * #error #pragma and the null directive. Anything else, including GCC's #include_next,
  * #warning, #ident and line markers ("# 12"), is an error in a group that is
  * processed and ignored in a skipped group. #pragma once is refused (see
- * docs/SLOPCC.md); other pragmas are passed on unchanged as TK_PRAGMA tokens, and so
+ * docs/slopcc/README.md); other pragmas are passed on unchanged as TK_PRAGMA tokens, and so
  * is the _Pragma operator (6.10.9).
  *
  * Include guards: a file whose only content is one #ifndef NAME ... #endif group is
@@ -38,7 +38,7 @@ static const struct {
     { "error", D_ERROR }, { "pragma", D_PRAGMA }
 };
 
-/* The definitions every translation unit starts with (docs/SLOPCC.md, "Predefined
+/* The definitions every translation unit starts with (docs/slopcc/README.md, "Predefined
  * macros"): the standard ones and the target macros Slopinux's headers use. The
  * values are those of GCC for x86_64 Linux with -std=c17 -ffreestanding, so that
  * code preprocesses the same with both compilers. __DATE__ and __TIME__ are fixed

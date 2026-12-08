@@ -204,6 +204,10 @@ Common conventions every component follows. Expanded as components appear.
   errors. Usage errors print a short usage line.
 - **Options:** short options `-x`; `--` ends options; `--help` prints usage and exits 0.
 - **Environment:** `PATH`, `HOME`, `USER`, `SHELL`, `TERM`, `PWD` set by slopinit/login.
+  Services started by slopinit get `PATH=/bin`. Login sessions get
+  `PATH=$HOME/.local/bin:/var/lib/spam/profiles/default/current/tree/bin:/bin`: the
+  user's SPAM programs, then the system SPAM profile, then `/bin` (D-093; the user
+  entry is left out for a home that is not absolute or contains `:`).
 - **Configuration:** plain text under `/etc/slop/<component>/`; format `key = value`,
   `#` comments. One documented parser in sloplibc (`slopconfig.h`, D-049) is used by
   slopinit's unit files, `/etc/slop/sloplog.conf` and slopnet's
@@ -217,6 +221,8 @@ Common conventions every component follows. Expanded as components appear.
   preferences from `$HOME/.slopsh.conf` with its own small parser (D-042); that format
   accepts inline comments and is not the shared grammar.
 - **Runtime state:** `/run/slop/<component>/`. **Persistent state:** `/var/lib/slop/<component>/`.
+  Exception: SPAM's system scope keeps its state in `/var/lib/spam/` (D-093), because
+  SPAM is meant to run on other distributions too.
 - **Logging:** slopinit captures each service's stdout/stderr through non-blocking pipes
   and sends framed records to `sloplogd` over `/run/slop/log.sock`. Each record carries a
   timestamp, pid, service name and stream. `login` writes failed-attempt records to the
@@ -287,7 +293,7 @@ Common conventions every component follows. Expanded as components appear.
 /etc/slop/      configuration
 /etc/slop/services/available/  unit definitions
 /etc/slop/services/enabled/    boot set (symlinks into available/)
-/etc/slop/slopnet/IFACE.conf   network configuration per interface (D-072, SLOPNET.md)
+/etc/slop/slopnet/IFACE.conf   network configuration per interface (D-072, docs/slopnet/README.md)
 /etc/resolv.conf  nameservers, written by slopnet up/dhcp, read by sloplibc's resolver
 /etc/hosts      static names, read before DNS
 /etc/slop/sloplog.conf         journal limits (Stage 6 #7)
@@ -304,6 +310,11 @@ Common conventions every component follows. Expanded as components appear.
                         socket 0600, owned by the unit's uid/gid)
 /tmp            tmpfs
 /var/lib/slop/  persistent state (package database, …)
+/var/lib/spam/  SPAM system scope (D-093): store/, profiles/NAME/{current,generations};
+                root-owned, directories 0755, files 0644, .lock 0600;
+                profiles/default/current/tree/bin is on every login PATH
+~/.local/share/spam/  SPAM user scope (same layout, private 0700/0600)
+~/.local/bin/   symlinks SPAM created for the user's default profile (links.json)
 /var/log/slop/  persistent journal: journal.log plus journal.log.N (0600, Stage 6 #7)
 /var/log        logs
 /home  /root    user homes
@@ -345,7 +356,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopbox` / `slopbox-test` / `slopbox-guard-test` / `slopbox-ps-race-test` | Build/audit slopbox; run its host command suite, the rm path-guard unit test and the ps exit-race unit test | 4 |
 | `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit Slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
-| `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the slopcrypto vector suite (SHA-256/HMAC/PBKDF2; SHA-512/Ed25519, D-066; the TLS 1.3 primitives, D-094) in normal and UBSan-trap builds; run it with the disassembly branch checks | 6 |
+| `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the slopcrypto vector suite (SHA-256/HMAC/PBKDF2; SHA-512/Ed25519, D-066; the TLS 1.3 primitives, D-094; P-256 ECDH, ECDSA and RSA verification, D-110) in normal and UBSan-trap builds; run it with the disassembly branch checks | 6 |
 | `make slopuser` / `slopuser-test` / `slopuser-test-run` | Build/audit the account tool and its scratch-root test build; run the host suite | 6 |
 | `make getty` / `login` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, setuid password tool and hash test binary | 6 |
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
@@ -531,9 +542,15 @@ network drivers are requested (D-100).
   validated to point at `../available/<name>.conf`; a wrong target is reported and does
   not enable the unit. Unit files are trusted root-owned input for now; the package
   manager will own them in Stage 8.
-- **Packages:** SPAM (`spam`, D-064, [SPAM.md](SPAM.md)) refuses unsigned or badly
+- **Packages:** SPAM (`spam`, D-064, [docs/spam/README.md](spam/README.md)) refuses unsigned or badly
   signed packages by default; signature is checked before any file is extracted; paths in archives are validated (no `..`, absolute
-  paths or symlink escapes).
+  paths or symlink escapes). `spam` is never setuid and never gains privileges: an
+  ordinary user works only in their user scope (private state owned by them, D-097);
+  `--system` needs root (D-093). System state under `/var/lib/spam` is root-owned,
+  readable and searchable by everyone and writable only by root; system packages must
+  be readable by everyone and contain nothing group- or other-writable, since their
+  programs are on every login `PATH`. SPAM changes only symlinks it created in
+  `~/.local/bin`, and refuses an install whose program name is taken there.
 - **Network:** no listening services by default. Any listener needs a security review entry
   in DECISIONS.md. Name lookup and outgoing TCP (sloplibc `slopresolv.h`, D-074) work for
   ordinary users: the resolver reads its hosts file and resolv.conf only if they are
@@ -565,7 +582,7 @@ Directories are created when first needed (git does not keep empty directories).
 
 ```
 AGENTS.md  README.md  LICENSE  Makefile
-docs/        project documentation
+docs/        project documentation; docs/<component>/ holds one component's reference and decisions (D-122)
 scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/

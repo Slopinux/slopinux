@@ -1,5 +1,5 @@
 /*
- * slopcc: the Slopinux C compiler (Stage 8 #14, D-095, docs/SLOPCC.md).
+ * slopcc: the Slopinux C compiler (Stage 8 #14, D-095, docs/slopcc/README.md).
  *
  * Only the preprocessor exists so far:
  *
@@ -167,7 +167,7 @@ static int run(struct pp *pp, int argc, char **argv)
     }
     if (!preprocess)
         return usage("only preprocessing (-E) is implemented; compiling, assembling and "
-                     "linking are not (docs/SLOPCC.md)", NULL);
+                     "linking are not (docs/slopcc/README.md)", NULL);
     if (input == NULL)
         return usage("no input file", NULL);
 

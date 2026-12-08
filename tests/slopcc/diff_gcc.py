@@ -21,7 +21,7 @@ run once. The first difference of each run is printed and the test fails.
 What it does not cover: C sources that no audited binary compiles (NOT_BUILT below,
 each with its reason; the test fails on any other such file), and assembler sources
 (.S, compiled by GCC; slopcc's assembler is sub-item 14g). Files that cannot match are
-listed in EXCEPTIONS with the reason; that list is also in docs/SLOPCC.md and is empty.
+listed in EXCEPTIONS with the reason; that list is also in docs/slopcc/README.md and is empty.
 
 The number of runs must be at least MIN_RUNS, so the test cannot shrink silently:
 raise MIN_RUNS when sources are added, and lower it only deliberately, with the
