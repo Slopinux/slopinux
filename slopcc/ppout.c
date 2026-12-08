@@ -1,5 +1,5 @@
 /*
- * The -E output: the preprocessed translation unit as text (docs/SLOPCC.md).
+ * The -E output: the preprocessed translation unit as text (docs/slopcc/README.md).
  *
  * A source line (a logical line: splices and multi-line macro invocations included)
  * becomes one output line. With line markers, a jump of up to 8 lines is written as

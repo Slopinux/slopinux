@@ -16,7 +16,7 @@ and honest about what works.
 
 **Secondary**
 - Users, groups, permissions, logging, configuration and service management.
-- A package manager, SPAM (`spam`, [SPAM.md](SPAM.md)), with signed, verified `.slpkg`
+- A package manager, SPAM (`spam`, [docs/spam/README.md](spam/README.md)), with signed, verified `.slpkg`
   packages, per-user and system installs, multiple versions and repositories.
 - Networking: interface and address configuration, routes, DNS, diagnostics.
 
@@ -64,8 +64,8 @@ and honest about what works.
 | slopinit | PID 1 | Mounts, env, service supervision, control socket, orphan reaping, signals, shutdown/reboot |
 | sloplog | Journal | `sloplogd` persistent checksummed files under `/var/log/slop/`, rotating with `keep_files`, plus the `sloplog` query client and credential-checked `/dev/log` (D-048) |
 | slopbox | Core utilities | Implemented: ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc uname date env id whoami find grep sort ps kill df mount umount dmesg. Narrow command subsets are recorded in D-022. |
-| [Slopsh](SLOPSH.md) | Shell | Unix and structured pipelines, redirection, environment, jobs, builtins, history, signals, scripts |
-| [SPAM](SPAM.md) (`spam`) | Package manager | `.slpkg` format, metadata, versions, dependencies, profiles, repositories, building, transactions; Rust (D-065) |
+| [Slopsh](slopsh/README.md) | Shell | Unix and structured pipelines, redirection, environment, jobs, builtins, history, signals, scripts |
+| [SPAM](spam/README.md) (`spam`) | Package manager | `.slpkg` format, metadata, versions, dependencies, profiles, repositories, building, transactions; Rust (D-065) |
 | slopcrypto | Crypto | SHA-256/HMAC/PBKDF2 for login in Stage 6 #5a; signatures (e.g. Ed25519), kernel randomness (`getrandom`) and package verification in Stage 8 |
 | slopnet | Networking tools | Uses kernel interfaces (netlink, sockets) |
 | slopuser | Users, groups and login | `slopuser` account tool (Stage 6 #3); `getty`, `login`, `passwd` in #5b |

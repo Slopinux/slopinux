@@ -9,7 +9,7 @@
  * processed and ignored in a skipped group. Pragmas, from #pragma and from the
  * _Pragma operator (6.10.9), are passed on unchanged as TK_PRAGMA tokens when they are
  * one of the GCC diagnostic forms the sources use; any other pragma, #pragma once
- * included, is an error (pragma_accepted, docs/SLOPCC.md).
+ * included, is an error (pragma_accepted, docs/slopcc/README.md).
  *
  * Include guards: a file whose only content is one #ifndef NAME ... #endif group is
  * recorded with NAME; while NAME is defined, including the file again is skipped
@@ -39,7 +39,7 @@ static const struct {
     { "error", D_ERROR }, { "pragma", D_PRAGMA }
 };
 
-/* The definitions every translation unit starts with (docs/SLOPCC.md, "Predefined
+/* The definitions every translation unit starts with (docs/slopcc/README.md, "Predefined
  * macros"): the standard ones and the target macros Slopinux's headers use. The
  * values are those of GCC for x86_64 Linux with -std=c17 -ffreestanding, so that
  * code preprocesses the same with both compilers. __DATE__ and __TIME__ are fixed

@@ -2,7 +2,7 @@
  * Types (C17 6.2.5, 6.7.2): construction and the type that a list of declaration
  * specifiers denotes. Only the valid multisets of C17 6.7.2p2 are accepted, plus
  * GCC's `__int128`, `signed __int128` and `unsigned __int128` (owner decision of
- * 2026-12-06, docs/SLOPCC.md). _Complex and _Imaginary (optional in C17) are refused.
+ * 2026-12-06, docs/slopcc/README.md). _Complex and _Imaginary (optional in C17) are refused.
  */
 
 #include "cc.h"

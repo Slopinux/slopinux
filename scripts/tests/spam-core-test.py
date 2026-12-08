@@ -8,6 +8,7 @@ import json
 import os
 import resource
 import signal
+import stat
 from pathlib import Path
 import shutil
 import subprocess
@@ -23,6 +24,8 @@ if scratch.exists():
     shutil.rmtree(scratch)
 scratch.mkdir(parents=True, mode=0o700)
 state = scratch / "state"
+# Stage 8 #8 (D-093): each profile has its own current/generations.
+profile = state / "profiles/default"
 home = scratch / "home"
 home.mkdir(mode=0o700)
 env = dict(os.environ, HOME=str(home))
@@ -32,6 +35,14 @@ stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + f"-{os.getpid()}"
 report = reports / f"spam-core-{stamp}.txt"
 checks = 0
 matrix = []
+# Stage 8 #8 (D-093): uid 0 without a scope flag means the system scope
+# (/var/lib/spam). A host suite must never touch it, also when CI runs it as
+# root: every invocation as uid 0 must name its own --root or use --user (root's
+# own user scope under the test HOME, D-093 answer J), and /var/lib/spam is
+# compared before and after the whole suite.
+ROOT = os.geteuid() == 0
+skipped = []
+system_state = Path("/var/lib/spam")
 
 
 def invoke(args, *, executable=cli, status=0, environment=env, add_root=True, setup=None):
@@ -39,10 +50,12 @@ def invoke(args, *, executable=cli, status=0, environment=env, add_root=True, se
     command = [str(executable), *map(str, args)]
     if add_root:
         command += ["--root", str(state)]
+    if ROOT and not {"--root", "--user", "--help", "--version"} & set(command[1:]):
+        raise AssertionError(f"as uid 0 a host test must pass --root or --user (would use /var/lib/spam): {command}")
     result = subprocess.run(command, cwd=scratch, env=environment,
                             capture_output=True, timeout=30, preexec_fn=setup)
     checks += 1
-    assert result.returncode == status, (command, result.returncode, result.stdout, result.stderr)
+    assert status is None or result.returncode == status, (command, result.returncode, result.stdout, result.stderr)
     return result
 
 
@@ -85,6 +98,49 @@ def snapshot(path):
     return entries
 
 
+def metadata(path):
+    """lstat metadata of every entry under `path` (type and mode, owner, size,
+    modification and change times, link text). Nothing is opened or read, and
+    entries this user may not list are recorded as unlistable, so a non-root run
+    works beside a real, root-owned /var/lib/spam and still sees any change made
+    where it can look."""
+    try:
+        top = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    entries = []
+
+    def entry(p, st):
+        link = ""
+        if os.path.islink(p):
+            try:
+                link = os.readlink(p)
+            except OSError as e:
+                link = f"unreadable link: {e.errno}"
+        return (str(p), st.st_mode, st.st_uid, st.st_gid, st.st_size, st.st_mtime_ns, st.st_ctime_ns, link)
+
+    def walk(directory):
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError as e:
+            entries.append((str(directory), f"unlistable: {e.errno}"))
+            return
+        for name in names:
+            p = directory / name
+            try:
+                st = os.lstat(p)
+            except OSError as e:
+                entries.append((str(p), f"unexaminable: {e.errno}"))
+                continue
+            entries.append(entry(p, st))
+            if stat.S_ISDIR(st.st_mode):
+                walk(p)
+    entries.append(entry(path, top))
+    if stat.S_ISDIR(top.st_mode):
+        walk(path)
+    return entries
+
+
 def names():
     return {p["name"] for p in value("list")}
 
@@ -95,6 +151,12 @@ def restore():
     shutil.copytree(backup, state, symlinks=True)
 
 
+def skip(what, why):
+    skipped.append(what)
+    print(f"spam-core: SKIP as uid 0: {what}: {why}", flush=True)
+
+
+system_before = metadata(system_state)
 try:
     payload = (build / "bin/slophello").read_bytes()
     result = subprocess.run([fixture, "key"], capture_output=True, timeout=10)
@@ -140,21 +202,23 @@ try:
     assert not state.exists()
     assert value("check")["ok"] and not state.exists()
     before = snapshot(scratch)
-    assert install(alpha, add_root=False)["changed"]  # Default user root is under test HOME.
-    assert (home / ".local/share/spam/current/tree/bin/alpha").exists()
+    # The default user state is under the test HOME (as uid 0: root's own user
+    # scope through --user, D-093 answer J).
+    assert value("install", alpha, "--key", key, *(["--user"] if ROOT else []), add_root=False)["changed"]
+    assert (home / ".local/share/spam/profiles/default/current/tree/bin/alpha").exists()
     # The explicit root remains independent of the default root.
     assert not state.exists()
     assert install(alpha, add_root=True)["changed"]
     assert names() == {"alpha"}
     assert value("info", "alpha")["reason"] == "explicit"
     assert value("owns", "bin/alpha") == ["alpha"]
-    assert value("owns", state / "current/tree/bin/alpha") == ["alpha"]
-    assert str(state / "current/tree/bin/alpha") in value("files", "alpha")
+    assert value("owns", profile / "current/tree/bin/alpha") == ["alpha"]
+    assert str(profile / "current/tree/bin/alpha") in value("files", "alpha")
     assert value("verify", "alpha")["ok"] and value("check")["ok"]
-    result = subprocess.run([state / "current/tree/bin/alpha"], capture_output=True, timeout=10)
+    result = subprocess.run([profile / "current/tree/bin/alpha"], capture_output=True, timeout=10)
     assert result.returncode == 0 and b"Slopinux" in result.stdout
-    old = os.readlink(state / "current")
-    assert not install(alpha)["changed"] and os.readlink(state / "current") == old
+    old = os.readlink(profile / "current")
+    assert not install(alpha)["changed"] and os.readlink(profile / "current") == old
     before = snapshot(state)
     assert install(beta, environment=env)["changed"]
     assert names() == {"alpha", "beta"}
@@ -188,9 +252,9 @@ try:
     assert [p["version"] for p in value("list", "alpha")] == ["1.0.0", "2.0.0"]
     assert value("check")["ok"]
     value("remove", "beta")
-    assert names() == {"alpha"} and not (state / "current/tree/bin/beta").exists()
+    assert names() == {"alpha"} and not (profile / "current/tree/bin/beta").exists()
     # Original data and old generations remain available; remove publishes a new tree.
-    assert len(list((state / "generations").iterdir())) > 1
+    assert len(list((profile / "generations").iterdir())) > 1
     run("remove", "alpha", status=1)  # ambiguous with two versions installed
     value("remove", "alpha@2.0.0")
     value("remove", "alpha")
@@ -202,20 +266,20 @@ try:
     shutil.copytree(state, backup, symlinks=True)
 
     # Modified payloads, unexpected files and changed active links block mutations.
-    db = json.loads((state / "current/database.json").read_text())
+    db = json.loads((profile / "current/database.json").read_text())
     stored = state / "store" / db["packages"][0]["archive"] / "root/bin/alpha"
     stored.write_bytes(b"user modification")
     run("verify", "alpha", status=1)
     run("remove", "alpha", status=1)
     assert stored.read_bytes() == b"user modification"
     restore()
-    extra = state / "current/tree/bin/user-data"
+    extra = profile / "current/tree/bin/user-data"
     extra.write_bytes(b"preserve me")
     run("check", status=1)
     run("remove", "alpha", status=1)
     assert extra.read_bytes() == b"preserve me" and names() == {"alpha"}
     restore()
-    link = state / "current/tree/bin/alpha"
+    link = profile / "current/tree/bin/alpha"
     link.unlink(); link.symlink_to(scratch / "outside")
     run("verify", "alpha", status=1)
     run("install", beta, "--key", key, status=1)
@@ -247,7 +311,7 @@ try:
     key.chmod(0o666)
     run("install", beta, "--key", key, status=1)
     key.chmod(0o600)
-    corrupt = state / "current/database.json"
+    corrupt = profile / "current/database.json"
     corrupt.write_bytes(b"{corrupt")
     run("list", status=1); run("install", beta, "--key", key, status=1)
     assert corrupt.read_bytes() == b"{corrupt"
@@ -262,9 +326,19 @@ try:
     run("list", "extra", status=1)
     for args in [[], ["unknown"], ["install", alpha], ["remove"], ["list", "extra", "more"],
                  ["list", "--bogus"], ["list", "--key", key], ["list", "--dry-run"],
-                 ["list", "--profile", "other"], ["check", "--system"]]:
+                 ["list", "--profile", "../other"], ["check", "--user", "--system"]]:
         result = run(*args, status=2)
         assert json.loads(result.stderr)["error"]["code"] == "usage"
+    # Stage 8 #8 (D-093) changed two former usage errors deliberately: named
+    # profiles exist now (a missing one is not-found), and --system as an
+    # ordinary user is a permission refusal (exit 1), not a syntax error.
+    assert json.loads(run("list", "--profile", "other", status=1).stderr)["error"]["code"] == "not-found"
+    if os.geteuid() != 0:
+        # Changes to the system scope need root; read-only queries do not (D-093
+        # answer I), but a system state must belong to root.
+        assert json.loads(run("mark-dependency", "alpha", "--system", status=1).stderr)["error"]["code"] == "permission"
+        error = json.loads(run("check", "--system", status=1).stderr)["error"]
+        assert error == {"code": "invalid", "message": "system state root must be owned by root with mode 0755"}, error
     invoke(["--help"], add_root=False)
     invoke(["--version"], add_root=False)
     run("files", "missing", status=1)
@@ -275,9 +349,9 @@ try:
     def no_file_writes():
         signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
         resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
-    current_before = os.readlink(state / "current")
+    current_before = os.readlink(profile / "current")
     run("install", beta, "--key", key, status=1, setup=no_file_writes)
-    assert os.readlink(state / "current") == current_before and value("check")["ok"]
+    assert os.readlink(profile / "current") == current_before and value("check")["ok"]
     install(beta)
     assert value("check")["ok"]
     restore()
@@ -327,9 +401,15 @@ try:
     import runpy
     runpy.run_path(str(root / "scripts/tests/spam-resolver-test.py"))["test"](globals())
     runpy.run_path(str(root / "scripts/tests/spam-versions-test.py"))["test"](globals())
-    runpy.run_path(str(root / "scripts/tests/spam-alias-test.py"))["test"](globals())
-    report.write_text(f"test: spam-core\nresult: PASS\nchecks: {checks}\n" + "\n".join(matrix) + "\n")
-    print(f"spam-core: PASS ({checks} commands; {'; '.join(matrix)}); report: {report}")
+    runpy.run_path(str(root / "scripts/tests/spam-profiles-test.py"))["test"](globals())
+    alias_suite = runpy.run_path(str(root / "scripts/tests/spam-alias-test.py"))["test"]
+    alias_suite(globals())
+    alias_suite(globals(), "work")  # the same trees in a named profile (D-093)
+    # No host suite may create or change the system scope's state.
+    assert metadata(system_state) == system_before, "a host suite changed /var/lib/spam"
+    note = f"; skipped as uid 0: {', '.join(skipped)}" if skipped else ""
+    report.write_text(f"test: spam-core\nresult: PASS\nchecks: {checks}\n" + "\n".join(matrix) + "\n" + note + "\n")
+    print(f"spam-core: PASS ({checks} commands; {'; '.join(matrix)}{note}); report: {report}")
 except Exception as error:
     report.write_text(f"test: spam-core\nresult: FAIL\nchecks: {checks}\nerror: {error}\n" + "\n".join(matrix) + "\n")
     raise

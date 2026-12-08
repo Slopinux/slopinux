@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Whole-source parse test of slopcc (make slopcc-parse; docs/SLOPCC.md §5).
+"""Whole-source parse test of slopcc (make slopcc-parse; docs/slopcc/README.md §5).
 
 Every C source of every component and every C test program is preprocessed and
 parsed by `slopcc --dump-tree` with the -I, -D and -U options of its real compile

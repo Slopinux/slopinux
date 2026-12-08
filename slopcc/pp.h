@@ -2,7 +2,7 @@
 #define SLOPCC_PP_H
 
 /*
- * The slopcc preprocessor: C17 translation phases 1-4 (docs/SLOPCC.md).
+ * The slopcc preprocessor: C17 translation phases 1-4 (docs/slopcc/README.md).
  *
  * source.c    phases 1-2: file loading, trigraphs, line splicing, line numbers
  * lex.c       phase 3: preprocessing tokens
@@ -21,7 +21,7 @@
 
 #include "arena.h"
 
-/* Limits (docs/SLOPCC.md, "Memory and limits"). Exceeding one is a fatal error. */
+/* Limits (docs/slopcc/README.md, "Memory and limits"). Exceeding one is a fatal error. */
 #define PP_DEFAULT_MEMORY    ((size_t)256 * 1024 * 1024)
 #define PP_MAX_FILE_SIZE     ((size_t)16 * 1024 * 1024)
 #define PP_MAX_INCLUDE_DEPTH 64u

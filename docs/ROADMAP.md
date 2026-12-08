@@ -195,7 +195,7 @@ Acceptance criteria for this stage:
 ## Stage 5 — Slopsh  *(complete 2026-12-04, evidence in STATUS.md)*
 
 The native shell grows in reviewable phases; each phase includes tests and an
-implementation report before the next phase. See [the language and phase report](SLOPSH.md).
+implementation report before the next phase. See [the language and phase report](slopsh/README.md).
 On 2026-12-03 the owner set the scope of this stage to Phases 1, 2 and 5 below: a
 complete Unix shell with interactive editing. Phases 3, 4 and 6 (typed scripting and
 structured pipelines) move to [Stage 11](#stage-11--structured-slopsh) (D-026; Stage 10
@@ -224,7 +224,7 @@ one item and is never reused or renumbered.
 | 4 | Phase 2: globbing, command substitution, `&&`/`\|\|`, multiline input (quotes, escapes and compound commands spanning lines) | done 2026-12-03 (D-027; #5 uses the same multiline reader for compound commands, D-028) |
 | 5 | Phase 2: `if`/`while`/`for`/`case`, functions with `return` and `local`, subshells, `cd`, here-documents | done 2026-12-03 (D-028); also `!`, `break`/`continue`, `{ ...; }` |
 | 6 | Phase 2: signals (`trap`, Ctrl-C at the prompt) and job control (`&`, `jobs`, `fg`, `bg`, Ctrl-Z) | done 2026-12-04 (D-030); also `wait` and `$!` |
-| 7 | POSIX subset table and deviations list in SLOPSH.md, each row tied to a test (criterion 4) | done 2026-12-04 (with `"$@"`/`$*`, D-031) |
+| 7 | POSIX subset table and deviations list in docs/slopsh/README.md, each row tied to a test (criterion 4) | done 2026-12-04 (with `"$@"`/`$*`, D-031) |
 | 8 | Phase 5: line editor, history with search, completion, multiline editing | done 2026-12-04 (D-040) |
 | 9 | Phase 5: highlighting, suggestions and the minimal configuration file | done 2026-12-04 (D-042) |
 | 10 | UBSan trap build and bounded generated-input tests of the lexer and parser | done 2026-12-04 (D-041) |
@@ -236,10 +236,10 @@ Acceptance criteria (agreed with the owner 2026-12-03):
 
 1. `make` builds `build/bin/slopsh`, a static x86_64 ELF that passes the ELF audit; two
    clean builds are byte-identical (`repro-check`).
-2. Every Phase 1, 2 and 5 construct is documented in `docs/SLOPSH.md` and has at least
+2. Every Phase 1, 2 and 5 construct is documented in `docs/slopsh/README.md` and has at least
    one success test and one error-path test (syntax error, failed expansion or failed
    system call) in `make slopsh-test`, comparing stdout, stderr and exit status exactly.
-   Exit statuses follow SLOPSH.md (0 success, 1 runtime failure, 2 syntax/usage, 126,
+   Exit statuses follow docs/slopsh/README.md (0 success, 1 runtime failure, 2 syntax/usage, 126,
    127, 128 + signal).
 3. Phase 2 is complete: globbing (`*`, `?`, `[...]`, documented no-match behaviour),
    `$(...)` command substitution, `&&` and `||`, `if`/`while`/`for`/`case`, functions
@@ -249,7 +249,7 @@ Acceptance criteria (agreed with the owner 2026-12-03):
    tested on a pseudo-terminal on the host: `&` and `jobs` list a background job, Ctrl-Z
    stops the foreground job, `bg` and `fg` resume it, and Ctrl-C ends the foreground
    job while the shell keeps running.
-4. `docs/SLOPSH.md` contains a table of the POSIX shell (XCU chapter 2) behaviours
+4. `docs/slopsh/README.md` contains a table of the POSIX shell (XCU chapter 2) behaviours
    Slopsh follows, each row naming the test that checks it, and a list of deliberate
    deviations (such as no field splitting), each with its reason. Expected outputs are
    written in the tests, not taken from a host shell. Slopsh claims no full POSIX
@@ -272,10 +272,10 @@ Acceptance criteria (agreed with the owner 2026-12-03):
    `slopctl poweroff`, which ends the VM cleanly with no `Kernel panic`. The self-test
    images still run through `make run-tests`.
 8. `make slopsh-bench` reports startup, a 1,000-line script and a text pipeline, and each
-   phase's implementation report in SLOPSH.md records the results.
+   phase's implementation report in docs/slopsh/README.md records the results.
 9. `make check` and `make run-tests` pass, and the evidence is recorded in STATUS.md.
 10. (Added by the owner 2026-12-04, D-032.) Every feature of work item 13 is
-    implemented, documented in `docs/SLOPSH.md` with success and error-path tests
+    implemented, documented in `docs/slopsh/README.md` with success and error-path tests
     (criterion 2), moved from the deviation list into the POSIX table (criterion 4),
     and the QEMU self-test runs a script that uses `set --`, `shift`, `eval`, a
     prefix assignment, `${x:-default}` and `$((...))`.
@@ -413,7 +413,7 @@ before the stage starts, per the rule at the top of this file):
 ## Stage 8 — SPAM (Slop PAcker Manager) and slopcrypto
 
 Started before Stage 7 (D-064). Stage 8 implements the whole SPAM specification in
-[SPAM.md](SPAM.md): the `spam` command, `.slpkg` packages, repositories, profiles,
+[docs/spam/README.md](spam/README.md): the `spam` command, `.slpkg` packages, repositories, profiles,
 multiple versions, the build system and transactions. `sloppkg` was its working name.
 SPAM is the first Rust component and calls the C sloplibc and slopcrypto (D-065);
 SHA-512 and Ed25519 are added to C slopcrypto (D-066). Packages are gzip-compressed;
@@ -421,24 +421,24 @@ trust comes from Ed25519 signatures, and repositories work over a local director
 then HTTP, then HTTPS (D-064).
 
 Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
-`Stage 8 #N`; SPAM.md maps each to the specification.
+`Stage 8 #N`; docs/spam/README.md maps each to the specification.
 
 | # | Item | State |
 |---|---|---|
 | 1 | Rust in the build (D-065): `rustc` without Cargo, audit Rust rules, Clippy, `repro-check`, FFI crate, panic handler, allocator; a Rust test program in QEMU | done 2026-12-05 (`sloplibc/rust/`, `rust-test`) |
 | 2 | slopcrypto: SHA-512, Ed25519 | done 2026-12-05 (D-066) |
-| 3 | SPAM foundations: TOML subset, JSON, semantic versions and constraints | done 2026-12-05 (D-067, rules in SPAM.md) |
+| 3 | SPAM foundations: TOML subset, JSON, semantic versions and constraints | done 2026-12-05 (D-067, rules in docs/spam/README.md) |
 | 4 | `.slpkg` format version 1: reader, writer, gzip, safe extraction | done 2026-12-06 (D-096; host/QEMU evidence in STATUS.md) |
 | 5 | Phase 1 — core: CLI, local install/remove, database, installation reasons, file ownership and verification | done 2026-12-06 (D-097; user-profile/permission limits and host/QEMU evidence in STATUS.md) |
 | 6 | Phase 2 — dependency resolver, virtual packages, conflicts, `deps`/`rdeps`/`graph`, `autoremove` | done 2026-12-06 (D-089; signed local candidates, one active version/default user profile; full host/QEMU evidence in STATUS.md) |
 | 7 | Phase 3 — versioned store, aliases, version selection and pinning | implemented 2026-12-06 (D-090; several versions per name, per-generation alias trees (D-090 amendment 2026-12-06), `use`/`current`/`versions`/`pin`/`unpin`, `install NAME@SERIES` over installed and `--with` archives; local evidence in STATUS.md, full `make check`/`run-tests` on CI) |
-| 8 | Phase 4 — user and system scopes, profiles | planned |
+| 8 | Phase 4 — user and system scopes, profiles | implemented 2026-12-06 (D-093; user scope with `~/.local/bin` links, system scope in `/var/lib/spam` on the login `PATH`, named profiles sharing one store per scope, `profile list/create/remove`, `--profile`; local evidence in STATUS.md, full `make check`/`run-tests` on CI) |
 | 9 | Phase 5a — signed repositories on a local directory (root/targets/snapshot/timestamp metadata, key rotation, expiry, rollback protection) | planned |
 | 10 | Phase 5b — HTTP repositories: downloads, mirrors, resume, parallel downloads (needs the sloplibc resolver and connect requested in PR #67) | planned |
 | 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | planned |
 | 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | planned |
 | 13 | HTTPS: original TLS 1.3 client with certificate validation | planned |
-| 14 | An original Slopinux compiler, `slopcc`, so packages build from source on Slopinux (D-064, D-095, [SLOPCC.md](SLOPCC.md)); sub-items 14a–14n below | in progress (14a: lexer and preprocessor; 14b: parser) |
+| 14 | An original Slopinux compiler, `slopcc`, so packages build from source on Slopinux (D-064, D-095, [docs/slopcc/README.md](slopcc/README.md)); sub-items 14a–14n below | in progress (14a: lexer and preprocessor; 14b: parser) |
 
 Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
 
@@ -453,7 +453,7 @@ Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
    certificates — has a generated-input (fuzz) test of at least 10,000 cases in
    `make check` with no crash, panic or timeout, plus hand-made malformed inputs that
    each give a defined error.
-4. The `.slpkg` version 1 format is documented in SPAM.md. Safe extraction is tested:
+4. The `.slpkg` version 1 format is documented in docs/spam/README.md. Safe extraction is tested:
    absolute paths, `..`, symlink escapes, hard links, device nodes, set-ID bits,
    duplicate and oversized entries are rejected; a package is verified before any file
    is written; changing any byte of a signed package makes installation fail with no
@@ -484,9 +484,9 @@ Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
     test certificate authority, and rejects a wrong host name, an expired or
     untrusted certificate and a downgrade.
 12. The compiler is original Slopinux code (D-064). Its criteria follow the owner's
-    decisions and answers of 2026-12-06 (D-095, [SLOPCC.md](SLOPCC.md) §1), which are
+    decisions and answers of 2026-12-06 (D-095, [docs/slopcc/README.md](slopcc/README.md) §1), which are
     **owner-approved**; wording marked *(proposed)* was added by the agents to make a
-    criterion testable and **awaits the owner's confirmation** (SLOPCC.md §8).
+    criterion testable and **awaits the owner's confirmation** (docs/slopcc/README.md §8).
     1. *Originality and build.* `slopcc` (preprocessor, compiler and driver), `slopas`
        (assembler), `slopld` (static linker) and the archiver (its own command; name
        *(proposed)* `slopar`) are original C17 code in `slopcc/` without GCC
@@ -506,10 +506,10 @@ Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
        source that an audited binary compiles — every component and every C test
        program (owner) — with the options of that real compile command (`make
        slopcc-diff`, which takes the runs from `make -n` of the build); any file that
-       cannot match is listed with its reason in SLOPCC.md and accepted by the owner.
+       cannot match is listed with its reason in docs/slopcc/README.md and accepted by the owner.
        Every directive and every macro rule of C17 6.10, including the standard's
        examples, has a case with exact expected output (`make slopcc-test`); the table
-       in SLOPCC.md §6 maps each paragraph of 6.10 to its cases.
+       in docs/slopcc/README.md §6 maps each paragraph of 6.10 to its cases.
     3. *Language and ABI.* Every C source of every component is accepted, including the
        GCC constructs they use — `__attribute__`, the `__builtin_*` functions,
        `__int128` and the subset of `__asm__` the sources need — with no source
@@ -553,7 +553,7 @@ Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
 
 ### Work item 14 — slopcc sub-items (order and tests proposed, awaiting the owner's confirmation)
 
-One pull request each, in this order; [SLOPCC.md](SLOPCC.md) §2 gives each one's
+One pull request each, in this order; [docs/slopcc/README.md](slopcc/README.md) §2 gives each one's
 acceptance test in full. The scope comes from the owner's answers (D-095).
 
 | # | Sub-item | Acceptance test (summary) | State |
@@ -642,7 +642,7 @@ after this.
 ## Stage 11 — Structured Slopsh
 
 Moved out of Stage 5 by the owner on 2026-12-03 (D-026, where it is called Stage 10;
-renumbered by D-032). The phase numbers are kept so SLOPSH.md references stay valid.
+renumbered by D-032). The phase numbers are kept so docs/slopsh/README.md references stay valid.
 Acceptance criteria are written with the owner before this stage starts. It may be
 started before Stage 10 if the owner decides so.
 

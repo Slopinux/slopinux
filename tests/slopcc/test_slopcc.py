@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""slopcc preprocessor cases (make slopcc-test; docs/SLOPCC.md "Tests").
+"""slopcc preprocessor cases (make slopcc-test; docs/slopcc/README.md "Tests").
 
 Every tests/slopcc/cases/NAME.c.in is preprocessed with `slopcc -E -P` (no -P when
 NAME.args contains @markers; other words of NAME.args are extra arguments, split like
@@ -19,7 +19,7 @@ nesting, expression depth, runaway expansion, error count) and include sources t
 are not regular files. Two limits cannot be reached through the command line and are
 tested in-process by slopcc-pp-fuzz instead: the macro expansion count (the 256 MiB
 memory cap stops every input first) and "macro replacement list too long" (see
-docs/SLOPCC.md, "Memory and limits").
+docs/slopcc/README.md, "Memory and limits").
 """
 
 import os
@@ -149,7 +149,7 @@ def generated(binary):
     # Command line.
     expect("no arguments", [], 2,
            err="slopcc: only -E (preprocess) and --dump-tree (parse) are implemented; "
-               "compiling is not (docs/SLOPCC.md)\n" + USAGE)
+               "compiling is not (docs/slopcc/README.md)\n" + USAGE)
     expect("no -E", [ok_c], 2, err_contains="only -E (preprocess) and --dump-tree (parse) are implemented")
     expect("no input", ["-E"], 2, err="slopcc: no input file\n" + USAGE)
     expect("unknown option", ["-E", "-c", ok_c], 2, err="slopcc: unknown option: -c\n" + USAGE)
@@ -267,7 +267,7 @@ def main():
             print("slopcc-test: FAIL: %s is missing; run make slopcc" % b)
             return 1
     # Case inputs are NAME.c.in, never NAME.c: `make analyze` compiles every *.c in the
-    # tree as a program source, and this runner would skip the file (docs/SLOPCC.md §6).
+    # tree as a program source, and this runner would skip the file (docs/slopcc/README.md §6).
     for dirpath, _, files in sorted(os.walk(os.path.join(ROOT, CASES))):
         for n in sorted(f for f in files if f.endswith(".c")):
             check(False, "case input named *.c",

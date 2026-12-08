@@ -1,5 +1,5 @@
 /*
- * slopcc: the Slopinux C compiler (Stage 8 #14, D-095, docs/SLOPCC.md).
+ * slopcc: the Slopinux C compiler (Stage 8 #14, D-095, docs/slopcc/README.md).
  *
  * The preprocessor and the parser exist so far:
  *
@@ -178,7 +178,7 @@ static int run(struct pp *pp, int argc, char **argv)
     }
     if (mode == MODE_NONE)
         return usage("only -E (preprocess) and --dump-tree (parse) are implemented; "
-                     "compiling is not (docs/SLOPCC.md)", NULL);
+                     "compiling is not (docs/slopcc/README.md)", NULL);
     if (mode == MODE_DUMP_TREE && !markers)
         return usage("-P is only valid with -E", NULL);
     if (input == NULL)

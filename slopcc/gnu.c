@@ -1,6 +1,6 @@
 /*
  * The GCC extensions Slopinux's sources use (owner decision of 2026-12-06: slopcc
- * supports them; docs/SLOPCC.md §5 lists every use and the sub-item that generates
+ * supports them; docs/slopcc/README.md §5 lists every use and the sub-item that generates
  * code for it).
  *
  * __attribute__ (( attribute-list )), in declaration specifiers, after a declarator,

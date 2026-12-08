@@ -9,6 +9,7 @@
  * and an empty salt.
  * SHA-512 and Ed25519 (Stage 8 #2): slopcrypto-test-ed25519.c.
  * TLS 1.3 primitives (Stage 8 #13): slopcrypto-test-tls.c.
+ * Public-key primitives (Stage 8 #13 part 2): slopcrypto-test-pubkey.c.
  */
 
 #include <errno.h>
@@ -322,6 +323,7 @@ int main(void)
     test_sha512();
     test_ed25519();
     test_tls_primitives();
+    test_pubkey_primitives();
     if (failures != 0) {
         fprintf(stderr, "slopcrypto-test: FAIL (%d problem(s))\n", failures);
         return 1;
