@@ -26,7 +26,7 @@ fn capacity(client: &Client, name: &str) -> usize {
     client.buffer_capacities().iter().find(|b| b.0 == name).map_or(usize::MAX, |b| b.1)
 }
 
-/// The stated bound of every buffer (docs/SLOPTLS.md 10.4): output by MAX_OUTPUT_BUFFER;
+/// The stated bound of every buffer (docs/sloptls/README.md 10.4): output by MAX_OUTPUT_BUFFER;
 /// received input below MAX_RECORD bytes waiting (a growing Vec at most doubles it);
 /// decrypted data at most one record, or what the waiting input holds at the end of
 /// the transport; the record scratch one ciphertext.

@@ -52,25 +52,25 @@ decision file; the rules and the index of all decisions are in
   `EINVAL`/`EBADMSG`. All `unsafe` in sloptls is in `verify.rs`, one SAFETY comment per
   block.
 - **Implementation choices (agent's):**
-  - Modules as listed in SLOPTLS.md §1; parsing borrows from the input and never
+  - Modules as listed in docs/sloptls/README.md §1; parsing borrows from the input and never
     copies; nothing recurses on input.
   - A certificate whose algorithm or key is merely not accepted (SHA-1, DSA, a 1,024-bit
     RSA key) still parses; the reason is kept and validation reports it. Reason: RFC 5280
     appendix C and RFC 8448 certificates stay readable, and part 4 can take RFC 8448's
     1,024-bit key for its traces through slopcrypto's test-only entry (D-110).
   - Time is an argument (`UnixTime`, POSIX seconds); the library never reads the clock.
-  - Public API for parts 4 and 5 (SLOPTLS.md §2): `TrustAnchors::from_pem`,
+  - Public API for parts 4 and 5 (docs/sloptls/README.md §2): `TrustAnchors::from_pem`,
     `ServerName::parse`, `verify_server(list, anchors, name, now) -> ServerKey`,
     `ServerKey::schemes`/`verify` for CertificateVerify, `Certificate::parse` underneath.
   - Errors: one `ErrorKind` per refusal reason, a `Position` (which certificate), a
-    fixed TLS alert per kind and a user message (SLOPTLS.md §2 has the table). EINVAL
+    fixed TLS alert per kind and a user message (docs/sloptls/README.md §2 has the table). EINVAL
     from slopcrypto is an unusable key (`InvalidPublicKey`), EBADMSG a bad signature,
     anything else `CryptoFailure` (internal_error).
-  - Limits in `limits.rs` (SLOPTLS.md §3): 64 KiB per certificate, 8 certificates, 64
+  - Limits in `limits.rs` (docs/sloptls/README.md §3): 64 KiB per certificate, 8 certificates, 64
     extensions, 1,024 subjectAltName entries, 64 key purposes, 64 RDNs of at most 16
     attributes, OIDs of 64 bytes with arcs up to 128 bits (2.25 UUID OIDs fit), 4 MiB and
     1,024 certificates per anchor file, host names of 253 bytes.
-  - Path building in the server's order with no search (SLOPTLS.md §5); the first
+  - Path building in the server's order with no search (docs/sloptls/README.md §5); the first
     anchor (file order) whose subject matches, whose key verifies and that passes its
     own checks ends the path (answer to D); certificates after that anchor point are
     ignored (answer to O-6).
@@ -93,7 +93,7 @@ decision file; the rules and the index of all decisions are in
     even RSA modulus passed validation, finding 9.)
   - A refusal of an anchor's key found by name is reported at `Anchor`, not at the
     certificate it was tried for (review finding 7).
-  - The anchor file (SLOPTLS.md §7): RFC 7468 PEM, strict inside blocks; outside them
+  - The anchor file (docs/sloptls/README.md §7): RFC 7468 PEM, strict inside blocks; outside them
     only well-formed BEGIN/END boundaries count and every other line is ignored text
     (RFC 7468 §2; before review finding 10 a dashed separator refused the file); a
     CERTIFICATE block the certificate parser refuses is skipped and reported with its
@@ -101,7 +101,7 @@ decision file; the rules and the index of all decisions are in
     whole file, a private-key label is named as such (H); errors carry line numbers
     only.
   - Parse-time strictness for every subjectAltName entry (maintainer's review of PR
-    #123, P2; SLOPTLS.md §4a): each GeneralName form is checked when the certificate
+    #123, P2; docs/sloptls/README.md §4a): each GeneralName form is checked when the certificate
     is parsed, and a malformed entry refuses the certificate instead of being skipped
     when names are matched. dNSName must be in the preferred name syntax (with `*` only
     as the whole leftmost label), which RFC 5280 4.2.1.6 requires; this also refuses
@@ -183,7 +183,7 @@ decision file; the rules and the index of all decisions are in
   - O-15. Serial numbers that are zero, negative or over 20 bytes. **Answer: a serial
     number that is zero or negative stays refused** (with A's answer such a root in an
     anchor file is skipped with a warning; six Mozilla roots are skipped for this
-    reason, SLOPTLS.md §7).
+    reason, docs/sloptls/README.md §7).
   - O-16. A trust anchor's own SHA-1 self-signature. **Answer (together with G): a
     trust anchor's own self-signature is never judged: not its algorithm (SHA-1, a
     mixed ECDSA pair), and not its validity as a signature. An anchor is trusted by
@@ -197,7 +197,7 @@ decision file; the rules and the index of all decisions are in
     checked against `openssl verify` remain the method.**
   - A. An anchor file holds a certificate the parser refuses. **Answer: that
     certificate is skipped with a warning that names its line; the rest are used.**
-    Changed: the whole file was refused. API change (SLOPTLS.md §2):
+    Changed: the whole file was refused. API change (docs/sloptls/README.md §2):
     `TrustAnchors::from_pem` returns `LoadedAnchors`, whose anchors come out only with
     the list of `SkippedAnchor { line, kind }` (`into_parts`), so ignoring the warnings
     needs a deliberate act; the list is bounded (skipped blocks count against the
@@ -208,7 +208,7 @@ decision file; the rules and the index of all decisions are in
     certificate the parser refused, and a damaged file should not silently lose
     anchors); a private key refuses the file (H); a file in which every block is
     skipped is `NoUsableCertificate`, never an empty trust set. Measured: the
-    container's Mozilla bundle loads 107 of 113 roots (SLOPTLS.md §7).
+    container's Mozilla bundle loads 107 of 113 roots (docs/sloptls/README.md §7).
   - B. A pinned server certificate sent together with its chain. **Answer: accepted when
     the server also sends its chain; the rest of the list is ignored** (O-6 with i = 0).
     Cases `question-b-*` (accepted).
@@ -242,7 +242,7 @@ decision file; the rules and the index of all decisions are in
   identifiers that differ only in their parameters (finding 5), and the positions and
   keys above; the issuer-name recheck in the validation loop is kept as defence in depth
   and named as an equivalent mutant (finding 11); the chain fuzz family has an oracle on
-  accepted results (finding 12); TESTING.md, STATUS.md and SLOPTLS.md were corrected
+  accepted results (finding 12); TESTING.md, STATUS.md and docs/sloptls/README.md were corrected
   (findings 2 and 6). Public API unchanged; the behaviour changes are the error
   position of anchor key refusals, `InvalidPublicKey` for RSA keys slopcrypto refuses,
   and anchor files with dashed comment lines now loading.
@@ -424,7 +424,7 @@ decision file; the rules and the index of all decisions are in
     dependency (required by `check-env`, installed explicitly in CI; DEPENDENCIES.md).
 - **Questions to the owners** (each implemented as (a); all answered on 2026-12-07, T-3
   and T-8 changing or settling behaviour, the others keeping (a); numbered T-n in
-  SLOPTLS.md to stay apart from part 3's O-n and A–H):
+  docs/sloptls/README.md to stay apart from part 3's O-n and A–H):
   - T-1. Middlebox compatibility mode (RFC 8446 D.4). **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) off: empty
     legacy_session_id, no change_cipher_spec sent (a received one is dropped as 5
     requires) (implemented); (b) on: a random 32-byte session id and a change_cipher_spec
@@ -511,7 +511,7 @@ decision file; the rules and the index of all decisions are in
   HTTP/1.1; T-10 strictly better than aborting; T-11 diagnostics only.
 - **Against the RFCs:** no conflict found with RFC 8446, RFC 6066 §3, RFC 7301 or RFC
   8449; where a choice is left open the client refuses or does the least, which the
-  RFCs allow. The conformance table is in SLOPTLS.md. Fix round 1 corrected one place
+  RFCs allow. The conformance table is in docs/sloptls/README.md. Fix round 1 corrected one place
   where the client was stricter than the text: a ServerHello whose legacy_version is
   0x0300 or lower was refused although it carried supported_versions; RFC 8446 4.2.1
   says legacy_version is then ignored, and now it is.
@@ -542,7 +542,7 @@ decision file; the rules and the index of all decisions are in
     plaintext copy in the freed allocation), and its failure path truncated without
     wiping. Now the whole record is reserved before the plaintext is copied and the
     span is wiped before a failure truncates it. The audit of every buffer holding
-    plaintext or secrets (SLOPTLS.md §10.9) also changed the handshake reassembly
+    plaintext or secrets (docs/sloptls/README.md §10.9) also changed the handshake reassembly
     buffer (grows by moving to a wiped-behind allocation; each reassembled message is
     wiped once handled) and the client's Finished message (wiped once sealed).
 - **Consequences:** like the rest of Slopinux's crypto this has had no independent

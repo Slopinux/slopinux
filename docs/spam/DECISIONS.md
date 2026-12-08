@@ -2472,7 +2472,7 @@ decision file; the rules and the index of all decisions are in
      and `--root-sha256`, signed metadata, thresholds, rollback and freeze protection,
      expiry, the signed length and SHA-256 of archives, publisher signatures. TLS is
      defence in depth and privacy; no check is skipped because a connection was TLS.
-- **Choices (the agent's; reference in SPAM.md "HTTPS repositories"):**
+- **Choices (the agent's; reference in docs/spam/README.md "HTTPS repositories"):**
   - **Storage.** `repo add` copies the bytes of the CA file it was given into
     `STATE/repositories/c-<32 hex>.pem` (exclusive create with the scope's file mode
     and owner, synced, no symbolic link followed: the same rules as state files), and
