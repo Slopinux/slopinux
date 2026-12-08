@@ -41,6 +41,10 @@ mod versions_cases;
 mod scope_cases;
 #[path = "alias-cases.rs"]
 mod alias_cases;
+#[path = "http-fixture.rs"]
+mod http_fixture;
+#[path = "http-cases.rs"]
+mod http_cases;
 #[path = "repo-fixture.rs"]
 mod repo_fixture;
 #[path = "repo-cases.rs"]
@@ -51,10 +55,6 @@ mod repo_config_cases;
 mod publish_fixture;
 #[path = "publish-cases.rs"]
 mod publish_cases;
-#[path = "http-fixture.rs"]
-mod http_fixture;
-#[path = "http-cases.rs"]
-mod http_cases;
 #[path = "http-repo-cases.rs"]
 mod http_repo_cases;
 
@@ -82,10 +82,10 @@ fn spam_unit(_args: sloplibc::args::Args) -> i32 {
     versions_cases::run(&mut c);
     scope_cases::run(&mut c);
     alias_cases::run(&mut c);
+    http_cases::run(&mut c);
     repo_cases::run(&mut c);
     repo_config_cases::run(&mut c);
     publish_cases::run(&mut c);
-    http_cases::run(&mut c);
     http_repo_cases::run(&mut c);
     json_cases(&mut c);
     toml_cases(&mut c);

@@ -166,7 +166,9 @@ SLOPCRYPTO_OBJS := $(OBJ)/slopcrypto/src/constant.o $(OBJ)/slopcrypto/src/hmac.o
                    $(OBJ)/slopcrypto/src/hkdf.o $(OBJ)/slopcrypto/src/chacha20.o \
                    $(OBJ)/slopcrypto/src/poly1305.o $(OBJ)/slopcrypto/src/chacha20poly1305.o \
                    $(OBJ)/slopcrypto/src/aes128.o $(OBJ)/slopcrypto/src/aes128gcm.o \
-                   $(OBJ)/slopcrypto/src/x25519.o
+                   $(OBJ)/slopcrypto/src/x25519.o $(OBJ)/slopcrypto/src/bignum.o \
+                   $(OBJ)/slopcrypto/src/ecp.o $(OBJ)/slopcrypto/src/p256.o \
+                   $(OBJ)/slopcrypto/src/ecdsa.o $(OBJ)/slopcrypto/src/rsa.o
 SLOPCRYPTO_LIB := $(LIBDIR)/libslopcrypto.a
 SLOPCRYPTO_TEST := $(BIN)/slopcrypto-test
 SLOPCRYPTO_TEST_OBJ := $(OBJ)/tests/slopcrypto/slopcrypto-test.o \
@@ -176,7 +178,13 @@ SLOPCRYPTO_TEST_OBJ := $(OBJ)/tests/slopcrypto/slopcrypto-test.o \
                        $(OBJ)/tests/slopcrypto/slopcrypto-test-tls-chacha.o \
                        $(OBJ)/tests/slopcrypto/slopcrypto-test-tls-aes.o \
                        $(OBJ)/tests/slopcrypto/slopcrypto-test-tls-cross.o \
-                       $(OBJ)/tests/slopcrypto/slopcrypto-test-tls-x25519.o
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-tls-x25519.o \
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey.o \
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-bignum.o \
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-ec.o \
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-ecdsa.o \
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-rsa.o \
+                       $(OBJ)/tests/slopcrypto/rsa-test-entry.o
 SLOPCRYPTO_TEST_AUDIT := $(BUILD)/.audit-slopcrypto-test
 SLOPCRYPTO_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCRYPTO_OBJS))
 SLOPCRYPTO_UBSAN_LIB := $(LIBDIR)/libslopcrypto-ubsan.a
@@ -188,7 +196,13 @@ SLOPCRYPTO_TEST_UBSAN_OBJ := $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test.o \
                              $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-tls-chacha.o \
                              $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-tls-aes.o \
                              $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-tls-cross.o \
-                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-tls-x25519.o
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-tls-x25519.o \
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey.o \
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey-bignum.o \
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey-ec.o \
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey-ecdsa.o \
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey-rsa.o \
+                             $(OBJ)/ubsan/tests/slopcrypto/rsa-test-entry.o
 SLOPCRYPTO_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopcrypto-test-ubsan
 
 # Stage 6 #3/#5b: account administration, console login and the setuid passwd tool.
@@ -528,7 +542,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run analyze analyze-test mkcpio-test hostcaps-test \
+        malloc-debug malloc-debug-run analyze analyze-test mkcpio-test hostcaps-test decisions-check decisions-check-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -651,7 +665,7 @@ endef
 
 $(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs))
 
-# SPAM (Stage 8, docs/SPAM.md): the library crate `spam` and its test programs.
+# SPAM (Stage 8, docs/spam/README.md): the library crate `spam` and its test programs.
 SPAM_RLIB := $(LIBDIR)/libspam.rlib
 $(SPAM_RLIB): $(wildcard spam/src/*.rs) $(SLOPLIBC_RLIB)
 	@mkdir -p $(dir $@) $(RUST_DEPS)
@@ -865,6 +879,21 @@ $(OBJ)/ubsan/tests/slopcrypto/%.o: tests/slopcrypto/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopcrypto-test-$(notdir $@).log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopcrypto/include -c -o $@ $<
+
+# D-110: the test-only RSA entry (1024-bit minimum, for RFC 8448's key) is rsa.c compiled
+# again with -DSLOPCRYPTO_RSA_TEST_ENTRY and linked only into the test binaries; the
+# archive never contains it (slopcrypto-test.sh checks).
+$(OBJ)/tests/slopcrypto/rsa-test-entry.o: slopcrypto/src/rsa.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-slopcrypto-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -DSLOPCRYPTO_RSA_TEST_ENTRY -Islopcrypto/include \
+	    -Isloplibc/arch/x86_64 -c -o $@ $<
+
+$(OBJ)/ubsan/tests/slopcrypto/rsa-test-entry.o: slopcrypto/src/rsa.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopcrypto-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPCRYPTO_RSA_TEST_ENTRY -Islopcrypto/include \
+	    -Isloplibc/arch/x86_64 -c -o $@ $<
 
 $(SLOPCRYPTO_TEST_UBSAN): $(SLOPCRYPTO_TEST_UBSAN_OBJ) $(SLOPCRYPTO_UBSAN_LIB) \
                           $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
@@ -2358,6 +2387,13 @@ mkcpio-test:
 hostcaps-test:
 	@$(PYTHON) scripts/tests/hostcaps-test.py
 
+# Decision records: unique numbers and an index that matches the headings (D-122).
+decisions-check:
+	@$(PYTHON) scripts/check-decisions.py docs
+
+decisions-check-test:
+	@$(PYTHON) scripts/tests/decisions-check-test.py
+
 slopinit-test-run: $(SLOPINIT_TEST_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopinit-test.sh
 
@@ -2428,8 +2464,8 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
-       rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo spam-publish-initramfs run-test-spam-publish spam-http-initramfs \
-       spam-http-run spam-http-repo-run elf-audit-test
+       rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo spam-publish-initramfs run-test-spam-publish \
+       spam-http-initramfs spam-http-run spam-http-repo-run elf-audit-test decisions-check decisions-check-test
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
