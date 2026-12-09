@@ -121,6 +121,8 @@ one and mark the old one `Superseded by D-NNN`.
 | D-099 | Rust 1.96.0 is a minimum, with matching Clippy (amends D-065) | project (this file) |
 | D-100 | Bind network images to the selected kernel and support built-in drivers | project (this file) |
 | D-101 | Slopsh prompt configuration: data, not a startup script | [slopsh](slopsh/DECISIONS.md) |
+| D-102 | Apply and review the owner-supplied Stage 7 security patch | project (this file) |
+| D-103 | Restrict the runtime tmpfs from the owner's second security patch | project (this file) |
 | D-110 | Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification | [slopcrypto](slopcrypto/DECISIONS.md) |
 | D-122 | Decisions split into project-wide and per-component files | project (this file) |
 
@@ -1328,6 +1330,69 @@ one and mark the old one `Superseded by D-NNN`.
   stamp and archives untouched. Python's existing build-only hashlib does the
   fingerprinting; no hashing library or cache data enters the guest. Tests replace
   direct/transitive modules and both metadata files at their old timestamps.
+
+## D-102 — Apply and review the owner-supplied Stage 7 security patch
+
+- **Date:** 2026-12-07
+- **Scope:** the owner requested application and review of
+  `slopinux-stage7-security.patch`. This is a bounded hardening change, not the
+  start or acceptance of the entire deferred Stage 7 milestone.
+- **Choice:** login checks the account expiry day and the configured password
+  inactivity deadline after password verification. A clock error refuses login.
+  The existing parser bounds each shadow day field at 2147483647, so the sum of
+  three fields fits the supported x86_64 `long`. This does not implement a forced
+  password-change conversation or a complete password-aging policy.
+- **Choice:** sloplog renders message controls and non-ASCII bytes as `\xHH`,
+  doubles literal backslashes and indents embedded newlines. Tabs remain literal.
+  The journal retains the original bytes. Human-readable output therefore changes
+  for Unicode, backslashes and multiline messages; the stored/query-protocol
+  payload does not change.
+- **Choice:** interactive service children explicitly call the original Slopinux
+  `vhangup` syscall wrapper before reopening the console, while ignoring SIGHUP
+  for that operation, then restore its disposition before exec. Any reported
+  setup failure ends the child before a user shell starts.
+- **Review qualification:** a guest-only probe forks an unprivileged descendant
+  which ignores SIGHUP, calls setsid and retains its console descriptors across
+  logout. On this host's kernel, both the original and patched supervisor revoke
+  them: write returns EIO and read returns EOF. Thus this review does not reproduce
+  the pre-patch console leak asserted in the patch comment, and cannot attribute
+  its prevention in that scenario to the new vhangup call. The console change is
+  retained as explicit hardening, with no demonstrated regression in the tested
+  path. A different reproducer is needed to substantiate that vulnerability claim.
+- **Evidence:** the isolated before/after images do reproduce expired-account
+  admission and raw terminal controls/unindented forged journal lines before the
+  patch, and their refusal/escaping afterwards (`build/stage7-review.log`, images
+  and serial captures under `build/stage7-review/`). The new permanent journal
+  regression fails two assertions with the original client and passes all 59
+  checks with the patched client, with both ordinary and UBSan daemons. Full
+  host/QEMU results are recorded in STATUS.md. No dependency was added.
+
+## D-103 — Restrict the runtime tmpfs from the owner's second security patch
+
+- **Date:** 2026-12-07
+- **Problem:** the earlier guest penetration probe observed `/run` mounted mode
+  1777, allowing uid 1000 to create an 8 MiB file and reserve names there. Creating
+  the underlying mount-point directory as 0755 does not set the tmpfs root mode.
+- **Choice:** apply the additional change in the cumulative
+  `slopinux-stage7-security-2.patch`: pass mount data through `mount_one` and mount
+  `/run` with `mode=0755,size=10%`. Other mounts continue to receive NULL data.
+  The first patch's changes were verified already present and were not applied
+  twice. `/tmp` retains its existing shared writable behavior.
+- **Consequences:** ordinary users cannot create entries directly in `/run`.
+  Services needing writable runtime directories must receive suitable separately
+  owned subdirectories. The size limit bounds tmpfs file capacity; it is not a
+  complete per-user memory quota or protection against filling `/tmp`. Existing
+  mount-failure handling still logs failures and continues; this change adds no
+  fail-closed boot policy. Journal retention and its flooding finding are unchanged.
+- **Regression evidence:** three permanent checks fail against the previous
+  supervisor, then pass after application: root:root mode 0755, actual tmpfs
+  capacity at 10% of guest RAM (statfs against MemTotal, one-page rounding
+  tolerance), and EACCES on an exclusive create attempted by the existing
+  unprivileged service. The capacity test reads statistics instead of filling the
+  filesystem. These tests run only in QEMU. Logs:
+  `build/stage7-patch2-before.log`, `build/stage7-patch2-after.log`; full suite and
+  follow-up penetration-probe results are recorded in STATUS.md. No dependency
+  was added.
 
 ## D-122 — Decisions split into project-wide and per-component files
 

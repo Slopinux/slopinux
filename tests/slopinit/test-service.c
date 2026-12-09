@@ -93,6 +93,18 @@ static void report_identity(void)
     } else {
         append(line, sizeof line, &used, " rootfile=denied");
     }
+    errno = 0;
+    fd = open("/run/slopinit-unprivileged-probe", O_WRONLY | O_CREAT | O_EXCL |
+                                                   O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd >= 0) {
+        (void)close(fd);
+        (void)unlink("/run/slopinit-unprivileged-probe");
+        append(line, sizeof line, &used, " run=create-allowed");
+    } else if (errno == EACCES) {
+        append(line, sizeof line, &used, " run=create-denied");
+    } else {
+        append(line, sizeof line, &used, " run=unexpected-error");
+    }
     if (setuid(0) == 0)
         append(line, sizeof line, &used, " root=regained");
     else

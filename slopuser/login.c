@@ -114,6 +114,28 @@ static const char *unsafe_database(const char *path, int error)
     return database_reason;
 }
 
+/*
+ * The shadow aging fields count days since 1970-01-01; an empty field is -1 (never).
+ * As in shadow-utils, the account expiry date is ignored when it is 0 or less, and
+ * the inactivity lockout applies once the password has been expired for sp_inact
+ * days. Returns a journal reason, or NULL when the account may log in.
+ */
+static const char *account_expired(const struct spwd *sp)
+{
+    time_t now = time(NULL);
+    long today;
+
+    if (now == (time_t)-1)
+        return "cannot read the clock";
+    today = (long)(now / 86400);
+    if (sp->sp_expire > 0 && today >= sp->sp_expire)
+        return "account expired";
+    if (sp->sp_lstchg > 0 && sp->sp_max >= 0 && sp->sp_inact >= 0 &&
+        today >= sp->sp_lstchg + sp->sp_max + sp->sp_inact)
+        return "password inactive";
+    return NULL;
+}
+
 /* Return 1 on success with the passwd entry copied to `account`, 0 on failure with a
  * journal reason in *reason, -1 when the identity database itself is unsafe or cannot
  * be read. Every failure does the same dummy PBKDF2 work or a real verification, and
@@ -184,6 +206,12 @@ static int authenticate(const char *user, const char *password,
         *reason = verified < 0 ? "invalid password hash" : "authentication failure";
         return 0;
     }
+    /* Checked only after a correct password, so the expiry state of an account is
+     * not revealed to someone who does not know its password; the console sees the
+     * same "Login incorrect" either way. */
+    *reason = account_expired(sp);
+    if (*reason != NULL)
+        return 0;
     *account = *pw;
     return 1;
 }

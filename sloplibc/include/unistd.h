@@ -87,6 +87,7 @@ int dup2(int oldfd, int newfd);
 int pipe(int pipefd[2]);
 int pipe2(int pipefd[2], int flags);
 pid_t setsid(void);
+int vhangup(void);
 int setpgid(pid_t pid, pid_t pgid);
 pid_t getpgrp(void);
 

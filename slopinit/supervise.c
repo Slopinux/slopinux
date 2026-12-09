@@ -482,6 +482,33 @@ static void child_exec_interactive(struct service *svc)
     console = slop_open_console_tty();
     if (console < 0)
         child_fail(svc, "open the console", errno);
+    /*
+     * Revoke every descriptor a previous session still holds on this tty before the
+     * new session uses it. A process left behind by an earlier login (a background job
+     * that ignores SIGHUP, or one that called setsid) keeps its inherited console fd
+     * when that session's shell exits; without the hangup it could read the next
+     * user's name and password, or draw a fake login prompt, on the same tty.
+     * vhangup leaves /dev/console opens alone, so PID 1's log descriptor survives.
+     * The hangup also drops this session's controlling tty; reopening the tty without
+     * O_NOCTTY makes it the controlling terminal again. Fails closed.
+     */
+    {
+        struct sigaction ignore;
+        struct sigaction previous;
+
+        memset(&ignore, 0, sizeof ignore);
+        ignore.sa_handler = SIG_IGN;
+        if (sigaction(SIGHUP, &ignore, &previous) != 0)
+            child_fail(svc, "ignore SIGHUP for vhangup", errno);
+        if (vhangup() != 0)
+            child_fail(svc, "vhangup the console", errno);
+        (void)close(console);
+        console = slop_open_console_tty();
+        if (console < 0)
+            child_fail(svc, "reopen the console", errno);
+        if (sigaction(SIGHUP, &previous, NULL) != 0)
+            child_fail(svc, "restore SIGHUP", errno);
+    }
     if (dup2(console, 0) != 0)
         child_fail(svc, "dup2 console stdin", errno);
     if (dup2(console, 1) != 1)

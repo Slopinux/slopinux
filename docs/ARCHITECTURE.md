@@ -280,6 +280,17 @@ Common conventions every component follows. Expanded as components appear.
   sends it). `slopctl` is the client.
 - **Packages:** defined in Stage 8.
 
+The D-102 hardening adds account-expiry and password-inactivity checks after
+password verification; forced password changes are not implemented. Interactive
+service startup explicitly hangs up and reopens its console. The journal client
+escapes control/non-ASCII message bytes and literal backslashes and indents
+embedded newlines without changing stored payloads.
+
+D-103 mounts `/run` as tmpfs with mode 0755 and a capacity limit of 10% of RAM.
+Ordinary users cannot create entries in its root. A service requiring writable
+runtime state needs its own suitably owned subdirectory. Mount errors retain the
+existing log-and-continue behavior; this is not a fail-closed boot guarantee.
+
 ## 7. Filesystem layout (target)
 
 ```

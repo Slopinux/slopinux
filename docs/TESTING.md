@@ -5,6 +5,19 @@ when the tests for that state have actually been run and passed, and the result 
 in `docs/STATUS.md`. Test results are never invented, edited or summarised more favourably
 than the real output.
 
+The D-102 security regressions include an expired account with a correct password
+in both console-login suites. `sloplog-test` also verifies that hostile controls,
+literal backslashes, UTF-8 bytes and embedded newlines remain intact in the stored
+record but are escaped/indented in the client output. Its two rendering assertions
+fail against the original client. The manual console-descriptor probe is recorded
+in D-102: that scenario already revoked descriptors before the patch, so it is
+not evidence of a newly fixed exploit.
+
+The D-103 QEMU regressions check `/run` ownership/mode, statfs capacity against
+10% of the guest's MemTotal, and an EACCES result from an unprivileged service's
+exclusive file creation attempt. All three fail before the second patch and pass
+afterwards. Capacity is checked without allocating enough data to fill the guest.
+
 ## Test categories
 
 | Category | What | Where it runs | Required from |

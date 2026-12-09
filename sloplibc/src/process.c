@@ -63,6 +63,12 @@ pid_t setsid(void)
     return (pid_t)result(slop_syscall0(SLOP_SYS_setsid));
 }
 
+/* Hang up the caller's controlling terminal (Linux, CAP_SYS_TTY_CONFIG). */
+int vhangup(void)
+{
+    return (int)result(slop_syscall0(SLOP_SYS_vhangup));
+}
+
 pid_t getpgrp(void)
 {
     return (pid_t)slop_syscall0(SLOP_SYS_getpgrp);    /* cannot fail */

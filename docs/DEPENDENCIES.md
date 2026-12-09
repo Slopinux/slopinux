@@ -96,6 +96,10 @@ Reports/logs are uploaded from the copied checkout's `build/` directory.
 
 ## Optional development utilities
 
+GitHub CLI (`gh`) 2.106.1 is an optional publishing tool for creating and inspecting
+project PRs, issues and labels (verified 2026-12-07). It is not required to build or
+run Slopinux and is never included in an image.
+
 | Name | Version | Purpose | Verified |
 |---|---|---|---|
 | rustfmt | 1.9.0-stable (pinned rustc 1.96.0 toolchain) | Formatting Rust sources; not required by the build | yes 2026-12-06 |
