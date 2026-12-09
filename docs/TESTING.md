@@ -1384,6 +1384,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   downloader (which must end the attempt with an error, not abort), and refuses
   two jobs writing one file through one path opened twice, a hard link, a `dup`,
   and a first and third job, leaving every file's old content untouched.
+  Stage 8 #13 part 5 (D-119) changed two of its checks by the owners' decision that
+  an `https://` redirect target is now followed: "redirect to https" now expects
+  `no-trust-anchors` (the suite passes no CA file, so the target is still refused
+  and only that mirror fails), and "all mirrors failing" expects
+  `2:no-trust-anchors` for the same mirror.
 
 - Stage 8 #9 part 1 (repository metadata library, D-091) adds to `spam-unit` named
   cases for every role document, envelopes and thresholds, each criterion 9 result,
@@ -1718,14 +1723,6 @@ never end up in a runtime image, and the ELF audit enforces that.
   60 s, is D-081's minimum: the Mac under TCG took 11 s (2026-12-07). Twelve
   single-change mutants aimed at the security properties are each caught by a named
   test (STATUS.md).
-
-  as a failure line after 60 s. The `spam-unit` and `spam-fuzz` runners allow
-  180 s and 300 s; the scripts give the emulated timings these are derived from.
-  Stage 8 #13 part 5 (D-119) changed two of its checks by the owners' decision that
-  an `https://` redirect target is now followed: "redirect to https" now expects
-  `no-trust-anchors` (the suite passes no CA file, so the target is still refused
-  and only that mirror fails), and "all mirrors failing" expects
-  `2:no-trust-anchors` for the same mirror.
 
 - Stage 8 #13 part 5 (D-119, HTTPS in the download library). `make spam-https-run`
   (part of `make check`; loopback only, no root):
