@@ -1939,7 +1939,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    Item #11 part 1 (the build sandbox library, D-112) is on `stage8-11a-sandbox`
    (stacked on PR #110; CI passed on `f24dce5`); the owner answered every D-112
    question on 2026-12-07 (recorded there); build the next #11 parts on it following
-   SPAM.md's "Still for the build command" list.
+   docs/spam/README.md's "Still for the build command" list.
    #81 remains a non-blocking follow-up (#79, #80 and #82 were fixed on `main`).
 2. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
    collects the Slopbox issues (`wc` options,
