@@ -20,6 +20,9 @@
 #define SLOP_SYS_lstat      6L
 #define SLOP_SYS_poll       7L
 #define SLOP_SYS_lseek      8L
+#define SLOP_SYS_mmap       9L
+#define SLOP_SYS_mprotect   10L
+#define SLOP_SYS_munmap     11L
 #define SLOP_SYS_brk        12L
 #define SLOP_SYS_rt_sigaction   13L
 #define SLOP_SYS_rt_sigprocmask 14L

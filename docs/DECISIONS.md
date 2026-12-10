@@ -125,6 +125,8 @@ one and mark the old one `Superseded by D-NNN`.
 | D-122 | Decisions split into project-wide and per-component files | project (this file) |
 | D-123 | VGA text console uses the kernel's virtual terminal, not 0xB8000 | project (this file) |
 | D-124 | `tty` unit key selects a terminal for `console = interactive` | [slopinit](slopinit/DECISIONS.md) |
+| D-125 | `ioctl_int` for virtual-terminal requests that take an integer | [sloplibc](sloplibc/DECISIONS.md) |
+| D-126 | slopgfx starts on fbdev, 32 bpp, with KD_GRAPHICS | [slopgfx](slopgfx/DECISIONS.md) |
 
 ---
 
