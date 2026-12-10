@@ -614,3 +614,23 @@ decision file; the rules and the index of all decisions are in
   - An administrator who runs `chmod 644 /etc/shadow` locks every login until it is fixed (through `slop.rescue`, D-077).
   - A root process cannot read a database it knows to be unsafe; `slopuser check` reports why.
   - The directory and symlink limits above remain.
+
+## D-125 — `ioctl_int` for virtual-terminal requests that take an integer
+
+- **Date:** 2026-12-10 · **Status:** implemented (display workstream, phase G1a).
+- **Problem:** D-055 fixed `ioctl(fd, request, void *arg)` because every existing caller
+  passed a pointer. The virtual-terminal requests `KDSETMODE` and `VT_ACTIVATE` take a
+  mode or number as an integer value, not an address; passing a pointer would hand the
+  kernel the pointer's value.
+- **Options:** change `ioctl` to a variadic function; cast an integer to a pointer at
+  each call site; add a second named wrapper for integer arguments.
+- **Choice:** add `int ioctl_int(int fd, unsigned long request, unsigned long arg)`.
+  `ioctl` keeps its pointer contract. `slopgfx` uses `ioctl_int` for `KDSETMODE` on
+  `/dev/tty0` to enter `KD_GRAPHICS` and restore `KD_TEXT`.
+- **Why:** this keeps the common wrapper type-safe and makes the unusual calling
+  convention explicit at the call site instead of hiding a pointer/integer cast.
+- **Evidence (2026-12-10):** `libc-test` passes on the host and in QEMU with `ioctl_int`
+  returning `EBADF` for a bad descriptor and `ENOTTY` for a regular file, and
+  `run-test-gfx` uses `KDSETMODE` successfully in the booted guest.
+- **Consequences:** there are two ioctl entry points, and a future caller must choose
+  the one matching the request's argument type. Neither accepts variadic arguments.

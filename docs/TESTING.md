@@ -469,6 +469,22 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopnet dhcp` gets a lease from QEMU's built-in DHCP server; the guest checks the
   address, the `proto=dhcp` default route, the nameserver and the same gateway, TCP
   and DNS checks, as root and as `sloptest`, and the `resolv.conf` owner checks.
+- `make slopgfx-test-run` (part of `make check`) — host tests for `slopgfx`'s colour
+  parser and packing (XRGB and 16-bit channels), full-surface fill and clipped
+  rectangles, including a huge rectangle that must not wrap (16 checks). The same
+  run also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL`
+  and `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
+  libc builds.
+- `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
+  target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
+  (`scripts/tests/gfx-test.py`). The image loads the booting kernel's `bochs.ko` from
+  the D-071 module set; the test checks `/dev/fb0` and `/dev/dri/card0`, runs
+  `slopgfx info` (1280x800, 32 bpp, stride 5120), paints the screen red with
+  `slopgfx clear ff0000 --hold 3` while the VT is in `KD_GRAPHICS`, captures a QMP
+  screendump and requires three sampled pixels to be red, then runs `slopgfx mode`
+  and requires `mode text`; a final background `clear --hold 30` interrupted by
+  SIGINT must restore text and report exit 130 before powering off. It passes 17 checks; KVM took 7.30 s
+  and TCG 11.33 s against the 120 s deadline (D-125, D-126). No window is needed.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
   image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
   started through its real target `make run-vga-login` with `QEMU_DISPLAY=none`, a QMP
@@ -566,9 +582,10 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (twenty-three: `run-test`,
+- `make run-tests` — runs every QEMU suite (twenty-five: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
-  `run-test-vga`, `run-test-vga-shell`, `run-test-login`, the two slopnet suites, `run-test-stage6-disk`,
+  `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
+  slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core` and the three UBSan
   images); it fails if any suite fails.

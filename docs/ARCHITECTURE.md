@@ -83,10 +83,16 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
 - `make run-test-vga-shell` boots the `make run-vga` image the same way. With no serial
   shell, commands typed on `tty1` redirect their output to `/dev/ttyS0`; it switches the
   foreground VT to `tty2`, lets the shell exit and requires the restart on `tty1`.
-- Graphics are not implemented yet. They need a linear framebuffer: QEMU's `bochs-drm`
-  module exposes `/dev/fb0` and `/dev/dri/card0` on the same kernel, but Slopinux has
-  no renderer, font or image decoder. That is the proposed phase G; `0xB8000` is text
-  memory, not a graphics framebuffer.
+- **Graphics (phase G0/G1a):** `make gfx-initramfs` stages QEMU's `bochs` module from
+  the booting kernel (D-071), loads it with `slopbox insmod` and ships `slopgfx`
+  (D-126). The kernel exposes `/dev/fb0` (1280x800, 32 bpp in the normal QEMU mode) and
+  `/dev/dri/card0`. `slopgfx` reads the mode through `FBIOGET_VSCREENINFO`/
+  `FBIOGET_FSCREENINFO`, maps with `mmap`, packs colours from the driver's bitfields
+  and writes pixels. Before drawing it puts `/dev/tty0` into `KDSETMODE KD_GRAPHICS`
+  so `fbcon` does not repaint, and restores `KD_TEXT` on exit. `make run-test-gfx`
+  proves the path with QMP `screendump`. Only 32 bpp, fills and rectangles exist; PPM
+  images, fonts, DRM buffers and a GUI are later. `0xB8000` is still text memory, not
+  a graphics framebuffer.
 
 ## 3. Kernel
 
@@ -400,6 +406,9 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make run-vga` / `run-vga-login` | Boot the VGA shell or login image with the VGA text console in a QEMU GTK/SDL window | display (D-123) |
 | `make run-test-vga` | Drive the dual-console image headlessly: serial and VGA login, `/dev/vcs1`, QMP keys and screenshot, poweroff | display (D-123, D-124) |
 | `make run-test-vga-shell` | Drive the `run-vga` image headlessly: commands on `tty1`, its terminal, a restart on `tty1` after a VT switch, poweroff | display (D-124) |
+| `make gfx-initramfs` / `make run-gfx` | Assemble/boot the framebuffer image: the booting kernel's `bochs` module, a serial shell and `slopgfx` | display (D-125, D-126) |
+| `make slopgfx` / `slopgfx-ubsan` / `slopgfx-test-run` | Build/audit the framebuffer tool and its UBSan build; run the host colour/fill/clip tests | display |
+| `make run-test-gfx` | Boot the framebuffer image headlessly: `/dev/fb0` + `/dev/dri/card0`, `slopgfx info`, red QMP screenshot and clean poweroff | display (D-126) |
 | `make run-login` / `run-test-login` | Boot the login image interactively / drive the serial login, logout, failure, lock, journal and `passwd` checks | 6 |
 | `make slopnet` / `slopnet-test` / `slopnet-parser-test` / `slopnet-unit` / `slopnet-fuzz` | Build/audit slopnet; run its host suite; build the UBSan trap netlink/DHCP parser test and run its hand-made cases or 12,000 generated inputs per parser (all run by `make check`) | 9 |
 | `make resolv-test` / `resolv-unit` / `resolv-fuzz` / `resolv-host-test` | Build/audit the UBSan trap test of sloplibc's resolver (`slopresolv.h`); run its DNS and API cases, 12,000 generated DNS replies, and the lookup/TCP connect suite against a scripted DNS server on loopback (all run by `make check`, D-074) | 9 |
@@ -608,10 +617,11 @@ network drivers are requested (D-100).
   the repeated question. Changing interfaces, addresses and routes needs root.
 - **Display:** the VGA text console is an ordinary tty with the same getty/login as
   serial; a unit can select it only through the trusted unit file (`tty`, D-124), and
-  the device nodes are root-only in the images. Nothing exposes `/dev/mem` or writes
-  `0xB8000`. Planned framebuffer graphics would make `/dev/fb0` a root-only screen
-  (a future decision; any viewer of untrusted images needs bounded parsers and fuzz
-  tests).
+  the device nodes are root-only in the images. `gfx-initramfs` exposes `/dev/fb0` and
+  `/dev/dri/card0` root-only and ships `slopgfx`; the default images do not load the
+  graphics module. Nothing exposes `/dev/mem` or writes `0xB8000`. `slopgfx` changes
+  `KDSETMODE`/`KD_TEXT` on `/dev/tty0`, so it is root-only; a future viewer of
+  untrusted image files needs bounded parsers and fuzz tests (G2).
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
   from the kernel (sloplibc's `getrandom` wrapper, the only one, D-074). The first increment (Stage 6 #5a) is SHA-256, HMAC and
   PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Stage 8 #13 adds
@@ -636,6 +646,7 @@ scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
 slopuser/    account tool, getty, login and passwd (Stage 6)
+slopgfx/     framebuffer colour/fill/rectangle tool (display phase G1a)
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/

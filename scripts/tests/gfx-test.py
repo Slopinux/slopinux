@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""Drive the QEMU bochs-drm framebuffer and slopgfx (display workstream, G0/G1a).
+
+The image loads the booting kernel's bochs module before the serial shell. The test
+checks /dev/fb0, runs `slopgfx info`, fills the screen red with `slopgfx clear`,
+captures a QMP screendump and asserts the pixels, then powers off. No window is needed.
+"""
+
+import json
+import os
+import re
+import select
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
+if not BUILD.is_absolute():
+    BUILD = ROOT / BUILD
+KERNEL = os.environ.get("KERNEL", "")
+INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "gfx-initramfs.cpio"))
+RUN_TARGET = os.environ.get("RUN_TARGET") or "run-gfx"
+TIMEOUT = float(os.environ.get("TIMEOUT") or "240")
+OUT = Path(os.environ.get("CONSOLE_TEST_OUT") or BUILD)
+STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}"
+REPORT = OUT / "reports" / f"gfx-console-{STAMP}.txt"
+LOG = OUT / "logs" / f"gfx-console-{STAMP}.log"
+# A short private directory avoids the 108-byte AF_UNIX limit and spaces in BUILD.
+QMP_DIR = Path(tempfile.mkdtemp(prefix="slop-gfx-qmp-"))
+QMP_SOCKET = QMP_DIR / "qmp.sock"
+SCREENSHOT = OUT / "logs" / f"gfx-console-{STAMP}.ppm"
+
+LABEL = os.environ.get("LABEL", "framebuffer and slopgfx (make run-gfx)")
+PROMPT = b"slopsh$ "
+
+checks = 0
+failures = 0
+console_output = b""
+booted = None
+run_seconds = None
+
+
+def check(name, condition):
+    global checks, failures
+    checks += 1
+    if condition:
+        print(f"gfx-test: PASS: {name}")
+    else:
+        failures += 1
+        print(f"gfx-test: FAIL: {name}", file=sys.stderr)
+
+
+class Console:
+    def __init__(self, process, deadline):
+        self.process = process
+        self.deadline = deadline
+        self.output = b""
+        self.seen = 0
+
+    def read(self, seconds):
+        end = min(time.monotonic() + seconds, self.deadline)
+        while time.monotonic() < end:
+            ready, _, _ = select.select([self.process.stdout], [], [],
+                                        max(0.0, end - time.monotonic()))
+            if not ready:
+                break
+            chunk = os.read(self.process.stdout.fileno(), 4096)
+            if not chunk:
+                return False
+            self.output += chunk
+        return True
+
+    def wait_for(self, needle, seconds=30.0):
+        end = min(time.monotonic() + seconds, self.deadline)
+        open_console = True
+        while True:
+            index = self.output.find(needle, self.seen)
+            if index >= 0:
+                self.seen = index + len(needle)
+                return True
+            remaining = end - time.monotonic()
+            if not open_console or remaining <= 0:
+                return False
+            open_console = self.read(min(0.2, remaining))
+
+    def type(self, text):
+        self.process.stdin.write(text)
+        self.process.stdin.flush()
+
+
+class QMP:
+    def __init__(self, path, deadline):
+        self.socket = None
+        self.stream = None
+        while time.monotonic() < deadline:
+            try:
+                self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.socket.connect(str(path))
+                break
+            except OSError:
+                if self.socket is not None:
+                    self.socket.close()
+                self.socket = None
+                time.sleep(0.1)
+        if self.socket is None:
+            raise OSError(f"QMP socket did not appear: {path}")
+        self.socket.settimeout(10)
+        self.stream = self.socket.makefile("rwb")
+        self._receive()
+        self.command("qmp_capabilities")
+
+    def close(self):
+        try:
+            if self.stream is not None:
+                self.stream.close()
+            if self.socket is not None:
+                self.socket.close()
+        except OSError:
+            pass
+
+    def _receive(self):
+        while True:
+            line = self.stream.readline()
+            if not line:
+                raise OSError("QMP connection closed")
+            message = json.loads(line)
+            if "event" not in message:
+                return message
+
+    def command(self, name, arguments=None):
+        request = {"execute": name}
+        if arguments is not None:
+            request["arguments"] = arguments
+        self.stream.write((json.dumps(request) + "\n").encode())
+        self.stream.flush()
+        response = self._receive()
+        if "error" in response:
+            raise OSError(f"QMP {name}: {response['error']}")
+        return response
+
+    def screendump(self, path):
+        self.command("screendump", {"filename": str(path)})
+
+
+def accelerator(output):
+    marker = b"run: accelerator: "
+    index = output.find(marker)
+    if index < 0:
+        return "unknown"
+    end = output.find(b"\n", index)
+    return output[index + len(marker):end if end >= 0 else len(output)].decode(
+        "ascii", "replace").strip()
+
+
+def booted_image(output):
+    match = re.search(rb"run: booting \S+ with (\S+) \(Ctrl-A X", output)
+    return match.group(1).decode("utf-8", "replace") if match else None
+
+
+def same_file(a, b):
+    return a is not None and os.path.realpath(a) == os.path.realpath(b)
+
+
+def ppm_red(path):
+    """Return (is P6, width, height, every sampled pixel is red)."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return False, 0, 0, False
+    parts = data.split(b"\n", 3)
+    if len(parts) != 4 or parts[0] != b"P6":
+        return False, 0, 0, False
+    try:
+        width, height = (int(value) for value in parts[1].split())
+    except ValueError:
+        return False, 0, 0, False
+    pixels = parts[3]
+    if width <= 0 or height <= 0 or len(pixels) < width * height * 3:
+        return False, 0, 0, False
+    samples = [(0, 0), (width // 2, height // 2), (width - 1, height - 1)]
+    red = True
+    for x, y in samples:
+        index = (y * width + x) * 3
+        r, g, b = pixels[index:index + 3]
+        if r < 0xfe or g > 1 or b > 1:
+            red = False
+    return True, width, height, red
+
+
+def run(make):
+    global console_output, booted, run_seconds
+    if not KERNEL or not Path(KERNEL).is_file():
+        check(f"kernel not found: '{KERNEL}' (set KERNEL=/path/to/bzImage)", False)
+        return 1
+    if not INITRAMFS.is_file():
+        check(f"initramfs not found: {INITRAMFS}", False)
+        return 1
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    for path in (QMP_SOCKET, SCREENSHOT):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+    environment = os.environ.copy()
+    environment["QEMU_QMP"] = str(QMP_SOCKET)
+    started = time.monotonic()
+    try:
+        process = subprocess.Popen(
+            [make, "--no-print-directory", RUN_TARGET, "QEMU_DISPLAY=none",
+             f"KERNEL={KERNEL}", f"BUILD={BUILD}"],
+            cwd=ROOT, env=environment, start_new_session=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT)
+    except OSError as error:
+        check(f"could not start make {RUN_TARGET}: {error}", False)
+        return 1
+    console = Console(process, time.monotonic() + TIMEOUT)
+    qmp = None
+    try:
+        console.wait_for(b"(Ctrl-A X quits QEMU)", 60)
+        booted = booted_image(console.output)
+        check(f"make {RUN_TARGET} boots the requested image {INITRAMFS} "
+              f"(got {booted})", same_file(booted, INITRAMFS))
+        check("the serial shell prompt appears", console.wait_for(PROMPT, 60))
+        if failures:
+            return 1
+
+        # "crw" is the ls mode prefix and is absent from the echoed command line,
+        # so this cannot pass on the echo alone (PR #148 review).
+        start = len(console.output)
+        console.type(b"ls -l /dev/fb0 /dev/dri/card0; printf 'DEV-END\\n'\n")
+        check("ls -l finds the framebuffer and DRM devices",
+              console.wait_for(b"DEV-END\r\n", 10) and
+              console.output[start:console.seen].count(b"crw") >= 2)
+
+        console.type(b"slopgfx info\n")
+        check("slopgfx info finds the framebuffer",
+              console.wait_for(b"slopgfx: ", 10))
+        match = re.search(rb"slopgfx: (\d+)x(\d+), 32 bpp, stride (\d+)",
+                          console.output[console.seen - 200:])
+        check("slopgfx info reports a 32-bit framebuffer",
+              match is not None and int(match.group(1)) > 0 and
+              int(match.group(2)) > 0)
+
+        console.type(b"slopgfx clear ff0000 --hold 3\n")
+        check("slopgfx clear paints and holds the framebuffer",
+              console.wait_for(b"slopgfx: cleared", 10))
+        qmp = QMP(QMP_SOCKET, time.monotonic() + 30)
+        time.sleep(1.0)
+        qmp.screendump(SCREENSHOT)
+        time.sleep(0.3)
+        ok, width, height, red = ppm_red(SCREENSHOT)
+        check("the QMP screenshot is a valid PPM of the framebuffer size",
+              ok and width > 0 and height > 0)
+        check("slopgfx clear painted the visible framebuffer red", red)
+        if not red:
+            print(f"gfx-test: screenshot: {SCREENSHOT}", file=sys.stderr)
+        check("slopgfx clear restores the text console", console.wait_for(PROMPT, 10))
+        console.type(b"slopgfx mode\n")
+        check("the VT is back in text mode after slopgfx",
+              console.wait_for(b"slopgfx: mode text", 10))
+
+        # PR #148 review: the SIGINT/SIGTERM restoration must have a regression test.
+        console.type(b"slopgfx clear 00ff00 --hold 30 &\n")
+        check("the background slopgfx starts holding the screen",
+              console.wait_for(b"slopgfx: cleared", 10))
+        console.type(b"slopgfx mode\n")
+        check("the background slopgfx is in graphics mode",
+              console.wait_for(b"slopgfx: mode graphics", 10))
+        console.type(b"slopbox kill -INT $!\n")
+        time.sleep(0.5)
+        console.type(b"slopgfx mode\n")
+        check("SIGINT restores text mode before slopgfx exits",
+              console.wait_for(b"slopgfx: mode text", 10))
+        check("the interrupted hold exits with status 130",
+              console.wait_for(b"Done(130)", 10))
+
+        console.type(b"slopctl poweroff\n")
+        check("slopctl poweroff powers the VM down",
+              console.wait_for(b"reboot: Power down", 30))
+        console.read(max(0.0, console.deadline - time.monotonic()))
+        try:
+            status = process.wait(timeout=max(1.0, console.deadline -
+                                              time.monotonic()))
+        except subprocess.TimeoutExpired:
+            status = None
+        check("QEMU exits cleanly", status == 0)
+        check("no kernel panic", b"Kernel panic" not in console.output)
+    except OSError as error:
+        check(f"console or QMP I/O failed: {error}", False)
+    finally:
+        if qmp is not None:
+            qmp.close()
+        if process.returncode is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+        process.stdout.close()
+        try:
+            process.stdin.close()
+        except BrokenPipeError:
+            pass
+        run_seconds = time.monotonic() - started
+        LOG.write_bytes(console.output)
+        console_output = console.output
+        try:
+            QMP_SOCKET.unlink()
+        except FileNotFoundError:
+            pass
+        shutil.rmtree(QMP_DIR, ignore_errors=True)
+    return 0 if failures == 0 else 1
+
+
+def main():
+    result = run(sys.argv[1] if len(sys.argv) > 1 else "make")
+    try:
+        kernel_version = subprocess.check_output(
+            [sys.executable, "-I", ROOT / "scripts/kernel-version.py", KERNEL],
+            stderr=subprocess.DEVNULL, text=True, timeout=5).strip()
+    except (OSError, subprocess.SubprocessError):
+        kernel_version = "unknown"
+    accel = accelerator(console_output).split()[0]
+    timing = ""
+    if run_seconds is not None:
+        timing = (f"qemu-timing: accel={accel} duration={run_seconds:.2f}s "
+                  f"deadline={TIMEOUT:g}s {LABEL}, whole run\n")
+    REPORT.parent.mkdir(parents=True, exist_ok=True)
+    REPORT.write_text(
+        f"test: {LABEL}\n"
+        f"when: {STAMP}\n"
+        f"kernel: {KERNEL}\n"
+        f"kernel version: {kernel_version}\n"
+        f"initramfs requested: {INITRAMFS}\n"
+        f"initramfs booted: {booted or 'unknown (no run: booting line)'}\n"
+        f"run target: make {RUN_TARGET}\n"
+        f"accelerator: {accelerator(console_output)}\n"
+        f"timeout: {TIMEOUT:g}s\n"
+        + timing +
+        "checks: /dev/fb0 and /dev/dri/card0 exist, slopgfx info, red framebuffer "
+        "screenshot, clean poweroff\n"
+        f"result: {'PASS' if result == 0 else 'FAIL'}\n"
+        f"log: {LOG}\n"
+        f"screenshot: {SCREENSHOT}\n")
+    print(timing, end="")
+    if result == 0:
+        print(f"QEMU boot (framebuffer): PASS ({checks} checks); report: {REPORT}")
+    else:
+        print(f"QEMU boot (framebuffer): FAIL ({failures} of {checks} checks); "
+              f"report: {REPORT}", file=sys.stderr)
+    return result
+
+
+if __name__ == "__main__":
+    sys.exit(main())

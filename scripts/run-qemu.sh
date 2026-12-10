@@ -107,11 +107,11 @@ if [ "$mode" = run ]; then
     fi
     echo "run: booting $KERNEL with $INITRAMFS (Ctrl-A X quits QEMU)"
     echo "run: accelerator: $accel_line"
-    if [ -n "$QEMU_DISPLAY" ]; then
-        echo "run: display: $QEMU_DISPLAY (VGA in the window, serial in this terminal)"
-    else
-        echo "run: display: none (serial only)"
-    fi
+    case "$QEMU_DISPLAY" in
+        "") echo "run: display: none (serial only)" ;;
+        none) echo "run: display: none (serial console on this terminal)" ;;
+        *) echo "run: display: $QEMU_DISPLAY (VGA in the window, serial in this terminal)" ;;
+    esac
     statusfile="$BUILD/logs/qemu-run-$stamp.status"
     exec 3>"$statusfile"
     # display_args and qmp_args are built above from validated values; QEMU_NET is

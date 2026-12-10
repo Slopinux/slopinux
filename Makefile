@@ -125,6 +125,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/math-root.o \
                         $(OBJ)/sloplibc/src/math-scale.o \
                         $(OBJ)/sloplibc/src/math-trig.o \
+                        $(OBJ)/sloplibc/src/mman.o \
                         $(OBJ)/sloplibc/src/module.o \
                         $(OBJ)/sloplibc/src/netif.o \
                         $(OBJ)/sloplibc/src/netutil.o \
@@ -334,6 +335,17 @@ SLOPBOX_PS_RACE_TEST := $(BIN)/slopbox-ps-race-test
 SLOPBOX_PS_RACE_TEST_OBJ := $(OBJ)/tests/slopbox/ps-race-test.o
 SLOPBOX_PS_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-ps-race-test
 
+# Display workstream (D-123): framebuffer tooling.
+SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o
+SLOPGFX       := $(BIN)/slopgfx
+SLOPGFX_AUDIT := $(BUILD)/.audit-slopgfx
+SLOPGFX_TEST  := $(BIN)/slopgfx-test
+SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o
+SLOPGFX_TEST_AUDIT := $(BUILD)/.audit-slopgfx-test
+SLOPGFX_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_OBJS))
+SLOPGFX_UBSAN := $(BIN)/slopgfx-ubsan
+SLOPGFX_UBSAN_AUDIT := $(BUILD)/.audit-slopgfx-ubsan
+
 # Stage 5: Slopsh Phase 1.
 SLOPSH_OBJS := $(OBJ)/slopsh/main.o $(OBJ)/slopsh/word.o \
                $(OBJ)/slopsh/parse.o $(OBJ)/slopsh/variables.o \
@@ -397,7 +409,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
                           $(SLOPLOGD_UBSAN_AUDIT) $(SLOPBOX_UBSAN_AUDIT) \
                           $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
                           $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
-                          $(PASSWD_TEST_UBSAN_AUDIT)
+                          $(PASSWD_TEST_UBSAN_AUDIT) $(SLOPGFX_UBSAN_AUDIT)
 # D-083: the account tools that go into images must not contain the test builds'
 # fault hooks or identity options. Their audit step also runs
 # scripts/check-no-test-hooks.sh, so a build that would ship one fails;
@@ -450,6 +462,7 @@ LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-config.c 
                    tests/sloplibc/libc-test-mtrans.c \
                    tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-process.c \
                    tests/sloplibc/libc-test-signal.c tests/sloplibc/libc-test-socket.c \
+                   tests/sloplibc/libc-test-mman.c \
                    tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c \
                    tests/sloplibc/libc-test-time.c tests/sloplibc/libc-test-userdb.c \
                    tests/sloplibc/libc-test-identity.c
@@ -539,6 +552,13 @@ ROOTFS_SLOPNET_DHCP    := $(BUILD)/rootfs-slopnet-dhcp
 SLOPNET_DHCP_CONFIG    := config/slop/services-net-dhcp
 NET_MODULES          := virtio_pci virtio_net
 NET_KMODS            := $(BUILD)/kmods-net
+# Display workstream: QEMU's bochs-drm framebuffer driver from the booting kernel.
+GPU_KMODS            := $(BUILD)/kmods-gpu
+GPU_MODULES          := bochs
+GFX_INITRAMFS        := $(BUILD)/gfx-initramfs.cpio
+ROOTFS_GFX           := $(BUILD)/rootfs-gfx
+GFX_CONFIG           := config/slop/services-gfx
+GFX_OVERLAY          := config/slop/gfx
 LIBC_TEST_INITRAMFS  := $(BUILD)/sloplibc-test-initramfs.cpio
 ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
 LIBC_TEST_UBSAN_INITRAMFS := $(BUILD)/sloplibc-test-ubsan-initramfs.cpio
@@ -554,6 +574,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
+        slopgfx slopgfx-ubsan slopgfx-test slopgfx-test-run \
         slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
         slopcrypto-test slopcrypto-test-ubsan slopcrypto-test-run \
         slopuser slopuser-test slopuser-test-run getty login passwd \
@@ -566,15 +587,15 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
         slopinit-nolog-initramfs slopsh-initramfs login-initramfs login-initramfs-test \
-        vga-initramfs vga-login-initramfs vga-login-initramfs-test \
+        vga-initramfs vga-login-initramfs vga-login-initramfs-test gfx-initramfs \
         slopinit-ubsan-initramfs login-ubsan-initramfs slopnet-initramfs \
         slopnet-dhcp-initramfs \
         slopinit-test-run sloplog-test \
         initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
-        repro-check run run-vga run-vga-login run-login run-login-ubsan run-slophello run-slopsh run-test run-test-libc \
+        repro-check run run-vga run-vga-login run-gfx run-login run-login-ubsan run-slophello run-slopsh run-test run-test-libc \
         run-test-libc-ubsan console-image-test \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
-        run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-vga run-test-vga-shell run-test-login run-tests \
+        run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-vga run-test-vga-shell run-test-gfx run-test-login run-tests \
         run-test-slopinit-ubsan run-test-login-ubsan run-test-stage6-system-ubsan \
         run-test-slopnet run-test-slopnet-dhcp \
         run-qemu-test stage6-disk-test stage6-disk-image run-test-stage6-disk \
@@ -588,7 +609,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
      $(RATELIMIT_TEST_AUDIT) $(RATELIMIT_TEST_UBSAN_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
-     $(SLOPNET_AUDIT) \
+     $(SLOPGFX_AUDIT) $(SLOPGFX_TEST_AUDIT) $(SLOPNET_AUDIT) \
      $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
@@ -1504,6 +1525,46 @@ $(SLOPBOX_AUDIT): $(SLOPBOX)
 
 slopbox: $(SLOPBOX_AUDIT)
 
+$(OBJ)/slopgfx/%.o: slopgfx/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-slopgfx-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -Islopgfx -c -o $@ $<
+
+$(SLOPGFX): $(SLOPGFX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopgfx.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(SLOPGFX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(SLOPGFX_AUDIT): $(SLOPGFX)
+	@$(BUILD_STEP) $(LOGS)/audit-slopgfx.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SLOPGFX).map $(SLOPGFX)
+	@touch $@
+	@echo "slopgfx: audited"
+
+slopgfx: $(SLOPGFX_AUDIT)
+
+slopgfx-ubsan: $(SLOPGFX_UBSAN_AUDIT)
+
+$(SLOPGFX_TEST): $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o \
+                 $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopgfx-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o $(SLOPLIBC_START) \
+	    $(SLOPLIBC_LIB)
+
+$(SLOPGFX_TEST_AUDIT): $(SLOPGFX_TEST)
+	@$(BUILD_STEP) $(LOGS)/audit-slopgfx-test.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SLOPGFX_TEST).map $(SLOPGFX_TEST)
+	@touch $@
+	@echo "slopgfx-test: audited"
+
+slopgfx-test: $(SLOPGFX_TEST_AUDIT)
+
+slopgfx-test-run: $(SLOPGFX_TEST_AUDIT)
+	@$(SLOPGFX_TEST)
+
 $(OBJ)/slopnet/%.o: slopnet/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopnet-$(notdir $@).log \
@@ -1623,6 +1684,16 @@ slopsh-ubsan: $(SLOPSH_UBSAN_AUDITS)
 # slopuser, login and passwd (plus the passwd/slopuser test builds so the full code runs
 # on the host). The probes in ubsan-trap-test.sh check every *-ubsan binary for traps and
 # for a UBSan library in its linker map.
+
+$(OBJ)/ubsan/slopgfx/%.o: slopgfx/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopgfx-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopgfx -c -o $@ $<
+
+$(SLOPGFX_UBSAN): $(SLOPGFX_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopgfx-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
 
 $(OBJ)/ubsan/slopinit/%.o: slopinit/%.c
 	@mkdir -p $(dir $@)
@@ -1751,6 +1822,11 @@ $(OBJ)/tests/slopbox/%.o: tests/slopbox/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopbox-test-$(notdir $@).log \
 	    $(CC) $(CFLAGS) -Islopbox -c -o $@ $<
+
+$(OBJ)/tests/slopgfx/%.o: tests/slopgfx/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-slopgfx-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -Islopgfx -c -o $@ $<
 
 $(SLOPBOX_GUARD_TEST): $(SLOPBOX_GUARD_TEST_OBJ) $(OBJ)/slopbox/common.o \
                         $(SLOPLIBC_START) $(SLOPLIBC_LIB)
@@ -2064,6 +2140,17 @@ $(NET_KMODS)/load-order: scripts/kernel-module.py scripts/kernel-version.py \
 	@$(BUILD_STEP) $(LOGS)/kmods-net.log \
 	    $(PYTHON) scripts/kernel-module.py "$(KERNEL)" $(NET_KMODS) $(NET_MODULES)
 
+.PHONY: gpu-kernel-selection-force
+gpu-kernel-selection-force:
+
+$(GPU_KMODS)/selected-kernel: gpu-kernel-selection-force scripts/kernel-module.py
+	@$(PYTHON) scripts/kernel-module.py --select "$(KERNEL)" $(GPU_KMODS) $(GPU_MODULES)
+
+$(GPU_KMODS)/load-order: scripts/kernel-module.py scripts/kernel-version.py \
+                         $(GPU_KMODS)/selected-kernel $(wildcard $(KERNEL))
+	@$(BUILD_STEP) $(LOGS)/kmods-gpu.log \
+	    $(PYTHON) scripts/kernel-module.py "$(KERNEL)" $(GPU_KMODS) $(GPU_MODULES)
+
 $(SLOPNET_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                       $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
                       $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(SLOPINIT_IDENTITY) \
@@ -2155,6 +2242,29 @@ run-vga-login: $(VGA_LOGIN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(VGA_LOGIN_INITRAMFS)" \
 	    QEMU_DISPLAY="$(QEMU_DISPLAY)" \
 	    APPEND_EXTRA="console=tty0" scripts/run-qemu.sh run
+
+# Framebuffer development image: bochs-drm from the booting kernel, a serial root
+# shell and the slopgfx tool. No window is required; make run-gfx uses the normal
+# display choice, and the framebuffer tests use -display none.
+gfx-initramfs: $(GFX_INITRAMFS)
+
+$(GFX_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+                  $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+                  $(SLOPGFX_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
+                  $(SLOPINIT_SERVICE_AUDIT) $(GPU_KMODS)/load-order \
+                  scripts/make-slopinit-initramfs.sh scripts/mkcpio.py \
+                  $(wildcard $(GFX_CONFIG)/available/*.conf) \
+                  $(wildcard $(GFX_CONFIG)/enabled/*.conf) \
+                  $(shell find $(GFX_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+	@$(BUILD_STEP) $(LOGS)/initramfs-gfx.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    SLOPINIT_EXTRA_BINS=slopgfx SLOPINIT_OVERLAY=$(GFX_OVERLAY) \
+	    SLOPINIT_KMODS=$(GPU_KMODS) \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(GFX_CONFIG) $@ $(ROOTFS_GFX)
+
+run-gfx: $(GFX_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(GFX_INITRAMFS)" \
+	    QEMU_DISPLAY="$(QEMU_DISPLAY)" scripts/run-qemu.sh run
 
 run-slopsh: run
 
@@ -2248,6 +2358,16 @@ run-test-vga: $(VGA_LOGIN_INITRAMFS)
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(VGA_LOGIN_INITRAMFS)" \
 	    TIMEOUT="$(call qemu_timeout,240)" $(PYTHON) scripts/tests/vga-console-test.py \
+	    "$(MAKE_COMMAND)"
+
+# Framebuffer acceptance: bochs-drm, /dev/fb0, slopgfx info/clear and a QMP screenshot.
+run-test-gfx: $(GFX_INITRAMFS)
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-gfx: KERNEL is not set (make run-test-gfx KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(GFX_INITRAMFS)" \
+	    TIMEOUT="$(call qemu_timeout,120)" $(PYTHON) scripts/tests/gfx-test.py \
 	    "$(MAKE_COMMAND)"
 
 # The make run-vga image: commands typed on tty1 through QMP answer on the serial
@@ -2352,6 +2472,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopsh
 	@$(MAKE) --no-print-directory run-test-vga
 	@$(MAKE) --no-print-directory run-test-vga-shell
+	@$(MAKE) --no-print-directory run-test-gfx
 	@$(MAKE) --no-print-directory run-test-login
 	@$(MAKE) --no-print-directory run-test-slopnet
 	@$(MAKE) --no-print-directory run-test-slopnet-dhcp
@@ -2496,6 +2617,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
+       slopgfx-test-run \
        slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
        slopnet-test slopnet-unit slopnet-fuzz resolv-unit resolv-fuzz resolv-host-test \
        config-fuzz journal-fuzz-run slopcrypto-test-run slopuser-test-run \
@@ -2531,6 +2653,7 @@ clean:
          $(SLOPLIBC_UBSAN_DEBUG_STDLIB:.o=.d) $(LIBC_TEST_UBSAN_DEBUG_OBJS:.o=.d) \
          $(MALLOC_DEBUG_UBSAN_OBJ:.o=.d) $(STAGE6_DISK_TEST_OBJ:.o=.d)
 
+-include $(SLOPGFX_OBJS:.o=.d) $(SLOPGFX_TEST_OBJ:.o=.d)
 -include $(SLOPSH_UBSAN_OBJS:.o=.d) $(SLOPSH_UBSAN_FAULT_OBJ:.o=.d)
 
 -include $(SLOPINIT_OBJS:.o=.d) $(SLOPCTL_OBJ:.o=.d) \
