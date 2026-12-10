@@ -337,7 +337,7 @@ SLOPBOX_PS_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-ps-race-test
 
 # Display workstream (D-123): framebuffer tooling.
 SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o \
-                $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/image.o
+                $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o
 SLOPGFX       := $(BIN)/slopgfx
 SLOPGFX_AUDIT := $(BUILD)/.audit-slopgfx
 SLOPGFX_TEST  := $(BIN)/slopgfx-test
@@ -346,6 +346,7 @@ SLOPGFX_TEST_AUDIT := $(BUILD)/.audit-slopgfx-test
 SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
                            $(OBJ)/ubsan/slopgfx/draw.o \
                            $(OBJ)/ubsan/slopgfx/font.o \
+                           $(OBJ)/ubsan/slopgfx/hold.o \
                            $(OBJ)/ubsan/slopgfx/image.o
 SLOPGFX_TEST_UBSAN := $(BIN)/slopgfx-test-ubsan
 SLOPGFX_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopgfx-test-ubsan
@@ -1556,13 +1557,13 @@ slopgfx: $(SLOPGFX_AUDIT)
 slopgfx-ubsan: $(SLOPGFX_UBSAN_AUDIT)
 
 $(SLOPGFX_TEST): $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o \
-                 $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/image.o \
-                 $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+                 $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/hold.o \
+                 $(OBJ)/slopgfx/image.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx-test.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
 	    $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/font.o \
-	    $(OBJ)/slopgfx/image.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	    $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(SLOPGFX_TEST_AUDIT): $(SLOPGFX_TEST)
 	@$(BUILD_STEP) $(LOGS)/audit-slopgfx-test.log \
