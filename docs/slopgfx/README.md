@@ -22,6 +22,9 @@ slopgfx demo [--hold SECONDS]
 - `clear` fills the visible screen with a packed 24-bit RGB colour. `--hold` keeps
   the VT in graphics mode for the given seconds (bounded to 3600) before restoring
   `KD_TEXT`; without it the text console may repaint immediately after the command.
+  A SIGINT or SIGTERM ends the hold early. If the monotonic clock cannot be read when
+  the hold starts, it sleeps for the given seconds instead; if the clock fails during
+  the hold, the hold ends (#151).
 - `image` reads a binary P6 PPM (comments and `maxval` 1..255 are accepted), centers
   it on a black screen, clips at the edges and holds it for `--hold` seconds. There is
   no scaling in this version. The parser is bounded to 16,777,216 pixels / 64 MiB and
@@ -78,8 +81,9 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 ## Tests
 
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
-  lines, PPM decoding, blit clipping, the font table and text metrics/rendering and
-  10,000 mutated seed inputs in normal and UBSan builds (71 checks).
+  lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
+  `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
+  builds (80 checks).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
   scaled green text screenshot with checked glyph pixels, `mode text` after each hold,

@@ -474,8 +474,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   rectangles, Bresenham lines, P6 PPM decoding (comments, `maxval` scaling, truncation,
   trailing bytes, pixel/file limits, non-P6), RGB blit clipping, the original 5x7 font
   (table invariants, descender baseline, `?` fallback, inked metrics, exact pixels,
-  scale, newlines, clipping and no wrap past the unsigned int maximum) and 10,000
-  mutated seed buffers in normal and UBSan builds (71 checks). The same run
+  scale, newlines, clipping and no wrap past the unsigned int maximum), the `--hold`
+  wait (deadline, a held signal, and a clock that fails at the start or during the
+  hold, #151) and 10,000 mutated seed buffers in normal and UBSan builds (80 checks). The same run
   also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and
   `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
   libc builds.

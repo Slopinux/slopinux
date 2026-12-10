@@ -18,6 +18,7 @@
 #include "fb.h"
 #include "font.h"
 #include "gfx.h"
+#include "hold.h"
 #include "image.h"
 
 static void usage(void)
@@ -78,46 +79,18 @@ static long long monotonic_ms(void)
     struct timespec now;
 
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
-        return 0;
+        return -1;
     return (long long)now.tv_sec * 1000LL + now.tv_nsec / 1000000L;
 }
 
 /* Wait until the deadline; return a signal number if a held signal arrives, else 0. */
 static int hold_seconds(unsigned int seconds)
 {
-    long long deadline;
-
     if (signal_fd < 0) {
         (void)sleep(seconds);
         return 0;
     }
-    deadline = monotonic_ms() + (long long)seconds * 1000LL;
-    for (;;) {
-        struct pollfd p = {.fd = signal_fd, .events = POLLIN, .revents = 0};
-        long long remaining = deadline - monotonic_ms();
-        int timeout;
-        int ready;
-
-        if (remaining <= 0)
-            return 0;
-        timeout = remaining > 3600000LL ? 3600000 : (int)remaining;
-        ready = poll(&p, 1, timeout);
-        if (ready < 0) {
-            if (errno == EINTR)
-                continue;
-            return 0;
-        }
-        if (ready == 0)
-            continue;
-        if (p.revents & POLLIN) {
-            struct signalfd_siginfo info;
-
-            if (read(signal_fd, &info, sizeof info) == (ssize_t)sizeof info)
-                return (int)info.ssi_signo;
-            return SIGTERM;
-        }
-        return 0;
-    }
+    return gfx_hold_wait(signal_fd, seconds, monotonic_ms);
 }
 
 /*

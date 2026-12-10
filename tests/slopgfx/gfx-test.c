@@ -3,10 +3,14 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <signal.h>
 #include <string.h>
+#include <sys/signalfd.h>
+#include <unistd.h>
 
 #include "font.h"
 #include "gfx.h"
+#include "hold.h"
 #include "image.h"
 
 static int failures;
@@ -407,6 +411,113 @@ static unsigned int fuzz_next(unsigned int *state)
     return *state;
 }
 
+/*
+ * Fake clocks for gfx_hold_wait. A failing clock counts its failures; after
+ * three it writes one byte into the watched pipe (the "watchdog"), so a hold
+ * loop that keeps polling on a broken clock wakes up and returns a signal
+ * instead of hanging the test (#151).
+ */
+static int hold_pipe[2] = {-1, -1};
+static unsigned int clock_calls;
+static unsigned int clock_failures;
+static int watchdog_fired;
+
+static long long clock_failure(void)
+{
+    clock_failures++;
+    if (clock_failures == 3 && !watchdog_fired) {
+        watchdog_fired = write(hold_pipe[1], "x", 1) == 1;
+    }
+    return -1;
+}
+
+static long long clock_always_fails(void)
+{
+    clock_calls++;
+    return clock_failure();
+}
+
+static long long clock_fails_after_start(void)
+{
+    clock_calls++;
+    return clock_calls == 1 ? 1000 : clock_failure();
+}
+
+static long long clock_jumps_past_deadline(void)
+{
+    clock_calls++;
+    return clock_calls == 1 ? 0 : 5000;
+}
+
+static long long clock_stands_still(void)
+{
+    clock_calls++;
+    return 1000;
+}
+
+static void close_hold_pipe(void)
+{
+    if (hold_pipe[0] >= 0)
+        (void)close(hold_pipe[0]);
+    if (hold_pipe[1] >= 0)
+        (void)close(hold_pipe[1]);
+    hold_pipe[0] = -1;
+    hold_pipe[1] = -1;
+}
+
+static int reset_hold_pipe(void)
+{
+    close_hold_pipe();
+    clock_calls = 0;
+    clock_failures = 0;
+    watchdog_fired = 0;
+    return pipe(hold_pipe);
+}
+
+static int open_hold_pipe(const char *name)
+{
+    int ok = reset_hold_pipe() == 0 && hold_pipe[0] >= 0 && hold_pipe[1] >= 0;
+
+    check(ok, name);
+    return ok;
+}
+
+static void test_hold(void)
+{
+    struct signalfd_siginfo info;
+    int result;
+
+    if (!open_hold_pipe("the hold test pipe opens"))
+        return;
+    result = gfx_hold_wait(hold_pipe[0], 1, clock_jumps_past_deadline);
+    check(result == 0 && clock_calls == 2,
+          "a hold ends once the clock passes the deadline");
+
+    if (!open_hold_pipe("the hold test pipe reopens"))
+        return;
+    memset(&info, 0, sizeof info);
+    info.ssi_signo = SIGINT;
+    check(write(hold_pipe[1], &info, sizeof info) == (ssize_t)sizeof info,
+          "a held SIGINT is queued");
+    result = gfx_hold_wait(hold_pipe[0], 60, clock_stands_still);
+    check(result == SIGINT, "a held signal ends the hold with its number");
+
+    /* #151: a clock that never works used to keep the hold polling forever. */
+    if (!open_hold_pipe("the hold test pipe reopens"))
+        return;
+    result = gfx_hold_wait(hold_pipe[0], 1, clock_always_fails);
+    check(result == 0 && !watchdog_fired,
+          "a clock that cannot be read falls back to sleeping and ends the hold");
+
+    /* #151: a clock that fails after the deadline was set must not spin. */
+    if (!open_hold_pipe("the hold test pipe reopens"))
+        return;
+    result = gfx_hold_wait(hold_pipe[0], 60, clock_fails_after_start);
+    check(result == 0 && !watchdog_fired && clock_calls == 2,
+          "a clock that fails during the hold ends it at once");
+    close_hold_pipe();
+}
+
 static void test_fuzz(void)
 {
     static const unsigned char seeds[][24] = {
@@ -465,6 +576,7 @@ int main(void)
     test_ppm();
     test_blit();
     test_font();
+    test_hold();
     test_fuzz();
 
     if (failures != 0) {
