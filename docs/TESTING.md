@@ -44,7 +44,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   and the group-without-user rule),
   `sloplog-test` (journal daemon/client on the host), `logfwd-test` (partial journal
   record drop count), `slopinit-initramfs-test` (entries, modes, symlinks,
-  `/dev/console`) and `mkcpio-test` (the newc writer). Stage 6 #5b extends
+  `/dev/console`), `mkcpio-test` (the newc writer) and `initramfs-deps-test` (a `make -n`
+  against an empty build directory proves every `$(BIN)` initramfs rule builds each
+  binary `make-slopinit-initramfs.sh` packs; `gfx-initramfs` once missed `getty`,
+  `login` and `passwd`). Stage 6 #5b extends
   `sloplog-test` with a second ingest writer that must not displace PID 1's connection. Stage 4 adds `slopbox-test`
   (host success, usage and I/O-error checks for every command), `slopbox-guard-test`
   (rm path guard, kept as a unit test so a regression cannot delete the host root),
