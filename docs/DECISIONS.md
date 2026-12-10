@@ -1387,7 +1387,7 @@ one and mark the old one `Superseded by D-NNN`.
   corrupts the console state. A userspace framebuffer terminal would need a graphics
   driver, an original font and an output loop before showing the first prompt. The VT
   path reuses the kernel's tested console and the existing login/terminal code.
-- **Evidence (2026-12-10):** `make slopinit-test-run` PASS, 155 host checks (the new
+- **Evidence (2026-12-10):** `make slopinit-test-run` PASS, 162 host checks (the new
   `tty` parser cases are in D-124); `make run-test-vga` PASS, 11 checks under KVM, QEMU
   11.1.4, kernel 7.3.7: serial login, `/dev/vcs1` carrying the `tty1` prompt, QMP
   `send-key` logging in alice on the VGA console, `id` showing uid 1000, a command's

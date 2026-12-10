@@ -70,9 +70,12 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
 - The VGA text console is the kernel's `vgacon` at 80x25: the kernel draws characters,
   owns the font, cursor, scrolling, VT switching and the PS/2 keyboard. Slopsh and
   getty/login see an ordinary tty and their ANSI/termios code is unchanged.
-- `make run-vga` boots the shell image with `console=tty0` and a QEMU GTK/SDL window;
+- `make run-vga` boots `vga-initramfs` (logger plus Slopsh on an explicit `tty1`, no
+  network) with `console=tty0` for the kernel log and requires a QEMU GTK/SDL window;
   `make run-vga-login` boots the login image with one getty on `ttyS0` and one on
-  `tty1`. The serial suites keep `-nographic` and are unaffected.
+  `tty1`. The serial suites keep `-nographic` and are unaffected. The plain
+  `run`/`run-login`/`run-slophello` recipes clear inherited `QEMU_DISPLAY`,
+  `QEMU_QMP` and `APPEND_EXTRA` so a developer's shell cannot change them.
 - `make run-test-vga` uses `-display none` and a QMP socket. It logs in as root on the
   serial console, reads `/dev/vcs1` (the kernel's snapshot of `tty1`), sends keys to the
   VGA console with QMP `send-key`, checks a screenshot, and powers off cleanly.
@@ -394,8 +397,9 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make getty` / `login` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, setuid password tool and hash test binary | 6 |
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
 | `make login-initramfs` / `login-initramfs-test` | Assemble the console-login image and check its accounts, units and 4755 `passwd` | 6 |
+| `make vga-initramfs` | Assemble the VGA shell image: logger plus Slopsh on an explicit `tty1` (no network) | display (D-123, D-124) |
 | `make vga-login-initramfs` / `vga-login-initramfs-test` | Assemble the dual-console image (getty on `ttyS0` and `tty1`) and check its archive contents | display (D-123, D-124) |
-| `make run-vga` / `run-vga-login` | Boot the shell or login image with the VGA text console in a QEMU GTK/SDL window | display (D-123) |
+| `make run-vga` / `run-vga-login` | Boot the VGA shell or login image with the VGA text console in a QEMU GTK/SDL window | display (D-123) |
 | `make run-test-vga` | Drive the dual-console image headlessly: serial and VGA login, `/dev/vcs1`, QMP keys and screenshot, poweroff | display (D-123, D-124) |
 | `make gfx-initramfs` / `make run-gfx` | Assemble/boot the framebuffer image: the booting kernel's `bochs` module, a serial shell and `slopgfx` | display (D-125, D-126) |
 | `make slopgfx` / `slopgfx-ubsan` / `slopgfx-test-run` | Build/audit the framebuffer tool and its UBSan build; run the host colour/fill/clip tests | display |

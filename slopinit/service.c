@@ -634,6 +634,34 @@ static int load_enabled(struct service_table *table, const char *directory)
     return 0;
 }
 
+/* Two enabled interactive units must not fight over one terminal. The active console
+ * of a unit without `tty` is resolved only at start time, so this check covers the
+ * explicit `tty` values; the default images use either none or one each. */
+static void check_duplicate_ttys(struct service_table *table)
+{
+    int i;
+    int j;
+
+    for (i = 0; i < table->count; i++) {
+        struct service *first = &table->services[i];
+
+        if (!first->enabled || first->config_error ||
+            first->console != SERVICE_CONSOLE_INTERACTIVE || !first->has_tty)
+            continue;
+        for (j = i + 1; j < table->count; j++) {
+            struct service *second = &table->services[j];
+
+            if (second->enabled && !second->config_error &&
+                second->console == SERVICE_CONSOLE_INTERACTIVE && second->has_tty &&
+                strcmp(first->tty, second->tty) == 0) {
+                second->config_error = 1;
+                set_error(table, "%s: tty %s is already used by enabled unit %s",
+                          second->name, second->tty, first->name);
+            }
+        }
+    }
+}
+
 int service_load(struct service_table *table, const char *available,
                  const char *enabled)
 {
@@ -648,6 +676,7 @@ int service_load(struct service_table *table, const char *available,
         service_build_argv(&table->services[i]);
     if (load_enabled(table, enabled) != 0)
         result = -1;
+    check_duplicate_ttys(table);
     return result == 0 ? table->count : -1;
 }
 
