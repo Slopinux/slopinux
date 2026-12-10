@@ -1,9 +1,11 @@
 /* Original 5x7 bitmap font for slopgfx (display phase G3).
  *
  * The design uses a 5x7 cell with a 6x8 advance. Capitals are six rows tall,
- * lowercase letters have a five-row x-height on baseline row 5, and row 6 is
- * reserved for descenders. The zero is slashed; the table was drawn for
- * Slopinux and is not copied from an existing font.
+ * lowercase letters (descender letters included) have a five-row x-height on
+ * baseline row 5, and row 6 holds one-row descenders. The zero is slashed. The
+ * table was drawn for Slopinux and is not copied from an existing font; at
+ * 5x7 many letters necessarily share their basic shapes with other small
+ * bitmap fonts.
  */
 
 #include <stddef.h>
@@ -87,7 +89,7 @@ static const unsigned char glyph_rows[95][GLYPH_ROWS] = {
     /* 'd' */ {0x01, 0x01, 0x1e, 0x11, 0x11, 0x1e, 0x00},
     /* 'e' */ {0x00, 0x0e, 0x11, 0x1f, 0x10, 0x0e, 0x00},
     /* 'f' */ {0x06, 0x08, 0x1e, 0x08, 0x08, 0x08, 0x00},
-    /* 'g' */ {0x00, 0x0f, 0x11, 0x11, 0x0f, 0x01, 0x0e},
+    /* 'g' */ {0x00, 0x0f, 0x11, 0x11, 0x11, 0x0f, 0x1e},
     /* 'h' */ {0x10, 0x10, 0x1e, 0x11, 0x11, 0x11, 0x00},
     /* 'i' */ {0x04, 0x00, 0x0c, 0x04, 0x04, 0x0e, 0x00},
     /* 'j' */ {0x02, 0x00, 0x06, 0x02, 0x02, 0x02, 0x0c},
@@ -96,8 +98,8 @@ static const unsigned char glyph_rows[95][GLYPH_ROWS] = {
     /* 'm' */ {0x00, 0x1a, 0x15, 0x15, 0x11, 0x11, 0x00},
     /* 'n' */ {0x00, 0x1e, 0x11, 0x11, 0x11, 0x11, 0x00},
     /* 'o' */ {0x00, 0x0e, 0x11, 0x11, 0x11, 0x0e, 0x00},
-    /* 'p' */ {0x00, 0x1e, 0x11, 0x11, 0x1e, 0x10, 0x10},
-    /* 'q' */ {0x00, 0x0f, 0x11, 0x11, 0x0f, 0x01, 0x01},
+    /* 'p' */ {0x00, 0x1e, 0x11, 0x11, 0x11, 0x1e, 0x10},
+    /* 'q' */ {0x00, 0x0f, 0x11, 0x11, 0x11, 0x0f, 0x01},
     /* 'r' */ {0x00, 0x16, 0x18, 0x10, 0x10, 0x10, 0x00},
     /* 's' */ {0x00, 0x0f, 0x10, 0x0e, 0x01, 0x1e, 0x00},
     /* 't' */ {0x08, 0x08, 0x1e, 0x08, 0x08, 0x06, 0x00},
@@ -105,7 +107,7 @@ static const unsigned char glyph_rows[95][GLYPH_ROWS] = {
     /* 'v' */ {0x00, 0x11, 0x11, 0x11, 0x0a, 0x04, 0x00},
     /* 'w' */ {0x00, 0x11, 0x11, 0x15, 0x15, 0x0a, 0x00},
     /* 'x' */ {0x00, 0x11, 0x0a, 0x04, 0x0a, 0x11, 0x00},
-    /* 'y' */ {0x00, 0x11, 0x11, 0x11, 0x0f, 0x01, 0x0e},
+    /* 'y' */ {0x00, 0x11, 0x11, 0x11, 0x11, 0x0f, 0x1e},
     /* 'z' */ {0x00, 0x1f, 0x02, 0x04, 0x08, 0x1f, 0x00},
     /* '{' */ {0x03, 0x04, 0x04, 0x08, 0x04, 0x04, 0x03},
     /* '|' */ {0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04},
@@ -176,54 +178,64 @@ void gfx_draw_glyph(struct gfx_surface *surface, const struct gfx_font *font,
     }
 }
 
+/* a + b, saturated at FONT_MAX; a must already be at most FONT_MAX. */
+static unsigned long long sat_add(unsigned long long a, unsigned long long b)
+{
+    return b >= FONT_MAX - a ? FONT_MAX : a + b;
+}
+
 unsigned int gfx_text_width(const struct gfx_font *font, const char *text,
                             unsigned int scale)
 {
     unsigned long long current = 0;
     unsigned long long longest = 0;
     unsigned long long step;
+    unsigned long long glyph;
+    int started = 0;
     size_t i;
 
     if (font == NULL || text == NULL || scale == 0)
         return 0;
     step = (unsigned long long)font->advance * (unsigned long long)scale;
+    glyph = (unsigned long long)font->glyph_width * (unsigned long long)scale;
+    /* A line of n glyphs is (n - 1) advances plus one glyph: the blank gap
+     * after the last glyph is not part of the box. */
     for (i = 0; text[i] != '\0'; i++) {
         if (text[i] == '\n') {
             if (current > longest)
                 longest = current;
             current = 0;
-        } else if (current < FONT_MAX) {
-            if (step >= (unsigned long long)FONT_MAX - current)
-                current = FONT_MAX;
-            else
-                current += step;
+            started = 0;
+        } else if (!started) {
+            current = sat_add(0, glyph);
+            started = 1;
+        } else {
+            current = sat_add(current, step);
         }
     }
     if (current > longest)
         longest = current;
-    return (unsigned int)(longest > FONT_MAX ? FONT_MAX : longest);
+    return (unsigned int)longest;
 }
 
 unsigned int gfx_text_height(const struct gfx_font *font, const char *text,
                              unsigned int scale)
 {
     unsigned long long step;
-    unsigned int height;
+    unsigned long long height;
     size_t i;
 
     if (font == NULL || text == NULL || scale == 0)
         return 0;
     step = (unsigned long long)font->line_height * (unsigned long long)scale;
-    height = step > FONT_MAX ? FONT_MAX : (unsigned int)step;
+    /* The last line ends at the glyph's bottom row, not the blank row below it. */
+    height = sat_add(0, (unsigned long long)font->glyph_height *
+                            (unsigned long long)scale);
     for (i = 0; text[i] != '\0'; i++) {
-        if (text[i] != '\n' || height == FONT_MAX)
-            continue;
-        if (step >= (unsigned long long)FONT_MAX - height)
-            height = FONT_MAX;
-        else
-            height += (unsigned int)step;
+        if (text[i] == '\n')
+            height = sat_add(height, step);
     }
-    return height;
+    return (unsigned int)height;
 }
 
 void gfx_draw_text(struct gfx_surface *surface, const struct gfx_font *font,

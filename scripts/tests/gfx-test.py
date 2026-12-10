@@ -305,6 +305,18 @@ def run(make):
         check("the VT is back in text mode after slopgfx image",
               console.wait_for(b"slopgfx: mode text", 10))
 
+        # PR #154 review: an option in TEXT's place was drawn as the text.
+        console.type(b"slopgfx text --hold 2\n")
+        check("slopgfx text refuses an option where TEXT belongs",
+              console.wait_for(b"TEXT must come before the options", 10))
+        check("the refused slopgfx text returns to the prompt",
+              console.wait_for(PROMPT, 10))
+        console.type(b"slopgfx text -- --x\n")
+        check("slopgfx text draws text that starts with -- after --",
+              console.wait_for(b"slopgfx: text 17x7 at ", 10))
+        check("slopgfx text without a hold returns to the prompt",
+              console.wait_for(PROMPT, 10))
+
         console.type(b'slopgfx text "SLOP GFX" --scale 2 --color 00ff00 '
                      b'--hold 2\n')
         check("slopgfx text draws the string",
@@ -317,8 +329,10 @@ def run(make):
         text_width, text_height, text_x, text_y = (
             tuple(int(value) for value in text_result.groups())
             if text_ok else (0, 0, 0, 0))
-        check("slopgfx text reports a 96x16 box centered on the screen",
-              text_ok and (text_width, text_height) == (96, 16) and
+        # The box is the inked area: 7 advances of 12 plus one 10-pixel glyph
+        # wide, one 14-pixel glyph high (no trailing gap column or blank row).
+        check("slopgfx text reports a 94x14 box centered on the screen",
+              text_ok and (text_width, text_height) == (94, 14) and
               text_x == (screen_width - text_width) // 2 and
               text_y == (screen_height - text_height) // 2)
         time.sleep(0.5)
@@ -338,6 +352,11 @@ def run(make):
         check("slopgfx text places the X in the last cell",
               ppm_pixel(TEXT_SCREENSHOT, text_x + 7 * 12, text_y) ==
               (0, 0xff, 0))
+        check("the X's right edge is the last column of the text box",
+              ppm_pixel(TEXT_SCREENSHOT, text_x + text_width - 1, text_y) ==
+              (0, 0xff, 0) and
+              ppm_pixel(TEXT_SCREENSHOT, text_x + text_width, text_y) ==
+              (0, 0, 0))
         check("slopgfx text restores the text console",
               console.wait_for(PROMPT, 10))
         console.type(b"slopgfx mode\n")

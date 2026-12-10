@@ -26,7 +26,7 @@ static void usage(void)
                 "       slopgfx mode\n"
                 "       slopgfx clear RRGGBB [--hold SECONDS]\n"
                 "       slopgfx image FILE.ppm [--hold SECONDS]\n"
-                "       slopgfx text TEXT [--color RRGGBB] [--scale N] "
+                "       slopgfx text [--] TEXT [--color RRGGBB] [--scale N] "
                 "[--hold SECONDS]\n"
                 "       slopgfx demo [--hold SECONDS]\n",
                 stderr);
@@ -253,14 +253,22 @@ static int command_text(int argc, char **argv)
     unsigned int y;
     int tty = -1;
     int interrupted;
-    int i;
+    int i = 2;
 
-    if (argc < 3) {
+    /* TEXT comes first; "--" before it allows text that starts with "--". */
+    if (argc > 2 && strcmp(argv[2], "--") == 0)
+        i = 3;
+    if (argc <= i) {
         usage();
         return 2;
     }
-    text = argv[2];
-    for (i = 3; i < argc; i++) {
+    if (i == 2 && strncmp(argv[2], "--", 2) == 0) {
+        (void)fprintf(stderr, "slopgfx: text: TEXT must come before the options "
+                              "(use -- before text that starts with --)\n");
+        return 2;
+    }
+    text = argv[i];
+    for (i++; i < argc; i++) {
         if (strcmp(argv[i], "--hold") == 0 && i + 1 < argc) {
             if (parse_seconds(argv[++i], &hold) != 0) {
                 usage();

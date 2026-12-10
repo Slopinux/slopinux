@@ -581,7 +581,7 @@ Phase G (framebuffer graphics; **G0/G1a, G2a and G3 implemented 2026-12-10**):
    Scaling/alpha, a key-driven viewer and BMP are later; PNG needs an original inflate
    and a separate decision (likely Rust).
 4. **G3 text (done, D-128):** an original 5x7 bitmap font with 6x8 cells,
-   `slopgfx text TEXT [--color RRGGBB] [--scale N] [--hold N]`, centered
+   `slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold N]`, centered
    white-on-black text, host tests and a QMP glyph-pixel screenshot. A framebuffer
    terminal is optional and later.
 5. **G4 input/GUI:** keyboard raw mode, mouse/evdev, a compositor or desktop. Next

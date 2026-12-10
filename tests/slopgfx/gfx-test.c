@@ -236,6 +236,7 @@ static void test_font(void)
     int all_ink = 1;
     int all_five = 1;
     int all_white = 1;
+    int untouched = 1;
     unsigned int i;
 
     check(font->glyph_width == 5 && font->glyph_height == 7 &&
@@ -271,21 +272,40 @@ static void test_font(void)
             all_ink = 0;
     }
     check(all_ink, "every non-space glyph has ink");
+    {
+        /* PR #154 review: g, p, q and y sat one row above the baseline. Each
+         * lowercase bowl must keep its sides through row 4 and close on row 5,
+         * like o, with the descender only on row 6. */
+        static const char bowls[] = "opqgy";
+        const unsigned char *o = gfx_font_glyph(font, 'o');
+        int on_baseline = 1;
+
+        for (i = 1; bowls[i] != '\0'; i++) {
+            glyph = gfx_font_glyph(font, (unsigned char)bowls[i]);
+            if ((glyph[4] & 0x11U) != 0x11U || glyph[5] == 0 || glyph[6] == 0)
+                on_baseline = 0;
+        }
+        check(on_baseline && o[5] != 0 && o[6] == 0,
+              "descender letters close their bowls on the baseline row");
+    }
     check(all_five, "glyph rows use only the five columns");
 
     check(gfx_text_width(font, "", 1) == 0, "empty text has zero width");
-    check(gfx_text_width(font, "ABC", 1) == 18,
-          "three glyphs are 18 pixels wide");
-    check(gfx_text_width(font, "AB\nC", 1) == 12,
+    check(gfx_text_width(font, "ABC", 1) == 17,
+          "three glyphs are 17 pixels wide without the trailing gap");
+    check(gfx_text_width(font, "AB\nC", 1) == 11,
           "width measures the longest line");
-    check(gfx_text_width(font, "A", 2) == 12, "scale doubles the width");
+    check(gfx_text_width(font, "AB\n", 1) == 11,
+          "a trailing newline does not widen the box");
+    check(gfx_text_width(font, "A", 2) == 10, "scale doubles the width");
     check(gfx_text_width(font, "A", 0) == 0, "scale 0 has no width");
     check(gfx_text_width(font, "A", 0xffffffffU) == 0xffffffffU,
           "a huge width saturates at the unsigned int maximum");
-    check(gfx_text_height(font, "", 1) == 8,
-          "empty text is one line high");
-    check(gfx_text_height(font, "A\nB", 1) == 16, "a newline adds a line");
-    check(gfx_text_height(font, "A", 2) == 16, "scale doubles the height");
+    check(gfx_text_height(font, "", 1) == 7,
+          "empty text is one glyph high");
+    check(gfx_text_height(font, "A\nB", 1) == 15,
+          "a newline adds a line without the trailing blank row");
+    check(gfx_text_height(font, "A", 2) == 14, "scale doubles the height");
     check(gfx_text_height(font, "A", 0) == 0, "scale 0 has no height");
     check(gfx_text_height(font, "A", 0xffffffffU) == 0xffffffffU,
           "a huge height saturates at the unsigned int maximum");
@@ -355,6 +375,25 @@ static void test_font(void)
             all_white = 0;
     }
     check(all_white, "a huge scale clips instead of overflowing");
+
+    /* PR #154 review: the test above cannot see a wrapped glyph position.
+     * The second I starts past UINT_MAX; without saturation it would wrap to
+     * x = 0 and draw its stem on pixel 2. */
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "II", 0xfffffffaU, 0, 0xffffffff, 1);
+    for (i = 0; i < 16 * 16; i++) {
+        if (pixels[i] != 0xdeadbeef)
+            untouched = 0;
+    }
+    check(untouched, "a glyph advanced past UINT_MAX does not wrap to x = 0");
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "I\nI", 0, 0xfffffffaU, 0xffffffff, 1);
+    untouched = 1;
+    for (i = 0; i < 16 * 16; i++) {
+        if (pixels[i] != 0xdeadbeef)
+            untouched = 0;
+    }
+    check(untouched, "a line moved past UINT_MAX does not wrap to y = 0");
     gfx_draw_glyph(NULL, NULL, 'A', 0, 0, 0, 0);
     gfx_draw_text(NULL, NULL, NULL, 0, 0, 0, 0);
     check(1, "glyph and text drawing tolerate null arguments");

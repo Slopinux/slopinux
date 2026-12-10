@@ -473,8 +473,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   parser and packing (XRGB and 16-bit channels), full-surface fill, clipped
   rectangles, Bresenham lines, P6 PPM decoding (comments, `maxval` scaling, truncation,
   trailing bytes, pixel/file limits, non-P6), RGB blit clipping, the original 5x7 font
-  (table invariants, `?` fallback, metrics, exact pixels, scale, newlines and clipping)
-  and 10,000 mutated seed buffers in normal and UBSan builds (67 checks). The same run
+  (table invariants, descender baseline, `?` fallback, inked metrics, exact pixels,
+  scale, newlines, clipping and no wrap past the unsigned int maximum) and 10,000
+  mutated seed buffers in normal and UBSan builds (71 checks). The same run
   also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and
   `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
   libc builds.
@@ -487,10 +488,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   screendump and requires three sampled pixels to be red; then it loads the centered
   `/etc/slop/test.ppm` with `slopgfx image --hold 2`, captures a second screenshot and
   checks its red, green and yellow pixels, runs `slopgfx mode` and requires `mode text`;
-  then it draws `SLOP GFX` at scale 2 in green with `slopgfx text --hold 2`, captures a
-  third screenshot and checks the centered 96x16 box and its S/G/X glyph pixels; a
+  it requires `slopgfx text --hold 2` to be refused and `slopgfx text -- --x` to draw a
+  17x7 box; then it draws `SLOP GFX` at scale 2 in green with `slopgfx text --hold 2`,
+  captures a third screenshot and checks the centered 94x14 box, its S/G/X glyph
+  pixels and the X's right edge on the box's last column; a
   final background `clear --hold 30` interrupted by SIGINT must restore text and report
-  exit 130 before powering off. It passes 33 checks; the local KVM/TCG timings are
+  exit 130 before powering off. It passes 38 checks; the local KVM/TCG timings are
   recorded in STATUS.md (D-125–D-128). No window is needed.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
   image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),

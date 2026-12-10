@@ -94,7 +94,7 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   decoder (16M pixels/64 MiB, comments, `maxval` scaling), centered RGB blits,
   Bresenham lines and `slopgfx image FILE.ppm --hold N` (D-127). G3 adds an original
   5x7 bitmap font (95 printable ASCII glyphs, 6x8 advance, `?` fallback, clipped
-  rendering and saturating dimensions) and `slopgfx text TEXT [--color RRGGBB]
+  rendering and saturating dimensions) and `slopgfx text [--] TEXT [--color RRGGBB]
   [--scale 1..16] [--hold N]`, centered on black (D-128). Image scaling/alpha,
   BMP/PNG, Unicode text, a framebuffer terminal, DRM buffers and a GUI are later.
   `0xB8000` is still text memory, not a graphics framebuffer.

@@ -13,7 +13,7 @@ slopgfx info
 slopgfx mode
 slopgfx clear RRGGBB [--hold SECONDS]
 slopgfx image FILE.ppm [--hold SECONDS]
-slopgfx text TEXT [--color RRGGBB] [--scale N] [--hold SECONDS]
+slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold SECONDS]
 slopgfx demo [--hold SECONDS]
 ```
 
@@ -29,8 +29,10 @@ slopgfx demo [--hold SECONDS]
 - `text` clears the screen to black, centers a printable-ASCII string and holds it for
   `--hold` seconds. `--color` sets the 24-bit colour (white by default), `--scale`
   multiplies the 5x7 glyphs by 1..16, and literal newlines start a new line. Bytes
-  outside printable ASCII draw the `?` glyph. There is no wrapping: text wider than the
-  screen is clipped. The font is original Slopinux code, not a font file (D-128).
+  outside printable ASCII draw the `?` glyph. TEXT comes before the options; text that
+  starts with `--` needs `--` before it. The reported `WxH` is the inked box (no gap
+  after the last glyph, no blank row under the last line). There is no wrapping: text
+  wider than the screen is clipped. The font is original Slopinux code, not a font file (D-128).
 - `demo` draws eight vertical colour bars, a white diagonal line and prints the
   resolution.
 
@@ -52,10 +54,10 @@ its glyph pixels, then powers off.
 ## Text and font
 
 The font is a 5x7 bitmap design drawn for Slopinux (D-128). Capitals occupy six rows,
-lowercase letters use a five-row x-height with a baseline on row 5 and descenders on
-row 6, and the zero is slashed. Each glyph is stored as seven bytes in a 6x8 cell
-(one blank column and one blank row); there is no font file, no third-party glyph
-table and no Unicode support.
+every lowercase letter (`g p q y` included) uses a five-row x-height with a baseline
+on row 5 and one-row descenders on row 6, and the zero is slashed. Each glyph is
+stored as seven bytes in a 6x8 cell (one blank column and one blank row); there is no
+font file, no third-party glyph table and no Unicode support.
 
 The host tests check the table (95 printable glyphs, only five columns per row, ink in
 every non-space glyph, `?` fallback), the metrics for empty, multi-line and scaled
@@ -77,10 +79,10 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering and
-  10,000 mutated seed inputs in normal and UBSan builds (67 checks).
+  10,000 mutated seed inputs in normal and UBSan builds (71 checks).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
   scaled green text screenshot with checked glyph pixels, `mode text` after each hold,
-  a SIGINTed background hold that restores text, and a clean poweroff (33 checks).
+  a SIGINTed background hold that restores text, and a clean poweroff (38 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.
