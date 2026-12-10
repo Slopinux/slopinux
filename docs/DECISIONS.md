@@ -123,6 +123,8 @@ one and mark the old one `Superseded by D-NNN`.
 | D-101 | Slopsh prompt configuration: data, not a startup script | [slopsh](slopsh/DECISIONS.md) |
 | D-110 | Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification | [slopcrypto](slopcrypto/DECISIONS.md) |
 | D-122 | Decisions split into project-wide and per-component files | project (this file) |
+| D-123 | VGA text console uses the kernel's virtual terminal, not 0xB8000 | project (this file) |
+| D-124 | `tty` unit key selects a terminal for `console = interactive` | [slopinit](slopinit/DECISIONS.md) |
 
 ---
 
@@ -1362,3 +1364,37 @@ one and mark the old one `Superseded by D-NNN`.
   AGENTS.md §6) rather than asking each author to redo it.
 - **Not done here:** `STATUS.md` (about 1,000 lines of session log above the current state)
   and `TESTING.md` (about 1,000 lines of per-component test descriptions) are not split yet.
+
+## D-123 — VGA text console uses the kernel's virtual terminal, not 0xB8000
+
+- **Date:** 2026-12-10 · **Status:** implemented (display workstream, phase T).
+- **Problem:** every image booted with `console=ttyS0` and `-nographic`, so the only
+  usable terminal was the serial port. The owner asked for a VGA text console first and
+  framebuffer graphics later. The legacy VGA text buffer at `0xB8000` is not a graphics
+  framebuffer and is owned by the kernel's `vgacon`.
+- **Options:** (a) write characters to `0xB8000`/`/dev/mem` from a userspace program;
+  (b) use the kernel's virtual terminals (`/dev/ttyN`) with `vgacon` and run getty/login
+  there; (c) write a framebuffer terminal with an own font immediately.
+- **Choice:** (b). The dual-console image registers `console=tty0` in addition to the
+  serial console and runs one `getty` on `ttyS0` and one on `tty1` (D-124). The kernel's
+  `vgacon` draws characters, owns the font, cursor, scrolling and the PS/2 keyboard;
+  Slopinux only reads and writes the tty. `make run-vga` shows the VGA console in a QEMU
+  window; `make run-test-vga` drives it headlessly through QMP. Nothing writes `0xB8000`.
+- **Why:** this is the smallest safe change. `0xB8000` is legacy physical text memory:
+  `/dev/mem` is restricted, the kernel already owns it, and writing beside `vgacon`
+  corrupts the console state. A userspace framebuffer terminal would need a graphics
+  driver, an original font and an output loop before showing the first prompt. The VT
+  path reuses the kernel's tested console and the existing login/terminal code.
+- **Evidence (2026-12-10):** `make slopinit-test-run` PASS, 155 host checks (the new
+  `tty` parser cases are in D-124); `make run-test-vga` PASS, 11 checks under KVM, QEMU
+  11.1.4, kernel 7.3.7: serial login, `/dev/vcs1` carrying the `tty1` prompt, QMP
+  `send-key` logging in alice on the VGA console, `id` showing uid 1000, a command's
+  output in `/dev/vcs1`, a non-empty PPM screenshot, clean poweroff and no kernel panic.
+  `make run-vga` started QEMU with the GTK backend; the automated proof does not depend
+  on the window.
+- **Consequences:** the VGA text console is 80x25 with the kernel's font and colours;
+  it is not a graphics API. Colour bars, shapes and bitmaps need `/dev/fb0`/DRM and a
+  separate graphics component and decision (the proposed phase G). The default serial
+  boot and all serial suites are unchanged. A manual `make run-vga` needs QEMU built with
+  GTK or SDL; the tests use `-display none` and QMP. Text on a non-active VT blocks in
+  `read()` until that VT becomes active; the default active VT is `tty1`.

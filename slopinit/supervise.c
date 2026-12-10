@@ -464,10 +464,11 @@ static void child_drop_identity(struct service *svc)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wanalyzer-fd-leak"
 /*
- * Child side of a console = interactive unit: fds 0-2 are the console's tty. The child
- * becomes a new session leader, and PID 1 opened the console with O_NOCTTY, so opening
- * the tty here without O_NOCTTY makes it this session's controlling terminal: Ctrl-C
- * reaches the service, never PID 1.
+ * Child side of a console = interactive unit: fds 0-2 are the selected tty. The child
+ * becomes a new session leader, and PID 1 opened the primary console with O_NOCTTY, so
+ * opening the tty here without O_NOCTTY makes it this session's controlling terminal:
+ * Ctrl-C reaches the service, never PID 1. An explicit `tty = ttyN` selects a virtual
+ * terminal; otherwise the active console is used.
  */
 static void child_exec_interactive(struct service *svc)
 {
@@ -479,9 +480,18 @@ static void child_exec_interactive(struct service *svc)
     if (sigemptyset(&empty) != 0 ||
         sigprocmask(SIG_SETMASK, &empty, NULL) != 0)
         child_fail(svc, "sigprocmask", errno);
-    console = slop_open_console_tty();
-    if (console < 0)
-        child_fail(svc, "open the console", errno);
+    if (svc->has_tty) {
+        char path[16];
+
+        (void)snprintf(path, sizeof path, "/dev/%s", svc->tty);
+        console = open(path, O_RDWR);
+        if (console < 0)
+            child_fail(svc, "open the unit tty", errno);
+    } else {
+        console = slop_open_console_tty();
+        if (console < 0)
+            child_fail(svc, "open the console", errno);
+    }
     if (dup2(console, 0) != 0)
         child_fail(svc, "dup2 console stdin", errno);
     if (dup2(console, 1) != 1)

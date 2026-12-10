@@ -113,6 +113,30 @@ static int parse_seconds(const char *value, unsigned int *ms)
     return 0;
 }
 
+/* Virtual terminals are tty1..tty63; tty0 is the current VT, not a stable target
+ * for a service. The x86 serial ports exposed by QEMU are ttyS0..ttyS3. A leading
+ * zero would name a device that does not exist. */
+static int valid_tty_name(const char *name)
+{
+    unsigned int number;
+    const char *digits;
+
+    if (strncmp(name, "tty", 3) != 0)
+        return 0;
+    digits = name + 3;
+    if (*digits == 'S') {
+        digits++;
+        if (slop_parse_uint(digits, &number) != 0)
+            return 0;
+        return number <= 3 && (digits[0] != '0' || digits[1] == '\0');
+    }
+    if (*digits == '\0' || *digits == '0')
+        return 0;
+    if (slop_parse_uint(digits, &number) != 0)
+        return 0;
+    return number >= 1 && number <= 63;
+}
+
 /* The same conservative account-name syntax as the identity database parser (D-047). */
 static int valid_account_name(const char *name)
 {
@@ -217,6 +241,7 @@ struct unit_parser {
     int saw_user;
     int saw_group;
     int saw_console;
+    int saw_tty;
 };
 
 static int parse_unit_line(void *context, const struct slop_config_entry *entry)
@@ -353,6 +378,18 @@ static int parse_unit_line(void *context, const struct slop_config_entry *entry)
                       path, line);
             return 1;
         }
+    } else if (strcmp(key, "tty") == 0) {
+        if (parser->saw_tty++) {
+            set_error(table, "%s:%zu: duplicate tty", path, line);
+            return 1;
+        }
+        if (!valid_tty_name(value)) {
+            set_error(table, "%s:%zu: tty must be tty1..tty63 or ttyS0..ttyS3",
+                      path, line);
+            return 1;
+        }
+        (void)snprintf(svc->tty, sizeof svc->tty, "%s", value);
+        svc->has_tty = 1;
     } else if (strcmp(key, "after") == 0) {
         if (parse_deps(svc->after, &svc->after_count, value) != 0) {
             set_error(table, "%s:%zu: invalid after list", path, line);
@@ -396,6 +433,10 @@ static int parse_unit(struct service *svc, const char *path,
         /* Boot waits for a oneshot/notify unit; an interactive one would hold PID 1. */
         set_error(table, "%s: console = interactive is only valid for simple services",
                   path);
+        return -1;
+    }
+    if (svc->has_tty && svc->console != SERVICE_CONSOLE_INTERACTIVE) {
+        set_error(table, "%s: tty requires console = interactive", path);
         return -1;
     }
     if (svc->type == SERVICE_ONESHOT) {
@@ -741,7 +782,8 @@ int service_definition_equal(const struct service *a, const struct service *b)
         a->stop_timeout_ms != b->stop_timeout_ms ||
         a->start_timeout_ms != b->start_timeout_ms ||
         a->ready_timeout_ms != b->ready_timeout_ms ||
-        a->console != b->console ||
+        a->console != b->console || a->has_tty != b->has_tty ||
+        (a->has_tty && strcmp(a->tty, b->tty) != 0) ||
         a->config_error != b->config_error || a->cycle != b->cycle ||
         a->arg_count != b->arg_count)
         return 0;

@@ -107,9 +107,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   the validator and the file check; `slopuser-test` covers `slopuser check` and refused
   writes of a damaged database.
 - Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
-  `slopinit-test-run` (137 checks on 2026-12-06) parses `type = notify` and
+  `slopinit-test-run` (155 checks on 2026-12-10) parses `type = notify` and
   `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
-  `console = interactive` on notify, compares definitions field by field and exercises
+  `console = interactive` on notify, parses the display workstream's `tty` key
+  (`tty1`/`tty63`/`ttyS0` valid; `tty0`, `tty64`, `ttyS4`, `ttyS00`, empty, duplicate
+  and `tty` without `console = interactive` rejected; a changed tty is a definition
+  change, D-124), compares definitions field by field and exercises
   the pure reconciliation plan: new/newly enabled → start, disabled/removed → stop,
   changed running → restart, unchanged → untouched, changed stopped → definition only,
   dependent cascades, and `RELOAD NAME` for unchanged/start/restart/disabled/unknown.
@@ -165,11 +168,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   is skipped where no such device exists, and always as root (`SKIP: … (running as
   root)`), because root's access checks succeed on every device.
 - `make console-image-test` (part of `make check`, no boot) — runs `run-test-login`,
-  `run-test-login-ubsan` and `run-test-slopsh` through their real make targets and
-  harnesses with a fake `qemu-system-x86_64` that records its arguments: QEMU must get
-  each suite's own image as `-initrd` (the UBSan login suite the UBSan image, which
-  must differ from the normal one), and each report must record that image as booted
-  and pass the harness's own booted-image check. Added after the PR #101 review found
+  `run-test-login-ubsan`, `run-test-slopsh` and `run-test-vga` through their real make
+  targets and harnesses with a fake `qemu-system-x86_64` that records its arguments:
+  QEMU must get each suite's own image as `-initrd` (the UBSan login suite the UBSan
+  image, which must differ from the normal one; the VGA suite the dual-console image),
+  and each report must record that image as booted and pass the harness's own
+  booted-image check. Added after the PR #101 review found
   that `run-test-login-ubsan` had always booted the normal image; it fails against the
   previous wiring (D-081).
 - `make run-test` — boots the image in QEMU and runs the system tests over serial. Every
@@ -461,6 +465,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopnet dhcp` gets a lease from QEMU's built-in DHCP server; the guest checks the
   address, the `proto=dhcp` default route, the nameserver and the same gateway, TCP
   and DNS checks, as root and as `sloptest`, and the `resolv.conf` owner checks.
+- `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
+  image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
+  started through its real target `make run-vga-login` with `QEMU_DISPLAY=none`, a QMP
+  socket and `console=tty0` in addition to the serial console
+  (`scripts/tests/vga-console-test.py`). It checks the requested and booted image, logs
+  in as root over serial, reads `/dev/vcs1` and finds the `tty1` login prompt, takes a
+  QMP `screendump` PPM and requires non-black pixels, logs in as alice on tty1 with QMP
+  `send-key`, runs `id` (uid 1000) and `slopbox echo vgaok` there, reads the output back
+  through `/dev/vcs1`, powers off on serial and requires QEMU exit 0 with no kernel
+  panic. It needs no window. The first KVM run on 2026-12-10 took 13.37 s and the TCG
+  run 21.81 s against the 240 s deadline, both passing 11 checks (D-123, D-124).
 - `make run-test-login` — launches `make run-login` and drives the Stage 6 #5b console
   (`scripts/tests/login-console-test.py`): unknown user, wrong password, the two-second
   failure delay, no password echo, a locked account, the successful session's environment
@@ -538,7 +553,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   through `slop_reboot`.
 - `make run-tests` — runs every QEMU suite (twenty-two: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
-  `run-test-login`, the two slopnet suites, `run-test-stage6-disk`,
+  `run-test-vga`, `run-test-login`, the two slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core` and the three UBSan
   images); it fails if any suite fails.
