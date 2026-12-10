@@ -1575,11 +1575,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   alpha, Unicode text or GUI; P6 PPM images are decoded but not scaled and BMP/PNG
   are absent; the 5x7 font covers printable ASCII only and has no kerning, wrapping or
   anti-aliasing; a SIGKILLed `slopgfx` can leave the VT in `KD_GRAPHICS`, while
-  SIGINT/SIGTERM restore `KD_TEXT` first. The `gfx-initramfs` rule does not depend
-  on `getty`, `login` and `passwd`, which `make-slopinit-initramfs.sh` requires, so
-  `make run-test-gfx` in a fresh tree fails with "missing binary: .../getty" until
-  `make getty login passwd` (or `make run-tests`) has built them (found 2026-12-10
-  while reviewing PR #154; not fixed there). `make run-vga`/`run-vga-login` need a QEMU
+  SIGINT/SIGTERM restore `KD_TEXT` first. `make run-vga`/`run-vga-login` need a QEMU
   GTK or SDL backend; the tests are headless. The QMP tests type US keycodes only;
   `run-test-vga-shell` exercises one Ctrl-Alt-F2/F1 VT switch, and no test covers a
   non-default keyboard layout. Text on an inactive VT blocks in `read()` until that
