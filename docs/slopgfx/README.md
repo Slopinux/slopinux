@@ -13,6 +13,7 @@ slopgfx info
 slopgfx mode
 slopgfx clear RRGGBB [--hold SECONDS]
 slopgfx image FILE.ppm [--hold SECONDS]
+slopgfx text TEXT [--color RRGGBB] [--scale N] [--hold SECONDS]
 slopgfx demo [--hold SECONDS]
 ```
 
@@ -25,6 +26,11 @@ slopgfx demo [--hold SECONDS]
   it on a black screen, clips at the edges and holds it for `--hold` seconds. There is
   no scaling in this version. The parser is bounded to 16,777,216 pixels / 64 MiB and
   rejects truncated, trailing or malformed data (D-127).
+- `text` clears the screen to black, centers a printable-ASCII string and holds it for
+  `--hold` seconds. `--color` sets the 24-bit colour (white by default), `--scale`
+  multiplies the 5x7 glyphs by 1..16, and literal newlines start a new line. Bytes
+  outside printable ASCII draw the `?` glyph. There is no wrapping: text wider than the
+  screen is clipped. The font is original Slopinux code, not a font file (D-128).
 - `demo` draws eight vertical colour bars, a white diagonal line and prints the
   resolution.
 
@@ -39,25 +45,42 @@ No image includes `slopgfx` except the dedicated framebuffer test image.
 booting kernel's `bochs.ko` (D-071), a serial root shell and `slopgfx`.
 `make run-gfx` boots it; `make run-test-gfx` boots it headlessly with QMP, checks
 `/dev/fb0` and `/dev/dri/card0`, runs `slopgfx info`, paints the screen red for
-three seconds, captures a PPM screenshot and verifies the pixels before powering off.
+three seconds, captures a PPM screenshot and verifies the pixels, loads the centered
+`/etc/slop/test.ppm` fixture, draws a centered, scaled green text line and verifies
+its glyph pixels, then powers off.
+
+## Text and font
+
+The font is a 5x7 bitmap design drawn for Slopinux (D-128). Capitals occupy six rows,
+lowercase letters use a five-row x-height with a baseline on row 5 and descenders on
+row 6, and the zero is slashed. Each glyph is stored as seven bytes in a 6x8 cell
+(one blank column and one blank row); there is no font file, no third-party glyph
+table and no Unicode support.
+
+The host tests check the table (95 printable glyphs, only five columns per row, ink in
+every non-space glyph, `?` fallback), the metrics for empty, multi-line and scaled
+text, exact pixels for `I`, clipping at both edges, `?` fallback rendering and
+saturation with huge scales. Text dimensions saturate at the largest unsigned int
+instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 
 ## Limits and next work
 
 - One full-screen framebuffer, no double buffering, no vsync, no DRM dumb buffers.
-- Fills, rectangles, lines, P6 PPM images and RGB blits; no scaling, alpha, BMP, PNG,
-  fonts, mouse or window manager yet.
+- Fills, rectangles, lines, P6 PPM images, RGB blits and 5x7 text; no image scaling,
+  alpha, BMP or PNG yet. Text supports only printable ASCII, is centered and does not
+  wrap; a framebuffer terminal is later.
 - A process killed by SIGKILL while `KD_GRAPHICS` is active can leave the VT in
   graphics mode until a VT switch or `KD_TEXT`; SIGINT/SIGTERM restore `KD_TEXT` first.
-- BMP/PNG, font/text and a viewer that waits for keys are later.
+- BMP/PNG, a key-driven viewer and a framebuffer terminal are later.
 
 ## Tests
 
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
-  lines, PPM decoding, blit clipping and 10,000 mutated seed inputs in normal and UBSan
-  builds (33 checks).
+  lines, PPM decoding, blit clipping, the font table and text metrics/rendering and
+  10,000 mutated seed inputs in normal and UBSan builds (67 checks).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
-  1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, `mode text`
-  after both holds, a SIGINTed background hold that restores text, and a clean poweroff
-  (24 checks).
+  1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
+  scaled green text screenshot with checked glyph pixels, `mode text` after each hold,
+  a SIGINTed background hold that restores text, and a clean poweroff (33 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

@@ -80,3 +80,47 @@ file; the rules and the index of all decisions are in
   (plus the file), which is acceptable for the root-only dedicated image but should
   be revisited for a user-facing viewer. Unknown extensions are not guessed: the
   command expects P6 data.
+
+## D-128 — slopgfx G3: an original 5x7 bitmap font and text rendering
+
+- **Date:** 2026-12-10 · **Status:** implemented (display workstream, phase G3).
+- **Problem:** after fills, images and lines (D-126, D-127), the owner asked for
+  text and fonts. The project forbids third-party runtime libraries and copied
+  fonts, and no system font or font renderer exists. Text also needs to be testable
+  without a kernel.
+- **Options:** (a) vendor or copy a public-domain bitmap font table; (b) render text
+  through the kernel's `vgacon` console; (c) draw an original bitmap font on the
+  same in-memory `gfx_surface` as the existing primitives.
+- **Choice:** (c), with these rules:
+  - the font is a 5x7 cell with a 6x8 advance and 95 printable ASCII glyphs; no
+    font file or third-party table is used;
+  - the design is deliberately not the common full-height 5x7 table: capitals are
+    six rows tall, lowercase letters have a five-row x-height with baseline row 5,
+    row 6 holds descenders, and the zero is slashed;
+  - bytes outside 32..126 draw the `?` glyph; a literal newline restarts at the
+    original x and advances one line;
+  - `gfx_text_width`/`gfx_text_height` and all coordinate arithmetic saturate at the
+    largest unsigned int instead of overflowing, and every drawn pixel goes through
+    the clipped `gfx_fill_rect`;
+  - `slopgfx text TEXT [--color RRGGBB] [--scale N] [--hold SECONDS]` clears to
+    black, centers the text box, defaults to white and scale 1, and accepts scales
+    1..16. There is no wrapping, so oversized text is clipped.
+- **Why:** a bitmap font is a few hundred bytes of original data and reuses the
+  existing surface and clipping path; it needs no kernel text console, no library
+  and no file parser. The metric split keeps lowercase descenders legible while
+  making the design visibly our own. Centering gives a useful first text command
+  without inventing a terminal or layout engine. A 5x7 cell is the smallest size
+  that stays readable for the QMP screenshot checks.
+- **Evidence (2026-12-10):** `make slopgfx-test-run` PASS 67 checks in normal and
+  UBSan builds (font table invariants, `?` fallback, width/height for empty,
+  multi-line and scaled text, exact `I` pixels, advance/newline, right/bottom
+  clipping, unknown-byte equality and huge-scale saturation); `make run-test-gfx`
+  PASS 33 checks under KVM (12.47 s) and TCG (16.40 s against 120 s): `slopgfx text
+  "SLOP GFX" --scale 2 --color 00ff00 --hold 2` reports a 96x16 box centered at
+  592,392 and a QMP screenshot shows the S's blank first column black and the S, G
+  and X pixels green; `slopgfx mode` reports `text` after the hold and the VM powers
+  off cleanly.
+- **Consequences:** printable ASCII only, no Unicode, kerning, wrapping, justification,
+  anti-aliasing or alpha blending; `text` is centered on a black screen and its
+  scale is limited to 1..16 at the command line. A framebuffer terminal, a font
+  atlas/viewer and key input are later (G4).

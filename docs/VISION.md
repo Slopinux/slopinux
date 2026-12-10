@@ -71,7 +71,7 @@ and honest about what works.
 | slopcrypto | Crypto | SHA-256/HMAC/PBKDF2 for login in Stage 6 #5a; signatures (e.g. Ed25519), kernel randomness (`getrandom`) and package verification in Stage 8 |
 | slopnet | Networking tools | Uses kernel interfaces (netlink, sockets) |
 | slopuser | Users, groups and login | `slopuser` account tool (Stage 6 #3); `getty`, `login`, `passwd` in #5b |
-| slopgfx | Framebuffer graphics | `info`/`clear`/`image`/`demo`, 32 bpp colours, fills, rectangles, lines and bounded P6 PPM blits on `/dev/fb0` (D-126, D-127); fonts, scaling and GUI are later |
+| slopgfx | Framebuffer graphics | `info`/`clear`/`image`/`text`/`demo`, 32 bpp colours, fills, rectangles, lines, bounded P6 PPM blits and an original 5x7 bitmap font on `/dev/fb0` (D-126–D-128); image scaling, input and a GUI are later |
 | Later | slopservice, slopconf, slopinstaller, slopupdate, sloptest | Only after the core is working |
 
 Package downloads work over a local directory, then plain HTTP, then HTTPS with an

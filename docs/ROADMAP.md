@@ -549,7 +549,7 @@ Acceptance criteria:
 8. `make check` and `make run-tests` pass, including every earlier suite; the
    evidence is recorded in STATUS.md.
 
-## Display workstream (owner request 2026-12-10; D-123–D-127)
+## Display workstream (owner request 2026-12-10; D-123–D-128)
 
 This is not a numbered stage and does not change the order of Stages 7–11. It starts
 with text and grows into framebuffer graphics.
@@ -568,7 +568,7 @@ Phase T (text, **implemented 2026-12-10**):
    switch and a restart.
 5. Acceptance evidence is in STATUS.md; `0xB8000` is not written from userspace.
 
-Phase G (framebuffer graphics; **G0/G1a and G2a implemented 2026-12-10**):
+Phase G (framebuffer graphics; **G0/G1a, G2a and G3 implemented 2026-12-10**):
 
 1. **G0 spike (done):** `gfx-initramfs` stages QEMU's `bochs` DRM module with the D-071
    machinery, loads it and exposes `/dev/fb0` and `/dev/dri/card0`. A QMP `screendump`
@@ -580,10 +580,12 @@ Phase G (framebuffer graphics; **G0/G1a and G2a implemented 2026-12-10**):
    blits, Bresenham lines, a 10,000-input host corpus and a QMP fixture screenshot.
    Scaling/alpha, a key-driven viewer and BMP are later; PNG needs an original inflate
    and a separate decision (likely Rust).
-4. **G3 text:** an original bitmap font and text rendering; a framebuffer terminal is
-   optional and later.
-5. **G4 input/GUI:** keyboard raw mode, mouse/evdev, a compositor or desktop. Out of
-   scope until G1–G3 work; needs a separate owner decision.
+4. **G3 text (done, D-128):** an original 5x7 bitmap font with 6x8 cells,
+   `slopgfx text TEXT [--color RRGGBB] [--scale N] [--hold N]`, centered
+   white-on-black text, host tests and a QMP glyph-pixel screenshot. A framebuffer
+   terminal is optional and later.
+5. **G4 input/GUI:** keyboard raw mode, mouse/evdev, a compositor or desktop. Next
+   after G3; needs a separate owner decision.
 
 Rules: the kernel provides drivers and framebuffer memory, not drawing. No third-party
 graphics library, no copied fonts, no direct VGA register or `0xB8000` access. Every
