@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "gfx.h"
@@ -247,8 +248,18 @@ static void test_fuzz(void)
             else if (operation == 3 && length > 0)
                 buffer[length - 1] = (unsigned char)fuzz_next(&state);
         }
-        (void)gfx_image_parse_ppm(buffer, length, &image, error, sizeof error);
-        gfx_image_free(&image);
+        {
+            /* Parse an exactly sized copy so an over-read cannot stay inside the
+             * 128-byte scratch buffer unnoticed. */
+            unsigned char *copy = malloc(length > 0 ? length : 1);
+
+            if (copy == NULL)
+                continue;
+            memcpy(copy, buffer, length);
+            (void)gfx_image_parse_ppm(copy, length, &image, error, sizeof error);
+            gfx_image_free(&image);
+            free(copy);
+        }
     }
     check(1, "10,000 mutated PPM inputs do not crash");
 }

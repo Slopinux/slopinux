@@ -53,9 +53,11 @@ three seconds, captures a PPM screenshot and verifies the pixels before powering
 ## Tests
 
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
-  lines, PPM decoding, blit clipping and 10,000 mutated seed inputs in normal and UBSan builds (33 checks).
+  lines, PPM decoding, blit clipping and 10,000 mutated seed inputs in normal and UBSan
+  builds (33 checks).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, `mode text`
-  after both holds and a clean poweroff (20 checks).
+  after both holds, a SIGINTed background hold that restores text, and a clean poweroff
+  (24 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

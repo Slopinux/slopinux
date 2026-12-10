@@ -483,9 +483,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopgfx clear ff0000 --hold 3` while the VT is in `KD_GRAPHICS`, captures a QMP
   screendump and requires three sampled pixels to be red; then it loads the centered
   `/etc/slop/test.ppm` with `slopgfx image --hold 2`, captures a second screenshot and
-  checks its red, green and yellow pixels, runs `slopgfx mode` and requires `mode text`,
-  and powers off. It passes 20 checks; the local KVM/TCG timings are recorded in
-  STATUS.md (D-125–D-127). No window is needed.
+  checks its red, green and yellow pixels, runs `slopgfx mode` and requires `mode text`;
+  a final background `clear --hold 30` interrupted by SIGINT must restore text and
+  report exit 130 before powering off. It passes 24 checks; the local KVM/TCG timings
+  are recorded in STATUS.md (D-125–D-127). No window is needed.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
   image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
   started through its real target `make run-vga-login` with `QEMU_DISPLAY=none`, a QMP
