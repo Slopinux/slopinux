@@ -65,6 +65,7 @@ make run-slopsh  # alias for make run
 make run-vga     # VGA shell image (tty1) in a QEMU window; serial keeps the kernel log
 make run-vga-login  # login on ttyS0 (terminal) and tty1 (VGA window)
 make run-test-vga   # headless dual-console test: /dev/vcs1, QMP keys, screenshot, poweroff
+make run-test-vga-shell  # headless run-vga test: the shell stays on tty1 across a VT switch
 make slopbox-test        # host tests for the slopbox commands
 make slopbox-guard-test  # unit test for the rm path guard
 make slopsh-test         # shell syntax, Slopbox integration, and PTY tests

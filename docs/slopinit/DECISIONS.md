@@ -284,6 +284,9 @@ decision file; the rules and the index of all decisions are in
   terminal.
   `run-test-vga` runs a `ttyS0` getty and a `tty1` getty in the same boot, logs in on
   both, and types a command on the VGA console; its 11 checks pass under KVM.
+  `run-test-vga-shell` switches the foreground VT to `tty2`, lets the `run-vga` shell
+  exit and requires the restart on `tty1`; its 8 checks pass, and three fail when the
+  unit's `tty = tty1` is removed (the old `/dev/tty0` behaviour).
 - **Consequences:** `ttyS4` and higher serial ports are not accepted until a machine
   needs them; `tty0` is not a stable unit target. Both gettys run as root until login
   drops privileges, exactly like the existing serial getty.
