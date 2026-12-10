@@ -503,6 +503,8 @@ SLOPINIT_CONFIG      := config/slop/services
 SLOPINIT_NOLOG_CONFIG := config/slop/services-nolog
 # Network-enabled development image; the plain shell archive remains kernel-independent.
 RUN_INITRAMFS       := $(BUILD)/run-initramfs.cpio
+# The backend for `make run-vga`; empty keeps the serial-only boot.
+QEMU_DISPLAY        ?= gtk
 RUN_CONFIG          := config/slop/services-run
 RUN_OVERLAY         := config/slop/run
 SLOPSH_INITRAMFS     := $(BUILD)/slopsh-initramfs.cpio
@@ -512,6 +514,12 @@ LOGIN_INITRAMFS      := $(BUILD)/login-initramfs.cpio
 ROOTFS_LOGIN         := $(BUILD)/rootfs-login
 LOGIN_CONFIG         := config/slop/services-login
 LOGIN_OVERLAY        := config/slop/login-overlay
+VGA_INITRAMFS        := $(BUILD)/vga-initramfs.cpio
+ROOTFS_VGA           := $(BUILD)/rootfs-vga
+VGA_CONFIG           := config/slop/services-vga
+VGA_LOGIN_INITRAMFS  := $(BUILD)/vga-login-initramfs.cpio
+ROOTFS_VGA_LOGIN     := $(BUILD)/rootfs-vga-login
+VGA_LOGIN_CONFIG     := config/slop/services-vga-login
 SLOPINIT_UBSAN_INITRAMFS := $(BUILD)/slopinit-ubsan-initramfs.cpio
 ROOTFS_SLOPINIT_UBSAN    := $(BUILD)/rootfs-slopinit-ubsan
 LOGIN_UBSAN_INITRAMFS    := $(BUILD)/login-ubsan-initramfs.cpio
@@ -558,14 +566,15 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
         slopinit-nolog-initramfs slopsh-initramfs login-initramfs login-initramfs-test \
+        vga-initramfs vga-login-initramfs vga-login-initramfs-test \
         slopinit-ubsan-initramfs login-ubsan-initramfs slopnet-initramfs \
         slopnet-dhcp-initramfs \
         slopinit-test-run sloplog-test \
         initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
-        repro-check run run-login run-login-ubsan run-slophello run-slopsh run-test run-test-libc \
+        repro-check run run-vga run-vga-login run-login run-login-ubsan run-slophello run-slopsh run-test run-test-libc \
         run-test-libc-ubsan console-image-test \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
-        run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-login run-tests \
+        run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-vga run-test-vga-shell run-test-login run-tests \
         run-test-slopinit-ubsan run-test-login-ubsan run-test-stage6-system-ubsan \
         run-test-slopnet run-test-slopnet-dhcp \
         run-qemu-test stage6-disk-test stage6-disk-image run-test-stage6-disk \
@@ -1993,6 +2002,27 @@ login-initramfs-test: $(LOGIN_INITRAMFS)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/login-initramfs-test.py \
 	    $(LOGIN_INITRAMFS) $(LOGIN_CONFIG) $(LOGIN_OVERLAY)
 
+# Dual-console login image: the same accounts and login, with one getty on ttyS0
+# and one on the VGA virtual terminal tty1 (explicit `tty` unit key).
+vga-login-initramfs: $(VGA_LOGIN_INITRAMFS)
+
+$(VGA_LOGIN_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+                        $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+                        $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
+                        $(SLOPSH_SMOKE) $(SLOPINIT_SELFTEST_AUDIT) \
+                        $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
+                        scripts/mkcpio.py $(wildcard $(VGA_LOGIN_CONFIG)/available/*.conf) \
+                        $(wildcard $(VGA_LOGIN_CONFIG)/enabled/*.conf) \
+                        $(shell find $(LOGIN_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+	@$(BUILD_STEP) $(LOGS)/initramfs-vga-login.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(VGA_LOGIN_CONFIG) $@ $(ROOTFS_VGA_LOGIN)
+
+vga-login-initramfs-test: $(VGA_LOGIN_INITRAMFS)
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/login-initramfs-test.py \
+	    $(VGA_LOGIN_INITRAMFS) $(VGA_LOGIN_CONFIG) $(LOGIN_OVERLAY)
+
 # Stage 6 criterion 8: the slopinit and login images rebuilt with the UBSan binaries.
 slopinit-ubsan-initramfs: $(SLOPINIT_UBSAN_INITRAMFS)
 
@@ -2087,23 +2117,62 @@ $(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh
 # (or Ctrl-A X); a shell that exits is restarted by slopinit.
 run: $(RUN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(RUN_INITRAMFS)" \
-	    QEMU_NET="-nic user,model=virtio-net-pci" scripts/run-qemu.sh run
+	    QEMU_NET="-nic user,model=virtio-net-pci" \
+	    QEMU_DISPLAY= QEMU_QMP= APPEND_EXTRA= scripts/run-qemu.sh run
+
+# Boot the VGA shell image with a QEMU window for the VGA text console. The extra
+# console=tty0 registers the VGA terminal as the primary console; the shell unit
+# itself is pinned to tty1, and the serial console keeps the kernel log. Builds on
+# the kernel's vgacon; no module or graphics code is needed. QEMU_DISPLAY=none is
+# accepted only for the headless test (run-test-vga-shell drives tty1 over QMP).
+run-vga: $(VGA_INITRAMFS)
+	@case "$(QEMU_DISPLAY)" in \
+	    gtk|sdl|none) ;; \
+	    *) echo "run-vga: set QEMU_DISPLAY=gtk or QEMU_DISPLAY=sdl" >&2; exit 2 ;; \
+	esac
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(VGA_INITRAMFS)" \
+	    QEMU_DISPLAY="$(QEMU_DISPLAY)" QEMU_QMP="$(QEMU_QMP)" APPEND_EXTRA="console=tty0" \
+	    scripts/run-qemu.sh run
+
+# VGA shell image: logger plus Slopsh with an explicit tty1; no network or getty.
+# The explicit tty means run-vga no longer depends on /dev/tty0's foreground VT.
+vga-initramfs: $(VGA_INITRAMFS)
+
+$(VGA_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+                  $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+                  $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
+                  $(SLOPSH_SMOKE) $(SLOPINIT_SELFTEST_AUDIT) \
+                  $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
+                  scripts/mkcpio.py $(wildcard $(VGA_CONFIG)/available/*.conf) \
+                  $(wildcard $(VGA_CONFIG)/enabled/*.conf)
+	@$(BUILD_STEP) $(LOGS)/initramfs-vga.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(VGA_CONFIG) $@ $(ROOTFS_VGA)
+
+# Login on both consoles: ttyS0 keeps the serial prompt, tty1 is shown in the QEMU
+# window. The kernel log goes to both because both console= devices are registered.
+run-vga-login: $(VGA_LOGIN_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(VGA_LOGIN_INITRAMFS)" \
+	    QEMU_DISPLAY="$(QEMU_DISPLAY)" \
+	    APPEND_EXTRA="console=tty0" scripts/run-qemu.sh run
 
 run-slopsh: run
 
 run-login: $(LOGIN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
-	    INITRAMFS="$(LOGIN_INITRAMFS)" scripts/run-qemu.sh run
+	    INITRAMFS="$(LOGIN_INITRAMFS)" QEMU_DISPLAY= QEMU_QMP= APPEND_EXTRA= \
+	    scripts/run-qemu.sh run
 
 # The console-login image with the UBSan binaries. Its own target: run-login's recipe
 # sets INITRAMFS itself, so an inherited INITRAMFS cannot select this image (#101).
 run-login-ubsan: $(LOGIN_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
-	    INITRAMFS="$(LOGIN_UBSAN_INITRAMFS)" scripts/run-qemu.sh run
+	    INITRAMFS="$(LOGIN_UBSAN_INITRAMFS)" QEMU_DISPLAY= QEMU_QMP= APPEND_EXTRA= \
+	    scripts/run-qemu.sh run
 
 run-slophello: $(INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(INITRAMFS)" \
-	    scripts/run-qemu.sh run
+	    QEMU_DISPLAY= QEMU_QMP= APPEND_EXTRA= scripts/run-qemu.sh run
 
 run-test: $(INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
@@ -2169,6 +2238,28 @@ run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(LIBC_TEST_UBSAN_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test-ubsan)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
+
+# Dual-console acceptance: serial login, the VGA login prompt in /dev/vcs1, a real
+# login and command on tty1 through QMP send-key, a screenshot, and a clean poweroff.
+run-test-vga: $(VGA_LOGIN_INITRAMFS)
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-vga: KERNEL is not set (make run-test-vga KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(VGA_LOGIN_INITRAMFS)" \
+	    TIMEOUT="$(call qemu_timeout,240)" $(PYTHON) scripts/tests/vga-console-test.py \
+	    "$(MAKE_COMMAND)"
+
+# The make run-vga image: commands typed on tty1 through QMP answer on the serial
+# port, and the shell restarts on tty1 even after the foreground VT changed (D-124).
+run-test-vga-shell: $(VGA_INITRAMFS)
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-vga-shell: KERNEL is not set (make run-test-vga-shell KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(VGA_INITRAMFS)" RUN_TARGET=run-vga \
+	    TIMEOUT="$(call qemu_timeout,180)" $(PYTHON) scripts/tests/vga-console-test.py \
+	    "$(MAKE_COMMAND)"
 
 # Drive the console login image: failed, locked and successful logins, the session
 # environment, setuid passwd, logout back to the prompt and the failure journal.
@@ -2259,6 +2350,8 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopinit-sigint
 	@$(MAKE) --no-print-directory run-test-slopinit-nolog
 	@$(MAKE) --no-print-directory run-test-slopsh
+	@$(MAKE) --no-print-directory run-test-vga
+	@$(MAKE) --no-print-directory run-test-vga-shell
 	@$(MAKE) --no-print-directory run-test-login
 	@$(MAKE) --no-print-directory run-test-slopnet
 	@$(MAKE) --no-print-directory run-test-slopnet-dhcp
@@ -2300,7 +2393,8 @@ run-network-test:
 	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" $(PYTHON) scripts/tests/run-network-test.py
 
 # The console suites through their real make targets, using a fake QEMU (#101).
-console-image-test: $(LOGIN_INITRAMFS) $(LOGIN_UBSAN_INITRAMFS) $(SLOPSH_INITRAMFS)
+console-image-test: $(LOGIN_INITRAMFS) $(LOGIN_UBSAN_INITRAMFS) $(SLOPSH_INITRAMFS) \
+                    $(VGA_LOGIN_INITRAMFS) $(VGA_INITRAMFS)
 	@BUILD="$(BUILD)" MAKE="$(MAKE)" scripts/tests/console-image-test.sh
 
 # The generated maths constants must match their generator (D-018).

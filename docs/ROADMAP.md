@@ -549,6 +549,45 @@ Acceptance criteria:
 8. `make check` and `make run-tests` pass, including every earlier suite; the
    evidence is recorded in STATUS.md.
 
+## Display workstream (owner request 2026-12-10; D-123, D-124)
+
+This is not a numbered stage and does not change the order of Stages 7–11. It starts
+with text and grows into framebuffer graphics.
+
+Phase T (text, **implemented 2026-12-10**):
+
+1. `slopinit` accepts `tty = ttyN|ttySN` on `console = interactive` units.
+2. `make run-vga` boots a dedicated `vga-initramfs` (logger plus Slopsh on an explicit
+   `tty1`, no network) and shows the kernel's VGA text console in a QEMU GTK/SDL
+   window; the serial console keeps the kernel log. An empty display is rejected;
+   `none` is accepted only for the headless `run-test-vga-shell`.
+3. `make run-vga-login` runs one getty on `ttyS0` and one on `tty1`.
+4. `make run-test-vga` proves the VGA prompt, a real login on `tty1`, a command's output
+   in `/dev/vcs1`, a screenshot and a clean poweroff without a window;
+   `make run-test-vga-shell` proves the `run-vga` shell stays on `tty1` after a VT
+   switch and a restart.
+5. Acceptance evidence is in STATUS.md; `0xB8000` is not written from userspace.
+
+Phase G (framebuffer graphics, **proposed, not started**):
+
+1. **G0 spike:** stage QEMU's `bochs` DRM module with the D-071 machinery, load it in a
+   dedicated image, verify `/dev/fb0` and a QMP `screendump` of a colour fill. Choose
+   fbdev first or DRM directly from the result.
+2. **G1 foundation:** `sloplibc` `mmap`/`munmap` and framebuffer/VT ioctls (defined
+   locally per the ABI, no kernel UAPI headers); a `slopgfx` component with surface
+   formats, `info`, `clear`, `demo`, a free VT and `KD_GRAPHICS`/`KD_TEXT` handling.
+3. **G2 images and drawing:** colours, fills, rectangles, lines, clipping, PPM/P6
+   images, a viewer; bounded parsers and fuzz tests. BMP later; PNG needs an original
+   inflate and a separate decision (likely Rust).
+4. **G3 text:** an original bitmap font and text rendering; a framebuffer terminal is
+   optional and later.
+5. **G4 input/GUI:** keyboard raw mode, mouse/evdev, a compositor or desktop. Out of
+   scope until G1–G3 work; needs a separate owner decision.
+
+Rules: the kernel provides drivers and framebuffer memory, not drawing. No third-party
+graphics library, no copied fonts, no direct VGA register or `0xB8000` access. Every
+phase has host and QEMU tests, an ELF audit and a decision entry.
+
 ## Stage 10 — Complete distribution
 
 Disk image and ISO via `make image` / `make iso` (existing bootloader allowed), installer,

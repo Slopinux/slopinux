@@ -37,8 +37,15 @@ FAIL_PATTERN=${FAIL_PATTERN:-}
 EXPECT=${EXPECT:-poweroff}
 # QEMU_NET: network options for both modes, split into words, e.g.
 # "-nic user,model=virtio-net-pci" (Stage 9 #7); empty keeps QEMU's default.
-# APPEND_EXTRA: words added to the kernel command line in test mode.
+# QEMU_DISPLAY: empty keeps the serial-only -nographic boot. none keeps the serial
+# console on this terminal without a window (used by the headless VGA test). gtk or sdl
+# opens a QEMU window for the VGA console and keeps the serial console on this terminal.
+# curses is deliberately not accepted here: it owns the terminal that -serial mon:stdio
+# needs. QEMU_QMP: optional QMP socket path (server mode) for a test harness.
+# APPEND_EXTRA: words added to the kernel command line in both modes.
 QEMU_NET=${QEMU_NET:-}
+QEMU_DISPLAY=${QEMU_DISPLAY:-}
+QEMU_QMP=${QEMU_QMP:-}
 APPEND_EXTRA=${APPEND_EXTRA:-}
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -77,19 +84,49 @@ if [ "$mode" = run ]; then
         exit 2
     fi
     accel=${accel_line%% *}
+    case "$QEMU_DISPLAY" in
+        "") display_args="-nographic" ;;
+        none) display_args="-display none -serial mon:stdio" ;;
+        gtk|sdl) display_args="-display $QEMU_DISPLAY -serial mon:stdio" ;;
+        *)
+            echo "run: QEMU_DISPLAY must be empty, none, gtk or sdl (got '$QEMU_DISPLAY')" >&2
+            exit 2
+            ;;
+    esac
+    qmp_args=""
+    if [ -n "$QEMU_QMP" ]; then
+        # Keep the word safe for the unquoted expansion below: no whitespace, glob
+        # characters or other shell-special bytes.
+        case "$QEMU_QMP" in
+            *[!A-Za-z0-9_./:-]*)
+                echo "run: QEMU_QMP has unsupported characters: '$QEMU_QMP'" >&2
+                exit 2
+                ;;
+        esac
+        qmp_args="-qmp unix:$QEMU_QMP,server=on,wait=off"
+    fi
     echo "run: booting $KERNEL with $INITRAMFS (Ctrl-A X quits QEMU)"
     echo "run: accelerator: $accel_line"
+    if [ -n "$QEMU_DISPLAY" ]; then
+        echo "run: display: $QEMU_DISPLAY (VGA in the window, serial in this terminal)"
+    else
+        echo "run: display: none (serial only)"
+    fi
     statusfile="$BUILD/logs/qemu-run-$stamp.status"
     exec 3>"$statusfile"
+    # display_args and qmp_args are built above from validated values; QEMU_NET is
+    # intentionally split into words by its caller (Makefile).
+    # shellcheck disable=SC2086
     { qemu-system-x86_64 \
         -accel "$accel" \
         -kernel "$KERNEL" \
         -initrd "$INITRAMFS" \
-        -nographic \
+        $display_args \
+        $qmp_args \
         -no-reboot \
         -m 256 \
         $QEMU_NET \
-        -append "console=ttyS0 panic=1" 2>&1; echo $? >&3; } | tee "$log"
+        -append "console=ttyS0 panic=1${APPEND_EXTRA:+ $APPEND_EXTRA}" 2>&1; echo $? >&3; } | tee "$log"
     exec 3>&-
     status=$(cat "$statusfile" 2>/dev/null || echo 1)
     rm -f "$statusfile"

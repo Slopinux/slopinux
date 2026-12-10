@@ -16,6 +16,8 @@ and honest about what works.
 
 **Secondary**
 - Users, groups, permissions, logging, configuration and service management.
+- A VGA text console beside the serial console, and later a small framebuffer
+  graphics layer (colours, shapes, bitmaps) with original fonts (D-123).
 - A package manager, SPAM (`spam`, [docs/spam/README.md](spam/README.md)), with signed, verified `.slpkg`
   packages, per-user and system installs, multiple versions and repositories.
 - Networking: interface and address configuration, routes, DNS, diagnostics.
@@ -69,6 +71,7 @@ and honest about what works.
 | slopcrypto | Crypto | SHA-256/HMAC/PBKDF2 for login in Stage 6 #5a; signatures (e.g. Ed25519), kernel randomness (`getrandom`) and package verification in Stage 8 |
 | slopnet | Networking tools | Uses kernel interfaces (netlink, sockets) |
 | slopuser | Users, groups and login | `slopuser` account tool (Stage 6 #3); `getty`, `login`, `passwd` in #5b |
+| slopgfx (planned) | Framebuffer graphics | Colours, shapes, PPM images and an original font on `/dev/fb0` (D-123, phase G; no code yet) |
 | Later | slopservice, slopconf, slopinstaller, slopupdate, sloptest | Only after the core is working |
 
 Package downloads work over a local directory, then plain HTTP, then HTTPS with an
