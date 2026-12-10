@@ -13,11 +13,13 @@
 
 #include "fb.h"
 #include "gfx.h"
+#include "image.h"
 
 static void usage(void)
 {
     (void)fputs("usage: slopgfx info\n"
                 "       slopgfx clear RRGGBB [--hold SECONDS]\n"
+                "       slopgfx image FILE.ppm [--hold SECONDS]\n"
                 "       slopgfx demo [--hold SECONDS]\n",
                 stderr);
 }
@@ -131,6 +133,52 @@ static int parse_seconds(const char *text, unsigned int *seconds)
     return 0;
 }
 
+static int command_image(int argc, char **argv)
+{
+    struct gfx_image image;
+    struct fbdev fb;
+    char error[160];
+    unsigned int hold = 0;
+    unsigned int x;
+    unsigned int y;
+    int tty = -1;
+
+    if (argc != 3 && !(argc == 5 && strcmp(argv[3], "--hold") == 0)) {
+        usage();
+        return 2;
+    }
+    if (argc == 5 && parse_seconds(argv[4], &hold) != 0) {
+        usage();
+        return 2;
+    }
+    if (gfx_image_load_ppm(argv[2], &image, error, sizeof error) != 0) {
+        (void)fprintf(stderr, "slopgfx: %s\n", error);
+        return 1;
+    }
+    if (open_fb(&fb) != 0) {
+        gfx_image_free(&image);
+        return 1;
+    }
+    if (vt_acquire(&tty) != 0) {
+        (void)fprintf(stderr, "slopgfx: /dev/tty0: %s\n", strerror(errno));
+        fbdev_close(&fb);
+        gfx_image_free(&image);
+        return 1;
+    }
+    x = fb.surface.width > image.width ? (fb.surface.width - image.width) / 2 : 0;
+    y = fb.surface.height > image.height ? (fb.surface.height - image.height) / 2 : 0;
+    gfx_fill(&fb.surface, gfx_pack(&fb.surface, 0x000000));
+    gfx_blit_rgb(&fb.surface, &image, x, y);
+    (void)printf("slopgfx: image %ux%u at %u,%u\n", image.width, image.height, x, y);
+    (void)fflush(stdout);
+    if (hold > 0)
+        (void)sleep(hold);
+    vt_release(tty);
+    fbdev_close(&fb);
+    gfx_image_free(&image);
+    return 0;
+}
+
 static int command_demo(int argc, char **argv)
 {
     static const unsigned int colors[] = {
@@ -168,6 +216,8 @@ static int command_demo(int argc, char **argv)
         gfx_fill_rect(&fb.surface, x, 0, next - x, fb.surface.height,
                       gfx_pack(&fb.surface, colors[bar]));
     }
+    gfx_line(&fb.surface, 0, 0, (int)fb.surface.width - 1,
+             (int)fb.surface.height - 1, gfx_pack(&fb.surface, 0xffffff));
     (void)printf("slopgfx: drew %ux%u\n", fb.surface.width, fb.surface.height);
     (void)fflush(stdout);
     if (hold > 0)
@@ -187,6 +237,8 @@ int main(int argc, char **argv)
         return command_info();
     if (strcmp(argv[1], "clear") == 0)
         return command_clear(argc, argv);
+    if (strcmp(argv[1], "image") == 0)
+        return command_image(argc, argv);
     if (strcmp(argv[1], "demo") == 0)
         return command_demo(argc, argv);
     usage();

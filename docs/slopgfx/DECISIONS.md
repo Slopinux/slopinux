@@ -39,3 +39,38 @@ file; the rules and the index of all decisions are in
   process can leave the VT in graphics mode; 16/24 bpp, image files, fonts, mouse and
   DRM are later. `/dev/fb0` is root-only, so the tool is root-only for now. The
   dedicated `gfx-initramfs` is not part of the default boot.
+
+## D-127 — slopgfx G2: bounded P6 PPM images and line/blit primitives
+
+- **Date:** 2026-12-10 · **Status:** implemented (display workstream, phase G2a).
+- **Problem:** after the fill/rectangle foundation (D-126), the owner asked for bitmaps
+  and drawings. The project has no image library and treats every file as untrusted.
+- **Options:** implement a PNG/JPEG decoder first; define a new Slopinux image format;
+  start with the smallest standard format, P6 PPM, and a bounded parser.
+- **Choice:**
+  - `gfx_image_parse_ppm` accepts a complete in-memory P6 file, with whitespace and
+    `#` comments in the header, `maxval` 1..255 (scaled to 8-bit), and at most
+    16,777,216 pixels / 64 MiB. It requires complete RGB data and rejects trailing
+    non-whitespace, truncated data, malformed numbers, `P3`, dimensions above the
+    bound and samples above `maxval`.
+  - `gfx_image_load_ppm` reads only a bounded regular file; the parser itself takes a
+    buffer so the host suite can fuzz it without files.
+  - `gfx_blit_rgb` centers the image in `slopgfx image`, clips at the screen edges and
+    leaves the rest black. `gfx_line` is Bresenham with per-pixel bounds checks.
+  - The host suite feeds 10,000 deterministic generated buffers to the parser.
+- **Why:** PPM is a tiny published format with no compression or external library;
+  it proves decoding, allocation limits, blitting and colour conversion. PNG needs
+  its own DEFLATE and CRC (likely Rust, a separate decision); BMP is a later small
+  addition. An in-memory parser is the only way to fuzz the same code without files.
+- **Evidence (2026-12-10):** `make slopgfx-test-run` PASS 30 checks (PPM valid,
+  comments, maxval scaling, truncation, trailing bytes, pixel limit, missing
+  whitespace, non-P6, blit clipping, line endpoints and 10,000 generated inputs).
+  `make run-test-gfx` PASS 18 checks under KVM (8.24 s) and TCG (12.31 s, 120 s
+  deadline): after the red framebuffer check it loads `/etc/slop/test.ppm`, holds the
+  VT in `KD_GRAPHICS`, captures a second QMP screenshot and checks red, green and
+  yellow pixels at the centered fixture's positions.
+- **Consequences:** no scaling, alpha, BMP/PNG or image-from-stdin yet; a large image
+  is clipped rather than scaled. The PPM parser allocates up to 48 MiB of RGB data
+  (plus the file), which is acceptable for the root-only dedicated image but should
+  be revisited for a user-facing viewer. Unknown extensions are not guessed: the
+  command expects P6 data.

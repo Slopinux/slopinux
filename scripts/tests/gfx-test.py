@@ -32,6 +32,7 @@ REPORT = OUT / "reports" / f"gfx-console-{STAMP}.txt"
 LOG = OUT / "logs" / f"gfx-console-{STAMP}.log"
 QMP_SOCKET = OUT / "logs" / f"gfx-qmp-{STAMP}.sock"
 SCREENSHOT = OUT / "logs" / f"gfx-console-{STAMP}.ppm"
+IMAGE_SCREENSHOT = OUT / "logs" / f"gfx-image-{STAMP}.ppm"
 
 LABEL = os.environ.get("LABEL", "framebuffer and slopgfx (make run-gfx)")
 PROMPT = b"slopsh$ "
@@ -164,28 +165,41 @@ def same_file(a, b):
     return a is not None and os.path.realpath(a) == os.path.realpath(b)
 
 
-def ppm_red(path):
-    """Return (is P6, width, height, every sampled pixel is red)."""
+def ppm_pixels(path):
+    """Return (is P6, width, height, pixel bytes) for a binary PPM."""
     try:
         data = path.read_bytes()
     except OSError:
-        return False, 0, 0, False
+        return False, 0, 0, b""
     parts = data.split(b"\n", 3)
     if len(parts) != 4 or parts[0] != b"P6":
-        return False, 0, 0, False
+        return False, 0, 0, b""
     try:
         width, height = (int(value) for value in parts[1].split())
     except ValueError:
-        return False, 0, 0, False
+        return False, 0, 0, b""
     pixels = parts[3]
     if width <= 0 or height <= 0 or len(pixels) < width * height * 3:
+        return False, 0, 0, b""
+    return True, width, height, pixels
+
+
+def ppm_pixel(path, x, y):
+    ok, width, height, pixels = ppm_pixels(path)
+    if not ok or x < 0 or y < 0 or x >= width or y >= height:
+        return None
+    index = (y * width + x) * 3
+    return tuple(pixels[index:index + 3])
+
+
+def ppm_red(path):
+    ok, width, height, _ = ppm_pixels(path)
+    if not ok:
         return False, 0, 0, False
-    samples = [(0, 0), (width // 2, height // 2), (width - 1, height - 1)]
     red = True
-    for x, y in samples:
-        index = (y * width + x) * 3
-        r, g, b = pixels[index:index + 3]
-        if r < 0xfe or g > 1 or b > 1:
+    for x, y in ((0, 0), (width // 2, height // 2), (width - 1, height - 1)):
+        pixel = ppm_pixel(path, x, y)
+        if pixel is None or pixel[0] < 0xfe or pixel[1] > 1 or pixel[2] > 1:
             red = False
     return True, width, height, red
 
@@ -256,6 +270,26 @@ def run(make):
             print(f"gfx-test: screenshot: {SCREENSHOT}", file=sys.stderr)
         check("slopgfx clear restores the text console", console.wait_for(PROMPT, 10))
 
+        console.type(b"slopgfx image /etc/slop/test.ppm --hold 2\n")
+        check("slopgfx image loads the PPM fixture",
+              console.wait_for(b"slopgfx: image", 10))
+        time.sleep(0.5)
+        qmp.screendump(IMAGE_SCREENSHOT)
+        time.sleep(0.3)
+        screen_ok, screen_width, screen_height, _ = ppm_pixels(IMAGE_SCREENSHOT)
+        check("the PPM fixture screenshot has the framebuffer size",
+              screen_ok and screen_width > 0 and screen_height > 0)
+        image_x = (screen_width - 4) // 2 if screen_ok else 0
+        image_y = (screen_height - 2) // 2 if screen_ok else 0
+        check("the PPM fixture draws red at its top-left",
+              ppm_pixel(IMAGE_SCREENSHOT, image_x, image_y) == (0xff, 0, 0))
+        check("the PPM fixture draws green next to red",
+              ppm_pixel(IMAGE_SCREENSHOT, image_x + 1, image_y) == (0, 0xff, 0))
+        check("the PPM fixture draws yellow on its second row",
+              ppm_pixel(IMAGE_SCREENSHOT, image_x, image_y + 1) == (0xff, 0xff, 0))
+        check("slopgfx image restores the text console",
+              console.wait_for(PROMPT, 10))
+
         console.type(b"slopctl poweroff\n")
         check("slopctl poweroff powers the VM down",
               console.wait_for(b"reboot: Power down", 30))
@@ -319,10 +353,11 @@ def main():
         f"timeout: {TIMEOUT:g}s\n"
         + timing +
         "checks: /dev/fb0 and /dev/dri/card0 exist, slopgfx info, red framebuffer "
-        "screenshot, clean poweroff\n"
+        "screenshot, PPM image fixture and its pixels, clean poweroff\n"
         f"result: {'PASS' if result == 0 else 'FAIL'}\n"
         f"log: {LOG}\n"
-        f"screenshot: {SCREENSHOT}\n")
+        f"screenshot: {SCREENSHOT}\n"
+        f"image screenshot: {IMAGE_SCREENSHOT}\n")
     print(timing, end="")
     if result == 0:
         print(f"QEMU boot (framebuffer): PASS ({checks} checks); report: {REPORT}")

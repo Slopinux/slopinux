@@ -83,3 +83,46 @@ void gfx_fill(struct gfx_surface *surface, unsigned int color)
         return;
     gfx_fill_rect(surface, 0, 0, surface->width, surface->height, color);
 }
+
+static void put_pixel(struct gfx_surface *surface, int x, int y, unsigned int color)
+{
+    if (x < 0 || y < 0 || (unsigned int)x >= surface->width ||
+        (unsigned int)y >= surface->height)
+        return;
+    *(unsigned int *)(surface->pixels + (size_t)y * surface->stride +
+                     (size_t)x * 4) = color;
+}
+
+void gfx_line(struct gfx_surface *surface, int x0, int y0, int x1, int y1,
+              unsigned int color)
+{
+    int dx;
+    int dy;
+    int sx;
+    int sy;
+    int error;
+
+    if (surface == NULL || surface->pixels == NULL || surface->bits_per_pixel != 32)
+        return;
+    dx = x0 < x1 ? x1 - x0 : x0 - x1;
+    dy = y0 < y1 ? y1 - y0 : y0 - y1;
+    sx = x0 < x1 ? 1 : -1;
+    sy = y0 < y1 ? 1 : -1;
+    error = dx - dy;
+    for (;;) {
+        int twice;
+
+        put_pixel(surface, x0, y0, color);
+        if (x0 == x1 && y0 == y1)
+            break;
+        twice = 2 * error;
+        if (twice > -dy) {
+            error -= dy;
+            x0 += sx;
+        }
+        if (twice < dx) {
+            error += dx;
+            y0 += sy;
+        }
+    }
+}
