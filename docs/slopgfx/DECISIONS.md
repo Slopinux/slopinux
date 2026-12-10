@@ -80,3 +80,57 @@ file; the rules and the index of all decisions are in
   (plus the file), which is acceptable for the root-only dedicated image but should
   be revisited for a user-facing viewer. Unknown extensions are not guessed: the
   command expects P6 data.
+
+## D-128 — slopgfx G3: an original 5x7 bitmap font and text rendering
+
+- **Date:** 2026-12-10 · **Status:** implemented (display workstream, phase G3).
+- **Problem:** after fills, images and lines (D-126, D-127), the owner asked for
+  text and fonts. The project forbids third-party runtime libraries and copied
+  fonts, and no system font or font renderer exists. Text also needs to be testable
+  without a kernel.
+- **Options:** (a) vendor or copy a public-domain bitmap font table; (b) render text
+  through the kernel's `vgacon` console; (c) draw an original bitmap font on the
+  same in-memory `gfx_surface` as the existing primitives.
+- **Choice:** (c), with these rules:
+  - the font is a 5x7 cell with a 6x8 advance and 95 printable ASCII glyphs; no
+    font file or third-party table is used;
+  - the table was drawn for Slopinux: capitals are six rows tall, every lowercase
+    letter (`g p q y` included) has a five-row x-height ending on baseline row 5,
+    row 6 holds one-row descenders, and the zero is slashed. At 5x7 many letters
+    necessarily share their basic shapes with other small bitmap fonts; nothing
+    was copied from one;
+  - bytes outside 32..126 draw the `?` glyph; a literal newline restarts at the
+    original x and advances one line;
+  - `gfx_text_width`/`gfx_text_height` measure the inked box: the blank column
+    after a line's last glyph and the blank row under the last line are not
+    counted, so centred text is exactly centred; they and all coordinate
+    arithmetic saturate at the largest unsigned int instead of overflowing, and
+    every drawn pixel goes through the clipped `gfx_fill_rect`;
+  - `slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold SECONDS]` takes
+    TEXT before the options; a TEXT starting with `--` is refused unless `--`
+    precedes it, so a misplaced option is not drawn as text. It clears to
+    black, centers the text box, defaults to white and scale 1, and accepts scales
+    1..16. There is no wrapping, so oversized text is clipped.
+- **Why:** a bitmap font is a few hundred bytes of original data and reuses the
+  existing surface and clipping path; it needs no kernel text console, no library
+  and no file parser. The metric split gives lowercase letters a common baseline
+  and short descenders inside the 7-row cell. Centering gives a useful first text command
+  without inventing a terminal or layout engine. A 5x7 cell is the smallest size
+  that stays readable for the QMP screenshot checks.
+- **Evidence (2026-12-10):** `make slopgfx-test-run` PASS 71 checks in normal and
+  UBSan builds (font table invariants, descender bowls closing on the baseline,
+  `?` fallback, inked width/height for empty, multi-line and scaled text, exact
+  `I` pixels, advance/newline, right/bottom clipping, unknown-byte equality,
+  huge-scale saturation and no x/y wrap past the unsigned int maximum); `make
+  run-test-gfx` PASS 38 checks under KVM (12.12 s) and TCG (14.31 s against
+  120 s): `slopgfx text --hold 2` is refused, `slopgfx text -- --x` draws a 17x7
+  box, `slopgfx text "SLOP GFX" --scale 2 --color 00ff00 --hold 2` reports a 94x14
+  box centered at 593,393 and a QMP screenshot shows the S's blank first column
+  black, the S, G and X pixels green and the X's right edge on the box's last
+  column; `slopgfx mode` reports `text` after the hold and the VM powers off
+  cleanly. The PR #154 review fixes (descender baseline, inked metrics, argument
+  order, wrap tests) each have a test that failed before the fix.
+- **Consequences:** printable ASCII only, no Unicode, kerning, wrapping, justification,
+  anti-aliasing or alpha blending; `text` is centered on a black screen and its
+  scale is limited to 1..16 at the command line. A framebuffer terminal, a font
+  atlas/viewer and key input are later (G4).

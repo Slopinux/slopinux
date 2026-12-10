@@ -24,9 +24,9 @@ the exact maths basics and transcendental maths below 1 ulp in `float`, `double`
 QEMU and opens the Slopsh prompt on the serial console; `make run-vga` shows the
 kernel's VGA text console (`tty1`) in a QEMU window, and `make run-vga-login` puts a
 login on both consoles (D-123, D-124). `make run-gfx` goes further: it loads QEMU's
-`bochs-drm` module, exposes `/dev/fb0` and runs `slopgfx info/clear/image/demo` for
-colours, rectangles, lines and bounded P6 PPM images (D-125–D-127); fonts and a GUI are
-still ahead. slopinit mounts `/proc`,
+`bochs-drm` module, exposes `/dev/fb0` and runs `slopgfx info/clear/image/text/demo`
+for colours, rectangles, lines, bounded P6 PPM images and an original bitmap font
+(D-125–D-128); a key-driven viewer and a GUI are still ahead. slopinit mounts `/proc`,
 `/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
 `slopctl list/status/start/stop/restart/reload/enable/disable/poweroff/reboot` and a
 disk-backed journal queried with `sloplog [-u NAME] [-i IDENT] [-n N] [-f]`
@@ -69,8 +69,8 @@ make run-vga     # VGA shell image (tty1) in a QEMU window; serial keeps the ker
 make run-vga-login  # login on ttyS0 (terminal) and tty1 (VGA window)
 make run-test-vga   # headless dual-console test: /dev/vcs1, QMP keys, screenshot, poweroff
 make run-test-vga-shell  # headless run-vga test: the shell stays on tty1 across a VT switch
-make run-gfx        # framebuffer image: bochs-drm, /dev/fb0, slopgfx info/clear/image/demo
-make run-test-gfx   # headless: info, red fill, PPM fixture screenshot, poweroff
+make run-gfx        # framebuffer image: bochs-drm, /dev/fb0, slopgfx info/clear/image/text/demo
+make run-test-gfx   # headless: info, red fill, PPM fixture and text screenshots, poweroff
 make slopbox-test        # host tests for the slopbox commands
 make slopbox-guard-test  # unit test for the rm path guard
 make slopsh-test         # shell syntax, Slopbox integration, and PTY tests
