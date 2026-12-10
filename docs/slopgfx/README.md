@@ -12,6 +12,7 @@ QEMU sets the mode and scans the memory out; `fbcon` is put into `KD_GRAPHICS` w
 slopgfx info
 slopgfx mode
 slopgfx clear RRGGBB [--hold SECONDS]
+slopgfx image FILE.ppm [--hold SECONDS]
 slopgfx demo [--hold SECONDS]
 ```
 
@@ -20,7 +21,12 @@ slopgfx demo [--hold SECONDS]
 - `clear` fills the visible screen with a packed 24-bit RGB colour. `--hold` keeps
   the VT in graphics mode for the given seconds (bounded to 3600) before restoring
   `KD_TEXT`; without it the text console may repaint immediately after the command.
-- `demo` draws eight vertical colour bars and prints the resolution.
+- `image` reads a binary P6 PPM (comments and `maxval` 1..255 are accepted), centers
+  it on a black screen, clips at the edges and holds it for `--hold` seconds. There is
+  no scaling in this version. The parser is bounded to 16,777,216 pixels / 64 MiB and
+  rejects truncated, trailing or malformed data (D-127).
+- `demo` draws eight vertical colour bars, a white diagonal line and prints the
+  resolution.
 
 The first version supports 32 bpp truecolour only (QEMU's normal bochs-drm mode).
 Any other format is refused with `EOPNOTSUPP`. `slopgfx` must be root because the
@@ -38,16 +44,20 @@ three seconds, captures a PPM screenshot and verifies the pixels before powering
 ## Limits and next work
 
 - One full-screen framebuffer, no double buffering, no vsync, no DRM dumb buffers.
-- Only fills and rectangles; no image files, fonts, mouse or window manager yet.
+- Fills, rectangles, lines, P6 PPM images and RGB blits; no scaling, alpha, BMP, PNG,
+  fonts, mouse or window manager yet.
 - A process killed by SIGKILL while `KD_GRAPHICS` is active can leave the VT in
   graphics mode until a VT switch or `KD_TEXT`; SIGINT/SIGTERM restore `KD_TEXT` first.
-- PPM/BMP images, clipping/alpha, an original font and text are phase G2/G3.
+- BMP/PNG, font/text and a viewer that waits for keys are later.
 
 ## Tests
 
-- `make slopgfx-test-run` — host tests for colour parsing/packing and rectangle
-  clipping (16 checks).
-- `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`,
-  a red 1280x800 framebuffer screenshot through QMP, KD_TEXT mode check and clean poweroff (17 checks).
+- `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
+  lines, PPM decoding, blit clipping and 10,000 mutated seed inputs in normal and UBSan
+  builds (33 checks).
+- `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
+  1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, `mode text`
+  after both holds, a SIGINTed background hold that restores text, and a clean poweroff
+  (24 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

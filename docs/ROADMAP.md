@@ -549,7 +549,7 @@ Acceptance criteria:
 8. `make check` and `make run-tests` pass, including every earlier suite; the
    evidence is recorded in STATUS.md.
 
-## Display workstream (owner request 2026-12-10; D-123–D-126)
+## Display workstream (owner request 2026-12-10; D-123–D-127)
 
 This is not a numbered stage and does not change the order of Stages 7–11. It starts
 with text and grows into framebuffer graphics.
@@ -568,7 +568,7 @@ Phase T (text, **implemented 2026-12-10**):
    switch and a restart.
 5. Acceptance evidence is in STATUS.md; `0xB8000` is not written from userspace.
 
-Phase G (framebuffer graphics; **G0/G1a implemented 2026-12-10**):
+Phase G (framebuffer graphics; **G0/G1a and G2a implemented 2026-12-10**):
 
 1. **G0 spike (done):** `gfx-initramfs` stages QEMU's `bochs` DRM module with the D-071
    machinery, loads it and exposes `/dev/fb0` and `/dev/dri/card0`. A QMP `screendump`
@@ -576,9 +576,10 @@ Phase G (framebuffer graphics; **G0/G1a implemented 2026-12-10**):
 2. **G1 foundation (done as G1a):** `sloplibc` `mmap`/`munmap` and `ioctl_int` for the
    VT requests (D-125); `slopgfx` with 32 bpp XRGB packing, `info`, `clear`, `demo`,
    fills and clipped rectangles, and `KD_GRAPHICS`/`KD_TEXT` on the active VT (D-126).
-3. **G2 images and drawing (next):** PPM/P6 parsing and a bounded image path, lines and
-   bitmap blits, clipping/alpha, a viewer that holds the VT, and fuzz tests. BMP later;
-   PNG needs an original inflate and a separate decision (likely Rust).
+3. **G2 images and drawing (G2a done, D-127):** bounded P6 PPM parsing, centered RGB
+   blits, Bresenham lines, a 10,000-input host corpus and a QMP fixture screenshot.
+   Scaling/alpha, a key-driven viewer and BMP are later; PNG needs an original inflate
+   and a separate decision (likely Rust).
 4. **G3 text:** an original bitmap font and text rendering; a framebuffer terminal is
    optional and later.
 5. **G4 input/GUI:** keyboard raw mode, mouse/evdev, a compositor or desktop. Out of

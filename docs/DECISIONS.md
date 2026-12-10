@@ -127,6 +127,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-124 | `tty` unit key selects a terminal for `console = interactive` | [slopinit](slopinit/DECISIONS.md) |
 | D-125 | `ioctl_int` for virtual-terminal requests that take an integer | [sloplibc](sloplibc/DECISIONS.md) |
 | D-126 | slopgfx starts on fbdev, 32 bpp, with KD_GRAPHICS | [slopgfx](slopgfx/DECISIONS.md) |
+| D-127 | slopgfx G2: bounded P6 PPM images and line/blit primitives | [slopgfx](slopgfx/DECISIONS.md) |
 
 ---
 

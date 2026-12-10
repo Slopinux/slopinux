@@ -470,21 +470,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   address, the `proto=dhcp` default route, the nameserver and the same gateway, TCP
   and DNS checks, as root and as `sloptest`, and the `resolv.conf` owner checks.
 - `make slopgfx-test-run` (part of `make check`) — host tests for `slopgfx`'s colour
-  parser and packing (XRGB and 16-bit channels), full-surface fill and clipped
-  rectangles, including a huge rectangle that must not wrap (16 checks). The same
-  run also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL`
-  and `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
-  libc builds.
+  parser and packing (XRGB and 16-bit channels), full-surface fill, clipped
+  rectangles, Bresenham lines, P6 PPM decoding (comments, `maxval` scaling, truncation,
+  trailing bytes, pixel/file limits, non-P6), RGB blit clipping and 10,000 mutated seed buffers in normal and UBSan builds (33 checks). The same run also covers `sloplibc`'s
+  `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and `EBADF` paths) and
+  `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four libc builds.
 - `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
   target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
   (`scripts/tests/gfx-test.py`). The image loads the booting kernel's `bochs.ko` from
   the D-071 module set; the test checks `/dev/fb0` and `/dev/dri/card0`, runs
   `slopgfx info` (1280x800, 32 bpp, stride 5120), paints the screen red with
   `slopgfx clear ff0000 --hold 3` while the VT is in `KD_GRAPHICS`, captures a QMP
-  screendump and requires three sampled pixels to be red, then runs `slopgfx mode`
-  and requires `mode text`; a final background `clear --hold 30` interrupted by
-  SIGINT must restore text and report exit 130 before powering off. It passes 17 checks; KVM took 7.30 s
-  and TCG 11.33 s against the 120 s deadline (D-125, D-126). No window is needed.
+  screendump and requires three sampled pixels to be red; then it loads the centered
+  `/etc/slop/test.ppm` with `slopgfx image --hold 2`, captures a second screenshot and
+  checks its red, green and yellow pixels, runs `slopgfx mode` and requires `mode text`;
+  a final background `clear --hold 30` interrupted by SIGINT must restore text and
+  report exit 130 before powering off. It passes 24 checks; the local KVM/TCG timings
+  are recorded in STATUS.md (D-125–D-127). No window is needed.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
   image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
   started through its real target `make run-vga-login` with `QEMU_DISPLAY=none`, a QMP

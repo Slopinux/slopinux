@@ -90,9 +90,11 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   `FBIOGET_FSCREENINFO`, maps with `mmap`, packs colours from the driver's bitfields
   and writes pixels. Before drawing it puts `/dev/tty0` into `KDSETMODE KD_GRAPHICS`
   so `fbcon` does not repaint, and restores `KD_TEXT` on exit. `make run-test-gfx`
-  proves the path with QMP `screendump`. Only 32 bpp, fills and rectangles exist; PPM
-  images, fonts, DRM buffers and a GUI are later. `0xB8000` is still text memory, not
-  a graphics framebuffer.
+  proves the path with QMP `screendump`. G2a adds a bounded P6 PPM decoder
+  (16M pixels/64 MiB, comments, `maxval` scaling), centered RGB blits, Bresenham lines
+  and `slopgfx image FILE.ppm --hold N` (D-127). Scaling/alpha, BMP/PNG, fonts, DRM
+  buffers and a GUI are later. `0xB8000` is still text memory, not a graphics
+  framebuffer.
 
 ## 3. Kernel
 
@@ -408,7 +410,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make run-test-vga-shell` | Drive the `run-vga` image headlessly: commands on `tty1`, its terminal, a restart on `tty1` after a VT switch, poweroff | display (D-124) |
 | `make gfx-initramfs` / `make run-gfx` | Assemble/boot the framebuffer image: the booting kernel's `bochs` module, a serial shell and `slopgfx` | display (D-125, D-126) |
 | `make slopgfx` / `slopgfx-ubsan` / `slopgfx-test-run` | Build/audit the framebuffer tool and its UBSan build; run the host colour/fill/clip tests | display |
-| `make run-test-gfx` | Boot the framebuffer image headlessly: `/dev/fb0` + `/dev/dri/card0`, `slopgfx info`, red QMP screenshot and clean poweroff | display (D-126) |
+| `make run-test-gfx` | Boot the framebuffer image headlessly: `/dev/fb0` + `/dev/dri/card0`, `slopgfx info`, red screenshot, the centered PPM fixture's pixels and clean poweroff | display (D-126, D-127) |
 | `make run-login` / `run-test-login` | Boot the login image interactively / drive the serial login, logout, failure, lock, journal and `passwd` checks | 6 |
 | `make slopnet` / `slopnet-test` / `slopnet-parser-test` / `slopnet-unit` / `slopnet-fuzz` | Build/audit slopnet; run its host suite; build the UBSan trap netlink/DHCP parser test and run its hand-made cases or 12,000 generated inputs per parser (all run by `make check`) | 9 |
 | `make resolv-test` / `resolv-unit` / `resolv-fuzz` / `resolv-host-test` | Build/audit the UBSan trap test of sloplibc's resolver (`slopresolv.h`); run its DNS and API cases, 12,000 generated DNS replies, and the lookup/TCP connect suite against a scripted DNS server on loopback (all run by `make check`, D-074) | 9 |

@@ -28,4 +28,8 @@ void gfx_fill(struct gfx_surface *surface, unsigned int color);
 void gfx_fill_rect(struct gfx_surface *surface, unsigned int x, unsigned int y,
                    unsigned int width, unsigned int height, unsigned int color);
 
+/* Bresenham line from (x0,y0) to (x1,y1), clipped at the surface edges. */
+void gfx_line(struct gfx_surface *surface, int x0, int y0, int x1, int y1,
+              unsigned int color);
+
 #endif

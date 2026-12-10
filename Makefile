@@ -336,12 +336,17 @@ SLOPBOX_PS_RACE_TEST_OBJ := $(OBJ)/tests/slopbox/ps-race-test.o
 SLOPBOX_PS_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-ps-race-test
 
 # Display workstream (D-123): framebuffer tooling.
-SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o
+SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o \
+                $(OBJ)/slopgfx/image.o
 SLOPGFX       := $(BIN)/slopgfx
 SLOPGFX_AUDIT := $(BUILD)/.audit-slopgfx
 SLOPGFX_TEST  := $(BIN)/slopgfx-test
 SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o
 SLOPGFX_TEST_AUDIT := $(BUILD)/.audit-slopgfx-test
+SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
+                           $(OBJ)/ubsan/slopgfx/draw.o $(OBJ)/ubsan/slopgfx/image.o
+SLOPGFX_TEST_UBSAN := $(BIN)/slopgfx-test-ubsan
+SLOPGFX_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopgfx-test-ubsan
 SLOPGFX_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_OBJS))
 SLOPGFX_UBSAN := $(BIN)/slopgfx-ubsan
 SLOPGFX_UBSAN_AUDIT := $(BUILD)/.audit-slopgfx-ubsan
@@ -409,7 +414,8 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
                           $(SLOPLOGD_UBSAN_AUDIT) $(SLOPBOX_UBSAN_AUDIT) \
                           $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
                           $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
-                          $(PASSWD_TEST_UBSAN_AUDIT) $(SLOPGFX_UBSAN_AUDIT)
+                          $(PASSWD_TEST_UBSAN_AUDIT) $(SLOPGFX_UBSAN_AUDIT) \
+                          $(SLOPGFX_TEST_UBSAN_AUDIT)
 # D-083: the account tools that go into images must not contain the test builds'
 # fault hooks or identity options. Their audit step also runs
 # scripts/check-no-test-hooks.sh, so a build that would ship one fails;
@@ -575,6 +581,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopinit-test slopinit-selftest \
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
         slopgfx slopgfx-ubsan slopgfx-test slopgfx-test-run \
+        slopgfx-test-ubsan-run \
         slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
         slopcrypto-test slopcrypto-test-ubsan slopcrypto-test-run \
         slopuser slopuser-test slopuser-test-run getty login passwd \
@@ -1547,12 +1554,12 @@ slopgfx: $(SLOPGFX_AUDIT)
 slopgfx-ubsan: $(SLOPGFX_UBSAN_AUDIT)
 
 $(SLOPGFX_TEST): $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o \
-                 $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+                 $(OBJ)/slopgfx/image.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx-test.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o $(SLOPLIBC_START) \
-	    $(SLOPLIBC_LIB)
+	    $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/image.o \
+	    $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(SLOPGFX_TEST_AUDIT): $(SLOPGFX_TEST)
 	@$(BUILD_STEP) $(LOGS)/audit-slopgfx-test.log \
@@ -1564,6 +1571,20 @@ slopgfx-test: $(SLOPGFX_TEST_AUDIT)
 
 slopgfx-test-run: $(SLOPGFX_TEST_AUDIT)
 	@$(SLOPGFX_TEST)
+
+$(OBJ)/ubsan/tests/slopgfx/%.o: tests/slopgfx/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopgfx-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopgfx -c -o $@ $<
+
+$(SLOPGFX_TEST_UBSAN): $(SLOPGFX_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) \
+                       $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopgfx-test-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+slopgfx-test-ubsan-run: $(SLOPGFX_TEST_UBSAN_AUDIT)
+	@$(SLOPGFX_TEST_UBSAN)
 
 $(OBJ)/slopnet/%.o: slopnet/%.c
 	@mkdir -p $(dir $@)
@@ -2617,7 +2638,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
-       slopgfx-test-run \
+       slopgfx-test-run slopgfx-test-ubsan-run \
        slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
        slopnet-test slopnet-unit slopnet-fuzz resolv-unit resolv-fuzz resolv-host-test \
        config-fuzz journal-fuzz-run slopcrypto-test-run slopuser-test-run \
