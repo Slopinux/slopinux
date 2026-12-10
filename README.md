@@ -62,7 +62,7 @@ make check       # host tests (incl. debug allocator, UBSan traps, slopinit unit
 make slopinit-initramfs  # build/slopinit-initramfs.cpio with slopinit as /init
 make run         # boot to the Slopsh prompt in QEMU; quit with `slopctl poweroff` or Ctrl-A X
 make run-slopsh  # alias for make run
-make run-vga     # same image with the VGA text console in a QEMU window (serial still logs)
+make run-vga     # VGA shell image (tty1) in a QEMU window; serial keeps the kernel log
 make run-vga-login  # login on ttyS0 (terminal) and tty1 (VGA window)
 make run-test-vga   # headless dual-console test: /dev/vcs1, QMP keys, screenshot, poweroff
 make slopbox-test        # host tests for the slopbox commands

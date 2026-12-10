@@ -514,6 +514,9 @@ LOGIN_INITRAMFS      := $(BUILD)/login-initramfs.cpio
 ROOTFS_LOGIN         := $(BUILD)/rootfs-login
 LOGIN_CONFIG         := config/slop/services-login
 LOGIN_OVERLAY        := config/slop/login-overlay
+VGA_INITRAMFS        := $(BUILD)/vga-initramfs.cpio
+ROOTFS_VGA           := $(BUILD)/rootfs-vga
+VGA_CONFIG           := config/slop/services-vga
 VGA_LOGIN_INITRAMFS  := $(BUILD)/vga-login-initramfs.cpio
 ROOTFS_VGA_LOGIN     := $(BUILD)/rootfs-vga-login
 VGA_LOGIN_CONFIG     := config/slop/services-vga-login
@@ -563,7 +566,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
         slopinit-nolog-initramfs slopsh-initramfs login-initramfs login-initramfs-test \
-        vga-login-initramfs vga-login-initramfs-test \
+        vga-initramfs vga-login-initramfs vga-login-initramfs-test \
         slopinit-ubsan-initramfs login-ubsan-initramfs slopnet-initramfs \
         slopnet-dhcp-initramfs \
         slopinit-test-run sloplog-test \
@@ -2114,19 +2117,39 @@ $(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh
 # (or Ctrl-A X); a shell that exits is restarted by slopinit.
 run: $(RUN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(RUN_INITRAMFS)" \
-	    QEMU_NET="-nic user,model=virtio-net-pci" scripts/run-qemu.sh run
+	    QEMU_NET="-nic user,model=virtio-net-pci" \
+	    QEMU_DISPLAY= QEMU_QMP= APPEND_EXTRA= scripts/run-qemu.sh run
 
 # Boot the same image with a QEMU window for the VGA text console. The extra
 # console=tty0 makes the VGA terminal the primary console (/dev/console), so the
 # interactive shell runs there; the serial console keeps the kernel log. Builds on
 # the kernel's vgacon; no module or graphics code is needed.
-run-vga: $(RUN_INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(RUN_INITRAMFS)" \
-	    QEMU_NET="-nic user,model=virtio-net-pci" QEMU_DISPLAY="$(QEMU_DISPLAY)" \
-	    APPEND_EXTRA="console=tty0" scripts/run-qemu.sh run
+run-vga: $(VGA_INITRAMFS)
+	@case "$(QEMU_DISPLAY)" in \
+	    gtk|sdl) ;; \
+	    *) echo "run-vga: set QEMU_DISPLAY=gtk or QEMU_DISPLAY=sdl" >&2; exit 2 ;; \
+	esac
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(VGA_INITRAMFS)" \
+	    QEMU_DISPLAY="$(QEMU_DISPLAY)" QEMU_QMP= APPEND_EXTRA="console=tty0" \
+	    scripts/run-qemu.sh run
 
 # Login on both consoles: ttyS0 keeps the serial prompt, tty1 is shown in the QEMU
 # window. The kernel log goes to both because both console= devices are registered.
+# VGA shell image: logger plus Slopsh with an explicit tty1; no network or getty.
+# The explicit tty means run-vga no longer depends on /dev/tty0's foreground VT.
+vga-initramfs: $(VGA_INITRAMFS)
+
+$(VGA_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+                  $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+                  $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
+                  $(SLOPSH_SMOKE) $(SLOPINIT_SELFTEST_AUDIT) \
+                  $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
+                  scripts/mkcpio.py $(wildcard $(VGA_CONFIG)/available/*.conf) \
+                  $(wildcard $(VGA_CONFIG)/enabled/*.conf)
+	@$(BUILD_STEP) $(LOGS)/initramfs-vga.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(VGA_CONFIG) $@ $(ROOTFS_VGA)
+
 run-vga-login: $(VGA_LOGIN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(VGA_LOGIN_INITRAMFS)" \
 	    QEMU_DISPLAY="$(QEMU_DISPLAY)" \
@@ -2136,17 +2159,19 @@ run-slopsh: run
 
 run-login: $(LOGIN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
-	    INITRAMFS="$(LOGIN_INITRAMFS)" scripts/run-qemu.sh run
+	    INITRAMFS="$(LOGIN_INITRAMFS)" QEMU_DISPLAY= QEMU_QMP= APPEND_EXTRA= \
+	    scripts/run-qemu.sh run
 
 # The console-login image with the UBSan binaries. Its own target: run-login's recipe
 # sets INITRAMFS itself, so an inherited INITRAMFS cannot select this image (#101).
 run-login-ubsan: $(LOGIN_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
-	    INITRAMFS="$(LOGIN_UBSAN_INITRAMFS)" scripts/run-qemu.sh run
+	    INITRAMFS="$(LOGIN_UBSAN_INITRAMFS)" QEMU_DISPLAY= QEMU_QMP= APPEND_EXTRA= \
+	    scripts/run-qemu.sh run
 
 run-slophello: $(INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(INITRAMFS)" \
-	    scripts/run-qemu.sh run
+	    QEMU_DISPLAY= QEMU_QMP= APPEND_EXTRA= scripts/run-qemu.sh run
 
 run-test: $(INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(INITRAMFS)" TIMEOUT="$(TIMEOUT)" \

@@ -107,12 +107,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   the validator and the file check; `slopuser-test` covers `slopuser check` and refused
   writes of a damaged database.
 - Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
-  `slopinit-test-run` (155 checks on 2026-12-10) parses `type = notify` and
+  `slopinit-test-run` (162 checks on 2026-12-10) parses `type = notify` and
   `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
   `console = interactive` on notify, parses the display workstream's `tty` key
   (`tty1`/`tty63`/`ttyS0` valid; `tty0`, `tty64`, `ttyS4`, `ttyS00`, empty, duplicate
   and `tty` without `console = interactive` rejected; a changed tty is a definition
-  change, D-124), compares definitions field by field and exercises
+  change; two enabled interactive units with the same explicit tty are rejected while
+  a disabled duplicate or two different ttys are allowed, D-124), compares definitions
+  field by field and exercises
   the pure reconciliation plan: new/newly enabled → start, disabled/removed → stop,
   changed running → restart, unchanged → untouched, changed stopped → definition only,
   dependent cascades, and `RELOAD NAME` for unchanged/start/restart/disabled/unknown.
