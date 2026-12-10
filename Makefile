@@ -575,7 +575,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run analyze analyze-test mkcpio-test hostcaps-test decisions-check decisions-check-test \
+        malloc-debug malloc-debug-run analyze analyze-test mkcpio-test initramfs-deps-test hostcaps-test decisions-check decisions-check-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -2271,6 +2271,7 @@ gfx-initramfs: $(GFX_INITRAMFS)
 
 $(GFX_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                   $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+                  $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(SLOPSH_SMOKE) \
                   $(SLOPGFX_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
                   $(SLOPINIT_SERVICE_AUDIT) $(GPU_KMODS)/load-order \
                   scripts/make-slopinit-initramfs.sh scripts/mkcpio.py \
@@ -2565,6 +2566,11 @@ analyze-test:
 mkcpio-test:
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/mkcpio-test.py
 
+# Every $(BIN) initramfs must depend on each binary make-slopinit-initramfs.sh packs
+# (a dry run against an empty build directory; the gfx image once missed getty).
+initramfs-deps-test:
+	@$(PYTHON) scripts/tests/initramfs-deps-test.py "$(MAKE)"
+
 # The guard that keeps "refused without privilege" cases off a privileged host (#84).
 hostcaps-test:
 	@$(PYTHON) scripts/tests/hostcaps-test.py
@@ -2635,7 +2641,8 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 	    $(SLOPINIT_INITRAMFS) $(SLOPINIT) $(SLOPINIT_CONFIG)
 
 check: check-env rust-version-test kernel-module-test all toolchain-check slophello-test libc-test-run malloc-debug-run \
-       ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test hostcaps-test \
+       ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test \
+       hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
        slopgfx-test-run slopgfx-test-ubsan-run \
