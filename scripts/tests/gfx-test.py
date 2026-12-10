@@ -370,13 +370,17 @@ def run(make):
         console.type(b"slopgfx mode\n")
         check("the background slopgfx is in graphics mode",
               console.wait_for(b"slopgfx: mode graphics", 10))
-        console.type(b"slopbox kill -INT $!\n")
-        time.sleep(0.5)
+        # Issue #150: wait for the job to exit instead of sleeping a fixed time,
+        # so a slow runner cannot read the mode before SIGINT is handled, and
+        # check the status before the mode so no wait skips past the other's
+        # output. slopgfx restores KD_TEXT before it exits, so the mode is
+        # still "graphics" here if the restoration is missing.
+        console.type(b"slopbox kill -INT $!; wait $!; echo hold-status=$?\n")
+        check("the interrupted hold exits with status 130",
+              console.wait_for(b"hold-status=130", 10))
         console.type(b"slopgfx mode\n")
         check("SIGINT restores text mode before slopgfx exits",
               console.wait_for(b"slopgfx: mode text", 10))
-        check("the interrupted hold exits with status 130",
-              console.wait_for(b"Done(130)", 10))
 
         console.type(b"slopctl poweroff\n")
         check("slopctl poweroff powers the VM down",
