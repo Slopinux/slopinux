@@ -244,6 +244,12 @@ static void test_mounts_and_environment(void)
     check(stat("/dev/null", &st) == 0 && S_ISCHR(st.st_mode),
           "devtmpfs provides /dev/null");
     check(stat("/run", &st) == 0 && S_ISDIR(st.st_mode), "/run exists");
+    /* The tmpfs default is 1777; /run must not be world-writable (STATUS audit). */
+    check(stat("/run", &st) == 0 && (st.st_mode & 07777) == 0755 &&
+              st.st_uid == 0 && st.st_gid == 0,
+          "/run is root:root 0755, not world-writable");
+    check(stat("/tmp", &st) == 0 && (st.st_mode & 07777) == 01777,
+          "/tmp is sticky and world-writable (1777)");
     {
         int fd = open("/run/slop/selftest-probe", O_WRONLY | O_CREAT | O_TRUNC |
                                                     O_CLOEXEC, 0600);

@@ -218,7 +218,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `passwd`/lock/unlock failures on a scratch `/etc` under `build/`. The test build's
   `SLOPUSER_TEST_FAIL_WRITE=N` hook fails the Nth staged write with `ENOSPC` once,
   so the suite can check that a failed add or delete changes nothing and leaves no
-  file; the production binary must refuse a non-root caller with the exact diagnostic.
+  file; the production binary must refuse a non-root caller with the exact diagnostic,
+  and both test builds must refuse to run without `--root DIR` rather than read the
+  host's `/etc` (the `slopuser-test` and `passwd-test` suites check this).
   Since D-083 it also checks the 10 s lock wait limit (`SLOPUSER_TEST_LOCK_WAIT`),
   that `slopuser passwd` prompts before locking, the removal of stale temporary files
   (exact names, regular files only), SIGTERM deferred until a change is complete, and
@@ -696,8 +698,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   per-boot times, so set B has no PBKDF2 step numbers, and its two-boot totals are split
   by the shares measured in set D.
   `run-test-stage6-crash` was not on those branches. (Two Stage 8 PRs not on `main`
-  took 71-73 s in `run-test-spam-unit`; that suite's 60 s deadline must be re-derived
-  when they land.)
+  took 71-73 s in `run-test-spam-unit`; its deadline is now 180 s,
+  `SPAM_UNIT_TIMEOUT`.)
 - Measurements C, x86_64 **KVM** on GitHub's runners, 2026-12-06: the two CI runs of
   this change, runs 47644461746 (head `6391f76`, tested as the merge `f50dc6f` into `main` `e8c8dc4`) and 47646208347 (head `e7b6584`, the same tree with signed-off commits, tested as the merge `00ee8db`). Both jobs passed in both runs (`make check` printed
   `check: PASS`; `make run-tests` passed all twenty suites) with the deadlines exactly
