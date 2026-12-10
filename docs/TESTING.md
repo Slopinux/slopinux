@@ -472,9 +472,13 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopgfx-test-run` (part of `make check`) — host tests for `slopgfx`'s colour
   parser and packing (XRGB and 16-bit channels), full-surface fill, clipped
   rectangles, Bresenham lines, P6 PPM decoding (comments, `maxval` scaling, truncation,
-  trailing bytes, pixel/file limits, non-P6), RGB blit clipping and 10,000 mutated seed buffers in normal and UBSan builds (33 checks). The same run also covers `sloplibc`'s
-  `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and `EBADF` paths) and
-  `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four libc builds.
+  trailing bytes, pixel/file limits, non-P6), RGB blit clipping, the original 5x7 font
+  (table invariants, descender baseline, `?` fallback, inked metrics, exact pixels,
+  scale, newlines, clipping and no wrap past the unsigned int maximum) and 10,000
+  mutated seed buffers in normal and UBSan builds (71 checks). The same run
+  also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and
+  `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
+  libc builds.
 - `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
   target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
   (`scripts/tests/gfx-test.py`). The image loads the booting kernel's `bochs.ko` from
@@ -484,9 +488,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   screendump and requires three sampled pixels to be red; then it loads the centered
   `/etc/slop/test.ppm` with `slopgfx image --hold 2`, captures a second screenshot and
   checks its red, green and yellow pixels, runs `slopgfx mode` and requires `mode text`;
-  a final background `clear --hold 30` interrupted by SIGINT must restore text and
-  report exit 130 before powering off. It passes 24 checks; the local KVM/TCG timings
-  are recorded in STATUS.md (D-125–D-127). No window is needed.
+  it requires `slopgfx text --hold 2` to be refused and `slopgfx text -- --x` to draw a
+  17x7 box; then it draws `SLOP GFX` at scale 2 in green with `slopgfx text --hold 2`,
+  captures a third screenshot and checks the centered 94x14 box, its S/G/X glyph
+  pixels and the X's right edge on the box's last column; a
+  final background `clear --hold 30` interrupted by SIGINT must restore text and report
+  exit 130 before powering off. It passes 38 checks; the local KVM/TCG timings are
+  recorded in STATUS.md (D-125–D-128). No window is needed.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
   image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
   started through its real target `make run-vga-login` with `QEMU_DISPLAY=none`, a QMP

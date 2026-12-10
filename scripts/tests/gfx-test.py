@@ -37,6 +37,7 @@ QMP_DIR = Path(tempfile.mkdtemp(prefix="slop-gfx-qmp-"))
 QMP_SOCKET = QMP_DIR / "qmp.sock"
 SCREENSHOT = OUT / "logs" / f"gfx-console-{STAMP}.ppm"
 IMAGE_SCREENSHOT = OUT / "logs" / f"gfx-image-{STAMP}.ppm"
+TEXT_SCREENSHOT = OUT / "logs" / f"gfx-text-{STAMP}.ppm"
 
 LABEL = os.environ.get("LABEL", "framebuffer and slopgfx (make run-gfx)")
 PROMPT = b"slopsh$ "
@@ -304,6 +305,64 @@ def run(make):
         check("the VT is back in text mode after slopgfx image",
               console.wait_for(b"slopgfx: mode text", 10))
 
+        # PR #154 review: an option in TEXT's place was drawn as the text.
+        console.type(b"slopgfx text --hold 2\n")
+        check("slopgfx text refuses an option where TEXT belongs",
+              console.wait_for(b"TEXT must come before the options", 10))
+        check("the refused slopgfx text returns to the prompt",
+              console.wait_for(PROMPT, 10))
+        console.type(b"slopgfx text -- --x\n")
+        check("slopgfx text draws text that starts with -- after --",
+              console.wait_for(b"slopgfx: text 17x7 at ", 10))
+        check("slopgfx text without a hold returns to the prompt",
+              console.wait_for(PROMPT, 10))
+
+        console.type(b'slopgfx text "SLOP GFX" --scale 2 --color 00ff00 '
+                     b'--hold 2\n')
+        check("slopgfx text draws the string",
+              console.wait_for(b"slopgfx: text ", 10) and
+              console.wait_for(b"\n", 1))
+        text_result = re.search(
+            rb"slopgfx: text (\d+)x(\d+) at (\d+),(\d+)",
+            console.output[console.seen - 200:])
+        text_ok = text_result is not None
+        text_width, text_height, text_x, text_y = (
+            tuple(int(value) for value in text_result.groups())
+            if text_ok else (0, 0, 0, 0))
+        # The box is the inked area: 7 advances of 12 plus one 10-pixel glyph
+        # wide, one 14-pixel glyph high (no trailing gap column or blank row).
+        check("slopgfx text reports a 94x14 box centered on the screen",
+              text_ok and (text_width, text_height) == (94, 14) and
+              text_x == (screen_width - text_width) // 2 and
+              text_y == (screen_height - text_height) // 2)
+        time.sleep(0.5)
+        qmp.screendump(TEXT_SCREENSHOT)
+        time.sleep(0.3)
+        check("the text screenshot is a valid PPM",
+              ppm_pixels(TEXT_SCREENSHOT)[0])
+        # Scale 2: the S row is .####, so its first lit pixel is at x+2.
+        check("the text glyph's blank first column stays black",
+              ppm_pixel(TEXT_SCREENSHOT, text_x, text_y) == (0, 0, 0))
+        check("slopgfx text draws the S in green",
+              ppm_pixel(TEXT_SCREENSHOT, text_x + 2, text_y) == (0, 0xff, 0))
+        # G is the sixth cell: 5 * 6 * 2 = 60 pixels after the text origin.
+        check("slopgfx text places the G one cell later",
+              ppm_pixel(TEXT_SCREENSHOT, text_x + 5 * 12 + 2, text_y) ==
+              (0, 0xff, 0))
+        check("slopgfx text places the X in the last cell",
+              ppm_pixel(TEXT_SCREENSHOT, text_x + 7 * 12, text_y) ==
+              (0, 0xff, 0))
+        check("the X's right edge is the last column of the text box",
+              ppm_pixel(TEXT_SCREENSHOT, text_x + text_width - 1, text_y) ==
+              (0, 0xff, 0) and
+              ppm_pixel(TEXT_SCREENSHOT, text_x + text_width, text_y) ==
+              (0, 0, 0))
+        check("slopgfx text restores the text console",
+              console.wait_for(PROMPT, 10))
+        console.type(b"slopgfx mode\n")
+        check("the VT is back in text mode after slopgfx text",
+              console.wait_for(b"slopgfx: mode text", 10))
+
         # PR #148 review: the SIGINT/SIGTERM restoration must have a regression test.
         console.type(b"slopgfx clear 00ff00 --hold 30 &\n")
         check("the background slopgfx starts holding the screen",
@@ -383,11 +442,13 @@ def main():
         f"timeout: {TIMEOUT:g}s\n"
         + timing +
         "checks: /dev/fb0 and /dev/dri/card0 exist, slopgfx info, red framebuffer "
-        "screenshot, PPM image fixture and its pixels, clean poweroff\n"
+        "screenshot, PPM image fixture and its pixels, centered text screenshot "
+        "and its glyph pixels, clean poweroff\n"
         f"result: {'PASS' if result == 0 else 'FAIL'}\n"
         f"log: {LOG}\n"
         f"screenshot: {SCREENSHOT}\n"
-        f"image screenshot: {IMAGE_SCREENSHOT}\n")
+        f"image screenshot: {IMAGE_SCREENSHOT}\n"
+        f"text screenshot: {TEXT_SCREENSHOT}\n")
     print(timing, end="")
     if result == 0:
         print(f"QEMU boot (framebuffer): PASS ({checks} checks); report: {REPORT}")

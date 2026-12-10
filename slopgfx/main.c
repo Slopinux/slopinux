@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "fb.h"
+#include "font.h"
 #include "gfx.h"
 #include "image.h"
 
@@ -25,6 +26,8 @@ static void usage(void)
                 "       slopgfx mode\n"
                 "       slopgfx clear RRGGBB [--hold SECONDS]\n"
                 "       slopgfx image FILE.ppm [--hold SECONDS]\n"
+                "       slopgfx text [--] TEXT [--color RRGGBB] [--scale N] "
+                "[--hold SECONDS]\n"
                 "       slopgfx demo [--hold SECONDS]\n",
                 stderr);
 }
@@ -236,6 +239,84 @@ static int parse_seconds(const char *text, unsigned int *seconds)
     return 0;
 }
 
+static int command_text(int argc, char **argv)
+{
+    const struct gfx_font *font = &gfx_font_5x7;
+    struct fbdev fb;
+    const char *text;
+    unsigned int rgb = 0xffffff;
+    unsigned int scale = 1;
+    unsigned int hold = 0;
+    unsigned int width;
+    unsigned int height;
+    unsigned int x;
+    unsigned int y;
+    int tty = -1;
+    int interrupted;
+    int i = 2;
+
+    /* TEXT comes first; "--" before it allows text that starts with "--". */
+    if (argc > 2 && strcmp(argv[2], "--") == 0)
+        i = 3;
+    if (argc <= i) {
+        usage();
+        return 2;
+    }
+    if (i == 2 && strncmp(argv[2], "--", 2) == 0) {
+        (void)fprintf(stderr, "slopgfx: text: TEXT must come before the options "
+                              "(use -- before text that starts with --)\n");
+        return 2;
+    }
+    text = argv[i];
+    for (i++; i < argc; i++) {
+        if (strcmp(argv[i], "--hold") == 0 && i + 1 < argc) {
+            if (parse_seconds(argv[++i], &hold) != 0) {
+                usage();
+                return 2;
+            }
+        } else if (strcmp(argv[i], "--color") == 0 && i + 1 < argc) {
+            if (gfx_parse_color(argv[++i], &rgb) != 0) {
+                (void)fprintf(stderr,
+                              "slopgfx: colour must be six hexadecimal digits\n");
+                return 2;
+            }
+        } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+            if (parse_seconds(argv[++i], &scale) != 0 || scale == 0 ||
+                scale > 16) {
+                (void)fprintf(stderr, "slopgfx: scale must be 1..16\n");
+                return 2;
+            }
+        } else {
+            usage();
+            return 2;
+        }
+    }
+
+    width = gfx_text_width(font, text, scale);
+    height = gfx_text_height(font, text, scale);
+    if (open_fb(&fb) != 0)
+        return 1;
+    block_hold_signals();
+    if (vt_acquire(&tty) != 0) {
+        (void)fprintf(stderr, "slopgfx: /dev/tty0: %s\n", strerror(errno));
+        fbdev_close(&fb);
+        unblock_hold_signals();
+        return 1;
+    }
+    x = fb.surface.width > width ? (fb.surface.width - width) / 2 : 0;
+    y = fb.surface.height > height ? (fb.surface.height - height) / 2 : 0;
+    gfx_fill(&fb.surface, gfx_pack(&fb.surface, 0x000000));
+    gfx_draw_text(&fb.surface, font, text, x, y, gfx_pack(&fb.surface, rgb),
+                  scale);
+    (void)printf("slopgfx: text %ux%u at %u,%u\n", width, height, x, y);
+    (void)fflush(stdout);
+    interrupted = hold > 0 ? hold_seconds(hold) : 0;
+    vt_release(tty);
+    fbdev_close(&fb);
+    unblock_hold_signals();
+    return interrupted > 0 ? 128 + interrupted : 0;
+}
+
 static int command_image(int argc, char **argv)
 {
     struct gfx_image image;
@@ -350,6 +431,8 @@ int main(int argc, char **argv)
         return command_clear(argc, argv);
     if (strcmp(argv[1], "image") == 0)
         return command_image(argc, argv);
+    if (strcmp(argv[1], "text") == 0)
+        return command_text(argc, argv);
     if (strcmp(argv[1], "demo") == 0)
         return command_demo(argc, argv);
     usage();

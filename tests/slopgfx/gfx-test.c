@@ -1,10 +1,11 @@
-/* Host tests for the slopgfx colour packing, drawing, PPM decoding and clipping. */
+/* Host tests for slopgfx colour packing, drawing, PPM decoding, fonts and clipping. */
 
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "font.h"
 #include "gfx.h"
 #include "image.h"
 
@@ -204,6 +205,200 @@ static void test_blit(void)
     gfx_image_free(&image);
 }
 
+static void make_surface(struct gfx_surface *surface, unsigned int *pixels,
+                         unsigned int width, unsigned int height)
+{
+    size_t count = (size_t)width * height;
+    size_t i;
+
+    for (i = 0; i < count; i++)
+        pixels[i] = 0xdeadbeef;
+    surface->pixels = (unsigned char *)pixels;
+    surface->width = width;
+    surface->height = height;
+    surface->stride = width * 4;
+    surface->bits_per_pixel = 32;
+    surface->red.offset = 16;
+    surface->red.length = 8;
+    surface->green.offset = 8;
+    surface->green.length = 8;
+    surface->blue.offset = 0;
+    surface->blue.length = 8;
+}
+
+static void test_font(void)
+{
+    const struct gfx_font *font = &gfx_font_5x7;
+    unsigned int pixels[16 * 16];
+    struct gfx_surface surface;
+    const unsigned char *glyph;
+    unsigned int c;
+    int all_ink = 1;
+    int all_five = 1;
+    int all_white = 1;
+    int untouched = 1;
+    unsigned int i;
+
+    check(font->glyph_width == 5 && font->glyph_height == 7 &&
+              font->advance == 6 && font->line_height == 8 &&
+              font->first == 32 && font->count == 95,
+          "the font covers printable ASCII in a 5x7/6x8 cell");
+    check(gfx_font_glyph(font, 'A') == font->rows + ('A' - 32) * 7,
+          "a glyph is addressed by its ASCII code");
+    check(gfx_font_glyph(font, 0x00) == gfx_font_glyph(font, '?') &&
+              gfx_font_glyph(font, 0xff) == gfx_font_glyph(font, '?'),
+          "bytes outside printable ASCII fall back to ?");
+    check(gfx_font_glyph(font, 'A')[0] == 0x0e &&
+              gfx_font_glyph(font, 'A')[1] == 0x11,
+          "the A glyph has the expected rows");
+    check(gfx_font_glyph(NULL, 'A') == NULL, "a null font has no glyphs");
+
+    for (c = font->first; c < font->first + font->count; c++) {
+        unsigned int row;
+        int ink = 0;
+
+        glyph = gfx_font_glyph(font, (unsigned char)c);
+        if (glyph == NULL) {
+            all_ink = 0;
+            continue;
+        }
+        for (row = 0; row < font->glyph_height; row++) {
+            if ((glyph[row] & 0x1fU) != 0)
+                ink = 1;
+            if ((glyph[row] & ~0x1fU) != 0)
+                all_five = 0;
+        }
+        if (c != ' ' && !ink)
+            all_ink = 0;
+    }
+    check(all_ink, "every non-space glyph has ink");
+    {
+        /* PR #154 review: g, p, q and y sat one row above the baseline. Each
+         * lowercase bowl must keep its sides through row 4 and close on row 5,
+         * like o, with the descender only on row 6. */
+        static const char bowls[] = "opqgy";
+        const unsigned char *o = gfx_font_glyph(font, 'o');
+        int on_baseline = 1;
+
+        for (i = 1; bowls[i] != '\0'; i++) {
+            glyph = gfx_font_glyph(font, (unsigned char)bowls[i]);
+            if ((glyph[4] & 0x11U) != 0x11U || glyph[5] == 0 || glyph[6] == 0)
+                on_baseline = 0;
+        }
+        check(on_baseline && o[5] != 0 && o[6] == 0,
+              "descender letters close their bowls on the baseline row");
+    }
+    check(all_five, "glyph rows use only the five columns");
+
+    check(gfx_text_width(font, "", 1) == 0, "empty text has zero width");
+    check(gfx_text_width(font, "ABC", 1) == 17,
+          "three glyphs are 17 pixels wide without the trailing gap");
+    check(gfx_text_width(font, "AB\nC", 1) == 11,
+          "width measures the longest line");
+    check(gfx_text_width(font, "AB\n", 1) == 11,
+          "a trailing newline does not widen the box");
+    check(gfx_text_width(font, "A", 2) == 10, "scale doubles the width");
+    check(gfx_text_width(font, "A", 0) == 0, "scale 0 has no width");
+    check(gfx_text_width(font, "A", 0xffffffffU) == 0xffffffffU,
+          "a huge width saturates at the unsigned int maximum");
+    check(gfx_text_height(font, "", 1) == 7,
+          "empty text is one glyph high");
+    check(gfx_text_height(font, "A\nB", 1) == 15,
+          "a newline adds a line without the trailing blank row");
+    check(gfx_text_height(font, "A", 2) == 14, "scale doubles the height");
+    check(gfx_text_height(font, "A", 0) == 0, "scale 0 has no height");
+    check(gfx_text_height(font, "A", 0xffffffffU) == 0xffffffffU,
+          "a huge height saturates at the unsigned int maximum");
+    check(gfx_text_height(font, "A\nB\nC", 0xffffffffU) == 0xffffffffU,
+          "a saturated height stays saturated");
+
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "I", 0, 0, 0xffffffff, 1);
+    check(pixels[0] == 0xffffffff && pixels[4] == 0xffffffff,
+          "I draws its top bar");
+    check(pixels[16] == 0xdeadbeef && pixels[16 + 1] == 0xdeadbeef &&
+              pixels[16 + 2] == 0xffffffff,
+          "I draws its centred stem");
+    check(pixels[5 * 16] == 0xffffffff && pixels[5 * 16 + 4] == 0xffffffff,
+          "I draws its bottom bar");
+    check(pixels[6 * 16] == 0xdeadbeef, "the cell's last row stays blank");
+    check(pixels[7 * 16] == 0xdeadbeef, "a single line advances 8 pixels");
+
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "II", 0, 0, 0xffffffff, 1);
+    check(pixels[6] == 0xffffffff,
+          "the second glyph starts one advance later");
+
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "I", 0, 0, 0xffffffff, 2);
+    check(pixels[0] == 0xffffffff && pixels[1] == 0xffffffff &&
+              pixels[16] == 0xffffffff && pixels[17] == 0xffffffff,
+          "scale 2 draws a 2x2 pixel block");
+    check(pixels[2 * 16] == 0xdeadbeef && pixels[2 * 16 + 4] == 0xffffffff,
+          "scale 2 maps the stem to columns 4 and 5");
+    check(pixels[10] == 0xdeadbeef,
+          "scale 2 does not draw past the glyph width");
+
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "I\nI", 0, 0, 0xffffffff, 1);
+    check(pixels[8 * 16] == 0xffffffff && pixels[7 * 16] == 0xdeadbeef,
+          "a newline starts the next glyph one line lower");
+
+    make_surface(&surface, pixels, 4, 4);
+    gfx_draw_text(&surface, font, "I", 3, 0, 0xffffffff, 1);
+    check(pixels[3] == 0xffffffff && pixels[0] == 0xdeadbeef &&
+              pixels[2] == 0xdeadbeef,
+          "text is clipped at the right edge");
+    make_surface(&surface, pixels, 4, 4);
+    gfx_draw_text(&surface, font, "I", 0, 3, 0xffffffff, 1);
+    check(pixels[12] == 0xffffffff && pixels[13] == 0xffffffff &&
+              pixels[14] == 0xffffffff && pixels[15] == 0xffffffff &&
+              pixels[8] == 0xdeadbeef,
+          "text is clipped at the bottom edge");
+
+    {
+        unsigned int fallback_pixels[16 * 16];
+        struct gfx_surface fallback;
+
+        make_surface(&surface, pixels, 16, 16);
+        make_surface(&fallback, fallback_pixels, 16, 16);
+        gfx_draw_text(&surface, font, "\xff", 0, 0, 0xffffffff, 1);
+        gfx_draw_text(&fallback, font, "?", 0, 0, 0xffffffff, 1);
+        check(memcmp(pixels, fallback_pixels, sizeof pixels) == 0,
+              "an unknown byte draws the ? glyph");
+    }
+
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "I\nB", 0, 0, 0xffffffff, 0xffffffffU);
+    for (i = 0; i < 16 * 16; i++) {
+        if (pixels[i] != 0xffffffff)
+            all_white = 0;
+    }
+    check(all_white, "a huge scale clips instead of overflowing");
+
+    /* PR #154 review: the test above cannot see a wrapped glyph position.
+     * The second I starts past UINT_MAX; without saturation it would wrap to
+     * x = 0 and draw its stem on pixel 2. */
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "II", 0xfffffffaU, 0, 0xffffffff, 1);
+    for (i = 0; i < 16 * 16; i++) {
+        if (pixels[i] != 0xdeadbeef)
+            untouched = 0;
+    }
+    check(untouched, "a glyph advanced past UINT_MAX does not wrap to x = 0");
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "I\nI", 0, 0xfffffffaU, 0xffffffff, 1);
+    untouched = 1;
+    for (i = 0; i < 16 * 16; i++) {
+        if (pixels[i] != 0xdeadbeef)
+            untouched = 0;
+    }
+    check(untouched, "a line moved past UINT_MAX does not wrap to y = 0");
+    gfx_draw_glyph(NULL, NULL, 'A', 0, 0, 0, 0);
+    gfx_draw_text(NULL, NULL, NULL, 0, 0, 0, 0);
+    check(1, "glyph and text drawing tolerate null arguments");
+}
+
 static unsigned int fuzz_next(unsigned int *state)
 {
     *state ^= *state << 13;
@@ -269,6 +464,7 @@ int main(void)
     test_colors_and_fill();
     test_ppm();
     test_blit();
+    test_font();
     test_fuzz();
 
     if (failures != 0) {
