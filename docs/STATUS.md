@@ -2,6 +2,11 @@
 
 Last updated: 2026-12-10. Only verified facts go here (see AGENTS.md §5).
 
+**`/run` mode (STATUS audit, 2026-12-10).** slopinit mounted `/run` as tmpfs without
+`mode=`, so it was the tmpfs default 1777 (world-writable); it now passes `mode=0755`.
+The slopinit self-test checks `/run` is root:root 0755 and `/tmp` is 1777: the `/run`
+check failed in `make run-test-slopinit` before the fix and passes after it.
+
 **slopgfx hold on a failing clock (issue #151, 2026-12-10).** The `--hold` wait moved
 to `slopgfx/hold.c` (`gfx_hold_wait`, clock passed in). If `CLOCK_MONOTONIC` cannot
 be read at the start, the hold sleeps for the given seconds with the signals still
@@ -1858,10 +1863,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   `/tmp`), any user can supply the file once its target is gone. Documented in
   `slopresolv.h` (D-086); a full-path check (an `openat` walk) is the recorded option
   if a deployment needs it.
-- Found while resolving #93, #95 and #96, not fixed there: `slopinit` mounts `/run`
-  as tmpfs without `mode=`, so it is presumably the kernel default 1777 (sticky,
-  world-writable) rather than 0755 (read from `slopinit/main.c`, not checked on a
-  booted guest; D-086). `db_write_atomic` in `slopuser/db.c` ignores a failure to
+- Found while resolving #93, #95 and #96, not fixed there: `db_write_atomic` in `slopuser/db.c` ignores a failure to
   open or `fsync` the directory after its rename, where `slopnet` now reports one
   (D-086). The test builds `passwd-test` and `slopuser-test` default to `/etc`
   without `--root`; every test line passes `--root`, so this matters only if a future
