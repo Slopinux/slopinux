@@ -7,6 +7,12 @@ Last updated: 2026-12-10. Only verified facts go here (see AGENTS.md §5).
 The slopinit self-test checks `/run` is root:root 0755 and `/tmp` is 1777: the `/run`
 check failed in `make run-test-slopinit` before the fix and passes after it.
 
+**Test builds require `--root` (STATUS audit, 2026-12-10).** `passwd-test` and
+`slopuser-test` fell back to the real `/etc` when `--root` was missing; they now exit 2
+with "the test build requires --root DIR". The new checks in `slopuser-test-run` and
+`passwd-test-run` failed before the fix (both read the host's `/etc/passwd`) and pass
+after it, in the normal and UBSan builds.
+
 **slopgfx hold on a failing clock (issue #151, 2026-12-10).** The `--hold` wait moved
 to `slopgfx/hold.c` (`gfx_hold_wait`, clock passed in). If `CLOCK_MONOTONIC` cannot
 be read at the start, the hold sleeps for the given seconds with the signals still
@@ -1865,9 +1871,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   if a deployment needs it.
 - Found while resolving #93, #95 and #96, not fixed there: `db_write_atomic` in `slopuser/db.c` ignores a failure to
   open or `fsync` the directory after its rename, where `slopnet` now reports one
-  (D-086). The test builds `passwd-test` and `slopuser-test` default to `/etc`
-  without `--root`; every test line passes `--root`, so this matters only if a future
-  one forgets it while running as root (D-087).
+  (D-086).
 - `make check` as root is for the throwaway CI container only (D-087): never run it
   as root on a developer host (AGENTS.md §7).
 - The `slopnet dhcp` QEMU test runs against QEMU's built-in DHCP server only; renewal,

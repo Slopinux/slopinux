@@ -218,7 +218,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `passwd`/lock/unlock failures on a scratch `/etc` under `build/`. The test build's
   `SLOPUSER_TEST_FAIL_WRITE=N` hook fails the Nth staged write with `ENOSPC` once,
   so the suite can check that a failed add or delete changes nothing and leaves no
-  file; the production binary must refuse a non-root caller with the exact diagnostic.
+  file; the production binary must refuse a non-root caller with the exact diagnostic,
+  and both test builds must refuse to run without `--root DIR` rather than read the
+  host's `/etc` (the `slopuser-test` and `passwd-test` suites check this).
   Since D-083 it also checks the 10 s lock wait limit (`SLOPUSER_TEST_LOCK_WAIT`),
   that `slopuser passwd` prompts before locking, the removal of stale temporary files
   (exact names, regular files only), SIGTERM deferred until a change is complete, and
