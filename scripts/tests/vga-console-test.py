@@ -12,10 +12,12 @@ import json
 import os
 import re
 import select
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,7 +35,9 @@ OUT = Path(os.environ.get("CONSOLE_TEST_OUT") or BUILD)
 STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}"
 REPORT = OUT / "reports" / f"vga-console-{STAMP}.txt"
 LOG = OUT / "logs" / f"vga-console-{STAMP}.log"
-QMP_SOCKET = OUT / "logs" / f"vga-qmp-{STAMP}.sock"
+# A short private directory avoids the 108-byte AF_UNIX limit and spaces in BUILD.
+QMP_DIR = Path(tempfile.mkdtemp(prefix="slop-vga-qmp-"))
+QMP_SOCKET = QMP_DIR / "qmp.sock"
 SCREENSHOT = OUT / "logs" / f"vga-console-{STAMP}.ppm"
 
 LABEL = os.environ.get("LABEL", "VGA text console (make run-vga-login)")
@@ -151,7 +155,7 @@ class QMP:
         return response
 
     def send_key(self, text):
-        keys = {" ": "spc", "-": "minus", "\n": "ret"}
+        keys = {" ": "spc", "-": "minus", "\n": "ret", "\\": "backslash"}
         for character in text:
             qcode = keys.get(character, character)
             self.command("send-key",
@@ -301,7 +305,10 @@ def run(make):
         check("tty1 runs commands as alice",
               after_id is not None and b"uid=1000(alice)" in after_id)
 
-        qmp.send_key("slopbox echo vgaok\n")
+        # The command line contains the backslash form "vga\ok"; only a shell that
+        # actually runs it can put the contiguous "vgaok" on the screen. The old
+        # "vgaok" check was also satisfied by the echoed command line (PR #147 review).
+        qmp.send_key("slopbox echo vga\\ok\n")
         time.sleep(1.0)
         after_echo = read_vcs(console)
         check("a command typed on tty1 prints its output there",
@@ -341,6 +348,7 @@ def run(make):
             QMP_SOCKET.unlink()
         except FileNotFoundError:
             pass
+        shutil.rmtree(QMP_DIR, ignore_errors=True)
     return 0 if failures == 0 else 1
 
 

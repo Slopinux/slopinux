@@ -549,7 +549,7 @@ Acceptance criteria:
 8. `make check` and `make run-tests` pass, including every earlier suite; the
    evidence is recorded in STATUS.md.
 
-## Display workstream (owner request 2026-12-10; D-123–D-126)
+## Display workstream (owner request 2026-12-10; D-123–D-127)
 
 This is not a numbered stage and does not change the order of Stages 7–11. It starts
 with text and grows into framebuffer graphics.
@@ -557,8 +557,10 @@ with text and grows into framebuffer graphics.
 Phase T (text, **implemented 2026-12-10**):
 
 1. `slopinit` accepts `tty = ttyN|ttySN` on `console = interactive` units.
-2. `make run-vga` shows the kernel's VGA text console in a QEMU GTK/SDL window; the
-   serial console stays in the terminal.
+2. `make run-vga` boots a dedicated `vga-initramfs` (logger plus Slopsh on an explicit
+   `tty1`, no network) and shows the kernel's VGA text console in a QEMU GTK/SDL
+   window; the serial console keeps the kernel log. An empty or `none` display is
+   rejected.
 3. `make run-vga-login` runs one getty on `ttyS0` and one on `tty1`.
 4. `make run-test-vga` proves the VGA prompt, a real login on `tty1`, a command's output
    in `/dev/vcs1`, a screenshot and a clean poweroff without a window.

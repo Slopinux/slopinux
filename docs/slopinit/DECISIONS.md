@@ -266,17 +266,22 @@ decision file; the rules and the index of all decisions are in
   together with `console = interactive`; the child opens `/dev/<tty>` instead of the
   active console. Without the key the old active-console behaviour is unchanged.
   `tty0` is rejected because it follows the current VT; a leading zero is rejected
-  because the device name would not exist. The field is part of
-  `service_definition_equal`, so a reload restarts a unit whose terminal changed.
+  because the device name would not exist. Two enabled interactive units with the same
+  explicit `tty` are rejected after loading (the later one fails); a unit without
+  `tty` still follows the active console, which cannot be compared at load time. The
+  field is part of `service_definition_equal`, so a reload restarts a unit whose
+  terminal changed.
 - **Why:** PID 1 already creates the child session and owns the controlling-terminal
   setup (D-025). Keeping it there leaves `getty`/`login` unchanged and gives every
   interactive unit the same semantics; letting `getty` open the tty would move a
   security-relevant operation into a program that currently only formats a prompt.
   Explicit terminals also avoid depending on the order of `console=` on the kernel
   command line.
-- **Evidence (2026-12-10):** `slopinit-test` PASS, 155 checks, including valid
+- **Evidence (2026-12-10):** `slopinit-test` PASS, 162 checks, including valid
   `tty1`/`tty63`/`ttyS0`, rejected `tty0`/`tty64`/`ttyS4`/`ttyS00`/empty/duplicate,
-  `tty` without `console = interactive`, and definition equality for a changed terminal.
+  `tty` without `console = interactive`, two enabled units with the same explicit tty,
+  a disabled duplicate and two different ttys, and definition equality for a changed
+  terminal.
   `run-test-vga` runs a `ttyS0` getty and a `tty1` getty in the same boot, logs in on
   both, and types a command on the VGA console; its 11 checks pass under KVM.
 - **Consequences:** `ttyS4` and higher serial ports are not accepted until a machine
