@@ -170,10 +170,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   is skipped where no such device exists, and always as root (`SKIP: … (running as
   root)`), because root's access checks succeed on every device.
 - `make console-image-test` (part of `make check`, no boot) — runs `run-test-login`,
-  `run-test-login-ubsan`, `run-test-slopsh` and `run-test-vga` through their real make
+  `run-test-login-ubsan`, `run-test-slopsh`, `run-test-vga` and `run-test-vga-shell`
+  through their real make
   targets and harnesses with a fake `qemu-system-x86_64` that records its arguments:
   QEMU must get each suite's own image as `-initrd` (the UBSan login suite the UBSan
-  image, which must differ from the normal one; the VGA suite the dual-console image),
+  image, which must differ from the normal one; the VGA suites the dual-console and
+  the VGA shell image),
   and each report must record that image as booted and pass the harness's own
   booted-image check. Added after the PR #101 review found
   that `run-test-login-ubsan` had always booted the normal image; it fails against the
@@ -479,9 +481,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   the D-071 module set; the test checks `/dev/fb0` and `/dev/dri/card0`, runs
   `slopgfx info` (1280x800, 32 bpp, stride 5120), paints the screen red with
   `slopgfx clear ff0000 --hold 3` while the VT is in `KD_GRAPHICS`, captures a QMP
-  screendump and requires three sampled pixels to be red, then waits for `KD_TEXT`
-  restoration and powers off. It passes 12 checks; KVM took 5.99 s and TCG 10.42 s
-  against the 120 s deadline (D-125, D-126). No window is needed.
+  screendump and requires three sampled pixels to be red, then runs `slopgfx mode`
+  and requires `mode text` before powering off. It passes 13 checks; KVM took 6.44 s
+  and TCG 10.42 s against the 120 s deadline (D-125, D-126). No window is needed.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
   image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
   started through its real target `make run-vga-login` with `QEMU_DISPLAY=none`, a QMP
@@ -493,6 +495,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   through `/dev/vcs1`, powers off on serial and requires QEMU exit 0 with no kernel
   panic. It needs no window. The first KVM run on 2026-12-10 took 13.37 s and the TCG
   run 21.81 s against the 240 s deadline, both passing 11 checks (D-123, D-124).
+- `make run-test-vga-shell` (part of `run-tests`) — the `make run-vga` image
+  (`config/slop/services-vga`: Slopsh pinned to `tty1`, no serial shell), started
+  through `make run-vga` with `QEMU_DISPLAY=none` and a QMP socket by the same script
+  (`RUN_TARGET=run-vga`). Commands are typed on `tty1` with QMP `send-key` and redirect
+  their output to `/dev/ttyS0`: a marker typed as `vga\ok`, `readlink /proc/self/fd/0`
+  (must be `/dev/tty1`), then `tty2` is allocated, the foreground VT is switched to it
+  with Ctrl-Alt-F2 (the shell reports `/sys/class/tty/tty0/active` = `tty2`), the
+  shell exits, and after Ctrl-Alt-F1 a second marker must answer from the restarted
+  shell; it powers off from `tty1`. Without `tty = tty1` in the unit (the old
+  `/dev/tty0` behaviour) three of its checks fail. 8 checks, 44.18 s under KVM against
+  the 180 s deadline on 2026-12-10 (D-124).
 - `make run-test-login` — launches `make run-login` and drives the Stage 6 #5b console
   (`scripts/tests/login-console-test.py`): unknown user, wrong password, the two-second
   failure delay, no password echo, a locked account, the successful session's environment
@@ -568,10 +581,10 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (twenty-two: `run-test`,
+- `make run-tests` — runs every QEMU suite (twenty-five: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
-  `run-test-vga`, `run-test-gfx`, `run-test-login`, the two slopnet suites,
-  `run-test-stage6-disk`,
+  `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
+  slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core` and the three UBSan
   images); it fails if any suite fails.

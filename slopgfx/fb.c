@@ -39,7 +39,10 @@ int fbdev_open(struct fbdev *fb, const char *path)
         ioctl(fb->fd, FBIOGET_FSCREENINFO, &fix) != 0)
         goto fail;
     if (var.bits_per_pixel != 32 || var.xres == 0 || var.yres == 0 ||
-        fix.line_length < var.xres * 4U) {
+        var.xoffset != 0 || var.yoffset != 0 ||
+        (size_t)fix.line_length < (size_t)var.xres * 4U ||
+        var.red.length != 8 || var.green.length != 8 || var.blue.length != 8 ||
+        var.red.offset > 24 || var.green.offset > 24 || var.blue.offset > 24) {
         errno = EOPNOTSUPP;
         goto fail;
     }

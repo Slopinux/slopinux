@@ -9,7 +9,7 @@ static unsigned int channel(unsigned int value, unsigned int length,
 {
     unsigned int mask;
 
-    if (length == 0)
+    if (length == 0 || length > 8 || offset >= 32 || offset + length > 32)
         return 0;
     mask = (1U << length) - 1U;
     return ((value >> (8U - length)) & mask) << offset;

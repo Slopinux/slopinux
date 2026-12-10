@@ -71,7 +71,8 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   owns the font, cursor, scrolling, VT switching and the PS/2 keyboard. Slopsh and
   getty/login see an ordinary tty and their ANSI/termios code is unchanged.
 - `make run-vga` boots `vga-initramfs` (logger plus Slopsh on an explicit `tty1`, no
-  network) with `console=tty0` for the kernel log and requires a QEMU GTK/SDL window;
+  network) with `console=tty0` for the kernel log and requires a QEMU GTK/SDL window
+  (`QEMU_DISPLAY=none` is accepted only for its headless test);
   `make run-vga-login` boots the login image with one getty on `ttyS0` and one on
   `tty1`. The serial suites keep `-nographic` and are unaffected. The plain
   `run`/`run-login`/`run-slophello` recipes clear inherited `QEMU_DISPLAY`,
@@ -79,6 +80,9 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
 - `make run-test-vga` uses `-display none` and a QMP socket. It logs in as root on the
   serial console, reads `/dev/vcs1` (the kernel's snapshot of `tty1`), sends keys to the
   VGA console with QMP `send-key`, checks a screenshot, and powers off cleanly.
+- `make run-test-vga-shell` boots the `make run-vga` image the same way. With no serial
+  shell, commands typed on `tty1` redirect their output to `/dev/ttyS0`; it switches the
+  foreground VT to `tty2`, lets the shell exit and requires the restart on `tty1`.
 - **Graphics (phase G0/G1a):** `make gfx-initramfs` stages QEMU's `bochs` module from
   the booting kernel (D-071), loads it with `slopbox insmod` and ships `slopgfx`
   (D-126). The kernel exposes `/dev/fb0` (1280x800, 32 bpp in the normal QEMU mode) and
@@ -401,6 +405,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make vga-login-initramfs` / `vga-login-initramfs-test` | Assemble the dual-console image (getty on `ttyS0` and `tty1`) and check its archive contents | display (D-123, D-124) |
 | `make run-vga` / `run-vga-login` | Boot the VGA shell or login image with the VGA text console in a QEMU GTK/SDL window | display (D-123) |
 | `make run-test-vga` | Drive the dual-console image headlessly: serial and VGA login, `/dev/vcs1`, QMP keys and screenshot, poweroff | display (D-123, D-124) |
+| `make run-test-vga-shell` | Drive the `run-vga` image headlessly: commands on `tty1`, its terminal, a restart on `tty1` after a VT switch, poweroff | display (D-124) |
 | `make gfx-initramfs` / `make run-gfx` | Assemble/boot the framebuffer image: the booting kernel's `bochs` module, a serial shell and `slopgfx` | display (D-125, D-126) |
 | `make slopgfx` / `slopgfx-ubsan` / `slopgfx-test-run` | Build/audit the framebuffer tool and its UBSan build; run the host colour/fill/clip tests | display |
 | `make run-test-gfx` | Boot the framebuffer image headlessly: `/dev/fb0` + `/dev/dri/card0`, `slopgfx info`, red QMP screenshot and clean poweroff | display (D-126) |

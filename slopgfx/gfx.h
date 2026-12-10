@@ -16,7 +16,8 @@ struct gfx_surface {
     } red, green, blue;
 };
 
-/* Pack an 0xRRGGBB colour into the surface's native pixel format. */
+/* Pack an 0xRRGGBB colour into the surface's native pixel format. Invalid or
+ * out-of-range driver bitfields pack as zero; fbdev_open rejects them before use. */
 unsigned int gfx_pack(const struct gfx_surface *surface, unsigned int rgb);
 
 /* Parse exactly six hexadecimal digits (no prefix). Returns 0 or -1. */
