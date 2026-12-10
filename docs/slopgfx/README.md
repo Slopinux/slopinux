@@ -48,6 +48,6 @@ three seconds, captures a PPM screenshot and verifies the pixels before powering
 - `make slopgfx-test-run` — host tests for colour parsing/packing and rectangle
   clipping (16 checks).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`,
-  a red 1280x800 framebuffer screenshot through QMP, KD_TEXT mode check and clean poweroff (13 checks).
+  a red 1280x800 framebuffer screenshot through QMP, KD_TEXT mode check and clean poweroff (17 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

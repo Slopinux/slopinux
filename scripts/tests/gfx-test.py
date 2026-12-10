@@ -267,6 +267,21 @@ def run(make):
         check("the VT is back in text mode after slopgfx",
               console.wait_for(b"slopgfx: mode text", 10))
 
+        # PR #148 review: the SIGINT/SIGTERM restoration must have a regression test.
+        console.type(b"slopgfx clear 00ff00 --hold 30 &\n")
+        check("the background slopgfx starts holding the screen",
+              console.wait_for(b"slopgfx: cleared", 10))
+        console.type(b"slopgfx mode\n")
+        check("the background slopgfx is in graphics mode",
+              console.wait_for(b"slopgfx: mode graphics", 10))
+        console.type(b"slopbox kill -INT $!\n")
+        time.sleep(0.5)
+        console.type(b"slopgfx mode\n")
+        check("SIGINT restores text mode before slopgfx exits",
+              console.wait_for(b"slopgfx: mode text", 10))
+        check("the interrupted hold exits with status 130",
+              console.wait_for(b"Done(130)", 10))
+
         console.type(b"slopctl poweroff\n")
         check("slopctl poweroff powers the VM down",
               console.wait_for(b"reboot: Power down", 30))

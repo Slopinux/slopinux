@@ -12,6 +12,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/signalfd.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "fb.h"
@@ -67,18 +68,34 @@ static void unblock_hold_signals(void)
     signals_blocked = 0;
 }
 
-/* Wait up to seconds; return a signal number if a held signal arrives, else 0. */
+static long long monotonic_ms(void)
+{
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return 0;
+    return (long long)now.tv_sec * 1000LL + now.tv_nsec / 1000000L;
+}
+
+/* Wait until the deadline; return a signal number if a held signal arrives, else 0. */
 static int hold_seconds(unsigned int seconds)
 {
-    while (seconds > 0) {
+    long long deadline;
+
+    if (signal_fd < 0) {
+        (void)sleep(seconds);
+        return 0;
+    }
+    deadline = monotonic_ms() + (long long)seconds * 1000LL;
+    for (;;) {
         struct pollfd p = {.fd = signal_fd, .events = POLLIN, .revents = 0};
-        int timeout = (int)(seconds * 1000U);
+        long long remaining = deadline - monotonic_ms();
+        int timeout;
         int ready;
 
-        if (signal_fd < 0) {
-            (void)sleep(seconds);
+        if (remaining <= 0)
             return 0;
-        }
+        timeout = remaining > 3600000LL ? 3600000 : (int)remaining;
         ready = poll(&p, 1, timeout);
         if (ready < 0) {
             if (errno == EINTR)
@@ -86,7 +103,7 @@ static int hold_seconds(unsigned int seconds)
             return 0;
         }
         if (ready == 0)
-            return 0;
+            continue;
         if (p.revents & POLLIN) {
             struct signalfd_siginfo info;
 
@@ -96,7 +113,6 @@ static int hold_seconds(unsigned int seconds)
         }
         return 0;
     }
-    return 0;
 }
 
 /*

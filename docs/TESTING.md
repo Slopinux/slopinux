@@ -482,8 +482,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopgfx info` (1280x800, 32 bpp, stride 5120), paints the screen red with
   `slopgfx clear ff0000 --hold 3` while the VT is in `KD_GRAPHICS`, captures a QMP
   screendump and requires three sampled pixels to be red, then runs `slopgfx mode`
-  and requires `mode text` before powering off. It passes 13 checks; KVM took 6.44 s
-  and TCG 10.42 s against the 120 s deadline (D-125, D-126). No window is needed.
+  and requires `mode text`; a final background `clear --hold 30` interrupted by
+  SIGINT must restore text and report exit 130 before powering off. It passes 17 checks; KVM took 7.30 s
+  and TCG 11.33 s against the 120 s deadline (D-125, D-126). No window is needed.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
   image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
   started through its real target `make run-vga-login` with `QEMU_DISPLAY=none`, a QMP

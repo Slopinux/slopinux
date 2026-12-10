@@ -30,11 +30,11 @@ file; the rules and the index of all decisions are in
   otherwise repaints its text buffer over a direct framebuffer write. QEMU's normal
   bochs mode is 32 bpp, so a format subset keeps the first increment small.
 - **Evidence (2026-12-10):** `make slopgfx-test-run` PASS 16 host checks;
-  `make run-test-gfx` PASS 13 checks under KVM (QEMU 11.1.4, kernel 7.3.7):
+  `make run-test-gfx` PASS 17 checks under KVM (QEMU 11.1.4, kernel 7.3.7):
   `/dev/fb0` and `/dev/dri/card0` exist, `slopgfx info` reports 1280x800/32 bpp/5120
   stride, `slopgfx clear ff0000 --hold 3` is visible in a QMP screenshot at three
-  sampled pixels, `slopgfx mode` reports text after the hold, and the VM powers off
-  with no panic. The TCG timing is recorded in STATUS.md.
+  sampled pixels, `slopgfx mode` reports text after the hold, a background `clear --hold 30` interrupted
+  by SIGINT restores text and reports exit 130, and the VM powers off with no panic. The TCG timing is recorded in STATUS.md.
 - **Consequences:** no vsync, double buffering or tear-free animation; a SIGKILLed
   process can leave the VT in graphics mode (SIGINT/SIGTERM restore it first); 16/24 bpp, image files, fonts, mouse and
   DRM are later. `/dev/fb0` is root-only, so the tool is root-only for now. The
