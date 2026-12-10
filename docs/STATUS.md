@@ -1614,24 +1614,6 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   no-follow directory walks are required for state and trusted key paths.
   A failure after the pointer rename reports commit uncertainty; reopen/check the
   actual generation before retrying. Crypto remains without independent review.
-- SPAM development regressions fixed 2026-12-06: random generation-name bytes are
-  explicitly u8 (the new shape test failed before the fix); trusted key ancestors
-  are checked (the writable-parent regression observed acceptance before the fix).
-  The initial fault-test baseline reused a retained object and missed fresh-store
-  checkpoints; it now starts fresh and asserts all 14 install checkpoints. An
-  early-publication mutant is caught. The final normal core suite passes 535
-  fixture/CLI commands including both real write errors and callback/kill cuts.
-
-- Readiness test race fixed 2026-12-06: the first full QEMU run failed
-  `a process outside the unit can reach the socket path` although PID 1's log showed
-  correct peer rejection. The peer can close between connect and write. The spoof
-  helper now delays after connect (regression ordering), uses MSG_NOSIGNAL and
-  distinguishes successful send from EPIPE/ECONNRESET after a proven connection.
-  The selftest additionally requires the rejection journal record, polling recent
-  records because forwarding is asynchronous. Production readiness logic is unchanged.
-  Initial/new assertion failures are preserved in `build/spam-qemu/reports/`;
-  the corrected normal/reboot/SIGTERM/SIGINT and UBSan slopinit boots pass in the
-  final run (fix commit `bc8a1ea`).
 
 - SPAM #4 limits (D-096): in-memory archive/verified-file storage, 128 MiB archive,
   256 MiB unpacked, 1 MiB index and 4,096 entries. Low-level extraction is
@@ -1645,32 +1627,6 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   on `main`.
   PR #78 is closed without merging; its C implementation was not reused for #4.
 
-- **#66 review follow-ups (2026-12-05, D-059–D-061):** fixed: PBKDF2 key-state reuse,
-  RFC 7914 vectors and `slop_wipe` (D-060); `passwd` closed-fd guard (D-059); shutdown
-  during a start wait and `ready_timeout = 0` (D-061). Evidence: `make check` PASS,
-  `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz TIMEOUT=180` PASS
-  (all suites), and `run-test-login`, `run-test-login-ubsan` (the normal login image,
-  see the 2026-12-06 correction under D-056) and
-  `run-test-stage6-system` PASS again after the final `passwd` change. Filed then:
-  #68 (`make check -j` race and missing `passwd-test-run` prerequisites) and #69
-  (`sloplogd` rate-limit slots never freed, D-078) are fixed (see the top of this
-  file); #70 (wipe password buffers in login/passwd, D-082) and #71
-  (`passwd`/`slopuser` residuals, D-083) are fixed on `claude/pr90-account-db` (see the
-  top of this file).
-- **sloplogd SIGPIPE (fixed 2026-12-05 while merging #66):** a query client that hung
-  up before reading its answer killed `sloplogd` with SIGPIPE (slopinit: "logger exited
-  (status 13)"), which intermittently failed the `/dev/log` checks in
-  `run-test-slopinit-reboot`. `sloplogd` now ignores SIGPIPE; `sloplog-test` checks a
-  hung-up client (failed with exit -13 before, passes after). #58 asked for that
-  test; it now also covers a client that hangs up mid-answer (D-078).
-
-- PR #42 review (2026-12-04, `0f65339`, merged as `0836b8b`): a dangling or
-  unreadable `.slopsh.conf` symbolic link is still ignored silently: `open()`
-  reports `ENOENT` for a broken link and the new `errno` check treats it as
-  missing, while a link to an unreadable file reaches the generic read-error
-  branch. The editor otherwise shows and edits soft-hyphen and Cyrillic
-  combining code points as escapes, and flushes an interrupted UTF-8 keystroke
-  before the next key. Reported in the PR review comment.
 - Stage 6 #5b `passwd` is security-sensitive and has not had an independent review
   (D-048, D-057). A rigorous self-review on 2026-12-05 covered real-uid target selection,
   old-password reauthentication, symlink/hard-link/owner/mode checks, atomic shadow
@@ -1695,7 +1651,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   only; there is no successful-session accounting, attempt counter, account-expiry
   check, `su`, PAM or password-quality policy.
 - `sloplogd` accepts at most four concurrent root-only ingest clients (PID 1, login and
-  two spare slots); a fifth connection is closed without a drop counter. The socket is
+  two spare slots); a fifth connection is closed without a drop counter (#162). The socket is
   protected only by its 0600 mode and the root-owned `/run/slop` directory.
 - `slopuser`'s lock-contention, `ENOSPC` and fsync-failure paths use a held `flock`,
   a stopped holder and injected failures, not a full or failing filesystem. `passwd`
@@ -1727,8 +1683,6 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 - The Stage 6 criterion 8 UBSan trap builds now exist for every named component and are
   wired into `make check`, `repro-check` and three UBSan QEMU suites (D-056). `passwd`
   still has no independent security review; D-057 records only a self-review.
-- All Stage 2 work items (#1–#8) are done. On 2026-12-03 the owner accepted the printf
-  exclusions (`%n`, wide characters, `L`; D-015) for now and set the maths scope (D-018).
 - The D-018 maths functions favour accuracy and simplicity over speed: about 0.6 µs
   (`exp`, `log`, `atan`), 0.9 µs (`sin`) and 1.3 µs (`pow`) per `double` call on the
   build host (measured 2026-12-03 with a scratch loop, not a maintained benchmark), where
@@ -1756,7 +1710,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 - At shutdown slopinit logs `umount /dev failed: errno 16` (EBUSY) in every slopinit
   boot, including the ext4 root, because PID 1 still holds `/dev/console` open. The
   filesystem is synced and powers off cleanly in every suite; the message should still be
-  handled explicitly.
+  handled explicitly (#161).
 - Slopsh `$(...)` costs one fork per substitution and its output is never split into
   fields, so `for f in $(ls)`-style scripts need rewriting (D-027); glob results are
   sorted by insertion sort, bounded by the 4,096-argument limit. Backquotes and
@@ -1782,10 +1736,10 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   and the right prompt is hidden on a terminal too narrow for both. A blank line keeps
   the previous status and duration; only a command that runs replaces them.
 - Slopbox `cat` reads with `fread` into a large buffer, so on a terminal it prints
-  nothing until end of input (Ctrl-D); found while testing job control (2026-12-04).
-- Slopbox `wc` ignores its options (`wc -l` prints lines, words and bytes), and
-  Slopbox `printf` exits 0 when writing its output fails (`printf a >&-`; `echo`
-  correctly exits 1). Found while writing the POSIX table (2026-12-04).
+  nothing until end of input (Ctrl-D) (#160). Slopbox `wc` ignores its options when it
+  reads standard input (`printf 'a\n' | wc -l` prints all three counts; with a file
+  operand they work) (#158), and Slopbox `printf` exits 0 when writing its output
+  fails (`printf a >&-`; `echo` correctly exits 1) (#159).
 - The journal is disk-backed (D-053): `/var/log/slop/journal.log` plus rotated
   `journal.log.N` files, mode 0600, 1 MiB and four files by default. It accepts four
   root-only ingest connections and a query blocks the daemon while its response is
@@ -1803,7 +1757,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   for room instead of dropping both fail the boot.
 - A `sloplogd` that dies mid-run (PID 1 reconnecting and flushing its queue to a restarted
   daemon) is not tested in QEMU; the host `logfwd-test` covers only the partial-record
-  drop on a lost connection.
+  drop on a lost connection (#163).
 - Slopinit runs units without `user` as root, exposes control and journal sockets only
   to root (mode 0600), and stops a service tree by process group, not a cgroup.
   Per-service users (Stage 6 #4, D-050) resolve their IDs at unit load, so a database
@@ -1817,9 +1771,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   control socket or `signalfd`; a `slopctl start` of such a unit can wait up to that
   timeout. Socket activation and targets are not implemented; reload and `enable --now`
   are (D-052). A failed reload action is reported but not retried automatically.
-- The notify readiness socket is owned by the unit's uid/gid, but until Stage 6 #4 all
-  units still run as root, so all readiness sockets are root-owned; the session check is
-  what prevents cross-unit readiness. `/run/slop/notify/` is root-owned 0711 so an
+- The notify readiness socket is owned by the unit's uid/gid (per-unit users, Stage 6
+  #4, D-050); units that share a uid, including every root unit, are kept apart only by
+  the session check. `/run/slop/notify/` is root-owned 0711 so an
   unprivileged unit can reach its own socket without listing the directory.
 - `mount`/`umount2` have no host test because the host must not be mounted; slopinit's
   QEMU suites exercise them.
@@ -1830,8 +1784,6 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   reallocated array; `slopbox/fs.c` `collect_names` and `slopbox/sort.c` `merge`
   carry local `-Wanalyzer-malloc-leak` exemptions, and so does `slopsh/functions.c`
   `save_variable`, whose record goes into the caller's `local` frame list (D-028).
-- Stage 1 review follow-up (PR #2) resolved 2026-12-03: the Stage 3 initramfs carries a
-  real `/dev/console` (5:1) node written by `scripts/mkcpio.py` (D-020).
 - `cppcheck` is not installed (optional); static analysis uses GCC `-fanalyzer`
   (`make analyze`, part of `make check`). `strace` 7.3 is available for debugging.
 - The ELF audit resolves relative linker-map input paths from the repository root, so builds
@@ -1848,8 +1800,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   not run on this branch, and it has rustc 1.100.1, not the pinned 1.96.0, so
   `check-env` fails there. The guest has no Rust toolchain: `clippy` and
   `toolchain-check`'s Rust check run in the container, and `rust-test-run`'s sysroot
-  audit case cannot run in the guest (its other seven cases pass). A native run
-  should confirm `make check` and `make run-tests`.
+  audit case cannot run in the guest (its other seven cases pass). Native x86_64
+  `make check` and all QEMU suites have since passed (2026-12-06, *Next tasks* item 7),
+  but `libc-test-debug`'s 60-second limit still fails on that slow host (#163).
 - The slopnet network images contain the booting kernel's `virtio_net`, `failover`
   and `net_failover` modules (D-071), so they are built only by `make run-tests`, not
   by `make check`, and are reproducible only for one kernel. There is no module
@@ -1869,16 +1822,14 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   `/tmp`), any user can supply the file once its target is gone. Documented in
   `slopresolv.h` (D-086); a full-path check (an `openat` walk) is the recorded option
   if a deployment needs it.
-- Found while resolving #93, #95 and #96, not fixed there: `db_write_atomic` in `slopuser/db.c` ignores a failure to
-  open or `fsync` the directory after its rename, where `slopnet` now reports one
-  (D-086).
 - `make check` as root is for the throwaway CI container only (D-087): never run it
   as root on a developer host (AGENTS.md §7).
 - The `slopnet dhcp` QEMU test runs against QEMU's built-in DHCP server only; renewal,
   rebinding, NAK and expiry are covered by the simulated-clock host test, not by a
   real server.
-- QEMU accelerator and deadlines (D-081): the KVM path has run only on GitHub's
-  runners (CI, 2026-12-06), not on a developer host. QEMU's default CPU model is kept
+- QEMU accelerator and deadlines (D-081): the KVM path runs in CI (since 2026-12-06)
+  and on an x86_64 developer host (2026-12-10, e.g. `run-test-gfx` 12.12 s). QEMU's
+  default CPU model is kept
   under KVM, so QEMU may print a "host doesn't support requested feature" warning into
   a captured serial log (none in the CI job logs; the serial logs were not checked); no
   suite matches on it. The Mac (D-070), the slowest host, has only whole-suite totals
@@ -1889,9 +1840,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   (KVM and TCG), and the UBSan setuid `passwd` runs in QEMU only in that suite.
   GitHub's runners vary from run to run (two TCG runs of the same binaries: normal code
   1.1-1.75x, UBSan code up to 2.7x), so a later, slower TCG run can raise a deadline
-  again by the rule. Two open Stage 8 PRs took 71-73 s in
-  `run-test-spam-unit` under CI's TCG, over that suite's 60 s deadline; when they land
-  it needs a deadline by the rule (300 s), or TCG hosts fail it.
+  again by the rule. `run-test-spam-unit` took 71-73 s under CI's TCG on two Stage 8
+  branches; its deadline is now 180 s (`SPAM_UNIT_TIMEOUT`).
 - The Stage 6 root image (D-080) relies on the kernel's ext4 journal replay; Slopinux
   has no `fsck`, so damage the journal cannot repair stays, and a corrupted journal
   makes the root unmountable. `run-test-stage6-crash` covers three cut points per run,
@@ -1914,10 +1864,10 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 2. Stage 8 — SPAM (D-064): item #6 is implemented and tested (D-089); #98, #100 and
    #102 are merged into `main`, and so is item #7 (PR #106, `bbc1175`); its alias
    tree amendment (D-090, 2026-12-06) had three points that the owner confirmed as
-   implemented. Item #8 is implemented (D-093) on `stage8-8-profiles` (PR #110,
-   based on `main`; PR #121 is stacked on it), including the PR #110 review fixes and the relayed answers to
-   D-093 I–N and (a)–(h); the owner should confirm the relayed answers (D-093
-   records their provenance); record its CI result. Next on this chain: #9 part 2,
+   implemented. Item #8 is merged (D-093, PR #110), including the PR #110 review
+   fixes and the relayed answers to D-093 I–N and (a)–(h); the owner should confirm
+   the relayed answers (D-093 records their provenance). PR #121 (#11 part 1, an
+   isolated build sandbox) is open. Next on this chain: #9 part 2,
    repository integration, once the metadata library PR (D-091) lands. Start with
    [docs/spam/HANDOFF.md](spam/HANDOFF.md); docs/spam/README.md/D-089, D-090 and D-093 describe the
    contracts (D-090 supersedes D-089's v1/v2 readability). #10
@@ -1925,14 +1875,14 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    with its own I/O limits. Agree #14's compiler scope before starting.
    #81 remains a non-blocking follow-up (#79, #80 and #82 were fixed on `main`).
 3. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
-   collects the Slopbox issues (`wc` options,
-   `printf` exit status on write errors, `cat` buffering on a terminal), the low-severity
+   collects the Slopbox issues (`wc` options on standard input #158,
+   `printf` exit status on write errors #159, `cat` buffering on a terminal #160), the low-severity
    `passwd` residuals recorded in D-057 and the other *Known issues*; its proposed
    criteria need the owner's confirmation before it starts. A bug that blocks current
    work is still fixed in that work.
 4. A full independent review before `passwd` is called production-ready (D-048,
-   D-059). The D-057 residuals are hardened on `claude/pr90-account-db` (#70, #71;
-   D-082, D-083); the review should look at what remains: the stopped-lock-holder
+   D-059). The D-057 residuals are hardened on `main` (#70, #71; D-082, D-083); the
+   review should look at what remains: the stopped-lock-holder
    residual and the delay that is not a guessing limit (D-083), the `slop.rescue` boot
    (D-077) and the refused shadow modes (D-076). Still open there: a per-account
    failure counter for `passwd`.
@@ -1943,10 +1893,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    `ci.yml` no longer passes `TIMEOUT=120`, and `run-tests` requires KVM (D-081);
    its KVM runs and the x86_64 TCG runs (manual `qemu_accel=tcg`) are recorded above.
    Re-derive a deadline by the rule when a suite changes much, from a TCG run's
-   `qemu-timing:` lines. The root `make check` job exists (D-087); when the account
-   part of PR #90 lands, its root-only checks (D-076, D-083) run there for the first
-   time and may need fixes, and its edits to `passwd-test.sh` and `slopuser-test.sh`
-   overlap D-087's.
+   `qemu-timing:` lines. The root `make check` job (D-087) passes on current pull
+   requests (e.g. PR #154, 2026-12-10).
 7. Stage 9 follow-ups: native x86_64 `make check` and all nineteen QEMU suites
    passed again on 2026-12-06 on the SPAM branch before `main` was merged into it
    (evidence above); the merged tree is verified by CI. Port `scripts/dev-container/`
