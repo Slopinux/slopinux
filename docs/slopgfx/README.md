@@ -10,12 +10,14 @@ QEMU sets the mode and scans the memory out; `fbcon` is put into `KD_GRAPHICS` w
 
 ```text
 slopgfx info
+slopgfx mode
 slopgfx clear RRGGBB [--hold SECONDS]
 slopgfx image FILE.ppm [--hold SECONDS]
 slopgfx demo [--hold SECONDS]
 ```
 
 - `info` reports the visible resolution, bits per pixel and stride of `/dev/fb0`.
+- `mode` prints whether the active VT is in `KD_TEXT` or `KD_GRAPHICS`.
 - `clear` fills the visible screen with a packed 24-bit RGB colour. `--hold` keeps
   the VT in graphics mode for the given seconds (bounded to 3600) before restoring
   `KD_TEXT`; without it the text console may repaint immediately after the command.
@@ -44,16 +46,16 @@ three seconds, captures a PPM screenshot and verifies the pixels before powering
 - One full-screen framebuffer, no double buffering, no vsync, no DRM dumb buffers.
 - Fills, rectangles, lines, P6 PPM images and RGB blits; no scaling, alpha, BMP, PNG,
   fonts, mouse or window manager yet.
-- A process killed while `KD_GRAPHICS` is active can leave the VT in graphics mode
-  until a VT switch or `KD_TEXT`; the test exits cleanly.
+- A process killed by SIGKILL while `KD_GRAPHICS` is active can leave the VT in
+  graphics mode until a VT switch or `KD_TEXT`; SIGINT/SIGTERM restore `KD_TEXT` first.
 - BMP/PNG, font/text and a viewer that waits for keys are later.
 
 ## Tests
 
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
-  lines, PPM decoding, blit clipping and 10,000 generated PPM inputs (30 checks).
+  lines, PPM decoding, blit clipping and 10,000 mutated seed inputs in normal and UBSan builds (33 checks).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
-  1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels through QMP
-  and a clean poweroff (18 checks).
+  1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, `mode text`
+  after both holds and a clean poweroff (20 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

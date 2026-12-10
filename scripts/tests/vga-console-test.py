@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Drive the VGA text console and the dual-console login image.
+"""Drive the VGA text console: the dual-console login image or the VGA shell image.
 
-The image under test is `make run-vga-login`: one getty on ttyS0 and one on tty1.
-The test starts it headless (`QEMU_DISPLAY=none`) with a QMP socket, logs in as root
-over the serial console, reads /dev/vcs1 (the kernel's snapshot of tty1), types the
-VGA login with QMP send-key, and finally drives both consoles to a clean poweroff.
+RUN_TARGET=run-vga-login (the default): one getty on ttyS0 and one on tty1. The test
+starts it headless (`QEMU_DISPLAY=none`) with a QMP socket, logs in as root over the
+serial console, reads /dev/vcs1 (the kernel's snapshot of tty1), types the VGA login
+with QMP send-key, and finally drives both consoles to a clean poweroff.
+
+RUN_TARGET=run-vga: Slopsh pinned to tty1 and no serial shell. Commands are typed on
+tty1 with QMP send-key and redirect their output to /dev/ttyS0, where the test reads
+it. The shell must stay on tty1 after the foreground VT changes and it restarts.
 No graphics stack is involved: this is the kernel's vgacon text console.
 """
 
@@ -40,7 +44,8 @@ QMP_DIR = Path(tempfile.mkdtemp(prefix="slop-vga-qmp-"))
 QMP_SOCKET = QMP_DIR / "qmp.sock"
 SCREENSHOT = OUT / "logs" / f"vga-console-{STAMP}.ppm"
 
-LABEL = os.environ.get("LABEL", "VGA text console (make run-vga-login)")
+SHELL_SCENARIO = RUN_TARGET == "run-vga"
+LABEL = os.environ.get("LABEL") or f"VGA text console (make {RUN_TARGET})"
 SERIAL_PROMPT = b"login (ttyS0): "
 VGA_PROMPT = b"login (tty1): "
 SHELL_PROMPT = b"slopsh$ "
@@ -105,10 +110,12 @@ class Console:
 class QMP:
     """Minimal QMP client: capabilities, send-key and screendump."""
 
-    def __init__(self, path, deadline):
+    def __init__(self, path, deadline, process=None):
         self.socket = None
         self.stream = None
         while time.monotonic() < deadline:
+            if process is not None and process.poll() is not None:
+                break
             try:
                 self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 self.socket.connect(str(path))
@@ -155,12 +162,23 @@ class QMP:
         return response
 
     def send_key(self, text):
-        keys = {" ": "spc", "-": "minus", "\n": "ret", "\\": "backslash"}
+        keys = {" ": ["spc"], "-": ["minus"], "\n": ["ret"], "\\": ["backslash"],
+                "/": ["slash"], ".": ["dot"], ";": ["semicolon"],
+                ">": ["shift", "dot"]}
         for character in text:
-            qcode = keys.get(character, character)
-            self.command("send-key",
-                         {"keys": [{"type": "qcode", "data": qcode}]})
-            time.sleep(0.12)
+            if character in keys:
+                self.press(keys[character])
+            elif "A" <= character <= "Z":
+                self.press(["shift", character.lower()])
+            else:
+                self.press([character])
+
+    def press(self, qcodes):
+        """Press the qcodes together, e.g. ["alt", "f2"]."""
+        self.command("send-key",
+                     {"keys": [{"type": "qcode", "data": qcode}
+                               for qcode in qcodes]})
+        time.sleep(0.12)
 
     def screendump(self, path):
         self.command("screendump", {"filename": str(path)})
@@ -245,78 +263,21 @@ def run(make):
         check(f"could not start make {RUN_TARGET}: {error}", False)
         return 1
     console = Console(process, time.monotonic() + TIMEOUT)
-    qmp = None
+    holder = {"qmp": None}
     try:
         console.wait_for(b"(Ctrl-A X quits QEMU)", 60)
         booted = booted_image(console.output)
         check(f"make {RUN_TARGET} boots the requested image {INITRAMFS} "
               f"(got {booted})", same_file(booted, INITRAMFS))
-        check("the serial login prompt appears",
-              console.wait_for(SERIAL_PROMPT, 60))
         if failures:
             return 1
-
-        # Root session on the serial console. It also gives the test a way to read
-        # tty1's screen memory without adding a second helper binary.
-        console.type(b"root\n")
-        if not console.wait_for(b"Password: ", 20):
-            check("serial root login asks for a password", False)
+        if SHELL_SCENARIO:
+            holder["qmp"] = QMP(QMP_SOCKET, time.monotonic() + 30, process)
+            powered_off = run_shell(console, holder["qmp"])
+        else:
+            powered_off = run_login(console, holder)
+        if not powered_off:
             return 1
-        console.type(b"rootpw\n")
-        check("root can log in on ttyS0", console.wait_for(SHELL_PROMPT, 20))
-        if failures:
-            return 1
-
-        before = read_vcs(console)
-        check("tty1 shows the login prompt",
-              before is not None and VGA_PROMPT in before)
-
-        # QMP is used only for the VGA console's keyboard and for a screenshot.
-        qmp = QMP(QMP_SOCKET, time.monotonic() + 30)
-        try:
-            qmp.screendump(SCREENSHOT)
-            header_ok, nonblack = ppm_nonblack(SCREENSHOT)
-            check("the VGA framebuffer screenshot is a non-empty PPM",
-                  header_ok and nonblack > 1000)
-        except OSError as error:
-            check(f"the VGA screenshot works: {error}", False)
-
-        # The VGA getty has the keyboard now (tty1 is the active VT). Alice's
-        # password is the fixture password from config/slop/login-overlay.
-        qmp.send_key("alice\n")
-        time.sleep(1.0)
-        qmp.send_key("secret\n")
-
-        shell_seen = False
-        deadline = time.monotonic() + LOGIN_TIMEOUT
-        while time.monotonic() < deadline:
-            screen = read_vcs(console)
-            if screen is not None and SHELL_PROMPT in screen:
-                shell_seen = True
-                break
-            time.sleep(1.0)
-        check("alice can log in on tty1", shell_seen)
-        if not shell_seen:
-            return 1
-
-        qmp.send_key("id\n")
-        time.sleep(1.0)
-        after_id = read_vcs(console)
-        check("tty1 runs commands as alice",
-              after_id is not None and b"uid=1000(alice)" in after_id)
-
-        # The command line contains the backslash form "vga\ok"; only a shell that
-        # actually runs it can put the contiguous "vgaok" on the screen. The old
-        # "vgaok" check was also satisfied by the echoed command line (PR #147 review).
-        qmp.send_key("slopbox echo vga\\ok\n")
-        time.sleep(1.0)
-        after_echo = read_vcs(console)
-        check("a command typed on tty1 prints its output there",
-              after_echo is not None and b"vgaok" in after_echo)
-
-        console.type(b"slopctl poweroff\n")
-        check("slopctl poweroff powers the VM down",
-              console.wait_for(b"reboot: Power down", 30))
         console.read(max(0.0, console.deadline - time.monotonic()))
         try:
             status = process.wait(timeout=max(1.0, console.deadline -
@@ -328,8 +289,8 @@ def run(make):
     except OSError as error:
         check(f"console or QMP I/O failed: {error}", False)
     finally:
-        if qmp is not None:
-            qmp.close()
+        if holder["qmp"] is not None:
+            holder["qmp"].close()
         if process.returncode is None:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
@@ -350,6 +311,128 @@ def run(make):
             pass
         shutil.rmtree(QMP_DIR, ignore_errors=True)
     return 0 if failures == 0 else 1
+
+
+def serial_command(console, qmp, command, marker, seconds=20.0):
+    """Type a command on tty1 and wait for its marker on the serial console."""
+    qmp.send_key(command + "\n")
+    return console.wait_for(marker, seconds)
+
+
+def run_shell(console, qmp):
+    """run-vga: Slopsh on tty1, output read back through /dev/ttyS0."""
+    # The shell may still be starting; keystrokes typed earlier can be discarded
+    # when it sets up the line editor, so retry until the first command answers.
+    # The marker is typed as "vga\ok": only a shell that runs the command prints
+    # the contiguous "vgaok", and the typed line is never echoed to the serial port.
+    ready = False
+    deadline = time.monotonic() + LOGIN_TIMEOUT
+    while not ready and time.monotonic() < deadline:
+        ready = serial_command(console, qmp,
+                               "slopbox echo vga\\ok >/dev/ttyS0", b"vgaok", 5)
+    check("a command typed on tty1 runs in the VGA shell", ready)
+    if not ready:
+        return False
+
+    check("the VGA shell's terminal is /dev/tty1",
+          serial_command(console, qmp,
+                         "slopbox readlink /proc/self/fd/0 >/dev/ttyS0",
+                         b"/dev/tty1\r\n"))
+
+    # Switch the foreground VT to tty2, then let the shell exit there. It reports
+    # the foreground VT first, so the test knows the switch really happened. With
+    # the old tty0 behaviour slopinit would restart the shell on tty2 (D-124).
+    # The kernel switches only to an allocated VT; opening /dev/tty2 allocates it.
+    qmp.send_key("slopbox echo >/dev/tty2; slopbox sleep 3; "
+                 "slopbox cat /sys/class/tty/tty0/active >/dev/ttyS0; exit\n")
+    qmp.press(["ctrl", "alt", "f2"])
+    check("the foreground VT switched to tty2 before the shell exited",
+          console.wait_for(b"tty2\r\n", 15))
+    time.sleep(3.0)
+    qmp.press(["ctrl", "alt", "f1"])
+    restarted = False
+    deadline = time.monotonic() + LOGIN_TIMEOUT
+    while not restarted and time.monotonic() < deadline:
+        restarted = serial_command(console, qmp,
+                                   "slopbox echo vga\\back >/dev/ttyS0",
+                                   b"vgaback", 5)
+    check("the restarted shell is back on tty1, not the foreground VT", restarted)
+
+    qmp.send_key("slopctl poweroff\n")
+    powered_off = console.wait_for(b"reboot: Power down", 30)
+    check("slopctl poweroff on tty1 powers the VM down", powered_off)
+    return powered_off
+
+
+def run_login(console, holder):
+    """run-vga-login: serial and tty1 gettys. True once the VM powered off."""
+    check("the serial login prompt appears",
+          console.wait_for(SERIAL_PROMPT, 60))
+    if failures:
+        return False
+
+    # Root session on the serial console. It also gives the test a way to read
+    # tty1's screen memory without adding a second helper binary.
+    console.type(b"root\n")
+    if not console.wait_for(b"Password: ", 20):
+        check("serial root login asks for a password", False)
+        return False
+    console.type(b"rootpw\n")
+    check("root can log in on ttyS0", console.wait_for(SHELL_PROMPT, 20))
+    if failures:
+        return False
+
+    before = read_vcs(console)
+    check("tty1 shows the login prompt",
+          before is not None and VGA_PROMPT in before)
+
+    # QMP is used only for the VGA console's keyboard and for a screenshot.
+    qmp = holder["qmp"] = QMP(QMP_SOCKET, time.monotonic() + 30)
+    try:
+        qmp.screendump(SCREENSHOT)
+        header_ok, nonblack = ppm_nonblack(SCREENSHOT)
+        check("the VGA framebuffer screenshot is a non-empty PPM",
+              header_ok and nonblack > 1000)
+    except OSError as error:
+        check(f"the VGA screenshot works: {error}", False)
+
+    # The VGA getty has the keyboard now (tty1 is the active VT). Alice's
+    # password is the fixture password from config/slop/login-overlay.
+    qmp.send_key("alice\n")
+    time.sleep(1.0)
+    qmp.send_key("secret\n")
+
+    shell_seen = False
+    deadline = time.monotonic() + LOGIN_TIMEOUT
+    while time.monotonic() < deadline:
+        screen = read_vcs(console)
+        if screen is not None and SHELL_PROMPT in screen:
+            shell_seen = True
+            break
+        time.sleep(1.0)
+    check("alice can log in on tty1", shell_seen)
+    if not shell_seen:
+        return False
+
+    qmp.send_key("id\n")
+    time.sleep(1.0)
+    after_id = read_vcs(console)
+    check("tty1 runs commands as alice",
+          after_id is not None and b"uid=1000(alice)" in after_id)
+
+    # The command line contains the backslash form "vga\ok"; only a shell that
+    # actually runs it can put the contiguous "vgaok" on the screen. The old
+    # "vgaok" check was also satisfied by the echoed command line (PR #147 review).
+    qmp.send_key("slopbox echo vga\\ok\n")
+    time.sleep(1.0)
+    after_echo = read_vcs(console)
+    check("a command typed on tty1 prints its output there",
+          after_echo is not None and b"vgaok" in after_echo)
+
+    console.type(b"slopctl poweroff\n")
+    powered_off = console.wait_for(b"reboot: Power down", 30)
+    check("slopctl poweroff powers the VM down", powered_off)
+    return powered_off
 
 
 def main():
@@ -377,11 +460,13 @@ def main():
         f"accelerator: {accelerator(console_output)}\n"
         f"timeout: {TIMEOUT:g}s\n"
         + timing +
-        "checks: serial login, tty1 login prompt, screendump, alice login on tty1, "
-        "tty1 command output, clean poweroff\n"
+        ("checks: command on tty1, shell terminal is tty1, shell restarted on tty1 "
+           "after a VT switch, clean poweroff\n" if SHELL_SCENARIO else
+           "checks: serial login, tty1 login prompt, screendump, alice login on tty1, "
+           "tty1 command output, clean poweroff\n") +
         f"result: {'PASS' if result == 0 else 'FAIL'}\n"
         f"log: {LOG}\n"
-        f"screenshot: {SCREENSHOT}\n")
+        f"screenshot: {SCREENSHOT if not SHELL_SCENARIO else "none (shell scenario)"}\n")
     print(timing, end="")
     if result == 0:
         print(f"QEMU boot (VGA console): PASS ({checks} checks); report: {REPORT}")

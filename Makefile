@@ -116,7 +116,6 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/klog.o \
                         $(OBJ)/sloplibc/src/lines.o \
                         $(OBJ)/sloplibc/src/math.o \
-                        $(OBJ)/sloplibc/src/mman.o \
                         $(OBJ)/sloplibc/src/math-atrig.o \
                         $(OBJ)/sloplibc/src/math-consts.o \
                         $(OBJ)/sloplibc/src/math-exp.o \
@@ -126,6 +125,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/math-root.o \
                         $(OBJ)/sloplibc/src/math-scale.o \
                         $(OBJ)/sloplibc/src/math-trig.o \
+                        $(OBJ)/sloplibc/src/mman.o \
                         $(OBJ)/sloplibc/src/module.o \
                         $(OBJ)/sloplibc/src/netif.o \
                         $(OBJ)/sloplibc/src/netutil.o \
@@ -343,6 +343,10 @@ SLOPGFX_AUDIT := $(BUILD)/.audit-slopgfx
 SLOPGFX_TEST  := $(BIN)/slopgfx-test
 SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o
 SLOPGFX_TEST_AUDIT := $(BUILD)/.audit-slopgfx-test
+SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
+                           $(OBJ)/ubsan/slopgfx/draw.o $(OBJ)/ubsan/slopgfx/image.o
+SLOPGFX_TEST_UBSAN := $(BIN)/slopgfx-test-ubsan
+SLOPGFX_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopgfx-test-ubsan
 SLOPGFX_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_OBJS))
 SLOPGFX_UBSAN := $(BIN)/slopgfx-ubsan
 SLOPGFX_UBSAN_AUDIT := $(BUILD)/.audit-slopgfx-ubsan
@@ -410,7 +414,8 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
                           $(SLOPLOGD_UBSAN_AUDIT) $(SLOPBOX_UBSAN_AUDIT) \
                           $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
                           $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
-                          $(PASSWD_TEST_UBSAN_AUDIT) $(SLOPGFX_UBSAN_AUDIT)
+                          $(PASSWD_TEST_UBSAN_AUDIT) $(SLOPGFX_UBSAN_AUDIT) \
+                          $(SLOPGFX_TEST_UBSAN_AUDIT)
 # D-083: the account tools that go into images must not contain the test builds'
 # fault hooks or identity options. Their audit step also runs
 # scripts/check-no-test-hooks.sh, so a build that would ship one fails;
@@ -576,6 +581,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopinit-test slopinit-selftest \
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
         slopgfx slopgfx-ubsan slopgfx-test slopgfx-test-run \
+        slopgfx-test-ubsan-run \
         slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
         slopcrypto-test slopcrypto-test-ubsan slopcrypto-test-run \
         slopuser slopuser-test slopuser-test-run getty login passwd \
@@ -596,7 +602,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         repro-check run run-vga run-vga-login run-gfx run-login run-login-ubsan run-slophello run-slopsh run-test run-test-libc \
         run-test-libc-ubsan console-image-test \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
-        run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-vga run-test-gfx run-test-login run-tests \
+        run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-vga run-test-vga-shell run-test-gfx run-test-login run-tests \
         run-test-slopinit-ubsan run-test-login-ubsan run-test-stage6-system-ubsan \
         run-test-slopnet run-test-slopnet-dhcp \
         run-qemu-test stage6-disk-test stage6-disk-image run-test-stage6-disk \
@@ -1566,6 +1572,20 @@ slopgfx-test: $(SLOPGFX_TEST_AUDIT)
 slopgfx-test-run: $(SLOPGFX_TEST_AUDIT)
 	@$(SLOPGFX_TEST)
 
+$(OBJ)/ubsan/tests/slopgfx/%.o: tests/slopgfx/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopgfx-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopgfx -c -o $@ $<
+
+$(SLOPGFX_TEST_UBSAN): $(SLOPGFX_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) \
+                       $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopgfx-test-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+slopgfx-test-ubsan-run: $(SLOPGFX_TEST_UBSAN_AUDIT)
+	@$(SLOPGFX_TEST_UBSAN)
+
 $(OBJ)/slopnet/%.o: slopnet/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopnet-$(notdir $@).log \
@@ -2208,21 +2228,20 @@ run: $(RUN_INITRAMFS)
 	    QEMU_NET="-nic user,model=virtio-net-pci" \
 	    QEMU_DISPLAY= QEMU_QMP= APPEND_EXTRA= scripts/run-qemu.sh run
 
-# Boot the same image with a QEMU window for the VGA text console. The extra
-# console=tty0 makes the VGA terminal the primary console (/dev/console), so the
-# interactive shell runs there; the serial console keeps the kernel log. Builds on
-# the kernel's vgacon; no module or graphics code is needed.
+# Boot the VGA shell image with a QEMU window for the VGA text console. The extra
+# console=tty0 registers the VGA terminal as the primary console; the shell unit
+# itself is pinned to tty1, and the serial console keeps the kernel log. Builds on
+# the kernel's vgacon; no module or graphics code is needed. QEMU_DISPLAY=none is
+# accepted only for the headless test (run-test-vga-shell drives tty1 over QMP).
 run-vga: $(VGA_INITRAMFS)
 	@case "$(QEMU_DISPLAY)" in \
-	    gtk|sdl) ;; \
+	    gtk|sdl|none) ;; \
 	    *) echo "run-vga: set QEMU_DISPLAY=gtk or QEMU_DISPLAY=sdl" >&2; exit 2 ;; \
 	esac
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(VGA_INITRAMFS)" \
-	    QEMU_DISPLAY="$(QEMU_DISPLAY)" QEMU_QMP= APPEND_EXTRA="console=tty0" \
+	    QEMU_DISPLAY="$(QEMU_DISPLAY)" QEMU_QMP="$(QEMU_QMP)" APPEND_EXTRA="console=tty0" \
 	    scripts/run-qemu.sh run
 
-# Login on both consoles: ttyS0 keeps the serial prompt, tty1 is shown in the QEMU
-# window. The kernel log goes to both because both console= devices are registered.
 # VGA shell image: logger plus Slopsh with an explicit tty1; no network or getty.
 # The explicit tty means run-vga no longer depends on /dev/tty0's foreground VT.
 vga-initramfs: $(VGA_INITRAMFS)
@@ -2238,6 +2257,8 @@ $(VGA_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
 	    scripts/make-slopinit-initramfs.sh $(BIN) $(VGA_CONFIG) $@ $(ROOTFS_VGA)
 
+# Login on both consoles: ttyS0 keeps the serial prompt, tty1 is shown in the QEMU
+# window. The kernel log goes to both because both console= devices are registered.
 run-vga-login: $(VGA_LOGIN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(VGA_LOGIN_INITRAMFS)" \
 	    QEMU_DISPLAY="$(QEMU_DISPLAY)" \
@@ -2370,6 +2391,17 @@ run-test-gfx: $(GFX_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" $(PYTHON) scripts/tests/gfx-test.py \
 	    "$(MAKE_COMMAND)"
 
+# The make run-vga image: commands typed on tty1 through QMP answer on the serial
+# port, and the shell restarts on tty1 even after the foreground VT changed (D-124).
+run-test-vga-shell: $(VGA_INITRAMFS)
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-vga-shell: KERNEL is not set (make run-test-vga-shell KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(VGA_INITRAMFS)" RUN_TARGET=run-vga \
+	    TIMEOUT="$(call qemu_timeout,180)" $(PYTHON) scripts/tests/vga-console-test.py \
+	    "$(MAKE_COMMAND)"
+
 # Drive the console login image: failed, locked and successful logins, the session
 # environment, setuid passwd, logout back to the prompt and the failure journal.
 run-test-login: $(LOGIN_INITRAMFS)
@@ -2460,6 +2492,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopinit-nolog
 	@$(MAKE) --no-print-directory run-test-slopsh
 	@$(MAKE) --no-print-directory run-test-vga
+	@$(MAKE) --no-print-directory run-test-vga-shell
 	@$(MAKE) --no-print-directory run-test-gfx
 	@$(MAKE) --no-print-directory run-test-login
 	@$(MAKE) --no-print-directory run-test-slopnet
@@ -2503,7 +2536,7 @@ run-network-test:
 
 # The console suites through their real make targets, using a fake QEMU (#101).
 console-image-test: $(LOGIN_INITRAMFS) $(LOGIN_UBSAN_INITRAMFS) $(SLOPSH_INITRAMFS) \
-                    $(VGA_LOGIN_INITRAMFS)
+                    $(VGA_LOGIN_INITRAMFS) $(VGA_INITRAMFS)
 	@BUILD="$(BUILD)" MAKE="$(MAKE)" scripts/tests/console-image-test.sh
 
 # The generated maths constants must match their generator (D-018).
@@ -2605,7 +2638,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
-       slopgfx-test-run \
+       slopgfx-test-run slopgfx-test-ubsan-run \
        slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
        slopnet-test slopnet-unit slopnet-fuzz resolv-unit resolv-fuzz resolv-host-test \
        config-fuzz journal-fuzz-run slopcrypto-test-run slopuser-test-run \

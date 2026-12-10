@@ -83,6 +83,7 @@ check_target run-test-login "$BUILD/login-initramfs.cpio" login-console
 check_target run-test-login-ubsan "$BUILD/login-ubsan-initramfs.cpio" login-console
 check_target run-test-slopsh "$BUILD/slopsh-initramfs.cpio" slopsh-console
 check_target run-test-vga "$BUILD/vga-login-initramfs.cpio" vga-console
+check_target run-test-vga-shell "$BUILD/vga-initramfs.cpio" vga-console
 cases=$((cases + 1))
 if [ -f "$TMP/run-test-login.args" ] && [ -f "$TMP/run-test-login-ubsan.args" ] &&
    cmp -s "$TMP/run-test-login.args" "$TMP/run-test-login-ubsan.args"; then
@@ -97,7 +98,7 @@ fi
 {
     echo "test: console suites boot their own image (no guest; fake QEMU)"
     echo "when: $stamp"
-    echo "checks: the -initrd argument QEMU got from make run-test-login, run-test-login-ubsan, run-test-slopsh and run-test-vga; normal and UBSan login images differ; each report records the booted image and its booted-image check passes"
+    echo "checks: the -initrd argument QEMU got from make run-test-login, run-test-login-ubsan, run-test-slopsh, run-test-vga and run-test-vga-shell; normal and UBSan login images differ; each report records the booted image and its booted-image check passes"
     echo "cases: $cases"
     echo "result: $result"
     echo "log: $log"

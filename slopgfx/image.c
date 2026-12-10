@@ -92,7 +92,6 @@ int gfx_image_parse_ppm(const unsigned char *data, size_t length,
         return -1;
     }
     memset(image, 0, sizeof *image);
-    skip_header_space(data, length, &pos, 0, error, error_size);
     if (pos + 2 > length || data[pos] != 'P' || data[pos + 1] != '6') {
         set_error(error, error_size, "not a P6 PPM image");
         return -1;
@@ -121,11 +120,8 @@ int gfx_image_parse_ppm(const unsigned char *data, size_t length,
         set_error(error, error_size, "missing whitespace before PPM pixels");
         return -1;
     }
-    /* Consume exactly one separator; CRLF is one line ending for a PPM header. */
-    if (data[pos] == '\r' && pos + 1 < length && data[pos + 1] == '\n')
-        pos += 2;
-    else
-        pos++;
+    /* The PPM spec allows exactly one whitespace character after maxval. */
+    pos++;
 
     pixels = (size_t)width * height;
     needed = pixels * 3;

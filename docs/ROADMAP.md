@@ -559,11 +559,13 @@ Phase T (text, **implemented 2026-12-10**):
 1. `slopinit` accepts `tty = ttyN|ttySN` on `console = interactive` units.
 2. `make run-vga` boots a dedicated `vga-initramfs` (logger plus Slopsh on an explicit
    `tty1`, no network) and shows the kernel's VGA text console in a QEMU GTK/SDL
-   window; the serial console keeps the kernel log. An empty or `none` display is
-   rejected.
+   window; the serial console keeps the kernel log. An empty display is rejected;
+   `none` is accepted only for the headless `run-test-vga-shell`.
 3. `make run-vga-login` runs one getty on `ttyS0` and one on `tty1`.
 4. `make run-test-vga` proves the VGA prompt, a real login on `tty1`, a command's output
-   in `/dev/vcs1`, a screenshot and a clean poweroff without a window.
+   in `/dev/vcs1`, a screenshot and a clean poweroff without a window;
+   `make run-test-vga-shell` proves the `run-vga` shell stays on `tty1` after a VT
+   switch and a restart.
 5. Acceptance evidence is in STATUS.md; `0xB8000` is not written from userspace.
 
 Phase G (framebuffer graphics; **G0/G1a and G2a implemented 2026-12-10**):

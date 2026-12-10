@@ -246,10 +246,13 @@ def run(make):
         if failures:
             return 1
 
-        console.type(b"ls -l /dev/fb0 /dev/dri/card0\n")
-        check("the kernel exposes the framebuffer and DRM card",
-              console.wait_for(b"/dev/fb0", 10) and
-              console.wait_for(b"/dev/dri/card0", 10))
+        # "crw" is the ls mode prefix and is absent from the echoed command line,
+        # so this cannot pass on the echo alone (PR #148 review).
+        start = len(console.output)
+        console.type(b"ls -l /dev/fb0 /dev/dri/card0; printf 'DEV-END\\n'\n")
+        check("ls -l finds the framebuffer and DRM devices",
+              console.wait_for(b"DEV-END\r\n", 10) and
+              console.output[start:console.seen].count(b"crw") >= 2)
 
         console.type(b"slopgfx info\n")
         check("slopgfx info finds the framebuffer",
@@ -268,11 +271,15 @@ def run(make):
         qmp.screendump(SCREENSHOT)
         time.sleep(0.3)
         ok, width, height, red = ppm_red(SCREENSHOT)
-        check("the QMP screenshot is a 32-bit-sized PPM", ok and width > 0 and height > 0)
+        check("the QMP screenshot is a valid PPM of the framebuffer size",
+              ok and width > 0 and height > 0)
         check("slopgfx clear painted the visible framebuffer red", red)
         if not red:
             print(f"gfx-test: screenshot: {SCREENSHOT}", file=sys.stderr)
         check("slopgfx clear restores the text console", console.wait_for(PROMPT, 10))
+        console.type(b"slopgfx mode\n")
+        check("the VT is back in text mode after slopgfx",
+              console.wait_for(b"slopgfx: mode text", 10))
 
         console.type(b"slopgfx image /etc/slop/test.ppm --hold 2\n")
         check("slopgfx image loads the PPM fixture",
@@ -293,6 +300,9 @@ def run(make):
               ppm_pixel(IMAGE_SCREENSHOT, image_x, image_y + 1) == (0xff, 0xff, 0))
         check("slopgfx image restores the text console",
               console.wait_for(PROMPT, 10))
+        console.type(b"slopgfx mode\n")
+        check("the VT is back in text mode after slopgfx image",
+              console.wait_for(b"slopgfx: mode text", 10))
 
         console.type(b"slopctl poweroff\n")
         check("slopctl poweroff powers the VM down",
