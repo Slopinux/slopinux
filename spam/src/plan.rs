@@ -13,7 +13,7 @@ use alloc::{format, vec::Vec};
 impl Store {
     /// The new merged tree (default versions only), bounds, dependency graph and
     /// every alias tree with its bounds, all before anything is staged.
-    fn validated(&self, db: Database) -> Result<Database> {
+    pub(crate) fn validated(&self, db: Database) -> Result<Database> {
         db.owners()?;
         db.check_limits()?;
         let graph = self.graph(&db)?;

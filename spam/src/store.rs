@@ -1,8 +1,10 @@
 //! One profile of a scope, backed by the scope's shared store objects and the
 //! profile's own atomic generations (Stage 8 #8, D-093: `STATE/store/` is shared,
 //! `STATE/profiles/NAME/{current,generations}` belong to one profile). Prepared
-//! objects/generations are never active until current is renamed. Old and
-//! abandoned objects are retained; cleanup/history policy belongs to later items.
+//! objects/generations are never active until current is renamed. Each new
+//! generation records the one it replaced in `previous.json` (D-131); history,
+//! rollback and the cleanup of old generations are in history.rs. Store objects
+//! and abandoned generations are retained.
 use crate::{
     aliases,
     database::{self, Database, File, Record, Tree},
@@ -32,7 +34,7 @@ pub struct Store {
     /// `STATE/profiles/NAME`: the profile's `current`, `generations/` and,
     /// for the integrated default profile, the link record.
     home: Fd,
-    generations: Fd,
+    pub(crate) generations: Fd,
     _lock: Option<Fd>,
 }
 /// An ordinary user using the system scope: read-only, without the lock.
@@ -179,6 +181,11 @@ pub fn load(home: &Fd, generations: &Fd, policy: Policy) -> Result<Database> {
     if st.st_uid != policy.owner() || st.st_nlink != 1 {
         return Err(Error::Invalid("unsafe generation pointer owner"));
     }
+    read_generation(generations, id, policy)
+}
+/// Read the database of generation `id` (a checked managed directory) and
+/// check that it names itself.
+pub fn read_generation(generations: &Fd, id: &str, policy: Policy) -> Result<Database> {
     let dir = generations.managed_dir(id, false, policy)?;
     let db = Database::parse(&dir.read("database.json", database::MAX_DATABASE, true)?)?;
     if db.id != id {
@@ -455,6 +462,9 @@ impl Store {
     pub fn publish(&mut self, mut db: Database, hook: Hook) -> Result<()> {
         db.owners()?;
         db.check_limits()?;
+        // The state this generation replaces (D-131): the active one, read
+        // under the lock; none for a profile's first state.
+        let previous = (!self.db.id.is_empty()).then(|| self.db.id.clone());
         db.id = fs::random_name("g-")?;
         let encoded = db.encode()?;
         Database::parse(&encoded)?;
@@ -470,6 +480,11 @@ impl Store {
         let generation = self.generations.mkdir_mode(&db.id, policy.dir_mode())?;
         hook("generation-created")?;
         generation.write_new_mode("database.json", &encoded, policy.file_mode())?;
+        generation.write_new_mode(
+            crate::history::PREVIOUS,
+            &crate::history::encode_previous(previous.as_deref()),
+            policy.file_mode(),
+        )?;
         hook("database-written")?;
         let tree = generation.mkdir_mode("tree", policy.dir_mode())?;
         build_tree(&tree, &owners, &self.path)?;
