@@ -647,6 +647,17 @@ def deadline_cases(fx, m1, p1):
                 what=what, **extra)
         check(f"{what}: ends with job-timeout", r.failure() == "0:idle-timeout,1:job-timeout", r.results)
         check(f"{what}: at the deadline of 1.5 s (took {r.elapsed:.2f} s)", 1.4 < r.elapsed < 2.5, r.elapsed)
+    # Bytes that reached the socket before the deadline while another job's lookup
+    # blocked the loop are still taken (third review of PR #129): job 0's second
+    # server drips its 6 bytes from 1 s to about 2 s, its deadline is 2.5 s; job 1
+    # ends at about 1.2 s and job 2 then looks up a name until its own deadline
+    # (about 3.7 s), so the loop sees job 0's bytes only after job 0's deadline.
+    r = run([("late-a", 1 << 20, False, [stall, f"{m1}/drip/6"]), ("late-b", 1 << 20, False, [f"{m1}/drip/7"]),
+             ("late-c", 1 << 20, False, [f"http://silent.test:{p1}/plain/10"])],
+            concurrency=2, connect=5000, idle=1000, total=10000, job_limit=2500, what="bytes in time", **dns)
+    check("bytes in time: the file completes", r.ok(0) and content("late-a") == body(6),
+          (r.results, r.finished_at(0)))
+    check("bytes in time: the lookup ends at its job's deadline", r.failure(2) == "0:job-timeout", r.results)
     silent.close()
     # Per-attempt limits connect 0.1 s, idle 0.4 s, total 1 s: two servers allow
     # 1 + 1 x 0.5 = 1.5 s, nine allow 1 + 8 x 0.5 = 5 s (`repo_http::job_limit_ms`).
