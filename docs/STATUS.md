@@ -806,6 +806,20 @@ and 13.8 s for a 10 s limit, the last ending in `rollback:timestamp`), then
 `spam-fuzz` × 12,000 PASS (238 s, 750 HTTP scenarios), `run-test-spam-http` 39
 checks (11 s), Clippy PASS. D-118's worst cases corrected (one update ≈ 4.4 h
 without a rotation, was 38 h).
+**Second review round of PR #129 (2026-12-11):** the per-file deadline did not
+hold on an always-readable socket, during a lookup (first or after a redirect) or
+per archive in a mixed batch (every archive got the largest server count's
+limit). Tests first in `spam-http-test.py` (`deadline_cases`; before the fix, for
+a 1.5 s limit: 11.01 s ending in `total-timeout`, 6.02 s and 6.02 s ending in
+`resolve`; a two-server archive next to a nine-server one ended in
+`total-timeout` at 2.00 s), then the scheduler checks the deadline before
+readiness, `http::Fetch` carries it into the transfer, and `download::Job` has its
+own `limit_ms` (replacing `Options::job_limit_ms`). After: 1.51 s × 3, 1.51 s and
+5.01 s (limit 5.0 s) for the nine-server archive. Locally (Docker, x86_64
+emulation): `spam-http` 367 checks and `spam-unit` 5,159 PASS, Clippy PASS for the
+test program; `clippy-spam-library` fails only on `keyfile.rs`'s `chunks_exact`
+under Clippy 1.100 (not this change). Not run locally: `make check`,
+`make check (root)`, `make run-tests`, the VM suites, `spam-http-repo`, `spam-fuzz`.
 
 **Stage 8 #13 part 1 (D-094, 2026-12-06):** the owners fixed the TLS scope (suites
 TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256, X25519 and P-256, RSA/ECDSA/

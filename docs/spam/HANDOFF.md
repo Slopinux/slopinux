@@ -57,7 +57,11 @@ last refreshed for #8 on `stage8-8-profiles`.
   `server`, `servers` (passes over servers and the pinned bootstrap root);
   `repo_cli::update_over` and `repo_cli::next_server` are public (the fuzz uses
   them); `repo_http::set_concurrency`/`concurrency` (test-only CLI) and
-  `job_limit_ms`; `STOPPED` (ECANCELED) for downloads never started. Command:
+  `job_limit_ms`; `STOPPED` (ECANCELED) for downloads never started. Second
+  round (2026-12-11): `Options::job_limit_ms` became `Job::limit_ms` (per job;
+  every `Job { … }` literal sets it), and `http::Fetch` has a new field
+  `deadline: Option<u64>` (the job's absolute deadline, honoured inside the
+  transfer); `Transfer::start`'s signature is unchanged. Command:
   `spam repo set-mirrors NAME [--mirror URL …]` (same mirror rules, so `https://`
   mirrors need the same change as `repo add`'s). Stored format: changed (the list is
   format 3 since the merge of #124's round, which took the number 2 for `retained`).

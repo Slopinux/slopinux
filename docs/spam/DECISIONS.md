@@ -1996,7 +1996,7 @@ decision file; the rules and the index of all decisions are in
   - **Time limits.** Per attempt, the library's defaults: 15 s for lookup and
     connect, 30 s without data, 1 h per attempt (`http::Limits::DEFAULT`); no
     option. **Per file (decision 10):** one deadline over all its servers, attempts
-    and redirects, counted from its first attempt (`download::Options::job_limit_ms`,
+    and redirects, counted from its first attempt (`download::Job::limit_ms`,
     error `job-timeout`, "the file took longer than its overall limit over all
     servers"): total + (servers − 1) × (connect + idle) = 3,600 s + 8 × (15 s +
     30 s) = 3,960 s (66 min) with 8 mirrors. Why this number: the largest accepted
@@ -2018,6 +2018,12 @@ decision file; the rules and the index of all decisions are in
     limit, and each pass started a fresh limit; the earlier worst-case figure of
     38 h assumed the per-pass limits. Archives are fetched once per install, in
     one download over all servers, so their limit was already per file.
+    Second review round of PR #129 (2026-12-11): the deadline now also holds on a
+    socket that is always readable (the scheduler checks it before readiness) and
+    inside each attempt (`http::Fetch::deadline`: lookups, the first and after a
+    redirect, connects and timers end with `job-timeout` at it), and the limit
+    moved from `Options` to each `Job` so that an archive's limit comes from its
+    own number of servers, not the batch's largest. Values and scope unchanged.
     Only the test-only `spam-fault` program reads `SPAM_TEST_HTTP_LIMITS` and
     `SPAM_TEST_CONCURRENCY`, so the host suite tests slow servers in seconds and
     the scheduling at 1, 2 and 5 downloads.
