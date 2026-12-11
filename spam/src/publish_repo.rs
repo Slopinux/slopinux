@@ -344,6 +344,24 @@ impl Opened {
         Ok(false)
     }
 
+    /// The release's versioned targets and snapshot files already in place with
+    /// its exact bytes (an interrupted commit), as paths in the repository.
+    fn written(&self, release: &Release, base: Option<&Base>) -> Result<Vec<String>> {
+        let mut t = self.transport()?;
+        let mut found = Vec::new();
+        for role in [Role::Targets, Role::Snapshot] {
+            let (Some(bytes), Some(path)) = (release.files.get(&role), file_path(release, base, role)) else {
+                continue;
+            };
+            match t.fetch(&path, role.max_size()) {
+                Ok(live) if live == *bytes => found.push(path),
+                Ok(_) | Err(FetchError::NotFound | FetchError::TooLarge) => {}
+                Err(e) => return Err(verification(MetaError::Transport(role, e))),
+            }
+        }
+        Ok(found)
+    }
+
     /// Writes a new pending release: a temporary directory with every file,
     /// renamed to `pending`.
     fn write_pending(&self, release: &Release, base: Option<&[u8]>, hook: Hook) -> Result<()> {
@@ -679,10 +697,11 @@ fn file_path(release: &Release, base: Option<&Base>, role: Role) -> Option<Strin
 
 /// A reader's refusal of the assembled release, as the publisher's error: an
 /// expired role is named with its date and what to do (the stored document of a
-/// pending release cannot be re-dated: it is given up by removing `pending`, as
-/// the owners decided, and made again; a role the release does not renew needs
-/// its own date), anything else is `repository`.
-fn reader_refusal(e: MetaError, release: &Release, base: Option<&Base>, path: &str) -> Error {
+/// pending release cannot be re-dated: it is given up by removing `pending`, and
+/// the `leftovers` it already wrote, as the owners decided, and made again; a
+/// role the release does not renew needs its own date), anything else is
+/// `repository`.
+fn reader_refusal(e: MetaError, release: &Release, base: Option<&Base>, path: &str, leftovers: &[String]) -> Error {
     if let MetaError::Expired(role) = e {
         let in_release = release.files.get(&role).and_then(|b| {
             let doc = Envelope::parse(b, role).ok()?.document;
@@ -694,14 +713,27 @@ fn reader_refusal(e: MetaError, release: &Release, base: Option<&Base>, path: &s
             Role::Snapshot => b.snapshot.doc.header.expires,
             Role::Targets => b.targets.doc.header.expires,
         });
+        // Versioned files the release already wrote (an interruption after
+        // `targets-written` or `snapshot-written`): nothing references them, and
+        // every later command refuses while they are there (`Opened::start`).
+        let also = if leftovers.is_empty() {
+            String::new()
+        } else {
+            let files: Vec<String> = leftovers.iter().map(|f| format!("{}/{}", path, f)).collect();
+            format!(
+                " and {} (written by this release; repository.json never referenced them, so no client has read them)",
+                files.join(" and ")
+            )
+        };
         return match in_release {
             Some(at) => refuse(
                 "expired",
                 format!(
-                    "the release cannot be put in place: its {} metadata expired at {} while the release waited for signatures, and clients refuse expired metadata; nothing was changed. A signed document cannot be re-dated: remove {}/pending and run the command again with new dates",
+                    "the release cannot be put in place: its {} metadata expired at {} while the release waited for signatures, and clients refuse expired metadata; nothing was changed. A signed document cannot be re-dated: remove {}/pending{} and run the command again with new dates",
                     role.name(),
                     crate::date::format(at),
-                    path
+                    path,
+                    also
                 ),
             ),
             None => refuse(
@@ -904,10 +936,11 @@ fn finish(
             // renew. An untouched release is still given up (owners' answer 13).
             let published = matches!(e, MetaError::Expired(_)) && !new && repo.published(&release, base)?;
             if !published {
-                return Err(reader_refusal(e, &release, base, &repo.path));
+                let leftovers = if new { Vec::new() } else { repo.written(&release, base)? };
+                return Err(reader_refusal(e, &release, base, &repo.path, &leftovers));
             }
             if let Some(other) = refused_by_readers(repo, base, &release, anchor, signed_by(&release, base))? {
-                return Err(reader_refusal(other, &release, base, &repo.path));
+                return Err(reader_refusal(other, &release, base, &repo.path, &[]));
             }
             renew = Some(hex(anchor));
         }
