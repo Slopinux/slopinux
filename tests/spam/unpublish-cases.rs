@@ -189,6 +189,15 @@ fn model(c: &mut Checks) {
     c.check(code(&publish::unpublished(&current, &ops(&["libgreet@2.0.0"]), "r", true)) == "ok", "model: --ignore-dependents removes it anyway");
     c.check(code(&publish::unpublished(&current, &ops(&["greeter@1.0.0"]), "r", false)) == "dependency", "model: a capability another entry requires counts as a dependency");
     c.check(code(&publish::unpublished(&current, &ops(&["hello@1.0.0", "libgreet"]), "r", false)) == "ok", "model: removing a package together with its only dependent is allowed");
+    // Review finding P3-4: a removed entry whose own relation lists do not parse
+    // still counts by the capabilities it provides.
+    let user = entry("user", "1.0.0", &["x86_64"], &["cap@1.0.0"], &[]);
+    let odd = entry("odd", "1.0.0", &["x86_64"], &["bad requirement text!!"], &["cap@1.0.0"]);
+    let current_odd = doc(vec![user.clone(), odd], Vec::new());
+    c.check(code(&publish::unpublished(&current_odd, &ops(&["odd@1.0.0"]), "r", false)) == "dependency", "model: a provider with an unparsable runtime list still counts by what it provides");
+    let worse = entry("worse", "1.0.0", &["x86_64"], &[], &["cap@not a version"]);
+    let current_worse = doc(vec![user, worse], Vec::new());
+    c.check(code(&publish::unpublished(&current_worse, &ops(&["worse@1.0.0"]), "r", false)) == "dependency", "model: a provider whose provides list does not parse counts by capability name");
     let all = publish::unpublished(&current, &ops(&["libgreet", "hello"]), "gone", false);
     c.check(all.as_ref().is_ok_and(|(d, r)| r.len() == 4 && !d.has("libgreet") && !d.has("hello")), "model: a bare NAME removes every version");
     c.check(code(&publish::unpublished(&current, &ops(&["nothing@1.0.0"]), "r", false)) == "not-found", "model: an operand that matches nothing is refused");
