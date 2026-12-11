@@ -15,8 +15,9 @@ is Python's `ssl`, i.e. OpenSSL, on the test host only): repo add with --ca (an 
 literal and a DNS name); every refusal at add with one server (wrong CA, an expired,
 not yet valid or wrong-name server certificate, an expired CA in the CA file, a TLS
 1.2-only server); no connection at all without --ca; each certificate failure class
-on the first server moving to the next mirror (one connection to the refused server
-per file, a warning naming it) and every server refused (each server's own error);
+on the main URL failing the fetch without asking a mirror (owners' answer 170.b) and
+on a mirror moving to the next mirror (one connection to the refused server per
+file, a warning naming it) and every server refused (each server's own error);
 --ca missing, twice, unsafe or unparseable; a CA file with skipped certificates
 (warnings) and one with no usable certificate; mixed schemes refused at repo add and
 at repo set-mirrors; what is stored (the CA copy, its mode, the list's `ca` object)
@@ -452,14 +453,32 @@ def refusals(digest):
 def mirror_moves(digest):
     """Owners' answer of 2026-12-07: a refused certificate fails that server only;
     the next is tried (one connection to the refused server per file, a warning
-    naming it); when every server is refused, each one's own error is shown."""
+    naming it); when every server is refused, each one's own error is shown.
+    With owners' answer 170.b (PR #129, 2026-12-11) the main URL whose certificate
+    is refused is down: a metadata fetch then fails with the refusal and no mirror
+    is asked. So the moving is shown among the mirrors: the main URL answers every
+    file with a 404 (it is not down, so the mirrors are asked), the first mirror's
+    certificate is refused and the second mirror serves. Archives at install are
+    not under 170.b: they are asked of the main URL, then each mirror."""
     good = serve(s.base)
+    empty_dir = s.base / "empty-main"
+    empty_dir.mkdir(exist_ok=True)
+    empty = serve(empty_dir)
     for cert, text in [("untrusted", "unknown CA"), ("expired", "has expired"), ("future", "not yet valid"),
                        ("wrongname", "does not match the host name")]:
         bad = serve(s.base, cert)
-        state = s.state("move")
-        added = s.value(state, "repo", "add", "secure", f"{bad.url}/repo-secure", "--root-sha256", digest,
+        # 170.b: the main URL refused is down; the mirror is not asked, nothing added.
+        state = s.state("move-main")
+        error = s.error(state, "repo", "add", "secure", f"{bad.url}/repo-secure", "--root-sha256", digest,
                         "--ca", CA, "--mirror", f"{good.url}/repo-secure")
+        assert f"127.0.0.1:{bad.port}" in error["message"] and text in error["message"] \
+            and "mirrors are not asked while the main address is down" in error["message"], (cert, error)
+        assert good.paths() == [] and bad.paths() == [] and not state.exists(), (cert, good.paths())
+        bad.accepted = bad.refused = 0
+        state = s.state("move")
+        mirrors = ["--mirror", f"{bad.url}/repo-secure", "--mirror", f"{good.url}/repo-secure"]
+        added = s.value(state, "repo", "add", "secure", f"{empty.url}/repo-secure", "--root-sha256", digest,
+                        "--ca", CA, *mirrors)
         warnings = added["tls_warnings"]
         assert any(f"127.0.0.1:{bad.port}" in w and text in w for w in warnings), (cert, added)
         assert bad.paths() == [] and bad.handshakes == 0 and bad.accepted == bad.refused >= 1, (cert, bad.accepted, bad.refused)
@@ -472,8 +491,8 @@ def mirror_moves(digest):
         assert files > 1 and len(warnings) == 1, (cert, files, warnings)
         if cert == "untrusted":
             again = s.state("move-text")
-            shown = invoke(["repo", "add", "secure", f"{bad.url}/repo-secure", "--root-sha256", digest, "--ca", CA,
-                            "--mirror", f"{good.url}/repo-secure", "--root", again], add_root=False)
+            shown = invoke(["repo", "add", "secure", f"{empty.url}/repo-secure", "--root-sha256", digest, "--ca", CA,
+                            *mirrors, "--root", again], add_root=False)
             lines = [l for l in shown.stdout.decode().splitlines() + shown.stderr.decode().splitlines() if "warning:" in l]
             assert len(lines) == 1 and f"127.0.0.1:{bad.port}" in lines[0], lines
         bad.accepted = bad.refused = 0
@@ -487,7 +506,8 @@ def mirror_moves(digest):
         shown = invoke(["update", "--root", state], add_root=False)
         lines = [l for l in shown.stdout.decode().splitlines() + shown.stderr.decode().splitlines() if "warning:" in l]
         assert len(lines) == 1 and f"127.0.0.1:{bad.port}" in lines[0], (cert, lines)
-        # An install moves on the same way.
+        # An install moves on the same way: the main URL's 404, the refused
+        # mirror, then the serving one.
         bad.clear()
         bad.accepted = bad.refused = 0
         good.clear()
@@ -499,17 +519,23 @@ def mirror_moves(digest):
                                                               "/repo-secure/packages/libgreet-1.0.0.slpkg"], (bad.accepted, good.paths())
         bad.stop()
         good.clear()
-    # Every server refused: the add fails naming each server's own reason.
+    # Every server refused: the add fails naming each server's own reason. The
+    # main URL answers the root file with one over its bound (an answer, so it is
+    # not down, and no 404, which would end the search for the pinned root as
+    # "missing"), so both refused mirrors are asked.
     a, b = serve(s.base, "untrusted"), serve(s.base, "expired")
+    big = serve(s.base)
+    big.rule("/repo-secure/metadata/root/", "endless")
     state = s.state("move-all")
-    error = s.error(state, "repo", "add", "secure", f"{a.url}/repo-secure", "--root-sha256", digest, "--ca", CA,
-                    "--mirror", f"{b.url}/repo-secure")
+    error = s.error(state, "repo", "add", "secure", f"{big.url}/repo-secure", "--root-sha256", digest, "--ca", CA,
+                    "--mirror", f"{a.url}/repo-secure", "--mirror", f"{b.url}/repo-secure")
     assert error["code"] == "repository" and f"127.0.0.1:{a.port}: unknown CA" in error["message"] \
         and f"127.0.0.1:{b.port}: the server's certificate has expired" in error["message"], error
     assert not state.exists() and a.paths() == [] and b.paths() == []
-    matrix.append("refused certificate moves to the next mirror (4 classes, add, update and install, one connection per "
-                  "file, one warning per server and reason per command in text and --json); every server refused lists "
-                  "each one's error")
+    matrix.append("refused certificate of the main URL: down, the mirror not asked (170.b, 4 classes); refused "
+                  "certificate of a mirror moves to the next mirror (4 classes, add, update and install, one connection "
+                  "per file, one warning per server and reason per command in text and --json); every server refused "
+                  "lists each one's error")
 
 
 def skipped_certificates(digest):
@@ -928,8 +954,14 @@ def root_limits():
     in each pass. Limits 3 s connect (it also bounds the handshake), 1 s idle, 8 s
     total, so one file over 3 servers gets 8 + 2 x (3 + 1) = 16 s in all; each
     server stays inside every per-attempt limit (6.5 s per attempt), so without the
-    per-file limit 3 servers would take at least 19.5 s."""
+    per-file limit 3 servers would take at least 19.5 s.
+    Owners' answer 170.b (PR #129): a main URL that fails slowly is down and ends
+    the fetch, so for the two root files the main URL answers at once with a root
+    over its bound (not down, the mirrors are asked) and the two mirrors fail
+    slowly; their total limit is 10 s (10 + 2 x (3 + 1) = 18 s per file) and each
+    mirror takes 9.5 s, so without the per-file limit they would take 19 s."""
     limited = dict(env, SPAM_TEST_HTTP_LIMITS="3000,1000,8000")
+    rooted = dict(env, SPAM_TEST_HTTP_LIMITS="3000,1000,10000")
     took = {}
 
     def fresh_dir(label):
@@ -944,32 +976,35 @@ def root_limits():
     def row(st):
         return s.value(st, "repo", "list")[0]
 
-    def timed(label, st, *args):
+    def timed(label, st, *args, environment=limited, window=(15, 19)):
         started = time.monotonic()
-        error = fault_error(s.spam(st, *args, executable=fault, environment=limited, status=1))
+        error = fault_error(s.spam(st, *args, executable=fault, environment=environment, status=1))
         took[label] = time.monotonic() - started
-        assert "overall limit" in error["message"] and 15 < took[label] < 19, (label, took, error)
+        assert "overall limit" in error["message"] and window[0] < took[label] < window[1], (label, took, error)
         return error
     d = fresh_dir("tls-limit-pin")
     anchor = s.publish(d, "lp", roots=[s.root()], packages=tool())["1"]
     m0, m1, m2 = serve(d), serve(d), serve(d)
-    for m in (m0, m1, m2):
-        m.rule("/metadata/root/1.json", "dripcut", (0.5, 6.5))
+    m0.rule("/metadata/root/1.json", "endless")
+    for m in (m1, m2):
+        m.rule("/metadata/root/1.json", "dripcut", (0.5, 9.5))
     st = s.state("tls-limit-pin")
     timed("pinned root", st, "repo", "add", "lp", m0.url, "--root-sha256", anchor, "--ca", CA, "--mirror", m1.url,
-          "--mirror", m2.url)
+          "--mirror", m2.url, environment=rooted, window=(17, 21))
     assert not st.exists()
-    assert all(m.handshakes >= 1 for m in (m0, m1)), [m.handshakes for m in (m0, m1, m2)]
-    # The next root: the main URL fails slowly (not a 404), then each mirror.
+    assert all(m.handshakes >= 1 for m in (m0, m1, m2)), [m.handshakes for m in (m0, m1, m2)]
+    # The next root: the main URL answers with a root over its bound (not a 404,
+    # not down), then each mirror fails slowly.
     for m in (m0, m1, m2):
         m.clear()
     st = s.state("tls-limit-next-root")
     s.value(st, "repo", "add", "lp", m0.url, "--root-sha256", anchor, "--ca", CA, "--mirror", m1.url,
             "--mirror", m2.url)
     s.publish(d, "lp", roots=[s.root(version=2)], packages=tool(), version=2)
-    for m in (m0, m1, m2):
-        m.rule("/metadata/root/2.json", "dripcut", (0.5, 6.5))
-    timed("next root", st, "update")
+    m0.rule("/metadata/root/2.json", "endless")
+    for m in (m1, m2):
+        m.rule("/metadata/root/2.json", "dripcut", (0.5, 9.5))
+    timed("next root", st, "update", environment=rooted, window=(17, 21))
     assert row(st)["last_update"] == "transport:root:net-timeout", row(st)
     # The timestamp, fetched again in each pass: every server delivers a stale
     # copy in 6.5 s; the third pass has 3 s left of the file's 16 s.
@@ -988,7 +1023,7 @@ def root_limits():
     timed("timestamp over passes", st, "update")
     assert row(st)["last_update"] == "transport:timestamp:net-timeout" and row(st)["versions"]["timestamp"] == 2, row(st)
     matrix.append("per-file limit over servers and passes over TLS (PR #129's root_limits): "
-                  + ", ".join(f"{k} {v:.1f} s" for k, v in took.items()) + " (limit 16 s)")
+                  + ", ".join(f"{k} {v:.1f} s" for k, v in took.items()) + " (limits 18 s for the roots, 16 s for the timestamp)")
 
 
 # ------------------------------------------------------------------ awaiting the owners
