@@ -332,7 +332,10 @@ impl Opened {
             let Some(bytes) = release.files.get(&role) else {
                 continue;
             };
-            match t.fetch(&file_path(release, base, role), role.max_size()) {
+            let Some(path) = file_path(release, base, role) else {
+                continue;
+            };
+            match t.fetch(&path, role.max_size()) {
                 Ok(live) if live == *bytes => return Ok(true),
                 Ok(_) | Err(FetchError::NotFound | FetchError::TooLarge) => {}
                 Err(e) => return Err(verification(MetaError::Transport(role, e))),
@@ -378,7 +381,7 @@ impl Opened {
     fn commit(&self, release: &Release, base: Option<&Base>, hook: Hook) -> Result<()> {
         for (role, label) in [(Role::Targets, "targets-written"), (Role::Snapshot, "snapshot-written")] {
             if let Some(bytes) = release.files.get(&role) {
-                let leaf = format!("{}.json", release.version(base, role));
+                let leaf = format!("{}.json", release.next(base, role)?);
                 self.put(&["metadata", role.name()], &leaf, bytes)?;
                 hook(label)?;
             }
@@ -394,7 +397,7 @@ impl Opened {
             hook("timestamp-written")?;
         }
         if let Some(bytes) = release.files.get(&Role::Root) {
-            let leaf = format!("{}.json", release.version(base, Role::Root));
+            let leaf = format!("{}.json", release.next(base, Role::Root)?);
             self.put(&["metadata", "root"], &leaf, bytes)?;
             hook("root-written")?;
         }
@@ -532,7 +535,11 @@ impl Opened {
                     Role::Targets => base.targets.doc.header.version,
                     _ => base.snapshot.doc.header.version,
                 };
-                let path = if role == Role::Targets { repository::targets_path(v + 1) } else { repository::snapshot_path(v + 1) };
+                // At the largest version no newer file can exist (review round 4, P3).
+                let Some(next) = v.checked_add(1) else {
+                    continue;
+                };
+                let path = if role == Role::Targets { repository::targets_path(next) } else { repository::snapshot_path(next) };
                 if self.exists(&path) {
                     return Err(refuse(
                         "repository",
@@ -658,14 +665,16 @@ impl Transport for View<'_> {
     }
 }
 
-fn file_path(release: &Release, base: Option<&Base>, role: Role) -> String {
-    let v = release.version(base, role);
-    match role {
+/// Where the release's file of `role` goes; None for a role without a next
+/// version (`Release::exhausted` refuses those before any file is placed).
+fn file_path(release: &Release, base: Option<&Base>, role: Role) -> Option<String> {
+    let v = release.version(base, role)?;
+    Some(match role {
         Role::Root => repository::root_path(v),
         Role::Targets => repository::targets_path(v),
         Role::Snapshot => repository::snapshot_path(v),
         Role::Timestamp => repository::TIMESTAMP_PATH.to_string(),
-    }
+    })
 }
 
 /// A reader's refusal of the assembled release, as the publisher's error: an
@@ -789,7 +798,7 @@ fn read_as_clients(inner: &mut LocalDirectory, base: Option<&Base>, release: &Re
     let name = release.plan.repository.clone();
     let mut put = BTreeMap::new();
     for (role, bytes) in &release.files {
-        put.insert(file_path(release, base, *role), bytes.clone());
+        put.insert(file_path(release, base, *role).ok_or(MetaError::Version(*role))?, bytes.clone());
     }
     if let Some(b) = base {
         put.entry(repository::TIMESTAMP_PATH.to_string()).or_insert_with(|| b.timestamp.bytes.clone());
@@ -806,7 +815,7 @@ fn read_as_clients(inner: &mut LocalDirectory, base: Option<&Base>, release: &Re
         let mut old = View {
             inner: &mut *inner,
             put: [(repository::TIMESTAMP_PATH.to_string(), b.timestamp.bytes.clone())].into_iter().collect(),
-            hide: release.files.keys().map(|r| file_path(release, base, *r)).filter(|p| p != repository::TIMESTAMP_PATH).collect(),
+            hide: release.files.keys().filter_map(|r| file_path(release, base, *r)).filter(|p| p != repository::TIMESTAMP_PATH).collect(),
         };
         let anchored = repo_trust::bootstrap(&name, &package::sha256(&b.root.bytes), &mut old, then)?;
         let at_base = repo_trust::update(&anchored, &mut old, then).state;
@@ -923,7 +932,7 @@ fn finish(
         return Err(renewal(&release, base, &repo.path, &anchor, signing.now));
     }
     let (root_sha256, root_version) = match (committed || release.plan.base.is_none(), release.files.get(&Role::Root)) {
-        (true, Some(bytes)) => (package::sha256(bytes), release.version(base, Role::Root)),
+        (true, Some(bytes)) => (package::sha256(bytes), release.next(base, Role::Root)?),
         _ => start
             .newest
             .as_ref()
