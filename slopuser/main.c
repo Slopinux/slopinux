@@ -356,6 +356,10 @@ int main(int argc, char **argv)
     if (argc >= 3 && strcmp(argv[1], "--root") == 0) {
         root = argv[2];
         index = 3;
+    } else if (argc > 1) {
+        /* Never fall back to the real /etc: a test run as root would edit it. */
+        fprintf(stderr, "%s: the test build requires --root DIR\n", program);
+        return 2;
     }
 #else
     if (slop_userdb_require_trusted(0) != 0) {

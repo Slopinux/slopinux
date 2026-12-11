@@ -54,6 +54,7 @@ static const char *program = "passwd";
 
 #ifdef SLOPPASSWD_TEST
 static const char *root = "/etc";
+static int have_test_root;
 static uid_t test_uid;
 static uid_t test_euid;
 static int have_test_uid;
@@ -391,6 +392,7 @@ int main(int argc, char **argv)
 #ifdef SLOPPASSWD_TEST
         if (strcmp(option, "--root") == 0 && index + 1 < argc) {
             root = argv[++index];
+            have_test_root = 1;
             continue;
         }
         if (strcmp(option, "--uid") == 0 && index + 1 < argc) {
@@ -449,6 +451,13 @@ int main(int argc, char **argv)
         usage();
         return 2;
     }
+#ifdef SLOPPASSWD_TEST
+    /* Never fall back to the real /etc: a test run as root would edit it. */
+    if (!have_test_root) {
+        (void)fprintf(stderr, "%s: the test build requires --root DIR\n", program);
+        return 2;
+    }
+#endif
 
 #ifdef SLOPPASSWD_TEST
     if (slop_userdb_require_trusted(geteuid()) != 0) {

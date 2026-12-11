@@ -1,0 +1,589 @@
+/* Host tests for slopgfx colour packing, drawing, PPM decoding, fonts and clipping. */
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <signal.h>
+#include <string.h>
+#include <sys/signalfd.h>
+#include <unistd.h>
+
+#include "font.h"
+#include "gfx.h"
+#include "hold.h"
+#include "image.h"
+
+static int failures;
+static int checks;
+
+static void check(int condition, const char *what)
+{
+    checks++;
+    if (condition) {
+        (void)printf("slopgfx-test: PASS: %s\n", what);
+    } else {
+        failures++;
+        (void)fprintf(stderr, "slopgfx-test: FAIL: %s\n", what);
+    }
+}
+
+static void test_colors_and_fill(void)
+{
+    unsigned int pixels[8];
+    struct gfx_surface surface;
+    unsigned int rgb;
+
+    memset(pixels, 0, sizeof pixels);
+    surface.pixels = (unsigned char *)pixels;
+    surface.width = 4;
+    surface.height = 2;
+    surface.stride = 16;
+    surface.bits_per_pixel = 32;
+    surface.red.offset = 16;
+    surface.red.length = 8;
+    surface.green.offset = 8;
+    surface.green.length = 8;
+    surface.blue.offset = 0;
+    surface.blue.length = 8;
+
+    check(gfx_parse_color("ff0000", &rgb) == 0 && rgb == 0xff0000,
+          "parse a red colour");
+    check(gfx_parse_color("00ff7F", &rgb) == 0 && rgb == 0x00ff7f,
+          "parse mixed-case hexadecimal");
+    check(gfx_parse_color("#ff0000", &rgb) != 0, "reject a leading #");
+    check(gfx_parse_color("ff000", &rgb) != 0, "reject five digits");
+    check(gfx_parse_color("ff00000", &rgb) != 0, "reject seven digits");
+    check(gfx_parse_color("gg0000", &rgb) != 0, "reject a non-hex digit");
+
+    check(gfx_pack(&surface, 0xff0000) == 0x00ff0000, "pack red as XRGB");
+    check(gfx_pack(&surface, 0x00ff00) == 0x0000ff00, "pack green as XRGB");
+    check(gfx_pack(&surface, 0x0000ff) == 0x000000ff, "pack blue as XRGB");
+    check(gfx_pack(&surface, 0xffffff) == 0x00ffffff, "pack white as XRGB");
+
+    gfx_fill(&surface, 0x11223344);
+    check(pixels[0] == 0x11223344 && pixels[7] == 0x11223344,
+          "fill writes every pixel");
+
+    gfx_fill_rect(&surface, 1, 0, 2, 1, 0xaabbccdd);
+    check(pixels[0] == 0x11223344 && pixels[1] == 0xaabbccdd &&
+              pixels[2] == 0xaabbccdd && pixels[3] == 0x11223344,
+          "fill_rect clips horizontally");
+    check(pixels[4] == 0x11223344 && pixels[7] == 0x11223344,
+          "fill_rect leaves the next row alone");
+
+    gfx_fill_rect(&surface, 3, 1, 0xffffffffU, 0xffffffffU, 0x01020304);
+    check(pixels[7] == 0x01020304, "fill_rect clips a huge rectangle");
+    check(pixels[0] == 0x11223344, "a huge clipped rectangle does not wrap");
+
+    gfx_fill_rect(&surface, 4, 0, 1, 1, 0xdeadbeef);
+    gfx_fill_rect(&surface, 0, 2, 1, 1, 0xdeadbeef);
+    check(pixels[0] == 0x11223344 && pixels[3] == 0x11223344,
+          "out-of-range rectangles are ignored");
+
+    gfx_line(&surface, 0, 0, 3, 1, 0x55667788);
+    check(pixels[0] == 0x55667788 && pixels[7] == 0x55667788,
+          "gfx_line reaches both endpoints");
+    gfx_line(&surface, -10, -10, -1, -1, 0xdeadbeef);
+    gfx_line(&surface, 10, 10, 20, 20, 0xdeadbeef);
+    check(pixels[0] == 0x55667788 && pixels[7] == 0x55667788,
+          "out-of-range lines do not change the surface");
+    gfx_line(&surface, -1000000, -1000000, 1000000, 1000000, 0x99aabbcc);
+    check(pixels[0] == 0x99aabbcc && pixels[5] == 0x99aabbcc,
+          "a line with extreme coordinates is clipped before drawing");
+}
+
+static void test_ppm(void)
+{
+    static const unsigned char ppm_ok[] = {
+        'P', '6', '\n', '2', ' ', '1', '\n', '2', '5', '5', '\n',
+        0xff, 0x00, 0x00, 0x00, 0xff, 0x00
+    };
+    static const unsigned char ppm_comment[] = {
+        'P', '6', '\n', '#', ' ', 'c', 'o', 'm', 'm', 'e', 'n', 't', '\n',
+        '2', ' ', '1', '\n', '2', '5', '5', '\n',
+        0xff, 0x00, 0x00, 0x00, 0xff, 0x00
+    };
+    static const unsigned char ppm_maxval[] = {
+        'P', '6', '\n', '2', ' ', '1', '\n', '1', '5', '\n',
+        15, 0, 0, 0, 15, 0
+    };
+    static const unsigned char ppm_truncated[] = {
+        'P', '6', '\n', '2', ' ', '1', '\n', '2', '5', '5', '\n',
+        0xff, 0x00, 0x00
+    };
+    static const unsigned char ppm_trailing[] = {
+        'P', '6', '\n', '2', ' ', '1', '\n', '2', '5', '5', '\n',
+        0xff, 0x00, 0x00, 0x00, 0xff, 0x00, 'X'
+    };
+    static const unsigned char ppm_crlf[] = {
+        'P', '6', '\n', '1', ' ', '1', '\n', '2', '5', '5', '\r',
+        0x0a, 0x0a, 0x0a
+    };
+    static const unsigned char ppm_leading_space[] = {
+        ' ', 'P', '6', '\n', '1', ' ', '1', '\n', '2', '5', '5', '\n',
+        0, 0, 0
+    };
+    static const unsigned char ppm_big[] =
+        "P6\n5000 5000\n255\n";
+    static const unsigned char ppm_missing_space[] =
+        "P62 1\n255\n";
+    struct gfx_image image;
+    char error[160];
+
+    memset(&image, 0, sizeof image);
+    check(gfx_image_parse_ppm(ppm_ok, sizeof ppm_ok, &image, error,
+                              sizeof error) == 0 &&
+              image.width == 2 && image.height == 1 && image.rgb[0] == 0xff &&
+              image.rgb[1] == 0 && image.rgb[4] == 0xff,
+          "parse a P6 PPM image");
+    gfx_image_free(&image);
+
+    check(gfx_image_parse_ppm(ppm_comment, sizeof ppm_comment, &image, error,
+                              sizeof error) == 0,
+          "parse a PPM comment in the header");
+    gfx_image_free(&image);
+
+    check(gfx_image_parse_ppm(ppm_maxval, sizeof ppm_maxval, &image, error,
+                              sizeof error) == 0 &&
+              image.rgb[0] == 0xff && image.rgb[3] == 0,
+          "scale a PPM maxval other than 255");
+    gfx_image_free(&image);
+
+    check(gfx_image_parse_ppm(ppm_crlf, sizeof ppm_crlf, &image, error,
+                              sizeof error) == 0 && image.rgb[0] == 0x0a,
+          "accept one CR separator followed by a 0x0a pixel");
+    gfx_image_free(&image);
+    check(gfx_image_parse_ppm(ppm_leading_space, sizeof ppm_leading_space, &image,
+                              error, sizeof error) == -1,
+          "reject leading whitespace before the PPM magic");
+    check(gfx_image_parse_ppm(ppm_truncated, sizeof ppm_truncated, &image, error,
+                              sizeof error) == -1,
+          "reject truncated PPM pixels");
+    check(gfx_image_parse_ppm(ppm_trailing, sizeof ppm_trailing, &image, error,
+                              sizeof error) == -1,
+          "reject trailing non-whitespace after PPM pixels");
+    check(gfx_image_parse_ppm(ppm_big, sizeof ppm_big - 1, &image, error,
+                              sizeof error) == -1,
+          "reject a PPM above the pixel limit");
+    check(gfx_image_parse_ppm(ppm_missing_space, sizeof ppm_missing_space - 1,
+                              &image, error, sizeof error) == -1,
+          "reject a PPM without header whitespace");
+    check(gfx_image_parse_ppm((const unsigned char *)"P3\n1 1\n255\n",
+                              sizeof("P3\n1 1\n255\n") - 1, &image, error,
+                              sizeof error) == -1,
+          "reject a non-P6 PPM");
+}
+
+static void test_blit(void)
+{
+    static const unsigned char ppm[] = {
+        'P', '6', '\n', '2', ' ', '1', '\n', '2', '5', '5', '\n',
+        0xff, 0x00, 0x00, 0x00, 0xff, 0x00
+    };
+    unsigned int pixels[8];
+    struct gfx_surface surface;
+    struct gfx_image image;
+    char error[160];
+
+    memset(pixels, 0, sizeof pixels);
+    surface.pixels = (unsigned char *)pixels;
+    surface.width = 4;
+    surface.height = 2;
+    surface.stride = 16;
+    surface.bits_per_pixel = 32;
+    surface.red.offset = 16;
+    surface.red.length = 8;
+    surface.green.offset = 8;
+    surface.green.length = 8;
+    surface.blue.offset = 0;
+    surface.blue.length = 8;
+
+    check(gfx_image_parse_ppm(ppm, sizeof ppm, &image, error, sizeof error) == 0,
+          "parse the blit fixture");
+    gfx_blit_rgb(&surface, &image, 1, 1);
+    check(pixels[5] == 0x00ff0000 && pixels[6] == 0x0000ff00,
+          "blit packs RGB at the requested position");
+    gfx_blit_rgb(&surface, &image, 4, 0);
+    gfx_blit_rgb(&surface, &image, 0, 2);
+    check(pixels[5] == 0x00ff0000, "out-of-range blits are ignored");
+    gfx_image_free(&image);
+}
+
+static void make_surface(struct gfx_surface *surface, unsigned int *pixels,
+                         unsigned int width, unsigned int height)
+{
+    size_t count = (size_t)width * height;
+    size_t i;
+
+    for (i = 0; i < count; i++)
+        pixels[i] = 0xdeadbeef;
+    surface->pixels = (unsigned char *)pixels;
+    surface->width = width;
+    surface->height = height;
+    surface->stride = width * 4;
+    surface->bits_per_pixel = 32;
+    surface->red.offset = 16;
+    surface->red.length = 8;
+    surface->green.offset = 8;
+    surface->green.length = 8;
+    surface->blue.offset = 0;
+    surface->blue.length = 8;
+}
+
+static void test_font(void)
+{
+    const struct gfx_font *font = &gfx_font_5x7;
+    unsigned int pixels[16 * 16];
+    struct gfx_surface surface;
+    const unsigned char *glyph;
+    unsigned int c;
+    int all_ink = 1;
+    int all_five = 1;
+    int all_white = 1;
+    int untouched = 1;
+    unsigned int i;
+
+    check(font->glyph_width == 5 && font->glyph_height == 7 &&
+              font->advance == 6 && font->line_height == 8 &&
+              font->first == 32 && font->count == 95,
+          "the font covers printable ASCII in a 5x7/6x8 cell");
+    check(gfx_font_glyph(font, 'A') == font->rows + ('A' - 32) * 7,
+          "a glyph is addressed by its ASCII code");
+    check(gfx_font_glyph(font, 0x00) == gfx_font_glyph(font, '?') &&
+              gfx_font_glyph(font, 0xff) == gfx_font_glyph(font, '?'),
+          "bytes outside printable ASCII fall back to ?");
+    check(gfx_font_glyph(font, 'A')[0] == 0x0e &&
+              gfx_font_glyph(font, 'A')[1] == 0x11,
+          "the A glyph has the expected rows");
+    check(gfx_font_glyph(NULL, 'A') == NULL, "a null font has no glyphs");
+
+    for (c = font->first; c < font->first + font->count; c++) {
+        unsigned int row;
+        int ink = 0;
+
+        glyph = gfx_font_glyph(font, (unsigned char)c);
+        if (glyph == NULL) {
+            all_ink = 0;
+            continue;
+        }
+        for (row = 0; row < font->glyph_height; row++) {
+            if ((glyph[row] & 0x1fU) != 0)
+                ink = 1;
+            if ((glyph[row] & ~0x1fU) != 0)
+                all_five = 0;
+        }
+        if (c != ' ' && !ink)
+            all_ink = 0;
+    }
+    check(all_ink, "every non-space glyph has ink");
+    {
+        /* PR #154 review: g, p, q and y sat one row above the baseline. Each
+         * lowercase bowl must keep its sides through row 4 and close on row 5,
+         * like o, with the descender only on row 6. */
+        static const char bowls[] = "opqgy";
+        const unsigned char *o = gfx_font_glyph(font, 'o');
+        int on_baseline = 1;
+
+        for (i = 1; bowls[i] != '\0'; i++) {
+            glyph = gfx_font_glyph(font, (unsigned char)bowls[i]);
+            if ((glyph[4] & 0x11U) != 0x11U || glyph[5] == 0 || glyph[6] == 0)
+                on_baseline = 0;
+        }
+        check(on_baseline && o[5] != 0 && o[6] == 0,
+              "descender letters close their bowls on the baseline row");
+    }
+    check(all_five, "glyph rows use only the five columns");
+
+    check(gfx_text_width(font, "", 1) == 0, "empty text has zero width");
+    check(gfx_text_width(font, "ABC", 1) == 17,
+          "three glyphs are 17 pixels wide without the trailing gap");
+    check(gfx_text_width(font, "AB\nC", 1) == 11,
+          "width measures the longest line");
+    check(gfx_text_width(font, "AB\n", 1) == 11,
+          "a trailing newline does not widen the box");
+    check(gfx_text_width(font, "A", 2) == 10, "scale doubles the width");
+    check(gfx_text_width(font, "A", 0) == 0, "scale 0 has no width");
+    check(gfx_text_width(font, "A", 0xffffffffU) == 0xffffffffU,
+          "a huge width saturates at the unsigned int maximum");
+    check(gfx_text_height(font, "", 1) == 7,
+          "empty text is one glyph high");
+    check(gfx_text_height(font, "A\nB", 1) == 15,
+          "a newline adds a line without the trailing blank row");
+    check(gfx_text_height(font, "A", 2) == 14, "scale doubles the height");
+    check(gfx_text_height(font, "A", 0) == 0, "scale 0 has no height");
+    check(gfx_text_height(font, "A", 0xffffffffU) == 0xffffffffU,
+          "a huge height saturates at the unsigned int maximum");
+    check(gfx_text_height(font, "A\nB\nC", 0xffffffffU) == 0xffffffffU,
+          "a saturated height stays saturated");
+
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "I", 0, 0, 0xffffffff, 1);
+    check(pixels[0] == 0xffffffff && pixels[4] == 0xffffffff,
+          "I draws its top bar");
+    check(pixels[16] == 0xdeadbeef && pixels[16 + 1] == 0xdeadbeef &&
+              pixels[16 + 2] == 0xffffffff,
+          "I draws its centred stem");
+    check(pixels[5 * 16] == 0xffffffff && pixels[5 * 16 + 4] == 0xffffffff,
+          "I draws its bottom bar");
+    check(pixels[6 * 16] == 0xdeadbeef, "the cell's last row stays blank");
+    check(pixels[7 * 16] == 0xdeadbeef, "a single line advances 8 pixels");
+
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "II", 0, 0, 0xffffffff, 1);
+    check(pixels[6] == 0xffffffff,
+          "the second glyph starts one advance later");
+
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "I", 0, 0, 0xffffffff, 2);
+    check(pixels[0] == 0xffffffff && pixels[1] == 0xffffffff &&
+              pixels[16] == 0xffffffff && pixels[17] == 0xffffffff,
+          "scale 2 draws a 2x2 pixel block");
+    check(pixels[2 * 16] == 0xdeadbeef && pixels[2 * 16 + 4] == 0xffffffff,
+          "scale 2 maps the stem to columns 4 and 5");
+    check(pixels[10] == 0xdeadbeef,
+          "scale 2 does not draw past the glyph width");
+
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "I\nI", 0, 0, 0xffffffff, 1);
+    check(pixels[8 * 16] == 0xffffffff && pixels[7 * 16] == 0xdeadbeef,
+          "a newline starts the next glyph one line lower");
+
+    make_surface(&surface, pixels, 4, 4);
+    gfx_draw_text(&surface, font, "I", 3, 0, 0xffffffff, 1);
+    check(pixels[3] == 0xffffffff && pixels[0] == 0xdeadbeef &&
+              pixels[2] == 0xdeadbeef,
+          "text is clipped at the right edge");
+    make_surface(&surface, pixels, 4, 4);
+    gfx_draw_text(&surface, font, "I", 0, 3, 0xffffffff, 1);
+    check(pixels[12] == 0xffffffff && pixels[13] == 0xffffffff &&
+              pixels[14] == 0xffffffff && pixels[15] == 0xffffffff &&
+              pixels[8] == 0xdeadbeef,
+          "text is clipped at the bottom edge");
+
+    {
+        unsigned int fallback_pixels[16 * 16];
+        struct gfx_surface fallback;
+
+        make_surface(&surface, pixels, 16, 16);
+        make_surface(&fallback, fallback_pixels, 16, 16);
+        gfx_draw_text(&surface, font, "\xff", 0, 0, 0xffffffff, 1);
+        gfx_draw_text(&fallback, font, "?", 0, 0, 0xffffffff, 1);
+        check(memcmp(pixels, fallback_pixels, sizeof pixels) == 0,
+              "an unknown byte draws the ? glyph");
+    }
+
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "I\nB", 0, 0, 0xffffffff, 0xffffffffU);
+    for (i = 0; i < 16 * 16; i++) {
+        if (pixels[i] != 0xffffffff)
+            all_white = 0;
+    }
+    check(all_white, "a huge scale clips instead of overflowing");
+
+    /* PR #154 review: the test above cannot see a wrapped glyph position.
+     * The second I starts past UINT_MAX; without saturation it would wrap to
+     * x = 0 and draw its stem on pixel 2. */
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "II", 0xfffffffaU, 0, 0xffffffff, 1);
+    for (i = 0; i < 16 * 16; i++) {
+        if (pixels[i] != 0xdeadbeef)
+            untouched = 0;
+    }
+    check(untouched, "a glyph advanced past UINT_MAX does not wrap to x = 0");
+    make_surface(&surface, pixels, 16, 16);
+    gfx_draw_text(&surface, font, "I\nI", 0, 0xfffffffaU, 0xffffffff, 1);
+    untouched = 1;
+    for (i = 0; i < 16 * 16; i++) {
+        if (pixels[i] != 0xdeadbeef)
+            untouched = 0;
+    }
+    check(untouched, "a line moved past UINT_MAX does not wrap to y = 0");
+    gfx_draw_glyph(NULL, NULL, 'A', 0, 0, 0, 0);
+    gfx_draw_text(NULL, NULL, NULL, 0, 0, 0, 0);
+    check(1, "glyph and text drawing tolerate null arguments");
+}
+
+static unsigned int fuzz_next(unsigned int *state)
+{
+    *state ^= *state << 13;
+    *state ^= *state >> 17;
+    *state ^= *state << 5;
+    return *state;
+}
+
+/*
+ * Fake clocks for gfx_hold_wait. A failing clock counts its failures; after
+ * three it writes one byte into the watched pipe (the "watchdog"), so a hold
+ * loop that keeps polling on a broken clock wakes up and returns a signal
+ * instead of hanging the test (#151).
+ */
+static int hold_pipe[2] = {-1, -1};
+static unsigned int clock_calls;
+static unsigned int clock_failures;
+static int watchdog_fired;
+
+static long long clock_failure(void)
+{
+    clock_failures++;
+    if (clock_failures == 3 && !watchdog_fired) {
+        watchdog_fired = write(hold_pipe[1], "x", 1) == 1;
+    }
+    return -1;
+}
+
+static long long clock_always_fails(void)
+{
+    clock_calls++;
+    return clock_failure();
+}
+
+static long long clock_fails_after_start(void)
+{
+    clock_calls++;
+    return clock_calls == 1 ? 1000 : clock_failure();
+}
+
+static long long clock_jumps_past_deadline(void)
+{
+    clock_calls++;
+    return clock_calls == 1 ? 0 : 5000;
+}
+
+static long long clock_stands_still(void)
+{
+    clock_calls++;
+    return 1000;
+}
+
+static void close_hold_pipe(void)
+{
+    if (hold_pipe[0] >= 0)
+        (void)close(hold_pipe[0]);
+    if (hold_pipe[1] >= 0)
+        (void)close(hold_pipe[1]);
+    hold_pipe[0] = -1;
+    hold_pipe[1] = -1;
+}
+
+static int reset_hold_pipe(void)
+{
+    close_hold_pipe();
+    clock_calls = 0;
+    clock_failures = 0;
+    watchdog_fired = 0;
+    return pipe(hold_pipe);
+}
+
+static int open_hold_pipe(const char *name)
+{
+    int ok = reset_hold_pipe() == 0 && hold_pipe[0] >= 0 && hold_pipe[1] >= 0;
+
+    check(ok, name);
+    return ok;
+}
+
+static void test_hold(void)
+{
+    struct signalfd_siginfo info;
+    int result;
+
+    if (!open_hold_pipe("the hold test pipe opens"))
+        return;
+    result = gfx_hold_wait(hold_pipe[0], 1, clock_jumps_past_deadline);
+    check(result == 0 && clock_calls == 2,
+          "a hold ends once the clock passes the deadline");
+
+    if (!open_hold_pipe("the hold test pipe reopens"))
+        return;
+    memset(&info, 0, sizeof info);
+    info.ssi_signo = SIGINT;
+    check(write(hold_pipe[1], &info, sizeof info) == (ssize_t)sizeof info,
+          "a held SIGINT is queued");
+    result = gfx_hold_wait(hold_pipe[0], 60, clock_stands_still);
+    check(result == SIGINT, "a held signal ends the hold with its number");
+
+    /* #151: a clock that never works used to keep the hold polling forever. */
+    if (!open_hold_pipe("the hold test pipe reopens"))
+        return;
+    result = gfx_hold_wait(hold_pipe[0], 1, clock_always_fails);
+    check(result == 0 && !watchdog_fired,
+          "a clock that cannot be read falls back to sleeping and ends the hold");
+
+    /* #151: a clock that fails after the deadline was set must not spin. */
+    if (!open_hold_pipe("the hold test pipe reopens"))
+        return;
+    result = gfx_hold_wait(hold_pipe[0], 60, clock_fails_after_start);
+    check(result == 0 && !watchdog_fired && clock_calls == 2,
+          "a clock that fails during the hold ends it at once");
+    close_hold_pipe();
+}
+
+static void test_fuzz(void)
+{
+    static const unsigned char seeds[][24] = {
+        {'P', '6', '\n', '2', ' ', '1', '\n', '2', '5', '5', '\n',
+         0xff, 0x00, 0x00, 0x00, 0xff, 0x00},
+        {'P', '6', '\n', '#', 'x', '\n', '1', ' ', '1', '\n', '2', '5', '5', '\n',
+         0x10, 0x20, 0x30},
+        {'P', '6', '\n', '2', ' ', '1', '\n', '1', '5', '\n',
+         0x0f, 0, 0, 0, 0x0f, 0}
+    };
+    static const size_t seed_lengths[] = {17, 17, 16};
+    static const size_t seed_count = sizeof seeds / sizeof seeds[0];
+    unsigned char buffer[128];
+    unsigned int state = 0x5a10U;
+    int case_index;
+
+    for (case_index = 0; case_index < 10000; case_index++) {
+        struct gfx_image image;
+        char error[96];
+        size_t source = fuzz_next(&state) % seed_count;
+        size_t length = seed_lengths[source];
+        size_t i;
+
+        memcpy(buffer, seeds[source], length);
+        for (i = 0; i < 1 + fuzz_next(&state) % 4; i++) {
+            unsigned int operation = fuzz_next(&state) % 4;
+
+            if (operation == 0 && length > 0)
+                buffer[fuzz_next(&state) % length] ^= (unsigned char)fuzz_next(&state);
+            else if (operation == 1 && length > 0)
+                length = fuzz_next(&state) % (length + 1);
+            else if (operation == 2 && length < sizeof buffer)
+                buffer[length++] = (unsigned char)fuzz_next(&state);
+            else if (operation == 3 && length > 0)
+                buffer[length - 1] = (unsigned char)fuzz_next(&state);
+        }
+        {
+            /* Parse an exactly sized copy so an over-read cannot stay inside the
+             * 128-byte scratch buffer unnoticed. */
+            unsigned char *copy = malloc(length > 0 ? length : 1);
+
+            if (copy == NULL)
+                continue;
+            memcpy(copy, buffer, length);
+            (void)gfx_image_parse_ppm(copy, length, &image, error, sizeof error);
+            gfx_image_free(&image);
+            free(copy);
+        }
+    }
+    check(1, "10,000 mutated PPM inputs do not crash");
+}
+
+int main(void)
+{
+    test_colors_and_fill();
+    test_ppm();
+    test_blit();
+    test_font();
+    test_hold();
+    test_fuzz();
+
+    if (failures != 0) {
+        (void)fprintf(stderr, "slopgfx-test: FAIL (%d of %d checks)\n", failures,
+                      checks);
+        return 1;
+    }
+    (void)printf("slopgfx-test: PASS (%d checks)\n", checks);
+    return 0;
+}
