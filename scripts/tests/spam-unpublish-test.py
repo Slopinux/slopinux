@@ -358,6 +358,47 @@ def matrix(p, helpers):
     return f"unpublish: {len(steps)} checkpoints, error and SIGKILL at each"
 
 
+def clean_matrix(p):
+    """Review finding P3-7: error and self-SIGKILL at every checkpoint of
+    `repo clean`; a later run deletes what is left and clients are unaffected."""
+    c = p.c
+    directory = p.base / "unpublish-clean-matrix-base"
+    digest = p.create(directory)
+    archives = [p.archive(n) for n in ("cone", "ctwo", "cthree")]
+    p.publish(directory, digest, archives)
+    assert p.value(*unpublish_args(p, directory, digest, "cone@1.0.0", "ctwo@1.0.0", reason="matrix"))["committed"]
+    sha = [hashlib.sha256(a.read_bytes()).hexdigest() for a in archives]
+    work = p.base / "unpublish-clean-matrix"
+    client = p.client("unpublish-clean-matrix")
+    args = ["repo", "clean", work, "--root-sha256", digest]
+
+    def reset():
+        for path in (work, client):
+            if path.exists():
+                shutil.rmtree(path)
+        shutil.copytree(directory, work)
+        p.cval(client, "repo", "add", "main", work, "--root-sha256", digest)
+
+    reset()
+    calibration = p.spam(*args, executable=c["fault"])
+    steps = [line for line in calibration.stderr.decode().splitlines() if line.startswith("fault-step:")]
+    assert [s.split()[-1] for s in steps] == ["archive-removed", "archive-removed"], steps
+    for number in range(1, len(steps) + 1):
+        for killed in (False, True):
+            reset()
+            env = dict(c["env"], SPAM_TEST_STEP=str(number), SPAM_TEST_KILL="1" if killed else "0")
+            p.spam(*args, executable=c["fault"], status=-9 if killed else 1, environment=env)
+            gone = [not (work / f"packages/{h}.slpkg").exists() for h in sha]
+            assert gone == [True] * number + [False] * (3 - number), (number, killed, gone)
+            assert p.cval(client, "repo", "update")[0]["last_update"] == "ok", (number, killed)
+            assert names(p, client) == {"cthree 1.0.0"}, (number, killed)
+            rest = p.value(*args)
+            assert len(rest["deleted"]) == 2 - number and rest["left"] == [], (number, killed, rest)
+            assert not (work / f"packages/{sha[1]}.slpkg").exists() and (work / f"packages/{sha[2]}.slpkg").exists()
+            assert not any(e.name.startswith(".tmp") for e in (work / "packages").iterdir()), (number, killed)
+    return f"repo clean: {len(steps)} checkpoints, error and SIGKILL at each"
+
+
 def test(c):
     p, directory, digest, archives, helpers = setup(c)
     usage(p, directory, digest, helpers["snapshot"])
@@ -370,5 +411,6 @@ def test(c):
     shadowed(p)
     variant(c)
     c["matrix"].append(matrix(p, helpers))
+    c["matrix"].append(clean_matrix(p))
     secrets = helpers["secrets"]
     c["matrix"].append(f"unpublishing: no private key in {secrets(p)} outputs")
