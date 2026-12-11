@@ -510,7 +510,8 @@ fn precedence(c: &mut Checks) {
     );
     let failed = |e: FetchError, why: &str| (e, why.to_string());
     let connect = FetchError::Network(Net::Connect);
-    let cases: Vec<(Vec<(FetchError, String)>, FetchError, &str)> = vec![
+    type Case<'a> = (Vec<(FetchError, String)>, FetchError, &'a str);
+    let cases: Vec<Case> = vec![
         (vec![failed(tls(Tls::UnknownCa), "a"), failed(connect, "b")], tls(Tls::UnknownCa), "refused, then unreachable"),
         (vec![failed(connect, "a"), failed(tls(Tls::Expired), "b")], tls(Tls::Expired), "unreachable, then refused"),
         (
