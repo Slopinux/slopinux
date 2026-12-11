@@ -243,6 +243,27 @@ def shadowed(p):
     assert error["code"] == "not-found" and "beta's own reason" not in error["message"], error
 
 
+def variant(c):
+    """Review finding P3-3: a repository made by other tooling drops the x86_64
+    entry of an installed version and keeps its aarch64 entry. The package is
+    no longer offered for this machine, so update and check report it (with no
+    reason: no removal record names it). Uses the repository suite's fixture."""
+    s = run_path(str(c["root"] / "scripts/tests/spam-repo-test.py"))["Suite"](c)
+    directory = s.base / "repo-variant"
+    x86 = s.archive("multiarch", "1.0.0", path="bin/ma-x86")
+    arm = s.archive("multiarch", "1.0.0", path="bin/ma-arm", architecture="aarch64")
+    roots = s.publish(directory, "main", roots=[s.root()],
+                      packages=[(x86, "packages/ma-x86.slpkg"), (arm, "packages/ma-arm.slpkg")])
+    state = s.state("variant")
+    s.value(state, "repo", "add", "main", directory, "--root-sha256", roots["1"])
+    assert s.value(state, "install", "multiarch")["changed"]
+    s.publish(directory, "main", packages=[(arm, "packages/ma-arm.slpkg")], version=2)
+    rows = s.value(state, "update")
+    assert [(g["name"], g["version"], g["reason"]) for g in rows[0]["disappeared"]] == [("multiarch", "1.0.0", None)], rows
+    gone = s.value(state, "check")["unpublished"]
+    assert [(g["name"], g["reason"]) for g in gone] == [("multiarch", None)], gone
+
+
 def threshold(p):
     """A removal waits for the second targets key, as a publish does (157.a)."""
     directory = p.base / "unpublish-threshold"
@@ -347,6 +368,7 @@ def test(c):
     threshold(p)
     swapped(p)
     shadowed(p)
+    variant(c)
     c["matrix"].append(matrix(p, helpers))
     secrets = helpers["secrets"]
     c["matrix"].append(f"unpublishing: no private key in {secrets(p)} outputs")
