@@ -636,6 +636,7 @@ fn system(c: &mut Checks) -> Result<()> {
         ("/var/lib/spam/profiles/default/current/tree", (0, 0o755)),
         ("/var/lib/spam/profiles/default/current/aliases", (0, 0o755)),
         ("/var/lib/spam/profiles/default/current/database.json", (0, 0o644)),
+        ("/var/lib/spam/profiles/default/current/previous.json", (0, 0o644)),
     ] {
         c.check(mode_of(path) == Some(expected), "system state is root-owned, readable, writable only by root");
     }
@@ -715,6 +716,31 @@ fn system(c: &mut Checks) -> Result<()> {
     c.check(snapshot_var()? == before, "nothing in /var/lib/spam changed during the user's operations");
     system_reader(c)?;
     system_aliases(c)?;
+    system_history(c)?;
+    Ok(())
+}
+/// Stage 8 #12 part 1 (D-131) in the system scope: an ordinary user reads the
+/// history without the lock and cannot roll back or clean; root rolls back,
+/// undoes the rollback and cleans, and the state stays consistent.
+fn system_history(c: &mut Checks) -> Result<()> {
+    let before = snapshot_var()?;
+    spam_as(c, Some(1000), &["history", "--system", "--json"], 0, "an ordinary user reads the system history");
+    spam_as(c, Some(1000), &["transaction", "list", "--system"], 0, "an ordinary user reads the system transaction list");
+    spam_as(c, Some(1000), &["rollback", "--system"], 1, "an ordinary user cannot roll the system scope back");
+    spam_as(c, Some(1000), &["rollback", "--system", "--dry-run"], 1, "nor preview a system rollback");
+    spam_as(c, Some(1000), &["clean", "--system", "--yes"], 1, "an ordinary user cannot clean the system scope");
+    c.check(snapshot_var()? == before, "the user's history commands change nothing in /var/lib/spam");
+    spam_as(c, None, &["rollback", "--system"], 0, "root rolls the system scope back one step");
+    spam_as(c, None, &["check", "--system"], 0, "the system state is consistent after the rollback");
+    spam_as(c, None, &["rollback"], 0, "root undoes the rollback (root without a flag: system scope)");
+    spam_as(c, None, &["clean", "--system"], 1, "clean without --yes is refused");
+    spam_as(c, None, &["clean", "--system", "--yes"], 0, "root cleans the system scope's old states");
+    spam_as(c, None, &["check", "--system"], 0, "the system state is consistent after clean");
+    spam_as(c, None, &["verify", "launch@1.0.0", "--system"], 0, "a kept package still verifies after clean");
+    c.check(
+        mode_of("/var/lib/spam/profiles/default/generations") == Some((0, 0o755)),
+        "clean leaves the system generations directory root-owned 0755",
+    );
     Ok(())
 }
 /// D-090 alias trees in the system scope (D-093): root installs the PR #106
