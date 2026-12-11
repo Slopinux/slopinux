@@ -244,10 +244,20 @@ class RawTls:
         self.stop = False
         self.requests = 0
         self.connections = 0
-        threading.Thread(target=self.loop, daemon=True).start()
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+        self.thread.start()
 
     def close(self):
+        # Wake the accept thread and wait for it before the descriptor is closed:
+        # otherwise a thread still in accept() can take a connection meant for a
+        # listener opened later under the same descriptor number, and answer it in
+        # its own mode.
         self.stop = True
+        try:
+            self.listener.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.thread.join(5)
         self.listener.close()
 
     def loop(self):
