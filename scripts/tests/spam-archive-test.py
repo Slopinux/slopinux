@@ -9,8 +9,9 @@ bytes, link targets) with the fixed time on every entry and a private root;
 hostile archives (absolute paths, '..', link escapes, hard links out of the tree,
 devices, FIFOs, set-ID bits, duplicates, oversized and amplified contents) are
 refused with their defined error and create nothing; patches apply exactly, and a
-refused patch leaves the tree byte-for-byte, mode-for-mode and time-for-time as it
-was, with no temporary files left.
+refused patch leaves the tree as it was: every entry's kind, permission bits, bytes
+or link target and modification time, with no temporary files left. Access times
+are not compared: reading a target to check it may update its access time.
 """
 import difflib
 import gzip
@@ -85,7 +86,8 @@ def info(name, kind=tarfile.REGTYPE, mode=0o644, data=None, link=""):
 
 
 def tree(base):
-    """{relative path: (kind, permission bits, content or link target, mtime)}."""
+    """{relative path: (kind, permission bits, content or link target, mtime)}.
+    The access time is left out on purpose (see the module comment)."""
     out = {}
     for dirpath, dirnames, filenames in os.walk(base):
         for name in dirnames + filenames:
