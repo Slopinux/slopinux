@@ -693,6 +693,58 @@ def exact_selection(s):
         assert s.snapshot(st) == before, label
 
 
+def version_first(s):
+    """Owners' answer 190.b (relayed 2026-12-11): `install NAME` and `install
+    NAME@SERIES` choose the version first, so a malformed dependency or `provides`
+    string in the signed entry of a version that is not chosen refuses nothing;
+    the chosen version's own malformed entry still refuses the install."""
+    a_pkgs = [
+        # hello: the newest (2.1.0) is valid; older versions are malformed.
+        (s.archive("hello", "1.0.0"), "p/hello-1.slpkg", {"override": {"runtime": ["libgreet@>>1"]}}),
+        (s.archive("hello", "2.0.0"), "p/hello-2.slpkg", {"override": {"provides": ["greeting"]}}),
+        (s.archive("hello", "2.1.0"), "p/hello-21.slpkg"),
+        # greet: series 1's newest (1.1.0) is valid; 1.0.0 and the newest overall
+        # (2.0.0, chosen by a bare NAME) are malformed.
+        (s.archive("greet", "1.0.0", path="bin/greet"), "p/greet-1.slpkg",
+         {"override": {"runtime": ["Bad Name"]}}),
+        (s.archive("greet", "1.1.0", path="bin/greet"), "p/greet-11.slpkg"),
+        (s.archive("greet", "2.0.0", path="bin/greet"), "p/greet-2.slpkg",
+         {"override": {"provides": ["greeting"]}}),
+    ]
+    a = repo(s, "vf", a_pkgs)
+    base = s.state("first-base")
+    add(s, base, "vf", *a)
+
+    def fresh(label):
+        st = s.state(label)
+        shutil.copytree(base, st, symlinks=True)
+        return st
+
+    rows = []
+    for label, args, installed in [
+        ("newest", ["hello"], {("hello", "2.1.0")}),
+        ("series", ["greet@1"], {("greet", "1.1.0")}),
+        ("series-minor", ["hello@2"], {("hello", "2.1.0")}),
+    ]:
+        st = fresh(f"first-{label}")
+        before = s.snapshot(st)
+        dry = s.spam(st, "install", *args, "--dry-run", status=None)
+        rows.append((label, "dry-run", dry.returncode == 0, dry.stderr.decode()[-300:]))
+        assert s.snapshot(st) == before
+        done = s.spam(st, "install", *args, status=None)
+        rows.append((label, "install", done.returncode == 0, done.stderr.decode()[-300:]))
+        if done.returncode == 0:
+            rows.append((label, "installed", s.names(st) == installed, sorted(s.names(st))))
+    failed = [r for r in rows if r[2] is not True]
+    assert not failed, failed
+    # The chosen version's own malformed entry still refuses, changing nothing.
+    for label, args in [("own-newest", ["greet"]), ("own-series", ["hello@1"])]:
+        st = fresh(f"first-{label}")
+        before = s.snapshot(st)
+        s.error(st, "install", *args)
+        assert s.snapshot(st) == before, label
+
+
 def test(s):
     provides_rule(s)
     dependency_rules(s)
@@ -708,3 +760,4 @@ def test(s):
     arch_variants(s)
     version_discovery(s)
     exact_selection(s)
+    version_first(s)
