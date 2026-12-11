@@ -17,7 +17,7 @@ than the real output.
 | **Regression** | One test per fixed bug, failing before the fix | Wherever the bug was | Always |
 | **Static analysis** | Compiler warnings as errors; plus `-fanalyzer`, `clang --analyze`, `cppcheck` — whichever are available (see DEPENDENCIES.md) | Host | Stage 2 |
 | **Memory safety** | Bounds/overflow tests; UBSan/ASan-style builds where possible without host runtimes (e.g. `-fsanitize=undefined -fsanitize-trap`), sloplibc malloc debug mode (canaries, poisoning) | Host and QEMU | Stage 2 |
-| **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), user/group/shadow database, shell parser, config parser, journal records, `.slpkg` archives, network replies (netlink, DNS, DHCP since Stage 9) | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 6 (identity/config/journal), Stage 8 (packages), Stage 9 (network) |
+| **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), user/group/shadow database, shell parser, config parser, journal records, `.slpkg` archives, network replies (netlink, DNS, DHCP since Stage 9), X.509 certificates, trust-anchor files and host names (Stage 8 #13) | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 6 (identity/config/journal), Stage 8 (packages), Stage 9 (network) |
 | **Crypto vectors** | Official test vectors (NIST, RFC) for every algorithm | Host and QEMU | Stage 6 (login KDF), Stage 8 (package signatures) |
 
 Fuzzing and sanitizer harnesses are build-time tools and may use existing software; they must
@@ -356,6 +356,178 @@ never end up in a runtime image, and the ELF audit enforces that.
   and relocations) is missing; ECDSA and RSA verification (public data) are not in it.
   `slopcrypto-test.sh` also fails if `libslopcrypto.a` or `libslopcrypto-ubsan.a`
   contains the test-only RSA entry.
+- `make sloptls-test-run` (part of `make check`, Stage 8 #13 part 3, D-115) — runs
+  `sloptls-test` twice: linked with the normal C libraries, and as `sloptls-test-ubsan`
+  with the UBSan-trap sloplibc (and its start object) and slopcrypto. The variant keeps
+  the crate name `sloptls_test` (the `RUST_PROGRAM` macro's seventh argument), because
+  `ubsan-trap-test.sh` reads any symbol containing "ubsan" as a sanitizer runtime and
+  Rust puts the crate name into every symbol; the suite checks it like every `-ubsan`
+  binary
+  (`scripts/tests/sloptls-test.sh`, report `build/reports/sloptls-test-*.txt`). It only
+  computes, so it runs on the host. Contents (`tests/sloptls/`): the DER reader (lengths
+  and their minimal forms, INTEGER, BOOLEAN, NULL, BIT STRING, OID arcs and limits) and
+  time values (UTCTime/GeneralizedTime, calendar, leap years, GeneralizedTime from year
+  0000 on, fractions and offsets refused, epoch conversions); names (SET OF order,
+  limits); every extension rule and limit, every subjectAltName GeneralName form with
+  its malformed variants next to a matching dNSName (also quoted Mailbox local parts
+  with a space or `@`, refused by the owners' decision on question 189, D-115), and the
+  unused bits of every BIT
+  STRING (unique identifiers, keyUsage, signature value, subject key); signature
+  algorithm identifiers and RSA-PSS parameters; public keys and the key policy on both
+  sides of each line (D-110); ECDSA-Sig-Value conversion; the certificate structure
+  rules and the 64 KiB size limit at and past the limit; host name tables (DNS, IPv4,
+  IPv6 text forms, wildcard positions, case, A-labels, trailing dots, NUL, overlong
+  labels, mixed entry types); the PEM trust-anchor parser (several blocks, text around
+  them, CRLF, private-key and other labels, broken boundaries, bad base64, headers, blank
+  lines, a byte order mark, comment styles of real bundles (lines of `=` and `-`, `#`
+  comments, OpenSSL's `-text` output), certificates the parser refuses skipped with
+  their BEGIN line and a file of only such blocks refused, bad base64 and other labels
+  still refusing the whole file, a synthetic bundle with one root of serial number 0
+  (D-115 question A), the anchor, file and block limits with skipped blocks counted,
+  and seven base64 faults (padding, final quartet) in blocks under and over the
+  certificate size limit, each refusing the file next to a usable certificate (review
+  of PR #123, P3));
+  certificates after the anchor point (garbage, oversized, more than 8 in all) and
+  before it; the 168 generated chains of `x509-cases.rs`, each also compared with the
+  verdict `openssl verify` gave when the generator ran (`gen/gen-x509-cases.py`:
+  OpenSSL agreed on 125, the 43 others are named exception classes, each backed by an
+  owners' answer or a D-115 decision); `ServerKey` CertificateVerify checks for every key type
+  and scheme; and the official certificates of RFC 5280 appendix C.1–C.3 and RFC 8448
+  (`rfc-certs.rs` from `gen/extract-rfc-certs.py`). The owners' answers of D-115 and
+  where both sides of each line are tested: 1 (SAN only, wildcard, IP entries) in the
+  host tables and chain cases; 2 (SHA-1, RSA under 2,048 bits) on received certificates
+  and the anchor; 3 (name constraints) on an intermediate only; 4 (8 certificates) with
+  7 and 8 received; 5 (validity) at, before and after both ends; 6 (pinned server
+  certificate) alone, with a wrong host and untrusted, and sent with its chain
+  (question B, accepted); 8 (critical extensions, CA flag, path length, key usage,
+  purpose) on the server certificate, intermediates and, since the review of PR #123,
+  the anchor. Answer 7 names features that are absent. The owners' answers to the
+  former open questions (2026-12-07): O-1 (no extendedKeyUsage accepted, clientAuth or
+  anyExtendedKeyUsage only refused), O-6 (cases `extra-cert*`, `ignored-*`,
+  `*-before-anchor`, `anchor-point-*`), O-14 (GeneralizedTime before 2050 accepted,
+  with fractions or offsets refused), O-16 and G (SHA-1, unsupported and mixed
+  self-signatures on anchors accepted, an anchor's small key still refused), B, C and D
+  (cases named `question-*`), A and H (`anchor-cases.rs`); the confirmed ones keep
+  their cases.
+- `make sloptls-fuzz-run` (part of `make check`; Stage 8 criterion 3) — `sloptls-fuzz`
+  with seed `0x5115` and 12,000 inputs per family (`SLOPTLS_FUZZ_SEED`,
+  `SLOPTLS_FUZZ_COUNT`). Families and oracles:
+  The generator's seed is the one given (until fix round 2 it was `seed | 1`, so an
+  even seed ran the next odd seed's stream).
+  - x509: mutations of the generated certificates (bits, bytes, a TLV's tag, length or
+    contents, truncation, insertion, splicing with another generated certificate, or a
+    whole other generated certificate). Oracle: when the signature verifies under a
+    generated key, the tbsCertificate is one the holder of that key signed (raw DER walk
+    over the generator's certificates and its `signer` record, independent of sloptls's
+    parser). It is not "the original tbsCertificate": a splice can rebuild another
+    certificate of the same issuer byte for byte (the fuzz report of 2026-12-07 on
+    `cfeef70`, seed 0x63, was that false positive).
+  - chains: half the inputs start from accepted cases; mutations are dropped, repeated,
+    swapped, changed or extra certificates (also changed bytes appended at the end), a
+    certificate replaced by a sibling the same issuer signed (the near-valid generated
+    variants), anchors added, replaced, set to a certificate refused only for its own
+    signature, or preceded by a twin with the same name and key that fails its own
+    checks; other hosts and times. Unchanged cases keep their verdict; validation is
+    deterministic. Oracle (`explained`): every accepted mutated chain is explained by
+    the generator's metadata and the rules, walked independently of sloptls's code: at
+    most 8 received certificates; up to the anchor point only unchanged generated
+    certificates, each link signed by the real signer, each certificate valid at the
+    time and not one some case refuses for what it is; the anchor point is the first
+    certificate that is itself an anchor or whose real issuer (name and key) is an
+    anchor with an accepted key, and one such anchor must pass the anchor rules (any of
+    them, in file order: answer to D; if all fail, the chain must not be accepted); the
+    anchor rules accept refusals of its own signature (`BadSignature`,
+    `AlgorithmKeyMismatch`, `Sha1Signature`, `UnsupportedSignatureAlgorithm`,
+    `PssParameters`: answers to O-16 and G); after the anchor point anything, changed
+    bytes included (answer to O-6); at most 8 certificates in the path with the anchor;
+    the host among the server certificate's names.
+  - anchor files: PEM files built from the generated certificates (some of which the
+    parser refuses) and mutated as text; oracle: a loaded file holds only parseable
+    certificates, 1 to `MAX_ANCHORS`, every CERTIFICATE block is an anchor or a skipped
+    block, and every skipped block is reported at its BEGIN line with a message
+    (answer to A); every refusal has a message.
+  - hosts: host strings and presented names; self-match, the wildcard rule, non-LDH
+    names never match; IPv4/IPv6 round trips through every text form.
+  - Coverage: the PASS line counts each oracle's use (seed 0x5115, 12,000 per family,
+    after fix round 2: 4,000 parsed; signature oracle 882 times, 169 over another
+    generated certificate; 1,033 unchanged accepted cases; accepted-chain oracle 2,988
+    times, 1,677 at an anchor the case did not list, 1,176 at an anchor refused for its
+    own signature, 1,656 with certificates ignored after the anchor point, 509 of them
+    with changed bytes there, 134 at a matching anchor after one that failed; 3,755
+    anchor files loaded, 1,067 of them with skipped blocks; 4,231 DNS names). From 1,000
+    inputs on, minimums are asserted (signature oracle ≥ N/30 and ≥ N/200 over another
+    certificate; accepted-chain oracle, other anchor, own-signature anchor and ignored
+    certificates each ≥ N/30, ignored changed bytes ≥ N/100, later matching anchor ≥
+    N/150; loaded files and DNS names ≥ N/10, files with skipped blocks ≥ N/50), so a
+    change that starves an oracle fails the run. Fix round 2 also ran 200,000 inputs per
+    family with seeds 0x5115, 0x2, 0x3, 0x63 and 0x1: all PASS (accepted-chain oracle
+    48,737–49,021 times, 26,990–27,171 with ignored certificates, 2,293–2,404 at a later
+    matching anchor; 17,487–17,570 anchor files with skipped blocks; about 230 s each).
+  - A failure prints everything needed to reproduce it: for x509 the original, the
+    mutation and the input in hex; for chains the case, each mutation, the certificate
+    list (names or changed bytes in hex), the anchors, the host and the time.
+  A panic aborts and fails the run; the runner allows 600 s.
+- sloptls mutation checks (D-115; single-change mutants in scratch copies under
+  `build/mutants/`, not committed):
+  - Part 3's author, 2026-12-07 at `cfeef70`: eleven mutants, each failing
+    `sloptls-test` (see the list below).
+  - The independent review of PR #123, at `cfeef70`: fourteen mutants; eleven failed,
+    three survived: the anchor's role checks removed (review finding 4), the inner and
+    outer algorithm compared by OID only (finding 5), and the issuer-name recheck in the
+    validation loop removed (finding 11).
+  - Fix round 1, 2026-12-07 at `f4f9e26`: the eleven of the first list, the review's
+    three survivors and three mutants reverting the round's fixes, each also run against
+    `sloptls-fuzz` (seed 0x5115, 12,000 per family). Failed checks of `sloptls-test`:
+    server certificate's signature not checked 10; CA flag not checked 6; notAfter
+    compared with the wrong sign 141; a wildcard standing for several labels 3; a
+    wildcard allowed in any label 13; a Common Name fallback 2; the inner/outer
+    comparison dropped 8; the path length not decremented 2; extendedKeyUsage not
+    required on the server certificate 3; SHA-1 taken as SHA-256 9; a non-minimal DER
+    length accepted 1; the anchor's role not checked 8; inner/outer compared by OID only
+    6; an anchor's key refusal reported at the received certificate 4; RSA keys not
+    checked by slopcrypto 5; dashed text outside PEM blocks refused 6. `sloptls-fuzz`
+    failed on 13 of them, four through the accepted-chain oracle (CA flag, several-label
+    wildcard, SHA-1 as SHA-256, anchor role). **The issuer-name recheck removed is an
+    equivalent mutant**: path building already chains the names, so the recheck cannot
+    fail; it is kept as defence in depth (comment in `path.rs`) and both suites pass
+    with it removed.
+  - Fuzz round, 2026-12-07 at `454cbf6` (corrected oracles; 125 chains): the 17 above
+    and an eighteenth, the link into an anchor that is in the received list not
+    verified. `sloptls-test` failed on 16 (counts as above except the notAfter sign 147
+    and extendedKeyUsage 5); the eighteenth passed it, so case
+    `bad-link-into-received-anchor` was added and fails with that mutant (2 checks).
+    `sloptls-fuzz` (seed 0x5115, 12,000) failed on 14 of 18, six through the
+    accepted-chain oracle (server signature, several-label wildcard, Common Name
+    fallback, extendedKeyUsage, anchor role, the eighteenth); it passed the non-minimal
+    length, the anchor key position, dashed PEM text and the equivalent issuer-name
+    recheck, which `sloptls-test` covers except the last.
+  - Fix round 2, 2026-12-07 (after the owners' answers and the maintainer's P2/P3;
+    `sloptls-test` 1,168 checks, fuzz seed 0x5115 × 12,000): 34 mutants. Kept from the
+    lists above: 15. Rewritten because the answers moved their code: extendedKeyUsage
+    without serverAuth accepted on the server certificate (4 failed checks), the
+    anchor's role not checked (15), an anchor key error blamed on the received
+    certificate (5). New, one or more per change of the round: iPAddress length not
+    checked (14), dNSName syntax not checked (28), otherName contents not checked (2),
+    unique-identifier unused bits not checked (10), ignoring starting one position
+    early (the certificate the anchor issued dropped from the path; 154), ignored
+    certificates not held to the size limit (1), the server's list not limited to 8
+    (3), an unrelated certificate before the anchor point skipped (2), extendedKeyUsage
+    not checked on CA certificates (4), GeneralizedTime with fractional seconds
+    accepted (5), the anchor's own signature algorithm judged again (6), the
+    next-anchor loop accepting on the failing anchor (24), the first error reported
+    instead of the first verifying anchor's (1), the first verifying anchor ending the
+    path even when it fails (2), a skipped anchor still used (12), an oversized block
+    not reported (2). **All 33 non-equivalent mutants fail `sloptls-test`**; the
+    issuer-name recheck is still the one equivalent mutant. `sloptls-fuzz` fails on 25
+    of 34, the accepted-chain oracle catching the new path, anchor, subjectAltName,
+    unique-identifier and time mutants and the anchor-file oracle the skipped anchor
+    still used; it passes SHA-1 taken as SHA-256, the non-minimal length, dashed PEM
+    text, the anchor key position, otherName contents, the size limit of ignored
+    certificates, the error choice of D, the unreported oversized block and the
+    equivalent mutant, which `sloptls-test` covers except the last.
+- No QEMU suite for sloptls: it makes no system calls besides memory, so the host run
+  executes the same static binary a VM would (D-115). The TLS client gets system tests
+  with part 5 (Stage 8 criteria 7 and 11).
 - `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs
   to the UBSan build's `-n` syntax-only stdin path. Byte and token sequences,
   valid and deliberately incomplete grammar, and truncated and mutated

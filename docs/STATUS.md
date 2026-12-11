@@ -650,7 +650,134 @@ Mutants in a scratch copy, each failing as intended: production minimum 1,024 bi
 failures), any exponent (15), no PSS top-bit check (8), no q-at-infinity select in the
 point addition (23 incl. the Q = −G rows), the test entry added to the archive (archive
 check, both archives), a deleted branch-table row (2 problems).
-Next: part 3, `sloptls/` (X.509 and the TLS 1.3 state machine, RFC 8448 traces).
+**Stage 8 #13 part 3 (D-115, 2026-12-07):** the new Rust library `sloptls/` parses
+X.509 certificates in strict DER, validates a TLS server's certificate list against
+trust anchors from a PEM file (RFC 5280 §6, step table in [docs/sloptls/README.md](sloptls/README.md)) and
+checks the host name (RFC 9525), within the owners' answers of 2026-12-07 (subjectAltName
+only; no SHA-1 or RSA under 2,048 bits; name constraints refuse the chain; at most 8
+certificates; strict validity; pinned server certificates accepted); the 17 open
+questions (D-115 O-1 to O-17) and the review's A–H were first implemented as the
+conservative choice; the owners answered them all on 2026-12-07 (fix round 2 below).
+Branch `stage8-13c-x509`, stacked on PR #114. API for part 4/5:
+`TrustAnchors::from_pem` (returning `LoadedAnchors` since fix round 2), `ServerName::parse`, `verify_server`, `ServerKey::schemes`/
+`verify`. Local evidence (x86_64 container under Rosetta; the test binaries run there):
+`make -j6 all` builds and ELF-audits `sloptls-test`, `sloptls-test-ubsan` and
+`sloptls-fuzz`; Clippy (warnings denied, `undocumented_unsafe_blocks`) clean on the library
+and the three programs; `make sloptls-test-run` PASS 839 checks in both builds (normal
+and UBSan-trap sloplibc and slopcrypto); `make sloptls-fuzz-run` PASS (seed 0x5115, 12,000 inputs per
+family: 3,240 mutated certificates parsed, 11 still signed and all with an unchanged
+tbsCertificate, 12,000 chain mutations, 12,000 PEM files, 12,000 hosts plus 24,000 IP
+round trips; about 9 s under Rosetta). The 109 generated chains were checked against
+`openssl verify` by their generator (84 agree, 25 named exceptions in 19 classes); RFC
+5280 C.1–C.3 and RFC 8448's three certificates are in the suite. The author's eleven
+single-change mutants each failed the suite; of the independent review's fourteen,
+three survived at `cfeef70` (see the fix round below and TESTING.md). Not run locally (owner's
+rule): `make check`, `make run-tests`, `make repro-check`, the full `make analyze`; CI
+runs them on the pull request.
+**CI fix (2026-12-07):** CI's `make check (root)` on `cfeef70` (run 47767101840) failed
+`ubsan-trap-run`: `sloptls-test-ubsan` was linked with the plain `start.o` and
+`libsloplibc.a` (the `RUST_PROGRAM` macro hard-wired them; only slopcrypto was the UBSan
+build), and its 46 own symbols, mangled with the crate name `sloptls_test_ubsan`,
+matched the suite's "sanitizer runtime" pattern; no foreign symbol was linked in. The
+macro now takes the sloplibc start object, archive and crate name as optional
+arguments (every other program's rule is unchanged, checked against `make -pn`), the
+variant links the UBSan sloplibc and keeps the crate name `sloptls_test`, and
+`ubsan-trap-run` now builds it first. Locally: `make ubsan-trap-run` FAIL before (the
+same three problems, report `ubsan-trap-20261207T065811Z-680.txt`) and PASS after on the
+rebuilt binary (`ubsan-trap-20261207T065934Z-35.txt`: UBSan start object, sloplibc and
+slopcrypto, no plain archive, 0 matching symbols, 501 `ud2`); `make sloptls-test-run`
+PASS 839 checks in both builds; Clippy on the four sloptls targets clean; every
+`#![no_std]` crate root (15) covered by a Clippy target; `make all` up to date with all
+audits; the three sloptls binaries byte-identical across two build directories.
+**Review of #123, fix round 1 (2026-12-07, D-115):** the independent review found no
+wrong accept, crash or unsound `unsafe`; its findings were wrong refusals, test gaps and
+documentation. Fixed: an anchor's refused key is reported at `Anchor` (it was blamed on
+the received certificate); RSA keys go through slopcrypto's key checks at validation, so
+an even modulus is refused there (`InvalidPublicKey`; it used to pass until
+`ServerKey::verify`); dashed lines, `#` comments and other text outside PEM blocks are
+ignored as RFC 7468 §2 requires (a separator line refused the whole anchor file).
+Added: generated cases for the anchor's role (no basicConstraints, no keyUsage, no
+keyCertSign, clientAuth only, unknown critical extension), algorithm identifiers that
+differ only in their parameters, anchor key refusals (RSA-1024, P-521, even modulus),
+an even-modulus server key, and cases pinning today's behaviour for the review's open
+questions B, C, D and G; unit tests for those and for question A (a synthetic bundle);
+an oracle in `sloptls-fuzz` for accepted mutated chains (from the generator's record of
+real signers, validity and names, 172 accepted mutated chains in the seed-0x5115 run).
+The review's questions A–H are in D-115 next to O-1 to O-17; docs/sloptls/README.md §8a tabulates
+their practical consequences, including that the container's Mozilla bundle (113 roots)
+cannot be loaded as an anchor file because seven roots cannot be parsed (question A).
+Local evidence: the new tests run against the library of `a122abc` failed 14 checks
+(anchor key positions, the even modulus, PEM text, the RFC 5280 C.1 path) and pass after
+the fixes; `make sloptls-test-run` PASS 904 checks in both builds; `make
+sloptls-fuzz-run` PASS; `make ubsan-trap-run` PASS; Clippy on the four sloptls targets
+clean; the generator's 125 chains: OpenSSL agrees on 94, 31 named exceptions in 21
+classes. Mutants at `f4f9e26`: all 16 non-equivalent ones (the author's eleven, the
+review's two non-equivalent survivors, three reverting this round's fixes) fail
+`sloptls-test`; the review's third survivor (the issuer-name recheck) is equivalent and
+is kept as defence in depth.
+**Fuzz reports on #123 (2026-12-07):** two `sloptls-fuzz` failures were reported, the
+chain oracle at 40,000 inputs on `9faa5c3` (anchor `inter-badsig`) and the x509 oracle
+with seed 0x63 on `cfeef70`. Both are oracle false positives; sloptls and slopcrypto are
+unchanged. The first: an anchor whose own signature is bad but whose key signed the
+chain is accepted, as RFC 5280 6.1.1(d) and docs/sloptls/README.md §5 say (OpenSSL accepts the same
+chains with `-partial_chain`, and its own signature fails under `openssl verify`); the
+oracle disqualified such anchors. The second: a splice of `leaf-partial-wildcard`
+rebuilt `leaf-policies` byte for byte, a genuine certificate of the same issuer; the
+oracle expected the original tbsCertificate. Fixed in the fuzz runner (oracles model
+the rules: signed by that key, anchor rules; failures print their inputs; near-valid
+mutations; per-oracle counts with asserted minimums) and in the generator (each
+certificate's signer; cases for anchors and pinned certificates with a bad own
+signature, and a bad link into an anchor in the received list, which a mutant showed
+only the fuzz oracle caught). Evidence: `make sloptls-test-run` PASS 911 checks in
+both builds; `sloptls-fuzz` seed 0x5115 × 12,000 PASS (counts in TESTING.md);
+200,000 inputs per family PASS with seeds 0x2026, 0x5115, 0x63, 0xbeef, 0xdead and 1
+(accepted-chain oracle about 24,800–25,000 times each); 128 chains, OpenSSL agrees on
+97; `make ubsan-trap-run` PASS; Clippy on the four sloptls targets clean (CI at
+`454cbf6` failed on a `doc_lazy_continuation` lint in the fuzz runner, fixed in
+`9e2501a`). Mutants: 16 of 18 failed `sloptls-test` before the new case, all 17 non-equivalent
+ones with it; `sloptls-fuzz` catches 14 of 18.
+**Fix round 2 of #123 (2026-12-07, D-115):** the maintainer's review of `a8d6816` (P2:
+an iPAddress entry of the wrong length next to a matching dNSName was accepted because
+matching skipped it; P3: unique identifiers' unused bits were not checked) and the
+owners' answers to every open question. sloptls now checks every subjectAltName
+GeneralName form and every BIT STRING's unused bits when parsing (docs/sloptls/README.md §4a), and
+implements the answers: O-1 (no extendedKeyUsage accepted), O-6 and B (certificates
+after the anchor point ignored; only the 8-entry and 64 KiB input limits still apply to
+them), D (the next matching anchor is tried; if all fail, the error of the first whose
+key verified), A (anchor-file certificates the parser refuses are skipped and reported
+with their line), O-14 (GeneralizedTime before 2050 accepted), O-16 and G (an anchor's
+own signature never judged); the others are confirmed as implemented. API changes:
+`TrustAnchors::from_pem` returns `LoadedAnchors` (`into_parts()` gives the anchors and
+the skipped blocks), `AnchorErrorKind::Certificate` became `NoUsableCertificate`,
+`ErrorKind::UnusedCertificates` is gone. The fuzz driver uses its seed as given (it ran
+`seed | 1`). Evidence: `make sloptls-test-run` PASS 1,168 checks in both builds; the new
+tests run against the library before the round fail 98 checks (P2/P3) and 50 (owners'
+answers); 168 generated chains, OpenSSL agrees on 125 (128 and 97 before; five
+exception classes are gone because those cases now agree); `make sloptls-fuzz-run` PASS
+with every new oracle exercised (counts in TESTING.md); 200,000 inputs per family PASS with seeds 0x5115, 0x2, 0x3, 0x63 and 0x1 (accepted-chain oracle about 48,700–49,000 times each, about 27,000 with ignored certificates, about 2,300–2,400 at a later matching anchor; about 230 s each); `make
+ubsan-trap-run` PASS; Clippy on the four sloptls targets clean; 34 mutants, all 33
+non-equivalent ones fail `sloptls-test`, `sloptls-fuzz` catches 25; the container's
+Mozilla bundle loads 107 of 113 roots, 6 skipped for serial number 0 (docs/sloptls/README.md §7).
+**Fix round 3 of #123 (2026-12-11, D-115):** `main` merged; the maintainer's review of
+`9da4a66` (2026-12-07). P3 fixed: a PEM block over the certificate size limit had only
+its alphabet checked, so bad padding or an incomplete final quartet counted as a skipped
+certificate and a bundle with another usable certificate loaded; now its base64 is
+checked in full and such a file is refused with `BadBase64`, as with a block of
+ordinary size. P2 not built, by decision: an email entry with a quoted local part
+holding a space or an `@` (`"john smith"@example.org`) still refuses the certificate
+even when its dNSName matches; the maintainer rated this a defect, and the owners
+decided to keep refusing such certificates (question 189, answer (c), relayed by the
+project member who forwards the owners' decisions, 2026-12-11); a test pins it. The
+owners also confirmed two choices as built (same source and date): a malformed dNSName
+refuses the whole certificate (question 140 (a)), and when every matching anchor fails,
+the error shown is that of the anchor whose key signed the chain (question 141 (a)).
+Evidence: the 14 new oversized-block checks failed on the unfixed code in both builds
+(`sloptls-test: FAIL (14 of 1198 checks)`); `make sloptls-test-run` PASS 1,206 checks in
+both builds; `make sloptls-fuzz-run` PASS (seed 0x5115, 12,000 per family); Clippy on
+the four sloptls targets clean; `make decisions-check` PASS; `make check` and `make
+run-tests` on CI pending. Public API unchanged.
+Next: part 4, the TLS 1.3 record layer and handshake with RFC 8448's traces; then part
+5, `https://` repositories in `spam` with `--ca FILE`.
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
 including the real ext4 root image and the two-boot integration suite, and acceptance
 criteria 1–9 are met with the evidence below. Criterion 8's UBSan trap builds now exist for
@@ -1198,6 +1325,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | Slopsh UBSan and lexer/parser suite (Stage 5 #10) | UNIT-TESTED | `slopsh-ubsan`, `slopsh-test-ubsan`, `slopsh-fuzz` (D-041) | — | ok 2026-12-04 (ELF audits) | 149 host tests including instrumented fault injection; 12,288 generated syntax-only inputs (12,122 distinct, seed `0x5a10`) in 5.08 s, plus line/word limits and NUL checks; scratch checks confirmed the runner rejects SIGILL, SIGSEGV and expiry of the per-input timeout | — | keep both test targets in `make check` |
 | SPAM (`spam`) | SYSTEM-TESTED (local subset; #7 and #8 by targeted local suites, full CI pending) | library/CLI (D-064, D-067, D-096, D-097, D-089, D-090, D-092, D-093), signed packages, gzip, local dependency transactions, atomic generations, reasons/protection, deps/rdeps/graph, autoremove, ownership and verification, several versions per name with aliases, use/current/versions, pin/unpin, user and system scopes, named profiles (`profile list/create/remove`, `--profile`), `~/.local/bin` links, system profile on the login `PATH`; HTTP/1.1 download library (redirects, mirrors, resume, parallel transfers) | work items #9, #10 command integration, #11–#14 | ok 2026-12-06 (#6: audits, Clippy, clean-build reproducibility; #7: build and Clippy of the SPAM crates locally) | #8 merged with #7's alias trees (test VM, 2026-12-07): unit 3,230 and core 7,440 commands as `slop` and as root; sixteen fuzz families × 12,000 PASS (binaries; runners over their emulated limits); core QEMU 198 checks PASS. Before the merge, #8 with the PR #110 review fixes: unit 3,197 and core 4,456 commands as `slop` and as root (no SKIPs); fifteen fuzz families × 12,000 PASS; core QEMU 171 checks PASS. Earlier, #8 local on the tree merged with #106 `4cf2e8e` (contains `main`): unit 3,166 (as `slop` and as root); fifteen fuzz families × 12,000 PASS; core 3,506 commands as `slop`, 3,084 as root with two explicit SKIPs; core QEMU 112 checks PASS (system scope as root, uid 1000 through the login `PATH`). #7 local: unit 3,040; core 2,485 commands; core QEMU 60 checks PASS. #6: codec 1,113; extraction 1,071; all 20 QEMU suites PASS. HTTP library validation on the PR head is recorded above | bounded in-memory parsing/search; no repositories; old objects/generations, removed profiles and interrupted profile creations retained (cleanup #12); profile listing fails above 32,768 directory entries | #9 part 2: repository integration |
 | slopcrypto | UNIT-TESTED | SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, `getrandom`, constant-time comparison (Stage 6 #5a), public streaming SHA-256 (D-096); SHA-512 and Ed25519 key derivation, signing and strict verification (Stage 8 #2, D-066: cofactorless, rejects S >= L, non-canonical encodings and small-order keys and R); TLS 1.3 primitives (Stage 8 #13 part 1, D-094): SHA-384, HKDF-SHA256, ChaCha20-Poly1305 and AES-128-GCM seal/open (tag checked before decryption, zeroed output on failure), X25519 refusing all-zero secrets (EBADMSG); public-key primitives (Stage 8 #13 part 2, D-110): P-256 key pairs and ECDH (EBADMSG for bad peer keys, zeroed output), ECDSA P-256/SHA-256 and P-384/SHA-384 verification, RSA PKCS#1 v1.5 and PSS verification (2,048–4,096 bits, e = 65537) on a bounded Montgomery bignum; `slopcrypto-test` and its UBSan-trap build pass the ELF audit | P-384 ECDH, signing, RSA outside the D-110 policy (by design) | ok 2026-12-06 (ELF audits) | `slopcrypto-test` vectors: FIPS 180-4 SHA-256 (empty, abc, two-block, one-million-a), RFC 4231 HMAC cases 1-4/6 with the official case 4 message, RFC 7914 §11 PBKDF2-HMAC-SHA256 (c=1 and c=80000, dkLen=64), hashlib-computed PBKDF2 c=1/2/4096 and empty-salt, 40-byte and embedded-NUL outputs, error paths, getrandom and constant-time compare; FIPS 180-4 SHA-512 examples and padding boundaries; RFC 8032 §7.1 Ed25519 vectors (TEST 1, 2, 3, 1024, SHA(abc)), 64 OpenSSL cross-check vectors and the rejection cases of D-066; streaming SHA-512 in 1-, 63-, 127-, 129- and 1000-byte chunks; the curve constants against their definitions; signing into an overlapping buffer; the abort on an over-long reduction input; a disassembly check that the field select is branch-free and the scalar multiplication branches only on its loop; normal and UBSan-trap builds (0.16 s / 0.28 s); `make analyze` clean; report in `build/reports/slopcrypto-*.txt`; TLS primitives (D-094): the published vectors of FIPS 180-4, RFC 5869, RFC 8439, FIPS 197, the GCM specification and RFC 7748 (5.2 to 1,000 iterations, 6.1), OpenSSL/hashlib cross-checks (`tls-cases.h`, HKDF from OpenSSL's own HKDF), AEAD single-bit rejections, small-order X25519 values, streaming/round-trip/limit/overlap checks, untouched buffers after EINVAL, branch and call checks of 25 functions (ladder, scalar multiplication, field functions, S-box and helpers, AES encryption, GHASH, Poly1305 final, D-094); informational AEAD throughput lines; public-key primitives (D-110): RFC 5903 8.1/8.2 and RFC 6979 A.2.5/A.2.6 vectors, OpenSSL and exact-integer-model cross-checks (`pubkey-cases.h`) with the failure reason of every negative case, single-bit changes of signatures, messages and keys, the group law, and the ECDH path in the branch table; local VM run only so far, `make check` in CI | not independently reviewed; PBKDF2 reuses the HMAC key state (D-060: 600,000 iterations 0.23 s on the host) and `slop_wipe` clears key material; Ed25519 and TLS-primitive timing independence is by construction (no secret-dependent branch or index) and branch-checked in the disassembly for the listed functions only, not measured (D-094 "Not guaranteed"); table-free AES-128-GCM is slow (about 6 MB/s, D-094); the P-256 ECDH path is constant time by construction only (D-110), ECDSA/RSA verification are not constant time (public data); the generic limb loops are slow (about 8 ms per P-384 verification under TCG) | `sloptls/` (Stage 8 #13 part 3) |
+| sloptls | UNIT-TESTED | Stage 8 #13 part 3 (D-115): strict DER reader; X.509 parser (RFC 5280 §4.1, profile checks); signature algorithms RSA PKCS#1 v1.5/PSS (SHA-256/384/512), ECDSA P-256/SHA-256 and P-384/SHA-384, Ed25519 through slopcrypto; key policy of D-110; path building in the server's order and RFC 5280 §6 validation (no revocation, name constraints and policy extensions refused); host names (RFC 9525, subjectAltName only, IPv4/IPv6); PEM trust-anchor files (unparseable certificates skipped with warnings); `ServerKey` for CertificateVerify; limits in `limits.rs` | TLS 1.3 records and handshake (part 4), `spam` integration (part 5); D-115 answers implemented in fix round 2; email entries with a quoted local part holding a space or `@` refuse the certificate by the owners' decision (question 189, 2026-12-11); no open questions | ok 2026-12-11 (container build, ELF audits, Clippy on 4 targets) | `sloptls-test` 1,206 checks in normal and UBSan-trap builds (2026-12-11, fix round 3), `sloptls-fuzz` 4 × 12,000 inputs with signature, accepted-chain and anchor-file oracles (counted, with minimums; 200,000 × 5 seeds PASS), 168 OpenSSL-checked chains (125 agree), RFC 5280/8448 certificates, 33 non-equivalent mutants detected (2026-12-07, fix round 2); `make check` on CI pending | — | part 4: TLS 1.3 handshake |
 | slopnet | SYSTEM-TESTED | `slopnet link`/`addr`/`route` over rtnetlink (IPv4 and IPv6), `up` (boot configuration from `/etc/slop/slopnet/IFACE.conf`, D-072), `ping` (ICMP/ICMPv6, ping or raw socket), `connect` (TCP over every address, sloplibc `slop_tcp_connect`), `lookup` (sloplibc `slop_resolve`: `/etc/hosts`, then DNS A/AAAA over UDP with retries and TCP fallback, D-073, D-074), `check`, `dhcp` (DHCPv4 client: select, request, renew, rebind, expiry, NAK; D-073); bounds-checked cursor parsers for netlink and DHCP (the cursor and the DNS parser are in sloplibc, D-069, D-074); interface files parsed by the shared configuration parser (D-049); `network` and `dhcp` units in the test images; reference in [docs/slopnet/README.md](slopnet/README.md) | IPv6 autoconfiguration of our own, DHCPv6, search domains, EDNS, DNSSEC, DHCP INIT-REBOOT/DECLINE/relays, firewall, network-listening services (out of Stage 9 scope) | ok 2026-12-05 (ELF audit, reproducibility) | 2026-12-05 after merging `main` (Stage 8 #1), emulated setup of D-070: `slopnet-test` 136 host checks (every subcommand's success, usage-error and failure paths, the `lookup` command line against a scripted DNS server, the shared parser's limits); `slopnet-unit` 85 hand-made netlink/DHCP cases including the DHCP client on a simulated clock, with UBSan traps; `slopnet-fuzz` 12,000 inputs per parser (24,000 checks; 6,562 netlink and 3,862 DHCP inputs rejected, no trap or timeout); the resolver's own suites `resolv-unit` (115 checks), `resolv-fuzz` (12,000 DNS replies, 4,367 malformed) and `resolv-host-test` (72 checks, as an ordinary user); QEMU `run-test-slopnet` 59 guest checks and `run-test-slopnet-dhcp` 28, each including 9 run as `sloptest` (uid 1000): DNS and `/etc/hosts` lookups, two TCP connections, and a refused `addr add`; the host side saw 6 and 4 TCP connections and 13 DNS queries over UDP and TCP; both PASS; 2026-12-05 after the fixes for #84–#88 (D-084): `slopnet-test` 150 checks (with the `resolv.conf` writer cases and the capability guard), `hostcaps-test` 164, `run-test-slopnet` 84 and `run-test-slopnet-dhcp` 47 guest checks (with the `resolv.conf` owner and umask checks), all PASS; 2026-12-06 after #95/#96 (D-086): `slopnet-unit` 94 checks PASS (9 new: the directory the writer syncs) and `slopnet-test`'s writer cases alone 16 PASS (2 new: a name without a directory; a failed directory sync is reported with the new file in place), the QEMU stub moved to `/run/stub/resolve` (not run locally; CI) | built and tested only in the emulated setup of D-070; the network images need the booting kernel's modules (D-071) | Stage 10 |
 | slopuser | SYSTEM-TESTED | `slopuser` add/del users and groups, lock/unlock, PBKDF2 password set (prompted and hashed before the lock), `check` (every problem as `FILE:LINE: REASON`, D-077) and `repair`; every new file validated with the readers' parser before it is published (D-077); atomic `fsync`+rename writes under `flock` with a 10 s waiter limit and deferred termination signals; multi-file edits committed through an intent record and finished by the next locked edit, stale temporary files removed (D-083); duplicate UID/GID and primary-group protections; passwords and hashes wiped (D-082); test binary with `--root` and fault hooks that the audit of the installed binary rejects (D-083) | a real disk-full run | ok 2026-12-05 (ELF audits) | `slopuser-test` host suite in the regular and UBSan-trap test builds: users, groups, password hash, lock/unlock, duplicate names/UIDs/GIDs and a second uid/gid 0, root/primary-gid/group-gid-0 deletion refusal, held-`flock` contention, modes, read-only `/etc`, exact 4 KiB line and rejection above it, injected-`ENOSPC` add and delete that change nothing, `add`/`del` killed at every staging and rename step, a failed directory fsync before and after the commit point, lock wait limit, missing-user `passwd`/lock/unlock, exact production non-root diagnostic and the usage text's exit status 143; `libc-test` also covers the 4 KiB parser boundary and 256/257-group lists; the Stage 6 #9 boot-1 root session creates bob (uid 1001) and sets his password on ext4; reports in `build/reports/` | a home directory created by an `add` killed before its commit stays; a committed change interrupted by a kill or a failed fsync stays pending (consistent, `check` exits 1) until the next locked edit (D-083); `ENOSPC` and fsync failures are injected, not a full or failing disk; test build only for `--root` | Stage 7 for the real disk-full case |
 | getty/login | SYSTEM-TESTED (RAM initramfs and ext4 root) | `getty` prompt on `ttyS0` and, in the VGA image, on `tty1` (D-124), `login` strict PBKDF2 verification with constant-time compare, unknown/locked/malformed failures with dummy work and a two-second delay, root-only `login` journal records, fresh `HOME`/`SHELL`/`USER`/`LOGNAME`/`PATH`/`TERM`/`PWD` (`PATH` = `~/.local/bin`, the system SPAM profile's bin, `/bin`; D-093), `setgroups`/`setgid`/`setuid`, home chdir, controlling-terminal shell exec, getty restart after logout (D-048); the ext4 root image boots the same getty/login and requires credentials before any shell | successful-session journal records, login accounting/expiry, independent review | ok 2026-12-05 (ELF audits) | `slopuser-auth-test` 39 file/hash checks plus 14 login `PATH` checks (D-093); `run-test-login` 46 QEMU checks (unknown/wrong/locked, timing, no echo, environment, passwd-backed `id`/`whoami`, `pwd`, `/dev/ttyS0`, setuid `passwd`, password change, logout, root login, `sloplog -u login`, clean poweroff), and `run-test-login-ubsan` repeats all 46 with the UBSan login/passwd/shell (it booted the normal image until 2026-12-06, D-056 correction; first run of the UBSan image with this branch's tools: see the top of this file); `run-test-stage6-system` 46 checks on ext4: login prompt before any shell, a typed command is refused, bob (created in boot 1) and alice both log in, `id`/`whoami`, and root-only journal queries after reboot; `run-test-vga` 11 checks on the dual-console image (2026-12-10): serial root login, VGA tty1 prompt in `/dev/vcs1`, alice login and command on tty1 through QMP keys, screenshot, clean poweroff (D-123/D-124) | test accounts/salts are public test data; no `su`, PAM or session accounting | Stage 7; independent review |
@@ -1874,6 +2002,15 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    uses the merged resolver/TCP API
    with its own I/O limits. Agree #14's compiler scope before starting.
    #81 remains a non-blocking follow-up (#79, #80 and #82 were fixed on `main`).
+   Item #13 (HTTPS): part 3 (`sloptls/` X.509, D-115) is PR #123 on
+   `stage8-13c-x509` (part 2, PR #114, is merged); the owners answered D-115's open
+   questions on 2026-12-07 and fix round 2 implemented them, and fix round 3
+   (2026-12-11) answered the maintainer's second review (consequences tabulated in
+   docs/sloptls/README.md §8a). Next part 4: the TLS
+   1.3 record layer and handshake, tested against RFC 8448's traces (the 1,024-bit RSA
+   key through slopcrypto's test-only entry, D-110); then part 5: `https://`
+   repositories in `spam` with `--ca FILE` and a QEMU test against a host test server
+   with a test CA (ROADMAP criterion 11).
 3. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
    collects the Slopbox issues (`wc` options on standard input #158,
    `printf` exit status on write errors #159, `cat` buffering on a terminal #160), the low-severity

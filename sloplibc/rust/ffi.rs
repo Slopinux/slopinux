@@ -18,6 +18,8 @@ pub const EINTR: c_int = 4;
 pub const EIO: c_int = 5;
 pub const EBADF: c_int = 9;
 pub const ENOMEM: c_int = 12;
+pub const EINVAL: c_int = 22;
+pub const EBADMSG: c_int = 74;
 
 // fcntl.h: x86_64 Linux values, kept identical to the C declarations.
 pub const O_WRONLY: c_int = 1;
@@ -166,6 +168,40 @@ extern "C" {
         message: *const c_void,
         length: size_t,
         signature: *const u8,
+    ) -> c_int;
+    pub fn slop_ecdsa_p256_sha256_verify(
+        public_key: *const u8,
+        message: *const c_void,
+        length: size_t,
+        signature: *const u8,
+    ) -> c_int;
+    pub fn slop_ecdsa_p384_sha384_verify(
+        public_key: *const u8,
+        message: *const c_void,
+        length: size_t,
+        signature: *const u8,
+    ) -> c_int;
+    pub fn slop_rsa_pkcs1_v15_verify(
+        modulus: *const u8,
+        modulus_length: size_t,
+        exponent: *const u8,
+        exponent_length: size_t,
+        hash: c_int,
+        message: *const c_void,
+        length: size_t,
+        signature: *const u8,
+        signature_length: size_t,
+    ) -> c_int;
+    pub fn slop_rsa_pss_verify(
+        modulus: *const u8,
+        modulus_length: size_t,
+        exponent: *const u8,
+        exponent_length: size_t,
+        hash: c_int,
+        message: *const c_void,
+        length: size_t,
+        signature: *const u8,
+        signature_length: size_t,
     ) -> c_int;
 
     // sys/reboot.h
