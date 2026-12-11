@@ -263,23 +263,46 @@ static void forever(void)
         (void)nanosleep(&t, NULL);
 }
 
-/* Ignores every signal it can and writes 4,096-byte blocks of 'y' lines to stdout for
- * ever, as fast as the pipe takes them; it only waits once a write fails. */
-static void flood(void)
+/* A background process for a script that ends before it: a child that ignores every
+ * signal it can and either writes 4,096-byte blocks of 'y' lines to stdout for ever,
+ * as fast as the pipe takes them (`writes`), or only holds stdout open. This process
+ * waits until the child runs (has written its first block) and exits with `status`. */
+static int background(int writes, long status)
 {
     static char block[4096];
+    int ready[2];
+    char byte;
+    pid_t child;
     int i;
 
-    for (i = 1; i < 32; i++) {
-        if (i != SIGKILL && i != SIGSTOP)
-            ignore(i);
+    if (pipe(ready) != 0)
+        return report("pipe", 0);
+    child = fork();
+    if (child < 0)
+        return report("fork", 0);
+    if (child == 0) {
+        (void)close(ready[0]);
+        for (i = 1; i < 32; i++) {
+            if (i != SIGKILL && i != SIGSTOP)
+                ignore(i);
+        }
+        for (i = 0; i < (int)sizeof block; i++)
+            block[i] = (i % 64 == 63) ? '\n' : 'y';
+        if (writes && write(1, block, sizeof block) != (ssize_t)sizeof block)
+            _exit(1);
+        (void)close(ready[1]); /* end of file for the parent: running */
+        for (;;) {
+            if (!writes || (write(1, block, sizeof block) < 0 && errno != EINTR))
+                forever();
+        }
     }
-    for (i = 0; i < (int)sizeof block; i++)
-        block[i] = (i % 64 == 63) ? '\n' : 'y';
-    for (;;) {
-        if (write(1, block, sizeof block) < 0 && errno != EINTR)
-            forever();
+    (void)close(ready[1]);
+    while (read(ready[0], &byte, 1) < 0) {
+        if (errno != EINTR)
+            return report("read", 0);
     }
+    (void)close(ready[0]);
+    return (int)status;
 }
 
 static int big_write(const char *path, long size)
@@ -785,8 +808,10 @@ int main(int argc, char **argv)
         (void)fflush(stdout);
         forever();
     }
-    if (strcmp(cmd, "flood") == 0)
-        flood();
+    if (strcmp(cmd, "flood") == 0 && argc == 3)
+        return background(1, number(argv[2]));
+    if (strcmp(cmd, "hold") == 0 && argc == 3)
+        return background(0, number(argv[2]));
     if (strcmp(cmd, "daemon") == 0) {
         /* Double fork: a grandchild in its own session outlives this process. */
         pid = fork();

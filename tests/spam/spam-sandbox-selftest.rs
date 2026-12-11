@@ -270,8 +270,8 @@ enum Output {
     /// A pipe whose read end is already closed.
     DeadPipe,
     /// A pipe whose reader takes at most 4,096 bytes every 10 ms and copies them into
-    /// the log without the 'y' bytes of `sandbox-probe flood`: a slow consumer for an
-    /// endless output.
+    /// the log without the 'y' and newline bytes of `sandbox-probe flood`: a slow
+    /// consumer for an endless output.
     Throttled,
     /// A log file on a 64 KiB tmpfs.
     SmallFs,
@@ -502,7 +502,7 @@ fn run_here(p: &Plan, console: i32) -> Result<Outcome, Error> {
                         }
                         if throttled {
                             let mut k = 0;
-                            for &b in buf.iter().take(n as usize).filter(|&&b| b != b'y') {
+                            for &b in buf.iter().take(n as usize).filter(|&&b| b != b'y' && b != b'\n') {
                                 kept[k] = b;
                                 k += 1;
                             }
@@ -1054,28 +1054,30 @@ fn drain_run(c: &mut Checks, victim: i32, mut p: Plan, want: &str, label: &str) 
 /// The PR #121 review's second round (P2): once the script has ended, the init's
 /// copy of the output is bounded, whatever its background processes do.
 fn drain_checks(c: &mut Checks, victim: i32) {
-    let throttled = |script| {
-        let mut p = sh(script);
+    // `sandbox-probe flood N` and `hold N` exit with N once their background child
+    // ignoring every signal it can is running (writing, or only holding the output).
+    let throttled = |p: Plan<'static>| {
+        let mut p = p;
         p.output = Output::Throttled;
         p
     };
-    drain_run(c, victim, throttled("/bin/sandbox-probe flood & exit 0"), &exited(0),
+    drain_run(c, victim, throttled(probe(&["flood", "0"])), &exited(0),
         "a background process that ignores signals and keeps writing does not hold up a finished script");
-    drain_run(c, victim, throttled("/bin/sandbox-probe flood & exit 3"), &exited(3),
+    drain_run(c, victim, throttled(probe(&["flood", "3"])), &exited(3),
         "a failing script with a writing background process keeps its own status");
-    drain_run(c, victim, sh("/bin/sandbox-probe spin & exit 0"), &exited(0),
+    drain_run(c, victim, probe(&["hold", "0"]), &exited(0),
         "a silent background process that ignores signals does not hold up a finished script");
-    let tail = "/bin/sleep 1000 & /bin/sandbox-probe stdout 200000; echo TAIL-MARKER; exit 0";
+    let tail = "/bin/sandbox-probe hold 0; /bin/sandbox-probe stdout 200000; echo TAIL-MARKER; exit 0";
     drain_run(c, victim, sh(tail), &exited(0), "a script writing 200,000 bytes just before it exits");
     let text = log_text();
     c.check(text.len() == 200_000 + 12 && text.ends_with("xxx\nTAIL-MARKER\n"),
         "... loses none of them while a background process holds the output open");
-    let flood_tail = "/bin/sandbox-probe flood & /bin/sandbox-probe stdout 200000; echo TAIL-MARKER; exit 0";
-    drain_run(c, victim, throttled(flood_tail), &exited(0),
+    let flood_tail = "/bin/sandbox-probe flood 0; /bin/sandbox-probe stdout 200000; echo TAIL-MARKER; exit 0";
+    drain_run(c, victim, throttled(sh(flood_tail)), &exited(0),
         "a script writing 200,000 bytes just before it exits, next to a writing background process");
     let text = log_text();
     let xs = text.bytes().filter(|&b| b == b'x').count();
-    c.check(xs == 200_000 / 64 * 63 && text.contains("TAIL-MARKER\n"),
+    c.check(xs == 200_000 / 64 * 63 && text.ends_with("xTAIL-MARKER"),
         "... loses none of the script's own output");
     if xs != 200_000 / 64 * 63 {
         let _ = outln!("spam-sandbox-selftest: {} of the script's 'x' bytes arrived", xs);
