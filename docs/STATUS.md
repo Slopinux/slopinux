@@ -842,7 +842,16 @@ reads hex pairs with `as_chunks`, which Clippy 1.100 requires) clean; `spam-unit
 4,885 checks PASS (dev container); the host cases `keys`, `thresholds`,
 `expired_resume` (error and SIGKILL), `lost_key` and `retained` PASS run alone in the
 dev container. Not run locally: the whole `spam-core` suite, `spam-fuzz`, QEMU,
-`make check`, `make run-tests` (CI runs them).
+`make check`, `make run-tests` (CI runs them). **Round 4 follow-up (2026-12-11, an
+independent review):** a given-up release names the versioned files it already
+wrote; the suggested renewal covers the closed role set and names its keys; a
+root-only release stopped at `root-written` is tested; stale comments and docs
+corrected; `expired_resume` gives each variant its own window (32 s in the dev
+container). New cases failed first (6 unit checks); after: `spam-unit` 4,921 checks
+PASS, Clippy clean, the host cases `expired_resume`, `keys`, `thresholds`,
+`lost_key`, `retained` PASS. The reviewer's mutant (`published` without its root
+branch, the re-check removed) now fails 5 checks; the re-check alone is defence in
+depth that no test reaches (code comment).
 
 **Stage 8 #13 part 1 (D-094, 2026-12-06):** the owners fixed the TLS scope (suites
 TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256, X25519 and P-256, RSA/ECDSA/

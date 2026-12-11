@@ -1833,10 +1833,17 @@ decision file; the rules and the index of all decisions are in
      timestamp or its new root file is in place (checkpoints `timestamp-written` and
      `root-written`; unreferenced versioned files from `targets-written` or
      `snapshot-written` are not read by clients). If the readers refuse a published
-     release only because it expired, and accept it at the time its last document
-     was signed, its files are put in place unchanged, `pending/` is retired and the
-     command fails `expired`, naming every expired role and the `repo sign … --expires
-     ROLE=DATE` that renews them. An untouched release is still given up (answer 13).
+     release only because it expired, and accept it at the time its newest document
+     was created (the largest `issued` of the release's and the base's documents;
+     later signatures do not move it), its files are put in place unchanged,
+     `pending/` is retired and the command fails `expired`, naming every expired
+     role and the `repo sign … --expires ROLE=DATE …` that renews them: the expired
+     roles and every role that references one (`closure`), with each role's
+     threshold and public keys under the root now in place. An untouched release is
+     still given up (answer 13); its message also names the versioned targets and
+     snapshot files it already wrote (stopped after `targets-written` or
+     `snapshot-written`), which must be removed with `pending/`, since every later
+     command refuses an unreferenced newer versioned file.
      Anyone who can write the directory could already complete such a release by
      copying its signed files, so this grants nothing new. **Agent's choice, awaiting
      the owners** (question 4 below).
@@ -1848,5 +1855,12 @@ decision file; the rules and the index of all decisions are in
   4. An expired release whose publication had started: (a) put its signed files in
      place as they are, fail `expired` and ask for a renewal (implemented;
      recommended: it never discards signed recovery state and never writes anything
-     unsigned); (b) keep it pending and refuse until a new option confirms finishing
-     it; (c) also renew in the same run when the dates and keys are given.
+     unsigned). A consequence of (a): the command ends in the `expired` error, so no
+     report is printed (no `removed` leftovers, no new `root_sha256`/`root_version`;
+     the message gives the original fingerprint, which is enough to continue).
+     (b) keep it pending and refuse until a new option confirms finishing it; (c)
+     also renew in the same run when the dates and keys are given. Related: when an
+     untouched release is given up, the versioned files it wrote are removed by
+     hand as the message says (implemented, recommended: consistent with answer 13,
+     giving up stays manual); the alternative is that SPAM removes them itself,
+     which would be a give-up command the owners have not asked for.

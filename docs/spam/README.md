@@ -1235,13 +1235,15 @@ public key their signature must verify with.
 **Before anything is put in place** a complete release is read with the client's
 own update code twice, as a client of the previous release and as a newly added
 one, at the current time; if either would refuse it the command refuses and changes
-nothing. A pending release's plan must also be the one its command made (a key
-rotation of role R plans exactly root, R and what references R). A pending release
-whose stored metadata expired while it waited cannot be re-dated: remove
-`DIR/pending` and run the command again. Once its publication has started
-(`repository.json` or its new root file is in place) it is not given up: `repo sign`
-puts its signed files in place as they are and fails `expired`, naming the roles to
-renew with `repo sign --expires ROLE=DATE` (D-116 round 4, awaiting the owners).
+nothing, with one exception below. A pending release's plan must also be the one its
+command made (a key rotation of role R plans exactly root, R and what references R).
+A pending release whose stored metadata expired while it waited cannot be re-dated:
+remove `DIR/pending`, and any versioned files the message names that the release
+already wrote, and run the command again. The exception: once its publication has
+started (`repository.json` or its new root file is in place) it is not given up;
+`repo sign` puts its signed files in place as they are and fails `expired`, naming
+the `repo sign --expires ROLE=DATE …` renewal and the keys it needs (D-116 round 4,
+awaiting the owners).
 
 **Errors** (exit 1 unless stated): `expired` (clients would refuse the result: the
 message names the role, its date and what to do), `incomplete` (the release is kept in

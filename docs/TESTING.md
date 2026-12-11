@@ -1373,7 +1373,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   accepted), `expired_resume` (host suite: the same stopped at `timestamp-written` by
   an error and by SIGKILL) and `exhausted_versions` (spam-unit: targets, snapshot or
   timestamp at version 2^64−1; renewals that do not advance it work, the others and
-  `publish` fail `invalid` with nothing changed).
+  `publish` fail `invalid` with nothing changed). Its follow-up adds stops at
+  `targets-written` and `snapshot-written` (the message names the versioned files;
+  removing them with `pending/` makes the rotation work again), a root rotation
+  stopped at `root-written` (put in place, renewed, a fresh client accepted) and
+  `expired_base_renewal` (running exactly the suggested renewal commits).
 
 ## Continuous integration
 
