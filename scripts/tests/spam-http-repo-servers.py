@@ -446,14 +446,16 @@ def main_down(v):
     # root". The update fails at the first file; the mirror is not asked.
     st, main, mirror = client("down-stopped")
     main.stop()
+    # Archives at install still come from the mirror (before the update below
+    # fails and makes the repository unavailable).
+    s.value(st, "install", "tool")
+    assert mirror.paths() == ["/p/tool.slpkg"], mirror.paths()
+    mirror.clear()
     error = s.error(st, "update")
     assert error["code"] == "repository" and row(st)["last_update"] == "transport:root:net-connect", (row(st), error)
     assert mirror.paths() == [] and versions(st)["timestamp"] == 1, (mirror.paths(), versions(st))
     assert f"127.0.0.1:{main.port}: connection failed" in error["message"] \
         and f"127.0.0.1:{mirror.port}" not in error["message"] and "main address" in error["message"], error
-    # Archives at install still come from the mirror.
-    s.value(st, "install", "tool")
-    assert mirror.paths() == ["/p/tool.slpkg"], mirror.paths()
     cases.append("unreachable")
     # Down for one file only: 503 for repository.json, then for a listed file.
     for label, prefix, code in [("timestamp", "/repository.json", "transport:timestamp:net-status-503"),
