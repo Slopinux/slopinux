@@ -23,6 +23,8 @@ pub mod extract;
 pub mod package;
 pub mod tar;
 pub mod tar_pax;
+pub mod patch;
+pub mod patch_apply;
 
 pub mod fs;
 pub mod database;
