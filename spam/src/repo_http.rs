@@ -535,8 +535,8 @@ fn refused(failures: &[Failed]) -> Vec<String> {
 }
 
 /// Several failed fetches as one: missing if any was missing (D-118 F), else the
-/// last one's class; every description, in order.
-fn combine(failures: Vec<Failed>) -> Failed {
+/// last one's class; every description, in order. Public for the unit tests.
+pub fn combine(failures: Vec<(FetchError, String)>) -> (FetchError, String) {
     let missing = failures.iter().any(|(e, _)| *e == FetchError::NotFound);
     let class = if missing {
         FetchError::NotFound

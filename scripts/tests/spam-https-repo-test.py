@@ -289,7 +289,7 @@ def basics():
     assert row["status"] == "ok" and row["packages"] == 3, row
     listed = json.loads((state / "repositories/list.json").read_text())
     entry = listed["repositories"][0]
-    assert listed["format"] == 3 and entry["ca"]["sha256"] == ca_digest, listed
+    assert listed["format"] == 2 and entry["ca"]["sha256"] == ca_digest, listed
     stored = state / "repositories" / (entry["ca"]["file"] + ".pem")
     # The stored copy: exactly the given file's bytes, a plain single-link file of
     # the scope's owner and mode (the list's own mode).
