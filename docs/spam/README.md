@@ -938,7 +938,8 @@ decisions 7, 11, 14); to reorder, remove and add again (with the same root
 fingerprint the add resumes from the kept trusted state, see `repo remove` below). A repository URL is an
 absolute local directory (stored normalised; `.`/`..` components, relative paths and
 other schemes are refused) or, since D-118, an `http://` URL ("HTTP repositories"
-below); `https://` (#13) is refused with a message saying it is not available yet.
+below), or since D-120 an `https://` URL with `--ca FILE` ("HTTPS repositories"
+below).
 At most 16 repositories per scope.
 
 **Layout** (in the scope's state directory, with its owner and modes: user 0700/0600,
@@ -1561,12 +1562,14 @@ left out, other %-escapes in upper case, IPv6 in its shortest form
 (`[0:0::1]` → `[::1]`), no trailing slash except the root path (`http://host/`).
 Number-like names such as `2130706433` or `0x7f.1` are DNS names, not addresses.
 Repository files are below the URL (`URL/repository.json`, `URL/metadata/…`,
-archive paths). `https://` is refused ("HTTPS arrives with TLS, Stage 8 work item
-13"). The publisher commands still write only local directories.
+archive paths). `https://` URLs follow the same rules with `--ca FILE` since D-120
+("HTTPS repositories" below). The publisher commands still write only local
+directories.
 
 **Mirrors** (answered): `--mirror URL`, repeatable, with `repo add` or `repo
 set-mirrors NAME` (which replaces the stored mirrors; none clears them), at most 8,
-only for an `http://` repository, each an `http://` URL under the same rules, none
+only for a remote repository, each a URL of the repository's scheme (`http://`, or
+`https://` since D-120) under the same rules, none
 equal to the URL or another mirror. `repo set-mirrors` changes nothing else: the
 URL, the root fingerprint and the trusted versions stay, so a server replaying an
 older release is still refused. For every file the URL is tried first, then each
@@ -1677,16 +1680,16 @@ proxy variables are ignored; numeric addresses are accepted.
 
 **List format** (answered, D-118 175.b; the reading is the agent's choice,
 awaiting the owners). `STATE/repositories/list.json` is format 2 (with `retained`)
-and every entry has `"mirrors":[…]` (empty for a directory) and `"ca":null`
-(reserved for the HTTPS integration's CA file; this version refuses any other
-value), a local-only list too. A format 2 list without those two members (written
+and every entry has `"mirrors":[…]` (empty for a directory) and `"ca"` (`null`, or
+for an `https://` repository its stored CA file, D-120: `{"file":"c-…","sha256":…}`),
+a local-only list too. A format 2 list without those two members (written
 by the version before mirrors) is read as having no mirrors and no CA and is
 written back with them; its entries must be local directories, and a list mixing
 entries with and without them is refused. Format 1 is still read. There is no
 format 3: it is refused like any unknown format.
 
 **Content codings, authentication, cookies, keep-alive:** not supported. **HTTPS:**
-Stage 8 #13.
+"HTTPS repositories" below (D-120).
 
 Tests: `spam-unit` (`http-repo-cases`: URL rules and forms, mirrors, the list format,
 failure classes and messages, archive sources, the next-server table, the per-file
@@ -1856,22 +1859,40 @@ secure or production-ready.
    in a number that is no such address (`1.2.3.4.5`, `127.000.000.001`) is refused
    with a usage error naming it (as URL, as mirror and in a stored list). `http://`
    keeps sending such names to DNS.
-5. A server whose certificate is refused fails for that file only: the next mirror is
+5. A server whose certificate is refused fails for that file only: the next server is
    tried, and if it succeeds the refused one is reported as a warning (`warning: …`
    lines; `tls_warnings` in `--json` of `repo add` and `update`; `warning:
-   REPOSITORY: …` on standard error for `install` without `--json`), once per server
-   and reason per command however many files it failed (the server is still tried
-   first for each file). When every server is refused, the error lists each server's
-   own reason. When a refused server is followed by one that cannot be reached, the
-   stored code is today the last server's (`net-connect`): D-120 open question K.
-6. To use a new CA file (an expired or replaced CA): `spam repo remove NAME`, then `spam
-   repo add NAME URL --root-sha256 HEX --ca NEWFILE`; the same name and fingerprint
-   resume the kept trusted state, so rollback protection is not lost. `repo remove`
-   deletes the CA copy.
+   REPOSITORY: …` on standard error for `install`, and `tls_warnings` with
+   `REPOSITORY: …` items in `install --json`), once per server and reason per command
+   however many files it failed (the server is still tried first for each file). For
+   metadata, the main URL is the exception (D-118, owners' answer 170.b): a main URL
+   whose certificate is refused is *down*, like one that cannot be reached, so the
+   update (or `repo add`) fails with that reason and the mirrors are not asked;
+   archives at install still move from the main URL to the mirrors. When every server
+   asked is refused, the error lists each server's own reason. A refused certificate
+   outranks every other network failure in the stored code, whatever the order of the
+   servers (owners' answer 187.a): a refused server and one that cannot be reached give
+   `net-tls-…`, not `net-connect`; a server's 404 still comes first (`missing:…`), and
+   a wrong file, a file over its bound or a local failure as the last attempt still
+   decide.
+6. To use a new CA file (an expired or replaced CA): `spam repo set-ca NAME FILE`
+   (owners' answer 178.b). FILE is read under the rules of step 2 (skipped
+   certificates are warned about at this command, `ca_skipped` in `--json`); its bytes
+   become the new stored copy in one list commit and the old copy is deleted. Nothing
+   else changes: no connection is made, the trusted state and the last update's
+   result stay, and the next `update` uses the new file. Only an `https://` repository
+   has a CA file to replace (`invalid` otherwise); `--dry-run` is refused as for every
+   repository command. Removing and adding the repository again also works: the same
+   name and fingerprint resume the kept trusted state. `repo remove` and `repo remove
+   --forget` delete the CA copy.
 7. A missing, changed or unreadable CA copy makes the repository *damaged* (it blocks
    the names it may provide and nothing is fetched from it); `repo list`, `search` and
-   `check` say so and name the remedy (step 6). Read-only commands and installs from
-   the cache open no connection and do not parse the copy.
+   `check` say so and name the remedies (`repo set-ca`, or step 6's remove and add).
+   Read-only commands and installs from the cache open no connection and do not parse
+   the copy.
+
+The repository list stays format 2 (owners' answer 175.b): the `ca` member of an
+`https://` entry is `{"file":"c-…","sha256":"…"}`, `null` for every other entry.
 
 Stored result codes of TLS failures (`repo list`'s `last_update`): `…:net-tls-NAME`
 with NAME `unknown-ca`, `host-name`, `expired`, `not-yet-valid`, `ca-expired`,
