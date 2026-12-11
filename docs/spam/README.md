@@ -21,8 +21,9 @@ signed `.slpkg` packages, the local CLI with atomic generations, dependency
 resolution/graph queries/autoremove (D-089), several installed versions with
 automatic aliases, `use`/`current`/`versions` and pinning (D-090), and user and
 system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
-Candidates are signed local archives; repositories remain #9–#10. See STATUS.md
-for validation evidence;
+Candidates are signed local archives; repositories remain #9–#10. Item #11 part 1
+adds the isolated build sandbox as a library (D-112), without a `spam build` command.
+See STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
 
@@ -635,6 +636,175 @@ aliases, 18 with four). `profile create`: `locked`,
 looks at the profile and decides everything under it (exists, database, audit,
 package count, `--yes`), so a concurrent install into a profile that looked empty
 either gets `busy` or makes the removal need `--yes` (PR #110 review).
+
+### Build sandbox (Stage 8 #11 part 1, D-112)
+
+A library only: `spam::sandbox::run(&Spec) -> Result<Outcome, Error>` runs one untrusted
+build script; there is no `spam build` yet. The owner's answers and the full design are
+in D-112; this section is the reference for the parts that build on it.
+
+**What the script sees.** A fresh root (a tmpfs, read-only) containing exactly:
+
+| Path | What |
+|---|---|
+| each input's `inside` path | the host directory, read-only, `nosuid,nodev` (the caller passes the base system's `/bin`, build dependencies and sources) |
+| the build area's `inside` path | the one writable host directory, `nosuid,nodev`; also the working directory |
+| `/dev` | read-only tmpfs: `null`, `zero`, `full`, `random`, `urandom` (the host's nodes, read-only, `nosuid,noexec`) and the links `fd -> /proc/self/fd`, `stdin`, `stdout`, `stderr` |
+| `/proc` | a new proc instance that shows only the sandbox's own processes; `/proc/sys` read-only |
+
+Not provided: `/sys`, `/tmp` (use a directory in the build area), `/etc`, any other host
+path, a terminal, a network (only a down loopback in its own network namespace).
+The host name is `spam-build`. Stdin is the sandbox's `/dev/null`; stdout and stderr
+are a pipe of the sandbox, which its init copies into the caller's output descriptor
+(a regular file or a pipe, open with `O_WRONLY` or `O_RDWR`; anything else is refused),
+so the script never holds a descriptor of the caller and cannot read back, truncate or
+change the caller's output through `/proc/self/fd`, nor reach the init's descriptors
+through `/proc/1/fd`. Output is never dropped: a non-blocking output is waited on
+(`poll` for `POLLOUT`; its flags are not changed), and any write error on it (EFBIG
+from the caller's own file-size limit, ENOSPC, EPIPE when a pipe's reader is gone, ...)
+ends the run at once with `Error::Output(errno)`, the script killed with the whole
+sandbox and the output incomplete. The environment is exactly the
+specification's list; every signal starts at its default action with an empty mask.
+The script runs as the fixed build ID, uid and gid 7000 (`sandbox::BUILD_UID`,
+`BUILD_GID`; owner's answer, D-112), the same on every machine: the only IDs mapped,
+each to the caller's real uid or gid. Inside, files the script creates and the
+caller's own files show as 7000, root's and other users' as 65534 (the overflow ID),
+supplementary groups as 65534; on the host the script's files belong to the caller.
+`/proc/self/uid_map` and `gid_map` still show which real IDs 7000 stands for (by
+design). The script has no
+capabilities, an empty bounding set, `no_new_privs`, locked securebits and no way to
+create a nested user namespace; inside, set-ID files have no effect (outside, see
+"The build area" below).
+
+**Specification (`sandbox_spec.rs`, checked before anything is opened).** `program`
+(absolute, inside a bind), `args`, `env` (`NAME=value`, unique valid names), `inputs`
+(at most 64 binds), `build` (one bind), `output` (descriptor), `limits` (`seconds`
+1–604,800 always; optional `cpu_seconds`, `file_size`, `processes`, `open_files` (at
+least 4: 0-2 and one more), `address_space`, never 0 or infinite; they are set in the
+script's process just before its exec and bind everything it starts, not the init that
+writes the output, so `file_size` never cuts the log; `processes` counts the init too). Paths are normalised absolute paths
+(no empty, `.` or `..` component, at most 4,095 bytes, components at most 255). A host
+source may not be `/` or lie in `/proc`, `/sys` or `/dev`; an inside path may not be
+`/` or cover or lie in `/proc` or `/dev`; bind targets may not be equal or nested; the
+build directory may not contain or lie in an input. At most 1,024 arguments, 1,024
+environment entries and 128 KiB of strings.
+
+**Host paths and descriptors (checked by `run`, error `Unsafe`).** Every component of
+every host path (inputs and build area) must be a real directory (no symbolic link),
+owned by root or the caller, and not writable by group or others unless it is a
+root-owned sticky directory such as `/tmp` (SPAM's state-path rule). The build area
+must be the caller's own directory with mode 0700 exactly. The build area may not be
+an input or lie inside or contain one under any path (step `overlap`, EEXIST): device
+and inode are compared along the ancestors of the opened directories, and each
+directory's path inside its filesystem (its mount's root from `/proc/self/mountinfo`,
+found by the mount id in fdinfo, plus its path below the mount point) is compared on
+the same device, which also catches a bind mount of a subdirectory. A directory on
+overlayfs is refused (`overlap` EOPNOTSUPP); malformed, oversized or ambiguous
+mountinfo, or a deleted directory, refuses the build (`overlap` EINVAL). The output
+descriptor must be a regular file or a pipe open with `O_WRONLY` or `O_RDWR` (not
+access mode 3), not an `O_PATH` descriptor. The
+caller must not ignore SIGCHLD (`Unverifiable`).
+
+**The build area after a run is hostile data.** The script can leave set-user-ID and
+set-group-ID files of the caller, symbolic links to anywhere, FIFOs, Unix sockets, hard
+links between its own files, huge or sparse files, deep trees and arbitrary names; it
+cannot create device nodes or files owned by anyone else. Mode 0700 keeps other users
+out; the later `spam build` parts must collect outputs without following links,
+executing anything or trusting modes. Owner's answer (D-112): `spam build` always
+uses a fresh private area and copies out only the declared outputs; `run` sweeps
+nothing.
+
+**The base system's `/bin` (`Spec::base_bin`, error `BaseBin { entry, problem }`).**
+The caller names which input is the base system's `/bin`. It is bound read-only as it
+is, but the run is refused unless the directory and every entry in it are owned by
+root and not writable by group or others (owner's answer, D-112). Checked by `run`
+before anything is created, with the caller's real IDs, through the opened directory,
+without following symbolic links: a regular file must be root's without group/other
+write (set-ID bits are allowed; a hard link counts as its inode); a symbolic link must
+be root's and point to the bare name of another entry of the same directory (no "/",
+".", ".."; dangling and absolute links are refused); a subdirectory, device, FIFO or
+socket is refused. At most 4,096 entries, UTF-8 names. The error names the first
+offending entry in byte order ("." for the directory itself). The sandbox then binds
+only the directory with the checked device and inode (step `base-bin`, ESTALE
+otherwise). Cost: about 0.5 ms per run for a `/bin` like the real image's (43
+entries) under TCG emulation. `sandbox::check_base_bin(path)` runs the same rule on its
+own.
+
+**Setup order** (`sandbox.rs` parent side, `sandbox_child.rs` child side; each step has
+the stable name shown, used in `Error::Setup { step, errno }`):
+`output` (the descriptor is open and not a terminal), `pipe`, `clone` (new user and PID
+namespace; the child is the namespace's PID 1), `parent` (die with the caller),
+`setgroups`, `uid-map`, `gid-map`, `nested-user-namespaces`, `unshare` (mount,
+network, UTS, IPC), `private-mounts`, `open-input`, `open-build` (owned by the caller,
+not read-only), `open-device` (all opened without following any symlink), `stage-root`
+(tmpfs over `/tmp` in the private namespace), `mount-point`, `bind`, `remount`, `dev`,
+`proc`, `pivot-root`, `detach-old-root`, `read-only-root`, `hostname`, `workdir`,
+`session`, `resource-limits` (core dumps 0 for the init; the specification's limits in
+the script's process before its exec), `close-descriptors`, `no-new-privs`,
+`bounding-set`, `ambient`, `securebits`, `capabilities`, `dumpable`, `fork`, `stdio`,
+`exec`, `wait`, and (added by the PR #121 review) `signals` (every signal to its
+default, empty mask), `init-stdio` (the init's own 0-2 become `/dev/null`), `relay`
+(the script's output pipe), `overlap` and, for the owner's base `/bin` rule,
+`base-bin` (the opened `/bin` is the checked one). A `Setup` error is only ever sent before
+the script is started (the init's last one is the relay pipe's `O_NONBLOCK`, set
+before the fork; the script's own process reports `stdio`, `close-descriptors`,
+`resource-limits` and `exec` before its exec). Before the clone the parent also refuses: an invalid
+specification (`Invalid`), any uid/gid 0 (`Root`, owner decision 3), differing
+real/effective/saved IDs, a non-dumpable caller, a `/proc` that is not procfs or an
+ignored SIGCHLD (`Unverifiable`), an unsafe output or host path (`Unsafe`), a base
+`/bin` that breaks the owner's rule (`BaseBin`). A refused
+user namespace is `UserNamespaces(errno)` (owner decision 2), also when a security
+module lets the namespace be created but refuses its ID maps (EPERM/EACCES on
+`setgroups`, `uid-map` or `gid-map`). `Lost(n)` means the sandbox ended without
+reporting the script's end (a wait status, or a negative errno when waiting failed):
+the script may have run.
+
+**End of a run.** The script's exit or signal is `Outcome::Exited`/`Signaled`. When the
+script ends, the sandbox's PID 1 exits and the kernel kills everything left (background
+jobs, double forks, processes ignoring signals). At the time limit the caller kills the
+sandbox's PID 1 (`Outcome::TimedOut`). A write error on the output ends the sandbox the
+same way (`Error::Output(errno)`). `run` returns only after that, so nothing of the
+sandbox survives the call. The init reaps every process of the namespace on each round
+of one `poll` loop (at most 100 ms), also while the output is stalled, and writes at
+most 4,096 bytes at a time only after `POLLOUT`. The result comes from the init's
+reports (`sandbox::conclude`): a setup failure wins, then an output failure, then the
+time limit, then the script's reported status, which counts even if waiting for the
+init failed. The caller must not reap children it did not create (`waitpid(-1)` from
+elsewhere) while `run` runs; sloplibc cannot install a SIGCHLD handler that would.
+
+**Host requirements.** Unprivileged user namespaces; `/proc` mounted; a `/tmp`
+directory (only the private namespace mounts over it); a root that `pivot_root` can
+leave (any installed system; an initramfs root works on kernels from about 6.18).
+
+**Limits and residuals** (D-112): supplementary groups stay (they cannot be dropped
+without privilege; group 0 is refused); no total memory bound without cgroups
+(`RLIMIT_AS` is per process; `RLIMIT_NPROC` counts the sandbox's own processes, per user
+namespace since Linux 5.14); no disk quota (the build area and the output file can
+fill the caller's filesystem); a Unix socket file inside a declared input can be
+connected to (a read-only mount does not stop `connect()`), so `spam build` must not
+put socket files into the inputs it assembles, while the host's abstract Unix sockets
+are unreachable; an input with anything mounted beneath it is refused at `bind`;
+`/proc/1/cmdline` shows the caller's command line, `/proc/self/cgroup` the host's
+cgroup path (no cgroup namespace), and the caller's session keyring is inherited;
+same-user concurrent changes to the declared directories (renames during the overlap
+check included) are outside the model; the overlap check is untested on btrfs
+subvolumes and cannot see the same tree reached through two separate FUSE or network
+mounts (different devices); overlayfs is refused.
+
+**Still for the build command (later parts of #11; decided by the owner, D-112):**
+recipes and `package.toml` build sections; source download and checksums before the
+sandbox starts; the `.tar`/`.tar.gz` unpacker and the original exact-match unified-diff
+applier (owner decisions 4–5); `spam build`/`spam package` with `--sign-key FILE`
+(decision 6); the build cache; signed recipes in repositories (decision 7); targets,
+only x86_64 tested (decision 8); `spam build` as root refused (decision 3) and no
+`--no-sandbox` (decision 2). From the owner's answers of 2026-12-07: the default limit
+is 1 hour wall clock with a flag to change it, and no other default limits; the
+environment is exactly `PATH`, `HOME` and `TMPDIR` inside the build area,
+`SOURCE_DATE_EPOCH`, `LANG=C` and `TZ=UTC`, with no user variables passed through;
+the base system's `/bin` is passed as `Spec::base_bin`; every build uses a fresh
+private build area and copies out only the declared outputs (the sandbox sweeps
+nothing); a minimal seccomp filter comes in a later part. Fixed timestamps make two
+builds of a recipe byte-identical.
 
 ### Development workflow
 

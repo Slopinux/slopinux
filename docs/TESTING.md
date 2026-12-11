@@ -598,13 +598,13 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (twenty-five: `run-test`,
+- `make run-tests` — runs every QEMU suite (twenty-six: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
-  `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core` and the three UBSan
-  images); it fails if any suite fails.
+  `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
+  `run-test-spam-sandbox` and the three UBSan images); it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)
@@ -813,6 +813,13 @@ never end up in a runtime image, and the ELF audit enforces that.
     each `run-test-stage6-disk` boot. Slowest: A 14 s (`-libc-ubsan`; F at most 11 s,
     `run-test-slopnet`), and A's 20 s for both disk boots, 11 s a boot by F's 56 %
     share → 60. Holds.
+  - 180 s `run-test-spam-sandbox` (Stage 8 #11 part 1, D-112): with the maintainer's
+    drain checks the suite has 217 checks and took 44 s under TCG on the Mac
+    (2026-12-11), 4 x 44 = 176 → 180, unchanged (with the owner's answers 205 checks
+    took 40-41 s, 4 x 41 = 164; the 173-check version took 37-39 s,
+    4 x 39 = 156 → 180; the 154-check version took
+    29-30 s, the first 91-check one 12-14 s, and 4 s under KVM in CI). No x86_64 TCG
+    measurement yet.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
     (F alone: 21 s → 90). Holds.
   - 360 s `run-test-login`: A 84 s → 360 (F 61.3 s → 270). Holds.
@@ -1083,6 +1090,211 @@ never end up in a runtime image, and the ELF audit enforces that.
   downloader (which must end the attempt with an error, not abort), and refuses
   two jobs writing one file through one path opened twice, a hard link, a `dup`,
   and a first and third job, leaving every file's old content untouched.
+
+### Build sandbox suites (Stage 8 #11 part 1, D-112)
+
+- `make spam-sandbox-run` (part of `make check`; `scripts/tests/spam-sandbox-test.sh`,
+  program `spam-sandbox-test`) prepares `build/test/spam-sandbox` (`bin/` with copies of
+  slopsh, Slopbox with command links and `sandbox-probe`, `src/`, `build/`, a secret)
+  and runs: named specification cases (every refusal reason of `sandbox_spec::check`,
+  neighbours that must pass such as `/srcx` next to `/src` and `/procx`, unique stable
+  step codes); 12,000 generated specifications, each a valid one with every field
+  replaced by a generated value with probability 1/12, compared with an independent
+  oracle written over component vectors (accept/reject must agree; between 20 % and
+  80 % must be accepted), and 12,000 generated paths against the same oracle. As root
+  it checks that `run` returns `Root` and that the script did not run, and prints SKIP
+  for the ordinary-user runs. As an ordinary user it first runs one real sandbox; if
+  the host refuses user namespaces (`UserNamespaces`), covers part of `/proc` (a
+  container: `proc` setup EPERM) or cannot verify isolation, every real case prints
+  SKIP with that reason and none counts as passed. Otherwise: output, exit status,
+  exact environment, writes outside the build area (`/`, `/bin`, an input, `/tmp`,
+  `/proc/self/root`, `..`, the host path of the secret), reading the secret, a down
+  loopback only and ENETUNREACH, no capabilities, mount EPERM, nested user namespace
+  ENOSPC, no leaked descriptor, the time limit, and no sandbox process left after a
+  double fork. The report lists every SKIP line.
+  Whether the real runs are skipped is decided once, before any sandbox runs, by an
+  independent probe of the host (`restricted_host`): `unshare(0)` failing with EPERM
+  (a system-call filter), `user.max_user_namespaces` or
+  `kernel.unprivileged_userns_clone` set to 0, or mounts covering parts of `/proc` (a
+  container). The real cases are skipped only when such a restriction is detected
+  and the first run fails exactly as it makes it fail (`UserNamespaces`, or `proc`
+  EPERM for a covered `/proc`); every other failure is a FAIL, and each SKIP line
+  names the detected restriction and the first run's result. Checked in the test VM:
+  normally 0 skips; with `user.max_user_namespaces=0` 8 SKIPs naming that sysctl; as
+  root the uid-0 refusal and 1 SKIP. Refusals that need no namespace run everywhere,
+  also in CI's container: a directory, `O_PATH` or read-only output, a 0755 build
+  area, a symbolic link in a host path, the base `/bin` rule on the suite's own `bin/`
+  (refused at "." for an ordinary user, who owns it; accepted as root, whose copy of
+  regular files and local links it is); and the mapping of setgroups/uid_map/gid_map
+  EPERM/EACCES to `UserNamespaces` (and of nothing else) is checked as a table. The
+  generated specifications also name a base `/bin` index (sometimes out of range);
+  3,848 of 12,000 are accepted.
+  Pure-code tables (second review round): the mountinfo parser of the overlap check
+  (`sandbox_mounts`: the proc(5) example line with `\040`, optional fields, twelve
+  malformed lines refused, a path over 4,096 bytes, over 64 fields, one malformed line
+  refusing the whole text, a duplicate mount id, text over 1 MiB, `mnt_id` from
+  fdinfo, the in-filesystem path of a directory below a bind of a subdirectory,
+  `/aliasx` not below `/alias`, nesting both ways) and `sandbox::conclude`, which turns
+  the init's reports and the wait result into the run's result (the script's status
+  counts even when the wait failed with ECHILD; a setup failure wins, then an output
+  failure, then the time limit, then a lost wait).
+- `make run-test-spam-sandbox` (part of `make run-tests`) boots
+  `spam-sandbox-selftest` as PID 1 with the real `/bin/slopsh`, Slopbox and
+  `sandbox-probe` (`scripts/make-spam-sandbox-initramfs.py`). It first runs a build
+  while `/tmp` does not exist (setup must stop at `stage-root`, the script must not
+  run), then moves the root onto a tmpfs as an installed system has it, mounts
+  `/proc`, `/dev` and `/tmp`, brings the host's loopback up, starts a process of the
+  user outside, and runs every check as uid/gid 1000 through `spam::sandbox::run`,
+  each a named PASS/FAIL line: output and exit status; exact environment; `/dev` and
+  `/` contents; no `/sys`; host name; only the sandbox's processes in `/proc`; only
+  descriptors 0-2, stdin `/dev/null`, with an inheritable secret descriptor open in
+  the caller; writes to `/`, `/bin`, `/tmp`, the home directory, an input, through
+  `..`, `/proc/self/root`, `/proc/1/root`, a host-planted and a script-planted
+  symlink, `/dev`, and nothing appearing outside; hard link to an input (EXDEV),
+  mknod, remount and umount refused; the secret unreadable directly and through
+  `/proc/self/root` and `/proc/1/root`; inputs read-only (EROFS also on a directory
+  the user owns); only a down loopback, ENETUNREACH outside and on the loopback,
+  no new network namespace; not root, no capabilities, set-user-ID and set-group-ID
+  root binaries gain nothing, mount/chroot/setuid/setgid/sethostname refused, no
+  nested user namespace; the outside process invisible to `kill` and surviving
+  `kill(-1, SIGKILL)` inside; nothing left after `&` and a double fork; a script
+  ignoring every signal ended at a 3 s limit; the file-size limit; and the refusals
+  and injected failures, none of which runs the script: uid 0, a terminal as output,
+  a non-dumpable caller, an input with a submount (`bind` EINVAL), a symlink in an
+  input path (`Unsafe`, before any namespace exists), a build area the user does not
+  own (`Unsafe`), a missing program (`exec` ENOENT), and user namespaces disabled with
+  `max_user_namespaces=0` (`UserNamespaces`). Deadline 180 s (rule above).
+- Mutation evidence (2026-12-07, isolated copies outside the repository, never
+  committed): without `CLONE_NEWNET` the suite fails the loopback and connection
+  checks; without the capability drop it fails the capability check; with inputs not
+  remounted read-only it fails the five user-owned-input checks (it first passed,
+  which exposed that the read-only checks only used a root-owned input; the
+  user-owned input was added). The PR #121 review round's mutants are listed below.
+- PR #121 review round (2026-12-07): the suite grew to 154 checks. Each finding has a
+  check that fails against the previous library (`4db9e2f`/`1440a94` plus only the
+  new enum variants the checks name): a directory, `O_PATH`, read-only or terminal
+  output refused, and the reviewer's directory-output script writes and reads
+  nothing; the script's stdout is the sandbox's pipe (the caller's earlier output
+  cannot be read back, its file keeps content and mode 0600); a pipe as output works;
+  a 0755 build area refused; a set-user-ID file the script leaves in a mode-0700
+  area is unreachable for another user (and its bit pinned as hostile data); the
+  script starts with no ignored or blocked signal although the caller ignores and
+  blocks several; a caller ignoring SIGCHLD is refused before the script runs; inputs
+  below another user's or a group-writable directory refused, below root's sticky
+  `/tmp` accepted; an input that is, or contains, the build area under another path
+  (host bind mounts) refused at `overlap`; a symbolic link in a host path refused
+  before any namespace exists. Properties that had no check of their own: mount
+  flags of `/bin`, an input, the build area, `/` and `/proc/sys`; a device node in an
+  input cannot be opened (`nodev`); securebits; separate ipc, uts, net, mnt, pid and
+  user namespaces (and, pinned as a residual, the host's cgroup namespace); no
+  controlling terminal although the caller has one; no sandbox process survives the
+  caller's SIGKILL, SIGTERM or SIGINT; RLIMIT_CORE 0; the CPU, open-files,
+  address-space and process limits enforced (the process limit counts only the
+  sandbox's processes: 8 forks with 20 more processes of the user outside);
+  supplementary group 0, differing IDs, a build area on a read-only mount and a host
+  `/dev/null` that is not a character device refused; a Unix socket in an input
+  reachable (pinned residual) and the host's abstract sockets unreachable.
+  Mutants of the fixed library, each failing at least one check: without `nosuid` on the binds (mount flags; and the `/tmp` input, whose host mount
+  locks `nosuid`), without `nodev` (mount flags, the device node in an input), without
+  `no_new_privs` (capability check), without `PR_SET_PDEATHSIG` (no process may
+  survive the caller: all three signals), without `setsid` (controlling terminal),
+  without the IPC namespace (namespace links), with `/proc/sys` writable (mount
+  flags), without securebits, without the signal reset (signal state), without the
+  relay pipe (the three output-file checks), without the host-path rule (other
+  user's and group-writable ancestors, the symbolic link), without the overlap check
+  (both alias cases). Twelve mutants, twelve caught.
+- Second PR #121 review round (2026-12-07): the suite grew to 173 checks. Against the
+  previous library (`76865f2` plus only an unused `Error::Output` variant so the
+  checks compile) these failed and now pass: a script under a 100,000-byte file-size
+  limit writing 200,000 bytes to stdout delivers the whole log (the limit binds the
+  script, not the init that writes the log); the caller's own `RLIMIT_FSIZE`, a full
+  64 KiB tmpfs and a pipe whose reader has gone each end the run with
+  `Output(EFBIG|ENOSPC|EPIPE)` (before: `Exited(0)` with the log silently cut) and
+  leave no sandbox process; a non-blocking pipe read 3 s late receives every byte;
+  40 orphans 50 ms apart under a process limit of 20 are reaped while a blocking pipe
+  is stalled for 3 s (before: 25 forks failed); an output opened with access mode 3
+  is refused (`Unsafe`); an open-files limit of 4 runs the script with one descriptor
+  to spare (before: `Setup { relay, EMFILE }`; 3 is refused by the specification
+  check, host suite); an input that is a bind of a subdirectory of the build area, and
+  a build area that is a bind of a subdirectory of an input, are refused at `overlap`
+  (before: both ran). Added without a failing "before" because the property already
+  held: the script cannot list or open `/proc/1/fd` (the init's descriptors, the
+  caller's output among them); the caller-death checks now first see the script
+  running (`/proc/N/cmdline`) before killing the caller (positive control). Mutants
+  (same method): the specification's limits back on the init (file-size log and
+  open-files 4 checks), no limits on the script (the six limit checks and open-files
+  4), output write errors ignored (the three `Output` checks), writing without waiting
+  for `POLLOUT` (the stalled-orphans check), that plus EAGAIN treated as fatal (the
+  late non-blocking pipe and the stalled orphans), access mode 3 accepted, the init
+  left dumpable (its environment and its descriptors readable), the mountinfo check
+  removed (both nested-bind cases), both overlap checks removed (all four alias
+  cases), and again the relay removed and `PR_SET_PDEATHSIG` removed: all caught. In
+  the host suite (run in the test VM): a failed wait overriding the reported status,
+  escapes not decoded, the mount-point prefix not compared, malformed lines skipped,
+  the 1 MiB bound removed: all caught. Two survive, both equivalent here: the ".."
+  lineage overlap check removed (the mountinfo check refuses the same cases on tmpfs;
+  the lineage check stays for trees mountinfo cannot see, such as btrfs subvolumes
+  reached through ".."), and EAGAIN treated as fatal while writes still wait for
+  `POLLOUT` (a pipe that polls writable takes a 4,096-byte write).
+- Owner's answers (2026-12-07, D-112): the suite grew to 205 checks; every run now
+  names the image's real `/bin` as the base `/bin`. Fixed build ID: against the
+  library before it (`f24dce5` plus only the two constants) 8 checks fail and now pass:
+  real, effective and saved uid and gid are 7000 (`sandbox-probe: ids 1000 1000 1000 /
+  1000 1000 1000` before); `Uid:`/`Gid:` in `/proc/self/status` and `/proc/1/status`
+  show only 7000; `setuid`/`setgid` to the caller's 1000 fail with EINVAL (before:
+  succeeded); a file the script creates is 7000:7000 inside (`1000:1000` before) and
+  1000:1000 on the host; the caller's own input file shows as 7000; the pinned
+  residual that `uid_map`/`gid_map` read `7000 1000 1`. Root's and another user's
+  files show as 65534 (held before too). Base `/bin` rule: against the library before
+  it (`32b249f` plus only the new field, error variant and an accept-everything
+  `check_base_bin`) 14 checks fail (`got Ok(Exited(0)), want Err(BaseBin { ... })`)
+  and now pass: an entry the user owns, a group-writable and an other-writable entry,
+  a hard link to the user's file, a symbolic link with an absolute target, one leading
+  out with "..", a dangling one, a subdirectory, a FIFO, a root-owned sticky `/bin`
+  writable by everyone, a `/bin` the user owns, the first offending entry in byte
+  order named, a command replaced by a user's file between runs (and accepted again
+  once restored), and no refused run started the script. A group-writable `/bin` is
+  refused by the host-path rule already (checked). The cost is printed: 0.16 ms per
+  check on the image's `/bin` (15 entries) and 0.46-0.52 ms on a `/bin` shaped like
+  the real image's (43 entries), under TCG. Mutants: the caller's IDs mapped instead
+  of 7000 (the 8 build-ID checks), the `/bin` check removed (all 14), any symbolic
+  link target accepted (the three link checks and "no refused run"): all caught.
+- Not testable as an ordinary user in QEMU, so covered otherwise: a security module
+  refusing the ID-map writes (no AppArmor/SELinux in the images; the mapping is a
+  table check in the host suite); the caller dying in the short window between the
+  clone and `PR_SET_PDEATHSIG` (the lifeline pipe; not reproducible on demand); a
+  system-call filter (the CI container, recorded in STATUS.md). Set-ID files cannot
+  show an effect inside even without `nosuid` and `no_new_privs`, because only the
+  build ID is mapped; those two are checked directly (mount flags, the
+  `no_new_privs` flag). Not tested at all (no such filesystem in the images): the
+  overlap check on btrfs subvolumes, FUSE or network filesystems and the refusal of
+  overlayfs (D-112 residuals); a caller's SIGCHLD handler reaping the init (sloplibc's
+  `sigaction` installs no handlers; `conclude`'s ECHILD case is a table check); the
+  child's re-check that the base `/bin` it opened is the one the caller checked (a
+  rename at the right moment cannot be produced on demand).
+- The new sloplibc calls (`unshare`, `slop_clone`, `pivot_root`, `chroot`,
+  `sethostname`, `prctl`, `capget`, `capset`, `getrlimit`, `setrlimit`,
+  `close_range`, `O_PATH`) are covered by `tests/sloplibc/libc-test-sandbox.c` in all
+  four libc builds on the host (harmless paths only: invalid arguments, missing paths,
+  namespace changes inside a child) and in the QEMU images as root (a private mount
+  namespace, tmpfs, `MS_MOVE`, `chroot`, `pivot_root` and `umount2` in a child).
+  Failure lines print the returned value and errno (or the failed step of a child).
+- Containers: Docker's default seccomp profile refuses `unshare` with EPERM for every
+  flag set, `unshare(0)` included, although the kernel returns 0 for no flags without
+  any check (kernel/fork.c, `ksys_unshare`); PR #121's first CI run failed on this. So a
+  host run that sees `unshare(0)` fail with EPERM skips exactly the three `unshare`
+  checks and records the reason in `libc-test-skips` in its working directory;
+  `scripts/tests/libc-test.sh` prints each distinct reason once as `libc-test: SKIP:`
+  and lists it under `skipped:` in its report (stdout stays byte-identical). Any other
+  result of `unshare(0)` is checked as before, and as PID 1 (QEMU) EPERM is a FAIL, so
+  `run-test-libc` and `run-test-libc-ubsan` always run the three checks. The other new
+  calls behave the same in a container: `slop_clone` with namespace flags fails
+  (EPERM, accepted as "refused"), `pivot_root` EPERM (accepted), `chroot` and
+  `sethostname` get the kernel's own answers, `prctl`, `capget`/`capset`,
+  `setrlimit` and `close_range` are not filtered. `libc-test slop-sandbox` (host only)
+  runs just these cases. Locally under Rosetta `close_range` is ENOSYS (not
+  implemented by the translator, also with seccomp disabled), so those checks fail
+  there; use the test VM.
 
 ## Continuous integration
 

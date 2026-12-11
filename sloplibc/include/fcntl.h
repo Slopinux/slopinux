@@ -20,6 +20,7 @@
 #define O_DIRECTORY 0200000
 #define O_NOFOLLOW  0400000
 #define O_CLOEXEC   02000000
+#define O_PATH      010000000
 
 /* fcntl(2) commands used by the build. */
 #define F_DUPFD 0

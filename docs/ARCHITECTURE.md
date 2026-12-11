@@ -236,6 +236,13 @@ has no Clippy target.
   `slopconfig.h` (the configuration parser, D-049), `slopresolv.h` (name resolution and
   TCP connect with a time limit, re-entrant, for C callers and Rust through FFI, D-074)
   and `slopcursor.h` (the bounds-checked reader the network parsers use).
+- SPAM's build sandbox (D-112) adds `sched.h` (`CLONE_NEW*`, `unshare`, and the
+  Slopinux call `slop_clone(flags)`: a fork whose child starts in new namespaces; any
+  flag other than a namespace flag is refused with EINVAL), `pivot_root` in
+  `sys/mount.h`, `chroot`, `sethostname` and `close_range` in `unistd.h`,
+  `sys/prctl.h` (`prctl` with four explicit arguments), `sys/capability.h`
+  (`capget`/`capset`, version 3 structures), `sys/resource.h`
+  (`getrlimit`/`setrlimit`), `O_PATH` and `EUSERS`.
 
 ## 6. Slopinux System Interface (SSI) — draft conventions
 
@@ -608,6 +615,25 @@ network drivers are requested (D-100).
   be readable by everyone and contain nothing group- or other-writable, since their
   programs are on every login `PATH`. SPAM changes only symlinks it created in
   `~/.local/bin`, and refuses an install whose program name is taken there.
+- **Build scripts (D-112):** run only through `spam::sandbox::run`, never as root
+  (uid/gid 0 is refused before anything is created), as the fixed build ID 7000 (uid
+  and gid, mapped to the caller's own; the same on every machine) in new
+  user, PID, mount, network, UTS and IPC namespaces, inside a fresh read-only tmpfs
+  root after `pivot_root` with the host's mount tree detached: only the declared
+  inputs (read-only), one writable build area, a minimal `/dev` and a private
+  `/proc`. No capabilities (empty bounding set, locked securebits), `no_new_privs`,
+  `nosuid` everywhere, no nested user namespace, no network, a new session, all
+  other descriptors closed, the exact environment given. Every process of the
+  sandbox ends with the call (the sandbox's PID 1 exits or is killed at the time
+  limit). Any failed setup step stops the build; there is no unsandboxed mode.
+  The caller's descriptors never reach the script (its stdout/stderr are a pipe the
+  sandbox copies into the caller's regular file or pipe, and a write error there
+  stops the build with `Output(errno)`; stdin is the sandbox's `/dev/null`); the
+  specification's resource limits bind the script, not the copying init; the base
+  system's `/bin` is refused unless it and every entry are root's and not writable by
+  group or others; every host path must follow SPAM's state-path ownership rule and the
+  build area must be the caller's mode-0700 directory, whose contents are untrusted
+  after a run (D-112).
 - **Network:** no listening services by default. Any listener needs a security review entry
   in DECISIONS.md. Name lookup and outgoing TCP (sloplibc `slopresolv.h`, D-074) work for
   ordinary users: the resolver reads its hosts file and resolv.conf only if they are

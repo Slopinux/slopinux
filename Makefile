@@ -127,13 +127,16 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/math-trig.o \
                         $(OBJ)/sloplibc/src/mman.o \
                         $(OBJ)/sloplibc/src/module.o \
+                        $(OBJ)/sloplibc/src/namespace.o \
                         $(OBJ)/sloplibc/src/netif.o \
                         $(OBJ)/sloplibc/src/netutil.o \
+                        $(OBJ)/sloplibc/src/prctl.o \
                         $(OBJ)/sloplibc/src/printf.o \
                         $(OBJ)/sloplibc/src/printf-float.o \
                         $(OBJ)/sloplibc/src/process.o \
                         $(OBJ)/sloplibc/src/random.o \
                         $(OBJ)/sloplibc/src/resolv.o \
+                        $(OBJ)/sloplibc/src/resource.o \
                         $(OBJ)/sloplibc/src/signal.o \
                         $(OBJ)/sloplibc/src/socket.o \
                         $(OBJ)/sloplibc/src/startup.o \
@@ -474,7 +477,8 @@ LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-config.c 
                    tests/sloplibc/libc-test-mman.c \
                    tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c \
                    tests/sloplibc/libc-test-time.c tests/sloplibc/libc-test-userdb.c \
-                   tests/sloplibc/libc-test-identity.c
+                   tests/sloplibc/libc-test-identity.c \
+                   tests/sloplibc/libc-test-sandbox.c
 LIBC_TEST       := $(BIN)/libc-test
 LIBC_TEST_OBJS  := $(patsubst tests/%.c,$(OBJ)/tests/%.o,$(LIBC_TEST_SRCS))
 LIBC_TEST_AUDIT := $(BUILD)/.audit-libc-test
@@ -624,7 +628,8 @@ all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
      $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS) $(RUST_TEST_AUDIT) \
-     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam-http-test
+     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest \
+     $(BUILD)/.audit-spam-sandbox-test $(BUILD)/.audit-spam-sandbox-selftest $(SANDBOX_PROBE_AUDIT) $(BUILD)/.audit-spam-http-test
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -779,6 +784,45 @@ spam-core-initramfs: $(SPAM_CORE_INITRAMFS)
 run-test-spam-core: $(SPAM_CORE_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SPAM_CORE_INITRAMFS)" \
 	    TIMEOUT="180" LABEL="QEMU boot (spam-core)" BANNER="spam-core-selftest: PASS (" \
+	    scripts/run-qemu.sh test
+
+# Stage 8 #11 part 1: the build sandbox (D-112). sandbox-probe is a C helper that runs
+# inside the sandbox; the host suite checks specifications and, where user namespaces
+# are available, real runs (SKIP with the reason elsewhere); the QEMU suite is the proof.
+SANDBOX_PROBE := $(BIN)/sandbox-probe
+SANDBOX_PROBE_OBJ := $(OBJ)/tests/spam/sandbox-probe.o
+SANDBOX_PROBE_AUDIT := $(BUILD)/.audit-sandbox-probe
+$(SANDBOX_PROBE_OBJ): tests/spam/sandbox-probe.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-sandbox-probe.log \
+	    $(CC) $(CFLAGS) -c -o $@ $<
+$(SANDBOX_PROBE): $(SANDBOX_PROBE_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-sandbox-probe.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(SANDBOX_PROBE_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+$(SANDBOX_PROBE_AUDIT): $(SANDBOX_PROBE)
+	@$(BUILD_STEP) $(LOGS)/audit-sandbox-probe.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SANDBOX_PROBE).map $(SANDBOX_PROBE)
+	@touch $@
+	@echo "sandbox-probe: audited"
+
+$(eval $(call RUST_PROGRAM,spam-sandbox-test,tests/spam/spam-sandbox-test.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-sandbox-selftest,tests/spam/spam-sandbox-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+
+.PHONY: spam-sandbox-run spam-sandbox-initramfs run-test-spam-sandbox
+spam-sandbox-run: $(BUILD)/.audit-spam-sandbox-test $(SANDBOX_PROBE_AUDIT) $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT)
+	@BUILD="$(BUILD)" scripts/tests/spam-sandbox-test.sh
+
+SPAM_SANDBOX_INITRAMFS := $(BUILD)/spam-sandbox-initramfs.cpio
+$(SPAM_SANDBOX_INITRAMFS): $(BUILD)/.audit-spam-sandbox-selftest $(SANDBOX_PROBE_AUDIT) $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT) \
+                           scripts/make-spam-sandbox-initramfs.py scripts/mkcpio.py
+	@BUILD="$(BUILD)" $(PYTHON) scripts/make-spam-sandbox-initramfs.py
+spam-sandbox-initramfs: $(SPAM_SANDBOX_INITRAMFS)
+# Deadline: D-081's rule over the measured TCG run (TESTING.md).
+run-test-spam-sandbox: $(SPAM_SANDBOX_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SPAM_SANDBOX_INITRAMFS)" \
+	    TIMEOUT="$(call qemu_timeout,180)" LABEL="QEMU boot (spam-sandbox)" BANNER="spam-sandbox-selftest: PASS (" \
 	    scripts/run-qemu.sh test
 
 .PHONY: clippy-sloplibc clippy-toolchain-probe-rust clippy
@@ -2509,6 +2553,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-rust
 	@$(MAKE) --no-print-directory run-test-spam-unit
 	@$(MAKE) --no-print-directory run-test-spam-core
+	@$(MAKE) --no-print-directory run-test-spam-sandbox
 	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
 	@$(MAKE) --no-print-directory run-test-login-ubsan
 	@$(MAKE) --no-print-directory run-test-stage6-system-ubsan
@@ -2659,7 +2704,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
-       spam-http-run elf-audit-test decisions-check decisions-check-test
+       spam-sandbox-run spam-sandbox-initramfs spam-http-run elf-audit-test decisions-check decisions-check-test
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check

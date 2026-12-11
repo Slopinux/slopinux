@@ -36,4 +36,11 @@ int mount(const char *source, const char *target, const char *filesystemtype,
 
 int umount2(const char *target, int flags);
 
+/*
+ * Makes the mount at `new_root` the root mount of the caller's mount namespace and
+ * moves the old root mount to `put_old` (pivot_root(2); "." for both, followed by
+ * umount2(".", MNT_DETACH), detaches the old root). Returns 0, or -1 with errno set.
+ */
+int pivot_root(const char *new_root, const char *put_old);
+
 #endif
