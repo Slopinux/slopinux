@@ -21,6 +21,8 @@ pub mod gzip;
 
 pub mod extract;
 pub mod package;
+pub mod tar;
+pub mod tar_pax;
 
 pub mod fs;
 pub mod database;
