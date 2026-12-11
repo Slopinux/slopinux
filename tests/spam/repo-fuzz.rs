@@ -14,8 +14,10 @@
 //!   per-file faults), with failures after each step, replays of older releases,
 //!   reloads of the persisted state and update times at every expiry and clock
 //!   boundary; 5% are built as an interrupted refresh, a root raising the parent's
-//!   threshold and a replay of the older child (PR #109 re-review P2). An oracle written from TUF's numbered client steps over the parameters
-//!   alone predicts every result and the exact persisted state after each call.
+//!   threshold and a replay of the older child (PR #109 re-review P2). An oracle
+//!   written from TUF's numbered client steps over the parameters alone predicts
+//!   every result and the exact persisted state (named references included) after
+//!   each call.
 //! - `select`: COUNT repository selections against an oracle of the owner's rules
 //!   (first repository listing the name for the architecture, unavailable
 //!   repositories, skipped entries); a selection never holds two entries of one
@@ -770,7 +772,7 @@ struct Model {
     tg: Option<TgSpec>,
     /// The snapshot and targets references the latest accepted timestamp and snapshot
     /// named: kept when a root change drops the parent file, forgotten only by the
-    /// recovery reset (PR #109 re-review, P2). Not part of `persisted`.
+    /// recovery reset (PR #109 re-review, P2).
     named: (Option<Listing<SnSpec>>, Option<Listing<TgSpec>>),
 }
 
@@ -1157,8 +1159,18 @@ impl Builder {
     }
 }
 
-/// Root version, recovery keys (hex), floors and the stored files' bytes.
-type Persisted = (u64, [Vec<String>; 2], [(u64, u64); 3], [Option<Vec<u8>>; 3]);
+/// Root version, recovery keys (hex), floors, the stored files' bytes and the named
+/// snapshot and targets references (JSON text).
+type Persisted = (u64, [Vec<String>; 2], [(u64, u64); 3], [Option<Vec<u8>>; 3], [Option<String>; 2]);
+
+/// A reference as `to_bytes` writes it.
+fn reference_text(r: &MetaRef) -> String {
+    let mut m = BTreeMap::new();
+    m.insert("version".to_string(), Json::from_u64(r.version));
+    m.insert("length".to_string(), Json::from_u64(r.length));
+    m.insert("sha256".to_string(), Json::String(hex(&r.sha256)));
+    json::to_string(&Json::Object(m))
+}
 
 /// The persisted state as the model describes it.
 fn persisted(b: &mut Builder, m: &Model) -> Persisted {
@@ -1170,6 +1182,10 @@ fn persisted(b: &mut Builder, m: &Model) -> Persisted {
             m.ts.clone().map(|f| b.bytes(&FileSpec::Ts(f))),
             m.sn.clone().map(|f| b.bytes(&FileSpec::Sn(f))),
             m.tg.clone().map(|f| b.bytes(&FileSpec::Tg(f))),
+        ],
+        [
+            m.named.0.clone().map(|l| reference_text(&b.listing(&FileSpec::Sn(l.file), l.version, l.binding))),
+            m.named.1.clone().map(|l| reference_text(&b.listing(&FileSpec::Tg(l.file), l.version, l.binding))),
         ],
     )
 }
@@ -1191,6 +1207,7 @@ fn observed_state(state: &TrustedState) -> Persisted {
         [keys("timestamp"), keys("snapshot")],
         ROLES.map(|r| (state.floor(r).version, state.floor(r).issued)),
         [file("timestamp"), file("snapshot"), file("targets")],
+        ["snapshot", "targets"].map(|r| value.get("references").and_then(|v| v.get(r)).filter(|v| **v != Json::Null).map(json::to_string)),
     )
 }
 
