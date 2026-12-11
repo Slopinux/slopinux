@@ -221,6 +221,7 @@ fn pax_cases(c: &mut Checks) {
     let cases: &[(&[u8], bool, Pax)] = &[
         (b"x", false, Pax::Length),
         (b"012 path=abc\n", false, Pax::Length),
+        (b"013 path=abc\n", false, Pax::Length),
         (b"12 path=abc", false, Pax::Length),
         (b"11 path=abc\n", false, Pax::Length),
         (b"13 path=abc\n", false, Pax::Length),
