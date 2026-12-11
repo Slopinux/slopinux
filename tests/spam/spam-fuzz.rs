@@ -56,6 +56,10 @@ mod package_fixture;
 mod http_fixture;
 #[path = "http-fuzz.rs"]
 mod http_fuzz;
+#[path = "repo-fixture.rs"]
+mod repo_fixture;
+#[path = "repo-fuzz.rs"]
+mod repo_fuzz;
 
 /// xorshift64*: fast, deterministic, good enough to drive generators.
 struct Rng(u64);
@@ -109,6 +113,8 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
     };
     let mut rng = Rng(seed | 1);
     let mut stats = [0usize; 18];
+    let mut roles = [0usize; 4];
+    let (mut states, mut updates, mut selected, mut arches, mut flips) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let result = fuzz_json(&mut rng, count, &mut stats[0])
         .and_then(|()| fuzz_toml(&mut rng, count, &mut stats[1]))
         .and_then(|()| fuzz_versions(&mut rng, count, &mut stats[2]))
@@ -126,12 +132,20 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
         .and_then(|()| scope_fuzz::records(&mut rng, count, &mut stats[14]))
         .and_then(|()| alias_fuzz::run(&mut rng, count, &mut stats[15]))
         .and_then(|()| http_fuzz::urls(&mut rng, count, &mut stats[16]))
-        .and_then(|()| http_fuzz::responses(&mut rng, count, &mut stats[17]));
+        .and_then(|()| http_fuzz::responses(&mut rng, count, &mut stats[17]))
+        .and_then(|()| repo_fuzz::parsers(&mut rng, count, &mut roles))
+        .and_then(|()| repo_fuzz::state(&mut rng, count, &mut states))
+        .and_then(|()| repo_fuzz::workflow(&mut rng, count, &mut updates))
+        .and_then(|()| repo_fuzz::select(&mut rng, count, &mut selected))
+        .and_then(|()| repo_fuzz::architectures(&mut rng, count, &mut arches))
+        .and_then(|()| repo_fuzz::mutations().map(|n| flips = n));
     match result {
         Ok(()) => {
             let printed = outln!(
-                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {}, resolver {}, name@spec {}, alias entries {}, multi-version resolver {}, profile names {}, link plans {}, link records {}, alias trees {}, url {}, http response {})",
-                seed, count, stats[0], stats[1], stats[2], stats[3], stats[4], stats[5], stats[6], stats[7], stats[8], stats[9], stats[10], stats[11], stats[12], stats[13], stats[14], stats[15], stats[16], stats[17]
+                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {}, resolver {}, name@spec {}, alias entries {}, multi-version resolver {}, profile names {}, link plans {}, link records {}, alias trees {}, url {}, http response {}, repository root {}, timestamp {}, snapshot {}, targets {}, repository state {}, accepted updates {}, repository selections found {}, targets architecture sets {}; {} single-bit metadata mutations refused)",
+                seed, count, stats[0], stats[1], stats[2], stats[3], stats[4], stats[5], stats[6], stats[7], stats[8],
+                stats[9], stats[10], stats[11], stats[12], stats[13], stats[14], stats[15], stats[16], stats[17],
+                roles[0], roles[1], roles[2], roles[3], states, updates, selected, arches, flips
             );
             i32::from(printed.is_err())
         }

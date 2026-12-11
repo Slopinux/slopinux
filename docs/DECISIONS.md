@@ -112,6 +112,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-088 | Run CI from a checkout under the test user's trusted home | project (this file) |
 | D-089 | Resolve signed local candidates as one profile transaction | [spam](spam/DECISIONS.md) |
 | D-090 | Several installed versions, automatic aliases, use and pin | [spam](spam/DECISIONS.md) |
+| D-091 | Signed repository metadata: TUF roles, embedded signatures, caller-supplied trust | [spam](spam/DECISIONS.md) |
 | D-092 | SPAM's HTTP/1.1 client: redirects, mirrors and parallel downloads in one process | [spam](spam/DECISIONS.md) |
 | D-093 | SPAM scopes, named profiles and executable integration | [spam](spam/DECISIONS.md) |
 | D-094 | HTTPS: TLS 1.3 scope, and its primitives in C slopcrypto | [slopcrypto](slopcrypto/DECISIONS.md) |
