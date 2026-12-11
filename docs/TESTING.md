@@ -1302,6 +1302,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   `repository.json` (rollback); during a lost snapshot key rotation held at
   `timestamp-written` the update and the re-add are refused cleanly, and once the
   rotation finishes the retained state resumes at root 4.
+  Review round 4 adds `expired_after_publication` (spam-unit: lost-key rotations of
+  timestamp, snapshot and targets stopped at `pending-written`, `timestamp-written`
+  and `root-written`, plus one seamless rotation, then expired and resumed: the
+  untouched release is still given up; a published one is put in place, clients see
+  an expired repository, and after the renewal an existing and a fresh client are
+  accepted), `expired_resume` (host suite: the same stopped at `timestamp-written` by
+  an error and by SIGKILL) and `exhausted_versions` (spam-unit: targets, snapshot or
+  timestamp at version 2^64−1; renewals that do not advance it work, the others and
+  `publish` fail `invalid` with nothing changed).
 
 ## Continuous integration
 

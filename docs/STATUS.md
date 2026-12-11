@@ -711,7 +711,25 @@ with 8,789 commands (282 publisher commands, no private key in any output);
 publisher operations committed, 76 architecture variants, 130 rule refusals, 99
 pending releases tampered with); QEMU `run-test-spam-publish` 45 checks PASS (14 s).
 Disabling the client's fast-forward recovery reset makes 7 of the new unit checks
-fail. Not run locally: the same four targets as above.
+fail. Not run locally: the same four targets as above. **Review round 4
+(2026-12-11, the maintainer's P2 and P3):** a pending release that expires after its
+publication started (`repository.json` or its root in place; reproduced with a
+lost-key rotation stopped at `timestamp-written`, where the live `repository.json`
+needs the unpublished root, and at `root-written`) is no longer given up: `repo sign`
+puts its signed files in place and fails `expired` naming the roles to renew
+(agent's choice awaiting the owners, D-116 question 4); an untouched one still is.
+Next metadata versions are checked: a role at 2^64−1 that a release must advance
+fails `invalid`, a timestamp renewal beside an exhausted targets or snapshot version
+works (before, both aborted on an overflow). Tests first, failing before the fixes:
+`spam-unit` 36 P2 checks failed and the run aborted at
+`publish_repo.rs:516: attempt to add with overflow`; the host case `expired_resume`
+failed on the old advice. After: build and Clippy (`spam-library`, `spam`,
+`spam-unit`, `spam-fuzz`, `spam-fault`, `spam-publish-selftest`; `keyfile.rs` now
+reads hex pairs with `as_chunks`, which Clippy 1.100 requires) clean; `spam-unit`
+4,885 checks PASS (dev container); the host cases `keys`, `thresholds`,
+`expired_resume` (error and SIGKILL), `lost_key` and `retained` PASS run alone in the
+dev container. Not run locally: the whole `spam-core` suite, `spam-fuzz`, QEMU,
+`make check`, `make run-tests` (CI runs them).
 
 **Stage 8 #13 part 1 (D-094, 2026-12-06):** the owners fixed the TLS scope (suites
 TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256, X25519 and P-256, RSA/ECDSA/
@@ -1752,7 +1770,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   2026-12-07 (a remove-package command is decided but its meaning is not, so it is
   not built; lost keys can now be replaced); three questions from review round 2
   await them (an explicit option for lost-key rotations, re-dating an expired
-  pending release, recovering a repository damaged by the old plan-edit flaw); a
+  pending release, recovering a repository damaged by the old plan-edit flaw), and one
+  from review round 4 (an expired release whose publication had started); a
   lost-key rotation gives a client that updates between the new `repository.json`
   and the new root file one signature error; a `repository.json`
   replaced by an older, validly signed one with no newer versioned files is not
@@ -2097,7 +2116,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    `stage8-9c-repo-publish` (stacked on PR #124, PR #126); the owners answered its
    thirteen questions (review round 2 applied them); they should decide the
    remove-package command's meaning (questions in the round 2 report) and D-116's
-   three round 2 questions; record the PR's CI result. Next on this chain: item
+   three round 2 questions and its round 4 question; record the PR's CI result. Next on this chain: item
    10's integration (HTTP repositories). Start with
    [docs/spam/HANDOFF.md](spam/HANDOFF.md); docs/spam/README.md/D-089, D-090 and D-093 describe the
    contracts (D-090 supersedes D-089's v1/v2 readability). #10
