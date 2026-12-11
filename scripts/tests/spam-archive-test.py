@@ -479,7 +479,7 @@ def patch_tests():
         enforced = True
     os.chmod(base / "real", 0o755)
     if not enforced:
-        skipped.append("staging failure: directory permissions are not enforced here")
+        skipped.append("staging failures (a write and a deletion): directory permissions are not enforced here")
     else:
         os.chmod(base / "real", 0o555)
         try:
@@ -491,6 +491,18 @@ def patch_tests():
         after = snapshot(base)
         after["real"] = before["real"]
         check(after == before, "a failed staging step leaves no change")
+        # A deletion in a directory the probe cannot write fails before anything
+        # is replaced (review of D-129, P3-1): the change to f1 is not applied.
+        os.chmod(base / "real", 0o555)
+        try:
+            text = ok_f1 + unified("x\n", None, "real/x")
+            code, output = patch(base, text)
+            check(code == 1 and output == "error: Io(13)", f"deletion in an unwritable directory fails ({output})")
+        finally:
+            os.chmod(base / "real", 0o755)
+        after = snapshot(base)
+        after["real"] = before["real"]
+        check(after == before, "a deletion that cannot be staged leaves no change and no temporary file")
     # The same with a file-size limit, which works as any user on any filesystem:
     # the second file's temporary copy fails with EFBIG and the first is removed.
     big = "".join(f"line {i}\n" for i in range(20000))
