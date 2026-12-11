@@ -1565,6 +1565,56 @@ never end up in a runtime image, and the ELF audit enforces that.
   deadline, so a file kept for one more pass would end only after that file's
   hash; the check compares the two finish times.
 
+- Stage 8 #12 part 4 (D-132, configuration files and `spam config`). `spam-unit`
+  adds `config-cases` (212 checks; 5,580 in all, 5,368 before): the line of every
+  TOML statement (`toml::parse_located`), the file parser with every refusal and
+  its line (unknown tables and keys, wrong types, 0, negative, above 24 h, above
+  32 and 63 bits, arrays of tables, syntax errors with their column, the first
+  problem in document order), command-line values, precedence, which files a
+  command reads (user scope, system scope, `--root`, no usable `HOME`), the
+  faithful rewrite (in place, inserted, appended, CRLF, dotted keys; inline
+  tables, quoted keys and headers and invalid files refused), files on disk
+  (missing, modes of file and directory, size, a directory, symbolic links to the
+  file and in the path, the system file's owner), `config::set` in a scratch home
+  (directory and file modes, no change, leftovers removed, a foreign leftover
+  kept, an injected failure at each of its four checkpoints, the lock, refusals)
+  and `apply` (only configured keys change the limits in use; a broken file
+  changes nothing). `spam-fuzz` adds two 12,000-input families: configuration
+  files generated from a model (four spellings of the table, valid and invalid
+  values, unknown keys, comments, CRLF) that knows the values or the line of the
+  first problem, then mutated bytes (no panic, deterministic, values in range,
+  problem lines inside the file); for every accepted file `set_text` must succeed
+  exactly where the model says a faithful rewrite exists, give the expected
+  settings and keep every comment in order; and `spam config [set KEY VALUE]`
+  command lines against a model of their rules. `make spam-config-run` (part of
+  `make check`, `scripts/tests/spam-config-test.py`): `spam config` in text and
+  JSON with no file, both files (the user file wins) and `--system`; the real
+  `spam` only with `--root` (no file read, also a broken one; `config set --root`
+  is a usage error); `config set` creating `~/.config/spam` (0700) and the file
+  (0600), the system file (0644 in a 0755 directory, as root; `permission` as an
+  ordinary user), no change, comments kept, unfaithful and invalid files refused
+  unchanged; 23 refused command lines (exit 2); files refused with the reason
+  (syntax, unknown key, type, range with `FILE:LINE`; a symbolic link, a link in
+  the path, a hard link, a FIFO, a directory, group- and world-writable files, a
+  group-writable directory, 65,537 bytes, another owner as root or an unreadable
+  file as an ordinary user, where the file system enforces modes); a broken file
+  refuses `install NAME`, `update`, `repo update` and `repo add` before anything is
+  created, but not `list`, `repo list`, `search`, `profile list` or `--root`;
+  error and self-SIGKILL at each of `config set`'s four checkpoints (the file is
+  the old or the new one, a retry removes the leftover); two `config set` at once
+  (the second is `busy`). It runs `spam-fault` with `SPAM_TEST_SYSTEM_CONFIG` in
+  place of `/etc/spam/config.toml` and checks that `/etc/spam` is unchanged.
+  `make spam-http-repo-run`: `configured_limits()` in `spam-http-repo-servers.py`
+  (owners' answer 174.b) runs without `--root` in the user scope of a test `HOME`
+  (`--user`, also as root) and without `SPAM_TEST_HTTP_LIMITS`: the first request
+  held back 1.5 s passes with no file (default 30 s), fails at 0.5 s with
+  `idle_timeout_ms = 500` in the system file, passes with 3000 in the user file
+  over it, passes with `--root` while the files say 500, fails with 500 in the user
+  file; one file sent in 20 pieces over 2 s fails at 0.8 s with
+  `attempt_timeout_ms = 800` and passes with 6000; `update` and `install` fail and
+  pass the same way; a broken file refuses `update`, `install` and `repo add`
+  before any request.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
