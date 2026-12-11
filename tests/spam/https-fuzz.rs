@@ -87,6 +87,9 @@ enum Kind {
     CloseDelimitedOpen,
     /// The URL names another host than the certificate.
     WrongHost,
+    /// The server does not confirm ALPN "http/1.1" (D-117 T-3 as answered on
+    /// 2026-12-11: refused in the handshake).
+    NoAlpn,
 }
 
 const KINDS: &[Kind] = &[
@@ -104,6 +107,7 @@ const KINDS: &[Kind] = &[
     Kind::StallResponse,
     Kind::CloseDelimitedOpen,
     Kind::WrongHost,
+    Kind::NoAlpn,
 ];
 
 struct Case {
@@ -176,7 +180,7 @@ fn gen_case(rng: &mut Rng, hostile: bool) -> Case {
     let head = response.len() - data.len();
     let mut script = Script::new(response.clone());
     script.suite = if rng.chance(50) { sloptls::CipherSuite::ChaCha20Poly1305Sha256 } else { sloptls::CipherSuite::Aes128GcmSha256 };
-    script.alpn = rng.chance(70);
+    script.alpn = kind != Kind::NoAlpn;
     script.split_flight = rng.chance(50);
     script.tickets = rng.below(3);
     script.empty_records = if rng.chance(20) { rng.below(4) } else { 0 };
@@ -216,6 +220,7 @@ fn gen_case(rng: &mut Rng, hostile: bool) -> Case {
         Kind::StallHandshake(stop) => script.stop = stop,
         Kind::StallResponse => script.stop = Stop::BeforeResponse,
         Kind::WrongHost => host = "other.example",
+        Kind::NoAlpn => {}
     }
     Case { kind, framing, body: data, script, known: rng.chance(40), host, whole: false }
 }
@@ -260,6 +265,7 @@ fn expected(case: &Case, server: &ScriptServer) -> (Result<(), &'static str>, Op
             let _ = server;
             (Err("tls-certificate:HostNameMismatch"), Some(0))
         }
+        Kind::NoAlpn => (Err("tls:Fatal(NoApplicationProtocol)"), Some(0)),
     }
 }
 
@@ -636,7 +642,7 @@ pub fn run(scratch: &str, count: u64, seed: u64) -> Result<String, String> {
         if outcome.early_data || server.broken.is_some() {
             return Err(fail(format!("server saw early data {} or a broken client record {:?}", outcome.early_data, server.broken)));
         }
-        let handshake_done = !matches!(case.kind, Kind::StallHandshake(_) | Kind::WrongHost);
+        let handshake_done = !matches!(case.kind, Kind::StallHandshake(_) | Kind::WrongHost | Kind::NoAlpn);
         if outcome.request_seen != handshake_done {
             return Err(fail(format!("request seen {} although the handshake completed {}", outcome.request_seen, handshake_done)));
         }

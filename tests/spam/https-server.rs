@@ -85,7 +85,8 @@ pub struct Script {
     /// Record sizes of the response, used in turn (each 1 to 2^14).
     pub records: Vec<usize>,
     pub ending: Ending,
-    /// Confirm ALPN "http/1.1" (otherwise no ALPN extension: `Alpn::NotConfirmed`).
+    /// Confirm ALPN "http/1.1" (otherwise no ALPN extension, which the client refuses
+    /// with no_application_protocol, D-117 T-3).
     pub alpn: bool,
     /// The certificate chain (DER), leaf first.
     pub chain: Vec<Vec<u8>>,

@@ -9,7 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use sloptls::{Alpn, Config, ServerName, TlsError, TrustAnchors, UnixTime};
+use sloptls::{Alpn, Config, Reason, ServerName, TlsError, TrustAnchors, UnixTime};
 use spam::transport::{Input, Socket, StreamError, TlsStream};
 
 use super::server::{certs, unhex, Ending, Script, ScriptServer, Stop};
@@ -227,10 +227,18 @@ fn reference_cases(c: &mut Checks) {
     c.check(r.connected && r.end.is_none() && r.data == body && !r.stalled, &format!("transport: reference exchange {:?}", (r.connected, r.end, r.data.len())));
     c.check(server.borrow().request == REQUEST, "transport: the server got the request");
     c.check(r.alpn == Some(Alpn::Confirmed(b"http/1.1".to_vec())), &format!("transport: ALPN confirmed {:?}", r.alpn));
+    // D-117 T-3 as answered on 2026-12-11 (question 138.a): refused in the handshake.
     let mut script = Script::new(body.clone());
     script.alpn = false;
-    let (r, _) = exchange(script, Behaviour::PLAIN, 4096);
-    c.check(r.end.is_none() && r.data == body && r.alpn == Some(Alpn::NotConfirmed), &format!("transport: a server without ALPN is used {:?}", r.alpn));
+    let (r, server) = exchange(script, Behaviour::PLAIN, 4096);
+    c.check(
+        !r.connected && r.end == Some(StreamError::Tls(TlsError::Fatal(Reason::NoApplicationProtocol))) && r.data.is_empty(),
+        &format!("transport: a server without ALPN is refused {:?}", (r.connected, r.end)),
+    );
+    c.check(
+        server.borrow().request.is_empty() && server.borrow().alerts == [(2, 120)],
+        &format!("transport: no request to a server without ALPN, no_application_protocol sent {:?}", server.borrow().alerts),
+    );
     // Back-pressure: many small records arrive in one recv; 1-byte reads.
     let mut script = Script::new(response(3000));
     script.records = alloc::vec![1, 7, 300];
