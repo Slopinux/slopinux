@@ -1,0 +1,231 @@
+"""Stage 8 #9 part 4 integration (D-130), invoked only by the BUILD-confined
+spam-core runner after the publishing suite. `spam repo unpublish` through the
+real `spam`: usage errors; one version, several packages and every version
+(`--all-versions`); the removal record and its reason; the archive kept; the
+never-again rule against `repo publish`; the dependents rule and
+`--ignore-dependents`; the half-signed flow finished by `repo sign`; what a
+client that installed the removed package sees; `repo clean` deleting only the
+removed archives; error and self-SIGKILL at every
+checkpoint, after which a client sees the complete old or new release and
+`repo sign` finishes it. Uses the publishing suite's helpers (`Pub`). Every path
+is under BUILD/test/spam-core.
+"""
+import hashlib
+import json
+import shutil
+from runpy import run_path
+
+
+def setup(c):
+    helpers = run_path(str(c["root"] / "scripts/tests/spam-publish-test.py"))
+    p = helpers["Pub"](c)
+    directory = p.base / "unpublish-repo"
+    digest = p.create(directory)
+    archives = {
+        "libgreet1": p.archive("libgreet", "1.0.0", path="lib/greet1"),
+        "libgreet2": p.archive("libgreet", "2.0.0", path="lib/greet2"),
+        "hello": p.archive("hello", dependency="libgreet@>=2.0.0"),
+        "app1": p.archive("app", "1.0.0", path="bin/app1"),
+        "app2": p.archive("app", "2.0.0", path="bin/app2"),
+    }
+    p.publish(directory, digest, list(archives.values()))
+    return p, directory, digest, archives, helpers
+
+
+def unpublish_args(p, directory, digest, *operands, reason="withdrawn", extra=(), keys=("targets", "snapshot", "timestamp")):
+    args = ["repo", "unpublish", directory, *operands, "--root-sha256", digest]
+    if reason is not None:
+        args += ["--reason", reason]
+    for r in ("targets", "snapshot", "timestamp"):
+        if r in keys:
+            args += ["--expires", f"{r}={p.far}"]
+    for k in keys:
+        args += ["--signing-key", p.key(k)]
+    return [*args, *extra]
+
+
+def usage(p, directory, digest, snapshot):
+    """Usage errors (exit 2) change nothing."""
+    before = snapshot(directory)
+    for args in (
+        unpublish_args(p, directory, digest, "app@1.0.0", reason=None),
+        unpublish_args(p, directory, digest, "app"),
+        unpublish_args(p, directory, digest, "app@1.0.0", extra=("--all-versions",)),
+        unpublish_args(p, directory, digest, "app@1.0.0", "app@1.0.0"),
+        unpublish_args(p, directory, digest, "app@>=1"),
+        unpublish_args(p, directory, digest, "app@1.0.0", reason=""),
+        unpublish_args(p, directory, digest, "app@1.0.0", reason="two\nlines"),
+        unpublish_args(p, directory, digest, "app@1.0.0", extra=("--expires", f"root={p.far}")),
+        unpublish_args(p, directory, digest, "app@1.0.0", extra=("--user",)),
+        ["repo", "unpublish", directory, "app@1.0.0", "--reason", "x", "--expires", f"targets={p.far}",
+         "--signing-key", p.key("targets")],
+    ):
+        assert p.error(*args, status=2)["code"] == "usage", args
+    assert snapshot(directory) == before
+
+
+def basics(p, directory, digest, archives):
+    """One version, the record, the kept archive, never again, dependents."""
+    state = p.client("unpublish")
+    p.cval(state, "repo", "add", "main", directory, "--root-sha256", digest)
+    # The client installs app 1.0.0 (and libgreet 1.0.0) before the removal.
+    assert p.cval(state, "install", "app@1.0.0")["changed"]
+    assert p.cval(state, "install", "libgreet@1.0.0")["changed"]
+    assert p.cval(state, "check")["unpublished"] == []
+    assert p.cval(state, "info", "app")["removal"] is None
+    out = p.value(*unpublish_args(p, directory, digest, "app@1.0.0", reason="broken build \u202e"))
+    assert out["committed"] and [(g["name"], g["version"], g["reason"]) for g in out["unpublished"]] == [
+        ("app", "1.0.0", "broken build \u202e")], out
+    sha = hashlib.sha256(archives["app1"].read_bytes()).hexdigest()
+    assert out["unpublished"][0]["sha256"] == sha and out["added"] == [], out
+    assert (directory / f"packages/{sha}.slpkg").exists(), "the archive stays until spam repo clean"
+    human = p.spam(*unpublish_args(p, directory, digest, "app@2.0.0", reason="bidi \u202e text"), status=None)
+    assert human.returncode == 0 and b"\\u{202e}" in human.stdout and "\u202e".encode() not in human.stdout, human.stdout
+    # Owners' answer 158.b: the update that makes it disappear warns.
+    rows = p.cval(state, "update")
+    assert [(g["name"], g["version"], g["reason"], g["profile"]) for g in rows[0]["disappeared"]] == [
+        ("app", "1.0.0", "broken build \u202e", "default")], rows
+    assert p.cval(state, "update")[0]["disappeared"] == [], "only the update in which it disappears warns"
+    versions = p.cval(state, "search", "app")["results"]
+    assert versions == [], versions
+    # A client without it can no longer install it (this one has it: no change).
+    fresh = p.client("unpublish-fresh")
+    p.cval(fresh, "repo", "add", "main", directory, "--root-sha256", digest)
+    assert p.cerr(fresh, "install", "app@1.0.0")["code"] == "not-found"
+    assert p.cerr(fresh, "install", "app")["code"] == "not-found"
+    # Answer 155.b: check warns (and passes); the package stays installed.
+    checked = p.cval(state, "check")
+    assert checked["ok"] and [(g["name"], g["reason"]) for g in checked["unpublished"]] == [("app", "broken build \u202e")], checked
+    assert any("no longer offers it" in w for w in checked["warnings"]), checked
+    plain = p.c["invoke"](["check", "--root", state], add_root=False).stdout
+    assert b"warning: app 1.0.0" in plain and b"\\u{202e}" in plain and "\u202e".encode() not in plain, plain
+    # Answer 161.b: info shows the reason, for the installed version and by name.
+    info = p.cval(state, "info", "app")
+    assert info["removal"] == {"repository": "main", "reason": "broken build \u202e"}, info
+    assert p.cval(state, "info", "libgreet")["removal"] is None
+    error = p.cerr(state, "info", "app@2.0.0")
+    assert error["code"] == "not-found" and "app 1.0.0 was removed from repository main" in error["message"], error
+    # Never published again (owners' answer 154.a), also as a rebuilt twin.
+    for archive in (archives["app1"], p.archive("app", "1.0.0+rebuild", path="bin/app1b"),
+                    p.archive("app", "1.0.0", path="bin/app1c", architecture="aarch64")):
+        error = p.error("repo", "publish", directory, archive, "--root-sha256", digest, "--publisher-key", p.publisher,
+                        "--expires", f"targets={p.far}", "--signing-key", p.key("targets"))
+        assert error["code"] == "exists" and "never published again" in error["message"], error
+    assert not (directory / "pending").exists()
+    # Dependents (answer 156.a): hello needs libgreet >= 2.0.0.
+    error = p.error(*unpublish_args(p, directory, digest, "libgreet@2.0.0"))
+    assert error["code"] == "dependency" and "hello 1.0.0" in error["message"], error
+    assert p.value(*unpublish_args(p, directory, digest, "libgreet@1.0.0"))["committed"], "nothing needs 1.0.0"
+    error = p.error(*unpublish_args(p, directory, digest, "libgreet", extra=("--all-versions",)))
+    assert error["code"] == "dependency", error
+    out = p.value(*unpublish_args(p, directory, digest, "libgreet", extra=("--all-versions", "--ignore-dependents")))
+    assert [g["version"] for g in out["unpublished"]] == ["2.0.0"], out
+    error = p.error(*unpublish_args(p, directory, digest, "libgreet", extra=("--all-versions",)))
+    assert error["code"] == "not-found" and "removed earlier" in error["message"], error
+    assert p.error(*unpublish_args(p, directory, "0" * 64, "hello@1.0.0"))["code"] == "repository"
+    rows = p.cval(state, "update")
+    assert [(g["name"], g["version"]) for g in rows[0]["disappeared"]] == [("libgreet", "1.0.0")], rows
+    assert p.cval(state, "search", "libgreet")["results"] == []
+    hello = p.cval(state, "info", "hello")
+    assert hello["installed"] is False and hello["removed"] == [], hello
+    return state
+
+
+def cleaning(p, directory, digest, archives, state):
+    """`repo clean` (answer 153.c) deletes only the removed archives, once."""
+    sha = {k: hashlib.sha256(v.read_bytes()).hexdigest() for k, v in archives.items()}
+    assert p.error("repo", "clean", directory, "--root-sha256", digest, "--signing-key", p.key("targets"),
+                   status=2)["code"] == "usage"
+    assert p.error("repo", "clean", directory, "--root-sha256", "0" * 64)["code"] == "repository"
+    out = p.value("repo", "clean", directory, "--root-sha256", digest)
+    removed = ("app1", "app2", "libgreet1", "libgreet2")
+    assert sorted(out["deleted"]) == sorted(f"packages/{sha[k]}.slpkg" for k in removed) and out["left"] == [], out
+    assert all(not (directory / f"packages/{sha[k]}.slpkg").exists() for k in removed)
+    assert (directory / f"packages/{sha['hello']}.slpkg").exists(), "a current package's archive stays"
+    assert p.value("repo", "clean", directory, "--root-sha256", digest)["deleted"] == []
+    assert p.cval(state, "update")[0]["last_update"] == "ok"
+    assert [r["name"] for r in p.cval(state, "search", "hello")["results"]] == ["hello"]
+
+
+def threshold(p):
+    """A removal waits for the second targets key, as a publish does (157.a)."""
+    directory = p.base / "unpublish-threshold"
+    args = ["repo", "create", directory, "--name", "two"]
+    for r in ("root", "timestamp", "snapshot"):
+        args += ["--role-key", f"{r}={p.pub('u2-' + r)}"]
+    args += ["--role-key", f"targets={p.pub('u2-targets-a')}", "--role-key", f"targets={p.pub('u2-targets-b')}",
+             "--threshold", "targets=2"]
+    for r in ("root", "targets", "snapshot", "timestamp"):
+        args += ["--expires", f"{r}={p.far}"]
+    for k in ("u2-root", "u2-timestamp", "u2-snapshot", "u2-targets-a", "u2-targets-b"):
+        args += ["--signing-key", p.key(k)]
+    digest = p.value(*args)["root_sha256"]
+    p.publish(directory, digest, [p.archive("solo")], targets="u2-targets-a", prefix="u2-",
+              extra=("--signing-key", p.key("u2-targets-b")))
+    first = p.error("repo", "unpublish", directory, "solo@1.0.0", "--root-sha256", digest, "--reason", "half",
+                    "--expires", f"targets={p.far}", "--signing-key", p.key("u2-targets-a"))
+    assert first["code"] == "incomplete" and (directory / "pending").exists(), first
+    assert p.error("repo", "clean", directory, "--root-sha256", digest)["code"] == "pending"
+    state = p.client("unpublish-threshold")
+    p.cval(state, "repo", "add", "two", directory, "--root-sha256", digest)
+    assert [r["name"] for r in p.cval(state, "search", "solo")["results"]] == ["solo"]
+    done = p.value("repo", "sign", directory, "--root-sha256", digest, "--expires", f"snapshot={p.far}",
+                   "--expires", f"timestamp={p.far}", "--signing-key", p.key("u2-targets-b"),
+                   "--signing-key", p.key("u2-snapshot"), "--signing-key", p.key("u2-timestamp"))
+    assert done["committed"], done
+    p.cval(state, "update")
+    assert p.cval(state, "search", "solo")["results"] == []
+
+
+def names(p, state):
+    """Every package a client's repositories offer, as "NAME VERSION"."""
+    return {r["name"] + " " + r["version"] for r in p.cval(state, "search", "for publishing tests")["results"]}
+
+
+def matrix(p, helpers):
+    """Error and self-SIGKILL at every checkpoint of unpublish."""
+    c = p.c
+    directory = p.base / "unpublish-matrix-base"
+    digest = p.create(directory)
+    p.publish(directory, digest, [p.archive("gone"), p.archive("stays")])
+    work = p.base / "unpublish-matrix"
+    client = p.client("unpublish-matrix")
+    args = unpublish_args(p, work, digest, "gone@1.0.0", reason="matrix")
+
+    def reset():
+        for path in (work, client):
+            if path.exists():
+                shutil.rmtree(path)
+        shutil.copytree(directory, work)
+        p.cval(client, "repo", "add", "main", work, "--root-sha256", digest)
+
+    reset()
+    calibration = p.spam(*args, executable=c["fault"])
+    steps = [line for line in calibration.stderr.decode().splitlines() if line.startswith("fault-step:")]
+    assert [s.split()[-1] for s in steps] == ["pending-written", "targets-written", "snapshot-written",
+                                              "timestamp-written", "pending-retired", "pending-removed"], steps
+    for number in range(1, len(steps) + 1):
+        for killed in (False, True):
+            reset()
+            env = dict(c["env"], SPAM_TEST_STEP=str(number), SPAM_TEST_KILL="1" if killed else "0")
+            p.spam(*args, executable=c["fault"], status=-9 if killed else 1, environment=env)
+            assert p.cval(client, "repo", "update")[0]["last_update"] == "ok", (number, killed)
+            assert names(p, client) in ({"gone 1.0.0", "stays 1.0.0"}, {"stays 1.0.0"}), (number, killed)
+            finish = p.spam("repo", "sign", work, "--root-sha256", digest, "--json", status=None)
+            if finish.returncode != 0:
+                assert json.loads(finish.stderr)["error"]["code"] == "usage", (number, killed, finish.stderr)
+            assert not (work / "pending").exists(), (number, killed)
+            p.cval(client, "repo", "update")
+            assert names(p, client) == {"stays 1.0.0"}, (number, killed)
+    return f"unpublish: {len(steps)} checkpoints, error and SIGKILL at each"
+
+
+def test(c):
+    p, directory, digest, archives, helpers = setup(c)
+    usage(p, directory, digest, helpers["snapshot"])
+    state = basics(p, directory, digest, archives)
+    cleaning(p, directory, digest, archives, state)
+    threshold(p)
+    c["matrix"].append(matrix(p, helpers))
+    secrets = helpers["secrets"]
+    c["matrix"].append(f"unpublishing: no private key in {secrets(p)} outputs")

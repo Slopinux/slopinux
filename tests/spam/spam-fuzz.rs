@@ -123,7 +123,7 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
     let (mut states, mut updates, mut selected, mut arches, mut flips) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let (mut lists, mut codes, mut repo_args) = (0usize, 0usize, 0usize);
     let mut published = [0usize; 5];
-    let (mut rule, mut variants, mut tampered) = (0usize, 0usize, 0usize);
+    let (mut rule, mut variants, mut tampered, mut removals) = (0usize, 0usize, 0usize, 0usize);
     let result = fuzz_json(&mut rng, count, &mut stats[0])
         .and_then(|()| fuzz_toml(&mut rng, count, &mut stats[1]))
         .and_then(|()| fuzz_versions(&mut rng, count, &mut stats[2]))
@@ -155,15 +155,15 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
         .and_then(|()| publish_fuzz::keys(&mut rng, count, &mut published[1]))
         .and_then(|()| publish_fuzz::plans(&mut rng, count, &mut published[2]))
         .and_then(|()| publish_fuzz::arguments(&mut rng, count, &mut published[3]))
-        .and_then(|()| publish_fuzz::sequences(&mut rng, count.div_ceil(4), &mut published[4], &mut rule, &mut variants, &mut tampered));
+        .and_then(|()| publish_fuzz::sequences(&mut rng, count.div_ceil(4), &mut published[4], &mut rule, &mut variants, &mut tampered, &mut removals));
     match result {
         Ok(()) => {
             let printed = outln!(
-                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {}, resolver {}, name@spec {}, alias entries {}, multi-version resolver {}, profile names {}, link plans {}, link records {}, alias trees {}, url {}, http response {}, repository root {}, timestamp {}, snapshot {}, targets {}, repository state {}, accepted updates {}, repository selections found {}, targets architecture sets {}, repository lists {}, result codes {}, repository command lines {}, publisher dates {}, private key files {}, pending plans {}, publisher command lines {}, publisher operations committed {} of count/4 run (architecture variants committed {}, refused by the architecture rule {}, pending releases tampered with {}); {} single-bit metadata mutations refused)",
+                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {}, resolver {}, name@spec {}, alias entries {}, multi-version resolver {}, profile names {}, link plans {}, link records {}, alias trees {}, url {}, http response {}, repository root {}, timestamp {}, snapshot {}, targets {}, repository state {}, accepted updates {}, repository selections found {}, targets architecture sets {}, repository lists {}, result codes {}, repository command lines {}, publisher dates {}, private key files {}, pending plans {}, publisher command lines {}, publisher operations committed {} of count/4 run (architecture variants committed {}, removals committed {}, refused as the oracle said (architecture rule, removed versions) {}, pending releases tampered with {}); {} single-bit metadata mutations refused)",
                 seed, count, stats[0], stats[1], stats[2], stats[3], stats[4], stats[5], stats[6], stats[7], stats[8],
                 stats[9], stats[10], stats[11], stats[12], stats[13], stats[14], stats[15], stats[16], stats[17],
                 roles[0], roles[1], roles[2], roles[3], states, updates, selected, arches, lists, codes, repo_args,
-                published[0], published[1], published[2], published[3], published[4], variants, rule, tampered, flips
+                published[0], published[1], published[2], published[3], published[4], variants, removals, rule, tampered, flips
             );
             i32::from(printed.is_err())
         }
