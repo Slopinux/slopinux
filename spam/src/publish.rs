@@ -688,6 +688,16 @@ pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut d
                 if doc.unread != unread || doc.removed.get(..gone.len()) != Some(gone) {
                     return Err(bad("its targets metadata does not keep the skipped entries and every removal record of the current targets unchanged".to_string()));
                 }
+                // Review finding P2-1 (b), D-130: only `publish` and `unpublish`
+                // change entries or records, and their plans never list root; a
+                // plan with root is `rotate-key`, a renewal that includes root,
+                // or `create`, and keeps the targets content as it is (empty for
+                // `create`). A targets-only plan cannot be told apart this way.
+                if plan.roles.contains(&Role::Root) && (doc.packages != current || doc.removed != gone) {
+                    return Err(bad(
+                        "its plan lists root (a key rotation or a renewal), but its targets metadata adds or removes entries, which only spam repo publish and unpublish do".to_string(),
+                    ));
+                }
                 // The new entries: the current ones in their order, some of them
                 // removed (`spam repo unpublish`, D-130), then the added ones
                 // (`spam repo publish`); a release does one or the other.
