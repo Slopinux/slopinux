@@ -555,6 +555,121 @@ fn ready_after_connect_limit(listener: &Fd, port: u16, sink: i32, resolver: &mut
     }
 }
 
+extern "C" {
+    /// sloplibc's setsockopt(2) (sys/socket.h; not in the Rust bindings).
+    fn setsockopt(fd: i32, level: i32, name: i32, value: *const core::ffi::c_void, len: u32) -> i32;
+}
+
+/// SO_LINGER and struct linger (socket(7)): a zero linger time makes close(2) send
+/// a TCP reset.
+const SO_LINGER: i32 = 13;
+#[repr(C)]
+struct Linger {
+    onoff: i32,
+    seconds: i32,
+}
+
+/// Owners' answer 145.b of 2026-12-11 (D-119): a server sends a fatal alert and
+/// resets the connection while the client is still sending its request; the user
+/// must see the server's alert, not the socket error. The handshake completes, the
+/// server answers the client's Finished with internal_error and a reset (SO_LINGER
+/// 0), and only once the reset has arrived does the transfer take its next step,
+/// which writes the request: the write fails. Deterministic: the transfer writes the
+/// request only in the step after the one that completed the handshake.
+fn alert_reset_while_sending(listener: &Fd, port: u16, sink: i32, resolver: &mut Resolver, anchors: &Rc<TrustAnchors>) -> Result<(), String> {
+    let what = "alert and reset while the request is sent";
+    while accept(listener).is_some() {}
+    let url = Url::parse(&format!("https://test.example:{}/f", port)).map_err(|e| format!("url: {}", e))?;
+    let limits = Limits { connect_ms: 10_000, idle_ms: 10_000, total_ms: 60_000 };
+    let start = net::now_ms().map_err(|e| format!("clock: errno {}", e))?;
+    let mut transfer = Transfer::start(url, sink, 0, 1 << 20, None, limits, Some(anchors.clone()), &[], resolver, start)
+        .map_err(|e| format!("{}: start: {}", what, describe(&e)))?;
+    let mut conn = None;
+    for _ in 0..100 {
+        conn = accept(listener);
+        if conn.is_some() {
+            break;
+        }
+        let mut p = [Pollfd { fd: listener.0, events: c::POLLIN, revents: 0 }];
+        // SAFETY: one initialised pollfd.
+        unsafe { c::poll(p.as_mut_ptr(), 1, 20) };
+    }
+    let conn = conn.ok_or_else(|| format!("{}: no connection", what))?;
+    let mut script = Script::new(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec());
+    script.tickets = 0;
+    script.alert_after_finished = Some(80);
+    let mut server = ScriptServer::new(script);
+    let mut buffer = alloc::vec![0u8; 4096];
+    let mut chunk = alloc::vec![0u8; 16384];
+    let mut steps = 0;
+    while !server.finished {
+        steps += 1;
+        if steps > 2000 || server.broken.is_some() {
+            return Err(format!("{}: the handshake did not complete ({:?})", what, server.broken));
+        }
+        if let Some((fd, events)) = transfer.interest() {
+            let revents = ready(fd, events);
+            if revents != 0 {
+                let now = net::now_ms().map_err(|e| format!("clock: errno {}", e))?;
+                transfer.on_ready(revents, now, &mut buffer, resolver).map_err(|e| format!("{}: handshake: {}", what, describe(&e)))?;
+            }
+        }
+        while let Ok(Some(n)) = net::recv(&conn, &mut chunk) {
+            if n == 0 {
+                break;
+            }
+            server.input(&chunk[..n]);
+        }
+        if !server.finished && !server.out.is_empty() {
+            let out = server.take(server.out.len());
+            sloplibc::io::write_all(conn.0, &out).map_err(|e| format!("{}: server write: errno {}", what, e.0))?;
+        }
+        let mut p = [Pollfd { fd: conn.0, events: c::POLLIN, revents: 0 }];
+        // SAFETY: one initialised pollfd.
+        unsafe { c::poll(p.as_mut_ptr(), 1, 5) };
+    }
+    // The server's alert, then a reset.
+    let out = server.take(server.out.len());
+    sloplibc::io::write_all(conn.0, &out).map_err(|e| format!("{}: server write: errno {}", what, e.0))?;
+    let linger = Linger { onoff: 1, seconds: 0 };
+    // SAFETY: `linger` is a struct linger and its size is passed.
+    if unsafe { setsockopt(conn.0, c::SOL_SOCKET, SO_LINGER, (&linger as *const Linger).cast(), size_of::<Linger>() as u32) } != 0 {
+        return Err(format!("{}: SO_LINGER: errno {}", what, ffi::errno()));
+    }
+    drop(conn);
+    let (fd, events) = transfer.interest().ok_or_else(|| format!("{}: no interest after the handshake", what))?;
+    let mut reset = false;
+    for _ in 0..200 {
+        let mut p = [Pollfd { fd, events: c::POLLIN, revents: 0 }];
+        // SAFETY: one initialised pollfd.
+        unsafe { c::poll(p.as_mut_ptr(), 1, 10) };
+        if p[0].revents & (c::POLLERR | c::POLLHUP) != 0 {
+            reset = true;
+            break;
+        }
+    }
+    if !reset {
+        return Err(format!("{}: the reset did not arrive", what));
+    }
+    let now = net::now_ms().map_err(|e| format!("clock: errno {}", e))?;
+    let revents = ready(fd, events) | c::POLLOUT;
+    let mut result = Ok(Default::default());
+    for _ in 0..4 {
+        result = transfer.on_ready(revents, now, &mut buffer, resolver);
+        if result.is_err() {
+            break;
+        }
+    }
+    match result {
+        Err(Error::Tls { error: TlsError::PeerAlert(80), handshake: false }) => Ok(()),
+        other => Err(format!(
+            "{}: {:?} (expected the server's alert, tls:PeerAlert(80))",
+            what,
+            other.map(|_| ()).map_err(|e| describe(&e))
+        )),
+    }
+}
+
 /// Runs `count` cases (half valid, half hostile) from `seed`. Returns the summary.
 pub fn run(scratch: &str, count: u64, seed: u64) -> Result<String, String> {
     let hosts = format!("{}/hosts", scratch);
@@ -607,6 +722,7 @@ pub fn run(scratch: &str, count: u64, seed: u64) -> Result<String, String> {
         }
     }
     ready_after_connect_limit(&listener, port, sink.0, &mut resolver, &anchors)?;
+    alert_reset_while_sending(&listener, port, sink.0, &mut resolver, &anchors)?;
     let mut valid = 0;
     let mut by_kind: Vec<(Kind, usize)> = Vec::new();
     let mut endings: Vec<(Ending, usize)> = Vec::new();
