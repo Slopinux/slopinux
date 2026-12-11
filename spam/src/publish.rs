@@ -732,6 +732,27 @@ pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut d
     Ok(())
 }
 
+/// What a release's targets file changes against the current targets (review
+/// finding P2-1, D-130): the entries it adds and the removal records it adds,
+/// read from the file itself, so a holder who signs or completes a pending
+/// release is shown them whichever command made it. Empty without a targets
+/// file in the release (or one that does not parse: `check_pending` refuses it).
+pub fn changes(release: &Release, base: Option<&Base>) -> (Vec<Target>, Vec<Removed>) {
+    let Some(doc) = release
+        .files
+        .get(&Role::Targets)
+        .and_then(|bytes| Envelope::parse(bytes, Role::Targets).ok())
+        .and_then(|e| Targets::parse(&e.document).ok())
+    else {
+        return (Vec::new(), Vec::new());
+    };
+    let (current, gone): (&[Target], &[Removed]) = base.map_or((&[], &[]), |b| (&b.targets.doc.packages, &b.targets.doc.removed));
+    let (kept, _) = split_kept(current, &doc.packages);
+    let added = doc.packages.get(kept..).unwrap_or_default().to_vec();
+    let records = doc.removed.get(gone.len()..).unwrap_or_default().to_vec();
+    (added, records)
+}
+
 /// How many leading entries of `new` are current entries kept in their order
 /// (a subsequence of `current`), and the current entries that are not among
 /// them (removed). The entries after the kept ones are new.

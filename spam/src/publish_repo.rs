@@ -996,14 +996,17 @@ fn finish(
             .map(|r| (package::sha256(&r.bytes), r.doc.header.version))
             .unwrap_or(([0; 32], 0)),
     };
-    let added = archives.iter().map(|(t, _)| t.clone()).collect();
+    // Every entry the release adds or removes, whichever command made it
+    // (review finding P2-1): a holder who signs or completes someone else's
+    // pending release sees what it changes.
+    let (added, unpublished) = publish::changes(&release, base);
     Ok(Report {
         repository: release.plan.repository.clone(),
         directory: repo.path.clone(),
         committed,
         status: release.status(base),
         added,
-        unpublished: Vec::new(),
+        unpublished,
         root_sha256,
         root_version,
         removed: repo.removed.clone(),
@@ -1164,7 +1167,8 @@ pub fn unpublish(repo: &Opened, anchor: &[u8; 32], removal: &Removal, signing: &
         return Err(pending_error(&repo.path));
     }
     let base = start.base.as_ref().ok_or(Error::Invalid("base"))?;
-    let (targets, records) = publish::unpublished(&base.targets.doc, removal.operands, removal.reason, removal.dependents)?;
+    // The report's `unpublished` comes from the release itself (`publish::changes`).
+    let (targets, _) = publish::unpublished(&base.targets.doc, removal.operands, removal.reason, removal.dependents)?;
     let plan = Plan {
         repository: base.root.doc.header.repository.clone(),
         base: Some(package::sha256(&base.timestamp.bytes)),
@@ -1172,9 +1176,7 @@ pub fn unpublish(repo: &Opened, anchor: &[u8; 32], removal: &Removal, signing: &
         roles: publish::closure(&[Role::Targets]),
     };
     let make = Create { issued: now, expires: expires.clone(), root: None, targets: Some(targets) };
-    let mut report = finish(repo, start, Some(Release::new(plan)), &make, &[], Some(anchor), signing)?;
-    report.unpublished = records;
-    Ok(report)
+    finish(repo, start, Some(Release::new(plan)), &make, &[], Some(anchor), signing)
 }
 
 /// What `spam repo clean` did.
