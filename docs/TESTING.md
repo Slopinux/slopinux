@@ -1296,6 +1296,52 @@ never end up in a runtime image, and the ELF audit enforces that.
   implemented by the translator, also with seccomp disabled), so those checks fail
   there; use the test VM.
 
+### Source archives and patches (Stage 8 #11 part 2, D-129)
+
+- `spam-unit` (also `run-test-spam-unit` in QEMU) adds 216 checks (`tests/spam/
+  tar-cases.rs`, `patch-cases.rs`): hand-made archives built by the test-only writer
+  `tests/spam/tar-fixture.rs` (every header, pax, long-name, path, type, mode, link,
+  duplicate, parent and framing refusal with its `tar::Error`; a valid archive with
+  every accepted form), pax records (each `tar_pax::Error`) and patches (each
+  `patch::ErrorKind` with its line; exact, offset, fuzz, CR LF, no-newline, creation
+  and deletion applied in memory). No filesystem access; about 0.8 s more under
+  emulation (3,654 → 3,870 checks).
+- `spam-fuzz` adds four 12,000-input families. `tests/spam/archive-fuzz.rs`: tar
+  archives (generated valid ones must parse to exactly the generated entries;
+  wild ones with hostile names, kinds and modes; half mutated, half of those by
+  header edits with the checksum fixed; accepted archives must satisfy the D-096
+  invariants, have every parent as a directory entry and only links that the
+  reference resolver of `link-fuzz.rs` resolves inside the tree), pax records
+  (records written back parse to the same records) and patches (an LCS diff writer
+  with 0–3 context lines, creations, deletions and `\ No newline` markers;
+  unmutated patches must apply to exactly the new text). `tests/spam/link-fuzz.rs`
+  (`links`): the shared link check of packages, alias trees and archives
+  (`database::check_links`) against the previous implementation, kept as a
+  test-only reference, on random trees near every bound (40 links, 8,192 steps, 128
+  levels, 4,096 bytes; cycles, escapes, files used as directories, malformed
+  targets); both must agree on refusal and on the first dangling link. The tar
+  families' oracle is still structural for everything else the reader checks
+  (names, types, modes, hard links): those rules are pinned by the hand-made
+  `spam-unit` cases.
+- `make spam-archive-run` (part of `make check`; `scripts/tests/spam-archive-test.py`,
+  program `spam-archive`, scratch `build/test/spam-archive`): archives written by
+  Python's `tarfile` (GNU, pax, ustar; plain and gzip) unpacked and compared entry by
+  entry (types, permission bits, bytes, link targets, the fixed time, a 0700 root,
+  umask 000 and 077); hostile archives each refused with their error and nothing
+  created; 150 random multi-file `difflib` patches applied exactly; refused patches
+  leave every entry's kind, permission bits, bytes or link target and modification
+  time as they were, with no temporary file (access times are not compared: reading
+  a target may update them). Link validation of a worst-case archive at every limit
+  (4,096 entries, paths near 4,095 bytes, five chained 4 KiB `a/../` links and 4,075
+  links to them, or to a short target; `spam-archive check`) must finish within 60 s:
+  7.1 s in the emulated container, more than 56 minutes before D-129's fix. The
+  unwritable-directory staging cases (a changed file and a deleted one) print one
+  `SKIP` where directory permissions are not enforced (root, or Docker Desktop's
+  shared folders on macOS; with `BUILD` on the container's own `/tmp` they run); the
+  file-size-limit staging case always runs. About 25 s in the emulated development
+  container (739 checks, 743 where permissions are enforced). Report in
+  `build/reports/spam-archive-*.txt`.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull

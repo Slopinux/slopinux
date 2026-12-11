@@ -29,6 +29,7 @@ pub const O_NOFOLLOW: c_int = 0o400000;
 pub const O_CLOEXEC: c_int = 0o2000000;
 pub const O_PATH: c_int = 0o10000000;
 pub const AT_FDCWD: c_int = -100;
+pub const AT_SYMLINK_NOFOLLOW: c_int = 0x100;
 
 pub const ENOENT: c_int = 2;
 pub const EEXIST: c_int = 17;
@@ -266,6 +267,7 @@ extern "C" {
     pub fn mkdirat(dirfd: c_int, path: *const c_char, mode: c_uint) -> c_int;
     pub fn symlinkat(target: *const c_char, dirfd: c_int, path: *const c_char) -> c_int;
     pub fn fchmod(fd: c_int, mode: c_uint) -> c_int;
+    pub fn utimensat(dirfd: c_int, path: *const c_char, times: *const Timespec, flags: c_int) -> c_int;
     pub fn fsync(fd: c_int) -> c_int;
     pub fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
 

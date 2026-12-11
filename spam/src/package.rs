@@ -6,7 +6,6 @@ use crate::{
     toml,
     version::Version,
 };
-use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use sloplibc::ffi;
@@ -221,11 +220,53 @@ pub(crate) fn validate_views(views: &[View]) -> Result<(), Error> {
 pub(crate) fn dangling<'a>(views: &[View<'a>]) -> Result<Option<&'a str>, Error> {
     resolve_links(views)
 }
+/// One entry of the link check's tree: its parent (`None` at the top level), the
+/// number of components and the bytes D-096 counts for its path (`len + 1`).
+struct Node<'a> {
+    parent: Option<usize>,
+    depth: usize,
+    bytes: usize,
+    shape: Shape<'a>,
+}
+/// Where a resolution stands: the deepest existing entry (`None` for the root) and
+/// how many missing components lie lexically below it, with their bytes; their
+/// lengths are kept on `Links::stack` (while resolving) or in `Links::ends`.
+#[derive(Clone, Copy)]
+struct At {
+    node: Option<usize>,
+    missing: usize,
+    missing_bytes: usize,
+}
+/// A link's resolution from its own directory, computed once and reused wherever
+/// another link's resolution reaches it (review of D-129, P2-1). `lengths` is
+/// where the lengths of its missing components start in `Links::ends`.
+#[derive(Clone, Copy)]
+enum Memo {
+    Todo,
+    Busy,
+    Done {
+        end: At,
+        lengths: usize,
+        steps: usize,
+        hops: usize,
+        dangling: bool,
+    },
+}
+/// The resolution state shared by all links of one tree. Nothing is allocated
+/// per link: sloplibc's allocator walks every block on each call (D-129).
+struct Links<'s, 'a> {
+    nodes: &'s [Node<'a>],
+    /// (parent, name, entry), sorted by parent and name.
+    children: &'s [(Option<usize>, &'a str, usize)],
+    memo: Vec<Memo>,
+    stack: Vec<usize>,
+    ends: Vec<usize>,
+}
 fn resolve_links<'a>(entries: &[View<'a>]) -> Result<Option<&'a str>, Error> {
     if entries.len() > MAX_ENTRIES {
         return Err(Error::Limit);
     }
-    let mut map: BTreeMap<&str, Shape> = BTreeMap::new();
+    let mut nodes: Vec<Node> = Vec::with_capacity(entries.len());
     let mut total = 0usize;
     for (i, entry) in entries.iter().enumerate() {
         if !valid_path(entry.path) {
@@ -237,11 +278,14 @@ fn resolve_links<'a>(entries: &[View<'a>]) -> Result<Option<&'a str>, Error> {
         if entry.mode & !0o777 != 0 {
             return Err(Error::Mode);
         }
-        if let Some((parent, _)) = entry.path.rsplit_once('/') {
-            if !matches!(map.get(parent), Some(Shape::Directory)) {
-                return Err(Error::Parent);
-            }
-        }
+        // The entries before this one are sorted and unique (checked above).
+        let parent = match entry.path.rsplit_once('/') {
+            Some((above, _)) => match entries[..i].binary_search_by(|e| e.path.cmp(above)) {
+                Ok(p) if matches!(nodes[p].shape, Shape::Directory) => Some(p),
+                _ => return Err(Error::Parent),
+            },
+            None => None,
+        };
         let len = match entry.shape {
             Shape::File(len) => len,
             Shape::Directory => 0,
@@ -262,65 +306,147 @@ fn resolve_links<'a>(entries: &[View<'a>]) -> Result<Option<&'a str>, Error> {
         if total > MAX_UNPACKED {
             return Err(Error::Limit);
         }
-        map.insert(entry.path, entry.shape);
+        nodes.push(Node {
+            parent,
+            depth: parent.map_or(0, |p| nodes[p].depth) + 1,
+            bytes: entry.path.len() + 1,
+            shape: entry.shape,
+        });
     }
+    let mut children: Vec<(Option<usize>, &str, usize)> = Vec::with_capacity(entries.len());
+    for (i, entry) in entries.iter().enumerate() {
+        let leaf = entry.path.rsplit_once('/').map_or(entry.path, |(_, leaf)| leaf);
+        children.push((nodes[i].parent, leaf, i));
+    }
+    children.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
     // Resolve links as the kernel does, expanding links BEFORE handling '..'.
     // Lexically normalising first would permit a -> '.'; b -> 'a/../outside'.
-    let mut dangling = None;
-    for e in entries {
-        if let Shape::Symlink(target) = e.shape {
-            let mut resolved: Vec<&str> = e
-                .path
-                .rsplit_once('/')
-                .map_or(Vec::new(), |(p, _)| p.split('/').collect());
-            let mut pending: VecDeque<&str> = target.split('/').collect();
-            let mut hops = 0;
-            let mut steps = 0;
-            while let Some(part) = pending.pop_front() {
-                steps += 1;
-                if steps > 8192 {
-                    return Err(Error::Symlink);
+    let mut links = Links {
+        nodes: &nodes,
+        children: &children,
+        memo: alloc::vec![Memo::Todo; nodes.len()],
+        stack: Vec::new(),
+        ends: Vec::new(),
+    };
+    for (i, node) in nodes.iter().enumerate() {
+        if matches!(node.shape, Shape::Symlink(_)) {
+            links.resolve(i, 0)?;
+        }
+    }
+    Ok(entries
+        .iter()
+        .zip(&links.memo)
+        .find(|(_, m)| matches!(m, Memo::Done { dangling: true, .. }))
+        .map(|(e, _)| e.path))
+}
+impl Links<'_, '_> {
+    fn child(&self, parent: Option<usize>, name: &str) -> Option<usize> {
+        self.children
+            .binary_search_by(|&(p, n, _)| (p, n).cmp(&(parent, name)))
+            .ok()
+            .map(|k| self.children[k].2)
+    }
+    /// Resolve link `i` from its directory into `memo[i]`. Per link: at most
+    /// 8,192 steps (every component of every target expanded on the way) and 40
+    /// links followed; the resolved path stays within 128 components and 4,096
+    /// bytes; it never goes above the root; a file is never used as a directory.
+    /// A link reached again while it is being resolved is a loop, which those
+    /// bounds refuse, and more than 40 nested resolutions mean the outermost link
+    /// followed more than 40 links: both are refused at once. Each link's own
+    /// components are walked once, so the whole check is linear in the targets'
+    /// size (times a binary search), not in links x 8,192 x path length.
+    fn resolve(&mut self, i: usize, nesting: usize) -> Result<(), Error> {
+        match self.memo[i] {
+            Memo::Done { .. } => return Ok(()),
+            Memo::Busy => return Err(Error::Symlink),
+            Memo::Todo => {}
+        }
+        let Shape::Symlink(target) = self.nodes[i].shape else {
+            return Err(Error::Symlink);
+        };
+        if nesting > 40 {
+            return Err(Error::Symlink);
+        }
+        self.memo[i] = Memo::Busy;
+        // This resolution's missing lengths are stack[base..].
+        let base = self.stack.len();
+        let mut at = At {
+            node: self.nodes[i].parent,
+            missing: 0,
+            missing_bytes: 0,
+        };
+        let (mut steps, mut hops, mut dangling) = (0usize, 0usize, false);
+        let mut parts = target.split('/').peekable();
+        while let Some(part) = parts.next() {
+            steps += 1;
+            match part {
+                "." => {}
+                ".." if at.missing > 0 => {
+                    let len = self.stack.pop().ok_or(Error::Symlink)?;
+                    at.missing -= 1;
+                    at.missing_bytes -= len + 1;
                 }
-                match part {
-                    "." => {}
-                    ".." => {
-                        if resolved.pop().is_none() {
-                            return Err(Error::Symlink);
+                ".." => at.node = self.nodes[at.node.ok_or(Error::Symlink)?].parent,
+                name => {
+                    // Below a missing component nothing exists.
+                    let found = if at.missing == 0 { self.child(at.node, name) } else { None };
+                    match found {
+                        Some(j) => at.node = Some(j),
+                        None => {
+                            self.stack.push(name.len());
+                            at.missing += 1;
+                            at.missing_bytes += name.len() + 1;
+                            dangling = true;
                         }
                     }
-                    _ => {
-                        resolved.push(part);
-                        if resolved.len() > 128
-                            || resolved.iter().map(|s| s.len() + 1).sum::<usize>() > 4096
-                        {
-                            return Err(Error::Symlink);
+                    let (depth, bytes) = at.node.map_or((0, 0), |n| (self.nodes[n].depth, self.nodes[n].bytes));
+                    if depth + at.missing > 128 || bytes + at.missing_bytes > 4096 {
+                        return Err(Error::Symlink);
+                    }
+                    match found.map(|j| (j, self.nodes[j].shape)) {
+                        Some((j, Shape::Symlink(_))) => {
+                            self.resolve(j, nesting + 1)?;
+                            let Memo::Done { end, lengths, steps: s, hops: h, dangling: d } = self.memo[j] else {
+                                return Err(Error::Symlink);
+                            };
+                            steps += s;
+                            hops += 1 + h;
+                            dangling |= d;
+                            // `j` was found, so nothing is missing here: take over its end.
+                            self.stack.truncate(base);
+                            self.stack.extend_from_slice(&self.ends[lengths..lengths + end.missing]);
+                            at = end;
+                            if hops > 40 {
+                                return Err(Error::Symlink);
+                            }
+                            // The link ended on a file and this target goes on below it.
+                            let file = at.missing == 0
+                                && matches!(at.node.map(|n| self.nodes[n].shape), Some(Shape::File(_)));
+                            if file && parts.peek().is_some() {
+                                return Err(Error::Symlink);
+                            }
                         }
-                        let path = resolved.join("/");
-                        match map.get(path.as_str()) {
-                            Some(Shape::Symlink(to)) => {
-                                hops += 1;
-                                if hops > 40 {
-                                    return Err(Error::Symlink);
-                                }
-                                resolved.pop();
-                                for c in to.split('/').rev() {
-                                    pending.push_front(c);
-                                }
-                            }
-                            Some(Shape::File(_)) if !pending.is_empty() => {
-                                return Err(Error::Symlink)
-                            }
-                            Some(_) => {}
-                            None => {
-                                dangling.get_or_insert(e.path);
-                            }
-                        }
+                        Some((_, Shape::File(_))) if parts.peek().is_some() => return Err(Error::Symlink),
+                        _ => {}
                     }
                 }
             }
+            if steps > 8192 {
+                return Err(Error::Symlink);
+            }
         }
+        let lengths = self.ends.len();
+        self.ends.extend_from_slice(&self.stack[base..]);
+        self.stack.truncate(base);
+        self.memo[i] = Memo::Done {
+            end: at,
+            lengths,
+            steps,
+            hops,
+            dangling,
+        };
+        Ok(())
     }
-    Ok(dangling)
 }
 fn object(fields: &[(&str, Json)]) -> Json {
     Json::Object(
