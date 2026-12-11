@@ -556,7 +556,11 @@ decision file; the rules and the index of all decisions are in
   regular file through that descriptor (decision 12). Repository files need no
   particular owner. HTTP is #10; an absolute URL location is refused with
   `Location` until then.
-- **Open questions awaiting the owner:** none. Decision 14 is an assumption the owner
+- **Open questions awaiting the owner:** the trusted-state format for the PR #109
+  re-review P2 (2026-12-07): a root raising a timestamp or snapshot threshold without
+  removing a key drops the stored parent file, and with it the child reference it
+  named, while the floors stay; the reference must survive that and serialisation,
+  which the current state format cannot hold. Decision 14 is an assumption the owner
   may still revise.
 - **Testing:** see STATUS.md and TESTING.md; hand-made cases for every role,
   thresholds and each criterion 9 result, generated inputs for every parser, a

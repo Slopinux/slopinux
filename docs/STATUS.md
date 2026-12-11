@@ -522,7 +522,14 @@ checks (test VM, 100 s) and `spam-fuzz` 12,000 per family (4,645 accepted update
 fails 12 unit checks and the fuzz oracle (scenario 1,314); no same-file requirement
 2 (fuzz 5,644); no parent comparison 12 (fuzz 1,314); the earlier rollback mutants
 still fail (root-only progress 30, equal-version adoption 2, reset on key addition
-4, reset before expiry 1). Open owner questions: none;
+4, reset before expiry 1). **Third re-review (2026-12-07, P2), not fixed yet:** a
+root that raises the timestamp or snapshot threshold without removing a key drops
+the stored parent file and the reference it named, so after an interrupted refresh
+an older child is accepted again. Reproduced: 4 named `spam-unit` checks fail until
+the fix (same update, and after save and reload; snapshot and targets); the fuzz
+oracle keeps the reference and fails seed 0x1234 (scenario 7,565; the default seed
+passes). The fix must store the reference without its file: a state-format change
+awaiting the owner. Open owner questions: that format change;
 D-091 decision 14 (a never-updated unavailable repository blocks every name) is an
 agent assumption.
 
