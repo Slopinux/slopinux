@@ -28,6 +28,7 @@ pub(super) fn run(c: &mut Checks) {
     pending_checks(c);
     clean(c);
     cosigning(c);
+    root_plans(c);
 }
 
 fn entry(name: &str, version: &str, architecture: &[&str], runtime: &[&str], provides: &[&str]) -> Target {
@@ -628,5 +629,74 @@ fn cosigning(c: &mut Checks) {
     c.check(forged, "cosigning: an entry added to the renewal's targets file");
     let done = pf::sign(&dir, &anchor, &[Role::Snapshot, Role::Timestamp], &[6, 4, 3], now + 2);
     c.check(done.as_ref().is_ok_and(|r| r.added.len() == 1 && r.added[0].name == "smuggled" && r.unpublished.is_empty()), "cosigning: holder B's repo sign names an entry added to a renewal");
+    pf::remove_tree(&top, "repo");
+}
+
+/// Review finding P2-1 (b): a pending release whose plan lists root is a key
+/// rotation or a renewal that includes root (publish and unpublish never plan
+/// root), and those keep the targets content; one holder cannot turn it into
+/// a removal or an addition. A targets-only plan is the same for a publish, a
+/// removal and a targets renewal, so only the report (`cosigning`) covers it.
+fn root_plans(c: &mut Checks) {
+    let mut keys = Keys::single();
+    keys.targets = vec![5, 6];
+    keys.thresholds[3] = 2;
+    let now = T + 60;
+    let full = [Role::Root, Role::Targets, Role::Snapshot, Role::Timestamp];
+    // The first run creates root and targets; snapshot follows a complete targets.
+    let first = [Role::Root, Role::Targets];
+    for (kind, rotation) in [("a renewal with root", false), ("a targets key rotation", true)] {
+        for change in ["a removal", "an addition"] {
+            let what = format!("{} turned into {}", kind, change);
+            let Some((top, path)) = pf::scratch(&format!("unpublish-root-plan-{}-{}", rotation, change.len())) else {
+                c.check(false, "root plans: scratch directory");
+                return;
+            };
+            let dir = format!("{}/repo", path);
+            let Some(anchor) = populated(&dir, &keys, &[5, 6, 4, 3], now) else {
+                c.check(false, "root plans: populated repository");
+                return;
+            };
+            let started = if rotation {
+                pf::rotate(&dir, &anchor, pf::Change { role: Role::Targets, old: 5, new: 8 }, &first, &[0, 8], now + 1)
+            } else {
+                pf::sign(&dir, &anchor, &first, &[0, 5], now + 1)
+            };
+            c.check(started.as_ref().is_ok_and(|r| !r.committed), &format!("root plans ({}): the release waits for the second targets key", what));
+            let forged = if change == "a removal" {
+                forge_pending(&top, |t| {
+                    if let Some(at) = t.packages.iter().position(|p| p.name == "app" && p.version == "1.0.0") {
+                        let gone = t.packages.remove(at);
+                        t.removed.push(Removed::of(&gone, "planted"));
+                    }
+                })
+            } else {
+                let extra = pf::archive("smuggled", "1.0.0", "");
+                let entry = spam::publish_repo::entry_for(&extra, &[pf::key(super::repo_fixture::PUBLISHER)]).ok();
+                let placed = entry.as_ref().is_some_and(|e| {
+                    top.dir("repo/packages").is_ok_and(|d| d.write_new_mode(e.url.trim_start_matches("packages/"), &extra, 0o644).is_ok())
+                });
+                placed && forge_pending(&top, |t| t.packages.extend(entry.clone()))
+            };
+            c.check(forged, &format!("root plans ({}): the pending targets file replaced", what));
+            let signed = pf::sign(&dir, &anchor, &[Role::Snapshot, Role::Timestamp], &[6, 4, 3], now + 2);
+            c.check(matches!(&signed, Err(Error::Repo("repository", _))), &format!("root plans ({}): repo sign refuses it", what));
+            c.check(
+                pf::client(&dir, &anchor, None, now + 2).is_ok_and(|(_, n)| names(&n).contains(&"app 1.0.0".to_string()) && !names(&n).contains(&"smuggled 1.0.0".to_string())),
+                &format!("root plans ({}): clients still see the previous release", what),
+            );
+            pf::remove_tree(&top, "repo");
+        }
+    }
+    // The honest forms still commit: a renewal with root and a rotation.
+    let Some((top, path)) = pf::scratch("unpublish-root-plan-honest") else { return };
+    let dir = format!("{}/repo", path);
+    let Some(anchor) = populated(&dir, &keys, &[5, 6, 4, 3], now) else {
+        c.check(false, "root plans: populated repository");
+        return;
+    };
+    c.check(pf::sign(&dir, &anchor, &full, &[0, 5, 6, 4, 3], now + 1).is_ok_and(|r| r.committed), "root plans: an honest renewal with root commits");
+    let rotated = pf::rotate(&dir, &anchor, pf::Change { role: Role::Targets, old: 5, new: 8 }, &full, &[0, 5, 8, 6, 4, 3], now + 2);
+    c.check(rotated.is_ok_and(|r| r.committed), "root plans: an honest targets key rotation commits");
     pf::remove_tree(&top, "repo");
 }
