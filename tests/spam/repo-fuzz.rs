@@ -3,8 +3,9 @@
 //! - `parsers`: COUNT inputs for each role document, each also wrapped in an envelope
 //!   (field-level edits and byte mutations of valid documents). No panic, the same
 //!   result twice, and an accepted value re-writes to text that parses back equal.
-//! - `state`: COUNT serialised trusted states (format 2 with and without a dropped
-//!   parent file, and format 1; edited, mutated, plausible floors and references)
+//! - `state`: COUNT serialised trusted states (with references, with a dropped
+//!   parent file, and without references as earlier builds wrote them; edited,
+//!   mutated, plausible floors and references)
 //!   with the same invariants for `TrustedState::load`.
 //! - `workflow`: COUNT scenarios, each a hash bootstrap and one to three updates over
 //!   a generated root chain (up to four roots; keys added, removed and re-thresholded;
@@ -226,7 +227,7 @@ pub(super) fn state(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
         return Err("state fixture: no partial progress".to_string());
     }
     // A root raising the snapshot threshold drops snapshot 2 and keeps the targets
-    // reference it named (format 2); and the partial state written as format 1.
+    // reference it named; and the partial state without references (earlier builds).
     let mut raised = partial_repo.clone();
     let mut root = fx::standard_root(&keys, 2);
     root.snapshot = keys.role(&[4, 11], 2);
@@ -236,14 +237,13 @@ pub(super) fn state(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
     if dropped.root().header.version != 2 || dropped.current().is_some() {
         return Err("state fixture: no dropped snapshot".to_string());
     }
-    let mut format_1 = json::parse(&partial.to_bytes()).unwrap();
-    if let Json::Object(members) = &mut format_1 {
+    let mut earlier = json::parse(&partial.to_bytes()).unwrap();
+    if let Json::Object(members) = &mut earlier {
         members.remove("references");
-        members.insert("spec".to_string(), Json::from_u64(1));
     }
     let sn2 = partial_repo.files[&repository::snapshot_path(2)].clone();
     let tg1 = repo.files[&repository::targets_path(1)].clone();
-    let bases = [root_only.to_bytes(), full.to_bytes(), partial.to_bytes(), dropped.to_bytes(), json::to_string(&format_1).into_bytes()];
+    let bases = [root_only.to_bytes(), full.to_bytes(), partial.to_bytes(), dropped.to_bytes(), json::to_string(&earlier).into_bytes()];
     for i in 0..count {
         let base = &bases[(i % 5) as usize];
         let bytes = match rng.below(4) {

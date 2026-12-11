@@ -1623,7 +1623,7 @@ fn state(c: &mut Checks, keys: &Keys) {
     let mut variants: Vec<(String, &str)> = vec![
         (String::new(), "empty input"),
         (text.replace("spam-repository-state", "spam-repository-stat"), "a wrong type"),
-        (edit(text, &["spec"], n("3")), "an unknown spec"),
+        (edit(text, &["spec"], n("2")), "an unknown spec"),
         (edit(text, &["floors", "timestamp", "version"], n("2")), "a floor not matching current"),
         (edit(text, &["floors", "snapshot", "issued"], n("1")), "an issued floor below current"),
         (edit(text, &["files", "targets"], s("{}")), "a malformed stored file"),
@@ -1663,14 +1663,16 @@ fn named_references(state: &TrustedState) -> [Option<String>; 2] {
     })
 }
 
-/// A format 2 state written as format 1: no `references`, spec 1.
-fn format_1(state: &TrustedState) -> String {
+/// A state as an earlier build wrote it: no `references`.
+fn without_references(state: &TrustedState) -> String {
     let text = String::from_utf8(state.to_bytes()).unwrap();
-    edit(&edit(&text, &["references"], None), &["spec"], n("1"))
+    edit(&text, &["references"], None)
 }
 
-/// Format 2 of the trusted state (PR #109 re-review P2): the named references, the
-/// format 1 upgrade, hostile reference values and the recovery reset.
+/// The trusted state's named references (PR #109 re-review P2; owner answer to
+/// question 193: format 1, the member always written, a state without it read as
+/// having the references its stored parent files name): round trips, states written
+/// by earlier builds, hostile reference values and the recovery reset.
 fn state_formats(c: &mut Checks, keys: &Keys) {
     let (mut repo, release) = fx::standard(keys);
     let root_only = repo_trust::bootstrap(NAME, &fx::anchor(&repo, 1), &mut repo, NOW).unwrap();
@@ -1696,46 +1698,50 @@ fn state_formats(c: &mut Checks, keys: &Keys) {
         "repo: the named references outlive the dropped timestamp file",
     );
 
-    // Format 2 round trips, and the writer never writes format 1.
+    // Round trips; the state is written as spec 1 with `references` always present.
     for (state, what) in [(&root_only, "root-only"), (&full2, "complete"), (&dropped, "dropped-parent")] {
         let bytes = state.to_bytes();
         let loaded = TrustedState::load(&bytes);
         c.check(
             loaded.as_ref() == Ok(state) && loaded.map(|s| s.to_bytes()) == Ok(bytes.clone()),
-            &format!("repo: {} format 2 state round trip", what),
+            &format!("repo: {} state with references round trip", what),
         );
-        c.check(json::parse(&bytes).unwrap().get("spec") == Some(&Json::from_u64(2)), &format!("repo: a {} state is written as format 2", what));
+        let value = json::parse(&bytes).unwrap();
+        c.check(
+            value.get("spec") == Some(&Json::from_u64(1)) && value.get("references").is_some(),
+            &format!("repo: a {} state is written as spec 1 with references", what),
+        );
     }
     c.check(named_references(&root_only) == [None, None], "repo: a root-only state names no references");
-    // Format 1 is read: the references are those the stored parent files name, and the
-    // state is written back as format 2 with the same trusted content.
+    // A state without `references` (an earlier build) is read with the references the
+    // stored parent files name and written back with the member, same trusted content.
     for (state, what) in [(&root_only, "root-only"), (&full, "complete"), (&full2, "release-2")] {
-        let loaded = TrustedState::load(format_1(state).as_bytes());
+        let loaded = TrustedState::load(without_references(state).as_bytes());
         c.check(
             loaded.as_ref() == Ok(state) && loaded.map(|s| s.to_bytes()) == Ok(state.to_bytes()),
-            &format!("repo: a {} format 1 state loads and is rewritten as the same format 2 state", what),
+            &format!("repo: a {} state without references loads and is rewritten with them", what),
         );
     }
-    // A format 1 state whose timestamp file was dropped has no snapshot reference.
-    let upgraded = TrustedState::load(format_1(&dropped).as_bytes());
+    // Without a stored timestamp file such a state has no snapshot reference.
+    let earlier = TrustedState::load(without_references(&dropped).as_bytes());
     c.check(
-        upgraded.as_ref().map(named_references) == Ok([None, named_references(&dropped)[1].clone()]),
-        "repo: a format 1 state without a stored timestamp loads with no snapshot reference",
+        earlier.as_ref().map(named_references) == Ok([None, named_references(&dropped)[1].clone()]),
+        "repo: a state without references or a stored timestamp loads with no snapshot reference",
     );
-    // A format 1 state is checked like format 2 (review P3-1): a release-2 state with
-    // release 1's timestamp (naming snapshot 1, below the snapshot floor 2), or with
-    // release 1's snapshot (naming targets 1, below the targets floor 2), is refused
-    // at once instead of loading and then failing after the next save.
+    // The derived references are checked like stored ones (review P3-1): a release-2
+    // state with release 1's timestamp (naming snapshot 1, below the snapshot floor 2),
+    // or with release 1's snapshot (naming targets 1, below the targets floor 2), is
+    // refused at once instead of loading and then failing after the next save.
     let release_1 = json::parse(&full.to_bytes()).unwrap();
     for role in ["timestamp", "snapshot"] {
         let file = release_1.get("files").and_then(|f| f.get(role)).cloned();
         let floor = release_1.get("floors").and_then(|f| f.get(role)).cloned();
-        let mixed = edit(&edit(&format_1(&full2), &["files", role], file), &["floors", role], floor);
+        let mixed = edit(&edit(&without_references(&full2), &["files", role], file), &["floors", role], floor);
         let loaded = TrustedState::load(mixed.as_bytes());
         c.check(
             loaded.as_ref().err() == Some(&Error::State),
             &format!(
-                "repo: a format 1 state with release 1's {} below the child floor gives State (load {:?}, reload {:?})",
+                "repo: a state without references with release 1's {} below the child floor gives State (load {:?}, reload {:?})",
                 role,
                 loaded.as_ref().map(|_| ()),
                 loaded.as_ref().map(|s| TrustedState::load(&s.to_bytes()).map(|_| ()))
@@ -1756,8 +1762,7 @@ fn state_formats(c: &mut Checks, keys: &Keys) {
     let f = text(&full2);
     let r = text(&root_only);
     let variants: Vec<(String, &str)> = vec![
-        (edit(&d, &["references"], None), "format 2 without references"),
-        (edit(&format_1(&dropped), &["references"], Some(json::parse(b"{\"snapshot\":null,\"targets\":null}").unwrap())), "format 1 with references"),
+        (edit(&d, &["spec"], n("2")), "spec 2"),
         (edit(&d, &["spec"], n("0")), "spec 0"),
         (edit(&d, &["spec"], s("2")), "spec as a string"),
         (edit(&d, &["spec"], n("2.0")), "spec as a fraction"),
@@ -1793,7 +1798,8 @@ fn state_formats(c: &mut Checks, keys: &Keys) {
         c.check(TrustedState::load(input.as_bytes()).err() == Some(Error::State), &format!("repo: trusted state with {} gives State", what));
     }
     // Values that describe a reachable state load: a reference above the stored
-    // snapshot (an interrupted refresh), or none at all (an upgraded format 1 state).
+    // snapshot (an interrupted refresh), or none at all (a state an earlier build
+    // wrote after its timestamp file was dropped).
     for (input, what) in [(edit(&d, &refs, reference(3, len, &other)), "a reference above the stored snapshot"), (edit(&d, &refs, Some(Json::Null)), "no reference and no stored timestamp")] {
         let loaded = TrustedState::load(input.as_bytes());
         c.check(loaded.map(|s| s.to_bytes()) == Ok(format!("{}\n", input).into_bytes()), &format!("repo: trusted state with {} loads", what));

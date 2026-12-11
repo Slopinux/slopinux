@@ -58,10 +58,12 @@ pub const MAX_ROOT_STEPS: u64 = 1024;
 /// Largest serialised trusted state (it holds the trusted metadata files).
 pub const MAX_STATE: usize = 24 * 1024 * 1024;
 const STATE_TYPE: &str = "spam-repository-state";
-/// The trusted-state format `to_bytes` writes. Format 1 (no `references`) is still read.
-const STATE_SPEC: u64 = 2;
-const STATE_FIELDS_1: [&str; 6] = ["type", "spec", "root", "recovery", "floors", "files"];
-const STATE_FIELDS_2: [&str; 7] = ["type", "spec", "root", "recovery", "floors", "files", "references"];
+/// The trusted-state format (owner answer to question 193, D-091): `references` is
+/// always written; a state written by an earlier build has none and is read as
+/// having the references its stored parent files name.
+const STATE_SPEC: u64 = 1;
+const STATE_FIELDS: [&str; 6] = ["type", "spec", "root", "recovery", "floors", "files"];
+const STATE_FIELDS_REFERENCES: [&str; 7] = ["type", "spec", "root", "recovery", "floors", "files", "references"];
 
 /// A verified metadata file: its exact bytes, their length and SHA-256, its document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -372,8 +374,8 @@ impl TrustedState {
         clock(now, self.trusted_time())
     }
 
-    /// Serialises the state (always format 2): root, recovery keys, floors, the trusted
-    /// files and the named references.
+    /// Serialises the state: root, recovery keys, floors, the trusted files and the
+    /// named references (always written).
     pub fn to_bytes(&self) -> Vec<u8> {
         let file = |bytes: Option<&[u8]>| match bytes {
             None => Json::Null,
@@ -414,8 +416,8 @@ impl TrustedState {
         bytes
     }
 
-    /// Re-loads a serialised state (format 2, or format 1, which has no `references`:
-    /// each is then the one its stored parent file names, or none), treating it as
+    /// Re-loads a serialised state (one without `references`, written by an earlier
+    /// build, has the ones its stored parent files name, or none), treating it as
     /// untrusted input. Checked: the exact format and bounds; the stored root file
     /// against its OWN key list and threshold (nothing older is kept to chain it to);
     /// the recovery key lists; every stored timestamp, snapshot and targets file
@@ -432,13 +434,10 @@ impl TrustedState {
             return Err(Error::State);
         }
         let value = json::parse(bytes).map_err(|_| Error::State)?;
-        let fields: &[&str] = match value.get("spec").and_then(Json::as_u64) {
-            Some(1) => &STATE_FIELDS_1,
-            Some(STATE_SPEC) => &STATE_FIELDS_2,
-            _ => return Err(Error::State),
-        };
+        // Only `references` may be absent (a state written by an earlier build).
+        let fields: &[&str] = if value.get("references").is_some() { &STATE_FIELDS_REFERENCES } else { &STATE_FIELDS };
         let members = exact(&value, fields, Role::Root)?;
-        if text(members, "type", Role::Root)? != STATE_TYPE {
+        if text(members, "type", Role::Root)? != STATE_TYPE || integer(members, "spec", Role::Root)? != STATE_SPEC {
             return Err(Error::State);
         }
         let root_bytes = text(members, "root", Role::Root)?.as_bytes().to_vec();
@@ -493,7 +492,8 @@ impl TrustedState {
         state.timestamp_file = stored(files.get("timestamp"), &name, state.timestamp)?;
         state.snapshot_file = stored(files.get("snapshot"), &name, state.snapshot)?;
         state.targets_file = stored(files.get("targets"), &name, state.targets)?;
-        // The references the stored parent files name; format 1 has no others.
+        // The references the stored parent files name: all a state without
+        // `references` (written by an earlier build) has.
         let parent_snapshot = state.timestamp_file.as_ref().map(|t| t.doc.snapshot);
         let parent_targets = state.snapshot_file.as_ref().map(|s| s.doc.targets);
         let (snapshot, targets) = match members.get("references") {
@@ -535,7 +535,7 @@ impl TrustedState {
 /// role has a floor (`parent_floor`) and is not below the child's floor
 /// (`child_floor`); at the stored child's version it describes that very file
 /// (`child`). With no stored parent and no reference the child floor may be anything:
-/// a format 1 state upgraded after its parent file was dropped has no reference.
+/// a state written by an earlier build after its parent file was dropped has none.
 fn named(stored: Option<&MetaRef>, parent: Option<&MetaRef>, parent_floor: Floor, child_floor: Floor, child: Option<&MetaRef>) -> Result<(), Error> {
     if parent.is_some() && parent != stored {
         return Err(Error::State);
