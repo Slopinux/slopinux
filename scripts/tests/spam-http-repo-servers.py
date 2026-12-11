@@ -16,8 +16,8 @@ Covers the review of PR #129 and the owners' answers of 2026-12-07:
   mirror's 404 (today's rule); the freeze bound (503 + 404, control, expiry);
 - the pinned root at `repo add` is looked for on every server;
 - one overall limit per file over all its servers;
-- archives only from the repository's own servers; a local repository makes no
-  request;
+- archives only from the repository's own servers: a full URL makes only that
+  package unavailable (171.b); a local repository makes no request;
 - `repo set-mirrors`: validation, rollback state kept, error and SIGKILL at each
   checkpoint;
 - the "as built" answers, one named test each.
@@ -525,9 +525,11 @@ def root_limits(v):
 
 # ------------------------------------------------------------------ owners: archives from own servers
 def own_servers(v):
-    """Owners' answer 2026-12-07: an archive named by a full URL in an HTTP
-    repository's metadata is refused (the whole update fails: `location`); a local
-    directory never causes a network request (review item 7, M)."""
+    """Owners' answer 171.b (2026-12-11): an archive named by a full URL in an HTTP
+    repository's metadata makes only that package unavailable; the update, `repo
+    add`, search and info go on as for a local directory, and installing it is
+    refused (`unsupported`) before any request. A local directory never causes a
+    network request (review item 7, M)."""
     s, serve, tool, row = v["s"], v["serve"], v["tool"], v["row"]
     listener = serve(s.base)
     d = v["fresh_dir"]("fullurl")
@@ -535,17 +537,26 @@ def own_servers(v):
     anchor = s.publish(d, "full", roots=[s.root()], packages=[*tool(), entry])["1"]
     srv = serve(d)
     st = s.state("fullurl")
-    error = s.error(st, "repo", "add", "full", srv.url, "--root-sha256", anchor)
-    assert "full URL" in error["message"] and not st.exists(), error
-    # An existing repository whose new release names one: the update fails.
+    s.value(st, "repo", "add", "full", srv.url, "--root-sha256", anchor)
+    assert row(st)["last_update"] == "ok", row(st)
+    assert [r["name"] for r in s.value(st, "search", "remote")["results"]] == ["remote"]
+    assert s.value(st, "info", "remote")["version"] == "1.0.0"
+    listener.clear()
+    error = s.error(st, "install", "remote")
+    assert error["code"] == "unsupported" and "full URL" in error["message"], error
+    assert listener.paths() == [], listener.paths()
+    # An existing repository whose new release names one: the update succeeds.
     d2 = v["fresh_dir"]("fullurl2")
     anchor2 = s.publish(d2, "full", roots=[s.root()], packages=tool())["1"]
     srv2 = serve(d2)
     st2 = s.state("fullurl2")
     s.value(st2, "repo", "add", "full", srv2.url, "--root-sha256", anchor2)
     s.publish(d2, "full", packages=[*tool(), entry], version=2)
-    s.error(st2, "update")
-    assert row(st2)["last_update"] == "location", row(st2)
+    s.value(st2, "update")
+    assert row(st2)["last_update"] == "ok" and v["versions"](st2)["targets"] == 2, row(st2)
+    error = s.error(st2, "install", "remote")
+    assert error["code"] == "unsupported" and "full URL" in error["message"], error
+    assert listener.paths() == [], listener.paths()
     # A local directory naming a full URL: refused, no request anywhere.
     d3 = v["fresh_dir"]("fullurl-local")
     anchor3 = s.publish(d3, "loc", roots=[s.root()], packages=[entry])["1"]
@@ -555,7 +566,7 @@ def own_servers(v):
     error = s.error(st3, "install", "remote")
     assert error["code"] == "unsupported" and "full URL" in error["message"], error
     assert listener.paths() == [], listener.paths()
-    v["matrix"].append("full archive URLs: refused in HTTP metadata (location), no request from a local repository")
+    v["matrix"].append("full archive URLs: only that package unavailable (unsupported, no request), HTTP and local")
 
 
 # ------------------------------------------------------------------ owners: set-mirrors
