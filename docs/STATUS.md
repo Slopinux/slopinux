@@ -937,6 +937,18 @@ and 13.8 s for a 10 s limit, the last ending in `rollback:timestamp`), then
 `spam-fuzz` × 12,000 PASS (238 s, 750 HTTP scenarios), `run-test-spam-http` 39
 checks (11 s), Clippy PASS. D-118's worst cases corrected (one update ≈ 4.4 h
 without a rotation, was 38 h).
+**Third review round of PR #129 (2026-12-11, independent review):** tests first,
+each failing on its parent: a file whose bytes arrived before its 3 s deadline while
+another job's lookup blocked the loop failed with `job-timeout` (4.24 s); after the
+fix (one more read of a ready socket past the deadline) it completes. That fix
+first kept such a file waiting a further loop pass (5.26 s); now it ends right
+after the read (3.22 s). A silent-server case catches a missing deadline in the
+`poll` timeout (5.02 s with that mutation, 1.51 s without), timing margins
+widened, `--repo-batch`'s ignored options documented, and D-118 now states the
+remaining bound (another job's blocking steps; up to 540 s for archives with
+defaults), which awaits the owners. Local (Docker): `spam-http` 379 checks and
+`spam-unit` 5,254 PASS, `clippy-spam-library` and `clippy-spam-http-test` clean;
+not run: `make check`, `make run-tests`, the VM suites.
 **Second review round of PR #129 (2026-12-11):** the per-file deadline did not
 hold on an always-readable socket, during a lookup (first or after a redirect) or
 per archive in a mixed batch (every archive got the largest server count's

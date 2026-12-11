@@ -2055,11 +2055,25 @@ decision file; the rules and the index of all decisions are in
     38 h assumed the per-pass limits. Archives are fetched once per install, in
     one download over all servers, so their limit was already per file.
     Second review round of PR #129 (2026-12-11): the deadline now also holds on a
-    socket that is always readable (the scheduler checks it before readiness) and
-    inside each attempt (`http::Fetch::deadline`: lookups, the first and after a
-    redirect, connects and timers end with `job-timeout` at it), and the limit
-    moved from `Options` to each `Job` so that an archive's limit comes from its
-    own number of servers, not the batch's largest. Values and scope unchanged.
+    socket that is always readable and inside each attempt (`http::Fetch::deadline`:
+    lookups, the first and after a redirect, connects and timers end with
+    `job-timeout` at it), and the limit moved from `Options` to each `Job` so that
+    an archive's limit comes from its own number of servers, not the batch's
+    largest. Values and scope unchanged. Third round (independent review, same
+    day): past its deadline a ready socket is read once more and the file ends
+    unless that read finished it, so bytes that waited while another job's step
+    blocked the loop are not thrown away and a flooding socket is still cut.
+    **Bound, awaiting the owners:** a job's own steps stop at its deadline, but
+    another running job's blocking step holds the one loop: a name lookup (up to
+    the connect limit, 15 s), a walk over the next servers after a failure or at
+    a job's start (one lookup per server: up to 9 x 15 s = 135 s for a SPAM file,
+    16 x 15 s = 240 s in the library), or hashing a finished file. A file's
+    deadline is therefore enforced late by up to one loop pass of the other jobs:
+    for SPAM's archives (5 at a time, stop after a failure) at most 4 x 9 x 15 s
+    = 540 s plus hashing up to 4 finished archives; at the library's limits
+    (16 at a time, 16 servers, no stop) 15 x 2 x 16 x 15 s = 7,200 s; metadata
+    (one file at a time) none. The options are to bound every lookup by the
+    earliest deadline of all running downloads, or to accept and document this.
     Only the test-only `spam-fault` program reads `SPAM_TEST_HTTP_LIMITS` and
     `SPAM_TEST_CONCURRENCY`, so the host suite tests slow servers in seconds and
     the scheduling at 1, 2 and 5 downloads.
