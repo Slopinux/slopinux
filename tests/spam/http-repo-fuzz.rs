@@ -13,7 +13,8 @@
 //! operation through an in-memory model that states D-118's rules independently:
 //! which server's copy each file comes from (the first that delivers it; a root
 //! file's 404 from the first server is final; a pinned root needs its SHA-256; a
-//! listed file only the exact signed bytes, never a splice), how a failure is
+//! listed file only the exact signed bytes, never a splice; a pass that includes
+//! the main address fails when the main address is down, owners' answer 170.b), how a failure is
 //! classed (missing if any server said 404/410, else the last server's class), and
 //! which update failures move a new pass to the next server. The trusted state
 //! must be identical and the results equal (a transfer failure may differ only in
@@ -145,6 +146,13 @@ fn combined(failures: &[FetchError]) -> FetchError {
     }
 }
 
+/// Owners' answer 170.b (the agent's strictest reading): the main address is
+/// down when its failure is no answer about the file (not a 404/410, not a copy
+/// that is wrong or too large).
+fn down(e: &FetchError) -> bool {
+    !matches!(e, FetchError::NotFound | FetchError::Mismatch | FetchError::TooLarge)
+}
+
 /// The in-memory model of a repository on several servers (D-118's rules,
 /// written here independently of `repo_http`).
 struct Model {
@@ -163,6 +171,8 @@ impl Model {
                     self.delivered = Some(i);
                     return Ok(b);
                 }
+                // The main address down: the mirrors are not asked (170.b).
+                Err(e) if i == 0 && down(&e) => return Err(e),
                 Err(e) => failures.push(e),
             }
         }
@@ -188,6 +198,7 @@ impl Model {
                     Ok(b) => {
                         other.get_or_insert((i, b));
                     }
+                    Err(e) if i == 0 && down(&e) => return Err(e),
                     Err(e) => failures.push(e),
                 }
             }
@@ -207,6 +218,7 @@ impl Model {
                 Ok(b)
             }
             Err(FetchError::NotFound) => Err(FetchError::NotFound),
+            Err(head) if first == 0 && down(&head) => Err(head),
             Err(head) => match self.from(first + 1..n, path, max, None) {
                 Ok(b) => Ok(b),
                 Err(rest) if first + 1 < n => Err(combined(&[head, rest])),

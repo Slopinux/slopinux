@@ -610,6 +610,17 @@ fn unreachable(c: &mut Checks) {
     );
     let listed = repo.fetch_listed("metadata/targets/1.json", 0, &[0; 32]);
     c.check(listed == Err(FetchError::TooLarge), "http transport: a listed length of 0 is refused before any request");
+    // Owners' answer 170.b: the main address down, the mirrors are not asked
+    // (for any metadata file, the root lookup included).
+    for path in ["repository.json", "metadata/root/2.json"] {
+        let mut repo = HttpRepository::new("http://127.0.0.1:1/r", &strings(&["http://127.0.0.1:2/r"])).unwrap();
+        let got = repo.fetch(path, 16 * 1024);
+        let failure = repo.failure().unwrap_or("");
+        c.check(
+            matches!(got, Err(FetchError::Network(_))) && failure.starts_with("127.0.0.1:1: ") && !failure.contains("127.0.0.1:2"),
+            &format!("http transport: the main address down, {} is not asked of a mirror: {:?} {:?}", path, got, failure),
+        );
+    }
 }
 
 /// Nothing from a server is interpreted before its signatures are checked: a
