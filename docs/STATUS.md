@@ -1175,7 +1175,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim (display phases T, G0/G1a, G2a and G3 finished 2026-12-10) |
+| Claude Opus 5.5 | 2026-12-12 | SPAM Stage 8 #12 part 1: `history`/`transaction list`, `rollback`, `clean` (branch `stage8-12a-history`) |
 
 ## Components
 
