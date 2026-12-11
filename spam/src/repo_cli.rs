@@ -138,25 +138,15 @@ pub fn next_server(e: MetaError) -> bool {
     )
 }
 
-/// An HTTP repository's archives come only from its own servers (owners' answer
-/// of 2026-12-07): verified targets that name an archive by a full URL fail the
-/// update (`location`), like any other entry this version refuses to use.
-fn own_servers(transport: &RepoTransport, state: &TrustedState) -> core::result::Result<(), MetaError> {
-    let full = state.last_targets().is_some_and(|t| {
-        t.packages.iter().any(|p| matches!(p.location(), crate::repo_metadata::Location::Url(_)))
-    });
-    match transport {
-        RepoTransport::Http(_) if full => Err(MetaError::Location),
-        _ => Ok(()),
-    }
-}
-
 /// One `repo update` of one repository (D-091 workflow), over its servers
 /// (D-118): a pass starts at server `k`; when a server's copy of a file fails a
 /// check (`next_server`), a new pass starts at the next server after it, from
 /// the state the failed pass persisted (each pass is a complete, safe update by
 /// itself). Returns the state to persist, the result, and the reasons in words,
 /// one per server whose copy failed.
+/// Targets naming an archive by a full URL do not fail the update (owners'
+/// answer 171.b, 2026-12-11): only that package is unavailable, and install
+/// refuses it (`repo_transport::archive_source`).
 pub fn update_over(
     old: &TrustedState,
     transport: &mut RepoTransport,
@@ -171,7 +161,7 @@ pub fn update_over(
         }
         let u = repo_trust::update(&state, transport, now);
         state = u.state;
-        let e = match u.result.and_then(|()| own_servers(transport, &state)) {
+        let e = match u.result {
             Ok(()) => return (state, Ok(()), String::new()),
             Err(e) => e,
         };
