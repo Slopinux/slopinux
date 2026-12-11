@@ -194,6 +194,10 @@ pub fn stopped(stop: Stop, loaded: &Loaded) -> Error {
     }
 }
 
+/// What `fetch_all` returns: each archive and whether it came from the cache,
+/// and the refused-certificate warnings (`REPOSITORY: server: reason`).
+pub type Archives = (Vec<(Archive, bool)>, Vec<String>);
+
 /// How an install downloads archives: its checkpoint hook, and the terminal
 /// width when progress is drawn on standard error (None: no progress).
 #[derive(Clone, Copy)]
@@ -233,7 +237,7 @@ pub fn fetch_all(
     wanted: &[(usize, &Target)],
     options: Downloads,
     commit: bool,
-) -> Result<(Vec<(Archive, bool)>, Vec<String>)> {
+) -> Result<Archives> {
     let Downloads { progress, hook, warnings } = options;
     let mut total: u64 = 0;
     for (_, target) in wanted {
