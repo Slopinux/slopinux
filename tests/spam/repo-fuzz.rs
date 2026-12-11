@@ -632,6 +632,10 @@ struct Model {
     ts: Option<TsSpec>,
     sn: Option<SnSpec>,
     tg: Option<TgSpec>,
+    /// The snapshot and targets references the latest accepted timestamp and snapshot
+    /// named: kept when a root change drops the parent file, forgotten only by the
+    /// recovery reset (PR #109 re-review, P2). Not part of `persisted`.
+    named: (Option<Listing<SnSpec>>, Option<Listing<TgSpec>>),
 }
 
 /// The repository one step serves: path → file.
@@ -745,6 +749,7 @@ fn oracle_bootstrap(s: &Scenario, files: &View) -> Result<Model, Vec<Error>> {
             ts: None,
             sn: None,
             tg: None,
+            named: (None, None),
         });
     }
     Err(vec![Error::Anchor])
@@ -807,6 +812,7 @@ fn oracle_update(s: &Scenario, m: &mut Model, files: &View, now: u64) -> Result<
         m.ts = None;
         m.sn = None;
         m.tg = None;
+        m.named = (None, None);
     }
     m.recovery = [root.roles[1].keys.clone(), root.roles[2].keys.clone()];
 
@@ -831,7 +837,7 @@ fn oracle_update(s: &Scenario, m: &mut Model, files: &View, now: u64) -> Result<
         _ => {
             let spec = [
                 vec![when(
-                    backward(&ts.snapshot, m.ts.as_ref().map(|t| &t.snapshot), m.sn.as_ref().map(|f| (f, f.head.version)), m.floors[1].0),
+                    backward(&ts.snapshot, m.named.0.as_ref(), m.sn.as_ref().map(|f| (f, f.head.version)), m.floors[1].0),
                     Error::Rollback(Role::Snapshot),
                 )],
                 vec![when(now >= ts.head.expires, Error::Expired(Role::Timestamp))],
@@ -840,6 +846,7 @@ fn oracle_update(s: &Scenario, m: &mut Model, files: &View, now: u64) -> Result<
                 return Err(e);
             }
             m.floors[0] = (ts.head.version, m.floors[0].1.max(ts.head.issued));
+            m.named.0 = Some(ts.snapshot.clone());
             m.ts = Some(ts.clone());
         }
     }
@@ -864,7 +871,7 @@ fn oracle_update(s: &Scenario, m: &mut Model, files: &View, now: u64) -> Result<
                 vec![
                     when(sn.head.version < m.floors[1].0, Error::Rollback(Role::Snapshot)),
                     when(
-                        backward(&sn.targets, m.sn.as_ref().map(|t| &t.targets), m.tg.as_ref().map(|f| (f, f.head.version)), m.floors[2].0),
+                        backward(&sn.targets, m.named.1.as_ref(), m.tg.as_ref().map(|f| (f, f.head.version)), m.floors[2].0),
                         Error::Rollback(Role::Targets),
                     ),
                 ],
@@ -875,6 +882,7 @@ fn oracle_update(s: &Scenario, m: &mut Model, files: &View, now: u64) -> Result<
                 return Err(e);
             }
             m.floors[1] = (sn.head.version, m.floors[1].1.max(sn.head.issued));
+            m.named.1 = Some(sn.targets.clone());
             m.sn = Some(sn.clone());
         }
     }
