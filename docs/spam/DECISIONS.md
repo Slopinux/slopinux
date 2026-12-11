@@ -484,19 +484,48 @@ decision file; the rules and the index of all decisions are in
     A key removed and re-added within one walk is therefore no removal.
   - *Child references (TUF 5.4.3.2, 5.5.5; PR #109 review, 2026-12-07):* a new
     timestamp's snapshot reference and a new snapshot's targets reference must not go
-    backward from the reference the trusted parent names, from the stored child or
-    from the child's floor; backward is a lower version or the same version naming
+    backward from the reference the latest accepted parent named (kept in the state,
+    see below), from the stored child or from the child's floor; backward is a lower version or the same version naming
     another file (length or SHA-256 differs). The first implementation compared only
     with the downloaded child's version: after an update kept timestamp 2 (naming
     snapshot 2) but snapshot 2 never arrived, a newer timestamp naming snapshot 1
     again was accepted, so an attacker who can interrupt one refresh could move the
-    reference back; the same for targets. The trusted parent counts even if expired
-    (TUF uses the trusted file for this check whatever its expiry). The references
-    live in the stored files, so the state format is unchanged. A stored file
-    dropped after a root change takes its reference with it (as TUF, which would no
-    longer load that file), while the floors stay; the recovery reset (key removal)
-    forgets files and floors alike, as TUF 5.3.11 deletes the trusted timestamp and
-    snapshot.
+    reference back; the same for targets. The parent's reference counts even if the
+    parent expired (TUF uses the trusted file for this check whatever its expiry). The recovery
+    reset (key removal) forgets files, floors and references alike, as TUF 5.3.11
+    deletes the trusted timestamp and snapshot.
+  - *Named references in the trusted state (PR #109 re-review P2, 2026-12-07;
+    owner question 193, answered 2026-12-11):* the reference was first read from the
+    stored parent file, so a root raising the timestamp or snapshot threshold
+    without removing a key (no recovery) dropped that file and its reference while
+    the floors stayed, and after an interrupted refresh an older child was accepted
+    again. The state now keeps each reference the latest accepted parent named
+    (`references`, docs/spam/README.md) through that drop and serialisation; only
+    the recovery reset forgets it. Owner answer to question 193, relayed by the
+    project member who forwards the owners' decisions on 2026-12-11: "b) Add the
+    field and keep format number 1 (state files written by earlier builds are read
+    as not having it)" (the other options were a) format number 2 with format 1
+    still read, which was built first on a relayed interim answer and is replaced,
+    and c) no new field, the rollback floor raised only). So `spec` stays 1 (2 is
+    refused like any unknown number), `to_bytes` always writes `references`, and a
+    state without it is read with the references its stored parent files name.
+    Those derived references pass the same checks as stored ones (review P3-1),
+    so a state never loads once and fails after the next save. Agent's choices, the
+    stricter reading where there was one, awaiting the owners: a stored reference
+    must equal the one a stored parent file names (`null` refused then); a reference
+    needs a parent floor; `null` with a child floor and no stored parent is
+    accepted, because a state an earlier build wrote after its parent file was
+    dropped is exactly that; the two shapes are told apart only by the member's
+    presence, and when present it must be complete and valid (`null` or a partial
+    object refused), every other member staying required. Consequences for
+    repository operators (from rules above, not new decisions): a snapshot
+    re-signed in place after thresholds rise (same version, new bytes, named by a
+    new timestamp) is refused with `Rollback(Snapshot)` until a new snapshot
+    version is published, because one version of a role is one file, so a
+    threshold change needs new versions (the project's publisher never changes a
+    complete document); and raising a threshold no longer drops a reference planted
+    with a compromised timestamp or snapshot key: only removing that key (the
+    recovery reset) does, as the maintainer asked.
   - *Equal timestamp version (TUF 5.4.3):* a timestamp with the trusted version is no
     change: the new file is discarded and the trusted one is used (its expiry still
     applies, so an expired trusted timestamp cannot be refreshed under the same
@@ -517,15 +546,15 @@ decision file; the rules and the index of all decisions are in
     bounds; the stored root file against its OWN key list and threshold only (no
     older root is kept to chain it to); the recovery key lists; each stored
     timestamp, snapshot and targets file against the stored root's thresholds and
-    name, at exactly its floor's version and an `issued` time not above the floor.
-    Not checked on load: the clock and expiry (`targets` and `update` check them
+    name, at exactly its floor's version and an `issued` time not above the floor;
+    the named references (above). Not checked on load: the clock and expiry (`targets` and `update` check them
     against the time they are given).
 - **Remaining deviations from TUF:** repository name and `issued` checks are
   additions; first trust is a root-file hash instead of a root file shipped with the
   client; no delegations (decision 9); consistent snapshots are always on and only
   SHA-256 with an exact length is used; version floors survive when a stored file is
-  dropped after a root change (TUF would lose the reference with the file);
-  fast-forward recovery is triggered by key removal (as above), which is how this
+  dropped after a root change, and so do the named references (TUF would lose the
+  reference with the file); fast-forward recovery is triggered by key removal (as above), which is how this
   project reads TUF's "keys have been rotated".
 - **Packages and selection:** `check_package` enforces decision 2 and also requires
   the package's signed metadata to repeat the entry's name, version, architectures
@@ -562,7 +591,8 @@ decision file; the rules and the index of all decisions are in
   particular owner. HTTP is #10; an absolute URL location is refused with
   `Location` until then.
 - **Open questions awaiting the owner:** none. Decision 14 was an assumption until
-  the owner confirmed it on 2026-12-07 (D-114).
+  the owner confirmed it on 2026-12-07 (D-114). The agent's choices under *Named
+  references in the trusted state* are assumptions the owners may still revise.
 - **Testing:** see STATUS.md and TESTING.md; hand-made cases for every role,
   thresholds and each criterion 9 result, generated inputs for every parser, a
   multi-update oracle over generated root chains and releases, a selection oracle,
@@ -1506,32 +1536,76 @@ decision file; the rules and the index of all decisions are in
      deletes nothing, so a state it persisted and the one before both stay until
      an update succeeds. Lockless readers (`repo list`, `search`, `info`) read the
      list again when a named state is gone (review round 1 point 7).
-- **New open questions (round 2), each implemented with the most conservative
-  reading:**
+- **Open questions of round 2, answered** (owners' question page 3, questions
+  162–166; relayed by the project member who forwards the owners' decisions, 2026-12-11):
   - E. A capability from a dependency version no requirement admits: (a) such an
     entry is not a candidate (implemented: discovery follows only admitted
     versions); (b) every entry of a looked-up name stays a candidate for
     capabilities, which brings back finding P2's blocking for its dependencies.
+    **Answer (162): (a)**, as built.
   - F. `spam check` and a bad cached archive: (a) reports it, deletes nothing; the
     next install deletes and fetches it again (implemented); (b) `check` deletes it
-    too.
+    too. **Answer (163): (a)**, as built.
   - G. Retained states of removed repositories: (a) at most 16, the oldest dropped
     with a message (implemented); (b) no bound beyond the list's 64 KiB; (c) refuse
-    `repo remove` when full.
+    `repo remove` when full. **Answer (164): (a)**, as built.
   - H. A retained state that cannot be used: (a) `spam check` fails naming it, and
     `repo add` of that name and root starts fresh and drops it (implemented);
-    (b) `check` only reports it as a warning.
+    (b) `check` only reports it as a warning. **Answer (165): (a)**, as built.
   - I. A way to really forget a removed repository (its retained state): (a) none
-    (implemented); (b) a flag or command for it, e.g. `repo remove --forget`.
+    (built until round 4); (b) a flag or command for it, e.g. `repo remove
+    --forget`. **Answer (166): (b)**, implemented in round 4.
 - **Round 3 (PR #124, maintainer finding P2 of 2026-12-07, implemented
   2026-12-11): the requested version is selected before relations are parsed.**
   Every entry of the requested name got resolver metadata before the version was
   chosen, so a malformed dependency or `provides` string in another version's
   entry refused `install NAME@VERSION`. When the requested version is exactly an
   installed or offered one, only that version's entries get metadata now; its own
-  malformed entry still refuses. Bare NAME and series requests still build every
-  entry of the name, so a malformed entry of any version refuses them (unchanged,
-  not part of the finding). Pinned by `exact_selection`.
+  malformed entry still refuses. Bare NAME and series requests still built every
+  entry of the name, so a malformed entry of any version refused them (owners'
+  question 190; changed in round 4). Pinned by `exact_selection`.
+- **Round 4 (PR #124, 2026-12-11): the owners' answers 166.b and 190.b** (relayed by the project member who forwards the owners' decisions, 2026-12-11):
+  1. *`spam repo remove --forget NAME` (166.b).* The client forgets the
+     repository NAME, configured or only remembered, so a client whose
+     remembered state can never be satisfied again (the publisher restored an old
+     backup) can add it under the same name; `repo add` then starts fresh from the
+     root file. Pinned by `forget` and the matrix `repo remove --forget of a
+     removed repository` (6 checkpoints). The answer leaves these points open;
+     each is **the agent's choice, awaiting the owners** (the strictest reading):
+     - (a) A name that is neither configured nor remembered is `not-found` (exit
+       1) and changes nothing.
+     - (b) A configured NAME is removed and its trusted state is not kept, in the
+       same single list commit as a plain `repo remove`.
+     - (c) Every remembered state of NAME is forgotten, whatever its root
+       fingerprint, not only the one of the configured repository.
+     - (d) What is deleted: the list entries; then, right after the commit, every
+       state file the list no longer names (the same rule and checkpoint,
+       `repo-state-removed`, as after `repo add`; a kill or error there leaves
+       the files for the next successful update and ends with code `cleanup`).
+       Installed packages, their records (which keep the repository's name) and
+       the cache stay.
+     - (e) Output: JSON `removed` (NAME was configured), `forgotten` (the number
+       of remembered states dropped), `retained: false` and `dropped: null` (the
+       keys of a plain `repo remove`); the human line says the rollback
+       protection is gone and the next add starts fresh.
+     - (f) The limit of 16 remembered states (164): `--forget` never adds one, so
+       it never drops another repository's state; other names stay untouched.
+     - (g) No confirmation or `--yes`; `--dry-run` is refused as for every
+       repository command; `--forget` with anything but `repo remove NAME` is a
+       usage error; the option may stand before or after NAME.
+  2. *Version first for every install by name (190.b).* `install NAME` and
+     `install NAME@SERIES` now choose the version on versions alone (the same rules
+     and order as before: installed first, then the entries newest first, equal
+     versions by archive digest) and build resolver metadata only for the chosen
+     version's entries; the exact-version fix of round 3 is this rule's special
+     case. Pinned by `version_first`. Open points, each **the agent's choice,
+     awaiting the owners**:
+     - (h) When the chosen version's own entry is malformed, the install is
+       refused (as before); it does not fall back to the next version.
+     - (i) An installed version that is chosen needs no repository entry's
+       metadata, so no entry is parsed.
+     - (j) The bound of 512 candidates still counts every entry of the requested
+       name, also the ones not parsed (unchanged).
 - **Testing:** unit cases for the list format (valid, malformed, boundaries), the
   result codes (every error reads back), URLs, discovery over several repositories
   and the list, state and cache files; three fuzz families (lists, result codes,

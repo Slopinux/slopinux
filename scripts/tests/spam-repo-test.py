@@ -553,6 +553,9 @@ def matrices(s, directory, digest):
     def listed():
         return [r["name"] for r in s.value(work, "repo", "list")]
 
+    def retained(state):
+        return [r["name"] for r in json.loads((state / "repositories/list.json").read_text())["retained"]]
+
     cases = [
         ("repo add", None, ["repo", "add", "main", directory, "--root-sha256", digest], 6,
          lambda: listed() in ([], ["main"]), lambda: listed() == ["main"] or add(s, work, "main", directory, digest)),
@@ -563,6 +566,10 @@ def matrices(s, directory, digest):
          lambda: s.value(work, "repo", "update")),
         ("repo add of a removed repository", removed, ["repo", "add", "main", directory, "--root-sha256", digest], 7,
          lambda: listed() in ([], ["main"]), lambda: listed() == ["main"] or add(s, work, "main", directory, digest)),
+        # Owners' answer 166.b (2026-12-11): forget a remembered repository.
+        ("repo remove --forget of a removed repository", removed, ["repo", "remove", "--forget", "main"], 6,
+         lambda: retained(work) in ([], ["main"]),
+         lambda: retained(work) == [] or s.value(work, "repo", "remove", "--forget", "main")),
         ("install from a repository", baseline, ["install", "hello@1"], 24,
          lambda: s.names(work) in (set(), {("hello", "1.0.0"), ("libgreet", "1.0.0")}),
          lambda: s.value(work, "install", "hello@1")),
@@ -576,7 +583,7 @@ def matrices(s, directory, digest):
             assert sum(l.endswith(" cache-written") for l in steps) == 2, steps
             assert sum(l.endswith(" store-published") for l in steps) == 2, steps
             assert sum(l.endswith(" alias-tree-written") for l in steps) == 2, steps
-        elif expected == 7:
+        elif expected == 7 or "--forget" in args:
             # Owners' answer (2026-12-07): the superseded state is deleted after
             # the commit.
             assert steps[0].endswith(" locked") and steps[-1].endswith(" repo-state-removed"), steps

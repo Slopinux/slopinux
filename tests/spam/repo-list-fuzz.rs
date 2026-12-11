@@ -266,6 +266,7 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         b"/srv/repo", b"http://h/p", b"https://h/p", b"relative/dir", b"--root-sha256", HEX.as_bytes(),
         b"4C56", b"--profile", b"work", b"--dry-run", b"--json", b"--system", b"--user", b"--root",
         b"/tmp/state", b"--key", b"key.pub", b"hello", b"hello@1", b"", b"--", b"-bad", b"--with",
+        b"--forget",
     ];
     for i in 0..count {
         let mut args: Vec<Vec<u8>> = alloc::vec![b"spam".to_vec()];
@@ -327,6 +328,10 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
             if repo_config::location(url).is_err() {
                 return Err(format!("repo add accepted with a refused URL {}: {:?}", i, url));
             }
+        }
+        let remove = command == b"repo" && words.get(1).copied() == Some(b"remove");
+        if has(b"--forget") && !remove {
+            return Err(format!("--forget accepted without repo remove {}", i));
         }
         if matches!(command, b"repo" | b"update" | b"search") && (has(b"--profile") || has(b"--dry-run")) {
             return Err(format!("--profile or --dry-run accepted for a repository command {}", i));
