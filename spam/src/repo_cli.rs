@@ -646,7 +646,9 @@ pub fn set_mirrors(target: &Target, name: &str, given: &[String], hook: Hook) ->
 /// removed without keeping its trusted state, every retained state of that name
 /// (any root fingerprint) is dropped, and after the list commit every state
 /// file the list no longer names is deleted, as after `repo add`. So a later
-/// `repo add NAME` starts fresh from the root file. A name that is neither
+/// `repo add NAME` starts fresh from the root file. An `https://` repository's
+/// stored CA copy is one of the files the list no longer names, so it goes too
+/// (D-120), and the text says so as `repo remove` does. A name that is neither
 /// configured nor retained is `not-found`. Checkpoints: `locked`,
 /// `repo-list-written`, `before-commit`, `committed`, `commit-synced`, then one
 /// `repo-state-removed` per deleted state.
@@ -661,9 +663,10 @@ fn forget_repository(target: &Target, name: &str, hook: Hook) -> Result<Answer> 
     hook("locked")?;
     let mut repos = Repos::open(&root, &target.shown_state(), target.policy(), false)?;
     let mut next = repos.list.clone();
+    let mut had_ca = false;
     let removed = match next.find(name) {
         Some(at) => {
-            next.entries.remove(at);
+            had_ca = next.entries.remove(at).ca.is_some();
             true
         }
         None => false,
@@ -690,10 +693,15 @@ fn forget_repository(target: &Target, name: &str, hook: Hook) -> Result<Answer> 
             n, name
         ),
     };
-    let human = format!(
+    let mut human = format!(
         "{}. Nothing of its rollback protection is kept: repo add of {} starts fresh from the root file and trusts any unexpired release its directory then serves, even an older one",
         what, name
     );
+    if had_ca {
+        // As `repo remove` says it (D-120): the copy went with the other files
+        // the list no longer names.
+        human.push_str("; its stored CA file is deleted: repo add of it needs --ca FILE again");
+    }
     Ok((
         database::object(&[
             ("ok", Json::Bool(true)),
