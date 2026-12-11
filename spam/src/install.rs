@@ -51,6 +51,10 @@ pub struct Prepared {
     /// generation yet (`store::open_scope`); `commit` hands them to the store.
     scope_root: Option<Fd>,
     lock: Option<Fd>,
+    /// Servers whose certificate was refused while another server delivered an
+    /// archive, as `REPOSITORY: server: reason` (D-120; `install --json`'s
+    /// `tls_warnings`, owners' answer 184.b).
+    pub tls_warnings: Vec<String>,
 }
 fn installable(p: &package::VerifiedPackage, policy: Policy) -> Result<()> {
     let meta =
@@ -282,8 +286,8 @@ impl Prepared {
             .iter()
             .filter_map(|&i| candidates[i].offer.clone().map(|(position, entry)| (i, position, entry)))
             .collect();
-        let archives = if chosen.is_empty() {
-            Vec::new()
+        let (archives, tls_warnings) = if chosen.is_empty() {
+            (Vec::new(), Vec::new())
         } else {
             let Some((repos, loaded, cache)) = &repositories else {
                 return Err(Error::Invalid("repository candidate without repositories"));
@@ -368,6 +372,7 @@ impl Prepared {
             selected,
             scope_root,
             lock,
+            tls_warnings,
         })
     }
     pub fn changed(&self) -> bool {

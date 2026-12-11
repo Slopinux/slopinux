@@ -480,15 +480,19 @@ fn full_plan(old: &Database, new: &Database, links: Option<&LinkSync>) -> Json {
     }
     Json::Array(plan)
 }
+/// `tls_warnings`: an install's refused-certificate warnings (D-120, owners'
+/// answer 184.b), a member of its JSON document only; the text output has
+/// shown them on standard error already. `None` for the other commands.
 fn transaction_output(
     o: &Options,
     db: &Database,
     target: &Target,
     changed: bool,
     plan: Json,
+    tls_warnings: Option<&[String]>,
 ) -> Result<()> {
     let path = format!("{}/current/tree", target.shown_profile());
-    let value = database::object(&[
+    let mut value = database::object(&[
         ("plan", plan),
         ("ok", Json::Bool(true)),
         ("changed", Json::Bool(changed && !o.dry)),
@@ -499,6 +503,9 @@ fn transaction_output(
         ("profile", text(&target.profile)),
         ("scope", text(target.kind.text())),
     ]);
+    if let (Some(warnings), Json::Object(members)) = (tls_warnings, &mut value) {
+        members.insert("tls_warnings".to_string(), Json::Array(warnings.iter().map(|w| text(w)).collect()));
+    }
     let operation = format!("{} {}", o.command, o.argument.as_deref().unwrap_or(""));
     let summary = if o.dry {
         format!("would {}", operation)
@@ -676,7 +683,7 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
         if !o.dry && changed {
             planned.commit(hook)?;
         }
-        return transaction_output(o, &planned.db, &target, changed, plan);
+        return transaction_output(o, &planned.db, &target, changed, plan, Some(&planned.tls_warnings));
     }
     let named = !matches!(o.command.as_str(), "list" | "check" | "autoremove" | "owns");
     let spec = if named {
@@ -708,7 +715,7 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
         .unwrap_or_else(Database::empty);
     if is_mutation(&o.command) {
         if o.command == "autoremove" && store.is_none() {
-            return transaction_output(o, &db, &target, false, Json::Array(Vec::new()));
+            return transaction_output(o, &db, &target, false, Json::Array(Vec::new()), None);
         }
         let s = store
             .as_mut()
@@ -740,6 +747,7 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             &target,
             changed,
             plan,
+            None,
         );
     }
     let spec = spec.as_ref();

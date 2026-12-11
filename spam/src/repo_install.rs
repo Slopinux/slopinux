@@ -214,8 +214,12 @@ pub struct Downloads {
 /// `repo_http::CONCURRENCY` at a time, each with its signed length and SHA-256,
 /// into in-memory files (D-118). Every archive is accepted only after
 /// `repository::check_package` (D-091 decision 2). Returns, in order, each
-/// verified archive and whether it came from the cache. One failure fails the
-/// whole install (the downloads already running finish first).
+/// verified archive and whether it came from the cache, and the warnings about
+/// servers whose certificate was refused while another server delivered an
+/// archive (`REPOSITORY: server: reason`, one per server and reason; D-120,
+/// owners' answer 184.b: `install --json` shows them as `tls_warnings`). One
+/// failure fails the whole install (the downloads already running finish
+/// first).
 ///
 /// Checkpoints (D-118): `download-started` when an archive's first attempt
 /// starts and `download-finished` when its download ends, success or not. The
@@ -229,7 +233,7 @@ pub fn fetch_all(
     wanted: &[(usize, &Target)],
     options: Downloads,
     commit: bool,
-) -> Result<Vec<(Archive, bool)>> {
+) -> Result<(Vec<(Archive, bool)>, Vec<String>)> {
     let Downloads { progress, hook, warnings } = options;
     let mut total: u64 = 0;
     for (_, target) in wanted {
@@ -239,6 +243,7 @@ pub fn fetch_all(
         return Err(Error::Invalid("repository archives of one install exceed 128 MiB"));
     }
     let mut slots: Vec<Option<(Archive, bool)>> = wanted.iter().map(|_| None).collect();
+    let mut shown: Vec<String> = Vec::new();
     let mut requests: Vec<Request> = Vec::new();
     let mut pending: Vec<usize> = Vec::new();
     // The run each request belongs to (D-120): None for http:// repositories,
@@ -298,20 +303,19 @@ pub fn fetch_all(
         }
         // One warning per server and reason per command (fix round 1 of PR
         // #130), however many archives that server failed to deliver.
-        let mut shown: Vec<String> = Vec::new();
         for (k, result) in results.into_iter().enumerate() {
             let i = pending[k];
             let (position, target) = wanted[i];
             let entry = entries.get(position).ok_or(Error::Invalid("repository position"))?;
             let bytes = match result {
                 Ok(got) => {
-                    if warnings {
-                        for w in &got.warnings {
-                            let line = format!("warning: {}: {}\n", entry.name, w);
-                            if !shown.contains(&line) {
-                                progress::write_stderr(line.as_bytes());
-                                shown.push(line);
+                    for w in &got.warnings {
+                        let line = format!("{}: {}", entry.name, w);
+                        if !shown.contains(&line) {
+                            if warnings {
+                                progress::write_stderr(format!("warning: {}\n", line).as_bytes());
                             }
+                            shown.push(line);
                         }
                     }
                     got.bytes
@@ -346,10 +350,11 @@ pub fn fetch_all(
             slots[i] = Some((Archive { bytes, package, key }, false));
         }
     }
-    slots
+    let archives = slots
         .into_iter()
         .map(|s| s.ok_or(Error::Invalid("archive not fetched")))
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    Ok((archives, shown))
 }
 
 fn identity(target: &Target) -> String {
