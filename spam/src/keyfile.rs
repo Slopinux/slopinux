@@ -134,10 +134,12 @@ pub fn parse_private(bytes: &[u8]) -> Option<Seed> {
     }
     let digits = bytes.get(PRIVATE_HEADER.len()..PRIVATE_LENGTH - 1)?;
     let mut seed = Seed([0; 32]);
-    for (i, pair) in digits.chunks_exact(2).enumerate() {
-        let high = hex_digit(*pair.first()?)?;
-        let low = hex_digit(*pair.get(1)?)?;
-        *seed.0.get_mut(i)? = high << 4 | low;
+    let (pairs, rest) = digits.as_chunks::<2>();
+    if !rest.is_empty() {
+        return None;
+    }
+    for (i, &[high, low]) in pairs.iter().enumerate() {
+        *seed.0.get_mut(i)? = hex_digit(high)? << 4 | hex_digit(low)?;
     }
     Some(seed)
 }
