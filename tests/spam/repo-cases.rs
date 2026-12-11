@@ -1722,6 +1722,26 @@ fn state_formats(c: &mut Checks, keys: &Keys) {
         upgraded.as_ref().map(named_references) == Ok([None, named_references(&dropped)[1].clone()]),
         "repo: a format 1 state without a stored timestamp loads with no snapshot reference",
     );
+    // A format 1 state is checked like format 2 (review P3-1): a release-2 state with
+    // release 1's timestamp (naming snapshot 1, below the snapshot floor 2), or with
+    // release 1's snapshot (naming targets 1, below the targets floor 2), is refused
+    // at once instead of loading and then failing after the next save.
+    let release_1 = json::parse(&full.to_bytes()).unwrap();
+    for role in ["timestamp", "snapshot"] {
+        let file = release_1.get("files").and_then(|f| f.get(role)).cloned();
+        let floor = release_1.get("floors").and_then(|f| f.get(role)).cloned();
+        let mixed = edit(&edit(&format_1(&full2), &["files", role], file), &["floors", role], floor);
+        let loaded = TrustedState::load(mixed.as_bytes());
+        c.check(
+            loaded.as_ref().err() == Some(&Error::State),
+            &format!(
+                "repo: a format 1 state with release 1's {} below the child floor gives State (load {:?}, reload {:?})",
+                role,
+                loaded.as_ref().map(|_| ()),
+                loaded.as_ref().map(|s| TrustedState::load(&s.to_bytes()).map(|_| ()))
+            ),
+        );
+    }
 
     // Hostile values of `references`: every one gives State.
     let text = |s: &TrustedState| String::from_utf8(s.to_bytes()).unwrap();
