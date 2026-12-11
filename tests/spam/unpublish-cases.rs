@@ -30,6 +30,7 @@ pub(super) fn run(c: &mut Checks) {
     cosigning(c);
     root_plans(c);
     selection(c);
+    clean_choice(c);
 }
 
 fn entry(name: &str, version: &str, architecture: &[&str], runtime: &[&str], provides: &[&str]) -> Target {
@@ -740,4 +741,34 @@ fn selection(c: &mut Checks) {
         "x86_64",
     );
     c.check(matches!(picked, Selection::Found(1, _)), "selection: an unavailable repository does not block a name it only removed (open question 3)");
+}
+
+/// Review finding P3-2: `repo clean` keeps an archive a skipped entry (a kind
+/// this version does not read) mentions, and one a current package entry has,
+/// even when a removal record names its digest.
+fn clean_choice(c: &mut Checks) {
+    let foo = entry("foo", "1.0.0", &["x86_64"], &[], &[]);
+    let bar = entry("bar", "1.0.0", &["x86_64"], &[], &[]);
+    let baz = entry("baz", "1.0.0", &["x86_64"], &[], &[]);
+    let mut twin = entry("twin", "1.0.0", &["x86_64"], &[], &[]);
+    twin.sha256 = baz.sha256;
+    let records = vec![Removed::of(&foo, "a"), Removed::of(&bar, "b"), Removed::of(&baz, "c")];
+    let plain = doc(vec![twin.clone()], records.clone());
+    c.check(spam::publish_repo::deletable(&plain) == vec![foo.sha256, bar.sha256], "clean choice: removed digests are deleted unless a current package entry has the digest");
+    let mut value = plain.to_json();
+    if let spam::json::Json::Object(m) = &mut value {
+        if let Some(spam::json::Json::Array(items)) = m.get_mut("packages") {
+            let recipe = format!(
+                "{{\"kind\":\"recipe\",\"name\":\"foo\",\"version\":\"1.0.0\",\"architecture\":[\"x86_64\"],\"source\":\"{}\"}}",
+                publish::archive_path(&foo.sha256)
+            );
+            items.push(spam::json::parse(recipe.as_bytes()).unwrap());
+        }
+    }
+    let with_unread = Targets::parse(&spam::json::to_string(&value));
+    c.check(with_unread.as_ref().is_ok_and(|t| t.unread.len() == 1), "clean choice: a document with a skipped entry");
+    c.check(
+        with_unread.is_ok_and(|t| spam::publish_repo::deletable(&t) == vec![bar.sha256]),
+        "clean choice: an archive a skipped entry mentions is kept",
+    );
 }
