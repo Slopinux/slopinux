@@ -6,8 +6,8 @@
  * free() reaches both neighbours in constant time. Free blocks sit on doubly linked
  * lists, one per size class, with a bitmap of the non-empty lists. malloc() tries a few
  * blocks of the request's own class, then takes the first block of the first non-empty
- * class whose blocks all fit, and scans the rest of its own class only when no larger
- * block exists. Requests of 64 KiB or more are cut from the top of a free block,
+ * class whose blocks all fit, then a free last block that fits, and otherwise grows the
+ * heap. Requests of 64 KiB or more are cut from the top of a free block,
  * smaller ones from its bottom. The default build merges a freed block with its free
  * neighbours at once, so no two free blocks are adjacent. Payloads are 16-byte aligned.
  * Memory is never returned to the kernel.
@@ -378,8 +378,9 @@ static int fits_elsewhere(size_t area)
  * entries are tried, so a fitting block of about the right size is used before a
  * larger one is cut. Then the first block of the first non-empty larger class is
  * taken; every block there fits. Nothing further is searched: a fitting block deeper
- * in the own class is passed over and the heap grows instead (D-121), so no call
- * examines more than OWN_PROBES list entries.
+ * in the own class is passed over (D-121), so no call examines more than OWN_PROBES
+ * list entries; extend_heap still uses the free last block when it fits, and grows the
+ * heap otherwise.
  */
 #define OWN_PROBES 8UL
 
@@ -502,9 +503,11 @@ static unsigned long grow_heap(unsigned long need)
 }
 
 /*
- * Grows the heap so that a free block of at least `area` payload bytes exists and
- * returns it, not on any list. The default build extends a free last block instead of
- * starting a new one.
+ * Returns a free block of at least `area` payload bytes at the end of the heap, not on
+ * any list, after take_free found none. A free last block that already fits is used as
+ * it is: take_free's bounded search can pass over it when smaller blocks of its class
+ * come first on its list (the PR #128 review). Otherwise the heap grows; the default
+ * build extends a free last block instead of starting a new one.
  */
 static block *extend_heap(size_t area)
 {
@@ -517,11 +520,18 @@ static block *extend_heap(size_t area)
         (!header_sane(last_block) ||
          block_addr(last_block) + BLOCK_HEADER + last_block->size != heap_end))
         heap_fatal("last block header overwritten");
+    if (last_block != NULL && last_block->free && last_block->size >= area) {
+        bin_remove(last_block);
+        return last_block;
+    }
 #ifndef SLOP_MALLOC_DEBUG
     if (last_block != NULL && last_block->free)
         extend_last = 1;
 #endif
-    /* area <= USER_ADDR_MAX (size_to_area), so neither sum overflows. */
+    /*
+     * area <= USER_ADDR_MAX (size_to_area), so neither sum overflows, and a free last
+     * block is smaller than area here, so the difference does not wrap.
+     */
     chunk = grow_heap(extend_last ? area - last_block->size : area + BLOCK_HEADER);
     if (chunk == 0)
         return NULL;
