@@ -299,6 +299,18 @@ pub struct Progress {
     pub complete: bool,
 }
 
+/// An `https://` server whose certificate was refused while one file was fetched,
+/// with that refusal (D-119; the maintainer's P2 of 2026-12-07): the name TLS
+/// verified and the port. [`crate::download::run`] keeps them per job and passes them
+/// to each attempt; [`Transfer`] fails before any connection to one of them, for a
+/// mirror URL and for a redirect target alike, with the same error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub name: ServerName,
+    pub port: u16,
+    pub error: TlsError,
+}
+
 /// One URL fetched into a sink, with redirects. See the module documentation.
 pub struct Transfer {
     url: Url,
@@ -310,6 +322,9 @@ pub struct Transfer {
     limits: Limits,
     /// Trust anchors for `https://` URLs (D-119); `None`: `https://` is refused.
     anchors: Option<Rc<TrustAnchors>>,
+    /// Servers whose certificate an earlier attempt for this file refused: never
+    /// contacted again (D-119).
+    refused: Vec<Refused>,
     /// The sink length that later failures fall back to (see [`Transfer::fail`]).
     base: u64,
     /// The sink length including `pending`.
@@ -343,6 +358,9 @@ impl Transfer {
     /// finished file must be exactly `max_size` bytes with that SHA-256, and `sink`
     /// must be open for reading too. `anchors`: the CA certificates `https://` URLs
     /// are verified against (none: `https://` fails with [`Error::NoTrustAnchors`]).
+    /// `refused`: servers whose certificate was refused earlier for this file; the
+    /// URL and every redirect target on one of them fails with that refusal before
+    /// any connection.
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         url: Url,
@@ -352,6 +370,7 @@ impl Transfer {
         expect: Option<[u8; 32]>,
         limits: Limits,
         anchors: Option<Rc<TrustAnchors>>,
+        refused: &[Refused],
         resolver: &mut Resolver,
         now: u64,
     ) -> Result<Transfer, Error> {
@@ -363,6 +382,7 @@ impl Transfer {
             expect,
             limits,
             anchors,
+            refused: refused.to_vec(),
             base: written,
             written,
             pending: Vec::new(),
@@ -389,6 +409,17 @@ impl Transfer {
     /// The URL now being fetched (after redirects).
     pub fn url(&self) -> &Url {
         &self.url
+    }
+
+    /// The server this attempt failed on, if `error` refused its certificate: the
+    /// current URL's TLS name and port (after redirects, the target's).
+    pub fn refusal(&self, error: &Error) -> Option<Refused> {
+        match error {
+            Error::Tls { error: error @ TlsError::Certificate(_), .. } => {
+                self.server_name.map(|name| Refused { name, port: self.url.port(), error: *error })
+            }
+            _ => None,
+        }
     }
 
     /// The current sink length.
@@ -445,6 +476,13 @@ impl Transfer {
                 return Err(Error::NoTrustAnchors);
             }
             let name = ServerName::parse(self.url.host().as_bytes()).map_err(Error::TlsName)?;
+            // A server whose certificate was refused for this file is not contacted
+            // again, by mirror or by redirect (D-119; the maintainer's P2 of
+            // 2026-12-07): this attempt fails with that refusal.
+            let port = self.url.port();
+            if let Some(r) = self.refused.iter().find(|r| r.name == name && r.port == port) {
+                return Err(Error::Tls { error: r.error, handshake: true });
+            }
             self.server_name = Some(name);
         }
         self.connect_deadline = now.saturating_add(u64::from(self.limits.connect_ms));

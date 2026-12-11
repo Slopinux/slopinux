@@ -392,7 +392,7 @@ fn run_case(rng: &mut Rng, case: &Case, listener: &Fd, port: u16, sink: i32, res
     let mut conn: Option<Fd> = None;
     let mut offset = 0u64;
     let clock = |offset: u64| net::now_ms().map(|t| t + offset).map_err(|e| format!("clock: errno {}", e));
-    let start = Transfer::start(url, sink, 0, max.max(1), expect.filter(|_| !case.body.is_empty()), limits, Some(anchors.clone()), resolver, clock(offset)?);
+    let start = Transfer::start(url, sink, 0, max.max(1), expect.filter(|_| !case.body.is_empty()), limits, Some(anchors.clone()), &[], resolver, clock(offset)?);
     let mut transfer = match start {
         Ok(t) => t,
         Err(e) => {
@@ -527,7 +527,7 @@ fn ready_after_connect_limit(listener: &Fd, port: u16, sink: i32, resolver: &mut
     let url = Url::parse(&format!("https://test.example:{}/f", port)).map_err(|e| format!("url: {}", e))?;
     let limits = Limits { connect_ms: 2_000, idle_ms: 20_000, total_ms: 60_000 };
     let start = net::now_ms().map_err(|e| format!("clock: errno {}", e))?;
-    let mut transfer = Transfer::start(url, sink, 0, 1 << 20, None, limits, Some(anchors.clone()), resolver, start)
+    let mut transfer = Transfer::start(url, sink, 0, 1 << 20, None, limits, Some(anchors.clone()), &[], resolver, start)
         .map_err(|e| format!("ready after the connect limit: start: {}", describe(&e)))?;
     let mut conn = None;
     for _ in 0..100 {
