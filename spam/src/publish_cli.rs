@@ -392,7 +392,9 @@ fn check(o: &Options) -> core::result::Result<(), String> {
                 format!("--reason TEXT is required: it is stored with the removal and shown to clients; usage: spam {}", usage)
             })?;
             if !crate::repo_metadata::valid_description(reason) {
-                return Err("--reason must be 1 to 4,096 bytes of text without control characters".to_string());
+                // 4,095: the command line's bound on any argument (the metadata
+                // format allows 4,096; review finding P3-5).
+                return Err("--reason must be 1 to 4,095 bytes of text without control characters".to_string());
             }
             let mut seen: Vec<publish::Unpublish> = Vec::new();
             for word in o.operands.iter().skip(1) {
