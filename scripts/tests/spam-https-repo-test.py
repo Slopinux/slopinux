@@ -176,7 +176,7 @@ HOSTS.write_text("127.0.0.1 repo.test second.test wrong.test repo2.test\n")
 dns = dict(env, SPAM_TEST_HOSTS=str(HOSTS))
 
 
-def context(cert, tls12=False):
+def context(cert, tls12=False, alpn=True):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     if tls12:
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -184,11 +184,15 @@ def context(cert, tls12=False):
     else:
         ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.load_cert_chain(CERTS / (cert + ".pem"), CERTS / (cert + ".key"))
+    # sloptls refuses a server that does not confirm ALPN http/1.1 (D-117 T-3,
+    # owners' answer 138.a).
+    if alpn:
+        ctx.set_alpn_protocols(["http/1.1"])
     return ctx
 
 
-def serve(directory, cert="server", tls12=False):
-    server = httpfixture.RepoServer(directory, tls=context(cert, tls12) if cert else None)
+def serve(directory, cert="server", tls12=False, alpn=True):
+    server = httpfixture.RepoServer(directory, tls=context(cert, tls12, alpn) if cert else None)
     servers.append(server)
     return server
 
@@ -373,9 +377,12 @@ def refusals(digest):
         ("a certificate for another name", "wrongname", False, CA, 1, "repository", "does not match the host name"),
         ("an expired CA in the CA file", "by-old-ca", False, CERTS / "old-ca.pem", 1, "repository", "CA certificate of the CA file has expired"),
         ("a TLS 1.2-only server", "server", True, CA, 1, "repository", "does not support TLS 1.3"),
+        # D-117 T-3, owners' answer 138.a (through PR #127).
+        ("a server that does not confirm ALPN http/1.1", "server", None, CA, 1, "repository",
+         "did not agree to http/1.1 (ALPN)"),
     ]
     for what, cert, tls12, ca_file, status, code, text in cases:
-        server = serve(s.base, cert, tls12)
+        server = serve(s.base, cert, bool(tls12), alpn=tls12 is not None)
         state = s.state("refuse")
         error = s.error(state, "repo", "add", "secure", f"{server.url}/repo-secure", "--root-sha256", digest,
                         "--ca", ca_file, status=status)
@@ -447,7 +454,7 @@ def refusals(digest):
         os.chmod(f, 0o644)
         refused([*base, "--ca", f], 1, "ca", expect, name)
     assert server.paths() == [] and server.accepted == 0, server.paths()
-    matrix.append("refusals at repo add: another CA, expired, not yet valid, wrong name, expired CA, TLS 1.2; "
+    matrix.append("refusals at repo add: another CA, expired, not yet valid, wrong name, expired CA, TLS 1.2, no ALPN; "
                   "--ca missing (no connection), twice, with http:// or a directory, mixed mirrors; 3 hosts TLS cannot check "
                   "(URL and mirror); 8 unsafe paths; "
                   "5 unusable files with lines")
