@@ -2,17 +2,28 @@
 
 ## Next session: after `https://` repositories (#13 part 6, D-120)
 
-Updated 2026-12-07 on `stage8-13f-https-repos` (base: PR #129's `stage8-10b-http-repos`;
-PR #127's `stage8-13e-https-download` merged in, and through it #125, #123 and #114
-until they are merged).
+Updated 2026-12-11 on `stage8-13f-https-repos` (base: PR #129's `stage8-10b-http-repos`,
+merged in at `3633e08`; PR #127's `stage8-13e-https-download` merged in earlier, and
+through it #125, #123 and #114 until they are merged). PR #127's newer head is not
+merged in yet: the managing agent sends that merge separately; it will touch
+`http.rs`/`http_tls.rs`/`download.rs` (the `Fetch` fields, the close_notify wait and the
+scheduler's `awaiting_close` rule), `repo_http.rs`'s TLS classes (`tls_class`, `down`,
+`ranked`) for any new TLS error, and D-119's docs.
 
 - **What exists.** `spam repo add NAME https://… --root-sha256 HEX --ca FILE [--mirror
   https://…]`; the CA file's bytes stored as `STATE/repositories/c-<32 hex>.pem` and
-  named with their SHA-256 in the list entry's `ca` field (format 3); later commands
+  named with their SHA-256 in the list entry's `ca` field (format 2, D-118 175.b); later commands
   use only the copy (`repos::Repos::anchors`, parsed once per repository and command;
   read-only commands only check it, `Repos::load_state`); a damaged copy makes the
   repository damaged (`repos::Damage { ca: true, .. }`); `repo remove` deletes the copy
   (`repo-ca-removed`), `check` and `remove_unnamed` delete copies no list names.
+  `repo set-ca NAME FILE` (178.b, `repo_cli::set_ca`) replaces the copy in one list
+  commit and changes nothing else. A refused certificate outranks other network
+  failures in the stored code (187.a, `repo_http::ranked` in `classify` and
+  `combine`); `install --json` carries `tls_warnings` (184.b,
+  `repo_install::fetch_all` → `Prepared::tls_warnings`). A complete TLS response
+  waiting only for close_notify is finished at the job's deadline
+  (`Transfer::awaiting_close` in the scheduler).
   Scheme selection: `repo_config::is_https`/`is_remote` in `RepoTransport::open`,
   `archive_source` and `List::parse`/`encode`. Installs: one download run per
   `https://` repository (`repo_install::download`, `runs`). Codes: `Net::Tls(Tls)`,
@@ -26,12 +37,13 @@ until they are merged).
   (`run-test-spam-https`; the CA reaches the guest over a control port, nothing
   generated is in the image). `RepoServer(tls=ssl_context)` in `tests/spam/httpfixture.py`
   serves any repository over TLS with every misbehaviour of #129's suite.
-- **Pending owner questions that will change behaviour under you:** D-120 A–K (how the
-  CA is stored, `repo set-ca`, default CA, skipped-certificate warnings, damaged CA and
-  cached installs, `repo list` details, `install --json` warnings, limits, what is
-  stored; K: a refused certificate followed by an unreachable mirror is stored as the
-  last attempt's class, pinned as today by the host section `certificate_visibility`); D-119's remaining points (the wording per alert, question 9, the ALPN and
-  close_notify answers being re-confirmed); D-118's eleven new questions (#129); D-115
+- **Pending owner questions that will change behaviour under you:** D-120 L–R (the
+  agent's choices for the answers of 2026-12-11: `set-ca` without a connection, with
+  the last result kept, `invalid` for a repository that is not `https://`, replacing
+  identical bytes; the `tls_warnings` name and shape; what a refused certificate
+  outranks; a complete response at the job's deadline); A–K were answered and built
+  on 2026-12-11; D-119's remaining points (the wording per alert, question 9, the ALPN and
+  close_notify answers being re-confirmed); D-118's readings awaiting confirmation (#129); D-115
   and D-117's points under re-confirmation (#123, #125). Change only the behaviour an
   answer names, with its test.
 - **Not started:** item 11 (build system: recipes, isolated builds) and item 12

@@ -2041,16 +2041,32 @@ never end up in a runtime image, and the ELF audit enforces that.
     (mixed schemes refused; hosts TLS cannot check a certificate for, such as
     `1.2.3.4.5`, `127.000.000.001`, `0x7f.0.0.1`, `example.123`, refused as URL, as
     mirror and in a stored list, naming the host, while `http://` keeps them), the list's `ca` field (exact shape, only on `https://`
-    entries, unique files, formats 2 and 3 of D-118 still read), every `net-tls-*`
+    entries, unique files; format 2 only since D-118's answer 175.b: a list with `ca`
+    values in format 3 is refused as unsupported and an `https://` URL in #124's old
+    format 2 shape is refused), every `net-tls-*`
     code reads back with its own words, how each library TLS error is classified
     (an expired CA of the CA file apart from an expired server certificate; a refused
     certificate is a mirror failure), full archive URLs refused in every repository,
     `HttpRepository`/`RepoTransport::open` require CA certificates exactly for
-    `https://`, and the CA file's error text with its line.
+    `https://`, and the CA file's error text with its line. `precedence` (owners'
+    answer 187.a): `classify` and `combine` over a refused certificate and each other
+    network failure in both orders give the refusal; a 404 or 410, a wrong file, a
+    file over its bound and a local failure as the last attempt keep their class; of
+    two refusals the later one; `combine` joins the messages with "; ".
   - `spam-fuzz`'s repository-list family generates entries with `ca` values (valid,
     missing, on `http://` or local entries, shared, hostile names and digests) and
-    hand-written format 3 files with hostile `ca` values; every accepted list must keep
-    the CA invariants.
+    hand-written files with hostile `ca` values; every accepted list must keep the CA
+    invariants.
+  - `make spam-https-run`'s `deadline_cases` (`scripts/tests/spam-https-test.py`,
+    after the merge of PR #129's per-job limit): a TLS server that never answers the
+    handshake and one that floods it with ChangeCipherSpec records each end with
+    `job-timeout` at a 1 s job limit (under 2.5 s; the connect limit is 6 s), and a
+    complete response whose server neither sends close_notify nor closes is
+    delivered whole at a 1.5 s job limit (with and without its SHA-256), not failed. The
+    fixture's `RawTls.close()` shuts its listener down and joins its accept thread
+    first: a closed server's thread otherwise took connections meant for a server
+    opened later (seen as a "silent" server answering with another's response).
+    `spam-https-run`: 258 checks (2026-12-11).
   - `make spam-https-repo-run` (`scripts/tests/spam-https-repo-test.py`, part of `make
     check`): the real `spam` against TLS servers on 127.0.0.1; its sections are listed in
     the file's docstring. Each rule of the owners' answers has a named check: no
@@ -2082,15 +2098,36 @@ never end up in a runtime image, and the ELF audit enforces that.
     (limits 3 s connect, which also bounds the handshake, 1 s idle, 8 s total: 16 s
     per file over 3 servers, each attempt 6.5 s, so 19.5 s without the limit): the
     pinned root at `repo add`, the next root and the timestamp over passes each end
-    with "overall limit" between 15 and 19 s. Section `certificate_visibility` is marked
-    AWAITING THE OWNERS: it pins today's stored code for a refused certificate followed
-    by an unreachable or 404 mirror (D-120 K); it records behaviour, not a verdict. Acceptance criterion 9 runs from a local directory, over
+    with "overall limit" between 15 and 19 s (after the merge of PR #129's `3633e08`
+    170.b ends a fetch at a main URL that fails slowly, so for the two root files the
+    main URL answers at once with a root over its bound and the two mirrors fail
+    slowly, at 3 s connect, 1 s idle and 10 s total: 18 s per file, "overall limit"
+    between 17 and 21 s, 19 s without the per-file limit). Since that merge
+    (170.b) a main URL whose certificate is refused ends `repo add` and `update` with
+    that reason and no mirror asked (`mirror_moves`; the moves to a mirror start from a
+    main URL that answers 404). Section `certificate_precedence` (owners' answer
+    187.a): the stored code is `transport:timestamp:net-tls-unknown-ca` with a
+    refused mirror before and after an unreachable one, `missing:timestamp` with a 404,
+    and an install whose main URL and mirror fail by a refusal and a stopped server in
+    either order names the certificate. Section `set_ca` (answer 178.b): after the
+    server's certificate moves to another CA, `repo set-ca NAME FILE` replaces the copy
+    with no connection, everything else in the row unchanged, the old copy gone and the
+    next update passing; skipped certificates warned once; refusals (no certificate,
+    a symbolic link, an unknown name, usage errors, `http://` and local repositories
+    unchanged); a missing or symlinked copy repaired; and error and SIGKILL at its 7
+    checkpoints in the fault matrix. `install --json` carries `tls_warnings` (empty
+    without a refusal, one `secure: SERVER: … (another server was used)` item after
+    one, no `warning:` line on standard error; answer 184.b), and `repo remove
+    --forget` of an `https://` repository deletes its CA copy and says so. Acceptance criterion 9 runs from a local directory, over
     `http://` and over `https://` with every command's exit status, error code and
     stored result fields recorded; the three records must be equal (40 commands). No
     TLS port ever receives plain HTTP. `SPAM_HTTPS_REPO_SECTIONS=a,b` runs only those
     sections (mutation runs). On the Mac it runs in the test VM (it runs installed
     programs): 520 commands as uid 1000 (2026-12-07); 610 commands as uid 1000 after fix
-    round 1 of PR #130 (2026-12-07).
+    round 1 of PR #130 (2026-12-07); after the owners' answers of 2026-12-11 and the merge of
+    PR #129's `3633e08` every section passed in the container, one section per run,
+    with installed programs' runs stubbed (Rosetta cannot run them; not yet in the
+    test VM).
   - `make run-test-spam-https` (part of `run-tests`; criterion 11): see
     `tests/spam/spam-https-selftest.rs`. The test host makes a private CA, a server
     certificate for `DNS:repo.test` and `IP:10.0.2.2`, one from another CA, one for
@@ -2114,7 +2151,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   - Mutants (D-120, in a scratch copy, each a single change, each killed by the named
     check): 17 of 17 killed (2026-12-07; the host sections ran in the container with installed programs' runs stubbed, as for iteration; the full suite runs in the test VM). Fix round 1 of PR #130: M18 and M21 killed; M19 and M20 are the code before
     their fixes, on which the new checks were committed failing (55 `spam-unit` checks;
-    the host check of four identical warnings).
+    the host check of four identical warnings). After the owners' answers of 2026-12-11 and the merge
+    of PR #129's `3633e08` (container, host sections stubbed as above): M22 and M24
+    are the code before their fixes, on which the new checks were committed failing;
+    M23 killed.
 
     | # | Mutant | Killed by |
     |---|---|---|
@@ -2139,6 +2179,9 @@ never end up in a runtime image, and the ELF audit enforces that.
     | M19 | an `https://` host checked by the URL rules only (no `ServerName::parse`) | `spam-unit` (`https host:`), host `refusals`, `lifecycle` |
     | M20 | a refused server warned once per file | host `mirror_moves` (four identical warnings at `repo add`) |
     | M21 | time already spent on a metadata file ignored (`left = limit`, after the merge of PR #129's `19cef90`) | host `root_limits` (pinned root: 18.2 s, no "overall limit") |
+| M22 | a refused certificate outranks nothing (`ranked` keeps the last class; the code before answer 187.a) | `spam-unit` (`precedence`, 17 checks), host `certificate_precedence` (`net-connect` stored) |
+| M23 | the job's deadline left out of a TLS transfer's wake-up time (`.min(self.job_deadline)` removed, after the merge of PR #129's `3633e08`) | `spam-https-run` `deadline_cases` (silent handshake: 6.02 s) |
+| M24 | a complete TLS response awaiting close_notify failed at the job's deadline (the merged code before the scheduler's `awaiting_close` rule) | `spam-https-run` `deadline_cases` (`job-timeout` at 1.51 s, twice) |
 - Stage 8 #10 part 2, the owners' batch 7 of 2026-12-11 (D-118 decisions 14–19).
   `make spam-http-run`: `spam-http-test.py`'s `deadline_cases` (from the second
   and third review rounds: an always-readable socket, a lookup, a lookup after a
