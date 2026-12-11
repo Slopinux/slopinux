@@ -278,8 +278,11 @@ static int background(int writes, long status)
     if (pipe(ready) != 0)
         return report("pipe", 0);
     child = fork();
-    if (child < 0)
+    if (child < 0) {
+        (void)close(ready[0]);
+        (void)close(ready[1]);
         return report("fork", 0);
+    }
     if (child == 0) {
         (void)close(ready[0]);
         for (i = 1; i < 32; i++) {
@@ -288,8 +291,10 @@ static int background(int writes, long status)
         }
         for (i = 0; i < (int)sizeof block; i++)
             block[i] = (i % 64 == 63) ? '\n' : 'y';
-        if (writes && write(1, block, sizeof block) != (ssize_t)sizeof block)
+        if (writes && write(1, block, sizeof block) != (ssize_t)sizeof block) {
+            (void)close(ready[1]);
             _exit(1);
+        }
         (void)close(ready[1]); /* end of file for the parent: running */
         for (;;) {
             if (!writes || (write(1, block, sizeof block) < 0 && errno != EINTR))
@@ -298,8 +303,10 @@ static int background(int writes, long status)
     }
     (void)close(ready[1]);
     while (read(ready[0], &byte, 1) < 0) {
-        if (errno != EINTR)
+        if (errno != EINTR) {
+            (void)close(ready[0]);
             return report("read", 0);
+        }
     }
     (void)close(ready[0]);
     return (int)status;
