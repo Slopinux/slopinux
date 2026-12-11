@@ -146,6 +146,27 @@ fn base64_value(c: u8) -> Option<u8> {
     }
 }
 
+/// One base64 quartet: its three bytes and how many of them it encodes (3, 2 or 1), or
+/// `None` if it breaks a rule that holds for every quartet: the standard alphabet, at
+/// most two pad characters and only at its end, the unused bits under the padding
+/// zero. Padding only in the last quartet of a block is the caller's rule.
+fn quartet(quad: &[u8; 4]) -> Option<([u8; 3], usize)> {
+    let pad = quad.iter().rev().take_while(|&&c| c == b'=').count();
+    if pad > 2 {
+        return None;
+    }
+    let mut v = [0u8; 4];
+    for (slot, &c) in v.iter_mut().zip(&quad[..4 - pad]) {
+        *slot = base64_value(c)?;
+    }
+    if (pad == 1 && v[2] & 0x03 != 0) || (pad == 2 && v[1] & 0x0f != 0) {
+        return None;
+    }
+    let n = (u32::from(v[0]) << 18) | (u32::from(v[1]) << 12) | (u32::from(v[2]) << 6) | u32::from(v[3]);
+    let b = n.to_be_bytes();
+    Some(([b[1], b[2], b[3]], 3 - pad))
+}
+
 /// Strict base64 decoding of the concatenated lines of one block.
 pub fn base64_decode(text: &[u8]) -> Option<Vec<u8>> {
     if text.is_empty() || !text.len().is_multiple_of(4) {
@@ -154,35 +175,55 @@ pub fn base64_decode(text: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     out.try_reserve_exact(text.len() / 4 * 3).ok()?;
     let groups = text.len() / 4;
-    for (g, quad) in text.chunks_exact(4).enumerate() {
-        let last = g + 1 == groups;
-        let pad = quad.iter().rev().take_while(|&&c| c == b'=').count();
-        if pad > 2 || (pad > 0 && !last) {
+    // The length is a multiple of 4: no remainder.
+    for (g, quad) in text.as_chunks::<4>().0.iter().enumerate() {
+        let (bytes, len) = quartet(quad)?;
+        if len < 3 && g + 1 != groups {
             return None;
         }
-        let mut v = [0u8; 4];
-        for (slot, &c) in v.iter_mut().zip(&quad[..4 - pad]) {
-            *slot = base64_value(c)?;
-        }
-        let n = (u32::from(v[0]) << 18) | (u32::from(v[1]) << 12) | (u32::from(v[2]) << 6) | u32::from(v[3]);
-        let bytes = n.to_be_bytes();
-        match pad {
-            0 => out.extend_from_slice(&bytes[1..4]),
-            1 => {
-                if v[2] & 0x03 != 0 {
-                    return None;
-                }
-                out.extend_from_slice(&bytes[1..3]);
+        out.extend_from_slice(&bytes[..len]);
+    }
+    Some(out)
+}
+
+/// The rules of [`base64_decode`], checked as the text arrives and without keeping the
+/// decoded bytes: for a block larger than a certificate may be, which is skipped, but
+/// whose base64 must still be valid, or it refuses the file like any other block
+/// (maintainer's review of PR #123, P3).
+#[derive(Clone, Copy, Debug, Default)]
+struct Base64Check {
+    quad: [u8; 4],
+    filled: usize,
+    quartets: usize,
+    /// A quartet with padding was seen: it has to be the last.
+    padded: bool,
+    bad: bool,
+}
+
+impl Base64Check {
+    fn feed(&mut self, text: &[u8]) {
+        for &c in text {
+            if self.bad || self.padded {
+                self.bad = true;
+                return;
             }
-            _ => {
-                if v[1] & 0x0f != 0 {
-                    return None;
+            self.quad[self.filled] = c;
+            self.filled += 1;
+            if self.filled == 4 {
+                self.filled = 0;
+                self.quartets += 1;
+                match quartet(&self.quad) {
+                    Some((_, len)) => self.padded = len < 3,
+                    None => self.bad = true,
                 }
-                out.push(bytes[1]);
             }
         }
     }
-    Some(out)
+
+    /// Whether everything fed is valid base64: not empty, whole quartets only.
+    fn valid(&self) -> bool {
+        !self.bad && self.filled == 0 && self.quartets > 0
+    }
 }
 
 const BEGIN: &[u8] = b"-----BEGIN ";
@@ -210,9 +251,10 @@ impl TrustAnchors {
         }
         let mut anchors = TrustAnchors::default();
         let mut skipped: Vec<SkippedAnchor> = Vec::new();
-        // Inside a block: the BEGIN line number, the base64 collected so far, and
-        // whether the block is already larger than a certificate may be.
-        let mut block: Option<(usize, Vec<u8>, bool)> = None;
+        // Inside a block: the BEGIN line number, the base64 collected so far, and,
+        // once the block is larger than a certificate may be, the check of its base64
+        // that replaces collecting it.
+        let mut block: Option<(usize, Vec<u8>, Option<Base64Check>)> = None;
         let mut line_no = 0usize;
         // A file ending in a newline has an empty last piece: not a line.
         let body = file.strip_suffix(b"\n").unwrap_or(file);
@@ -238,7 +280,7 @@ impl TrustAnchors {
                     if anchors.anchors.len() + skipped.len() == MAX_ANCHORS {
                         return fail(AnchorErrorKind::TooManyCertificates, line_no);
                     }
-                    block = Some((line_no, Vec::new(), false));
+                    block = Some((line_no, Vec::new(), None));
                 }
                 Some((begin, text, oversize)) => {
                     if line.starts_with(DASHES) {
@@ -252,7 +294,10 @@ impl TrustAnchors {
                             return fail(AnchorErrorKind::LabelMismatch, line_no);
                         }
                         let begin = *begin;
-                        if *oversize {
+                        if let Some(check) = oversize {
+                            if !check.valid() {
+                                return fail(AnchorErrorKind::BadBase64, line_no);
+                            }
                             skipped.push(SkippedAnchor { line: begin, kind: ErrorKind::TooLarge(Limit::CertificateSize) });
                         } else {
                             let Some(der) = base64_decode(text) else {
@@ -268,13 +313,18 @@ impl TrustAnchors {
                     if line.is_empty() || !line.iter().all(|&c| base64_value(c).is_some() || c == b'=') {
                         return fail(AnchorErrorKind::BadBase64, line_no);
                     }
-                    if *oversize {
+                    if let Some(check) = oversize {
+                        check.feed(line);
                         continue;
                     }
                     // Base64 of a certificate at the size limit, rounded up to whole
-                    // groups: a larger block is skipped without collecting it.
+                    // groups: a larger block is skipped without collecting it, but its
+                    // base64 is still checked in full, from its first line on.
                     if text.len() + line.len() > MAX_CERTIFICATE_LEN.div_ceil(3) * 4 {
-                        *oversize = true;
+                        let mut check = Base64Check::default();
+                        check.feed(text);
+                        check.feed(line);
+                        *oversize = Some(check);
                         *text = Vec::new();
                         continue;
                     }
