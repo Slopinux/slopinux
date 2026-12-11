@@ -253,7 +253,9 @@ fn local_errno(n: i32) -> i32 {
 ///   ends the root walk); trust does not depend on it, since a server can always
 ///   withhold files;
 /// - otherwise the last attempt's class (a wrong file is `Mismatch`, a file above
-///   its bound `TooLarge`, a local failure `Io`).
+///   its bound `TooLarge`, a local failure `Io`), except that a refused
+///   certificate is not displaced by a later network failure ([`ranked`],
+///   owners' answer 187.a).
 pub fn classify(failure: &Failure) -> FetchError {
     let missing = failure
         .attempts
@@ -262,7 +264,28 @@ pub fn classify(failure: &Failure) -> FetchError {
     if missing {
         return FetchError::NotFound;
     }
-    failure.error().map_or(FetchError::Io(STOPPED), class)
+    let classes: Vec<FetchError> = failure.attempts.iter().map(|(_, e)| class(e)).collect();
+    ranked(&classes).unwrap_or(FetchError::Io(STOPPED))
+}
+
+/// The class that stands for several failed attempts once none was missing
+/// (owners' answer 187.a, 2026-12-11; D-120 K): the last one's, unless it is a
+/// network failure that is no refused certificate (unreachable, a timeout, a
+/// reset, an HTTP status, a broken response or redirect, another TLS failure)
+/// and an earlier attempt's certificate was refused; then the last refused
+/// certificate's. So a refusal is recorded whatever the order of the servers,
+/// while a wrong file, a file above its bound and a local failure as the last
+/// attempt still decide. `classify` and `combine` both use it. `None`: no
+/// attempt.
+fn ranked(classes: &[FetchError]) -> Option<FetchError> {
+    let certificate = |e: &FetchError| matches!(e, FetchError::Network(Net::Tls(t)) if t.certificate());
+    let last = *classes.last()?;
+    if matches!(last, FetchError::Network(_)) && !certificate(&last) {
+        if let Some(refused) = classes.iter().rev().find(|e| certificate(e)) {
+            return Some(*refused);
+        }
+    }
+    Some(last)
 }
 
 /// Every attempt of a failed download in words, naming each server (host and
@@ -534,14 +557,17 @@ fn refused(failures: &[Failed]) -> Vec<String> {
         .collect()
 }
 
-/// Several failed fetches as one: missing if any was missing (D-118 F), else the
-/// last one's class; every description, in order. Public for the unit tests.
+/// Several failed fetches as one: missing if any was missing (D-118 F), else
+/// the class [`ranked`] gives (the last one's, a refused certificate before a
+/// later network failure, 187.a); every description, in order. Public for the
+/// unit tests.
 pub fn combine(failures: Vec<(FetchError, String)>) -> (FetchError, String) {
     let missing = failures.iter().any(|(e, _)| *e == FetchError::NotFound);
     let class = if missing {
         FetchError::NotFound
     } else {
-        failures.last().map_or(FetchError::Io(ffi::EIO), |(e, _)| *e)
+        let classes: Vec<FetchError> = failures.iter().map(|(e, _)| *e).collect();
+        ranked(&classes).unwrap_or(FetchError::Io(ffi::EIO))
     };
     (class, failures.into_iter().map(|(_, why)| why).collect::<Vec<_>>().join("; "))
 }
