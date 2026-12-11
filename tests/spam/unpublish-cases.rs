@@ -29,6 +29,7 @@ pub(super) fn run(c: &mut Checks) {
     clean(c);
     cosigning(c);
     root_plans(c);
+    selection(c);
 }
 
 fn entry(name: &str, version: &str, architecture: &[&str], runtime: &[&str], provides: &[&str]) -> Target {
@@ -699,4 +700,37 @@ fn root_plans(c: &mut Checks) {
     let rotated = pf::rotate(&dir, &anchor, pf::Change { role: Role::Targets, old: 5, new: 8 }, &full, &[0, 5, 8, 6, 4, 3], now + 2);
     c.check(rotated.is_ok_and(|r| r.committed), "root plans: an honest targets key rotation commits");
     pf::remove_tree(&top, "repo");
+}
+
+/// Review finding P2-2 (D-130 open question 1, the agent's choice built): a
+/// repository whose signed removal records name a package still has the name
+/// for selection (D-091 decision 7), so a later repository's package of that
+/// name is never chosen.
+fn selection(c: &mut Checks) {
+    use spam::repository::{select, Selection, Source};
+    let foo1 = entry("foo", "1.0.0", &["x86_64"], &[], &[]);
+    let foo9 = entry("foo", "9.9.9", &["x86_64"], &[], &[]);
+    let beta = doc(vec![foo9], Vec::new());
+    let removed_all = doc(Vec::new(), vec![Removed::of(&foo1, "malware found")]);
+    let picked = select(&[Source::Verified(&removed_all), Source::Verified(&beta)], "foo", "x86_64");
+    c.check(!matches!(picked, Selection::Found(1, _) | Selection::Absent), "selection: a name the first repository removed entirely is not taken from a later one");
+    let arm = entry("foo", "1.0.0", &["aarch64"], &[], &[]);
+    let removed_arm = doc(Vec::new(), vec![Removed::of(&arm, "arm build broken")]);
+    let picked = select(&[Source::Verified(&removed_arm), Source::Verified(&beta)], "foo", "x86_64");
+    c.check(!matches!(picked, Selection::Found(1, _) | Selection::Absent), "selection: a removal record on another architecture also keeps the name");
+    let foo2 = entry("foo", "2.0.0", &["x86_64"], &[], &[]);
+    let partly = doc(vec![foo2], vec![Removed::of(&foo1, "old")]);
+    let picked = select(&[Source::Verified(&partly), Source::Verified(&beta)], "foo", "x86_64");
+    c.check(matches!(&picked, Selection::Found(0, v) if v.len() == 1 && v[0].version == "2.0.0"), "selection: remaining versions of the first repository are chosen as before");
+    let picked = select(&[Source::Verified(&removed_all), Source::Verified(&beta)], "other", "x86_64");
+    c.check(matches!(picked, Selection::Absent), "selection: a record of another name changes nothing");
+    // Open question 3 (unchanged): an unavailable repository blocks only the
+    // names its last targets listed as packages or skipped entries, so a name it
+    // had only removed falls through to a later repository.
+    let picked = select(
+        &[Source::Unavailable { reason: spam::repo_metadata::Error::NoMetadata, last: Some(&removed_all) }, Source::Verified(&beta)],
+        "foo",
+        "x86_64",
+    );
+    c.check(matches!(picked, Selection::Found(1, _)), "selection: an unavailable repository does not block a name it only removed (open question 3)");
 }

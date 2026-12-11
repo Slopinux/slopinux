@@ -196,6 +196,52 @@ def two_key(p, directory):
     return p.value(*args)["root_sha256"]
 
 
+def shadowed(p):
+    """Review finding P2-2 (the reviewer's probe 1): a name the first repository
+    removed entirely is not taken from a later repository (D-091 decision 7);
+    install and info stop with not-found and the reason, search shows it. Only
+    the repository that holds a name gives reasons (finding P3-9)."""
+    alpha, beta = p.base / "unpublish-alpha", p.base / "unpublish-beta"
+    da = p.create(alpha, name="alpha", prefix="sa-")
+    db = p.create(beta, name="beta", prefix="sb-")
+    p.publish(alpha, da, [p.archive("foo", "1.0.0", path="bin/foo-a"), p.archive("bar", "1.0.0", path="bin/bar-a")], prefix="sa-")
+    p.publish(beta, db, [p.archive("foo", "9.9.9", path="bin/foo-b"), p.archive("bar", "2.0.0", path="bin/bar-b"),
+                         p.archive("usesfoo", "1.0.0", dependency="foo@>=1.0.0", path="bin/usesfoo")], prefix="sb-")
+    state = p.client("unpublish-shadowed")
+    p.cval(state, "repo", "add", "alpha", alpha, "--root-sha256", da)
+    p.cval(state, "repo", "add", "beta", beta, "--root-sha256", db)
+    assert p.cval(state, "info", "foo")["repository"] == "alpha"
+    keys = ("sa-targets", "sa-snapshot", "sa-timestamp")
+    args = ["repo", "unpublish", alpha, "foo", "--all-versions", "--reason", "malware found", "--root-sha256", da]
+    for r in ("targets", "snapshot", "timestamp"):
+        args += ["--expires", f"{r}={p.far}"]
+    for k in keys:
+        args += ["--signing-key", p.key(k)]
+    assert p.value(*args)["committed"]
+    keys = ("sb-targets", "sb-snapshot", "sb-timestamp")
+    args = ["repo", "unpublish", beta, "bar@2.0.0", "--reason", "beta's own reason", "--root-sha256", db]
+    for r in ("targets", "snapshot", "timestamp"):
+        args += ["--expires", f"{r}={p.far}"]
+    for k in keys:
+        args += ["--signing-key", p.key(k)]
+    assert p.value(*args)["committed"]
+    p.cval(state, "update")
+    for spec in ("foo", "foo@1.0.0", "foo@9.9.9", "foo@9", "usesfoo"):
+        error = p.cerr(state, "install", spec)
+        assert error["code"] == "not-found" and "malware found" in error["message"] and "alpha" in error["message"], (spec, error)
+    assert p.cval(state, "list") == []
+    error = p.cerr(state, "info", "foo")
+    assert error["code"] == "not-found" and "malware found" in error["message"] and "alpha" in error["message"], error
+    found = p.cval(state, "search", "foo")
+    assert [(r["name"], r["version"], r["repository"], r["reason"]) for r in found["removed"]] == [
+        ("foo", "1.0.0", "alpha", "malware found")], found
+    plain = p.c["invoke"](["search", "foo", "--root", state], add_root=False).stdout
+    assert b"malware found" in plain and b"alpha" in plain, plain
+    # bar: alpha holds the name, so beta's removal reason is not alpha's business.
+    error = p.cerr(state, "info", "bar@2.0.0")
+    assert error["code"] == "not-found" and "beta's own reason" not in error["message"], error
+
+
 def threshold(p):
     """A removal waits for the second targets key, as a publish does (157.a)."""
     directory = p.base / "unpublish-threshold"
@@ -299,6 +345,7 @@ def test(c):
     installs(p, directory, digest)
     threshold(p)
     swapped(p)
+    shadowed(p)
     c["matrix"].append(matrix(p, helpers))
     secrets = helpers["secrets"]
     c["matrix"].append(f"unpublishing: no private key in {secrets(p)} outputs")
