@@ -977,6 +977,27 @@ and 13.8 s for a 10 s limit, the last ending in `rollback:timestamp`), then
 `spam-fuzz` × 12,000 PASS (238 s, 750 HTTP scenarios), `run-test-spam-http` 39
 checks (11 s), Clippy PASS. D-118's worst cases corrected (one update ≈ 4.4 h
 without a rotation, was 38 h).
+**Merge of the base into PR #129 (2026-12-11):** `stage8-9c-repo-publish` at
+`d808174` (#124's `repo remove --forget` and version-first install, #109's
+format 1 trusted state with `references`, #126's docs) merged as `eb51292`;
+conflicts in `cli.rs`, `repo_cli.rs`, `repo-list-fuzz.rs` and four docs were
+both sides' additions, kept together. Follow-ups: `forget_http()` in
+`spam-http-repo-servers.py` (`repo remove --forget` of a configured and of a
+remembered HTTP repository: entry, mirrors and every state file of the name gone,
+no request, added again fresh), the README's `list.json` shape (it lacked
+`mirrors`/`ca` since 175.b), and the "one read past the deadline" case restored:
+since 192.b no lookup could hold the loop past the deadline, so the case no longer
+reached its scenario; it now uses another file's hashing (32 MiB, 191.a) as the
+blocking step. A local mutant that ends the file one pass late (the third round's
+bug) fails only that case (3.144 s, with the hashed file at 3.144 s; 3.00 s
+without it), and the old case passed against the same mutant. Local (Docker):
+`make -j6 all`, Clippy for `spam-library`, `spam-unit`, `spam-fuzz`, `spam`,
+`spam-http-test`, `spam-unit` 5,368 checks, `spam-http` 387, `spam-fuzz-run`
+with `SPAM_FUZZ_COUNT=3000` and `decisions-check` PASS; every section of
+`spam-http-repo-servers.py`, the main suite's `mirrors()`, `parallel()`,
+`mixed_order()`, `criterion9_over_http()`, and #124's `forget` and
+`version_first` run over HTTP, PASS through the scratch driver. Not run: the rest
+of `spam-http-repo`, `make check`, `run-tests`, the VM and QEMU suites.
 **The owners' batch 7 on PR #129 (2026-12-11, relayed by the project member who
 forwards the owners' decisions):** D-118's open questions answered (decisions
 14–19). Confirmed as built: 167.a, 168.a, 169.a, 172.a, 173.a, 176.a, 188.a,

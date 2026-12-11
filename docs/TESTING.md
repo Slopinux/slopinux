@@ -1554,6 +1554,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   `spam-http-repo-test.py`, whose primary-down rollback case now expects the
   update to fail.
 
+- After merging the base with #124's `repo remove --forget` (2026-12-11):
+  `forget_http()` in `spam-http-repo-servers.py` forgets a configured HTTP
+  repository with a mirror next to a local one (the list keeps only the local
+  entry and its state file, no server is asked, a new `repo add` starts fresh with
+  only its own mirror) and then a remembered one (its retained state and file
+  go). `deadline_cases`' "one read past the deadline" again reaches its scenario
+  under 192.b: another file of 32 MiB with a known SHA-256 (fixture kind
+  `held/N/MS`, its last byte after MS) completes in the same loop pass after the
+  deadline, so a file kept for one more pass would end only after that file's
+  hash; the check compares the two finish times.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull

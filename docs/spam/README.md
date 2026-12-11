@@ -957,11 +957,13 @@ STATE/
     └── <SHA-256>.slpkg    a verified archive, kept until spam cache clean (#12)
 ```
 
-`list.json`: `{"format":2,"repositories":[{"name":N,"url":DIR,"root_sha256":HEX,
-"state":"s-…","state_sha256":HEX,"checked":UNIX,"result":R},…],"retained":[{"name":N,
-"root_sha256":HEX,"state":"s-…","state_sha256":HEX},…]}`, exact fields
-(`state_sha256` is the SHA-256 of the named state file, checked on every load;
-format 1, without `retained`, is still read), at most 64 KiB, 16 repositories and
+`list.json`: `{"format":2,"repositories":[{"name":N,"url":URL,"mirrors":[…],"ca":null,
+"root_sha256":HEX,"state":"s-…","state_sha256":HEX,"checked":UNIX,"result":R},…],
+"retained":[{"name":N,"root_sha256":HEX,"state":"s-…","state_sha256":HEX},…]}`,
+exact fields (`state_sha256` is the SHA-256 of the named state file, checked on
+every load; `url` a directory or an `http://` URL, `mirrors` and `ca` as in "HTTP
+repositories" below, D-118; format 1, without `retained`, and a format 2 list
+written without `mirrors` and `ca` are still read), at most 64 KiB, 16 repositories and
 16 retained states, names and state files unique, a retained name and root never
 equal to a configured one, `result` = `ok` or the code of the error that ended the
 last update (`expired:timestamp`, `signature:targets`, `rollback:snapshot`,
