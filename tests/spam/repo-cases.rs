@@ -1680,6 +1680,12 @@ fn state_formats(c: &mut Checks, keys: &Keys) {
     release_at(&release, 2).publish(&mut repo);
     let full2 = fx::updated(&full, &mut repo, NOW).unwrap();
     let sn2 = repo.files[&repository::snapshot_path(2)].clone();
+    let tg2 = repo.files[&repository::targets_path(2)].clone();
+    // Release 2 interrupted at targets: timestamp 2 and snapshot 2 (naming targets 2)
+    // stored, targets 1 still the stored targets file.
+    let mut no_targets = repo.clone();
+    no_targets.files.remove(&repository::targets_path(2));
+    let interrupted = repo_trust::update(&full, &mut no_targets, NOW).state;
     // A root raising the timestamp threshold drops timestamp 2; snapshot 2 stays.
     let rooted = |timestamp: &[usize], threshold: u64, version: u64, base: &Repo| {
         let mut repo = base.clone();
@@ -1699,7 +1705,9 @@ fn state_formats(c: &mut Checks, keys: &Keys) {
     );
 
     // Round trips; the state is written as spec 1 with `references` always present.
-    for (state, what) in [(&root_only, "root-only"), (&full2, "complete"), (&dropped, "dropped-parent")] {
+    let floors = |s: &TrustedState| [Role::Timestamp, Role::Snapshot, Role::Targets].map(|r| s.floor(r).version);
+    c.check(floors(&interrupted) == [2, 2, 1], "repo: release 2 interrupted at targets keeps timestamp and snapshot 2");
+    for (state, what) in [(&root_only, "root-only"), (&full2, "complete"), (&interrupted, "interrupted"), (&dropped, "dropped-parent")] {
         let bytes = state.to_bytes();
         let loaded = TrustedState::load(&bytes);
         c.check(
@@ -1792,6 +1800,10 @@ fn state_formats(c: &mut Checks, keys: &Keys) {
         (edit(&f, &refs, reference(3, len, &other)), "a reference the stored timestamp does not name"),
         (edit(&f, &["references", "targets"], Some(Json::Null)), "no targets reference although a snapshot is stored"),
         (edit(&r, &refs, reference(1, len, &sha)), "a snapshot reference without a timestamp floor"),
+        // Review P3-3: the stored snapshot names targets 2, the stored targets file is
+        // version 1, so only the comparison with the parent's reference refuses these.
+        (edit(&text(&interrupted), &["references", "targets"], reference(2, tg2.len() as u64, &other)), "a targets reference with the named version and another digest"),
+        (edit(&text(&interrupted), &["references", "targets"], reference(2, tg2.len() as u64 + 1, &hex(&package::sha256(&tg2)))), "a targets reference with the named version and another length"),
         (edit(&r, &["references", "targets"], reference(1, len, &sha)), "a targets reference without a snapshot floor"),
     ];
     for (input, what) in variants {
@@ -1807,7 +1819,6 @@ fn state_formats(c: &mut Checks, keys: &Keys) {
 
     // The reset: a later root that only adds a timestamp key keeps the references; one
     // that removes a timestamp key (recovery, TUF 5.3.11) forgets them with the floors.
-    let floors = |s: &TrustedState| [Role::Timestamp, Role::Snapshot, Role::Targets].map(|r| s.floor(r).version);
     let added = repo_trust::update(&dropped, &mut rooted(&[3, 10, 12], 2, 3, &raised), NOW).state;
     c.check(
         added.root().header.version == 3 && named_references(&added) == named_references(&dropped) && floors(&added) == [2, 2, 2],
