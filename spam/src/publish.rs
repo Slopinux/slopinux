@@ -827,27 +827,33 @@ impl Unpublish {
 }
 
 /// The requirements of `entry` (runtime, build and optional) that a package
-/// among `removed` satisfies by name or by a capability it provides. A
-/// requirement or a removed entry whose relations do not parse counts by name
-/// alone, so nothing is missed.
+/// among `removed` satisfies by name or by a capability it provides. A removed
+/// entry whose other relation lists do not parse is judged by its name and
+/// provides alone (review finding P3-4); if its provides do not parse either,
+/// by its name and the names of its capabilities. A requirement that does not
+/// parse counts by name. So nothing is missed.
 fn depends_on(entry: &Target, removed: &[&Target]) -> Vec<String> {
+    let none: Vec<String> = Vec::new();
     let packages: Vec<Option<crate::resolver::Package>> = removed
         .iter()
         .map(|r| {
             let version = Version::parse(&r.version).ok()?;
-            crate::resolver::Package::from_lists(&r.name, version, [&r.runtime, &r.build, &r.optional, &r.provides, &r.conflicts], false).ok()
+            crate::resolver::Package::from_lists(&r.name, version.clone(), [&r.runtime, &r.build, &r.optional, &r.provides, &r.conflicts], false)
+                .or_else(|_| crate::resolver::Package::from_lists(&r.name, version, [&none, &none, &none, &r.provides, &none], false))
+                .ok()
         })
         .collect();
+    let capability = |c: &String| c.split_once('@').map_or(c.as_str(), |(n, _)| n).to_string();
     let mut found = Vec::new();
     for text in entry.runtime.iter().chain(&entry.build).chain(&entry.optional) {
         let hit = match crate::resolver::Requirement::parse(text) {
             Ok(req) => removed.iter().zip(&packages).any(|(r, p)| match p {
                 Some(p) => p.satisfies(&req),
-                None => r.name == req.name,
+                None => r.name == req.name || r.provides.iter().any(|c| capability(c) == req.name),
             }),
             Err(_) => {
                 let name = text.split_once('@').map_or(text.as_str(), |(n, _)| n);
-                removed.iter().any(|r| r.name == name || r.provides.iter().any(|c| c.split_once('@').map_or(c.as_str(), |(n, _)| n) == name))
+                removed.iter().any(|r| r.name == name || r.provides.iter().any(|c| capability(c) == name))
             }
         };
         if hit {
