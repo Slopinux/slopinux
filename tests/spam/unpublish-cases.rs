@@ -430,7 +430,7 @@ fn pending_checks(c: &mut Checks) {
     keys.thresholds[3] = 2;
     let now = T + 60;
     type Edit = fn(&mut Targets);
-    let cases: [(&str, Edit, &str); 6] = [
+    let cases: [(&str, Edit, &str); 7] = [
         ("an entry dropped without a record", |t| {
             t.removed.pop();
             t.packages.retain(|p| p.name != "hello");
@@ -444,6 +444,12 @@ fn pending_checks(c: &mut Checks) {
         ("a record that does not match the dropped entry", |t| {
             if let Some(r) = t.removed.last_mut() {
                 r.sha256 = [7; 32];
+            }
+        }, "repository"),
+        // Review finding P3-1: only the architecture list differs.
+        ("a record whose architecture differs from the dropped entry", |t| {
+            if let Some(r) = t.removed.last_mut() {
+                r.architecture = vec!["aarch64".to_string()];
             }
         }, "repository"),
         ("a removal and an addition in one release", |t| {
