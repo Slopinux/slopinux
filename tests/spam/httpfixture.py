@@ -252,6 +252,10 @@ class Fixture:
         elif kind == "redirect-port":
             other = int(parts[2])
             send(b"HTTP/1.1 307 Moved\r\nLocation: http://127.0.0.1:%d/plain/%d\r\nContent-Length: 0\r\n\r\n" % (other, arg))
+        elif kind == "redirect-host":
+            # /redirect-host/NAME/N: to /plain/N on host NAME at this port.
+            send(b"HTTP/1.1 302 Found\r\nLocation: http://%s:%d/plain/%s\r\nContent-Length: 0\r\n\r\n"
+                 % (parts[1].encode(), port, parts[2].encode()))
         elif kind == "cut":
             send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % arg + body(arg // 3))
         elif kind == "slow":
