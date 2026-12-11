@@ -214,12 +214,17 @@ pub fn archive_for(name: &str, version: &str, depends: &str, architectures: &[&s
 }
 
 pub fn publish(dir: &str, anchor: &[u8; 32], archives: &[Vec<u8>], roles: &[Role], seeds: &[usize], now: u64) -> fs::Result<Report> {
+    publish_dated(dir, anchor, archives, &expires(roles, FAR), seeds, now)
+}
+
+/// `publish` with an expiry date of its own for each document it creates.
+pub fn publish_dated(dir: &str, anchor: &[u8; 32], archives: &[Vec<u8>], dates: &BTreeMap<Role, u64>, seeds: &[usize], now: u64) -> fs::Result<Report> {
     let repo = publish_repo::open(dir, false)?;
     let mut entries = Vec::new();
     for a in archives {
         entries.push((publish_repo::entry_for(a, &[key(fx::PUBLISHER)])?, a.clone()));
     }
-    run_with(seeds, |s| publish_repo::publish(&repo, anchor, entries, &Signing { expires: &expires(roles, FAR), seeds: s, now, hook }))
+    run_with(seeds, |s| publish_repo::publish(&repo, anchor, entries, &Signing { expires: dates, seeds: s, now, hook }))
 }
 
 pub fn sign(dir: &str, anchor: &[u8; 32], roles: &[Role], seeds: &[usize], now: u64) -> fs::Result<Report> {

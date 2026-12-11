@@ -756,7 +756,9 @@ def retained(p):
 def expired_resume(p):
     """Review round 4 (the maintainer's P2) through the real binary: a lost-key
     rotation of the snapshot key stopped at `timestamp-written`, once by an error
-    and once by SIGKILL, its documents dated to expire 30 s later. Before expiry a
+    and once by SIGKILL, its documents dated to expire 30 s after that variant
+    starts (keys made beforehand, so only the rotation and one client update must
+    fit in the window; one wait covers both variants). Before expiry a
     client is refused with a signature error (the live repository.json needs the
     new root). Once expired, resuming with `repo sign` puts the signed release in
     place (pending/ is gone, root 2 is the signed root) and fails `expired`, asking
@@ -772,23 +774,25 @@ def expired_resume(p):
         p.publish(directory, digest, [p.archive("exppkg")], prefix=prefix)
         state = p.client(f"expired-{int(killed)}")
         p.cval(state, "repo", "add", "exp", directory, "--root-sha256", digest)
-        runs.append((killed, directory, prefix, digest, state))
-    until = int(time.time()) + 30
-    for killed, directory, prefix, digest, state in runs:
-        args = ["repo", "rotate-key", directory, "--root-sha256", digest, "--role", "snapshot", "--old",
-                p.pub(f"{prefix}snapshot"), "--new", p.pub(f"{prefix}snapshot2"),
-                *sum((["--expires", f"{r}={date(until)}"] for r in ("root", "snapshot", "timestamp")), []),
+        keys = ["--old", p.pub(f"{prefix}snapshot"), "--new", p.pub(f"{prefix}snapshot2"),
                 "--signing-key", p.key(f"{prefix}root"), "--signing-key", p.key(f"{prefix}snapshot2"),
                 "--signing-key", p.key(f"{prefix}timestamp")]
+        runs.append((killed, directory, prefix, digest, state, keys))
+    deadline = 0
+    for killed, directory, prefix, digest, state, keys in runs:
+        until = int(time.time()) + 30
+        deadline = max(deadline, until)
+        args = ["repo", "rotate-key", directory, "--root-sha256", digest, "--role", "snapshot", *keys,
+                *sum((["--expires", f"{r}={date(until)}"] for r in ("root", "snapshot", "timestamp")), [])]
         env = dict(c["env"], SPAM_TEST_STEP="3", SPAM_TEST_KILL="1" if killed else "0")
         stopped = p.spam(*args, executable=c["fault"], status=-9 if killed else 1, environment=env)
         steps = [line for line in stopped.stderr.decode().splitlines() if line.startswith("fault-step:")]
         assert steps[-1] == "fault-step: 3 timestamp-written", (killed, steps)
         refused = p.cerr(state, "update")
+        assert time.time() < until, "a rotation and one client update took longer than the 30 s validity"
         assert refused["code"] == "repository" and "snapshot metadata lacks" in refused["message"], (killed, refused)
-        assert time.time() < until, "the setup took longer than the 30 s validity"
-    time.sleep(max(0.0, until - time.time()) + 2)
-    for killed, directory, prefix, digest, state in runs:
+    time.sleep(max(0.0, deadline - time.time()) + 2)
+    for killed, directory, prefix, digest, state, _ in runs:
         signed_root = (directory / "pending/root.json").read_bytes()
         resumed = p.error("repo", "sign", directory, "--root-sha256", digest)
         assert resumed["code"] == "expired" and "remove" not in resumed["message"], (killed, resumed)
