@@ -369,7 +369,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   time values (UTCTime/GeneralizedTime, calendar, leap years, GeneralizedTime from year
   0000 on, fractions and offsets refused, epoch conversions); names (SET OF order,
   limits); every extension rule and limit, every subjectAltName GeneralName form with
-  its malformed variants next to a matching dNSName, and the unused bits of every BIT
+  its malformed variants next to a matching dNSName (also quoted Mailbox local parts
+  with a space or `@`, refused by the owners' decision on question 189, D-115), and the
+  unused bits of every BIT
   STRING (unique identifiers, keyUsage, signature value, subject key); signature
   algorithm identifiers and RSA-PSS parameters; public keys and the key policy on both
   sides of each line (D-110); ECDSA-Sig-Value conversion; the certificate structure
@@ -381,7 +383,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   comments, OpenSSL's `-text` output), certificates the parser refuses skipped with
   their BEGIN line and a file of only such blocks refused, bad base64 and other labels
   still refusing the whole file, a synthetic bundle with one root of serial number 0
-  (D-115 question A), the anchor, file and block limits with skipped blocks counted);
+  (D-115 question A), the anchor, file and block limits with skipped blocks counted,
+  and seven base64 faults (padding, final quartet) in blocks under and over the
+  certificate size limit, each refusing the file next to a usable certificate (review
+  of PR #123, P3));
   certificates after the anchor point (garbage, oversized, more than 8 in all) and
   before it; the 168 generated chains of `x509-cases.rs`, each also compared with the
   verdict `openssl verify` gave when the generator ran (`gen/gen-x509-cases.py`:

@@ -202,7 +202,7 @@ so it can never be skipped next to an entry that matches. What each form must be
 | Form | Checked at parse time | Used for matching |
 |---|---|---|
 | otherName `[0]` | a type OID, then `[0]` holding exactly one DER value (the value is not interpreted) | no |
-| rfc822Name `[1]` | visible ASCII (no controls, spaces or non-ASCII), exactly one `@` with text on both sides | no |
+| rfc822Name `[1]` | visible ASCII (no controls, spaces or non-ASCII), exactly one `@` with text on both sides; a quoted local part holding a space or an `@` (`"john smith"@example.org`), valid as an RFC 2821 Mailbox, is refused **by decision** (owners' answer to question 189, below) | no |
 | dNSName `[2]` | the preferred name syntax: LDH labels of 1–63 bytes without a hyphen at either end, 253 bytes in all, no trailing dot; optionally `*` as the whole leftmost label | DNS hosts (§6) |
 | x400Address `[3]` | the ORAddress components in order: a SEQUENCE, then optionally a SEQUENCE and a SET (contents not interpreted) | no |
 | directoryName `[4]` | exactly one Name, checked like the subject, not empty | no |
@@ -218,6 +218,23 @@ cannot match are passed over by matching: other forms, the other address family,
 wildcards that O-13 never matches (`*.example`). OpenSSL accepts the malformed
 entries this table refuses, except an otherName without a value and an unknown tag
 (generator exception class `san-strict`).
+
+Two of these refusals were confirmed by the owners (relayed by the project member who
+forwards the owners' decisions, 2026-12-11):
+
+- **A malformed dNSName next to a matching one** (an underscore, a partial wildcard such
+  as `f*.example`): the whole certificate is refused, even when another of its names
+  matches (question 140, answer (a), as built). RFC 9525 6.3 would only have ignored
+  such a name; CA/Browser Forum rules forbid both in public certificates.
+- **An email address with a quoted local part** that holds a space or an `@`: the
+  maintainer's review of PR #123 (2026-12-07, P2) rated this refusal a defect, because
+  such a Mailbox is valid (RFC 2821 §4.1.2) and the certificate is refused even when its
+  dNSName matches the host. The owners decided to **keep refusing such certificates**
+  (question 189, answer (c)); the email check is unchanged. Pinned in
+  `tests/sloptls/cert-cases.rs`: a certificate with a matching dNSName next to
+  `"john smith"@example.org` or `"john@home"@example.org` is refused
+  (`Malformed("subjectAltName rfc822Name")`); next to `"john"@example.org` or
+  `john.smith@example.org` it parses, as before.
 
 ## 5. Path building and validation
 
@@ -240,7 +257,9 @@ or out-of-order certificate there refuses the chain (`IssuerMismatch`, or its pa
 error, at its position). A pinned server certificate sent with its chain is the case
 where the anchor point is 0 (owners' answer to B).
 
-**Several matching anchors** (owners' answer to D): an anchor whose key the policy or
+**Several matching anchors** (owners' answer to D; the error shown confirmed by the
+owners as question 141, answer (a), relayed by the project member who forwards the
+owners' decisions, 2026-12-11): an anchor whose key the policy or
 slopcrypto refuses, or whose key does not verify the certificate's signature, is passed
 over. If anchors verify the signature but every one of them fails its own checks
 (validity, version, key, extensions, role), the chain is refused with **the error of
@@ -336,7 +355,11 @@ exactly what `Certificate::parse` refuses: checks that belong to validation
 (algorithms, keys, validity, CA role) are left until a chain ends at that anchor, so a
 root with a refused key loads and fails only the chains that end at it. Everything
 else still refuses the whole file: a block that is not valid base64, a malformed
-boundary, another label, a private key (H). A file whose blocks are all skipped is
+boundary, another label, a private key (H). A block larger than a certificate may be is
+not decoded, but its base64 is checked in full all the same (alphabet, padding only in
+the last quartet, unused bits zero, whole quartets): before the maintainer's review of
+PR #123 (2026-12-07, P3) only its alphabet was, so bad padding or an incomplete final
+quartet in it counted as a skipped certificate and the rest of the file loaded. A file whose blocks are all skipped is
 `NoUsableCertificate` (with the first block's reason and line): the result is never an
 empty trust set. Skipped blocks count against the 1,024-block limit, so their list is
 bounded.
@@ -366,7 +389,8 @@ search beyond the server's order; RSASSA-PSS keys.
 ## 8a. The owners' answers and their consequences
 
 D-115 lists every former open question with the owners' answer of 2026-12-07: O-1 to
-O-17 from part 3, A to H from the independent review of PR #123. The table shows what
+O-17 from part 3, A to H from the independent review of PR #123; and the answers of
+2026-12-11 to questions 140, 141 and 189 (the maintainer's P2). The table shows what
 the answers mean in practice; "measured" results come from the generated cases
 (`x509-cases.rs`) or the bundle measurement in §7.
 
@@ -382,14 +406,16 @@ the answers mean in practice; "measured" results come from the generated cases
 | Server certificate without EKU from a CA | refused, `NotServerAuth` | accepted | accepted (measured) | O-1 |
 | Server certificate with EKU clientAuth only, or anyExtendedKeyUsage only | refused, `NotServerAuth` | refused, `NotServerAuth` | refused (measured) | O-1, O-3 |
 | Expired and valid copies of one root in the file, expired first | refused, `Expired` at the anchor | accepted | accepted (measured) | D |
-| Every matching root fails its own checks | refused, first one's error | refused, the first verifying one's error | refused (measured) | D |
+| Every matching root fails its own checks | refused, first one's error | refused, the first verifying one's error | refused (measured) | D, question 141 |
 | The container's Mozilla bundle as the anchor file | whole file refused | loads: 107 anchors, 6 skipped with warnings | loads | A, O-14, O-15 |
 | A root with serial number 0 (six Mozilla roots) | file refused | skipped with a warning | accepted (review) | A, O-15 |
 | A root with a GeneralizedTime before 2050 (Certum Trusted Network CA 2) | file refused | accepted | accepted (review) | O-14 |
 | A root whose self-signature pairs a P-384 key with ECDSA/SHA-256 (three Mozilla roots) | accepted | accepted | accepted (measured) | G |
 | A root with a SHA-1 self-signature (three Mozilla roots) | refused, `Sha1Signature` | accepted | accepted (measured) | O-16, G |
 | A root with a 1,024-bit RSA key, SHA-1 self-signed | refused | refused, `RsaKeyTooSmall` at the anchor | accepted at `-auth_level 0` (measured) | owners' answer 2, O-9 |
-| A malformed subjectAltName entry next to the matching name | accepted (entry skipped) | refused, `Malformed` | accepted, mostly (measured) | review P2 |
+| A malformed subjectAltName entry next to the matching name | accepted (entry skipped) | refused, `Malformed` | accepted, mostly (measured) | review P2, question 140 |
+| An email address `"john smith"@example.org` next to the matching name | refused, `Malformed` | refused, `Malformed` (by decision; the maintainer rated it a defect) | not measured | question 189 |
+| An oversized block with bad base64 padding next to a usable root | loads, block skipped | whole file refused, `BadBase64` | not measured | review P3 (2026-12-07) |
 | A CA certificate without keyUsage | refused, `MissingKeyCertSign` | unchanged | refused (measured) | E |
 | `critical` or `cA` encoded as an explicit FALSE | refused, `Malformed` | unchanged | accepted (measured) | F |
 | Issuer and subject names in different string types | refused, `UnknownIssuer` | unchanged | accepted (measured) | O-4 |
