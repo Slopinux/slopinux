@@ -1622,7 +1622,7 @@ fn state(c: &mut Checks, keys: &Keys) {
     let mut variants: Vec<(String, &str)> = vec![
         (String::new(), "empty input"),
         (text.replace("spam-repository-state", "spam-repository-stat"), "a wrong type"),
-        (edit(text, &["spec"], n("2")), "an unknown spec"),
+        (edit(text, &["spec"], n("3")), "an unknown spec"),
         (edit(text, &["floors", "timestamp", "version"], n("2")), "a floor not matching current"),
         (edit(text, &["floors", "snapshot", "issued"], n("1")), "an issued floor below current"),
         (edit(text, &["files", "targets"], s("{}")), "a malformed stored file"),

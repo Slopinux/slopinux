@@ -532,7 +532,7 @@ fn role_keys_json(keys: &RoleKeys) -> Json {
     ])
 }
 
-fn meta_ref(value: &Json, role: Role, referenced: Role) -> Result<MetaRef, Error> {
+pub(crate) fn meta_ref(value: &Json, role: Role, referenced: Role) -> Result<MetaRef, Error> {
     let members = exact(value, &["version", "length", "sha256"], role)?;
     let reference = MetaRef {
         version: integer(members, "version", role)?,
@@ -545,7 +545,7 @@ fn meta_ref(value: &Json, role: Role, referenced: Role) -> Result<MetaRef, Error
     Ok(reference)
 }
 
-fn meta_ref_json(reference: &MetaRef) -> Json {
+pub(crate) fn meta_ref_json(reference: &MetaRef) -> Json {
     object(alloc::vec![
         ("version", Json::from_u64(reference.version)),
         ("length", Json::from_u64(reference.length)),
