@@ -616,7 +616,7 @@ fn unreachable(c: &mut Checks) {
     // Owners' answer 170.b: the main address down, the mirrors are not asked
     // (for any metadata file, the root lookup included).
     for path in ["repository.json", "metadata/root/2.json"] {
-        let mut repo = HttpRepository::new("http://127.0.0.1:1/r", &strings(&["http://127.0.0.1:2/r"])).unwrap();
+        let mut repo = HttpRepository::new("http://127.0.0.1:1/r", &strings(&["http://127.0.0.1:2/r"]), None).unwrap();
         let got = repo.fetch(path, 16 * 1024);
         let failure = repo.failure().unwrap_or("");
         c.check(

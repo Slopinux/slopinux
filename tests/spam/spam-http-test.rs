@@ -289,7 +289,7 @@ fn repo_batch(options: &Options, specs: &[Spec], observer: &mut dyn FnMut(Event<
     spam::repo_http::set_limits(options.limits);
     let requests: Vec<Request> =
         specs.iter().map(|s| Request { urls: s.urls.clone(), content: s.content }).collect();
-    match spam::repo_http::download_all(&requests, options.concurrency, observer) {
+    match spam::repo_http::download_all(&requests, options.concurrency, options.anchors.clone(), observer) {
         Ok(results) => {
             for (i, result) in results.iter().enumerate() {
                 let _ = match result {

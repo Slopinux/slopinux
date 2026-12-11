@@ -393,6 +393,7 @@ fn run_case(rng: &mut Rng, case: &Case, listener: &Fd, port: u16, sink: i32, res
         max_size: max.max(1),
         expect: expect.filter(|_| !case.body.is_empty()),
         anchors: Some(anchors.clone()),
+        deadline: None,
     };
     let start = Transfer::start(fetch, limits, resolver, clock(offset)?);
     let mut transfer = match start {
@@ -529,7 +530,7 @@ fn ready_after_connect_limit(listener: &Fd, port: u16, sink: i32, resolver: &mut
     let url = Url::parse(&format!("https://test.example:{}/f", port)).map_err(|e| format!("url: {}", e))?;
     let limits = Limits { connect_ms: 2_000, idle_ms: 20_000, total_ms: 60_000 };
     let start = net::now_ms().map_err(|e| format!("clock: errno {}", e))?;
-    let fetch = Fetch { url, sink, written: 0, max_size: 1 << 20, expect: None, anchors: Some(anchors.clone()) };
+    let fetch = Fetch { url, sink, written: 0, max_size: 1 << 20, expect: None, anchors: Some(anchors.clone()), deadline: None };
     let mut transfer = Transfer::start(fetch, limits, resolver, start)
         .map_err(|e| format!("ready after the connect limit: start: {}", describe(&e)))?;
     let mut conn = None;
