@@ -25,7 +25,8 @@ commands: install FILE.slpkg|NAME[@VERSION], remove NAME[@VERSION], list [NAME],
 Versions: versions NAME, current NAME, use NAME@VERSION, pin NAME[@VERSION], unpin NAME.
 Profiles: profile list, profile create NAME, profile remove NAME [--yes].
 Repositories (per scope, in the order added; the first that has a name wins):
-          repo add NAME DIRECTORY --root-sha256 HEX, repo list, repo remove NAME,
+          repo add NAME DIRECTORY|http://URL --root-sha256 HEX [--mirror http://URL ...],
+          repo list, repo remove NAME, repo set-mirrors NAME [--mirror http://URL ...],
           repo update [NAME] (also: update [NAME]), search TEXT; info NAME shows a
           repository's entry for a package that is not installed. install NAME
           (without --with) takes NAME and its dependencies from the repositories.
@@ -71,6 +72,8 @@ struct Options {
     /// The second operand of `repo add NAME DIRECTORY`.
     extra: Option<String>,
     root_sha256: Option<String>,
+    /// `repo add … --mirror URL` (repeatable, in order; D-118).
+    mirrors: Vec<String>,
     /// `repo remove --forget NAME`.
     forget: bool,
 }
@@ -94,6 +97,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         optional: false,
         extra: None,
         root_sha256: None,
+        mirrors: Vec::new(),
         forget: false,
     };
     let mut positional = false;
@@ -108,7 +112,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         }
         if !positional && text.starts_with('-') {
             match text {
-                "--root" | "--key" | "--profile" | "--with" | "--root-sha256" => {
+                "--root" | "--key" | "--profile" | "--with" | "--root-sha256" | "--mirror" => {
                     let value = args
                         .next()
                         .ok_or_else(|| format!("{} requires a value", text))?;
@@ -122,6 +126,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                     }
                     match text {
                         "--with" => o.candidates.push(value.to_string()),
+                        "--mirror" => o.mirrors.push(value.to_string()),
                         "--root" => {
                             if o.root.replace(value.to_string()).is_some() {
                                 return Err("duplicate --root".to_string());
@@ -197,11 +202,11 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         "search" => Some(true),
         "repo" => match o.sub.as_deref() {
             Some("list") => Some(false),
-            Some("add" | "remove") => Some(true),
+            Some("add" | "remove" | "set-mirrors") => Some(true),
             Some("update") => None,
             _ => {
                 return Err(
-                    "repo needs list, add NAME DIRECTORY --root-sha256 HEX, remove NAME or update [NAME]"
+                    "repo needs list, add NAME URL --root-sha256 HEX, remove NAME, set-mirrors NAME [--mirror URL ...] or update [NAME]"
                         .to_string(),
                 )
             }
@@ -266,6 +271,27 @@ fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
     if o.root_sha256.is_some() && !add {
         return Err("--root-sha256 is only valid for repo add".to_string());
     }
+    let set_mirrors = o.command == "repo" && o.sub.as_deref() == Some("set-mirrors");
+    if !o.mirrors.is_empty() && !add && !set_mirrors {
+        return Err("--mirror is only valid for repo add and repo set-mirrors".to_string());
+    }
+    if set_mirrors {
+        // The repository URL is known only from the list: here each mirror's own
+        // rules and duplicates among them; the rest when the command runs.
+        let mut seen: Vec<String> = Vec::new();
+        for m in &o.mirrors {
+            let m = repo_config::mirror(m).map_err(|r| match r {
+                repo_config::Refused::Unavailable(m) | repo_config::Refused::Invalid(m) => m.to_string(),
+            })?;
+            if seen.contains(&m) {
+                return Err("a mirror is given twice".to_string());
+            }
+            seen.push(m);
+        }
+        if seen.len() > repo_config::MAX_MIRRORS {
+            return Err("at most 8 mirrors per repository".to_string());
+        }
+    }
     if o.forget && !(o.command == "repo" && o.sub.as_deref() == Some("remove")) {
         return Err("--forget is only valid for repo remove NAME".to_string());
     }
@@ -290,10 +316,12 @@ fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
         }
     }
     if add {
-        let url = o.extra.as_deref().ok_or("repo add needs NAME DIRECTORY --root-sha256 HEX")?;
-        repo_config::location(url).map_err(|r| match r {
+        let url = o.extra.as_deref().ok_or("repo add needs NAME URL --root-sha256 HEX")?;
+        let refused = |r| match r {
             repo_config::Refused::Unavailable(m) | repo_config::Refused::Invalid(m) => m.to_string(),
-        })?;
+        };
+        let url = repo_config::location(url).map_err(refused)?;
+        repo_config::mirrors(&url, &o.mirrors).map_err(refused)?;
         let hex = o.root_sha256.as_deref().ok_or(
             "repo add requires --root-sha256 HEX: the SHA-256 of a root metadata file obtained from a trusted place",
         )?;
@@ -510,14 +538,17 @@ fn repositories(o: &Options, target: &Target, hook: Hook) -> Result<()> {
         ("repo", Some("add")) => {
             let url = o.extra.as_deref().unwrap_or("");
             let url = repo_config::location(url).map_err(|_| Error::Invalid("repository URL"))?;
+            let mirrors =
+                repo_config::mirrors(&url, &o.mirrors).map_err(|_| Error::Invalid("repository mirror"))?;
             let digest = o
                 .root_sha256
                 .as_deref()
                 .and_then(repo_config::digest)
                 .ok_or(Error::Invalid("--root-sha256"))?;
-            (repo_cli::add(target, argument.unwrap_or(""), &url, &digest, hook)?, None)
+            (repo_cli::add(target, argument.unwrap_or(""), &url, &mirrors, &digest, hook)?, None)
         }
         ("repo", Some("remove")) => (repo_cli::remove(target, argument.unwrap_or(""), o.forget, hook)?, None),
+        ("repo", Some("set-mirrors")) => (repo_cli::set_mirrors(target, argument.unwrap_or(""), &o.mirrors, hook)?, None),
         _ => repo_cli::update(target, argument, hook)?,
     };
     output(o, answer.0, &answer.1)?;
@@ -549,7 +580,18 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             Request::Package(Spec::parse(argument)?)
         };
         let mut planned =
-            Prepared::prepare(&target, &request, &o.candidates, key.as_ref(), o.optional, o.dry)?;
+            Prepared::prepare(
+                &target,
+                &request,
+                &o.candidates,
+                key.as_ref(),
+                o.optional,
+                o.dry,
+                crate::repo_install::Downloads {
+                    progress: if o.json { None } else { crate::progress::stderr_terminal() },
+                    hook,
+                },
+            )?;
         let changed = planned.changed();
         let old = planned
             .store

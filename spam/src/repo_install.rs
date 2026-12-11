@@ -10,12 +10,18 @@
 //! fetched, and each is installed only after `repository::check_package`.
 use crate::{
     cache::{Archive, Cache, Lookup},
+    download::{Content, Event},
     fs::{Error, Result},
+    package,
+    progress::{self, Progress},
     repo_config::{self, Entry},
-    repo_metadata::{Location, Target},
+    repo_http::{self, Request},
+    repo_metadata::{Error as MetaError, Target},
+    repo_transport::{archive_source, ArchiveSource},
     repos::{self, Loaded},
     repository::{self, FetchError, LocalDirectory, Selection, Source, Transport},
     resolver::{Package, Requirement, MAX_CANDIDATES},
+    store::Hook,
     version::Version,
 };
 use alloc::{
@@ -186,32 +192,187 @@ pub fn stopped(stop: Stop, loaded: &Loaded) -> Error {
     }
 }
 
-/// Fetch the archive of `target` from repository `entry`: from the cache when
-/// it holds a file with the signed SHA-256 (re-verified), otherwise read from
-/// the repository directory and checked (D-091 decision 2). Returns the
-/// verified archive and whether it came from the cache.
-pub fn fetch(entry: &Entry, cache: &Cache, target: &Target, commit: bool) -> Result<(Archive, bool)> {
-    match cache.get(target)? {
-        Lookup::Hit(archive) => return Ok((archive, true)),
-        Lookup::Miss => {}
-        // Owners' answer of 2026-12-07: deleted (by an install that will
-        // commit, under the scope lock) and fetched again; a dry run leaves it.
-        Lookup::Stale(_) if commit => cache.discard(target)?,
-        Lookup::Stale(_) => {}
+/// How an install downloads archives: its checkpoint hook, and the terminal
+/// width when progress is drawn on standard error (None: no progress).
+#[derive(Clone, Copy)]
+pub struct Downloads {
+    pub progress: Option<usize>,
+    pub hook: Hook,
+}
+
+/// The archives of one install: `wanted[i]` is (the repository's position in
+/// `entries`, its targets entry). Each comes from the cache when it holds a file
+/// with the signed SHA-256 (verified again), else from a local repository
+/// directory (bounded by the signed length, no-follow), else over HTTP: all HTTP
+/// archives of the install in one run of the download library, at most
+/// `repo_http::CONCURRENCY` at a time, each with its signed length and SHA-256,
+/// into in-memory files (D-118). Every archive is accepted only after
+/// `repository::check_package` (D-091 decision 2). Returns, in order, each
+/// verified archive and whether it came from the cache. One failure fails the
+/// whole install (the downloads already running finish first).
+///
+/// Checkpoints (D-118): `download-started` when an archive's first attempt
+/// starts and `download-finished` when its download ends, success or not. The
+/// signed lengths together must not exceed 128 MiB (checked before anything is
+/// read). Progress is drawn as `options` says. `commit`: the install will commit
+/// (a cached archive that fails its check is then deleted and fetched again).
+pub fn fetch_all(
+    entries: &[Entry],
+    cache: &Cache,
+    wanted: &[(usize, &Target)],
+    options: Downloads,
+    commit: bool,
+) -> Result<Vec<(Archive, bool)>> {
+    let Downloads { progress, hook } = options;
+    let mut total: u64 = 0;
+    for (_, target) in wanted {
+        total = total.checked_add(target.length).ok_or(Error::Invalid("candidate size overflow"))?;
     }
-    let identity = format!("{}@{}", target.name, target.version);
-    let path = match target.location() {
-        Location::Path(path) => path,
-        Location::Url(_) => {
-            return Err(repos::error(
-                "unsupported",
-                format!(
-                    "{} in repository {} is located at a URL; HTTP downloads arrive with Stage 8 work item 10",
-                    identity, entry.name
-                ),
-            ))
+    if total > package::MAX_PACKAGE as u64 {
+        return Err(Error::Invalid("repository archives of one install exceed 128 MiB"));
+    }
+    let mut slots: Vec<Option<(Archive, bool)>> = wanted.iter().map(|_| None).collect();
+    let mut requests: Vec<Request> = Vec::new();
+    let mut pending: Vec<usize> = Vec::new();
+    for (i, (position, target)) in wanted.iter().enumerate() {
+        let entry = entries.get(*position).ok_or(Error::Invalid("repository position"))?;
+        match cache.get(target)? {
+            Lookup::Hit(archive) => {
+                slots[i] = Some((archive, true));
+                continue;
+            }
+            Lookup::Miss => {}
+            // Owners' answer of 2026-12-07 (#124): deleted by an install that will
+            // commit (under the scope lock) and fetched again, like any archive not
+            // in the cache: over HTTP under the same scheduling and per-file limit;
+            // a dry run leaves it and reads the repository's copy.
+            Lookup::Stale(_) if commit => cache.discard(target)?,
+            Lookup::Stale(_) => {}
+        }
+        match archive_source(entry, target) {
+            ArchiveSource::Local(path) => slots[i] = Some((read_local(entry, path, target)?, false)),
+            ArchiveSource::Http(urls) => {
+                requests.push(Request {
+                    urls,
+                    content: Content::Known { size: target.length, sha256: target.sha256 },
+                });
+                pending.push(i);
+            }
+            ArchiveSource::Unsupported(why) => {
+                return Err(repos::error(
+                    "unsupported",
+                    format!("{} in repository {}: {}", identity(target), entry.name, why),
+                ))
+            }
+        }
+    }
+    if !requests.is_empty() {
+        let labels: Vec<String> = pending.iter().map(|&i| identity(wanted[i].1)).collect();
+        let mut results = download(&requests, &labels, progress, hook)?;
+        // After the first failure the other downloads were stopped or never
+        // started (D-118 O): report the archive that failed, not one stopped.
+        let stopped = |r: &repo_http::Fetched| matches!(r, Err((FetchError::Io(repo_http::STOPPED), _)));
+        if let Some(at) = results.iter().position(|r| r.is_err() && !stopped(r)) {
+            results.swap(0, at);
+            pending.swap(0, at);
+        }
+        for (k, result) in results.into_iter().enumerate() {
+            let i = pending[k];
+            let (position, target) = wanted[i];
+            let entry = entries.get(position).ok_or(Error::Invalid("repository position"))?;
+            let bytes = match result {
+                Ok(got) => got.bytes,
+                Err((FetchError::TooLarge, _)) => return Err(untrusted(entry, &identity(target), MetaError::PackageLength)),
+                Err((FetchError::Mismatch, why)) => {
+                    return Err(repos::error(
+                        "untrusted",
+                        format!(
+                            "{} from repository {} is refused: the archive's length or SHA-256 differs from the signed metadata (servers tried: {}); nothing was installed",
+                            identity(target),
+                            entry.name,
+                            why
+                        ),
+                    ))
+                }
+                Err((e, why)) => {
+                    return Err(repos::error(
+                        "fetch",
+                        format!(
+                            "downloading the archive of {} from repository {} failed: {} ({}); nothing was installed",
+                            identity(target),
+                            entry.name,
+                            why,
+                            repo_config::describe(MetaError::PackageTransport(e))
+                        ),
+                    ))
+                }
+            };
+            let (package, key) =
+                repository::check_package(target, &bytes).map_err(|e| untrusted(entry, &identity(target), e))?;
+            slots[i] = Some((Archive { bytes, package, key }, false));
+        }
+    }
+    slots
+        .into_iter()
+        .map(|s| s.ok_or(Error::Invalid("archive not fetched")))
+        .collect()
+}
+
+fn identity(target: &Target) -> String {
+    format!("{}@{}", target.name, target.version)
+}
+
+/// Download the HTTP archives of an install, reporting the checkpoints and,
+/// with `progress`, drawing progress on standard error.
+fn download(
+    requests: &[Request],
+    labels: &[String],
+    progress: Option<usize>,
+    hook: Hook,
+) -> Result<Vec<repo_http::Fetched>> {
+    let sizes: Vec<u64> = requests.iter().map(|r| r.content.max_size()).collect();
+    let mut render = progress.map(|width| Progress::new(labels, &sizes, width));
+    let mut started = alloc::vec![false; requests.len()];
+    let mut stopped: Option<Error> = None;
+    let mut observer = |event: Event<'_>| {
+        if let Some(r) = render.as_mut() {
+            progress::write_stderr(&r.event(&event));
+        }
+        let label = match event {
+            Event::Attempt { job, .. } if !started.get(job).copied().unwrap_or(true) => {
+                started[job] = true;
+                Some("download-started")
+            }
+            Event::Finished { .. } => Some("download-finished"),
+            _ => None,
+        };
+        if let (Some(label), None) = (label, &stopped) {
+            if let Err(e) = hook(label) {
+                stopped = Some(e);
+            }
         }
     };
+    let results = repo_http::download_all(requests, repo_http::concurrency(), &mut observer);
+    if let Some(r) = render.as_mut() {
+        progress::write_stderr(&r.finish());
+    }
+    if let Some(e) = stopped {
+        return Err(e);
+    }
+    results.map_err(|e| {
+        repos::error(
+            "fetch",
+            format!(
+                "downloading archives failed: {}; nothing was installed",
+                repo_config::describe(MetaError::PackageTransport(e))
+            ),
+        )
+    })
+}
+
+/// Read an archive from a local-directory repository (D-114).
+fn read_local(entry: &Entry, path: &str, target: &Target) -> Result<Archive> {
+    let identity = identity(target);
     let fetch_failed = |e: FetchError| {
         repos::error(
             "fetch",
@@ -221,7 +382,7 @@ pub fn fetch(entry: &Entry, cache: &Cache, target: &Target, commit: bool) -> Res
                 entry.name,
                 entry.url,
                 path,
-                repo_config::describe(crate::repo_metadata::Error::PackageTransport(e))
+                repo_config::describe(MetaError::PackageTransport(e))
             ),
         )
     };
@@ -229,17 +390,14 @@ pub fn fetch(entry: &Entry, cache: &Cache, target: &Target, commit: bool) -> Res
     let max = usize::try_from(target.length).map_err(|_| Error::Invalid("archive length"))?;
     let bytes = match transport.fetch(path, max) {
         Ok(bytes) => bytes,
-        Err(FetchError::TooLarge) => {
-            return Err(untrusted(entry, &identity, crate::repo_metadata::Error::PackageLength))
-        }
+        Err(FetchError::TooLarge) => return Err(untrusted(entry, &identity, MetaError::PackageLength)),
         Err(e) => return Err(fetch_failed(e)),
     };
-    let (package, key) =
-        repository::check_package(target, &bytes).map_err(|e| untrusted(entry, &identity, e))?;
-    Ok((Archive { bytes, package, key }, false))
+    let (package, key) = repository::check_package(target, &bytes).map_err(|e| untrusted(entry, &identity, e))?;
+    Ok(Archive { bytes, package, key })
 }
 
-fn untrusted(entry: &Entry, identity: &str, e: crate::repo_metadata::Error) -> Error {
+fn untrusted(entry: &Entry, identity: &str, e: MetaError) -> Error {
     repos::error(
         "untrusted",
         format!(

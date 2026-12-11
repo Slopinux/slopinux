@@ -55,6 +55,8 @@ mod repo_config_cases;
 mod publish_fixture;
 #[path = "publish-cases.rs"]
 mod publish_cases;
+#[path = "http-repo-cases.rs"]
+mod http_repo_cases;
 
 struct Checks {
     run: u32,
@@ -84,6 +86,7 @@ fn spam_unit(_args: sloplibc::args::Args) -> i32 {
     repo_cases::run(&mut c);
     repo_config_cases::run(&mut c);
     publish_cases::run(&mut c);
+    http_repo_cases::run(&mut c);
     json_cases(&mut c);
     toml_cases(&mut c);
     version_cases(&mut c);

@@ -19,7 +19,7 @@ use spam::{
     repo_metadata::{Document, Error, Header, Role, Target, Targets},
     repo_trust,
     repos::Repos,
-    repository::{FetchError, LocalDirectory, Source},
+    repository::{FetchError, LocalDirectory, Net, Source},
     resolver::Package,
     version::Version,
 };
@@ -37,10 +37,13 @@ fn locations(c: &mut Checks) {
     c.check(repo_config::location("/srv/repo") == Ok("/srv/repo".to_string()), "repo list: an absolute directory is accepted");
     c.check(repo_config::location("//srv//repo/") == Ok("/srv/repo".to_string()), "repo list: a directory is normalised");
     c.check(repo_config::location("/") == Ok("/".to_string()), "repo list: the root directory is a path");
-    for (url, what) in [
-        ("http://example.org/repo", "http://"),
-        ("https://example.org/repo", "https://"),
-    ] {
+    // Stage 8 #10 part 2 (D-118): http:// is accepted now; https:// is still
+    // refused as not available yet (HTTPS, #13).
+    c.check(
+        repo_config::location("http://example.org/repo") == Ok("http://example.org/repo".to_string()),
+        "repo list: http:// is accepted (D-118)",
+    );
+    for (url, what) in [("https://example.org/repo", "https://"), ("HTTPS://example.org/repo", "HTTPS://")] {
         c.check(
             matches!(repo_config::location(url), Err(Refused::Unavailable(m)) if m.contains("not available yet")),
             &format!("repo list: {} is refused as not available yet, not taken as a path", what),
@@ -85,7 +88,25 @@ fn digests(c: &mut Checks) {
 /// Every error an update can return, and the other codes.
 fn every_error() -> Vec<Error> {
     let roles = [Role::Root, Role::Timestamp, Role::Snapshot, Role::Targets];
-    let fetches = [FetchError::NotFound, FetchError::TooLarge, FetchError::Refused, FetchError::Io(5), FetchError::Io(4095)];
+    let fetches = [
+        FetchError::NotFound,
+        FetchError::TooLarge,
+        FetchError::Refused,
+        FetchError::Io(5),
+        FetchError::Io(4095),
+        // D-118: HTTP transports.
+        FetchError::Mismatch,
+        FetchError::Network(Net::Resolve),
+        FetchError::Network(Net::Connect),
+        FetchError::Network(Net::Connection),
+        FetchError::Network(Net::Timeout),
+        FetchError::Network(Net::Status(404)),
+        FetchError::Network(Net::Status(100)),
+        FetchError::Network(Net::Status(999)),
+        FetchError::Network(Net::Protocol),
+        FetchError::Network(Net::Redirect),
+        FetchError::Network(Net::Https),
+    ];
     let mut all = vec![
         Error::TargetKind,
         Error::RootRotation,
@@ -136,7 +157,7 @@ fn codes(c: &mut Checks) {
         repo_config::parse_code(&repo_config::code(Error::Package(package::Error::Signature))).is_none(),
         "repo list: the detail-less package code is not a stored result",
     );
-    for bad in ["", "ok", "expired", "expired:", "expired:root:x", "expired:Root", "transport:root", "transport:root:io-", "transport:root:io-0", "transport:root:io-05", "transport:root:io-99999", "transport:nothing:refused", "signature:package", "nonsense"] {
+    for bad in ["", "ok", "expired", "expired:", "expired:root:x", "expired:Root", "transport:root", "transport:root:io-", "transport:root:io-0", "transport:root:io-05", "transport:root:io-99999", "transport:nothing:refused", "signature:package", "nonsense", "transport:root:net-status-", "transport:root:net-status-0404", "transport:root:net-status-099", "transport:root:net-status-1000", "transport:root:net-status-40x", "transport:root:net-bogus", "transport:root:Mismatch", "package-transport:net-"] {
         c.check(repo_config::parse_code(bad).is_none(), &format!("repo list: result code {:?} is refused", bad));
     }
 }
@@ -145,6 +166,7 @@ fn entry(name: &str, state: u8) -> Entry {
     Entry {
         name: name.to_string(),
         url: format!("/srv/{}", name),
+        mirrors: Vec::new(),
         root_sha256: [state; 32],
         state: format!("s-{:032x}", state),
         state_sha256: [state ^ 0x5a; 32],
@@ -180,7 +202,11 @@ fn lists(c: &mut Checks) {
     c.check(List::parse(b"{\"format\":1,\"repositories\":[]}\n") == Ok(List::default()), "repo list: a format 1 list still reads");
     c.check(List::parse(b"{\"format\":2,\"repositories\":[]}\n").is_err(), "repo list: format 2 requires retained");
     c.check(List::parse(b"{\"format\":1,\"repositories\":[],\"retained\":[]}\n").is_err(), "repo list: format 1 has no retained");
-    c.check(List::parse(b"{\"format\":3,\"repositories\":[],\"retained\":[]}\n").is_err(), "repo list: an unknown format is refused");
+    c.check(List::parse(b"{\"format\":4,\"repositories\":[],\"retained\":[]}\n").is_err(), "repo list: an unknown format is refused");
+    c.check(
+        List::parse(b"{\"format\":3,\"repositories\":[],\"retained\":[]}\n") == Err("unsupported repository list format"),
+        "repo list: there is no format 3 (owners' answer 175.b): refused like any unknown number",
+    );
     let gone = |name: &str, root: u8, state: u8| Retained {
         name: name.to_string(),
         root_sha256: [root; 32],
@@ -227,7 +253,6 @@ fn lists(c: &mut Checks) {
         ("name", Some(Json::from_u64(1))),
         ("name", None),
         ("url", Some(s("relative/dir"))),
-        ("url", Some(s("http://example.org/r"))),
         ("url", Some(s("/srv//main"))),
         ("url", Some(s("/srv/main/"))),
         ("url", None),
@@ -261,8 +286,26 @@ fn lists(c: &mut Checks) {
         });
         c.check(List::parse(&text).is_err(), &what);
     }
+    // An http:// URL in a list written without mirrors and ca (#124's format 2)
+    // is refused: that version wrote local directories only (175.b).
+    let older_http = edited(&list, |v| {
+        if let Json::Object(top) = v {
+            if let Some(Json::Array(items)) = top.get_mut("repositories") {
+                for item in items.iter_mut() {
+                    if let Json::Object(e) = item {
+                        e.remove("mirrors");
+                        e.remove("ca");
+                    }
+                }
+            }
+        }
+        first(v).insert("url".to_string(), s("http://example.org/r"));
+    });
+    c.check(List::parse(&older_http).is_err(), "repo list: an http:// URL in an entry without mirrors and ca is refused");
     for (what, text) in [
-        ("format 2", br#"{"format":2,"repositories":[]}"#.to_vec()),
+        // Format 2 (retained states, #124) and 3 (HTTP repositories, D-118) exist;
+        // 4 does not.
+        ("format 4", br#"{"format":4,"repositories":[],"retained":[]}"#.to_vec()),
         ("a string format", br#"{"format":"1","repositories":[]}"#.to_vec()),
         ("a missing format", br#"{"repositories":[]}"#.to_vec()),
         ("an unknown top-level field", br#"{"format":1,"repositories":[],"x":1}"#.to_vec()),

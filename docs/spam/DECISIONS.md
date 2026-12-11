@@ -1942,3 +1942,413 @@ decision file; the rules and the index of all decisions are in
   as the message says (implemented, recommended: consistent with answer 13, giving
   up stays manual); the alternative is that SPAM removes them itself, which would
   be a give-up command the owners have not asked for.
+
+## D-118 — HTTP repositories in the `spam` commands: transport, mirrors, progress
+
+- **Date:** 2026-12-07. **Status:** implemented on `stage8-10b-http-repos` (Stage 8
+  #10 part 2), stacked on `stage8-9c-repo-publish` (PR #126, D-116) and containing
+  `stage8-10a-http-client` (PR #111, D-092) until that is merged. The owner answered
+  two questions of this item on 2026-12-07 (decisions 4 and 5, relayed by the
+  project member who forwards the owner's decisions) and the open questions A–O
+  later the same day (decisions 7–17, relayed the same way), after the independent
+  review of PR #129. The owners answered the questions of this record's open list
+  in their batch 7 on 2026-12-11 (questions 167–176, 188, 191 and 192; decisions
+  14–19, relayed by the project member who forwards the owners' decisions, 2026-12-11). Where an
+  answer leaves a gap, the strictest reading the text supports is built and marked
+  "the agent's choice, awaiting the owners" (list at the end). Validation is
+  recorded in STATUS.md.
+- **Problem:** the HTTP/1.1 download library (D-092) and the repository commands
+  (D-114, D-116) existed separately; `repo add` refused `http://` URLs and an
+  install refused archives at a URL. Stage 8 work item 10 and acceptance criterion 7
+  ("installs … from an HTTP repository served by the test host") need HTTP
+  repositories in the commands, without weakening any trust rule.
+- **Binding decisions (from D-092, D-091 and D-114):** up to 5 redirects to any host
+  and port; a redirect to `https://` fails that server until HTTPS exists; servers
+  tried in order, a cut transfer resumed on the next one from the bytes received; the
+  library is given the expected size and SHA-256 where known and a mismatch fails
+  that server, the next starting from zero; per-attempt time limits only;
+  close-delimited bodies accepted; synchronous name lookup; one process with
+  non-blocking I/O. Repository rules do not change with the transport: first trust
+  by name plus `--root-sha256`; refresh only by `repo update`/`update`; `install`
+  uses the last trusted metadata and fails when it has expired; a package is
+  installed only if its size and SHA-256 match signed targets metadata and its own
+  signature verifies with a publisher key named there; the first repository that
+  has a name wins, with the availability rules; scopes have only their own
+  repositories; the cache keeps verified archives.
+- **Owner decisions:**
+  1. (D-092) Default number of parallel downloads: **5**.
+  2. (D-114 decision 10, kept) `https://` is refused with a message, now naming the
+     HTTPS work item.
+  3. (D-092) Trust never comes from the transport.
+  4. **Mirrors (2026-12-07):** `spam repo add NAME URL --mirror URL` (repeatable),
+     stored with the repository.
+  5. **Download progress (2026-12-07):** one updating line per download on a
+     terminal; nothing when output is not a terminal; `--json` unaffected.
+  6. (2026-12-07, for the HTTPS integration, not implemented here) `spam repo add
+     NAME URL --ca FILE` stores a CA file for that repository.
+  7. **Changing mirrors (A, 2026-12-07):** a command changes the mirrors and keeps
+     the state: `spam repo set-mirrors NAME [--mirror URL …]` (spelling to be
+     confirmed: 167.a confirmed it on 2026-12-11).
+  8. **A stale copy (E):** the next server is tried (table below).
+  9. **The next root (F):** a not-found from the main URL is final; the mirrors are
+     not asked.
+  10. **An overall limit (review question):** one limit per file across all its
+      servers (derivation below).
+  11. **Archives named by a full URL in an HTTP repository's metadata (M):**
+      refused; archives come only from the repository's own servers. What is
+      refused was narrowed by decision 16: only that package, not the update.
+  12. **Answered "as built" (each pinned by a named test, `as-built:NAME` in
+      `spam-http-repo-servers.py` unless another place is given):** the scope lock
+      is held for the whole command (`lock`); the progress display as built
+      (`progress()` in the host suite); `install --dry-run` downloads the archives
+      to check them (`dry-run-downloads`); a redirect into a loopback or private
+      address is followed like any other (`redirect-to-private`).
+  13. **Kept (B, C, D, G, H, I, J, K, N, O and two review questions):** mirrors of
+      an `http://` repository are `http://` only (`basics()`); duplicate mirrors
+      are refused (`basics()`, unit `mirror_rules`); `spam update` contacts
+      repositories one after another (`sequential-update`); an interrupted
+      download is not kept (`misbehaviour()`: the whole test directory unchanged);
+      redirects are not remembered (`redirects-not-remembered`); proxy variables
+      are ignored (`proxies-ignored`); numeric addresses are accepted
+      (`basics()`, unit `urls`; number-like names such as `2130706433` are DNS
+      names, `spam-http-test`); no progress for metadata
+      (`no-metadata-progress`); a file without a known SHA-256 is never resumed
+      across servers (`splice()`); after a failed archive no further download
+      starts (`stop_after_failure()`).
+  14. **Confirmed as built (batch 7, 2026-12-11, relayed by the project member who forwards the owners' decisions, 2026-12-11):** 167.a the command is
+      `spam repo set-mirrors NAME [--mirror URL …]`; 168.a the main URL cannot be
+      changed (remove and add again; the state is kept); 169.a the per-file limit of
+      3,960 s with 8 mirrors, no option; 172.a in a later pass the first server's
+      404 for the next root ends the search for that pass; 173.a an authentic copy
+      equal to the trusted release is "no change" and no further server is asked;
+      176.a a repository added again gets only the mirrors given to the new `repo
+      add`; 188.a each root version file has its own limit; 191.a the per-file limit
+      covers the download, not the SHA-256 computed after the last byte.
+  15. **The main address down (170.b, 2026-12-11):** "The update fails whenever the
+      main address is down, so mirrors help only while the main address works." What
+      "down" covers and how far the rule reaches are the agent's choice (below,
+      "The main address down").
+  16. **A full archive URL (171.b, 2026-12-11):** only that one package is
+      unavailable; the update of the repository no longer fails as a whole. What the
+      user sees is the agent's choice (below, "Archives").
+  17. **One list format (175.b, 2026-12-11):** the format numbers 2 and 3 are merged
+      into one format before release. The reading built is the manager's, recorded
+      as the agent's choice (below, "List format").
+  18. **Name lookups (192.b, 2026-12-11):** every lookup is cut short at the earliest
+      time limit of any running download, so that no file runs over because of a
+      lookup (below, "Time limits").
+  19. **Per-attempt limits as settings (174.b, 2026-12-11):** the per-attempt limits
+      (connect, silence, total) are to become settings the user can change. The
+      mechanism is not decided (configuration files are Stage 8 item 12, not
+      started), so this is **not built**: the limits stay fixed until the owners
+      choose the mechanism (STATUS.md lists it as unfinished).
+- **Choices (agent engineering within the decisions; reference in docs/spam/README.md "HTTP
+  repositories"):**
+  - **One selection point.** `repo_transport.rs` alone turns a stored URL into a
+    transport (`RepoTransport::open`: local directory or `repo_http::HttpRepository`)
+    and a targets entry into an archive source (`archive_source`). Why: the HTTPS
+    integration changes these two functions, `repo_config::location`/`is_http` and
+    the list format's `is_http` tests (`List::parse`/`encode`); this round changed
+    none of their signatures (`archive_source` now refuses every full URL).
+  - **URL rules.** The library's URL rules (D-092: DNS name, dotted IPv4 or bracketed
+    IPv6, optional port, no user information) plus: no query or fragment (they could
+    not be combined with file paths below the URL), no `.`, `..` or empty segments
+    (as for directories, in every spelling: `%2e`, `%2E.` are refused too), no
+    %-escape of a letter, digit or `-._~` (RFC 3986 §2.3: equal to the plain
+    character; refused rather than decoded), other escapes in upper case, IPv6 in
+    its RFC 5952 form, no IPv4-mapped IPv6 address (`::ffff:a.b.c.d` in any
+    spelling) and no zone id. Stored as the library writes it (scheme and host lower
+    case, port 80 omitted), without a trailing slash except the root path
+    (`http://host/`). Why: one stored form per location, so duplicates are found and
+    `repo list` is stable (review of PR #129, item 5). Number-like host names
+    (`0x7f.1`, `2130706433`, `127.000.000.001`) are DNS names, never addresses.
+  - **Metadata over HTTP.** The TUF client workflow of D-091 is unchanged; each file
+    is one download with a fixed bound before any byte is parsed:
+    `metadata/root/N.json` at most 64 KiB and `repository.json` at most 16 KiB (their
+    length is unknown: `Content::Bounded`), `metadata/snapshot/V.json` and
+    `metadata/targets/V.json` with exactly the length and SHA-256 their signed listing
+    gives (`Content::Known`, through the new `Transport::fetch_listed`; the local
+    transport's default reads at most that length). Why: with the expected content
+    the library fails a server that serves a wrong file and tries the next mirror; a
+    wrong file on every server is `FetchError::Mismatch`, which the workflow reports
+    exactly as a wrong file read locally (`binding:ROLE`). Files are fetched one at a
+    time, never in parallel: each is read only after the file that lists it.
+  - **"Missing".** A file is missing (`NotFound`, which ends the root walk or gives
+    `missing:ROLE`) when a server asked for it answered 404 or 410 and no server
+    delivered it; otherwise the last attempt's failure decides. Why: a reachable
+    server saying a file does not exist is an answer; trust does not depend on it.
+  - **The next root (decision 9).** An update asks for `metadata/root/N+1.json`
+    from the first server of the pass only (the main URL in the first pass; see
+    "passes" below). A 404 or 410 from it is final: the walk ends at N and no
+    mirror is asked (in a later pass too: 172.a). When the main URL is down the
+    update fails (decision 15, next item). Any other failure of the pass's first
+    server (an oversized answer from the main URL; any failure of a mirror that
+    starts a later pass) asks the other servers in order; among them the first
+    copy wins, and when all fail one 404/410 among them makes the result "not
+    found".
+  - **The main address down (decision 15; the agent's choice, awaiting the
+    owners).** The strictest reading the answer supports: the main URL is *down*
+    when its attempt at a file ends in anything that is no answer about the file:
+    no connection, a name that does not resolve, a time limit (its own or the
+    file's), an HTTP status other than 404/410, a broken, truncated or malformed
+    answer, a redirect failure, a redirect to `https://`, or a local failure. A
+    404/410 and a copy that is wrong (`Mismatch`) or too large (`TooLarge`) are
+    answers: the main URL works, and the mirrors are asked as before. The rule
+    covers every metadata file of `repo add` (the pinned root included) and of
+    `repo update`/`update`, in every pass that asks the main URL (the first pass;
+    later passes start after a server whose copy failed a check, so the main URL
+    has answered by then). It does not cover archives at install: with the main
+    URL down they still come from the mirrors (the answer speaks of the update;
+    archives are checked against the signed targets). The update fails with the
+    main URL's own reason (`transport:ROLE:…` or `io`), and the message adds
+    "mirrors are not asked while the main address is down". Code:
+    `repo_http::down` and `HttpRepository::get`; tests `main_down()` in
+    `spam-http-repo-servers.py`, the unit check "the main address down" and the
+    fuzz model (`tests/spam/http-repo-fuzz.rs`, which states the rule on its own).
+  - **The pinned root at `repo add` (maintainer's finding, review of PR #129).**
+    Bootstrap asks every server in turn for each root version until one copy has
+    the given SHA-256; a different copy, an error or a body above 64 KiB (cut at the
+    bound) moves on to the next server for the same version; when no server has a
+    matching copy, the first copy received is used so bootstrap continues with the
+    next version, and after at most 1,024 versions (D-091's bootstrap bound: 64 MiB
+    of root files at most per server, and the version numbers of a real
+    repository's root rotations are small) the error says that none of root
+    versions 1 to 1,024 has the given SHA-256. Requests: at most 1,024 × the
+    number of servers (9,216 with 8 mirrors); not under the scope lock.
+  - **In-memory download files.** Every download goes into an anonymous in-memory
+    file (`memfd_create`, added to sloplibc for this) that is in no directory and
+    disappears with the process; the bytes are then read once and handed to the same
+    checks as before. Why: a hostile server cannot make SPAM write anywhere; `repo
+    add` creates nothing before its first update succeeded (D-114 open question 1);
+    a dry run writes nothing; a kill at any moment leaves nothing behind, so there is
+    nothing for `spam check` to remove. Archives still become cache entries only at
+    commit, after `repository::check_package` (the read-once trust path of D-114).
+    Cost: an install's archives are bounded by 128 MiB together (checked from the
+    signed lengths before any download starts: no request is made otherwise). Each
+    archive is read into one buffer allocated once at its size; its in-memory file
+    is closed right after, so the peak while reading is all archives once plus the
+    largest one twice: at most 128 MiB + 128 MiB = 256 MiB for an install at the
+    bound (for 5 archives of 25.6 MiB: 128 + 25.6 MiB). Running out of memory aborts
+    the process before anything is committed; that was not tested (in-memory file
+    pages do not count against `ulimit -v`, so the limit cannot isolate it).
+  - **Archives.** All archives of one install that are not in the cache and not in a
+    local directory are downloaded in one run of the library, at most 5 at a time,
+    each with its signed length and SHA-256, from the repository's URL and then each
+    mirror. A full URL (any scheme) as an archive location is refused (decisions 11
+    and 16): only that package is unavailable, in an HTTP repository exactly as in
+    a local directory (review item 7, M). What the user sees is the agent's choice,
+    awaiting the owners, chosen to match what a local directory already did: the
+    update (and `repo add`'s first update) succeeds and says nothing about the
+    entry; `search`, `info` and `repo list` show the package like any other;
+    `install` and `install --dry-run` of it (or of anything that needs it) fail
+    with code `unsupported` ("its location … is a full URL; archives come only
+    from the repository itself") before any request is made. `repo publish` writes only `packages/<SHA-256>.slpkg` (publish.rs), never a
+    full URL. A redirect of an archive's own URL to another host is still followed
+    (decision 12). After the first archive failed on every server, no further
+    download starts (decision 13, the maintainer's finding): the running ones
+    finish, the queued ones fail with no attempt (`FetchError::Io(ECANCELED)`, "not
+    downloaded: another download failed first"), the install reports the archive
+    that failed and installs and caches nothing. The library hook is
+    `download::Options::stop_after_failure`. Checkpoints `download-started` (an
+    archive's first attempt) and `download-finished` (its end, success or not) join
+    the transaction matrices.
+  - **One server's bytes never spoil another's (review item 1).** A file without a
+    known SHA-256 (`repository.json`, root files: `Content::Bounded`) is never
+    continued on another server: the next one is asked for the whole file (the
+    bytes stay in the in-memory file only if no other server is asked). For a file
+    with a signed length and SHA-256, a cut transfer continues on the next server
+    with `Range`; when such a continued attempt ends in a mismatch, that says
+    nothing about the server, so the same server is asked once more for the whole
+    file (a 200 answer to a `Range` request is that server's own file and is not
+    retried). Attempts per file: a pinned file at most 1 + 2 × (servers − 1) = 17
+    with 8 mirrors (2 × servers if a caller passes a partial file; SPAM never
+    does), an unpinned one at most one per server (9); up to 5 redirects within
+    each attempt. This is this record's reading of D-092's "resume across mirrors",
+    which was decided for archives; the owners confirmed it on 2026-12-07.
+  - **Errors.** A transfer failure is stored in the repository's `result` as
+    `transport:ROLE:CODE` with `CODE` one of `net-resolve`, `net-connect`,
+    `net-connection`, `net-timeout`, `net-status-NNN`, `net-protocol`,
+    `net-redirect`, `net-https`, `mismatch` (each reads back). Messages add every
+    server tried and why, in words (`10.0.2.2:8000: connection failed (errno 101)`),
+    only for an error a transfer caused (a transport failure, a missing file, a file
+    above its bound or not matching its listing): the 404 that ends the root walk is
+    never appended to, say, an expired root. No internal value is printed with
+    `{:?}`. Archive failures are `fetch` (transfer) or `untrusted` (the last server
+    gave a wrong length or SHA-256), naming each server with its own reason.
+  - **Time limits.** Per attempt, the library's defaults: 15 s for lookup and
+    connect, 30 s without data, 1 h per attempt (`http::Limits::DEFAULT`); no
+    option. **Per file (decision 10):** one deadline over all its servers, attempts
+    and redirects, counted from its first attempt (`download::Job::limit_ms`,
+    error `job-timeout`, "the file took longer than its overall limit over all
+    servers"): total + (servers − 1) × (connect + idle) = 3,600 s + 8 × (15 s +
+    30 s) = 3,960 s (66 min) with 8 mirrors. Why this number: the largest accepted
+    file at the slowest speed the per-attempt limits accept takes exactly the
+    per-attempt total, and every other server can fail (unreachable or silent) in at
+    most connect + idle, so a healthy last server is never cut after the others
+    failed that way; a server that drips within the limits for the full hour does
+    use up the others' share, which is the point. With one server no separate
+    deadline is set (its one attempt has the same bound). No option (169.a).
+    The limit belongs to the file, not to one download of it (review of PR #130's
+    remark, 2026-12-07): `HttpRepository` counts the time spent on each metadata
+    file over every server and every pass of an update (or of `repo add`) and
+    gives each download only what is left, so the root lookups that ask one
+    server at a time (the pinned root at `repo add`, the next root's main URL
+    before the mirrors) and a timestamp, snapshot or targets file fetched again in
+    a later pass share one limit. Each root version is its own file (188.a).
+    Before this fix those fetches escaped it: the pinned root up to 1 h per server
+    (9 h with 8 mirrors), the next root 1 h on the main URL plus the mirrors' own
+    limit, and each pass started a fresh limit; the earlier worst-case figure of
+    38 h assumed the per-pass limits. Archives are fetched once per install, in
+    one download over all servers, so their limit was already per file.
+    Second review round of PR #129 (2026-12-11): the deadline now also holds on a
+    socket that is always readable and inside each attempt (`http::Fetch::deadline`:
+    lookups, the first and after a redirect, connects and timers end with
+    `job-timeout` at it), and the limit moved from `Options` to each `Job` so that
+    an archive's limit comes from its own number of servers, not the batch's
+    largest. Values and scope unchanged. Third round (independent review, same
+    day): past its deadline a ready socket is read once more and the file ends
+    unless that read finished it, so bytes that waited while another job's step
+    blocked the loop are not thrown away and a flooding socket is still cut.
+    **Lookups (decision 18, 192.b):** every name lookup is cut short at the
+    earliest deadline of the downloads still running (`net::Resolver::cap_at`, set
+    by the scheduler before each job starts and before each ready socket is read),
+    as well as at the connect limit and its own file's deadline. A lookup cut this
+    way fails as unanswered ("no reply from the name servers"), so that server's
+    attempt fails and the file moves on to its next server; when the deadline that
+    cut it was another file's, that file then ends with `job-timeout`. Numeric
+    addresses and `/etc/hosts` names never wait. Hashing a finished file still
+    blocks the loop and is not counted (191.a): a file's deadline can pass while
+    up to 4 other finished archives are hashed (at most 128 MiB in all), and it is
+    enforced right after. The earlier bound for lookups (up to 540 s past a SPAM
+    archive's limit, 7,200 s in the library) is gone. Gap, the agent's choice
+    awaiting the owners: a lookup started after the earliest deadline has already
+    passed (that file ends at the next loop step) fails at once, without asking
+    the name servers.
+    Only the test-only `spam-fault` program reads `SPAM_TEST_HTTP_LIMITS` and
+    `SPAM_TEST_CONCURRENCY`, so the host suite tests slow servers in seconds and
+    the scheduling at 1, 2 and 5 downloads.
+  - **Mirrors (decisions 4 and 7).** At most 8 per repository (9 URLs per file
+    within the library's 16), only for an `http://` repository, each an `http://`
+    URL under the same rules, none equal to the URL or another mirror (after
+    normalisation). The URL is tried first, then the mirrors in the order given, for
+    metadata and archives alike: any server may serve any file, because trust comes
+    from signatures. `spam repo set-mirrors NAME [--mirror URL …]` replaces the
+    stored mirrors (none: clears them) with the same checks, under the scope lock,
+    through the same crash-safe list commit as `repo add`/`remove` (checkpoints
+    `locked`, `repo-list-written`, `before-commit`, `committed`, `commit-synced`),
+    and changes nothing else: URL, root fingerprint, trusted state and version
+    floors stay, so a replayed older release is still refused. The main URL cannot
+    be changed (168.a).
+  - **Passes over the servers (decision 8).** An update is a sequence of passes;
+    pass k fetches every file from servers k, k + 1, … only. When the copy one
+    server delivered fails a check that another server's copy could pass, a new
+    pass starts after that server, from the state the failed pass left (only fully
+    verified metadata is ever kept, so each pass is a complete, safe update by
+    itself; nothing weaker is accepted). At most one pass per server. The failure
+    message names each server whose copy failed, with its reason.
+
+    | The failure (stored result) | What happens |
+    |---|---|
+    | `rollback:ROLE` (older than trusted), `expired:ROLE`, `signature:ROLE`, `version:ROLE`, `repository:ROLE` (another repository's file), `malformed:ROLE` (including a file above its bound), `root-rotation` (a new root that does not chain) | next server (a new pass) |
+    | `transport:ROLE:…`, `missing:ROLE`, `binding:ROLE` (snapshot or targets of the wrong length or SHA-256) | ends the update: the download library already asked every remaining server for that file |
+    | the main URL down (decision 15: its own reason, `transport:ROLE:…` or `io`) | ends the update: no mirror is asked |
+    | `clock`, `state` (local), the bootstrap bounds | ends the update |
+
+    How this fits the splice fix: every pass fetches whole files, and a file without
+    a known SHA-256 never continues on another server; snapshot and targets are
+    taken only with the length and SHA-256 that the verified timestamp lists, so
+    files of one release can come from several servers only when their bytes are
+    exactly the signed ones. After a key rotation a stale mirror's timestamp fails
+    as `signature:timestamp` (signed by the rotated-away key) and the recovery
+    reset leaves no usable timestamp; the next pass from the next server then
+    restores a usable state (reviewer's P2d, now `ok`).
+  - **List format (decision 17; the manager's reading, recorded as the agent's
+    choice awaiting the owners).** `list.json` has **format 2** only: #124's
+    format 2 (`retained` states of removed repositories) in which every entry also
+    has `mirrors` (in order; empty for a directory) and `"ca": null`, reserved for
+    decision 6 (this version refuses any other value with a message naming the CA
+    file). Every list is written that way, a local-only one too. A format 2 list
+    whose entries have neither member (written by #124's version alone) is read as
+    having no mirrors and no CA and is written back with them; such entries must
+    name local directories, and a list that mixes entries with and without the
+    members is refused (no version writes one). Format 1 is still read as before.
+    There is no format 3: it is refused like any unknown number ("unsupported
+    repository list format"). Cost: #124's version alone refuses a list this
+    version wrote (its entries have two more members); no version has been
+    released. `repo set-mirrors` and `repo add` carry `retained` through
+    unchanged. The 64 KiB bound
+    stays; `repo add` checks that the list it will commit still fits before it
+    writes anything.
+  - **Progress (decision 5).** Drawn on standard error, only when it is a terminal
+    (`isatty`) and `--json` is not given; command output on standard output is the
+    same byte for byte either way. Slopinux programs move the cursor only within one
+    line so far (slopsh: CR, `ESC[nG`, `ESC[K`), so the owner's fallback is drawn: one
+    permanent line per finished download (`downloaded NAME@VERSION (SIZE)` or
+    `download failed: NAME@VERSION`) and a single updating line for the download that
+    last made progress (`NAME@VERSION: DONE of TOTAL (P%), K of N done`). Each line is
+    cut to the terminal's width less one column (`TIOCGWINSZ`; 80 when unknown);
+    names go through `display::line`. Only archive downloads are shown.
+  - **No network when none is needed.** `repo list`, `search`, `info` and `check`
+    never open a transport; an install whose archives are all cached opens none
+    either.
+  - **Publishing stays local.** The publisher commands take only a local directory
+    (`repo_config::directory`): no upload over HTTP.
+  - **Descriptors and memory with 5 transfers:** at most 5 sockets, one in-memory
+    file per archive of the install (at most the resolver's 512 candidates), the
+    library's 32 KiB receive buffer and 64 KiB resolver buffer; downloaded bytes at
+    most the 128 MiB install bound (metadata: one file at a time, at most 8 MiB).
+  - **Descriptors and memory, once more:** each job has its own in-memory file
+    (`memfd_create` makes a new inode each time), so the library's shared-sink
+    refusal (PR #111: two jobs on one device and inode refuse the run) can never be
+    reached from SPAM.
+  - **Not supported:** HTTPS (#13), proxies (environment variables are ignored),
+    content codings, resuming across runs, authentication.
+- **Worst cases with these limits** (8 mirrors, 9 servers; recorded for the owner,
+  review of PR #129, item 8, corrected after the per-file fix): one file at most
+  66 min over every server and pass; an update reads each root version it walks,
+  the timestamp, snapshot and targets, so without a key rotation 4 × 3,960 s ≈
+  4.4 h for one repository, plus 66 min per further root version (36 h before
+  this item, 38 h with per-pass limits), so `spam update` of 16 repositories
+  ≈ 2.9 days; an install of up to 512 archives, 5 at a time, ≈ 4.7 days (39 days
+  before); the `repo add` root probe at most 9,216 requests (above) and 1,024 ×
+  66 min ≈ 47 days if every version used its whole limit (≈ 1 year before), not
+  under the lock. All but `repo add` hold the scope lock throughout
+  (decision 12); others fail at once with `busy`; `repo list`, `search` and `info`
+  of uninstalled packages are unaffected. A silent last mirror no longer delays
+  every update (the main URL's 404 for the next root is final).
+- **The 404 rule's bound (question 170's background).** The root walk stops at N
+  on a not-found. Before decision 15, with the main URL unreachable (which an
+  attacker on a plain-HTTP path can arrange), a mirror's 404 held the client at
+  root N until expiry. Since decision 15 the update fails while the main URL is
+  down, so only the main URL's own 404 (or, in a later pass, the 404 of the server
+  that starts it, after the main URL answered with a copy that failed a check:
+  172.a) ends the walk. Tested (`root_lookup()`): the main URL down with 503 and a
+  stale mirror: the update fails with `transport:root:net-status-503`, the mirror
+  is not asked; once the main URL answers, its newer root is read.
+- **Answered on 2026-12-11** (batch 7, relayed by the project member who forwards the owners' decisions, 2026-12-11); the
+  earlier open list mapped to the owners' numbers: 1 → 167 (a), 2 → 168 (a),
+  3 → 169 (a), 4 → 170 (b), 5 → 171 (b), 6 → 172 (a), 7 → 173 (a), 8 → 174 (b),
+  10 → 175 (b), 11 → 176 (a), 12 → 188 (a); also 191 (a) and 192 (b). Decisions
+  14–19 above record them.
+- **The agent's choices, awaiting the owners** (each the strictest reading the
+  answer supports):
+  1. 170.b, what "down" covers and how far the rule reaches: any failure of the
+     main URL that is no answer about the file; every metadata file of `repo add`
+     and the update in a pass that asks the main URL; not archives at install
+     ("The main address down").
+  2. 171.b, what the user sees: as for a local directory, the update succeeds
+     silently, `search`/`info`/`repo list` show the package, `install` and
+     `install --dry-run` refuse it with `unsupported` before any request
+     ("Archives").
+  3. 175.b, the manager's reading: format 2 only, with `mirrors` and `ca` in every
+     entry; #124's format 2 read as no mirrors and no CA and written back with
+     them; mixed entries refused; format 1 read; format 3 refused like any unknown
+     number ("List format").
+  4. 192.b, a lookup started after the earliest deadline has passed fails at once
+     ("Time limits").
+- **Still open:** the progress display (question 9 of the earlier list, not in
+  batch 7): (a) as built; (b) one updating line per download once the shell's
+  terminal handling can move the cursor between lines. And the mechanism for 174.b
+  (decision 19).
+- **Evidence:** STATUS.md (Stage 8 #10 part 2) and TESTING.md list the suites, their
+  numbers and the mutants.
