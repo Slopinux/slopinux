@@ -658,6 +658,13 @@ def deadline_cases(fx, m1, p1):
     check("bytes in time: the file completes", r.ok(0) and content("late-a") == body(6),
           (r.results, r.finished_at(0)))
     check("bytes in time: the lookup ends at its job's deadline", r.failure(2) == "0:job-timeout", r.results)
+    # The deadline wakes the loop by itself: a silent server, an idle limit far
+    # beyond the job's limit, nothing else running.
+    r = run([("quiet", 1 << 20, False, [stall])], connect=2000, idle=5000, total=10000, job_limit=1500,
+            what="job limit on a silent server")
+    check("job limit on a silent server: ends with job-timeout", r.failure() == "0:job-timeout", r.results)
+    check(f"job limit on a silent server: at the deadline of 1.5 s (took {r.elapsed:.2f} s)",
+          1.4 < r.elapsed < 3.0, r.elapsed)
     silent.close()
     # Per-attempt limits connect 0.1 s, idle 0.4 s, total 1 s: two servers allow
     # 1 + 1 x 0.5 = 1.5 s, nine allow 1 + 8 x 0.5 = 5 s (`repo_http::job_limit_ms`).
