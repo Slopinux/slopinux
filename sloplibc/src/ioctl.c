@@ -22,6 +22,17 @@ int ioctl(int fd, unsigned long request, void *arg)
     return (int)ret;
 }
 
+int ioctl_int(int fd, unsigned long request, unsigned long arg)
+{
+    long ret = slop_syscall3(SLOP_SYS_ioctl, (long)fd, (long)request, (long)arg);
+
+    if (slop_syscall_failed(ret)) {
+        errno = (int)-ret;
+        return -1;
+    }
+    return (int)ret;
+}
+
 int isatty(int fd)
 {
     struct termios attributes;

@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+"""Drive the QEMU bochs-drm framebuffer and slopgfx (display workstream, G0/G1a).
+
+The image loads the booting kernel's bochs module before the serial shell. The test
+checks /dev/fb0, runs `slopgfx info`, fills the screen red with `slopgfx clear`,
+captures a QMP screendump and asserts the pixels, then powers off. No window is needed.
+"""
+
+import json
+import os
+import re
+import select
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
+if not BUILD.is_absolute():
+    BUILD = ROOT / BUILD
+KERNEL = os.environ.get("KERNEL", "")
+INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "gfx-initramfs.cpio"))
+RUN_TARGET = os.environ.get("RUN_TARGET") or "run-gfx"
+TIMEOUT = float(os.environ.get("TIMEOUT") or "240")
+OUT = Path(os.environ.get("CONSOLE_TEST_OUT") or BUILD)
+STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}"
+REPORT = OUT / "reports" / f"gfx-console-{STAMP}.txt"
+LOG = OUT / "logs" / f"gfx-console-{STAMP}.log"
+# A short private directory avoids the 108-byte AF_UNIX limit and spaces in BUILD.
+QMP_DIR = Path(tempfile.mkdtemp(prefix="slop-gfx-qmp-"))
+QMP_SOCKET = QMP_DIR / "qmp.sock"
+SCREENSHOT = OUT / "logs" / f"gfx-console-{STAMP}.ppm"
+IMAGE_SCREENSHOT = OUT / "logs" / f"gfx-image-{STAMP}.ppm"
+TEXT_SCREENSHOT = OUT / "logs" / f"gfx-text-{STAMP}.ppm"
+
+LABEL = os.environ.get("LABEL", "framebuffer and slopgfx (make run-gfx)")
+PROMPT = b"slopsh$ "
+
+checks = 0
+failures = 0
+console_output = b""
+booted = None
+run_seconds = None
+
+
+def check(name, condition):
+    global checks, failures
+    checks += 1
+    if condition:
+        print(f"gfx-test: PASS: {name}")
+    else:
+        failures += 1
+        print(f"gfx-test: FAIL: {name}", file=sys.stderr)
+
+
+class Console:
+    def __init__(self, process, deadline):
+        self.process = process
+        self.deadline = deadline
+        self.output = b""
+        self.seen = 0
+
+    def read(self, seconds):
+        end = min(time.monotonic() + seconds, self.deadline)
+        while time.monotonic() < end:
+            ready, _, _ = select.select([self.process.stdout], [], [],
+                                        max(0.0, end - time.monotonic()))
+            if not ready:
+                break
+            chunk = os.read(self.process.stdout.fileno(), 4096)
+            if not chunk:
+                return False
+            self.output += chunk
+        return True
+
+    def wait_for(self, needle, seconds=30.0):
+        end = min(time.monotonic() + seconds, self.deadline)
+        open_console = True
+        while True:
+            index = self.output.find(needle, self.seen)
+            if index >= 0:
+                self.seen = index + len(needle)
+                return True
+            remaining = end - time.monotonic()
+            if not open_console or remaining <= 0:
+                return False
+            open_console = self.read(min(0.2, remaining))
+
+    def type(self, text):
+        self.process.stdin.write(text)
+        self.process.stdin.flush()
+
+
+class QMP:
+    def __init__(self, path, deadline):
+        self.socket = None
+        self.stream = None
+        while time.monotonic() < deadline:
+            try:
+                self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.socket.connect(str(path))
+                break
+            except OSError:
+                if self.socket is not None:
+                    self.socket.close()
+                self.socket = None
+                time.sleep(0.1)
+        if self.socket is None:
+            raise OSError(f"QMP socket did not appear: {path}")
+        self.socket.settimeout(10)
+        self.stream = self.socket.makefile("rwb")
+        self._receive()
+        self.command("qmp_capabilities")
+
+    def close(self):
+        try:
+            if self.stream is not None:
+                self.stream.close()
+            if self.socket is not None:
+                self.socket.close()
+        except OSError:
+            pass
+
+    def _receive(self):
+        while True:
+            line = self.stream.readline()
+            if not line:
+                raise OSError("QMP connection closed")
+            message = json.loads(line)
+            if "event" not in message:
+                return message
+
+    def command(self, name, arguments=None):
+        request = {"execute": name}
+        if arguments is not None:
+            request["arguments"] = arguments
+        self.stream.write((json.dumps(request) + "\n").encode())
+        self.stream.flush()
+        response = self._receive()
+        if "error" in response:
+            raise OSError(f"QMP {name}: {response['error']}")
+        return response
+
+    def screendump(self, path):
+        self.command("screendump", {"filename": str(path)})
+
+
+def accelerator(output):
+    marker = b"run: accelerator: "
+    index = output.find(marker)
+    if index < 0:
+        return "unknown"
+    end = output.find(b"\n", index)
+    return output[index + len(marker):end if end >= 0 else len(output)].decode(
+        "ascii", "replace").strip()
+
+
+def booted_image(output):
+    match = re.search(rb"run: booting \S+ with (\S+) \(Ctrl-A X", output)
+    return match.group(1).decode("utf-8", "replace") if match else None
+
+
+def same_file(a, b):
+    return a is not None and os.path.realpath(a) == os.path.realpath(b)
+
+
+def ppm_pixels(path):
+    """Return (is P6, width, height, pixel bytes) for a binary PPM."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return False, 0, 0, b""
+    parts = data.split(b"\n", 3)
+    if len(parts) != 4 or parts[0] != b"P6":
+        return False, 0, 0, b""
+    try:
+        width, height = (int(value) for value in parts[1].split())
+    except ValueError:
+        return False, 0, 0, b""
+    pixels = parts[3]
+    if width <= 0 or height <= 0 or len(pixels) < width * height * 3:
+        return False, 0, 0, b""
+    return True, width, height, pixels
+
+
+def ppm_pixel(path, x, y):
+    ok, width, height, pixels = ppm_pixels(path)
+    if not ok or x < 0 or y < 0 or x >= width or y >= height:
+        return None
+    index = (y * width + x) * 3
+    return tuple(pixels[index:index + 3])
+
+
+def ppm_red(path):
+    ok, width, height, _ = ppm_pixels(path)
+    if not ok:
+        return False, 0, 0, False
+    red = True
+    for x, y in ((0, 0), (width // 2, height // 2), (width - 1, height - 1)):
+        pixel = ppm_pixel(path, x, y)
+        if pixel is None or pixel[0] < 0xfe or pixel[1] > 1 or pixel[2] > 1:
+            red = False
+    return True, width, height, red
+
+
+def run(make):
+    global console_output, booted, run_seconds
+    if not KERNEL or not Path(KERNEL).is_file():
+        check(f"kernel not found: '{KERNEL}' (set KERNEL=/path/to/bzImage)", False)
+        return 1
+    if not INITRAMFS.is_file():
+        check(f"initramfs not found: {INITRAMFS}", False)
+        return 1
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    for path in (QMP_SOCKET, SCREENSHOT):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+    environment = os.environ.copy()
+    environment["QEMU_QMP"] = str(QMP_SOCKET)
+    started = time.monotonic()
+    try:
+        process = subprocess.Popen(
+            [make, "--no-print-directory", RUN_TARGET, "QEMU_DISPLAY=none",
+             f"KERNEL={KERNEL}", f"BUILD={BUILD}"],
+            cwd=ROOT, env=environment, start_new_session=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT)
+    except OSError as error:
+        check(f"could not start make {RUN_TARGET}: {error}", False)
+        return 1
+    console = Console(process, time.monotonic() + TIMEOUT)
+    qmp = None
+    try:
+        console.wait_for(b"(Ctrl-A X quits QEMU)", 60)
+        booted = booted_image(console.output)
+        check(f"make {RUN_TARGET} boots the requested image {INITRAMFS} "
+              f"(got {booted})", same_file(booted, INITRAMFS))
+        check("the serial shell prompt appears", console.wait_for(PROMPT, 60))
+        if failures:
+            return 1
+
+        # "crw" is the ls mode prefix and is absent from the echoed command line,
+        # so this cannot pass on the echo alone (PR #148 review).
+        start = len(console.output)
+        console.type(b"ls -l /dev/fb0 /dev/dri/card0; printf 'DEV-END\\n'\n")
+        check("ls -l finds the framebuffer and DRM devices",
+              console.wait_for(b"DEV-END\r\n", 10) and
+              console.output[start:console.seen].count(b"crw") >= 2)
+
+        console.type(b"slopgfx info\n")
+        check("slopgfx info finds the framebuffer",
+              console.wait_for(b"slopgfx: ", 10))
+        match = re.search(rb"slopgfx: (\d+)x(\d+), 32 bpp, stride (\d+)",
+                          console.output[console.seen - 200:])
+        check("slopgfx info reports a 32-bit framebuffer",
+              match is not None and int(match.group(1)) > 0 and
+              int(match.group(2)) > 0)
+
+        console.type(b"slopgfx clear ff0000 --hold 3\n")
+        check("slopgfx clear paints and holds the framebuffer",
+              console.wait_for(b"slopgfx: cleared", 10))
+        qmp = QMP(QMP_SOCKET, time.monotonic() + 30)
+        time.sleep(1.0)
+        qmp.screendump(SCREENSHOT)
+        time.sleep(0.3)
+        ok, width, height, red = ppm_red(SCREENSHOT)
+        check("the QMP screenshot is a valid PPM of the framebuffer size",
+              ok and width > 0 and height > 0)
+        check("slopgfx clear painted the visible framebuffer red", red)
+        if not red:
+            print(f"gfx-test: screenshot: {SCREENSHOT}", file=sys.stderr)
+        check("slopgfx clear restores the text console", console.wait_for(PROMPT, 10))
+        console.type(b"slopgfx mode\n")
+        check("the VT is back in text mode after slopgfx",
+              console.wait_for(b"slopgfx: mode text", 10))
+
+        console.type(b"slopgfx image /etc/slop/test.ppm --hold 2\n")
+        check("slopgfx image loads the PPM fixture",
+              console.wait_for(b"slopgfx: image", 10))
+        time.sleep(0.5)
+        qmp.screendump(IMAGE_SCREENSHOT)
+        time.sleep(0.3)
+        screen_ok, screen_width, screen_height, _ = ppm_pixels(IMAGE_SCREENSHOT)
+        check("the PPM fixture screenshot has the framebuffer size",
+              screen_ok and screen_width > 0 and screen_height > 0)
+        image_x = (screen_width - 4) // 2 if screen_ok else 0
+        image_y = (screen_height - 2) // 2 if screen_ok else 0
+        check("the PPM fixture draws red at its top-left",
+              ppm_pixel(IMAGE_SCREENSHOT, image_x, image_y) == (0xff, 0, 0))
+        check("the PPM fixture draws green next to red",
+              ppm_pixel(IMAGE_SCREENSHOT, image_x + 1, image_y) == (0, 0xff, 0))
+        check("the PPM fixture draws yellow on its second row",
+              ppm_pixel(IMAGE_SCREENSHOT, image_x, image_y + 1) == (0xff, 0xff, 0))
+        check("slopgfx image restores the text console",
+              console.wait_for(PROMPT, 10))
+        console.type(b"slopgfx mode\n")
+        check("the VT is back in text mode after slopgfx image",
+              console.wait_for(b"slopgfx: mode text", 10))
+
+        # PR #154 review: an option in TEXT's place was drawn as the text.
+        console.type(b"slopgfx text --hold 2\n")
+        check("slopgfx text refuses an option where TEXT belongs",
+              console.wait_for(b"TEXT must come before the options", 10))
+        check("the refused slopgfx text returns to the prompt",
+              console.wait_for(PROMPT, 10))
+        console.type(b"slopgfx text -- --x\n")
+        check("slopgfx text draws text that starts with -- after --",
+              console.wait_for(b"slopgfx: text 17x7 at ", 10))
+        check("slopgfx text without a hold returns to the prompt",
+              console.wait_for(PROMPT, 10))
+
+        console.type(b'slopgfx text "SLOP GFX" --scale 2 --color 00ff00 '
+                     b'--hold 2\n')
+        check("slopgfx text draws the string",
+              console.wait_for(b"slopgfx: text ", 10) and
+              console.wait_for(b"\n", 1))
+        text_result = re.search(
+            rb"slopgfx: text (\d+)x(\d+) at (\d+),(\d+)",
+            console.output[console.seen - 200:])
+        text_ok = text_result is not None
+        text_width, text_height, text_x, text_y = (
+            tuple(int(value) for value in text_result.groups())
+            if text_ok else (0, 0, 0, 0))
+        # The box is the inked area: 7 advances of 12 plus one 10-pixel glyph
+        # wide, one 14-pixel glyph high (no trailing gap column or blank row).
+        check("slopgfx text reports a 94x14 box centered on the screen",
+              text_ok and (text_width, text_height) == (94, 14) and
+              text_x == (screen_width - text_width) // 2 and
+              text_y == (screen_height - text_height) // 2)
+        time.sleep(0.5)
+        qmp.screendump(TEXT_SCREENSHOT)
+        time.sleep(0.3)
+        check("the text screenshot is a valid PPM",
+              ppm_pixels(TEXT_SCREENSHOT)[0])
+        # Scale 2: the S row is .####, so its first lit pixel is at x+2.
+        check("the text glyph's blank first column stays black",
+              ppm_pixel(TEXT_SCREENSHOT, text_x, text_y) == (0, 0, 0))
+        check("slopgfx text draws the S in green",
+              ppm_pixel(TEXT_SCREENSHOT, text_x + 2, text_y) == (0, 0xff, 0))
+        # G is the sixth cell: 5 * 6 * 2 = 60 pixels after the text origin.
+        check("slopgfx text places the G one cell later",
+              ppm_pixel(TEXT_SCREENSHOT, text_x + 5 * 12 + 2, text_y) ==
+              (0, 0xff, 0))
+        check("slopgfx text places the X in the last cell",
+              ppm_pixel(TEXT_SCREENSHOT, text_x + 7 * 12, text_y) ==
+              (0, 0xff, 0))
+        check("the X's right edge is the last column of the text box",
+              ppm_pixel(TEXT_SCREENSHOT, text_x + text_width - 1, text_y) ==
+              (0, 0xff, 0) and
+              ppm_pixel(TEXT_SCREENSHOT, text_x + text_width, text_y) ==
+              (0, 0, 0))
+        check("slopgfx text restores the text console",
+              console.wait_for(PROMPT, 10))
+        console.type(b"slopgfx mode\n")
+        check("the VT is back in text mode after slopgfx text",
+              console.wait_for(b"slopgfx: mode text", 10))
+
+        # PR #148 review: the SIGINT/SIGTERM restoration must have a regression test.
+        console.type(b"slopgfx clear 00ff00 --hold 30 &\n")
+        check("the background slopgfx starts holding the screen",
+              console.wait_for(b"slopgfx: cleared", 10))
+        console.type(b"slopgfx mode\n")
+        check("the background slopgfx is in graphics mode",
+              console.wait_for(b"slopgfx: mode graphics", 10))
+        # Issue #150: wait for the job to exit instead of sleeping a fixed time,
+        # so a slow runner cannot read the mode before SIGINT is handled, and
+        # check the status before the mode so no wait skips past the other's
+        # output. slopgfx restores KD_TEXT before it exits, so the mode is
+        # still "graphics" here if the restoration is missing.
+        console.type(b"slopbox kill -INT $!; wait $!; echo hold-status=$?\n")
+        check("the interrupted hold exits with status 130",
+              console.wait_for(b"hold-status=130", 10))
+        console.type(b"slopgfx mode\n")
+        check("SIGINT restores text mode before slopgfx exits",
+              console.wait_for(b"slopgfx: mode text", 10))
+
+        console.type(b"slopctl poweroff\n")
+        check("slopctl poweroff powers the VM down",
+              console.wait_for(b"reboot: Power down", 30))
+        console.read(max(0.0, console.deadline - time.monotonic()))
+        try:
+            status = process.wait(timeout=max(1.0, console.deadline -
+                                              time.monotonic()))
+        except subprocess.TimeoutExpired:
+            status = None
+        check("QEMU exits cleanly", status == 0)
+        check("no kernel panic", b"Kernel panic" not in console.output)
+    except OSError as error:
+        check(f"console or QMP I/O failed: {error}", False)
+    finally:
+        if qmp is not None:
+            qmp.close()
+        if process.returncode is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+        process.stdout.close()
+        try:
+            process.stdin.close()
+        except BrokenPipeError:
+            pass
+        run_seconds = time.monotonic() - started
+        LOG.write_bytes(console.output)
+        console_output = console.output
+        try:
+            QMP_SOCKET.unlink()
+        except FileNotFoundError:
+            pass
+        shutil.rmtree(QMP_DIR, ignore_errors=True)
+    return 0 if failures == 0 else 1
+
+
+def main():
+    result = run(sys.argv[1] if len(sys.argv) > 1 else "make")
+    try:
+        kernel_version = subprocess.check_output(
+            [sys.executable, "-I", ROOT / "scripts/kernel-version.py", KERNEL],
+            stderr=subprocess.DEVNULL, text=True, timeout=5).strip()
+    except (OSError, subprocess.SubprocessError):
+        kernel_version = "unknown"
+    accel = accelerator(console_output).split()[0]
+    timing = ""
+    if run_seconds is not None:
+        timing = (f"qemu-timing: accel={accel} duration={run_seconds:.2f}s "
+                  f"deadline={TIMEOUT:g}s {LABEL}, whole run\n")
+    REPORT.parent.mkdir(parents=True, exist_ok=True)
+    REPORT.write_text(
+        f"test: {LABEL}\n"
+        f"when: {STAMP}\n"
+        f"kernel: {KERNEL}\n"
+        f"kernel version: {kernel_version}\n"
+        f"initramfs requested: {INITRAMFS}\n"
+        f"initramfs booted: {booted or 'unknown (no run: booting line)'}\n"
+        f"run target: make {RUN_TARGET}\n"
+        f"accelerator: {accelerator(console_output)}\n"
+        f"timeout: {TIMEOUT:g}s\n"
+        + timing +
+        "checks: /dev/fb0 and /dev/dri/card0 exist, slopgfx info, red framebuffer "
+        "screenshot, PPM image fixture and its pixels, centered text screenshot "
+        "and its glyph pixels, clean poweroff\n"
+        f"result: {'PASS' if result == 0 else 'FAIL'}\n"
+        f"log: {LOG}\n"
+        f"screenshot: {SCREENSHOT}\n"
+        f"image screenshot: {IMAGE_SCREENSHOT}\n"
+        f"text screenshot: {TEXT_SCREENSHOT}\n")
+    print(timing, end="")
+    if result == 0:
+        print(f"QEMU boot (framebuffer): PASS ({checks} checks); report: {REPORT}")
+    else:
+        print(f"QEMU boot (framebuffer): FAIL ({failures} of {checks} checks); "
+              f"report: {REPORT}", file=sys.stderr)
+    return result
+
+
+if __name__ == "__main__":
+    sys.exit(main())

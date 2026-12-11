@@ -107,7 +107,7 @@ pub struct SlopResolveResult {
 }
 
 /// `struct slop_resolve_buffer` (slopresolv.h): room for the largest DNS reply.
-/// Callers allocate it on the heap (SPAM.md, D-074).
+/// Callers allocate it on the heap (docs/spam/README.md, D-074).
 #[repr(C)]
 pub struct SlopResolveBuffer {
     pub message: [u8; 65535],

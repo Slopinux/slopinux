@@ -912,3 +912,23 @@ decision file; the rules and the index of all decisions are in
      added, because it would fail now; making slopinit allocation-free (a fixed record
      queue, environment and unit loading without the heap) is a separate task in
      STATUS.md, and the owner may want to revisit point 1 for PID 1 until it is done.
+
+## D-125 — `ioctl_int` for virtual-terminal requests that take an integer
+
+- **Date:** 2026-12-10 · **Status:** implemented (display workstream, phase G1a).
+- **Problem:** D-055 fixed `ioctl(fd, request, void *arg)` because every existing caller
+  passed a pointer. The virtual-terminal requests `KDSETMODE` and `VT_ACTIVATE` take a
+  mode or number as an integer value, not an address; passing a pointer would hand the
+  kernel the pointer's value.
+- **Options:** change `ioctl` to a variadic function; cast an integer to a pointer at
+  each call site; add a second named wrapper for integer arguments.
+- **Choice:** add `int ioctl_int(int fd, unsigned long request, unsigned long arg)`.
+  `ioctl` keeps its pointer contract. `slopgfx` uses `ioctl_int` for `KDSETMODE` on
+  `/dev/tty0` to enter `KD_GRAPHICS` and restore `KD_TEXT`.
+- **Why:** this keeps the common wrapper type-safe and makes the unusual calling
+  convention explicit at the call site instead of hiding a pointer/integer cast.
+- **Evidence (2026-12-10):** `libc-test` passes on the host and in QEMU with `ioctl_int`
+  returning `EBADF` for a bad descriptor and `ENOTTY` for a regular file, and
+  `run-test-gfx` uses `KDSETMODE` successfully in the booted guest.
+- **Consequences:** there are two ioctl entry points, and a future caller must choose
+  the one matching the request's argument type. Neither accepts variadic arguments.
