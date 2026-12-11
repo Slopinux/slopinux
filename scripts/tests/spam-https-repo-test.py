@@ -786,8 +786,17 @@ def lifecycle(digest):
         error = s.error(st, "repo", "set-mirrors", "secure", "--mirror", f"https://{host}:9/m", status=2)
         assert error["code"] == "usage" and f"the host {host} " in error["message"], error
     assert snapshot(st / "repositories") == snap
+    # repo remove --forget (owners' answer 166.b, from #124 through the base):
+    # the configured https:// repository goes with its trusted state and its CA
+    # copy, and the text says so as plain remove does; nothing of it is left.
+    gone = invoke(["repo", "remove", "--forget", "secure", "--root", st], add_root=False).stdout.decode()
+    listed = json.loads((st / "repositories/list.json").read_text())
+    assert listed["repositories"] == [] and listed["retained"] == [], listed
+    assert [n for n in repositories(st) if n != "list.json"] == [], repositories(st)
+    assert "removed and forgotten" in gone and "its stored CA file is deleted" in gone, gone
     matrix.append("remove keeps the state and deletes the CA copy; add again resumes with the new CA file; "
-                  "set-mirrors https:// accepted, http://, mixes and 3 hosts TLS cannot check refused")
+                  "set-mirrors https:// accepted, http://, mixes and 3 hosts TLS cannot check refused; "
+                  "remove --forget deletes the CA copy with the state")
 
 
 # ------------------------------------------------------------------ certificate change, drops
