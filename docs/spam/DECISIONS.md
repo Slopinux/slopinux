@@ -1146,9 +1146,10 @@ decision file; the rules and the index of all decisions are in
      once, so the kernel kills the script and everything else; output is never
      dropped silently. (The init ignores SIGPIPE and SIGXFSZ as a PID-namespace init
      ignores every signal it has no handler for, so those arrive as EPIPE and EFBIG.)
-     When the script has ended the init copies what is left in the pipe, reports the
-     script's wait status and exits; the kernel then kills every process left in the
-     namespace. The parent waits for reports with `poll` until the time limit; at the
+     When the script has ended the init kills every other process of the namespace
+     at once (`kill(-1, SIGKILL)`, as at the time limit), copies only the bytes the
+     pipe holds at that moment (`FIONREAD`), reports the script's wait status and
+     exits; the kernel then kills anything still dying. The parent waits for reports with `poll` until the time limit; at the
      limit it sends SIGKILL to the sandbox's PID 1, which ends the whole namespace.
      `run` returns only after reaping it, so no process of the sandbox is left
      (`Outcome::Exited`, `Signaled`, `TimedOut`, or `Error::Output`). The result is
@@ -1294,3 +1295,19 @@ decision file; the rules and the index of all decisions are in
 - **Owner answers implemented (2026-12-07):** A (fixed build ID 7000) and B (the base
   `/bin` rule), each with QEMU checks that fail against the library before it (8 for
   A, 14 for B) and a mutant that the suite catches (TESTING.md).
+- **Maintainer review of PR #121 (2026-12-07, P2, of `c6521e2`; implemented
+  2026-12-11):** after reaping the script the init waited for an empty read, so a
+  background process that kept writing turned a finished build into `TimedOut`.
+  Now, at the script's exit, the init ends every remaining process with SIGKILL at
+  once, the same signal and lack of grace period as the time limit, then copies what
+  the pipe holds at that moment and returns the saved status (step 9). The copy is
+  bounded by that byte count, so neither a process that cannot be ended nor a pipe
+  that never reports end of file can hold it; only writing into a stalled caller
+  output still waits, bounded by the time limit as before. A failed `kill` (other
+  than ESRCH) or `FIONREAD` ends the run as `Lost`, like a failed wait. *Agent's
+  choice awaiting the owners* (the strictest reading of the review): no grace period
+  before SIGKILL, and output that background processes write after the script's exit
+  is dropped. Alternatives: SIGTERM first with a short grace period, or keep reading
+  for a fixed short time after the kill. QEMU checks: five runs with a 10 s limit
+  (writing, failing, silent and signal-ignoring background processes; the script's
+  own output just before its exit kept in full).

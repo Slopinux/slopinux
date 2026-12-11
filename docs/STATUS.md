@@ -673,6 +673,17 @@ mismatches). Mutants: the caller's IDs mapped instead of the build ID (8 checks)
 the `/bin` check removed (14), any symbolic link target accepted (4): all caught. The
 check costs about 0.5 ms per run on a `/bin` like the real image's (43 entries) under
 TCG.
+**Maintainer review round (2026-12-11, P2):** when the build script exits, the
+sandbox's init now kills every remaining process of the namespace with SIGKILL
+(as at the time limit), copies only the output the pipe holds at that moment and
+returns the script's status (D-112). Before, a background process that kept writing
+turned a finished build into `TimedOut`. Local evidence (`make run-test-spam-sandbox`
+under TCG): on `61fad68` (tests only) 2 FAIL lines, both `Ok(TimedOut)` instead of
+`Ok(Exited(0))` after 13-18 s. Its other two new runs passed by chance, because the
+script exited before its background process started; `b0b1108` makes them wait for
+it, and that version was not run without the fix. With the fix (`d6ce080`): PASS,
+217 checks in 44 s, each drain run 0.13-1.6 s. `clippy-spam-library`, the Clippy
+targets of both sandbox suites and `spam-unit-run` (3654 checks) PASS.
 Not run locally: `make check`, `make run-tests`, `make repro-check`, the whole
 `make analyze` (CI runs them).
 

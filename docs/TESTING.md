@@ -813,9 +813,10 @@ never end up in a runtime image, and the ELF audit enforces that.
     each `run-test-stage6-disk` boot. Slowest: A 14 s (`-libc-ubsan`; F at most 11 s,
     `run-test-slopnet`), and A's 20 s for both disk boots, 11 s a boot by F's 56 %
     share → 60. Holds.
-  - 180 s `run-test-spam-sandbox` (Stage 8 #11 part 1, D-112): with the owner's
-    answers the suite has 205 checks and took 40-41 s under TCG on the Mac
-    (2026-12-07), 4 x 41 = 164 → 180, unchanged (the 173-check version took 37-39 s,
+  - 180 s `run-test-spam-sandbox` (Stage 8 #11 part 1, D-112): with the maintainer's
+    drain checks the suite has 217 checks and took 44 s under TCG on the Mac
+    (2026-12-11), 4 x 44 = 176 → 180, unchanged (with the owner's answers 205 checks
+    took 40-41 s, 4 x 41 = 164; the 173-check version took 37-39 s,
     4 x 39 = 156 → 180; the 154-check version took
     29-30 s, the first 91-check one 12-14 s, and 4 s under KVM in CI). No x86_64 TCG
     measurement yet.
