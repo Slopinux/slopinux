@@ -493,22 +493,27 @@ impl TrustedState {
         state.timestamp_file = stored(files.get("timestamp"), &name, state.timestamp)?;
         state.snapshot_file = stored(files.get("snapshot"), &name, state.snapshot)?;
         state.targets_file = stored(files.get("targets"), &name, state.targets)?;
-        state.named_snapshot = state.timestamp_file.as_ref().map(|t| t.doc.snapshot);
-        state.named_targets = state.snapshot_file.as_ref().map(|s| s.doc.targets);
-        if let Some(value) = members.get("references") {
-            let references = exact(value, &["snapshot", "targets"], Role::Root)?;
-            let reference = |name: &str, role: Role| match references.get(name) {
-                Some(Json::Null) => Ok(None),
-                Some(value) => meta_ref(value, Role::Root, role).map(Some),
-                None => Err(Error::State),
-            };
-            let snapshot = reference("snapshot", Role::Snapshot)?;
-            let targets = reference("targets", Role::Targets)?;
-            named(snapshot.as_ref(), state.named_snapshot.as_ref(), state.timestamp, state.snapshot, state.snapshot_file.as_ref().map(|f| &f.reference))?;
-            named(targets.as_ref(), state.named_targets.as_ref(), state.snapshot, state.targets, state.targets_file.as_ref().map(|f| &f.reference))?;
-            state.named_snapshot = snapshot;
-            state.named_targets = targets;
-        }
+        // The references the stored parent files name; format 1 has no others.
+        let parent_snapshot = state.timestamp_file.as_ref().map(|t| t.doc.snapshot);
+        let parent_targets = state.snapshot_file.as_ref().map(|s| s.doc.targets);
+        let (snapshot, targets) = match members.get("references") {
+            None => (parent_snapshot, parent_targets),
+            Some(value) => {
+                let references = exact(value, &["snapshot", "targets"], Role::Root)?;
+                let reference = |name: &str, role: Role| match references.get(name) {
+                    Some(Json::Null) => Ok(None),
+                    Some(value) => meta_ref(value, Role::Root, role).map(Some),
+                    None => Err(Error::State),
+                };
+                (reference("snapshot", Role::Snapshot)?, reference("targets", Role::Targets)?)
+            }
+        };
+        // Derived references are checked like stored ones, so a state that loads also
+        // loads again after `to_bytes`.
+        named(snapshot.as_ref(), parent_snapshot.as_ref(), state.timestamp, state.snapshot, state.snapshot_file.as_ref().map(|f| &f.reference))?;
+        named(targets.as_ref(), parent_targets.as_ref(), state.snapshot, state.targets, state.targets_file.as_ref().map(|f| &f.reference))?;
+        state.named_snapshot = snapshot;
+        state.named_targets = targets;
         // Signatures last: every cheaper structural check has passed by now.
         let root = &state.root.doc;
         if !envelope.meets(Role::Root, &root.root) {
