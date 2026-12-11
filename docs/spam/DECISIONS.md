@@ -2635,11 +2635,15 @@ decision file; the rules and the index of all decisions are in
 
 ## D-120 — `https://` repositories in the `spam` commands (Stage 8 #13 part 6)
 
-- **Date:** 2026-12-07 · **Status:** implemented on `stage8-13f-https-repos` (base: PR
-  #129's `stage8-10b-http-repos`, D-118; it contains PR #127's `stage8-13e-https-download`,
-  D-119, by merge). The owners' decisions below are binding; the choices after them
-  are the implementing agent's (Claude Opus 5.5), each open, listed with options at the
-  end. (D-110 to D-139 are reserved for Stage 8 #13; this entry is D-120.)
+- **Date:** 2026-12-07; the owners' answers of 2026-12-11 built the same day ·
+  **Status:** implemented on `stage8-13f-https-repos` (base: PR #129's
+  `stage8-10b-http-repos`, D-118; it contains PR #127's `stage8-13e-https-download`,
+  D-119, by merge). The owners answered this record's open questions A–K on 2026-12-11
+  (owner questions 177–187, relayed by the project member who forwards the owners'
+  decisions, 2026-12-11; answers 10–20 below). The decisions are binding; the choices
+  after them are the implementing agent's (Claude Opus 5.5); those made for the answers
+  of 2026-12-11 await the owners and are listed with options at the end. (D-110 to
+  D-139 are reserved for Stage 8 #13; this entry is D-120.)
 - **Problem:** join the HTTPS download library (D-119) and the repository commands
   (D-118): `spam repo add NAME https://… --ca FILE`, later updates and installs over
   TLS verified against that repository's CA certificates, without TLS ever adding to or
@@ -2656,7 +2660,12 @@ decision file; the rules and the index of all decisions are in
   6. Every file uses a fresh connection and a full handshake; a TLS error after an
      already complete response still fails that attempt; a download cut on an `https`
      server may be resumed from another server within D-118's rules (only a file with
-     a known SHA-256 is continued on another server).
+     a known SHA-256 is continued on another server). Since the merge of PR #129's
+     answer 170.b (D-118) a metadata fetch stops at a main URL that is down, and a
+     refused certificate is down: for metadata the next server is a mirror after
+     another mirror, or after a main URL that answered (a 404, a wrong file, a file
+     over its bound); archives at install still move from the main URL to the
+     mirrors.
   7. Mirrors: `--mirror URL`, repeatable, stored with the repository; changed with `repo
      set-mirrors` (D-118).
   8. A server that does not confirm ALPN is accepted; a missing close_notify is an error
@@ -2666,17 +2675,52 @@ decision file; the rules and the index of all decisions are in
      and `--root-sha256`, signed metadata, thresholds, rollback and freeze protection,
      expiry, the signed length and SHA-256 of archives, publisher signatures. TLS is
      defence in depth and privacy; no check is skipped because a connection was TLS.
+- **The owners' answers of 2026-12-11** (owner questions 177–187, relayed by the
+  project member who forwards the owners' decisions, 2026-12-11; the former open
+  question in brackets):
+  10. *(A, 177.a)* "SPAM keeps its own copy of the file and records the copy's
+      checksum; the original may be deleted or changed afterwards without effect":
+      confirmed as built (Storage below).
+  11. *(B, 178.b)* "Add a command, for example `spam repo set-ca NAME FILE`": built as
+      `spam repo set-ca NAME FILE` (choices below).
+  12. *(C, 179.a)* No CA file is used when `--ca` is not given; `--ca` is always
+      required for `https://`: confirmed as built.
+  13. *(D, 180.a)* A repository removed and added again uses only the file given on
+      the new `repo add`: confirmed as built.
+  14. *(E, 181.a)* Certificates SPAM cannot use are skipped with a warning shown once,
+      at `repo add`: confirmed as built; `repo set-ca` warns about the file it is given
+      the same way, once, at that command.
+  15. *(F, 182.a)* A damaged CA copy blocks the repository's packages also when they
+      are in the cache and verified: confirmed as built.
+  16. *(G, 183.a)* `spam repo list` shows the checksum of the stored copy only:
+      confirmed as built.
+  17. *(H, 184.b)* "Add a field" to `spam install --json` for the warnings about
+      mirrors whose certificate was refused: built as `tls_warnings` (choices below).
+  18. *(I, 185.a)* At most 4 MiB; the stored copy gets the permissions of SPAM's other
+      state files: confirmed as built.
+  19. *(J, 186.a)* The stored copy is the file's bytes exactly as given: confirmed as
+      built.
+  20. *(K, 187.a)* A refused certificate outranks "could not be reached": the
+      repository is recorded as failing for the certificate whatever the order of the
+      servers; a server's "not found" answer still comes first. Built in
+      `repo_http::classify` and `repo_http::combine` (one rule, `ranked`; choices
+      below). The host suite's section `certificate_visibility`, which pinned the old
+      behaviour, became `certificate_precedence`.
 - **Choices (the agent's; reference in docs/spam/README.md "HTTPS repositories"):**
   - **Storage.** `repo add` copies the bytes of the CA file it was given into
     `STATE/repositories/c-<32 hex>.pem` (exclusive create with the scope's file mode
     and owner, synced, no symbolic link followed: the same rules as state files), and
-    the list entry's `ca` field (reserved as `null` by D-118's format 3) becomes
+    the list entry's `ca` field (`null` for every other entry, D-118) becomes
     `{"file":"c-…","sha256":"…"}`. Every use reads the copy with the state files'
     checks (single-link regular file of the scope's owner and mode, at most 4 MiB) and
     compares its SHA-256 with the list's. Why: later commands must not depend on the
     original file (answer 1), and a copy bound by its hash cannot change under the
-    repository without the change being noticed; no new list format (format 3 already
-    has the field, and D-118's version refuses a non-null `ca` as unsupported).
+    repository without the change being noticed. No new list format: since the merge
+    of D-118's answer 175.b the list is format 2 only, every entry with `mirrors` and
+    `ca`; this branch's earlier format 3 lists (never released) are refused as an
+    unsupported format like any other number, and #124's old-shape format 2 list may
+    name local directories only (an `https://` URL there is refused, as an `http://`
+    one is).
   - **What `repo add` validates.** The `--ca` path under the rules of a trusted `--key`
     file (no symbolic link in the path; every ancestor and the file owned by root or
     the caller and not writable by group or others; a single-link regular file; at most
@@ -2694,14 +2738,18 @@ decision file; the rules and the index of all decisions are in
   - **Damage.** A copy that is missing, changed, of another owner or mode, a symbolic
     link, or no longer parses makes the repository *damaged* like a damaged state
     (D-114): it blocks the names it may provide, nothing is fetched from it, `repo list`
-    and `search` report it, `check` fails; the message names the file and the remedy
-    ("remove the repository and add it again with --ca FILE; the same name and
-    --root-sha256 resume its trusted state"). A damaged copy never turns into "no CA".
+    and `search` report it, `check` fails; the message names the file and the
+    remedies ("replace them with spam repo set-ca NAME FILE, or remove the repository
+    and add it again with --ca FILE (the same name and --root-sha256 resume its
+    trusted state)"). A damaged copy never turns into "no CA".
   - **Removal.** `repo remove` keeps the trusted state as retained (D-118) and deletes
     the CA copy after the commit (checkpoint `repo-ca-removed`); a later `repo add`
     uses only the CA file it is given. A copy no list names (a kill between writing it
     and the commit of `repo add`, or between the commit of `repo remove` and the
     deletion) is removed by `spam check` as a writer and by the next successful update.
+    `repo remove --forget` (D-114 answer 166.b, through the base) deletes the copy with
+    every file the list no longer names; its text now says so ("its stored CA file is
+    deleted: repo add of it needs --ca FILE again"), the files were already deleted.
   - **Scheme rules at the command line.** `--ca` exactly for an `https://` URL (usage
     error otherwise, also for a local directory); mirrors of the URL's scheme at `repo
     add` and `repo set-mirrors` (answer 3); archive locations are never full URLs
@@ -2730,66 +2778,99 @@ decision file; the rules and the index of all decisions are in
   - **Warnings.** A server whose certificate was refused while a later server served
     the file is a warning: `repo add` and `repo update` print `warning: …` lines and
     give `tls_warnings` in `--json`; `install` writes them to standard error as
-    `warning: REPOSITORY: …` (not with `--json`, whose output is one document). One
-    warning per server and reason per command (fix round 1 of PR #130), however many
-    files that server failed; the server is still tried again for each file (answer 6).
+    `warning: REPOSITORY: …`, and with `--json` (answer 184.b) gives them in the
+    document instead: `tls_warnings`, an array of strings `REPOSITORY: SERVER: REASON
+    (another server was used)`, the text line without `warning: `. Name and shape are
+    the agent's choice, awaiting the owners: the name `repo add` and `update` already
+    use and their one string per warning, with the repository's name in front because
+    one install can use several repositories. The field is present (possibly empty) on
+    every successful `install --json`, absent from the other transaction commands'
+    documents, and a failed install's error document has none. One warning per server
+    and reason per command (fix round 1 of PR #130), however many files that server
+    failed; the server is still tried again for each file (answer 6).
+  - **`repo set-ca NAME FILE` (answer 178.b).** FILE is positional, as the owners
+    wrote it; `--ca` with `set-ca` is a usage error that names the command. FILE is
+    read exactly as `repo add --ca` reads it (the `--key` path rules, at most 4 MiB,
+    refused without a usable certificate, skipped certificates warned about at this
+    command and given as `ca_skipped` in `--json`). Its bytes become a new copy
+    (`repo-ca-written`: scope mode and owner, synced), the list entry's `ca` names it in
+    one commit (like `set-mirrors`), then the old copy is deleted (`repo-ca-removed`)
+    and every CA or state file the list no longer names (an interrupted earlier run),
+    as after `repo add`; a kill in between leaves at most one copy no list names,
+    which `spam check`, the next successful update or the command run again removes
+    (all seven checkpoints are in the host suite's fault matrix). The gaps, each the
+    most conservative reading (the agent's choice, awaiting the owners): nothing but
+    the CA file changes (URL, mirrors, root fingerprint, trusted state and the last
+    update's time and result stay, as with `set-mirrors`); no connection is made (the
+    next update is the first use of the new file, and its result is what `repo list`
+    shows then); a repository that is not `https://` is refused (`invalid`, nothing
+    changed); the copy is replaced even when the bytes are the same and also when the
+    old copy is damaged (that is how a damaged copy is repaired); `--dry-run` is
+    refused as for every repository command; `--json` gives `ok`, `changed` (always
+    true), the repository's row, `ca_skipped` and `scope`; only the scope's owner may
+    run it (the writer lock, as `set-mirrors`).
+  - **Certificate precedence (answer 187.a).** One rule, `repo_http::ranked`, in
+    both places a failure's class is chosen: `classify` (the attempts of one download
+    over several servers) and `combine` (several downloads of one fetch, as 170.b asks
+    the main URL and the mirrors apart). After the 404 rule (missing first), the class
+    is the last attempt's, except that a network failure that is no refused
+    certificate does not displace an earlier refused certificate. The agent's
+    choices, awaiting the owners: "could not be reached" is read as every network
+    failure that is not itself a certificate refusal (unreachable, unknown name,
+    timeouts, a reset, an HTTP status other than 404/410, a broken response or
+    redirect, a TLS failure that is no certificate refusal such as an alert or a cut
+    handshake), because an on-path attacker can cause each of them; a wrong file, a
+    file over its bound and a local failure as the last attempt still decide (D-120
+    K's option (a) text); of two refused certificates the later one is stored (the
+    last attempt decides among equals, as before). With 170.b the order between a main
+    URL and its mirrors no longer arises for metadata: a main URL that is down
+    (unreachable or refused) ends the fetch with its own reason.
+  - **The job's deadline over TLS (merge of PR #129's per-job limit).** The TLS
+    handshake and every TLS step end at the job's deadline like the HTTP steps: the
+    transfer's wake-up time includes the job's deadline in every phase, the
+    handshake's included, and the scheduler's rule (one more read of a ready socket,
+    then `job-timeout` unless the file is done) applies to TLS unchanged, one call to
+    `on_ready` being one read. No TLS step blocks the loop: the handshake is driven by
+    readiness like the HTTP exchange; only CPU-bound work such as verifying the
+    certificate chain runs inside one step. The agent's choice, awaiting the owners: a
+    response that is already complete by its own length and only waits for the
+    server's close_notify (at most 2 s, D-119) is finished at the job's deadline as at
+    the end of that wait, not failed with `job-timeout` (answer 8: a missing
+    close_notify after a complete response is no error; its bytes and SHA-256 are
+    checked as always).
   - **Tests' own seam.** The test-only `spam-fault` reads `SPAM_TEST_HOSTS=FILE` (names
     from that file instead of /etc/hosts) so the host suite can use DNS names with
     certificates for them; `spam` itself never reads it.
 - **Not supported:** a system trust store or default CA file, revocation, client
   certificates, proxies, connection reuse or session resumption, pinning beyond the
-  CA file, changing a repository's CA except by remove and add.
-- **Open questions awaiting the owners** (the first option of each is implemented and
-  pinned by tests; the agent's recommendation is marked):
-  - A. How the CA file is stored: (a) a copy of its bytes in the scope's state, bound to
-    the list entry by its SHA-256 (recommended); (b) a reference to the user's path,
-    re-read with the `--key` checks at each use.
-  - B. Changing the CA of an existing repository (a CA that expires or is replaced):
-    (a) only by `repo remove` and `repo add … --ca FILE`, which resumes the trusted
-    state; (b) a `repo set-ca NAME --ca FILE` command that replaces the copy and keeps
-    everything else (recommended, like `set-mirrors`).
-  - C. A system-wide default CA file: (a) none (recommended, the owners' answer 1);
-    (b) a scope setting used when `--ca` is not given.
-  - D. A re-added repository and the CA: (a) only the CA file the new `repo add` gives
-    (recommended); (b) the removed repository's CA kept with its retained state.
-  - E. Skipped CA certificates on later commands: (a) silent (warned once at `repo
-    add`; the copy cannot change unnoticed) (recommended); (b) warned on every command
-    that parses the copy.
-  - F. A damaged CA copy and offline commands: (a) the repository is damaged
-    everywhere, also for installs from the cache (recommended: one rule for damage);
-    (b) only commands that connect refuse it.
-  - G. What `repo list` shows: (a) the copy's SHA-256 only (no parsing, no
-    attacker-chosen text) (recommended); (b) also each certificate's subject and expiry.
-  - H. Refused-certificate warnings of `install --json`: (a) not shown; (b) a
-    `warnings` field in the JSON document (recommended).
-  - I. Limits of the stored copy: (a) sloptls's 4 MiB and the scope's file mode
-    (recommended); (b) a smaller bound.
-  - J. What is stored: (a) the file's bytes as given (recommended: the user's file,
-    what was validated); (b) only the certificates sloptls accepted, re-encoded.
-  - K. (Review of PR #130, R1.) A refused certificate on a failed fetch. Today the
-    stored code is the last attempt's class (D-118) and a refusal has no precedence:
-    main server refused (unknown CA) and mirror unreachable is stored and shown as
-    `transport:root:net-connect`, "the server could not be reached", `tls_warnings`
-    empty; the other server order gives `net-tls-unknown-ca`; refused and a 404 gives
-    `missing:…`. The certificate failure is only in that `update`'s error text. An
-    on-path attacker who drops the mirror chooses what the user sees. Pinned as today
-    by the host suite's section `certificate_visibility` (marked as awaiting this
-    answer). Options: (a) a certificate refusal outranks transport failures (connect,
-    resolve, timeout, connection, status, protocol) in `classify` and `combine`, but
-    not "missing", a wrong file or a local error (recommended: small, ~20 lines and
-    tests, no list or JSON change, the code no longer depends on mirror order; a 404
-    keeps its precedence because the root walk ends on it, so [refused, 404] stays
-    `missing:…`, with the refusal in the message); (b) each server's reason stored
-    and shown in the row's message and `--json` (a new stored field and list
-    handling, encode/parse/fuzz, rows and human text; largest); (c) a separate stored
-    and JSON field for the servers refused on a failed fetch (a stored field too; or,
-    not stored, only in that update's row, which `repo list` would then not show).
-    None of the three changes #129's stored codes for `http://` repositories: their
-    fetches never yield a certificate class (an `http://` repository redirected to
-    `https://` stops at `net-https` before any connection); (b) and (c) would add an
-    empty field to their rows.
+  CA file.
+- **Open questions awaiting the owners** (the agent's choices for the answers of
+  2026-12-11; the first option of each is implemented and pinned by tests; the
+  agent's recommendation is marked; A–K were answered, 10–20 above):
+  - L. `repo set-ca` and the network (178.b): (a) no connection; the next update is
+    the first use of the new file (recommended: like `set-mirrors`, and the update
+    checks the certificates anyway); (b) a test connection before the commit, the
+    command refused if the main URL's certificate is not accepted.
+  - M. `repo set-ca` and the last update's result (178.b): (a) unchanged until the
+    next update (recommended: the stored result describes a real update); (b) reset
+    to "not checked".
+  - N. `repo set-ca` on a repository that is not `https://` (178.b): (a) refused,
+    `invalid`, after the list is read (recommended); (b) a usage error.
+  - O. `repo set-ca` with the same bytes as the stored copy (178.b): (a) replaced
+    anyway, `changed: true` (recommended: one path, also repairs a damaged copy); (b)
+    `changed: false` and nothing written when the stored copy is intact.
+  - P. Name and shape of `install --json`'s field (184.b): (a) `tls_warnings`, one
+    string `REPOSITORY: SERVER: REASON (another server was used)` each (recommended:
+    the name `repo add` and `update` use); (b) objects `{"repository": …, "server":
+    …, "reason": …}`; (c) another name, e.g. `warnings`.
+  - Q. What a refused certificate outranks (187.a): (a) every network failure that is
+    no certificate refusal (recommended: an on-path attacker can cause each); (b)
+    only "could not be reached" in the narrow sense (connect, name lookup, timeouts).
+  - R. A complete TLS response at the job's deadline while close_notify is awaited:
+    (a) finished as complete (recommended: answer 8); (b) failed with `job-timeout`.
 - **Evidence:** STATUS.md and TESTING.md (`make spam-https-repo-run`,
-  `run-test-spam-https`, the unit and fuzz additions, the mutants).
+  `run-test-spam-https`, `make spam-https-run`'s `deadline_cases`, the unit and fuzz
+  additions, the mutants).
 - **Consequences:** like all Slopinux crypto, the HTTPS path has had no independent
   review and is not described as secure or production-ready (AGENTS.md §8a); package
   trust is exactly that of D-091/D-114/D-118 on every transport.
