@@ -1,13 +1,21 @@
 //! Apply a parsed patch (`patch.rs`) to a directory tree (D-129), all or nothing.
 //!
 //! Every file is read and every result computed in memory first; nothing is
-//! written unless every hunk of every file matches exactly. Then each new content
-//! is written to a new temporary file beside its target and, when all are written,
-//! renamed over it (deletions are unlinked). A refused patch leaves the tree as it
-//! was; a filesystem error while writing removes the temporary files, and one
-//! during the final renames can leave some files changed: the caller discards the
-//! tree on any error. Paths are opened one component at a time without following
-//! symbolic links. Directories are never created or removed.
+//! written unless every hunk of every file matches exactly. Then everything is
+//! staged: each new content is written to a new temporary file beside its target,
+//! and each file to delete is moved aside to a new temporary name in its
+//! directory, so a directory that forbids the change is found here. Only when all
+//! are staged are the new contents renamed over their targets and the moved files
+//! unlinked. A refused patch leaves every file's content, permissions and
+//! modification time as they were (reading a target may update its access time);
+//! a failure while staging removes the temporary files and moves the set-aside
+//! files back (the directories touched get a new modification time). A failure in
+//! the final step can leave some files changed: an I/O error, or a target the
+//! caller's own tree does not let this user replace although its directory is
+//! writable (in a sticky directory, immutable, a mount point), which a tree
+//! unpacked by `tar` cannot contain. The caller discards the tree on any error.
+//! Paths are opened one component at a time without following symbolic links.
+//! Directories are never created or removed.
 use crate::fs::{self, Fd};
 use crate::package;
 use crate::patch::{self, Change, FilePatch, Line};
@@ -254,6 +262,49 @@ fn stage(dir: &Fd, content: &str, mode: u32, time: &[ffi::Timespec; 2]) -> Resul
     }
 }
 
+/// Move the file `leaf` aside to a new temporary name in `dir`: an empty file is
+/// created exclusively under that name and then replaced, so nothing else is ever
+/// overwritten. Returns the name.
+fn set_aside(dir: &Fd, leaf: &str) -> Result<String, fs::Error> {
+    let name = fs::random_name(TEMPORARY)?;
+    let c = CString::new(name.as_str()).map_err(|_| fs::Error::Invalid("NUL in name"))?;
+    // SAFETY: one terminated component; exclusive creation never follows or replaces.
+    let fd = Fd(fs::cvt(unsafe {
+        ffi::openat(
+            dir.0,
+            c.as_ptr(),
+            ffi::O_WRONLY | ffi::O_CREAT | ffi::O_EXCL | ffi::O_NOFOLLOW | ffi::O_CLOEXEC,
+            0o600u32,
+        )
+    })?);
+    match fd.close().and_then(|()| dir.rename(leaf, dir, &name)) {
+        Ok(()) => Ok(name),
+        Err(e) => {
+            let _removed = dir.unlink(&name);
+            Err(e)
+        }
+    }
+}
+
+/// One staged file: a temporary file with its new content, or the temporary
+/// name a file to delete was moved to.
+enum Staged {
+    Content(String),
+    Moved(String),
+}
+
+/// Undo staging: remove the temporary files and move set-aside files back.
+fn unstage(tree: i32, staged: &[(&str, Staged)]) {
+    for (path, s) in staged {
+        if let Ok((dir, leaf)) = parent(tree, path) {
+            let _undone = match s {
+                Staged::Content(name) => dir.unlink(name),
+                Staged::Moved(name) => dir.rename(name, &dir, leaf),
+            };
+        }
+    }
+}
+
 fn os(e: fs::Error) -> Error {
     match e {
         fs::Error::Io(n) => Error::Io(n),
@@ -279,33 +330,29 @@ pub fn apply(tree: i32, input: &[u8], time: u64) -> Result<(), Error> {
         }
         planned.push(p);
     }
-    // Write every new content beside its target before replacing anything.
-    let mut staged: Vec<(&str, Option<String>)> = Vec::new();
+    // Stage every change beside its target before replacing anything.
+    let mut staged: Vec<(&str, Staged)> = Vec::new();
     for p in &planned {
-        let result = match &p.content {
-            Some((content, mode)) => parent(tree, p.path)
-                .map_err(|_| fs::Error::Io(ffi::ENOENT))
-                .and_then(|(dir, _)| stage(&dir, content, *mode, &time).map(|name| (p.path, Some(name)))),
-            None => Ok((p.path, None)),
-        };
+        let result = parent(tree, p.path)
+            .map_err(|_| fs::Error::Io(ffi::ENOENT))
+            .and_then(|(dir, leaf)| match &p.content {
+                Some((content, mode)) => stage(&dir, content, *mode, &time).map(Staged::Content),
+                None => set_aside(&dir, leaf).map(Staged::Moved),
+            });
         match result {
-            Ok(s) => staged.push(s),
+            Ok(s) => staged.push((p.path, s)),
             Err(e) => {
-                for (path, name) in &staged {
-                    if let (Some(name), Ok((dir, _))) = (name, parent(tree, path)) {
-                        let _removed = dir.unlink(name);
-                    }
-                }
+                unstage(tree, &staged);
                 return Err(os(e));
             }
         }
     }
     let mut directories = BTreeSet::new();
-    for (path, name) in &staged {
+    for (path, s) in &staged {
         let (dir, leaf) = parent(tree, path).map_err(|_| Error::Io(ffi::ENOENT))?;
-        match name {
-            Some(name) => dir.rename(name, &dir, leaf).map_err(os)?,
-            None => dir.unlink(leaf).map_err(os)?,
+        match s {
+            Staged::Content(name) => dir.rename(name, &dir, leaf).map_err(os)?,
+            Staged::Moved(name) => dir.unlink(name).map_err(os)?,
         }
         directories.insert(split(path).0);
     }
