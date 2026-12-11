@@ -728,6 +728,15 @@ pinned 1.96.0) clean; `spam-unit` 4,009 checks PASS (VM); `spam-fuzz` seed 0x5a3
 matrices `repo update` 7 and `repo add of a removed repository` 7 checkpoints;
 8,552 as root PASS (VM); QEMU `run-test-spam-repo` 45 checks PASS (10 s).
 
+**Round 3 on PR #124 (2026-12-11): merge of `main`, maintainer finding P2 (D-114
+"Round 3"):** an exact-version install builds resolver metadata only for the
+requested version, so a malformed relation in another version's entry no longer
+refuses it; `exact_selection` failed on `ec8ae55`, committed before the fix.
+Evidence (Docker x86_64 emulation on the Mac): `make -j6 all` and
+`clippy-spam-library` clean; `spam-unit` 4,416 checks PASS; every function of
+`spam-repo-rules-test.py` PASS through a local driver; the full `spam-core` suite,
+root runs and QEMU suites left to CI.
+
 **Stage 8 #13 part 1 (D-094, 2026-12-06):** the owners fixed the TLS scope (suites
 TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256, X25519 and P-256, RSA/ECDSA/
 Ed25519 certificates, no shipped CAs, no revocation, TLS 1.3 only). slopcrypto now has

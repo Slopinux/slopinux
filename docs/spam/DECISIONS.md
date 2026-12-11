@@ -1523,6 +1523,15 @@ decision file; the rules and the index of all decisions are in
     (b) `check` only reports it as a warning.
   - I. A way to really forget a removed repository (its retained state): (a) none
     (implemented); (b) a flag or command for it, e.g. `repo remove --forget`.
+- **Round 3 (PR #124, maintainer finding P2 of 2026-12-07, implemented
+  2026-12-11): the requested version is selected before relations are parsed.**
+  Every entry of the requested name got resolver metadata before the version was
+  chosen, so a malformed dependency or `provides` string in another version's
+  entry refused `install NAME@VERSION`. When the requested version is exactly an
+  installed or offered one, only that version's entries get metadata now; its own
+  malformed entry still refuses. Bare NAME and series requests still build every
+  entry of the name, so a malformed entry of any version refuses them (unchanged,
+  not part of the finding). Pinned by `exact_selection`.
 - **Testing:** unit cases for the list format (valid, malformed, boundaries), the
   result codes (every error reads back), URLs, discovery over several repositories
   and the list, state and cache files; three fuzz families (lists, result codes,
