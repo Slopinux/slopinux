@@ -154,8 +154,9 @@ last refreshed for #8 on `stage8-8-profiles`.
   under the same scheduling and per-file limit); `repo remove` keeps a usable
   trusted state in the list's `retained` and `repo add` of the same name and root
   resumes from it (its mirrors are the ones the new `repo add` gives); superseded
-  states are deleted after each successful update. New open questions E–I await
-  the owners.
+  states are deleted after each successful update. Its questions E–I are answered
+  (2026-12-11): E–H as built, I by `repo remove --forget` (D-114 round 4, whose
+  agent's choices (a)–(j) await the owners).
 - **Superseded states are already deleted** (`Repos::remove_unnamed`, after the
   list commit of a successful update, under the scope lock, only plain files of
   the owner that no committed list names). Lockless readers (`repo list`,

@@ -1255,7 +1255,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   a later admitting requirement, a cycle back to the requested name), list format
   2 (`retained`; format 1 still read; every collision refused), retained state
   loading, `remove_unnamed` and the cache's `Lookup`; the list fuzz family also
-  generates retained states, colliding ones and format 1 files. Mutants, each
+  generates retained states, colliding ones and format 1 files. Rounds 3 and 4
+  (2026-12-11), each failing on the previous head: `exact_selection` and
+  `version_first` (a malformed dependency or `provides` string in the entry of a
+  version that is not chosen refuses nothing, for an exact version, a series and a
+  bare NAME, with and without `--dry-run`; the chosen version's own malformed entry
+  still refuses) and `forget` (`repo remove --forget` of a remembered and of a
+  configured repository, a re-add after a restored old release, `not-found`, usage
+  errors); the matrices gain `repo remove --forget of a removed repository` (6
+  checkpoints), and the command-line fuzz family generates `--forget`. Mutants, each
   killed: discovery following every version; a stale cached file not deleted;
   never resuming; a retained state found by name alone; no cleanup; cleanup of
   named states; cleanup of foreign entries; a damaged state retained; cleanup after

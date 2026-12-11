@@ -16,15 +16,15 @@
 //! 3. Timestamp: signed by the root's timestamp threshold, not older than the trusted
 //!    timestamp, not expired. A version equal to the trusted one means no change: the
 //!    new file is discarded and the trusted timestamp is used. Otherwise the snapshot
-//!    it names must not go backward (`forward`): not below the snapshot the trusted
-//!    timestamp names, the trusted snapshot or the snapshot floor, and at an equal
-//!    version the very same file.
+//!    it names must not go backward (`forward`): not below the snapshot the latest
+//!    accepted timestamp named (kept even when a root change drops that file), the
+//!    trusted snapshot or the snapshot floor, and at an equal version the very same file.
 //! 4. Snapshot: if the trusted snapshot is exactly the file the timestamp lists, it is
 //!    used; otherwise the listed file is fetched and must have exactly the listed
 //!    length and SHA-256, be signed, be exactly the listed version, not be older than
-//!    trusted, and name targets that do not go backward from the targets the trusted
-//!    snapshot names, the trusted targets or the targets floor (`forward`). It must
-//!    not be expired.
+//!    trusted, and name targets that do not go backward from the targets the latest
+//!    accepted snapshot named, the trusted targets or the targets floor (`forward`).
+//!    It must not be expired.
 //!    5. Targets likewise against the snapshot's listing.
 //!
 //! Every newly accepted document's `issued` time must be at most `now + CLOCK_SKEW`.
@@ -38,7 +38,7 @@ use crate::{
     json::{self, Json},
     package,
     repo_metadata::{
-        exact, hex, integer, text, unhex, Document, Error, Header, Key, MetaRef, Role, Root, RoleKeys,
+        exact, hex, integer, meta_ref, meta_ref_json, text, unhex, Document, Error, Header, Key, MetaRef, Role, Root, RoleKeys,
         Snapshot, Targets, Timestamp, MAX_ROLE_KEYS, MAX_ROOT, MAX_TIMESTAMP,
     },
     repo_sign::Envelope,
@@ -58,7 +58,12 @@ pub const MAX_ROOT_STEPS: u64 = 1024;
 /// Largest serialised trusted state (it holds the trusted metadata files).
 pub const MAX_STATE: usize = 24 * 1024 * 1024;
 const STATE_TYPE: &str = "spam-repository-state";
+/// The trusted-state format (owner answer to question 193, D-091): `references` is
+/// always written; a state written by an earlier build has none and is read as
+/// having the references its stored parent files name.
 const STATE_SPEC: u64 = 1;
+const STATE_FIELDS: [&str; 6] = ["type", "spec", "root", "recovery", "floors", "files"];
+const STATE_FIELDS_REFERENCES: [&str; 7] = ["type", "spec", "root", "recovery", "floors", "files", "references"];
 
 /// A verified metadata file: its exact bytes, their length and SHA-256, its document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,10 +120,12 @@ impl RecoveryKeys {
 }
 
 /// What a client persists per repository (serialised with `to_bytes`/`load`): the
-/// root, the recovery reference, per-role version floors and the latest accepted file
-/// of each role. The three files need not belong together: a failed update can leave
-/// a newer timestamp and snapshot than targets (TUF persists each file on its own);
-/// only a bound triple is usable (`current`).
+/// root, the recovery reference, per-role version floors, the latest accepted file
+/// of each role and the snapshot and targets references the latest accepted timestamp
+/// and snapshot named. The three files need not belong together: a failed update can
+/// leave a newer timestamp and snapshot than targets (TUF persists each file on its
+/// own); only a bound triple is usable (`current`). The references outlive a parent
+/// file dropped after a root change and are forgotten only by the recovery reset.
 #[must_use]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrustedState {
@@ -130,6 +137,10 @@ pub struct TrustedState {
     timestamp_file: Option<Verified<Timestamp>>,
     snapshot_file: Option<Verified<Snapshot>>,
     targets_file: Option<Verified<Targets>>,
+    /// The snapshot reference of the latest accepted timestamp.
+    named_snapshot: Option<MetaRef>,
+    /// The targets reference of the latest accepted snapshot.
+    named_targets: Option<MetaRef>,
 }
 
 /// The result of one update. `state` is always the state to persist (the previous
@@ -263,6 +274,8 @@ impl TrustedState {
             timestamp_file: None,
             snapshot_file: None,
             targets_file: None,
+            named_snapshot: None,
+            named_targets: None,
         }
     }
 
@@ -329,7 +342,7 @@ impl TrustedState {
     }
 
     /// Keeps each trusted file only if it still meets its role's threshold under the
-    /// (new) root; the floors stay either way.
+    /// (new) root; the floors and the named references stay either way.
     fn recheck_files(&mut self) {
         let root = &self.root.doc;
         let still = |bytes: &[u8], role: Role| Envelope::parse(bytes, role).is_ok_and(|e| e.meets(role, root.keys(role)));
@@ -345,7 +358,8 @@ impl TrustedState {
     }
 
     /// Fast-forward recovery against the final, unexpired root (TUF 5.3.11): forget
-    /// the timestamp, snapshot and targets files and floors only if a key trusted for
+    /// the timestamp, snapshot and targets files, floors and named references (the
+    /// only place they are forgotten) only if a key trusted for
     /// the timestamp or snapshot role under the recovery reference is no longer
     /// trusted for it. Either way the final root becomes the new reference.
     fn recover(&mut self) {
@@ -356,6 +370,8 @@ impl TrustedState {
             self.timestamp_file = None;
             self.snapshot_file = None;
             self.targets_file = None;
+            self.named_snapshot = None;
+            self.named_targets = None;
         }
         self.recovery = RecoveryKeys::of(&self.root.doc);
     }
@@ -364,7 +380,8 @@ impl TrustedState {
         clock(now, self.trusted_time())
     }
 
-    /// Serialises the state: root, recovery keys, floors and the trusted files.
+    /// Serialises the state: root, recovery keys, floors, the trusted files and the
+    /// named references (always written).
     pub fn to_bytes(&self) -> Vec<u8> {
         let file = |bytes: Option<&[u8]>| match bytes {
             None => Json::Null,
@@ -388,6 +405,10 @@ impl TrustedState {
         let mut recovery = BTreeMap::new();
         recovery.insert("timestamp".to_string(), keys(&self.recovery.timestamp));
         recovery.insert("snapshot".to_string(), keys(&self.recovery.snapshot));
+        let reference = |r: Option<&MetaRef>| r.map_or(Json::Null, meta_ref_json);
+        let mut references = BTreeMap::new();
+        references.insert("snapshot".to_string(), reference(self.named_snapshot.as_ref()));
+        references.insert("targets".to_string(), reference(self.named_targets.as_ref()));
         let mut root = BTreeMap::new();
         root.insert("type".to_string(), Json::String(STATE_TYPE.to_string()));
         root.insert("spec".to_string(), Json::from_u64(STATE_SPEC));
@@ -395,17 +416,20 @@ impl TrustedState {
         root.insert("recovery".to_string(), Json::Object(recovery));
         root.insert("floors".to_string(), Json::Object(floors));
         root.insert("files".to_string(), Json::Object(files));
+        root.insert("references".to_string(), Json::Object(references));
         let mut bytes = json::to_string(&Json::Object(root)).into_bytes();
         bytes.push(b'\n');
         bytes
     }
 
-    /// Re-loads a serialised state, treating it as untrusted input. Checked: the exact
-    /// format and bounds; the stored root file against its OWN key list and threshold
-    /// (nothing older is kept to chain it to); the recovery key lists; every stored
-    /// timestamp, snapshot and targets file against the stored root's thresholds and
-    /// repository name, at exactly its role's floor version and an `issued` time not
-    /// above the floor. Not checked: the clock and expiry (`targets` and `update` check
+    /// Re-loads a serialised state (one without `references`, written by an earlier
+    /// build, has the ones its stored parent files name, or none), treating it as
+    /// untrusted input. Checked: the exact format and bounds; the stored root file
+    /// against its OWN key list and threshold (nothing older is kept to chain it to);
+    /// the recovery key lists; every stored timestamp, snapshot and targets file
+    /// against the stored root's thresholds and repository name, at exactly its role's
+    /// floor version and an `issued` time not above the floor; each named reference
+    /// (`references`). Not checked: the clock and expiry (`targets` and `update` check
     /// those against the time they are given). Any problem is `Error::State`.
     pub fn load(bytes: &[u8]) -> Result<TrustedState, Error> {
         Self::load_inner(bytes).map_err(|_| Error::State)
@@ -416,7 +440,9 @@ impl TrustedState {
             return Err(Error::State);
         }
         let value = json::parse(bytes).map_err(|_| Error::State)?;
-        let members = exact(&value, &["type", "spec", "root", "recovery", "floors", "files"], Role::Root)?;
+        // Only `references` may be absent (a state written by an earlier build).
+        let fields: &[&str] = if value.get("references").is_some() { &STATE_FIELDS_REFERENCES } else { &STATE_FIELDS };
+        let members = exact(&value, fields, Role::Root)?;
         if text(members, "type", Role::Root)? != STATE_TYPE || integer(members, "spec", Role::Root)? != STATE_SPEC {
             return Err(Error::State);
         }
@@ -464,12 +490,36 @@ impl TrustedState {
             timestamp_file: None,
             snapshot_file: None,
             targets_file: None,
+            named_snapshot: None,
+            named_targets: None,
             root: Verified::new(root_bytes, doc),
         };
         let name = state.root.doc.header.repository.clone();
         state.timestamp_file = stored(files.get("timestamp"), &name, state.timestamp)?;
         state.snapshot_file = stored(files.get("snapshot"), &name, state.snapshot)?;
         state.targets_file = stored(files.get("targets"), &name, state.targets)?;
+        // The references the stored parent files name: all a state without
+        // `references` (written by an earlier build) has.
+        let parent_snapshot = state.timestamp_file.as_ref().map(|t| t.doc.snapshot);
+        let parent_targets = state.snapshot_file.as_ref().map(|s| s.doc.targets);
+        let (snapshot, targets) = match members.get("references") {
+            None => (parent_snapshot, parent_targets),
+            Some(value) => {
+                let references = exact(value, &["snapshot", "targets"], Role::Root)?;
+                let reference = |name: &str, role: Role| match references.get(name) {
+                    Some(Json::Null) => Ok(None),
+                    Some(value) => meta_ref(value, Role::Root, role).map(Some),
+                    None => Err(Error::State),
+                };
+                (reference("snapshot", Role::Snapshot)?, reference("targets", Role::Targets)?)
+            }
+        };
+        // Derived references are checked like stored ones, so a state that loads also
+        // loads again after `to_bytes`.
+        named(snapshot.as_ref(), parent_snapshot.as_ref(), state.timestamp, state.snapshot, state.snapshot_file.as_ref().map(|f| &f.reference))?;
+        named(targets.as_ref(), parent_targets.as_ref(), state.snapshot, state.targets, state.targets_file.as_ref().map(|f| &f.reference))?;
+        state.named_snapshot = snapshot;
+        state.named_targets = targets;
         // Signatures last: every cheaper structural check has passed by now.
         let root = &state.root.doc;
         if !envelope.meets(Role::Root, &root.root) {
@@ -484,6 +534,24 @@ impl TrustedState {
         }
         Ok(state)
     }
+}
+
+/// Checks a stored named reference (`stored`) against what else the state holds: a
+/// stored parent file names exactly it (`parent`); it exists only once the parent
+/// role has a floor (`parent_floor`) and is not below the child's floor
+/// (`child_floor`); at the stored child's version it describes that very file
+/// (`child`). With no stored parent and no reference the child floor may be anything:
+/// a state written by an earlier build after its parent file was dropped has none.
+fn named(stored: Option<&MetaRef>, parent: Option<&MetaRef>, parent_floor: Floor, child_floor: Floor, child: Option<&MetaRef>) -> Result<(), Error> {
+    if parent.is_some() && parent != stored {
+        return Err(Error::State);
+    }
+    if let Some(r) = stored {
+        if parent_floor.version == 0 || r.version < child_floor.version || child.is_some_and(|c| c.version == r.version && c != r) {
+            return Err(Error::State);
+        }
+    }
+    Ok(())
 }
 
 /// Parses one stored file (or `null`) of role `T::ROLE` without its signatures,
@@ -538,12 +606,12 @@ fn update_into<T: Transport + ?Sized>(kept: &mut TrustedState, transport: &mut T
         // An equal version is no change: the trusted file stays (TUF 5.4.3).
         Some(trusted) if equal => fresh(now, &trusted.doc.header, Role::Timestamp)?,
         _ => {
-            let parent = kept.timestamp_file.as_ref().map(|t| &t.doc.snapshot);
             let child = kept.snapshot_file.as_ref().map(|f| &f.reference);
-            forward(&new.doc.snapshot, parent, child, kept.snapshot, Role::Snapshot)?;
+            forward(&new.doc.snapshot, kept.named_snapshot.as_ref(), child, kept.snapshot, Role::Snapshot)?;
             clock(now, new.doc.header.issued)?;
             fresh(now, &new.doc.header, Role::Timestamp)?;
             kept.timestamp = raise(kept.timestamp, &new.doc.header);
+            kept.named_snapshot = Some(new.doc.snapshot);
             kept.timestamp_file = Some(new);
         }
     }
@@ -557,12 +625,12 @@ fn update_into<T: Transport + ?Sized>(kept: &mut TrustedState, transport: &mut T
             if new.doc.header.version < kept.snapshot.version {
                 return Err(Error::Rollback(Role::Snapshot));
             }
-            let parent = kept.snapshot_file.as_ref().map(|s| &s.doc.targets);
             let child = kept.targets_file.as_ref().map(|f| &f.reference);
-            forward(&new.doc.targets, parent, child, kept.targets, Role::Targets)?;
+            forward(&new.doc.targets, kept.named_targets.as_ref(), child, kept.targets, Role::Targets)?;
             clock(now, new.doc.header.issued)?;
             fresh(now, &new.doc.header, Role::Snapshot)?;
             kept.snapshot = raise(kept.snapshot, &new.doc.header);
+            kept.named_targets = Some(new.doc.targets);
             kept.snapshot_file = Some(new);
         }
     }
@@ -586,8 +654,9 @@ fn update_into<T: Transport + ?Sized>(kept: &mut TrustedState, transport: &mut T
 }
 
 /// TUF 5.4.3.2 and 5.5.5: the child reference a new parent names (`new`) must not go
-/// backward from the reference the trusted parent names (`parent`, used even if that
-/// parent has expired or its child never arrived), from the trusted child itself
+/// backward from the reference the latest accepted parent named (`parent`, used even
+/// if that parent has expired, its child never arrived or a root change dropped the
+/// parent file), from the trusted child itself
 /// (`child`) or from the child's version floor (`floor`, which survives a child file
 /// dropped after a root change). Backward is a lower version, or the same version
 /// naming another file (length or SHA-256 differs): one version of a role is one file.

@@ -289,6 +289,7 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         b"/tmp/state", b"--key", b"key.pub", b"hello", b"hello@1", b"", b"--", b"-bad", b"--with",
         // D-118: mirrors.
         b"--mirror", b"http://m/r", b"http://h/p/",
+        b"--forget",
     ];
     for i in 0..count {
         let mut args: Vec<Vec<u8>> = alloc::vec![b"spam".to_vec()];
@@ -361,6 +362,10 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
             if repo_config::mirrors(&stored, &given).is_err() {
                 return Err(format!("repo add accepted with refused mirrors {}: {:?}", i, given));
             }
+        }
+        let remove = command == b"repo" && words.get(1).copied() == Some(b"remove");
+        if has(b"--forget") && !remove {
+            return Err(format!("--forget accepted without repo remove {}", i));
         }
         if matches!(command, b"repo" | b"update" | b"search") && (has(b"--profile") || has(b"--dry-run")) {
             return Err(format!("--profile or --dry-run accepted for a repository command {}", i));

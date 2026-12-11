@@ -626,7 +626,23 @@ checks (test VM, 100 s) and `spam-fuzz` 12,000 per family (4,645 accepted update
 fails 12 unit checks and the fuzz oracle (scenario 1,314); no same-file requirement
 2 (fuzz 5,644); no parent comparison 12 (fuzz 1,314); the earlier rollback mutants
 still fail (root-only progress 30, equal-version adoption 2, reset on key addition
-4, reset before expiry 1). Open owner questions: none;
+4, reset before expiry 1). **Third re-review fix (2026-12-07, P2):** a
+root raising the timestamp or snapshot threshold without removing a key dropped the
+stored parent file and the reference it named, so after an interrupted refresh an
+older child was accepted again. The references now live in the state (format 1
+with a `references` member, always written; a state without it is read with the
+references its stored parent files name: owner answer to question 193, 2026-12-11)
+and only the recovery reset forgets them. Before the fix 4 named `spam-unit`
+checks failed and the fuzz oracle failed seed 0x1234 (scenario 7,565); with the
+new generated shape the default seed fails the unfixed library at scenario 0.
+Independent review follow-up: derived references are checked on load (2 checks
+failed before), a same-version targets reference with another digest or length
+(the version-only mutant now fails 2 checks), replays of another file at the named
+version after a threshold increase (4 checks; the pre-fix library accepts them),
+the fuzz oracle compares the written references. After (local, dev container):
+`spam-unit` 4,097 checks and `spam-fuzz` (seed 0x5a3 via the runner) PASS. Mutants:
+no load validation of the references fails 8 checks, no reset in `recover` 2.
+Open owner questions: none;
 D-091 decision 14 (a never-updated unavailable repository blocks every name) is an
 agent assumption (confirmed by the owner on 2026-12-07, D-114).
 
@@ -737,6 +753,21 @@ Evidence (Docker x86_64 emulation on the Mac): `make -j6 all` and
 `spam-repo-rules-test.py` PASS through a local driver; the full `spam-core` suite,
 root runs and QEMU suites left to CI.
 
+**Round 4 on PR #124 (2026-12-11): the owners' answers 162–166 and 190 (D-114
+"Round 4"; relayed by the project member who forwards the owners' decisions, 2026-12-11):** 162–165 confirm what was built. 166.b: `spam repo remove
+--forget NAME` forgets a configured or only remembered repository (`forget` and
+the matrix case failed with `unknown option --forget` on `07db15e`, committed
+before the change). 190.b: `install NAME` and series requests choose the version
+first, so a malformed entry of another version refuses nothing (`version_first`
+failed on `2406d54`). The open details are the agent's choices (a)–(j) in D-114
+round 4. Evidence (Docker x86_64 emulation): `make -j6 all` and Clippy
+(`clippy-spam-library`, `clippy-spam`, `clippy-spam-fuzz`, `clippy-spam-fault`)
+clean; `spam-unit` 4,416 checks PASS; `spam-fuzz` seed 0x5a3 × 12,000 PASS
+(repository command lines 203 accepted); every function of
+`spam-repo-rules-test.py` and the repository matrices (`repo remove --forget of a
+removed repository` 6 checkpoints) PASS through a local driver; the full
+`spam-core` suite, root runs and QEMU suites left to CI.
+
 **Stage 8 #9 part 3 (D-116, 2026-12-07, branch `stage8-9c-repo-publish`, stacked on
 PR #124):** repository publishing. `spam key generate FILE` (kernel randomness,
 `FILE` 0600 created exclusively, `FILE.pub`), `spam repo create`, `repo publish`,
@@ -830,7 +861,7 @@ publication started (`repository.json` or its root in place; reproduced with a
 lost-key rotation stopped at `timestamp-written`, where the live `repository.json`
 needs the unpublished root, and at `root-written`) is no longer given up: `repo sign`
 puts its signed files in place and fails `expired` naming the roles to renew
-(agent's choice awaiting the owners, D-116 question 4); an untouched one still is.
+(the owners' answer 194.a, relayed by the project member who forwards the owners' decisions, 2026-12-11); an untouched one still is.
 Next metadata versions are checked: a role at 2^64−1 that a release must advance
 fails `invalid`, a timestamp renewal beside an exhausted targets or snapshot version
 works (before, both aborted on an overflow). Tests first, failing before the fixes:
@@ -2062,19 +2093,22 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   re-derived from a quieter or CI TCG run (148 s on 2026-12-07 after review round 1).
 - SPAM publishing (D-116): the owners answered the thirteen questions on
   2026-12-07 (a remove-package command is decided but its meaning is not, so it is
-  not built; lost keys can now be replaced); three questions from review round 2
-  await them (an explicit option for lost-key rotations, re-dating an expired
-  pending release, recovering a repository damaged by the old plan-edit flaw), and one
-  from review round 4 (an expired release whose publication had started); a
+  not built; lost keys can now be replaced); they answered the three questions from
+  review round 2 and the one from review round 4 (a), as built (149.a–151.a, 194.a,
+  relayed by the project member who forwards the owners' decisions, 2026-12-11): a lost-key rotation needs no extra option, an expired pending release
+  is given up and made again, a repository damaged by the old plan-edit flaw is
+  created again, and an expired release whose publication had started is put in
+  place and renewed; whether giving one up should also remove the versioned files
+  it wrote is still the agent's choice (removed by hand, D-116); a
   lost-key rotation gives a client that updates between the new `repository.json`
   and the new root file one signature error; a `repository.json`
   replaced by an older, validly signed one with no newer versioned files is not
   noticed by the publisher (clients refuse it as a rollback); key bytes are wiped
   where the program holds them, not in compiler-made copies; `run-test-spam-publish`
   has TCG measurements only from the Mac (14–23 s, deadline 120 s).
-- Re-adding a removed repository forgets its rollback protection (D-114 open
-  question B); a damaged state can only be repaired by remove and add, with the
-  same cost (open question C); superseded states stay until #12 (open question D).
+- A damaged repository state can only be repaired by remove and add, which starts
+  fresh and forgets its rollback protection (D-114 answer C); so does `repo remove
+  --forget` (D-114 round 4).
 - SPAM profiles (D-093): retired profile directories (`profiles/.removed-NAME-HEX/`)
   and staging directories left by an interrupted `profile create`
   (`profiles/.create-HEX/`) are never cleaned up until work item #12; they keep
@@ -2358,14 +2392,14 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    the relayed answers (D-093 records their provenance). PR #121 (#11 part 1, an
    isolated build sandbox) is open. #9 part 1 (D-091, PR #109) and part 2 (D-114,
    `stage8-9b-repo-commands`, PR #124, containing PR #109's branch) are implemented;
-   the owner should answer D-114's nine open questions and review round 1's A–D;
+   the owners should answer the agent's choices of D-114 round 4 (a)–(j);
    record PR #124's CI result. A faster sloplibc allocator (D-114 round 1 point 8) is
    an unclaimed `sloplibc:` task. #9 part 3 (D-116, publisher commands and `spam key generate`) is implemented on
    `stage8-9c-repo-publish` (stacked on PR #124, PR #126); the owners answered its
    thirteen questions (review round 2 applied them); they should decide the
    remove-package command's meaning (questions in the round 2 report) and D-116's
-   three round 2 questions and its round 4 question; record the PR's CI result. Item
-   10's integration
+   remaining agent's choice (removing a given-up release's versioned files); record
+   the PR's CI result. Item 10's integration
    (D-118, HTTP repositories, `stage8-10b-http-repos`, PR #129, stacked on PR #126)
    is implemented with the owners' answers of 2026-12-07 and 2026-12-11 and the
    review fixes; the owners should confirm D-118's four agent's choices (170, 171,
