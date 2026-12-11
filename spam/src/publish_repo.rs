@@ -1177,6 +1177,68 @@ pub fn unpublish(repo: &Opened, anchor: &[u8; 32], removal: &Removal, signing: &
     Ok(report)
 }
 
+/// What `spam repo clean` did.
+pub struct Cleaned {
+    pub repository: String,
+    pub directory: String,
+    /// Archive files deleted (`packages/<SHA-256>.slpkg`).
+    pub deleted: Vec<String>,
+    /// Entries at a removed archive's name that are not regular files: left alone.
+    pub left: Vec<String>,
+    /// Leftovers of interrupted runs removed when the directory was opened.
+    pub removed: Vec<String>,
+}
+
+/// `spam repo clean DIR --root-sha256 HEX` (D-130, owners' answer 153.c): the
+/// separate, explicit step that deletes the archives of removed entries. The
+/// repository is verified from the fingerprint as by every publisher command;
+/// only `packages/<SHA-256>.slpkg` files whose SHA-256 a signed removal record
+/// names and no current entry (package or unread) names are deleted, one
+/// `unlink` and a directory sync each (checkpoint `archive-removed`). Nothing
+/// else is touched: no metadata changes and no key is needed. Refused while a
+/// release is pending.
+pub fn clean(repo: &Opened, anchor: &[u8; 32], now: u64, hook: Hook) -> Result<Cleaned> {
+    let start = repo.start(anchor, now)?;
+    if start.pending.is_some() {
+        return Err(pending_error(&repo.path));
+    }
+    let base = start.base.as_ref().ok_or(Error::Invalid("base"))?;
+    let targets = &base.targets.doc;
+    let mut cleaned = Cleaned {
+        repository: base.root.doc.header.repository.clone(),
+        directory: repo.path.clone(),
+        deleted: Vec::new(),
+        left: Vec::new(),
+        removed: repo.removed.clone(),
+    };
+    let Some(packages) = repo.sub(&["packages"], false)? else {
+        return Ok(cleaned);
+    };
+    let mut done: Vec<[u8; 32]> = Vec::new();
+    for record in &targets.removed {
+        let digest = hex(&record.sha256);
+        let used = targets.packages.iter().any(|p| p.sha256 == record.sha256) || targets.unread.iter().any(|u| u.mentions(&digest));
+        if used || done.contains(&record.sha256) {
+            continue;
+        }
+        done.push(record.sha256);
+        let leaf = format!("{}.slpkg", digest);
+        let shown = format!("packages/{}", leaf);
+        match fs::lstat(&packages, &leaf) {
+            Err(Error::Io(ffi::ENOENT)) => {}
+            Ok(st) if st.st_mode & ffi::S_IFMT == ffi::S_IFREG => {
+                packages.unlink(&leaf).map_err(|e| io(&shown, e))?;
+                packages.sync()?;
+                cleaned.deleted.push(shown);
+                hook("archive-removed")?;
+            }
+            Ok(_) => cleaned.left.push(shown),
+            Err(e) => return Err(io(&shown, e)),
+        }
+    }
+    Ok(cleaned)
+}
+
 /// `spam repo sign DIR`: with a pending release, adds signatures and creates the
 /// documents whose dates are given, committing once complete; without one,
 /// renews the roles whose expiry dates are given (new versions, same content).

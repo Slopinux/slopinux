@@ -51,7 +51,8 @@ Publishing (a repository directory and key files; no scope, profile or state):
             --expires root=DATE [--expires ROLE=DATE ...] --signing-key FILE ...,
           repo unpublish DIR NAME[@VERSION] ... --root-sha256 HEX --reason TEXT [--all-versions]
             [--ignore-dependents] --expires targets=DATE [--expires snapshot=DATE
-            --expires timestamp=DATE] --signing-key FILE ...
+            --expires timestamp=DATE] --signing-key FILE ...,
+          repo clean DIR --root-sha256 HEX (deletes the archives of removed packages)
           ROLE: root, timestamp, snapshot, targets; DATE: YYYY-MM-DDTHH:MM:SSZ (UTC).";
 struct Options {
     command: String,

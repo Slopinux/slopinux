@@ -266,6 +266,14 @@ pub struct Unread {
     value: Json,
 }
 
+impl Unread {
+    /// Whether the entry's JSON text contains `text` anywhere (`spam repo
+    /// clean` keeps an archive an unread entry may name).
+    pub fn mentions(&self, text: &str) -> bool {
+        json::to_string(&self.value).contains(text)
+    }
+}
+
 /// A package entry removed by `spam repo unpublish` (D-130): its name, version,
 /// architectures and archive SHA-256, and the publisher's reason. The targets
 /// document keeps every record, so the name and version are never published
