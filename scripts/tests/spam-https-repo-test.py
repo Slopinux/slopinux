@@ -310,8 +310,10 @@ def basics():
     assert s.value(state, "info", "hello")["version"] == "2.0.0"
     assert s.value(state, "check")["ok"]
     assert server.paths() == [] and server.handshakes == 0, server.paths()
-    # Install a program and its dependency over HTTPS; run it.
-    s.value(state, "install", "hello@1")
+    # Install a program and its dependency over HTTPS; run it. No server was
+    # refused: install --json has an empty tls_warnings (owners' answer 184.b).
+    installed = s.value(state, "install", "hello@1")
+    assert installed["tls_warnings"] == [], installed
     assert s.names(state) == {("hello", "1.0.0"), ("libgreet", "1.0.0")}
     fetched = sorted(p for p in server.paths() if p.endswith(".slpkg"))
     assert fetched == ["/repo-secure/packages/hello-1.0.0.slpkg", "/repo-secure/packages/libgreet-1.0.0.slpkg"], fetched
@@ -517,6 +519,17 @@ def mirror_moves(digest):
         assert result.stderr.count(b"warning:") == 1, (cert, result.stderr)
         assert bad.accepted == 2 and sorted(good.paths()) == ["/repo-secure/packages/hello-1.0.0.slpkg",
                                                               "/repo-secure/packages/libgreet-1.0.0.slpkg"], (bad.accepted, good.paths())
+        # Owners' answer 184.b: install --json carries the same warnings as the
+        # text output, in tls_warnings ("REPOSITORY: server: reason"), one per
+        # server and reason; standard error has no warning lines then.
+        js = s.state("move-json")
+        s.value(js, "repo", "add", "secure", f"{empty.url}/repo-secure", "--root-sha256", digest, "--ca", CA, *mirrors)
+        result = invoke(["install", "hello@1", "--json", "--root", js], add_root=False)
+        installed = json.loads(result.stdout)
+        warned = installed["tls_warnings"]
+        assert len(warned) == 1 and warned[0].startswith(f"secure: 127.0.0.1:{bad.port}: ") and text in warned[0] \
+            and warned[0].endswith("(another server was used)"), (cert, installed)
+        assert b"warning:" not in result.stderr, (cert, result.stderr)
         bad.stop()
         good.clear()
     # Every server refused: the add fails naming each server's own reason. The
@@ -534,7 +547,8 @@ def mirror_moves(digest):
     assert not state.exists() and a.paths() == [] and b.paths() == []
     matrix.append("refused certificate of the main URL: down, the mirror not asked (170.b, 4 classes); refused "
                   "certificate of a mirror moves to the next mirror (4 classes, add, update and install, one connection "
-                  "per file, one warning per server and reason per command in text and --json); every server refused "
+                  "per file, one warning per server and reason per command in text and --json, install --json's "
+                  "tls_warnings by 184.b); every server refused "
                   "lists each one's error")
 
 
