@@ -1311,3 +1311,260 @@ decision file; the rules and the index of all decisions are in
   for a fixed short time after the kill. QEMU checks: five runs with a 10 s limit
   (writing, failing, silent and signal-ignoring background processes; the script's
   own output just before its exit kept in full).
+
+## D-129 — Source archives and patches for the build system (Stage 8 #11 part 2)
+
+- **Date:** 2026-12-11 · **Status:** implemented on `stage8-11b-archives` (stacked on
+  `stage8-11a-sandbox`): library and tests only, no `spam` command or flag. The owners'
+  answers below are decided; every item marked **agent's choice** is the implementing
+  agent's most conservative reading, **awaiting the owners**.
+- **Problem:** a recipe names source archives (`.tar`, `.tar.gz`, each SHA-256-checked
+  before SPAM reads it) and an ordered list of patches. SPAM must unpack the archives
+  into a fresh private build directory and apply the patches before the build script
+  runs in the sandbox (D-112). Archives and patches come from the network or a recipe
+  author: hostile input whose result is a tree an unprivileged build will run in.
+- **Owners' answers.** 2026-12-06 (D-112 decisions 4 and 5, and the agreed
+  assumptions): patches are applied by an original unified-diff applier inside SPAM,
+  exact match only; `.tar` and `.tar.gz` are unpacked by SPAM itself, no xz for now;
+  sources need a SHA-256 and are fetched before the sandbox starts; builds use fixed
+  timestamps and environment. 2026-12-07, questions 50–55, relayed by the project
+  member who forwards the owners' decisions:
+  - 50: tar variants read: ustar, pax extended headers and GNU long names.
+  - 51: entry types: files, directories, and symbolic and hard links that stay
+    inside the unpacked tree; devices and FIFOs refuse the archive.
+  - 52: a hunk applies at its stated line numbers with every context line equal: no
+    offset, no fuzz.
+  - 53: a patch may change, create and delete text files; renames, mode changes and
+    binary patches are refused.
+  - 54: exactly one leading path component is stripped from every name.
+  - 55: a recipe's patches are applied in the order `package.toml` lists them. Here:
+    the applier takes one patch at a time, in the caller's order.
+- **Shape (follows D-096):** reading is a separate phase with no filesystem access.
+  `tar::Archive::parse` checks the whole archive (headers, names, types, links, modes,
+  limits) and returns borrowed, sorted entries; `unpack_at` creates a NEW directory
+  and extracts with `extract.rs`, the same code that extracts `.slpkg` packages (now
+  over borrowed entries, with an optional time; packages pass none and behave as
+  before). `patch::parse` checks the whole patch; `patch_apply::apply` reads every
+  target and computes every result in memory before writing anything. The names,
+  path, link, mode and limit rules are D-096's, through `package::validate_views`.
+- **Shared change:** the Rust FFI declares C sloplibc's existing `utimensat` and
+  `AT_SYMLINK_NOFOLLOW` (no C change).
+
+**Tar: agent's choices (alternatives; recommendation).**
+
+- T1 *Destination:* each archive is unpacked into its own new directory (a single name
+  below a caller's directory fd, created 0700, never an existing directory, never
+  followed); several archives are never merged into one tree. D-096's rule.
+  (Unpack into an existing build directory; merge archives.) Keep.
+- T2 *Top level:* the tree is unpacked exactly as stored; a single top-level
+  directory such as `xyz-1.2.3/` is not stripped. (Strip it.) Keep; the build
+  command decides where the build runs.
+- T3 *Compression:* the caller says `.tar` or `.tar.gz` (from the file name); the
+  content is never used to guess. A mismatch is refused (`Compression(Header)`, or a
+  tar error). (Detect by the gzip magic bytes.) Keep.
+- T4 *Names:* D-096's canonical relative UTF-8 paths (`valid_path`): refused are
+  absolute names, `..`, `.` (so a leading `./`, as `tar -C dir .` writes), empty
+  components, control characters, non-UTF-8 bytes, components over 255 bytes, paths
+  over 4,095 bytes or 128 components; no component is stripped or rewritten. One
+  trailing `/` is allowed on a directory only. Names are compared byte for byte (no
+  case folding, no Unicode normalisation). (Strip a leading `./` and ignore an entry
+  that is only `./`.) **Recommend allowing the `./` prefix**: archives made with
+  `tar -C dir .` are common and it adds no risk.
+- T5 *Parents:* every parent must be a directory entry of the archive (D-096's
+  explicit parents); a missing one, or a parent that is a file or symbolic link,
+  refuses the archive (`Parent`), so nothing is ever written through a link. Order
+  in the archive does not matter (entries are sorted before extraction). (Create
+  missing parents, e.g. 0755.) **Recommend creating missing parents with 0755**:
+  archives made from a list of files have no directory entries.
+- T6 *Duplicates:* the same path twice (also a file and a directory, or a directory
+  twice) refuses the archive (`Duplicate`, D-096). (Last one wins, as appending tools
+  intend.) Keep.
+- T7 *Types:* regular files (`0` and NUL), directories (`5`), symbolic links (`2`),
+  hard links (`1`) and the meta headers `x`, `g`, `L`, `K`. Everything else is
+  `EntryType`: devices and FIFOs (owners), and also contiguous files (`7`, which
+  POSIX allows reading as regular files) and every GNU or vendor type (sparse `S`,
+  multi-volume `M`, volume label `V`, incremental `D`, `N`, Solaris `A`, …).
+  (Read `7` as a regular file.) Keep.
+- T8 *Modes:* permission bits 0–0o777 are restored exactly (D-096), whatever the
+  umask; world-writable bits are kept (the tree is inside a 0700 root). Set-user-ID,
+  set-group-ID, sticky or file-type bits in the mode field refuse the archive
+  (`Mode`, D-096). A symbolic link's mode field is ignored (Linux keeps none; D-096
+  records 0o777). Owners (uid, gid, names) are never restored: files belong to the
+  caller. (Clear set-ID/sticky bits instead of refusing; normalise every mode to
+  0644/0755.) **Recommend clearing set-ID/sticky bits instead of refusing**: an
+  archive made inside a set-group-ID directory carries 02755 directories and is
+  harmless once the bit is gone.
+- T9 *Times:* every entry and the new root get the caller's time (whole seconds
+  since the epoch; the build command is expected to pass `SOURCE_DATE_EPOCH`) as
+  access and modification time; the archive's own times are ignored.
+  (The archive's times: also reproducible, since the archive is checksum-pinned, and
+  they keep generated files newer than their sources, which some `make` rules rely
+  on.) Keep, unless real recipes show the ordering matters.
+- T10 *Symbolic links:* D-096's rules: the target is relative, not empty, without
+  empty components; it is resolved as the kernel would (links expanded before `..`)
+  against the archive's own entries and may not leave the tree at any step (also
+  through other links); at most 40 hops. A target that does not exist is allowed
+  if its path stays inside (source trees contain links to files the build creates).
+  (Refuse dangling links.) Keep.
+- T11 *Hard links:* the target is an earlier regular file of the archive, named by
+  its archive path exactly (also through an earlier hard link); a later, missing,
+  directory, symbolic-link or outside target is `HardLink`. It is unpacked as an
+  independent copy with the target's bytes and mode, and the copy counts towards the
+  unpacked limit. (A real hard link: needs `linkat` in sloplibc.) Keep.
+- T12 *Headers:* the checksum is the unsigned byte sum (POSIX); a signed sum is
+  refused. Magic `ustar\0` + `00` (POSIX) or `ustar  \0` (GNU); a v7 header without
+  magic is `Magic`. The fields SPAM uses (mode, size, checksum) must be octal digits
+  followed only by NUL or space: leading spaces, signs and base-256 (GNU's encoding
+  for large numbers) are `Number`. Fields SPAM does not use (uid, gid, mtime, device
+  numbers, user and group names, GNU's fields in the prefix area) are not checked.
+  The ustar prefix is joined to the name with `/`; GNU headers have no prefix. A
+  directory or link entry with a non-zero size is `Size`. Keep.
+- T13 *pax records:* `LENGTH SP KEY=VALUE LF`, length decimal without leading zero,
+  at most 6 digits, exactly reaching the record's line feed; keys printable ASCII
+  without `=`; no bytes after the last record; at most 64 KiB per header. Honoured:
+  `path`, `linkpath`, `size` (a plain decimal; non-empty UTF-8 without NUL for the
+  names; an empty value, POSIX's "delete", is refused). Ignored: `atime`, `ctime`,
+  `mtime`, `uid`, `gid`, `uname`, `gname`, `comment`, `charset`, and extended
+  attributes `SCHILY.xattr.*`, `LIBARCHIVE.xattr.*` (never restored, D-096).
+  `hdrcharset` only with the UTF-8 value. Any other key refuses the archive
+  (`Pax(Key)`: `GNU.sparse.*`, ACLs, `SCHILY.dev`, …); a key twice in one header is
+  `Pax(Duplicate)`. (Ignore unknown keys, which POSIX permits.) Keep: an unknown key
+  may change what the entry means (sparse maps do).
+- T14 *Global headers (`g`):* accepted with ignored keys only (`git archive` writes a
+  `comment` with the commit id); `path`, `linkpath` or `size` in one is `Pax(Key)`.
+  Keep.
+- T15 *Meta headers:* at most one `x`, one `L` and one `K` before an entry, and they
+  must be followed by an entry (`Meta`); a pax `path` together with an `L` name, or a
+  `linkpath` with a `K` name, is `Meta`; so is a link name on a file or directory.
+  GNU long names: the name and exactly one NUL, at most 4,096 bytes (`LongName`,
+  `Limit`); the `L`/`K` header's own name field is ignored. Keep.
+- T16 *End:* two zero blocks are required; after them only zero bytes (tools pad to
+  10,240 bytes); the length is a whole number of 512-byte blocks; a single zero block
+  followed by a header is `Truncated`; other bytes after the end are `TrailingData`.
+  The gzip layer is SPAM's (concatenated members allowed, trailing bytes refused).
+  Keep.
+- T17 *Limits:* D-096's: at most 4,096 entries (after hard links), 256 MiB unpacked
+  (files, hard-link copies and link targets together), the path limits above; plus
+  320 MiB for the compressed input and for the tar stream (`MAX_ARCHIVE`), 16,384
+  header blocks, 64 KiB per pax header, 4,096 bytes per long name. Everything is
+  held in memory (input plus decompressed stream). (Larger limits for big sources:
+  GCC or LLVM have far more than 4,096 files.) **Recommend raising the entry limit for
+  source archives** (for example 65,536 entries and 1 GiB) when the first real recipe
+  needs it; memory then grows with it.
+
+**Patches: agent's choices (alternatives; recommendation).**
+
+- P1 *Format:* unified diffs as POSIX `diff -u`, GNU diffutils and git write them:
+  `--- OLD` / `+++ NEW` (a name ends at the first TAB; a timestamp after it is
+  ignored), hunks `@@ -l[,s] +l[,s] @@` (an omitted count is 1; text after the second
+  `@@` is ignored), lines ` `, `-`, `+`. Every byte must belong to a file section.
+- P2 *Text:* the patch is UTF-8 without NUL, ends with a line feed and has lines of
+  at most 64 KiB. A target file must be UTF-8 without NUL (`Binary`, `Encoding`).
+  Bytes are compared exactly: a carriage return is part of its line (no CR LF
+  conversion). (Accept any bytes except NUL in patches and targets.) **Recommend
+  accepting any bytes except NUL**: older sources contain Latin-1 files.
+- P3 *Text outside files:* refused (`Garbage`): an e-mail header or description
+  before the first file (`git format-patch`, Debian DEP-3 headers), text between
+  files and a trailer such as `-- ` + version. (Ignore text before the first
+  `diff --git` or `---` line.) **Recommend ignoring a leading description**: most
+  distributions' patches carry one; text between files stays refused.
+- P4 *Empty context lines:* a hunk line that is empty (a context line whose leading
+  space was lost in e-mail) is `Hunk`. (Read it as an empty context line.) Keep.
+- P5 *Names:* quoted names (`"a/b c"`) and names ending in a space are `Header`;
+  after one component is stripped the rest must be a D-096 canonical path (`Path`;
+  an absolute name is refused, not made relative). Different old and new paths are a
+  rename (`Rename`); both `/dev/null` is `DevNull`. Keep.
+- P6 *Creation:* `--- /dev/null`, exactly one hunk `-0,0 +1,N`; nothing may exist at
+  the path (not even a symbolic link: `Exists`); its directory must exist
+  (`Missing`; directories are never created). Mode 0644, or git's `new file mode`
+  100644/100755. (Create missing directories, as `git apply` does.) **Recommend
+  creating missing directories with 0755**: patches that add a file in a new
+  directory exist.
+- P7 *Deletion:* `+++ /dev/null`; hunks may only remove lines, every line must match
+  and the whole file must be removed (`NotEmpty` otherwise). Directories left empty
+  stay. (Remove them.) Keep.
+- P8 *git headers:* a `diff --git a/P b/P` section must name the same path as its
+  `--- a/P` and `+++ b/P` lines (git's `a/`/`b/` prefixes). `index HASH..HASH[ MODE]`
+  (lowercase hex) is checked and ignored; `new file mode` and `deleted file mode`
+  must match a creation or deletion. `old mode`/`new mode`, `similarity index`,
+  `rename …`, `copy …`, `GIT binary patch`, `Binary files … differ` and modes other
+  than 100644/100755 (120000 symbolic link, 160000 submodule) are `Unsupported`. A
+  git section without `---`/`+++` lines (an empty file created or deleted, a mode-only
+  change) is `GitHeader`. (Accept creating and deleting empty files.) Keep.
+- P9 *Hunks:* in order, not overlapping, never two at one position; the new line
+  numbers must equal the old ones plus the earlier hunks' net change (owners' answer
+  52, also for the second line number); a hunk that changes nothing (`-l,0 +l,0`) is
+  `HunkHeader`; numbers have at most 9 digits and no leading zeros. A line after the
+  stated count belongs to the next section and is refused there. Keep.
+- P10 *No newline:* `\ No newline at end of file` exactly (git and GNU diff in the C
+  locale), once per line; after it no further line on that side of the file.
+  (Accept translated markers.) Keep.
+- P11 *Same file twice* in one patch is `Duplicate`. (Apply the sections in order.)
+  Keep.
+- P12 *Targets:* reached one component at a time without following symbolic links (a
+  linked or non-directory component is `NotDirectory`); the target must be a regular
+  file (`NotRegular`: symbolic links, FIFOs, devices; opened non-blocking) with one
+  link (`Linked`) and at most 64 MiB (`TooLarge`). A changed file keeps its
+  permission bits. Changed and created files, and each directory whose entries
+  changed, get the caller's time (as T9); untouched files keep theirs. Keep.
+- P13 *All or nothing:* parse, read and compute every file first (each result at
+  most 64 MiB, all results together at most 256 MiB, D-096's unpacked limit); any
+  refusal so far changes nothing. Then each new content is written to a temporary
+  file `.spam-patch-` + 32 random hex digits beside its target (created 0600, then
+  its mode and time, synced); a failure removes every temporary file written so far
+  and changes nothing. Only then is each renamed over its target and each deletion
+  unlinked; an I/O failure in this last step can leave part of the patch applied, so
+  the caller discards the build directory on any error (D-096's boundary). (Copy the
+  whole tree first and swap it.) Keep.
+- P14 *Limits:* 4 MiB per patch, 64 KiB per line, 1,024 files and 65,536 hunks per
+  patch, 9-digit line numbers, 64 MiB per target, 256 MiB of results.
+
+**Errors.** `tar::Error`: `Limit`, `Compression(gzip::Error)`, `Truncated`, `Checksum`,
+`Magic`, `Number`, `EntryType`, `Pax(tar_pax::Error)` (`Limit`, `Length`, `Syntax`,
+`Duplicate`, `Key`, `Value`), `LongName`, `Meta`, `Path`, `Size`, `Mode`, `HardLink`,
+`Symlink`, `Duplicate`, `Parent`, `TrailingData`, `Destination` (bad leaf or time),
+`Io(errno)`. `patch::Error { kind, line }` with `kind` one of `Limit`, `Binary`,
+`Encoding`, `Unterminated`, `Empty`, `Garbage`, `Header`, `Path`, `Rename`, `DevNull`,
+`Unsupported`, `GitHeader`, `HunkHeader`, `Hunk`, `NoNewline`, `Order`, `Change`,
+`Duplicate`, `NoHunks` and the 1-based patch line. `patch_apply::Error`:
+`Patch(patch::Error)`, `File { path, problem }` with `problem` one of `Missing`,
+`Exists`, `NotDirectory`, `NotRegular`, `Linked`, `TooLarge`, `Binary`, `Encoding`,
+`Mismatch(hunk)`, `NotEmpty`, `Io(errno)`; `Limit`, `Time`, `Io(errno)`. How a
+command shows them is not decided here.
+
+**Testing.** Written from POSIX.1-2008 `pax` (ustar and pax formats), the GNU tar
+manual's format chapter, POSIX `diff`, the GNU diffutils manual and git's diff
+documentation; no implementation's source was read. Inputs come from independent
+writers: Python's `tarfile` (ustar, GNU, pax; gzip from Python's `gzip`) and
+`difflib.unified_diff`, plus a test-only tar writer and LCS diff writer in Rust.
+- `spam-unit` (also in QEMU): 213 new checks, every hand-made malformed archive, pax
+  header and patch with its defined error (and line); exact, offset, fuzz, no-newline,
+  creation and deletion cases in memory. 3,654 → 3,867 checks, about +0.8 s of 34 s
+  under emulation on the development Mac.
+- `spam-fuzz`: three new families of 12,000 inputs each (tar archives with
+  checksum-preserving header mutations, pax records, patches with apply-to-new-text
+  checks); seed 0x5a3 accepts 4,521 archives, 6,484 pax headers and 6,071 patches;
+  the whole program takes about 20 s.
+- `spam-archive-run` (new host suite, `make check`): 737 checks in 208 cases. Archives
+  from `tarfile` in GNU, pax (also with a global header) and ustar formats, plain and
+  gzip: trees equal the archive (types, bits, bytes, link targets) with the fixed time
+  everywhere and a 0700 root, under umask 000 and 077; 600 files; 60 levels; hostile
+  archives each give their error and create nothing (absolute, `..`, `./`, link
+  escapes direct and through chains, writing through a link, hard links out of the
+  tree, devices, FIFO, contiguous, set-ID and sticky bits, duplicates, missing
+  parent, non-UTF-8 name, a sparse pax key, 4,097 entries, 257 MiB through hard
+  links, an entry claiming 8 GiB, trailing data, truncation, mislabelled
+  compression, bad checksum, an existing or linked destination). 150 random
+  multi-file `difflib` patches (modify, create, delete, 0–4 context lines) apply
+  exactly; modes and times as stated; refused patches (mismatch in a later file,
+  offset, fuzz, symbolic-link target, linked directory, hard-linked file, FIFO,
+  binary and Latin-1 targets, missing, existing, missing directory, partial
+  deletion, `..`, absolute, rename, mode change, NUL) leave the tree identical
+  (bytes, modes, times, no temporary file); a staging failure (file-size limit, and
+  an unwritable directory where permissions are enforced) removes what it staged.
+- Isolated mutants (scratch edits, reverted, not committed): staged temporary files
+  not removed on a staging failure (caught by `spam-archive`); new line numbers not
+  checked (2 unit checks fail); context lines not compared (4 or more unit checks
+  fail); unknown pax keys ignored (unit checks fail); archive times not set (caught
+  by `spam-archive`). A hard link allowed to name any earlier entry survived and is
+  equivalent: the later conversion refuses a link whose target is not a file.

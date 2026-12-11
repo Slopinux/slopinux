@@ -1296,6 +1296,35 @@ never end up in a runtime image, and the ELF audit enforces that.
   implemented by the translator, also with seccomp disabled), so those checks fail
   there; use the test VM.
 
+### Source archives and patches (Stage 8 #11 part 2, D-129)
+
+- `spam-unit` (also `run-test-spam-unit` in QEMU) adds 213 checks (`tests/spam/
+  tar-cases.rs`, `patch-cases.rs`): hand-made archives built by the test-only writer
+  `tests/spam/tar-fixture.rs` (every header, pax, long-name, path, type, mode, link,
+  duplicate, parent and framing refusal with its `tar::Error`; a valid archive with
+  every accepted form), pax records (each `tar_pax::Error`) and patches (each
+  `patch::ErrorKind` with its line; exact, offset, fuzz, CR LF, no-newline, creation
+  and deletion applied in memory). No filesystem access; about 0.8 s more under
+  emulation (3,654 → 3,867 checks).
+- `spam-fuzz` adds three 12,000-input families (`tests/spam/archive-fuzz.rs`): tar
+  archives (generated valid ones must parse to exactly the generated entries;
+  wild ones with hostile names, kinds and modes; half mutated, half of those by
+  header edits with the checksum fixed; accepted archives must satisfy the D-096
+  invariants), pax records (records written back parse to the same records) and
+  patches (an LCS diff writer with 0–3 context lines, creations, deletions and
+  `\ No newline` markers; unmutated patches must apply to exactly the new text).
+- `make spam-archive-run` (part of `make check`; `scripts/tests/spam-archive-test.py`,
+  program `spam-archive`, scratch `build/test/spam-archive`): archives written by
+  Python's `tarfile` (GNU, pax, ustar; plain and gzip) unpacked and compared entry by
+  entry (types, permission bits, bytes, link targets, the fixed time, a 0700 root,
+  umask 000 and 077); hostile archives each refused with their error and nothing
+  created; 150 random multi-file `difflib` patches applied exactly; refused patches
+  leave the tree identical (bytes, modes, times, no temporary file). The
+  unwritable-directory staging case prints `SKIP` where directory permissions are not
+  enforced (root, or Docker Desktop's shared folders on macOS); the file-size-limit
+  staging case always runs. About 6 s in the emulated development container. Report
+  in `build/reports/spam-archive-*.txt`.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull

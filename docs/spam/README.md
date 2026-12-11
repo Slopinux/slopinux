@@ -22,7 +22,8 @@ resolution/graph queries/autoremove (D-089), several installed versions with
 automatic aliases, `use`/`current`/`versions` and pinning (D-090), and user and
 system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
 Candidates are signed local archives; repositories remain #9–#10. Item #11 part 1
-adds the isolated build sandbox as a library (D-112), without a `spam build` command.
+adds the isolated build sandbox as a library (D-112), without a `spam build` command;
+part 2 adds the source-archive reader and the patch applier, also as libraries (D-129).
 See STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
@@ -793,8 +794,8 @@ mounts (different devices); overlayfs is refused.
 
 **Still for the build command (later parts of #11; decided by the owner, D-112):**
 recipes and `package.toml` build sections; source download and checksums before the
-sandbox starts; the `.tar`/`.tar.gz` unpacker and the original exact-match unified-diff
-applier (owner decisions 4–5); `spam build`/`spam package` with `--sign-key FILE`
+sandbox starts; using the `.tar`/`.tar.gz` unpacker and the exact-match unified-diff
+applier (owner decisions 4–5, libraries since part 2, D-129); `spam build`/`spam package` with `--sign-key FILE`
 (decision 6); the build cache; signed recipes in repositories (decision 7); targets,
 only x86_64 tested (decision 8); `spam build` as root refused (decision 3) and no
 `--no-sandbox` (decision 2). From the owner's answers of 2026-12-07: the default limit
@@ -805,6 +806,54 @@ the base system's `/bin` is passed as `Spec::base_bin`; every build uses a fresh
 private build area and copies out only the declared outputs (the sandbox sweeps
 nothing); a minimal seccomp filter comes in a later part. Fixed timestamps make two
 builds of a recipe byte-identical.
+
+### Source archives and patches (Stage 8 #11 part 2, D-129)
+
+A library only (`spam/src/{tar,tar_pax,patch,patch_apply}.rs`); no command or flag yet.
+The owners' answers and every agent's choice (marked as awaiting the owners) are in
+D-129; this is the reference for the build command that will use them.
+
+**Archives.** `tar::unpack(bytes, Compression::None | Gzip, parent_fd, leaf, time)`, or
+`tar::decompress` + `tar::Archive::parse` (no filesystem access; `entries()` sorted)
++ `Archive::unpack_at(parent_fd, leaf, time)`. The caller names the compression from
+the source's file name. `leaf` is one new name below `parent_fd`; it is created 0700 and
+never merged into or followed; every entry and the root get `time` (seconds since the
+epoch). A refused archive creates nothing; an I/O error while unpacking can leave a
+partial `leaf`, which the caller discards (as for packages, D-096).
+
+| Accepted | Refused |
+|---|---|
+| ustar (`ustar\0` `00`) and GNU (`ustar  \0`) headers, unsigned checksum | v7 headers, signed checksums, base-256 or signed numbers in mode/size |
+| regular files, directories, symbolic links, hard links | devices, FIFOs, contiguous files, GNU sparse/volume/multi-volume/incremental and unknown types |
+| pax `x` records `path`, `linkpath`, `size`; ignored: times, owners, `comment`, `charset`, `SCHILY.xattr.*`, `LIBARCHIVE.xattr.*`, `hdrcharset` = UTF-8 | any other pax key, duplicate keys, empty values, more than 64 KiB |
+| pax `g` headers with ignored keys only (`git archive`'s `comment`) | `path`, `linkpath`, `size` in a global header |
+| GNU `L`/`K` long names (name + one NUL, at most 4,096 bytes) | repeated or dangling meta headers; a pax name and a long name for one entry |
+| canonical relative UTF-8 paths (D-096), one trailing `/` on directories | absolute names, `..`, `.`, `./` prefixes, empty components, control characters, non-UTF-8 |
+| permission bits 0–0o777, restored exactly | set-ID, sticky or type bits; owners are never restored |
+| symbolic links resolving inside the tree (may dangle) | absolute links, escapes (also through other links), more than 40 hops |
+| hard links to an earlier regular file, unpacked as a copy | hard links to anything else |
+| explicit parent directories, in any order | missing parents, parents that are files or links, duplicate paths |
+| two zero blocks, then only zero padding | truncation, a single zero block, trailing data |
+
+Limits: 320 MiB compressed and as a tar stream, 4,096 entries and 256 MiB unpacked
+(D-096; hard-link copies count), 16,384 headers, paths 4,095 bytes, 128 components,
+255 bytes each.
+
+**Patches.** `patch_apply::apply(tree_fd, patch_bytes, time)` applies one patch below
+`tree_fd` (the caller applies a recipe's patches one at a time, in its order);
+`patch::parse` alone checks a patch; `patch_apply::apply_file(old, &file)` applies one
+file's hunks in memory. Unified diffs from `diff -u` and git: one leading path
+component is stripped (`a/`, `b/`); a hunk applies only at its stated lines with every
+context line equal (also the new line numbers); `/dev/null` creates (mode 0644, or git's
+`new file mode` 100644/100755; the directory must exist) and deletes (the whole content
+must match); `\ No newline at end of file` is honoured. Refused: renames and copies, mode
+changes, binary patches, other git modes, git sections without `---`/`+++`, text outside
+file sections (e-mail headers, descriptions, trailers), quoted names, non-UTF-8 or NUL in
+the patch or a target, CR LF differences, the same file twice, targets that are not a
+single-link regular file reached without symbolic links. All or nothing: a refusal
+changes nothing; changed files keep their mode and get `time`, as do the directories
+whose entries changed. Limits: 4 MiB per patch, 64 KiB per line, 1,024 files, 65,536
+hunks, 64 MiB per file, 256 MiB of results.
 
 ### Development workflow
 
