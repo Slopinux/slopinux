@@ -592,7 +592,7 @@ pub fn conclude(reports: &[u8], waited: Result<i32, i32>, timed_out: bool) -> Re
     let mut script = None;
     let mut output = None;
     let mut lost = None;
-    for m in reports.chunks_exact(MESSAGE) {
+    for m in reports.as_chunks::<MESSAGE>().0 {
         let value = i32::from_le_bytes([m[2], m[3], m[4], m[5]]);
         match m[0] {
             REPORT_SETUP => {
