@@ -808,16 +808,26 @@ release. After a failure at targets the state holds a newer timestamp and snapsh
 than targets: valid, with no usable targets (`NoMetadata`) until an update completes.
 
 **Trusted state** (`TrustedState::to_bytes`/`load`, at most 24 MiB, JSON):
-`{"type":"spam-repository-state","spec":1,"root":ROOTFILE,"recovery":{"timestamp":
+`{"type":"spam-repository-state","spec":2,"root":ROOTFILE,"recovery":{"timestamp":
 [HEX64,…],"snapshot":[HEX64,…]},"floors":{"timestamp":F,"snapshot":F,"targets":F},
-"files":{"timestamp":FILE|null,"snapshot":FILE|null,"targets":FILE|null}}` where each
-file is the exact metadata file as a JSON string (the latest accepted file of that
-role) and `F = {"version":V,"issued":T}` (version 0 = none, then issued 0). The
-state is untrusted input on load; anything wrong is `State`. Checked: the exact
-format and bounds; the stored root file against its OWN key list and threshold only
-(nothing older is kept to chain it to); the recovery key lists (1–32 distinct keys
-each); every stored file against the stored root's thresholds and name, at exactly
-its floor's version, with an `issued` time not above the floor. Not checked on load:
+"files":{"timestamp":FILE|null,"snapshot":FILE|null,"targets":FILE|null},
+"references":{"snapshot":R|null,"targets":R|null}}` where each file is the exact
+metadata file as a JSON string (the latest accepted file of that role),
+`F = {"version":V,"issued":T}` (version 0 = none, then issued 0) and `R` is the
+snapshot (targets) reference the latest accepted timestamp (snapshot) named, in the
+form of the metadata references: `{"version":V,"length":L,"sha256":HEX64}`. A
+reference outlives its parent file when a root change drops that file; only the
+recovery reset forgets it (D-091). Format 1 (`"spec":1`, no `references`) is still
+read, each reference then being the one the stored parent file names, or `null`;
+`to_bytes` always writes format 2. The state is untrusted input on load; anything
+wrong is `State`. Checked: the exact format and bounds; the stored root file against
+its OWN key list and threshold only (nothing older is kept to chain it to); the
+recovery key lists (1–32 distinct keys each); every stored file against the stored
+root's thresholds and name, at exactly its floor's version, with an `issued` time
+not above the floor; each reference as a metadata reference (version ≥ 1, length 1
+to the role's file bound), equal to the one a stored parent file names, present only
+once the parent role has a floor, not below the child's floor and, at the stored
+child's version, describing that very file. Not checked on load:
 the clock and expiry, which `targets` and `update` check against the time they are
 given. `TrustedState::current()` is the stored triple only when the timestamp lists
 exactly the snapshot and it exactly the targets file; `targets(now)` returns its
