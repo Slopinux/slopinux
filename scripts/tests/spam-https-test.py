@@ -225,6 +225,8 @@ class RawTls:
     'segment-close' a close-delimited response the same way;
     'segment-open' response and close_notify in one write; the connection then stays
                open and nothing is read;
+    'open-quiet' a complete response (Content-Length) without close_notify; the
+               connection then stays open and nothing is read;
     'garbage'  a complete response, then a damaged record, then the end;
     'silent'   nothing at all after the ClientHello;
     'ccs-flood' change_cipher_spec records as fast as the socket takes them instead
@@ -327,6 +329,10 @@ class RawTls:
         if self.mode == "garbage":
             # A record header and 40 bytes that no key authenticates.
             data += b"\x17\x03\x03\x00\x28" + bytes(range(40))
+        elif self.mode == "open-quiet":
+            conn.sendall(data)
+            time.sleep(5)
+            return
         else:
             try:
                 tls.unwrap()
@@ -410,10 +416,13 @@ def known(data):
     return f"sha256:{hashlib.sha256(data).hexdigest()}:{len(data)}"
 
 
-def run(jobs, what, ca=True, concurrency=1, connect=3000, idle=1500, total=20000, hosts=True):
-    """jobs: (file name, SPEC, resume, [urls]); an int SPEC is `max:N`."""
+def run(jobs, what, ca=True, concurrency=1, connect=3000, idle=1500, total=20000, hosts=True, job_limit=None):
+    """jobs: (file name, SPEC, resume, [urls]); an int SPEC is `max:N`. `job_limit`:
+    every job's overall limit in ms (`download::Job::limit_ms`, D-118)."""
     args = [str(BIN), "--concurrency", str(concurrency), "--connect", str(connect), "--idle", str(idle),
             "--total", str(total)]
+    if job_limit is not None:
+        args += ["--job-limit", str(job_limit)]
     if hosts:
         args += ["--hosts", str(SCRATCH / "hosts")]
     if ca:
@@ -812,6 +821,52 @@ def raw_cases(certs):
             s.close()
 
 
+def deadline_cases(certs):
+    """The job's overall deadline (D-118, PR #129's per-job limit) over TLS (D-120):
+    the handshake and every TLS step end at it like the HTTP steps do, and a
+    response that is complete by its own length is not failed by it while the
+    client waits for close_notify (owners' answer 8 of D-120: a missing close_notify
+    is no error after a complete response)."""
+    ctx = certs.context("mirror")
+    servers = []
+    try:
+        # A silent handshake: the job's deadline (1 s) comes long before the connect
+        # limit (6 s), which also bounds the handshake.
+        s = RawTls(ctx, "silent")
+        servers.append(s)
+        r = run([("d-silent", 1 << 20, False, [f"https://mirror.test:{s.port}/x"])], "deadline: silent handshake",
+                connect=6000, idle=6000, total=20000, job_limit=1000)
+        check(f"deadline: a silent handshake ends at the job's deadline ({r.elapsed:.2f} s)",
+              r.failure() == "0:job-timeout" and r.elapsed < 2.5, (r.results, r.elapsed))
+        # A handshake on an always-readable socket: one more step after the deadline,
+        # then the job ends (the scheduler's rule, one call to on_ready).
+        s = RawTls(ctx, "ccs-flood")
+        servers.append(s)
+        r = run([("d-ccs-flood", 1 << 20, False, [f"https://mirror.test:{s.port}/x"])],
+                "deadline: handshake flooded", connect=6000, idle=6000, total=20000, job_limit=1000)
+        check(f"deadline: a flooded handshake ends at the job's deadline ({r.elapsed:.2f} s)",
+              r.failure() == "0:job-timeout" and r.elapsed < 2.5, (r.results, r.elapsed))
+        # A complete response, no close_notify, the connection left open: without a
+        # job limit the client waits at most 2 s for the end; with the deadline
+        # inside that wait the file is complete at the deadline, not failed.
+        s = RawTls(ctx, "open-quiet", n=20000)
+        servers.append(s)
+        r = run([("d-open-quiet", 1 << 20, False, [f"https://mirror.test:{s.port}/x"])],
+                "deadline: complete response, no close_notify", connect=6000, idle=6000, total=20000, job_limit=1500)
+        check(f"deadline: a complete response waiting for close_notify is done at the deadline ({r.elapsed:.2f} s)",
+              r.ok() and content("d-open-quiet") == body(20000) and r.elapsed < 3.0, (r.results, r.messages, r.elapsed))
+        known_file = body(20000)
+        s = RawTls(ctx, "open-quiet", n=20000)
+        servers.append(s)
+        r = run([("d-open-quiet-known", known(known_file), False, [f"https://mirror.test:{s.port}/x"])],
+                "deadline: complete known file, no close_notify", connect=6000, idle=6000, total=20000, job_limit=1500)
+        check("deadline: a complete file of known SHA-256 waiting for close_notify is done at the deadline",
+              r.ok() and content("d-open-quiet-known") == known_file, (r.results, r.messages, r.elapsed))
+    finally:
+        for s in servers:
+            s.close()
+
+
 def main():
     if not BIN.exists():
         print(f"{NAME}: FAIL: {BIN} is missing; run 'make spam-https-run'", file=sys.stderr)
@@ -830,6 +885,7 @@ def main():
     s_server_cases(certs)
     fixture_cases(certs)
     raw_cases(certs)
+    deadline_cases(certs)
     return 0 if failures == 0 else 1
 
 
