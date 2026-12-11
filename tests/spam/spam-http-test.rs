@@ -15,8 +15,12 @@
 //!
 //! `--repo-batch` downloads the jobs with `spam::repo_http::download_all` instead,
 //! as SPAM downloads a batch of archives: the given limits become that module's
-//! per-attempt limits and it chooses each file's overall limit; the FILEs and
-//! RESUME are ignored (it downloads into in-memory files).
+//! per-attempt limits and it chooses each file's overall limit. Only
+//! `--concurrency`, `--connect`, `--idle`, `--total` and each job's SPEC and URLs
+//! are used: the FILEs and RESUME (it downloads into in-memory files) and
+//! `--hosts`, `--resolv`, `--dns-port`, `--write-only`, `--stop-after-failure`,
+//! `--job-limit`, `--copies` and `--dup-of` are ignored (that module always uses
+//! the system resolver files, stops after a failure and sets the limits itself).
 //!
 //! Prints one line per event and per result, then `fds BEFORE AFTER PEAK` (entries in
 //! /proc/self/fd before the sinks are opened, after they are closed, and the most
