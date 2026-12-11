@@ -66,6 +66,77 @@ never end up in a runtime image, and the ELF audit enforces that.
   kills any run that exceeds 60 s. It also runs host-only modes for `exit`/`atexit` and
   `abort` (normal, blocked and ignored SIGABRT), with core dumps disabled. Inside
   `libc-test`, the tests that exhaust the heap run last (D-016).
+- `make malloc-test-run` (`scripts/tests/malloc-test.sh`, D-121) tests the allocator's
+  cost and correctness by counting work, never by timing it. `malloc.c` (the allocator;
+  until 2026-12-07 `stdlib.c`) is compiled a fifth way, with `-DSLOP_MALLOC_TEST=1`, for
+  each of the four library variants and linked ahead of that library into
+  `malloc-test`, `malloc-test-debug`, `malloc-test-ubsan`, `malloc-test-ubsan-debug`
+  (sources `tests/sloplibc/malloc-test.c` and `malloc-test-probe.c`) and the Rust
+  `malloc-scale-rust`. That build counts every block header, list entry and
+  class-bitmap word the allocator examines (`slop_malloc_test_visits`), the most any
+  single outermost call examined (`slop_malloc_test_call_max`; a `realloc` that calls
+  `malloc` and `free` inside counts once), and every freed byte the debug build
+  re-checks; it can refuse `brk(2)` above a set heap size and has a checker that walks
+  the whole heap and every free list (boundary tags, no adjacent free blocks in the
+  default build, each free block on exactly one list of its class, links both ways, the
+  class bitmap). The script first checks with `nm` that none of the four libraries
+  contains these symbols. Then:
+  - a per-call maximum: in the default build no single call may examine more than 64
+    (D-121's bound is 24 for `malloc`, 59 for `realloc`). Every workload checks it after
+    every one of its calls and stops at the first call over it; the Rust test and the
+    default and UBSan differential traces report their maximum and the script checks
+    it;
+  - seven workloads (`fifo`, `lifo`, `random`: small blocks freed in order, reverse and
+    shuffled; `vector`: SPAM's metadata pattern, a realloc-doubled vector with strings,
+    records and temporary lines; `steady`: 1,024 live blocks of mixed sizes replaced at
+    random; `frag`: every second block freed, then larger requests; `large`: 1–4 MiB
+    blocks among small ones) at 4,000 and 64,000, with total visits growing at most 1.5
+    times as fast as calls; four adversarial workloads at 1,000, 4,000 and 16,000
+    (`scan`: the PR #128 review's sequence that made one call scan a whole class;
+    `straddle` and `creep`: bounded live sets aimed at the rule that passes over deeper
+    own-class blocks; `ladder`: one block grown by 16 bytes per `realloc` between
+    short-lived blocks). The heap must stay within 5/4 (`steady`), 3/2 (the other six)
+    or 2 times (adversarial) of D-013's on the same trace (reference sizes in the
+    script), and for `straddle` and `creep` within D-121's bounded-live-set limit;
+  - `malloc-scale-rust` builds 1,024, 2,048, 16,384 and 131,072 package-metadata-like
+    entries through Rust's global allocator: at most 128 visits per entry, growing at
+    most 1.5 times as fast as the entries, and the per-call maximum;
+  - probes in the default and UBSan builds, each with its own 20 s limit and no core
+    file: an invalid free, a double free and `calloc` shapes (`calloc(n, m)`, the
+    overflow boundary on both sides, a recycled block with non-zero link bytes) must
+    stay silent; `realloc` of a pointer that is not a block must fail with EINVAL;
+    `realloc` of a freed block, overwrites of a size, a previous size or a list link,
+    forged sizes that keep the magic (taken by an exact fit or a near-exact fit without
+    a split: `nosplit-exact`, `nosplit-near`; merged by `realloc`; reaching the end of
+    the arena; on the last block before the heap grows) must end in
+    `sloplibc: heap corruption detected` with status 134, sizes just past the arena with
+    "block header overwritten" and boundary-tag disagreements with "boundary tags do not
+    match". Characterisation probes record outcomes without a fixed expectation:
+    overflows of 1, 8, 16, 17 and 32 bytes of zeros or 'A's into a live or a free block
+    and writes after free over the links must end in 0 or 134; the consistent forger
+    (`forge-large`) and the forger who knows heap addresses (`uaf-forge`) may obtain an
+    overlapping block, but only inside the arena (never exit 7), D-121's residual;
+  - `malloc-test tail unlimited|pinned` in all four builds (the PR #128 review's free
+    last block): the heap ends in a free block of 1,264 bytes, eight free blocks of
+    1,024 bytes of the same class come before it on that class's list and no larger
+    free block exists; a request for 1,104 bytes must get the last block without
+    growing the heap, with the break unrestricted and with it pinned at the heap end,
+    and in the default and UBSan builds that call must stay within the per-call maximum;
+  - every workload once in the UBSan build and, except `scan`, in both debug builds
+    (contents and consistency; the debug builds never merge free blocks and re-check
+    every freed byte per call, so they have no per-call limit);
+  - differential traces of `malloc`/`calloc(n, m)`/`realloc`/`free` (sizes 1 byte to
+    4 MiB, up to 256 live blocks, with and without an 8 MiB heap limit) against a model
+    of every live block: alignment, inside the arena, no overlap, contents kept across
+    `realloc` and untouched by a failed one, `calloc` zeroed, `malloc(0)`,
+    `realloc(NULL, n)`, `realloc(p, 0)`, ENOMEM only when no free block that must fit
+    exists (any block of a class above the request's, or of its own class when all of
+    that class fits: D-121 lets a fitting own-class block beyond the 8 probes be passed
+    over) and the heap cannot grow by the request plus one header and one page, and the
+    heap checker every 512 calls. About 1.08 million calls in the default build, 360,000
+    in its UBSan build and 72,000 in each debug build.
+- `make malloc-debug-run` also writes to the first and to the last byte of a freed
+  payload (`uaf-first`, `uaf-last`); each must be detected at the next call.
 - Stage 6 adds `tests/sloplibc/libc-test-userdb.c` (the `/etc/passwd`, `/etc/group` and
   `/etc/shadow` parsers on files under `build/`, never the host's `/etc`) and
   `libc-test-identity.c` (the identity, supplementary-group and terminal helpers).

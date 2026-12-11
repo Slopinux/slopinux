@@ -64,7 +64,7 @@ run_probes() {
         fail "$tag normal wrote to stderr"
     fi
 
-    for mode in overflow slack slack15 double uaf realloc-freed; do
+    for mode in overflow slack slack15 double uaf uaf-first uaf-last realloc-freed; do
         run_mode "$mode"
         if [ "$LAST_STATUS" -ne 134 ]; then
             fail "$tag $mode exited $LAST_STATUS, expected 134"
@@ -88,7 +88,7 @@ fi
     echo "test: allocator debug mode"
     echo "when: $stamp"
     echo "binaries: $BIN_PLAIN, $BIN_UBSAN"
-    echo "checks: normal allocation passes; canary overwrite (including alignment slack), double free, write-after-free and realloc-after-free abort with a diagnostic; probes built against the debug allocator, with and without UBSan traps"
+    echo "checks: normal allocation passes; canary overwrite (including alignment slack), double free, write-after-free (including the first and the last byte of a freed payload) and realloc-after-free abort with a diagnostic; probes built against the debug allocator, with and without UBSan traps"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

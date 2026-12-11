@@ -150,10 +150,10 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/tz.o \
                         $(OBJ)/sloplibc/src/unistd.o \
                         $(OBJ)/sloplibc/src/userdb.o
-SLOPLIBC_STDLIB       := $(OBJ)/sloplibc/src/stdlib.o
-SLOPLIBC_OBJS         := $(SLOPLIBC_COMMON_OBJS) $(SLOPLIBC_STDLIB)
-SLOPLIBC_DEBUG_STDLIB := $(OBJ)/sloplibc/src/stdlib-debug.o
-SLOPLIBC_DEBUG_OBJS   := $(SLOPLIBC_COMMON_OBJS) $(SLOPLIBC_DEBUG_STDLIB)
+SLOPLIBC_MALLOC       := $(OBJ)/sloplibc/src/malloc.o
+SLOPLIBC_OBJS         := $(SLOPLIBC_COMMON_OBJS) $(SLOPLIBC_MALLOC)
+SLOPLIBC_DEBUG_MALLOC := $(OBJ)/sloplibc/src/malloc-debug.o
+SLOPLIBC_DEBUG_OBJS   := $(SLOPLIBC_COMMON_OBJS) $(SLOPLIBC_DEBUG_MALLOC)
 SLOPLIBC_LIB          := $(LIBDIR)/libsloplibc.a
 SLOPLIBC_DEBUG_LIB    := $(LIBDIR)/libsloplibc-debug.a
 
@@ -488,9 +488,9 @@ LIBC_TEST_DEBUG_AUDIT := $(BUILD)/.audit-libc-test-debug
 SLOPLIBC_UBSAN_START := $(OBJ)/ubsan/sloplibc/arch/x86_64/start.o
 SLOPLIBC_UBSAN_OBJS  := $(patsubst $(OBJ)/sloplibc/%,$(OBJ)/ubsan/sloplibc/%,$(SLOPLIBC_OBJS))
 SLOPLIBC_UBSAN_LIB   := $(LIBDIR)/libsloplibc-ubsan.a
-SLOPLIBC_UBSAN_DEBUG_STDLIB := $(OBJ)/ubsan/sloplibc/src/stdlib-debug.o
+SLOPLIBC_UBSAN_DEBUG_MALLOC := $(OBJ)/ubsan/sloplibc/src/malloc-debug.o
 SLOPLIBC_UBSAN_DEBUG_OBJS   := $(patsubst $(OBJ)/sloplibc/%,$(OBJ)/ubsan/sloplibc/%,\
-                                 $(SLOPLIBC_COMMON_OBJS)) $(SLOPLIBC_UBSAN_DEBUG_STDLIB)
+                                 $(SLOPLIBC_COMMON_OBJS)) $(SLOPLIBC_UBSAN_DEBUG_MALLOC)
 SLOPLIBC_UBSAN_DEBUG_LIB    := $(LIBDIR)/libsloplibc-ubsan-debug.a
 LIBC_TEST_UBSAN       := $(BIN)/libc-test-ubsan
 LIBC_TEST_UBSAN_OBJS  := $(patsubst tests/%.c,$(OBJ)/ubsan/tests/%.o,$(LIBC_TEST_SRCS))
@@ -509,6 +509,17 @@ UBSAN_TRAP_AUDIT := $(BUILD)/.audit-ubsan-trap
 MALLOC_DEBUG       := $(BIN)/malloc-debug
 MALLOC_DEBUG_OBJ   := $(OBJ)/tests/sloplibc/malloc-debug.o
 MALLOC_DEBUG_AUDIT := $(BUILD)/.audit-malloc-debug
+
+# Allocator scaling and differential tests (D-121): malloc.c rebuilt with the test-only
+# instrumentation (-DSLOP_MALLOC_TEST=1) for each of the four library variants and linked
+# ahead of that library, so the libraries themselves never contain it.
+MALLOC_TEST_IMPLS := $(OBJ)/malloc-test/malloc.o $(OBJ)/malloc-test/malloc-debug.o \
+                     $(OBJ)/malloc-test/malloc-ubsan.o $(OBJ)/malloc-test/malloc-ubsan-debug.o
+MALLOC_TEST_OBJS  := $(foreach d,tests tests-debug ubsan/tests ubsan/tests-debug,\
+                       $(OBJ)/$(d)/sloplibc/malloc-test.o $(OBJ)/$(d)/sloplibc/malloc-test-probe.o)
+MALLOC_TEST_AUDITS := $(BUILD)/.audit-malloc-test $(BUILD)/.audit-malloc-test-debug \
+                      $(BUILD)/.audit-malloc-test-ubsan $(BUILD)/.audit-malloc-test-ubsan-debug \
+                      $(BUILD)/.audit-malloc-scale-rust
 
 INITRAMFS            := $(BUILD)/slopinux-initramfs.cpio
 SLOPINIT_INITRAMFS   := $(BUILD)/slopinit-initramfs.cpio
@@ -578,7 +589,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run analyze analyze-test mkcpio-test initramfs-deps-test hostcaps-test decisions-check decisions-check-test \
+        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test hostcaps-test decisions-check decisions-check-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -645,9 +656,9 @@ $(SLOPLIBC_LIB): $(SLOPLIBC_OBJS)
 	@$(BUILD_STEP) $(LOGS)/archive-libsloplibc.log \
 	    $(AR) rcs $@ $(SLOPLIBC_OBJS)
 
-$(SLOPLIBC_DEBUG_STDLIB): sloplibc/src/stdlib.c
+$(SLOPLIBC_DEBUG_MALLOC): sloplibc/src/malloc.c
 	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-stdlib-debug.o.log \
+	@$(BUILD_STEP) $(LOGS)/compile-malloc-debug.o.log \
 	    $(CC) $(CFLAGS) -DSLOP_MALLOC_DEBUG=1 -c -o $@ $<
 
 $(SLOPLIBC_DEBUG_LIB): $(SLOPLIBC_DEBUG_OBJS)
@@ -703,6 +714,9 @@ CLIPPY_ROOTS += $(2)
 endef
 
 $(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs))
+# The allocator scaling test through Rust's global allocator (D-121), linked against the
+# instrumented allocator object ahead of libsloplibc.a.
+$(eval $(call RUST_PROGRAM,malloc-scale-rust,tests/rust/malloc-scale.rs,,$(OBJ)/malloc-test/malloc.o))
 
 # SPAM (Stage 8, docs/spam/README.md): the library crate `spam` and its test programs.
 SPAM_RLIB := $(LIBDIR)/libspam.rlib
@@ -1212,9 +1226,9 @@ $(SLOPLIBC_UBSAN_LIB): $(SLOPLIBC_UBSAN_OBJS)
 	@$(BUILD_STEP) $(LOGS)/archive-libsloplibc-ubsan.log \
 	    $(AR) rcs $@ $(SLOPLIBC_UBSAN_OBJS)
 
-$(SLOPLIBC_UBSAN_DEBUG_STDLIB): sloplibc/src/stdlib.c
+$(SLOPLIBC_UBSAN_DEBUG_MALLOC): sloplibc/src/malloc.c
 	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-ubsan-stdlib-debug.o.log \
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-malloc-debug.o.log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOP_MALLOC_DEBUG=1 -c -o $@ $<
 
 $(SLOPLIBC_UBSAN_DEBUG_LIB): $(SLOPLIBC_UBSAN_DEBUG_OBJS)
@@ -1324,6 +1338,54 @@ malloc-debug-run: $(MALLOC_DEBUG_AUDIT) $(MALLOC_DEBUG_UBSAN_AUDIT)
 libc-test-debug: $(LIBC_TEST_DEBUG_AUDIT)
 
 malloc-debug: $(MALLOC_DEBUG_AUDIT)
+
+# Allocator scaling and differential tests (D-121).
+
+$(OBJ)/malloc-test/malloc.o: sloplibc/src/malloc.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-malloc-test-malloc.log \
+	    $(CC) $(CFLAGS) -DSLOP_MALLOC_TEST=1 -c -o $@ $<
+
+$(OBJ)/malloc-test/malloc-debug.o: sloplibc/src/malloc.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-malloc-test-malloc-debug.log \
+	    $(CC) $(CFLAGS) -DSLOP_MALLOC_DEBUG=1 -DSLOP_MALLOC_TEST=1 -c -o $@ $<
+
+$(OBJ)/malloc-test/malloc-ubsan.o: sloplibc/src/malloc.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-malloc-test-malloc-ubsan.log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOP_MALLOC_TEST=1 -c -o $@ $<
+
+$(OBJ)/malloc-test/malloc-ubsan-debug.o: sloplibc/src/malloc.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-malloc-test-malloc-ubsan-debug.log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOP_MALLOC_DEBUG=1 -DSLOP_MALLOC_TEST=1 -c -o $@ $<
+
+# $(1): program name, $(2): test object, $(3): instrumented allocator object,
+# $(4): start.o, $(5): the library variant whose malloc.o the allocator object replaces.
+define MALLOC_TEST_PROGRAM
+$(BIN)/$(1): $(2) $(3) $(4) $(5)
+	@mkdir -p $$(dir $$@)
+	@$$(BUILD_STEP) $$(LOGS)/link-$(1).log \
+	    $$(CC) $$(LDFLAGS) -Wl,-Map=$$@.map -o $$@ $(2) $(4) $(3) $(5)
+
+$(BUILD)/.audit-$(1): $(BIN)/$(1) scripts/elf-audit.py
+	@$$(BUILD_STEP) $$(LOGS)/audit-$(1).log \
+	    $$(PYTHON) scripts/elf-audit.py --map $(BIN)/$(1).map $(BIN)/$(1)
+	@touch $$@
+	@echo "$(1): audited"
+endef
+
+$(eval $(call MALLOC_TEST_PROGRAM,malloc-test,$(OBJ)/tests/sloplibc/malloc-test.o $(OBJ)/tests/sloplibc/malloc-test-probe.o,$(OBJ)/malloc-test/malloc.o,$(SLOPLIBC_START),$(SLOPLIBC_LIB)))
+$(eval $(call MALLOC_TEST_PROGRAM,malloc-test-debug,$(OBJ)/tests-debug/sloplibc/malloc-test.o $(OBJ)/tests-debug/sloplibc/malloc-test-probe.o,$(OBJ)/malloc-test/malloc-debug.o,$(SLOPLIBC_START),$(SLOPLIBC_DEBUG_LIB)))
+$(eval $(call MALLOC_TEST_PROGRAM,malloc-test-ubsan,$(OBJ)/ubsan/tests/sloplibc/malloc-test.o $(OBJ)/ubsan/tests/sloplibc/malloc-test-probe.o,$(OBJ)/malloc-test/malloc-ubsan.o,$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB)))
+$(eval $(call MALLOC_TEST_PROGRAM,malloc-test-ubsan-debug,$(OBJ)/ubsan/tests-debug/sloplibc/malloc-test.o $(OBJ)/ubsan/tests-debug/sloplibc/malloc-test-probe.o,$(OBJ)/malloc-test/malloc-ubsan-debug.o,$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_DEBUG_LIB)))
+
+malloc-test: $(MALLOC_TEST_AUDITS)
+
+malloc-test-run: $(MALLOC_TEST_AUDITS) $(SLOPLIBC_LIB) $(SLOPLIBC_DEBUG_LIB) \
+                 $(SLOPLIBC_UBSAN_LIB) $(SLOPLIBC_UBSAN_DEBUG_LIB)
+	@BUILD="$(BUILD)" scripts/tests/malloc-test.sh
 
 # ---------------------------------------------------------------------------
 # Stage 3: slopinit, slopctl and sloplog
@@ -2645,6 +2707,7 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 	    $(SLOPINIT_INITRAMFS) $(SLOPINIT) $(SLOPINIT_CONFIG)
 
 check: check-env rust-version-test kernel-module-test all toolchain-check slophello-test libc-test-run malloc-debug-run \
+       malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test \
        hostcaps-test \
        slopinit-test-run \
@@ -2676,14 +2739,15 @@ clean:
 	find scripts -type d -name __pycache__ -prune -exec rm -rf {} +
 
 # Header dependencies generated by -MMD.
--include $(SLOPLIBC_OBJS:.o=.d) $(SLOPLIBC_DEBUG_STDLIB:.o=.d) \
+-include $(SLOPLIBC_OBJS:.o=.d) $(SLOPLIBC_DEBUG_MALLOC:.o=.d) \
          $(SLOPLIBC_START:.o=.d) $(SLOPHELLO_OBJ:.o=.d) \
          $(LIBC_TEST_OBJS:.o=.d) $(LIBC_TEST_DEBUG_OBJS:.o=.d) \
          $(MALLOC_DEBUG_OBJ:.o=.d) $(PROBE_OBJS:.o=.d) \
          $(SLOPLIBC_UBSAN_OBJS:.o=.d) $(SLOPLIBC_UBSAN_START:.o=.d) \
          $(LIBC_TEST_UBSAN_OBJS:.o=.d) $(UBSAN_TRAP_OBJ:.o=.d) \
-         $(SLOPLIBC_UBSAN_DEBUG_STDLIB:.o=.d) $(LIBC_TEST_UBSAN_DEBUG_OBJS:.o=.d) \
-         $(MALLOC_DEBUG_UBSAN_OBJ:.o=.d) $(STAGE6_DISK_TEST_OBJ:.o=.d)
+         $(SLOPLIBC_UBSAN_DEBUG_MALLOC:.o=.d) $(LIBC_TEST_UBSAN_DEBUG_OBJS:.o=.d) \
+         $(MALLOC_DEBUG_UBSAN_OBJ:.o=.d) $(STAGE6_DISK_TEST_OBJ:.o=.d) \
+         $(MALLOC_TEST_IMPLS:.o=.d) $(MALLOC_TEST_OBJS:.o=.d)
 
 -include $(SLOPGFX_OBJS:.o=.d) $(SLOPGFX_TEST_OBJ:.o=.d)
 -include $(SLOPSH_UBSAN_OBJS:.o=.d) $(SLOPSH_UBSAN_FAULT_OBJ:.o=.d)

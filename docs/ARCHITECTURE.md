@@ -58,6 +58,17 @@ before any unit or account file is read, to repair a broken account database; ex
 it ends whatever the shell left running and continues the normal boot (D-077, procedure
 in §9).
 
+**Rule for PID 1 (the owner, 2026-12-07, D-121): code that runs as PID 1 does not
+allocate from the heap.** The allocator ends the process with status 134 when it detects
+heap corruption (D-121), and PID 1 ending makes the kernel panic. Code that runs in a
+child after `fork` is not PID 1. **Not met yet:** slopinit links the allocator and calls
+it in PID 1 (`logfwd.c` queues each forwarded journal record with `malloc`; `main.c`'s
+`setenv`; unit loading's `opendir`, `slop_config_parse_file`, `getpwnam`, `getgrnam`).
+Making slopinit allocation-free is a task in STATUS.md; when it is done, a build-time
+check is cheap and sound (slopinit's linker map must not include sloplibc's `malloc.o`)
+and goes into the ELF audit or the slopinit suite. It is not there yet because it would
+fail today.
+
 ### 2.1 Display and terminals
 
 The kernel owns the display drivers and the text console. Slopinux uses only the tty
@@ -236,6 +247,21 @@ has no Clippy target.
   `slopconfig.h` (the configuration parser, D-049), `slopresolv.h` (name resolution and
   TCP connect with a time limit, re-entrant, for C callers and Rust through FFI, D-074)
   and `slopcursor.h` (the bounds-checked reader the network parsers use).
+- The heap (`sloplibc/src/malloc.c` with `malloc-debug.h` and `malloc-test-hooks.h`,
+  D-013 as amended by D-121): one arena grown with `brk(2)`, 32-byte headers with
+  boundary tags (own size, previous block's size), free blocks on 171 size-class lists
+  with a bitmap, links inside the free payload. Every call examines a bounded number of
+  headers (at most 24 for `malloc`, 5 for `free`, 59 for `realloc`): `malloc` probes 8
+  entries of its own class, then takes the first block of a larger class, else grows
+  the heap; `free` merges with free neighbours at once; `realloc` keeps an eighth of
+  headroom and grows a block that ends the heap in place. Blocks of 64 KiB or more are
+  cut from the top of a free block. No size read from a header is used before the
+  boundary tags on both sides agree, and every list link is checked against the arena
+  and its back link; detected corruption (and `realloc` of a freed block) ends the
+  process with a diagnostic and status 134 (`_exit`, not SIGABRT). `-DSLOP_MALLOC_DEBUG=1`
+  adds canaries, poisoning and per-call re-checks (64-byte headers);
+  `-DSLOP_MALLOC_TEST=1` adds the visit counters and the consistency checker that only
+  the `malloc-test` programs link.
 
 ## 6. Slopinux System Interface (SSI) — draft conventions
 
@@ -389,6 +415,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make analyze` | GCC `-fanalyzer` over the C sources (part of `make check`) | 2 |
 | `make libc-test-debug` | Build and audit the libc test suite against the debug allocator (run by `make check`) | 2 |
 | `make malloc-debug` / `make malloc-debug-run` | Build and audit / run the allocator debug-mode probes (run by `make check`) | 2 |
+| `make malloc-test` / `make malloc-test-run` | Build and audit / run the allocator scaling, differential and corruption tests in all four allocator builds and through Rust (D-121, run by `make check`) | 2 |
 | `make libc-test-ubsan` / `make libc-test-ubsan-debug` / `make malloc-debug-ubsan` | Build and audit the libc test suite (default or debug allocator) and the allocator probes with sloplibc built with UBSan traps, D-017 (run by `make check`) | 2 |
 | `make ubsan-trap` / `make ubsan-trap-run` | Build and audit / run the UBSan trap probes (run by `make check`) | 2 |
 | `make math-consts-check` | Regenerate the maths constant tables and compare with the committed file, D-018 (run by `make check`) | 2 |

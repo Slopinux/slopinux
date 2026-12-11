@@ -8,7 +8,8 @@ decision file; the rules and the index of all decisions are in
 
 ## D-013 — Single-threaded first-fit heap on brk(2)
 
-- **Date:** 2026-12-01 · **Status:** accepted
+- **Date:** 2026-12-01 · **Status:** accepted; superseded in part by D-121 (placement,
+  free lists, debug header size, corruption checks)
 - **Problem:** Stage 2 needs `malloc`/`calloc`/`realloc`/`free`; the kernel offers `brk` and
   `mmap`.
 - **Options:** a `brk`-based arena; per-allocation `mmap`; a size-class/thread-cache design.
@@ -18,7 +19,8 @@ decision file; the rules and the index of all decisions are in
   realloc moves and shrinks, zeroing, ENOMEM and coalescing). Memory is never returned to
   the kernel. `malloc(0)` returns NULL; `free(NULL)` is a no-op; an invalid `free()` is a
   silent no-op in the default build.
-- **Debug mode:** building `stdlib.c` with `-DSLOP_MALLOC_DEBUG=1` (targets
+- **Debug mode:** building `stdlib.c` (since D-121 `sloplibc/src/malloc.c`) with
+  `-DSLOP_MALLOC_DEBUG=1` (targets
   `malloc-debug`, `libc-test-debug`) uses 48-byte headers that also store the exact
   requested size, so guard canaries cover the alignment slack as well as the bytes past the
   request. Freed payloads are poisoned, coalescing is skipped so each freed block keeps its
@@ -614,6 +616,337 @@ decision file; the rules and the index of all decisions are in
   - An administrator who runs `chmod 644 /etc/shadow` locks every login until it is fixed (through `slop.rescue`, D-077).
   - A root process cannot read a database it knows to be unsafe; `slopuser check` reports why.
   - The directory and symlink limits above remain.
+
+## D-121 — The heap allocator scales with the number of blocks (supersedes part of D-013)
+
+- **Date:** 2026-12-07 · **Status:** accepted; the owner's decisions of 2026-12-07 are
+  recorded at the end (amended the same day after the PR #128 review). Amended
+  2026-12-11: the free last block is used when it fits (the review finding of
+  2026-12-07 on the bounded search), and the owners' answers on PID 1 (point 5 at the
+  end).
+  Numbers D-110 to D-139 are reserved for the effort this belongs to; D-110 to D-120 are
+  taken by open pull requests, hence the gap after D-101 on `main`.
+- **Problem:** D-013's allocator costs time proportional to the number of heap blocks
+  on almost every call, so a program that keeps many allocations live is quadratic. It
+  was found through SPAM: parsing a repository targets document of 1,024 entries took
+  8.5 s and one of 2,048 took 38 s under Rosetta (branch `stage8-9a-repo-metadata`), and
+  the format's 16,384 would take about 40 minutes, so a large or hostile repository
+  could stall a client. Where the cost came from (verified in the code, counted with
+  the instrumentation below):
+  - `malloc`: first fit walks the single list of *all* blocks, live and free, from the
+    first one until a free block fits: O(blocks before the first fit), O(all blocks)
+    when nothing fits and the heap grows.
+  - `free`: marks the block and then calls `coalesce()`, which walks *every* block of
+    the heap to merge free neighbours: O(all blocks), always.
+  - `realloc`: O(1) when shrinking or growing into a free successor, otherwise
+    `malloc` + copy + `free`, so O(all blocks) twice. `calloc` is `malloc`.
+  - Debug build: no coalescing; every `malloc`, `free` and `realloc` first walks all
+    blocks (`debug_check_free_blocks`) and re-checks every byte of every freed payload,
+    then `malloc` walks all blocks again for a first fit. So per call O(all blocks +
+    freed bytes).
+  Measured (headers examined, `malloc-test scale`, default build): 4,000 small blocks
+  allocated and freed in order took 16.0 million visits for 8,002 calls; 64,000 took
+  4.10 billion for 128,002 calls (2,000 and 32,000 per call). The package-manager
+  pattern (`vector`) went from 115 million to 29.3 billion visits.
+- **Options:**
+  1. *Keep first fit, make only `free` O(1)* with boundary tags: `malloc` stays
+     O(blocks) whenever many live blocks precede the first fit (the SPAM pattern).
+  2. *Address-ordered free list* (first fit over free blocks only): `free` must find
+     its place in the list, O(free blocks), and a fragmented heap still makes `malloc`
+     linear in the free blocks.
+  3. *Boundary tags plus segregated free lists with a class bitmap* (chosen): every
+     call bounded by a constant, same header size, about 550 more lines than D-013 (`malloc.c` and `malloc-debug.h`: 1,025 against 470).
+  4. *A balanced tree of free blocks by size* (exact best fit in O(log n)): more code
+     and more metadata to validate, and no measured need.
+  5. *Size-class slabs plus `mmap` for large blocks*: changes D-013's one-arena model
+     and the ENOMEM behaviour under a limited `brk`; much larger.
+- **Choice (option 3), as amended after the PR #128 review (2026-12-07):**
+  - *Files:* `sloplibc/src/malloc.c` (the allocator; until 2026-12-07 `stdlib.c`, which
+    held nothing else), `malloc-debug.h` (debug-mode checks) and `malloc-test-hooks.h`
+    (test-only hooks); both headers are included only by `malloc.c`, so each build is
+    one translation unit (the move was proven object-identical in all eight builds).
+  - *Header (default build), 32 bytes as before:* magic, payload size, payload size of
+    the physically previous block (0 for the first), free flag. No pointers. A free
+    block's list links (next, previous) sit in the first 16 bytes of its own payload;
+    every payload has at least 16 bytes, so the minimum block stays 48 bytes and the
+    overhead per allocation is unchanged: 32 bytes plus rounding to 16. The debug
+    header grows from 48 to 64 bytes (the links move into the header so the poison in
+    the freed payload stays intact): 16 bytes more per debug allocation.
+  - *Free lists:* 171 classes: one per 16 bytes from 16 to 240, then four per power of
+    two up to the largest possible payload (below 2^47: class 170). A bitmap of three
+    64-bit words marks the non-empty classes; the first non-empty class at or above a
+    given one costs at most three word tests and a count-trailing-zeros. `size_class`
+    clamps to the table whatever it is given, so no header value can index outside it.
+    New free blocks go to the front of their list.
+  - *`malloc`:* when the request's own class may hold blocks too small for it (classes
+    from 256 bytes up, request above the class's lower bound), its first 8 entries are
+    tried; then the first block of the first non-empty class whose blocks all fit is
+    taken. Nothing further is searched: a fitting block deeper in the own class is
+    passed over and the heap grows instead, except the free last block: when it fits,
+    `extend_heap` unlinks it and uses it as it is (2026-12-11). Requests of 64 KiB or
+    more are cut from the top of the chosen free block, smaller ones from its bottom.
+  - *The free last block (review finding of 2026-12-07, fixed 2026-12-11):* eight
+    smaller entries of the request's class can hide a free last block of the same class
+    that fits. Before the fix `extend_heap` then extended that block by "request minus
+    its size", an unsigned difference that wrapped; the wrapped value failed
+    `page_round`, so `malloc` returned ENOMEM with the break unrestricted and room in
+    the heap (the debug build, which never extends a free last block, appended a new
+    block instead, or returned ENOMEM under a limited break). Now `extend_heap` first
+    validates the last block as before (sane header, ends exactly at the heap end), then
+    unlinks and returns it when it is free and fits, in both builds; it extends it only
+    when it is smaller than the request, so the difference cannot wrap.
+  - *`free`:* both neighbours are reached through the boundary tags and merged at once
+    when free (default build), so no two free blocks are ever adjacent and there are at
+    most (live blocks + 1) free blocks. A merged-away header has its magic wiped. The
+    debug build still never merges.
+  - *`realloc`:* shrinks in place, giving back the rest only when it exceeds an eighth;
+    grows into a free successor; when the block ends the heap (or only a free last block
+    follows) and no free block elsewhere fits, grows the heap under it; otherwise moves.
+    A block realloc has to grow gets an eighth more than asked (headroom), so a block
+    grown in small steps moves or grows only once per eighth of its size; a moved block
+    is cut from the top only when it comes from the last block, so it ends the heap and
+    grows there next time. Copies use the old block's capacity, as in D-013.
+  - *Growth:* the heap grows from its end with `brk(2)` by at least 64 KiB; when that
+    fails it retries with just what the request needs, and (default build) a free last
+    block is extended instead of leaving a gap. Memory is still never returned.
+- **The checking invariant.** No size read from a header is used to compute an address,
+  to choose a list or to decide a fit until the boundary information on both sides of
+  what is touched agrees: the block's size against the next block's previous-size
+  record (or, for the block that ends the heap, `last_block` being that block), and its
+  previous-size record against the previous block's size when the previous block is
+  touched. Where each header field is read:
+  - `free`/`realloc` on a pointer: the magic first (else "not a block"); then
+    `header_sane` (size and previous size within the arena) and `next_block` (successor
+    agreement) and `prev_block` (predecessor agreement) before anything is changed; a
+    free successor's own successor is checked before its size is merged
+    (`absorb_next`, realloc's grow path); a free predecessor was checked by `prev_block`.
+  - `malloc`: every list entry probed or taken passes `check_listed`: in the arena,
+    sane, free, of its list's class, back link matching, and `next_block` (successor
+    agreement) before its size decides the fit; this covers the exact-fit and
+    no-split paths (`nosplit-exact`, `nosplit-near`). `cut_top`/`split_block` then use
+    that checked size.
+  - `extend_heap` and realloc's growth at the end: `last_block` must be sane and end
+    exactly at the heap end before its size is used, to decide a fit (the free last
+    block reused as it is, then unlinked by `bin_remove`) or the growth.
+  - `bin_remove`: list neighbours must be free blocks with the magic inside the arena
+    and point back before any write (safe unlink); a list walk checks each back link.
+  - The debug build's per-call walk uses `check_listed` too.
+- **Per-call bound** (headers, list entries and bitmap words examined; copying and
+  zeroing not counted): `malloc`/`calloc` at most 24 (3 bitmap words, 8 probes of 2,
+  one entry of 2 plus its unlink, the split's successor, a merge of the rest with a free
+  successor: 2 + 1; the free last block reused after the probes costs 3 + 16 + 1 for
+  its unlink = 20, and its split has no successor to check); `free` at most 5; `realloc` at most 59 (its own 2 checks, 1 for a
+  free successor, 3 bitmap words, an allocation with headroom that fails, one without,
+  and the `free`); in practice 35 when the heap can grow. No sequence of calls exceeds
+  these, including under exhaustion: the price is that ENOMEM can be returned while a
+  free block of the request's own class (each smaller than 5/4 of the request's class
+  bound) that fits lies beyond the 8 probes. The test asserts at most 64 after every
+  call; measured maxima below.
+- **Heap bound.** The heap grows only when no free block of a class above the
+  request's, none of the 8 probed and not the free last block fits. Every free block is then smaller than 5/4
+  of the largest request's class bound, and there are at most (live blocks + 1) of
+  them, so: heap ≤ live payload × 9/8 (realloc headroom) + 32 × live blocks +
+  (live blocks + 1) × (5/4 × largest request + 48) + 64 KiB. A bounded live set
+  therefore bounds the heap; `straddle` and `creep` assert this formula.
+- **Measurements** (2026-12-07, `malloc-test`, identical in the build container and the
+  test VM; D-013 = D-013's allocator built with the same hooks; "max/call" is the most
+  any single call examined):
+
+  | workload | calls | D-013 visits | new visits | new max/call | D-013 heap | new heap |
+  |---|---|---|---|---|---|---|
+  | fifo 4k / 64k | 8,002 / 128,002 | 16.0 M / 4,096 M | 20,018 / 320,243 | 4 / 4 | 0.52 / 7.91 MB | 0.52 / 7.91 MB |
+  | lifo 4k / 64k | 8,002 / 128,002 | 16.0 M / 4,096 M | 20,018 / 320,282 | 4 / 4 | 0.52 / 7.91 MB | 0.52 / 7.91 MB |
+  | random 4k / 64k | 8,004 / 128,004 | 18.7 M / 4,778 M | 22,033 / 352,185 | 5 / 5 | 0.59 / 8.43 MB | 0.59 / 8.39 MB |
+  | vector 4k / 64k | 28,016 / 448,020 | 115 M / 29,284 M | 107,558 / 1,717,411 | 11 / 11 | 1.51 / 23.33 MB | 1.57 / 24.90 MB |
+  | steady 4k / 64k | 8,002 / 128,002 | 5.66 M / 117 M | 25,854 / 432,109 | 20 / 20 | 3.34 / 4.00 MB | 3.15 / 4.06 MB |
+  | frag 4k / 64k | 10,004 / 160,004 | 29.0 M / 7,430 M | 27,026 / 432,344 | 5 / 5 | 0.79 / 12.10 MB | 0.79 / 12.08 MB |
+  | large 4k / 64k | 8,034 / 128,502 | 12.3 M / 3,988 M | 26,406 / 447,181 | 5 / 13 | 15.1 / 34.5 MB | 15.1 / 44.9 MB |
+  | scan 1k / 4k / 16k | 10,010 / 40,014 / 160,014 | — | 43,140 / 172,507 / 689,893 | 20 / 20 / 20 | 3.01 / 11.67 / 45.40 MB | 3.87 / 15.40 / 61.26 MB |
+  | straddle 1k / 4k / 16k | 2,002 / 8,002 / 32,002 | — | 5,998 / 31,430 / 138,159 | 6 / 20 / 20 | 0.85 / 1.31 / 1.31 MB | 0.85 / 1.31 / 1.38 MB |
+  | creep 1k / 4k / 16k | 2,002 / 8,002 / 32,002 | — | 18,532 / 79,392 / 331,199 | 20 / 20 / 20 | 7.45 / 12.05 / 12.23 MB | 7.30 / 11.71 / 12.17 MB |
+  | ladder 1k / 4k / 16k | 3,001 / 12,001 / 48,001 | — | 8,417 / 31,794 / 126,257 | 8 / 8 / 11 | 0.13 / 0.20 / 0.67 MB | 0.13 / 0.26 / 0.55 MB |
+
+  `scan` is the review's adversary: n blocks of 1,264 bytes freed, n of 1,024 freed on
+  top of them in the same class, larger free space used up, then n requests of 1,264.
+  The first-round allocator examined 1,006 / 4,006 / 16,006 headers in one call there;
+  now 20, and the heap grows instead (1.28–1.35 times D-013's). `straddle` (1,024 live
+  blocks replaced by alternately 1,024 and 1,264 bytes) and `creep` (64 live blocks of
+  64–128 KiB creeping up) aim at the "pass over deeper own-class blocks" rule with a
+  bounded live set: their heaps stay at D-013's and well within the bound above.
+  `ladder` (one block grown by 16 bytes per call between short-lived 16-byte blocks)
+  reached 6 to 10 times D-013's heap before the headroom and growth-at-the-end rules.
+  The large-block trace (`large`) uses 30 % more heap than D-013 at 64,000 (44.9 against
+  34.5 MB; equal at 4,000), the figure the owner accepted. The differential traces peak
+  at 22–31 per call. Rust (`malloc-scale-rust`, 1,024 / 2,048 / 16,384 / 131,072
+  entries): 68,402 / 122,714 / 1,034,824 / 8,770,309 visits, at most 9 in one call;
+  D-013: 50.1 M / 200 M / 12.8 G / not run. Wall clock in the container under Rosetta,
+  same program, for the record only: D-013 130 ms / 352 ms / 19.4 s, new 68 ms / 72 ms
+  / 78 ms and 224 ms for 131,072 entries.
+  Debug build (2,000 blocks; visits and freed bytes re-checked): the re-checked bytes
+  are as in D-013 (fifo 214 MB, vector 1.5 GB, large 36.8 GB; every call re-checks every
+  freed byte, compared eight at a time); visits are now O(free blocks) per call, with a
+  successor check per free block.
+- **What stays as in D-013:** single-threaded; one arena grown with `brk(2)`; 16-byte
+  payload alignment; `malloc(0)` returns NULL; `free(NULL)` is a no-op; an invalid
+  `free()` (outside the arena, misaligned or without the magic) and a second `free()`
+  of a block are silent no-ops in the default build; `calloc` zeroes and checks the
+  product for overflow; `realloc(NULL, n)`, `realloc(p, 0)`, the old block untouched when
+  `realloc` fails; ENOMEM with `errno` under a limited `brk`; memory is never returned to
+  the kernel; the 32-byte default header; every detection of the debug build (canary
+  overwrite, double free, write into freed memory, `realloc` of a freed pointer, invalid
+  free), each aborting with its diagnostic and status 134; `malloc-debug-test.sh`'s
+  assertions (two modes added: a write to the first and to the last byte of a freed
+  payload).
+- **What changes (caller-visible only for misuse, corruption or exhaustion):**
+  - Detected corruption ends the process in the default build too (decided by the owner).
+  - `realloc` of a block that was already freed ends the process with
+    "realloc of freed memory" and status 134 (the owner's decision; until this round it
+    returned EINVAL). "Already freed" is recognised by the block's free flag after its
+    magic, its header and both neighbours' boundary tags have passed the checks. A
+    pointer that is not a block (outside the arena, misaligned, no magic) still gets
+    EINVAL from `realloc` and a silent no-op from `free` (D-013); that includes a freed
+    block that has since been merged into the block before it, whose magic was wiped:
+    it cannot be told apart from any other non-block pointer. The debug build, which
+    never merges, has always aborted here; both builds now agree.
+  - If something other than the allocator moves the program break, further growth
+    fails with ENOMEM (accepted by the owner).
+  - Under exhaustion `malloc` may return ENOMEM although a fitting block of the
+    request's own class lies beyond its 8 probes (see the per-call bound); never when
+    that block is the free last block (2026-12-11).
+  - `realloc` keeps up to an eighth of headroom; a shrink by less than that gives
+    nothing back.
+  - Placement differs from address-ordered first fit; one `libc-test` check assumed it
+    and now verifies its premise (first round).
+  - The debug header is 64 bytes instead of 48.
+  - The allocator no longer reads memory outside its arena to check an invalid
+    pointer (D-013 read the 32 bytes before any pointer passed to `free`).
+- **Security analysis** (probes in `malloc-test-probe.c`, run against D-013's
+  allocator, the first round of this PR and the current code; "detected" means the
+  diagnostic and status 134 at the next call that touches the damaged header):
+  - *Overflow of 1, 8, 16, 17 or 32 bytes of zeros or of 'A's from one block into the
+    next, in use or free* (20 cases). D-013: 14 went unnoticed with no overlap; two
+    (16 and 17 bytes of 'A's into a free block) gave a block overlapping live data; 17
+    zero bytes (into a live or a free block) made the allocator walk without end (no
+    result within the probe's 20 s limit); 32 'A's (live or free) crashed with SIGSEGV.
+    The first round and now: all 20 detected, no overlap.
+  - *One forged size, magic intact, no addresses known* (`size-inside`, `size-skip`,
+    `end-size`, `free-grow`, `nosplit-exact`, `nosplit-near`, `realloc-merge`, the last
+    block's size: `last-shrink`, `last-grow`, sizes just past the arena) and *one forged
+    previous size* (`prev-size`, `prev-skip`, `prev-past-start`): D-013 gave an
+    overlapping block in five, crashed in three and noticed nothing in the rest; the
+    first round still gave an overlap in six and crashed in one (`last-grow` wrote past
+    the heap end); now all are detected.
+  - *A consistent forger*: an overflow that rewrites a whole header together with the
+    matching boundary record beyond it. Kept inside the damaged block (`forge-small`):
+    no overlap. Spanning the next block (`forge-large`: q's header, r's header as it
+    was, t's previous size; 216 bytes written, layout known, no addresses): the
+    allocator hands out a block that overlaps the live block r, undetected. D-013 under
+    the same probe crashed; but D-013 also let a 24-byte overflow that forges one header
+    with a `next` pointer make `malloc` return an arbitrary address outside the heap (a
+    scratch probe of D-013's layout returned a static variable's address).
+  - *Write after free of a free block's list links*: without addresses (zeros, 'A's):
+    zeros change nothing (no overlap), 'A's are detected. With heap addresses and two
+    attacker-controlled blocks around a victim (`uaf-forge`: the link points at a fake
+    free block whose size reaches a forged boundary record in the second block): the
+    allocator hands out a block overlapping the victim, undetected, inside the arena.
+    (D-013 keeps its links in the header, not the payload, so that probe does not apply
+    to it; its header pointer is the arbitrary-address case above.)
+  - *What holds:* no pointer the allocator follows, writes through or returns lies
+    outside [heap start, heap end): every computed address and every list link is
+    checked against the arena first. Overflows of the kinds above that do not rewrite
+    consistent boundary information are detected. What does not hold: a forger who
+    rewrites consistent headers (216 bytes here) or who knows heap addresses and
+    controls block contents can obtain an overlapping block inside the arena. There is
+    no secret cookie; this is hardening, not a guarantee (AGENTS.md §8a).
+  - *Cost:* the checks are part of the visit counts above. `malloc.o` is 5,079 bytes of
+    code and 1,424 bytes of zero-initialised data (D-013's `stdlib.o`: 1,446 and 16), so
+    each of the 12 runtime binaries that link the allocator (getty, login, passwd,
+    slopbox, slopctl, slopinit, sloplog, sloplogd, slopnet, slopsh, slopuser, spam) has
+    3,633 bytes more code (about 43.6 KB in all) and 1,408 bytes more zero-initialised
+    data per process (no file space). Computed from the objects, not by relinking.
+  - *Defined behaviour:* addresses are compared as integers (`unsigned long`), never as
+    pointers into different objects; a pointer passed in is converted to a header
+    address with integer arithmetic and checked against the arena before it is
+    dereferenced; headers are only accessed through the `block` type at 16-byte
+    aligned addresses; the list links, which share bytes with the program's data, and
+    the debug poison words are read and written with `__builtin_memcpy`, which GCC
+    inlines as plain loads and stores (still a builtin under `-fno-builtin`; the object
+    calls `memcpy` only from `realloc`). Size arithmetic is bounded: requests above the
+    user address space fail with ENOMEM before any sum, every size read from the heap is
+    checked against the arena before it is added, and `size_class` clamps. The UBSan
+    builds run every workload, the differential traces and every probe without a trap.
+- **Tests** (all in `make check` through `malloc-test-run` and `malloc-debug-run`; work
+  is counted, not timed, D-081): see TESTING.md. The instrumented build counts visits
+  per outermost call (public entry points renamed by function-like macros in the test
+  build only); the script checks with `nm` that none of the four libraries contains it.
+  History: the first-round tests and the review-round tests were committed before their
+  fixes; before this round's fix the per-call checks failed on `scan` (1,006 to 16,006
+  in one call), `ladder` exceeded twice D-013's heap, and eight corruption probes
+  overlapped, crashed or returned EINVAL. Of the review's 18 mutants, the four that
+  survived (M10 a header bound loosened by 32 bytes, M13 the debug poison check skipping
+  the last 8 bytes, M15 unbounded own-class probes, M18 `next_block` without the
+  boundary-tag comparison) now fail: M10 in `size-past-end16`/`32` (wrong diagnostic),
+  M13 in `malloc-debug`'s `uaf-last`, M15 in `scan` (per-call budget), M18 in
+  `size-skip`. The free-last-block case (`malloc-test tail unlimited|pinned`, all four
+  builds) was committed before its fix and failed on the unfixed allocator: the default
+  and UBSan builds returned ENOMEM (errno 12) in both modes, the debug builds grew the
+  heap by 65,536 bytes (unrestricted) or returned ENOMEM (pinned break).
+- **Evidence (review round, 2026-12-07, arm64 Mac: build container, test VM and QEMU
+  under TCG):** `malloc-test-run` and `malloc-debug-run` PASS in the container and in the
+  test VM as root; `libc-test-run` PASS in all four builds in the test VM as an
+  ordinary user (127 s) and as root (129 s; the usual `finit_module` SKIP);
+  `make run-test-libc` and `make run-test-libc-ubsan` (`TIMEOUT=300`) PASS (10 s each);
+  `ubsan-trap-run` PASS in the container; `slopsh-test` PASS (171 tests) and
+  `spam-unit-run` PASS (3,113 checks) in the VM; `-fanalyzer` clean on `malloc.c` (four
+  builds), `malloc-test.c`, `malloc-test-probe.c` (with its two documented exemptions)
+  and `malloc-debug.c`; Clippy clean on `malloc-scale-rust`. The file move was checked
+  object for object (eight builds) and with identical suite output. Not run locally:
+  `make check`, `make run-tests`, `repro-check`, the full `make analyze` (CI).
+- **Evidence (free last block, 2026-12-11, build container on the arm64 Mac, after
+  merging `main`):** `malloc-test-run` FAIL before the fix with exactly the eight new
+  `tail` runs failing, PASS after it; every other line of its log (each workload, the
+  Rust test, each differential trace, in all four builds) is identical before and
+  after, so the measurements and maxima above are unchanged; the reused last block's
+  call examined 20 in the default and UBSan builds (41 in the debug builds, which walk
+  every free block). `malloc-debug-run` PASS; `-fanalyzer` clean on `malloc.c` (default
+  and debug), `malloc-test.c`, `malloc-test-probe.c` and `libc-test.c` (debug), run
+  through `scripts/analyze.sh` with `ANALYZE_ROOTS`. Not run locally: `libc-test-run`,
+  `make check`, `make run-tests`, `repro-check`, the full `make analyze` (CI).
+- **Consequences:** still not thread-safe; memory is never returned to the kernel; the
+  debug build remains O(freed bytes) per call by design. The consistent-forger and
+  known-address residuals above remain.
+- **The owner's decisions (2026-12-07, relayed by the project member who forwards them;
+  the owner's wording):**
+  1. Detected heap corruption in the normal build: "the process prints the message and
+     exits with status 134" (as implemented). Confirmed. What callers see: the
+     allocator calls `_exit(134)`, so the parent sees a normal exit with status 134, not a
+     death by SIGABRT; shells and slopinit report an exit code, not "Aborted". The debug
+     build has always exited this way; it is the same `heap_fatal` path. Reviewer's note:
+     it only earns its keep with the boundary checks of this round in place.
+  2. `realloc` of a block that was already freed: "treated as corruption: the message and
+     exit 134". Implemented in this round (it returned EINVAL before); the reviewer had
+     recommended the same, since in practice it is a use after free.
+  3. A moved program break makes further growth fail with ENOMEM: accepted.
+  4. Workloads with very large blocks may use up to about 30 % more heap: accepted. The
+     figure after this round is the same: `large` 44.9 MB against D-013's 34.5 MB (30 %);
+     the new adversarial traces stay within 1.35 times (`scan`).
+  5. Because detected corruption ends the process, "code running as PID 1 does not
+     allocate" becomes a project rule (ARCHITECTURE.md §2). **Finding:** it does allocate
+     today. `slopinit` links the allocator and calls it in PID 1: `logfwd.c` mallocs and
+     frees every journal record it forwards from a service's output, `main.c` calls
+     `setenv` for the default environment (sloplibc copies `environ` to the heap), and
+     unit loading calls `opendir`, `slop_config_parse_file`, `getpwnam` and `getgrnam`,
+     which allocate in sloplibc (`supervise.c`'s `setenv`/`initgroups` run in the forked
+     child and do not count). So a detected heap corruption in PID 1 ends PID 1 and the
+     kernel panics. The premise "it does not today" was wrong; no build-time check was
+     added, because it would fail now; making slopinit allocation-free (a fixed record
+     queue, environment and unit loading without the heap) is a separate task in
+     STATUS.md.
+     *The owners' answers (relayed by the project member who forwards the owners'
+     decisions, 2026-12-11):* until slopinit is allocation-free, a heap corruption
+     detected in PID 1 "ends like every other process (the system stops)": no exception
+     for PID 1, which is what is built. Making slopinit allocation-free (a separate pull
+     request in `slopinit`): "Do it now". That work has not been started.
 
 ## D-125 — `ioctl_int` for virtual-terminal requests that take an integer
 

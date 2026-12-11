@@ -354,11 +354,23 @@ int main(int argc, char **argv, char **envp)
             free(q);
         }
 
-        /* A blocker after the block forces realloc through malloc + copy + free. */
-        p = malloc(64);
-        blocker = malloc(64);
+        /*
+         * A blocker right after the block forces realloc through malloc + copy + free.
+         * No free block of 80 bytes is left by the checks above, so both come from the
+         * same free block, back to back; that premise is checked, not assumed (the
+         * placement order is the allocator's, D-121). Next payload: 80 bytes plus the
+         * 32-byte header, or in debug mode 80 plus 32 bytes of canaries plus the
+         * 64-byte header.
+         */
+        p = malloc(80);
+        blocker = malloc(80);
         expect(p != NULL && blocker != NULL, "malloc for forced realloc move");
         if (p != NULL && blocker != NULL) {
+#ifdef SLOP_MALLOC_DEBUG
+            expect(blocker == p + 176, "the blocker follows the block");
+#else
+            expect(blocker == p + 112, "the blocker follows the block");
+#endif
             for (i = 0; i < 64; i++)
                 p[i] = (unsigned char)i;
             q = realloc(p, 4096);
