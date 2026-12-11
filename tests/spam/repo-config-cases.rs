@@ -204,8 +204,8 @@ fn lists(c: &mut Checks) {
     c.check(List::parse(b"{\"format\":1,\"repositories\":[],\"retained\":[]}\n").is_err(), "repo list: format 1 has no retained");
     c.check(List::parse(b"{\"format\":4,\"repositories\":[],\"retained\":[]}\n").is_err(), "repo list: an unknown format is refused");
     c.check(
-        List::parse(b"{\"format\":3,\"repositories\":[],\"retained\":[]}\n").is_err(),
-        "repo list: format 3 (D-118) without an http:// repository is refused",
+        List::parse(b"{\"format\":3,\"repositories\":[],\"retained\":[]}\n") == Err("unsupported repository list format"),
+        "repo list: there is no format 3 (owners' answer 175.b): refused like any unknown number",
     );
     let gone = |name: &str, root: u8, state: u8| Retained {
         name: name.to_string(),

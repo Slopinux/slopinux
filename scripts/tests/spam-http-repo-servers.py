@@ -625,7 +625,7 @@ def set_mirrors(v):
     assert [r["name"] for r in kept] == ["other"], listed
     s.value(st, "repo", "set-mirrors", "sm", "--mirror", m1.url)
     listed = json.loads((st / "repositories/list.json").read_text())
-    assert listed["format"] == 3 and listed["retained"] == kept, listed
+    assert listed["format"] == 2 and listed["retained"] == kept, listed
     # A state that does not load: the mirrors still change, the state is not
     # touched (no way around a refused or damaged state), and the row says so.
     entry = [e for e in listed["repositories"] if e["name"] == "sm"][0]

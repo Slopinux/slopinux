@@ -194,7 +194,8 @@ pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
                         };
                         if rng.chance(30) {
                             let key = ["format", "repositories", "retained", "extra"][rng.below(4)];
-                            // Formats 1, 2 and 3 (D-118) as often as any other value.
+                            // Formats 1, 2 and 3 as often as any other value; 3 never
+                            // reads (owners' answer 175.b: format 2 only).
                             let field = if key == "format" && rng.chance(50) {
                                 Json::from_u64(1 + rng.below(3) as u64)
                             } else {
@@ -237,6 +238,10 @@ pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
         }
         if let Ok(parsed) = first {
             *accepted += 1;
+            let format = json::parse(&bytes).ok().and_then(|v| v.get("format").and_then(Json::as_u64));
+            if format != Some(repo_config::FORMAT) && format != Some(repo_config::FORMAT_1) {
+                return Err(format!("a list of format {:?} accepted {}", format, i));
+            }
             invariants(&parsed).map_err(|e| format!("{} ({})", e, i))?;
             let again = parsed.encode().map_err(|e| format!("accepted list not re-encoded {}: {}", i, e))?;
             if List::parse(&again).as_ref() != Ok(&parsed) {

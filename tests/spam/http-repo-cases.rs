@@ -256,12 +256,16 @@ fn edited(list: &List, f: impl FnOnce(&mut alloc::collections::BTreeMap<String, 
 }
 
 fn lists(c: &mut Checks) {
+    // Owners' answer 175.b (2026-12-11), the manager's reading: the list has
+    // format 2 only; mirrors and the reserved ca are members of every entry.
     let local = List { entries: vec![entry("main", "/srv/main", &[], 1)], retained: Vec::new() };
-    let text = String::from_utf8(local.encode().unwrap()).unwrap();
+    let bytes = local.encode().unwrap();
+    let text = String::from_utf8(bytes.clone()).unwrap();
     c.check(
-        text.starts_with("{\"format\":2,") && !text.contains("mirrors") && !text.contains("\"ca\""),
-        "list format: only local directories stay format 2 (#124's), unchanged",
+        text.starts_with("{\"format\":2,") && text.contains("\"mirrors\":[]") && text.contains("\"ca\":null"),
+        "list format: only local directories: format 2 with mirrors and ca",
     );
+    c.check(List::parse(&bytes).as_ref() == Ok(&local), "list format: a local list reads back");
     let remote = List {
         entries: vec![
             entry("web", "http://h/r", &["http://m1/r", "http://m2/r"], 1),
@@ -276,25 +280,67 @@ fn lists(c: &mut Checks) {
     };
     let bytes = remote.encode().unwrap();
     let text = String::from_utf8(bytes.clone()).unwrap();
-    c.check(text.starts_with("{\"format\":3,"), "list format: an http:// repository makes format 3");
+    c.check(text.starts_with("{\"format\":2,"), "list format: an http:// repository stays format 2");
     c.check(
         text.contains("\"mirrors\":[\"http://m1/r\",\"http://m2/r\"]") && text.contains("\"ca\":null") && text.contains("\"mirrors\":[]"),
-        "list format: format 3 has mirrors (empty for a directory) and the reserved ca",
+        "list format: every entry has mirrors (empty for a directory) and the reserved ca",
     );
     c.check(
         text.contains("\"retained\":[{") && !text[text.find("\"retained\"").unwrap_or(0)..].contains("mirrors"),
-        "list format: format 3 keeps format 2's retained states, without mirrors",
+        "list format: retained states have no mirrors",
     );
-    c.check(List::parse(&bytes).as_ref() == Ok(&remote), "list format: format 3 reads back");
-    c.check(remote.encode().unwrap() == bytes, "list format: format 3 is deterministic");
-    let plain_http = List { entries: vec![entry("web", "http://h/r", &[], 1)], retained: Vec::new() };
+    c.check(List::parse(&bytes).as_ref() == Ok(&remote), "list format: a list with http:// reads back");
+    c.check(remote.encode().unwrap() == bytes, "list format: the encoding is deterministic");
+    // There is no format 3: refused like any unknown number, with or without
+    // an http:// repository.
+    let three = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap().replacen("{\"format\":2,", "{\"format\":3,", 1);
     c.check(
-        String::from_utf8(plain_http.encode().unwrap()).unwrap().starts_with("{\"format\":3,"),
-        "list format: an http:// repository without mirrors is format 3 too",
+        List::parse(three(&bytes).as_bytes()) == Err("unsupported repository list format"),
+        "list format: format 3 with an http:// repository is refused as unsupported",
     );
-    // A format 1 file with an http:// URL is what an older version cannot have
-    // written: refused.
-    let mut v1 = json::parse(&local.encode().unwrap()).unwrap();
+    c.check(
+        List::parse(three(&local.encode().unwrap()).as_bytes()) == Err("unsupported repository list format"),
+        "list format: format 3 without one is refused as unsupported",
+    );
+    // A format 2 list without the members (written by #124 alone): read as no
+    // mirrors and no CA, written back with them.
+    let strip = |list: &List| {
+        let mut v = json::parse(&list.encode().unwrap()).unwrap();
+        if let Json::Object(top) = &mut v {
+            if let Some(Json::Array(items)) = top.get_mut("repositories") {
+                for item in items.iter_mut() {
+                    if let Json::Object(e) = item {
+                        e.remove("mirrors");
+                        e.remove("ca");
+                    }
+                }
+            }
+        }
+        v
+    };
+    let two_local = List { entries: vec![entry("main", "/srv/main", &[], 1), entry("more", "/srv/more", &[], 2)], retained: remote.retained.clone() };
+    let older = json::to_string(&strip(&two_local));
+    c.check(!older.contains("mirrors") && !older.contains("\"ca\""), "list format: the #124 fixture has no members");
+    let read = List::parse(older.as_bytes());
+    c.check(read.as_ref() == Ok(&two_local), "list format: #124's format 2 reads as no mirrors and no CA");
+    c.check(
+        read.ok().and_then(|l| l.encode().ok()) == Some(two_local.encode().unwrap()),
+        "list format: #124's format 2 is written back with the members",
+    );
+    // One entry with the members and one without: no version writes that.
+    let mut mixed = strip(&two_local);
+    if let Json::Object(top) = &mut mixed {
+        if let Some(Json::Array(items)) = top.get_mut("repositories") {
+            if let Some(Json::Object(e)) = items.first_mut() {
+                e.insert("mirrors".to_string(), Json::Array(Vec::new()));
+                e.insert("ca".to_string(), Json::Null);
+            }
+        }
+    }
+    c.check(List::parse(json::to_string(&mixed).as_bytes()).is_err(), "list format: entries with and without the members are refused");
+    // An http:// URL in an entry without the members (#124 did not write one)
+    // or in format 1 is refused.
+    let mut v1 = strip(&local);
     if let Json::Object(top) = &mut v1 {
         if let Some(Json::Array(items)) = top.get_mut("repositories") {
             if let Some(Json::Object(e)) = items.first_mut() {
@@ -302,12 +348,24 @@ fn lists(c: &mut Checks) {
             }
         }
     }
-    c.check(List::parse(json::to_string(&v1).as_bytes()).is_err(), "list format: format 2 with an http:// URL is refused");
+    c.check(List::parse(json::to_string(&v1).as_bytes()).is_err(), "list format: format 2 without the members with an http:// URL is refused");
     if let Json::Object(top) = &mut v1 {
         top.insert("format".to_string(), Json::from_u64(1));
         top.remove("retained");
     }
     c.check(List::parse(json::to_string(&v1).as_bytes()).is_err(), "list format: format 1 with an http:// URL is refused");
+    let mut l1 = strip(&local);
+    if let Json::Object(top) = &mut l1 {
+        top.insert("format".to_string(), Json::from_u64(1));
+        top.remove("retained");
+    }
+    c.check(List::parse(json::to_string(&l1).as_bytes()).as_ref() == Ok(&local), "list format: format 1 is still read");
+    let mut l1m = json::parse(&local.encode().unwrap()).unwrap();
+    if let Json::Object(top) = &mut l1m {
+        top.insert("format".to_string(), Json::from_u64(1));
+        top.remove("retained");
+    }
+    c.check(List::parse(json::to_string(&l1m).as_bytes()).is_err(), "list format: format 1 with the members is refused");
     let s = |t: &str| Json::String(t.to_string());
     let cases: Vec<(&str, Option<Json>)> = vec![
         ("ca", Some(s("/etc/ca.pem"))),
@@ -328,7 +386,7 @@ fn lists(c: &mut Checks) {
         ("url", Some(s("https://h/r"))),
     ];
     for (field, value) in cases {
-        let what = format!("list format: format 3 field {} = {:?} is refused", field, value);
+        let what = format!("list format: entry field {} = {:?} is refused", field, value);
         let text = edited(&remote, |e| match value {
             Some(v) => {
                 e.insert(field.to_string(), v);
