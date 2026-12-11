@@ -780,18 +780,17 @@ the final root must be unexpired. Bootstrap trusts only that root.
 **Child references move forward** (TUF 5.4.3.2 and 5.5.5). A new timestamp names a
 snapshot and a new snapshot names a targets file, each as (version, length,
 SHA-256). That reference is refused with `Rollback(child role)` if it goes backward
-from any of: the reference the trusted parent names (the stored timestamp's
-snapshot reference, the stored snapshot's targets reference), the stored child
-itself (its version, length and SHA-256), or the child's version floor. Backward
+from any of: the reference the latest accepted parent named (the trusted state's
+`references`, see *Trusted state*), the stored child itself (its version, length
+and SHA-256), or the child's version floor. Backward
 means a lower version, or the same version naming another file (length or SHA-256
-differs): one version of a role is one file. The trusted parent counts even when its
-child never arrived (an update interrupted after accepting the parent keeps it,
-see *Persisting*) and even when it has expired; after a reload it is the stored
-file, so the rule needs no extra state. A reference the trusted parent already
-names is accepted again and its child is fetched again. When a root change drops
-a stored file (it no longer meets the role's threshold) its reference no longer
-counts, as in TUF, but the floors still do; the recovery reset on key removal
-forgets files and floors, so a removed timestamp key also forgets the references.
+differs): one version of a role is one file. The parent's reference counts even when
+its child never arrived (an update interrupted after accepting the parent keeps it,
+see *Persisting*), when the parent has expired, and when a root change drops the
+stored parent file (it no longer meets the role's threshold): the state keeps the
+reference itself, unlike TUF, which would lose it with the file. A reference the
+latest parent already named is accepted again and its child is fetched again. Only
+the recovery reset on key removal forgets files, floors and references.
 
 Every accepted document must also satisfy `issued ≤ now + 300 s` (`Clock`) and
 `now < expires` (`Expired(role)`); there is no override (decision 6). Checks run in
@@ -808,7 +807,7 @@ release. After a failure at targets the state holds a newer timestamp and snapsh
 than targets: valid, with no usable targets (`NoMetadata`) until an update completes.
 
 **Trusted state** (`TrustedState::to_bytes`/`load`, at most 24 MiB, JSON):
-`{"type":"spam-repository-state","spec":2,"root":ROOTFILE,"recovery":{"timestamp":
+`{"type":"spam-repository-state","spec":1,"root":ROOTFILE,"recovery":{"timestamp":
 [HEX64,…],"snapshot":[HEX64,…]},"floors":{"timestamp":F,"snapshot":F,"targets":F},
 "files":{"timestamp":FILE|null,"snapshot":FILE|null,"targets":FILE|null},
 "references":{"snapshot":R|null,"targets":R|null}}` where each file is the exact
@@ -817,9 +816,10 @@ metadata file as a JSON string (the latest accepted file of that role),
 snapshot (targets) reference the latest accepted timestamp (snapshot) named, in the
 form of the metadata references: `{"version":V,"length":L,"sha256":HEX64}`. A
 reference outlives its parent file when a root change drops that file; only the
-recovery reset forgets it (D-091). Format 1 (`"spec":1`, no `references`) is still
-read, each reference then being the one the stored parent file names, or `null`;
-`to_bytes` always writes format 2. The state is untrusted input on load; anything
+recovery reset forgets it (D-091). `to_bytes` always writes `references`; a state
+without it (written by an earlier build) is read as having, for each child, the
+reference its stored parent file names, or `null`, and those derived references are
+checked like stored ones. The state is untrusted input on load; anything
 wrong is `State`. Checked: the exact format and bounds; the stored root file against
 its OWN key list and threshold only (nothing older is kept to chain it to); the
 recovery key lists (1–32 distinct keys each); every stored file against the stored
