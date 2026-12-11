@@ -583,7 +583,7 @@ never end up in a runtime image, and the ELF audit enforces that.
     setup and per oracle; minimums are enforced from 1,000 inputs on.
   - `make sloptls-loopback-run` (part of `make check`): `scripts/tests/sloptls-loopback-test.py`
     runs `openssl s_server` on 127.0.0.1 and relays its TCP connection to the standard
-    streams of `sloptls-loopback` (the client opens no socket). Twelve scenarios:
+    streams of `sloptls-loopback` (the client opens no socket). Thirteen scenarios:
     ChaCha20/X25519/ECDSA P-256, AES-GCM/X25519/RSA-2048 (RSA-PSS), ChaCha20/P-256 after
     HelloRetryRequest/ECDSA P-384, AES-GCM/P-256 after HelloRetryRequest/Ed25519, each
     with an echo, 1 MiB from the client in one write, 200 one-byte writes, 2,000 lines
@@ -595,8 +595,10 @@ never end up in a runtime image, and the ELF audit enforces that.
     least the 2,000 lines' bytes); an optional
     CertificateRequest (empty Certificate, handshake completes) and a required one
     (the server's certificate_required); a server without ALPN (`-tls1_3` without
-    `-alpn`: accepted, `alpn=not-confirmed`, echoes and KeyUpdates both ways, D-117 T-3);
-    wrong host name, untrusted CA, expired certificate (s_server reports the client's
+    `-alpn`: refused with no_application_protocol, which s_server reports as alert 120,
+    D-117 T-3 as answered on 2026-12-11; from 2026-12-07 to 2026-12-11 this scenario
+    expected the connection to be accepted); an anchor file with a block that is not a
+    certificate (a WARNING line, then connected); wrong host name, untrusted CA, expired certificate (s_server reports the client's
     alert 42, 48, 45 too); a TLS 1.2-only server (it refuses the TLS 1.3-only
     ClientHello with protocol_version). It needs the `openssl` command (check-env) and
     fails if it is missing; the client is a harmless test program (only local
@@ -667,6 +669,19 @@ never end up in a runtime image, and the ELF audit enforces that.
     (the reply recorded without any check): `sloptls-trace` fails 34 checks, among
     them all ten refusal cases ("ALPN protocol not offered" first) and "handshake ...:
     negotiated, http/1.1 confirmed"; the fuzz fails its reference handshake.
+  - T-3 answered again (2026-12-11, question 138.a: refused). The tests were changed
+    first (commit `5f77d3f`) and fail on the code that accepted: the three "no ALPN
+    reply" success cases became refusal cases, with a fourth under AES-128-GCM, each
+    checking status, alert, `alert_sent`, the alert on the wire (2, 120), the message
+    "the server did not agree to http/1.1 (ALPN)", that nothing was negotiated and that
+    `write` is refused (`sloptls-trace`: FAIL 28 of 858 checks before the fix, PASS 858
+    after); the loopback scenario with a server without ALPN expects
+    no_application_protocol again (FAIL "timed out waiting for client event ERROR",
+    12 of 13, before; 13 of 13 after). The fuzz is back to 12 setups, every server
+    confirming ALPN and every reference result required to report
+    `Alpn::Confirmed(b"http/1.1")` (a refusing setup has no successful reference to
+    mutate); the refusal itself is covered by the named cases. The ten wrong, repeated
+    and malformed reply cases are unchanged.
   - Maintainer's P2s (2026-12-07), tests committed before the fixes and failing on the
     code of `7889d11` (with only the test-build observation added; 14 failed checks):
     `receive_limits` in `tls-limit-cases.rs` (AES-128-GCM: received sequence 2^24 − 1
