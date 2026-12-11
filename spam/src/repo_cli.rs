@@ -10,12 +10,12 @@
 //! concurrent change, never a mixture; an ordinary user may run them on the
 //! system scope (D-093 answer I).
 use crate::{
-    database,
+    database::{self, Database},
     fs::{self, Error, Fd, Result},
     json::Json,
     query::Answer,
     repo_config::{self, Entry, Retained},
-    repo_metadata::{Error as MetaError, Role, Target as Offer},
+    repo_metadata::{Error as MetaError, Role, Target as Offer, Targets},
     repo_trust::{self, TrustedState},
     repos::{self, Loaded, Repos},
     repository::{self, LocalDirectory, Selection},
@@ -408,6 +408,10 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
     // A repository whose state cannot be used is not updated (its entry stays
     // as it is) and is reported; the others are updated.
     let states: Vec<_> = repos.list.entries.iter().map(|e| repos.load_state(e)).collect();
+    // Owners' answer 158.b of D-130: installed packages (every profile) that a
+    // successful update makes disappear from their repository are reported.
+    let (packages, unread) = installed(&root, target.policy());
+    let mut disappeared: Vec<Vec<Gone>> = Vec::new();
     let mut failed = Vec::new();
     let mut report = Vec::new();
     let mut damaged = Vec::new();
@@ -436,6 +440,17 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
             (entry.state, entry.state_sha256) = repos.write_state(&state, hook)?;
         }
         entry.checked = now;
+        let mut lost = Vec::new();
+        if result.is_ok() {
+            if let (Some(before), Some(after)) = (old.last_targets(), state.last_targets()) {
+                for (profile, record) in packages.iter().filter(|(_, r)| r.repository.as_deref() == Some(entry.name.as_str())) {
+                    if offers(before, &record.name, &record.version) && !offers(after, &record.name, &record.version) {
+                        lost.push(gone_from(after, record, &entry.name, Some(profile)));
+                    }
+                }
+            }
+        }
+        disappeared.push(lost);
         entry.result = match result {
             Ok(()) => repo_config::OK.to_string(),
             Err(e) => {
@@ -456,8 +471,11 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
         rows.push(value);
         lines.push(format!("not updated: {}", human));
     }
-    for (entry, state) in &report {
-        let (value, human) = row(entry, state, now);
+    for ((entry, state), lost) in report.iter().zip(&disappeared) {
+        let (mut value, human) = row(entry, state, now);
+        if let Json::Object(members) = &mut value {
+            members.insert("disappeared".to_string(), Json::Array(lost.iter().map(Gone::json).collect()));
+        }
         rows.push(value);
         lines.push(if entry.result == repo_config::OK {
             format!("updated: {}", human)
@@ -467,6 +485,13 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
                 human
             )
         });
+        lines.extend(lost.iter().map(|g| format!("warning: {}", g.text())));
+    }
+    if !unread.is_empty() {
+        lines.push(format!(
+            "warning: the installed packages of profile(s) {} could not be read, so they were not compared with the update",
+            unread.join(", ")
+        ));
     }
     let error = (!failed.is_empty()).then(|| {
         repos::error(
@@ -555,10 +580,14 @@ fn newest<'a>(offers: &[&'a Offer]) -> Option<&'a Offer> {
 pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
     let (_repos, loaded) = snapshot(target, fs::now()?)?;
     let sources = loaded.sources();
+    // D-130: removed versions of the name are named with their reasons.
+    let gone = removals_of(&loaded, &spec.name);
     let not_found = || {
+        let removed = if gone.is_empty() { String::new() } else { format!("; {}", gone.join("; ")) };
         Error::Missing(format!(
-            "{} (not installed, and no configured repository has a matching version)",
-            spec.text()
+            "{} (not installed, and no configured repository has a matching version{})",
+            spec.text(),
+            removed
         ))
     };
     let (i, offers) = match repository::select(&sources, &spec.name, repos::ARCHITECTURE) {
@@ -601,7 +630,32 @@ pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
         ("provides", strings(&t.provides)),
         ("conflicts", strings(&t.conflicts)),
         ("versions", Json::Array(offers.iter().map(|o| text(&o.version)).collect())),
+        (
+            "removed",
+            Json::Array(
+                loaded
+                    .verified(i)
+                    .map(|targets| targets.removed_of(&t.name))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|r| {
+                        database::object(&[
+                            ("version", text(&r.version)),
+                            ("architecture", strings(&r.architecture)),
+                            ("reason", text(&r.reason)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
     ]);
+    let removed_lines: Vec<String> = loaded
+        .verified(i)
+        .map(|targets| targets.removed_of(&t.name))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| format!("\nremoved: {} ({})", r.version, r.reason))
+        .collect();
     let human = format!(
         "{} {}\ninstalled: false\nrepository: {}\ndescription: {}\nversions: {}\nruntime: {}\nprovides: {}\nconflicts: {}",
         t.name,
@@ -612,8 +666,162 @@ pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
         t.runtime.join(", "),
         t.provides.join(", "),
         t.conflicts.join(", ")
-    );
+    ) + &removed_lines.concat();
     Ok((value, human))
+}
+
+/// Whether `targets` offers exactly this installed name and version here.
+fn offers(targets: &Targets, name: &str, version: &str) -> bool {
+    targets.packages.iter().any(|t| t.name == name && t.version == version && t.usable_on(repos::ARCHITECTURE))
+}
+
+/// An installed package its repository no longer offers (D-130).
+pub struct Gone {
+    /// The profile, for `spam update` (every profile of the scope); None for
+    /// `spam check` (the profile checked).
+    pub profile: Option<String>,
+    pub name: String,
+    pub version: String,
+    pub repository: String,
+    /// The reason of the signed removal record that covers the version, if any.
+    pub reason: Option<String>,
+}
+
+impl Gone {
+    pub fn json(&self) -> Json {
+        database::object(&[
+            ("profile", self.profile.as_deref().map_or(Json::Null, text)),
+            ("name", text(&self.name)),
+            ("version", text(&self.version)),
+            ("repository", text(&self.repository)),
+            ("reason", self.reason.as_deref().map_or(Json::Null, text)),
+        ])
+    }
+
+    /// The warning text (printed through the terminal-safe output).
+    pub fn text(&self) -> String {
+        let profile = self.profile.as_deref().map(|p| format!(" (profile {})", p)).unwrap_or_default();
+        let why = match &self.reason {
+            Some(r) => format!("it was removed from the repository: {}", r),
+            None => "no removal record names it".to_string(),
+        };
+        format!(
+            "{} {}{} is installed from repository {}, which no longer offers it ({}); it stays installed",
+            self.name, self.version, profile, self.repository, why
+        )
+    }
+}
+
+fn gone_from(targets: &Targets, record: &database::Record, repository: &str, profile: Option<&str>) -> Gone {
+    Gone {
+        profile: profile.map(ToString::to_string),
+        name: record.name.clone(),
+        version: record.version.clone(),
+        repository: repository.to_string(),
+        reason: targets.removal(&record.name, &record.version).map(|r| r.reason.clone()),
+    }
+}
+
+/// `spam check` (owners' answer 155.b of D-130): the packages of `db` that were
+/// installed from a configured repository that is usable now and no longer
+/// offers that name and version. A repository that is not configured any more,
+/// unavailable or damaged is not judged (nothing is known about it).
+pub fn gone(target: &Target, db: &Database) -> Result<Vec<Gone>> {
+    let (_repos, loaded) = snapshot(target, fs::now()?)?;
+    let mut out = Vec::new();
+    for record in &db.packages {
+        let Some(repository) = &record.repository else {
+            continue;
+        };
+        let Some(i) = loaded.entries.iter().position(|e| &e.name == repository) else {
+            continue;
+        };
+        if let Some(targets) = loaded.verified(i) {
+            if !offers(targets, &record.name, &record.version) {
+                out.push(gone_from(targets, record, repository, None));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The installed packages of every profile of the scope, read under the scope
+/// lock the caller holds (`repo update`). A profile that cannot be read is
+/// reported by name in the second list.
+fn installed(root: &Fd, policy: fs::Policy) -> (Vec<(String, database::Record)>, Vec<String>) {
+    let mut out = Vec::new();
+    let mut unread = Vec::new();
+    let Ok(profiles) = root.managed_dir("profiles", false, policy) else {
+        return (out, unread);
+    };
+    for name in profiles.children().unwrap_or_default() {
+        if name.starts_with('.') || !crate::scope::valid_profile(&name) {
+            continue;
+        }
+        let db = profiles
+            .managed_dir(&name, false, policy)
+            .and_then(|home| home.managed_dir("generations", false, policy).and_then(|g| store::load(&home, &g, policy)));
+        match db {
+            Ok(db) => out.extend(db.packages.into_iter().map(|r| (name.clone(), r))),
+            Err(_) => unread.push(name),
+        }
+    }
+    (out, unread)
+}
+
+/// `spam info` of an installed package (owners' answer 161.b of D-130): when
+/// its repository is usable and no longer offers it, what `check` reports.
+pub fn installed_gone(target: &Target, name: &str, version: &str, repository: &str) -> Result<Option<Gone>> {
+    let (_repos, loaded) = snapshot(target, fs::now()?)?;
+    let Some(i) = loaded.entries.iter().position(|e| e.name == repository) else {
+        return Ok(None);
+    };
+    Ok(loaded.verified(i).filter(|t| !offers(t, name, version)).map(|t| Gone {
+        profile: None,
+        name: name.to_string(),
+        version: version.to_string(),
+        repository: repository.to_string(),
+        reason: t.removal(name, version).map(|r| r.reason.clone()),
+    }))
+}
+
+/// `spam info` of an installed package (answer 161.b of D-130): the answer
+/// gains `removal` (null, or the repository and the removal reason, null when
+/// no record names the version) and, when the repository no longer offers it,
+/// a `removal:` line.
+pub fn annotate(target: &Target, (mut value, mut human): Answer) -> Result<Answer> {
+    let field = |k: &str| value.get(k).and_then(Json::as_str).map(ToString::to_string);
+    let gone = match (field("name"), field("version"), field("repository")) {
+        (Some(n), Some(v), Some(r)) => installed_gone(target, &n, &v, &r)?,
+        _ => None,
+    };
+    if let Some(g) = &gone {
+        human.push_str(&format!(
+            "\nremoval: repository {} no longer offers this version ({})",
+            g.repository,
+            g.reason.as_deref().map_or_else(|| "no removal record names it".to_string(), |r| format!("removed: {}", r))
+        ));
+    }
+    if let Json::Object(members) = &mut value {
+        let removal = gone.map_or(Json::Null, |g| {
+            database::object(&[("repository", text(&g.repository)), ("reason", g.reason.as_deref().map_or(Json::Null, text))])
+        });
+        members.insert("removal".to_string(), removal);
+    }
+    Ok((value, human))
+}
+
+/// The removal records of `name` in every usable repository, for messages.
+fn removals_of(loaded: &Loaded, name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, entry) in loaded.entries.iter().enumerate() {
+        if let Some(t) = loaded.verified(i) {
+            for r in t.removed_of(name) {
+                out.push(format!("{} {} was removed from repository {}: {}", r.name, r.version, entry.name, r.reason));
+            }
+        }
+    }
+    out
 }
 
 /// `spam check` for the scope's repositories and cache: every configured

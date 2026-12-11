@@ -657,6 +657,8 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
                 // D-114: info of a package that is not installed shows the
                 // repository's entry (read without the lock this store holds).
                 Err(Error::Missing(_)) if o.command == "info" => repo_cli::info(&target, named()?)?,
+                // D-130: whether its repository still offers it, and why not.
+                Ok(answer) if o.command == "info" => repo_cli::annotate(&target, answer)?,
                 other => other?,
             }
         }
@@ -674,6 +676,9 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             // The scope's repositories and cache: a writer removes interrupted
             // `.tmp-` writes; damaged entries fail the check (D-114).
             let removed = repo_cli::check(&target, !reader)?;
+            // Owners' answer 155.b of D-130: installed packages their repository
+            // no longer offers are reported (they stay installed; check passes).
+            let gone = repo_cli::gone(&target, &db)?;
             let mut human = "check: PASS".to_string();
             if !removed.is_empty() {
                 human = format!("{}\nremoved interrupted writes: {}", human, removed.join(", "));
@@ -700,6 +705,9 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             for w in &report.warnings {
                 human = format!("{}\nwarning: {}", human, w);
             }
+            for g in &gone {
+                human = format!("{}\nwarning: {}", human, g.text());
+            }
             if reader {
                 human.push_str("\nread-only check of the system scope: nothing was repaired (only root can repair it)");
                 if pending {
@@ -725,7 +733,11 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
                         ),
                     ),
                     ("occupied", Json::Array(report.occupied.iter().map(|p| text(p)).collect())),
-                    ("warnings", Json::Array(report.warnings.iter().map(|w| text(w)).collect())),
+                    (
+                        "warnings",
+                        Json::Array(report.warnings.iter().cloned().chain(gone.iter().map(|g| g.text())).map(|w| text(&w)).collect()),
+                    ),
+                    ("unpublished", Json::Array(gone.iter().map(repo_cli::Gone::json).collect())),
                     ("read_only", Json::Bool(reader)),
                     ("pending_pointer", Json::Bool(pending)),
                 ]),
