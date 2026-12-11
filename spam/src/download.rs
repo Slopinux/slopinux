@@ -310,6 +310,7 @@ impl Runner<'_, '_> {
     /// `retried`: the first attempt is the retry from zero of `mirror` (D-118).
     /// `owner`: the mirror whose bytes the sink holds (the first one for bytes the
     /// caller kept from an earlier run).
+    #[allow(clippy::too_many_arguments)]
     fn start(
         &mut self,
         job: usize,
