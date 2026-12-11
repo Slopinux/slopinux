@@ -267,6 +267,14 @@ fn lines(c: &mut Checks) {
         args.extend(line.split(' ').map(str::as_bytes));
         c.check(spam::cli::validate_arguments(&args).is_err(), &format!("validate_arguments refuses: {}", what));
     }
+    // Review finding P3-5: the command line takes a reason of at most 4,095
+    // bytes (its limit for any argument); the message names that bound.
+    let long = "x".repeat(4095);
+    c.check(parse(&format!("repo unpublish /srv/r hello@1.0.0 --reason {} {}", long, base)).is_ok_and(|o| o.reason.as_deref() == Some(long.as_str())), "unpublish command line: a 4,095-byte reason is accepted");
+    let longer = "x".repeat(4096);
+    c.check(parse(&format!("repo unpublish /srv/r hello@1.0.0 --reason {} {}", longer, base)).is_err_and(|m| m == "argument too long"), "unpublish command line refused: a 4,096-byte reason");
+    let bell = parse(&format!("repo unpublish /srv/r hello@1.0.0 --reason bell{} {}", '\u{7}', base));
+    c.check(matches!(&bell, Err(m) if m.contains("1 to 4,095 bytes")), "unpublish command line: the reason message names the command line's bound");
     let many: Vec<String> = (0..65).map(|i| format!("p{}@1.0.0", i)).collect();
     c.check(parse(&format!("repo unpublish /srv/r {} --reason old {}", many.join(" "), base)).is_err(), "unpublish command line refused: 65 packages");
     c.check(parse(&format!("repo unpublish /srv/r {} --reason old {}", many[..64].join(" "), base)).is_ok(), "unpublish command line: 64 packages");
