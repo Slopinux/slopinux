@@ -48,7 +48,10 @@ Publishing (a repository directory and key files; no scope, profile or state):
             --expires targets=DATE [--expires snapshot=DATE --expires timestamp=DATE] --signing-key FILE ...,
           repo sign DIR --root-sha256 HEX [--expires ROLE=DATE ...] [--signing-key FILE ...],
           repo rotate-key DIR --root-sha256 HEX --role ROLE --old FILE.pub --new FILE.pub
-            --expires root=DATE [--expires ROLE=DATE ...] --signing-key FILE ...
+            --expires root=DATE [--expires ROLE=DATE ...] --signing-key FILE ...,
+          repo unpublish DIR NAME[@VERSION] ... --root-sha256 HEX --reason TEXT [--all-versions]
+            [--ignore-dependents] --expires targets=DATE [--expires snapshot=DATE
+            --expires timestamp=DATE] --signing-key FILE ...
           ROLE: root, timestamp, snapshot, targets; DATE: YYYY-MM-DDTHH:MM:SSZ (UTC).";
 struct Options {
     command: String,
@@ -794,7 +797,8 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
         Err(e) => fail(options.json, &e),
     }
 }
-/// `spam key generate` and `spam repo create|publish|sign|rotate-key` (D-116).
+/// `spam key generate` and `spam repo create|publish|sign|rotate-key|unpublish`
+/// (D-116, D-130).
 fn publish(input: &[&[u8]], json: bool, hook: Hook) -> i32 {
     let options = match crate::publish_cli::parse(input) {
         Ok(o) => o,

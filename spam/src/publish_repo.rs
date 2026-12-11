@@ -48,7 +48,7 @@ use crate::{
     package,
     publish::{self, Base, Create, Plan, Release, Status, ORDER},
     repo_config,
-    repo_metadata::{hex, Document, Error as MetaError, Key, Role, Root, Target, Targets, MAX_ROOT, MAX_TIMESTAMP},
+    repo_metadata::{hex, Document, Error as MetaError, Key, Removed, Role, Root, Target, Targets, MAX_ROOT, MAX_TIMESTAMP},
     repo_sign::Envelope,
     repo_trust::{self, Verified, MAX_ROOT_STEPS},
     repository::{self, FetchError, LocalDirectory, Transport},
@@ -654,6 +654,8 @@ pub struct Report {
     pub committed: bool,
     pub status: Vec<Status>,
     pub added: Vec<Target>,
+    /// The removal records this run added (`spam repo unpublish`, D-130).
+    pub unpublished: Vec<Removed>,
     /// The fingerprint to hand out: the SHA-256 of the newest root file in
     /// place after the command (for an uncommitted `create`, of its complete
     /// root file, which becomes `metadata/root/1.json`), and its version.
@@ -1001,6 +1003,7 @@ fn finish(
         committed,
         status: release.status(base),
         added,
+        unpublished: Vec::new(),
         root_sha256,
         root_version,
         removed: repo.removed.clone(),
@@ -1102,6 +1105,17 @@ pub fn publish(repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)
     let base = start.base.as_ref().ok_or(Error::Invalid("base"))?;
     let mut targets = base.targets.doc.clone();
     for (entry, _) in &archives {
+        // Owners' answer 154.a (D-130): a removed name and version is never
+        // published again, on any architecture.
+        if let Some(gone) = targets.removal(&entry.name, &entry.version) {
+            return Err(refuse(
+                "exists",
+                format!(
+                    "{} {} was removed from the repository ({}) and a removed name and version is never published again; publish another version",
+                    gone.name, gone.version, gone.reason
+                ),
+            ));
+        }
         if let Some(old) = targets.packages.iter().find(|e| publish::clash(e, entry)) {
             return Err(refuse(
                 "exists",
@@ -1126,6 +1140,41 @@ pub fn publish(repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)
     };
     let make = Create { issued: now, expires: expires.clone(), root: None, targets: Some(targets) };
     finish(repo, start, Some(Release::new(plan)), &make, &archives, Some(anchor), signing)
+}
+
+/// What `spam repo unpublish` removes (D-130): the operands, the reason stored
+/// with each removal, and whether removing what other entries depend on is
+/// allowed (`--ignore-dependents`).
+pub struct Removal<'a> {
+    pub operands: &'a [publish::Unpublish],
+    pub reason: &'a str,
+    pub dependents: bool,
+}
+
+/// `spam repo unpublish DIR NAME[@VERSION] …` (D-130): new targets without the
+/// matching entries and with a removal record for each (and, when given their
+/// dates, snapshot and timestamp), signed and committed exactly as `publish`
+/// does (owners' answer 157.a). The archives stay in `packages/` until
+/// `spam repo clean` (answer 153.c).
+pub fn unpublish(repo: &Opened, anchor: &[u8; 32], removal: &Removal, signing: &Signing) -> Result<Report> {
+    let (expires, now) = (signing.expires, signing.now);
+    future(expires, now)?;
+    let start = repo.start(anchor, now)?;
+    if start.pending.is_some() {
+        return Err(pending_error(&repo.path));
+    }
+    let base = start.base.as_ref().ok_or(Error::Invalid("base"))?;
+    let (targets, records) = publish::unpublished(&base.targets.doc, removal.operands, removal.reason, removal.dependents)?;
+    let plan = Plan {
+        repository: base.root.doc.header.repository.clone(),
+        base: Some(package::sha256(&base.timestamp.bytes)),
+        root: base.root.doc.header.version,
+        roles: publish::closure(&[Role::Targets]),
+    };
+    let make = Create { issued: now, expires: expires.clone(), root: None, targets: Some(targets) };
+    let mut report = finish(repo, start, Some(Release::new(plan)), &make, &[], Some(anchor), signing)?;
+    report.unpublished = records;
+    Ok(report)
 }
 
 /// `spam repo sign DIR`: with a pending release, adds signatures and creates the
