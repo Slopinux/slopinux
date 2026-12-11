@@ -39,11 +39,42 @@ pub enum Error {
     Links(String),
     /// ~/.local/bin cannot hold SPAM's links (the reason, or the full refusal).
     LinkDirectory(String),
+    /// A repository operation failed (Stage 8 #9 part 2, D-114): the CLI error
+    /// code (`repository`, `unavailable`, `untrusted`, `fetch`, `unsupported`,
+    /// `exists`, `not-found`, `invalid`) and the message.
+    Repo(&'static str, String),
 }
 pub type Result<T> = core::result::Result<T, Error>;
 impl From<crate::package::Error> for Error {
     fn from(e: crate::package::Error) -> Self {
         Self::Package(e)
+    }
+}
+/// Linux errno values (sloplibc/include/errno.h) SPAM tells apart.
+pub const ENXIO: i32 = 6;
+pub const EACCES: i32 = 13;
+pub const ENOTDIR: i32 = 20;
+pub const EISDIR: i32 = 21;
+pub const ENOSPC: i32 = 28;
+pub const EROFS: i32 = 30;
+pub const ELOOP: i32 = 40;
+/// A short description of an errno value for messages (the number is added
+/// by the caller where useful).
+pub fn errno_text(n: i32) -> &'static str {
+    match n {
+        ffi::ENOENT => "no such file or directory",
+        ffi::EIO => "an input/output error",
+        ENXIO => "not a regular file (a socket or device)",
+        ffi::ENOMEM => "out of memory",
+        EACCES => "permission denied",
+        ffi::EEXIST => "the file already exists",
+        ENOTDIR => "a path component is not a directory",
+        EISDIR => "it is a directory",
+        ENOSPC => "no space left on the device",
+        EROFS => "the file system is read-only",
+        ELOOP => "a symbolic link where none is allowed",
+        ffi::EAGAIN => "the resource is busy",
+        _ => "a system call failed",
     }
 }
 pub fn cvt(n: i32) -> Result<i32> {
@@ -227,6 +258,18 @@ impl Fd {
         fd.close()?;
         self.sync()
     }
+    /// Replace `name` atomically: write a new `.tmp-` file exclusively with
+    /// exactly `mode` and sync it, run `step` (a fault checkpoint), then rename
+    /// it over `name`. The rename is the commit point: the caller syncs this
+    /// directory afterwards and treats a failure from then on as uncertain. A
+    /// failure before the rename leaves `name` unchanged (and at most a
+    /// `.tmp-` file, which `spam check` removes).
+    pub fn replace(&self, name: &str, bytes: &[u8], mode: u32, step: &dyn Fn() -> Result<()>) -> Result<()> {
+        let temporary = random_name(".tmp-")?;
+        self.write_new_mode(&temporary, bytes, mode)?;
+        step()?;
+        self.rename(&temporary, self, name)
+    }
     pub fn read(&self, path: &str, max: usize, trusted: bool) -> Result<Vec<u8>> {
         let fd = self.open(path, 0)?;
         let st = fd.stat()?;
@@ -242,11 +285,17 @@ impl Fd {
         if trusted && (st.st_uid != 0 && st.st_uid != uid() || st.st_mode & 0o022 != 0) {
             return Err(Error::Invalid("unsafe file owner or permissions"));
         }
+        let data = fd.read_to_end(max)?;
+        fd.close()?;
+        Ok(data)
+    }
+    /// Reads this descriptor to its end, refusing more than `max` bytes.
+    pub fn read_to_end(&self, max: usize) -> Result<Vec<u8>> {
         let mut data = Vec::new();
         let mut buffer = [0; 8192];
         loop {
             // SAFETY: buffer is writable for exactly its length.
-            let n = unsafe { ffi::read(fd.0, buffer.as_mut_ptr().cast(), buffer.len()) };
+            let n = unsafe { ffi::read(self.0, buffer.as_mut_ptr().cast(), buffer.len()) };
             if n < 0 {
                 if ffi::errno() == ffi::EINTR {
                     continue;
@@ -261,7 +310,6 @@ impl Fd {
             }
             data.extend_from_slice(&buffer[..n as usize]);
         }
-        fd.close()?;
         Ok(data)
     }
     pub fn link(&self, path: &str, target: &str) -> Result<()> {
@@ -462,6 +510,14 @@ pub fn read_external(path: &str, max: usize, trusted: bool) -> Result<Vec<u8>> {
         )
     })?);
     fd.read(path, max, false)
+}
+/// The wall clock in whole seconds since the Unix epoch (repository metadata
+/// expiry and clock checks, D-091). A clock before 1970 is an error.
+pub fn now() -> Result<u64> {
+    let mut ts = ffi::Timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: ts is a writable C timespec; CLOCK_REALTIME is a valid clock id.
+    cvt(unsafe { ffi::clock_gettime(ffi::CLOCK_REALTIME, &mut ts) })?;
+    u64::try_from(ts.tv_sec).map_err(|_| Error::Invalid("the system clock is before 1970"))
 }
 pub fn random_name(prefix: &str) -> Result<String> {
     let mut bytes = [0u8; 16];

@@ -51,6 +51,7 @@ fn record(name: &str, version: &str, files: &[&str]) -> Record {
         protected: false,
         with_optional: false,
         files,
+        repository: None,
     }
 }
 /// One installed package: identity, dependencies, provided capabilities, files.

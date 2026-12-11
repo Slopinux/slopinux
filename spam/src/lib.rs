@@ -12,6 +12,7 @@ extern crate alloc;
 extern crate sloplibc;
 
 pub mod json;
+pub mod display;
 pub mod toml;
 pub mod version;
 
@@ -42,3 +43,13 @@ pub mod http_response;
 pub mod net;
 pub mod http;
 pub mod download;
+pub mod repo_metadata;
+pub mod repo_sign;
+pub mod repo_trust;
+pub mod repository;
+
+pub mod repo_config;
+pub mod repos;
+pub mod cache;
+pub mod repo_install;
+pub mod repo_cli;

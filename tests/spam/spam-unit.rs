@@ -45,6 +45,12 @@ mod alias_cases;
 mod http_fixture;
 #[path = "http-cases.rs"]
 mod http_cases;
+#[path = "repo-fixture.rs"]
+mod repo_fixture;
+#[path = "repo-cases.rs"]
+mod repo_cases;
+#[path = "repo-config-cases.rs"]
+mod repo_config_cases;
 
 struct Checks {
     run: u32,
@@ -71,6 +77,8 @@ fn spam_unit(_args: sloplibc::args::Args) -> i32 {
     scope_cases::run(&mut c);
     alias_cases::run(&mut c);
     http_cases::run(&mut c);
+    repo_cases::run(&mut c);
+    repo_config_cases::run(&mut c);
     json_cases(&mut c);
     toml_cases(&mut c);
     version_cases(&mut c);
