@@ -602,8 +602,17 @@ fn alert_reset_while_sending(listener: &Fd, port: u16, sink: i32, resolver: &mut
     let url = Url::parse(&format!("https://test.example:{}/f", port)).map_err(|e| format!("url: {}", e))?;
     let limits = Limits { connect_ms: 10_000, idle_ms: 10_000, total_ms: 60_000 };
     let start = net::now_ms().map_err(|e| format!("clock: errno {}", e))?;
-    let mut transfer = Transfer::start(url, sink, 0, 1 << 20, None, limits, Some(anchors.clone()), &[], resolver, start)
-        .map_err(|e| format!("{}: start: {}", what, describe(&e)))?;
+    let fetch = Fetch {
+        url,
+        sink,
+        written: 0,
+        max_size: 1 << 20,
+        expect: None,
+        anchors: Some(anchors.clone()),
+        refused: Vec::new(),
+        deadline: None,
+    };
+    let mut transfer = Transfer::start(fetch, limits, resolver, start).map_err(|e| format!("{}: start: {}", what, describe(&e)))?;
     let mut conn = None;
     for _ in 0..100 {
         conn = accept(listener);
