@@ -6,7 +6,8 @@ criterion 9 built with the real commands only and checked with the real client
 commands (repo add/update, install); criterion 7's local half (install from a
 repository the commands made); error and self-SIGKILL at every checkpoint of
 create, publish, sign and rotate-key, after which a client sees the complete old
-or new release and `repo sign` finishes or refuses cleanly; the repository lock;
+or new release and `repo sign` finishes or refuses cleanly; a release that expires
+after its publication started; the repository lock;
 and no private key byte in any output. Packages are made by spam-core-fixture
 (its test seed is the package publisher key). Every path is under
 BUILD/test/spam-core.
@@ -752,6 +753,60 @@ def retained(p):
     resumed("keepfour 1.0.0", 4)
 
 
+def expired_resume(p):
+    """Review round 4 (the maintainer's P2) through the real binary: a lost-key
+    rotation of the snapshot key stopped at `timestamp-written`, once by an error
+    and once by SIGKILL, its documents dated to expire 30 s later. Before expiry a
+    client is refused with a signature error (the live repository.json needs the
+    new root). Once expired, resuming with `repo sign` puts the signed release in
+    place (pending/ is gone, root 2 is the signed root) and fails `expired`, asking
+    for a renewal instead of the removal of pending/; the client then sees an
+    expired repository; the renewal commits root 3 and the client and a fresh one
+    are accepted."""
+    c = p.c
+    runs = []
+    for killed in (False, True):
+        directory = p.base / f"repo-expired-{int(killed)}"
+        prefix = f"ex{int(killed)}-"
+        digest = p.create(directory, name="exp", prefix=prefix)
+        p.publish(directory, digest, [p.archive("exppkg")], prefix=prefix)
+        state = p.client(f"expired-{int(killed)}")
+        p.cval(state, "repo", "add", "exp", directory, "--root-sha256", digest)
+        runs.append((killed, directory, prefix, digest, state))
+    until = int(time.time()) + 30
+    for killed, directory, prefix, digest, state in runs:
+        args = ["repo", "rotate-key", directory, "--root-sha256", digest, "--role", "snapshot", "--old",
+                p.pub(f"{prefix}snapshot"), "--new", p.pub(f"{prefix}snapshot2"),
+                *sum((["--expires", f"{r}={date(until)}"] for r in ("root", "snapshot", "timestamp")), []),
+                "--signing-key", p.key(f"{prefix}root"), "--signing-key", p.key(f"{prefix}snapshot2"),
+                "--signing-key", p.key(f"{prefix}timestamp")]
+        env = dict(c["env"], SPAM_TEST_STEP="3", SPAM_TEST_KILL="1" if killed else "0")
+        stopped = p.spam(*args, executable=c["fault"], status=-9 if killed else 1, environment=env)
+        steps = [line for line in stopped.stderr.decode().splitlines() if line.startswith("fault-step:")]
+        assert steps[-1] == "fault-step: 3 timestamp-written", (killed, steps)
+        refused = p.cerr(state, "update")
+        assert refused["code"] == "repository" and "snapshot metadata lacks" in refused["message"], (killed, refused)
+        assert time.time() < until, "the setup took longer than the 30 s validity"
+    time.sleep(max(0.0, until - time.time()) + 2)
+    for killed, directory, prefix, digest, state in runs:
+        signed_root = (directory / "pending/root.json").read_bytes()
+        resumed = p.error("repo", "sign", directory, "--root-sha256", digest)
+        assert resumed["code"] == "expired" and "remove" not in resumed["message"], (killed, resumed)
+        assert not (directory / "pending").exists(), killed
+        assert (directory / "metadata/root/2.json").read_bytes() == signed_root, killed
+        failed = p.cerr(state, "update")
+        assert failed["code"] == "repository" and "expired" in failed["message"], (killed, failed)
+        renewed = p.value("repo", "sign", directory, "--root-sha256", digest,
+                          *sum((["--expires", f"{r}={p.far}"] for r in ("root", "snapshot", "timestamp")), []),
+                          "--signing-key", p.key(f"{prefix}root"), "--signing-key", p.key(f"{prefix}snapshot2"),
+                          "--signing-key", p.key(f"{prefix}timestamp"))
+        assert renewed["committed"] and renewed["root_version"] == 3, (killed, renewed)
+        assert p.cval(state, "update")[0]["last_update"] == "ok" and "exppkg 1.0.0" in p.names(state), killed
+        fresh = p.client(f"expired-fresh-{int(killed)}")
+        added = p.cval(fresh, "repo", "add", "exp", directory, "--root-sha256", digest)
+        assert added["repository"]["versions"]["root"] == 3, (killed, added)
+
+
 def answers(p):
     """Owner answers kept as built: private keys only from files."""
     directory = p.base / "repo"
@@ -784,6 +839,7 @@ def test(c):
     concurrency(p, directory, digest)
     lost_key(p)
     retained(p)
+    expired_resume(p)
     answers(p)
     lines = matrices(p, directory, digest)
     n = secrets(p)
