@@ -14,8 +14,8 @@
 //! library tries them in that order, resumes a cut transfer on the next one and
 //! fails a server that gives a wrong file (D-092). Time limits are per attempt
 //! (`http::Limits::DEFAULT`: 15 s to connect, 30 s without data, 1 h per
-//! attempt), and each file has one overall limit over its servers
-//! ([`job_limit_ms`], D-118).
+//! attempt, unless the configuration files set them: D-132), and each file has
+//! one overall limit over its servers ([`job_limit_ms`], D-118).
 //!
 //! Proxy settings in the environment are ignored: the process environment is
 //! never read here.
@@ -41,14 +41,16 @@ pub const CONCURRENCY: usize = 5;
 /// download of the same run failed first (D-118 O).
 pub const STOPPED: i32 = 125;
 
-/// The time limits in use; only the test-only CLI changes them (`set_limits`).
+/// The time limits in use; `set_limits` changes them.
 static CONNECT_MS: AtomicU32 = AtomicU32::new(crate::http::DEFAULT_CONNECT_MS);
 static IDLE_MS: AtomicU32 = AtomicU32::new(crate::http::DEFAULT_IDLE_MS);
 static TOTAL_MS: AtomicU32 = AtomicU32::new(crate::http::DEFAULT_TOTAL_MS);
 
-/// Replace the per-attempt time limits for this process. Called only by the
-/// test-only `spam-fault` program, so the host suite can test slow servers in
-/// seconds; `spam` itself always uses the documented defaults (D-118).
+/// Replace the per-attempt time limits for this process. Called by
+/// `config::apply` at the start of a command that may download, with the values
+/// the configuration files set (D-132), and by the test-only `spam-fault`
+/// program (`SPAM_TEST_HTTP_LIMITS`), so the host suite can test slow servers
+/// in seconds.
 pub fn set_limits(limits: Limits) {
     CONNECT_MS.store(limits.connect_ms, Ordering::Relaxed);
     IDLE_MS.store(limits.idle_ms, Ordering::Relaxed);
