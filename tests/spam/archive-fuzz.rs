@@ -4,7 +4,9 @@
 //! and then fix the checksum, so they reach the checks behind it.
 //!
 //! Tar: parsing is deterministic; an accepted archive has only canonical relative
-//! paths, modes within 0o777, sorted unique entries, file data inside the input,
+//! paths, modes within 0o777, sorted unique entries, every parent a directory
+//! entry, links that the reference resolver of link-fuzz.rs resolves inside the
+//! tree, file data inside the input,
 //! at most `MAX_ENTRIES` entries and `MAX_UNPACKED` bytes; an archive generated
 //! valid by construction and not mutated parses to exactly the generated entries;
 //! the gzip layer returns the same bytes.
@@ -12,9 +14,10 @@
 //! Patches: a diff written by the test's own diff writer (an LCS edit script with
 //! 0 to 3 context lines, `\ No newline` markers, creations and deletions) parses
 //! and applies to exactly the new text; mutated patches never panic.
+use super::link_fuzz::{reference, Node};
 use super::tar_fixture::{self as t, h, H, BLOCK, FILE};
 use super::{hex, mutate, Rng};
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -243,6 +246,27 @@ fn check_archive(input: &[u8], archive: &Archive) -> Result<(), String> {
     }
     if total > MAX_UNPACKED {
         return Err(String::from("unpacked limit exceeded"));
+    }
+    let tree: BTreeMap<String, Node> = entries
+        .iter()
+        .map(|e| {
+            let node = match &e.content {
+                Content::File(_) => Node::File,
+                Content::Directory => Node::Dir,
+                Content::Symlink(target) => Node::Link(target.clone()),
+            };
+            (e.path.clone(), node)
+        })
+        .collect();
+    for path in tree.keys() {
+        if let Some((parent, _)) = path.rsplit_once('/') {
+            if tree.get(parent) != Some(&Node::Dir) {
+                return Err(format!("entry below a missing or non-directory parent accepted: {:?}", path));
+            }
+        }
+    }
+    if reference(&tree).is_err() {
+        return Err(String::from("a link the reference refuses was accepted"));
     }
     Ok(())
 }
