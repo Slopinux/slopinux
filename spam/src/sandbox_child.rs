@@ -34,6 +34,7 @@ pub const DEV_LINKS: [(&str, &str); 4] = [
 ];
 
 const SIGKILL: u64 = 9;
+const ESRCH: i32 = 3;
 const ECHILD: i32 = 10;
 const EIO: i32 = 5;
 const EFBIG: i32 = 27;
@@ -47,6 +48,8 @@ const ST_RDONLY: i64 = 1;
 const ST_NODEV: i64 = 4;
 const ST_NOEXEC: i64 = 8;
 const CAP_LIMIT: u64 = 64;
+/// ioctl(2) request: how many bytes a pipe holds.
+const FIONREAD: core::ffi::c_ulong = 0x541B;
 
 /// A bind prepared by the parent.
 pub(crate) struct PreparedBind {
@@ -689,7 +692,8 @@ pub(crate) fn main(p: &Prepared, report_fd: i32, life: i32) -> ! {
     unsafe { ffi::close(relay[1]) };
     let status = relay_and_wait(fd, script, relay[0], output);
     report(fd, REPORT_STATUS, Step::Wait, status);
-    // Exiting as PID 1 makes the kernel kill every process left in the namespace.
+    // Exiting as PID 1 makes the kernel kill every process left in the namespace
+    // (any still dying from `end_descendants`).
     // SAFETY: ends this process.
     unsafe { ffi::_exit(0) }
 }
@@ -710,13 +714,18 @@ fn output_failed(fd: i32, errno: i32) -> ! {
 /// at a time (a blocking pipe then takes the whole chunk; EAGAIN from a non-blocking
 /// one waits for the next round). Any other write error ends the sandbox
 /// (`output_failed`): output is never dropped silently. Once the script has ended,
-/// what it left in the pipe is still copied; then the script's wait status is
-/// returned. The caller's time limit bounds every wait.
+/// every other process of the namespace is killed (`end_descendants`) and only what
+/// the pipe holds at that moment is still copied, so neither a process that keeps
+/// writing or cannot be ended nor a pipe that never reports end of file holds up the
+/// result; then the script's wait status is returned. The caller's time limit bounds
+/// every wait, the copy into a stalled output included.
 fn relay_and_wait(fd: i32, script: i32, from: i32, to: i32) -> i32 {
     let mut buffer = [0u8; 4096];
     let (mut start, mut end) = (0usize, 0usize);
     let mut open = true;
     let mut status: Option<i32> = None;
+    // Set when the script has ended: the bytes of the pipe still to copy.
+    let mut left: Option<usize> = None;
     loop {
         loop {
             let mut st = 0;
@@ -732,30 +741,36 @@ fn relay_and_wait(fd: i32, script: i32, from: i32, to: i32) -> i32 {
                     continue;
                 }
                 if e != ECHILD {
-                    report(fd, REPORT_LOST, Step::Wait, e);
-                    // SAFETY: ends this process; the namespace goes with it.
-                    unsafe { ffi::_exit(127) };
+                    lost(fd, e);
                 }
             }
             if r <= 0 {
                 break;
             }
         }
-        if start == end && open {
-            // SAFETY: buffer is writable for its length; `from` is non-blocking.
-            let n = unsafe { ffi::read(from, buffer.as_mut_ptr().cast(), buffer.len()) };
+        if status.is_some() && left.is_none() {
+            left = Some(if open { end_descendants(fd, from) } else { 0 });
+        }
+        let want = left.map_or(buffer.len(), |l| l.min(buffer.len()));
+        if start == end && open && want > 0 {
+            // SAFETY: buffer is writable for `want` bytes; `from` is non-blocking.
+            let n = unsafe { ffi::read(from, buffer.as_mut_ptr().cast(), want) };
             if n > 0 {
                 start = 0;
                 end = n as usize;
+                left = left.map(|l| l - end);
             } else if n == 0 || (ffi::errno() != ffi::EAGAIN && ffi::errno() != ffi::EINTR) {
                 open = false; // end of file, or a pipe that cannot be read any more
+            } else if left.is_some() && ffi::errno() == ffi::EAGAIN {
+                left = Some(0); // nothing more arrives for the init to take
             }
         }
         if start == end {
-            if let Some(st) = status {
-                // The script has ended and the pipe holds nothing more right now
-                // (background processes may keep it open; they end with this one).
-                return st;
+            if let (Some(st), Some(l)) = (status, left) {
+                if l == 0 || !open {
+                    // The script has ended and what the pipe held then is copied.
+                    return st;
+                }
             }
         }
         let mut pfd = if start < end {
@@ -779,6 +794,33 @@ fn relay_and_wait(fd: i32, script: i32, from: i32, to: i32) -> i32 {
             }
         }
     }
+}
+
+/// Ends every process left in the namespace once the script has ended, the way the
+/// time limit does (D-112): SIGKILL at once, no grace period. `kill(-1)` from the
+/// namespace's PID 1 reaches every other process of the namespace and nothing
+/// outside it. Returns how many bytes the pipe holds now: only those are still
+/// copied, whatever a process that is still dying writes after this point. A failure
+/// is reported as lost and ends the sandbox, like a failed wait.
+fn end_descendants(fd: i32, from: i32) -> usize {
+    // SAFETY: a signal to every process of this PID namespace except this one.
+    if unsafe { ffi::kill(-1, SIGKILL as i32) } != 0 && ffi::errno() != ESRCH {
+        lost(fd, ffi::errno());
+    }
+    let mut held: i32 = 0;
+    // SAFETY: FIONREAD writes one int, which `held` is.
+    if unsafe { ffi::ioctl(from, FIONREAD, (&raw mut held).cast()) } != 0 {
+        lost(fd, ffi::errno());
+    }
+    usize::try_from(held).unwrap_or(0)
+}
+
+/// Ends the sandbox after a failure of the init's own wait or cleanup (errno): the
+/// parent concludes `Lost` from the report, and the kernel kills what is left.
+fn lost(fd: i32, errno: i32) -> ! {
+    report(fd, REPORT_LOST, Step::Wait, errno);
+    // SAFETY: ends this process; the namespace goes with it.
+    unsafe { ffi::_exit(127) }
 }
 
 /// The script's process: standard descriptors, then exec. Its stdout and stderr are
