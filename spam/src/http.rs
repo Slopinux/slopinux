@@ -424,6 +424,13 @@ impl Transfer {
         self.base > 0
     }
 
+    /// The response is complete by its own length and only the end of the TLS
+    /// connection is awaited (close_notify): the file needs nothing more from the
+    /// server (D-119; a missing close_notify is then no error).
+    pub fn awaiting_close(&self) -> bool {
+        self.phase == Phase::Closing
+    }
+
     /// The final length, once known.
     pub fn total(&self) -> Option<u64> {
         self.total

@@ -523,7 +523,10 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
             // the loop are still taken, and a socket that is always readable
             // cannot keep the job alive. Ready descriptors come before an
             // attempt's own limits, so data that arrived in time is not lost to a
-            // limit that passed while the loop was busy.
+            // limit that passed while the loop was busy. A TLS response that is
+            // already complete by its length and only waits for close_notify is
+            // finished then as at the end of that wait (`on_timer`; the
+            // transfer's deadline includes the job's), not failed (D-120).
             let expired = runner.job_deadlines[a.job].is_some_and(|d| now >= d);
             let step = if a.revents != 0 {
                 let revents = a.revents;
@@ -534,7 +537,7 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
                     Ok(progress) if expired && !progress.complete => Err(Error::JobTimeout),
                     other => other,
                 }
-            } else if expired {
+            } else if expired && !a.transfer.awaiting_close() {
                 Err(Error::JobTimeout)
             } else if now >= a.transfer.deadline() {
                 a.transfer.on_timer(now)
