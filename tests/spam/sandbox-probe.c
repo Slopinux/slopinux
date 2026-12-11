@@ -263,6 +263,25 @@ static void forever(void)
         (void)nanosleep(&t, NULL);
 }
 
+/* Ignores every signal it can and writes 4,096-byte blocks of 'y' lines to stdout for
+ * ever, as fast as the pipe takes them; it only waits once a write fails. */
+static void flood(void)
+{
+    static char block[4096];
+    int i;
+
+    for (i = 1; i < 32; i++) {
+        if (i != SIGKILL && i != SIGSTOP)
+            ignore(i);
+    }
+    for (i = 0; i < (int)sizeof block; i++)
+        block[i] = (i % 64 == 63) ? '\n' : 'y';
+    for (;;) {
+        if (write(1, block, sizeof block) < 0 && errno != EINTR)
+            forever();
+    }
+}
+
 static int big_write(const char *path, long size)
 {
     static char block[4096];
@@ -766,6 +785,8 @@ int main(int argc, char **argv)
         (void)fflush(stdout);
         forever();
     }
+    if (strcmp(cmd, "flood") == 0)
+        flood();
     if (strcmp(cmd, "daemon") == 0) {
         /* Double fork: a grandchild in its own session outlives this process. */
         pid = fork();

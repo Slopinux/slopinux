@@ -269,6 +269,10 @@ enum Output {
     SlowPipe { delay_ms: i64, nonblock: bool },
     /// A pipe whose read end is already closed.
     DeadPipe,
+    /// A pipe whose reader takes at most 4,096 bytes every 10 ms and copies them into
+    /// the log without the 'y' bytes of `sandbox-probe flood`: a slow consumer for an
+    /// endless output.
+    Throttled,
     /// A log file on a 64 KiB tmpfs.
     SmallFs,
     /// The log file opened with Linux's special access mode 3.
@@ -469,7 +473,8 @@ fn run_here(p: &Plan, console: i32) -> Result<Outcome, Error> {
         }
         Output::SmallFs => open_path(c"/home/guest/small/output.log", ffi::O_WRONLY | ffi::O_CREAT | O_TRUNC),
         Output::Mode3 => open_path(c"/home/guest/output.log", 3),
-        Output::Pipe | Output::SlowPipe { .. } => {
+        Output::Pipe | Output::SlowPipe { .. } | Output::Throttled => {
+            let throttled = p.output == Output::Throttled;
             let (delay_ms, nonblock) = match p.output {
                 Output::SlowPipe { delay_ms, nonblock } => (delay_ms, nonblock),
                 _ => (0, false),
@@ -486,13 +491,26 @@ fn run_here(p: &Plan, console: i32) -> Result<Outcome, Error> {
                     let t = ffi::Timespec { tv_sec: delay_ms / 1000, tv_nsec: (delay_ms % 1000) * 1_000_000 };
                     ffi::nanosleep(&t, core::ptr::null_mut());
                     let log = open_path(c"/home/guest/output.log", ffi::O_WRONLY | ffi::O_CREAT | O_TRUNC);
-                    let mut buf = [0u8; 512];
+                    let mut buf = [0u8; 4096];
+                    let mut kept = [0u8; 4096];
+                    let pause = ffi::Timespec { tv_sec: 0, tv_nsec: 10_000_000 };
                     loop {
-                        let n = ffi::read(fds[0], buf.as_mut_ptr().cast(), buf.len());
+                        let want = if throttled { 4096 } else { 512 };
+                        let n = ffi::read(fds[0], buf.as_mut_ptr().cast(), want);
                         if n <= 0 {
                             break;
                         }
-                        ffi::write(log, buf.as_ptr().cast(), n as usize);
+                        if throttled {
+                            let mut k = 0;
+                            for &b in buf.iter().take(n as usize).filter(|&&b| b != b'y') {
+                                kept[k] = b;
+                                k += 1;
+                            }
+                            ffi::write(log, kept.as_ptr().cast(), k);
+                            ffi::nanosleep(&pause, core::ptr::null_mut());
+                        } else {
+                            ffi::write(log, buf.as_ptr().cast(), n as usize);
+                        }
                     }
                     ffi::_exit(0);
                 }
@@ -1023,6 +1041,47 @@ fn second_review_checks(c: &mut Checks, victim: i32) -> Result<(), String> {
     Ok(())
 }
 
+/// One run of `drain_checks`: a 10 s time limit, so a drain that waits for the
+/// background processes ends as TimedOut instead of the script's own status.
+fn drain_run(c: &mut Checks, victim: i32, mut p: Plan, want: &str, label: &str) {
+    p.limits.seconds = 10;
+    let start = now_ms();
+    expect(c, &p, want, label);
+    let _ = outln!("spam-sandbox-selftest: drain run took {} ms", now_ms() - start);
+    c.check(settles(victim), "... and nothing of the sandbox is left");
+}
+
+/// The PR #121 review's second round (P2): once the script has ended, the init's
+/// copy of the output is bounded, whatever its background processes do.
+fn drain_checks(c: &mut Checks, victim: i32) {
+    let throttled = |script| {
+        let mut p = sh(script);
+        p.output = Output::Throttled;
+        p
+    };
+    drain_run(c, victim, throttled("/bin/sandbox-probe flood & exit 0"), &exited(0),
+        "a background process that ignores signals and keeps writing does not hold up a finished script");
+    drain_run(c, victim, throttled("/bin/sandbox-probe flood & exit 3"), &exited(3),
+        "a failing script with a writing background process keeps its own status");
+    drain_run(c, victim, sh("/bin/sandbox-probe spin & exit 0"), &exited(0),
+        "a silent background process that ignores signals does not hold up a finished script");
+    let tail = "/bin/sleep 1000 & /bin/sandbox-probe stdout 200000; echo TAIL-MARKER; exit 0";
+    drain_run(c, victim, sh(tail), &exited(0), "a script writing 200,000 bytes just before it exits");
+    let text = log_text();
+    c.check(text.len() == 200_000 + 12 && text.ends_with("xxx\nTAIL-MARKER\n"),
+        "... loses none of them while a background process holds the output open");
+    let flood_tail = "/bin/sandbox-probe flood & /bin/sandbox-probe stdout 200000; echo TAIL-MARKER; exit 0";
+    drain_run(c, victim, throttled(flood_tail), &exited(0),
+        "a script writing 200,000 bytes just before it exits, next to a writing background process");
+    let text = log_text();
+    let xs = text.bytes().filter(|&b| b == b'x').count();
+    c.check(xs == 200_000 / 64 * 63 && text.contains("TAIL-MARKER\n"),
+        "... loses none of the script's own output");
+    if xs != 200_000 / 64 * 63 {
+        let _ = outln!("spam-sandbox-selftest: {} of the script's 'x' bytes arrived", xs);
+    }
+}
+
 /// The PR #121 review's findings, each as a check that failed before its fix.
 fn review_checks(c: &mut Checks, victim: i32) -> Result<(), String> {
     // 1. The output descriptor: only a regular file or a pipe, open for writing; the
@@ -1329,6 +1388,7 @@ fn checks(c: &mut Checks) -> Result<(), String> {
     clean_build()?;
     review_checks(c, victim)?;
     second_review_checks(c, victim)?;
+    drain_checks(c, victim);
     build_id_checks(c)?;
     base_bin_checks(c)?;
 
