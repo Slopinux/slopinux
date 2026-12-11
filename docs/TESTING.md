@@ -2116,7 +2116,8 @@ never end up in a runtime image, and the ELF audit enforces that.
     fixture's `RawTls.close()` shuts its listener down and joins its accept thread
     first: a closed server's thread otherwise took connections meant for a server
     opened later (seen as a "silent" server answering with another's response).
-    `spam-https-run`: 258 checks (2026-12-11).
+    `spam-https-run`: 258 checks (2026-12-11); 278 after the merge of PR #127's
+    `a1713a9`, which brought its own new checks.
   - `make spam-https-repo-run` (`scripts/tests/spam-https-repo-test.py`, part of `make
     check`): the real `spam` against TLS servers on 127.0.0.1; its sections are listed in
     the file's docstring. Each rule of the owners' answers has a named check: no
@@ -2168,7 +2169,17 @@ never end up in a runtime image, and the ELF audit enforces that.
     checkpoints in the fault matrix. `install --json` carries `tls_warnings` (empty
     without a refusal, one `secure: SERVER: … (another server was used)` item after
     one, no `warning:` line on standard error; answer 184.b), and `repo remove
-    --forget` of an `https://` repository deletes its CA copy and says so. Acceptance criterion 9 runs from a local directory, over
+    --forget` of an `https://` repository deletes its CA copy and says so. After the
+    merge of PR #127's `a1713a9`: the suite's TLS servers, and the server of
+    `run-test-spam-https` (not run locally), confirm ALPN `http/1.1` (138.a), and
+    `refusals` has a server that does not; a CA file whose oversized
+    block (1,400 base64 lines) has an incomplete final quartet is refused at its END
+    line by `repo add --ca` and `repo set-ca`, and one with valid base64 is skipped
+    with a warning; `mirror_moves` has two mirrors on one refused server (one
+    connection per file, one warning; the pinned root lookup, which asks each
+    server in its own run, asks it once more, D-120 S). `spam-unit` adds the class
+    and precedence of an alert after a reset while sending and of a missing ALPN
+    confirmation (`net-tls-other`, outranked by a refusal). Acceptance criterion 9 runs from a local directory, over
     `http://` and over `https://` with every command's exit status, error code and
     stored result fields recorded; the three records must be equal (40 commands). No
     TLS port ever receives plain HTTP. `SPAM_HTTPS_REPO_SECTIONS=a,b` runs only those
@@ -2232,6 +2243,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 | M22 | a refused certificate outranks nothing (`ranked` keeps the last class; the code before answer 187.a) | `spam-unit` (`precedence`, 17 checks), host `certificate_precedence` (`net-connect` stored) |
 | M23 | the job's deadline left out of a TLS transfer's wake-up time (`.min(self.job_deadline)` removed, after the merge of PR #129's `3633e08`) | `spam-https-run` `deadline_cases` (silent handshake: 6.02 s) |
 | M24 | a complete TLS response awaiting close_notify failed at the job's deadline (the merged code before the scheduler's `awaiting_close` rule) | `spam-https-run` `deadline_cases` (`job-timeout` at 1.51 s, twice) |
+| M25 | an oversized PEM block's padding and final quartet not checked (`sloptls::anchors` `Base64Check::valid` without `filled == 0`, after the merge of PR #127's `a1713a9`) | host `refusals` and `set_ca` (the file accepted) |
 - Stage 8 #10 part 2, the owners' batch 7 of 2026-12-11 (D-118 decisions 14–19).
   `make spam-http-run`: `spam-http-test.py`'s `deadline_cases` (from the second
   and third review rounds: an always-readable socket, a lookup, a lookup after a

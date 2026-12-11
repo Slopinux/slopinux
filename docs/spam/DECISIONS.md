@@ -2900,6 +2900,36 @@ decision file; the rules and the index of all decisions are in
     the end of that wait, not failed with `job-timeout` (answer 8: a missing
     close_notify after a complete response is no error; its bytes and SHA-256 are
     checked as always).
+  - **The merge of PR #127's head `a1713a9` (2026-12-11).** What came in and what it
+    means here: (1) ALPN (D-117 answer 138.a): a server that does not confirm
+    `http/1.1` is refused in the handshake (`net-tls-other`, "the server did not
+    agree to http/1.1 (ALPN)"); a failure of the server, so a main URL refused this
+    way is down (170.b). (2) Refused servers per job (D-119 fix round 3): a server
+    whose certificate was refused is not contacted again in that download job; on
+    this branch the list travels in `http::Fetch::refused` (the merge's resolution
+    of `Transfer::start`'s new argument, since this branch passes them as a
+    `Fetch`). The skipped attempt reports the same `MirrorFailed` error as the
+    refusal, so it is treated exactly like one: its class is the refusal's (187.a)
+    and its warning is the same text for the same `host:port`, which the one
+    warning per server and reason already merges: one warning per refused server
+    (184.b and `repo add`/`update`). (3) An alert read after a reset while the
+    request is sent (D-119 answer 145.b) is `net-tls-other` (`net-tls-version` for
+    protocol_version), a failure of the server like the socket error it replaces:
+    down for a main URL, outranked by a refused certificate (187.a). (4) PEM blocks
+    over the certificate size limit (D-115, PR #123): bad padding or an incomplete
+    final quartet now refuses the whole CA file at its END line, at `repo add --ca`
+    and at `repo set-ca`; answer 181.a's warning covers certificates SPAM cannot
+    use, not a malformed encoding.
+  - **One refused server and SPAM's per-server runs** (the agent's choice, awaiting
+    the owners, S below): the library remembers refused servers for one download
+    job (D-119 answer 144.a: the next job tries the server again). SPAM asks some
+    servers in runs of their own for one file: the pinned root at `repo add` (each
+    server alone, to compare its answer with the pin) and the root file of a later
+    pass (its first server alone, then the rest). A later mirror on a server
+    already refused for that file in an earlier run is asked once more: one more
+    handshake, no request (the certificate is refused again), the same warning
+    merged. Only a repository whose URL and mirrors share a host and port can see
+    it.
   - **Tests' own seam.** The test-only `spam-fault` reads `SPAM_TEST_HOSTS=FILE` (names
     from that file instead of /etc/hosts) so the host suite can use DNS names with
     certificates for them; `spam` itself never reads it.
@@ -2907,7 +2937,8 @@ decision file; the rules and the index of all decisions are in
   certificates, proxies, connection reuse or session resumption, pinning beyond the
   CA file.
 - **Open questions awaiting the owners** (the agent's choices for the answers of
-  2026-12-11; the first option of each is implemented and pinned by tests; the
+  2026-12-11 and the merge of PR #127's head; the first option of each is
+  implemented and pinned by tests; the
   agent's recommendation is marked; A–K were answered, 10–20 above):
   - L. `repo set-ca` and the network (178.b): (a) no connection; the next update is
     the first use of the new file (recommended: like `set-mirrors`, and the update
@@ -2930,6 +2961,12 @@ decision file; the rules and the index of all decisions are in
     only "could not be reached" in the narrow sense (connect, name lookup, timeouts).
   - R. A complete TLS response at the job's deadline while close_notify is awaited:
     (a) finished as complete (recommended: answer 8); (b) failed with `job-timeout`.
+  - S. A server refused for a file and SPAM's other runs for the same file (the
+    pinned root asked of each server alone; a later pass's root file): (a) asked
+    again in the next run, the library's per-job memory as it is (recommended: one
+    more handshake at most per configured URL, as answer 144.a for the next job, and
+    no change to the library's interface); (b) the refused servers carried across
+    one file's runs in `repo_http` and skipped there too.
 - **Evidence:** STATUS.md and TESTING.md (`make spam-https-repo-run`,
   `run-test-spam-https`, `make spam-https-run`'s `deadline_cases`, the unit and fuzz
   additions, the mutants).

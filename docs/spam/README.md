@@ -1860,8 +1860,10 @@ secure or production-ready.
    be a single-link regular file of at most 4 MiB, owned by you or root, not writable
    by group or others, with no symbolic link in its path (the rules of `--key`). A
    malformed file is refused with its line; a certificate in it that sloptls cannot use
-   is skipped with a warning `FILE:LINE: certificate skipped: REASON`. The first update
-   runs over TLS before anything is written; a refusal creates nothing.
+   is skipped with a warning `FILE:LINE: certificate skipped: REASON` (a block too
+   large for a certificate is skipped too, but only if its base64 is valid). The
+   first update runs over TLS 1.3 before anything is written; the server must
+   confirm ALPN `http/1.1` (D-117 answer 138.a). A refusal creates nothing.
 3. spam keeps a copy of the file in the scope's state
    (`repositories/c-<32 hex>.pem`, named with its SHA-256 by `list.json`); every later
    `update` and `install` uses that copy, never the original file. `repo list` shows
@@ -1879,7 +1881,9 @@ secure or production-ready.
    lines; `tls_warnings` in `--json` of `repo add` and `update`; `warning:
    REPOSITORY: …` on standard error for `install`, and `tls_warnings` with
    `REPOSITORY: …` items in `install --json`), once per server and reason per command
-   however many files it failed (the server is still tried first for each file). For
+   however many files it failed (the server is still tried first for each file; within
+   one file's download it is not contacted again, also not through another mirror
+   URL on it, D-119). For
    metadata, the main URL is the exception (D-118, owners' answer 170.b): a main URL
    whose certificate is refused is *down*, like one that cannot be reached, so the
    update (or `repo add`) fails with that reason and the mirrors are not asked;

@@ -3,12 +3,13 @@
 ## Next session: after `https://` repositories (#13 part 6, D-120)
 
 Updated 2026-12-11 on `stage8-13f-https-repos` (base: PR #129's `stage8-10b-http-repos`,
-merged in at `3633e08`; PR #127's `stage8-13e-https-download` merged in earlier, and
-through it #125, #123 and #114 until they are merged). PR #127's newer head is not
-merged in yet: the managing agent sends that merge separately; it will touch
-`http.rs`/`http_tls.rs`/`download.rs` (the `Fetch` fields, the close_notify wait and the
-scheduler's `awaiting_close` rule), `repo_http.rs`'s TLS classes (`tls_class`, `down`,
-`ranked`) for any new TLS error, and D-119's docs.
+merged in at `3633e08`; PR #127's `stage8-13e-https-download` merged in at `a1713a9`,
+and through it #125 and #123 until they are merged). The #127 merge put the refused
+servers of a job into `http::Fetch::refused` (this branch passes `Transfer::start`'s
+arguments as a `Fetch`); the HTTPS test servers confirm ALPN `http/1.1` (138.a). A
+later merge of the TLS branches touches `http.rs`/`http_tls.rs`/`download.rs` (the
+`Fetch` fields, the close_notify wait, the scheduler's `awaiting_close` rule) and,
+for a new TLS error, `repo_http::tls_class`, `down` and `ranked`.
 
 - **What exists.** `spam repo add NAME https://… --root-sha256 HEX --ca FILE [--mirror
   https://…]`; the CA file's bytes stored as `STATE/repositories/c-<32 hex>.pem` and
@@ -37,11 +38,12 @@ scheduler's `awaiting_close` rule), `repo_http.rs`'s TLS classes (`tls_class`, `
   (`run-test-spam-https`; the CA reaches the guest over a control port, nothing
   generated is in the image). `RepoServer(tls=ssl_context)` in `tests/spam/httpfixture.py`
   serves any repository over TLS with every misbehaviour of #129's suite.
-- **Pending owner questions that will change behaviour under you:** D-120 L–R (the
+- **Pending owner questions that will change behaviour under you:** D-120 L–S (the
   agent's choices for the answers of 2026-12-11: `set-ca` without a connection, with
   the last result kept, `invalid` for a repository that is not `https://`, replacing
   identical bytes; the `tls_warnings` name and shape; what a refused certificate
-  outranks; a complete response at the job's deadline); A–K were answered and built
+  outranks; a complete response at the job's deadline; S: a refused server asked
+  again in SPAM's separate runs for one file); A–K were answered and built
   on 2026-12-11; D-119's remaining points (the wording per alert, question 9, the ALPN and
   close_notify answers being re-confirmed); D-118's readings awaiting confirmation (#129); D-115
   and D-117's points under re-confirmation (#123, #125). Change only the behaviour an
