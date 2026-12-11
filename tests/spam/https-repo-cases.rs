@@ -421,6 +421,11 @@ fn classes(c: &mut Checks) {
         (H::Tls { error: TlsError::Fatal(Reason::OldVersion), handshake: true }, tls(Tls::Version), "a TLS 1.2 server"),
         (H::Tls { error: TlsError::PeerAlert(70), handshake: true }, tls(Tls::Version), "a protocol_version alert"),
         (H::Tls { error: TlsError::PeerAlert(40), handshake: true }, tls(Tls::Other), "a handshake_failure alert"),
+        // Through PR #127: the server's alert read after a reset while the request
+        // was sent (answer 145.b), and the client's refusal of a server that does not
+        // confirm ALPN (138.a): failures of the server, not answers about the file.
+        (H::Tls { error: TlsError::PeerAlert(80), handshake: false }, tls(Tls::Other), "an alert before a reset while sending"),
+        (H::Tls { error: TlsError::Fatal(Reason::NoApplicationProtocol), handshake: true }, tls(Tls::Other), "no ALPN confirmed"),
         (H::Tls { error: TlsError::Truncated, handshake: false }, tls(Tls::Truncated), "a truncated response"),
         (H::Tls { error: TlsError::Truncated, handshake: true }, tls(Tls::Truncated), "a cut handshake"),
         (H::Tls { error: TlsError::Random, handshake: true }, FetchError::Io(5), "a failing random source (local)"),
@@ -472,6 +477,8 @@ fn precedence(c: &mut Checks) {
         (H::Tls { error: TlsError::PeerAlert(40), handshake: true }, "another TLS failure"),
         (H::Tls { error: TlsError::PeerAlert(70), handshake: true }, "a protocol_version alert"),
         (H::Tls { error: TlsError::Truncated, handshake: true }, "a cut handshake"),
+        (H::Tls { error: TlsError::PeerAlert(80), handshake: false }, "an alert before a reset while sending"),
+        (H::Tls { error: TlsError::Fatal(Reason::NoApplicationProtocol), handshake: true }, "no ALPN confirmed"),
     ];
     for (other, what) in others {
         let first = Failure { attempts: vec![(0, refused()), (1, other.clone())] };
