@@ -1257,6 +1257,101 @@ fn references(c: &mut Checks, keys: &Keys) {
         fx::updated(&ts_only, &mut removed, NOW).map(|s| floors(&s)) == Ok([3, 1, 1]),
         "repo: after a root that removes the timestamp key, the reset lets snapshot 1 be named again",
     );
+    raised_thresholds(c, keys, &v1, &ts_only, &ts_sn, &full2);
+}
+
+/// PR #109 re-review (P2): a root that raises the timestamp or snapshot threshold
+/// without removing a key drops the stored parent file (it no longer meets the
+/// threshold) but is no recovery reset, so the reference that parent named must
+/// still bound the next parent: within the same update and after the state was saved
+/// and reloaded between the root change and the replay. `ts_only` kept timestamp 2
+/// (snapshot 2 never arrived), `ts_sn` timestamp and snapshot 2 (targets 2 never
+/// arrived); `full2` holds release 2 complete.
+fn raised_thresholds(c: &mut Checks, keys: &Keys, v1: &Repo, ts_only: &TrustedState, ts_sn: &TrustedState, full2: &Repo) {
+    let floors = |s: &TrustedState| [Role::Timestamp, Role::Snapshot, Role::Targets].map(|r| s.floor(r).version);
+    let sn1 = v1.files[&repository::snapshot_path(1)].clone();
+    let tg1 = v1.files[&repository::targets_path(1)].clone();
+    let sn2 = full2.files[&repository::snapshot_path(2)].clone();
+    let timestamp = |snapshot: &[u8], listed: u64, signers: &[usize]| {
+        fx::sign(
+            &Timestamp {
+                header: fx::header(3, T0, T0 + DAY),
+                snapshot: MetaRef::describe(listed, snapshot),
+            },
+            signers,
+        )
+    };
+    // Root 2: the timestamp role {3} threshold 1 becomes {3,10} threshold 2 (key 3
+    // stays, so no recovery reset), or the snapshot role {4} becomes {4,11} threshold 2.
+    let raised = |role: Role, base: &Repo| {
+        let mut repo = base.clone();
+        let mut root = fx::standard_root(keys, 2);
+        if role == Role::Snapshot {
+            root.timestamp = keys.role(&[3, 10], 2);
+        } else {
+            root.snapshot = keys.role(&[4, 11], 2);
+        }
+        fx::put_root(&mut repo, &root, &fx::ROOT_SIGNERS);
+        repo.files.remove(repository::TIMESTAMP_PATH);
+        repo
+    };
+    // The root change alone (no timestamp served): the update fails after the walk and
+    // its state, without the dropped parent file, is saved and reloaded.
+    let saved = |c: &mut Checks, state: &TrustedState, role: Role| -> Option<TrustedState> {
+        let update = repo_trust::update(state, &mut raised(role, v1), NOW);
+        let ok = update.result == Err(Error::Missing(Role::Timestamp)) && update.state.root().header.version == 2;
+        c.check(ok, &format!("repo: a root raising the {:?} parent's threshold is kept when no timestamp follows ({:?})", role, update.result));
+        TrustedState::load(&update.state.to_bytes()).ok()
+    };
+
+    // Snapshot: a timestamp meeting the raised threshold names snapshot 1 again.
+    let mut replay = raised(Role::Snapshot, v1);
+    replay.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp(&sn1, 1, &[3, 10]));
+    let result = fx::updated(ts_only, &mut replay.clone(), NOW);
+    c.check(
+        error(&result) == Some(Error::Rollback(Role::Snapshot)),
+        &format!("repo: after a root raising the timestamp threshold, a newer timestamp naming snapshot 1 gives Rollback(Snapshot) ({:?})", result.map(|s| floors(&s))),
+    );
+    let result = saved(c, ts_only, Role::Snapshot).map(|s| fx::updated(&s, &mut replay.clone(), NOW));
+    c.check(
+        result.as_ref().is_some_and(|r| error(r) == Some(Error::Rollback(Role::Snapshot))),
+        &format!(
+            "repo: a reloaded state after a root raising the timestamp threshold refuses a timestamp naming snapshot 1 ({:?})",
+            result.map(|r| r.map(|s| floors(&s)))
+        ),
+    );
+    // Neighbour: the same reference again retries the snapshot download.
+    let mut again = raised(Role::Snapshot, full2);
+    again.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp(&sn2, 2, &[3, 10]));
+    c.check(
+        fx::updated(ts_only, &mut again, NOW).map(|s| floors(&s)) == Ok([3, 2, 2]),
+        "repo: after a root raising the timestamp threshold, a timestamp naming the same snapshot 2 is accepted",
+    );
+
+    // Targets: a snapshot meeting the raised threshold names targets 1 again.
+    let mut replay = raised(Role::Targets, v1);
+    let sn3 = fx::sign(
+        &Snapshot {
+            header: fx::header(3, T0, T0 + 7 * DAY),
+            targets: MetaRef::describe(1, &tg1),
+        },
+        &[4, 11],
+    );
+    replay.files.insert(repository::snapshot_path(3), sn3.clone());
+    replay.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp(&sn3, 3, &[3]));
+    let result = fx::updated(ts_sn, &mut replay.clone(), NOW);
+    c.check(
+        error(&result) == Some(Error::Rollback(Role::Targets)),
+        &format!("repo: after a root raising the snapshot threshold, a newer snapshot naming targets 1 gives Rollback(Targets) ({:?})", result.map(|s| floors(&s))),
+    );
+    let result = saved(c, ts_sn, Role::Targets).map(|s| fx::updated(&s, &mut replay.clone(), NOW));
+    c.check(
+        result.as_ref().is_some_and(|r| error(r) == Some(Error::Rollback(Role::Targets))),
+        &format!(
+            "repo: a reloaded state after a root raising the snapshot threshold refuses a snapshot naming targets 1 ({:?})",
+            result.map(|r| r.map(|s| floors(&s)))
+        ),
+    );
 }
 
 // ------------------------------------------------------------------ equal versions
