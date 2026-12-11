@@ -229,7 +229,7 @@ pub fn host_port(url: &Url) -> String {
 
 /// A repository reached over HTTP: its base URL and its mirrors, in the order to
 /// try them. Metadata files are fetched one at a time (the TUF workflow reads
-/// each file only after the one that lists it). Three rules of D-118 live here:
+/// each file only after the one that lists it). Four rules of D-118 live here:
 /// - `start_at(k)`: fetches try servers `k`, `k + 1`, … only (a new pass of the
 ///   update after a server's copy failed a check, repo_cli.rs);
 /// - a root file while no root is pinned (the update's look for a newer root):
@@ -237,7 +237,12 @@ pub fn host_port(url: &Url) -> String {
 ///   when the first fails in another way (owners' answer, 2026-12-07);
 /// - with `pin_root(Some(digest))` (bootstrap at `repo add`): each server is
 ///   asked in turn for a root file until one's copy has that SHA-256 (review of
-///   PR #129); else the first copy received is returned, so bootstrap moves on.
+///   PR #129); else the first copy received is returned, so bootstrap moves on;
+/// - a fetch that asks the main address (server 0) fails when the main address
+///   is down: the mirrors are not asked (owners' answer 170.b, 2026-12-11). Down
+///   is any failure that is no answer about the file (`down`); the rule covers
+///   every metadata file, the root lookups included (the agent's reading,
+///   awaiting the owners). Archives at install do not use this transport.
 pub struct HttpRepository {
     bases: Vec<Url>,
     failure: Option<String>,
@@ -251,6 +256,24 @@ pub struct HttpRepository {
 
 /// A failed fetch from a range of servers: the class and the description.
 type Failed = (FetchError, String);
+
+/// The main address is down (owners' answer 170.b; the agent's strictest
+/// reading, awaiting the owners): its failure is no answer about the file. A
+/// 404/410 (`NotFound`) and a copy that is wrong (`Mismatch`) or too large
+/// (`TooLarge`) are answers; no connection, a timeout, any other HTTP status, a
+/// broken, redirected or https:// answer and a local failure are not.
+fn down(error: FetchError) -> bool {
+    !matches!(error, FetchError::NotFound | FetchError::Mismatch | FetchError::TooLarge)
+}
+
+/// The main address's failure, which ends the fetch when it is down.
+fn main_down((error, why): Failed, mirrors: bool) -> Failed {
+    if mirrors {
+        (error, format!("{}; mirrors are not asked while the main address is down", why))
+    } else {
+        (error, why)
+    }
+}
 
 impl HttpRepository {
     /// `url` and `mirrors` as stored (repo_config::location/mirrors).
@@ -341,6 +364,7 @@ impl HttpRepository {
                 let mut other: Option<Got> = None;
                 let mut failures: Vec<Failed> = Vec::new();
                 let mut found = None;
+                let mut stop = None;
                 for i in first..n {
                     match self.over_servers(i, i + 1, path, content) {
                         Ok(got) if crate::package::sha256(&got.bytes) == pin => {
@@ -351,18 +375,33 @@ impl HttpRepository {
                             failures.push((FetchError::Mismatch, format!("{}: not the pinned root file", self.server(i))));
                             other.get_or_insert(got);
                         }
+                        Err(failed) if i == 0 && down(failed.0) => {
+                            stop = Some(main_down(failed, n > 1));
+                            break;
+                        }
                         Err(failed) => failures.push(failed),
                     }
                 }
-                match found.or(other) {
-                    Some(got) => Ok(got),
-                    None => Err(combine(failures)),
+                match (stop, found.or(other)) {
+                    (Some(failed), _) => Err(failed),
+                    (None, Some(got)) => Ok(got),
+                    (None, None) => Err(combine(failures)),
                 }
             }
             (true, None) => match self.over_servers(first, first + 1, path, content) {
                 Err((FetchError::NotFound, why)) => Err((FetchError::NotFound, why)),
+                Err(head) if first == 0 && down(head.0) => Err(main_down(head, n > 1)),
                 Err(head) if first + 1 < n => {
                     self.over_servers(first + 1, n, path, content).map_err(|rest| combine(alloc::vec![head, rest]))
+                }
+                other => other,
+            },
+            // The main address first on its own, so that the mirrors are asked
+            // only when it answered (170.b).
+            _ if first == 0 && n > 1 => match self.over_servers(0, 1, path, content) {
+                Err(head) if down(head.0) => Err(main_down(head, true)),
+                Err(head) => {
+                    self.over_servers(1, n, path, content).map_err(|rest| combine(alloc::vec![head, rest]))
                 }
                 other => other,
             },
