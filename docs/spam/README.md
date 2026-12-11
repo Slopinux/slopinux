@@ -1382,12 +1382,16 @@ gets an equal share of what is left), idle limit for any period without a byte
 sent or received, total limit for the attempt including redirects and lookups;
 each 1 ms–24 h, defaults 15 s / 30 s / 1 h (`http::Limits::DEFAULT`). The total
 limit is checked on every event, so even a server that never stops sending cannot
-outlive it. **There is no overall limit per download** (owner): a job takes at
-most mirrors × total limit plus the time to hash the file, and a run of J jobs
-with concurrency C at most ⌈J/C⌉ times that. The resolver's 64 KiB buffer is
+outlive it. The library sets **no overall limit per download** by default (owner,
+D-092): such a job takes at most mirrors × total limit plus the time to hash the
+file, and a run of J jobs with concurrency C at most ⌈J/C⌉ times that. A caller
+may give each job one deadline over all its mirrors (`Job::limit_ms`, error
+`job-timeout`); SPAM does (D-118, below). The resolver's 64 KiB buffer is
 allocated once on the heap. Lookups and hashing a finished file are synchronous
-and pause the other transfers while they run (a lookup at most for the smaller of
-the connect and the total time left).
+and pause the other transfers while they run. A lookup lasts at most until the
+smallest of the connect limit, the total time left and the earliest overall
+limit of every job still running (answered, D-118 192.b): it never holds another
+file past its limit, and a lookup cut that way fails as unanswered.
 
 **Redirects.** 301, 302, 303, 307, 308 with exactly one `Location`, resolved per
 RFC 3986 §5.2 (absolute, `//host`, `/path`, relative and `?query` forms). A target
@@ -1543,7 +1547,8 @@ the update starts again from the next server, from the state already verified:
 |---|---|
 | older than trusted (`rollback`), expired, bad signature, wrong version, another repository's file, malformed or too large, a new root that does not chain | the next server is tried |
 | no server delivered the file (`transport:…`), a server said it does not exist (`missing`), snapshot or targets of the wrong length or SHA-256 on every server (`binding`) | the update ends: every server was already asked for that file |
-| the local clock or state, a full archive URL in the targets (`location`) | the update ends |
+| the main URL is down (below) | the update ends; no mirror is asked |
+| the local clock or state | the update ends |
 
 When every server fails, the message names each server and its reason. Nothing
 weaker is ever accepted: each pass is a complete TUF update.
@@ -1554,8 +1559,8 @@ versions, each asked of every server in turn until one copy has the given SHA-25
 1,024 versions, then "none of root metadata versions 1 to 1024 has the given
 SHA-256"; then a complete update. An update (TUF workflow, D-091):
 `metadata/root/N+1.json` from the main URL — its 404 or 410 is final (answered),
-other servers are asked only when it fails otherwise (then one 404/410 among them
-counts as not found: D-118 question 4) — then `repository.json`, then only if they
+other servers are asked only when its answer is a file above the bound (then one
+404/410 among them counts as not found) — then `repository.json`, then only if they
 changed `metadata/snapshot/V.json` and `metadata/targets/V.json`. One file at a
 time, each with a bound fixed before any byte is read: root files 64 KiB and
 `repository.json` 16 KiB (their length is unknown), snapshot and targets exactly
@@ -1563,11 +1568,24 @@ the length and SHA-256 the signed listing gives. `install`: only the chosen
 archives that are not in the cache, all in one run, at most **5 at a time**, each
 with its signed length and SHA-256; the signed lengths of one install together at
 most 128 MiB, checked before any request. Archives come only from the repository's
-own servers (answered): a full URL as an archive location is refused (an HTTP
-repository's update fails with `location`; a local repository's package is
-`unsupported`, with no request). After one archive failed on every server no
+own servers (answered): a full URL as an archive location makes only that package
+unavailable (answered, D-118 171.b), in an HTTP repository as in a local one. The
+update succeeds and says nothing about it; `search`, `info` and `repo list` show
+the package; `install` and `install --dry-run` of it fail with `unsupported`
+before any request (the agent's choice, awaiting the owners). After one archive failed on every server no
 further download starts (answered): those running finish, nothing is installed or
 cached, and the error names the archive that failed.
+
+**The main URL down** (answered, D-118 170.b: mirrors help only while the main URL
+works). When the main URL's attempt at a metadata file ends in anything that is
+no answer about the file — no connection, a name that does not resolve, a time
+limit, an HTTP status other than 404/410, a broken or redirected answer, a local
+failure — `repo add` and the update fail with its reason, and no mirror is asked
+("mirrors are not asked while the main address is down"). A 404/410 or a copy
+that is wrong or too large is an answer: the mirrors are asked as before. This
+holds for every metadata file in a pass that asks the main URL; archives at
+install still come from the mirrors when the main URL is down. What "down"
+covers and how far the rule reaches are the agent's choice, awaiting the owners.
 
 **Nothing on disk until verified.** Every download goes into an anonymous
 in-memory file (`memfd_create`): not in any directory, gone when SPAM exits, so a
@@ -1583,9 +1601,12 @@ interrupted by a kill starts again on the next run (answered: kept as built).
 its servers, attempts and redirects (answered): 1 hour plus 45 s per further server
 (66 min with 8 mirrors). The limit belongs to the file: a root file asked of one
 server at a time and a metadata file fetched again from the next server share it;
-each root version is its own file. A server that drips data,
-accepts and never answers, or sends forever is cut by these and by the file's size
-bound. No option.
+each root version is its own file (answered: 169.a, 188.a; the SHA-256 computed
+after the last byte is not counted: 191.a). A name lookup is cut short at the
+earliest limit of the files still downloading (answered: 192.b). A server that
+drips data, accepts and never answers, or sends forever is cut by these and by the
+file's size bound. No option yet: the owners want the per-attempt limits to become
+user settings (174.b), but the mechanism is not decided, so that is not built.
 
 **No network when none is needed.** `repo list`, `search`, `info` and `check` read
 only local state; an `install` whose archives are all cached contacts no server;
@@ -1614,16 +1635,20 @@ keeps nothing; redirects are followed to any address, a loopback or private one
 too, and never remembered; `spam update` contacts repositories one after another;
 proxy variables are ignored; numeric addresses are accepted.
 
-**List format.** `STATE/repositories/list.json` stays format 2 (with `retained`) while
-every repository is a local directory. With an `http://` repository it is format 3: each
-entry also has `"mirrors":[…]` (empty for a directory) and `"ca":null` (reserved for
-the HTTPS integration's CA file; this version refuses any other value). Older SPAM
-versions refuse format 3 as an unsupported format.
+**List format** (answered, D-118 175.b; the reading is the agent's choice,
+awaiting the owners). `STATE/repositories/list.json` is format 2 (with `retained`)
+and every entry has `"mirrors":[…]` (empty for a directory) and `"ca":null`
+(reserved for the HTTPS integration's CA file; this version refuses any other
+value), a local-only list too. A format 2 list without those two members (written
+by the version before mirrors) is read as having no mirrors and no CA and is
+written back with them; its entries must be local directories, and a list mixing
+entries with and without them is refused. Format 1 is still read. There is no
+format 3: it is refused like any unknown format.
 
 **Content codings, authentication, cookies, keep-alive:** not supported. **HTTPS:**
 Stage 8 #13.
 
-Tests: `spam-unit` (`http-repo-cases`: URL rules and forms, mirrors, list format 3,
+Tests: `spam-unit` (`http-repo-cases`: URL rules and forms, mirrors, the list format,
 failure classes and messages, archive sources, the next-server table, the per-file
 limit, the progress renderer, an unreachable server), `spam-fuzz` (the HTTP
 repository transport on 1 to 4 scripted hostile servers with independent

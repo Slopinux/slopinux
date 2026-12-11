@@ -1516,6 +1516,36 @@ never end up in a runtime image, and the ELF audit enforces that.
   `repo add` and for the next root), and three servers each delivering a stale
   timestamp in 4.5 s (the `dripall` fixture kind); each must end within 12.5 s.
 
+- Stage 8 #10 part 2, the owners' batch 7 of 2026-12-11 (D-118 decisions 14–19).
+  `make spam-http-run`: `spam-http-test.py`'s `deadline_cases` (from the second
+  and third review rounds: an always-readable socket, a lookup, a lookup after a
+  redirect, bytes in time, one read past the deadline, a silent server and a mixed
+  batch with per-job limits, through the `--repo-batch` and `--limit` options of
+  `spam-http-test`) gained "lookup cut at another file's limit" (192.b): a file
+  with a 1.5 s limit beside another file's lookup at a silent name server ends at
+  1.5 s with `job-timeout`, not when the server closes (5.8 s before the fix), and
+  the other file's lookup fails as unanswered. `spam-unit`: two-server fetches with
+  the main address unreachable name only the main address (170.b); the list
+  format (175.b): every list is format 2 with `mirrors` and `ca`, #124's format 2
+  without them reads as no mirrors and is written back with them, mixed entries and
+  `http://` in old-shape entries refused, format 1 read, format 3 refused as
+  unsupported; `repo-config-cases`' `http://` field case now edits an old-shape
+  list. `spam-fuzz`: the HTTP transport model states 170.b on its own (the main
+  address's failure that is no answer ends the fetch); the list family checks that
+  no accepted list has a format other than 1 or 2. Host suite
+  (`spam-http-repo-servers.py`): `main_down()` (the main URL stopped, 503 for
+  `repository.json` and for a listed file, silent: the update fails, the mirror is
+  not asked; a 404 and a wrong copy ask the mirror; `repo add` with the main URL
+  stopped adds nothing; archives at install still come from the mirror);
+  `root_lookup()`'s freeze case now expects the update to fail; `own_servers()`
+  (171.b: `repo add` and the update succeed, `search`/`info` show the package,
+  install fails `unsupported` with no request). Cases that stopped the main URL only
+  to reach the mirrors now let it answer instead (a 404, a junk `repository.json`,
+  a root file over its bound): `splice()`, `next_server()` with its rotation case,
+  `root_lookup()`, `root_limits()`, `set_mirrors()` and `mirrors()` in
+  `spam-http-repo-test.py`, whose primary-down rollback case now expects the
+  update to fail.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull

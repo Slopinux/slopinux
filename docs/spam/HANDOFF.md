@@ -11,13 +11,14 @@ last refreshed for #8 on `stage8-8-profiles`.
 - **What exists (D-118).** `repo add NAME http://URL --root-sha256 HEX [--mirror
   URL …]`; metadata and archives over HTTP through the download library; 5 archive
   downloads at a time; progress on standard error when it is a terminal; list format
-  3 (#124's format 2 plus `mirrors` and the reserved `"ca": null`). Code: `spam/src/repo_transport.rs` (the only
+  2 with `mirrors` and the reserved `"ca": null` in every entry (owners' answer
+  175.b). Code: `spam/src/repo_transport.rs` (the only
   place a URL's scheme selects a transport: `RepoTransport::open` for metadata,
   `archive_source` for archives), `repo_http.rs` (`HttpRepository` implements
   `repository::Transport`; `download_all` runs a batch into in-memory files;
   `classify`/`describe` map library failures to `FetchError::Network(Net)` and to
   text naming every server), `progress.rs`, `repo_config.rs` (URL and mirror rules,
-  format 3), `repo_install::fetch_all` (the batch for one install). sloplibc gained
+  the list format), `repo_install::fetch_all` (the batch for one install). sloplibc gained
   `memfd_create` (`sys/mman.h`).
 - **Where TLS plugs in.** (1) `repo_config::location`/`mirror` and `url::Url::parse`
   refuse `https://` today (`Refused::Unavailable`, `UrlError::HttpsUnsupported`):
@@ -26,10 +27,11 @@ last refreshed for #8 on `stage8-8-profiles`.
   `HttpRepository` by itself): `RepoTransport::open` (`repo_transport.rs`: anything
   not `is_http` is opened as a local directory), `archive_source` (same file: a
   relative path is fetched over HTTP only when the repository URL `is_http`), and
-  `List::parse`/`encode` in `repo_config.rs` (format 3 and the `mirrors`/`ca` fields
-  are written and accepted only when an entry `is_http`). A per-repository CA file
+  `List::parse` in `repo_config.rs` (an entry without `mirrors`/`ca`, as #124's
+  version wrote, must not be `is_http`: extend that check so it refuses
+  `https://` too). A per-repository CA file
   (decision 6 of D-118: `repo add … --ca FILE`) goes in the list entry's reserved
-  `ca` field (format 3 already writes `"ca": null`; this version refuses any other
+  `ca` field (every entry already has `"ca": null`; this version refuses any other
   value with a message naming the CA file; add the field to `repo_config::Entry`,
   `List::parse`/`encode` and `repo list`). (3) In the library, `http::Transfer` owns
   the connection: it sends the request bytes and feeds received bytes to
@@ -63,11 +65,38 @@ last refreshed for #8 on `stage8-8-profiles`.
   `deadline: Option<u64>` (the job's absolute deadline, honoured inside the
   transfer); `Transfer::start`'s signature is unchanged. Command:
   `spam repo set-mirrors NAME [--mirror URL …]` (same mirror rules, so `https://`
-  mirrors need the same change as `repo add`'s). Stored format: changed (the list is
-  format 3 since the merge of #124's round, which took the number 2 for `retained`).
+  mirrors need the same change as `repo add`'s). Stored format: changed again in
+  the owners' round below (format 2 only).
   Behaviour: the main URL's 404 for the next root is final; a copy that
   fails a check moves the update to the next server (D-118's table); repository
   URLs refuse escaped unreserved characters and IPv4-mapped IPv6 addresses.
+- **What changed with the owners' batch 7 (2026-12-11) that the HTTPS branch must
+  follow** (D-118 decisions 14–19). (1) **Main address down (170.b):**
+  `repo_http::down` and `HttpRepository::get` end a metadata fetch with the main
+  URL's own failure when that failure is no answer (anything but `NotFound`,
+  `Mismatch`, `TooLarge`); the mirrors are not asked. A refused certificate of the
+  main URL is therefore down, and the update fails with that reason (as 187.a
+  wants; mirrors cannot change it). If #130 adds `FetchError` variants, decide in
+  `down` whether each is an answer. A non-root fetch is now two downloads (the
+  main URL alone, then the mirrors) joined by `combine`, so any ordering of
+  failure reasons (187.a: a refused certificate outranks "could not be reached")
+  must go into both `classify` and `combine`. (2) **Full archive URLs (171.b):**
+  `repo_cli::own_servers` is gone; an HTTP update no longer fails with
+  `MetaError::Location` (still produced by `repository::fetch_package` for local
+  directories); `archive_source`'s `Unsupported` at install is the only refusal.
+  (3) **List format (175.b):** `repo_config::FORMAT_REMOTE` is removed; `FIELDS`
+  has the nine members and `FIELDS_OLD` the seven of #124's entries; `encode`
+  always writes format 2 with `mirrors` and `ca`; `parse` reads an all-old-shape
+  format 2 list (local directories only) and format 1, refuses mixed shapes and
+  format 3 ("unsupported repository list format"). (4) **Lookups (192.b):**
+  `net::Resolver` has a new private field `cap` and `pub fn cap_at(Option<u64>)`;
+  the download scheduler (`Runner::cap_lookups`) sets it to the earliest deadline
+  of the running jobs before each job starts and before each ready socket is
+  read, so every lookup ends there (as unanswered). `Resolver::new` is unchanged
+  (no cap). A TLS step that could block the loop would need the same treatment.
+  (5) **174.b:** the per-attempt limits are to become user settings, but the
+  mechanism is undecided; nothing changed (constants `http::DEFAULT_*_MS`, read
+  through `repo_http::limits()`).
 - **What my code assumes about the byte stream.** Nothing beyond ordered bytes with
   a clean end-of-stream (close-delimited bodies are accepted) and errors as errno:
   `repo_http` sees only `download::run` outcomes (`Success`/`Failure` with
@@ -116,9 +145,9 @@ last refreshed for #8 on `stage8-8-profiles`.
   (`run-test-spam-publish`). The fixture `spam-repo-fixture` stays for part 2's
   tests (it makes metadata the commands refuse to make: shared keys, recipes,
   overridden entries, synthetic entries).
-- **Item 10 integration (HTTP):** done in #10 part 2 (D-118, above). With #124's
-  round merged, a list with an HTTP repository is format 3 (format 2, #124's
-  `retained`, plus `mirrors` and `ca` per entry); a local-only list stays format 2.
+- **Item 10 integration (HTTP):** done in #10 part 2 (D-118, above). The list is
+  format 2 (#124's `retained`) with `mirrors` and `ca` in every entry, a local-only
+  list too (owners' answer 175.b, 2026-12-11).
 - **D-114's questions 1–9 and A–D are answered** (owners, 2026-12-07). Three
   changed the behaviour and are implemented (D-114 "Round 2"): a stale cached
   archive is deleted and fetched again (over HTTP too, by `repo_install::fetch_all`
