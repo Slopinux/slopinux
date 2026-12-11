@@ -676,6 +676,24 @@ def deadline_cases(fx, m1, p1):
     check("one read past the deadline: ends with job-timeout", r.failure(0) == "0:job-timeout", r.results)
     check(f"one read past the deadline: ends after that read (at {r.finished_at(0)} s, deadline 3 s)",
           r.finished_at(0) is not None and r.finished_at(0) < 3.6, (r.results, r.finished_at(0)))
+    # No file runs over its limit because of another file's lookup (owners' answer
+    # 192.b, 2026-12-11): job 0 (limit 1.5 s) waits on a stalled server; job 2
+    # starts when job 1 ends (about 1 s) and looks its first server's name up on a
+    # silent name server. The lookup is cut at job 0's limit, job 0 ends on time,
+    # and job 2 goes on with its second server. Jobs 1 and 2 have no overall limit.
+    r = run([("cut-a", 1 << 20, False, [stall], None, None, 1500),
+             ("cut-b", 1 << 20, False, [f"{m1}/drip/5"], None, None, "none"),
+             ("cut-c", 1 << 20, False, [f"http://silent.test:{p1}/plain/10", f"{m1}/plain/10"], None, None, "none")],
+            concurrency=2, connect=5000, idle=3000, total=10000, what="lookup cut at another file's limit", **dns)
+    check("lookup cut at another file's limit: the waiting file ends with job-timeout", r.failure(0) == "0:job-timeout",
+          r.results)
+    check(f"lookup cut at another file's limit: on time (at {r.finished_at(0)} s, limit 1.5 s)",
+          r.finished_at(0) is not None and r.finished_at(0) < 2.0, (r.results, r.finished_at(0)))
+    check("lookup cut at another file's limit: the looking file uses its next server",
+          r.ok(2) and r.events_of("failed", 2)[:1] == [["failed", "2", "0", "resolve"]] and content("cut-c") == body(10),
+          (r.results, r.events_of("failed", 2)))
+    check(f"lookup cut at another file's limit: its lookup ended there (at {r.finished_at(2)} s)",
+          r.finished_at(2) is not None and r.finished_at(2) < 2.5, r.finished_at(2))
     # The deadline wakes the loop by itself: a silent server, an idle limit far
     # beyond the job's limit, nothing else running.
     r = run([("quiet", 1 << 20, False, [stall])], connect=2000, idle=5000, total=10000, job_limit=1500,
