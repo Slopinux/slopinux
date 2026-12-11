@@ -553,6 +553,32 @@ def mirror_moves(digest):
         assert b"warning:" not in result.stderr, (cert, result.stderr)
         bad.stop()
         good.clear()
+    # PR #127 (D-119, the maintainer's P2): a server whose certificate was refused is
+    # not contacted again for the same file, also through a later mirror on it. Two
+    # mirrors on the refused server: one connection to it per file, not two (the
+    # pinned root aside, below); the skipped mirror is a failure with the same
+    # refusal, so still one warning for the server (184.b); its class is the
+    # refusal's (187.a).
+    bad = serve(s.base, "untrusted")
+    twice = ["--mirror", f"{bad.url}/repo-secure", "--mirror", f"{bad.url}/other", "--mirror", f"{good.url}/repo-secure"]
+    good.clear()
+    state = s.state("move-same-server")
+    added = s.value(state, "repo", "add", "secure", f"{empty.url}/repo-secure", "--root-sha256", digest, "--ca", CA, *twice)
+    files = len(good.paths())
+    # One connection per file, except the pinned root: SPAM asks each server for it
+    # in a download run of its own (to check each answer against the pin), and the
+    # library's memory is per run's job, so the second mirror on the refused server
+    # is asked once more there (D-120 S, the agent's choice awaiting the owners).
+    assert added["repository"]["last_update"] == "ok" and files > 1 and bad.accepted == files + 1, \
+        (bad.accepted, files, good.paths())
+    assert len(added["tls_warnings"]) == 1 and f"127.0.0.1:{bad.port}: unknown CA" in added["tls_warnings"][0], added
+    bad.accepted = bad.refused = 0
+    good.clear()
+    result = invoke(["install", "hello@1", "--json", "--root", state], add_root=False)
+    warned = json.loads(result.stdout)["tls_warnings"]
+    assert bad.accepted == 2 and len(warned) == 1 and warned[0].startswith(f"secure: 127.0.0.1:{bad.port}: "), \
+        (bad.accepted, warned)
+    bad.stop()
     # Every server refused: the add fails naming each server's own reason. The
     # main URL answers the root file with one over its bound (an answer, so it is
     # not down, and no 404, which would end the search for the pinned root as
@@ -569,7 +595,8 @@ def mirror_moves(digest):
     matrix.append("refused certificate of the main URL: down, the mirror not asked (170.b, 4 classes); refused "
                   "certificate of a mirror moves to the next mirror (4 classes, add, update and install, one connection "
                   "per file, one warning per server and reason per command in text and --json, install --json's "
-                  "tls_warnings by 184.b); every server refused "
+                  "tls_warnings by 184.b); two mirrors on one refused server: one connection per file, one warning "
+                  "(PR #127); every server refused "
                   "lists each one's error")
 
 
