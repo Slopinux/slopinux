@@ -238,6 +238,34 @@ pub fn run(t: &mut Tally) {
     let mut huge_bad = huge.clone();
     huge_bad.insert(huge_bad.len() - 30, '*');
     t.eq(load(&huge_bad).map_err(|e| e.kind), Err(AnchorErrorKind::BadBase64), "bad base64 in an oversized block");
+    // Every base64 rule, not only the alphabet, holds for a block over the size limit
+    // too (maintainer's review of PR #123, P3): bad padding or an incomplete final
+    // quartet refuses the file at the END line, as in a block of ordinary size, also
+    // next to a usable certificate and wherever in the block the fault is. 10 lines
+    // stay under the size limit, 1,400 lines exceed it.
+    type Mutation = fn(&mut Vec<String>);
+    let mutations: [(&str, Mutation); 7] = [
+        ("incomplete final quartet", |l| { let _ = l.last_mut().and_then(String::pop); }),
+        ("three pad characters", |l| { if let Some(s) = l.last_mut() { s.replace_range(60..64, "A==="); } }),
+        ("non-zero bits under one pad", |l| { if let Some(s) = l.last_mut() { s.replace_range(60..64, "AAB="); } }),
+        ("non-zero bits under two pads", |l| { if let Some(s) = l.last_mut() { s.replace_range(60..64, "AB=="); } }),
+        ("pad inside the final quartet", |l| { if let Some(s) = l.last_mut() { s.replace_range(60..64, "A=AA"); } }),
+        ("data after a padded quartet", |l| { let k = l.len() - 2; l[k].replace_range(60..64, "AA=="); }),
+        ("padded quartet in the first line", |l| { l[0].replace_range(0..4, "AA=="); }),
+    ];
+    for lines in [10usize, 1400] {
+        let body: Vec<String> = (0..lines).map(|_| "A".repeat(64)).collect();
+        let block = alloc::format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", body.join("\n"));
+        t.eq(load(&alloc::format!("{}{}", block, one)).map(|(n, s)| (n, s.len())), Ok((1, 1)), &alloc::format!("valid base64 block of {} lines is skipped", lines));
+        for (name, mutate) in mutations {
+            let mut bad = body.clone();
+            mutate(&mut bad);
+            let block = alloc::format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", bad.join("\n"));
+            let what = alloc::format!("{} in a block of {} lines", name, lines);
+            t.eq(load(&alloc::format!("{}{}", block, one)), err(AnchorErrorKind::BadBase64, lines + 2), &alloc::format!("{}, before a usable certificate", what));
+            t.eq(load(&alloc::format!("{}{}", one, block)), err(AnchorErrorKind::BadBase64, n + lines + 2), &alloc::format!("{}, after a usable certificate", what));
+        }
+    }
 
     // ---- from_der
     t.eq(TrustAnchors::from_der(&[&root, &inter]).map(|a| a.len()), Ok(2), "anchors from DER");
