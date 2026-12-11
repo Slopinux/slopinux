@@ -644,6 +644,55 @@ def owner_answers(s):
     assert s.value(st, "check")["ok"] and state_files(st) == named_states(st)
 
 
+def exact_selection(s):
+    """Maintainer finding P2 of review round 2 (PR #124): an exact-version install
+    selects on name and version first and builds resolver metadata for the selected
+    version only, so a malformed dependency or `provides` string in the signed entry
+    of another, unrequested version of the same name must not refuse it. The
+    requested version's own entry is still checked."""
+    a_pkgs = [
+        (s.archive("hello", "1.0.0", description="hello one"), "p/hello-1.slpkg"),
+        # Its entry's dependency has an invalid constraint.
+        (s.archive("hello", "2.0.0", description="hello two"), "p/hello-2.slpkg",
+         {"override": {"runtime": ["libgreet@>>1"]}}),
+        (s.archive("greet", "1.0.0", path="bin/greet"), "p/greet-1.slpkg"),
+        # Its entry's capability has no version.
+        (s.archive("greet", "2.0.0", path="bin/greet"), "p/greet-2.slpkg",
+         {"override": {"provides": ["greeting"]}}),
+    ]
+    a = repo(s, "xa", a_pkgs)
+    base = s.state("exact-base")
+    add(s, base, "xa", *a)
+
+    def fresh(label):
+        st = s.state(label)
+        shutil.copytree(base, st, symlinks=True)
+        return st
+
+    rows = []
+    for label, args, installed in [
+        ("exact-dependency", ["hello@1.0.0"], {("hello", "1.0.0")}),
+        ("exact-provides", ["greet@1.0.0"], {("greet", "1.0.0")}),
+    ]:
+        st = fresh(f"exact-{label}")
+        before = s.snapshot(st)
+        dry = s.spam(st, "install", *args, "--dry-run", status=None)
+        rows.append((label, "dry-run", dry.returncode == 0, dry.stderr.decode()[-300:]))
+        assert s.snapshot(st) == before
+        done = s.spam(st, "install", *args, status=None)
+        rows.append((label, "install", done.returncode == 0, done.stderr.decode()[-300:]))
+        if done.returncode == 0:
+            rows.append((label, "installed", s.names(st) == installed, sorted(s.names(st))))
+    failed = [r for r in rows if r[2] is not True]
+    assert not failed, failed
+    # The requested version's own malformed entry still refuses, changing nothing.
+    for label, args in [("own-dependency", ["hello@2.0.0"]), ("own-provides", ["greet@2.0.0"])]:
+        st = fresh(f"exact-{label}")
+        before = s.snapshot(st)
+        s.error(st, "install", *args)
+        assert s.snapshot(st) == before, label
+
+
 def test(s):
     provides_rule(s)
     dependency_rules(s)
@@ -658,3 +707,4 @@ def test(s):
     format3(s)
     arch_variants(s)
     version_discovery(s)
+    exact_selection(s)
