@@ -163,8 +163,6 @@ struct Active {
     /// This attempt is the one retry from zero of a mirror whose resumed attempt
     /// ended in a mismatch.
     retried: bool,
-    /// The job's deadline has passed and its socket was read once after it.
-    late: bool,
 }
 
 /// Checks every argument before any sink is touched. Each sink must be a regular
@@ -322,9 +320,7 @@ impl Runner<'_, '_> {
                 Transfer::start(fetch, self.limits, &mut self.resolver, now)
             });
             match started {
-                Ok(transfer) => {
-                    return Some(Active { job, mirror, transfer, attempts, revents: 0, retried, late: false })
-                }
+                Ok(transfer) => return Some(Active { job, mirror, transfer, attempts, revents: 0, retried }),
                 Err(error) => {
                     (self.observer)(Event::MirrorFailed { job, mirror, error: &error });
                     let last = error.is_final();
@@ -476,20 +472,24 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
             // A step of an earlier transfer may have blocked (a lookup, hashing a
             // finished file), so the clock is read for each one.
             let now = net::now_ms().map_err(Error::Local)?;
-            // Past the job's deadline a ready socket is read once more and then
-            // the job ends (D-118, PR #129 reviews): bytes that were waiting while
-            // another job's step blocked the loop are still taken, and a socket
-            // that is always readable cannot keep the job alive. Ready descriptors
-            // come before an attempt's own limits, so data that arrived in time is
-            // not lost to a limit that passed while the loop was busy.
+            // Past the job's deadline a ready socket is read once more, and the
+            // job ends unless that read finished the file (D-118, PR #129
+            // reviews): bytes that were waiting while another job's step blocked
+            // the loop are still taken, and a socket that is always readable
+            // cannot keep the job alive. Ready descriptors come before an
+            // attempt's own limits, so data that arrived in time is not lost to a
+            // limit that passed while the loop was busy.
             let expired = runner.job_deadlines[a.job].is_some_and(|d| now >= d);
-            let step = if expired && (a.late || a.revents == 0) {
-                Err(Error::JobTimeout)
-            } else if a.revents != 0 {
-                a.late = expired;
+            let step = if a.revents != 0 {
                 let revents = a.revents;
                 a.revents = 0;
-                a.transfer.on_ready(revents, now, &mut buffer, &mut runner.resolver)
+                let step = a.transfer.on_ready(revents, now, &mut buffer, &mut runner.resolver);
+                match step {
+                    Ok(progress) if expired && !progress.complete => Err(Error::JobTimeout),
+                    other => other,
+                }
+            } else if expired {
+                Err(Error::JobTimeout)
             } else if now >= a.transfer.deadline() {
                 a.transfer.on_timer(now)
             } else {
