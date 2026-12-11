@@ -182,9 +182,8 @@ def installs(p, directory, digest):
         assert "multi" in json.dumps(listed) and "1.0.0" in json.dumps(listed) and "2.0.0" not in json.dumps(listed), (spec, listed)
 
 
-def threshold(p):
-    """A removal waits for the second targets key, as a publish does (157.a)."""
-    directory = p.base / "unpublish-threshold"
+def two_key(p, directory):
+    """A repository whose targets role needs both of two keys."""
     args = ["repo", "create", directory, "--name", "two"]
     for r in ("root", "timestamp", "snapshot"):
         args += ["--role-key", f"{r}={p.pub('u2-' + r)}"]
@@ -194,7 +193,13 @@ def threshold(p):
         args += ["--expires", f"{r}={p.far}"]
     for k in ("u2-root", "u2-timestamp", "u2-snapshot", "u2-targets-a", "u2-targets-b"):
         args += ["--signing-key", p.key(k)]
-    digest = p.value(*args)["root_sha256"]
+    return p.value(*args)["root_sha256"]
+
+
+def threshold(p):
+    """A removal waits for the second targets key, as a publish does (157.a)."""
+    directory = p.base / "unpublish-threshold"
+    digest = two_key(p, directory)
     p.publish(directory, digest, [p.archive("solo")], targets="u2-targets-a", prefix="u2-",
               extra=("--signing-key", p.key("u2-targets-b")))
     first = p.error("repo", "unpublish", directory, "solo@1.0.0", "--root-sha256", digest, "--reason", "half",
@@ -208,8 +213,38 @@ def threshold(p):
                    "--expires", f"timestamp={p.far}", "--signing-key", p.key("u2-targets-b"),
                    "--signing-key", p.key("u2-snapshot"), "--signing-key", p.key("u2-timestamp"))
     assert done["committed"], done
+    # Review finding P2-1: the co-signer is shown what the release removes.
+    assert [(g["name"], g["version"], g["reason"]) for g in done["unpublished"]] == [("solo", "1.0.0", "half")], done
     p.cval(state, "update")
     assert p.cval(state, "search", "solo")["results"] == []
+
+
+def swapped(p):
+    """Review finding P2-1: holder A starts a targets renewal, makes a removal in
+    a copy of the directory and puts its targets file in the renewal's place.
+    Holder B, finishing what it believes is a renewal, is shown the removal."""
+    directory = p.base / "unpublish-swapped"
+    digest = two_key(p, directory)
+    p.publish(directory, digest, [p.archive("victim"), p.archive("bystander")], targets="u2-targets-a", prefix="u2-",
+              extra=("--signing-key", p.key("u2-targets-b")))
+    renewal = p.error("repo", "sign", directory, "--root-sha256", digest, "--expires", f"targets={p.far}",
+                      "--signing-key", p.key("u2-targets-a"))
+    assert renewal["code"] == "incomplete", renewal
+    copy = p.base / "unpublish-swapped-copy"
+    shutil.copytree(directory, copy)
+    shutil.rmtree(copy / "pending")
+    planted = p.error("repo", "unpublish", copy, "victim@1.0.0", "--root-sha256", digest, "--reason",
+                      "planted by holder A", "--expires", f"targets={p.far}", "--signing-key", p.key("u2-targets-a"))
+    assert planted["code"] == "incomplete", planted
+    assert (copy / "pending/plan.json").read_bytes() == (directory / "pending/plan.json").read_bytes()
+    (directory / "pending/targets.json").write_bytes((copy / "pending/targets.json").read_bytes())
+    look = p.spam("repo", "sign", directory, "--root-sha256", digest, status=None)
+    assert b"victim 1.0.0" in look.stdout and b"planted by holder A" in look.stdout, look.stdout
+    done = p.value("repo", "sign", directory, "--root-sha256", digest, "--expires", f"snapshot={p.far}",
+                   "--expires", f"timestamp={p.far}", "--signing-key", p.key("u2-targets-b"),
+                   "--signing-key", p.key("u2-snapshot"), "--signing-key", p.key("u2-timestamp"))
+    assert done["committed"] and [(g["name"], g["version"], g["reason"]) for g in done["unpublished"]] == [
+        ("victim", "1.0.0", "planted by holder A")], done
 
 
 def names(p, state):
@@ -263,6 +298,7 @@ def test(c):
     forgotten(p, directory, digest, state)
     installs(p, directory, digest)
     threshold(p)
+    swapped(p)
     c["matrix"].append(matrix(p, helpers))
     secrets = helpers["secrets"]
     c["matrix"].append(f"unpublishing: no private key in {secrets(p)} outputs")

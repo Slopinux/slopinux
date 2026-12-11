@@ -27,6 +27,7 @@ pub(super) fn run(c: &mut Checks) {
     interrupted(c);
     pending_checks(c);
     clean(c);
+    cosigning(c);
 }
 
 fn entry(name: &str, version: &str, architecture: &[&str], runtime: &[&str], provides: &[&str]) -> Target {
@@ -549,5 +550,83 @@ fn clean(c: &mut Checks) {
     let half = pf::unpublish(&dir, &anchor, &["hello@1.0.0"], ("later", false), &[Role::Targets], &[5], now + 4);
     c.check(half.as_ref().is_ok_and(|r| !r.committed), "clean: a release left pending");
     c.check(matches!(pf::clean(&dir, &anchor, now + 6), Err(Error::Repo("pending", _))), "clean: refused while a release is pending");
+    pf::remove_tree(&top, "repo");
+}
+
+/// Replaces the pending targets file with `edit` applied, signed by seed 5 (a
+/// real targets key: what one holder of a threshold-2 role can do).
+fn forge_pending(top: &spam::fs::Fd, edit: impl FnOnce(&mut Targets)) -> bool {
+    let Ok(pending) = top.dir("repo/pending") else { return false };
+    let bytes = pending.read("targets.json", 1 << 23, false).unwrap_or_default();
+    let Some(mut doc) = spam::repo_sign::Envelope::parse(&bytes, Role::Targets).ok().and_then(|e| Targets::parse(&e.document).ok()) else {
+        return false;
+    };
+    edit(&mut doc);
+    let forged = super::repo_fixture::sign(&doc, &[5]);
+    pending.unlink("targets.json").is_ok() && pending.write_new_mode("targets.json", &forged, 0o644).is_ok()
+}
+
+/// Review finding P2-1 (a): a holder who completes or co-signs a pending
+/// release is shown every entry it adds or removes, whichever command made it.
+fn cosigning(c: &mut Checks) {
+    let mut keys = Keys::single();
+    keys.targets = vec![5, 6];
+    keys.thresholds[3] = 2;
+    let now = T + 60;
+    let setup = |name: &str| -> Option<(spam::fs::Fd, String, [u8; 32])> {
+        let (top, path) = pf::scratch(name)?;
+        let dir = format!("{}/repo", path);
+        let anchor = populated(&dir, &keys, &[5, 6, 4, 3], now)?;
+        Some((top, dir, anchor))
+    };
+    let shows = |r: &spam::publish_repo::Report, reason: &str| {
+        r.unpublished.len() == 1 && r.unpublished[0].name == "app" && r.unpublished[0].version == "1.0.0" && r.unpublished[0].reason == reason
+    };
+    // An honest removal by holder A, completed by holder B.
+    let Some((top, dir, anchor)) = setup("unpublish-cosign-honest") else {
+        c.check(false, "cosigning: populated repository");
+        return;
+    };
+    let first = pf::unpublish(&dir, &anchor, &["app@1.0.0"], ("from A", false), &[Role::Targets], &[5], now + 1);
+    c.check(first.as_ref().is_ok_and(|r| !r.committed && shows(r, "from A")), "cosigning: holder A's pending removal reports what it removes");
+    let look = pf::sign(&dir, &anchor, &[], &[], now + 2);
+    c.check(look.as_ref().is_ok_and(|r| !r.committed && shows(r, "from A") && r.added.is_empty()), "cosigning: repo sign without keys shows what the pending release removes");
+    let done = pf::sign(&dir, &anchor, &[Role::Snapshot, Role::Timestamp], &[6, 4, 3], now + 2);
+    c.check(done.as_ref().is_ok_and(|r| r.committed && shows(r, "from A") && r.added.is_empty()), "cosigning: holder B's completing repo sign reports the removal and its reason");
+    pf::remove_tree(&top, "repo");
+    // The reviewer's swapped file: A starts a targets renewal, then replaces its
+    // pending targets file with one that removes app 1.0.0 (the plans of a
+    // renewal and of a removal are the same).
+    let Some((top, dir, anchor)) = setup("unpublish-cosign-swapped") else {
+        c.check(false, "cosigning: populated repository");
+        return;
+    };
+    let renewal = pf::sign(&dir, &anchor, &[Role::Targets], &[5], now + 1);
+    c.check(renewal.as_ref().is_ok_and(|r| !r.committed && r.unpublished.is_empty() && r.added.is_empty()), "cosigning: a pending targets renewal changes no entry");
+    let forged = forge_pending(&top, |t| {
+        if let Some(at) = t.packages.iter().position(|p| p.name == "app" && p.version == "1.0.0") {
+            let gone = t.packages.remove(at);
+            t.removed.push(Removed::of(&gone, "planted by holder A"));
+        }
+    });
+    c.check(forged, "cosigning: the renewal's targets file replaced");
+    let done = pf::sign(&dir, &anchor, &[Role::Snapshot, Role::Timestamp], &[6, 4, 3], now + 2);
+    c.check(done.as_ref().is_ok_and(|r| shows(r, "planted by holder A")), "cosigning: holder B's repo sign names the removal planted in a renewal, with its reason");
+    pf::remove_tree(&top, "repo");
+    // The same before D-130 for additions: an entry added to a pending renewal.
+    let Some((top, dir, anchor)) = setup("unpublish-cosign-added") else {
+        c.check(false, "cosigning: populated repository");
+        return;
+    };
+    let _ = pf::sign(&dir, &anchor, &[Role::Targets], &[5], now + 1);
+    let extra = pf::archive("smuggled", "1.0.0", "");
+    let entry = spam::publish_repo::entry_for(&extra, &[pf::key(super::repo_fixture::PUBLISHER)]).ok();
+    let placed = entry.as_ref().is_some_and(|e| {
+        top.dir("repo/packages").is_ok_and(|d| d.write_new_mode(e.url.trim_start_matches("packages/"), &extra, 0o644).is_ok())
+    });
+    let forged = placed && forge_pending(&top, |t| t.packages.extend(entry.clone()));
+    c.check(forged, "cosigning: an entry added to the renewal's targets file");
+    let done = pf::sign(&dir, &anchor, &[Role::Snapshot, Role::Timestamp], &[6, 4, 3], now + 2);
+    c.check(done.as_ref().is_ok_and(|r| r.added.len() == 1 && r.added[0].name == "smuggled" && r.unpublished.is_empty()), "cosigning: holder B's repo sign names an entry added to a renewal");
     pf::remove_tree(&top, "repo");
 }
