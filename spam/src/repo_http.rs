@@ -14,7 +14,8 @@
 //! library tries them in that order, resumes a cut transfer on the next one and
 //! fails a server that gives a wrong file (D-092). Time limits are per attempt
 //! (`http::Limits::DEFAULT`: 15 s to connect, 30 s without data, 1 h per
-//! attempt); there is no overall deadline (owner, D-092).
+//! attempt), and each file has one overall limit over its servers
+//! ([`job_limit_ms`], D-118).
 //!
 //! Proxy settings in the environment are ignored: the process environment is
 //! never read here.
@@ -91,7 +92,7 @@ pub fn job_limit_ms(limits: Limits, servers: usize) -> u64 {
     u64::from(limits.total_ms) + others * (u64::from(limits.connect_ms) + u64::from(limits.idle_ms))
 }
 
-fn options(concurrency: usize, job_limit: Option<u64>) -> Options {
+fn options(concurrency: usize) -> Options {
     Options {
         concurrency,
         limits: limits(),
@@ -99,7 +100,6 @@ fn options(concurrency: usize, job_limit: Option<u64>) -> Options {
         resolv: None,
         dns_port: 0,
         stop_after_failure: true,
-        job_limit_ms: job_limit,
     }
 }
 
@@ -320,7 +320,7 @@ impl HttpRepository {
         }
         let request = Request { urls: urls[from..to].to_vec(), content };
         let started = crate::net::now_ms().map_err(clock)?;
-        let results = download(core::slice::from_ref(&request), 1, Some(left), &mut |_| {});
+        let results = download(core::slice::from_ref(&request), 1, &[Some(left)], &mut |_| {});
         let ended = crate::net::now_ms().map_err(clock)?;
         self.spent.insert(path.to_string(), spent.saturating_add(ended.saturating_sub(started)));
         let mut results = results.map_err(|e| (e, "download failed".to_string()))?;
@@ -431,23 +431,27 @@ pub type Fetched = Result<Got, (FetchError, String)>;
 /// events (job = index into `requests`). An `Err` is a failure of the whole run
 /// (no in-memory file, or `poll` or the clock failed); then nothing is returned
 /// and every in-memory file is gone.
-/// Each request has one limit over all its servers (`job_limit_ms`); with one
-/// server none beyond the per-attempt limits, which are the same bound there.
+/// Each request has one limit over all its servers, from its own number of
+/// servers (`job_limit_ms`); with one server none beyond the per-attempt limits,
+/// which are the same bound there.
 pub fn download_all(
     requests: &[Request],
     concurrency: usize,
     observer: &mut dyn FnMut(Event<'_>),
 ) -> Result<Vec<Fetched>, FetchError> {
-    let servers = requests.iter().map(|r| r.urls.len()).max().unwrap_or(1);
-    let job_limit = (servers > 1).then(|| job_limit_ms(limits(), servers));
-    download(requests, concurrency, job_limit, observer)
+    let job_limits: Vec<Option<u64>> = requests
+        .iter()
+        .map(|r| (r.urls.len() > 1).then(|| job_limit_ms(limits(), r.urls.len())))
+        .collect();
+    download(requests, concurrency, &job_limits, observer)
 }
 
-/// `download_all` with the per-job limit given (`None`: per-attempt limits only).
+/// `download_all` with each request's overall limit given (`None`: per-attempt
+/// limits only); `job_limits` has one entry per request.
 fn download(
     requests: &[Request],
     concurrency: usize,
-    job_limit: Option<u64>,
+    job_limits: &[Option<u64>],
     observer: &mut dyn FnMut(Event<'_>),
 ) -> Result<Vec<Fetched>, FetchError> {
     let sinks = requests
@@ -458,10 +462,16 @@ fn download(
     let jobs: Vec<Job> = requests
         .iter()
         .zip(&sinks)
-        .map(|(r, s)| Job { urls: r.urls.clone(), sink: s.0 .0, content: r.content, resume: false })
+        .zip(job_limits)
+        .map(|((r, s), &limit_ms)| Job {
+            urls: r.urls.clone(),
+            sink: s.0 .0,
+            content: r.content,
+            resume: false,
+            limit_ms,
+        })
         .collect();
-    let outcomes: Vec<Outcome> =
-        download::run(&jobs, &options(concurrency, job_limit), observer).map_err(|e| class(&e))?;
+    let outcomes: Vec<Outcome> = download::run(&jobs, &options(concurrency), observer).map_err(|e| class(&e))?;
     let mut out = Vec::with_capacity(requests.len());
     for ((request, sink), outcome) in requests.iter().zip(sinks).zip(outcomes) {
         out.push(match outcome {

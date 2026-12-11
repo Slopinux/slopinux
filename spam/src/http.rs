@@ -79,7 +79,7 @@ pub enum Error {
     /// The attempt took longer than the total limit.
     TotalTimeout,
     /// The job took longer than its overall limit across all mirrors
-    /// (`download::Options::job_limit_ms`); final: no further mirror is tried.
+    /// (`download::Job::limit_ms`); final: no further mirror is tried.
     JobTimeout,
     /// The response is malformed or ended early (see [`ParseError`]).
     Protocol(ParseError),
@@ -288,7 +288,7 @@ pub struct Fetch {
     /// and `sink` must be open for reading too.
     pub expect: Option<[u8; 32]>,
     /// The end of the whole job on the monotonic clock (`net::now_ms`), over all
-    /// its mirrors (`download::Options::job_limit_ms`): no step of this attempt,
+    /// its mirrors (`download::Job::limit_ms`): no step of this attempt,
     /// name lookups included, waits past it, and reaching it ends the attempt with
     /// [`Error::JobTimeout`]. `None`: only the per-attempt limits.
     pub deadline: Option<u64>,

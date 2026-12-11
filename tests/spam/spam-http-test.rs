@@ -132,6 +132,8 @@ struct Parsed {
     specs: Vec<Spec>,
     write_only: bool,
     repo_batch: bool,
+    /// `--job-limit`, for every job.
+    job_limit: Option<u64>,
 }
 
 fn parse_args(mut args: sloplibc::args::Args) -> Result<Parsed, String> {
@@ -144,8 +146,8 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<Parsed, String> {
             resolv: None,
             dns_port: 0,
             stop_after_failure: false,
-            job_limit_ms: None,
         };
+    let mut job_limit = None;
     let mut specs: Vec<Spec> = Vec::new();
     let mut write_only = false;
     let mut repo_batch = false;
@@ -168,7 +170,7 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<Parsed, String> {
             b"--write-only" => write_only = true,
             b"--repo-batch" => repo_batch = true,
             b"--stop-after-failure" => options.stop_after_failure = true,
-            b"--job-limit" => options.job_limit_ms = Some(number(args.next()).ok_or_else(bad)?),
+            b"--job-limit" => job_limit = Some(number(args.next()).ok_or_else(bad)?),
             b"--copies" => {
                 let n = number(args.next()).ok_or_else(bad)? as usize;
                 specs.last_mut().ok_or_else(bad)?.copies = n;
@@ -192,7 +194,7 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<Parsed, String> {
             _ => return Err(bad()),
         }
     }
-    Ok(Parsed { options, specs, write_only, repo_batch })
+    Ok(Parsed { options, specs, write_only, repo_batch, job_limit })
 }
 
 /// Prints one event; `started` is the run's start on the monotonic clock.
@@ -233,7 +235,7 @@ fn repo_batch(options: &Options, specs: &[Spec], observer: &mut dyn FnMut(Event<
 }
 
 fn main_http(args: sloplibc::args::Args) -> i32 {
-    let Parsed { options, specs, write_only, repo_batch: batch } = match parse_args(args) {
+    let Parsed { options, specs, write_only, repo_batch: batch, job_limit } = match parse_args(args) {
         Ok(parsed) => parsed,
         Err(message) => {
             let _ = errln!("spam-http-test: {}", message);
@@ -274,7 +276,8 @@ fn main_http(args: sloplibc::args::Args) -> i32 {
         }
         sinks.push(fd);
         for _ in 0..spec.copies.max(1) {
-            jobs.push(Job { urls: spec.urls.clone(), sink: fd, content: spec.content, resume: spec.resume });
+            let urls = spec.urls.clone();
+            jobs.push(Job { urls, sink: fd, content: spec.content, resume: spec.resume, limit_ms: job_limit });
         }
     }
     let outcome = download::run(&jobs, &options, &mut observer);

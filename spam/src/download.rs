@@ -88,6 +88,11 @@ pub struct Job {
     /// otherwise the sink is truncated first. A sink longer than the size bound is
     /// truncated either way.
     pub resume: bool,
+    /// One deadline for this job across all its mirrors, attempts and redirects,
+    /// in milliseconds from its first attempt (owners' answer, D-118); the
+    /// per-attempt limits still apply. `None`: no such deadline. Each job has its
+    /// own, so the caller can size it to the job's mirrors (PR #129 review).
+    pub limit_ms: Option<u64>,
 }
 
 /// Settings for one [`run`].
@@ -104,10 +109,6 @@ pub struct Options {
     /// After the first failed job start no further job (D-118, review of PR #129):
     /// the running ones finish, the queued ones fail with no attempt.
     pub stop_after_failure: bool,
-    /// One deadline per job across all its mirrors, attempts and redirects, in
-    /// milliseconds from its first attempt (owners' answer, D-118); the
-    /// per-attempt limits still apply. `None`: no such deadline.
-    pub job_limit_ms: Option<u64>,
 }
 
 /// What [`run`] reports while it works. `job` is an index into the jobs.
@@ -264,8 +265,7 @@ struct Runner<'a, 'o> {
     observer: &'o mut dyn FnMut(Event<'_>),
     /// A job has failed (acted on only with `Options::stop_after_failure`).
     failed: bool,
-    /// `Options::job_limit_ms`, and each job's deadline once it has started.
-    job_limit_ms: Option<u64>,
+    /// Each job's deadline (`Job::limit_ms`) once it has started.
     job_deadlines: Vec<Option<u64>>,
 }
 
@@ -286,7 +286,7 @@ impl Runner<'_, '_> {
     ) -> Option<Active> {
         let spec = &self.jobs[job];
         if self.job_deadlines[job].is_none() {
-            if let (Some(limit), Ok(now)) = (self.job_limit_ms, net::now_ms()) {
+            if let (Some(limit), Ok(now)) = (spec.limit_ms, net::now_ms()) {
                 self.job_deadlines[job] = Some(now.saturating_add(limit));
             }
         }
@@ -423,7 +423,6 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
         results: (0..jobs.len()).map(|_| None).collect(),
         observer,
         failed: false,
-        job_limit_ms: options.job_limit_ms,
         job_deadlines: vec![None; jobs.len()],
     };
     let mut buffer = vec![0u8; RECV_BUFFER];
