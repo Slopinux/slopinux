@@ -45,10 +45,10 @@ static void ensure_dir(const char *path, mode_t mode)
 }
 
 static void mount_one(const char *source, const char *target, const char *type,
-                      unsigned long flags)
+                      unsigned long flags, const char *data)
 {
     ensure_dir(target, 0755);
-    if (mount(source, target, type, flags, NULL) != 0) {
+    if (mount(source, target, type, flags, data) != 0) {
         if (errno == EBUSY) {
             slop_log("slopinit: %s is already mounted\n", target);
         } else {
@@ -240,12 +240,13 @@ int main(int argc, char **argv)
     ensure_dir("/dev", 0755);
     ensure_dir("/run", 0755);
     ensure_dir("/tmp", 01777);
-    mount_one("devtmpfs", "/dev", "devtmpfs", MS_NOSUID);
+    mount_one("devtmpfs", "/dev", "devtmpfs", MS_NOSUID, NULL);
     setup_console();
-    mount_one("proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC);
-    mount_one("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_NOEXEC);
-    mount_one("tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV);
-    mount_one("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV);
+    mount_one("proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
+    mount_one("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
+    /* A tmpfs root defaults to 1777; /run holds root-only state and must be 0755. */
+    mount_one("tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755");
+    mount_one("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, NULL);
     if (chmod("/tmp", 01777) != 0)
         slop_log("slopinit: chmod /tmp failed: errno %d\n", errno);
     set_environment();

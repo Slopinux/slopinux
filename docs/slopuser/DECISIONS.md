@@ -116,6 +116,9 @@ decision file; the rules and the index of all decisions are in
   - The test build (`SLOPPASSWD_TEST`) accepts `--root DIR`, simulated `--uid`/`--euid`
     values and `--fail-drop setgroups|setgid|setuid`. It relaxes only the root-owner
     check (the scratch files belong to the test user) and must never enter an image.
+    Since 2026-12-10 both test builds (`passwd-test`, `slopuser-test`) refuse to run
+    a command without `--root DIR` (exit 2) instead of falling back to `/etc`, so a
+    test that forgets it cannot touch the host's account files.
     The production binary has no `--root` and refuses a non-root caller unless the
     setuid bit made it root.
   - Slopbox `id` and `whoami` now resolve names through the passwd/group databases;

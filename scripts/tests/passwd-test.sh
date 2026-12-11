@@ -540,6 +540,16 @@ else
 fi
 reset_database
 
+# STATUS audit 2026-12-10: the test build must never fall back to the real /etc.
+# An unknown user with no input only reads, so the unfixed build looked the name
+# up in the host database instead.
+"$BIN" --uid 1000 --euid 0 slop-no-such-user </dev/null >>"$log" 2>"$SCRATCH/noroot.err"
+status=$?
+cat "$SCRATCH/noroot.err" >>"$log"
+if [ "$status" -ne 2 ] || ! grep -qF 'the test build requires --root DIR' "$SCRATCH/noroot.err"; then
+    fail "the test build ran without --root (status $status): $(cat "$SCRATCH/noroot.err")"
+fi
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else

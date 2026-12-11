@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Check that every initramfs built from $(BIN) depends on the binaries it packs.
+
+scripts/make-slopinit-initramfs.sh refuses to run unless each binary in its
+required list (plus SLOPINIT_EXTRA_BINS) exists in the bin directory. A make
+rule that forgets one of them works in a tree where something else built the
+binary first and fails in a fresh tree. This test runs `make -n` for each image
+against an empty build directory and requires the dry run to link every binary
+the script will copy. A dry run builds nothing.
+
+Usage: initramfs-deps-test.py MAKE
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "make-slopinit-initramfs.sh"
+
+# Images packed by make-slopinit-initramfs.sh from $(BIN). The UBSan images use
+# $(UBSAN_BIN), whose stamp links every binary, and are not covered here.
+TARGETS = [
+    "slopinit-initramfs",
+    "slopinit-reboot-initramfs",
+    "slopinit-sigterm-initramfs",
+    "slopinit-sigint-initramfs",
+    "slopinit-nolog-initramfs",
+    "slopsh-initramfs",
+    "login-initramfs",
+    "vga-login-initramfs",
+    "slopnet-initramfs",
+    "slopnet-dhcp-initramfs",
+    "vga-initramfs",
+    "gfx-initramfs",
+    "{build}/run-initramfs.cpio",
+]
+
+
+def required_binaries():
+    """The names in the script's first `for file in ...; do` list."""
+    text = SCRIPT.read_text()
+    match = re.search(r"^for file in (.*?); do", text, re.M | re.S)
+    if match is None:
+        sys.exit(f"initramfs-deps-test: no binary list found in {SCRIPT}")
+    names = match.group(1).replace("\\\n", " ").split()
+    if "getty" not in names or "slopinit" not in names:
+        sys.exit(f"initramfs-deps-test: unexpected binary list: {names}")
+    return names
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: initramfs-deps-test.py MAKE")
+    make = sys.argv[1]
+    probe = ROOT / "build" / f"deps-probe-{os.getpid()}"
+    if probe.exists():
+        sys.exit(f"initramfs-deps-test: {probe} already exists")
+    base = required_binaries()
+    failures = 0
+    checks = 0
+    try:
+        for target in TARGETS:
+            target = target.format(build=probe)
+            name = os.path.basename(target)
+            result = subprocess.run(
+                [make, "--no-print-directory", "-n", f"BUILD={probe}", target],
+                cwd=ROOT, capture_output=True, text=True, check=False)
+            checks += 1
+            if result.returncode != 0 or "make-slopinit-initramfs.sh" not in result.stdout:
+                failures += 1
+                print(f"initramfs-deps-test: FAIL: {name}: dry run did not reach "
+                      f"the image recipe (exit {result.returncode})\n"
+                      f"{result.stderr.strip()}")
+                continue
+            extra = re.search(r"SLOPINIT_EXTRA_BINS=(\S+)", result.stdout)
+            wanted = base + (extra.group(1).split() if extra else [])
+            built = set(re.findall(
+                rf"-o {re.escape(str(probe))}/bin/([A-Za-z0-9_-]+)(?=\s)",
+                result.stdout))
+            missing = [binary for binary in wanted if binary not in built]
+            checks += 1
+            if missing:
+                failures += 1
+                print(f"initramfs-deps-test: FAIL: {name} does not depend on "
+                      f"{', '.join(missing)}")
+            else:
+                print(f"initramfs-deps-test: PASS: {name} builds all "
+                      f"{len(wanted)} packed binaries")
+    finally:
+        # A dry run should create nothing, but never leave the probe behind.
+        if probe.exists():
+            shutil.rmtree(probe)
+    if failures:
+        print(f"initramfs-deps-test: FAIL ({failures} of {checks} checks)")
+        return 1
+    print(f"initramfs-deps-test: PASS ({checks} checks)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
