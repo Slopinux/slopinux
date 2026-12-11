@@ -1623,3 +1623,322 @@ decision file; the rules and the index of all decisions are in
   candidate bound on both sides with and without installed versions, terminal-safe
   output, re-adding a removed repository, and a database written by the previous
   release (format 3, `tests/spam/data/`), with mutants for each new rule.
+
+## D-116 — Repository publishing: `spam repo create|publish|sign|rotate-key` and `spam key generate`
+
+- **Date:** 2026-12-07. **Status:** the owner answered the three questions of Stage 8
+  #9 part 3 on 2026-12-07 (decisions 1–3 below, relayed by the project member who
+  forwards the owner's decisions); implemented on `stage8-9c-repo-publish`, stacked on
+  `stage8-9b-repo-commands` (PR #124, D-114), which contains PR #110 and PR #109
+  (D-091). The owners answered the thirteen open questions on 2026-12-07 (below:
+  eleven kept as built, two changed); review round 2 added three questions and
+  review round 4 one, all four answered (a), as built (the owners' questions
+  149–151 and 194, relayed by the project member who forwards the owners' decisions, 2026-12-11). Validation
+  is recorded in STATUS.md.
+- **Problem:** D-091 built signed repository metadata and D-114 the consumer commands,
+  but a repository could only be written by a test fixture. Specification §11 ("users
+  must be able to create and host their own repositories") and §12 (key management,
+  key rotation, metadata expiration) and ROADMAP Stage 8 criteria 7 and 9 need
+  publisher commands and key generation, with key files that follow D-091 decision 5.
+- **Owner decisions (2026-12-07):**
+  1. The commands for people who publish a repository live under `spam repo`:
+     `create`, `publish`, `sign`, `rotate-key` (create it, add a package, re-sign its
+     metadata, rotate keys).
+  2. `spam key generate FILE` writes a private key (mode 0600) and `FILE.pub`.
+  3. Expiry dates are given explicitly by the publisher whenever metadata is signed;
+     there are no defaults.
+  Binding from D-091: TUF roles and M-of-N thresholds; keys are plain files the user
+  chooses, mode 0600, never inside state or repository directories, and SPAM never
+  stores or looks for private keys by itself; a package is trusted only if its hash
+  and size are in signed targets metadata AND its own signature verifies with a
+  publisher key named there; targets entries have an explicit kind; no delegations;
+  no maximum validity period; local directories in this step. From D-114: targets
+  entries carry a required `description`.
+- **Commands (agent design within the decisions; full reference in docs/spam/README.md
+  "Publishing a repository"):**
+  - `spam key generate FILE`; `spam repo create DIR --name NAME --role-key ROLE=FILE.pub
+    … [--threshold ROLE=M …] --expires ROLE=DATE … --signing-key FILE …`;
+    `spam repo publish DIR FILE.slpkg … --root-sha256 HEX --publisher-key FILE.pub …
+    --expires targets=DATE [--expires snapshot=DATE --expires timestamp=DATE]
+    --signing-key FILE …`; `spam repo sign DIR --root-sha256 HEX [--expires ROLE=DATE
+    …] [--signing-key FILE …]`; `spam repo rotate-key DIR --root-sha256 HEX --role ROLE
+    --old OLD.pub --new NEW.pub --expires root=DATE [--expires ROLE=DATE …]
+    --signing-key FILE …`. Why `ROLE=VALUE` options: one form for four roles instead of
+    sixteen option names. `--json`/`--verbose` as everywhere; `--user`, `--system`,
+    `--root`, `--profile`, `--dry-run` are usage errors: the commands act on the
+    directory and the key files named, never on SPAM's state, take no scope lock and
+    behave the same for every user (running them as root means nothing special: files
+    are then root's, with the same modes). `spam` still refuses to run when real and
+    effective ids differ.
+  - Dates are `YYYY-MM-DDTHH:MM:SSZ` only (UTC, `Z` required, seconds, years
+    1970–9999). Why: one unambiguous format; no time zones or relative dates to
+    misread. A role with several keys needs `--threshold ROLE=M`; one key means 1.
+  - Exit statuses 0/1/2 as before; new error codes `incomplete` (a release was kept
+    pending; the report on stdout says what is missing), `pending` (another command
+    refused because a release is pending), `busy` (the repository lock), `clock`
+    (this computer's clock is more than 300 s behind the newest metadata), `expired`
+    (review round 2: clients would refuse the result because a role has expired), and the
+    existing `usage`, `invalid`, `exists`, `untrusted`, `repository`, `io`.
+  - Output: what each role of the release is (version, issued, expires, every
+    threshold with the signatures present), the added entries, the SHA-256 and
+    version of the newest root file, and the exact `spam repo add NAME DIR
+    --root-sha256 HEX` line to hand out (`add_command` in JSON). Why: the fingerprint
+    has to reach other machines; printing the full command avoids copying errors.
+- **Key files (agent design):** private: the 32 ASCII bytes
+  `slopinux-ed25519-private-key-v1` and LF, then the RFC 8032 Ed25519 secret key
+  (the 32-byte seed `repo_sign::sign` takes) as 64 lowercase hex digits and LF, 97
+  bytes; public (`FILE.pub`): 64 lowercase hex digits and LF, the format `spam
+  install --key` already reads. Why text with a header: it can never be mistaken for a
+  public key (raw 32 bytes are what `--key` accepts, so a raw secret passed there
+  would be treated as a public key), and a public key file is refused as a private
+  one; publisher commands read public keys only in the hex form for the same reason.
+  `key generate` takes 32 bytes from `slop_getrandom` (getrandom(2), the project's
+  only source; any error is fatal), creates `FILE` with `O_CREAT|O_EXCL|O_NOFOLLOW`
+  and mode 0600 from creation (`fchmod` to exactly 0600, never widened), then
+  `FILE.pub` (0644; refused before anything is written if it exists); it never
+  replaces a file; a failure after `FILE` was created removes that file. Seeds live
+  in a type that `slop_wipe`s itself when dropped; every buffer that held key-file
+  bytes is wiped; copies in registers or stack slots made by the compiler are outside
+  the program's control (stated, not claimed away). No key byte reaches an error,
+  `--json` or `--verbose` output (tested by searching every output of the host suite
+  for each private key in hex and raw).
+- **Key file paths (D-091 decision 5):** the path (relative to the working directory
+  or absolute, no `..`) is opened component by component without following symbolic
+  links under the `--key` rule of the local install (every directory owned by root
+  or the caller and not writable by group or others, except a root-owned sticky
+  directory such as /tmp). A private key read by a command must also be a
+  single-link regular file of exactly 97 bytes, owned by the caller, with no
+  permission bit for group or others (0600 or 0400). Refused as "inside a repository
+  or SPAM state directory", for reading and for `key generate`: any directory on the
+  key's path that contains `repository.json`, `metadata/root/1.json` or
+  `pending/plan.json` (a repository), or `.lock` together with `profiles`,
+  `repositories`, `store` or `cache` (a SPAM state directory), and for a command the
+  repository directory it writes (by device and inode). Not detectable: a directory
+  that becomes a repository later, a key copied into a repository afterwards, bind
+  mounts, and state or repositories that have none of these files yet.
+- **Trust when extending a repository (agent design):** every command except `create`
+  needs `--root-sha256`, the fingerprint clients use: root files are hashed from
+  version 1 up to it, the chain from it is walked with the client's own rules
+  (`repo_trust::next_root`), and `repository.json`, its snapshot and its targets are
+  verified under the newest root with the client's rules except expiry (an expired
+  repository must stay renewable). Why an anchor and not "whatever the directory
+  says": without one, someone who can write the directory could replace the whole
+  chain with roots that list the publisher's public keys next to their own, and the
+  publisher's next signature would cover their targets entries; with the anchor that
+  chain is refused. Nothing is signed on top of metadata that did not verify. A
+  versioned targets or snapshot file newer than the one `repository.json` references
+  (an interrupted, foreign or rolled-back release) is refused, so a version is never
+  reused. Limit: a `repository.json` replaced by an older, validly signed one with no
+  newer versioned files left behind cannot be told apart from the real one without
+  publisher-side state, which SPAM does not keep (clients still refuse it as a
+  rollback).
+- **Releases, thresholds and holders who sign separately (agent design):** each
+  command makes one *release*: the new files (root N+1, targets, snapshot, timestamp,
+  each the base version plus one; version 1 for `create`), closed under references
+  (new targets need a new snapshot, a new snapshot a new timestamp). Every file is
+  written through `repo_sign` (so the reader accepts it) and must meet its role's
+  threshold under the new root; a new root must also meet the old root's root
+  threshold (TUF). A rotated timestamp, snapshot or targets role's file needs only
+  its new threshold (the root role delegates those keys; owner answer of
+  2026-12-07, so a lost key can be replaced); its old keys may sign it too, and
+  when they do the transition is seamless (see "Lost keys" below).
+  A release whose thresholds are not all met is kept in `DIR/pending/` (`plan.json`
+  with exact fields `format`, `repository`, `base` (SHA-256 of the `repository.json`
+  it extends, null for `create`), `root` (the root version it extends), `roles`;
+  `base.json`, a copy of that `repository.json`; and the role files), and `spam repo
+  sign` run by other holders adds their signatures. A document is created by the run
+  that is given its expiry date (decision 3) and only once the file it references is
+  complete (the reference covers signatures); later runs only add signatures to
+  documents that are not complete, so a complete document never changes. Before
+  adding anything to a pending release, `sign` re-verifies it against the verified
+  base: the plan matches, every file has its role's next version and the repository
+  name, a root changes keys only as `rotate-key` does and the plan is exactly the
+  one its command makes (a key change of role R: `closure([root, R])`; review round
+  2), a targets file keeps every
+  base entry unchanged and adds only entries whose archive is in `packages/` and
+  passes `check_package`, a snapshot or timestamp references exactly the release's
+  complete files, and every file already carries a valid signature of a key of its
+  role (made by a holder). `create` needs the whole root threshold in its own run:
+  the root file's SHA-256 is the repository's fingerprint and would change with every
+  later signature. The fingerprint of an interrupted `create` is that of
+  `pending/root.json`.
+- **Write order and crash safety (agent design):** every file is written under a
+  temporary name, synced, renamed, and its directory synced. Order: archives
+  (`packages/<SHA-256>.slpkg`, content-addressed, never replaced, written before
+  anything references them); the pending release (a temporary directory renamed to
+  `pending`: the write-ahead record); new versioned targets then snapshot files;
+  `repository.json`; the new root file `metadata/root/N+1.json`; then `pending/` is
+  renamed to `.old-<hex>` and removed. Why this order: clients read file by file (over
+  HTTP later). Until `repository.json` is replaced nothing they read has changed; the
+  files it then references all exist and, being signed under the old and the new
+  keys, verify for a client that has not walked to the new root as well as for one
+  that has; the new root comes last because clients find it by existence alone. So
+  every intermediate state is the complete old or the complete new release. An
+  interrupted command leaves `pending/`; every command then refuses (`pending`) and
+  `spam repo sign DIR --root-sha256 HEX` finishes it, repeating the steps and skipping
+  files already in place with identical content (different content is refused).
+  Leftover temporary and retired files are removed by the next command. Checkpoints:
+  `archive-written` (per archive), `pending-written` (or `pending-signed` per
+  changed pending file), `targets-written`, `snapshot-written`, `timestamp-written`,
+  `root-written`, `pending-retired`, `pending-removed`.
+- **Locking:** `DIR/.lock` (0644) with `flock(LOCK_EX|LOCK_NB)` for the whole command;
+  a second publisher command fails `busy`. The kernel drops the lock when the process
+  ends, also on SIGKILL, so the file is never a stale lock. Clients take no lock.
+- **Modes:** repository directories 0755, files 0644 (readable by a web server and
+  other users), set explicitly whatever the umask; key files 0600, public key files
+  0644. The repository directory needs no particular owner (trust is in signatures);
+  it may be writable by others, which can only make commands refuse.
+- **Packages:** `publish` reads each archive (bounded, no-follow final component,
+  single link), verifies it with the existing package reader against the given
+  `--publisher-key`s (1–8), and derives its targets entry from the verified archive
+  (`repository::describe`): name, version, description, architectures and
+  dependency arrays come from the archive, length and SHA-256 from its bytes, the url
+  is `packages/<SHA-256>.slpkg`, and the entry lists only the one publisher key that
+  signed it. Several archives may be published in one release (at most 64).
+- **Tests:** unit cases (dates, both key formats, plans, command lines, key changes,
+  clashes, key files on disk including every refusal, flows checked by the client
+  workflow, thresholds met separately, hostile directories), five fuzz families
+  (dates, key files, plans and publisher command lines at the full count; COUNT/4
+  publisher operations in sequences with an injected failure at a random checkpoint,
+  after which a persistent client must accept the old or the new release and `sign`
+  must finish or refuse), the host suite `spam-publish-test.py` through the real
+  binary (inside `spam-core`), the QEMU suite `run-test-spam-publish`, and eleven
+  single-change mutants (STATUS.md).
+- **The owners' answers to the thirteen questions (received 2026-12-07, relayed by
+  the project member who forwards the owners' decisions):** kept as built: `create`
+  writes only into a new or empty directory (1); one key in several roles is
+  refused, every role needs its own key (2); publishing a name and version the
+  repository already has is refused, even with identical bytes (3); `publish` signs
+  snapshot and timestamp in the same run when given their keys and dates, otherwise
+  the release waits for `repo sign` (5); `rotate-key` replaces exactly one key and
+  cannot change thresholds (6); revoking a key means rotating away from it (7);
+  `key generate` never overwrites (9); private keys only from files (10); an expiry
+  date must be in the future (11); each version is the previous plus one (12);
+  giving up a half-signed release only by deleting `pending` by hand (13). Changed:
+  **removing a package from a repository gets a command** (4): decided, its meaning
+  still to be decided by the owners, not built in this PR; **replacing a role's key
+  when the old key is lost is allowed when the root keys sign the change, as in
+  TUF; clients that update follow the new root** (8): built in review round 2.
+  Each kept answer is pinned by a named test (STATUS.md, TESTING.md).
+  A client offline across several root rotations is not an open question: it walks
+  every root in turn (D-091), since root files are never removed; tested.
+- **Review round 2 (PR #126, 2026-12-07; an independent reviewer and the
+  maintainer; agent design within the answers above):**
+  1. *The commit step trusted stored pending state (R1, P1; the maintainer's P2).*
+     Someone who can write the directory, with no key, could reduce a pending key
+     rotation's plan to `["root"]` and delete its other files; the next holder's
+     `repo sign` committed root N+1 alone, the old role file no longer verified, and
+     every command and every new client refused the repository from then on. A
+     pending release could also expire while waiting and be committed anyway. Two
+     independent guards now hold: (a) structural: a pending root that changes the
+     keys of role R is accepted only in the plan `closure([root, R])` that
+     `rotate-key` makes; a root with unchanged keys only in a closed plan
+     containing root (a renewal); (b) final: before anything of a complete release
+     is written or put in place (a fresh command's archives and pending files, or a
+     pending release's commit), the repository as it will be is read with the
+     client's own `repo_trust::update` at the current time by a client that
+     trusted the base release (bootstrapped at the base root and updated over the
+     base as it was when issued; it walks to the new root, applies recovery and
+     every rollback rule, including #109's parent-reference rule) and by a fresh
+     client added with the publisher's fingerprint (for `create`, its own root).
+     Both must accept it and get usable, unexpired targets; otherwise the command
+     refuses and changes nothing. Together with the plan's base binding (a plan
+     replayed from another release, or files swapped in from one, do not match the
+     base), the version, reference, kept-entry and signer checks, no content of the
+     pending area can make a command put in place anything but a complete release
+     the reader accepts and that the holders' own invocations made; the other
+     outcome is a refusal, or a release that keeps waiting (a deleted document is
+     simply still to be created). An expired role is reported as code `expired`,
+     naming the role and date; a pending document cannot be re-dated, so the way
+     out is the owners' answer 13 (remove `pending/` and run the command again); a
+     role the release does not renew must be given a date too.
+  2. *A failed key file write left the file (R2).* Every failure after the
+     exclusive open (permissions, a short write, no space, a failed sync, close)
+     now removes the file the call created, by name in the same directory
+     descriptor, so a retry works and no partial key stays on disk. The other files
+     the publisher writes are temporary names renamed into place only after a full
+     write; leftovers are removed by the next command.
+  3. *Seeds in freed heap blocks (R3).* `keyfile::Seeds` holds the signing seeds of
+     one command in a vector whose capacity (64, the command-line maximum) is fixed
+     before the first seed is read; `push` refuses instead of growing, so no
+     reallocation ever copies a seed and frees the old block unwiped. Audit of
+     every buffer that holds key material: `Seeds` (the seeds of a command: fixed
+     capacity, each `Seed` wipes itself on drop); `Seed` (32 bytes inline, wiped on
+     drop; moves are stack copies, outside the program's control, as stated);
+     `read_private`'s buffer (98-byte stack array, wiped on every path);
+     `generate`'s file image (97-byte stack array, wiped after the write);
+     `Seed::random` (fills the `Seed` in place); signatures in progress are public
+     data (`repo_sign` passes a reference to the seed to C, whose internal buffers
+     slopcrypto wipes, #79). No `Vec`, `String` or other growable container holds
+     seed or key-file bytes.
+  4. *Lost keys (owner answer 8).* `rotate-key --role R` for timestamp, snapshot or
+     targets needs the root threshold (old and new root keys, TUF) and the new
+     role key; the old key's signature is optional. With it the rotation is
+     seamless as before. Without it, a client that updates in the moment between
+     the new `repository.json` and the new root file (or after an interruption
+     there, until `repo sign` finishes it) gets a signature error for that role and
+     succeeds on its next update: no write order avoids that, since files signed
+     only by the new key need the new root and the old root's clients must not
+     accept them. A lost root key is replaced only under the threshold of the
+     remaining current root keys; a root of threshold 1 whose key is lost cannot be
+     recovered (TUF; nothing new is granted).
+  5. *Tests that killed surviving mutants:* each of the six group and other mode
+     bits on a private key file; `repository.json` replaced under a pending release.
+- **Questions for the owners (review round 2), answered:** 1–3 (a), as built
+  (the owners' answers 149.a, 150.a and 151.a, relayed by the project member who forwards the owners' decisions, 2026-12-11):
+  1. Lost-key rotation: (a) implicit: the old key signs when given, otherwise it is
+     not needed (implemented); (b) the old key's absence must be confirmed with an
+     explicit option, so that a mistyped key path cannot silently give up the
+     seamless transition.
+  2. A pending release whose stored document expired: (a) given up by removing
+     `pending/` and run again (implemented, from answer 13); (b) a way to re-date
+     it, which means collecting every signature again.
+  3. Recovering a repository damaged before this fix (root N+1 committed alone
+     after a plan edit): today no command recovers it (every command first
+     verifies the current metadata, which no longer verifies); (a) leave it
+     (re-create the repository and hand out a new fingerprint; implemented); (b) a
+     recovery command that accepts targets, snapshot and timestamp verified under
+     the previous root when they fail under the newest, and re-signs them with the
+     root and new role keys.
+- **Review round 4 (PR #126, 2026-12-11; the maintainer's P2 and P3):**
+  1. *Expiry after publication started (P2).* A lost-key rotation writes its
+     `repository.json` before its root; stopped there (error or kill) and then
+     expired, the resumed `repo sign` advised removing `pending/`, though the live
+     `repository.json` already needed the unpublished root. A pending release is now
+     *published* when clients can read part of it: `repository.json` is its new
+     timestamp or its new root file is in place (checkpoints `timestamp-written` and
+     `root-written`; unreferenced versioned files from `targets-written` or
+     `snapshot-written` are not read by clients). If the readers refuse a published
+     release only because it expired, and accept it at the time its newest document
+     was created (the largest `issued` of the release's and the base's documents;
+     later signatures do not move it), its files are put in place unchanged,
+     `pending/` is retired and the command fails `expired`, naming every expired
+     role and the `repo sign … --expires ROLE=DATE …` that renews them: the expired
+     roles and every role that references one (`closure`), with each role's
+     threshold and public keys under the root now in place. An untouched release is
+     still given up (answer 13); its message also names the versioned targets and
+     snapshot files it already wrote (stopped after `targets-written` or
+     `snapshot-written`), which must be removed with `pending/`, since every later
+     command refuses an unreferenced newer versioned file.
+     Anyone who can write the directory could already complete such a release by
+     copying its signed files, so this grants nothing new. The owners chose this
+     (answer 194.a, question 4 below).
+  2. *Exhausted versions (P3).* Next versions are checked increments; a release that
+     must advance a role at version 2^64−1 fails `invalid` naming the role, before
+     anything is signed or written; roles it does not advance may be exhausted (a
+     timestamp renewal works with targets at the largest version).
+- **Question for the owners (review round 4), answered:** 4 (a), as built (the
+  owners' answer 194.a, relayed by the project member who forwards the owners' decisions, 2026-12-11):
+  4. An expired release whose publication had started: (a) put its signed files in
+     place as they are, fail `expired` and ask for a renewal (implemented;
+     recommended: it never discards signed recovery state and never writes anything
+     unsigned). A consequence of (a): the command ends in the `expired` error, so no
+     report is printed (no `removed` leftovers, no new `root_sha256`/`root_version`;
+     the message gives the original fingerprint, which is enough to continue).
+     (b) keep it pending and refuse until a new option confirms finishing it; (c)
+     also renew in the same run when the dates and keys are given.
+- **Still the agent's choice, awaiting the owners (review round 4):** when an
+  untouched release is given up, the versioned files it wrote are removed by hand
+  as the message says (implemented, recommended: consistent with answer 13, giving
+  up stays manual); the alternative is that SPAM removes them itself, which would
+  be a give-up command the owners have not asked for.
