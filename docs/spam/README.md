@@ -27,7 +27,9 @@ system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
 #9 part 3 (D-116) adds the publisher commands `repo create|publish|sign|rotate-key` and
 `spam key generate`. #10 adds the HTTP/1.1 download library (part 1, D-092) and
 HTTP repositories in the commands with mirrors and download progress (part 2,
-D-118). HTTPS (#13), recipes (#11) and the rest remain. See
+D-118). #12 part 4 (D-132) adds the configuration files and `spam config` with the
+per-attempt download limits as the only settings. HTTPS (#13), recipes (#11) and the
+rest remain. See
 STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
@@ -1637,8 +1639,9 @@ each root version is its own file (answered: 169.a, 188.a; the SHA-256 computed
 after the last byte is not counted: 191.a). A name lookup is cut short at the
 earliest limit of the files still downloading (answered: 192.b). A server that
 drips data, accepts and never answers, or sends forever is cut by these and by the
-file's size bound. No option yet: the owners want the per-attempt limits to become
-user settings (174.b), but the mechanism is not decided, so that is not built.
+file's size bound. The three per-attempt limits are settings (174.b): see
+"Configuration files" (D-132); the per-file limit follows them through the formula
+above (a question for the owners).
 
 **No network when none is needed.** `repo list`, `search`, `info` and `check` read
 only local state; an `install` whose archives are all cached contacts no server;
@@ -1689,6 +1692,88 @@ URLs and mirrors), `make spam-http-run` (the download library),
 `make spam-http-repo-run` (the real `spam` against misbehaving loopback servers,
 including `spam-http-repo-servers.py`) and `run-test-spam-http` (criterion 7 in
 QEMU); see TESTING.md.
+
+### Configuration files (Stage 8 #12 part 4, D-132)
+
+Owners' answers: item 12's answer 12 (the two files, `spam config` and `spam config
+set KEY VALUE`) and 174.b (the per-attempt download limits are settings). Every
+other rule here is the agent's choice, awaiting the owners (D-132's list).
+
+```sh
+spam config                                         # the settings in effect, and where each comes from
+spam config --json
+spam config set download.idle_timeout_ms 5000       # the user file (root: --user)
+spam config set --system download.connect_timeout_ms 30000   # the system file, as root
+```
+
+**Files.** `/etc/spam/config.toml` (system) and `~/.config/spam/config.toml` (user),
+in the TOML subset below. A user-scope command reads the system file, then the user
+file, which wins for every key it sets; a system-scope command reads the system file
+only; with `--root DIR` no file is read (every setting has its default). A missing
+file or directory sets nothing. The only settings:
+
+| Key | Default | Limits, per attempt on one server |
+|---|---|---|
+| `download.connect_timeout_ms` | 15000 | name lookup and connect |
+| `download.idle_timeout_ms` | 30000 | time without any byte sent or received |
+| `download.attempt_timeout_ms` | 3600000 | the whole attempt |
+
+```toml
+# /etc/spam/config.toml or ~/.config/spam/config.toml
+[download]
+idle_timeout_ms = 5000   # any TOML integer of the subset: 5_000 works too
+```
+
+Values are whole milliseconds from 1 to 86400000 (24 hours). The per-file limit over
+all servers ("Time limits" in "HTTP repositories") is derived from them, so it
+changes with them.
+
+**Which commands use them.** `repo add`, `repo update`, `update` and `install NAME`
+read the files before they open or lock anything and use the values they set;
+`spam config` shows them. No other command reads the files.
+
+**A file that cannot be used** refuses those four commands (error `invalid`, exit 1,
+also when only local repositories are involved) with `FILE:LINE` and the reason, or
+`FILE` and the reason: a syntax error (`FILE:LINE:COLUMN`), an unknown table or key,
+a value that is not an integer or is outside 1 to 86400000, a file or directory not
+owned by root (system file) or the caller (user file) or writable by group or others,
+a symbolic link anywhere in the path, a file that is not a single-link regular file
+or is larger than 64 KiB. Other commands are not affected. `spam config` still shows
+its report (the file's status `invalid` with the reason) and then exits 1 with the
+same error.
+
+**`spam config`** prints one line per setting (`download.idle_timeout_ms = 5000 (user
+file /home/u/.config/spam/config.toml; …)` or `(default; …)`) and one per file read
+(`missing`, `read`, `cannot be used: …`); with `--json`: `ok`, `files` (`path`,
+`source` `system`/`user`, `status` `missing`/`read`/`invalid`, `error`), `settings`
+(`key`, `value`, `source` `default`/`system`/`user`, `default`) and `scope`. It is a
+read-only query: an ordinary user may run `spam config --system`.
+
+**`spam config set KEY VALUE`** changes the file of the scope (`--user`, or `--system`
+as root; an ordinary user's `--system` is error `permission`). KEY is one of the three
+names; VALUE is digits only (no sign, leading zero, `_` or unit); anything else is a
+usage error (exit 2), as are `--root`, `--profile` and `--dry-run`. It creates missing
+`~/.config` and `~/.config/spam` with mode 0700 (a missing `/etc/spam` 0755; `$HOME`
+and `/etc` must exist), and writes the file with the scope's mode (user 0600, system
+0644) through a synced temporary file and a rename, under a lock on the directory
+(another `config set` at the same time is `busy`). It changes only a file it can
+rewrite faithfully: it replaces the value on the key's line (`KEY = V` under a bare
+`[download]` header, or `download.KEY = V`), inserts a missing key right after
+`[download]`, or appends a `[download]` table; every other byte stays, and the result
+must read back as the old settings with that one value changed. A file in another
+spelling (an inline table, quoted keys or headers) or an invalid file is refused and
+left unchanged ("edit the file by hand"). The same value again writes nothing
+(`changed: false`). A temporary file a killed `set` left (`.tmp-<32 hex>`) is removed
+by the next `set`. Output: `download.idle_timeout_ms = 5000 in PATH (was 30000)`;
+with `--json`: `ok`, `changed`, `file`, `key`, `value`, `previous` (the file's value
+before, or null), `removed`, `scope`. Checkpoints (test program): `locked`,
+`config-written`, `committed`, `commit-synced`; a failure after the rename is
+`commit-uncertain`.
+
+Tests: `spam-unit` (`config-cases`), `spam-fuzz` (configuration files and `config`
+command lines against a model), `make spam-config-run` and `configured_limits()` in
+`make spam-http-repo-run`; see TESTING.md. Host suites never touch `/etc/spam`: the
+test program `spam-fault` reads `SPAM_TEST_SYSTEM_CONFIG` in its place.
 
 ### Package format version 1 (Stage 8 #4, D-096)
 

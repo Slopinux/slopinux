@@ -2041,7 +2041,9 @@ decision file; the rules and the index of all decisions are in
       (connect, silence, total) are to become settings the user can change. The
       mechanism is not decided (configuration files are Stage 8 item 12, not
       started), so this is **not built**: the limits stay fixed until the owners
-      choose the mechanism (STATUS.md lists it as unfinished).
+      choose the mechanism (STATUS.md lists it as unfinished). Built since by D-132
+      (Stage 8 #12 part 4, `stage8-12d-config`): the three limits are settings in
+      the configuration files of item 12's answer 12.
 - **Choices (agent engineering within the decisions; reference in docs/spam/README.md "HTTP
   repositories"):**
   - **One selection point.** `repo_transport.rs` alone turns a stored URL into a
@@ -2348,7 +2350,166 @@ decision file; the rules and the index of all decisions are in
      ("Time limits").
 - **Still open:** the progress display (question 9 of the earlier list, not in
   batch 7): (a) as built; (b) one updating line per download once the shell's
-  terminal handling can move the cursor between lines. And the mechanism for 174.b
-  (decision 19).
+  terminal handling can move the cursor between lines. The mechanism for 174.b
+  (decision 19) is D-132.
 - **Evidence:** STATUS.md (Stage 8 #10 part 2) and TESTING.md list the suites, their
   numbers and the mutants.
+
+## D-132 — Configuration files and `spam config`: the per-attempt download limits as settings
+
+- **Date:** 2026-12-12. **Status:** implemented on `stage8-12d-config` (Stage 8 #12
+  part 4), stacked on `stage8-10b-http-repos` (PR #129, D-118), whose limits it makes
+  settable. Two owners' answers are built (below); every gap they leave is built with
+  the most conservative reading and marked "the agent's choice, awaiting the owners"
+  (list at the end). Validation is recorded in STATUS.md.
+- **Problem:** SPAM had no configuration files. Item 12 asks for them, and the owners
+  want the three per-attempt download limits of D-118 (connect, silence, total) to be
+  settings the user can change (174.b); D-118 decision 19 left that unbuilt until the
+  mechanism existed.
+- **Owners' answers** (relayed by the project member who forwards the owners'
+  decisions):
+  1. **Item 12, answer 12 (2026-12-06):** "Configuration: `/etc/spam/config.toml`
+     (system) and `~/.config/spam/config.toml` (user); `spam config` shows the
+     effective settings, `spam config set KEY VALUE` changes them."
+  2. **Question 174, answer (b) (2026-12-11):** the time limits for a single attempt
+     (connecting, silence, total) are "settings the user can change" (the
+     alternative was fixed values).
+- **What is built** (reference: docs/spam/README.md "Configuration files"):
+  `spam/src/config.rs` (the table of settings, the pure parser and validator, which
+  files a command reads, reading with the trust checks, `apply`, the faithful
+  rewrite and `set`), `toml::parse_located` (the line of every statement, so a value
+  the validator refuses is named by `FILE:LINE`), `spam config` and `spam config set
+  KEY VALUE` in `cli.rs`. The settings are exactly three, in one table:
+
+  ```toml
+  [download]
+  connect_timeout_ms = 15000    # name lookup and connect, per attempt
+  idle_timeout_ms = 30000       # without any byte sent or received, per attempt
+  attempt_timeout_ms = 3600000  # one whole attempt on one server
+  ```
+
+  Every command that may download (`repo add`, `repo update`, `update`, `install
+  NAME`) reads the files first, before it opens or locks anything, and puts each
+  configured value in place through `repo_http::set_limits` (the only setter, D-118);
+  a key no file sets keeps its default. Nothing else changed in the download path:
+  `repo_http::limits()` feeds `options()`, `job_limit_ms`, `download_all` and
+  `over_servers` as before (verified in the code). Each value is 1 ms to 24 h, the
+  library's own bounds (`http::MAX_LIMIT_MS`, `Limits::validate`).
+- **The derived per-file limit (question for the owners).** D-118's per-file limit
+  over all servers is derived from these values (`job_limit_ms`: attempt + (servers
+  − 1) × (connect + idle)), so changing them changes it, although answer 169.a says
+  the per-file limit has no option. Built as it is: the derivation is unchanged, so
+  a user who raises the attempt limit also raises the per-file limit (the
+  derivation exists so that a healthy server at the slowest speed the per-attempt
+  limits accept is never cut). At the bounds this is large: 24 h for every value
+  and 8 mirrors give 24 h + 8 × 48 h = 17 days for one file. Question 1 below.
+- **Engineering choices (agent, within the answers):**
+  - A test-only hook, like `SPAM_TEST_HTTP_LIMITS`: `spam-fault` reads
+    `SPAM_TEST_SYSTEM_CONFIG=PATH` and uses PATH, owned by the caller, in place of
+    `/etc/spam/config.toml` (`config::set_system_file`); `spam` itself never reads
+    the variable. Host suites never read or write `/etc/spam` (the config suite
+    compares it before and after) and run the real `spam` only with `--root`.
+  - `apply` changes only the limits a file sets, so a test program's own limits
+    stay when no file sets a key, and the file wins when one does.
+  - Errors reuse existing codes: `invalid` (a file that cannot be used, a file `set`
+    cannot change), `busy`, `commit-uncertain`, `permission`, `usage`.
+  - Checkpoints of `config set`: `locked`, `config-written` (the temporary file is
+    synced), `committed` (renamed), `commit-synced`. The rename is the commit
+    point; a failure after it is `commit-uncertain` naming the file.
+- **The agent's choices, awaiting the owners** (each the most conservative reading:
+  refuse more, show more, add the fewest new concepts; each phrased as a question
+  with options, (a) as built):
+  1. The per-file limit derived from the settings (above). (a) The per-file limit
+     follows the settings through D-118's formula; (b) it stays fixed at the value
+     the defaults give (3,600 s + 45 s per further server) whatever the settings;
+     (c) it is the larger of the two.
+  2. Key names and table. (a) `[download]` with `connect_timeout_ms`,
+     `idle_timeout_ms`, `attempt_timeout_ms` (full names `download.…` on the command
+     line); (b) other names (please give them).
+  3. Value syntax and unit. (a) Whole milliseconds, 1 to 86,400,000, no unit; on the
+     command line digits only (no sign, leading zero, `_` or unit), in the file any
+     TOML integer of the subset (`+5`, `5_000`); (b) whole seconds; (c) values with
+     a unit (`15s`, `1h`).
+  4. Precedence. (a) For a user-scope command the user file wins over the system
+     file for every key it sets; (b) the system file wins (administrator's limits);
+     (c) the system file may lock individual keys.
+  5. Which files a command reads. (a) A user-scope command reads the system file,
+     then the user file; a system-scope command reads the system file only (root's
+     own `~/.config/spam/config.toml` is not read for `--system`, and an ordinary
+     user's `spam config --system` shows the system file only); (b) a system-scope
+     command also reads the caller's user file; (c) a user-scope command reads only
+     the user file.
+  6. `--root DIR`. (a) No configuration file is read (an independent state is never
+     configured from the host's files, as it never touches `~/.local/bin`, D-093
+     answers M and f): every setting has its default, `spam config --root DIR`
+     shows that, and `spam config set … --root DIR` is a usage error; (b) `--root`
+     reads the same two files as without it; (c) configuration files inside DIR.
+  7. A file that cannot be used (syntax, unknown key, wrong type, value out of
+     range, unsafe owner or mode, a link, too large). (a) Every command that may
+     download (`repo add`, `repo update`, `update`, `install NAME`) refuses to run,
+     error `invalid` naming `FILE:LINE` (or `FILE` and the reason), before it opens
+     anything, also when it would only use local repositories; other commands are
+     not affected; `spam config` prints its report with the file's status
+     `invalid` and the reason, then the same error, exit 1; (b) only commands that
+     actually contact an HTTP server refuse; (c) the file is ignored with a warning.
+  8. When a file is trusted. (a) The file and its directory belong to root (system)
+     or the caller (user) and are not writable by group or others; the file is a
+     single-link regular file of at most 64 KiB; no component of the path is a
+     symbolic link (every directory on the path also passes SPAM's state-path rule:
+     owned by root or the caller, not writable by group or others unless root-owned
+     and sticky); a user file readable by others (0644, as editors create it) is
+     accepted; a missing file or directory sets nothing; (b) the user file must
+     also be private (0600); (c) another size limit.
+  9. What `spam config set` does to the file. (a) It changes only a file it can
+     rewrite faithfully: the value's text on the key's line (`KEY = V` under a bare
+     `[download]` header, or `download.KEY = V` at the top) is replaced, a missing
+     key is inserted right after the `[download]` header, a file without the table
+     gets `[download]` appended; every other byte (comments, order, spacing, line
+     endings) stays, and the result must parse to exactly the old settings with
+     that one value changed. Other spellings (an inline table, quoted keys or
+     headers, a dotted table when the key is missing) are refused ("edit the file by
+     hand"), and so is an invalid file (`FILE:LINE`, "correct it by hand first"),
+     left unchanged; (b) rewrite the whole file in a normal form (comments lost);
+     (c) append a new line even when the key exists elsewhere.
+  10. Modes and directories. (a) The written file gets the scope's file mode (user
+      0600, system 0644) also when it had another one; missing `~/.config` and
+      `~/.config/spam` are created 0700, a missing `/etc/spam` 0755 (`/etc` must
+      exist; `$HOME` must exist); (b) keep an existing file's mode; (c) create no
+      directories.
+  11. Who may write the system file. (a) Root only: `spam config set --system` is a
+      change of the system scope, refused for an ordinary user with `permission`
+      (exit 1) like every other system change; `spam config --system` is a
+      read-only query anyone may run; (b) something else.
+  12. Two `spam config set` at once. (a) One at a time per directory: a
+      non-blocking lock on the configuration directory itself (no lock file); the
+      second gets `busy`; a temporary file a killed `set` left (`.tmp-<32 hex>`) is
+      removed by the next `set` (plain single-link files of the owner only) and
+      reported in its output; (b) wait for the other.
+  13. A value equal to the one the file already has. (a) Nothing is written
+      (`changed: false`); (b) the file is written anyway.
+  14. The other file. (a) `spam config set` reads and changes only its own file: a
+      broken system file does not refuse a user's `set`; (b) `set` refuses while
+      any file the scope reads is broken.
+  15. Output. (a) `spam config`: one line per setting (`KEY = VALUE (default; …)`,
+      `(user file PATH; …)`) and one per file read (`missing`, `read`, `cannot be
+      used: …`); `--json`: `ok`, `files` (`path`, `source`, `status`, `error`),
+      `settings` (`key`, `value`, `source`, `default`), `scope`. `spam config set`:
+      `KEY = VALUE in PATH (was …)`; `--json`: `ok`, `changed`, `file`, `key`,
+      `value`, `previous`, `removed`, `scope`; (b) other fields.
+  16. Not built (not needed for the three settings): `spam config unset KEY` and
+      `get KEY`, environment-variable overrides, includes, per-repository settings,
+      any other setting. A key can be returned to its default by setting the
+      default value or by editing the file. (a) Leave them out; (b) add `spam
+      config unset KEY`.
+- **Regression coverage:** `spam-unit` (`config-cases.rs`: statement lines, the
+  parser with every refusal and its line, command-line values, precedence, which
+  files are read, the rewrite, files on disk, `set` with an injected failure at
+  each checkpoint, the lock and refusals, `apply`), `spam-fuzz` (`config-fuzz.rs`:
+  generated files against a model, mutated bytes, the rewrite's completeness and
+  comment preservation, command lines), `make spam-config-run` (the commands,
+  files that cannot be used, error and SIGKILL at every checkpoint, two `set` at
+  once), and `configured_limits()` in `spam-http-repo-servers.py` (a slow server
+  refused under a small configured limit and accepted under a larger one, for the
+  idle and the attempt limit, `repo add`, `update` and `install`). Mutants tried
+  locally: the last instead of the first problem reported, and no rewrite of a
+  dotted key: each is caught by the fuzz family and the unit cases.
