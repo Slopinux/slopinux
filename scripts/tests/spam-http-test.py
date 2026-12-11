@@ -89,7 +89,8 @@ def known(n):
 
 def run(jobs, concurrency=1, connect=2000, idle=1000, total=10000, hosts=None, resolv=None,
         dns_port=None, write_only=False, sink=None, what="", stop=False, job_limit=None, repo_batch=False):
-    """jobs: (file name, SPEC, resume, [urls][, copies]); an int SPEC is `max:N`.
+    """jobs: (file name, SPEC, resume, [urls][, copies[, dup-of[, limit]]]); an int SPEC is
+    `max:N`; limit is the job's own overall limit in ms or "none".
     Checks the exit status and that no descriptor is left open; a hang is a failure."""
     args = [str(BIN), "--concurrency", str(concurrency), "--connect", str(connect),
             "--idle", str(idle), "--total", str(total)]
@@ -111,8 +112,10 @@ def run(jobs, concurrency=1, connect=2000, idle=1000, total=10000, hosts=None, r
         args += ["--job", path, spec, "1" if resume else "0", str(len(urls)), *urls]
         if len(job) > 4 and job[4] is not None:
             args += ["--copies", str(job[4])]
-        if len(job) > 5:
+        if len(job) > 5 and job[5] is not None:
             args += ["--dup-of", str(job[5])]
+        if len(job) > 6:
+            args += ["--limit", str(job[6])]
     start = time.monotonic()
     try:
         result = subprocess.run(args, capture_output=True, timeout=60, cwd=SCRATCH)
@@ -658,6 +661,21 @@ def deadline_cases(fx, m1, p1):
     check(f"bytes in time: the file completes (at {r.finished_at(0)} s, deadline 3 s)",
           r.ok(0) and content("late-a") == body(6), (r.results, r.finished_at(0)))
     check("bytes in time: the lookup ends at its job's deadline", r.failure(2) == "0:job-timeout", r.results)
+    # Past the deadline one read, and only one: job 0 (deadline 3 s) drips until
+    # 4 s; job 3 starts when job 2 ends (about 1.2 s) and its redirect lookup
+    # blocks the loop until about 3.2 s; job 1's redirect (sent at 2.5 s) then
+    # blocks it until about 5.2 s. Job 0's
+    # read after its deadline does not finish the file, so the file ends there and
+    # does not wait for job 1's lookup. Jobs 1 and 2 have no overall limit.
+    late = f"{m1}/late-redirect-host/silent.test/10"
+    r = run([("once-a", 1 << 20, False, [f"{m1}/drip/20"], None, None, 3000),
+             ("once-b", 1 << 20, False, [late], None, None, "none"),
+             ("once-c", 1 << 20, False, [f"{m1}/drip/7"]),
+             ("once-d", 1 << 20, False, [f"{m1}/redirect-host/silent.test/10"], None, None, "none")],
+            concurrency=3, connect=2000, idle=3000, total=10000, what="one read past the deadline", **dns)
+    check("one read past the deadline: ends with job-timeout", r.failure(0) == "0:job-timeout", r.results)
+    check(f"one read past the deadline: ends after that read (at {r.finished_at(0)} s, deadline 3 s)",
+          r.finished_at(0) is not None and r.finished_at(0) < 3.6, (r.results, r.finished_at(0)))
     # The deadline wakes the loop by itself: a silent server, an idle limit far
     # beyond the job's limit, nothing else running.
     r = run([("quiet", 1 << 20, False, [stall])], connect=2000, idle=5000, total=10000, job_limit=1500,

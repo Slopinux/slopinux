@@ -5,13 +5,15 @@
 //! Usage: spam-http-test [--concurrency N] [--connect MS] [--idle MS] [--total MS]
 //!        [--hosts FILE] [--resolv FILE] [--dns-port N] [--write-only]
 //!        [--stop-after-failure] [--job-limit MS] [--repo-batch]
-//!        --job FILE SPEC RESUME(0|1) COUNT URL... [--copies N] [--dup-of K] [--job ...]
+//!        --job FILE SPEC RESUME(0|1) COUNT URL... [--copies N] [--dup-of K] [--limit MS|none]
+//!        [--job ...]
 //!
 //! SPEC is `max:N` (Content::Bounded) or `sha256:HEX:SIZE` (Content::Known). Sinks are
 //! opened read-write (`--write-only`: write-only). `--copies N` makes the preceding
 //! job appear N times in total, sharing its sink (for the argument bounds).
 //! `--dup-of K` gives the preceding job a duplicate of job K's descriptor (its FILE is
-//! then ignored), for the shared-output-file check.
+//! then ignored), for the shared-output-file check. `--limit` gives the preceding
+//! job its own overall limit instead of `--job-limit` (`none`: no overall limit).
 //!
 //! `--repo-batch` downloads the jobs with `spam::repo_http::download_all` instead,
 //! as SPAM downloads a batch of archives: the given limits become that module's
@@ -110,6 +112,8 @@ struct Spec {
     urls: Vec<Url>,
     copies: usize,
     dup_of: Option<usize>,
+    /// `--limit`: `Some(None)` for `none`; `None`: `--job-limit` applies.
+    limit: Option<Option<u64>>,
 }
 
 /// `F_DUPFD_CLOEXEC` (fcntl.h).
@@ -179,6 +183,11 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<Parsed, String> {
                 let n = number(args.next()).ok_or_else(bad)? as usize;
                 specs.last_mut().ok_or_else(bad)?.copies = n;
             }
+            b"--limit" => {
+                let value = args.next();
+                let limit = if value == Some(b"none".as_slice()) { None } else { Some(number(value).ok_or_else(bad)?) };
+                specs.last_mut().ok_or_else(bad)?.limit = Some(limit);
+            }
             b"--dup-of" => {
                 let k = number(args.next()).ok_or_else(bad)? as usize;
                 specs.last_mut().ok_or_else(bad)?.dup_of = Some(k);
@@ -193,7 +202,7 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<Parsed, String> {
                     let url = text(args.next()).ok_or_else(bad)?;
                     urls.push(Url::parse(url).map_err(|e| format!("{}: {}", url, e))?);
                 }
-                specs.push(Spec { path, content, resume, urls, copies: 1, dup_of: None });
+                specs.push(Spec { path, content, resume, urls, copies: 1, dup_of: None, limit: None });
             }
             _ => return Err(bad()),
         }
@@ -281,7 +290,8 @@ fn main_http(args: sloplibc::args::Args) -> i32 {
         sinks.push(fd);
         for _ in 0..spec.copies.max(1) {
             let urls = spec.urls.clone();
-            jobs.push(Job { urls, sink: fd, content: spec.content, resume: spec.resume, limit_ms: job_limit });
+            let limit_ms = spec.limit.unwrap_or(job_limit);
+            jobs.push(Job { urls, sink: fd, content: spec.content, resume: spec.resume, limit_ms });
         }
     }
     let outcome = download::run(&jobs, &options, &mut observer);
