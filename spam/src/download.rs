@@ -15,7 +15,8 @@
 //! caller's job.
 //!
 //! Name resolution (`slop_resolve`) blocks the loop while it runs, bounded by the
-//! connect limit; numeric addresses and /etc/hosts names do not wait.
+//! connect limit and the job's deadline; numeric addresses and /etc/hosts names do
+//! not wait.
 
 use alloc::ffi::CString;
 use alloc::vec;
@@ -314,6 +315,7 @@ impl Runner<'_, '_> {
                     written,
                     max_size: spec.content.max_size(),
                     expect: spec.content.sha256(),
+                    deadline: self.job_deadlines[job],
                 };
                 Transfer::start(fetch, self.limits, &mut self.resolver, now)
             });
@@ -333,11 +335,6 @@ impl Runner<'_, '_> {
         }
         self.finish(job, Err(Failure { attempts }));
         None
-    }
-
-    /// The earlier of an attempt's own deadline and its job's.
-    fn deadline(&self, a: &Active) -> u64 {
-        self.job_deadlines[a.job].map_or(a.transfer.deadline(), |d| d.min(a.transfer.deadline()))
     }
 
     fn finish(&mut self, job: usize, outcome: Outcome) {
@@ -455,7 +452,7 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
         let mut fds: Vec<Pollfd> = Vec::with_capacity(active.len());
         let mut wait = MAX_POLL_MS;
         for a in &active {
-            wait = wait.min(runner.deadline(a).saturating_sub(now));
+            wait = wait.min(a.transfer.deadline().saturating_sub(now));
             let (fd, events) = a.transfer.interest().unwrap_or((-1, 0));
             fds.push(Pollfd { fd, events, revents: 0 });
         }
@@ -476,14 +473,16 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
             // A step of an earlier transfer may have blocked (a lookup, hashing a
             // finished file), so the clock is read for each one.
             let now = net::now_ms().map_err(Error::Local)?;
-            // Ready descriptors first, so data that arrived in time is not lost to a
-            // deadline that passed while the loop was busy.
-            let step = if a.revents != 0 {
+            // The job's deadline first: a socket that is always readable must not
+            // keep a job past it (D-118, PR #129 review). Then ready descriptors,
+            // so data that arrived in time is not lost to an attempt's own limit
+            // that passed while the loop was busy.
+            let step = if runner.job_deadlines[a.job].is_some_and(|d| now >= d) {
+                Err(Error::JobTimeout)
+            } else if a.revents != 0 {
                 let revents = a.revents;
                 a.revents = 0;
                 a.transfer.on_ready(revents, now, &mut buffer, &mut runner.resolver)
-            } else if runner.job_deadlines[a.job].is_some_and(|d| now >= d) {
-                Err(Error::JobTimeout)
             } else if now >= a.transfer.deadline() {
                 a.transfer.on_timer(now)
             } else {
