@@ -255,16 +255,17 @@ impl Repos {
     pub fn damaged(&self, entry: &Entry, damage: &Damage) -> String {
         match (&entry.ca, damage.ca) {
             (Some(ca), true) => format!(
-                "the stored CA certificates of repository {} ({}/{}) cannot be used: {}; {}",
+                "the stored CA certificates of repository {} ({}/{}) cannot be used: {}; replace them with spam repo set-ca {} FILE, or {}",
                 entry.name,
                 self.path,
                 ca_file(&ca.file),
                 damage.why,
+                entry.name,
                 READD_CA
             ),
             (None, true) => format!(
-                "the stored CA certificates of repository {} cannot be used: {}; {}",
-                entry.name, damage.why, READD_CA
+                "the stored CA certificates of repository {} cannot be used: {}; replace them with spam repo set-ca {} FILE, or {}",
+                entry.name, damage.why, entry.name, READD_CA
             ),
             _ => format!(
                 "the trusted metadata state of repository {} ({}/{}) cannot be used: {}; {}",
@@ -421,9 +422,10 @@ impl Repos {
     }
 }
 
-/// The remedy for damaged CA certificates (D-120). `repo remove` keeps the
-/// trusted state and `repo add` with the same name and root fingerprint resumes
-/// from it, so only the CA file changes.
+/// The other remedy for damaged CA certificates (D-120), after `repo set-ca`
+/// (owners' answer 178.b). `repo remove` keeps the trusted state and `repo add`
+/// with the same name and root fingerprint resumes from it, so only the CA
+/// file changes.
 pub const READD_CA: &str = "remove the repository and add it again with --ca FILE (the same name and --root-sha256 resume its trusted state)";
 
 /// A CA file that sloptls refuses as a whole, in words: the reason and, when it

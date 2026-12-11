@@ -28,6 +28,7 @@ Repositories (per scope, in the order added; the first that has a name wins):
           repo add NAME DIRECTORY|http://URL --root-sha256 HEX [--mirror http://URL ...],
           repo add NAME https://URL --root-sha256 HEX --ca FILE [--mirror https://URL ...],
           repo list, repo remove NAME, repo set-mirrors NAME [--mirror URL ...],
+          repo set-ca NAME FILE (replaces an https:// repository's CA file),
           repo update [NAME] (also: update [NAME]), search TEXT; info NAME shows a
           repository's entry for a package that is not installed. install NAME
           (without --with) takes NAME and its dependencies from the repositories.
@@ -195,7 +196,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
             o.sub = Some(text.to_string());
         } else if o.argument.is_none() {
             o.argument = Some(text.to_string());
-        } else if o.command == "repo" && o.sub.as_deref() == Some("add") && o.extra.is_none() {
+        } else if o.command == "repo" && matches!(o.sub.as_deref(), Some("add" | "set-ca")) && o.extra.is_none() {
             o.extra = Some(text.to_string());
         } else {
             return Err("too many arguments".to_string());
@@ -211,11 +212,11 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         "search" => Some(true),
         "repo" => match o.sub.as_deref() {
             Some("list") => Some(false),
-            Some("add" | "remove" | "set-mirrors") => Some(true),
+            Some("add" | "remove" | "set-mirrors" | "set-ca") => Some(true),
             Some("update") => None,
             _ => {
                 return Err(
-                    "repo needs list, add NAME URL --root-sha256 HEX, remove NAME, set-mirrors NAME [--mirror URL ...] or update [NAME]"
+                    "repo needs list, add NAME URL --root-sha256 HEX, remove NAME, set-mirrors NAME [--mirror URL ...], set-ca NAME FILE or update [NAME]"
                         .to_string(),
                 )
             }
@@ -305,7 +306,10 @@ fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
         }
     }
     if o.ca.is_some() && !add {
-        return Err("--ca is only valid for repo add (to change a repository's CA file, remove the repository and add it again)".to_string());
+        return Err("--ca is only valid for repo add (to change a repository's CA file: repo set-ca NAME FILE)".to_string());
+    }
+    if o.command == "repo" && o.sub.as_deref() == Some("set-ca") && o.extra.is_none() {
+        return Err("repo set-ca needs NAME FILE: the repository and its new CA file (PEM)".to_string());
     }
     if o.forget && !(o.command == "repo" && o.sub.as_deref() == Some("remove")) {
         return Err("--forget is only valid for repo remove NAME".to_string());
@@ -609,6 +613,10 @@ fn repositories(o: &Options, target: &Target, hook: Hook) -> Result<()> {
         }
         ("repo", Some("remove")) => (repo_cli::remove(target, argument.unwrap_or(""), o.forget, hook)?, None),
         ("repo", Some("set-mirrors")) => (repo_cli::set_mirrors(target, argument.unwrap_or(""), &o.mirrors, hook)?, None),
+        ("repo", Some("set-ca")) => {
+            let ca = read_ca(o.extra.as_deref().unwrap_or(""))?;
+            (repo_cli::set_ca(target, argument.unwrap_or(""), &ca, hook)?, None)
+        }
         _ => repo_cli::update(target, argument, hook)?,
     };
     output(o, answer.0, &answer.1)?;

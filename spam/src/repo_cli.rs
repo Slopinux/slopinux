@@ -641,6 +641,76 @@ pub fn set_mirrors(target: &Target, name: &str, given: &[String], hook: Hook) ->
     ))
 }
 
+/// `spam repo set-ca NAME FILE` (owners' answer 178.b, relayed 2026-12-11;
+/// D-120): replaces the CA file of the configured `https://` repository NAME.
+/// `ca` was read as `repo add --ca` reads it (cli.rs: the `--key` path rules,
+/// at most 4 MiB, refused without a usable certificate); its bytes become the
+/// repository's new stored copy (exclusive create, the scope's file mode,
+/// synced), named with their SHA-256 by the list in one commit, and the old
+/// copy is deleted after the commit, then any CA or state file the list no
+/// longer names (an interrupted earlier run), as after `repo add`. A kill in
+/// between leaves at most one copy no list names, which `spam check`, the
+/// next successful update or this command again remove.
+///
+/// The agent's readings, awaiting the owners (the most conservative ones, like
+/// `set-mirrors`): nothing else changes (URL, mirrors, root fingerprint,
+/// trusted state, the last update's time and result), nothing is fetched (the
+/// next update uses the new file), the copy is replaced even when its bytes
+/// are the same or the old copy is damaged (that is how a damaged copy is
+/// repaired), and a repository that is not `https://` is refused (`invalid`):
+/// it has no CA file. Skipped certificates are warnings of this command (as at
+/// `repo add`, owners' answer 181.a). Checkpoints: `locked`, `repo-ca-written`,
+/// `repo-list-written`, `before-commit`, `committed`, `commit-synced`,
+/// `repo-ca-removed`.
+pub fn set_ca(target: &Target, name: &str, ca: &CaFile, hook: Hook) -> Result<Answer> {
+    let (root, _lock) = writer(target, false)?.ok_or_else(|| missing(name))?;
+    hook("locked")?;
+    let mut repos = Repos::open(&root, &target.shown_state(), target.policy(), false)?;
+    let at = repos.list.find(name).ok_or_else(|| missing(name))?;
+    let old = repos.list.entries[at].clone();
+    if !repo_config::is_https(&old.url) {
+        return Err(repos::error(
+            "invalid",
+            format!(
+                "the CA file of repository {} was not changed: it is not an https:// repository, so it is not verified against a CA file",
+                name
+            ),
+        ));
+    }
+    let mut next = repos.list.clone();
+    next.entries[at].ca = Some(repos.write_ca(&ca.bytes, hook)?);
+    let entry = next.entries[at].clone();
+    repos.commit(next, hook)?;
+    // The replacement is committed; a failure here leaves only files behind.
+    let cleanup = |e: Error| match e {
+        Error::Io(n) => Error::CommitUncertain(n),
+        other => other,
+    };
+    if let Some(old_ca) = &old.ca {
+        repos.remove_ca(old_ca, hook).map_err(cleanup)?;
+    }
+    repos.remove_unnamed(hook).map_err(repos::cleanup_failed)?;
+    let (value, human) = match repos.load_state(&entry) {
+        Ok(state) => row(&entry, &state, fs::now()?),
+        Err(why) => damaged_row(&entry, &repos.damaged(&entry, &why)),
+    };
+    let mut lines: Vec<String> = ca.skipped.iter().map(|w| format!("warning: {}", w)).collect();
+    lines.push(format!(
+        "CA file of repository {} replaced: {}; its trusted state and last update result are unchanged, the next update uses the new CA file",
+        name, human
+    ));
+    Ok((
+        database::object(&[
+            ("ok", Json::Bool(true)),
+            ("changed", Json::Bool(true)),
+            ("repository", value),
+            ("ca_skipped", Json::Array(ca.skipped.iter().map(|s| text(s)).collect())),
+            ("scope", text(target.kind.text())),
+        ]),
+        lines.join("\n"),
+    ))
+}
+
 /// `spam repo remove --forget NAME` (owners' answer 166.b, relayed 2026-12-11):
 /// the client forgets the repository NAME entirely. A configured NAME is
 /// removed without keeping its trusted state, every retained state of that name
