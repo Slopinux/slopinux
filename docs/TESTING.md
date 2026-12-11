@@ -1422,7 +1422,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   republishing refused three ways; the dependents rule and `--ignore-dependents`;
   `repo clean` through the binary (usage, wrong fingerprint, the four removed
   archives deleted and a current one kept, a second run, clients unaffected, refused
-  while pending); a two-key targets removal finished by `repo sign`; error and
+  while pending); `repo remove --forget` and `repo add` of the repository (no
+  `disappeared` warning invented from the forgotten state, `check` reporting the
+  removals from the fresh one); install by name against removed versions (exact
+  versions and series that only removed versions match are `not-found` without the
+  reason, a series and a bare name choose the remaining version); a two-key
+  targets removal finished by `repo sign`; error and
   self-SIGKILL at each of the six unpublish checkpoints followed by a client update,
   `repo sign` and a check that no `pending/` remains; and the private-key search
   over every output. Eight single-change mutants aimed at the new rules are each
