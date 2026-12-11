@@ -780,7 +780,9 @@ fn signed_by(release: &Release, base: Option<&Base>) -> u64 {
 
 /// The error after an expired, partly published release was put in place
 /// (review round 4): which roles clients now find expired and the renewal that
-/// repairs them.
+/// repairs them: a new version of each, and of every role that references one
+/// (`publish::closure`, as `repo sign` makes it), signed by each role's keys
+/// under the root now in place.
 fn renewal(release: &Release, base: Option<&Base>, path: &str, anchor: &str, now: u64) -> Error {
     let mut expired = Vec::new();
     for role in ORDER {
@@ -799,15 +801,26 @@ fn renewal(release: &Release, base: Option<&Base>, path: &str, anchor: &str, now
         }
     }
     let listed: Vec<String> = expired.iter().map(|(r, at)| format!("{} at {}", r.name(), crate::date::format(*at))).collect();
-    let options: Vec<String> = expired.iter().map(|(r, _)| format!("--expires {}=DATE", r.name())).collect();
+    let renewed = publish::closure(&expired.iter().map(|(r, _)| *r).collect::<Vec<_>>());
+    let options: Vec<String> = renewed.iter().map(|r| format!("--expires {}=DATE", r.name())).collect();
+    let root = release.new_root(base);
+    let keys: Vec<String> = renewed
+        .iter()
+        .filter_map(|r| {
+            let set = root.as_ref()?.keys(*r).clone();
+            let listed: Vec<String> = set.keys.iter().map(|k| hex(k)).collect();
+            Some(format!("{} ({} of {})", r.name(), set.threshold, listed.join(", ")))
+        })
+        .collect();
     refuse(
         "expired",
         format!(
-            "the pending release was put in place as it was signed, because its publication had already started (clients may already need its files); its metadata has expired ({}), so clients refuse the repository until it is renewed: run spam repo sign {} --root-sha256 {} {} with the signing keys of those roles",
+            "the pending release was put in place as it was signed, because its publication had already started (clients may already need its files); its metadata has expired ({}), so clients refuse the repository until it is renewed: run spam repo sign {} --root-sha256 {} {} with a --signing-key FILE for the private keys of each role renewed: {}",
             listed.join(", "),
             path,
             anchor,
-            options.join(" ")
+            options.join(" "),
+            keys.join("; ")
         ),
     )
 }
