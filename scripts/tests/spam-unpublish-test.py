@@ -147,6 +147,41 @@ def cleaning(p, directory, digest, archives, state):
     assert [r["name"] for r in p.cval(state, "search", "hello")["results"]] == ["hello"]
 
 
+def forgotten(p, directory, digest, state):
+    """`repo remove --forget` then `repo add`: the fresh state invents no warning
+    from the forgotten one; `check` reports what the repository says now."""
+    assert {(g["name"], g["version"]) for g in p.cval(state, "check")["unpublished"]} == {
+        ("app", "1.0.0"), ("libgreet", "1.0.0")}
+    p.cval(state, "repo", "remove", "--forget", "main")
+    assert p.cval(state, "check")["unpublished"] == [], "no repository configured: nothing to compare with"
+    added = p.cval(state, "repo", "add", "main", directory, "--root-sha256", digest)
+    assert added.get("resumed") is not True, added
+    rows = p.cval(state, "update")
+    assert rows[0]["last_update"] == "ok" and rows[0]["disappeared"] == [], rows
+    gone = p.cval(state, "check")["unpublished"]
+    assert {(g["name"], g["version"], g["reason"]) for g in gone} == {
+        ("app", "1.0.0", "broken build \u202e"), ("libgreet", "1.0.0", "withdrawn")}, gone
+    assert p.cval(state, "info", "app")["removal"] == {"repository": "main", "reason": "broken build \u202e"}
+
+
+def installs(p, directory, digest):
+    """An install by name chooses only among versions the repository still offers
+    (install::chosen_version): exact, series and bare, without the reason."""
+    p.publish(directory, digest, [p.archive("multi", v, path=f"bin/multi-{v}") for v in ("1.0.0", "1.1.0", "2.0.0")])
+    assert p.value(*unpublish_args(p, directory, digest, "multi@1.1.0", "multi@2.0.0", reason="multi gone"))["committed"]
+    fresh = p.client("unpublish-installs")
+    p.cval(fresh, "repo", "add", "main", directory, "--root-sha256", digest)
+    for spec in ("multi@2.0.0", "multi@1.1.0", "multi@2", "multi@1.1"):
+        error = p.cerr(fresh, "install", spec)
+        assert error["code"] == "not-found" and "multi gone" not in error["message"], (spec, error)
+    for spec in ("multi@1", "multi"):
+        other = p.client("unpublish-installs-" + spec.replace("@", "-"))
+        p.cval(other, "repo", "add", "main", directory, "--root-sha256", digest)
+        assert p.cval(other, "install", spec)["changed"], spec
+        listed = p.cval(other, "list")
+        assert "multi" in json.dumps(listed) and "1.0.0" in json.dumps(listed) and "2.0.0" not in json.dumps(listed), (spec, listed)
+
+
 def threshold(p):
     """A removal waits for the second targets key, as a publish does (157.a)."""
     directory = p.base / "unpublish-threshold"
@@ -225,6 +260,8 @@ def test(c):
     usage(p, directory, digest, helpers["snapshot"])
     state = basics(p, directory, digest, archives)
     cleaning(p, directory, digest, archives, state)
+    forgotten(p, directory, digest, state)
+    installs(p, directory, digest)
     threshold(p)
     c["matrix"].append(matrix(p, helpers))
     secrets = helpers["secrets"]
