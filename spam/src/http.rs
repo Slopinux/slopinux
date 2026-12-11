@@ -472,11 +472,8 @@ impl Transfer {
         if revents & c::POLLNVAL != 0 {
             return Err(Error::Local(ffi::EBADF));
         }
-        // A peer that keeps the socket busy must not outlive the job's deadline or
-        // the total limit.
-        if now >= self.job_deadline {
-            return Err(Error::JobTimeout);
-        }
+        // A peer that keeps the socket busy must not outlive the total limit (the
+        // scheduler enforces the job's deadline, see `download::run`).
         if now >= self.total_deadline {
             return Err(Error::TotalTimeout);
         }
