@@ -369,7 +369,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   time values (UTCTime/GeneralizedTime, calendar, leap years, GeneralizedTime from year
   0000 on, fractions and offsets refused, epoch conversions); names (SET OF order,
   limits); every extension rule and limit, every subjectAltName GeneralName form with
-  its malformed variants next to a matching dNSName, and the unused bits of every BIT
+  its malformed variants next to a matching dNSName (also quoted Mailbox local parts
+  with a space or `@`, refused by the owners' decision on question 189, D-115), and the
+  unused bits of every BIT
   STRING (unique identifiers, keyUsage, signature value, subject key); signature
   algorithm identifiers and RSA-PSS parameters; public keys and the key policy on both
   sides of each line (D-110); ECDSA-Sig-Value conversion; the certificate structure
@@ -381,7 +383,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   comments, OpenSSL's `-text` output), certificates the parser refuses skipped with
   their BEGIN line and a file of only such blocks refused, bad base64 and other labels
   still refusing the whole file, a synthetic bundle with one root of serial number 0
-  (D-115 question A), the anchor, file and block limits with skipped blocks counted);
+  (D-115 question A), the anchor, file and block limits with skipped blocks counted,
+  and seven base64 faults (padding, final quartet) in blocks under and over the
+  certificate size limit, each refusing the file next to a usable certificate (review
+  of PR #123, P3));
   certificates after the anchor point (garbage, oversized, more than 8 in all) and
   before it; the 168 generated chains of `x509-cases.rs`, each also compared with the
   verdict `openssl verify` gave when the generator ran (`gen/gen-x509-cases.py`:
@@ -596,7 +601,7 @@ never end up in a runtime image, and the ELF audit enforces that.
     setup and per oracle; minimums are enforced from 1,000 inputs on.
   - `make sloptls-loopback-run` (part of `make check`): `scripts/tests/sloptls-loopback-test.py`
     runs `openssl s_server` on 127.0.0.1 and relays its TCP connection to the standard
-    streams of `sloptls-loopback` (the client opens no socket). Twelve scenarios:
+    streams of `sloptls-loopback` (the client opens no socket). Thirteen scenarios:
     ChaCha20/X25519/ECDSA P-256, AES-GCM/X25519/RSA-2048 (RSA-PSS), ChaCha20/P-256 after
     HelloRetryRequest/ECDSA P-384, AES-GCM/P-256 after HelloRetryRequest/Ed25519, each
     with an echo, 1 MiB from the client in one write, 200 one-byte writes, 2,000 lines
@@ -608,8 +613,10 @@ never end up in a runtime image, and the ELF audit enforces that.
     least the 2,000 lines' bytes); an optional
     CertificateRequest (empty Certificate, handshake completes) and a required one
     (the server's certificate_required); a server without ALPN (`-tls1_3` without
-    `-alpn`: accepted, `alpn=not-confirmed`, echoes and KeyUpdates both ways, D-117 T-3);
-    wrong host name, untrusted CA, expired certificate (s_server reports the client's
+    `-alpn`: refused with no_application_protocol, which s_server reports as alert 120,
+    D-117 T-3 as answered on 2026-12-11; from 2026-12-07 to 2026-12-11 this scenario
+    expected the connection to be accepted); an anchor file with a block that is not a
+    certificate (a WARNING line, then connected); wrong host name, untrusted CA, expired certificate (s_server reports the client's
     alert 42, 48, 45 too); a TLS 1.2-only server (it refuses the TLS 1.3-only
     ClientHello with protocol_version). It needs the `openssl` command (check-env) and
     fails if it is missing; the client is a harmless test program (only local
@@ -680,6 +687,19 @@ never end up in a runtime image, and the ELF audit enforces that.
     (the reply recorded without any check): `sloptls-trace` fails 34 checks, among
     them all ten refusal cases ("ALPN protocol not offered" first) and "handshake ...:
     negotiated, http/1.1 confirmed"; the fuzz fails its reference handshake.
+  - T-3 answered again (2026-12-11, question 138.a: refused). The tests were changed
+    first (commit `5f77d3f`) and fail on the code that accepted: the three "no ALPN
+    reply" success cases became refusal cases, with a fourth under AES-128-GCM, each
+    checking status, alert, `alert_sent`, the alert on the wire (2, 120), the message
+    "the server did not agree to http/1.1 (ALPN)", that nothing was negotiated and that
+    `write` is refused (`sloptls-trace`: FAIL 28 of 858 checks before the fix, PASS 858
+    after); the loopback scenario with a server without ALPN expects
+    no_application_protocol again (FAIL "timed out waiting for client event ERROR",
+    12 of 13, before; 13 of 13 after). The fuzz is back to 12 setups, every server
+    confirming ALPN and every reference result required to report
+    `Alpn::Confirmed(b"http/1.1")` (a refusing setup has no successful reference to
+    mutate); the refusal itself is covered by the named cases. The ten wrong, repeated
+    and malformed reply cases are unchanged.
   - Maintainer's P2s (2026-12-07), tests committed before the fixes and failing on the
     code of `7889d11` (with only the test-build observation added; 14 failed checks):
     `receive_limits` in `tls-limit-cases.rs` (AES-128-GCM: received sequence 2^24 − 1
@@ -1810,12 +1830,14 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 - Stage 8 #13 part 5 (D-119, HTTPS in the download library). `make spam-https-run`
   (part of `make check`; loopback only, no root):
-  - `spam-https-test unit` and `spam-https-test-ubsan unit` (41 checks each):
+  - `spam-https-test unit` and `spam-https-test-ubsan unit` (42 checks each):
     `spam::transport::TlsStream` over a fake socket against the scripted TLS 1.3
     server of `tests/spam/https-server.rs` (built only from the sloptls test server's
     independent `tls-proto.rs` and the Ed25519 chain of `tls-certs.rs`; the client is
     the production `Client` with kernel randomness). The reference exchange, ALPN
-    confirmed and absent, 1-byte reads of many small records with empty records and
+    confirmed, a server without ALPN refused in the handshake with
+    no_application_protocol and no request sent (D-117 T-3 as answered on 2026-12-11;
+    until then this case expected the server to be used), 1-byte reads of many small records with empty records and
     tickets (decrypted data waits in the client; the transport's own buffer is not
     used, since each 8 KiB `recv` is taken whole); 20 socket behaviours (recv and send limits of 1 to 4,096
     bytes, four would-block masks) each giving exactly the reference; would-block at
@@ -1852,7 +1874,10 @@ never end up in a runtime image, and the ELF audit enforces that.
     response or inside it (`BadRecordMac`, nothing kept), a fatal alert after it,
     70 empty records, 17 tickets, a server that stops before ServerHello, after it or
     before Finished (`tls-handshake-timeout`, no request seen), no response
-    (`idle-timeout`), the wrong host name (`HostNameMismatch`). Every case: no
+    (`idle-timeout`), the wrong host name (`HostNameMismatch`), a server without ALPN
+    (`tls:Fatal(NoApplicationProtocol)`, no request seen; since 2026-12-11 the valid
+    cases always confirm ALPN, before 30% of all cases had no ALPN and were expected to
+    succeed). Every case: no
     application data before the client's Finished, no non-TLS byte from the client,
     the request seen exactly when the handshake completed, no hang (a step budget).
     Seeds 1 to 6 and 0xdead with 600 cases each passed locally. The cases depend
@@ -1862,14 +1887,19 @@ never end up in a runtime image, and the ELF audit enforces that.
     write, with its handshake flight before the request arrives, and keeps the
     connection open (`Content-Length` with close_notify, chunked without it,
     close-delimited with it): each must succeed, which needs the read right after
-    the request is sent.
-  - `scripts/tests/spam-https-test.py` drives `spam-http-test --ca FILE` (246
+    the request is sent. Then two deterministic seam cases: readiness at the connect
+    limit (fix round 2) and, since fix round 3, a server that answers the client's
+    Finished with a fatal alert (internal_error) and a reset (SO_LINGER 0) before the
+    transfer's next step writes the request; once the reset has arrived that write
+    fails, and the result must be `tls:PeerAlert(80)` (answer 145.b).
+  - `scripts/tests/spam-https-test.py` drives `spam-http-test --ca FILE` (266
     checks). Certificates are made with the `openssl` command (a P-256 CA in the
     anchor file, an unrelated CA, leaves for mirror.test, second.test, wrong.test and
     the IP 127.0.0.1, an expired leaf, a chain whose intermediate is signed with
     SHA-1, a 1,024-bit RSA leaf). Against `openssl s_server -HTTP` (TLS 1.3): a plain
     download, a 20 MiB + 12,345-byte body with size and SHA-256 checked, a server
-    without ALPN (used), a TLS 1.2-only server (`tls:PeerAlert(70)`, "does not
+    without ALPN (refused: `tls:Fatal(NoApplicationProtocol):handshake`, "did not
+    agree to http/1.1 (ALPN)", next mirror used; used until 2026-12-11), a TLS 1.2-only server (`tls:PeerAlert(70)`, "does not
     support TLS 1.3", next mirror used), and each certificate failure (wrong name,
     unknown CA, expired, SHA-1, small RSA key, a bad signature: the stated error and
     message for the first mirror, and since the owners' answer of 2026-12-07 the file
@@ -1942,6 +1972,26 @@ never end up in a runtime image, and the ELF audit enforces that.
     #111's 64-bit edge cases (`Content-Range` at 2^64−1, `Content-Length:
     18446744073709551615`, maximal chunk sizes) and two jobs writing one file, over
     TLS. `spam-unit`: a refused certificate is no longer final.
+  - Fix round 3 (2026-12-11: the owners' answers 138.a and 145.b and the maintainer's
+    P2 of 2026-12-07 on `d2617c3`), tests committed before each change:
+    - ALPN (commit `7ae139d`, after the merge of `stage8-13d-tls13` brought the
+      refusal): the expectations changed in the transport unit case, the fuzz (new
+      hostile kind `NoAlpn`) and the s_server case. With the old expectations on the
+      merged code: unit FAIL "transport: a server without ALPN is used None" (1 of 41),
+      fuzz FAIL on its first fixed case (`tls:Fatal(NoApplicationProtocol)`), loopback
+      FAIL "s_server without ALPN: used for HTTP/1.1" (1 of 246); with the new ones:
+      42, PASS, 247.
+    - Refused authorities (commit `0505541`, failing on `7ae139d`): four loopback
+      cases with a server whose certificate has expired, each with two good mirrors:
+      two mirrors on that server at different paths; two mirrors that redirect to it;
+      a mirror on it, then a mirror that redirects back to the same URL; a mirror that
+      redirects to it, then a mirror on it. Each must contact it once (before: twice,
+      FAIL 4 of 266), fail the first two mirrors with `tls-certificate:Expired` and
+      use the third. A fifth case pins answer 144.a: two files of one run each
+      contact it once (passed before and after).
+    - Alert before a reset while sending (commit `a2a4d55`): the seam case above.
+      Before: `Err("io")` in 3 of 3 runs; after: PASS. Also run with seeds 0x77,
+      0xdead and 0x1234 (400 cases each): PASS.
   - Mutants of fix round 1 (the independent review's survivors, rebuilt from its
     descriptions in a scratch copy; all 8 now caught): the downgrade refused only on
     the first hop (loopback "redirect https -> https -> http" and "http -> https ->

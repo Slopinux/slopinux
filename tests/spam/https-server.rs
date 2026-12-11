@@ -85,7 +85,8 @@ pub struct Script {
     /// Record sizes of the response, used in turn (each 1 to 2^14).
     pub records: Vec<usize>,
     pub ending: Ending,
-    /// Confirm ALPN "http/1.1" (otherwise no ALPN extension: `Alpn::NotConfirmed`).
+    /// Confirm ALPN "http/1.1" (otherwise no ALPN extension, which the client refuses
+    /// with no_application_protocol, D-117 T-3).
     pub alpn: bool,
     /// The certificate chain (DER), leaf first.
     pub chain: Vec<Vec<u8>>,
@@ -102,6 +103,9 @@ pub struct Script {
     /// Send the response with the handshake flight, right after the server's
     /// Finished and before the request (TLS 1.3 allows server application data then).
     pub early_response: bool,
+    /// Answer the client's Finished with this fatal alert instead of waiting for the
+    /// request (the test then resets the connection).
+    pub alert_after_finished: Option<u8>,
 }
 
 impl Script {
@@ -120,6 +124,7 @@ impl Script {
             stop: Stop::Never,
             split_flight: false,
             early_response: false,
+            alert_after_finished: None,
         }
     }
 }
@@ -164,6 +169,8 @@ pub struct ScriptServer {
     pub marks: Vec<(usize, usize)>,
     /// Bytes of `out` already handed out (offsets in `marks` count from the start).
     pub taken: usize,
+    /// The client's Finished arrived and verified.
+    pub finished: bool,
 }
 
 impl ScriptServer {
@@ -189,6 +196,7 @@ impl ScriptServer {
             broken: None,
             marks: Vec::new(),
             taken: 0,
+            finished: false,
         }
     }
 
@@ -431,6 +439,13 @@ impl ScriptServer {
             let t = proto::handshake(kind::NEW_SESSION_TICKET, &body);
             let r = self.seal(content::HANDSHAKE, &t);
             self.out.extend_from_slice(&r);
+        }
+        self.finished = true;
+        if let Some(code) = self.script.alert_after_finished {
+            let r = self.seal(content::ALERT, &[2, code]);
+            self.out.extend_from_slice(&r);
+            self.state = State::Silent;
+            return;
         }
         self.state = State::Request;
     }

@@ -496,11 +496,18 @@ def s_server_cases(certs):
               r.ok() and r.results[0][1] == str(big) and content("s-big") == big_body, (r.results, r.messages))
         del big_body
 
+        # D-117 T-3 as answered on 2026-12-11 (question 138.a): a server that does not
+        # confirm ALPN "http/1.1" is refused like any other TLS handshake refusal: that
+        # mirror fails, the next one is used.
         noalpn = SServer(certs, "mirror", ["-tls1_3"], docroot)
         servers.append(noalpn)
-        r = run([("s-noalpn", 1 << 20, False, [f"https://mirror.test:{noalpn.port}/plain"])], "s_server without ALPN")
-        check("s_server without ALPN: used for HTTP/1.1", r.ok() and content("s-noalpn") == body(100000),
-              (r.results, r.messages))
+        r = run([("s-noalpn", 1 << 20, False, [f"https://mirror.test:{noalpn.port}/plain", f"{url}/plain"])],
+                "s_server without ALPN")
+        check("s_server without ALPN: refused (no_application_protocol), next mirror used",
+              r.ok() and r.results[0][2] == "1" and content("s-noalpn") == body(100000)
+              and r.events_of("failed") == [["failed", "0", "0", "tls:Fatal(NoApplicationProtocol):handshake"]],
+              (r.results, r.events))
+        check("s_server without ALPN: message", message_has(r, "did not agree to http/1.1 (ALPN)"), r.messages)
 
         tls12 = SServer(certs, "mirror", ["-tls1_2", "-alpn", "http/1.1"], docroot)
         servers.append(tls12)
@@ -706,6 +713,40 @@ def fixture_cases(certs):
                 "every mirror's certificate refused")
         check("every mirror's certificate refused: each mirror's certificate failure is reported",
               r.failure() == "0:tls-certificate:Expired,1:tls-certificate:HostNameMismatch", r.results)
+        # The maintainer's P2 of 2026-12-07 (D-119): an https:// authority (host and
+        # port) whose certificate was refused is not contacted again for the same
+        # file, whether a later mirror names it at another path or a later mirror
+        # redirects to it. The later mirror fails with the same certificate error.
+        # m1 and m2 are good; expfx serves mirror.test with an expired certificate.
+        refused = f"https://mirror.test:{pe}"
+        for name, what, urls in (
+            ("f-auth-paths", "two mirrors on one refused authority at different paths",
+             [f"{refused}/plain/10", f"{refused}/nonotify/plain/10", f"{m1}/plain/10"]),
+            ("f-auth-redirects", "two mirrors that redirect to the same refused authority",
+             [f"{m1}/goto/https/mirror.test/{pe}/plain/10", f"{m2}/goto/https/mirror.test/{pe}/nonotify/plain/10",
+              f"{m1}/plain/10"]),
+            ("f-auth-back", "a redirect back to the refused endpoint",
+             [f"{refused}/plain/10", f"{m1}/goto/https/mirror.test/{pe}/plain/10", f"{m2}/plain/10"]),
+            ("f-auth-redirect-then-direct", "a mirror naming a redirect target that was refused",
+             [f"{m1}/goto/https/mirror.test/{pe}/plain/10", f"{refused}/plain/10", f"{m2}/plain/10"]),
+        ):
+            before = expfx.connections
+            r = run([(name, 1 << 20, False, urls)], what)
+            check(f"{what}: the refused server is contacted once", expfx.connections - before == 1,
+                  expfx.connections - before)
+            check(f"{what}: the third mirror is used, both earlier mirrors fail with the certificate error",
+                  r.ok() and r.results[0][2] == "2" and content(name) == body(10)
+                  and [e[2:] for e in r.events_of("failed")] == [["0", "tls-certificate:Expired"],
+                                                                 ["1", "tls-certificate:Expired"]],
+                  (r.results, r.events))
+        # The set belongs to one file (owners' answer 144.a): the next file of the same
+        # run tries the refused server again.
+        before = expfx.connections
+        r = run([("f-auth-job0", 1 << 20, False, [f"{refused}/plain/10", f"{m1}/plain/10"]),
+                 ("f-auth-job1", 1 << 20, False, [f"{refused}/plain/10", f"{m2}/plain/10"])],
+                "a refused server and the next file")
+        check("a refused server is tried again for the next file of the same run (144.a)",
+              r.ok(0) and r.ok(1) and expfx.connections - before == 2, (r.results, expfx.connections - before))
         # PR #111's edge cases (64-bit numbers) through TLS: the same fixed code path.
         for kind, resume, expected in (("range-max", True, "0:bad-content-range"),
                                        ("range-max-cl", True, "0:bad-content-range"),

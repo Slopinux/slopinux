@@ -8,9 +8,10 @@ decision file; the rules and the index of all decisions are in
 
 ## D-115 — sloptls part 3: X.509 parsing, chain validation and host names
 
-- **Date:** 2026-12-07 · **Status:** the owners' decisions below are binding, including
-  their answers of 2026-12-07 to every former open question (O-1 to O-17, A to H; fix
-  round 2); the implementation choices are the agent's, inside them.
+- **Date:** 2026-12-07 (amended 2026-12-11) · **Status:** the owners' decisions below
+  are binding, including their answers of 2026-12-07 to every former open question (O-1
+  to O-17, A to H; fix round 2) and of 2026-12-11 to questions 140, 141 and 189 (fix
+  round 3); the implementation choices are the agent's, inside them.
   (D-110 to D-139 are reserved for Stage 8 #13; this entry is D-115.)
 - **Problem:** Stage 8 #13 part 3 (D-094): the TLS client needs to parse the server's
   certificates, validate the chain against trust anchors the user supplies, and check
@@ -106,9 +107,14 @@ decision file; the rules and the index of all decisions are in
     when names are matched. dNSName must be in the preferred name syntax (with `*` only
     as the whole leftmost label), which RFC 5280 4.2.1.6 requires; this also refuses
     certificates with partial wildcards or underscores in a dNSName, which RFC 9525
-    6.3 would only have ignored (agent's choice, for consistency with the iPAddress
-    rule the maintainer asked for; CA/Browser Forum rules forbid both in public
-    certificates). Every BIT STRING has its unused bits zero (P3).
+    6.3 would only have ignored. This was the agent's choice (for consistency with the
+    iPAddress rule the maintainer asked for; CA/Browser Forum rules forbid both in
+    public certificates); **the owners confirmed it on 2026-12-11** (question 140,
+    answer (a): the whole certificate is refused, even when another of its names
+    matches; relayed by the project member who forwards the owners' decisions,
+    2026-12-11). An rfc822Name must be visible ASCII with exactly one `@` and text on
+    both sides, so a quoted local part holding a space or an `@` is refused (question
+    189, fix round 3). Every BIT STRING has its unused bits zero (P3).
   - Tests (TESTING.md): hand-made cases for every parser and limit; 168 chains built
     field by field by `tests/sloptls/gen/gen-x509-cases.py`, signed with the `openssl`
     command and checked against `openssl verify` (125 agree, 43 counted exceptions in 18
@@ -221,7 +227,9 @@ decision file; the rules and the index of all decisions are in
     passes**, with an error the agent was asked to choose: **the error of the first
     anchor, in file order, whose key verified the certificate's signature** (it is the
     real issuer, so its error says what to fix; an anchor that only shares the name
-    says nothing about this chain). If no anchor verified, the first error stands (a
+    says nothing about this chain). **The owners confirmed this error on 2026-12-11**
+    (question 141, answer (a): the error of the CA whose key actually signed the chain;
+    relayed by the project member who forwards the owners' decisions, 2026-12-11). If no anchor verified, the first error stands (a
     refused anchor key at `Anchor`, a bad signature at the received certificate), as
     before. Changed: the first verifying anchor ended the path. Cases
     `question-d-expired-anchor-first` (accepted), `question-d-all-anchors-fail*`,
@@ -274,10 +282,45 @@ decision file; the rules and the index of all decisions are in
   so an even seed ran the stream of the next odd one; of the seeds named in this
   record and STATUS.md only 0x2026 was affected, and it ran 0x2027's stream, distinct
   from the others).
+- **Maintainer's review of `9da4a66` and fix round 3 (review 2026-12-07, round
+  2026-12-11):** the maintainer (ZBager) raised two findings.
+  - P2, "Accept valid quoted email SANs": `valid_rfc822_name` splits on every `@` and
+    refuses every space, so a valid RFC 2821 §4.1.2 Mailbox with a quoted local part
+    (`"john smith"@example.org`) is a malformed rfc822Name and refuses the certificate,
+    even when its dNSName matches the requested host; the maintainer rated this a
+    defect and asked for quoted local parts to be parsed, or for unused email entries
+    to be checked only for their encoding. The owners were asked (question 189: (a)
+    learn the quoted form, (b) check only the characters, (c) keep refusing) and
+    answered **(c): keep refusing such certificates** (relayed by the project member
+    who forwards the owners' decisions, 2026-12-11). So the maintainer rated the
+    behaviour a defect, and the owners decided to keep it: nothing in the email check
+    changed. `tests/sloptls/cert-cases.rs` pins it as intended: a certificate with a
+    dNSName that matches the host next to `"john smith"@example.org` or
+    `"john@home"@example.org` is refused with `Malformed("subjectAltName rfc822Name")`;
+    next to `"john"@example.org` (quoted, but neither a space nor an `@`) or
+    `john.smith@example.org` it parses.
+  - P3, "Finish Base64 validation for oversized PEM blocks": once a block passed the
+    certificate size limit, `from_pem` dropped what it had collected and checked only
+    the alphabet of the remaining lines, so bad padding or an incomplete final quartet
+    counted as a skipped certificate and a bundle with another usable certificate
+    loaded. Fixed: such a block is fed, from its first line on, through a check that
+    applies every rule of `base64_decode` (the per-quartet rules are one shared
+    function) without keeping the bytes, and invalid base64 refuses the file with
+    `BadBase64` at the END line, as in a block of ordinary size. Regression cases in
+    `tests/sloptls/anchor-cases.rs`: seven faults (incomplete final quartet, three pads,
+    non-zero bits under one and two pads, a pad inside the final quartet, data after a
+    padded quartet, a padded quartet in the first line) in blocks of 10 and 1,400
+    lines, each before and after a usable certificate; the 14 oversized-block checks
+    failed before the fix, in both builds. Also checked: the ordinary path (every rule in
+    `base64_decode` at the END line) and the switch to the oversized state (the lines
+    collected before it are now checked too); sloptls has no other base64 or PEM code.
+  - The same round merged `main` and recorded the owners' answers to questions 140
+    and 141, both confirming what was built (above). Public API unchanged.
 - **Against the RFCs:** no conflict found with RFC 5280 §6, RFC 8446 4.4.2/4.4.2.2/
   4.4.3 or RFC 9525 §6; where an answer is stricter (SHA-1, key sizes, name
   constraints, policies, chain length, certificates out of order, malformed
-  subjectAltName entries), the result is a refusal, which the RFCs allow a relying
+  subjectAltName entries, quoted Mailbox local parts with a space or `@`), the result
+  is a refusal, which the RFCs allow a relying
   party. Ignoring certificates after the anchor point follows RFC 8446 4.4.2 ("be
   prepared to handle potentially extraneous certificates").
 - **Consequences:** like the rest of Slopinux's crypto this has had no independent
@@ -287,10 +330,11 @@ decision file; the rules and the index of all decisions are in
 ## D-117 — sloptls part 4: the TLS 1.3 client (record layer, key schedule, handshake)
 
 - **Date:** 2026-12-07 · **Status:** the owners' decisions below are binding; the
-  implementation choices are the agent's, inside them; the open questions at the end
-  await the owners, each implemented as the most conservative behaviour (refuse, abort
-  with the RFC's alert, or do the least). (D-110 to D-139 are reserved for Stage 8 #13;
-  this entry is D-117.)
+  implementation choices are the agent's, inside them; the questions at the end were
+  each implemented as the most conservative behaviour (refuse, abort with the RFC's
+  alert, or do the least) and have all been answered (2026-12-07; T-3 again, T-7's
+  change_cipher_spec count, T-8 and the receive-side AES-GCM limit on 2026-12-11).
+  (D-110 to D-139 are reserved for Stage 8 #13; this entry is D-117.)
 - **Problem:** Stage 8 #13 part 4 (D-094): the TLS 1.3 client protocol (RFC 8446) on top
   of part 3's certificate validation (D-115), tested against the RFC 8448 example
   handshakes, before part 5 uses it for `https://` repositories in `spam`.
@@ -423,8 +467,9 @@ decision file; the rules and the index of all decisions are in
     program opens no socket). This makes the `openssl` command a `make check`
     dependency (required by `check-env`, installed explicitly in CI; DEPENDENCIES.md).
 - **Questions to the owners** (each implemented as (a); all answered on 2026-12-07, T-3
-  and T-8 changing or settling behaviour, the others keeping (a); numbered T-n in
-  docs/sloptls/README.md to stay apart from part 3's O-n and A–H):
+  and T-8 changing or settling behaviour, the others keeping (a); T-3 answered again on
+  2026-12-11, which restored the refusal; numbered T-n in docs/sloptls/README.md to stay
+  apart from part 3's O-n and A–H):
   - T-1. Middlebox compatibility mode (RFC 8446 D.4). **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) off: empty
     legacy_session_id, no change_cipher_spec sent (a received one is dropped as 5
     requires) (implemented); (b) on: a random 32-byte session id and a change_cipher_spec
@@ -433,10 +478,24 @@ decision file; the rules and the index of all decisions are in
   - T-2. Key shares in the first ClientHello. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) X25519 only; a server that wants
     P-256 sends a HelloRetryRequest (one extra round trip) (implemented); (b) X25519 and
     P-256 (one P-256 key generation per connection, no retry).
-  - T-3. ALPN. **Answered 2026-12-07** (relayed by the project member who forwards the
-    owners' decisions): "a server that completes the handshake without confirming the
+  - T-3. ALPN. **Answered again 2026-12-11** (question 138, answer (a), relayed by the project member who forwards the owners' decisions, 2026-12-11): a server that completes the handshake but does not confirm the
+    offered protocol name "http/1.1" is **refused**; "the code has to be changed back".
+    Implemented: EncryptedExtensions without an ALPN extension fails the handshake with
+    `Reason::NoApplicationProtocol` and the no_application_protocol alert (RFC 7301 3.2),
+    message "the server did not agree to http/1.1 (ALPN)", exactly as before the answer
+    of 2026-12-07; a reply naming a protocol that was not offered stays
+    illegal_parameter and a malformed one decode_error. The `Alpn` type of the
+    2026-12-07 round is kept (agent's choice: no API change for part 5): a connection
+    made by `Client::new` always offers `http/1.1`, so a completed handshake always
+    reports `Alpn::Confirmed(b"http/1.1")`; `Alpn::NotConfirmed` remains only for a
+    handshake in which nothing was offered (the RFC 8448 replays of the test build,
+    whose recorded ClientHellos offer no ALPN). The check stays in sloptls, the lowest
+    layer that sees the answer; the HTTP layer of part 5 never looks at the ALPN result
+    and reports the failure like any other TLS handshake refusal.
+    *Earlier answer, 2026-12-07* (relayed by the project member who forwards the
+    owners' decisions), now replaced: "a server that completes the handshake without confirming the
     offered ALPN protocol "http/1.1" is accepted; the connection is used for HTTP/1.1
-    anyway." Implemented: the client still offers `http/1.1`; EncryptedExtensions
+    anyway." Implemented then: the client still offers `http/1.1`; EncryptedExtensions
     without an ALPN extension is accepted and `Negotiated::alpn` is
     `Alpn::NotConfirmed` (an enum, so a caller cannot read the missing answer as a
     confirmation); an ALPN extension naming exactly `http/1.1` gives
@@ -445,8 +504,9 @@ decision file; the rules and the index of all decisions are in
     (RFC 7301 names no alert for these; RFC 8446 6.2 gives decode_error for a message
     that does not follow the syntax and illegal_parameter for a well-formed but wrong
     value), all as before; the no_application_protocol refusal and
-    `Reason::NoApplicationProtocol` are gone. (Before: (a) refuse with
-    no_application_protocol; (b) accept, which was chosen.)
+    `Reason::NoApplicationProtocol` were removed (commit `9017bba`) and came back with
+    the answer of 2026-12-11. (Options: (a) refuse with no_application_protocol, chosen
+    on 2026-12-11; (b) accept, chosen on 2026-12-07.)
   - T-4. Signature schemes advertised. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) `signature_algorithms`: ecdsa_secp256r1_sha256,
     ecdsa_secp384r1_sha384, rsa_pss_rsae_sha256/384/512, ed25519 (what a
     CertificateVerify may use); `signature_algorithms_cert`: the same plus
@@ -472,7 +532,10 @@ decision file; the rules and the index of all decisions are in
     what is ignored. The numbers: OpenSSL sends 2 tickets after a handshake and other
     servers a few, so 16 leaves room and costs nothing (they are dropped); RFC 8446
     5.1 allows empty records but no TLS 1.3 server is known to send them routinely, and
-    each costs a decryption for nothing.
+    each costs a decryption for nothing. **Confirmed 2026-12-11** (question 143, answer
+    (a), relayed by the project member who forwards the owners' decisions, 2026-12-11): no count limit on dropped
+    change_cipher_spec records; the connect time limit of the caller ends an endless
+    stream of them.
   - T-8. The transport ends without close_notify. **Answered 2026-12-07** (relayed by
     the project member who forwards the owners' decisions): "an error only if the HTTP
     response was not complete by its own stated length; a complete response is
@@ -484,7 +547,8 @@ decision file; the rules and the index of all decisions are in
     comes before `Err(Truncated)` in every call order is tested in `tls-io-cases.rs`,
     "order independence (Nothing)" and "order independence (Partial)" (228 call-order
     combinations each), and by the fuzz's truncation mutations (exact prefix, final
-    read `Err(Truncated)`).
+    read `Err(Truncated)`). **Confirmed 2026-12-11** (question 139, answer (b), relayed by the project member who forwards the owners' decisions, 2026-12-11): a missing close_notify is an error only if the HTTP
+    response was not complete by its own stated length.
   - T-9. Half-close. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) after the server's close_notify the client refuses further
     writes (it may still send its own close_notify) (implemented); (b) allow writing
     until the client closes (RFC 8446 6.1 permits it).
@@ -500,7 +564,7 @@ decision file; the rules and the index of all decisions are in
     (implemented); (b) treat a warning-level user_canceled as a closure; accept a
     plaintext alert after ServerHello for diagnostics.
 - **Cost of each (a)** (the review of 2026-12-07, for the owners; T-3 and T-8 have
-  since been answered, above): T-1 rare failures
+  since been answered, above, and T-3's (a) is in force again since 2026-12-11): T-1 rare failures
   behind old middleboxes; T-2 one extra round trip with servers that only offer P-256;
   T-3 refuses RFC 7301-compliant servers that ignore ALPN, probably the costliest; T-4
   none known; T-5 record sizes are visible to traffic analysis; T-6 none in practice
@@ -535,8 +599,8 @@ decision file; the rules and the index of all decisions are in
     the sending side at the limit, T-6); ChaCha20-Poly1305 keeps its bound, the
     sequence space (2^64 − 2 is the last record opened). A server KeyUpdate installs a
     new read key whose count starts at 0. D-117 and SLOPTLS said nothing about the
-    receive side before; this is the minimal behaviour consistent with the send side,
-    for the owners to confirm.
+    receive side before; this is the minimal behaviour consistent with the send side.
+    **Confirmed 2026-12-11** (question 142, answer (a), relayed by the project member who forwards the owners' decisions, 2026-12-11): the connection fails, as on the sending side.
   - *Plaintext in freed storage.* `Protection::seal` copied the plaintext and then
     pushed the content type, which could grow the vector (moving it and leaving a
     plaintext copy in the freed allocation), and its failure path truncated without

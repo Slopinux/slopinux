@@ -41,7 +41,7 @@ use crate::url::{Url, UrlError};
 #[path = "http_tls.rs"]
 mod tls;
 pub use tls::{judge_tls_end, tls_text, TlsEnd, TLS_CLOSE_WAIT_MS};
-use tls::{handshake_error, stream_error};
+use tls::{handshake_error, send_failure, send_request};
 
 /// The `User-Agent` sent with every request: a fixed name, nothing about the user,
 /// the machine or the version.
@@ -307,6 +307,18 @@ pub struct Progress {
     pub complete: bool,
 }
 
+/// An `https://` server whose certificate was refused while one file was fetched,
+/// with that refusal (D-119; the maintainer's P2 of 2026-12-07): the name TLS
+/// verified and the port. [`crate::download::run`] keeps them per job and passes them
+/// to each attempt; [`Transfer`] fails before any connection to one of them, for a
+/// mirror URL and for a redirect target alike, with the same error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub name: ServerName,
+    pub port: u16,
+    pub error: TlsError,
+}
+
 /// One URL fetched into a sink, with redirects. See the module documentation.
 pub struct Transfer {
     url: Url,
@@ -318,6 +330,9 @@ pub struct Transfer {
     limits: Limits,
     /// Trust anchors for `https://` URLs (D-119); `None`: `https://` is refused.
     anchors: Option<Rc<TrustAnchors>>,
+    /// Servers whose certificate an earlier attempt for this file refused: never
+    /// contacted again (D-119).
+    refused: Vec<Refused>,
     /// The sink length that later failures fall back to (see [`Transfer::fail`]).
     base: u64,
     /// The sink length including `pending`.
@@ -361,6 +376,10 @@ pub struct Fetch {
     /// The CA certificates `https://` URLs are verified against (none: `https://`
     /// fails with [`Error::NoTrustAnchors`]).
     pub anchors: Option<Rc<TrustAnchors>>,
+    /// Servers whose certificate was refused earlier for this file; the URL and
+    /// every redirect target on one of them fails with that refusal before any
+    /// connection.
+    pub refused: Vec<Refused>,
     /// The end of the whole job on the monotonic clock (`net::now_ms`), over all
     /// its mirrors (`download::Job::limit_ms`). This attempt's own waits (name
     /// lookups, the first and after a redirect, and the time until `poll` wakes
@@ -375,7 +394,7 @@ pub struct Fetch {
 impl Transfer {
     /// Starts fetching `fetch.url` into `fetch.sink` (see [`Fetch`]).
     pub fn start(fetch: Fetch, limits: Limits, resolver: &mut Resolver, now: u64) -> Result<Transfer, Error> {
-        let Fetch { url, sink, written, max_size, expect, anchors, deadline } = fetch;
+        let Fetch { url, sink, written, max_size, expect, anchors, refused, deadline } = fetch;
         let mut transfer = Transfer {
             visited: alloc::vec![url.clone()],
             url,
@@ -384,6 +403,7 @@ impl Transfer {
             expect,
             limits,
             anchors,
+            refused,
             base: written,
             written,
             pending: Vec::new(),
@@ -411,6 +431,17 @@ impl Transfer {
     /// The URL now being fetched (after redirects).
     pub fn url(&self) -> &Url {
         &self.url
+    }
+
+    /// The server this attempt failed on, if `error` refused its certificate: the
+    /// current URL's TLS name and port (after redirects, the target's).
+    pub fn refusal(&self, error: &Error) -> Option<Refused> {
+        match error {
+            Error::Tls { error: error @ TlsError::Certificate(_), .. } => {
+                self.server_name.map(|name| Refused { name, port: self.url.port(), error: *error })
+            }
+            _ => None,
+        }
     }
 
     /// The current sink length.
@@ -480,6 +511,13 @@ impl Transfer {
                 return Err(Error::NoTrustAnchors);
             }
             let name = ServerName::parse(self.url.host().as_bytes()).map_err(Error::TlsName)?;
+            // A server whose certificate was refused for this file is not contacted
+            // again, by mirror or by redirect (D-119; the maintainer's P2 of
+            // 2026-12-07): this attempt fails with that refusal.
+            let port = self.url.port();
+            if let Some(r) = self.refused.iter().find(|r| r.name == name && r.port == port) {
+                return Err(Error::Tls { error: r.error, handshake: true });
+            }
             self.server_name = Some(name);
         }
         self.connect_deadline = now.saturating_add(u64::from(self.limits.connect_ms));
@@ -673,11 +711,12 @@ impl Transfer {
             }
             (Phase::Sending, Some(Stream::Tls(tls))) => {
                 let before = tls.activity();
-                let flushed = tls.flush().map_err(stream_error)?;
-                if flushed && self.sent < self.request.len() {
-                    self.sent += tls.write(&self.request[self.sent..]).map_err(stream_error)?;
-                }
-                let done = self.sent >= self.request.len() && tls.flush().map_err(stream_error)?;
+                let done = match send_request(tls, &self.request, &mut self.sent) {
+                    Ok(done) => done,
+                    // The server's alert, if one arrived before a reset, is what the
+                    // user sees (owners' answer 145.b of 2026-12-11, D-119).
+                    Err(error) => return Err(send_failure(tls, error, buffer)),
+                };
                 if tls.activity() != before {
                     self.phase_deadline = now.saturating_add(idle);
                 }

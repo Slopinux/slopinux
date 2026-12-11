@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-10. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-11. Only verified facts go here (see AGENTS.md §5).
 
 **`/run` mode (STATUS audit, 2026-12-10).** slopinit mounted `/run` as tmpfs without
 `mode=`, so it was the tmpfs default 1777 (world-writable); it now passes `mode=0755`.
@@ -1254,6 +1254,24 @@ with every new oracle exercised (counts in TESTING.md); 200,000 inputs per famil
 ubsan-trap-run` PASS; Clippy on the four sloptls targets clean; 34 mutants, all 33
 non-equivalent ones fail `sloptls-test`, `sloptls-fuzz` catches 25; the container's
 Mozilla bundle loads 107 of 113 roots, 6 skipped for serial number 0 (docs/sloptls/README.md §7).
+**Fix round 3 of #123 (2026-12-11, D-115):** `main` merged; the maintainer's review of
+`9da4a66` (2026-12-07). P3 fixed: a PEM block over the certificate size limit had only
+its alphabet checked, so bad padding or an incomplete final quartet counted as a skipped
+certificate and a bundle with another usable certificate loaded; now its base64 is
+checked in full and such a file is refused with `BadBase64`, as with a block of
+ordinary size. P2 not built, by decision: an email entry with a quoted local part
+holding a space or an `@` (`"john smith"@example.org`) still refuses the certificate
+even when its dNSName matches; the maintainer rated this a defect, and the owners
+decided to keep refusing such certificates (question 189, answer (c), relayed by the
+project member who forwards the owners' decisions, 2026-12-11); a test pins it. The
+owners also confirmed two choices as built (same source and date): a malformed dNSName
+refuses the whole certificate (question 140 (a)), and when every matching anchor fails,
+the error shown is that of the anchor whose key signed the chain (question 141 (a)).
+Evidence: the 14 new oversized-block checks failed on the unfixed code in both builds
+(`sloptls-test: FAIL (14 of 1198 checks)`); `make sloptls-test-run` PASS 1,206 checks in
+both builds; `make sloptls-fuzz-run` PASS (seed 0x5115, 12,000 per family); Clippy on
+the four sloptls targets clean; `make decisions-check` PASS; `make check` and `make
+run-tests` on CI pending. Public API unchanged.
 Next: part 4, the TLS 1.3 record layer and handshake with RFC 8448's traces; then part
 5, `https://` repositories in `spam` with `--ca FILE`.
 
@@ -1336,7 +1354,7 @@ T-7 and T-9 to T-11 remain open.
 `9da4a66` (anchor files return the skipped certificates; the loopback client prints a
 WARNING for each and a 13th loopback scenario checks it). The AES-128-GCM limit of 2^24
 records per key now holds for received records too (internal_error, as on the sending
-side; for the owners to confirm, D-117); `seal` reserves the whole record before copying
+side; confirmed by the owners on 2026-12-11, question 142.a); `seal` reserves the whole record before copying
 plaintext and wipes a failed record's span; the handshake reassembly buffer and the
 client's Finished are wiped (audit table in docs/sloptls/README.md §10.9). Each fix has a test
 committed first that fails without it. The owners answered T-1, T-2, T-4 to T-7 and T-9
@@ -1344,6 +1362,29 @@ to T-11 (questions 109–112): every (a) kept. Evidence: `make sloptls-test-run`
 (`sloptls-test` 1,243, `sloptls-trace` 845 checks, both builds; probe with 17 items and
 symbols PASS); `sloptls-loopback` 13 of 13; `sloptls-fuzz-run` PASS; `ubsan-trap-run`
 PASS; Clippy clean.
+**Owners' answers of 2026-12-11 (questions 138, 139, 142, 143; relayed by the project
+member who forwards the owners' decisions):** T-3 changed back: a server that completes
+its flight without confirming ALPN "http/1.1" is refused with no_application_protocol
+(`Reason::NoApplicationProtocol`, as before 2026-12-07); the `Alpn` type stays and a
+handshake made by `Client::new` always reports `Alpn::Confirmed(b"http/1.1")`. T-8, the
+receive-side AES-GCM limit and the unlimited count of dropped change_cipher_spec records
+are confirmed as built. Tests committed first: `sloptls-trace` FAIL 28 of 858 checks
+and `sloptls-loopback` FAIL 12 of 13 on the accepting code; after the change (container,
+2026-12-11): `make sloptls-test-run` PASS (`sloptls-test` 1,243 and `sloptls-trace` 858
+checks, both builds; hooks probe 17 items; symbols PASS), `sloptls-loopback` 13 of 13,
+`sloptls-fuzz-run` PASS (12 setups), Clippy clean on the library, its hooks variant and
+the four test programs (with rustc 1.100.1 only after allowing
+`clippy::chunks_exact_to_as_chunks`, a lint newer than the pinned 1.96 that flags
+`anchors.rs` of part 3; not run with 1.96 here). Not run locally: `make check`, the
+QEMU suites (CI). **Merged `stage8-13c-x509` at `c5736c6` (2026-12-11):** PR #123's
+fix round 3 (an oversized anchor-file block with bad base64 padding now refuses the
+file, `BadBase64`; the owners' answers 140, 141 and 189) and `main`. No test or
+fixture of this branch relied on the old skipping. Evidence (container, after the
+merge): `make sloptls-test-run` PASS (`sloptls-test` 1,281 and `sloptls-trace` 858
+checks, both builds; hooks probe 17 items; symbols PASS), `sloptls-loopback` 13 of 13,
+`sloptls-fuzz-run` PASS, Clippy clean on the library, its hooks variant and the four
+test programs with the project's flags (the `as_chunks` change came with #123),
+`decisions-check` PASS.
 **Stage 8 #13 part 5 (D-119, 2026-12-07):** `https://` in SPAM's download library
 (branch `stage8-13e-https-download`, stacked on PR #125 with PR #111 merged in). New
 `spam/src/transport.rs` (`TlsStream` over a non-blocking socket: flush, one `recv` per
@@ -1391,7 +1432,31 @@ over a socket error of the same step (a certificate refusal followed by a reset 
 `io:104`). The owners' answers recorded in D-119: a refused certificate (also on a
 redirect target) now fails that mirror only. Evidence (container): `spam-unit` 3,576;
 `spam-http-run` 299; `spam-https-run` PASS (41 transport checks in both builds,
-fixed and 400 + 100 fuzz cases, 246 loopback checks); Clippy clean. Next: part 6,
+fixed and 400 + 100 fuzz cases, 246 loopback checks); Clippy clean. **Fix round 3
+(2026-12-11):** merged `stage8-13d-tls13` at `62cfb84` (a server that does not
+confirm ALPN is refused again, owners' answer 138.a; SPAM's HTTPS tests now expect
+the refusal, a mirror failure like every TLS refusal). The maintainer's P2 of
+2026-12-07 on `d2617c3` fixed: `download::run` remembers, per job, every `https://`
+server (TLS name and port) whose certificate was refused and fails later mirrors and
+redirect targets on it before any connection, with the same `tls-certificate`
+error; the next file tries it again (144.a). Owners' answer 145.b built: after a
+socket error while the request is sent, one bounded `recv` lets the server's alert be
+reported instead of `io`. 139.b, 144.a and 146.a confirmed (relayed by the project
+member who forwards the owners' decisions, 2026-12-11). Tests committed first and
+failing before each change (TESTING.md). Evidence (container, 2026-12-11):
+`spam-unit` 3,710; `spam-http-run` 299; `spam-fuzz-run` PASS; `spam-https-run` PASS
+(42 transport checks in both builds, the fixed and seam cases and 400 + 100 fuzz
+cases, 266 loopback checks; fuzz also at seeds 0x77, 0xdead and 0x1234); Clippy clean
+on the spam library, `spam`, `spam-unit`, `spam-fuzz`, `spam-http-test`,
+`spam-https-test` and the sloptls targets (with rustc 1.100.1, allowing only
+`clippy::chunks_exact_to_as_chunks`, a lint newer than the pinned 1.96 that flags
+sloptls's `anchors.rs`); `decisions-check` PASS. Not run locally: `make check`, the
+QEMU suites, `repro-check` (CI). After merging `stage8-13d-tls13` at `6976f0e` (with
+PR #123 at `c5736c6` and `main`; no test or fixture here relied on the skipping of
+oversized anchor blocks that #123 changed): `sloptls-test-run` PASS (1,281 and 858
+checks, both builds), `spam-unit` 3,710, `spam-http-run` 299, `spam-https-run` PASS
+(42 + 42, fuzz 400 + 100, 266 loopback checks), Clippy clean on the spam and sloptls
+targets with the project's flags, `decisions-check` PASS. Next: part 6,
 `https://` repositories in the `spam repo` commands with `--ca FILE` (D-120;
 docs/spam/README.md "For part 6").
 
@@ -2014,7 +2079,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | Slopsh UBSan and lexer/parser suite (Stage 5 #10) | UNIT-TESTED | `slopsh-ubsan`, `slopsh-test-ubsan`, `slopsh-fuzz` (D-041) | — | ok 2026-12-04 (ELF audits) | 149 host tests including instrumented fault injection; 12,288 generated syntax-only inputs (12,122 distinct, seed `0x5a10`) in 5.08 s, plus line/word limits and NUL checks; scratch checks confirmed the runner rejects SIGILL, SIGSEGV and expiry of the per-input timeout | — | keep both test targets in `make check` |
 | SPAM (`spam`) | SYSTEM-TESTED (local subset; #7 and #8 by targeted local suites, full CI pending) | library/CLI (D-064, D-067, D-096, D-097, D-089, D-090, D-091, D-092, D-093), signed packages, gzip, local dependency transactions, atomic generations, reasons/protection, deps/rdeps/graph, autoremove, ownership and verification, several versions per name with aliases, use/current/versions, pin/unpin, user and system scopes, named profiles (`profile list/create/remove`, `--profile`), `~/.local/bin` links, system profile on the login `PATH`; repository metadata library (D-091); repository commands (D-114): `repo add/list/remove/update`, `update`, `search`, `info` of packages not installed, `install NAME` from signed local repositories with dependencies, per-scope package cache, database format 4; publishing (D-116): `key generate`, `repo create/publish/sign/rotate-key`; HTTP/1.1 download library (D-092) with `https://` over sloptls TLS 1.3 (D-119); HTTP repositories (D-118): `http://` URLs, `--mirror`, 5 parallel archive downloads, progress on a terminal; HTTPS repositories (D-120): `https://` URLs with `repo add … --ca FILE` stored per repository, TLS 1.3 through sloptls | #11, #12, #14 | ok 2026-12-06 (#6: audits, Clippy, clean-build reproducibility; #7: build and Clippy of the SPAM crates locally) | #8 merged with #7's alias trees (test VM, 2026-12-07): unit 3,230 and core 7,440 commands as `slop` and as root; sixteen fuzz families × 12,000 PASS (binaries; runners over their emulated limits); core QEMU 198 checks PASS. Before the merge, #8 with the PR #110 review fixes: unit 3,197 and core 4,456 commands as `slop` and as root (no SKIPs); fifteen fuzz families × 12,000 PASS; core QEMU 171 checks PASS. Earlier, #8 local on the tree merged with #106 `4cf2e8e` (contains `main`): unit 3,166 (as `slop` and as root); fifteen fuzz families × 12,000 PASS; core 3,506 commands as `slop`, 3,084 as root with two explicit SKIPs; core QEMU 112 checks PASS (system scope as root, uid 1000 through the login `PATH`). #7 local: unit 3,040; core 2,485 commands; core QEMU 60 checks PASS. #6: codec 1,113; extraction 1,071; all 20 QEMU suites PASS. #9 part 1 (UNIT-TESTED) locally after the review fixes: unit 3,301, repository families × 12,000 (role documents, state, multi-update workflow, selection) and 5,459 metadata mutations (CI pending). #9 part 2 (test VM, 2026-12-07): unit 3,916; all fuzz families × 12,000 PASS (runner); core 8,080 commands as `slop`, 8,076 as root (new matrices: repo add 6, remove 5, update 6, install from a repository 24); QEMU `run-test-spam-repo` 45, `run-test-spam-core` 198, `run-test-spam-unit` 3,916 PASS; after review round 1: unit 3,922, fuzz PASS, core 8,226 as `slop` and 8,222 as root, QEMU repo 45, core 198, unit 3,922 PASS, nine mutants killed (CI pending). #9 part 3 (2026-12-07): unit 4,175 and core 8,425 commands as `slop` (VM); fuzz × 12,000 PASS (Rosetta); QEMU `run-test-spam-publish` 45, repo 45, unit 4,175 PASS; eleven mutants killed (CI pending). HTTP (#10 part 1, local test VM): unit 3,380 in total on its branch, URL/HTTP-response fuzz families, loopback suite 256 checks as uid 1000 and root PASS. #10 part 2 (test VM, 2026-12-07): unit 4,911, HTTP repository suite 573 commands, core 8,432 as `slop`; fuzz × 12,000 PASS (Rosetta); QEMU `run-test-spam-http` 39 PASS; twelve mutants killed (CI pending); after review round 1, the owners' answers and the merge with #126 `009845a`: unit 5,159, HTTP repository 783 commands, core 8,788 as `slop` and 8,784 as root, library 349, fuzz × 12,000 PASS (750 HTTP scenarios), QEMU http 39, repo 45, publish 45 PASS (CI pending). HTTPS (#13 part 5, container 2026-12-07, after fix round 1): unit 3,561, `spam-https-run` PASS (39 transport checks, fixed and 400 + 100 fuzz cases, 185 loopback checks), 13 + 8 mutants caught; CI PASS at `179476a` before fix round 1. #13 part 6 (D-120, 2026-12-07): container: unit 5,377, fuzz × 12,000 PASS (the list family with `ca` values), `spam-https-run` 246, sloptls suites PASS; test VM as `slop`: HTTPS repository suite 520 commands (with the add/remove fault matrices and criterion 9 over three transports); QEMU `run-test-spam-https` 41 checks PASS under TCG (12 s); core 8,788 commands and HTTP repository 783 as `slop` (test VM) after the merges; 17 of 17 D-120 mutants killed (CI pending); after the owners' answers of 2026-12-11 and the merge of #129 `3633e08` (container): unit 5,708, fuzz × 3,000 PASS, `spam-https-run` 258, HTTPS repository suite every section PASS with installed programs stubbed, mutants M22–M24 | bounded in-memory parsing/search; D-120's questions answered 2026-12-11 (seven of the agent's choices for them, L–R, await the owners); D-118's questions answered 2026-12-11 (four of the agent's readings await confirmation; 174.b's limit settings unfinished); nine D-114 open questions and review round 1's A–D and thirteen D-116 open questions implemented conservatively; metadata load quadratic in targets entries (sloplibc allocator); superseded repository states and the cache retained until #12; old objects/generations, removed profiles and interrupted profile creations retained (cleanup #12); profile listing fails above 32,768 directory entries | merge #13's stack; then #11 and #12 (docs/spam/HANDOFF.md) |
 | slopcrypto | UNIT-TESTED | SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, `getrandom`, constant-time comparison (Stage 6 #5a), public streaming SHA-256 (D-096); SHA-512 and Ed25519 key derivation, signing and strict verification (Stage 8 #2, D-066: cofactorless, rejects S >= L, non-canonical encodings and small-order keys and R); TLS 1.3 primitives (Stage 8 #13 part 1, D-094): SHA-384, HKDF-SHA256, ChaCha20-Poly1305 and AES-128-GCM seal/open (tag checked before decryption, zeroed output on failure), X25519 refusing all-zero secrets (EBADMSG); public-key primitives (Stage 8 #13 part 2, D-110): P-256 key pairs and ECDH (EBADMSG for bad peer keys, zeroed output), ECDSA P-256/SHA-256 and P-384/SHA-384 verification, RSA PKCS#1 v1.5 and PSS verification (2,048–4,096 bits, e = 65537) on a bounded Montgomery bignum; `slopcrypto-test` and its UBSan-trap build pass the ELF audit | P-384 ECDH, signing, RSA outside the D-110 policy (by design) | ok 2026-12-06 (ELF audits) | `slopcrypto-test` vectors: FIPS 180-4 SHA-256 (empty, abc, two-block, one-million-a), RFC 4231 HMAC cases 1-4/6 with the official case 4 message, RFC 7914 §11 PBKDF2-HMAC-SHA256 (c=1 and c=80000, dkLen=64), hashlib-computed PBKDF2 c=1/2/4096 and empty-salt, 40-byte and embedded-NUL outputs, error paths, getrandom and constant-time compare; FIPS 180-4 SHA-512 examples and padding boundaries; RFC 8032 §7.1 Ed25519 vectors (TEST 1, 2, 3, 1024, SHA(abc)), 64 OpenSSL cross-check vectors and the rejection cases of D-066; streaming SHA-512 in 1-, 63-, 127-, 129- and 1000-byte chunks; the curve constants against their definitions; signing into an overlapping buffer; the abort on an over-long reduction input; a disassembly check that the field select is branch-free and the scalar multiplication branches only on its loop; normal and UBSan-trap builds (0.16 s / 0.28 s); `make analyze` clean; report in `build/reports/slopcrypto-*.txt`; TLS primitives (D-094): the published vectors of FIPS 180-4, RFC 5869, RFC 8439, FIPS 197, the GCM specification and RFC 7748 (5.2 to 1,000 iterations, 6.1), OpenSSL/hashlib cross-checks (`tls-cases.h`, HKDF from OpenSSL's own HKDF), AEAD single-bit rejections, small-order X25519 values, streaming/round-trip/limit/overlap checks, untouched buffers after EINVAL, branch and call checks of 25 functions (ladder, scalar multiplication, field functions, S-box and helpers, AES encryption, GHASH, Poly1305 final, D-094); informational AEAD throughput lines; public-key primitives (D-110): RFC 5903 8.1/8.2 and RFC 6979 A.2.5/A.2.6 vectors, OpenSSL and exact-integer-model cross-checks (`pubkey-cases.h`) with the failure reason of every negative case, single-bit changes of signatures, messages and keys, the group law, and the ECDH path in the branch table; local VM run only so far, `make check` in CI | not independently reviewed; PBKDF2 reuses the HMAC key state (D-060: 600,000 iterations 0.23 s on the host) and `slop_wipe` clears key material; Ed25519 and TLS-primitive timing independence is by construction (no secret-dependent branch or index) and branch-checked in the disassembly for the listed functions only, not measured (D-094 "Not guaranteed"); table-free AES-128-GCM is slow (about 6 MB/s, D-094); the P-256 ECDH path is constant time by construction only (D-110), ECDSA/RSA verification are not constant time (public data); the generic limb loops are slow (about 8 ms per P-384 verification under TCG) | `sloptls/` (Stage 8 #13 part 3) |
-| sloptls | UNIT-TESTED | Stage 8 #13 part 3 (D-115): strict DER reader; X.509 parser (RFC 5280 §4.1, profile checks); signature algorithms RSA PKCS#1 v1.5/PSS (SHA-256/384/512), ECDSA P-256/SHA-256 and P-384/SHA-384, Ed25519 through slopcrypto; key policy of D-110; path building in the server's order and RFC 5280 §6 validation (no revocation, name constraints and policy extensions refused); host names (RFC 9525, subjectAltName only, IPv4/IPv6); PEM trust-anchor files (unparseable certificates skipped with warnings); `ServerKey` for CertificateVerify; limits in `limits.rs`; Stage 8 #13 part 4 (D-117): TLS 1.3 client, sans-I/O `Client`: record layer (RFC 8446 §5), key schedule (§7), handshake state machine with HelloRetryRequest, CertificateRequest (empty Certificate), KeyUpdate, ignored tickets, close_notify; X25519/P-256, ChaCha20-Poly1305/AES-128-GCM, SNI, ALPN http/1.1; every failure with its RFC alert; bounded buffers; data kept across EOF and failures, call-order independent; test-hooks build for the RFC 8448 replays and the scripted-server tests | `spam` integration and the QEMU HTTPS test (part 5); D-115 answers implemented in fix round 2; D-117 questions all answered 2026-12-07 | ok 2026-12-07 (container build, ELF audits, Clippy on 8 targets) | `sloptls-test` 1,243 checks (part 3, codec, key schedule, records) and `sloptls-trace` 845 checks (RFC 8448 §3/§5 replayed byte for byte; scripted server: successes, every fatal path, buffers, call order, close, every limit at its boundary), each in normal and UBSan-trap builds; hooks compile probe; `sloptls-fuzz` 5 families incl. TLS over 12 setups; OpenSSL `s_server` loopback 12 of 12 scenarios; mutants (D-115, D-117 fix round 1: 32 of 32 caught); `make check` on CI pending | — | part 5: `https://` in `spam` |
+| sloptls | UNIT-TESTED | Stage 8 #13 part 3 (D-115): strict DER reader; X.509 parser (RFC 5280 §4.1, profile checks); signature algorithms RSA PKCS#1 v1.5/PSS (SHA-256/384/512), ECDSA P-256/SHA-256 and P-384/SHA-384, Ed25519 through slopcrypto; key policy of D-110; path building in the server's order and RFC 5280 §6 validation (no revocation, name constraints and policy extensions refused); host names (RFC 9525, subjectAltName only, IPv4/IPv6); PEM trust-anchor files (unparseable certificates skipped with warnings); `ServerKey` for CertificateVerify; limits in `limits.rs`; Stage 8 #13 part 4 (D-117): TLS 1.3 client, sans-I/O `Client`: record layer (RFC 8446 §5), key schedule (§7), handshake state machine with HelloRetryRequest, CertificateRequest (empty Certificate), KeyUpdate, ignored tickets, close_notify; X25519/P-256, ChaCha20-Poly1305/AES-128-GCM, SNI, ALPN http/1.1 (a server that does not confirm it is refused, T-3 as answered 2026-12-11); every failure with its RFC alert; bounded buffers; data kept across EOF and failures, call-order independent; test-hooks build for the RFC 8448 replays and the scripted-server tests | `spam` integration and the QEMU HTTPS test (part 5); D-115 answers implemented in fix round 2; email entries with a quoted local part holding a space or `@` refuse the certificate by the owners' decision (question 189, 2026-12-11); D-117 questions all answered 2026-12-07, T-3 again and T-7/T-8/receive limit confirmed 2026-12-11 | ok 2026-12-11 (container build, ELF audits, Clippy on 6 targets) | `sloptls-test` 1,281 checks (part 3, codec, key schedule, records; 2026-12-11, after merging PR #123's fix round 3) and `sloptls-trace` 858 checks (RFC 8448 §3/§5 replayed byte for byte; scripted server: successes, every fatal path, buffers, call order, close, every limit at its boundary), each in normal and UBSan-trap builds; hooks compile probe; `sloptls-fuzz` 5 families incl. TLS over 12 setups (part 3: signature, accepted-chain and anchor-file oracles, counted, with minimums; 200,000 × 5 seeds PASS); 168 OpenSSL-checked chains (125 agree), RFC 5280/8448 certificates; OpenSSL `s_server` loopback 13 of 13 scenarios; mutants (D-115, D-117 fix round 1: 32 of 32 caught); `make check` on CI pending | — | part 5: `https://` in `spam` |
 | slopnet | SYSTEM-TESTED | `slopnet link`/`addr`/`route` over rtnetlink (IPv4 and IPv6), `up` (boot configuration from `/etc/slop/slopnet/IFACE.conf`, D-072), `ping` (ICMP/ICMPv6, ping or raw socket), `connect` (TCP over every address, sloplibc `slop_tcp_connect`), `lookup` (sloplibc `slop_resolve`: `/etc/hosts`, then DNS A/AAAA over UDP with retries and TCP fallback, D-073, D-074), `check`, `dhcp` (DHCPv4 client: select, request, renew, rebind, expiry, NAK; D-073); bounds-checked cursor parsers for netlink and DHCP (the cursor and the DNS parser are in sloplibc, D-069, D-074); interface files parsed by the shared configuration parser (D-049); `network` and `dhcp` units in the test images; reference in [docs/slopnet/README.md](slopnet/README.md) | IPv6 autoconfiguration of our own, DHCPv6, search domains, EDNS, DNSSEC, DHCP INIT-REBOOT/DECLINE/relays, firewall, network-listening services (out of Stage 9 scope) | ok 2026-12-05 (ELF audit, reproducibility) | 2026-12-05 after merging `main` (Stage 8 #1), emulated setup of D-070: `slopnet-test` 136 host checks (every subcommand's success, usage-error and failure paths, the `lookup` command line against a scripted DNS server, the shared parser's limits); `slopnet-unit` 85 hand-made netlink/DHCP cases including the DHCP client on a simulated clock, with UBSan traps; `slopnet-fuzz` 12,000 inputs per parser (24,000 checks; 6,562 netlink and 3,862 DHCP inputs rejected, no trap or timeout); the resolver's own suites `resolv-unit` (115 checks), `resolv-fuzz` (12,000 DNS replies, 4,367 malformed) and `resolv-host-test` (72 checks, as an ordinary user); QEMU `run-test-slopnet` 59 guest checks and `run-test-slopnet-dhcp` 28, each including 9 run as `sloptest` (uid 1000): DNS and `/etc/hosts` lookups, two TCP connections, and a refused `addr add`; the host side saw 6 and 4 TCP connections and 13 DNS queries over UDP and TCP; both PASS; 2026-12-05 after the fixes for #84–#88 (D-084): `slopnet-test` 150 checks (with the `resolv.conf` writer cases and the capability guard), `hostcaps-test` 164, `run-test-slopnet` 84 and `run-test-slopnet-dhcp` 47 guest checks (with the `resolv.conf` owner and umask checks), all PASS; 2026-12-06 after #95/#96 (D-086): `slopnet-unit` 94 checks PASS (9 new: the directory the writer syncs) and `slopnet-test`'s writer cases alone 16 PASS (2 new: a name without a directory; a failed directory sync is reported with the new file in place), the QEMU stub moved to `/run/stub/resolve` (not run locally; CI) | built and tested only in the emulated setup of D-070; the network images need the booting kernel's modules (D-071) | Stage 10 |
 | slopuser | SYSTEM-TESTED | `slopuser` add/del users and groups, lock/unlock, PBKDF2 password set (prompted and hashed before the lock), `check` (every problem as `FILE:LINE: REASON`, D-077) and `repair`; every new file validated with the readers' parser before it is published (D-077); atomic `fsync`+rename writes under `flock` with a 10 s waiter limit and deferred termination signals; multi-file edits committed through an intent record and finished by the next locked edit, stale temporary files removed (D-083); duplicate UID/GID and primary-group protections; passwords and hashes wiped (D-082); test binary with `--root` and fault hooks that the audit of the installed binary rejects (D-083) | a real disk-full run | ok 2026-12-05 (ELF audits) | `slopuser-test` host suite in the regular and UBSan-trap test builds: users, groups, password hash, lock/unlock, duplicate names/UIDs/GIDs and a second uid/gid 0, root/primary-gid/group-gid-0 deletion refusal, held-`flock` contention, modes, read-only `/etc`, exact 4 KiB line and rejection above it, injected-`ENOSPC` add and delete that change nothing, `add`/`del` killed at every staging and rename step, a failed directory fsync before and after the commit point, lock wait limit, missing-user `passwd`/lock/unlock, exact production non-root diagnostic and the usage text's exit status 143; `libc-test` also covers the 4 KiB parser boundary and 256/257-group lists; the Stage 6 #9 boot-1 root session creates bob (uid 1001) and sets his password on ext4; reports in `build/reports/` | a home directory created by an `add` killed before its commit stays; a committed change interrupted by a kill or a failed fsync stays pending (consistent, `check` exits 1) until the next locked edit (D-083); `ENOSPC` and fsync failures are injected, not a full or failing disk; test build only for `--root` | Stage 7 for the real disk-full case |
 | getty/login | SYSTEM-TESTED (RAM initramfs and ext4 root) | `getty` prompt on `ttyS0` and, in the VGA image, on `tty1` (D-124), `login` strict PBKDF2 verification with constant-time compare, unknown/locked/malformed failures with dummy work and a two-second delay, root-only `login` journal records, fresh `HOME`/`SHELL`/`USER`/`LOGNAME`/`PATH`/`TERM`/`PWD` (`PATH` = `~/.local/bin`, the system SPAM profile's bin, `/bin`; D-093), `setgroups`/`setgid`/`setuid`, home chdir, controlling-terminal shell exec, getty restart after logout (D-048); the ext4 root image boots the same getty/login and requires credentials before any shell | successful-session journal records, login accounting/expiry, independent review | ok 2026-12-05 (ELF audits) | `slopuser-auth-test` 39 file/hash checks plus 14 login `PATH` checks (D-093); `run-test-login` 46 QEMU checks (unknown/wrong/locked, timing, no echo, environment, passwd-backed `id`/`whoami`, `pwd`, `/dev/ttyS0`, setuid `passwd`, password change, logout, root login, `sloplog -u login`, clean poweroff), and `run-test-login-ubsan` repeats all 46 with the UBSan login/passwd/shell (it booted the normal image until 2026-12-06, D-056 correction; first run of the UBSan image with this branch's tools: see the top of this file); `run-test-stage6-system` 46 checks on ext4: login prompt before any shell, a typed command is refused, bob (created in boot 1) and alice both log in, `id`/`whoami`, and root-only journal queries after reboot; `run-test-vga` 11 checks on the dual-console image (2026-12-10): serial root login, VGA tty1 prompt in `/dev/vcs1`, alice login and command on tty1 through QMP keys, screenshot, clean poweroff (D-123/D-124) | test accounts/salts are public test data; no `su`, PAM or session accounting | Stage 7; independent review |
@@ -2414,6 +2479,18 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   merged into the branch yet. The QEMU suite's deadline and the host suite have TCG/Rosetta
   measurements only from the Mac. The HTTPS suites' server side is Python's `ssl`
   (OpenSSL) on the test host, never in an image.
+- HTTPS in the download library (D-119): the owners answered the open questions on
+  2026-12-07 (a refused certificate now fails that mirror only; the rest as built)
+  and D-119's three later points on 2026-12-11 (144.a and 146.a confirmed, 145.b
+  built); the wording per alert and the agent's choices of fix round 3 (D-119) still
+  await them. Before that,
+  each was implemented conservatively (a refused certificate stopped the job; mixed http/https
+  mirror lists refused; https → http redirects refused; no anchors: refused; a TLS
+  failure after a complete response fails; no connection reuse or resumption). Not
+  used by any command until part 6. The loopback suite's certificate cases use OpenSSL
+  as the server; OpenSSL will not send a leaf whose own signature uses SHA-1 to this
+  client (it does not list SHA-1 in signature_algorithms_cert), so SHA-1 is tested on
+  an intermediate. Every request is a new connection with a full handshake.
 - Display (D-123, D-124, D-126, D-128): the default images have only the kernel's 80x25
   VGA text console. `gfx-initramfs` additionally loads `bochs.ko`, exposes root-only
   `/dev/fb0` + `/dev/dri/card0` and ships `slopgfx`; the default boot does not. The
@@ -2773,18 +2850,20 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    uses the merged resolver/TCP API
    with its own I/O limits. Agree #14's compiler scope before starting.
    #81 remains a non-blocking follow-up (#79, #80 and #82 were fixed on `main`).
-   Item #13 (HTTPS): part 3 (`sloptls/` X.509, D-115) is on `stage8-13c-x509`, stacked
-   on PR #114; the owners answered D-115's open questions on 2026-12-07 and fix round
-   2 implemented them (consequences tabulated in docs/sloptls/README.md §8a). Part 4 (the TLS 1.3
-   client, D-117) is on `stage8-13d-tls13`, stacked on PR #123; the owners' answers
-   to its questions are recorded in D-117. Part 5 (`https://` in the download
+   Item #13 (HTTPS): part 3 (`sloptls/` X.509, D-115) is PR #123 on
+   `stage8-13c-x509` (part 2, PR #114, is merged); the owners answered D-115's open
+   questions on 2026-12-07 and fix round 2 implemented them, and fix round 3
+   (2026-12-11) answered the maintainer's second review (consequences tabulated in
+   docs/sloptls/README.md §8a). Part 4 (the TLS 1.3 client, D-117) is PR #125 on
+   `stage8-13d-tls13`, stacked on PR #123; the owners' answers to its questions are
+   recorded in D-117. Part 5 (`https://` in the download
    library, D-119) is on `stage8-13e-https-download`, stacked on PR #125 and
    containing PR #111; the owners answered D-119's questions on 2026-12-07. Part 6
    (D-120, `https://` repositories in the `spam repo` commands with `--ca FILE`, the
    QEMU HTTPS test of criterion 11) is on `stage8-13f-https-repos`, based on PR #129
    with PR #127 merged in; the owners answered D-120 A–K on 2026-12-11 (built; the
    agent's choices for them, L–R, await the owners). Item #13 is
-   complete once #114, #123, #125, #127, #129 and part 6 are merged and CI is green.
+   complete once #123, #125, #127, #129 and part 6 are merged and CI is green.
 3. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
    collects the Slopbox issues (`wc` options on standard input #158,
    `printf` exit status on write errors #159, `cat` buffering on a terminal #160), the low-severity

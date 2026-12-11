@@ -2360,7 +2360,11 @@ decision file; the rules and the index of all decisions are in
   command uses it yet (part 6, D-120). The owners' decisions and answers below are
   binding; the implementation choices are the agent's, inside them; the owners
   answered the open questions on 2026-12-07 (below; question 1 changed the
-  behaviour). (D-110 to D-139 are reserved for Stage 8 #13; this entry is D-119.)
+  behaviour) and the remaining points on 2026-12-11 (questions 138, 139 and 144–146:
+  ALPN changed back to a refusal, the alert before a reset built, the rest confirmed).
+  Fix round 3 (2026-12-11): the maintainer's P2 of 2026-12-07 on `d2617c3`. The
+  agent's choices awaiting the owners are marked as such. (D-110 to D-139 are
+  reserved for Stage 8 #13; this entry is D-119.)
 - **Problem:** `https://` URLs in the download library of D-092, using the TLS 1.3
   client of D-117 (sans-I/O) under the one-process, non-blocking `poll` loop, without
   ever fetching an `https://` URL in plaintext or from an unverified server, and with
@@ -2391,10 +2395,18 @@ decision file; the rules and the index of all decisions are in
      response (a record that fails authentication, a fatal alert, any protocol error)
      still fails the attempt. To see such an error regardless of how TCP splits the
      server's last bytes, the client reads on after the complete response (below).
-  2. **A server that does not confirm ALPN "http/1.1" is accepted;** the connection is
-     used for HTTP/1.1 anyway (implemented in the TLS client on PR #125:
-     `Alpn::NotConfirmed`; a reply naming a protocol that was not offered is still
-     refused). The HTTP layer never looks at the ALPN result.
+     **Confirmed 2026-12-11** (question 139, answer (b), relayed by the project member who forwards the owners' decisions, 2026-12-11).
+  2. **A server that does not confirm ALPN "http/1.1" is refused** (question 138,
+     answer (a), relayed by the project member who forwards the owners' decisions, 2026-12-11; "the code has to be changed back"). The
+     refusal lives in the TLS client (PR #125, D-117 T-3: no_application_protocol,
+     `Reason::NoApplicationProtocol`) and came to this branch with the merge of
+     `stage8-13d-tls13`; the HTTP layer still never looks at the ALPN result. The
+     handshake fails with `Error::Tls { error: TlsError::Fatal(Reason::NoApplicationProtocol), handshake: true }`
+     (code `tls`; "TLS error: the server did not agree to http/1.1 (ALPN) (alert
+     no_application_protocol sent)"): a mirror failure like every other TLS handshake
+     refusal (a TLS 1.2-only server, a protocol error), so the next mirror is tried
+     and nothing of the attempt is kept. *Earlier answer, 2026-12-07, replaced:* such
+     a server was accepted and used for HTTP/1.1 (`Alpn::NotConfirmed`).
   3. Where the CA file is given: `spam repo add NAME URL --ca FILE`, stored for that
      repository; mirrors as `--mirror URL` (repeatable). Part 6's business (D-120).
 - **Implementation choices (agent's), each with its reason:**
@@ -2529,7 +2541,9 @@ decision file; the rules and the index of all decisions are in
      `Error::is_final` no longer includes `TlsError::Certificate`. *Not covered by the
      answer, kept as for every other permanent per-mirror failure (404, a refused
      redirect): for the next file of the same run the mirror is tried again; there is
-     no memory of bad mirrors across jobs.* Cost of the old behaviour, for the record:
+     no memory of bad mirrors across jobs.* **Confirmed 2026-12-11** (question 144,
+     answer (a), relayed by the project member who forwards the owners' decisions, 2026-12-11). Within one job the refused server is
+     remembered since fix round 3 (below). Cost of the old behaviour, for the record:
      an attacker on the path to one mirror, or one expired certificate, blocked every
      mirror.
   2. A mirror list that mixes `http://` and `https://`: **refused (as built).** Cost:
@@ -2587,8 +2601,9 @@ decision file; the rules and the index of all decisions are in
     fatal alert or `Truncated` while receiving (read before the socket error, fixed);
     errors while sending close_notify (best effort, fixed); a fatal alert the server
     sent just before resetting while the request is being written: still `io`, since
-    nothing reads it before the write fails (a mirror failure either way; a point for
-    the owners below); dropping a stream (errors ignored).
+    nothing reads it before the write fails (a mirror failure either way; changed by
+    the owners' answer 145.b in fix round 3, below); dropping a stream (errors
+    ignored).
   - *`KeyExhausted` while receiving* (new in the TLS client: 2^24 records under one
     AES-128-GCM key): `read` returns `TlsError::Fatal(Reason::KeyExhausted)`, which
     the transfer reports as `tls` ("the connection's key usage limit was reached",
@@ -2596,14 +2611,61 @@ decision file; the rules and the index of all decisions are in
     starts again from the attempt's start. Reachable with full records only after
     about 256 GiB, but a server that sends 1-byte records reaches it after 16 MiB of
     body. Not tested at this layer (only the TLS client's test hook can reach it).
-- **Points for the owners to confirm** (decided by nobody yet; the code does (a)):
-  - The next file of the same run after a refused certificate: (a) the mirror is
-    tried again (as for every other per-mirror failure); (b) remembered as bad for
-    the run.
+    **Confirmed 2026-12-11** (question 146, answer (a), relayed by the project member who forwards the owners' decisions, 2026-12-11):
+    nothing is kept; the next mirror starts the file from the beginning.
+- **Points put to the owners, answered 2026-12-11** (relayed by the project member who forwards the owners' decisions, 2026-12-11):
+  - The next file of the same run after a refused certificate (question 144): **(a)**,
+    the mirror is tried again, as for every other per-mirror failure (as built).
   - A fatal alert sent by the server just before a reset, while the request is being
-    written: (a) reported as `io`; (b) read what was received and report the alert.
-  - `KeyExhausted` while receiving: (a) a failure that keeps nothing; (b) keep the
-    authenticated bytes for `Range`, since the server did nothing wrong.
+    written (question 145): **(b)**, read what was received and report the alert
+    (built in fix round 3; was (a), reported as `io`).
+  - `KeyExhausted` while receiving (question 146): **(a)**, a failure that keeps
+    nothing (as built).
+- **Fix round 3 (2026-12-11)**, each change with its tests committed first and failing
+  on the code before it (TESTING.md):
+  - *The maintainer's P2 of 2026-12-07 on `d2617c3`: remember certificate-rejected
+    authorities for the duration of a download.* Before, a refused server was not
+    retried within one attempt, but the runner advanced by mirror index and redirect
+    history belonged to one attempt, so a later mirror naming the same host and port
+    at another path, or a later mirror redirecting there, contacted it again for the
+    same file, contrary to this decision. Now `download::run` keeps, per job, the
+    servers whose certificate was refused (`http::Refused`: the name TLS verified,
+    as `ServerName`, and the port) with the refusal, and passes them to every later
+    attempt of that job (`Transfer::start(.., refused, ..)`); `Transfer::begin_request`,
+    which every mirror URL, redirect target and 416 restart goes through, fails
+    before the lookup and the connection when the URL's name and port are in the
+    set. The set is per job and dropped with it: the next file tries the server
+    again (answer 144.a). Bound: one entry per attempt at most, so at most
+    `MAX_MIRRORS` (16) per job, also enforced when adding; each entry is about
+    260 bytes, a copy per running transfer. *The agent's choices, awaiting the
+    owners:* (1) the attempt that skips a remembered server fails with the same
+    error as the refusal (`Error::Tls { error: TlsError::Certificate(_), handshake:
+    true }`, code `tls-certificate`, the same text), not with a new error saying
+    that it was not contacted; this keeps `Error` unchanged for its callers, and the
+    events show it as that mirror's failure; (2) only certificate refusals
+    (`TlsError::Certificate`, which includes a CertificateVerify that does not
+    verify) are remembered, as the finding and this decision name them; other TLS
+    handshake refusals (no ALPN confirmation, TLS 1.2 only, a protocol error) are
+    not, and a later mirror on that server is contacted again; (3) the authority is
+    the name as TLS verifies it (lower case; an IP literal by its address) and the
+    port; the scheme is always `https://` (a refused certificate exists only there).
+  - *Answer 145.b: the server's alert before a reset while the request is sent.*
+    After a socket error while the request is written over TLS, the transfer now
+    reads once before reporting (`http_tls::send_failure`): one `recv` into the
+    receive path's half of the buffer (at most 16 KiB with `download::run`), passed
+    to the TLS client, which authenticates it as usual; if the client then holds a
+    TLS failure, that is the error (the server's alert: "the server ended the TLS
+    connection with the alert internal_error (80)"), otherwise the socket error as
+    before. Bounded: one `recv` per failure, nothing else is read; the handshake is
+    complete here, so no certificate failure can arise or be replaced (no
+    certificate failure becomes a retryable one); `Error::Tls` and `Error::Io` are
+    both mirror failures, and nothing of the attempt is in the sink while the
+    request is sent, so a hostile server gains nothing but its own error text.
+    *The agent's choices, awaiting the owners:* (1) any TLS failure the received
+    bytes produce wins over the socket error, not only an alert (a record that
+    fails authentication too), as in the handshake and the receive path; (2) the
+    end of the stream (`TlsError::Truncated`) does not: the socket error is
+    reported then.
 - **A known property of D-092, not of this decision** (recorded after the review): a
   body cut on one mirror and resumed with `Range` from another mirror that serves
   different content is accepted when the caller gives no expected hash

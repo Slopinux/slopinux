@@ -19,7 +19,9 @@ Decisions: D-094 (scope), D-110 (key and signature policy), D-115 (part 3, inclu
 the owners' answers of 2026-12-07: the eight answers given with the task, and their
 answers to every open question, O-1 to O-17 and the review's A to H, given later the
 same day and implemented in fix round 2), D-117 (part 4, the TLS 1.3 client, with its
-questions T-1 to T-11 and the owners' answers recorded there).
+questions T-1 to T-11 and the owners' answers recorded there, including the answers of
+2026-12-11 to questions 138, 139, 142 and 143: T-3 changed back to refusing a server
+that does not confirm ALPN, the rest confirmed as built).
 
 ## 1. Modules
 
@@ -206,7 +208,7 @@ so it can never be skipped next to an entry that matches. What each form must be
 | Form | Checked at parse time | Used for matching |
 |---|---|---|
 | otherName `[0]` | a type OID, then `[0]` holding exactly one DER value (the value is not interpreted) | no |
-| rfc822Name `[1]` | visible ASCII (no controls, spaces or non-ASCII), exactly one `@` with text on both sides | no |
+| rfc822Name `[1]` | visible ASCII (no controls, spaces or non-ASCII), exactly one `@` with text on both sides; a quoted local part holding a space or an `@` (`"john smith"@example.org`), valid as an RFC 2821 Mailbox, is refused **by decision** (owners' answer to question 189, below) | no |
 | dNSName `[2]` | the preferred name syntax: LDH labels of 1–63 bytes without a hyphen at either end, 253 bytes in all, no trailing dot; optionally `*` as the whole leftmost label | DNS hosts (§6) |
 | x400Address `[3]` | the ORAddress components in order: a SEQUENCE, then optionally a SEQUENCE and a SET (contents not interpreted) | no |
 | directoryName `[4]` | exactly one Name, checked like the subject, not empty | no |
@@ -222,6 +224,23 @@ cannot match are passed over by matching: other forms, the other address family,
 wildcards that O-13 never matches (`*.example`). OpenSSL accepts the malformed
 entries this table refuses, except an otherName without a value and an unknown tag
 (generator exception class `san-strict`).
+
+Two of these refusals were confirmed by the owners (relayed by the project member who
+forwards the owners' decisions, 2026-12-11):
+
+- **A malformed dNSName next to a matching one** (an underscore, a partial wildcard such
+  as `f*.example`): the whole certificate is refused, even when another of its names
+  matches (question 140, answer (a), as built). RFC 9525 6.3 would only have ignored
+  such a name; CA/Browser Forum rules forbid both in public certificates.
+- **An email address with a quoted local part** that holds a space or an `@`: the
+  maintainer's review of PR #123 (2026-12-07, P2) rated this refusal a defect, because
+  such a Mailbox is valid (RFC 2821 §4.1.2) and the certificate is refused even when its
+  dNSName matches the host. The owners decided to **keep refusing such certificates**
+  (question 189, answer (c)); the email check is unchanged. Pinned in
+  `tests/sloptls/cert-cases.rs`: a certificate with a matching dNSName next to
+  `"john smith"@example.org` or `"john@home"@example.org` is refused
+  (`Malformed("subjectAltName rfc822Name")`); next to `"john"@example.org` or
+  `john.smith@example.org` it parses, as before.
 
 ## 5. Path building and validation
 
@@ -244,7 +263,9 @@ or out-of-order certificate there refuses the chain (`IssuerMismatch`, or its pa
 error, at its position). A pinned server certificate sent with its chain is the case
 where the anchor point is 0 (owners' answer to B).
 
-**Several matching anchors** (owners' answer to D): an anchor whose key the policy or
+**Several matching anchors** (owners' answer to D; the error shown confirmed by the
+owners as question 141, answer (a), relayed by the project member who forwards the
+owners' decisions, 2026-12-11): an anchor whose key the policy or
 slopcrypto refuses, or whose key does not verify the certificate's signature, is passed
 over. If anchors verify the signature but every one of them fails its own checks
 (validity, version, key, extensions, role), the chain is refused with **the error of
@@ -340,7 +361,11 @@ exactly what `Certificate::parse` refuses: checks that belong to validation
 (algorithms, keys, validity, CA role) are left until a chain ends at that anchor, so a
 root with a refused key loads and fails only the chains that end at it. Everything
 else still refuses the whole file: a block that is not valid base64, a malformed
-boundary, another label, a private key (H). A file whose blocks are all skipped is
+boundary, another label, a private key (H). A block larger than a certificate may be is
+not decoded, but its base64 is checked in full all the same (alphabet, padding only in
+the last quartet, unused bits zero, whole quartets): before the maintainer's review of
+PR #123 (2026-12-07, P3) only its alphabet was, so bad padding or an incomplete final
+quartet in it counted as a skipped certificate and the rest of the file loaded. A file whose blocks are all skipped is
 `NoUsableCertificate` (with the first block's reason and line): the result is never an
 empty trust set. Skipped blocks count against the 1,024-block limit, so their list is
 bounded.
@@ -370,7 +395,8 @@ search beyond the server's order; RSASSA-PSS keys.
 ## 8a. The owners' answers and their consequences
 
 D-115 lists every former open question with the owners' answer of 2026-12-07: O-1 to
-O-17 from part 3, A to H from the independent review of PR #123. The table shows what
+O-17 from part 3, A to H from the independent review of PR #123; and the answers of
+2026-12-11 to questions 140, 141 and 189 (the maintainer's P2). The table shows what
 the answers mean in practice; "measured" results come from the generated cases
 (`x509-cases.rs`) or the bundle measurement in §7.
 
@@ -386,14 +412,16 @@ the answers mean in practice; "measured" results come from the generated cases
 | Server certificate without EKU from a CA | refused, `NotServerAuth` | accepted | accepted (measured) | O-1 |
 | Server certificate with EKU clientAuth only, or anyExtendedKeyUsage only | refused, `NotServerAuth` | refused, `NotServerAuth` | refused (measured) | O-1, O-3 |
 | Expired and valid copies of one root in the file, expired first | refused, `Expired` at the anchor | accepted | accepted (measured) | D |
-| Every matching root fails its own checks | refused, first one's error | refused, the first verifying one's error | refused (measured) | D |
+| Every matching root fails its own checks | refused, first one's error | refused, the first verifying one's error | refused (measured) | D, question 141 |
 | The container's Mozilla bundle as the anchor file | whole file refused | loads: 107 anchors, 6 skipped with warnings | loads | A, O-14, O-15 |
 | A root with serial number 0 (six Mozilla roots) | file refused | skipped with a warning | accepted (review) | A, O-15 |
 | A root with a GeneralizedTime before 2050 (Certum Trusted Network CA 2) | file refused | accepted | accepted (review) | O-14 |
 | A root whose self-signature pairs a P-384 key with ECDSA/SHA-256 (three Mozilla roots) | accepted | accepted | accepted (measured) | G |
 | A root with a SHA-1 self-signature (three Mozilla roots) | refused, `Sha1Signature` | accepted | accepted (measured) | O-16, G |
 | A root with a 1,024-bit RSA key, SHA-1 self-signed | refused | refused, `RsaKeyTooSmall` at the anchor | accepted at `-auth_level 0` (measured) | owners' answer 2, O-9 |
-| A malformed subjectAltName entry next to the matching name | accepted (entry skipped) | refused, `Malformed` | accepted, mostly (measured) | review P2 |
+| A malformed subjectAltName entry next to the matching name | accepted (entry skipped) | refused, `Malformed` | accepted, mostly (measured) | review P2, question 140 |
+| An email address `"john smith"@example.org` next to the matching name | refused, `Malformed` | refused, `Malformed` (by decision; the maintainer rated it a defect) | not measured | question 189 |
+| An oversized block with bad base64 padding next to a usable root | loads, block skipped | whole file refused, `BadBase64` | not measured | review P3 (2026-12-07) |
 | A CA certificate without keyUsage | refused, `MissingKeyCertSign` | unchanged | refused (measured) | E |
 | `critical` or `cA` encoded as an explicit FALSE | refused, `Malformed` | unchanged | accepted (measured) | F |
 | Issuer and subject names in different string types | refused, `UnknownIssuer` | unchanged | accepted (measured) | O-4 |
@@ -520,7 +548,7 @@ c.close();                     // connected: close_notify; handshaking: user_can
                                // close_notify, the connection fails with Canceled
 c.status()                     // Handshaking | Connected | Failed
 c.negotiated()                 // suite, group, signature scheme, hello_retry,
-                               // alpn: Alpn::Confirmed(b"http/1.1") | Alpn::NotConfirmed
+                               // alpn: Alpn::Confirmed(b"http/1.1") (always, T-3)
 c.error(), c.alert_sent(), c.delivered(), c.is_read_closed(), c.is_write_closed()
 TlsError::{Fatal(Reason), Certificate(Error), PeerAlert(u8), Truncated, Canceled, NotReady, Random}
     .alert() / .message()
@@ -534,9 +562,13 @@ was actually queued; `TlsError::Canceled` and `Client::delivered()` are new; `re
 returns data received before a failure or the end of the transport first, then the
 error; `receive` returns `NotReady` after `receive_eof`. T-3 round (owners' answer of
 2026-12-07): `Negotiated::alpn` is now `Alpn` (`Confirmed(protocol)` or `NotConfirmed`)
-instead of `Option<Vec<u8>>`, and a server without an ALPN reply is accepted
-(`NotConfirmed`; the connection is used for HTTP/1.1 anyway); `Reason::NoApplicationProtocol`
-is gone.
+instead of `Option<Vec<u8>>`, and a server without an ALPN reply was accepted
+(`NotConfirmed`); `Reason::NoApplicationProtocol` was removed. T-3 answered again
+(question 138.a, relayed by the project member who forwards the owners' decisions,
+2026-12-11): a server without an ALPN reply is refused again with
+`Reason::NoApplicationProtocol` (no_application_protocol); the `Alpn` type stays, and a
+handshake completed by `Client::new` always reports `Alpn::Confirmed(b"http/1.1")`
+(`NotConfirmed` only in the test build's RFC 8448 replays, which offer no ALPN).
 
 **Reading to the end.** Call `read` until it returns `Ok(0)` with `is_read_closed()`
 (the server closed with close_notify: the data is complete) or an error. The three
@@ -652,7 +684,7 @@ unless another place is named.
 | 7.1–7.3 | key schedule and traffic keys | `keyschedule.rs` | unit RFC 8448 §3/§5 values, trace |
 | 7.2 | traffic secret update | `next_traffic_secret` | "data under the server's updated key", loopback `K` |
 | 9.2 | mandatory extensions sent; SNI for DNS names only (RFC 6066 3) | `Client::new` | "ClientHello server_name", "ClientHello for an IP address has no server_name" |
-| RFC 7301 | no ALPN reply: accepted, `Alpn::NotConfirmed` (T-3, owners' answer); a reply names exactly one offered protocol: not offered illegal_parameter, several or malformed decode_error | `on_encrypted_extensions` | "no ALPN reply" (3 cases, data both ways), "ALPN protocol not offered", "ALPN naming http/1.0", "ALPN with two protocols", "... http/1.1 twice", "... an empty name/list", "... no list", "... list/name length too long", "... a trailing byte", "duplicate ALPN", loopback "server without ALPN" |
+| RFC 7301 | no ALPN reply: no_application_protocol (3.2; T-3, owners' answer 138.a of 2026-12-11); a reply names exactly one offered protocol: not offered illegal_parameter, several or malformed decode_error | `on_encrypted_extensions` | "no ALPN reply" (4 cases: status, alert, alert on the wire, message, nothing negotiated, write refused), "ALPN protocol not offered", "ALPN naming http/1.0", "ALPN with two protocols", "... http/1.1 twice", "... an empty name/list", "... no list", "... list/name length too long", "... a trailing byte", "duplicate ALPN", loopback "ALPN not agreed (server without ALPN)" |
 | RFC 6066 3 | server_name reply empty; not for an IP host | same | "server_name with data", "server_name acknowledged for an IP host" |
 
 Not implemented (owners' decisions or by design): PSK, resumption and 0-RTT (4.2.9–
@@ -713,18 +745,21 @@ record_size_limit (T-5).
 Each implemented as (a) unless answered; alternatives in D-117. Cost of (a), from the
 review of 2026-12-07. All were answered on 2026-12-07, relayed by the project member
 who forwards the owners' decisions (T-1, T-2, T-4 to T-7 and T-9 to T-11 as questions
-109–112, keeping (a)):
+109–112, keeping (a)). On 2026-12-11 (relayed by the project member who forwards the
+owners' decisions) T-3 was answered again (question 138: (a), refused) and T-8
+(question 139: (b)), T-7's change_cipher_spec count (question 143: (a), no count limit)
+and the receive-side AES-GCM limit (question 142: (a)) were confirmed as built:
 
 | Question | (a), implemented | Cost |
 |---|---|---|
 | T-1 middlebox compatibility mode | **answered**: off (kept) | rare failures behind old middleboxes |
 | T-2 key shares in the first ClientHello | **answered**: X25519 only (kept) | one extra round trip with servers that only offer P-256 |
-| T-3 ALPN not confirmed | **answered**: accepted, `Alpn::NotConfirmed`, used as HTTP/1.1 | — |
+| T-3 ALPN not confirmed | **answered 2026-12-11**: refused, no_application_protocol (the 2026-12-07 answer "accepted" is replaced) | refuses RFC 7301-compliant servers that ignore ALPN |
 | T-4 signature schemes advertised | **answered**: both D-117 lists sent (kept) | none known |
 | T-5 record_size_limit and padding | **answered**: neither, no padding (kept) | record sizes visible to traffic analysis |
-| T-6 KeyUpdate initiation, AEAD limits | **answered**: never initiated; the connection ends at the limit (kept) | none in practice (2^24 records ≈ 256 GiB per AES key) |
-| T-7 limits on server messages | **answered**: §10.4 (kept) | none known |
-| T-8 end of the transport without close_notify | **answered**: the client reports `Truncated` (data and `delivered()` kept, §10.3); the HTTP layer accepts a response complete by its stated length | — |
+| T-6 KeyUpdate initiation, AEAD limits | **answered**: never initiated; the connection ends at the limit (kept), on receiving too (confirmed 2026-12-11) | none in practice (2^24 records ≈ 256 GiB per AES key) |
+| T-7 limits on server messages | **answered**: §10.4 (kept); no count limit on dropped change_cipher_spec records, confirmed 2026-12-11 | none known |
+| T-8 end of the transport without close_notify | **answered** (confirmed 2026-12-11): the client reports `Truncated` (data and `delivered()` kept, §10.3); the HTTP layer accepts a response complete by its stated length | — |
 | T-9 half-close | **answered**: writes refused after the server's close_notify (kept) | none for HTTP/1.1 |
 | T-10 CertificateRequest | **answered**: empty Certificate (kept) | strictly better than aborting |
 | T-11 alert edge cases | **answered**: D-117 (a), user_canceled fatal (kept) | diagnostics only |
@@ -741,7 +776,9 @@ add` (if the owners confirm that form). The host name from the URL goes through
 `ServerName::parse`. `read` until `Ok(0)` with `is_read_closed()` or an error. Under
 T-8 (answered): after `Err(Truncated)` the response is accepted if the bytes read
 (`delivered()`) complete it by its stated length, else the transfer fails; any other
-error fails it. Under T-3 (answered): `Alpn::NotConfirmed` is not an error. Acceptance (ROADMAP criterion 11): a QEMU system test against an HTTPS
+error fails it. Under T-3 (answered again 2026-12-11): a server that does not confirm
+ALPN fails the handshake with `Reason::NoApplicationProtocol`, like any other handshake
+refusal. Acceptance (ROADMAP criterion 11): a QEMU system test against an HTTPS
 server on the test host with a test CA, which must also reject a wrong host name, an
 expired or untrusted certificate and a downgrade.
 

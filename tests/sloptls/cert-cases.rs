@@ -371,6 +371,21 @@ pub fn run(t: &mut Tally) {
     for (bad, what) in [(&b""[..], "empty"), (b"example.test", "without @"), (b"@example.test", "empty local part"), (b"user@", "empty domain"), (b"a@b@c", "two @"), (b"us er@example.test", "space"), (b"user@exa\x01mple", "control byte"), (b"\xc3\xa9@example.test", "non-ASCII")] {
         t.eq(gn(tlv(0x81, bad)), Err(ErrorKind::Malformed("subjectAltName rfc822Name")), &alloc::format!("rfc822Name {}", what));
     }
+    // Refused by decision (D-115, owners' answer to question 189: (c), keep refusing;
+    // the maintainer rated it a defect, review of PR #123, P2): a quoted local part that
+    // contains a space or an `@`, valid as an RFC 2821 Mailbox, is a malformed
+    // rfc822Name, and the whole certificate is refused even though its dNSName matches
+    // the host. A quoted local part without either passes the check, as before.
+    let host = sloptls::ServerName::parse(b"www.example.test").unwrap_or(sloptls::ServerName::Ipv4([0; 4]));
+    for (mailbox, refused) in [(&br#""john smith"@example.org"#[..], true), (br#""john@home"@example.org"#, true), (br#""john"@example.org"#, false), (b"john.smith@example.org", false)] {
+        let what = alloc::format!("rfc822Name {} next to a matching dNSName", core::str::from_utf8(mailbox).unwrap_or("?"));
+        let names = cat(&[&tlv(0x82, b"www.example.test"), &tlv(0x81, mailbox)]);
+        t.eq(sloptls::host::matches(&names, &host), Ok(true), &alloc::format!("{}: the dNSName matches", what));
+        let mut leaf = Tbs::base();
+        leaf.extensions = Some(alloc::vec![ext(SAN, false, &seq(&[&names]))]);
+        let want = if refused { Err(ErrorKind::Malformed("subjectAltName rfc822Name")) } else { Ok(()) };
+        t.eq(parse(&leaf), want, &alloc::format!("{}: certificate {}", what, if refused { "refused by decision" } else { "accepted" }));
+    }
     for good in [&b"example.test"[..], b"*.example.test", b"*.test", b"xn--bcher-kva.example", b"192.0.2.1", b"A-1.Example.TEST", b"a"] {
         t.eq(gn(tlv(0x82, good)), Ok(()), &alloc::format!("dNSName {:?}", core::str::from_utf8(good)));
     }

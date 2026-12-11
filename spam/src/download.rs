@@ -26,7 +26,10 @@
 //! them a job with an `https://` mirror is refused before anything is downloaded, and
 //! a redirect to `https://` fails that mirror. Every TLS connection is verified for
 //! the host of the URL it fetches; a refused server certificate fails that mirror and
-//! the next one is tried (owners' answer of 2026-12-07 to D-119 question 1).
+//! the next one is tried (owners' answer of 2026-12-07 to D-119 question 1). That
+//! server (its TLS name and port) is not contacted again for the same job, by a later
+//! mirror or by a redirect (the maintainer's P2 of 2026-12-07); the next job tries it
+//! again (owners' answer 144.a of 2026-12-11).
 
 use alloc::ffi::CString;
 use alloc::rc::Rc;
@@ -38,7 +41,7 @@ use sloplibc::net::{self as c, Pollfd};
 
 use sloptls::TrustAnchors;
 
-use crate::http::{Error, Fetch, Limits, Transfer};
+use crate::http::{Error, Fetch, Limits, Refused, Transfer};
 use crate::net::{self, Resolver};
 use crate::url::Url;
 
@@ -177,6 +180,9 @@ struct Active {
     mirror: usize,
     transfer: Transfer,
     attempts: Vec<(usize, Error)>,
+    /// The `https://` servers whose certificate was refused for this job (at most one
+    /// per attempt, so at most [`MAX_MIRRORS`]); never contacted again for it.
+    refused: Vec<Refused>,
     revents: i16,
     /// This attempt is the one retry from zero of a mirror whose resumed attempt
     /// ended in a mismatch.
@@ -299,7 +305,8 @@ struct Runner<'a, 'o> {
 
 impl Runner<'_, '_> {
     /// Starts an attempt on `mirror` or later mirrors of `job`, from a sink holding
-    /// `written` bytes. Records the job's result if no attempt could start.
+    /// `written` bytes, avoiding the servers in `refused`. Records the job's result
+    /// if no attempt could start.
     /// `retried`: the first attempt is the retry from zero of `mirror` (D-118).
     /// `owner`: the mirror whose bytes the sink holds (the first one for bytes the
     /// caller kept from an earlier run).
@@ -309,6 +316,7 @@ impl Runner<'_, '_> {
         mut mirror: usize,
         mut written: u64,
         mut attempts: Vec<(usize, Error)>,
+        refused: Vec<Refused>,
         mut retried: bool,
         owner: usize,
     ) -> Option<Active> {
@@ -345,12 +353,13 @@ impl Runner<'_, '_> {
                     max_size: spec.content.max_size(),
                     expect: spec.content.sha256(),
                     anchors: self.anchors.clone(),
+                    refused: refused.clone(),
                     deadline: self.job_deadlines[job],
                 };
                 Transfer::start(fetch, self.limits, &mut self.resolver, now)
             });
             match started {
-                Ok(transfer) => return Some(Active { job, mirror, transfer, attempts, revents: 0, retried }),
+                Ok(transfer) => return Some(Active { job, mirror, transfer, attempts, refused, revents: 0, retried }),
                 Err(error) => {
                     (self.observer)(Event::MirrorFailed { job, mirror, error: &error });
                     let last = error.is_final();
@@ -401,6 +410,14 @@ impl Runner<'_, '_> {
         (self.observer)(Event::MirrorFailed { job: active.job, mirror: active.mirror, error: &error });
         let job = active.job;
         let retry = error == Error::Mismatch && active.transfer.continued() && !active.retried;
+        // D-119 (the maintainer's P2 of 2026-12-07): a refused certificate is never
+        // tried again on that server for this file, whichever mirror or redirect
+        // leads there. One entry per attempt at most; the bound is a safeguard.
+        if let Some(refusal) = active.transfer.refusal(&error) {
+            if active.refused.len() < MAX_MIRRORS && !active.refused.iter().any(|r| r.name == refusal.name && r.port == refusal.port) {
+                active.refused.push(refusal);
+            }
+        }
         let kept = active.transfer.fail(&error);
         if let Ok(done) = kept {
             (self.observer)(Event::Progress { job, done, total: None });
@@ -420,9 +437,9 @@ impl Runner<'_, '_> {
             Ok(written) => {
                 drop(active.transfer);
                 if retry {
-                    self.start(job, active.mirror, written, active.attempts, true, active.mirror)
+                    self.start(job, active.mirror, written, active.attempts, active.refused, true, active.mirror)
                 } else {
-                    self.start(job, active.mirror + 1, written, active.attempts, false, active.mirror)
+                    self.start(job, active.mirror + 1, written, active.attempts, active.refused, false, active.mirror)
                 }
             }
         }
@@ -482,7 +499,7 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
             next_job += 1;
             match prepare_sink(&jobs[job]) {
                 Ok(written) => {
-                    if let Some(a) = runner.start(job, 0, written, Vec::new(), false, 0) {
+                    if let Some(a) = runner.start(job, 0, written, Vec::new(), Vec::new(), false, 0) {
                         active.push(a);
                     }
                 }
