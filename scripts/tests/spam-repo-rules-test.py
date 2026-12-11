@@ -745,6 +745,72 @@ def version_first(s):
         assert s.snapshot(st) == before, label
 
 
+def forget(s):
+    """Owners' answer 166.b (relayed 2026-12-11): `repo remove --forget NAME` makes
+    the client really forget a repository, configured or only remembered, so a
+    client whose remembered state can never be satisfied again (the publisher
+    restored an old backup) can add it under the same name. It forgets every
+    remembered state of that name, keeps other repositories' states, deletes the
+    state files no list names any more, and refuses a name that is neither
+    configured nor remembered."""
+    lib = s.archive("libgreet", "1.0.0", path="lib/greet")
+    pk = [(lib, "p/libgreet.slpkg")]
+    d, digest = repo(s, "fg", pk)
+    o, other = repo(s, "fo", pk)
+    # 1. A removed repository that is only remembered.
+    st = s.state("forget-removed")
+    add(s, st, "fg", d, digest)
+    add(s, st, "fo", o, other)
+    s.publish(d, "fg", packages=pk, version=2)
+    s.value(st, "update")
+    s.value(st, "repo", "remove", "fo")
+    s.value(st, "repo", "remove", "fg")
+    # The publisher restored an old backup: release 1 again. The remembered
+    # state refuses it, so the name cannot be added again.
+    s.publish(d, "fg", packages=pk, version=1)
+    error = s.error(st, "repo", "add", "fg", d, "--root-sha256", digest)
+    assert error["code"] == "repository" and "rollback" in error["message"], error
+    out = s.value(st, "repo", "remove", "--forget", "fg")
+    assert out["repository"] == "fg" and out["removed"] is False and out["forgotten"] == 1, out
+    assert out["retained"] is False and out["dropped"] is None, out
+    assert [r["name"] for r in listing(st)["retained"]] == ["fo"]
+    assert state_files(st) == named_states(st) and len(state_files(st)) == 1
+    assert s.value(st, "check")["ok"]
+    added = s.value(st, "repo", "add", "fg", d, "--root-sha256", digest)
+    assert added["resumed"] is False and added["repository"]["versions"]["targets"] == 1, added
+    # 2. A configured repository, with a remembered state of the same name under
+    # another root fingerprint: both are forgotten; human output says so.
+    st = s.state("forget-configured")
+    add(s, st, "fg", d, digest)
+    s.value(st, "repo", "remove", "fg")
+    other_dir = s.base / "r-fg-other"
+    if other_dir.exists():
+        shutil.rmtree(other_dir)
+    root2 = s.publish(other_dir, "fg", roots=[s.root(expires=s.now() + 400 * DAY)], packages=pk)["1"]
+    assert root2 != digest
+    s.value(st, "repo", "add", "fg", other_dir, "--root-sha256", root2)
+    assert [r["root_sha256"] for r in listing(st)["retained"]] == [digest]
+    text, _ = human(s, st, "repo", "remove", "fg", "--forget")
+    assert "forgotten" in text and "starts fresh" in text, text
+    assert listing(st)["repositories"] == [] and listing(st)["retained"] == []
+    assert state_files(st) == [] and s.value(st, "check")["ok"]
+    added = s.value(st, "repo", "add", "fg", d, "--root-sha256", digest)
+    assert added["resumed"] is False, added
+    # 3. A configured repository with nothing remembered: JSON counts.
+    out = s.value(st, "repo", "remove", "--forget", "fg")
+    assert out["removed"] is True and out["forgotten"] == 0 and out["retained"] is False, out
+    assert listing(st)["retained"] == [] and state_files(st) == []
+    # 4. Neither configured nor remembered: not-found, nothing changes.
+    before = s.snapshot(st)
+    assert s.error(st, "repo", "remove", "--forget", "fg")["code"] == "not-found"
+    assert s.snapshot(st) == before
+    # 5. --forget belongs to repo remove NAME only.
+    for args in [["repo", "remove", "--forget"], ["repo", "list", "--forget"],
+                 ["remove", "hello", "--forget"], ["repo", "update", "--forget"]]:
+        assert s.error(st, *args, status=2)["code"] == "usage", args
+    assert s.snapshot(st) == before
+
+
 def test(s):
     provides_rule(s)
     dependency_rules(s)
@@ -761,3 +827,4 @@ def test(s):
     version_discovery(s)
     exact_selection(s)
     version_first(s)
+    forget(s)
