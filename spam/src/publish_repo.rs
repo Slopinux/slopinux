@@ -1060,7 +1060,7 @@ pub fn create(repo: &Opened, name: &str, roles: &NewRoles, signing: &Signing) ->
         issued: now,
         expires: expires.clone(),
         root: Some(root),
-        targets: Some(Targets { header, packages: Vec::new(), unread: Vec::new() }),
+        targets: Some(Targets { header, packages: Vec::new(), unread: Vec::new(), removed: Vec::new() }),
     };
     let start = Start { base: None, pending: None, newest: None };
     finish(repo, start, Some(Release::new(plan)), &make, &[], None, signing)

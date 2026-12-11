@@ -972,6 +972,7 @@ impl Builder {
                     header: Self::header(&t.head),
                     packages: self.packages[..1 + t.packages].to_vec(),
                     unread: Vec::new(),
+                    removed: Vec::new(),
                 };
                 self.envelope(&doc, &t.signers)
             }
@@ -1190,17 +1191,58 @@ fn arch_rule(packages: &[Target]) -> bool {
     true
 }
 
+/// The removed-list rules written from their text (D-130): at least one record;
+/// records keep the architecture rule among themselves; no package entry has the
+/// name and version (equal precedence) of a record.
+fn removed_rule(packages: &[Target], records: &[Target]) -> bool {
+    let same = |a: &Target, b: &Target| a.name == b.name && Version::parse(&a.version).unwrap().precedence(&Version::parse(&b.version).unwrap()).is_eq();
+    !records.is_empty() && arch_rule(records) && !packages.iter().any(|p| records.iter().any(|r| same(p, r)))
+}
+
+/// A removal record of `t` as JSON (the reason given raw, so a JSON escape in it
+/// reaches the reader).
+fn removed_value(t: &Target, reason: &str) -> Json {
+    let text = format!(
+        "{{\"name\":\"{}\",\"version\":\"{}\",\"architecture\":[{}],\"sha256\":\"{}\",\"reason\":\"{}\"}}",
+        t.name,
+        t.version,
+        t.architecture.iter().map(|a| format!("\"{}\"", a)).collect::<Vec<_>>().join(","),
+        spam::repo_metadata::hex(&t.sha256),
+        reason
+    );
+    json::parse(text.as_bytes()).unwrap()
+}
+
 /// Parses a targets document of `packages` (written without the writer's check) and
 /// sometimes a skipped `recipe` entry; the reader must accept exactly the documents
 /// the rule allows.
 fn arch_parse(rng: &mut Rng, packages: Vec<Target>) -> Result<Option<Targets>, String> {
-    let allowed = arch_rule(&packages);
+    let mut allowed = arch_rule(&packages);
+    // Sometimes a `removed` member (D-130), drawn from the same pools, with an
+    // invalid reason now and then; written into the JSON value directly so an
+    // empty member can be tried too.
+    let mut removed: Option<Vec<Target>> = None;
+    let mut reason = "withdrawn";
+    if rng.chance(40) {
+        let base = packages.first().cloned();
+        let records = base.map(|b| arch_candidate(rng, &b)).unwrap_or_default();
+        if rng.chance(10) {
+            reason = if rng.chance(50) { "" } else { "a\\u0007b" };
+        }
+        allowed = allowed && removed_rule(&packages, &records) && !reason.is_empty() && !reason.contains('\\');
+        removed = Some(records);
+    }
     let targets = Targets {
         header: fx::header(1, T0, FAR),
         packages,
         unread: Vec::new(),
+        removed: Vec::new(),
     };
     let mut value = targets.to_json();
+    if let (Some(records), Json::Object(members)) = (&removed, &mut value) {
+        let items = records.iter().map(|t| removed_value(t, reason)).collect();
+        members.insert("removed".to_string(), Json::Array(items));
+    }
     if rng.chance(20) {
         if let Json::Object(members) = &mut value {
             if let Some(Json::Array(items)) = members.get_mut("packages") {
