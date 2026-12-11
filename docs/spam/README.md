@@ -848,12 +848,23 @@ context line equal (also the new line numbers); `/dev/null` creates (mode 0644, 
 `new file mode` 100644/100755; the directory must exist) and deletes (the whole content
 must match); `\ No newline at end of file` is honoured. Refused: renames and copies, mode
 changes, binary patches, other git modes, git sections without `---`/`+++`, text outside
-file sections (e-mail headers, descriptions, trailers), quoted names, non-UTF-8 or NUL in
-the patch or a target, CR LF differences, the same file twice, targets that are not a
-single-link regular file reached without symbolic links. All or nothing: a refusal
-changes nothing; changed files keep their mode and get `time`, as do the directories
-whose entries changed. Limits: 4 MiB per patch, 64 KiB per line, 1,024 files, 65,536
-hunks, 64 MiB per file, 256 MiB of results.
+file sections (e-mail headers, descriptions, trailers, and the `diff -ruN a/f b/f` line
+that `diff -r` writes before each file), quoted names, non-UTF-8 or NUL in the patch or
+a target, CR LF differences, the same file twice, targets that are not a single-link
+regular file reached without symbolic links. Changed files keep their mode and get
+`time`, as do the directories whose entries changed.
+
+All or nothing, with one stated gap (D-129 P13). A refused patch changes no file's
+content, permissions or modification time; reading a target may update its access
+time. Every change is staged first: new contents in temporary files, and files to
+delete moved aside to temporary names. A staging failure removes or moves back what
+was staged; only the directories it wrote in get a new modification time. Only then
+are the targets replaced. That last step can still leave part of the patch applied on
+an I/O error, or on a target this user may not replace although its directory is
+writable (another user's file in a sticky directory, an immutable file, a mount
+point; trees unpacked by `tar` contain none of these). The caller discards the tree on
+any error. Limits: 4 MiB per patch, 64 KiB per line, 1,024 files, 65,536 hunks, 64 MiB
+per file, 256 MiB of results.
 
 ### Development workflow
 
