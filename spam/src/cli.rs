@@ -29,6 +29,7 @@ Repositories (per scope, in the order added; the first that has a name wins):
           repo update [NAME] (also: update [NAME]), search TEXT; info NAME shows a
           repository's entry for a package that is not installed. install NAME
           (without --with) takes NAME and its dependencies from the repositories.
+          repo remove --forget NAME also forgets its kept trusted state.
 VERSION is exact or a series (1, 1.2); a bare NAME means the default version.
 An install argument containing '/' or ending in .slpkg is a local archive;
 anything else is a package NAME[@VERSION].
@@ -74,6 +75,8 @@ struct Options {
     /// The second operand of `repo add NAME DIRECTORY`.
     extra: Option<String>,
     root_sha256: Option<String>,
+    /// `repo remove --forget NAME`.
+    forget: bool,
 }
 fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<Options, String> {
     let _ = args.next();
@@ -95,6 +98,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         optional: false,
         extra: None,
         root_sha256: None,
+        forget: false,
     };
     let mut positional = false;
     while let Some(raw) = args.next() {
@@ -154,6 +158,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                 "--user" => o.user = true,
                 "--system" => o.system = true,
                 "--yes" => o.yes = true,
+                "--forget" => o.forget = true,
                 "--explicit" => {
                     if o.filter.replace("explicit").is_some() {
                         return Err("conflicting list filters".to_string());
@@ -264,6 +269,9 @@ fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
     let add = o.command == "repo" && o.sub.as_deref() == Some("add");
     if o.root_sha256.is_some() && !add {
         return Err("--root-sha256 is only valid for repo add".to_string());
+    }
+    if o.forget && !(o.command == "repo" && o.sub.as_deref() == Some("remove")) {
+        return Err("--forget is only valid for repo remove NAME".to_string());
     }
     if !repository {
         return Ok(());
@@ -513,7 +521,7 @@ fn repositories(o: &Options, target: &Target, hook: Hook) -> Result<()> {
                 .ok_or(Error::Invalid("--root-sha256"))?;
             (repo_cli::add(target, argument.unwrap_or(""), &url, &digest, hook)?, None)
         }
-        ("repo", Some("remove")) => (repo_cli::remove(target, argument.unwrap_or(""), hook)?, None),
+        ("repo", Some("remove")) => (repo_cli::remove(target, argument.unwrap_or(""), o.forget, hook)?, None),
         _ => repo_cli::update(target, argument, hook)?,
     };
     output(o, answer.0, &answer.1)?;

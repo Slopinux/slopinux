@@ -55,8 +55,9 @@ D-091) until that is merged. The rest of this file was last refreshed for #8 on
   changed the behaviour and are implemented (D-114 "Round 2"): a stale cached
   archive is deleted and fetched again; `repo remove` keeps a usable trusted state
   in the list's `retained` and `repo add` of the same name and root resumes from
-  it; superseded states are deleted after each successful update. New open
-  questions E–I await the owners.
+  it; superseded states are deleted after each successful update. Its questions
+  E–I are answered (2026-12-11): E–H as built, I by `repo remove --forget` (D-114
+  round 4, whose agent's choices (a)–(j) await the owners).
 - **Superseded states are already deleted** (`Repos::remove_unnamed`, after the
   list commit of a successful update, under the scope lock, only plain files of
   the owner that no committed list names). Lockless readers (`repo list`,

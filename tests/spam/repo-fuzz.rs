@@ -3,16 +3,21 @@
 //! - `parsers`: COUNT inputs for each role document, each also wrapped in an envelope
 //!   (field-level edits and byte mutations of valid documents). No panic, the same
 //!   result twice, and an accepted value re-writes to text that parses back equal.
-//! - `state`: COUNT serialised trusted states (edited and mutated) with the same
-//!   invariants for `TrustedState::load`.
+//! - `state`: COUNT serialised trusted states (with references, with a dropped
+//!   parent file, and without references as earlier builds wrote them; edited,
+//!   mutated, plausible floors and references)
+//!   with the same invariants for `TrustedState::load`.
 //! - `workflow`: COUNT scenarios, each a hash bootstrap and one to three updates over
 //!   a generated root chain (up to four roots; keys added, removed and re-thresholded;
 //!   thresholds above 1; duplicate, corrupt, unknown and missing signers; expired and
 //!   future-issued roots) and three releases (equal and lower versions, reused files,
 //!   per-file faults), with failures after each step, replays of older releases,
 //!   reloads of the persisted state and update times at every expiry and clock
-//!   boundary. An oracle written from TUF's numbered client steps over the parameters
-//!   alone predicts every result and the exact persisted state after each call.
+//!   boundary; 5% are built as an interrupted refresh, a root raising the parent's
+//!   threshold and a replay of the older child (PR #109 re-review P2). An oracle
+//!   written from TUF's numbered client steps over the parameters alone predicts
+//!   every result and the exact persisted state (named references included) after
+//!   each call.
 //! - `select`: COUNT repository selections against an oracle of the owner's rules
 //!   (first repository listing the name for the architecture, unavailable
 //!   repositories, skipped entries); a selection never holds two entries of one
@@ -223,10 +228,27 @@ pub(super) fn state(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
     if partial.floor(Role::Snapshot).version != 2 || partial.floor(Role::Targets).version != 1 {
         return Err("state fixture: no partial progress".to_string());
     }
-    let bases = [root_only.to_bytes(), full.to_bytes(), partial.to_bytes()];
+    // A root raising the snapshot threshold drops snapshot 2 and keeps the targets
+    // reference it named; and the partial state without references (earlier builds).
+    let mut raised = partial_repo.clone();
+    let mut root = fx::standard_root(&keys, 2);
+    root.snapshot = keys.role(&[4, 11], 2);
+    fx::put_root(&mut raised, &root, &fx::ROOT_SIGNERS);
+    raised.files.remove(repository::TIMESTAMP_PATH);
+    let dropped = repo_trust::update(&partial, &mut raised, NOW).state;
+    if dropped.root().header.version != 2 || dropped.current().is_some() {
+        return Err("state fixture: no dropped snapshot".to_string());
+    }
+    let mut earlier = json::parse(&partial.to_bytes()).unwrap();
+    if let Json::Object(members) = &mut earlier {
+        members.remove("references");
+    }
+    let sn2 = partial_repo.files[&repository::snapshot_path(2)].clone();
+    let tg1 = repo.files[&repository::targets_path(1)].clone();
+    let bases = [root_only.to_bytes(), full.to_bytes(), partial.to_bytes(), dropped.to_bytes(), json::to_string(&earlier).into_bytes()];
     for i in 0..count {
-        let base = &bases[(i % 3) as usize];
-        let bytes = match rng.below(3) {
+        let base = &bases[(i % 5) as usize];
+        let bytes = match rng.below(4) {
             0 => {
                 let mut value = json::parse(base).unwrap();
                 edit(rng, &keys, &mut value, 0);
@@ -237,7 +259,7 @@ pub(super) fn state(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
                 mutate(rng, &mut bytes);
                 bytes
             }
-            _ => {
+            2 => {
                 // Plausible floors: small versions and times around T0.
                 let mut value = json::parse(base).unwrap();
                 if let Some(Json::Object(mut floors)) = value.get("floors").cloned() {
@@ -252,6 +274,29 @@ pub(super) fn state(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
                 }
                 json::to_string(&value).into_bytes()
             }
+            _ => {
+                // Plausible references: small versions, real or other lengths and digests.
+                let mut value = json::parse(base).unwrap();
+                if let Some(Json::Object(mut references)) = value.get("references").cloned() {
+                    let role = *rng.pick(&["snapshot", "targets"]);
+                    let reference = if rng.chance(25) {
+                        Json::Null
+                    } else {
+                        let real = if rng.chance(50) { &sn2 } else { &tg1 };
+                        let mut r = BTreeMap::new();
+                        r.insert("version".to_string(), Json::from_u64(rng.below(4) as u64));
+                        r.insert("length".to_string(), Json::from_u64(real.len() as u64 + rng.below(2) as u64));
+                        let digest = if rng.chance(70) { spam::package::sha256(real) } else { [rng.below(256) as u8; 32] };
+                        r.insert("sha256".to_string(), Json::String(hex(&digest)));
+                        Json::Object(r)
+                    };
+                    references.insert(role.to_string(), reference);
+                    if let Json::Object(members) = &mut value {
+                        members.insert("references".to_string(), Json::Object(references));
+                    }
+                }
+                json::to_string(&value).into_bytes()
+            }
         };
         let one = TrustedState::load(&bytes);
         let two = TrustedState::load(&bytes);
@@ -261,7 +306,7 @@ pub(super) fn state(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
         match one {
             Ok(state) => {
                 *accepted += 1;
-                if i % 8 == 0 && TrustedState::load(&state.to_bytes()).as_ref() != Ok(&state) {
+                if (i % 8 == 0 || i % 5 == 4) && TrustedState::load(&state.to_bytes()).as_ref() != Ok(&state) {
                     return Err(format!("state re-serialisation differs: {}", hex(&bytes)));
                 }
             }
@@ -502,7 +547,100 @@ fn update_time(rng: &mut Rng) -> u64 {
     }
 }
 
+/// PR #109 re-review (P2): release 1 is accepted completely, release 2's timestamp
+/// (or snapshot) is accepted but its child is missing, then root 2 raises that
+/// parent's threshold without removing a key (dropping the stored parent) and release
+/// 3 names release 1's child again. Rare in `generate`'s random chains, so built on
+/// purpose; the oracle decides the result like any other scenario.
+fn raised_after_interruption(rng: &mut Rng) -> Scenario {
+    let p = 1 + rng.below(2);
+    let pool = &POOLS[p - 1];
+    let mut roles = [
+        role_spec(rng, &ROOT_POOL),
+        role_spec(rng, &POOLS[0]),
+        role_spec(rng, &POOLS[1]),
+        role_spec(rng, &POOLS[2]),
+    ];
+    // Either a key is added and required, or the threshold rises over existing keys.
+    let added = rng.chance(50);
+    roles[p] = RoleSpec {
+        keys: if added { vec![pool[0]] } else { vec![pool[0], pool[1]] },
+        threshold: 1,
+    };
+    let mut raised = roles.clone();
+    raised[p] = RoleSpec {
+        keys: vec![pool[0], pool[1]],
+        threshold: 2,
+    };
+    let root = |rng: &mut Rng, version: u64, roles: [RoleSpec; 4]| RootSpec {
+        head: head(rng, version, ROOT_ISSUED, 0),
+        signers: signers(rng, &[&roles[0]], &ROOT_POOL, 0),
+        roles,
+    };
+    let chain = vec![root(rng, 1, roles.clone()), root(rng, 2, raised.clone())];
+    let tg = |rng: &mut Rng, v: u64| Listing {
+        version: v,
+        file: TgSpec {
+            head: head(rng, v, T0, 0),
+            signers: signers(rng, &[&roles[3]], &POOLS[2], 0),
+            packages: rng.below(2),
+        },
+        binding: false,
+    };
+    let sn = |rng: &mut Rng, v: u64, signed: &RoleSpec, targets: Listing<TgSpec>| Listing {
+        version: v,
+        file: SnSpec {
+            head: head(rng, v, T0, 0),
+            signers: signers(rng, &[signed], &POOLS[1], 0),
+            targets,
+        },
+        binding: false,
+    };
+    let ts = |rng: &mut Rng, v: u64, signed: &RoleSpec, snapshot: Listing<SnSpec>| TsSpec {
+        head: head(rng, v, T0, 0),
+        signers: signers(rng, &[signed], &POOLS[0], 0),
+        snapshot,
+    };
+    let tg1 = tg(rng, 1);
+    let sn1 = sn(rng, 1, &roles[2], tg1.clone());
+    let release1 = ts(rng, 1, &roles[1], sn1.clone());
+    let tg2 = tg(rng, 2);
+    let sn2 = sn(rng, 2, &roles[2], tg2);
+    let release2 = ts(rng, 2, &roles[1], sn2);
+    let release3 = if p == 1 {
+        ts(rng, 3, &raised[1], sn1)
+    } else {
+        let sn3 = sn(rng, 3, &raised[2], tg1);
+        ts(rng, 3, &raised[1], sn3)
+    };
+    let step = |rng: &mut Rng, roots: usize, served: usize, missing: Option<Role>| Step {
+        roots,
+        served: Some(served),
+        missing,
+        now: NOW,
+        reload: rng.chance(50),
+    };
+    let steps = vec![
+        step(rng, 1, 0, None),
+        step(rng, 1, 1, Some(if p == 1 { Role::Snapshot } else { Role::Targets })),
+        step(rng, 2, 2, None),
+    ];
+    Scenario {
+        chain,
+        releases: vec![release1, release2, release3],
+        anchor: 1,
+        wrong_hash: false,
+        forged: false,
+        boot_roots: 1,
+        boot_now: NOW,
+        steps,
+    }
+}
+
 fn generate(rng: &mut Rng) -> Scenario {
+    if rng.chance(5) {
+        return raised_after_interruption(rng);
+    }
     let mut chain: Vec<RootSpec> = Vec::new();
     let count = 1 + rng.below(4);
     for v in 1..=count {
@@ -632,6 +770,10 @@ struct Model {
     ts: Option<TsSpec>,
     sn: Option<SnSpec>,
     tg: Option<TgSpec>,
+    /// The snapshot and targets references the latest accepted timestamp and snapshot
+    /// named: kept when a root change drops the parent file, forgotten only by the
+    /// recovery reset (PR #109 re-review, P2).
+    named: (Option<Listing<SnSpec>>, Option<Listing<TgSpec>>),
 }
 
 /// The repository one step serves: path → file.
@@ -745,6 +887,7 @@ fn oracle_bootstrap(s: &Scenario, files: &View) -> Result<Model, Vec<Error>> {
             ts: None,
             sn: None,
             tg: None,
+            named: (None, None),
         });
     }
     Err(vec![Error::Anchor])
@@ -807,6 +950,7 @@ fn oracle_update(s: &Scenario, m: &mut Model, files: &View, now: u64) -> Result<
         m.ts = None;
         m.sn = None;
         m.tg = None;
+        m.named = (None, None);
     }
     m.recovery = [root.roles[1].keys.clone(), root.roles[2].keys.clone()];
 
@@ -831,7 +975,7 @@ fn oracle_update(s: &Scenario, m: &mut Model, files: &View, now: u64) -> Result<
         _ => {
             let spec = [
                 vec![when(
-                    backward(&ts.snapshot, m.ts.as_ref().map(|t| &t.snapshot), m.sn.as_ref().map(|f| (f, f.head.version)), m.floors[1].0),
+                    backward(&ts.snapshot, m.named.0.as_ref(), m.sn.as_ref().map(|f| (f, f.head.version)), m.floors[1].0),
                     Error::Rollback(Role::Snapshot),
                 )],
                 vec![when(now >= ts.head.expires, Error::Expired(Role::Timestamp))],
@@ -840,6 +984,7 @@ fn oracle_update(s: &Scenario, m: &mut Model, files: &View, now: u64) -> Result<
                 return Err(e);
             }
             m.floors[0] = (ts.head.version, m.floors[0].1.max(ts.head.issued));
+            m.named.0 = Some(ts.snapshot.clone());
             m.ts = Some(ts.clone());
         }
     }
@@ -864,7 +1009,7 @@ fn oracle_update(s: &Scenario, m: &mut Model, files: &View, now: u64) -> Result<
                 vec![
                     when(sn.head.version < m.floors[1].0, Error::Rollback(Role::Snapshot)),
                     when(
-                        backward(&sn.targets, m.sn.as_ref().map(|t| &t.targets), m.tg.as_ref().map(|f| (f, f.head.version)), m.floors[2].0),
+                        backward(&sn.targets, m.named.1.as_ref(), m.tg.as_ref().map(|f| (f, f.head.version)), m.floors[2].0),
                         Error::Rollback(Role::Targets),
                     ),
                 ],
@@ -875,6 +1020,7 @@ fn oracle_update(s: &Scenario, m: &mut Model, files: &View, now: u64) -> Result<
                 return Err(e);
             }
             m.floors[1] = (sn.head.version, m.floors[1].1.max(sn.head.issued));
+            m.named.1 = Some(sn.targets.clone());
             m.sn = Some(sn.clone());
         }
     }
@@ -1014,8 +1160,18 @@ impl Builder {
     }
 }
 
-/// Root version, recovery keys (hex), floors and the stored files' bytes.
-type Persisted = (u64, [Vec<String>; 2], [(u64, u64); 3], [Option<Vec<u8>>; 3]);
+/// Root version, recovery keys (hex), floors, the stored files' bytes and the named
+/// snapshot and targets references (JSON text).
+type Persisted = (u64, [Vec<String>; 2], [(u64, u64); 3], [Option<Vec<u8>>; 3], [Option<String>; 2]);
+
+/// A reference as `to_bytes` writes it.
+fn reference_text(r: &MetaRef) -> String {
+    let mut m = BTreeMap::new();
+    m.insert("version".to_string(), Json::from_u64(r.version));
+    m.insert("length".to_string(), Json::from_u64(r.length));
+    m.insert("sha256".to_string(), Json::String(hex(&r.sha256)));
+    json::to_string(&Json::Object(m))
+}
 
 /// The persisted state as the model describes it.
 fn persisted(b: &mut Builder, m: &Model) -> Persisted {
@@ -1027,6 +1183,10 @@ fn persisted(b: &mut Builder, m: &Model) -> Persisted {
             m.ts.clone().map(|f| b.bytes(&FileSpec::Ts(f))),
             m.sn.clone().map(|f| b.bytes(&FileSpec::Sn(f))),
             m.tg.clone().map(|f| b.bytes(&FileSpec::Tg(f))),
+        ],
+        [
+            m.named.0.clone().map(|l| reference_text(&b.listing(&FileSpec::Sn(l.file), l.version, l.binding))),
+            m.named.1.clone().map(|l| reference_text(&b.listing(&FileSpec::Tg(l.file), l.version, l.binding))),
         ],
     )
 }
@@ -1048,6 +1208,7 @@ fn observed_state(state: &TrustedState) -> Persisted {
         [keys("timestamp"), keys("snapshot")],
         ROLES.map(|r| (state.floor(r).version, state.floor(r).issued)),
         [file("timestamp"), file("snapshot"), file("targets")],
+        ["snapshot", "targets"].map(|r| value.get("references").and_then(|v| v.get(r)).filter(|v| **v != Json::Null).map(json::to_string)),
     )
 }
 

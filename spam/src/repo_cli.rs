@@ -323,7 +323,10 @@ pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook:
 /// oldest is dropped and said so. Installed packages stay installed (owner
 /// decision 10 of D-114). Checkpoints: `locked`, `repo-list-written`,
 /// `before-commit`, `committed`, `commit-synced`.
-pub fn remove(target: &Target, name: &str, hook: Hook) -> Result<Answer> {
+pub fn remove(target: &Target, name: &str, forget: bool, hook: Hook) -> Result<Answer> {
+    if forget {
+        return forget_repository(target, name, hook);
+    }
     let (root, _lock) = writer(target, false)?.ok_or_else(|| missing(name))?;
     hook("locked")?;
     let mut repos = Repos::open(&root, &target.shown_state(), target.policy(), false)?;
@@ -373,6 +376,74 @@ pub fn remove(target: &Target, name: &str, hook: Hook) -> Result<Answer> {
             ("repository", text(name)),
             ("retained", Json::Bool(unusable.is_none())),
             ("dropped", dropped.as_ref().map_or(Json::Null, |d| text(&d.name))),
+            ("scope", text(target.kind.text())),
+        ]),
+        human,
+    ))
+}
+
+/// `spam repo remove --forget NAME` (owners' answer 166.b, relayed 2026-12-11):
+/// the client forgets the repository NAME entirely. A configured NAME is
+/// removed without keeping its trusted state, every retained state of that name
+/// (any root fingerprint) is dropped, and after the list commit every state
+/// file the list no longer names is deleted, as after `repo add`. So a later
+/// `repo add NAME` starts fresh from the root file. A name that is neither
+/// configured nor retained is `not-found`. Checkpoints: `locked`,
+/// `repo-list-written`, `before-commit`, `committed`, `commit-synced`, then one
+/// `repo-state-removed` per deleted state.
+fn forget_repository(target: &Target, name: &str, hook: Hook) -> Result<Answer> {
+    let unknown = || {
+        repos::error(
+            "not-found",
+            format!("no repository named {} is configured or remembered", name),
+        )
+    };
+    let (root, _lock) = writer(target, false)?.ok_or_else(unknown)?;
+    hook("locked")?;
+    let mut repos = Repos::open(&root, &target.shown_state(), target.policy(), false)?;
+    let mut next = repos.list.clone();
+    let removed = match next.find(name) {
+        Some(at) => {
+            next.entries.remove(at);
+            true
+        }
+        None => false,
+    };
+    let kept = next.retained.len();
+    next.retained.retain(|r| r.name != name);
+    let forgotten = kept - next.retained.len();
+    if !removed && forgotten == 0 {
+        return Err(unknown());
+    }
+    repos.commit(next, hook)?;
+    repos.remove_unnamed(hook).map_err(repos::cleanup_failed)?;
+    let what = match (removed, forgotten) {
+        (true, 0) => format!(
+            "repository {} removed and forgotten; packages installed from it stay installed",
+            name
+        ),
+        (true, n) => format!(
+            "repository {} removed and forgotten, with {} remembered trusted metadata state(s) of an earlier repository of that name; packages installed from it stay installed",
+            name, n
+        ),
+        (false, n) => format!(
+            "{} remembered trusted metadata state(s) of the removed repository {} forgotten",
+            n, name
+        ),
+    };
+    let human = format!(
+        "{}. Nothing of its rollback protection is kept: repo add of {} starts fresh from the root file and trusts any unexpired release its directory then serves, even an older one",
+        what, name
+    );
+    Ok((
+        database::object(&[
+            ("ok", Json::Bool(true)),
+            ("changed", Json::Bool(true)),
+            ("repository", text(name)),
+            ("removed", Json::Bool(removed)),
+            ("forgotten", Json::from_u64(forgotten as u64)),
+            ("retained", Json::Bool(false)),
+            ("dropped", Json::Null),
             ("scope", text(target.kind.text())),
         ]),
         human,
