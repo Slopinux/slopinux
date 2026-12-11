@@ -737,6 +737,21 @@ Evidence (Docker x86_64 emulation on the Mac): `make -j6 all` and
 `spam-repo-rules-test.py` PASS through a local driver; the full `spam-core` suite,
 root runs and QEMU suites left to CI.
 
+**Round 4 on PR #124 (2026-12-11): the owners' answers 162–166 and 190 (D-114
+"Round 4"; relayed by the project member who forwards the owners' decisions, 2026-12-11):** 162–165 confirm what was built. 166.b: `spam repo remove
+--forget NAME` forgets a configured or only remembered repository (`forget` and
+the matrix case failed with `unknown option --forget` on `07db15e`, committed
+before the change). 190.b: `install NAME` and series requests choose the version
+first, so a malformed entry of another version refuses nothing (`version_first`
+failed on `2406d54`). The open details are the agent's choices (a)–(j) in D-114
+round 4. Evidence (Docker x86_64 emulation): `make -j6 all` and Clippy
+(`clippy-spam-library`, `clippy-spam`, `clippy-spam-fuzz`, `clippy-spam-fault`)
+clean; `spam-unit` 4,416 checks PASS; `spam-fuzz` seed 0x5a3 × 12,000 PASS
+(repository command lines 203 accepted); every function of
+`spam-repo-rules-test.py` and the repository matrices (`repo remove --forget of a
+removed repository` 6 checkpoints) PASS through a local driver; the full
+`spam-core` suite, root runs and QEMU suites left to CI.
+
 **Stage 8 #13 part 1 (D-094, 2026-12-06):** the owners fixed the TLS scope (suites
 TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256, X25519 and P-256, RSA/ECDSA/
 Ed25519 certificates, no shipped CAs, no revocation, TLS 1.3 only). slopcrypto now has
@@ -1786,9 +1801,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   run would ask for 570 s. The cases #9 part 2 adds take under a second of it
   (`spam-unit` 40 s under Rosetta before and after); not changed here, to be
   re-derived from a quieter or CI TCG run (148 s on 2026-12-07 after review round 1).
-- Re-adding a removed repository forgets its rollback protection (D-114 open
-  question B); a damaged state can only be repaired by remove and add, with the
-  same cost (open question C); superseded states stay until #12 (open question D).
+- A damaged repository state can only be repaired by remove and add, which starts
+  fresh and forgets its rollback protection (D-114 answer C); so does `repo remove
+  --forget` (D-114 round 4).
 - SPAM profiles (D-093): retired profile directories (`profiles/.removed-NAME-HEX/`)
   and staging directories left by an interrupted `profile create`
   (`profiles/.create-HEX/`) are never cleaned up until work item #12; they keep
@@ -2072,7 +2087,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    the relayed answers (D-093 records their provenance). PR #121 (#11 part 1, an
    isolated build sandbox) is open. #9 part 1 (D-091, PR #109) and part 2 (D-114,
    `stage8-9b-repo-commands`, PR #124, containing PR #109's branch) are implemented;
-   the owner should answer D-114's nine open questions and review round 1's A–D;
+   the owners should answer the agent's choices of D-114 round 4 (a)–(j);
    record PR #124's CI result. A faster sloplibc allocator (D-114 round 1 point 8) is
    an unclaimed `sloplibc:` task. Next on this chain: #9 part 3, publisher commands
    and `spam key generate` (D-116), then item 10's integration. Start with

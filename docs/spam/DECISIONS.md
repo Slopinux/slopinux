@@ -1506,32 +1506,76 @@ decision file; the rules and the index of all decisions are in
      deletes nothing, so a state it persisted and the one before both stay until
      an update succeeds. Lockless readers (`repo list`, `search`, `info`) read the
      list again when a named state is gone (review round 1 point 7).
-- **New open questions (round 2), each implemented with the most conservative
-  reading:**
+- **Open questions of round 2, answered** (owners' question page 3, questions
+  162–166; relayed by the project member who forwards the owners' decisions, 2026-12-11):
   - E. A capability from a dependency version no requirement admits: (a) such an
     entry is not a candidate (implemented: discovery follows only admitted
     versions); (b) every entry of a looked-up name stays a candidate for
     capabilities, which brings back finding P2's blocking for its dependencies.
+    **Answer (162): (a)**, as built.
   - F. `spam check` and a bad cached archive: (a) reports it, deletes nothing; the
     next install deletes and fetches it again (implemented); (b) `check` deletes it
-    too.
+    too. **Answer (163): (a)**, as built.
   - G. Retained states of removed repositories: (a) at most 16, the oldest dropped
     with a message (implemented); (b) no bound beyond the list's 64 KiB; (c) refuse
-    `repo remove` when full.
+    `repo remove` when full. **Answer (164): (a)**, as built.
   - H. A retained state that cannot be used: (a) `spam check` fails naming it, and
     `repo add` of that name and root starts fresh and drops it (implemented);
-    (b) `check` only reports it as a warning.
+    (b) `check` only reports it as a warning. **Answer (165): (a)**, as built.
   - I. A way to really forget a removed repository (its retained state): (a) none
-    (implemented); (b) a flag or command for it, e.g. `repo remove --forget`.
+    (built until round 4); (b) a flag or command for it, e.g. `repo remove
+    --forget`. **Answer (166): (b)**, implemented in round 4.
 - **Round 3 (PR #124, maintainer finding P2 of 2026-12-07, implemented
   2026-12-11): the requested version is selected before relations are parsed.**
   Every entry of the requested name got resolver metadata before the version was
   chosen, so a malformed dependency or `provides` string in another version's
   entry refused `install NAME@VERSION`. When the requested version is exactly an
   installed or offered one, only that version's entries get metadata now; its own
-  malformed entry still refuses. Bare NAME and series requests still build every
-  entry of the name, so a malformed entry of any version refuses them (unchanged,
-  not part of the finding). Pinned by `exact_selection`.
+  malformed entry still refuses. Bare NAME and series requests still built every
+  entry of the name, so a malformed entry of any version refused them (owners'
+  question 190; changed in round 4). Pinned by `exact_selection`.
+- **Round 4 (PR #124, 2026-12-11): the owners' answers 166.b and 190.b** (relayed by the project member who forwards the owners' decisions, 2026-12-11):
+  1. *`spam repo remove --forget NAME` (166.b).* The client forgets the
+     repository NAME, configured or only remembered, so a client whose
+     remembered state can never be satisfied again (the publisher restored an old
+     backup) can add it under the same name; `repo add` then starts fresh from the
+     root file. Pinned by `forget` and the matrix `repo remove --forget of a
+     removed repository` (6 checkpoints). The answer leaves these points open;
+     each is **the agent's choice, awaiting the owners** (the strictest reading):
+     - (a) A name that is neither configured nor remembered is `not-found` (exit
+       1) and changes nothing.
+     - (b) A configured NAME is removed and its trusted state is not kept, in the
+       same single list commit as a plain `repo remove`.
+     - (c) Every remembered state of NAME is forgotten, whatever its root
+       fingerprint, not only the one of the configured repository.
+     - (d) What is deleted: the list entries; then, right after the commit, every
+       state file the list no longer names (the same rule and checkpoint,
+       `repo-state-removed`, as after `repo add`; a kill or error there leaves
+       the files for the next successful update and ends with code `cleanup`).
+       Installed packages, their records (which keep the repository's name) and
+       the cache stay.
+     - (e) Output: JSON `removed` (NAME was configured), `forgotten` (the number
+       of remembered states dropped), `retained: false` and `dropped: null` (the
+       keys of a plain `repo remove`); the human line says the rollback
+       protection is gone and the next add starts fresh.
+     - (f) The limit of 16 remembered states (164): `--forget` never adds one, so
+       it never drops another repository's state; other names stay untouched.
+     - (g) No confirmation or `--yes`; `--dry-run` is refused as for every
+       repository command; `--forget` with anything but `repo remove NAME` is a
+       usage error; the option may stand before or after NAME.
+  2. *Version first for every install by name (190.b).* `install NAME` and
+     `install NAME@SERIES` now choose the version on versions alone (the same rules
+     and order as before: installed first, then the entries newest first, equal
+     versions by archive digest) and build resolver metadata only for the chosen
+     version's entries; the exact-version fix of round 3 is this rule's special
+     case. Pinned by `version_first`. Open points, each **the agent's choice,
+     awaiting the owners**:
+     - (h) When the chosen version's own entry is malformed, the install is
+       refused (as before); it does not fall back to the next version.
+     - (i) An installed version that is chosen needs no repository entry's
+       metadata, so no entry is parsed.
+     - (j) The bound of 512 candidates still counts every entry of the requested
+       name, also the ones not parsed (unchanged).
 - **Testing:** unit cases for the list format (valid, malformed, boundaries), the
   result codes (every error reads back), URLs, discovery over several repositories
   and the list, state and cache files; three fuzz families (lists, result codes,

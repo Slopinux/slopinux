@@ -912,6 +912,7 @@ spam info hello                        # not installed: the repository's entry
 spam install hello                     # newest release, dependencies from repositories
 spam install hello@1.2 --profile work  # any NAME[@SPEC], scope and profile
 spam repo remove main                  # installed packages stay; its trusted state is kept
+spam repo remove --forget main         # forget it entirely: the next add starts fresh
 spam --system repo add main /srv/slopinux-repo --root-sha256 4c56…858e   # as root
 ```
 
@@ -987,9 +988,23 @@ scope's profiles and named by the archive's signed SHA-256.
   used is not kept (`retained: false`): adding the repository again then starts
   fresh from the root file with no version floors, so whoever controls the
   directory can serve any older unexpired release. At most 16 states are retained;
-  a 17th removal drops the oldest and says so (JSON `dropped`). There is no command
-  to forget a retained state (D-114 question I). Checkpoints: `locked`,
+  a 17th removal drops the oldest and says so (JSON `dropped`) (owners' answer 164.a,
+  relayed by the project member who forwards the owners' decisions, 2026-12-11). Checkpoints: `locked`,
   `repo-list-written`, `before-commit`, `committed`, `commit-synced`.
+- `repo remove --forget NAME` (owners' answer 166.b, same source; the details below
+  are the agent's choices awaiting the owners, D-114 round 4): the client forgets
+  NAME entirely, so a repository whose remembered state can never be satisfied
+  again (for example the publisher restored an old backup) can be added under the
+  same name; that add starts fresh from the root file, without rollback protection.
+  A configured NAME is removed without keeping its state, and every remembered
+  state of NAME (any root fingerprint) is dropped, in one list commit; then the
+  state files no list names are deleted, as after `repo add`. Installed packages,
+  their records and the cache stay. Other repositories' remembered states are
+  untouched. A name neither configured nor remembered is `not-found`. JSON:
+  `removed` (it was configured), `forgotten` (remembered states dropped),
+  `retained: false`, `dropped: null`. Checkpoints: `locked`, `repo-list-written`,
+  `before-commit`, `committed`, `commit-synced`, then one `repo-state-removed` per
+  deleted state.
 - `repo update [NAME]`, `update [NAME]`: runs the TUF update of each (or the named)
   repository and persists every resulting state together with its result in one
   list commit, also after a failure (D-091 "Persisting"). It prints the report;
@@ -1021,7 +1036,12 @@ scope's profiles and named by the archive's signed SHA-256.
 when it listed the name or its names are unknown; a name listed only as a recipe is
 `unsupported`), and the version is chosen first among its entries and the installed
 versions (bare NAME: newest release; a series: its newest member, a release
-preferred; an exact version; an installed archive of the same version wins).
+preferred; an exact version; an installed archive of the same version wins). The
+choice uses the versions alone: only the chosen version's entries are read for
+their dependency arrays, so a malformed dependency or `provides` string in another
+version's entry refuses nothing, while one in the chosen version's entry refuses
+the install, with no fall-back to another version (owners' answer 190.b, relayed by the project member who forwards the owners' decisions, 2026-12-11;
+D-114 rounds 3 and 4).
 Discovery then starts from that version's runtime requirements (optional ones too
 with `--with-optional`) and looks up every required name that no installed package
 *of that name* satisfies; an entry of it is followed (becomes a candidate and has
