@@ -71,11 +71,21 @@ static void clear_tree(void)
         AVAILABLE "/notify-interactive.conf",
         AVAILABLE "/notify-start-timeout.conf", AVAILABLE "/type-bad.conf",
         AVAILABLE "/same.conf",
+        AVAILABLE "/tty-valid.conf", AVAILABLE "/tty-last.conf",
+        AVAILABLE "/tty-no-console.conf", AVAILABLE "/tty-zero.conf",
+        AVAILABLE "/tty-high.conf", AVAILABLE "/tty-serial-valid.conf",
+        AVAILABLE "/tty-serial-high.conf", AVAILABLE "/tty-serial-zero.conf",
+        AVAILABLE "/tty-empty.conf", AVAILABLE "/tty-dup.conf",
+        AVAILABLE "/tty-console-no.conf",
+        AVAILABLE "/tty-conflict-a.conf", AVAILABLE "/tty-conflict-b.conf",
+        AVAILABLE "/tty-conflict-c.conf",
         AVAILABLE "/keep.conf", AVAILABLE "/change.conf", AVAILABLE "/drop.conf",
         AVAILABLE "/disable.conf", AVAILABLE "/dependent.conf",
         AVAILABLE "/dependent2.conf", AVAILABLE "/gone.conf",
         AVAILABLE "/enable-me.conf", AVAILABLE "/newunit.conf",
         ENABLED "/alpha.conf", ENABLED "/beta.conf", ENABLED "/gamma.conf",
+        ENABLED "/tty-conflict-a.conf", ENABLED "/tty-conflict-b.conf",
+        ENABLED "/tty-conflict-c.conf",
         ENABLED "/notify.conf", ENABLED "/notify-default.conf",
         ENABLED "/same.conf", ENABLED "/keep.conf", ENABLED "/change.conf",
         ENABLED "/drop.conf", ENABLED "/disable.conf", ENABLED "/dependent.conf",
@@ -415,6 +425,172 @@ static void test_interactive_console(void)
           "console=interactive is parsed for a simple unit");
 }
 
+static void test_tty_units(void)
+{
+    struct service_table table;
+    int count;
+    int index;
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/tty-valid.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    write_text(AVAILABLE "/tty-last.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty63\n");
+    write_text(AVAILABLE "/tty-no-console.conf",
+               "exec = /bin/console\n"
+               "tty = tty1\n");
+    write_text(AVAILABLE "/tty-zero.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty0\n");
+    write_text(AVAILABLE "/tty-high.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty64\n");
+    write_text(AVAILABLE "/tty-serial-valid.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = ttyS0\n");
+    write_text(AVAILABLE "/tty-serial-high.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = ttyS4\n");
+    write_text(AVAILABLE "/tty-serial-zero.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = ttyS00\n");
+    write_text(AVAILABLE "/tty-empty.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty =\n");
+    write_text(AVAILABLE "/tty-dup.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty1\n"
+               "tty = tty2\n");
+    write_text(AVAILABLE "/tty-console-no.conf",
+               "exec = /bin/console\n"
+               "console = no\n"
+               "tty = tty1\n");
+
+    count = service_load(&table, AVAILABLE, ENABLED);
+    check(count == 11, "all tty test units load, even invalid ones");
+    check(table.errors == 8, "every invalid tty unit is reported");
+
+    index = service_find(&table, "tty-valid");
+    check(index >= 0 && table.services[index].config_error == 0 &&
+              table.services[index].has_tty == 1 &&
+              strcmp(table.services[index].tty, "tty1") == 0 &&
+              table.services[index].console == SERVICE_CONSOLE_INTERACTIVE,
+          "console=interactive with tty=tty1 is valid");
+    index = service_find(&table, "tty-last");
+    check(index >= 0 && table.services[index].config_error == 0 &&
+              strcmp(table.services[index].tty, "tty63") == 0,
+          "tty=tty63 is the highest valid virtual terminal");
+    index = service_find(&table, "tty-no-console");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "tty without console=interactive is invalid");
+    index = service_find(&table, "tty-zero");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "tty=tty0 is invalid");
+    index = service_find(&table, "tty-high");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "tty=tty64 is invalid");
+    index = service_find(&table, "tty-serial-valid");
+    check(index >= 0 && table.services[index].config_error == 0 &&
+              table.services[index].has_tty == 1 &&
+              strcmp(table.services[index].tty, "ttyS0") == 0,
+          "tty=ttyS0 is a valid serial terminal");
+    index = service_find(&table, "tty-serial-high");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "tty=ttyS4 is invalid");
+    index = service_find(&table, "tty-serial-zero");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "tty=ttyS00 is invalid");
+    index = service_find(&table, "tty-empty");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "an empty tty is invalid");
+    index = service_find(&table, "tty-dup");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "a duplicate tty is invalid");
+    index = service_find(&table, "tty-console-no");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "tty with console=no is invalid");
+}
+
+static void test_tty_conflicts(void)
+{
+    struct service_table table;
+    int index;
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/tty-conflict-a.conf",
+               "exec = /bin/console-a\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    write_text(AVAILABLE "/tty-conflict-b.conf",
+               "exec = /bin/console-b\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    write_text(AVAILABLE "/tty-conflict-c.conf",
+               "exec = /bin/console-c\n"
+               "console = interactive\n"
+               "tty = tty2\n");
+    link_unit("tty-conflict-a");
+    link_unit("tty-conflict-b");
+    (void)service_load(&table, AVAILABLE, ENABLED);
+    index = service_find(&table, "tty-conflict-a");
+    check(index >= 0 && table.services[index].config_error == 0,
+          "the first unit keeps its explicit tty");
+    index = service_find(&table, "tty-conflict-b");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "a second enabled unit with the same tty is rejected");
+    check(table.errors == 1, "the duplicate tty is one configuration error");
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/tty-conflict-a.conf",
+               "exec = /bin/console-a\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    write_text(AVAILABLE "/tty-conflict-c.conf",
+               "exec = /bin/console-c\n"
+               "console = interactive\n"
+               "tty = tty2\n");
+    link_unit("tty-conflict-a");
+    link_unit("tty-conflict-c");
+    (void)service_load(&table, AVAILABLE, ENABLED);
+    index = service_find(&table, "tty-conflict-a");
+    check(index >= 0 && table.services[index].config_error == 0,
+          "different explicit ttys are allowed (first)");
+    index = service_find(&table, "tty-conflict-c");
+    check(index >= 0 && table.services[index].config_error == 0,
+          "different explicit ttys are allowed (second)");
+    check(table.errors == 0, "different explicit ttys have no errors");
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/tty-conflict-a.conf",
+               "exec = /bin/console-a\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    write_text(AVAILABLE "/tty-conflict-b.conf",
+               "exec = /bin/console-b\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    link_unit("tty-conflict-a");
+    (void)service_load(&table, AVAILABLE, ENABLED);
+    index = service_find(&table, "tty-conflict-b");
+    check(index >= 0 && table.services[index].config_error == 0,
+          "a disabled duplicate tty is ignored");
+}
+
 static void test_unit_diagnostics(void)
 {
     struct service_table table;
@@ -643,6 +819,29 @@ static void test_definition_equality(void)
     check(service_load(&second, AVAILABLE, ENABLED) == 1, "notify copy two loads");
     check(!service_definition_equal(&first.services[0], &second.services[0]),
           "a different ready_timeout is a definition change");
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    link_unit("same");
+    check(service_load(&first, AVAILABLE, ENABLED) == 1, "tty copy one loads");
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty2\n");
+    check(service_load(&second, AVAILABLE, ENABLED) == 1, "tty copy two loads");
+    check(!service_definition_equal(&first.services[0], &second.services[0]),
+          "a different tty is a definition change");
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    check(service_load(&second, AVAILABLE, ENABLED) == 1, "tty copy three loads");
+    check(service_definition_equal(&first.services[0], &second.services[0]),
+          "the same tty is not a definition change");
 }
 
 static void expect_action(struct reload_plan *plan, const char *name,
@@ -1159,6 +1358,8 @@ int main(void)
     test_disabled_and_invalid();
     test_service_identity();
     test_interactive_console();
+    test_tty_units();
+    test_tty_conflicts();
     test_unit_diagnostics();
     test_missing_directories();
     test_state_names();

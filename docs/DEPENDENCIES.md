@@ -21,6 +21,8 @@ Every tool or component Slopinux uses, at build, test or run time.
 |---|---|---|---|---|
 | Linux kernel | the host's Arch `linux-zen` via `/boot/vmlinuz-linux-zen` (7.3.6-zen1-2-zen on 2026-12-03); each QEMU report records the booted version | The kernel | yes — the only pre-existing runtime component | yes, booted in QEMU 2026-12-03 (D-010) |
 | Linux kernel drivers `virtio_pci`, `virtio_net` and their module dependencies | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-071) | Network card driver in the network test and development images (D-098) | yes — part of the Linux kernel | yes, loaded in QEMU 2026-12-05 (7.3.6-zen1-2-zen) |
+| Linux kernel `vgacon`/VT (`CONFIG_VT`, `VGA_CONSOLE`, `KEYBOARD_ATKBD`) | built into the booting kernel | VGA text console on `tty1` beside the serial console (D-123, D-124) | yes — part of the Linux kernel | yes, QEMU 2026-12-10 (kernel 7.3.7-zen1-1-zen), `run-test-vga` 11 checks |
+| Linux kernel `bochs` DRM/fbdev driver and its module dependencies | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-071) | `/dev/fb0` + `/dev/dri/card0` for `slopgfx` in `gfx-initramfs` (D-126) | yes — part of the Linux kernel | yes, QEMU 2026-12-10 (kernel 7.3.7-zen1-1-zen), `run-test-gfx` 12 checks |
 | Rust `core` / `alloc` / `compiler_builtins` | the selected toolchain's prebuilt rlibs (Rust >= 1.96.0, D-099) | Language runtime for Rust components only (D-003, D-065) | yes, Rust components only | yes 2026-12-05 (`check-env`, ELF audit of `rust-test`) |
 
 Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
@@ -47,7 +49,7 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | GNU sed | 4.10 | Test logs | yes | yes 2026-12-01 |
 | GNU awk (`gawk`) | 5.4.1 | `passwd-test` shadow fixtures | yes | yes 2026-12-05 |
 | `cpio` | 2.15 | `analyze-test` scratch-tree copy; initramfs images now use `scripts/mkcpio.py` (D-020) | yes | yes 2026-12-01 |
-| qemu-system-x86_64 | 11.1.4 | Kernel/initramfs boot tests; `-accel kvm` where KVM starts, `-accel tcg` otherwise (`scripts/qemu-accel.sh`, D-081) | yes, from Stage 1 | yes 2026-12-01; with KVM 2026-12-06 in CI (runs 47644461746, 47646208347) |
+| qemu-system-x86_64 | 11.1.4 | Kernel/initramfs boot tests; `-accel kvm` where KVM starts, `-accel tcg` otherwise (`scripts/qemu-accel.sh`, D-081); QMP (`-qmp unix:`) for VGA keys and framebuffer screenshots; optional GTK/SDL display for `make run-vga`/`run-gfx` (D-123, D-126) | yes, from Stage 1 | yes 2026-12-01; with KVM 2026-12-06 in CI (runs 47644461746, 47646208347); QMP/`-display none` VGA and framebuffer tests 2026-12-10 |
 | rustc and Clippy (rustup) | **stable 1.96.0 or newer**, with Clippy matching the selected compiler (D-099). Defaults use `~/.cargo/bin`; override `RUSTC`/`CLIPPY` to select another toolchain. CI installs the minimum 1.96.0. Cargo is not used (D-065) | Rust components: SPAM, from Stage 8 #1 | yes from Stage 8 #1 | yes 2026-12-05 (1.96.0); 2026-12-06 (1.99.1, D-099) |
 
 Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-009).

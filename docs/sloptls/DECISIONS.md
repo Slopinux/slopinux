@@ -8,9 +8,10 @@ decision file; the rules and the index of all decisions are in
 
 ## D-115 — sloptls part 3: X.509 parsing, chain validation and host names
 
-- **Date:** 2026-12-07 · **Status:** the owners' decisions below are binding, including
-  their answers of 2026-12-07 to every former open question (O-1 to O-17, A to H; fix
-  round 2); the implementation choices are the agent's, inside them.
+- **Date:** 2026-12-07 (amended 2026-12-11) · **Status:** the owners' decisions below
+  are binding, including their answers of 2026-12-07 to every former open question (O-1
+  to O-17, A to H; fix round 2) and of 2026-12-11 to questions 140, 141 and 189 (fix
+  round 3); the implementation choices are the agent's, inside them.
   (D-110 to D-139 are reserved for Stage 8 #13; this entry is D-115.)
 - **Problem:** Stage 8 #13 part 3 (D-094): the TLS client needs to parse the server's
   certificates, validate the chain against trust anchors the user supplies, and check
@@ -106,9 +107,14 @@ decision file; the rules and the index of all decisions are in
     when names are matched. dNSName must be in the preferred name syntax (with `*` only
     as the whole leftmost label), which RFC 5280 4.2.1.6 requires; this also refuses
     certificates with partial wildcards or underscores in a dNSName, which RFC 9525
-    6.3 would only have ignored (agent's choice, for consistency with the iPAddress
-    rule the maintainer asked for; CA/Browser Forum rules forbid both in public
-    certificates). Every BIT STRING has its unused bits zero (P3).
+    6.3 would only have ignored. This was the agent's choice (for consistency with the
+    iPAddress rule the maintainer asked for; CA/Browser Forum rules forbid both in
+    public certificates); **the owners confirmed it on 2026-12-11** (question 140,
+    answer (a): the whole certificate is refused, even when another of its names
+    matches; relayed by the project member who forwards the owners' decisions,
+    2026-12-11). An rfc822Name must be visible ASCII with exactly one `@` and text on
+    both sides, so a quoted local part holding a space or an `@` is refused (question
+    189, fix round 3). Every BIT STRING has its unused bits zero (P3).
   - Tests (TESTING.md): hand-made cases for every parser and limit; 168 chains built
     field by field by `tests/sloptls/gen/gen-x509-cases.py`, signed with the `openssl`
     command and checked against `openssl verify` (125 agree, 43 counted exceptions in 18
@@ -221,7 +227,9 @@ decision file; the rules and the index of all decisions are in
     passes**, with an error the agent was asked to choose: **the error of the first
     anchor, in file order, whose key verified the certificate's signature** (it is the
     real issuer, so its error says what to fix; an anchor that only shares the name
-    says nothing about this chain). If no anchor verified, the first error stands (a
+    says nothing about this chain). **The owners confirmed this error on 2026-12-11**
+    (question 141, answer (a): the error of the CA whose key actually signed the chain;
+    relayed by the project member who forwards the owners' decisions, 2026-12-11). If no anchor verified, the first error stands (a
     refused anchor key at `Anchor`, a bad signature at the received certificate), as
     before. Changed: the first verifying anchor ended the path. Cases
     `question-d-expired-anchor-first` (accepted), `question-d-all-anchors-fail*`,
@@ -274,10 +282,45 @@ decision file; the rules and the index of all decisions are in
   so an even seed ran the stream of the next odd one; of the seeds named in this
   record and STATUS.md only 0x2026 was affected, and it ran 0x2027's stream, distinct
   from the others).
+- **Maintainer's review of `9da4a66` and fix round 3 (review 2026-12-07, round
+  2026-12-11):** the maintainer (ZBager) raised two findings.
+  - P2, "Accept valid quoted email SANs": `valid_rfc822_name` splits on every `@` and
+    refuses every space, so a valid RFC 2821 §4.1.2 Mailbox with a quoted local part
+    (`"john smith"@example.org`) is a malformed rfc822Name and refuses the certificate,
+    even when its dNSName matches the requested host; the maintainer rated this a
+    defect and asked for quoted local parts to be parsed, or for unused email entries
+    to be checked only for their encoding. The owners were asked (question 189: (a)
+    learn the quoted form, (b) check only the characters, (c) keep refusing) and
+    answered **(c): keep refusing such certificates** (relayed by the project member
+    who forwards the owners' decisions, 2026-12-11). So the maintainer rated the
+    behaviour a defect, and the owners decided to keep it: nothing in the email check
+    changed. `tests/sloptls/cert-cases.rs` pins it as intended: a certificate with a
+    dNSName that matches the host next to `"john smith"@example.org` or
+    `"john@home"@example.org` is refused with `Malformed("subjectAltName rfc822Name")`;
+    next to `"john"@example.org` (quoted, but neither a space nor an `@`) or
+    `john.smith@example.org` it parses.
+  - P3, "Finish Base64 validation for oversized PEM blocks": once a block passed the
+    certificate size limit, `from_pem` dropped what it had collected and checked only
+    the alphabet of the remaining lines, so bad padding or an incomplete final quartet
+    counted as a skipped certificate and a bundle with another usable certificate
+    loaded. Fixed: such a block is fed, from its first line on, through a check that
+    applies every rule of `base64_decode` (the per-quartet rules are one shared
+    function) without keeping the bytes, and invalid base64 refuses the file with
+    `BadBase64` at the END line, as in a block of ordinary size. Regression cases in
+    `tests/sloptls/anchor-cases.rs`: seven faults (incomplete final quartet, three pads,
+    non-zero bits under one and two pads, a pad inside the final quartet, data after a
+    padded quartet, a padded quartet in the first line) in blocks of 10 and 1,400
+    lines, each before and after a usable certificate; the 14 oversized-block checks
+    failed before the fix, in both builds. Also checked: the ordinary path (every rule in
+    `base64_decode` at the END line) and the switch to the oversized state (the lines
+    collected before it are now checked too); sloptls has no other base64 or PEM code.
+  - The same round merged `main` and recorded the owners' answers to questions 140
+    and 141, both confirming what was built (above). Public API unchanged.
 - **Against the RFCs:** no conflict found with RFC 5280 §6, RFC 8446 4.4.2/4.4.2.2/
   4.4.3 or RFC 9525 §6; where an answer is stricter (SHA-1, key sizes, name
   constraints, policies, chain length, certificates out of order, malformed
-  subjectAltName entries), the result is a refusal, which the RFCs allow a relying
+  subjectAltName entries, quoted Mailbox local parts with a space or `@`), the result
+  is a refusal, which the RFCs allow a relying
   party. Ignoring certificates after the anchor point follows RFC 8446 4.4.2 ("be
   prepared to handle potentially extraneous certificates").
 - **Consequences:** like the rest of Slopinux's crypto this has had no independent
