@@ -169,7 +169,7 @@ def basics():
     headers = server.requests()[0][1]
     assert headers.get("user-agent") == "spam" and "range" not in headers, headers
     listed = json.loads((state / "repositories/list.json").read_text())
-    assert listed["format"] == 3 and listed["repositories"][0]["ca"] is None, listed
+    assert listed["format"] == 2 and listed["repositories"][0]["ca"] is None, listed
     # Read-only commands use no network: nothing reaches the server.
     server.clear()
     assert [r["name"] for r in s.value(state, "repo", "list")] == ["web"]
@@ -242,8 +242,9 @@ def offline(state, url, directory, digest):
 
 # ------------------------------------------------------------------ mirrors
 def mirrors(digest):
-    """Mirrors: order, a dead primary, a wrong file on one mirror, resume across
-    mirrors, stale mirrors before and after a fresh one."""
+    """Mirrors: order, a dead primary (archives), a wrong file on one mirror,
+    resume across mirrors, stale mirrors before and after a fresh one, and an
+    update with the primary down (owners' answer 170.b: it fails)."""
     lib = s.archive("libgreet", "1.0.0", path="lib/greet", description="Greeting library")
     hello = s.archive("hello", "1.0.0", dependency="libgreet", description="Says Hello")
     pk = [(lib, "packages/libgreet.slpkg"), (hello, "packages/hello.slpkg")]
@@ -333,16 +334,25 @@ def mirrors(digest):
         assert error["code"] == "untrusted" and "SHA-256 differs" in error["message"] \
             and f"127.0.0.1:{mirror1.port}" in error["message"], error
         assert s.names(st) == set()
-        # A wrong targets file on mirror 1 (primary down): mirror 2's is used, since
-        # snapshot and targets files are fetched with their signed length and SHA-256.
+        # A wrong targets file on the primary and on mirror 1 (a wrong copy is an
+        # answer, so the primary is not down: owners' answer 170.b): mirror 2's is
+        # used, since snapshot and targets files are fetched with their signed
+        # length and SHA-256.
+        primary_t = httpfixture.RepoServer(fresh_dir)
+        servers.append(primary_t)
+        st_t = s.state("mirrors-targets")
+        s.value(st_t, "repo", "add", "mir", primary_t.url, "--root-sha256", anchor,
+                "--mirror", mirror1.url, "--mirror", mirror2.url)
         s.publish(fresh_dir, "mir", packages=pk, version=3)
         mirror1.clear()
         mirror2.clear()
+        primary_t.rule("/metadata/targets/", "tamper")
         mirror1.rule("/metadata/targets/", "tamper")
-        rows = s.value(st, "update")
+        rows = s.value(st_t, "update")
         assert rows[0]["last_update"] == "ok" and rows[0]["versions"]["targets"] == 3, rows
         assert "/metadata/targets/3.json" in mirror2.paths(), mirror2.paths()
-        matrix.append("mirrors: dead primary, wrong archive, wrong targets file, resume with Range, wrong range, ignored range")
+        matrix.append("mirrors: dead primary (archives), wrong archive, wrong targets file, resume with Range, wrong range, "
+                      "ignored range")
         # Stale but validly signed metadata (D-118). The client trusts release 3.
         # A stale mirror after a fresh one is never used for a file the fresh one has.
         mirror1.clear()
@@ -353,21 +363,24 @@ def mirrors(digest):
         stale.clear()
         assert [r["last_update"] for r in s.value(s2, "update")] == ["ok"]
         assert stale.paths() == [], stale.paths()  # the fresh server's 404 for root 2 is final
-        # Fresh server down, stale mirror answers: release 1 is older than the
-        # trusted release 3 (rollback refused); the trusted state stays at 3.
+        # Fresh server down (owners' answer 170.b): the update fails, the stale
+        # mirror is not asked; the trusted state stays at 3.
         primary2.stop()
+        stale.clear()
         error = s.error(s2, "update")
         row = s.value(s2, "repo", "list")[0]
-        assert row["last_update"] == "rollback:timestamp" and row["versions"]["targets"] == 3, (error, row)
-        # A stale mirror first in the list, before a fresh one: the stale timestamp
-        # is refused as a rollback and the next server is asked (owners' answer,
-        # 2026-12-07); its release 3 is no change.
+        assert row["last_update"] == "transport:root:net-connect" and row["versions"]["targets"] == 3, (error, row)
+        assert stale.paths() == [], stale.paths()
+        # A stale mirror first in the list, before a fresh one, and a primary that
+        # answers 404 for repository.json (an answer, so not down: 170.b): the
+        # stale timestamp is refused as a rollback and the next server is asked
+        # (owners' answer, 2026-12-07); its release 3 is no change.
         s3 = s.state("stale-first")
         primary3 = httpfixture.RepoServer(fresh_dir)
         servers.append(primary3)
         s.value(s3, "repo", "add", "mir", primary3.url, "--root-sha256", anchor, "--mirror", stale.url,
                 "--mirror", mirror2.url)
-        primary3.stop()
+        primary3.rule("/repository.json", "status", 404)
         mirror2.clear()
         rows = s.value(s3, "update")
         row = s.value(s3, "repo", "list")[0]
@@ -379,7 +392,8 @@ def mirrors(digest):
         s.value(s4, "repo", "add", "mir", stale.url, "--root-sha256", anchor)
         assert s.value(s4, "repo", "list")[0]["versions"]["targets"] == 1
         assert [r["last_update"] for r in s.value(s4, "update")] == ["ok"]
-        matrix.append("stale mirrors: second never used, first refused as rollback then the next server, freeze until expiry")
+        matrix.append("stale mirrors: second never used, primary down fails the update, first refused as rollback "
+                      "then the next server, freeze until expiry")
     finally:
         for srv in servers:
             srv.stop()

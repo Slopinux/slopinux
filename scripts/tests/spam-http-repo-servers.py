@@ -16,8 +16,8 @@ Covers the review of PR #129 and the owners' answers of 2026-12-07:
   mirror's 404 (today's rule); the freeze bound (503 + 404, control, expiry);
 - the pinned root at `repo add` is looked for on every server;
 - one overall limit per file over all its servers;
-- archives only from the repository's own servers; a local repository makes no
-  request;
+- archives only from the repository's own servers: a full URL makes only that
+  package unavailable (171.b); a local repository makes no request;
 - `repo set-mirrors`: validation, rollback state kept, error and SIGKILL at each
   checkpoint;
 - the "as built" answers, one named test each.
@@ -74,10 +74,12 @@ def run(k):
         messages(locals())
         next_server(locals())
         root_lookup(locals())
+        main_down(locals())
         pinned_root(locals())
         overall_limit(locals())
         own_servers(locals())
         set_mirrors(locals())
+        forget_http(locals())
         as_built(locals())
     finally:
         for srv in servers:
@@ -97,9 +99,11 @@ def splice(v):
     st = s.state("splice")
     s.value(st, "repo", "add", "spl", primary.url, "--root-sha256", anchor, "--mirror", bad.url, "--mirror", good.url)
     s.publish(d, "spl", packages=tool(), version=2)
-    primary.stop()
-    # A full Content-Length, 100 junk bytes, a closed connection: the next server
-    # is asked for the whole of repository.json, never `Range: bytes=100-`.
+    # The main URL answers 404 for repository.json (an answer, so it is not down
+    # and the mirrors are asked: owners' answer 170.b). A full Content-Length, 100
+    # junk bytes, a closed connection: the next server is asked for the whole of
+    # repository.json, never `Range: bytes=100-`.
+    primary.rule("/repository.json", "status", 404)
     bad.rule("/repository.json", "junkprefix", 100)
     rows = s.value(st, "update")
     assert rows[0]["last_update"] == "ok" and versions(st)["timestamp"] == 2, rows
@@ -114,7 +118,7 @@ def splice(v):
     cut, older = serve(d), serve(two)
     s.value(st2, "repo", "add", "spl", first.url, "--root-sha256", anchor, "--mirror", cut.url, "--mirror", older.url)
     assert versions(st2)["timestamp"] == 1
-    first.stop()
+    first.rule("/repository.json", "status", 404)
     cut.rule("/repository.json", "truncate", 120)
     rows = s.value(st2, "update")
     assert rows[0]["last_update"] == "ok" and versions(st2)["timestamp"] == 2, (rows, versions(st2))
@@ -123,6 +127,8 @@ def splice(v):
     # with Range, the result does not match, and that same server is asked once
     # more, from zero (D-092: a mismatch is the failure of the server that sent
     # it; here it is not).
+    # (The main URL stopped: archives at install still come from the mirrors.)
+    primary.stop()
     bad.clear()
     good.clear()
     bad.rule("/p/", "junkprefix", 300)
@@ -275,7 +281,9 @@ def next_server(v):
     s.publish(wrongkey, "nx", packages=tool(), version=3, signers=([4], [4], [5]))
 
     def client(label, *dirs):
-        """A client trusting release 2; servers: a dead main URL, then `dirs`."""
+        """A client trusting release 2; servers: a main URL whose repository.json
+        is junk (an answer, so it is not down: owners' answer 170.b; its copy
+        fails, so a new pass starts at the first mirror), then `dirs`."""
         main = serve(r2)
         mirrors = [serve(x) for x in dirs]
         st = s.state(label)
@@ -284,7 +292,7 @@ def next_server(v):
             args += ["--mirror", m.url]
         s.value(st, "repo", "add", "nx", main.url, "--root-sha256", anchor, *args)
         assert versions(st)["timestamp"] == 2
-        main.stop()
+        main.rule("/repository.json", "junk", 200)
         return st, main, mirrors
 
     moved = []
@@ -341,8 +349,10 @@ def next_server(v):
     main, m1, m2 = serve(stale), serve(stale), serve(rd)
     st = s.state("rotate")
     s.value(st, "repo", "add", "rot", main.url, "--root-sha256", ra, "--mirror", m1.url, "--mirror", m2.url)
+    # The main URL serves the rotated root but a junk repository.json (it is not
+    # down: owners' answer 170.b): the next pass starts at the stale mirror.
     main.root = os.path.realpath(rd)
-    main.rule("/", "status", 503)
+    main.rule("/repository.json", "junk", 200)
     rows = s.value(st, "update")
     assert rows[0]["last_update"] == "ok" and versions(st)["root"] == 2 and versions(st)["timestamp"] == 2, (rows, versions(st))
     v["matrix"].append("next server: " + ", ".join(moved) + "; rotation with a stale mirror (signature) moves on")
@@ -359,8 +369,10 @@ def ROLES_(v):
 # ------------------------------------------------------------------ owners: next root
 def root_lookup(v):
     """Owners' answer 2026-12-07: a 404 for the next root from the main URL is
-    final; mirrors are asked only when the main URL fails another way. Review item
-    8: the freeze bound, in three cases."""
+    final; mirrors are asked only when the main URL fails another way. Owners'
+    answer 170.b (2026-12-11): that other way must be an answer (here a root file
+    over its bound); the main URL down fails the update, so a stale mirror's 404
+    cannot freeze the client (review item 8's freeze case)."""
     s, serve, tool, versions, row = v["s"], v["serve"], v["tool"], v["versions"], v["row"]
     d = v["fresh_dir"]("rootlook")
     now = s.now()
@@ -378,33 +390,110 @@ def root_lookup(v):
     assert mirror.paths() == [], mirror.paths()
     rows = s.value(st, "update")
     assert rows[0]["last_update"] == "ok" and versions(st)["root"] == 1 and mirror.paths() == [], (rows, mirror.paths())
-    # The main URL failing another way (503): the mirror is asked and has root 2.
-    main.rule("/metadata/root/", "status", 503)
+    # The main URL failing another way that is an answer (a root file over its
+    # bound): the mirror is asked and has root 2.
+    main.rule("/metadata/root/", "endless")
     rows = s.value(st, "update")
     assert rows[0]["last_update"] == "ok" and versions(st)["root"] == 2, (rows, versions(st))
-    # Freeze (review item 8): the main URL (which now serves root 2) unavailable,
-    # a stale mirror's 404: the walk ends at root 1 (today's rule for this case),
-    # and the stale but equal release 1 is "no change" until it expires.
+    # Freeze (review item 8, owners' answer 170.b): the main URL (which now serves
+    # root 2) down with 503, a stale mirror that would answer 404: the update
+    # fails and the stale mirror is not asked; nothing changes.
     honest, stale_mirror = serve(stale), serve(stale)
     st2 = s.state("freeze")
     s.value(st2, "repo", "add", "rl", honest.url, "--root-sha256", anchor, "--mirror", stale_mirror.url)
     honest.root = os.path.realpath(d)
     honest.rule("/", "status", 503)
-    rows = s.value(st2, "update")
-    assert rows[0]["last_update"] == "ok" and versions(st2)["root"] == 1 and versions(st2)["timestamp"] == 1, rows
-    assert "/metadata/root/2.json" in stale_mirror.paths(), stale_mirror.paths()
-    # Control: 503 from both servers for root 2.
-    stale_mirror.rule("/metadata/root/2.json", "status", 503)
-    s.error(st2, "update")
-    assert row(st2)["last_update"] == "transport:root:net-status-503", row(st2)
     stale_mirror.clear()
-    # The freeze ends when the trusted timestamp expires.
-    while s.now() <= now + 41:
-        time.sleep(0.5)
     error = s.error(st2, "update")
-    assert row(st2)["last_update"] == "expired:timestamp" and versions(st2)["timestamp"] == 1, (row(st2), error)
-    v["matrix"].append("next root: main URL's 404 final, 503 asks the mirror; freeze 503+404, control 503+503, "
-                       "expiry ends the freeze")
+    assert row(st2)["last_update"] == "transport:root:net-status-503" and versions(st2)["root"] == 1, (row(st2), error)
+    assert stale_mirror.paths() == [], stale_mirror.paths()
+    assert f"127.0.0.1:{honest.port}: " in error["message"] and f"127.0.0.1:{stale_mirror.port}" not in error["message"], error
+    # The main URL answers again: its root 2 is read.
+    honest.clear()
+    rows = s.value(st2, "update")
+    assert rows[0]["last_update"] == "ok" and versions(st2)["root"] == 2, (rows, versions(st2))
+    v["matrix"].append("next root: main URL's 404 final, a root over its bound asks the mirror; "
+                       "main URL down (503) with a stale mirror fails the update, the mirror not asked")
+
+
+# ------------------------------------------------------------------ owners: main address down
+def main_down(v):
+    """Owners' answer 170.b (2026-12-11): the update fails whenever the main
+    address is down, so mirrors help only while it works. The agent's strictest
+    reading (D-118, awaiting the owners): down is any failure of the main address
+    that is no answer about the file (no connection, a timeout, an HTTP error
+    other than 404/410, a broken or redirected answer); a 404/410 or a copy that is
+    wrong or too large is an answer. It covers every metadata file of `repo add`
+    (the pinned root included) and `update` in a pass that asks the main address;
+    archives at install still come from the mirrors."""
+    s, serve, tool, versions, row = v["s"], v["serve"], v["tool"], v["versions"], v["row"]
+    d = v["fresh_dir"]("down")
+    anchor = s.publish(d, "dn", roots=[s.root()], packages=tool())["1"]
+    one = v["copy"](d, "down-r1")
+    s.publish(d, "dn", packages=tool(), version=2)
+
+    def client(label):
+        """A client trusting release 1 of a main URL, with one mirror of release 2."""
+        main, mirror = serve(one), serve(d)
+        st = s.state(label)
+        s.value(st, "repo", "add", "dn", main.url, "--root-sha256", anchor, "--mirror", mirror.url)
+        assert versions(st)["timestamp"] == 1
+        main.root, mirror.root = os.path.realpath(d), os.path.realpath(d)
+        mirror.clear()
+        return st, main, mirror
+
+    cases = []
+    # Question 170: the main URL unreachable, a mirror that would answer "no newer
+    # root". The update fails at the first file; the mirror is not asked.
+    st, main, mirror = client("down-stopped")
+    main.stop()
+    # Archives at install still come from the mirror (before the update below
+    # fails and makes the repository unavailable).
+    s.value(st, "install", "tool")
+    assert mirror.paths() == ["/p/tool.slpkg"], mirror.paths()
+    mirror.clear()
+    error = s.error(st, "update")
+    assert error["code"] == "repository" and row(st)["last_update"] == "transport:root:net-connect", (row(st), error)
+    assert mirror.paths() == [] and versions(st)["timestamp"] == 1, (mirror.paths(), versions(st))
+    assert f"127.0.0.1:{main.port}: connection failed" in error["message"] \
+        and f"127.0.0.1:{mirror.port}" not in error["message"] and "main address" in error["message"], error
+    cases.append("unreachable")
+    # Down for one file only: 503 for repository.json, then for a listed file.
+    for label, prefix, code in [("timestamp", "/repository.json", "transport:timestamp:net-status-503"),
+                                ("targets", "/metadata/targets/", "transport:targets:net-status-503")]:
+        st, main, mirror = client(f"down-{label}")
+        main.rule(prefix, "status", 503)
+        error = s.error(st, "update")
+        assert row(st)["last_update"] == code and versions(st)["targets"] == 1, (label, row(st), error)
+        assert not [p for p in mirror.paths() if p.startswith(prefix)], (label, mirror.paths())
+        cases.append(f"503 for {label}")
+    # A silent main URL: a timeout is down too.
+    st, main, mirror = client("down-silent")
+    main.rule("/repository.json", "silent", 8)
+    limited = dict(v["env"], SPAM_TEST_HTTP_LIMITS="1000,1000,3000")
+    error = v["fault_error"](s.spam(st, "update", executable=v["fault"], environment=limited, status=1))
+    assert row(st)["last_update"] == "transport:timestamp:net-timeout", (row(st), error)
+    assert "/repository.json" not in mirror.paths(), mirror.paths()
+    cases.append("silent")
+    # Answers are not down: a 404 and a wrong copy of a listed file; the mirror's
+    # copies are used.
+    st, main, mirror = client("down-answers")
+    main.rule("/repository.json", "status", 404)
+    main.rule("/metadata/targets/", "tamper")
+    rows = s.value(st, "update")
+    assert rows[0]["last_update"] == "ok" and versions(st)["targets"] == 2, (rows, versions(st))
+    assert "/repository.json" in mirror.paths() and "/metadata/targets/2.json" in mirror.paths(), mirror.paths()
+    cases.append("404 and a wrong copy ask the mirror")
+    # `repo add` with the main URL down: nothing is added, the mirror (which has
+    # the pinned root) is not asked.
+    gone, mirror = serve(d), serve(d)
+    gone.stop()
+    st = s.state("down-add")
+    error = s.error(st, "repo", "add", "dn", gone.url, "--root-sha256", anchor, "--mirror", mirror.url)
+    assert error["code"] == "repository" and f"127.0.0.1:{gone.port}: connection failed" in error["message"], error
+    assert mirror.paths() == [] and not st.exists(), (mirror.paths(), error)
+    cases.append("repo add with the main URL down")
+    v["matrix"].append("main address down fails the update (170.b): " + ", ".join(cases))
 
 
 # ------------------------------------------------------------------ maintainer P2: pinned root
@@ -471,7 +560,9 @@ def root_limits(v):
     again in a later pass (review of PR #130's remark): limits 1 s connect, 1 s
     idle, 6 s total, so one file over 3 servers gets 6 + 2 x (1 + 1) = 10 s in all.
     Each server stays inside every per-attempt limit: a root file dripped and cut
-    after 5.5 s, a stale timestamp delivered whole in 4.5 s."""
+    after 5.5 s, a stale timestamp delivered whole in 4.5 s. The main URL answers
+    the root files at once with a root over its bound and is therefore not down
+    (owners' answer 170.b), so the mirrors are asked."""
     s, serve, tool, row = v["s"], v["serve"], v["tool"], v["row"]
     limited = dict(v["env"], SPAM_TEST_HTTP_LIMITS="1000,1000,6000")
     took = {}
@@ -479,7 +570,8 @@ def root_limits(v):
     d = v["fresh_dir"]("limit-pin")
     anchor = s.publish(d, "lp", roots=[s.root()], packages=tool())["1"]
     m0, m1, m2 = serve(d), serve(d), serve(d)
-    for m in (m0, m1, m2):
+    m0.rule("/metadata/root/1.json", "endless")
+    for m in (m1, m2):
         m.rule("/metadata/root/1.json", "dripcut", (0.5, 5.5))
     st = s.state("limit-pin")
     started = time.monotonic()
@@ -488,13 +580,15 @@ def root_limits(v):
     took["pinned root"] = time.monotonic() - started
     assert "overall limit" in error["message"] and not st.exists(), error
     assert 9 < took["pinned root"] < 12.5, took
-    # The next root: the main URL fails slowly (not a 404), then each mirror.
+    # The next root: the main URL answers with a root over its bound (not a 404),
+    # then each mirror fails slowly.
     for m in (m0, m1, m2):
         m.clear()
     st = s.state("limit-next-root")
     s.value(st, "repo", "add", "lp", m0.url, "--root-sha256", anchor, "--mirror", m1.url, "--mirror", m2.url)
     s.publish(d, "lp", roots=[s.root(version=2)], packages=tool(), version=2)
-    for m in (m0, m1, m2):
+    m0.rule("/metadata/root/2.json", "endless")
+    for m in (m1, m2):
         m.rule("/metadata/root/2.json", "dripcut", (0.5, 5.5))
     started = time.monotonic()
     error = v["fault_error"](s.spam(st, "update", executable=v["fault"], environment=limited, status=1))
@@ -525,9 +619,11 @@ def root_limits(v):
 
 # ------------------------------------------------------------------ owners: archives from own servers
 def own_servers(v):
-    """Owners' answer 2026-12-07: an archive named by a full URL in an HTTP
-    repository's metadata is refused (the whole update fails: `location`); a local
-    directory never causes a network request (review item 7, M)."""
+    """Owners' answer 171.b (2026-12-11): an archive named by a full URL in an HTTP
+    repository's metadata makes only that package unavailable; the update, `repo
+    add`, search and info go on as for a local directory, and installing it is
+    refused (`unsupported`) before any request. A local directory never causes a
+    network request (review item 7, M)."""
     s, serve, tool, row = v["s"], v["serve"], v["tool"], v["row"]
     listener = serve(s.base)
     d = v["fresh_dir"]("fullurl")
@@ -535,17 +631,26 @@ def own_servers(v):
     anchor = s.publish(d, "full", roots=[s.root()], packages=[*tool(), entry])["1"]
     srv = serve(d)
     st = s.state("fullurl")
-    error = s.error(st, "repo", "add", "full", srv.url, "--root-sha256", anchor)
-    assert "full URL" in error["message"] and not st.exists(), error
-    # An existing repository whose new release names one: the update fails.
+    s.value(st, "repo", "add", "full", srv.url, "--root-sha256", anchor)
+    assert row(st)["last_update"] == "ok", row(st)
+    assert [r["name"] for r in s.value(st, "search", "remote")["results"]] == ["remote"]
+    assert s.value(st, "info", "remote")["version"] == "1.0.0"
+    listener.clear()
+    error = s.error(st, "install", "remote")
+    assert error["code"] == "unsupported" and "full URL" in error["message"], error
+    assert listener.paths() == [], listener.paths()
+    # An existing repository whose new release names one: the update succeeds.
     d2 = v["fresh_dir"]("fullurl2")
     anchor2 = s.publish(d2, "full", roots=[s.root()], packages=tool())["1"]
     srv2 = serve(d2)
     st2 = s.state("fullurl2")
     s.value(st2, "repo", "add", "full", srv2.url, "--root-sha256", anchor2)
     s.publish(d2, "full", packages=[*tool(), entry], version=2)
-    s.error(st2, "update")
-    assert row(st2)["last_update"] == "location", row(st2)
+    s.value(st2, "update")
+    assert row(st2)["last_update"] == "ok" and v["versions"](st2)["targets"] == 2, row(st2)
+    error = s.error(st2, "install", "remote")
+    assert error["code"] == "unsupported" and "full URL" in error["message"], error
+    assert listener.paths() == [], listener.paths()
     # A local directory naming a full URL: refused, no request anywhere.
     d3 = v["fresh_dir"]("fullurl-local")
     anchor3 = s.publish(d3, "loc", roots=[s.root()], packages=[entry])["1"]
@@ -555,7 +660,7 @@ def own_servers(v):
     error = s.error(st3, "install", "remote")
     assert error["code"] == "unsupported" and "full URL" in error["message"], error
     assert listener.paths() == [], listener.paths()
-    v["matrix"].append("full archive URLs: refused in HTTP metadata (location), no request from a local repository")
+    v["matrix"].append("full archive URLs: only that package unavailable (unsupported, no request), HTTP and local")
 
 
 # ------------------------------------------------------------------ owners: set-mirrors
@@ -591,7 +696,9 @@ def set_mirrors(v):
     changed = s.value(st, "repo", "set-mirrors", "sm", "--mirror", stale.url)
     assert changed["repository"]["mirrors"] == [stale.url + "/"] and changed["repository"]["url"] == main.url + "/", changed
     assert states() == before, (before, states())
-    main.stop()
+    # The main URL answers with a junk repository.json (not down: owners' answer
+    # 170.b), so the stale mirror is asked in a new pass.
+    main.rule("/repository.json", "junk", 200)
     error = s.error(st, "update")
     assert row(st)["last_update"] == "rollback:timestamp" and versions(st)["timestamp"] == 3, (row(st), error)
     # No mirrors at all.
@@ -614,7 +721,7 @@ def set_mirrors(v):
     assert [r["name"] for r in kept] == ["other"], listed
     s.value(st, "repo", "set-mirrors", "sm", "--mirror", m1.url)
     listed = json.loads((st / "repositories/list.json").read_text())
-    assert listed["format"] == 3 and listed["retained"] == kept, listed
+    assert listed["format"] == 2 and listed["retained"] == kept, listed
     # A state that does not load: the mirrors still change, the state is not
     # touched (no way around a refused or damaged state), and the row says so.
     entry = [e for e in listed["repositories"] if e["name"] == "sm"][0]
@@ -695,6 +802,52 @@ def readd(v):
     s.value(st, "install", "tool")
     assert ("tool", "1.0.0") in s.names(st) and main.paths().count("/p/tool.slpkg") == 1, main.paths()
     v["matrix"].append("re-add keeps the state and takes the new mirrors; a stale cached archive fetched again over HTTP")
+
+
+# ------------------------------------------------------------------ #124: repo remove --forget
+def forget_http(v):
+    """#124's `repo remove --forget NAME` (owners' answer 166.b) of an HTTP
+    repository: its list entry goes with its URL, mirrors and `ca`, every state
+    file of that name is deleted, another repository is untouched, no server is
+    asked, and a later `repo add` starts fresh with only the mirrors it gives. A
+    removed (remembered) HTTP repository is forgotten the same way."""
+    s, serve, tool = v["s"], v["serve"], v["tool"]
+    d = v["fresh_dir"]("forget-http")
+    anchor = s.publish(d, "fh", roots=[s.root()], packages=tool())["1"]
+    main, m1, m2 = serve(d), serve(d), serve(d)
+    ld = v["fresh_dir"]("forget-local")
+    la = s.publish(ld, "lc", roots=[s.root()], packages=tool())["1"]
+    st = s.state("forget-http")
+    s.value(st, "repo", "add", "fh", main.url, "--root-sha256", anchor, "--mirror", m1.url)
+    s.value(st, "repo", "add", "lc", str(ld), "--root-sha256", la)
+
+    def listing():
+        return json.loads((st / "repositories/list.json").read_text())
+
+    def state_files():
+        return sorted(p.name for p in (st / "repositories").iterdir() if p.name.startswith("s-"))
+
+    local = [e for e in listing()["repositories"] if e["name"] == "lc"][0]
+    for srv in (main, m1, m2):
+        srv.clear()
+    out = s.value(st, "repo", "remove", "--forget", "fh")
+    assert out["removed"] and out["forgotten"] == 0 and not out["retained"], out
+    listed = listing()
+    assert listed["format"] == 2 and listed["repositories"] == [local] and listed["retained"] == [], listed
+    assert state_files() == [local["state"] + ".json"], state_files()
+    assert main.paths() == [] and m1.paths() == [] and m2.paths() == [], (main.paths(), m1.paths())
+    again = s.value(st, "repo", "add", "fh", main.url, "--root-sha256", anchor, "--mirror", m2.url)
+    assert not again["resumed"] and again["repository"]["mirrors"] == [m2.url + "/"], again
+    # Removed, so remembered with its state; then forgotten.
+    s.value(st, "repo", "remove", "fh")
+    assert [r["name"] for r in listing()["retained"]] == ["fh"], listing()
+    out = s.value(st, "repo", "remove", "--forget", "fh")
+    assert not out["removed"] and out["forgotten"] == 1, out
+    listed = listing()
+    assert listed["repositories"] == [local] and listed["retained"] == [], listed
+    assert state_files() == [local["state"] + ".json"], state_files()
+    v["matrix"].append("repo remove --forget of an HTTP repository: configured and remembered, mirrors gone, "
+                       "no request, added again fresh")
 
 
 # ------------------------------------------------------------------ owners: as built

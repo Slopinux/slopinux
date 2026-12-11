@@ -31,11 +31,19 @@ static STEP: AtomicUsize = AtomicUsize::new(0);
 static FAIL: AtomicUsize = AtomicUsize::new(0);
 static FAILED_AT_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static FAIL_AFTER_TIMESTAMP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// The checkpoint `arm_at` fails at: an index into `LABELS` plus one (0: none).
+static FAIL_LABEL: AtomicUsize = AtomicUsize::new(0);
+const LABELS: [&str; 6] = ["pending-written", "targets-written", "snapshot-written", "timestamp-written", "root-written", "pending-retired"];
 
 /// The hook: counts checkpoints and fails at the armed one (0: never).
 pub fn hook(_label: &str) -> fs::Result<()> {
     let n = STEP.fetch_add(1, Ordering::Relaxed) + 1;
     if _label == "timestamp-written" && FAIL_AFTER_TIMESTAMP.swap(false, Ordering::Relaxed) {
+        return Err(Error::Invalid("injected failure"));
+    }
+    let armed = FAIL_LABEL.load(Ordering::Relaxed);
+    if armed != 0 && LABELS.get(armed - 1) == Some(&_label) {
+        FAIL_LABEL.store(0, Ordering::Relaxed);
         return Err(Error::Invalid("injected failure"));
     }
     if FAIL.load(Ordering::Relaxed) == n {
@@ -48,6 +56,7 @@ pub fn hook(_label: &str) -> fs::Result<()> {
 pub fn arm(at: usize) {
     FAILED_AT_PENDING.store(false, Ordering::Relaxed);
     FAIL_AFTER_TIMESTAMP.store(false, Ordering::Relaxed);
+    FAIL_LABEL.store(0, Ordering::Relaxed);
     STEP.store(0, Ordering::Relaxed);
     FAIL.store(at, Ordering::Relaxed);
 }
@@ -57,6 +66,14 @@ pub fn arm(at: usize) {
 pub fn arm_after_timestamp() {
     arm(0);
     FAIL_AFTER_TIMESTAMP.store(true, Ordering::Relaxed);
+}
+
+/// Arms one failure at the first checkpoint named `label` (one of `LABELS`).
+pub fn arm_at(label: &str) {
+    arm(0);
+    if let Some(i) = LABELS.iter().position(|l| *l == label) {
+        FAIL_LABEL.store(i + 1, Ordering::Relaxed);
+    }
 }
 
 /// Whether the armed failure hit right after the pending release was written
@@ -197,12 +214,17 @@ pub fn archive_for(name: &str, version: &str, depends: &str, architectures: &[&s
 }
 
 pub fn publish(dir: &str, anchor: &[u8; 32], archives: &[Vec<u8>], roles: &[Role], seeds: &[usize], now: u64) -> fs::Result<Report> {
+    publish_dated(dir, anchor, archives, &expires(roles, FAR), seeds, now)
+}
+
+/// `publish` with an expiry date of its own for each document it creates.
+pub fn publish_dated(dir: &str, anchor: &[u8; 32], archives: &[Vec<u8>], dates: &BTreeMap<Role, u64>, seeds: &[usize], now: u64) -> fs::Result<Report> {
     let repo = publish_repo::open(dir, false)?;
     let mut entries = Vec::new();
     for a in archives {
         entries.push((publish_repo::entry_for(a, &[key(fx::PUBLISHER)])?, a.clone()));
     }
-    run_with(seeds, |s| publish_repo::publish(&repo, anchor, entries, &Signing { expires: &expires(roles, FAR), seeds: s, now, hook }))
+    run_with(seeds, |s| publish_repo::publish(&repo, anchor, entries, &Signing { expires: dates, seeds: s, now, hook }))
 }
 
 pub fn sign(dir: &str, anchor: &[u8; 32], roles: &[Role], seeds: &[usize], now: u64) -> fs::Result<Report> {
@@ -219,10 +241,15 @@ pub struct Change {
 }
 
 pub fn rotate(dir: &str, anchor: &[u8; 32], change: Change, roles: &[Role], seeds: &[usize], now: u64) -> fs::Result<Report> {
+    rotate_until(dir, anchor, change, roles, seeds, now, FAR)
+}
+
+/// `rotate` with every new document dated to expire at `until`.
+pub fn rotate_until(dir: &str, anchor: &[u8; 32], change: Change, roles: &[Role], seeds: &[usize], now: u64, until: u64) -> fs::Result<Report> {
     let repo = publish_repo::open(dir, false)?;
     run_with(seeds, |s| {
         let change = KeyChange { role: change.role, old: key(change.old), new: key(change.new) };
-        publish_repo::rotate(&repo, anchor, &change, &Signing { expires: &expires(roles, FAR), seeds: s, now, hook })
+        publish_repo::rotate(&repo, anchor, &change, &Signing { expires: &expires(roles, until), seeds: s, now, hook })
     })
 }
 

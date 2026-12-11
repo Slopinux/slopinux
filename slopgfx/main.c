@@ -1,0 +1,413 @@
+/*
+ * slopgfx: a small framebuffer tool for the display workstream (D-123).
+ * The kernel's DRM/fbdev driver supplies the pixels; this program only packs
+ * colours and writes them. No graphics library is linked.
+ */
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/signalfd.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "fb.h"
+#include "font.h"
+#include "gfx.h"
+#include "hold.h"
+#include "image.h"
+
+static void usage(void)
+{
+    (void)fputs("usage: slopgfx info\n"
+                "       slopgfx mode\n"
+                "       slopgfx clear RRGGBB [--hold SECONDS]\n"
+                "       slopgfx image FILE.ppm [--hold SECONDS]\n"
+                "       slopgfx text [--] TEXT [--color RRGGBB] [--scale N] "
+                "[--hold SECONDS]\n"
+                "       slopgfx demo [--hold SECONDS]\n",
+                stderr);
+}
+
+static int open_fb(struct fbdev *fb)
+{
+    if (fbdev_open(fb, "/dev/fb0") != 0) {
+        (void)fprintf(stderr, "slopgfx: /dev/fb0: %s\n", strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
+/* Hold signals through the graphics window so Ctrl-C can restore KD_TEXT first. */
+static int signal_fd = -1;
+static sigset_t saved_signal_mask;
+static int signals_blocked;
+
+static void block_hold_signals(void)
+{
+    sigset_t set;
+
+    if (signals_blocked)
+        return;
+    if (sigemptyset(&set) != 0 || sigaddset(&set, SIGINT) != 0 ||
+        sigaddset(&set, SIGTERM) != 0 ||
+        sigprocmask(SIG_BLOCK, &set, &saved_signal_mask) != 0)
+        return;
+    signal_fd = signalfd(-1, &set, SFD_CLOEXEC);
+    /* If signalfd is unavailable, keep the signals blocked and sleep; the pending
+     * signal is delivered after KD_TEXT is restored. */
+    signals_blocked = 1;
+}
+
+static void unblock_hold_signals(void)
+{
+    if (!signals_blocked)
+        return;
+    (void)sigprocmask(SIG_SETMASK, &saved_signal_mask, NULL);
+    if (signal_fd >= 0)
+        (void)close(signal_fd);
+    signal_fd = -1;
+    signals_blocked = 0;
+}
+
+static long long monotonic_ms(void)
+{
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return -1;
+    return (long long)now.tv_sec * 1000LL + now.tv_nsec / 1000000L;
+}
+
+/* Wait until the deadline; return a signal number if a held signal arrives, else 0. */
+static int hold_seconds(unsigned int seconds)
+{
+    if (signal_fd < 0) {
+        (void)sleep(seconds);
+        return 0;
+    }
+    return gfx_hold_wait(signal_fd, seconds, monotonic_ms);
+}
+
+/*
+ * Stop fbcon from repainting the active VT while we own the framebuffer. The mode is
+ * restored by vt_release() on the normal path; a killed process can leave KD_GRAPHICS
+ * until the VT is switched or KD_TEXT is set again (the test always exits cleanly).
+ */
+static int vt_acquire(int *fd)
+{
+    int tty = open("/dev/tty0", O_RDWR | O_CLOEXEC);
+
+    if (tty < 0)
+        return -1;
+    if (ioctl_int(tty, KDSETMODE, KD_GRAPHICS) != 0) {
+        int saved = errno;
+
+        (void)close(tty);
+        errno = saved;
+        return -1;
+    }
+    *fd = tty;
+    return 0;
+}
+
+static void vt_release(int fd)
+{
+    if (fd >= 0) {
+        (void)ioctl_int(fd, KDSETMODE, KD_TEXT);
+        (void)close(fd);
+    }
+}
+
+static int parse_seconds(const char *text, unsigned int *seconds);
+
+static int command_info(void)
+{
+    struct fbdev fb;
+
+    if (open_fb(&fb) != 0)
+        return 1;
+    (void)printf("slopgfx: %ux%u, %u bpp, stride %u\n", fb.surface.width,
+                 fb.surface.height, fb.surface.bits_per_pixel, fb.surface.stride);
+    fbdev_close(&fb);
+    return 0;
+}
+
+static int command_mode(void)
+{
+    int tty = open("/dev/tty0", O_RDWR | O_CLOEXEC);
+    int mode = -1;
+
+    if (tty < 0 || ioctl(tty, KDGETMODE, &mode) != 0) {
+        (void)fprintf(stderr, "slopgfx: /dev/tty0: %s\n", strerror(errno));
+        if (tty >= 0)
+            (void)close(tty);
+        return 1;
+    }
+    (void)close(tty);
+    (void)printf("slopgfx: mode %s\n", mode == (int)KD_GRAPHICS ? "graphics" : "text");
+    return 0;
+}
+
+static int command_clear(int argc, char **argv)
+{
+    struct fbdev fb;
+    unsigned int rgb;
+    unsigned int color;
+    unsigned int hold = 0;
+    int tty = -1;
+    int interrupted;
+
+    if (argc != 3 && !(argc == 5 && strcmp(argv[3], "--hold") == 0)) {
+        usage();
+        return 2;
+    }
+    if (argc == 5 && parse_seconds(argv[4], &hold) != 0) {
+        usage();
+        return 2;
+    }
+    if (gfx_parse_color(argv[2], &rgb) != 0) {
+        (void)fprintf(stderr, "slopgfx: colour must be six hexadecimal digits\n");
+        return 2;
+    }
+    if (open_fb(&fb) != 0)
+        return 1;
+    block_hold_signals();
+    if (vt_acquire(&tty) != 0) {
+        (void)fprintf(stderr, "slopgfx: /dev/tty0: %s\n", strerror(errno));
+        fbdev_close(&fb);
+        unblock_hold_signals();
+        return 1;
+    }
+    color = gfx_pack(&fb.surface, rgb);
+    gfx_fill(&fb.surface, color);
+    (void)printf("slopgfx: cleared %ux%u\n", fb.surface.width, fb.surface.height);
+    (void)fflush(stdout);
+    interrupted = hold > 0 ? hold_seconds(hold) : 0;
+    vt_release(tty);
+    fbdev_close(&fb);
+    unblock_hold_signals();
+    return interrupted > 0 ? 128 + interrupted : 0;
+}
+
+static int parse_seconds(const char *text, unsigned int *seconds)
+{
+    unsigned long value = 0;
+    size_t i;
+
+    if (text == NULL || *text == '\0')
+        return -1;
+    for (i = 0; text[i] != '\0'; i++) {
+        if (text[i] < '0' || text[i] > '9')
+            return -1;
+        value = value * 10 + (unsigned long)(text[i] - '0');
+        if (value > 3600)
+            return -1;
+    }
+    *seconds = (unsigned int)value;
+    return 0;
+}
+
+static int command_text(int argc, char **argv)
+{
+    const struct gfx_font *font = &gfx_font_5x7;
+    struct fbdev fb;
+    const char *text;
+    unsigned int rgb = 0xffffff;
+    unsigned int scale = 1;
+    unsigned int hold = 0;
+    unsigned int width;
+    unsigned int height;
+    unsigned int x;
+    unsigned int y;
+    int tty = -1;
+    int interrupted;
+    int i = 2;
+
+    /* TEXT comes first; "--" before it allows text that starts with "--". */
+    if (argc > 2 && strcmp(argv[2], "--") == 0)
+        i = 3;
+    if (argc <= i) {
+        usage();
+        return 2;
+    }
+    if (i == 2 && strncmp(argv[2], "--", 2) == 0) {
+        (void)fprintf(stderr, "slopgfx: text: TEXT must come before the options "
+                              "(use -- before text that starts with --)\n");
+        return 2;
+    }
+    text = argv[i];
+    for (i++; i < argc; i++) {
+        if (strcmp(argv[i], "--hold") == 0 && i + 1 < argc) {
+            if (parse_seconds(argv[++i], &hold) != 0) {
+                usage();
+                return 2;
+            }
+        } else if (strcmp(argv[i], "--color") == 0 && i + 1 < argc) {
+            if (gfx_parse_color(argv[++i], &rgb) != 0) {
+                (void)fprintf(stderr,
+                              "slopgfx: colour must be six hexadecimal digits\n");
+                return 2;
+            }
+        } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+            if (parse_seconds(argv[++i], &scale) != 0 || scale == 0 ||
+                scale > 16) {
+                (void)fprintf(stderr, "slopgfx: scale must be 1..16\n");
+                return 2;
+            }
+        } else {
+            usage();
+            return 2;
+        }
+    }
+
+    width = gfx_text_width(font, text, scale);
+    height = gfx_text_height(font, text, scale);
+    if (open_fb(&fb) != 0)
+        return 1;
+    block_hold_signals();
+    if (vt_acquire(&tty) != 0) {
+        (void)fprintf(stderr, "slopgfx: /dev/tty0: %s\n", strerror(errno));
+        fbdev_close(&fb);
+        unblock_hold_signals();
+        return 1;
+    }
+    x = fb.surface.width > width ? (fb.surface.width - width) / 2 : 0;
+    y = fb.surface.height > height ? (fb.surface.height - height) / 2 : 0;
+    gfx_fill(&fb.surface, gfx_pack(&fb.surface, 0x000000));
+    gfx_draw_text(&fb.surface, font, text, x, y, gfx_pack(&fb.surface, rgb),
+                  scale);
+    (void)printf("slopgfx: text %ux%u at %u,%u\n", width, height, x, y);
+    (void)fflush(stdout);
+    interrupted = hold > 0 ? hold_seconds(hold) : 0;
+    vt_release(tty);
+    fbdev_close(&fb);
+    unblock_hold_signals();
+    return interrupted > 0 ? 128 + interrupted : 0;
+}
+
+static int command_image(int argc, char **argv)
+{
+    struct gfx_image image;
+    struct fbdev fb;
+    char error[160];
+    unsigned int hold = 0;
+    unsigned int x;
+    unsigned int y;
+    int tty = -1;
+    int interrupted;
+
+    if (argc != 3 && !(argc == 5 && strcmp(argv[3], "--hold") == 0)) {
+        usage();
+        return 2;
+    }
+    if (argc == 5 && parse_seconds(argv[4], &hold) != 0) {
+        usage();
+        return 2;
+    }
+    if (gfx_image_load_ppm(argv[2], &image, error, sizeof error) != 0) {
+        (void)fprintf(stderr, "slopgfx: %s\n", error);
+        return 1;
+    }
+    if (open_fb(&fb) != 0) {
+        gfx_image_free(&image);
+        return 1;
+    }
+    block_hold_signals();
+    if (vt_acquire(&tty) != 0) {
+        (void)fprintf(stderr, "slopgfx: /dev/tty0: %s\n", strerror(errno));
+        fbdev_close(&fb);
+        gfx_image_free(&image);
+        unblock_hold_signals();
+        return 1;
+    }
+    x = fb.surface.width > image.width ? (fb.surface.width - image.width) / 2 : 0;
+    y = fb.surface.height > image.height ? (fb.surface.height - image.height) / 2 : 0;
+    gfx_fill(&fb.surface, gfx_pack(&fb.surface, 0x000000));
+    gfx_blit_rgb(&fb.surface, &image, x, y);
+    (void)printf("slopgfx: image %ux%u at %u,%u\n", image.width, image.height, x, y);
+    (void)fflush(stdout);
+    interrupted = hold > 0 ? hold_seconds(hold) : 0;
+    vt_release(tty);
+    fbdev_close(&fb);
+    gfx_image_free(&image);
+    unblock_hold_signals();
+    return interrupted > 0 ? 128 + interrupted : 0;
+}
+
+static int command_demo(int argc, char **argv)
+{
+    static const unsigned int colors[] = {
+        0xffffff, 0xffff00, 0x00ffff, 0x00ff00,
+        0xff00ff, 0xff0000, 0x0000ff, 0x000000
+    };
+    struct fbdev fb;
+    unsigned int hold = 0;
+    unsigned int bar;
+    unsigned int count = (unsigned int)(sizeof colors / sizeof colors[0]);
+    int tty = -1;
+    int interrupted;
+
+    if (argc == 4 && strcmp(argv[2], "--hold") == 0) {
+        if (parse_seconds(argv[3], &hold) != 0) {
+            usage();
+            return 2;
+        }
+    } else if (argc != 2) {
+        usage();
+        return 2;
+    }
+    if (open_fb(&fb) != 0)
+        return 1;
+    block_hold_signals();
+    if (vt_acquire(&tty) != 0) {
+        (void)fprintf(stderr, "slopgfx: /dev/tty0: %s\n", strerror(errno));
+        fbdev_close(&fb);
+        unblock_hold_signals();
+        return 1;
+    }
+    gfx_fill(&fb.surface, gfx_pack(&fb.surface, 0x000000));
+    for (bar = 0; bar < count; bar++) {
+        unsigned int x = (unsigned int)((unsigned long)fb.surface.width * bar / count);
+        unsigned int next = (unsigned int)((unsigned long)fb.surface.width * (bar + 1) /
+                                           count);
+
+        gfx_fill_rect(&fb.surface, x, 0, next - x, fb.surface.height,
+                      gfx_pack(&fb.surface, colors[bar]));
+    }
+    gfx_line(&fb.surface, 0, 0, (int)fb.surface.width - 1,
+             (int)fb.surface.height - 1, gfx_pack(&fb.surface, 0xffffff));
+    (void)printf("slopgfx: drew %ux%u\n", fb.surface.width, fb.surface.height);
+    (void)fflush(stdout);
+    interrupted = hold > 0 ? hold_seconds(hold) : 0;
+    vt_release(tty);
+    fbdev_close(&fb);
+    unblock_hold_signals();
+    return interrupted > 0 ? 128 + interrupted : 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        usage();
+        return 2;
+    }
+    if (strcmp(argv[1], "info") == 0 && argc == 2)
+        return command_info();
+    if (strcmp(argv[1], "mode") == 0 && argc == 2)
+        return command_mode();
+    if (strcmp(argv[1], "clear") == 0)
+        return command_clear(argc, argv);
+    if (strcmp(argv[1], "image") == 0)
+        return command_image(argc, argv);
+    if (strcmp(argv[1], "text") == 0)
+        return command_text(argc, argv);
+    if (strcmp(argv[1], "demo") == 0)
+        return command_demo(argc, argv);
+    usage();
+    return 2;
+}

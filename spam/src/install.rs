@@ -204,9 +204,16 @@ impl Prepared {
                     if considered > resolver::MAX_CANDIDATES {
                         return Err(stop(repo_install::Stop::Limit));
                     }
+                    // Select on name and version first (review round 3, finding
+                    // P2; owners' answer 190.b): only the chosen version's entries
+                    // get resolver metadata, so another version's relations are
+                    // never parsed.
+                    let version = chosen_version(spec, &installed, &offers)?;
                     let mut pool = Vec::new();
                     for offer in &offers {
-                        pool.push(placeholder(&loaded, offer.repository, offer.target, optional)?);
+                        if version.as_deref() == Some(offer.target.version.as_str()) {
+                            pool.push(placeholder(&loaded, offer.repository, offer.target, optional)?);
+                        }
                     }
                     sort_candidates(&mut pool);
                     let picked = choose(spec, &installed, &mut pool)?;
@@ -443,6 +450,39 @@ fn placeholder(
         offer: Some((position, entry.clone())),
         cache: false,
     })
+}
+/// The version `choose` would pick among the installed versions of the name and
+/// the repository `offers`, decided on versions alone (owners' answer 190.b):
+/// candidates in `choose`'s order (installed first, then the offers newest first,
+/// equal versions by archive digest), the first of each version kept. None when
+/// nothing matches (then `choose` reports it).
+fn chosen_version(
+    spec: &Spec,
+    installed: &[Candidate],
+    offers: &[repo_install::Offer],
+) -> Result<Option<String>> {
+    let mut listed = Vec::with_capacity(offers.len());
+    for offer in offers {
+        let version = crate::version::Version::parse(&offer.target.version)
+            .map_err(|_| Error::Invalid("package version"))?;
+        listed.push((version, &offer.target.sha256));
+    }
+    listed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+    let mut found: Vec<crate::version::Version> = Vec::new();
+    let stored = installed
+        .iter()
+        .filter(|c| c.record.name == spec.name)
+        .map(|c| &c.metadata.version);
+    for version in stored.chain(listed.iter().map(|(v, _)| v)) {
+        if !found.iter().any(|v| v.as_str() == version.as_str()) {
+            found.push(version.clone());
+        }
+    }
+    let pick = match &spec.version {
+        Some(v) => versions::select(&found, v),
+        None => versions::newest(&found, 0..found.len()),
+    };
+    Ok(pick.map(|i| found[i].as_str().to_string()))
 }
 /// Newest version first; equal versions by name and archive digest.
 fn sort_candidates(list: &mut [Candidate]) {

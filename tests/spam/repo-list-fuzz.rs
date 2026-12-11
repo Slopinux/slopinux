@@ -266,7 +266,8 @@ pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
                         };
                         if rng.chance(30) {
                             let key = ["format", "repositories", "retained", "extra"][rng.below(4)];
-                            // Formats 1, 2 and 3 (D-118) as often as any other value.
+                            // Formats 1, 2 and 3 as often as any other value; 3 never
+                            // reads (owners' answer 175.b: format 2 only).
                             let field = if key == "format" && rng.chance(50) {
                                 Json::from_u64(1 + rng.below(3) as u64)
                             } else {
@@ -309,6 +310,10 @@ pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
         }
         if let Ok(parsed) = first {
             *accepted += 1;
+            let format = json::parse(&bytes).ok().and_then(|v| v.get("format").and_then(Json::as_u64));
+            if format != Some(repo_config::FORMAT) && format != Some(repo_config::FORMAT_1) {
+                return Err(format!("a list of format {:?} accepted {}", format, i));
+            }
             invariants(&parsed).map_err(|e| format!("{} ({})", e, i))?;
             let again = parsed.encode().map_err(|e| format!("accepted list not re-encoded {}: {}", i, e))?;
             if List::parse(&again).as_ref() != Ok(&parsed) {
@@ -356,6 +361,7 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         b"/tmp/state", b"--key", b"key.pub", b"hello", b"hello@1", b"", b"--", b"-bad", b"--with",
         // D-118: mirrors.
         b"--mirror", b"http://m/r", b"http://h/p/",
+        b"--forget",
     ];
     for i in 0..count {
         let mut args: Vec<Vec<u8>> = alloc::vec![b"spam".to_vec()];
@@ -428,6 +434,10 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
             if repo_config::mirrors(&stored, &given).is_err() {
                 return Err(format!("repo add accepted with refused mirrors {}: {:?}", i, given));
             }
+        }
+        let remove = command == b"repo" && words.get(1).copied() == Some(b"remove");
+        if has(b"--forget") && !remove {
+            return Err(format!("--forget accepted without repo remove {}", i));
         }
         if matches!(command, b"repo" | b"update" | b"search") && (has(b"--profile") || has(b"--dry-run")) {
             return Err(format!("--profile or --dry-run accepted for a repository command {}", i));

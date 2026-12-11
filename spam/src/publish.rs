@@ -197,7 +197,8 @@ impl Status {
     }
 }
 
-fn header_of(role: Role, bytes: &[u8]) -> Option<Header> {
+/// The header of a signed document of `role`, if it parses.
+pub fn header_of(role: Role, bytes: &[u8]) -> Option<Header> {
     let envelope = Envelope::parse(bytes, role).ok()?;
     match role {
         Role::Root => Root::parse(&envelope.document).ok().map(|d| d.header),
@@ -222,12 +223,37 @@ impl Release {
         Release { plan, files: BTreeMap::new() }
     }
 
-    /// The version this release gives `role`.
-    pub fn version(&self, base: Option<&Base>, role: Role) -> u64 {
+    /// The version this release gives `role`: the base's plus one (checked), or
+    /// None when the base's version is the largest there is.
+    pub fn version(&self, base: Option<&Base>, role: Role) -> Option<u64> {
         match role {
-            Role::Root => self.plan.root + 1,
-            other => base.map_or(0, |b| b.version(other)) + 1,
+            Role::Root => self.plan.root.checked_add(1),
+            other => base.map_or(0, |b| b.version(other)).checked_add(1),
         }
+    }
+
+    /// `version`, or the error for a role whose versions are exhausted.
+    pub fn next(&self, base: Option<&Base>, role: Role) -> Result<u64> {
+        self.version(base, role).ok_or_else(|| {
+            refuse(
+                "invalid",
+                format!(
+                    "the repository's {} metadata is at version {}, the largest there is, so this release (which needs a new {} version) cannot be made; nothing was changed",
+                    role.name(),
+                    u64::MAX,
+                    role.name()
+                ),
+            )
+        })
+    }
+
+    /// Fails when a role the release advances has no next version (review
+    /// round 4, the maintainer's P3); roles the release keeps may be exhausted.
+    pub fn exhausted(&self, base: Option<&Base>) -> Result<()> {
+        for role in &self.plan.roles {
+            self.next(base, *role)?;
+        }
+        Ok(())
     }
 
     /// The root clients will trust once the release is in place: the release's
@@ -285,7 +311,8 @@ impl Release {
                 let envelope = file.and_then(|b| Envelope::parse(b, role).ok());
                 Status {
                     role,
-                    version: self.version(base, role),
+                    // 0 is no version; callers check `exhausted` first.
+                    version: self.version(base, role).unwrap_or(0),
                     header: file.and_then(|b| header_of(role, b)),
                     thresholds: self
                         .required(base, role)
@@ -323,7 +350,7 @@ impl Release {
                 return None;
             }
             let bytes = self.files.get(&lower)?;
-            return Some(MetaRef::describe(self.version(base, lower), bytes));
+            return Some(MetaRef::describe(self.version(base, lower)?, bytes));
         }
         let b = base?;
         Some(match role {
@@ -344,13 +371,13 @@ pub struct Create {
     pub targets: Option<Targets>,
 }
 
-fn header(release: &Release, base: Option<&Base>, role: Role, issued: u64, expires: u64) -> Header {
-    Header {
+fn header(release: &Release, base: Option<&Base>, role: Role, issued: u64, expires: u64) -> Result<Header> {
+    Ok(Header {
         repository: release.plan.repository.clone(),
-        version: release.version(base, role),
+        version: release.next(base, role)?,
         issued,
         expires,
-    }
+    })
 }
 
 fn unsigned(role: Role, doc_bytes: core::result::Result<Vec<u8>, crate::repo_metadata::Error>) -> Result<Vec<u8>> {
@@ -370,6 +397,7 @@ fn unsigned(role: Role, doc_bytes: core::result::Result<Vec<u8>, crate::repo_met
 /// be created yet, when a created document would get no signature, or when a
 /// seed signs nothing. Returns the roles whose files changed.
 pub fn sign(release: &mut Release, base: Option<&Base>, create: &Create, seeds: &[&crate::keyfile::Seed]) -> Result<Vec<Role>> {
+    release.exhausted(base)?;
     let mut work = release.clone();
     let mut changed = Vec::new();
     let mut used = alloc::vec![false; seeds.len()];
@@ -418,7 +446,7 @@ pub fn sign(release: &mut Release, base: Option<&Base>, create: &Create, seeds: 
         let Some(&expires) = create.expires.get(&role) else {
             continue;
         };
-        let head = header(&work, base, role, create.issued, expires);
+        let head = header(&work, base, role, create.issued, expires)?;
         let text = match role {
             Role::Root => {
                 let mut doc = create.root.clone().ok_or_else(|| refuse("usage", "this run creates no root metadata".to_string()))?;
@@ -595,6 +623,7 @@ pub fn rotated(base: &Root, role: Role, old: &Key, new: &Key) -> Result<Root> {
 /// of its thresholds (it was made by a key holder).
 pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut dyn FnMut(&Target) -> Result<()>) -> Result<()> {
     let bad = |what: String| refuse("repository", format!("the pending release in pending/ is not one SPAM made from this repository: {}", what));
+    release.exhausted(base)?;
     let plan = &release.plan;
     match base {
         Some(b) => {
@@ -625,7 +654,7 @@ pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut d
         }
         let envelope = Envelope::parse(bytes, role).map_err(|_| bad(format!("its {} metadata is malformed", role.name())))?;
         let head = header_of(role, bytes).ok_or_else(|| bad(format!("its {} metadata is malformed", role.name())))?;
-        if head.repository != plan.repository || head.version != release.version(base, role) {
+        if head.repository != plan.repository || Some(head.version) != release.version(base, role) {
             return Err(bad(format!("its {} metadata has another repository name or version", role.name())));
         }
         let origin = release.required(base, role).iter().chain(release.optional(base, role).iter()).any(|set| !signers(&envelope, role, set).is_empty());

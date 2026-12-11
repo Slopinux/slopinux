@@ -154,25 +154,15 @@ pub fn next_server(e: MetaError) -> bool {
     )
 }
 
-/// An HTTP repository's archives come only from its own servers (owners' answer
-/// of 2026-12-07): verified targets that name an archive by a full URL fail the
-/// update (`location`), like any other entry this version refuses to use.
-fn own_servers(transport: &RepoTransport, state: &TrustedState) -> core::result::Result<(), MetaError> {
-    let full = state.last_targets().is_some_and(|t| {
-        t.packages.iter().any(|p| matches!(p.location(), crate::repo_metadata::Location::Url(_)))
-    });
-    match transport {
-        RepoTransport::Http(_) if full => Err(MetaError::Location),
-        _ => Ok(()),
-    }
-}
-
 /// One `repo update` of one repository (D-091 workflow), over its servers
 /// (D-118): a pass starts at server `k`; when a server's copy of a file fails a
 /// check (`next_server`), a new pass starts at the next server after it, from
 /// the state the failed pass persisted (each pass is a complete, safe update by
 /// itself). Returns the state to persist, the result, and the reasons in words,
 /// one per server whose copy failed.
+/// Targets naming an archive by a full URL do not fail the update (owners'
+/// answer 171.b, 2026-12-11): only that package is unavailable, and install
+/// refuses it (`repo_transport::archive_source`).
 pub fn update_over(
     old: &TrustedState,
     transport: &mut RepoTransport,
@@ -187,7 +177,7 @@ pub fn update_over(
         }
         let u = repo_trust::update(&state, transport, now);
         state = u.state;
-        let e = match u.result.and_then(|()| own_servers(transport, &state)) {
+        let e = match u.result {
             Ok(()) => return (state, Ok(()), String::new()),
             Err(e) => e,
         };
@@ -546,7 +536,10 @@ pub fn add(
 /// and the next successful update remove). Checkpoints: `locked`,
 /// `repo-list-written`, `before-commit`, `committed`, `commit-synced`,
 /// `repo-ca-removed` (`https://` only).
-pub fn remove(target: &Target, name: &str, hook: Hook) -> Result<Answer> {
+pub fn remove(target: &Target, name: &str, forget: bool, hook: Hook) -> Result<Answer> {
+    if forget {
+        return forget_repository(target, name, hook);
+    }
     let (root, _lock) = writer(target, false)?.ok_or_else(|| missing(name))?;
     hook("locked")?;
     let mut repos = Repos::open(&root, &target.shown_state(), target.policy(), false)?;
@@ -645,6 +638,74 @@ pub fn set_mirrors(target: &Target, name: &str, given: &[String], hook: Hook) ->
             ("scope", text(target.kind.text())),
         ]),
         format!("mirrors changed: {}", human),
+    ))
+}
+
+/// `spam repo remove --forget NAME` (owners' answer 166.b, relayed 2026-12-11):
+/// the client forgets the repository NAME entirely. A configured NAME is
+/// removed without keeping its trusted state, every retained state of that name
+/// (any root fingerprint) is dropped, and after the list commit every state
+/// file the list no longer names is deleted, as after `repo add`. So a later
+/// `repo add NAME` starts fresh from the root file. A name that is neither
+/// configured nor retained is `not-found`. Checkpoints: `locked`,
+/// `repo-list-written`, `before-commit`, `committed`, `commit-synced`, then one
+/// `repo-state-removed` per deleted state.
+fn forget_repository(target: &Target, name: &str, hook: Hook) -> Result<Answer> {
+    let unknown = || {
+        repos::error(
+            "not-found",
+            format!("no repository named {} is configured or remembered", name),
+        )
+    };
+    let (root, _lock) = writer(target, false)?.ok_or_else(unknown)?;
+    hook("locked")?;
+    let mut repos = Repos::open(&root, &target.shown_state(), target.policy(), false)?;
+    let mut next = repos.list.clone();
+    let removed = match next.find(name) {
+        Some(at) => {
+            next.entries.remove(at);
+            true
+        }
+        None => false,
+    };
+    let kept = next.retained.len();
+    next.retained.retain(|r| r.name != name);
+    let forgotten = kept - next.retained.len();
+    if !removed && forgotten == 0 {
+        return Err(unknown());
+    }
+    repos.commit(next, hook)?;
+    repos.remove_unnamed(hook).map_err(repos::cleanup_failed)?;
+    let what = match (removed, forgotten) {
+        (true, 0) => format!(
+            "repository {} removed and forgotten; packages installed from it stay installed",
+            name
+        ),
+        (true, n) => format!(
+            "repository {} removed and forgotten, with {} remembered trusted metadata state(s) of an earlier repository of that name; packages installed from it stay installed",
+            name, n
+        ),
+        (false, n) => format!(
+            "{} remembered trusted metadata state(s) of the removed repository {} forgotten",
+            n, name
+        ),
+    };
+    let human = format!(
+        "{}. Nothing of its rollback protection is kept: repo add of {} starts fresh from the root file and trusts any unexpired release its directory then serves, even an older one",
+        what, name
+    );
+    Ok((
+        database::object(&[
+            ("ok", Json::Bool(true)),
+            ("changed", Json::Bool(true)),
+            ("repository", text(name)),
+            ("removed", Json::Bool(removed)),
+            ("forgotten", Json::from_u64(forgotten as u64)),
+            ("retained", Json::Bool(false)),
+            ("dropped", Json::Null),
+            ("scope", text(target.kind.text())),
+        ]),
+        human,
     ))
 }
 

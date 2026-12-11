@@ -14,7 +14,8 @@
 //! library tries them in that order, resumes a cut transfer on the next one and
 //! fails a server that gives a wrong file (D-092). Time limits are per attempt
 //! (`http::Limits::DEFAULT`: 15 s to connect, 30 s without data, 1 h per
-//! attempt); there is no overall deadline (owner, D-092).
+//! attempt), and each file has one overall limit over its servers
+//! ([`job_limit_ms`], D-118).
 //!
 //! Proxy settings in the environment are ignored: the process environment is
 //! never read here.
@@ -124,7 +125,7 @@ pub fn job_limit_ms(limits: Limits, servers: usize) -> u64 {
     u64::from(limits.total_ms) + others * (u64::from(limits.connect_ms) + u64::from(limits.idle_ms))
 }
 
-fn options(concurrency: usize, job_limit: Option<u64>, anchors: Option<Rc<TrustAnchors>>) -> Options {
+fn options(concurrency: usize, anchors: Option<Rc<TrustAnchors>>) -> Options {
     Options {
         concurrency,
         limits: limits(),
@@ -132,7 +133,6 @@ fn options(concurrency: usize, job_limit: Option<u64>, anchors: Option<Rc<TrustA
         resolv: None,
         dns_port: 0,
         stop_after_failure: true,
-        job_limit_ms: job_limit,
         anchors,
     }
 }
@@ -291,8 +291,9 @@ pub fn host_port(url: &Url) -> String {
 }
 
 /// A repository reached over HTTP or HTTPS: its base URL and its mirrors, in the
-/// order to try them, and for HTTPS its CA certificates (D-120). Metadata files are fetched one at a time (the TUF workflow reads
-/// each file only after the one that lists it). Three rules of D-118 live here:
+/// order to try them, and for HTTPS its CA certificates (D-120). Metadata files
+/// are fetched one at a time (the TUF workflow reads each file only after the one
+/// that lists it). Four rules of D-118 live here:
 /// - `start_at(k)`: fetches try servers `k`, `k + 1`, … only (a new pass of the
 ///   update after a server's copy failed a check, repo_cli.rs);
 /// - a root file while no root is pinned (the update's look for a newer root):
@@ -300,7 +301,12 @@ pub fn host_port(url: &Url) -> String {
 ///   when the first fails in another way (owners' answer, 2026-12-07);
 /// - with `pin_root(Some(digest))` (bootstrap at `repo add`): each server is
 ///   asked in turn for a root file until one's copy has that SHA-256 (review of
-///   PR #129); else the first copy received is returned, so bootstrap moves on.
+///   PR #129); else the first copy received is returned, so bootstrap moves on;
+/// - a fetch that asks the main address (server 0) fails when the main address
+///   is down: the mirrors are not asked (owners' answer 170.b, 2026-12-11). Down
+///   is any failure that is no answer about the file (`down`); the rule covers
+///   every metadata file, the root lookups included (the agent's reading,
+///   awaiting the owners). Archives at install do not use this transport.
 pub struct HttpRepository {
     bases: Vec<Url>,
     anchors: Option<Rc<TrustAnchors>>,
@@ -318,6 +324,24 @@ pub struct HttpRepository {
 
 /// A failed fetch from a range of servers: the class and the description.
 type Failed = (FetchError, String);
+
+/// The main address is down (owners' answer 170.b; the agent's strictest
+/// reading, awaiting the owners): its failure is no answer about the file. A
+/// 404/410 (`NotFound`) and a copy that is wrong (`Mismatch`) or too large
+/// (`TooLarge`) are answers; no connection, a timeout, any other HTTP status, a
+/// broken, redirected or https:// answer and a local failure are not.
+fn down(error: FetchError) -> bool {
+    !matches!(error, FetchError::NotFound | FetchError::Mismatch | FetchError::TooLarge)
+}
+
+/// The main address's failure, which ends the fetch when it is down.
+fn main_down((error, why): Failed, mirrors: bool) -> Failed {
+    if mirrors {
+        (error, format!("{}; mirrors are not asked while the main address is down", why))
+    } else {
+        (error, why)
+    }
+}
 
 impl HttpRepository {
     /// `url` and `mirrors` as stored (repo_config::location/mirrors), and the
@@ -410,7 +434,7 @@ impl HttpRepository {
         }
         let request = Request { urls: urls[from..to].to_vec(), content };
         let started = crate::net::now_ms().map_err(clock)?;
-        let results = download(core::slice::from_ref(&request), 1, Some(left), self.anchors.clone(), &mut |_| {});
+        let results = download(core::slice::from_ref(&request), 1, &[Some(left)], self.anchors.clone(), &mut |_| {});
         let ended = crate::net::now_ms().map_err(clock)?;
         self.spent.insert(path.to_string(), spent.saturating_add(ended.saturating_sub(started)));
         let mut results = results.map_err(|e| (e, "download failed".to_string()))?;
@@ -431,6 +455,7 @@ impl HttpRepository {
                 let mut other: Option<Got> = None;
                 let mut failures: Vec<Failed> = Vec::new();
                 let mut found = None;
+                let mut stop = None;
                 for i in first..n {
                     match self.over_servers(i, i + 1, path, content) {
                         Ok(got) if crate::package::sha256(&got.bytes) == pin => {
@@ -441,19 +466,25 @@ impl HttpRepository {
                             failures.push((FetchError::Mismatch, format!("{}: not the pinned root file", self.server(i))));
                             other.get_or_insert(got);
                         }
+                        Err(failed) if i == 0 && down(failed.0) => {
+                            stop = Some(main_down(failed, n > 1));
+                            break;
+                        }
                         Err(failed) => failures.push(failed),
                     }
                 }
-                match found.or(other) {
-                    Some(mut got) => {
+                match (stop, found.or(other)) {
+                    (Some(failed), _) => Err(failed),
+                    (None, Some(mut got)) => {
                         got.warnings.extend(refused(&failures));
                         Ok(got)
                     }
-                    None => Err(combine(failures)),
+                    (None, None) => Err(combine(failures)),
                 }
             }
             (true, None) => match self.over_servers(first, first + 1, path, content) {
                 Err((FetchError::NotFound, why)) => Err((FetchError::NotFound, why)),
+                Err(head) if first == 0 && down(head.0) => Err(main_down(head, n > 1)),
                 Err(head) if first + 1 < n => match self.over_servers(first + 1, n, path, content) {
                     Ok(mut got) => {
                         got.warnings.extend(refused(core::slice::from_ref(&head)));
@@ -461,6 +492,15 @@ impl HttpRepository {
                     }
                     Err(rest) => Err(combine(alloc::vec![head, rest])),
                 },
+                other => other,
+            },
+            // The main address first on its own, so that the mirrors are asked
+            // only when it answered (170.b).
+            _ if first == 0 && n > 1 => match self.over_servers(0, 1, path, content) {
+                Err(head) if down(head.0) => Err(main_down(head, true)),
+                Err(head) => {
+                    self.over_servers(1, n, path, content).map_err(|rest| combine(alloc::vec![head, rest]))
+                }
                 other => other,
             },
             _ => self.over_servers(first, n, path, content),
@@ -546,26 +586,30 @@ pub type Fetched = Result<Got, (FetchError, String)>;
 /// against `anchors` (those of the one repository the requests belong to; the
 /// library refuses them without). `observer` sees the library's events (job =
 /// index into `requests`). An `Err` is a failure of the whole run (no in-memory
-/// file, invalid requests, or `poll` or the clock failed); then nothing is
-/// returned and every in-memory file is gone.
-/// Each request has one limit over all its servers (`job_limit_ms`); with one
-/// server none beyond the per-attempt limits, which are the same bound there.
+/// file, or `poll` or the clock failed); then nothing is returned and every
+/// in-memory file is gone.
+/// Each request has one limit over all its servers, from its own number of
+/// servers (`job_limit_ms`); with one server none beyond the per-attempt limits,
+/// which are the same bound there.
 pub fn download_all(
     requests: &[Request],
     concurrency: usize,
     anchors: Option<Rc<TrustAnchors>>,
     observer: &mut dyn FnMut(Event<'_>),
 ) -> Result<Vec<Fetched>, FetchError> {
-    let servers = requests.iter().map(|r| r.urls.len()).max().unwrap_or(1);
-    let job_limit = (servers > 1).then(|| job_limit_ms(limits(), servers));
-    download(requests, concurrency, job_limit, anchors, observer)
+    let job_limits: Vec<Option<u64>> = requests
+        .iter()
+        .map(|r| (r.urls.len() > 1).then(|| job_limit_ms(limits(), r.urls.len())))
+        .collect();
+    download(requests, concurrency, &job_limits, anchors, observer)
 }
 
-/// `download_all` with the per-job limit given (`None`: per-attempt limits only).
+/// `download_all` with each request's overall limit given (`None`: per-attempt
+/// limits only); `job_limits` has one entry per request.
 fn download(
     requests: &[Request],
     concurrency: usize,
-    job_limit: Option<u64>,
+    job_limits: &[Option<u64>],
     anchors: Option<Rc<TrustAnchors>>,
     observer: &mut dyn FnMut(Event<'_>),
 ) -> Result<Vec<Fetched>, FetchError> {
@@ -577,7 +621,14 @@ fn download(
     let jobs: Vec<Job> = requests
         .iter()
         .zip(&sinks)
-        .map(|(r, s)| Job { urls: r.urls.clone(), sink: s.0 .0, content: r.content, resume: false })
+        .zip(job_limits)
+        .map(|((r, s), &limit_ms)| Job {
+            urls: r.urls.clone(),
+            sink: s.0 .0,
+            content: r.content,
+            resume: false,
+            limit_ms,
+        })
         .collect();
     // A refused certificate fails that server only (owners' answer, D-120): the
     // ones a later server made up for become warnings of the file.
@@ -597,7 +648,7 @@ fn download(
         observer(event);
     };
     let outcomes: Vec<Outcome> =
-        download::run(&jobs, &options(concurrency, job_limit, anchors), &mut watch).map_err(|e| class(&e))?;
+        download::run(&jobs, &options(concurrency, anchors), &mut watch).map_err(|e| class(&e))?;
     let mut out = Vec::with_capacity(requests.len());
     for (i, ((request, sink), outcome)) in requests.iter().zip(sinks).zip(outcomes).enumerate() {
         out.push(match outcome {

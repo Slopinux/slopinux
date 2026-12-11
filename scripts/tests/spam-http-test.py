@@ -72,6 +72,15 @@ class Run:
     def events_of(self, kind, job=0):
         return [e for e in self.events if e[0] == kind and e[1] == str(job)]
 
+    def errors(self, job=0):
+        """Each failed attempt as MIRROR:ERROR, from the events."""
+        return ",".join(f"{e[2]}:{e[3]}" for e in self.events_of("failed", job))
+
+    def finished_at(self, job=0):
+        """Seconds from the start of the run to the job's end, from its event."""
+        done = self.events_of("finished", job)
+        return int(done[0][2]) / 1000 if done else None
+
 
 def known(n):
     """The SPEC of a job that must end as exactly body(n)."""
@@ -79,8 +88,9 @@ def known(n):
 
 
 def run(jobs, concurrency=1, connect=2000, idle=1000, total=10000, hosts=None, resolv=None,
-        dns_port=None, write_only=False, sink=None, what="", stop=False, job_limit=None):
-    """jobs: (file name, SPEC, resume, [urls][, copies]); an int SPEC is `max:N`.
+        dns_port=None, write_only=False, sink=None, what="", stop=False, job_limit=None, repo_batch=False):
+    """jobs: (file name, SPEC, resume, [urls][, copies[, dup-of[, limit]]]); an int SPEC is
+    `max:N`; limit is the job's own overall limit in ms or "none".
     Checks the exit status and that no descriptor is left open; a hang is a failure."""
     args = [str(BIN), "--concurrency", str(concurrency), "--connect", str(connect),
             "--idle", str(idle), "--total", str(total)]
@@ -93,6 +103,8 @@ def run(jobs, concurrency=1, connect=2000, idle=1000, total=10000, hosts=None, r
         args.append("--stop-after-failure")
     if job_limit is not None:
         args += ["--job-limit", str(job_limit)]
+    if repo_batch:
+        args.append("--repo-batch")
     for job in jobs:
         name, spec, resume, urls = job[:4]
         spec = f"max:{spec}" if isinstance(spec, int) else spec
@@ -100,8 +112,10 @@ def run(jobs, concurrency=1, connect=2000, idle=1000, total=10000, hosts=None, r
         args += ["--job", path, spec, "1" if resume else "0", str(len(urls)), *urls]
         if len(job) > 4 and job[4] is not None:
             args += ["--copies", str(job[4])]
-        if len(job) > 5:
+        if len(job) > 5 and job[5] is not None:
             args += ["--dup-of", str(job[5])]
+        if len(job) > 6:
+            args += ["--limit", str(job[6])]
     start = time.monotonic()
     try:
         result = subprocess.run(args, capture_output=True, timeout=60, cwd=SCRATCH)
@@ -145,6 +159,7 @@ def main():
     m1, m2 = f"http://127.0.0.1:{p1}", f"http://127.0.0.1:{p2}"
     try:
         cases(fx, m1, m2, p1, p2)
+        deadline_cases(fx, m1, p1)
         verified_cases(fx, m1, m2, p1, p2)
         review_cases(fx, m1, m2, p1, p2)
         arithmetic_cases(fx, m1)
@@ -611,6 +626,109 @@ def scheduling_cases(fx, m1, p1):
     fx.clear()
     r = run([("jl2", 1 << 20, False, [f"{m1}/plain/100"])], job_limit=1500, what="job limit not reached")
     check("job limit not reached: ok", r.ok() and content("jl2") == body(100), r.results)
+
+
+def deadline_cases(fx, m1, p1):
+    """PR #129 review, second round (D-118): the file's one deadline holds on a socket
+    that is always readable and during name lookups (the first and one after a
+    redirect), and in a batch of archives each file's deadline comes from its own
+    number of servers. Each case first spends 1 s of a 1.5 s limit on a stalled
+    server, so the second attempt has 0.5 s left; it must end at the deadline."""
+    silent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    silent.bind(("127.0.0.1", 0))
+    resolv = SCRATCH / "resolv-silent-deadline"
+    resolv.write_text("nameserver 127.0.0.1\n")
+    resolv.chmod(0o644)
+    hosts = SCRATCH / "hosts-empty-deadline"
+    hosts.write_text("")
+    hosts.chmod(0o644)
+    dns = dict(hosts=hosts, resolv=resolv, dns_port=silent.getsockname()[1])
+    stall = f"{m1}/stall/10000"
+    for what, second, extra in (
+            ("job limit on a readable socket", f"{m1}/flood", {}),
+            ("job limit during a lookup", f"http://silent.test:{p1}/plain/10", dns),
+            ("job limit during a lookup after a redirect", f"{m1}/redirect-host/silent.test/10", dns)):
+        r = run([("dl", 1 << 30, False, [stall, second])], connect=5000, idle=1000, total=10000, job_limit=1500,
+                what=what, **extra)
+        check(f"{what}: ends with job-timeout", r.failure() == "0:idle-timeout,1:job-timeout", r.results)
+        check(f"{what}: at the deadline of 1.5 s (took {r.elapsed:.2f} s)", 1.4 < r.elapsed < 3.0, r.elapsed)
+    # Bytes that reached the socket before the deadline while another job's lookup
+    # blocked the loop are still taken (third review of PR #129): job 0's second
+    # server drips its 6 bytes from 1 s to about 2 s, its deadline is 3 s; job 1
+    # ends at about 1.2 s and job 2 then looks up a name until job 0's deadline
+    # (owners' answer 192.b: every lookup is cut at the earliest limit of the
+    # running downloads), so the loop sees job 0's bytes only at that deadline.
+    r = run([("late-a", 1 << 20, False, [stall, f"{m1}/drip/6"]), ("late-b", 1 << 20, False, [f"{m1}/drip/7"]),
+             ("late-c", 1 << 20, False, [f"http://silent.test:{p1}/plain/10"])],
+            concurrency=2, connect=5000, idle=1000, total=10000, job_limit=3000, what="bytes in time", **dns)
+    check(f"bytes in time: the file completes (at {r.finished_at(0)} s, deadline 3 s)",
+          r.ok(0) and content("late-a") == body(6), (r.results, r.finished_at(0)))
+    check("bytes in time: the lookup is cut at the other file's limit", r.failure(2) == "0:resolve", r.results)
+    # Past the deadline one read, and only one, and the file ends in that same
+    # pass (third review of PR #129). Since 192.b a lookup can no longer hold the
+    # loop past a running file's deadline, so the step that would delay a further
+    # pass is another file's hashing (not counted: 191.a). Job 0 (deadline 3 s)
+    # drips until about 4 s; job 2 ends at about 2 s, and job 3's lookup at a
+    # silent name server then blocks the loop until job 0's deadline, while job
+    # 1's large file (a known SHA-256) receives its last byte at 2.4 s. At 3 s
+    # both sockets are ready in one pass: job 0 reads once, does not finish and
+    # must end there, before job 1's file is hashed; a job 0 kept for a further
+    # pass would end only after that hash.
+    big = 32 << 20
+    big_spec = f"sha256:{hashlib.sha256(httpfixture.fill(big)).hexdigest()}:{big}"
+    r = run([("once-a", 1 << 20, False, [f"{m1}/drip/20"], None, None, 3000),
+             ("once-b", big_spec, False, [f"{m1}/held/{big}/2400"], None, None, "none"),
+             ("once-c", 1 << 20, False, [f"{m1}/drip/10"], None, None, "none"),
+             ("once-d", 1 << 20, False, [f"http://silent.test:{p1}/plain/10"], None, None, "none")],
+            concurrency=3, connect=2000, idle=3000, total=10000, what="one read past the deadline", **dns)
+    check("one read past the deadline: ends with job-timeout", r.failure(0) == "0:job-timeout", r.results)
+    check("one read past the deadline: the large file completes", r.ok(1), r.results)
+    check("one read past the deadline: the lookup that blocked the loop was cut at the deadline",
+          r.failure(3) == "0:resolve", r.results)
+    check(f"one read past the deadline: ends in that pass, before the other file's hashing "
+          f"(at {r.finished_at(0)} s, the hashed file at {r.finished_at(1)} s)",
+          r.finished_at(0) is not None and r.finished_at(1) is not None and r.finished_at(0) < r.finished_at(1)
+          and r.finished_at(0) < 3.6, (r.results, r.finished_at(0), r.finished_at(1)))
+    # No file runs over its limit because of another file's lookup (owners' answer
+    # 192.b, 2026-12-11): job 0 (limit 1.5 s) waits on a stalled server; job 2
+    # starts when job 1 ends (about 1 s) and looks its first server's name up on a
+    # silent name server. The lookup is cut at job 0's limit, job 0 ends on time,
+    # and job 2 goes on with its second server. Jobs 1 and 2 have no overall limit.
+    r = run([("cut-a", 1 << 20, False, [stall], None, None, 1500),
+             ("cut-b", 1 << 20, False, [f"{m1}/drip/5"], None, None, "none"),
+             ("cut-c", 1 << 20, False, [f"http://silent.test:{p1}/plain/10", f"{m1}/plain/10"], None, None, "none")],
+            concurrency=2, connect=5000, idle=3000, total=10000, what="lookup cut at another file's limit", **dns)
+    check("lookup cut at another file's limit: the waiting file ends with job-timeout", r.failure(0) == "0:job-timeout",
+          r.results)
+    check(f"lookup cut at another file's limit: on time (at {r.finished_at(0)} s, limit 1.5 s)",
+          r.finished_at(0) is not None and r.finished_at(0) < 2.0, (r.results, r.finished_at(0)))
+    check("lookup cut at another file's limit: the looking file uses its next server",
+          r.ok(2) and r.events_of("failed", 2)[:1] == [["failed", "2", "0", "resolve"]] and content("cut-c") == body(10),
+          (r.results, r.events_of("failed", 2)))
+    check(f"lookup cut at another file's limit: its lookup ended there (at {r.finished_at(2)} s)",
+          r.finished_at(2) is not None and r.finished_at(2) < 2.5, r.finished_at(2))
+    # The deadline wakes the loop by itself: a silent server, an idle limit far
+    # beyond the job's limit, nothing else running.
+    r = run([("quiet", 1 << 20, False, [stall])], connect=2000, idle=5000, total=10000, job_limit=1500,
+            what="job limit on a silent server")
+    check("job limit on a silent server: ends with job-timeout", r.failure() == "0:job-timeout", r.results)
+    check(f"job limit on a silent server: at the deadline of 1.5 s (took {r.elapsed:.2f} s)",
+          1.4 < r.elapsed < 3.0, r.elapsed)
+    silent.close()
+    # Per-attempt limits connect 0.1 s, idle 0.5 s, total 1 s: two servers allow
+    # 1 + 1 x 0.6 = 1.6 s, nine allow 1 + 8 x 0.6 = 5.8 s (`repo_http::job_limit_ms`).
+    # Every server sends one byte each 0.05 s, so each attempt runs into its total
+    # (0.45 s of margin against the idle limit for a slow fixture thread).
+    trickle = f"{m1}/trickle/100"
+    r = run([("two", 1 << 20, False, [trickle] * 2), ("nine", 1 << 20, False, [trickle] * 9)], concurrency=2,
+            connect=100, idle=500, total=1000, repo_batch=True, what="mixed batch")
+    for job, servers, limit in ((0, 2, 1.6), (1, 9, 5.8)):
+        errors = r.errors(job).split(",")
+        at = r.finished_at(job)
+        check(f"mixed batch: {servers} servers end with job-timeout", errors[-1:] == [f"{len(errors) - 1}:job-timeout"]
+              and all(e.endswith(":total-timeout") for e in errors[:-1]), r.errors(job))
+        check(f"mixed batch: {servers} servers end at {limit} s (took {at} s)",
+              at is not None and limit - 0.1 < at < limit + 0.35, at)
 
 
 def arithmetic_cases(fx, m1):

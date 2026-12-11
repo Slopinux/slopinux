@@ -206,8 +206,8 @@ fn lists(c: &mut Checks) {
     c.check(List::parse(b"{\"format\":1,\"repositories\":[],\"retained\":[]}\n").is_err(), "repo list: format 1 has no retained");
     c.check(List::parse(b"{\"format\":4,\"repositories\":[],\"retained\":[]}\n").is_err(), "repo list: an unknown format is refused");
     c.check(
-        List::parse(b"{\"format\":3,\"repositories\":[],\"retained\":[]}\n").is_err(),
-        "repo list: format 3 (D-118) without an http:// repository is refused",
+        List::parse(b"{\"format\":3,\"repositories\":[],\"retained\":[]}\n") == Err("unsupported repository list format"),
+        "repo list: there is no format 3 (owners' answer 175.b): refused like any unknown number",
     );
     let gone = |name: &str, root: u8, state: u8| Retained {
         name: name.to_string(),
@@ -255,7 +255,6 @@ fn lists(c: &mut Checks) {
         ("name", Some(Json::from_u64(1))),
         ("name", None),
         ("url", Some(s("relative/dir"))),
-        ("url", Some(s("http://example.org/r"))),
         ("url", Some(s("/srv//main"))),
         ("url", Some(s("/srv/main/"))),
         ("url", None),
@@ -289,6 +288,22 @@ fn lists(c: &mut Checks) {
         });
         c.check(List::parse(&text).is_err(), &what);
     }
+    // An http:// URL in a list written without mirrors and ca (#124's format 2)
+    // is refused: that version wrote local directories only (175.b).
+    let older_http = edited(&list, |v| {
+        if let Json::Object(top) = v {
+            if let Some(Json::Array(items)) = top.get_mut("repositories") {
+                for item in items.iter_mut() {
+                    if let Json::Object(e) = item {
+                        e.remove("mirrors");
+                        e.remove("ca");
+                    }
+                }
+            }
+        }
+        first(v).insert("url".to_string(), s("http://example.org/r"));
+    });
+    c.check(List::parse(&older_http).is_err(), "repo list: an http:// URL in an entry without mirrors and ca is refused");
     for (what, text) in [
         // Format 2 (retained states, #124) and 3 (HTTP repositories, D-118) exist;
         // 4 does not.

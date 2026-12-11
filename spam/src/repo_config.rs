@@ -6,24 +6,27 @@
 //! input when read: exact fields, bounded, every value checked.
 //!
 //! `STATE/repositories/list.json` (format 2, #124's round, owners' answer of
-//! 2026-12-07): `{"format":2,"repositories":[{"name":N,"url":U,"root_sha256":H,
-//! "state":S,"state_sha256":D,"checked":T,"result":R},…],"retained":[{"name":N,
-//! "root_sha256":H,"state":S,"state_sha256":D},…]}`, where S names
-//! `STATE/repositories/S.json`; format 1 (no `retained`) is still read.
+//! 2026-12-07; mirrors and ca added by Stage 8 #10 part 2, D-118, owners' answer
+//! 175.b of 2026-12-11): `{"format":2,"repositories":[{"name":N,"url":U,
+//! "mirrors":[M,…],"ca":null,"root_sha256":H,"state":S,"state_sha256":D,
+//! "checked":T,"result":R},…],"retained":[{"name":N,"root_sha256":H,"state":S,
+//! "state_sha256":D},…]}`, where S names `STATE/repositories/S.json`, the
+//! mirrors are tried in order after `url`, and `ca` is reserved for the CA file of
+//! the HTTPS integration.
 //!
-//! Format 3 (Stage 8 #10 part 2, D-118) is written only when a repository is
-//! reached over HTTP or HTTPS: format 2, and every entry also has
-//! `"mirrors":[URL,…]` (in the order to try them after `url`) and `"ca"`. A list
-//! with only local directories stays format 2, so versions without HTTP keep
-//! reading it; they refuse format 3 as unsupported.
+//! Every entry is written with `mirrors` and `ca`. A format 2 list whose entries
+//! all lack both (written by #124's version) is read as having no mirrors and no
+//! CA, and is written back with them; such entries name only local directories.
+//! A list mixing the two shapes is refused. Format 1 (no `retained`, entries
+//! without the members) is still read. There is no format 3: it is refused like
+//! any unknown number (the agent's reading of 175.b, awaiting the owners).
 //!
 //! `ca` (Stage 8 #13 part 6, D-120) is `null` except for an `https://`
 //! repository, where it is `{"file":F,"sha256":D}`: F names
 //! `STATE/repositories/F.pem` (`c-` and 32 lowercase hex digits), the copy of the
 //! CA file given to `repo add --ca`, and D its SHA-256, checked on every use, so
 //! the list names one exact set of CA certificates (as `state_sha256` names one
-//! state). D-118's version refuses a non-null `ca` as a CA file it does not
-//! support, so filling the reserved field needs no new format number.
+//! state).
 use crate::{
     json::{self, Json},
     repo_metadata::{self, Error, Role},
@@ -38,13 +41,11 @@ use alloc::{
 };
 
 /// The list format written: 2 adds `retained` (owners' answer of 2026-12-07:
-/// `repo remove` keeps the trusted state for a later `repo add`).
+/// `repo remove` keeps the trusted state for a later `repo add`) and, since
+/// D-118 (owners' answer 175.b), `mirrors` and `ca` in every entry.
 pub const FORMAT: u64 = 2;
 /// The format before `retained`; still read (as having no retained states).
 pub const FORMAT_1: u64 = 1;
-/// The list format once a repository is reached over HTTP (D-118): format 2 plus
-/// `mirrors` and the reserved `ca` in every entry.
-pub const FORMAT_REMOTE: u64 = 3;
 /// Retained states of removed repositories per scope; the oldest is dropped
 /// (its rollback protection forgotten) when a removal would exceed it.
 pub const MAX_RETAINED: usize = 16;
@@ -717,13 +718,14 @@ fn string<'a>(members: &'a BTreeMap<String, Json>, key: &str) -> Option<&'a str>
     members.get(key).and_then(Json::as_str)
 }
 
-const FIELDS: [&str; 7] = ["name", "url", "root_sha256", "state", "state_sha256", "checked", "result"];
-/// Format 3 (D-118): format 2's fields, `mirrors` and `ca` (D-120).
-const FIELDS_REMOTE: [&str; 9] =
+/// An entry as #124's version wrote it (format 1 and that version's format 2).
+const FIELDS_OLD: [&str; 7] = ["name", "url", "root_sha256", "state", "state_sha256", "checked", "result"];
+/// An entry as written now (D-118): the old fields, `mirrors` and `ca` (D-120).
+const FIELDS: [&str; 9] =
     ["name", "url", "mirrors", "ca", "root_sha256", "state", "state_sha256", "checked", "result"];
 const RETAINED_FIELDS: [&str; 4] = ["name", "root_sha256", "state", "state_sha256"];
 
-/// A format-3 entry's `ca`: `null`, or exactly `{"file":F,"sha256":D}` with a
+/// An entry's `ca`: `null`, or exactly `{"file":F,"sha256":D}` with a
 /// valid file name and digest. The outer None means the value is invalid.
 fn ca_of(value: Option<&Json>) -> Option<Option<Ca>> {
     match value? {
@@ -751,21 +753,23 @@ impl List {
             .and_then(|m| m.get("format"))
             .and_then(Json::as_u64);
         let top = match format {
-            Some(FORMAT | FORMAT_REMOTE) => exact(&value, &["format", "repositories", "retained"]).ok_or(BAD)?,
+            Some(FORMAT) => exact(&value, &["format", "repositories", "retained"]).ok_or(BAD)?,
             Some(FORMAT_1) => exact(&value, &["format", "repositories"]).ok_or(BAD)?,
             Some(_) => return Err("unsupported repository list format"),
             None => return Err(BAD),
         };
-        let remote = format == Some(FORMAT_REMOTE);
         let items = top.get("repositories").and_then(Json::as_array).ok_or(BAD)?;
+        // Every entry has the members, or (format 1, or #124's format 2) none has.
+        let current = format == Some(FORMAT)
+            && items.first().and_then(Json::as_object).is_some_and(|m| m.contains_key("mirrors") || m.contains_key("ca"));
         if items.len() > MAX_REPOSITORIES {
             return Err("the repository list has more than 16 repositories");
         }
         let mut entries: Vec<Entry> = Vec::with_capacity(items.len());
         for item in items {
-            let m = if remote { exact(item, &FIELDS_REMOTE) } else { exact(item, &FIELDS) }.ok_or(BAD)?;
-            let ca = if remote { ca_of(m.get("ca")).ok_or(BAD)? } else { None };
-            let given: Vec<String> = if remote {
+            let m = if current { exact(item, &FIELDS) } else { exact(item, &FIELDS_OLD) }.ok_or(BAD)?;
+            let ca = if current { ca_of(m.get("ca")).ok_or(BAD)? } else { None };
+            let given: Vec<String> = if current {
                 m.get("mirrors")
                     .and_then(Json::as_array)
                     .ok_or(BAD)?
@@ -784,7 +788,7 @@ impl List {
             let checked = m.get("checked").and_then(Json::as_u64).ok_or(BAD)?;
             if !repo_metadata::valid_name(name)
                 || location(url).ok().as_deref() != Some(url)
-                || (!remote && is_remote(url))
+                || (!current && is_remote(url))
                 || mirrors(url, &given).ok().as_ref() != Some(&given)
                 || is_https(url) != ca.is_some()
                 || !valid_state(state)
@@ -837,36 +841,21 @@ impl List {
                 state_sha256,
             });
         }
-        // Format 3 is the stored form only of a list with a network repository.
-        if remote && !entries.iter().any(|e| is_remote(&e.url)) {
-            return Err(BAD);
-        }
         Ok(List { entries, retained })
     }
 
-    /// The deterministic file text. Refuses a list `parse` would refuse.
-    /// Format 2 while every repository is a local directory, else format 3.
+    /// The deterministic file text (format 2, every entry with `mirrors` and
+    /// `ca`). Refuses a list `parse` would refuse.
     pub fn encode(&self) -> Result<Vec<u8>, &'static str> {
-        let remote = self.entries.iter().any(|e| is_remote(&e.url) || !e.mirrors.is_empty());
         let items = self
             .entries
             .iter()
             .map(|e| {
-                let mut fields = alloc::vec![
+                let fields = [
                     ("name", Json::String(e.name.clone())),
                     ("url", Json::String(e.url.clone())),
-                    ("root_sha256", Json::String(repo_metadata::hex(&e.root_sha256))),
-                    ("state", Json::String(e.state.clone())),
-                    ("state_sha256", Json::String(repo_metadata::hex(&e.state_sha256))),
-                    ("checked", Json::from_u64(e.checked)),
-                    ("result", Json::String(e.result.clone())),
-                ];
-                if remote {
-                    fields.push((
-                        "mirrors",
-                        Json::Array(e.mirrors.iter().map(|m| Json::String(m.clone())).collect()),
-                    ));
-                    fields.push((
+                    ("mirrors", Json::Array(e.mirrors.iter().map(|m| Json::String(m.clone())).collect())),
+                    (
                         "ca",
                         e.ca.as_ref().map_or(Json::Null, |ca| {
                             Json::Object(
@@ -878,8 +867,13 @@ impl List {
                                 .collect(),
                             )
                         }),
-                    ));
-                }
+                    ),
+                    ("root_sha256", Json::String(repo_metadata::hex(&e.root_sha256))),
+                    ("state", Json::String(e.state.clone())),
+                    ("state_sha256", Json::String(repo_metadata::hex(&e.state_sha256))),
+                    ("checked", Json::from_u64(e.checked)),
+                    ("result", Json::String(e.result.clone())),
+                ];
                 Json::Object(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
             })
             .collect();
@@ -902,7 +896,7 @@ impl List {
             .collect();
         let value = Json::Object(
             [
-                ("format".to_string(), Json::from_u64(if remote { FORMAT_REMOTE } else { FORMAT })),
+                ("format".to_string(), Json::from_u64(FORMAT)),
                 ("repositories".to_string(), Json::Array(items)),
                 ("retained".to_string(), Json::Array(kept)),
             ]

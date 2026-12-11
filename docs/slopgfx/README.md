@@ -1,0 +1,92 @@
+# slopgfx — framebuffer tooling
+
+`slopgfx` is the display workstream's first graphics component (D-123, D-126). It
+does not link a graphics library: it opens the kernel's framebuffer, packs a colour
+into the driver's bitfields and writes pixels. The kernel's `bochs-drm` driver in
+QEMU sets the mode and scans the memory out; `fbcon` is put into `KD_GRAPHICS` while
+`slopgfx` owns the active VT.
+
+## Commands
+
+```text
+slopgfx info
+slopgfx mode
+slopgfx clear RRGGBB [--hold SECONDS]
+slopgfx image FILE.ppm [--hold SECONDS]
+slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold SECONDS]
+slopgfx demo [--hold SECONDS]
+```
+
+- `info` reports the visible resolution, bits per pixel and stride of `/dev/fb0`.
+- `mode` prints whether the active VT is in `KD_TEXT` or `KD_GRAPHICS`.
+- `clear` fills the visible screen with a packed 24-bit RGB colour. `--hold` keeps
+  the VT in graphics mode for the given seconds (bounded to 3600) before restoring
+  `KD_TEXT`; without it the text console may repaint immediately after the command.
+  A SIGINT or SIGTERM ends the hold early. If the monotonic clock cannot be read when
+  the hold starts, it sleeps for the given seconds instead; if the clock fails during
+  the hold, the hold ends (#151).
+- `image` reads a binary P6 PPM (comments and `maxval` 1..255 are accepted), centers
+  it on a black screen, clips at the edges and holds it for `--hold` seconds. There is
+  no scaling in this version. The parser is bounded to 16,777,216 pixels / 64 MiB and
+  rejects truncated, trailing or malformed data (D-127).
+- `text` clears the screen to black, centers a printable-ASCII string and holds it for
+  `--hold` seconds. `--color` sets the 24-bit colour (white by default), `--scale`
+  multiplies the 5x7 glyphs by 1..16, and literal newlines start a new line. Bytes
+  outside printable ASCII draw the `?` glyph. TEXT comes before the options; text that
+  starts with `--` needs `--` before it. The reported `WxH` is the inked box (no gap
+  after the last glyph, no blank row under the last line). There is no wrapping: text
+  wider than the screen is clipped. The font is original Slopinux code, not a font file (D-128).
+- `demo` draws eight vertical colour bars, a white diagonal line and prints the
+  resolution.
+
+The first version supports 32 bpp truecolour only (QEMU's normal bochs-drm mode).
+Any other format is refused with `EOPNOTSUPP`. `slopgfx` must be root because the
+image's `/dev/fb0` is root-only; permissions and a `video` group are a later decision.
+No image includes `slopgfx` except the dedicated framebuffer test image.
+
+## Image
+
+`make gfx-initramfs` builds an initramfs with the journal, a oneshot that loads the
+booting kernel's `bochs.ko` (D-071), a serial root shell and `slopgfx`.
+`make run-gfx` boots it; `make run-test-gfx` boots it headlessly with QMP, checks
+`/dev/fb0` and `/dev/dri/card0`, runs `slopgfx info`, paints the screen red for
+three seconds, captures a PPM screenshot and verifies the pixels, loads the centered
+`/etc/slop/test.ppm` fixture, draws a centered, scaled green text line and verifies
+its glyph pixels, then powers off.
+
+## Text and font
+
+The font is a 5x7 bitmap design drawn for Slopinux (D-128). Capitals occupy six rows,
+every lowercase letter (`g p q y` included) uses a five-row x-height with a baseline
+on row 5 and one-row descenders on row 6, and the zero is slashed. Each glyph is
+stored as seven bytes in a 6x8 cell (one blank column and one blank row); there is no
+font file, no third-party glyph table and no Unicode support.
+
+The host tests check the table (95 printable glyphs, only five columns per row, ink in
+every non-space glyph, `?` fallback), the metrics for empty, multi-line and scaled
+text, exact pixels for `I`, clipping at both edges, `?` fallback rendering and
+saturation with huge scales. Text dimensions saturate at the largest unsigned int
+instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
+
+## Limits and next work
+
+- One full-screen framebuffer, no double buffering, no vsync, no DRM dumb buffers.
+- Fills, rectangles, lines, P6 PPM images, RGB blits and 5x7 text; no image scaling,
+  alpha, BMP or PNG yet. Text supports only printable ASCII, is centered and does not
+  wrap; a framebuffer terminal is later.
+- A process killed by SIGKILL while `KD_GRAPHICS` is active can leave the VT in
+  graphics mode until a VT switch or `KD_TEXT`; SIGINT/SIGTERM restore `KD_TEXT` first.
+- BMP/PNG, a key-driven viewer and a framebuffer terminal are later.
+
+## Tests
+
+- `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
+  lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
+  `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
+  builds (80 checks).
+- `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
+  1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
+  scaled green text screenshot with checked glyph pixels, `mode text` after each hold,
+  a SIGINTed background hold that restores text, and a clean poweroff (38 checks).
+- `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
+  wrappers, including the QEMU run.

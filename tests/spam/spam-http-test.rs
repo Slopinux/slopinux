@@ -4,8 +4,9 @@
 //!
 //! Usage: spam-http-test [--concurrency N] [--connect MS] [--idle MS] [--total MS]
 //!        [--hosts FILE] [--resolv FILE] [--dns-port N] [--write-only] [--ca FILE]
-//!        [--stop-after-failure] [--job-limit MS]
-//!        --job FILE SPEC RESUME(0|1) COUNT URL... [--copies N] [--dup-of K] [--job ...]
+//!        [--stop-after-failure] [--job-limit MS] [--repo-batch]
+//!        --job FILE SPEC RESUME(0|1) COUNT URL... [--copies N] [--dup-of K] [--limit MS|none]
+//!        [--job ...]
 //!
 //! `--ca FILE` (Stage 8 #13 part 5, D-119): the PEM trust anchors for `https://`
 //! (sloptls `TrustAnchors::from_pem`); without it `Options::anchors` is `None`.
@@ -14,7 +15,17 @@
 //! opened read-write (`--write-only`: write-only). `--copies N` makes the preceding
 //! job appear N times in total, sharing its sink (for the argument bounds).
 //! `--dup-of K` gives the preceding job a duplicate of job K's descriptor (its FILE is
-//! then ignored), for the shared-output-file check.
+//! then ignored), for the shared-output-file check. `--limit` gives the preceding
+//! job its own overall limit instead of `--job-limit` (`none`: no overall limit).
+//!
+//! `--repo-batch` downloads the jobs with `spam::repo_http::download_all` instead,
+//! as SPAM downloads a batch of archives: the given limits become that module's
+//! per-attempt limits and it chooses each file's overall limit. Only
+//! `--concurrency`, `--connect`, `--idle`, `--total` and each job's SPEC and URLs
+//! are used: the FILEs and RESUME (it downloads into in-memory files) and
+//! `--hosts`, `--resolv`, `--dns-port`, `--write-only`, `--stop-after-failure`,
+//! `--job-limit`, `--copies` and `--dup-of` are ignored (that module always uses
+//! the system resolver files, stops after a failure and sets the limits itself).
 //!
 //! Prints one line per event and per result, then `fds BEFORE AFTER PEAK` (entries in
 //! /proc/self/fd before the sinks are opened, after they are closed, and the most
@@ -22,7 +33,9 @@
 //!   event attempt JOB MIRROR URL | event redirect JOB URL
 //!   event progress JOB DONE TOTAL|- | event failed JOB MIRROR ERROR
 //!   event message JOB MIRROR TEXT (the error as a user sees it, after each failure)
+//!   event finished JOB MS (milliseconds since the run started)
 //!   result JOB ok SIZE MIRROR URL | result JOB fail MIRROR:ERROR,...
+//!   (`--repo-batch`: result JOB ok SIZE MIRROR | result JOB fail DESCRIPTION)
 //! ERROR is the error code with a detail for statuses, protocol and TLS errors
 //! (`tls-certificate:KIND`, `tls:FAILURE`, for example `tls:PeerAlert(70)`).
 //! Exit status 0 when the run completed (whatever the results), 2 for usage errors.
@@ -40,6 +53,7 @@ use alloc::vec::Vec;
 
 use sloplibc::{errln, ffi, outln};
 use spam::download::{self, Content, Event, Job, Options};
+use spam::repo_http::Request;
 use spam::http::{Error, Limits};
 use spam::url::Url;
 use sloptls::{TlsError, TrustAnchors};
@@ -140,6 +154,8 @@ struct Spec {
     urls: Vec<Url>,
     copies: usize,
     dup_of: Option<usize>,
+    /// `--limit`: `Some(None)` for `none`; `None`: `--job-limit` applies.
+    limit: Option<Option<u64>>,
 }
 
 /// `F_DUPFD_CLOEXEC` (fcntl.h).
@@ -161,7 +177,16 @@ fn parse_content(text: &str) -> Option<Content> {
     Some(Content::Known { size: size.parse().ok()?, sha256 })
 }
 
-fn parse_args(mut args: sloplibc::args::Args) -> Result<(Options, Vec<Spec>, bool), String> {
+struct Parsed {
+    options: Options,
+    specs: Vec<Spec>,
+    write_only: bool,
+    repo_batch: bool,
+    /// `--job-limit`, for every job.
+    job_limit: Option<u64>,
+}
+
+fn parse_args(mut args: sloplibc::args::Args) -> Result<Parsed, String> {
     let _ = args.next();
     let mut options =
         Options {
@@ -171,11 +196,12 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<(Options, Vec<Spec>, boo
             resolv: None,
             dns_port: 0,
             stop_after_failure: false,
-            job_limit_ms: None,
             anchors: None,
         };
+    let mut job_limit = None;
     let mut specs: Vec<Spec> = Vec::new();
     let mut write_only = false;
+    let mut repo_batch = false;
     while let Some(arg) = args.next() {
         let bad = || format!("bad value for {}", String::from_utf8_lossy(arg));
         match arg {
@@ -206,11 +232,17 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<(Options, Vec<Spec>, boo
                 }
                 options.anchors = Some(Rc::new(anchors));
             }
+            b"--repo-batch" => repo_batch = true,
             b"--stop-after-failure" => options.stop_after_failure = true,
-            b"--job-limit" => options.job_limit_ms = Some(number(args.next()).ok_or_else(bad)?),
+            b"--job-limit" => job_limit = Some(number(args.next()).ok_or_else(bad)?),
             b"--copies" => {
                 let n = number(args.next()).ok_or_else(bad)? as usize;
                 specs.last_mut().ok_or_else(bad)?.copies = n;
+            }
+            b"--limit" => {
+                let value = args.next();
+                let limit = if value == Some(b"none".as_slice()) { None } else { Some(number(value).ok_or_else(bad)?) };
+                specs.last_mut().ok_or_else(bad)?.limit = Some(limit);
             }
             b"--dup-of" => {
                 let k = number(args.next()).ok_or_else(bad)? as usize;
@@ -226,16 +258,54 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<(Options, Vec<Spec>, boo
                     let url = text(args.next()).ok_or_else(bad)?;
                     urls.push(Url::parse(url).map_err(|e| format!("{}: {}", url, e))?);
                 }
-                specs.push(Spec { path, content, resume, urls, copies: 1, dup_of: None });
+                specs.push(Spec { path, content, resume, urls, copies: 1, dup_of: None, limit: None });
             }
             _ => return Err(bad()),
         }
     }
-    Ok((options, specs, write_only))
+    Ok(Parsed { options, specs, write_only, repo_batch, job_limit })
+}
+
+/// Prints one event; `started` is the run's start on the monotonic clock.
+fn report(event: Event<'_>, started: u64) {
+    let _ = match event {
+        Event::Attempt { job, mirror, url } => outln!("event attempt {} {} {}", job, mirror, url),
+        Event::Redirect { job, url } => outln!("event redirect {} {}", job, url),
+        Event::Progress { job, done, total } => match total {
+            Some(total) => outln!("event progress {} {} {}", job, done, total),
+            None => outln!("event progress {} {} -", job, done),
+        },
+        Event::MirrorFailed { job, mirror, error } => outln!("event failed {} {} {}", job, mirror, describe(error))
+            .and_then(|_| outln!("event message {} {} {}", job, mirror, error)),
+        Event::Finished { job } => {
+            let at = spam::net::now_ms().unwrap_or(0).saturating_sub(started);
+            outln!("event finished {} {}", job, at)
+        }
+    };
+}
+
+/// `--repo-batch`: the jobs through `repo_http::download_all`.
+fn repo_batch(options: &Options, specs: &[Spec], observer: &mut dyn FnMut(Event<'_>)) {
+    spam::repo_http::set_limits(options.limits);
+    let requests: Vec<Request> =
+        specs.iter().map(|s| Request { urls: s.urls.clone(), content: s.content }).collect();
+    match spam::repo_http::download_all(&requests, options.concurrency, observer) {
+        Ok(results) => {
+            for (i, result) in results.iter().enumerate() {
+                let _ = match result {
+                    Ok(got) => outln!("result {} ok {} {}", i, got.bytes.len(), got.server),
+                    Err((_, why)) => outln!("result {} fail {}", i, why),
+                };
+            }
+        }
+        Err(error) => {
+            let _ = outln!("run error {:?}", error);
+        }
+    }
 }
 
 fn main_http(args: sloplibc::args::Args) -> i32 {
-    let (options, specs, write_only) = match parse_args(args) {
+    let Parsed { options, specs, write_only, repo_batch: batch, job_limit } = match parse_args(args) {
         Ok(parsed) => parsed,
         Err(message) => {
             let _ = errln!("spam-http-test: {}", message);
@@ -243,8 +313,22 @@ fn main_http(args: sloplibc::args::Args) -> i32 {
         }
     };
     let before = count_fds();
+    let started = spam::net::now_ms().unwrap_or(0);
     let mut jobs = Vec::new();
     let mut sinks = Vec::new();
+    let mut peak = 0;
+    let mut observer = |event: Event<'_>| {
+        // Sample the open descriptors while transfers hold their sockets.
+        if matches!(event, Event::Progress { .. } | Event::Attempt { .. }) {
+            peak = peak.max(count_fds().unwrap_or(0));
+        }
+        report(event, started);
+    };
+    if batch {
+        repo_batch(&options, &specs, &mut observer);
+        let _ = outln!("fds {} {} {}", before.unwrap_or(usize::MAX), count_fds().unwrap_or(0), peak);
+        return 0;
+    }
     let access = if write_only { ffi::O_WRONLY } else { ffi::O_RDWR };
     for spec in specs {
         let Ok(path) = CString::new(spec.path) else { return 2 };
@@ -262,27 +346,11 @@ fn main_http(args: sloplibc::args::Args) -> i32 {
         }
         sinks.push(fd);
         for _ in 0..spec.copies.max(1) {
-            jobs.push(Job { urls: spec.urls.clone(), sink: fd, content: spec.content, resume: spec.resume });
+            let urls = spec.urls.clone();
+            let limit_ms = spec.limit.unwrap_or(job_limit);
+            jobs.push(Job { urls, sink: fd, content: spec.content, resume: spec.resume, limit_ms });
         }
     }
-    let mut peak = 0;
-    let mut observer = |event: Event<'_>| {
-        // Sample the open descriptors while transfers hold their sockets.
-        if matches!(event, Event::Progress { .. } | Event::Attempt { .. }) {
-            peak = peak.max(count_fds().unwrap_or(0));
-        }
-        let _ = match event {
-            Event::Attempt { job, mirror, url } => outln!("event attempt {} {} {}", job, mirror, url),
-            Event::Redirect { job, url } => outln!("event redirect {} {}", job, url),
-            Event::Progress { job, done, total } => match total {
-                Some(total) => outln!("event progress {} {} {}", job, done, total),
-                None => outln!("event progress {} {} -", job, done),
-            },
-            Event::MirrorFailed { job, mirror, error } => outln!("event failed {} {} {}", job, mirror, describe(error))
-                .and_then(|_| outln!("event message {} {} {}", job, mirror, error)),
-            Event::Finished { job } => outln!("event finished {}", job),
-        };
-    };
     let outcome = download::run(&jobs, &options, &mut observer);
     for &sink in &sinks {
         // SAFETY: each sink was opened above and is closed once.

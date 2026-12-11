@@ -88,6 +88,9 @@ pub struct Resolver {
     hosts: Option<CString>,
     resolv: Option<CString>,
     port: u16,
+    /// No lookup waits past this time on the monotonic clock (`now_ms`); see
+    /// [`Resolver::cap_at`].
+    cap: Option<u64>,
 }
 
 impl Resolver {
@@ -97,13 +100,29 @@ impl Resolver {
     pub fn new(hosts: Option<CString>, resolv: Option<CString>, port: u16) -> Resolver {
         // SAFETY: an all-zero byte array is a valid `SlopResolveBuffer`.
         let buffer = unsafe { Box::<SlopResolveBuffer>::new_zeroed().assume_init() };
-        Resolver { buffer, hosts, resolv, port }
+        Resolver { buffer, hosts, resolv, port, cap: None }
+    }
+
+    /// Cuts every later lookup short at `deadline` (`None`: no cap): the download
+    /// scheduler sets it to the earliest overall limit of the running downloads,
+    /// so that no file runs over its limit while a lookup blocks them all
+    /// (owners' answer 192.b, D-118). A lookup cut this way fails as unanswered;
+    /// numeric addresses and hosts-file names are found at once regardless.
+    pub fn cap_at(&mut self, deadline: Option<u64>) {
+        self.cap = deadline;
     }
 
     /// Up to [`MAX_ADDRESSES`] addresses of `host` (IPv4 before IPv6 from DNS), in
-    /// at most `timeout_ms` (above 0).
+    /// at most `timeout_ms` (above 0) and never past the cap ([`Resolver::cap_at`]).
     pub fn resolve(&mut self, host: &str, timeout_ms: i32) -> Result<Vec<SlopAddr>, ResolveFailure> {
         let local = |errno| ResolveFailure { status: c::SLOP_RESOLVE_LOCAL_ERROR, errno };
+        let timeout_ms = match self.cap {
+            Some(cap) => {
+                let left = cap.saturating_sub(now_ms().map_err(local)?);
+                timeout_ms.min(i32::try_from(left).unwrap_or(i32::MAX))
+            }
+            None => timeout_ms,
+        };
         let name = CString::new(host).map_err(|_| local(c::EINVAL))?;
         let config = SlopResolveConfig {
             hosts_path: self.hosts.as_ref().map_or(core::ptr::null(), |p| p.as_ptr()),

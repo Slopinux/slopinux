@@ -15,7 +15,12 @@
 //! caller's job.
 //!
 //! Name resolution (`slop_resolve`) blocks the loop while it runs, bounded by the
-//! connect limit; numeric addresses and /etc/hosts names do not wait.
+//! connect limit, the looking job's own deadline and the earliest deadline of
+//! every job still running (owners' answer 192.b, 2026-12-11: no lookup holds
+//! another file past its limit); numeric addresses and /etc/hosts names do not
+//! wait. Hashing a finished file also blocks the loop; the other jobs'
+//! deadlines are then enforced only afterwards (owners' answer 191.a: hashing
+//! is not counted, D-118).
 //!
 //! `https://` URLs (Stage 8 #13 part 5, D-119) need [`Options::anchors`]: without
 //! them a job with an `https://` mirror is refused before anything is downloaded, and
@@ -97,6 +102,11 @@ pub struct Job {
     /// otherwise the sink is truncated first. A sink longer than the size bound is
     /// truncated either way.
     pub resume: bool,
+    /// One deadline for this job across all its mirrors, attempts and redirects,
+    /// in milliseconds from its first attempt (owners' answer, D-118); the
+    /// per-attempt limits still apply. `None`: no such deadline. Each job has its
+    /// own, so the caller can size it to the job's mirrors (PR #129 review).
+    pub limit_ms: Option<u64>,
 }
 
 /// Settings for one [`run`].
@@ -117,10 +127,6 @@ pub struct Options {
     /// After the first failed job start no further job (D-118, review of PR #129):
     /// the running ones finish, the queued ones fail with no attempt.
     pub stop_after_failure: bool,
-    /// One deadline per job across all its mirrors, attempts and redirects, in
-    /// milliseconds from its first attempt (owners' answer, D-118); the
-    /// per-attempt limits still apply. `None`: no such deadline.
-    pub job_limit_ms: Option<u64>,
 }
 
 /// What [`run`] reports while it works. `job` is an index into the jobs.
@@ -287,8 +293,7 @@ struct Runner<'a, 'o> {
     observer: &'o mut dyn FnMut(Event<'_>),
     /// A job has failed (acted on only with `Options::stop_after_failure`).
     failed: bool,
-    /// `Options::job_limit_ms`, and each job's deadline once it has started.
-    job_limit_ms: Option<u64>,
+    /// Each job's deadline (`Job::limit_ms`) once it has started.
     job_deadlines: Vec<Option<u64>>,
 }
 
@@ -309,10 +314,11 @@ impl Runner<'_, '_> {
     ) -> Option<Active> {
         let spec = &self.jobs[job];
         if self.job_deadlines[job].is_none() {
-            if let (Some(limit), Ok(now)) = (self.job_limit_ms, net::now_ms()) {
+            if let (Some(limit), Ok(now)) = (spec.limit_ms, net::now_ms()) {
                 self.job_deadlines[job] = Some(now.saturating_add(limit));
             }
         }
+        self.cap_lookups();
         while let Some(url) = spec.urls.get(mirror) {
             if self.job_deadlines[job].is_some_and(|d| net::now_ms().is_ok_and(|now| now >= d)) {
                 attempts.push((mirror, Error::JobTimeout));
@@ -339,6 +345,7 @@ impl Runner<'_, '_> {
                     max_size: spec.content.max_size(),
                     expect: spec.content.sha256(),
                     anchors: self.anchors.clone(),
+                    deadline: self.job_deadlines[job],
                 };
                 Transfer::start(fetch, self.limits, &mut self.resolver, now)
             });
@@ -360,9 +367,18 @@ impl Runner<'_, '_> {
         None
     }
 
-    /// The earlier of an attempt's own deadline and its job's.
-    fn deadline(&self, a: &Active) -> u64 {
-        self.job_deadlines[a.job].map_or(a.transfer.deadline(), |d| d.min(a.transfer.deadline()))
+    /// Cuts lookups short at the earliest overall limit of the running jobs
+    /// (started, not finished), the starting one included (owners' answer 192.b,
+    /// D-118): a lookup blocks every download, so none may run over because of it.
+    fn cap_lookups(&mut self) {
+        let earliest = self
+            .job_deadlines
+            .iter()
+            .zip(&self.results)
+            .filter(|(_, result)| result.is_none())
+            .filter_map(|(deadline, _)| *deadline)
+            .min();
+        self.resolver.cap_at(earliest);
     }
 
     fn finish(&mut self, job: usize, outcome: Outcome) {
@@ -452,7 +468,6 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
         results: (0..jobs.len()).map(|_| None).collect(),
         observer,
         failed: false,
-        job_limit_ms: options.job_limit_ms,
         job_deadlines: vec![None; jobs.len()],
     };
     let mut buffer = vec![0u8; RECV_BUFFER];
@@ -481,7 +496,7 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
         let mut fds: Vec<Pollfd> = Vec::with_capacity(active.len());
         let mut wait = MAX_POLL_MS;
         for a in &active {
-            wait = wait.min(runner.deadline(a).saturating_sub(now));
+            wait = wait.min(a.transfer.deadline().saturating_sub(now));
             let (fd, events) = a.transfer.interest().unwrap_or((-1, 0));
             fds.push(Pollfd { fd, events, revents: 0 });
         }
@@ -502,13 +517,24 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
             // A step of an earlier transfer may have blocked (a lookup, hashing a
             // finished file), so the clock is read for each one.
             let now = net::now_ms().map_err(Error::Local)?;
-            // Ready descriptors first, so data that arrived in time is not lost to a
-            // deadline that passed while the loop was busy.
+            // Past the job's deadline a ready socket is read once more, and the
+            // job ends unless that read finished the file (D-118, PR #129
+            // reviews): bytes that were waiting while another job's step blocked
+            // the loop are still taken, and a socket that is always readable
+            // cannot keep the job alive. Ready descriptors come before an
+            // attempt's own limits, so data that arrived in time is not lost to a
+            // limit that passed while the loop was busy.
+            let expired = runner.job_deadlines[a.job].is_some_and(|d| now >= d);
             let step = if a.revents != 0 {
                 let revents = a.revents;
                 a.revents = 0;
-                a.transfer.on_ready(revents, now, &mut buffer, &mut runner.resolver)
-            } else if runner.job_deadlines[a.job].is_some_and(|d| now >= d) {
+                runner.cap_lookups();
+                let step = a.transfer.on_ready(revents, now, &mut buffer, &mut runner.resolver);
+                match step {
+                    Ok(progress) if expired && !progress.complete => Err(Error::JobTimeout),
+                    other => other,
+                }
+            } else if expired {
                 Err(Error::JobTimeout)
             } else if now >= a.transfer.deadline() {
                 a.transfer.on_timer(now)
