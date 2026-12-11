@@ -766,11 +766,11 @@ fn release_header(release: &Release, role: Role) -> Option<crate::repo_metadata:
     release.files.get(&role).and_then(|bytes| publish::header_of(role, bytes))
 }
 
-/// When the release's last document was signed: no document of it or of the
-/// base it keeps was issued later. Every command that started its commit read
-/// it with the clients' code at a later time and found nothing expired, so at
-/// this time nothing of it had expired either.
-fn signed_by(release: &Release, base: Option<&Base>) -> u64 {
+/// When the newest document of the release or of its base was created: the
+/// largest `issued` among them (signatures added later do not change it). The
+/// command that started the commit read the release with the clients' code at a
+/// later time and found nothing expired, so at this time nothing had expired.
+fn newest_issued(release: &Release, base: Option<&Base>) -> u64 {
     let mut times: Vec<u64> = ORDER.iter().filter_map(|r| release_header(release, *r)).map(|h| h.issued).collect();
     if let Some(b) = base {
         times.extend([b.root.doc.header.issued, b.timestamp.doc.header.issued, b.snapshot.doc.header.issued, b.targets.doc.header.issued]);
@@ -832,8 +832,9 @@ fn renewal(release: &Release, base: Option<&Base>, path: &str, anchor: &str, now
 /// applies recovery and every rollback rule from the base's floors) and (2) by a
 /// fresh client added with the publisher's fingerprint. Both must accept it and
 /// get usable, unexpired targets. Whatever the pending area held, nothing reaches
-/// clients unless readers accept it; a refusal changes nothing. Returns the
-/// readers' refusal, if any.
+/// clients unless readers accept it. Returns the readers' refusal, if any; the
+/// caller changes nothing after one, except for a published release that only
+/// expired (`finish`), whose signed files are put in place as they are.
 fn refused_by_readers(repo: &Opened, base: Option<&Base>, release: &Release, anchor: &[u8; 32], now: u64) -> Result<Option<MetaError>> {
     let mut inner = repo.transport()?;
     Ok(read_as_clients(&mut inner, base, release, anchor, now).err())
@@ -944,15 +945,23 @@ fn finish(
             // publication has started is not given up when it expires, since
             // clients may already need its signed files (a lost-key rotation's
             // repository.json needs its root). If expiry is the only reason the
-            // readers refuse it (they accept it at the time it was signed), its
-            // files are put in place as they are and the publisher is told to
-            // renew. An untouched release is still given up (owners' answer 13).
+            // readers refuse it (they accept it at the time its newest document
+            // was created), its files are put in place as they are and the
+            // publisher is told to renew. An untouched release is still given up
+            // (owners' answer 13).
             let published = matches!(e, MetaError::Expired(_)) && !new && repo.published(&release, base)?;
             if !published {
                 let leftovers = if new { Vec::new() } else { repo.written(&release, base)? };
                 return Err(reader_refusal(e, &release, base, &repo.path, &leftovers));
             }
-            if let Some(other) = refused_by_readers(repo, base, &release, anchor, signed_by(&release, base))? {
+            // Defence in depth: no test reaches this refusal. A published release
+            // was complete and passed `check_pending` and, when its commit started,
+            // the readers at a later time; whoever wrote repository.json without
+            // that (someone who can write the directory copying pending files)
+            // can only copy a complete release the holders signed, and no such
+            // release is known that the readers refuse for a reason other than
+            // the time. Should one exist, it is refused here, not put in place.
+            if let Some(other) = refused_by_readers(repo, base, &release, anchor, newest_issued(&release, base))? {
                 return Err(reader_refusal(other, &release, base, &repo.path, &[]));
             }
             renew = Some(hex(anchor));
