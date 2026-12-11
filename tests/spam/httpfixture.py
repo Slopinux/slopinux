@@ -157,6 +157,12 @@ class Fixture:
             for b in body(arg):
                 send(bytes([b]))
                 time.sleep(0.2)
+        elif kind == "trickle":
+            # Like drip, one byte every 0.05 s: far inside a short idle limit.
+            send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % arg)
+            for b in body(arg):
+                send(bytes([b]))
+                time.sleep(0.05)
         elif kind == "redirect":
             if arg == 0:
                 total = int(parts[2])
