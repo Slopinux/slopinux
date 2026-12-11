@@ -1446,7 +1446,8 @@ fn select_targets(rng: &mut Rng, base: &Target) -> Result<Targets, String> {
     }
 }
 
-/// The owner's selection rules (D-091), written from their text.
+/// The owner's selection rules (D-091), written from their text, with D-130's
+/// removal records (the agent's choice, awaiting the owners).
 fn oracle_select<'a>(sources: &[repository::Source<'a>], name: &str, arch: &str) -> repository::Selection<'a> {
     use repository::{Selection, Source};
     let usable = |t: &Target| t.name == name && t.architecture.iter().any(|a| a == arch || a == "any");
@@ -1462,6 +1463,12 @@ fn oracle_select<'a>(sources: &[repository::Source<'a>], name: &str, arch: &str)
                 }
                 if recipe(t) {
                     return Selection::Unsupported(i);
+                }
+                // D-130 (review finding P2-2): a removal record of the name, on any
+                // architecture, keeps the name in this repository.
+                let gone: Vec<_> = t.removed.iter().filter(|r| r.name == name).collect();
+                if !gone.is_empty() {
+                    return Selection::Removed(i, gone);
                 }
             }
             Source::Unavailable { reason, last } => match last {

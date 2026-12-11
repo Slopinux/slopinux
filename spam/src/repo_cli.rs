@@ -588,6 +588,7 @@ pub fn search(target: &Target, query: &str) -> Result<Answer> {
     let mut results = Vec::new();
     let mut lines = Vec::new();
     let mut skipped = Vec::new();
+    let mut removed = Vec::new();
     for (i, entry) in loaded.entries.iter().enumerate() {
         let Some(targets) = loaded.verified(i) else {
             let reason = loaded.reason(i).unwrap_or(MetaError::NoMetadata);
@@ -608,6 +609,17 @@ pub fn search(target: &Target, query: &str) -> Result<Answer> {
             if t.usable_on(repos::ARCHITECTURE) && (matches(&t.name, &needle) || matches(&t.description, &needle)) {
                 names.entry(t.name.as_str()).or_default();
             }
+        }
+        // D-130 (review finding P2-2): removal records whose name matches, with
+        // their reasons (records carry no description).
+        for r in targets.removed.iter().filter(|r| matches(&r.name, &needle)) {
+            removed.push(database::object(&[
+                ("name", text(&r.name)),
+                ("version", text(&r.version)),
+                ("repository", text(&entry.name)),
+                ("reason", text(&r.reason)),
+            ]));
+            lines.push(format!("removed: {} {} from repository {}: {}", r.name, r.version, entry.name, r.reason));
         }
         for name in names.keys() {
             let offers = targets.versions_for(name, repos::ARCHITECTURE);
@@ -631,7 +643,11 @@ pub fn search(target: &Target, query: &str) -> Result<Answer> {
         lines.push(format!("no package matches {}", query));
     }
     Ok((
-        database::object(&[("results", Json::Array(results)), ("skipped", Json::Array(skipped))]),
+        database::object(&[
+            ("results", Json::Array(results)),
+            ("skipped", Json::Array(skipped)),
+            ("removed", Json::Array(removed)),
+        ]),
         lines.join("\n"),
     ))
 }
@@ -651,9 +667,7 @@ fn newest<'a>(offers: &[&'a Offer]) -> Option<&'a Offer> {
 pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
     let (_repos, loaded) = snapshot(target, fs::now()?)?;
     let sources = loaded.sources();
-    // D-130: removed versions of the name are named with their reasons.
-    let gone = removals_of(&loaded, &spec.name);
-    let not_found = || {
+    let not_found = |gone: &[String]| {
         let removed = if gone.is_empty() { String::new() } else { format!("; {}", gone.join("; ")) };
         Error::Missing(format!(
             "{} (not installed, and no configured repository has a matching version{})",
@@ -663,12 +677,20 @@ pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
     };
     let (i, offers) = match repository::select(&sources, &spec.name, repos::ARCHITECTURE) {
         Selection::Found(i, offers) => (i, offers),
-        Selection::Absent => return Err(not_found()),
+        Selection::Absent => return Err(not_found(&[])),
         Selection::Unavailable(i, reason) => {
             return Err(repos::blocked(&loaded.entries[i], reason, &spec.name))
         }
         Selection::Unsupported(i) => return Err(repos::unsupported(&loaded.entries[i], &spec.name)),
+        // D-130 (review finding P2-2): the first repository that has the name
+        // removed it entirely; no later repository supplies it.
+        Selection::Removed(i, records) => {
+            return Err(repos::removed(&loaded.entries[i], &spec.name, &repos::removal_list(&records)))
+        }
     };
+    // D-130: removed versions of the name, with their reasons, from the
+    // repository that holds the name only (review finding P3-9).
+    let gone = removals_in(&loaded, i, &spec.name);
     let parsed: Vec<Version> = offers
         .iter()
         .map(|t| Version::parse(&t.version).map_err(|_| Error::Invalid("entry version")))
@@ -677,7 +699,7 @@ pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
         Some(v) => versions::select(&parsed, v),
         None => versions::newest(&parsed, 0..parsed.len()),
     }
-    .ok_or_else(not_found)?;
+    .ok_or_else(|| not_found(&gone))?;
     let t = offers[pick];
     let entry = &loaded.entries[i];
     let strings = |items: &[String]| Json::Array(items.iter().map(|s| text(s)).collect());
@@ -883,16 +905,14 @@ pub fn annotate(target: &Target, (mut value, mut human): Answer) -> Result<Answe
 }
 
 /// The removal records of `name` in every usable repository, for messages.
-fn removals_of(loaded: &Loaded, name: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for (i, entry) in loaded.entries.iter().enumerate() {
-        if let Some(t) = loaded.verified(i) {
-            for r in t.removed_of(name) {
-                out.push(format!("{} {} was removed from repository {}: {}", r.name, r.version, entry.name, r.reason));
-            }
-        }
-    }
-    out
+fn removals_in(loaded: &Loaded, i: usize, name: &str) -> Vec<String> {
+    let (Some(entry), Some(t)) = (loaded.entries.get(i), loaded.verified(i)) else {
+        return Vec::new();
+    };
+    t.removed_of(name)
+        .into_iter()
+        .map(|r| format!("{} {} was removed from repository {}: {}", r.name, r.version, entry.name, r.reason))
+        .collect()
 }
 
 /// `spam check` for the scope's repositories and cache: every configured

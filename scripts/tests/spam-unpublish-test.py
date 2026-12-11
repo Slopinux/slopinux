@@ -104,7 +104,8 @@ def basics(p, directory, digest, archives):
     assert info["removal"] == {"repository": "main", "reason": "broken build \u202e"}, info
     assert p.cval(state, "info", "libgreet")["removal"] is None
     error = p.cerr(state, "info", "app@2.0.0")
-    assert error["code"] == "not-found" and "app 1.0.0 was removed from repository main" in error["message"], error
+    assert error["code"] == "not-found" and "repository main removed every version of it" in error["message"] and \
+        "1.0.0 (broken build \u202e)" in error["message"], error
     # Never published again (owners' answer 154.a), also as a rebuilt twin.
     for archive in (archives["app1"], p.archive("app", "1.0.0+rebuild", path="bin/app1b"),
                     p.archive("app", "1.0.0", path="bin/app1c", architecture="aarch64")):

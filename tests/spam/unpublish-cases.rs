@@ -714,6 +714,7 @@ fn selection(c: &mut Checks) {
     let removed_all = doc(Vec::new(), vec![Removed::of(&foo1, "malware found")]);
     let picked = select(&[Source::Verified(&removed_all), Source::Verified(&beta)], "foo", "x86_64");
     c.check(!matches!(picked, Selection::Found(1, _) | Selection::Absent), "selection: a name the first repository removed entirely is not taken from a later one");
+    c.check(matches!(&picked, Selection::Removed(0, r) if r.len() == 1 && r[0].reason == "malware found"), "selection: the first repository's removal records are the answer");
     let arm = entry("foo", "1.0.0", &["aarch64"], &[], &[]);
     let removed_arm = doc(Vec::new(), vec![Removed::of(&arm, "arm build broken")]);
     let picked = select(&[Source::Verified(&removed_arm), Source::Verified(&beta)], "foo", "x86_64");
