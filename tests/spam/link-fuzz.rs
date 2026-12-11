@@ -4,7 +4,8 @@
 //! reference: D-096's resolution as written before its cost was bounded, over
 //! joined path strings (links expanded before `..`; at most 40 links and 8,192
 //! steps per link, 128 levels and 4,096 bytes). Generated trees mix chains around
-//! the 40-link bound, long `x/../` walks around the step bound, cycles, escapes,
+//! the 40-link bound, long `./` walks around the step bound, a target that follows
+//! one link up to 44 times in a row, cycles, escapes,
 //! files used as directories, missing components, over-long resolutions and
 //! malformed targets. Both must agree on refusal and on the first dangling link.
 use super::Rng;
@@ -145,15 +146,21 @@ fn generate(rng: &mut Rng) -> BTreeMap<String, Node> {
     }
     if rng.chance(15) {
         // A chain around the 40-link bound, ending in a cycle, an escape, a
-        // missing name or a directory; or five links walking `x/../` around the
-        // 8,192-step bound.
+        // missing name or a directory; or five links stepping through `.` around
+        // the 8,192-step bound (5 x 1,629 to 5 x 1,648 steps; a target stays
+        // within 4,095 bytes).
         let walk = rng.chance(40);
         let n = if walk { 5 } else { 35 + rng.below(10) };
-        let pad = if walk { "x/../".repeat(810 + rng.below(20)) } else { String::new() };
+        let pad = if walk { "./".repeat(1628 + rng.below(20)) } else { String::new() };
         for i in 0..n {
             let next = if i + 1 < n { format!("c{:02}", i + 1) } else { rng.pick(&["c00", "..", "m", "a", "c00/x"]).to_string() };
             tree.insert(format!("c{:02}", i), Node::Link(format!("{}{}", pad, next)));
         }
+    }
+    if rng.chance(10) {
+        // One target that follows a link 38 to 44 times in a row, not nested.
+        tree.insert(String::from("s"), Node::Link(String::from(".")));
+        tree.insert(String::from("r"), Node::Link("s/".repeat(38 + rng.below(7)) + "f"));
     }
     for _ in 0..rng.below(10) {
         let parent = rng.pick(&dirs).clone();
