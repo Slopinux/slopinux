@@ -1741,7 +1741,8 @@ decision file; the rules and the index of all decisions are in
   date must be in the future (11); each version is the previous plus one (12);
   giving up a half-signed release only by deleting `pending` by hand (13). Changed:
   **removing a package from a repository gets a command** (4): decided, its meaning
-  still to be decided by the owners, not built in this PR; **replacing a role's key
+  still to be decided by the owners, not built in this PR (the owners answered its
+  meaning on 2026-12-11, questions 152–161: D-130, `spam repo unpublish`); **replacing a role's key
   when the old key is lost is allowed when the root keys sign the change, as in
   TUF; clients that update follow the new root** (8): built in review round 2.
   Each kept answer is pinned by a named test (STATUS.md, TESTING.md).
@@ -1864,3 +1865,125 @@ decision file; the rules and the index of all decisions are in
      hand as the message says (implemented, recommended: consistent with answer 13,
      giving up stays manual); the alternative is that SPAM removes them itself,
      which would be a give-up command the owners have not asked for.
+
+---
+
+## D-130 — Removing a package from a repository: `spam repo unpublish` and `spam repo clean`
+
+- **Date:** 2026-12-11. **Status:** the owners answered questions 152–161 on
+  2026-12-11 (relayed by the project member who forwards the owners' decisions,
+  2026-12-11); implemented on `stage8-9d-repo-unpublish`, stacked on
+  `stage8-9c-repo-publish` (PR #126, D-116). The agent's choices below are marked
+  "the agent's choice, awaiting the owners". Validation is recorded in STATUS.md.
+- **Problem:** D-116 left the meaning of removing a package from a published
+  repository undecided (its answer 4). A publisher must be able to take a broken or
+  dangerous package out of a repository, clients must learn that it is gone, and
+  the removal must not be undone by a later publish or a stale mirror.
+- **The owners' answers (2026-12-11):**
+  1. (152.c) One version can be removed, or every version of a name at once;
+     removing every version needs an explicit option.
+  2. (153.c) The archive file stays in the repository directory until a separate,
+     explicit cleanup step deletes it.
+  3. (154.a) A removed name and version may never be published again; the
+     repository keeps a signed list of removed versions (a small addition to the
+     metadata format).
+  4. (155.b) `spam check` warns when an installed package is no longer in its
+     repository.
+  5. (156.a) Removing a package that other packages of the same repository depend on
+     is refused unless an explicit option is given.
+  6. (157.a) Keys and signing exactly as for publishing: targets, snapshot and
+     timestamp keys, and the same waiting-for-signatures flow.
+  7. (158.b) Clients warn during `spam update` when an installed package disappears
+     from a repository.
+  8. (159.a) The command is `spam repo unpublish DIR NAME[@VERSION]`.
+  9. (160.a) Several packages in one run, as `spam repo publish` takes several files.
+  10. (161.b) A reason text is stored with the removal and shown to clients by
+      `spam info`.
+- **What was built:**
+  - `spam repo unpublish DIR NAME[@VERSION] … --reason TEXT [--all-versions]
+    [--ignore-dependents] --root-sha256 HEX --expires targets=DATE [--expires
+    snapshot=DATE --expires timestamp=DATE] --signing-key FILE …`. The release is a
+    new targets file (without the removed entries, with one removal record per
+    removed entry), snapshot and timestamp, made, kept pending, resumed with
+    `spam repo sign`, checked and committed by exactly the code `spam repo publish`
+    uses (D-116): the same checkpoints, the same reader check through the clients'
+    code, the same `incomplete`/`pending`/`busy`/`clock`/`expired` codes.
+  - The targets document gains an optional member `removed`: an array of records
+    `{name, version, architecture, sha256, reason}` copied from the removed entry
+    plus the reason. The format number stays 1, following the precedent of answers
+    193.b and 175.b: a document without the member has no removal records, so every
+    existing file reads as before and SPAM writes the member only when there is a
+    record. Readers refuse an empty array, unknown or missing record fields, a reason
+    outside the description rule, records that break the architecture rule among
+    themselves, and a package entry with the name and an equal-precedence version of
+    a record (the record would be contradicted inside one signed document). Records
+    count against the existing entry and string bounds.
+  - `spam repo publish` refuses (`exists`) a package whose name and version
+    (precedence, build metadata aside) has a removal record, naming the reason.
+    Every later release copies the records unchanged; `check_pending` refuses a
+    pending targets file that drops, reorders or edits an earlier record.
+  - `spam repo clean DIR --root-sha256 HEX` (answer 153.c's separate step): after
+    verifying the repository as a client does, deletes `packages/SHA.slpkg` for each
+    removal record whose digest no current package entry and no skipped entry
+    names. It takes no keys and signs nothing; it is refused while a release is
+    pending; anything at that path that is not a regular file is left alone and
+    reported. Checkpoint `archive-removed` after each deletion.
+  - Clients: `spam check` reports an installed package whose repository, configured
+    and readable, no longer offers that name and version for this machine, with the
+    removal reason when a record names it (JSON `unpublished`, also in `warnings`);
+    it is a warning, `check` still passes. `spam update` reports, per repository,
+    installed packages (in any profile) that the old targets offered and the new
+    targets do not (JSON `disappeared`, human `warning:` lines). `spam info` of an
+    installed package adds `removal` (`null` or `{repository, reason}`); of a name
+    that is not installed, it lists the removal records of the chosen repository
+    (`removed`), and its not-found message names removed versions and reasons.
+- **check_pending and removals (D-116's rule that a pending targets file keeps every
+  current entry unchanged):** a pending targets file may now drop current entries
+  only when it appends exactly one removal record per dropped entry, with the same
+  name, version, architecture and digest, keeps the remaining entries in their order
+  and adds no new entry in the same release. The rule is tied to the signed records
+  in the new document itself, so `pending/plan.json` (`PLAN_FORMAT` 1) is unchanged
+  and a pending publish, renewal or rotation is checked exactly as before. A pending
+  file that drops an entry without its record, or both adds and drops, is refused.
+- **The agent's choices, awaiting the owners:**
+  1. Option spellings `--all-versions` (answer 152.c's explicit option) and
+     `--ignore-dependents` (answer 156.a's). A bare `NAME` without
+     `--all-versions` is a usage error; `--all-versions` with only `NAME@VERSION`
+     operands is too.
+  2. `--reason TEXT` is required, one per run, applies to every operand, and follows
+     the description rule (1–4,096 bytes, no control characters). Alternatives: an
+     optional reason, or one reason per operand.
+  3. A record holds name, version, architecture, digest and reason; no date (the
+     targets version and issue date already date it). It lives in the targets
+     document, not in a new role or file.
+  4. `NAME@VERSION` is an exact version compared by precedence and removes every
+     entry of that version on every architecture; no constraints, no per-architecture
+     removal.
+  5. The dependents rule (156.a): a remaining entry depends on the removal when one
+     of its runtime, build or optional requirements is satisfied by a removed entry,
+     by name and version or by a capability it provides, even if a remaining version
+     would satisfy it too (the reading that refuses more); a requirement that does
+     not parse counts by name. The alternative is to refuse only when no remaining
+     entry satisfies the requirement.
+  6. Whether `--ignore-dependents` was given is not stored in the pending release, so
+     `spam repo sign` resuming a pending removal does not re-check dependents.
+  7. A release never adds and removes packages at once.
+  8. Removed archives are deleted only by `spam repo clean`, only for signed removal
+     records, never while a release is pending, without keys.
+  9. Publishing a removed version fails with the existing code `exists`.
+  10. The `check` warning covers only configured repositories that load; an
+      unavailable repository is skipped silently, as `check` does not use the
+      network. `check` still exits 0.
+  11. The `update` warning appears in the update in which the package disappears,
+      not on every later update (`check` keeps reporting it).
+  12. `search` and `install` are unchanged: a removed version is simply absent
+      (`install` says not-found without the reason; `info` gives it).
+- **Open design questions (not decided, nothing built for them):**
+  1. When every version of a name is removed from the first repository that had it,
+     does that repository still "have the name" for D-091 decision 7, or does a
+     later repository's package of that name become eligible?
+  2. Should clients refuse a targets update whose removal list shrinks or changes
+     against the trusted one (a change to client verification; today a client checks
+     each targets document on its own, and the publisher refuses to do so)?
+  3. Should a repository that is unavailable during `check` or `install` block names
+     it has removed?

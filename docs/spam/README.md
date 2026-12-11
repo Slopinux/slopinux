@@ -25,7 +25,7 @@ system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
 (part 2, D-114): `repo add|list|remove|update`, `update`, `search`, `info` and
 `install NAME` from signed repositories in local directories, with a package cache.
 #9 part 3 (D-116) adds the publisher commands `repo create|publish|sign|rotate-key` and
-`spam key generate`. HTTP (#10), recipes (#11) and the rest remain. See
+`spam key generate`; part 4 (D-130) adds `repo unpublish` and `repo clean`. HTTP (#10), recipes (#11) and the rest remain. See
 STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
@@ -742,6 +742,15 @@ errors. Every document has:
   (`TargetKind` / `Selection::Unsupported`), and so the document re-writes whole.
   It is covered by the file's signatures and hash, is never installable and never
   shadows or changes a `package` entry of the same name.
+  **Removal records** (D-130): targets may also have `removed`, the signed list of
+  package entries `spam repo unpublish` removed. It is written only when it has a
+  record (an empty array is refused), so a document without it has none and the
+  format number stays 1. Each record has exactly `name`, `version`, `architecture`,
+  `sha256` (copied from the removed entry, under the entry rules) and `reason`
+  (the description rule: 1–4,096 bytes, no control characters). Records count
+  against the 16,384-entry and string bounds, keep the architecture rule among
+  themselves, and no `package` entry may have a record's name and an
+  equal-precedence version.
 
 Bounds on whole files: root 64 KiB, timestamp and snapshot 16 KiB, targets 8 MiB.
 
@@ -1196,9 +1205,8 @@ public key their signature must verify with.
   equal apart from build metadata are one version, `any` overlaps every
   architecture); an archive listing `any` beside other architectures, or one
   architecture twice, is `invalid`. Disjoint variants of one version publish, in
-  one run or several; nothing is removed yet (the owners decided on
-  2026-12-07 that a remove command will exist; its meaning is still to be decided, so it
-  is not in this release). Snapshot and timestamp are signed in the same run when their
+  one run or several. A name and version that `repo unpublish` removed is never
+  published again (`exists`, naming the reason; answer 154.a, D-130). Snapshot and timestamp are signed in the same run when their
   dates and keys are given (answered 2026-12-07); otherwise the release waits.
 - `repo sign DIR --root-sha256 HEX [--expires ROLE=DATE …] [--signing-key FILE …]`:
   with a pending release (below), adds the given keys' signatures, creates the
@@ -1297,8 +1305,7 @@ release is pending `pending/`. Directories 0755, files 0644.
 
 **Limits:** archives as for packages (128 MiB), 64 archives and 64 signing keys per
 command, 32 keys per role, 8 publisher keys; the metadata bounds of D-091 (a targets
-file over 8 MiB or 16,384 entries is refused). Not supported: removing packages
-(a command is decided, its meaning is not yet),
+file over 8 MiB or 16,384 entries is refused). Not supported:
 changing thresholds or the number of keys, one key in several roles, HTTP upload
 (#10), building packages (#11). A `repository.json` replaced by an older, validly
 signed one with no newer files left behind is not noticed by the publisher (clients
@@ -1308,6 +1315,81 @@ Tests: `spam-unit` (`publish-cases`), `spam-fuzz` (dates, key files, plans,
 publisher command lines, failure-injected publisher sequences), `spam-core`
 (`scripts/tests/spam-publish-test.py`) and `run-test-spam-publish`; see
 TESTING.md.
+
+### Removing packages from a repository (Stage 8 #9 part 4, D-130)
+
+The owners' answers 152–161 of 2026-12-11 are in D-130. A removal is a release like a
+publish: the same keys, thresholds, pending flow, checks, write order and errors as
+"Publishing a repository" above (answer 157.a).
+
+```sh
+spam repo unpublish /srv/repo hello@1.0.0 --reason "crashes on start" --root-sha256 HEX \
+    --expires targets=2027-06-01T00:00:00Z --expires snapshot=2027-01-01T00:00:00Z \
+    --expires timestamp=2026-12-31T00:00:00Z \
+    --signing-key ~/keys/targets --signing-key ~/keys/snapshot --signing-key ~/keys/timestamp
+spam repo unpublish /srv/repo oldtool --all-versions --reason "no longer maintained" …
+spam repo clean /srv/repo --root-sha256 HEX     # later: delete the removed archives
+```
+
+- `repo unpublish DIR NAME[@VERSION] … --reason TEXT [--all-versions]
+  [--ignore-dependents] --root-sha256 HEX --expires targets=DATE [--expires
+  snapshot=DATE --expires timestamp=DATE] --signing-key FILE …`: new targets without
+  the named entries and with one removal record per removed entry, carrying the
+  reason. Up to 64 operands (answer 160.a). `NAME@VERSION` is an exact version (no
+  constraint) and removes every entry of equal precedence, on every architecture;
+  a bare `NAME` removes every version and needs `--all-versions` (answer 152.c).
+  `--reason` is required, 1–4,096 bytes without control characters, one for the
+  whole run, and shown to clients (answer 161.b); treat it as public. Refused:
+  an operand that matches no entry (`not-found`, naming earlier removals of it and
+  their reasons); as usage errors (exit 2) an operand that only names entries
+  another operand already removes, duplicate operands, a bare `NAME` without
+  `--all-versions`, `--all-versions` with only `NAME@VERSION` operands, and
+  `--expires root`; and removing what a remaining entry of the repository requires
+  (`dependency`; runtime, build and optional requirements and provided capabilities
+  count, even when another remaining version would satisfy them), unless
+  `--ignore-dependents` is given (answer 156.a). A release never adds and removes
+  packages at once.
+- The archive stays at `packages/<SHA-256>.slpkg` (answer 153.c): a client in the
+  middle of an update, or a mirror that is behind, can still fetch it.
+  `repo clean DIR --root-sha256 HEX` is the separate step that deletes it: after
+  verifying the repository from the fingerprint it deletes, for each removal record,
+  the archive file of that digest when no package entry or skipped entry still names
+  it. It takes no keys, changes no metadata, and is refused while a release is
+  pending; a non-regular file at that path is left alone and reported. Checkpoint
+  `archive-removed` after each deletion (unlink and directory sync).
+- `repo publish` and `repo sign` copy the removal records into every later targets
+  file unchanged; a pending targets file that drops or edits a record, drops an
+  entry without its record, or both adds and drops entries is refused
+  (`repository`).
+
+**Output** (`--json`): `repo unpublish` reports as `repo publish` does, with
+`unpublished` (per removed entry: `name`, `version`, `architecture`, `sha256`,
+`reason`); the human line says the archive stays until `spam repo clean`.
+`repo clean`: `repository`, `directory`, `deleted` and `left` (paths under DIR)
+and `removed` (leftovers of interrupted runs).
+
+**Clients** (answers 155.b, 158.b, 161.b). Every reason is repository text and is
+printed escaped like every other repository string.
+
+- `spam update` / `repo update`: each repository row gets `disappeared`: packages
+  installed (in any profile of the scope) from that repository that the targets
+  before the update offered and the new targets do not, with `profile`, `name`,
+  `version`, `repository` and `reason` (`null` when no removal record names it).
+  Human output prints a `warning:` line each. The warning is given in the update in
+  which the package disappears; `check` keeps reporting it afterwards.
+- `spam check` warns (JSON `unpublished` with the same fields, also in `warnings`)
+  about each installed package whose repository, configured and readable, no longer
+  offers its name and version for this machine. The package stays installed and
+  `check` still passes; a repository that cannot be read is skipped.
+- `spam info NAME` of an installed package adds `removal` (`null`, or `repository`
+  and `reason`). For a name that is not installed, `info` adds `removed` (`version`,
+  `architecture`, `reason`) from the chosen repository's records, and its not-found
+  message names removed versions with their reasons. `search` and `install` simply
+  no longer see a removed version.
+
+Tests: `spam-unit` (`unpublish-cases`), `spam-fuzz` (removal records in targets
+documents; removals in failure-injected publisher sequences), `spam-core`
+(`scripts/tests/spam-unpublish-test.py`); see TESTING.md.
 
 ### Development workflow
 
