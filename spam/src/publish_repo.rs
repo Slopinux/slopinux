@@ -1179,6 +1179,21 @@ pub fn unpublish(repo: &Opened, anchor: &[u8; 32], removal: &Removal, signing: &
     finish(repo, start, Some(Release::new(plan)), &make, &[], Some(anchor), signing)
 }
 
+/// The archive digests `spam repo clean` may delete (D-130): those of removal
+/// records that no current package entry has and no skipped entry mentions,
+/// each once, in record order.
+pub fn deletable(targets: &Targets) -> Vec<[u8; 32]> {
+    let mut out: Vec<[u8; 32]> = Vec::new();
+    for record in &targets.removed {
+        let digest = hex(&record.sha256);
+        let used = targets.packages.iter().any(|p| p.sha256 == record.sha256) || targets.unread.iter().any(|u| u.mentions(&digest));
+        if !used && !out.contains(&record.sha256) {
+            out.push(record.sha256);
+        }
+    }
+    out
+}
+
 /// What `spam repo clean` did.
 pub struct Cleaned {
     pub repository: String,
@@ -1216,14 +1231,8 @@ pub fn clean(repo: &Opened, anchor: &[u8; 32], now: u64, hook: Hook) -> Result<C
     let Some(packages) = repo.sub(&["packages"], false)? else {
         return Ok(cleaned);
     };
-    let mut done: Vec<[u8; 32]> = Vec::new();
-    for record in &targets.removed {
-        let digest = hex(&record.sha256);
-        let used = targets.packages.iter().any(|p| p.sha256 == record.sha256) || targets.unread.iter().any(|u| u.mentions(&digest));
-        if used || done.contains(&record.sha256) {
-            continue;
-        }
-        done.push(record.sha256);
+    for sha256 in deletable(targets) {
+        let digest = hex(&sha256);
         let leaf = format!("{}.slpkg", digest);
         let shown = format!("packages/{}", leaf);
         match fs::lstat(&packages, &leaf) {
