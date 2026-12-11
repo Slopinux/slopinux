@@ -20,6 +20,8 @@
 //! containers, including deterministic refusal and verify/rebuild invariants.
 //! Stage 8 #10 adds URLs and HTTP responses (http-fuzz.rs); part 2 the HTTP
 //! repository transport against a scripted hostile server (http-repo-fuzz.rs).
+//! Stage 8 #12 part 4 the configuration files and `spam config` command lines
+//! against a model (config-fuzz.rs).
 //!
 //! Prints `spam-fuzz: PASS (...)` or the first failing input in hex; exit 0 or 1.
 

@@ -6,7 +6,7 @@
 //! `SPAM_TEST_CONCURRENCY=N` (1 to 5) sets the number of parallel archive downloads.
 //! `SPAM_TEST_HTTP_LIMITS=CONNECT,IDLE,TOTAL` (milliseconds) replaces the HTTP
 //! per-attempt time limits (D-118), so slow and silent servers are tested in
-//! seconds; `spam` itself always uses the documented defaults.
+//! seconds; a value a configuration file sets still replaces its limit (D-132).
 //! `SPAM_TEST_SYSTEM_CONFIG=PATH` reads and writes PATH, owned by the caller, in
 //! place of `/etc/spam/config.toml` (D-132), so host suites never touch `/etc`.
 #![no_std]
