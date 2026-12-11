@@ -203,9 +203,21 @@ impl Prepared {
                     if considered > resolver::MAX_CANDIDATES {
                         return Err(stop(repo_install::Stop::Limit));
                     }
+                    // Select on name and version first (review round 2, finding
+                    // P2): an exact version that is installed or offered wins by
+                    // the alias rules, so only that version's entries get
+                    // resolver metadata, and another version's relations are
+                    // never parsed. Bare NAME and series picks still build every
+                    // offer, as before.
+                    let exact = spec.version.as_deref().filter(|v| {
+                        installed.iter().any(|c| c.record.name == spec.name && c.metadata.version.as_str() == *v)
+                            || offers.iter().any(|o| o.target.version == *v)
+                    });
                     let mut pool = Vec::new();
                     for offer in &offers {
-                        pool.push(placeholder(&loaded, offer.repository, offer.target, optional)?);
+                        if exact.is_none_or(|v| offer.target.version == v) {
+                            pool.push(placeholder(&loaded, offer.repository, offer.target, optional)?);
+                        }
                     }
                     sort_candidates(&mut pool);
                     let picked = choose(spec, &installed, &mut pool)?;
