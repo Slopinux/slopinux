@@ -3,6 +3,8 @@
 //! directory, which the runner sets to a scratch directory under build/.
 //!
 //!   spam-archive unpack tar|gz LEAF TIME < archive   unpack into ./LEAF
+//!   spam-archive check < archive.tar                 parse and validate only;
+//!                                                    prints `entries: N`
 //!   spam-archive patch TIME < patch                  apply to the tree at .
 //!
 //! Prints `error: <Debug of the error>` and exits 1 on a refusal; exits 0 on success.
@@ -64,6 +66,17 @@ fn archive_main(mut args: sloplibc::args::Args) -> i32 {
             };
             match tar::unpack(&input, compression, cwd, leaf, time) {
                 Ok(()) => return 0,
+                Err(e) => outln!("error: {:?}", e),
+            }
+        }
+        [b"check"] => {
+            let Some(input) = read_stdin(tar::MAX_ARCHIVE + 1) else {
+                return 2;
+            };
+            match tar::Archive::parse(&input) {
+                Ok(archive) => {
+                    return if outln!("entries: {}", archive.entries().len()).is_err() { 2 } else { 0 };
+                }
                 Err(e) => outln!("error: {:?}", e),
             }
         }

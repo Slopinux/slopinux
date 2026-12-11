@@ -269,6 +269,43 @@ def archive_tests():
             os.umask(previous)
 
 
+# Validating symbolic links has a bounded cost (review of D-129, P2-1). The worst
+# case at every limit: 4,096 entries in a directory 16 levels deep with 240-byte
+# names (paths near 4,095 bytes), five chained links whose targets are 4 KiB of
+# 'a/../' steps, and 4,075 links to the first of them. Before the fix this took
+# hours under emulation (each link re-walked the chain, 8,192 steps with a 4 KiB
+# path joined and looked up at each); it must now validate within LINK_BOUND.
+LINK_BOUND = 60
+
+
+def link_archive(to_chain):
+    comps = ["d%02d" % i + "x" * 237 for i in range(16)]
+    members = [info("/".join(comps[:i]) + "/", tarfile.DIRTYPE, 0o755) for i in range(1, 17)]
+    deep = "/".join(comps)
+    pad = "a/../" * 817
+    for j in range(5):
+        members.append(info(f"{deep}/k{j}", tarfile.SYMTYPE, link=pad + (f"k{j + 1}" if j < 4 else "a")))
+    for i in range(4096 - len(members)):
+        members.append(info(f"{deep}/l{i:05d}", tarfile.SYMTYPE, link="k0" if to_chain else "a"))
+    return make_tar(members, fmt=tarfile.GNU_FORMAT)
+
+
+def link_cost_tests():
+    for to_chain, name in ((True, "4,075 links to a 4 KiB chain"), (False, "4,075 links to a short target")):
+        archive = link_archive(to_chain)
+        work = fresh("link-cost")
+        start = time.monotonic()
+        try:
+            result = subprocess.run([probe, "check"], input=archive, capture_output=True, cwd=work,
+                                    timeout=LINK_BOUND)
+            output = result.stdout.decode().strip()
+        except subprocess.TimeoutExpired:
+            output = f"not finished after {LINK_BOUND} s"
+        took = time.monotonic() - start
+        check(output == "entries: 4096", f"{name}: validated within {LINK_BOUND} s ({output}, {took:.1f} s)")
+        print(f"spam-archive: {name}: validated in {took:.1f} s")
+
+
 def tarfile_checksum(block):
     block[148:156] = b" " * 8
     block[148:156] = b"%06o\0 " % sum(block[:512])
@@ -474,6 +511,7 @@ try:
         shutil.rmtree(scratch, onerror=lambda f, p, e: (os.chmod(p, 0o700), f(p)))
     scratch.mkdir(parents=True)
     archive_tests()
+    link_cost_tests()
     patch_tests()
     skips = "".join(f"skipped: {s}\n" for s in skipped)
     report.write_text(f"test: spam-archive (Stage 8 #11 part 2, D-129)\nresult: PASS\nchecks: {checks}\ncases: {cases}\n{skips}")
