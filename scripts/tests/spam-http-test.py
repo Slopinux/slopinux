@@ -662,21 +662,31 @@ def deadline_cases(fx, m1, p1):
     check(f"bytes in time: the file completes (at {r.finished_at(0)} s, deadline 3 s)",
           r.ok(0) and content("late-a") == body(6), (r.results, r.finished_at(0)))
     check("bytes in time: the lookup is cut at the other file's limit", r.failure(2) == "0:resolve", r.results)
-    # Past the deadline one read, and only one: job 0 (deadline 3 s) drips until
-    # 4 s; job 3 starts when job 2 ends (about 1.2 s) and its redirect lookup
-    # blocks the loop until about 3.2 s; job 1's redirect (sent at 2.5 s) then
-    # blocks it until about 5.2 s. Job 0's
-    # read after its deadline does not finish the file, so the file ends there and
-    # does not wait for job 1's lookup. Jobs 1 and 2 have no overall limit.
-    late = f"{m1}/late-redirect-host/silent.test/10"
+    # Past the deadline one read, and only one, and the file ends in that same
+    # pass (third review of PR #129). Since 192.b a lookup can no longer hold the
+    # loop past a running file's deadline, so the step that would delay a further
+    # pass is another file's hashing (not counted: 191.a). Job 0 (deadline 3 s)
+    # drips until about 4 s; job 2 ends at about 2 s, and job 3's lookup at a
+    # silent name server then blocks the loop until job 0's deadline, while job
+    # 1's large file (a known SHA-256) receives its last byte at 2.4 s. At 3 s
+    # both sockets are ready in one pass: job 0 reads once, does not finish and
+    # must end there, before job 1's file is hashed; a job 0 kept for a further
+    # pass would end only after that hash.
+    big = 32 << 20
+    big_spec = f"sha256:{hashlib.sha256(httpfixture.fill(big)).hexdigest()}:{big}"
     r = run([("once-a", 1 << 20, False, [f"{m1}/drip/20"], None, None, 3000),
-             ("once-b", 1 << 20, False, [late], None, None, "none"),
-             ("once-c", 1 << 20, False, [f"{m1}/drip/7"]),
-             ("once-d", 1 << 20, False, [f"{m1}/redirect-host/silent.test/10"], None, None, "none")],
+             ("once-b", big_spec, False, [f"{m1}/held/{big}/2400"], None, None, "none"),
+             ("once-c", 1 << 20, False, [f"{m1}/drip/10"], None, None, "none"),
+             ("once-d", 1 << 20, False, [f"http://silent.test:{p1}/plain/10"], None, None, "none")],
             concurrency=3, connect=2000, idle=3000, total=10000, what="one read past the deadline", **dns)
     check("one read past the deadline: ends with job-timeout", r.failure(0) == "0:job-timeout", r.results)
-    check(f"one read past the deadline: ends after that read (at {r.finished_at(0)} s, deadline 3 s)",
-          r.finished_at(0) is not None and r.finished_at(0) < 3.6, (r.results, r.finished_at(0)))
+    check("one read past the deadline: the large file completes", r.ok(1), r.results)
+    check("one read past the deadline: the lookup that blocked the loop was cut at the deadline",
+          r.failure(3) == "0:resolve", r.results)
+    check(f"one read past the deadline: ends in that pass, before the other file's hashing "
+          f"(at {r.finished_at(0)} s, the hashed file at {r.finished_at(1)} s)",
+          r.finished_at(0) is not None and r.finished_at(1) is not None and r.finished_at(0) < r.finished_at(1)
+          and r.finished_at(0) < 3.6, (r.results, r.finished_at(0), r.finished_at(1)))
     # No file runs over its limit because of another file's lookup (owners' answer
     # 192.b, 2026-12-11): job 0 (limit 1.5 s) waits on a stalled server; job 2
     # starts when job 1 ends (about 1 s) and looks its first server's name up on a

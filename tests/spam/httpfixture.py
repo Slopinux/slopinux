@@ -26,6 +26,11 @@ def body(n: int) -> bytes:
     return bytes(((i * 31) ^ (i >> 7)) & 0xFF for i in range(n))
 
 
+def fill(n: int) -> bytes:
+    """Content of length n built fast (a repeated pattern), for large files."""
+    return (b"0123456789abcdef" * (n // 16 + 1))[:n]
+
+
 def wrong(n: int) -> bytes:
     """Content of length n that differs from body(n) in every byte."""
     return bytes(b ^ 0x55 for b in body(n))
@@ -157,6 +162,14 @@ class Fixture:
             for b in body(arg):
                 send(bytes([b]))
                 time.sleep(0.2)
+        elif kind == "held":
+            # /held/N/MS: fill(N) but its last byte only MS milliseconds after the
+            # request (a large file that completes at a known time).
+            started = time.monotonic()
+            data = fill(arg)
+            send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % arg + data[:-1])
+            time.sleep(max(0.0, started + int(parts[2]) / 1000 - time.monotonic()))
+            send(data[-1:])
         elif kind == "trickle":
             # Like drip, one byte every 0.05 s: far inside a short idle limit.
             send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % arg)
@@ -258,11 +271,6 @@ class Fixture:
         elif kind == "redirect-port":
             other = int(parts[2])
             send(b"HTTP/1.1 307 Moved\r\nLocation: http://127.0.0.1:%d/plain/%d\r\nContent-Length: 0\r\n\r\n" % (other, arg))
-        elif kind == "late-redirect-host":
-            # /late-redirect-host/NAME/N: as redirect-host, after 2.5 s.
-            time.sleep(2.5)
-            send(b"HTTP/1.1 302 Found\r\nLocation: http://%s:%d/plain/%s\r\nContent-Length: 0\r\n\r\n"
-                 % (parts[1].encode(), port, parts[2].encode()))
         elif kind == "redirect-host":
             # /redirect-host/NAME/N: to /plain/N on host NAME at this port.
             send(b"HTTP/1.1 302 Found\r\nLocation: http://%s:%d/plain/%s\r\nContent-Length: 0\r\n\r\n"
