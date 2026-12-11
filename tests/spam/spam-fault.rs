@@ -7,6 +7,8 @@
 //! `SPAM_TEST_HTTP_LIMITS=CONNECT,IDLE,TOTAL` (milliseconds) replaces the HTTP
 //! per-attempt time limits (D-118), so slow and silent servers are tested in
 //! seconds; `spam` itself always uses the documented defaults.
+//! `SPAM_TEST_SYSTEM_CONFIG=PATH` reads and writes PATH, owned by the caller, in
+//! place of `/etc/spam/config.toml` (D-132), so host suites never touch `/etc`.
 #![no_std]
 #![no_main]
 extern crate alloc;
@@ -63,6 +65,13 @@ fn fault_main(args: sloplibc::args::Args) -> i32 {
             return 2;
         }
         spam::repo_http::set_limits(limits);
+    }
+    if let Some(path) = fs::environment("SPAM_TEST_SYSTEM_CONFIG") {
+        if !path.starts_with('/') {
+            let _ = sloplibc::errln!("spam-fault: SPAM_TEST_SYSTEM_CONFIG needs an absolute path");
+            return 2;
+        }
+        spam::config::set_system_file(&path, fs::uid());
     }
     if let Some(text) = fs::environment("SPAM_TEST_CONCURRENCY") {
         match text.parse::<usize>() {
