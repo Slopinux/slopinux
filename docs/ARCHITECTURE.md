@@ -24,7 +24,9 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
 ## 2. Boot flow
 
 - **Stages 1–5 (development):** QEMU loads the kernel directly (`-kernel`, `-initrd`),
-  kernel unpacks the initramfs, runs `/init` (slopinit). Serial console on `ttyS0`.
+  kernel unpacks the initramfs, runs `/init` (slopinit). Serial console on `ttyS0`;
+  the kernel's VGA text console is available as `tty1` and can be shown with
+  `make run-vga` (D-123).
 - **Stage 6:** the system image boots an ext4 root on a virtio disk (`root=/dev/vda`,
   D-046, D-054) so `/etc` and `/var` persist; the Stage 1–5 regression, shell and login
   suites keep their initramfs images. `make stage6-root-image` builds the real root from
@@ -55,6 +57,47 @@ persistent journal under `/var/log/slop/` (D-053). The kernel command-line word
 before any unit or account file is read, to repair a broken account database; exiting
 it ends whatever the shell left running and continues the normal boot (D-077, procedure
 in §9).
+
+### 2.1 Display and terminals
+
+The kernel owns the display drivers and the text console. Slopinux uses only the tty
+interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-123).
+
+- `console=ttyS0` and `console=tty0` may both be present. The kernel writes its own log
+  to every registered console; `/dev/console` follows the last `console=` parameter.
+  A unit that needs a specific terminal names it with `tty = ttyN` or `tty = ttySN`
+  under `console = interactive` (D-124), so userspace does not depend on that order.
+- The VGA text console is the kernel's `vgacon` at 80x25: the kernel draws characters,
+  owns the font, cursor, scrolling, VT switching and the PS/2 keyboard. Slopsh and
+  getty/login see an ordinary tty and their ANSI/termios code is unchanged.
+- `make run-vga` boots `vga-initramfs` (logger plus Slopsh on an explicit `tty1`, no
+  network) with `console=tty0` for the kernel log and requires a QEMU GTK/SDL window
+  (`QEMU_DISPLAY=none` is accepted only for its headless test);
+  `make run-vga-login` boots the login image with one getty on `ttyS0` and one on
+  `tty1`. The serial suites keep `-nographic` and are unaffected. The plain
+  `run`/`run-login`/`run-slophello` recipes clear inherited `QEMU_DISPLAY`,
+  `QEMU_QMP` and `APPEND_EXTRA` so a developer's shell cannot change them.
+- `make run-test-vga` uses `-display none` and a QMP socket. It logs in as root on the
+  serial console, reads `/dev/vcs1` (the kernel's snapshot of `tty1`), sends keys to the
+  VGA console with QMP `send-key`, checks a screenshot, and powers off cleanly.
+- `make run-test-vga-shell` boots the `make run-vga` image the same way. With no serial
+  shell, commands typed on `tty1` redirect their output to `/dev/ttyS0`; it switches the
+  foreground VT to `tty2`, lets the shell exit and requires the restart on `tty1`.
+- **Graphics (phase G0/G1a, G2a and G3):** `make gfx-initramfs` stages QEMU's `bochs`
+  module from the booting kernel (D-071), loads it with `slopbox insmod` and ships
+  `slopgfx` (D-126). The kernel exposes `/dev/fb0` (1280x800, 32 bpp in the normal
+  QEMU mode) and `/dev/dri/card0`. `slopgfx` reads the mode through
+  `FBIOGET_VSCREENINFO`/`FBIOGET_FSCREENINFO`, maps with `mmap`, packs colours from the
+  driver's bitfields and writes pixels. Before drawing it puts `/dev/tty0` into
+  `KDSETMODE KD_GRAPHICS` so `fbcon` does not repaint, and restores `KD_TEXT` on exit.
+  `make run-test-gfx` proves the path with QMP `screendump`. G2a adds a bounded P6 PPM
+  decoder (16M pixels/64 MiB, comments, `maxval` scaling), centered RGB blits,
+  Bresenham lines and `slopgfx image FILE.ppm --hold N` (D-127). G3 adds an original
+  5x7 bitmap font (95 printable ASCII glyphs, 6x8 advance, `?` fallback, clipped
+  rendering and saturating dimensions) and `slopgfx text [--] TEXT [--color RRGGBB]
+  [--scale 1..16] [--hold N]`, centered on black (D-128). Image scaling/alpha,
+  BMP/PNG, Unicode text, a framebuffer terminal, DRM buffers and a GUI are later.
+  `0xB8000` is still text memory, not a graphics framebuffer.
 
 ## 3. Kernel
 
@@ -259,7 +302,9 @@ Common conventions every component follows. Expanded as components appear.
   the child sets `HOME`/`USER`/`LOGNAME`/`SHELL` and drops identity with
   `initgroups`/`setgroups`, `setgid`, `setuid` before `exec`, D-050), `console = yes|no|interactive` (`interactive`: the console's tty is the
   service's stdin/stdout/stderr and controlling terminal, output is not journaled;
-  simple units only, D-025), `after` and `requires` (space-separated names). `after`
+  simple units only, D-025), `tty = ttyN|ttySN` (interactive only; `tty1`..`tty63`
+  or `ttyS0`..`ttyS3` selects an explicit terminal instead of the active console,
+  D-124), `after` and `requires` (space-separated names). `after`
   orders startup; `requires` also gates it.
   PID 1 starts enabled units in topological order, treats a `oneshot` as started when it
   exits 0, waits for `notify` readiness up to `ready_timeout`, restarts according to
@@ -362,6 +407,14 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make getty` / `login` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, setuid password tool and hash test binary | 6 |
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
 | `make login-initramfs` / `login-initramfs-test` | Assemble the console-login image and check its accounts, units and 4755 `passwd` | 6 |
+| `make vga-initramfs` | Assemble the VGA shell image: logger plus Slopsh on an explicit `tty1` (no network) | display (D-123, D-124) |
+| `make vga-login-initramfs` / `vga-login-initramfs-test` | Assemble the dual-console image (getty on `ttyS0` and `tty1`) and check its archive contents | display (D-123, D-124) |
+| `make run-vga` / `run-vga-login` | Boot the VGA shell or login image with the VGA text console in a QEMU GTK/SDL window | display (D-123) |
+| `make run-test-vga` | Drive the dual-console image headlessly: serial and VGA login, `/dev/vcs1`, QMP keys and screenshot, poweroff | display (D-123, D-124) |
+| `make run-test-vga-shell` | Drive the `run-vga` image headlessly: commands on `tty1`, its terminal, a restart on `tty1` after a VT switch, poweroff | display (D-124) |
+| `make gfx-initramfs` / `make run-gfx` | Assemble/boot the framebuffer image: the booting kernel's `bochs` module, a serial shell and `slopgfx` | display (D-125, D-126) |
+| `make slopgfx` / `slopgfx-ubsan` / `slopgfx-test-run` | Build/audit the framebuffer tool and its UBSan build; run the host colour/fill/clip/font/text tests | display |
+| `make run-test-gfx` | Boot the framebuffer image headlessly: `/dev/fb0` + `/dev/dri/card0`, `slopgfx info`, red screenshot, the centered PPM fixture's pixels, a centered text screenshot and clean poweroff | display (D-126–D-128) |
 | `make run-login` / `run-test-login` | Boot the login image interactively / drive the serial login, logout, failure, lock, journal and `passwd` checks | 6 |
 | `make slopnet` / `slopnet-test` / `slopnet-parser-test` / `slopnet-unit` / `slopnet-fuzz` | Build/audit slopnet; run its host suite; build the UBSan trap netlink/DHCP parser test and run its hand-made cases or 12,000 generated inputs per parser (all run by `make check`) | 9 |
 | `make resolv-test` / `resolv-unit` / `resolv-fuzz` / `resolv-host-test` | Build/audit the UBSan trap test of sloplibc's resolver (`slopresolv.h`); run its DNS and API cases, 12,000 generated DNS replies, and the lookup/TCP connect suite against a scripted DNS server on loopback (all run by `make check`, D-074) | 9 |
@@ -467,8 +520,12 @@ network drivers are requested (D-100).
   limit on guessing). Its real uid stays the caller's, so the caller can signal it,
   also while it holds the lock; other edits then give up after 10 s (D-083). The
   console `getty` unit (`console = interactive`) hands its controlling
-  terminal to `/bin/getty`; `login` constructs the user environment from scratch and
-  never execs the shell while still root. Neither getty nor login is setuid. Login and
+  terminal to `/bin/getty`; the dual-console image runs the same getty on `ttyS0` and
+  on the VGA `tty1`, each with an explicit `tty` key (D-124). `login` constructs the
+  user environment from scratch and never execs the shell while still root. Neither
+  getty nor login is setuid. The VGA text console has no extra privilege path: it is an
+  ordinary tty, the device is root-only in the image, and login drops privileges as on
+  serial. Login and
   `slopuser` never become setuid. Passwords are read with `read(2)`, never through
   stdio; `login`, `passwd` and `slopuser` wipe every plaintext copy, derived key and its
   hex encoding with `slop_wipe` on every path, before a failure delay, a journal record
@@ -564,6 +621,15 @@ network drivers are requested (D-100).
   It never blocks opening them, reads no environment variables and keeps no global
   state; DNS replies need the random ID, the connected source address and port and
   the repeated question. Changing interfaces, addresses and routes needs root.
+- **Display:** the VGA text console is an ordinary tty with the same getty/login as
+  serial; a unit can select it only through the trusted unit file (`tty`, D-124), and
+  the device nodes are root-only in the images. `gfx-initramfs` exposes `/dev/fb0` and
+  `/dev/dri/card0` root-only and ships `slopgfx`; the default images do not load the
+  graphics module. Nothing exposes `/dev/mem` or writes `0xB8000`. `slopgfx` changes
+  `KDSETMODE`/`KD_TEXT` on `/dev/tty0`, so it is root-only; P6 images go through the
+  bounded parser and fuzz tests (G2), and text uses an original in-tree bitmap font
+  with no font-file parser (G3). A future viewer of untrusted image files still needs
+  a security review and more format fuzzing.
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
   from the kernel (sloplibc's `getrandom` wrapper, the only one, D-074). The first increment (Stage 6 #5a) is SHA-256, HMAC and
   PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Stage 8 #13 adds
@@ -588,6 +654,7 @@ scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
 slopuser/    account tool, getty, login and passwd (Stage 6)
+slopgfx/     framebuffer colour/fill/rectangle/image/text tool (display phases G1a–G3)
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/

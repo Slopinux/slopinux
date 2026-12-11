@@ -105,6 +105,11 @@ an ignored directory).
 - Do not wait for the owner to specify each step. When a task or milestone is done, update
   the docs, pick the next task from `docs/STATUS.md` and continue — within the limits of §7.
 - Ask the owner only for decisions that are genuinely theirs (direction, scope, anything in §7).
+- **Raise bugs before acting on them.** A bug or problem you find outside your current
+  task (including one already on `main`) is the owner's to decide. Tell the owner first
+  what it is and what it affects, and recommend either fixing it or opening a GitHub
+  issue for it. Do not quietly work around it, fold a fix into an unrelated change, or
+  only note it in the docs. Act once the owner has chosen.
 
 ## 6. Working alongside other agents
 
