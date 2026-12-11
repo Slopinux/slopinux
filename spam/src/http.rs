@@ -291,9 +291,9 @@ pub struct Fetch {
     /// its mirrors (`download::Job::limit_ms`). This attempt's own waits (name
     /// lookups, the first and after a redirect, and the time until `poll` wakes
     /// it) end there with [`Error::JobTimeout`]; the scheduler then ends the
-    /// attempt after at most one more read of a ready socket. Another job's
-    /// blocking step (a lookup, hashing a finished file) can hold the shared loop
-    /// past this deadline: D-118 states the bound, which awaits the owners.
+    /// attempt after at most one more read of a ready socket. Another job's name
+    /// lookup is cut at this deadline too (owners' answer 192.b); another job's
+    /// hashing of a finished file can hold the shared loop past it (191.a, D-118).
     /// `None`: only the per-attempt limits.
     pub deadline: Option<u64>,
 }

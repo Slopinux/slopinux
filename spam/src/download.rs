@@ -15,10 +15,12 @@
 //! caller's job.
 //!
 //! Name resolution (`slop_resolve`) blocks the loop while it runs, bounded by the
-//! connect limit and the looking job's own deadline; numeric addresses and
-//! /etc/hosts names do not wait. While a lookup or the hashing of a finished file
-//! blocks the loop, the other jobs' deadlines are enforced only afterwards (D-118
-//! states the bound, which awaits the owners).
+//! connect limit, the looking job's own deadline and the earliest deadline of
+//! every job still running (owners' answer 192.b, 2026-12-11: no lookup holds
+//! another file past its limit); numeric addresses and /etc/hosts names do not
+//! wait. Hashing a finished file also blocks the loop; the other jobs'
+//! deadlines are then enforced only afterwards (owners' answer 191.a: hashing
+//! is not counted, D-118).
 
 use alloc::ffi::CString;
 use alloc::vec;
