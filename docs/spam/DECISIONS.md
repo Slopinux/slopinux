@@ -1631,8 +1631,9 @@ decision file; the rules and the index of all decisions are in
   forwards the owner's decisions); implemented on `stage8-9c-repo-publish`, stacked on
   `stage8-9b-repo-commands` (PR #124, D-114), which contains PR #110 and PR #109
   (D-091). The owners answered the thirteen open questions on 2026-12-07 (below:
-  eleven kept as built, two changed); review round 2 added three questions, review
-  round 4 one. Validation
+  eleven kept as built, two changed); review round 2 added three questions and
+  review round 4 one, all four answered (a), as built (the owners' questions
+  149–151 and 194, relayed by the project member who forwards the owners' decisions, 2026-12-11). Validation
   is recorded in STATUS.md.
 - **Problem:** D-091 built signed repository metadata and D-114 the consumer commands,
   but a repository could only be written by a test fixture. Specification §11 ("users
@@ -1883,7 +1884,8 @@ decision file; the rules and the index of all decisions are in
      recovered (TUF; nothing new is granted).
   5. *Tests that killed surviving mutants:* each of the six group and other mode
      bits on a private key file; `repository.json` replaced under a pending release.
-- **Questions for the owners (review round 2):**
+- **Questions for the owners (review round 2), answered:** 1–3 (a), as built
+  (the owners' answers 149.a, 150.a and 151.a, relayed by the project member who forwards the owners' decisions, 2026-12-11):
   1. Lost-key rotation: (a) implicit: the old key signs when given, otherwise it is
      not needed (implemented); (b) the old key's absence must be confirmed with an
      explicit option, so that a mistyped key path cannot silently give up the
@@ -1919,13 +1921,14 @@ decision file; the rules and the index of all decisions are in
      `snapshot-written`), which must be removed with `pending/`, since every later
      command refuses an unreferenced newer versioned file.
      Anyone who can write the directory could already complete such a release by
-     copying its signed files, so this grants nothing new. **Agent's choice, awaiting
-     the owners** (question 4 below).
+     copying its signed files, so this grants nothing new. The owners chose this
+     (answer 194.a, question 4 below).
   2. *Exhausted versions (P3).* Next versions are checked increments; a release that
      must advance a role at version 2^64−1 fails `invalid` naming the role, before
      anything is signed or written; roles it does not advance may be exhausted (a
      timestamp renewal works with targets at the largest version).
-- **Question for the owners (review round 4):**
+- **Question for the owners (review round 4), answered:** 4 (a), as built (the
+  owners' answer 194.a, relayed by the project member who forwards the owners' decisions, 2026-12-11):
   4. An expired release whose publication had started: (a) put its signed files in
      place as they are, fail `expired` and ask for a renewal (implemented;
      recommended: it never discards signed recovery state and never writes anything
@@ -1933,8 +1936,9 @@ decision file; the rules and the index of all decisions are in
      report is printed (no `removed` leftovers, no new `root_sha256`/`root_version`;
      the message gives the original fingerprint, which is enough to continue).
      (b) keep it pending and refuse until a new option confirms finishing it; (c)
-     also renew in the same run when the dates and keys are given. Related: when an
-     untouched release is given up, the versioned files it wrote are removed by
-     hand as the message says (implemented, recommended: consistent with answer 13,
-     giving up stays manual); the alternative is that SPAM removes them itself,
-     which would be a give-up command the owners have not asked for.
+     also renew in the same run when the dates and keys are given.
+- **Still the agent's choice, awaiting the owners (review round 4):** when an
+  untouched release is given up, the versioned files it wrote are removed by hand
+  as the message says (implemented, recommended: consistent with answer 13, giving
+  up stays manual); the alternative is that SPAM removes them itself, which would
+  be a give-up command the owners have not asked for.

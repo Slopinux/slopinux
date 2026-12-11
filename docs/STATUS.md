@@ -861,7 +861,7 @@ publication started (`repository.json` or its root in place; reproduced with a
 lost-key rotation stopped at `timestamp-written`, where the live `repository.json`
 needs the unpublished root, and at `root-written`) is no longer given up: `repo sign`
 puts its signed files in place and fails `expired` naming the roles to renew
-(agent's choice awaiting the owners, D-116 question 4); an untouched one still is.
+(the owners' answer 194.a, relayed by the project member who forwards the owners' decisions, 2026-12-11); an untouched one still is.
 Next metadata versions are checked: a role at 2^64−1 that a release must advance
 fails `invalid`, a timestamp renewal beside an exhausted targets or snapshot version
 works (before, both aborted on an overflow). Tests first, failing before the fixes:
@@ -1934,10 +1934,13 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   re-derived from a quieter or CI TCG run (148 s on 2026-12-07 after review round 1).
 - SPAM publishing (D-116): the owners answered the thirteen questions on
   2026-12-07 (a remove-package command is decided but its meaning is not, so it is
-  not built; lost keys can now be replaced); three questions from review round 2
-  await them (an explicit option for lost-key rotations, re-dating an expired
-  pending release, recovering a repository damaged by the old plan-edit flaw), and one
-  from review round 4 (an expired release whose publication had started); a
+  not built; lost keys can now be replaced); they answered the three questions from
+  review round 2 and the one from review round 4 (a), as built (149.a–151.a, 194.a,
+  relayed by the project member who forwards the owners' decisions, 2026-12-11): a lost-key rotation needs no extra option, an expired pending release
+  is given up and made again, a repository damaged by the old plan-edit flaw is
+  created again, and an expired release whose publication had started is put in
+  place and renewed; whether giving one up should also remove the versioned files
+  it wrote is still the agent's choice (removed by hand, D-116); a
   lost-key rotation gives a client that updates between the new `repository.json`
   and the new root file one signature error; a `repository.json`
   replaced by an older, validly signed one with no newer versioned files is not
@@ -2236,7 +2239,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    `stage8-9c-repo-publish` (stacked on PR #124, PR #126); the owners answered its
    thirteen questions (review round 2 applied them); they should decide the
    remove-package command's meaning (questions in the round 2 report) and D-116's
-   three round 2 questions and its round 4 question; record the PR's CI result. Next on this chain: item
+   remaining agent's choice (removing a given-up release's versioned files); record
+   the PR's CI result. Next on this chain: item
    10's integration (HTTP repositories). Start with
    [docs/spam/HANDOFF.md](spam/HANDOFF.md); docs/spam/README.md/D-089, D-090 and D-093 describe the
    contracts (D-090 supersedes D-089's v1/v2 readability). #10

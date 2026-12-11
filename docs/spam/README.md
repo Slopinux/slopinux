@@ -1272,8 +1272,8 @@ remove `DIR/pending`, and any versioned files the message names that the release
 already wrote, and run the command again. The exception: once its publication has
 started (`repository.json` or its new root file is in place) it is not given up;
 `repo sign` puts its signed files in place as they are and fails `expired`, naming
-the `repo sign --expires ROLE=DATE …` renewal and the keys it needs (D-116 round 4,
-awaiting the owners).
+the `repo sign --expires ROLE=DATE …` renewal and the keys it needs (D-116 round 4;
+the owners' answer 194.a, relayed by the project member who forwards the owners' decisions, 2026-12-11).
 
 **Errors** (exit 1 unless stated): `expired` (clients would refuse the result: the
 message names the role, its date and what to do), `incomplete` (the release is kept in
