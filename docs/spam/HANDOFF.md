@@ -355,7 +355,7 @@ The archive bounds are 128 MiB compressed, 256 MiB unpacked and a 1 MiB index.
 
 ## Item #6 contracts
 
-D-089/SPAM.md document the owner-approved metadata and local candidate policy:
+D-089/docs/spam/README.md document the owner-approved metadata and local candidate policy:
 `name` or `name@CONSTRAINT`, `[package] provides = ['cap@VERSION']` and
 `conflicts = ['name@CONSTRAINT']`, repeatable `--with FILE.slpkg`, opt-in
 `--with-optional`. Build arrays are validated but kept separate until #11.

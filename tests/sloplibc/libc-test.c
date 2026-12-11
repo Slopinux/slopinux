@@ -515,6 +515,7 @@ int main(int argc, char **argv, char **envp)
     test_sockets();
     test_inet();
     test_filesystem();
+    test_mman();
     test_userdb();
     test_identity();
     test_config();

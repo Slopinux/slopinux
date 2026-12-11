@@ -1243,7 +1243,10 @@ one, at the current time; if either would refuse it the command refuses and chan
 nothing. A pending release's plan must also be the one its command made (a key
 rotation of role R plans exactly root, R and what references R). A pending release
 whose stored metadata expired while it waited cannot be re-dated: remove
-`DIR/pending` and run the command again.
+`DIR/pending` and run the command again. Once its publication has started
+(`repository.json` or its new root file is in place) it is not given up: `repo sign`
+puts its signed files in place as they are and fails `expired`, naming the roles to
+renew with `repo sign --expires ROLE=DATE` (D-116 round 4, awaiting the owners).
 
 **Errors** (exit 1 unless stated): `expired` (clients would refuse the result: the
 message names the role, its date and what to do), `incomplete` (the release is kept in
@@ -1253,7 +1256,7 @@ or is still to be created), `pending` (another command found a pending release),
 metadata does not verify from `--root-sha256`, a file newer than the entry point
 references, or a pending release that SPAM did not make), `untrusted` (an archive
 not signed by a given publisher key, or invalid), `exists`, `invalid` (unsafe key
-files, expiry not in the future, one key in two roles), `clock` (this computer's
+files, expiry not in the future, one key in two roles, a role at the largest version), `clock` (this computer's
 clock is more than 300 s behind the newest metadata), `io`; usage errors exit 2.
 
 **Key files.** Private: `slopinux-ed25519-private-key-v1` LF, the 32-byte Ed25519

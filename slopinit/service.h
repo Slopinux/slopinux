@@ -15,6 +15,7 @@
 #define SLOP_LINE_MAX 2048
 #define SLOP_ACCOUNT_MAX 257
 #define SLOP_ID_PATH_MAX 512
+#define SLOP_TTY_MAX 8
 
 enum service_type {
     SERVICE_SIMPLE,
@@ -40,8 +41,10 @@ enum service_state {
 
 /*
  * console = no: output goes to the journal only; yes: also echoed to the console;
- * interactive: stdin, stdout and stderr are /dev/console itself, which becomes the
+ * interactive: stdin, stdout and stderr are the console's tty, which becomes the
  * service's controlling terminal (simple units only; output is not journaled).
+ * tty = ttyN (N 1..63) or ttySN (N 0..3) with console = interactive selects that
+ * terminal instead of the primary console; without it the active console is used.
  */
 #define SERVICE_CONSOLE_NO          0
 #define SERVICE_CONSOLE_YES         1
@@ -80,6 +83,8 @@ struct service {
     int config_error;
     int cycle;
     int console;            /* SERVICE_CONSOLE_NO, _YES or _INTERACTIVE */
+    char tty[SLOP_TTY_MAX]; /* "ttyN" for console = interactive, or empty */
+    int has_tty;
     enum service_state state;
     pid_t pid;
     int exit_status;

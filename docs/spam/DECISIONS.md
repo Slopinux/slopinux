@@ -1523,6 +1523,15 @@ decision file; the rules and the index of all decisions are in
     (b) `check` only reports it as a warning.
   - I. A way to really forget a removed repository (its retained state): (a) none
     (implemented); (b) a flag or command for it, e.g. `repo remove --forget`.
+- **Round 3 (PR #124, maintainer finding P2 of 2026-12-07, implemented
+  2026-12-11): the requested version is selected before relations are parsed.**
+  Every entry of the requested name got resolver metadata before the version was
+  chosen, so a malformed dependency or `provides` string in another version's
+  entry refused `install NAME@VERSION`. When the requested version is exactly an
+  installed or offered one, only that version's entries get metadata now; its own
+  malformed entry still refuses. Bare NAME and series requests still build every
+  entry of the name, so a malformed entry of any version refuses them (unchanged,
+  not part of the finding). Pinned by `exact_selection`.
 - **Testing:** unit cases for the list format (valid, malformed, boundaries), the
   result codes (every error reads back), URLs, discovery over several repositories
   and the list, state and cache files; three fuzz families (lists, result codes,
@@ -1548,7 +1557,8 @@ decision file; the rules and the index of all decisions are in
   forwards the owner's decisions); implemented on `stage8-9c-repo-publish`, stacked on
   `stage8-9b-repo-commands` (PR #124, D-114), which contains PR #110 and PR #109
   (D-091). The owners answered the thirteen open questions on 2026-12-07 (below:
-  eleven kept as built, two changed); review round 2 added three questions. Validation
+  eleven kept as built, two changed); review round 2 added three questions, review
+  round 4 one. Validation
   is recorded in STATUS.md.
 - **Problem:** D-091 built signed repository metadata and D-114 the consumer commands,
   but a repository could only be written by a test fixture. Specification §11 ("users
@@ -1814,6 +1824,32 @@ decision file; the rules and the index of all decisions are in
      recovery command that accepts targets, snapshot and timestamp verified under
      the previous root when they fail under the newest, and re-signs them with the
      root and new role keys.
+- **Review round 4 (PR #126, 2026-12-11; the maintainer's P2 and P3):**
+  1. *Expiry after publication started (P2).* A lost-key rotation writes its
+     `repository.json` before its root; stopped there (error or kill) and then
+     expired, the resumed `repo sign` advised removing `pending/`, though the live
+     `repository.json` already needed the unpublished root. A pending release is now
+     *published* when clients can read part of it: `repository.json` is its new
+     timestamp or its new root file is in place (checkpoints `timestamp-written` and
+     `root-written`; unreferenced versioned files from `targets-written` or
+     `snapshot-written` are not read by clients). If the readers refuse a published
+     release only because it expired, and accept it at the time its last document
+     was signed, its files are put in place unchanged, `pending/` is retired and the
+     command fails `expired`, naming every expired role and the `repo sign … --expires
+     ROLE=DATE` that renews them. An untouched release is still given up (answer 13).
+     Anyone who can write the directory could already complete such a release by
+     copying its signed files, so this grants nothing new. **Agent's choice, awaiting
+     the owners** (question 4 below).
+  2. *Exhausted versions (P3).* Next versions are checked increments; a release that
+     must advance a role at version 2^64−1 fails `invalid` naming the role, before
+     anything is signed or written; roles it does not advance may be exhausted (a
+     timestamp renewal works with targets at the largest version).
+- **Question for the owners (review round 4):**
+  4. An expired release whose publication had started: (a) put its signed files in
+     place as they are, fail `expired` and ask for a renewal (implemented;
+     recommended: it never discards signed recovery state and never writes anything
+     unsigned); (b) keep it pending and refuse until a new option confirms finishing
+     it; (c) also renew in the same run when the dates and keys are given.
 
 ## D-118 — HTTP repositories in the `spam` commands: transport, mirrors, progress
 
