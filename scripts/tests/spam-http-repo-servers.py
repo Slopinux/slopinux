@@ -79,6 +79,7 @@ def run(k):
         overall_limit(locals())
         own_servers(locals())
         set_mirrors(locals())
+        forget_http(locals())
         as_built(locals())
     finally:
         for srv in servers:
@@ -801,6 +802,52 @@ def readd(v):
     s.value(st, "install", "tool")
     assert ("tool", "1.0.0") in s.names(st) and main.paths().count("/p/tool.slpkg") == 1, main.paths()
     v["matrix"].append("re-add keeps the state and takes the new mirrors; a stale cached archive fetched again over HTTP")
+
+
+# ------------------------------------------------------------------ #124: repo remove --forget
+def forget_http(v):
+    """#124's `repo remove --forget NAME` (owners' answer 166.b) of an HTTP
+    repository: its list entry goes with its URL, mirrors and `ca`, every state
+    file of that name is deleted, another repository is untouched, no server is
+    asked, and a later `repo add` starts fresh with only the mirrors it gives. A
+    removed (remembered) HTTP repository is forgotten the same way."""
+    s, serve, tool = v["s"], v["serve"], v["tool"]
+    d = v["fresh_dir"]("forget-http")
+    anchor = s.publish(d, "fh", roots=[s.root()], packages=tool())["1"]
+    main, m1, m2 = serve(d), serve(d), serve(d)
+    ld = v["fresh_dir"]("forget-local")
+    la = s.publish(ld, "lc", roots=[s.root()], packages=tool())["1"]
+    st = s.state("forget-http")
+    s.value(st, "repo", "add", "fh", main.url, "--root-sha256", anchor, "--mirror", m1.url)
+    s.value(st, "repo", "add", "lc", str(ld), "--root-sha256", la)
+
+    def listing():
+        return json.loads((st / "repositories/list.json").read_text())
+
+    def state_files():
+        return sorted(p.name for p in (st / "repositories").iterdir() if p.name.startswith("s-"))
+
+    local = [e for e in listing()["repositories"] if e["name"] == "lc"][0]
+    for srv in (main, m1, m2):
+        srv.clear()
+    out = s.value(st, "repo", "remove", "--forget", "fh")
+    assert out["removed"] and out["forgotten"] == 0 and not out["retained"], out
+    listed = listing()
+    assert listed["format"] == 2 and listed["repositories"] == [local] and listed["retained"] == [], listed
+    assert state_files() == [local["state"] + ".json"], state_files()
+    assert main.paths() == [] and m1.paths() == [] and m2.paths() == [], (main.paths(), m1.paths())
+    again = s.value(st, "repo", "add", "fh", main.url, "--root-sha256", anchor, "--mirror", m2.url)
+    assert not again["resumed"] and again["repository"]["mirrors"] == [m2.url + "/"], again
+    # Removed, so remembered with its state; then forgotten.
+    s.value(st, "repo", "remove", "fh")
+    assert [r["name"] for r in listing()["retained"]] == ["fh"], listing()
+    out = s.value(st, "repo", "remove", "--forget", "fh")
+    assert not out["removed"] and out["forgotten"] == 1, out
+    listed = listing()
+    assert listed["repositories"] == [local] and listed["retained"] == [], listed
+    assert state_files() == [local["state"] + ".json"], state_files()
+    v["matrix"].append("repo remove --forget of an HTTP repository: configured and remembered, mirrors gone, "
+                       "no request, added again fresh")
 
 
 # ------------------------------------------------------------------ owners: as built
