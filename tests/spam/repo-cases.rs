@@ -37,6 +37,7 @@ pub(super) fn run(c: &mut Checks) {
     walks(c, &keys);
     clock(c, &keys);
     state(c, &keys);
+    state_formats(c, &keys);
     packages(c, &keys);
     mutations(c, &keys);
     local(c, &keys);
@@ -1651,6 +1652,146 @@ fn state(c: &mut Checks, keys: &Keys) {
     let mut huge = bytes.clone();
     huge.resize(repo_trust::MAX_STATE + 1, b' ');
     c.check(TrustedState::load(&huge).err() == Some(Error::State), "repo: trusted state above its bound gives State");
+}
+
+/// The `references` member of a state as JSON text per child (`None` for `null`).
+fn named_references(state: &TrustedState) -> [Option<String>; 2] {
+    let value = json::parse(&state.to_bytes()).unwrap();
+    ["snapshot", "targets"].map(|r| {
+        let reference = value.get("references").and_then(|v| v.get(r)).unwrap();
+        (*reference != Json::Null).then(|| json::to_string(reference))
+    })
+}
+
+/// A format 2 state written as format 1: no `references`, spec 1.
+fn format_1(state: &TrustedState) -> String {
+    let text = String::from_utf8(state.to_bytes()).unwrap();
+    edit(&edit(&text, &["references"], None), &["spec"], n("1"))
+}
+
+/// Format 2 of the trusted state (PR #109 re-review P2): the named references, the
+/// format 1 upgrade, hostile reference values and the recovery reset.
+fn state_formats(c: &mut Checks, keys: &Keys) {
+    let (mut repo, release) = fx::standard(keys);
+    let root_only = repo_trust::bootstrap(NAME, &fx::anchor(&repo, 1), &mut repo, NOW).unwrap();
+    let full = fx::updated(&root_only, &mut repo, NOW).unwrap();
+    release_at(&release, 2).publish(&mut repo);
+    let full2 = fx::updated(&full, &mut repo, NOW).unwrap();
+    let sn2 = repo.files[&repository::snapshot_path(2)].clone();
+    // A root raising the timestamp threshold drops timestamp 2; snapshot 2 stays.
+    let rooted = |timestamp: &[usize], threshold: u64, version: u64, base: &Repo| {
+        let mut repo = base.clone();
+        let mut root = fx::standard_root(keys, version);
+        root.timestamp = keys.role(timestamp, threshold);
+        fx::put_root(&mut repo, &root, &fx::ROOT_SIGNERS);
+        repo.files.remove(repository::TIMESTAMP_PATH);
+        repo
+    };
+    let raised = rooted(&[3, 10], 2, 2, &repo);
+    let dropped = repo_trust::update(&full2, &mut raised.clone(), NOW);
+    c.check(dropped.result == Err(Error::Missing(Role::Timestamp)), "repo: a root raising the timestamp threshold without a timestamp is kept");
+    let dropped = dropped.state;
+    c.check(
+        dropped.current().is_none() && named_references(&full2) == named_references(&dropped),
+        "repo: the named references outlive the dropped timestamp file",
+    );
+
+    // Format 2 round trips, and the writer never writes format 1.
+    for (state, what) in [(&root_only, "root-only"), (&full2, "complete"), (&dropped, "dropped-parent")] {
+        let bytes = state.to_bytes();
+        let loaded = TrustedState::load(&bytes);
+        c.check(
+            loaded.as_ref() == Ok(state) && loaded.map(|s| s.to_bytes()) == Ok(bytes.clone()),
+            &format!("repo: {} format 2 state round trip", what),
+        );
+        c.check(json::parse(&bytes).unwrap().get("spec") == Some(&Json::from_u64(2)), &format!("repo: a {} state is written as format 2", what));
+    }
+    c.check(named_references(&root_only) == [None, None], "repo: a root-only state names no references");
+    // Format 1 is read: the references are those the stored parent files name, and the
+    // state is written back as format 2 with the same trusted content.
+    for (state, what) in [(&root_only, "root-only"), (&full, "complete"), (&full2, "release-2")] {
+        let loaded = TrustedState::load(format_1(state).as_bytes());
+        c.check(
+            loaded.as_ref() == Ok(state) && loaded.map(|s| s.to_bytes()) == Ok(state.to_bytes()),
+            &format!("repo: a {} format 1 state loads and is rewritten as the same format 2 state", what),
+        );
+    }
+    // A format 1 state whose timestamp file was dropped has no snapshot reference.
+    let upgraded = TrustedState::load(format_1(&dropped).as_bytes());
+    c.check(
+        upgraded.as_ref().map(named_references) == Ok([None, named_references(&dropped)[1].clone()]),
+        "repo: a format 1 state without a stored timestamp loads with no snapshot reference",
+    );
+
+    // Hostile values of `references`: every one gives State.
+    let text = |s: &TrustedState| String::from_utf8(s.to_bytes()).unwrap();
+    let reference = |version: u64, length: u64, sha256: &str| {
+        Some(json::parse(format!("{{\"version\":{},\"length\":{},\"sha256\":\"{}\"}}", version, length, sha256).as_bytes()).unwrap())
+    };
+    let sha = hex(&package::sha256(&sn2));
+    let other = hex(&[0x11; 32]);
+    let len = sn2.len() as u64;
+    let refs = ["references", "snapshot"];
+    let d = text(&dropped);
+    let f = text(&full2);
+    let r = text(&root_only);
+    let variants: Vec<(String, &str)> = vec![
+        (edit(&d, &["references"], None), "format 2 without references"),
+        (edit(&format_1(&dropped), &["references"], Some(json::parse(b"{\"snapshot\":null,\"targets\":null}").unwrap())), "format 1 with references"),
+        (edit(&d, &["spec"], n("0")), "spec 0"),
+        (edit(&d, &["spec"], s("2")), "spec as a string"),
+        (edit(&d, &["spec"], n("2.0")), "spec as a fraction"),
+        (edit(&d, &["references"], Some(Json::Null)), "null references"),
+        (edit(&d, &["references"], Some(Json::Array(vec![]))), "references as an array"),
+        (edit(&d, &["references", "extra"], Some(Json::Null)), "an unknown reference"),
+        (edit(&d, &["references", "targets"], None), "a missing targets reference"),
+        (edit(&d, &refs, n("2")), "a reference as a number"),
+        (edit(&d, &refs, s(&sha)), "a reference as a string"),
+        (edit(&d, &refs, Some(Json::Array(vec![]))), "a reference as an array"),
+        (edit(&d, &["references", "snapshot", "sha256"], None), "a reference without its digest"),
+        (edit(&d, &["references", "snapshot", "extra"], n("1")), "a reference with an unknown field"),
+        (edit(&d, &["references", "snapshot", "version"], s("2")), "a reference version as a string"),
+        (edit(&d, &["references", "snapshot", "version"], n("-1")), "a negative reference version"),
+        (edit(&d, &["references", "snapshot", "version"], n("18446744073709551616")), "a reference version above u64"),
+        (edit(&d, &refs, reference(0, len, &sha)), "a reference version 0"),
+        (edit(&d, &refs, reference(3, 0, &sha)), "a reference length 0"),
+        (edit(&d, &refs, reference(3, MAX_SNAPSHOT as u64 + 1, &sha)), "a snapshot reference above the snapshot bound"),
+        (edit(&d, &["references", "targets", "length"], n(&(MAX_TARGETS as u64 + 1).to_string())), "a targets reference above the targets bound"),
+        (edit(&d, &refs, reference(3, len, &sha[1..])), "a short reference digest"),
+        (edit(&d, &refs, reference(3, len, &sha.to_uppercase())), "an upper-case reference digest"),
+        (edit(&d, &refs, reference(3, len, &format!("{}zz", &sha[2..]))), "a reference digest that is not hex"),
+        (edit(&d, &refs, reference(1, len, &sha)), "a reference below the snapshot floor"),
+        (edit(&d, &refs, reference(2, len, &other)), "a reference naming another file at the stored snapshot's version"),
+        (edit(&d, &refs, reference(2, len + 1, &sha)), "a reference with another length at the stored snapshot's version"),
+        (edit(&f, &refs, Some(Json::Null)), "no reference although a timestamp is stored"),
+        (edit(&f, &refs, reference(3, len, &other)), "a reference the stored timestamp does not name"),
+        (edit(&f, &["references", "targets"], Some(Json::Null)), "no targets reference although a snapshot is stored"),
+        (edit(&r, &refs, reference(1, len, &sha)), "a snapshot reference without a timestamp floor"),
+        (edit(&r, &["references", "targets"], reference(1, len, &sha)), "a targets reference without a snapshot floor"),
+    ];
+    for (input, what) in variants {
+        c.check(TrustedState::load(input.as_bytes()).err() == Some(Error::State), &format!("repo: trusted state with {} gives State", what));
+    }
+    // Values that describe a reachable state load: a reference above the stored
+    // snapshot (an interrupted refresh), or none at all (an upgraded format 1 state).
+    for (input, what) in [(edit(&d, &refs, reference(3, len, &other)), "a reference above the stored snapshot"), (edit(&d, &refs, Some(Json::Null)), "no reference and no stored timestamp")] {
+        let loaded = TrustedState::load(input.as_bytes());
+        c.check(loaded.map(|s| s.to_bytes()) == Ok(format!("{}\n", input).into_bytes()), &format!("repo: trusted state with {} loads", what));
+    }
+
+    // The reset: a later root that only adds a timestamp key keeps the references; one
+    // that removes a timestamp key (recovery, TUF 5.3.11) forgets them with the floors.
+    let floors = |s: &TrustedState| [Role::Timestamp, Role::Snapshot, Role::Targets].map(|r| s.floor(r).version);
+    let added = repo_trust::update(&dropped, &mut rooted(&[3, 10, 12], 2, 3, &raised), NOW).state;
+    c.check(
+        added.root().header.version == 3 && named_references(&added) == named_references(&dropped) && floors(&added) == [2, 2, 2],
+        "repo: a root adding a timestamp key keeps the named references",
+    );
+    let removed = repo_trust::update(&dropped, &mut rooted(&[10], 1, 3, &raised), NOW).state;
+    c.check(
+        removed.root().header.version == 3 && named_references(&removed) == [None, None] && floors(&removed) == [0, 0, 0],
+        "repo: a root removing a timestamp key forgets the named references with the floors",
+    );
 }
 
 // ------------------------------------------------------------------ packages and selection
