@@ -1353,6 +1353,47 @@ fn raised_thresholds(c: &mut Checks, keys: &Keys, v1: &Repo, ts_only: &TrustedSt
             result.map(|r| r.map(|s| floors(&s)))
         ),
     );
+
+    // Review P3-4: the replay names ANOTHER file under the version the dropped parent
+    // named (one version of a role is one file), same update and after save and reload.
+    let mut doc = Snapshot::parse(&Envelope::parse(&sn2, Role::Snapshot).unwrap().document).unwrap();
+    doc.header.expires += 1;
+    let sn2b = fx::sign(&doc, &[4]);
+    let mut replay = raised(Role::Snapshot, full2);
+    replay.files.insert(repository::snapshot_path(2), sn2b.clone());
+    replay.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp(&sn2b, 2, &[3, 10]));
+    let tg2 = full2.files[&repository::targets_path(2)].clone();
+    let mut doc = Targets::parse(&Envelope::parse(&tg2, Role::Targets).unwrap().document).unwrap();
+    doc.header.expires += 1;
+    let tg2b = fx::sign(&doc, &[5]);
+    let sn3 = fx::sign(
+        &Snapshot {
+            header: fx::header(3, T0, T0 + 7 * DAY),
+            targets: MetaRef::describe(2, &tg2b),
+        },
+        &[4, 11],
+    );
+    let mut replay_targets = raised(Role::Targets, full2);
+    replay_targets.files.insert(repository::targets_path(2), tg2b);
+    replay_targets.files.insert(repository::snapshot_path(3), sn3.clone());
+    replay_targets.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp(&sn3, 3, &[3]));
+    for (state, repo, role, what) in [(ts_only, &replay, Role::Snapshot, "timestamp"), (ts_sn, &replay_targets, Role::Targets, "snapshot")] {
+        let result = fx::updated(state, &mut repo.clone(), NOW);
+        c.check(
+            error(&result) == Some(Error::Rollback(role)),
+            &format!("repo: after a root raising the {} threshold, another file as {:?} 2 gives Rollback({:?}) ({:?})", what, role, role, result.map(|s| floors(&s))),
+        );
+        let result = saved(c, state, role).map(|s| fx::updated(&s, &mut repo.clone(), NOW));
+        c.check(
+            result.as_ref().is_some_and(|r| error(r) == Some(Error::Rollback(role))),
+            &format!(
+                "repo: a reloaded state after a root raising the {} threshold refuses another file as {:?} 2 ({:?})",
+                what,
+                role,
+                result.map(|r| r.map(|s| floors(&s)))
+            ),
+        );
+    }
 }
 
 // ------------------------------------------------------------------ equal versions
