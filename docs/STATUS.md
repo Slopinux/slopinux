@@ -806,7 +806,26 @@ over a socket error of the same step (a certificate refusal followed by a reset 
 `io:104`). The owners' answers recorded in D-119: a refused certificate (also on a
 redirect target) now fails that mirror only. Evidence (container): `spam-unit` 3,576;
 `spam-http-run` 299; `spam-https-run` PASS (41 transport checks in both builds,
-fixed and 400 + 100 fuzz cases, 246 loopback checks); Clippy clean. Next: part 6,
+fixed and 400 + 100 fuzz cases, 246 loopback checks); Clippy clean. **Fix round 3
+(2026-12-11):** merged `stage8-13d-tls13` at `62cfb84` (a server that does not
+confirm ALPN is refused again, owners' answer 138.a; SPAM's HTTPS tests now expect
+the refusal, a mirror failure like every TLS refusal). The maintainer's P2 of
+2026-12-07 on `d2617c3` fixed: `download::run` remembers, per job, every `https://`
+server (TLS name and port) whose certificate was refused and fails later mirrors and
+redirect targets on it before any connection, with the same `tls-certificate`
+error; the next file tries it again (144.a). Owners' answer 145.b built: after a
+socket error while the request is sent, one bounded `recv` lets the server's alert be
+reported instead of `io`. 139.b, 144.a and 146.a confirmed (relayed by the project
+member who forwards the owners' decisions, 2026-12-11). Tests committed first and
+failing before each change (TESTING.md). Evidence (container, 2026-12-11):
+`spam-unit` 3,710; `spam-http-run` 299; `spam-fuzz-run` PASS; `spam-https-run` PASS
+(42 transport checks in both builds, the fixed and seam cases and 400 + 100 fuzz
+cases, 266 loopback checks; fuzz also at seeds 0x77, 0xdead and 0x1234); Clippy clean
+on the spam library, `spam`, `spam-unit`, `spam-fuzz`, `spam-http-test`,
+`spam-https-test` and the sloptls targets (with rustc 1.100.1, allowing only
+`clippy::chunks_exact_to_as_chunks`, a lint newer than the pinned 1.96 that flags
+sloptls's `anchors.rs`); `decisions-check` PASS. Not run locally: `make check`, the
+QEMU suites, `repro-check` (CI). Next: part 6,
 `https://` repositories in the `spam repo` commands with `--ca FILE` (D-120;
 docs/spam/README.md "For part 6").
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,

@@ -770,7 +770,7 @@ total }` (bytes in the sink, total once known; also after a failed attempt),
 | `tls-handshake-timeout` | the TLS handshake passed the connect or idle limit | yes |
 | `tls-certificate` | the server's certificate was refused, on the mirror or a redirect target | yes (owners' answer of 2026-12-07); nothing kept |
 | `tls-truncated` | the connection ended without close_notify before the response was complete | yes, partial kept |
-| `tls` | any other TLS failure (an alert from the server, a record that fails authentication, TLS 1.2 only, …); also a failing random source (final) | yes, nothing kept |
+| `tls` | any other TLS failure (an alert from the server, also one that arrived just before a reset while the request was sent; a record that fails authentication; TLS 1.2 only; no ALPN confirmation, …); also a failing random source (final) | yes, nothing kept |
 | `resolve` | the name did not resolve (`slop_resolve` status) | yes |
 | `connect` / `connect-timeout` | every address failed or the connect limit passed | yes |
 | `io` | `send`/`recv` failed (e.g. reset) | yes, partial kept |
@@ -836,7 +836,9 @@ the real-time clock when the connection starts; its CertificateVerify signature 
 Finished. Only then is the request written. A DNS host is sent as server_name; an IP
 literal needs an iPAddress entry and sends none. Any TLS failure fails the attempt;
 nothing falls back to plain TCP. ALPN "http/1.1" is offered; a server that does not
-confirm it is still used for HTTP/1.1 (owners' answer 2).
+confirm it is refused in the handshake (code `tls`, "the server did not agree to
+http/1.1 (ALPN)"), a mirror failure like any other TLS refusal (owners' answer 138.a
+of 2026-12-11, which replaced answer 2 of 2026-12-07; D-117 T-3).
 
 **Where a response ends** (owners' answer 1, `http::judge_tls_end`): close_notify is a
 proper end. A connection that ends without it is accepted only after a response that
@@ -856,7 +858,13 @@ target's lookup); a mirror list that mixes `http://` and `https://`. **Refused d
 certificate, on the mirror or on a redirect target: that mirror fails and the next
 one is tried (owners' answer of 2026-12-07); the refusal is reported as itself (never
 as a socket error, even when the server resets before the client's alert) and the
-refused server is not contacted again for that file.
+refused server (its TLS name and port) is not contacted again for that file, whether
+a later mirror names it at any path or a later mirror redirects to it: that mirror
+fails with the same `tls-certificate` error (the maintainer's P2 of 2026-12-07, fix
+round 3). The next file of the same run tries it again (owners' answer 144.a of
+2026-12-11). A server that sends a fatal alert and resets the connection while the
+request is being sent is reported with its alert, not as a socket error (owners'
+answer 145.b of 2026-12-11; one bounded `recv` before reporting).
 
 **Limits.** The limits of the HTTP client hold unchanged above TLS. The connect limit
 covers the lookup, the TCP connect and the TLS handshake; the idle limit applies to
@@ -889,8 +897,13 @@ every hop (as built; mirrors that redirect to plain-HTTP CDNs fail); kept as bui
 `Range` resume across schemes, no trust anchors refused before any connection, a TLS
 failure after a complete response fails the attempt (the next one starts from byte
 0), a fresh connection and full handshake per file. Still open: the wording per
-alert. Points for the owners to confirm (D-119): whether a mirror refused for one
-file is tried again for the next (it is, as for every per-mirror failure).
+alert. **Owners' answers of 2026-12-11 (D-119**, relayed by the project member who
+forwards the owners' decisions, 2026-12-11): a server that does not confirm ALPN is
+refused (138.a, changed); a missing close_notify is an error only if the response was
+not complete by its stated length (139.b, confirmed); a mirror refused for one file is
+tried again for the next (144.a, confirmed); a server's alert before a reset while
+the request is sent is reported as the alert (145.b, built); at the key-usage limit
+nothing is kept and the next mirror starts from the beginning (146.a, confirmed).
 
 **Known property of the HTTP design (D-092):** a body cut on one mirror and resumed
 with `Range` from a mirror that serves different content is accepted when the caller
@@ -931,7 +944,9 @@ above); `Error::code()` is stable for `--json`. One `TrustAnchors` per repositor
 A refused certificate is a mirror failure since the owners' answer of 2026-12-07:
 `Event::MirrorFailed` with `Error::Tls { error: TlsError::Certificate(_), .. }` (code
 `tls-certificate`) is the warning to show for that mirror when a later one succeeds,
-and a failure lists each mirror's own error. The QEMU system test (ROADMAP criterion 11: an HTTPS server on the test host with a
+and a failure lists each mirror's own error. A later mirror of the same job on a
+server already refused (directly or by a redirect) is not contacted and fails with
+the same event and error (fix round 3; D-119 lists this as the agent's choice). The QEMU system test (ROADMAP criterion 11: an HTTPS server on the test host with a
 test CA; wrong host name, expired and untrusted certificates and a downgrade refused)
 is part 6's.
 
