@@ -954,3 +954,140 @@ decision file; the rules and the index of all decisions are in
   [rename(2)](https://man7.org/linux/man-pages/man2/rename.2.html) and
   [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html); no implementation
   source from another userspace was copied.
+
+## D-131 — SPAM history, rollback and clean of package states (Stage 8 #12 part 1)
+
+- **Date:** 2026-12-12. **Status:** the five answers below are the owners' (relayed by
+  the project member who forwards the owners' decisions, 2026-12-06). Everything else
+  in this entry is **the agent's choice, awaiting the owners**: each was taken as the
+  most conservative reading (refuse more, show more, keep more data, add the fewest
+  new concepts) and is listed as a question in the PR for the next question page.
+- **Problem:** every change already publishes an immutable generation
+  (`profiles/NAME/generations/g-HEX/`, D-097/D-093), but nothing lists them, restores
+  one or removes old ones. A generation's database records no time and no
+  predecessor, and its random ID has no order, so the history cannot be read from
+  the generations as they were.
+- **The owners' answers (2026-12-06):**
+  1. `spam rollback` creates a NEW state equal to the previous one; the rollback is
+     in the history and can be undone.
+  2. `spam rollback` goes one step; `spam rollback ID` goes to any state listed by
+     `spam history`.
+  3. `spam history` and `spam transaction list` are the same list under two names.
+  4. `spam clean` keeps the last 3 states by default.
+  5. `spam cache clean` removes downloaded archives and build caches only.
+- **The one addition to the generation format (agent's choice):** each new
+  generation gets `previous.json`, `{"format":1,"previous":"g-HEX"}` (or `null` for a
+  profile's first state), written right after `database.json` and before the
+  `database-written` checkpoint, so inside the immutable generation and before the
+  pointer rename (no new checkpoint; existing checkpoint counts are unchanged). The
+  history of a profile is the chain of these records from `current`. Options
+  considered: (a) this per-generation record; (b) ordering generations by
+  file-system times (no stored data, but it cannot tell a generation an
+  interrupted operation abandoned from one that was active, and a copy, restore or
+  clock change reorders it); (c) a profile-level history log updated after the
+  commit (a new mutable file with its own interrupted-write recovery). (a) is the
+  only one that lists only states that were really active and adds nothing that
+  can be half-written. It changes nothing for existing commands (no command reads
+  generation directories except `database.json`, `tree/` and `aliases/`) and
+  nothing in existing state directories: the database format stays 3, and a
+  generation made before this change simply has no record (see "unrecorded").
+  The file has the scope's file mode (0600 user, 0644 system), is at most 256
+  bytes, read no-follow as a single-link regular file, parsed strictly (exactly
+  the two keys, format 1, a well-formed ID or null) and fuzzed.
+- **`spam history` / `spam transaction list` (answer 3; agent's choices):** one list,
+  newest first, the current state on top. A state is identified by its generation
+  ID, the same `g-` + 32 hex text every mutation already returns as `generation`;
+  numbers would shift as states are added or cleaned, and dates are not recorded.
+  JSON: an array of `{"generation", "current", "packages" (record count),
+  "previous" (ID or null), "earlier", "changes"}`; `changes` are the plan entries of
+  `query::changes` between the state and the one before it (`install`, `replace`,
+  `remove`, `default`, `pin`, `unpin`), computed from the two databases, or `null`
+  when the one before is not available. `earlier` is `listed` (the next row),
+  `none` (the profile's first state), `removed` (deleted by `clean`) or
+  `unrecorded` (the generation was made by a SPAM build before this record
+  existed; the list ends there, and earlier generations of that build are not
+  states of the history). Human output: one line per state with its changes. A
+  loop or a malformed record refuses the command with `invalid`. Read-only:
+  an ordinary user may read the system scope's history without the lock (D-093
+  answer I); a state that root's `clean` removes during that read ends the list
+  as `removed`.
+- **`spam rollback [ID]` (answers 1 and 2; agent's choices):** a mutation like every
+  other: the scope lock, the audit of the current state first (`modified` when
+  dirty), the plan printed before anything is staged, `--dry-run`, and one
+  generation published by the same `Store::publish` (the same checkpoints and
+  `commit-uncertain`/`links-incomplete` results). The new database equals the
+  target state's exactly: records with their reasons, protection and optional
+  selections, default versions and pins (a pin does not block a rollback; the
+  plan shows `pin`/`unpin`/`default`). Without ID the target is the state before
+  the current one in the list, so a second `spam rollback` undoes the first
+  (`spam rollback ID` reaches any listed state). Every store object of the target
+  state is audited (present, signed by the recorded key, unmodified) before
+  anything is staged; a missing one is `not-found`, a modified one `modified`;
+  nothing is downloaded or reinstalled. Refused with `not-found` and no change: an
+  ID the history does not list (including a generation an interrupted operation
+  abandoned and one `clean` removed), no state before the first one (the empty
+  state before a first install is not a state), a removed or unrecorded previous
+  state. A malformed ID is a usage error (exit 2). The target equal to the current
+  state is "no change" and publishes nothing. The JSON result is the mutation
+  result plus `"restored": ID`. `~/.local/bin` follows the new generation by the
+  rules of D-093 (a foreign entry at a name the rollback newly provides refuses it
+  with `conflict`). No `--yes` is needed: a rollback removes nothing and can be
+  undone.
+- **`spam clean` (answer 4; agent's choices):** per profile (`--profile`, default
+  `default`). It keeps the current state **and** the 3 listed states before it
+  (the reading that keeps more data; the other reading keeps 3 including the
+  current one) and removes the older listed states. Nothing else is removed: not
+  store objects (even when no remaining generation uses them), not generations the
+  history does not list (abandoned by an interrupted operation, or made before
+  this record existed; they are reported as `unlisted`), not retired profiles
+  (`.removed-NAME-HEX`) or staged ones (`.create-HEX`). No option changes the
+  number kept: the answer's default is honoured without one. A mutation: the
+  scope lock, the audit of the current state, `--dry-run`, and `--yes` required
+  whenever something would be removed, also with `--dry-run` (as `profile
+  remove`, error `confirm`). JSON: the mutation fields plus `kept` (IDs, newest
+  first) and `unlisted`; plan entries `{"action":"remove-state","generation"}` in
+  removal order (oldest first) and `{"action":"finish-removal","generation"}`.
+- **Deletion is confined to SPAM's own generation directories:** before anything
+  is removed, every entry of `generations/` must be a generation ID or a retired
+  `.clean-g-HEX` directory (anything else refuses with `modified`), every state to
+  be removed must have a valid database naming itself, and every directory to be
+  removed is inspected completely: at its top only the regular single-link files
+  `database.json` and `previous.json` and the directories `tree` and `aliases`;
+  below those only directories and symbolic links; every entry owned by the
+  scope's owner and on the generation's file system (`st_dev`), at most 256 levels
+  and 262,144 entries. Any other finding refuses the whole clean before anything
+  is removed. Directories are opened with `O_NOFOLLOW|O_DIRECTORY` relative to an
+  already checked descriptor and compared with the `lstat` result (device and
+  inode); names come from `getdents`; symbolic links are removed with `unlinkat`
+  and never followed; a package directory without the owner's write bit is made
+  0700 just before its entries are removed. Limit: a bind mount of the same file
+  system inside a generation is not detected by `st_dev` (creating one needs root).
+- **Interruption:** each removed state is first renamed to `.clean-g-HEX` (one
+  rename, synced: it leaves the history at once), then removed, then
+  `generations/` is synced; states are removed oldest first, so after any
+  interruption the history is the current state, the kept states and an unbroken
+  newer part of the states being removed. The next `clean` finishes a retired
+  directory (`finish-removal`, inspected the same way, possibly partial).
+  Checkpoints: `locked`, `checked`, then `generation-retired` and
+  `generation-removed` per state. The current generation, `current` and the store
+  are never touched, so the previous profile stays usable and the database
+  consistent at every step.
+- **`spam cache clean` (answer 5):** not built. `main` has no download cache and no
+  build cache (`download.rs` writes only to a caller's sink file, and no command
+  calls it; the repository and build PRs are unmerged), so the command would have
+  nothing to remove (AGENTS.md §5). It is unfinished. The open repository PR
+  stack (#124 and the PRs based on it, D-114) adds `STATE/cache/<SHA-256>.slpkg`
+  and names `spam cache clean` as #12's; the command belongs after that merges.
+- **Testing:** unit cases for the record (both encodings byte for byte, the round
+  trip, 22 malformed records, the bound) and the keep rule; a new fuzz family
+  "history records" (12,000 generated inputs: no panic, an accepted record names a
+  well-formed generation and survives SPAM's encoding); the arguments family has
+  the new commands. The host suite `scripts/tests/spam-history-test.py` (run by
+  `spam-core-run`) covers the history and every refusal, profiles,
+  `~/.local/bin`, hostile trees for `clean` (regular files, FIFOs, a hard-linked
+  database, unexpected entries, a generation or `tree/` replaced by a link or a
+  file, foreign owners as root; links into other directories are removed without
+  touching their targets) and fault matrices injecting an error and a SIGKILL at
+  every checkpoint of `rollback` and `clean`. The QEMU self-test adds the system
+  scope: an ordinary user reads the history and cannot roll back or clean; root
+  rolls back, undoes it and cleans.

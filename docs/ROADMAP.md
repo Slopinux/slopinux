@@ -436,7 +436,7 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 | 9 | Phase 5a — signed repositories on a local directory (root/targets/snapshot/timestamp metadata, key rotation, expiry, rollback protection) | planned |
 | 10 | Phase 5b — HTTP repositories: downloads, mirrors, resume, parallel downloads (needs the sloplibc resolver and connect requested in PR #67) | planned |
 | 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | planned |
-| 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | planned |
+| 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | in progress: part 1 (`history`/`transaction list`, `rollback`, `clean`; D-131) on PR branch `stage8-12a-history`; `cache clean` and the rest planned |
 | 13 | HTTPS: original TLS 1.3 client with certificate validation | planned |
 | 14 | An original Slopinux compiler, so packages build from source on Slopinux (D-064) | planned |
 
