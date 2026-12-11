@@ -1026,25 +1026,24 @@ def root_limits():
                   + ", ".join(f"{k} {v:.1f} s" for k, v in took.items()) + " (limits 18 s for the roots, 16 s for the timestamp)")
 
 
-# ------------------------------------------------------------------ awaiting the owners
-def certificate_visibility(digest):
-    """AWAITING THE OWNERS (fix round 1 of PR #130, R1; D-120 open question K).
-    This pins TODAY'S behaviour so that a change to it is seen; it does not say
-    the behaviour is right. A failed fetch is stored with the class of the last
-    attempt (D-118), and a refused certificate has no precedence: when the main
-    server's certificate is refused and the mirror cannot be reached, the stored
-    code and the rows say "could not be reached" and tls_warnings is empty; with
-    the servers in the other order the stored code is the certificate's. The
-    owners choose between (a) a certificate refusal outranking transport
-    failures, (b) each server's reason stored and shown, (c) a separate field."""
-    bad = serve(s.base, "untrusted")
+# ------------------------------------------------------------------ owners: certificate precedence
+def certificate_precedence(digest):
+    """Owners' answer 187.a (2026-12-11; D-120 K): a refused certificate outranks
+    "could not be reached" (and every other network failure) whatever the order of
+    the servers; a server's 404 still comes first. With 170.b a main URL that is
+    down ends a metadata fetch on its own, so the order matters among the servers
+    that are asked: here the main URL answers repository.json with a file over its
+    bound (an answer: not down) and the two mirrors are asked; at install every
+    server is asked for an archive (170.b does not apply there)."""
     observed = {}
+    unknown_ca = "not issued by a CA of the repository's CA file (unknown CA)"
     for case in ["refused, unreachable", "unreachable, refused", "refused, 404"]:
-        good = serve(s.base)
+        main, good, bad = serve(s.base), serve(s.base), serve(s.base, "untrusted")
         first, second = (good, bad) if case.startswith("unreachable") else (bad, good)
-        st = s.state("visibility-" + case.replace(", ", "-"))
-        s.value(st, "repo", "add", "secure", f"{first.url}/repo-secure", "--root-sha256", digest,
-                "--ca", CA, "--mirror", f"{second.url}/repo-secure")
+        st = s.state("precedence-" + case.replace(", ", "-"))
+        s.value(st, "repo", "add", "secure", f"{main.url}/repo-secure", "--root-sha256", digest, "--ca", CA,
+                "--mirror", f"{first.url}/repo-secure", "--mirror", f"{second.url}/repo-secure")
+        main.rule("/repo-secure/repository.json", "endless")
         if case.endswith("404"):
             good.rule("/repo-secure/", "status", 404)
         else:
@@ -1054,24 +1053,36 @@ def certificate_visibility(digest):
         listed_row = s.value(st, "repo", "list")[0]
         human = invoke(["repo", "list", "--root", st], add_root=False).stdout.decode()
         error = json.loads(result.stderr)["error"]
-        stored = {"refused, unreachable": "transport:root:net-connect",
-                  "unreachable, refused": "transport:root:net-tls-unknown-ca",
+        stored = {"refused, unreachable": "transport:timestamp:net-tls-unknown-ca",
+                  "unreachable, refused": "transport:timestamp:net-tls-unknown-ca",
                   "refused, 404": "missing:timestamp"}[case]
-        shown = {"refused, unreachable": "the server could not be reached",
-                 "unreachable, refused": "not issued by a CA of the repository's CA file (unknown CA)",
+        shown = {"refused, unreachable": unknown_ca,
+                 "unreachable, refused": unknown_ca,
                  "refused, 404": "timestamp metadata is missing from the repository"}[case]
-        # Today: the stored code, the rows of update and repo list, and the human
-        # list follow the last attempt; the refused certificate is only in the
-        # update's error text (each server's reason) and never in tls_warnings.
         assert result.returncode == 1 and error["code"] == "repository", (case, result)
         assert row["last_update"] == row["reason"] == stored and row["tls_warnings"] == [], (case, row)
         assert listed_row["last_update"] == listed_row["reason"] == stored, (case, listed_row)
         assert "unavailable: " in human and shown in human, (case, human)
         assert f"127.0.0.1:{bad.port}: unknown CA" in error["message"], (case, error)
         observed[case] = stored
-        good.stop()
-    matrix.append("AWAITING THE OWNERS (R1, D-120 K): a refused certificate with an unreachable or 404 mirror pinned as "
-                  f"today ({'; '.join(f'{k}: {v}' for k, v in observed.items())})")
+        for srv in (main, good, bad):
+            srv.stop()
+    # Archives at install: the main URL and the mirror, in both orders.
+    for case in ["refused, unreachable", "unreachable, refused"]:
+        main, mirror = serve(s.base), serve(s.base)
+        st = s.state("precedence-install-" + case.replace(", ", "-"))
+        s.value(st, "repo", "add", "secure", f"{main.url}/repo-secure", "--root-sha256", digest, "--ca", CA,
+                "--mirror", f"{mirror.url}/repo-secure")
+        refused, gone = (main, mirror) if case.startswith("refused") else (mirror, main)
+        refused.tls = context("untrusted")
+        gone.stop()
+        error = s.error(st, "install", "hello@1")
+        assert error["code"] == "fetch" and error["message"].endswith(f"{unknown_ca}); nothing was installed"), (case, error)
+        assert f"127.0.0.1:{refused.port}: unknown CA" in error["message"], (case, error)
+        observed["install " + case] = "package-transport:net-tls-unknown-ca"
+        refused.stop()
+    matrix.append("187.a: a refused certificate outranks an unreachable server in either order, a 404 still first ("
+                  + "; ".join(f"{k}: {v}" for k, v in observed.items()) + ")")
 
 
 # ------------------------------------------------------------------ fault matrices
@@ -1254,7 +1265,7 @@ try:
                 ("certificate_change", lambda: certificate_change(digest)), ("damaged_ca", lambda: damaged_ca(digest)),
                 ("two_cas", two_cas), ("faults", lambda: faults(digest)), ("user_scope", lambda: user_scope(digest)),
                 ("three_transports", three_transports), ("root_limits", root_limits),
-                ("certificate_visibility", lambda: certificate_visibility(digest))]
+                ("certificate_precedence", lambda: certificate_precedence(digest))]
     for name, section in sections:
         if not only or name in only:
             section()
