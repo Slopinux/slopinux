@@ -955,7 +955,12 @@ on the spam library, `spam`, `spam-unit`, `spam-fuzz`, `spam-http-test`,
 `spam-https-test` and the sloptls targets (with rustc 1.100.1, allowing only
 `clippy::chunks_exact_to_as_chunks`, a lint newer than the pinned 1.96 that flags
 sloptls's `anchors.rs`); `decisions-check` PASS. Not run locally: `make check`, the
-QEMU suites, `repro-check` (CI). Next: part 6,
+QEMU suites, `repro-check` (CI). After merging `stage8-13d-tls13` at `6976f0e` (with
+PR #123 at `c5736c6` and `main`; no test or fixture here relied on the skipping of
+oversized anchor blocks that #123 changed): `sloptls-test-run` PASS (1,281 and 858
+checks, both builds), `spam-unit` 3,710, `spam-http-run` 299, `spam-https-run` PASS
+(42 + 42, fuzz 400 + 100, 266 loopback checks), Clippy clean on the spam and sloptls
+targets with the project's flags, `decisions-check` PASS. Next: part 6,
 `https://` repositories in the `spam repo` commands with `--ca FILE` (D-120;
 docs/spam/README.md "For part 6").
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
@@ -1896,8 +1901,10 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 ## Known issues
 
 - HTTPS in the download library (D-119): the owners answered the open questions on
-  2026-12-07 (a refused certificate now fails that mirror only; the rest as built;
-  the wording per alert and three new points in D-119 still to confirm). Before that,
+  2026-12-07 (a refused certificate now fails that mirror only; the rest as built)
+  and D-119's three later points on 2026-12-11 (144.a and 146.a confirmed, 145.b
+  built); the wording per alert and the agent's choices of fix round 3 (D-119) still
+  await them. Before that,
   each was implemented conservatively (a refused certificate stopped the job; mixed http/https
   mirror lists refused; https → http redirects refused; no anchors: refused; a TLS
   failure after a complete response fails; no connection reuse or resumption). Not
