@@ -19,6 +19,10 @@
  *       against a model of every live block: alignment, inside the arena, no overlap,
  *       contents preserved, calloc zeroed, ENOMEM only when no free block fits and the
  *       heap cannot grow, and the allocator's own consistency check every 512 calls.
+ *   malloc-test tail unlimited|pinned
+ *       A free block that ends the heap and fits, hidden behind eight smaller free
+ *       blocks of its class (the PR #128 review), must be used without growing the
+ *       heap, with an unrestricted break and with the break pinned at the heap end.
  *   malloc-test probe MODE [ARG...]   (default builds)
  *       Misuse and heap-corruption probes: malloc-test-probe.c.
  *
@@ -652,6 +656,131 @@ static int scale(const char *workload, unsigned long n)
     return failures == 0 ? 0 : 1;
 }
 
+/* ---- a fitting free last block behind the bounded search (PR #128 review) ---------- */
+
+/*
+ * The heap ends in a free block with a 1,264-byte area; eight free blocks of 1,024
+ * bytes, in the same class [1024, 1280), sit in front of it on that class's list, kept
+ * apart by live 16-byte blocks; no larger free block exists. A request with an area of
+ * 1,104 bytes probes the eight smaller blocks, finds no larger class, and only the free
+ * last block fits. It must be used without growing the heap: "unlimited" leaves the
+ * break unrestricted, "pinned" refuses any brk(2) above the current heap end. Before
+ * the fix the default build computed the growth as 1,104 - 1,264, which wrapped, and
+ * returned ENOMEM in both modes; the debug build appended a new block ("unlimited") or
+ * returned ENOMEM ("pinned").
+ */
+#ifdef SLOP_MALLOC_DEBUG
+#define BLOCK_HDR    64UL
+#else
+#define BLOCK_HDR    32UL
+#endif
+#define TAIL_AREA    1264UL
+#define TAIL_SMALL   1024UL
+#define TAIL_WANT    1104UL
+#define TAIL_SMALLS  8
+
+static int tail(const char *mode)
+{
+    unsigned char *small[TAIL_SMALLS];
+    unsigned char *sep[TAIL_SMALLS];
+    unsigned char *filler;
+    unsigned char *p;
+    size_t filler_size;
+    size_t largest;
+    unsigned long base;
+    unsigned long end;
+    unsigned long before;
+    unsigned long call;
+    unsigned long grew_by;
+    int saved_errno;
+    int got_errno;
+    int pinned;
+    int i;
+
+    if (strcmp(mode, "unlimited") == 0)
+        pinned = 0;
+    else if (strcmp(mode, "pinned") == 0)
+        pinned = 1;
+    else
+        return 2;
+    for (i = 0; i < TAIL_SMALLS; i++) {
+        small[i] = t_malloc(TAIL_SMALL - AREA_EXTRA, (unsigned long)i);
+        sep[i] = t_malloc(16, 100UL + (unsigned long)i);
+        if (small[i] == NULL || sep[i] == NULL)
+            return 1;
+    }
+    /* The only free block is the rest of the first chunk; cut it down to TAIL_AREA. */
+    largest = slop_malloc_test_largest_free();
+    if (largest < TAIL_AREA + BLOCK_HDR + 1024) {
+        fail("first chunk too small for the layout", largest);
+        return 1;
+    }
+    filler_size = largest - BLOCK_HDR - TAIL_AREA - AREA_EXTRA;
+    filler = t_malloc(filler_size, 200);
+    if (filler == NULL)
+        return 1;
+    for (i = 0; i < TAIL_SMALLS; i++)
+        t_free(small[i], TAIL_SMALL - AREA_EXTRA, (unsigned long)i);
+    if (slop_malloc_test_largest_free() != TAIL_AREA) {
+        fail("layout: the largest free block is not the 1,264-byte last block",
+             slop_malloc_test_largest_free());
+        return 1;
+    }
+    if (slop_malloc_test_check() != 0) {
+        fail("layout: heap consistency check", (unsigned long)slop_malloc_test_check());
+        return 1;
+    }
+
+    slop_malloc_test_heap(&base, &end);
+    before = end - base;
+    if (pinned)
+        slop_malloc_test_brk_limit = before;
+    errno = 0;
+    p = malloc(TAIL_WANT - AREA_EXTRA);
+    saved_errno = errno;
+    call = slop_malloc_test_call_last;
+    slop_malloc_test_heap(&base, &end);
+    grew_by = end - base - before;
+    got_errno = p == NULL ? saved_errno : 0;
+    if (p == NULL) {
+        fail("allocation failed although the free last block fits (errno)",
+             (unsigned long)saved_errno);
+    } else {
+        if (grew_by != 0)
+            fail("heap grew although the free last block fits (bytes)", grew_by);
+        if ((unsigned long)p < base || (unsigned long)p + TAIL_WANT - AREA_EXTRA > end)
+            fail("block outside the arena", (unsigned long)p);
+        fill(p, TAIL_WANT - AREA_EXTRA, 300);
+    }
+    if (slop_malloc_test_check() != 0)
+        fail("heap consistency check", (unsigned long)slop_malloc_test_check());
+
+    slop_malloc_test_brk_limit = 0;
+    if (p != NULL) {
+        if (!intact(p, TAIL_WANT - AREA_EXTRA, TAIL_WANT - AREA_EXTRA, 300))
+            fail("block contents changed", TAIL_WANT);
+        free(p);
+    }
+    t_free(filler, filler_size, 200);
+    for (i = 0; i < TAIL_SMALLS; i++)
+        t_free(sep[i], 16, 100UL + (unsigned long)i);
+    if (slop_malloc_test_check() != 0)
+        fail("final heap consistency check", (unsigned long)slop_malloc_test_check());
+
+    out("malloc-test: tail ");
+    out(mode);
+    out(" heap=");
+    out_num(before);
+    out(" grew=");
+    out_num(grew_by);
+    out(" call=");
+    out_num(call);
+    out(" errno=");
+    out_num((unsigned long)got_errno);
+    out(failures == 0 ? " ok\n" : " FAILED\n");
+    return failures == 0 ? 0 : 1;
+}
+
 /* ---- differential test ----------------------------------------------------------- */
 
 struct slot {
@@ -930,9 +1059,11 @@ int main(int argc, char **argv)
         parse_num(argv[3], &b) == 0 && parse_num(argv[4], &c) == 0 && c >= 1 &&
         parse_num(argv[5], &d) == 0 && parse_num(argv[6], &e) == 0 && e >= 1)
         return diff(a, b, c, d, e);
+    if (argc == 3 && strcmp(argv[1], "tail") == 0)
+        return tail(argv[2]);
     if (argc >= 3 && strcmp(argv[1], "probe") == 0)
         return malloc_test_probe(argc, argv);
     out("usage: malloc-test scale WORKLOAD N [BUDGET] | diff SEED OPS MAXSIZE LIMIT SLOTS"
-        " | probe MODE [ARG...]\n");
+        " | tail unlimited|pinned | probe MODE [ARG...]\n");
     return 2;
 }

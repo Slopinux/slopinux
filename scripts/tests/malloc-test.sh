@@ -333,6 +333,37 @@ check_probes() {
     done
 }
 
+# A free block that ends the heap and fits, behind eight smaller free blocks of its
+# class (the PR #128 review), must be used without growing the heap, with an
+# unrestricted break and with the break pinned at the heap end, in all four builds.
+check_tail() {
+    for pair in "$BIN default" "$BIN_UBSAN ubsan" "$BIN_DEBUG debug" \
+            "$BIN_UBSAN_DEBUG ubsan-debug"; do
+        # shellcheck disable=SC2086
+        set -- $pair
+        for mode in unlimited pinned; do
+            out=$TMP/$2-tail-$mode
+            "$1" tail "$mode" >"$out.out" 2>"$out.err"
+            status=$?
+            line=$(grep '^malloc-test: tail ' "$out.out")
+            echo "$2 tail $mode: exit $status: $line" >>"$log"
+            if [ "$status" -ne 0 ] || [ -s "$out.err" ] ||
+                ! printf '%s\n' "$line" | grep -q ' grew=0 .* ok$'; then
+                fail "$2 tail $mode: exit $status, expected the free last block reused"
+                sed 's/^/    /' "$out.out" "$out.err" >>"$log"
+                continue
+            fi
+            case $2 in
+                default|ubsan)
+                    if [ "$(field call "$line")" -gt "$BUDGET" ]; then
+                        fail "$2 tail $mode: the call examined $(field call "$line") headers, more than $BUDGET"
+                    fi
+                    ;;
+            esac
+        done
+    done
+}
+
 # run_diff BIN TAG SEED STEPS MAXSIZE LIMIT SLOTS
 run_diff() {
     bin=$1
@@ -393,6 +424,7 @@ if [ "$failures" -eq 0 ]; then
     check_scaling
     check_rust
     check_probes
+    check_tail
     check_other_builds
     check_diff
 fi
@@ -407,7 +439,7 @@ fi
     echo "test: allocator scaling (headers examined per call) and differential traces"
     echo "when: $stamp"
     echo "binaries: $BIN, $BIN_DEBUG, $BIN_UBSAN, $BIN_UBSAN_DEBUG, $BIN_RUST"
-    echo "checks: no test instrumentation in the four libraries; default build: at most $BUDGET headers examined by any single call (checked after every call) in workloads $WORKLOADS at $SMALL and $LARGE and $ADVERSARIAL at $ADV_SIZES, in the Rust test and in the default and UBSan differential traces; total visits growing at most 1.5 times as fast as calls; heap within 5/4 (steady), 3/2 (others) or 2 (adversarial) of D-013's on the same trace and, for the bounded live sets, within D-121's limit; Rust metadata entries ($RUST_SIZES) within $RUST_BUDGET visits per entry, growing at most 1.5 times as fast as the entries; default build: invalid free and double free silent, calloc shapes and overflow boundaries, realloc of a freed block and every header, boundary-tag and free-list corruption probe end in the diagnostic with status 134, overflow and forgery probes characterised (plain and UBSan); every workload in the UBSan and both debug builds; differential traces against a model of every live block (alignment, arena bounds, no overlap, contents, calloc zeroing, ENOMEM only when nothing fits and the heap cannot grow, heap consistency) in all four builds with and without a brk limit"
+    echo "checks: no test instrumentation in the four libraries; default build: at most $BUDGET headers examined by any single call (checked after every call) in workloads $WORKLOADS at $SMALL and $LARGE and $ADVERSARIAL at $ADV_SIZES, in the Rust test and in the default and UBSan differential traces; total visits growing at most 1.5 times as fast as calls; heap within 5/4 (steady), 3/2 (others) or 2 (adversarial) of D-013's on the same trace and, for the bounded live sets, within D-121's limit; Rust metadata entries ($RUST_SIZES) within $RUST_BUDGET visits per entry, growing at most 1.5 times as fast as the entries; default build: invalid free and double free silent, calloc shapes and overflow boundaries, realloc of a freed block and every header, boundary-tag and free-list corruption probe end in the diagnostic with status 134, overflow and forgery probes characterised (plain and UBSan); a fitting free last block behind eight smaller free blocks of its class reused without heap growth, with the break unrestricted and pinned, in all four builds; every workload in the UBSan and both debug builds; differential traces against a model of every live block (alignment, arena bounds, no overlap, contents, calloc zeroing, ENOMEM only when nothing fits and the heap cannot grow, heap consistency) in all four builds with and without a brk limit"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
@@ -416,5 +448,5 @@ if [ "$failures" -ne 0 ]; then
     echo "malloc-test: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "malloc-test: PASS (at most $BUDGET visits in any call, heaps within bounds, probes, differential traces in all four builds); report: $report"
+echo "malloc-test: PASS (at most $BUDGET visits in any call, heaps within bounds, probes, free last block reuse, differential traces in all four builds); report: $report"
 exit 0
