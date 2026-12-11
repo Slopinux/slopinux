@@ -38,6 +38,7 @@ pub(super) fn run(c: &mut Checks) {
     lost_keys(c);
     lost_key_references(c);
     expired_after_publication(c);
+    expired_base_renewal(c);
     answered(c);
     // Last: before the fix of review round 4's P3 an exhausted version aborted the process.
     exhausted_versions(c);
@@ -930,21 +931,30 @@ fn lost_key_references(c: &mut Checks) {
 /// Review round 4 (the maintainer's P2): a release whose metadata expires after
 /// its publication started. A lost-key rotation (the old key does not sign) is
 /// stopped at a checkpoint, its documents expire, and the publisher resumes with
-/// `repo sign`. Stopped at `pending-written` nothing of it is in place: it is
-/// still given up (owners' answer 13) and the old release stays usable. Stopped
-/// at `timestamp-written` (the live repository.json already needs the new root)
-/// or at `root-written`, the signed files are put in place as they are and the
+/// `repo sign`. Stopped at `pending-written`, `targets-written` or
+/// `snapshot-written` clients read nothing of it: it is still given up (owners'
+/// answer 13), the old release stays usable, and the message names every
+/// versioned file the release already wrote, so that removing `pending` and
+/// those files and running the command again works the first time. Stopped at
+/// `timestamp-written` (the live repository.json already needs the new root) or
+/// at `root-written`, the signed files are put in place as they are and the
 /// publisher is told to renew: clients then see an expired repository rather than
 /// a broken one, and after the renewal an existing and a fresh client are
-/// accepted. One seamless rotation (the old key signs too) for comparison.
+/// accepted. One seamless rotation (the old key signs too) for comparison, and a
+/// root rotation, whose release is the root file alone, stopped at `root-written`.
 fn expired_after_publication(c: &mut Checks) {
     let mut cases: Vec<(Role, usize, usize, bool, &str)> = Vec::new();
     for (role, lost, new) in [(Role::Targets, 5, 9), (Role::Snapshot, 4, 10), (Role::Timestamp, 3, 11)] {
-        for stop in ["pending-written", "timestamp-written", "root-written"] {
+        for stop in ["pending-written", "targets-written", "snapshot-written", "timestamp-written", "root-written"] {
+            if (stop == "targets-written" && role != Role::Targets) || (stop == "snapshot-written" && role == Role::Timestamp) {
+                continue;
+            }
             cases.push((role, lost, new, true, stop));
         }
     }
     cases.push((Role::Snapshot, 4, 10, false, "timestamp-written"));
+    // A root rotation always needs the old root key (TUF): "seamless".
+    cases.push((Role::Root, 0, 12, false, "root-written"));
     for (role, lost, new, lost_key, stop) in cases {
         let what = format!("{} {} rotation stopped at {}", role.name(), if lost_key { "lost-key" } else { "seamless" }, stop);
         let Some((top, path)) = pf::scratch(&format!("publish-expired-{}-{}-{}", role.name(), lost_key, stop)) else {
@@ -966,7 +976,7 @@ fn expired_after_publication(c: &mut Checks) {
         };
         let roles = publish::closure(&[Role::Root, role]);
         // The keys after the rotation; a seamless rotation is also signed by the old key.
-        let mut current = vec![0, new];
+        let mut current = if role == Role::Root { vec![new] } else { vec![0, new] };
         current.extend(roles.iter().filter(|r| **r != Role::Root && **r != role).map(|r| keys.of(*r)[0]));
         let mut seeds = current.clone();
         if !lost_key {
@@ -985,12 +995,28 @@ fn expired_after_publication(c: &mut Checks) {
         c.check(moment == in_moment, &format!("expired after publication ({}): what a client sees before expiry", what));
         let late = now + 200;
         let resumed = pf::sign(&dir, &anchor, &[], &[], late);
-        if stop == "pending-written" {
-            // Untouched: given up as before (owners' answer 13).
+        if matches!(stop, "pending-written" | "targets-written" | "snapshot-written") {
+            // Untouched: given up as before (owners' answer 13). The versioned
+            // files it wrote (version 3: the publish made version 2) are named.
+            let mut leftovers = Vec::new();
+            if stop != "pending-written" && role == Role::Targets {
+                leftovers.push("metadata/targets/3.json");
+            }
+            if stop == "snapshot-written" {
+                leftovers.push("metadata/snapshot/3.json");
+            }
             c.check(
                 matches!(&resumed, Err(Error::Repo("expired", m)) if m.contains("remove") && m.contains("pending")),
                 &format!("expired after publication ({}): an untouched expired release is still given up", what),
             );
+            c.check(
+                matches!(&resumed, Err(Error::Repo(_, m)) if leftovers.iter().all(|f| m.contains(&format!("{}/{}", dir, f)))),
+                &format!("expired after publication ({}): the message names the versioned files the release wrote", what),
+            );
+            let repo = top.dir("repo").unwrap();
+            for f in &leftovers {
+                let _ = repo.unlink(f);
+            }
             c.check(
                 top.dir("repo/pending").is_ok() && top.read("repo/metadata/root/2.json", 1 << 20, false).is_err(),
                 &format!("expired after publication ({}): nothing of it is put in place", what),
@@ -999,10 +1025,10 @@ fn expired_after_publication(c: &mut Checks) {
                 pf::client(&dir, &anchor, existing.as_ref(), late).is_ok() && pf::client(&dir, &anchor, None, late).is_ok(),
                 &format!("expired after publication ({}): clients still see the previous release", what),
             );
-            pf::remove_tree(&top.dir("repo").unwrap(), "pending");
+            pf::remove_tree(&repo, "pending");
             c.check(
                 pf::rotate(&dir, &anchor, pf::Change { role, old: lost, new }, &roles, &seeds, late + 1).is_ok_and(|r| r.committed && r.root_version == 2),
-                &format!("expired after publication ({}): after removing pending the rotation is made again", what),
+                &format!("expired after publication ({}): after doing what the message says the rotation is made again", what),
             );
             pf::remove_tree(&top, "repo");
             continue;
@@ -1034,6 +1060,55 @@ fn expired_after_publication(c: &mut Checks) {
         }
         pf::remove_tree(&top, "repo");
     }
+}
+
+/// Review round 4 follow-up: the renewal an expired, published release asks for
+/// must finish. Targets and snapshot expire while a lost-key timestamp rotation
+/// waits, stopped at `timestamp-written`; resumed after their expiry, the release
+/// is put in place and the message names roles and keys. Running exactly that
+/// (the `--expires` roles and the keys whose public keys it lists) commits, and a
+/// fresh client is accepted.
+fn expired_base_renewal(c: &mut Checks) {
+    let Some((top, path)) = pf::scratch("publish-expired-base") else {
+        c.check(false, "expired base renewal: scratch directory");
+        return;
+    };
+    let dir = format!("{}/repo", path);
+    let now = T + 60;
+    let Ok(created) = pf::create(&dir, &Keys::single(), &[0, 3, 4, 5], now) else {
+        c.check(false, "expired base renewal: create");
+        return;
+    };
+    let anchor = created.root_sha256;
+    let mut dates = pf::expires(&[Role::Targets, Role::Snapshot], now + 100);
+    dates.insert(Role::Timestamp, FAR);
+    let published = pf::publish_dated(&dir, &anchor, &[pf::archive("tool", "1.0.0", "")], &dates, &[5, 4, 3], now + 1);
+    let roles = publish::closure(&[Role::Root, Role::Timestamp]);
+    pf::arm_at("timestamp-written");
+    let stopped = pf::rotate(&dir, &anchor, pf::Change { role: Role::Timestamp, old: 3, new: 11 }, &roles, &[0, 11], now + 3);
+    pf::arm(0);
+    c.check(published.is_ok_and(|r| r.committed) && stopped.is_err(), "expired base renewal: the rotation stopped at timestamp-written");
+    let late = now + 200;
+    let resumed = pf::sign(&dir, &anchor, &[], &[], late);
+    let message = match &resumed {
+        Err(Error::Repo("expired", m)) => m.clone(),
+        _ => String::new(),
+    };
+    let suggested: Vec<Role> = ORDER.into_iter().filter(|r| message.contains(&format!("--expires {}=DATE", r.name()))).collect();
+    let keys: Vec<usize> = (0..13).filter(|&i| message.contains(&spam::repo_metadata::hex(&pf::key(i)))).collect();
+    c.check(
+        suggested == vec![Role::Targets, Role::Snapshot, Role::Timestamp] && keys == vec![4, 5, 11],
+        "expired base renewal: the message asks for targets, snapshot and timestamp and names their keys",
+    );
+    c.check(
+        pf::sign(&dir, &anchor, &suggested, &keys, late + 1).is_ok_and(|r| r.committed),
+        "expired base renewal: running exactly the suggested renewal commits",
+    );
+    c.check(
+        pf::client(&dir, &anchor, None, late + 1).is_ok_and(|(s, n)| s.root().header.version == 2 && names(&n) == vec!["tool 1.0.0"]),
+        "expired base renewal: a fresh client is accepted",
+    );
+    pf::remove_tree(&top, "repo");
 }
 
 /// Review round 4 (the maintainer's P3): a repository whose targets, snapshot or
