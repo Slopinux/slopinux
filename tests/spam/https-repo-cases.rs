@@ -34,6 +34,7 @@ pub(super) fn run(c: &mut Checks) {
     lists(c);
     codes(c);
     classes(c);
+    precedence(c);
     sources(c);
     transports(c);
     ca_errors(c);
@@ -445,6 +446,96 @@ fn classes(c: &mut Checks) {
         text.contains("CA certificate") && text.contains("CA file") && text.contains("expired"),
         &format!("tls class: an expired CA of the CA file in words: {}", text),
     );
+}
+
+/// Owners' answer 187.a (2026-12-11, D-120 K): a refused certificate outranks
+/// the failures that say a server could not be reached or misbehaved, whatever
+/// the order of the servers; a 404 still comes first, and a wrong file, a file
+/// above its bound or a local failure as the last attempt still decide. The same
+/// order in `classify` (one download over several servers) and in `combine`
+/// (several downloads of one fetch, as the main address and the mirrors are
+/// asked apart under 170.b).
+fn precedence(c: &mut Checks) {
+    let tls = |t| FetchError::Network(Net::Tls(t));
+    let refused = || cert(ErrorKind::UnknownIssuer, Position::Received(0));
+    let others: Vec<(H, &str)> = vec![
+        (H::Connect(111), "unreachable"),
+        (H::ConnectTimeout, "a connect timeout"),
+        (H::Resolve(spam::net::ResolveFailure { status: 1, errno: 0 }), "an unknown name"),
+        (H::IdleTimeout, "an idle timeout"),
+        (H::JobTimeout, "the overall limit"),
+        (H::HandshakeTimeout, "a handshake timeout"),
+        (H::Io(104), "a reset"),
+        (H::Status(500), "a 500"),
+        (H::Protocol(spam::http_response::ParseError::Truncated), "a broken response"),
+        (H::TooManyRedirects, "too many redirects"),
+        (H::Tls { error: TlsError::PeerAlert(40), handshake: true }, "another TLS failure"),
+        (H::Tls { error: TlsError::PeerAlert(70), handshake: true }, "a protocol_version alert"),
+        (H::Tls { error: TlsError::Truncated, handshake: true }, "a cut handshake"),
+    ];
+    for (other, what) in others {
+        let first = Failure { attempts: vec![(0, refused()), (1, other.clone())] };
+        let got = repo_http::classify(&first);
+        c.check(got == tls(Tls::UnknownCa), &format!("187.a classify: refused, then {}: the certificate ({:?})", what, got));
+        let second = Failure { attempts: vec![(0, other), (1, refused())] };
+        let got = repo_http::classify(&second);
+        c.check(got == tls(Tls::UnknownCa), &format!("187.a classify: {}, then refused: the certificate ({:?})", what, got));
+    }
+    let stays: Vec<(H, FetchError, &str)> = vec![
+        (H::Status(404), FetchError::NotFound, "a 404"),
+        (H::Status(410), FetchError::NotFound, "a 410"),
+        (H::Mismatch, FetchError::Mismatch, "a wrong file"),
+        (H::TooLarge, FetchError::TooLarge, "a file above its bound"),
+        (H::Local(24), FetchError::Io(24), "a local failure"),
+    ];
+    for (other, expected, what) in stays {
+        let got = repo_http::classify(&Failure { attempts: vec![(0, refused()), (1, other)] });
+        c.check(got == expected, &format!("187.a classify: refused, then {}: {:?} ({:?})", what, expected, got));
+    }
+    c.check(
+        repo_http::classify(&Failure { attempts: vec![(0, H::Status(404)), (1, refused())] }) == FetchError::NotFound,
+        "187.a classify: a 404, then refused: still missing",
+    );
+    // Two refusals: the later one, as before (the last attempt decides).
+    c.check(
+        repo_http::classify(&Failure {
+            attempts: vec![(0, refused()), (1, cert(ErrorKind::HostNameMismatch, Position::Received(0))), (2, H::Connect(111))],
+        }) == tls(Tls::HostName),
+        "187.a classify: two refusals and an unreachable server: the last refusal",
+    );
+    // A download that never started is not displaced (no refusal).
+    c.check(
+        repo_http::classify(&Failure { attempts: Vec::new() }) == FetchError::Io(repo_http::STOPPED),
+        "187.a classify: no attempt stays stopped",
+    );
+    let failed = |e: FetchError, why: &str| (e, why.to_string());
+    let connect = FetchError::Network(Net::Connect);
+    let cases: Vec<(Vec<(FetchError, String)>, FetchError, &str)> = vec![
+        (vec![failed(tls(Tls::UnknownCa), "a"), failed(connect, "b")], tls(Tls::UnknownCa), "refused, then unreachable"),
+        (vec![failed(connect, "a"), failed(tls(Tls::Expired), "b")], tls(Tls::Expired), "unreachable, then refused"),
+        (
+            vec![failed(tls(Tls::HostName), "a"), failed(FetchError::Network(Net::Status(503)), "b")],
+            tls(Tls::HostName),
+            "refused, then a 503",
+        ),
+        (
+            vec![failed(tls(Tls::UnknownCa), "a"), failed(FetchError::Network(Net::Tls(Tls::Other)), "b")],
+            tls(Tls::UnknownCa),
+            "refused, then another TLS failure",
+        ),
+        (vec![failed(tls(Tls::UnknownCa), "a"), failed(FetchError::NotFound, "b")], FetchError::NotFound, "refused, then missing"),
+        (vec![failed(FetchError::NotFound, "a"), failed(tls(Tls::UnknownCa), "b")], FetchError::NotFound, "missing, then refused"),
+        (vec![failed(tls(Tls::UnknownCa), "a"), failed(FetchError::Mismatch, "b")], FetchError::Mismatch, "refused, then a wrong file"),
+        (vec![failed(tls(Tls::UnknownCa), "a"), failed(FetchError::Io(24), "b")], FetchError::Io(24), "refused, then a local failure"),
+        (vec![failed(FetchError::Mismatch, "a"), failed(connect, "b")], connect, "a wrong file, then unreachable (no refusal)"),
+    ];
+    for (failures, expected, what) in cases {
+        let (got, why) = repo_http::combine(failures);
+        c.check(
+            got == expected && why == "a; b",
+            &format!("187.a combine: {}: {:?} ({:?}, {:?})", what, expected, got, why),
+        );
+    }
 }
 
 fn target(url: &str) -> Target {
