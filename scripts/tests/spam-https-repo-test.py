@@ -33,8 +33,9 @@ the connection at each stage; damaged or missing stored CA files (the repository
 damaged, nothing is fetched, never "unverified"); remove and add again resuming the
 trusted state with the new CA file; set-mirrors with https://; two https://
 repositories with different CAs in one install (and no second repository's run
-after a failed archive); error and SIGKILL at every checkpoint of repo add, repo
-remove and the re-add of a removed repository (afterwards one more command leaves
+after a failed archive); repo set-ca (owners' answer 178.b) and its refusals; error
+and SIGKILL at every checkpoint of repo add, repo remove, the re-add of a removed
+repository and repo set-ca (afterwards one more command leaves
 exactly the files the list names); PR #129's one limit per metadata file over
 every server and pass, over TLS; the user scope; and acceptance criterion 9 run from a
 local directory, over http:// and over https://, with the stored result codes of
@@ -799,6 +800,120 @@ def lifecycle(digest):
                   "remove --forget deletes the CA copy with the state")
 
 
+# ------------------------------------------------------------------ owners: repo set-ca
+def set_ca(digest):
+    """Owners' answer 178.b (2026-12-11): `spam repo set-ca NAME FILE` replaces an
+    https:// repository's CA file. The file is read as at `repo add --ca` (path
+    rules, 4 MiB, a file with no usable certificate refused, skipped certificates
+    warned about once, at this command); its bytes become the new stored copy
+    (scope file mode, list entry {file, sha256}) in one list commit, and the old
+    copy is deleted after the commit. The agent's conservative readings,
+    awaiting the owners: no connection is made, the trusted state and the last
+    update's result stay as they were (the next update uses the new file), only
+    an https:// repository has a CA file to replace, --dry-run is refused like
+    for every repository command, a damaged stored copy is replaced too."""
+    server = serve(s.base)
+    url = f"{server.url}/repo-secure"
+    st = s.state("https-set-ca")
+    s.value(st, "repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA)
+    [old_ca] = ca_files(st)
+    # The server moves to a certificate of another CA: the update is refused.
+    server.tls = context("untrusted")
+    [row] = s.value(st, "update", status=1)
+    assert row["last_update"] == "transport:root:net-tls-unknown-ca", row
+    before = s.value(st, "repo", "list")[0]
+    state_before = json.loads((st / "repositories/list.json").read_text())["repositories"][0]
+    server.clear()
+    server.handshakes = server.accepted = server.refused = 0
+    changed = s.value(st, "repo", "set-ca", "secure", CA2)
+    new_digest = hashlib.sha256(CA2.read_bytes()).hexdigest()
+    assert changed["ok"] and changed["changed"] and changed["ca_skipped"] == [], changed
+    assert changed["repository"]["ca_sha256"] == new_digest, changed
+    # Nothing but the CA file changed: no connection, same trusted state, same
+    # last result.
+    assert server.handshakes == 0 and server.accepted == 0 and server.paths() == [], server.paths()
+    after = s.value(st, "repo", "list")[0]
+    for k in ["url", "mirrors", "root_sha256", "versions", "last_update", "reason", "checked"]:
+        assert after[k] == before[k], (k, before, after)
+    entry = json.loads((st / "repositories/list.json").read_text())["repositories"][0]
+    assert entry["state"] == state_before["state"] and entry["state_sha256"] == state_before["state_sha256"], entry
+    assert entry["ca"]["sha256"] == new_digest and entry["ca"]["file"] + ".pem" != old_ca, entry
+    [new_ca] = ca_files(st)
+    stored = st / "repositories" / new_ca
+    assert stored.read_bytes() == CA2.read_bytes() and new_ca == entry["ca"]["file"] + ".pem", new_ca
+    assert stored.stat().st_mode & 0o7777 == (st / "repositories/list.json").stat().st_mode & 0o7777
+    assert not (st / "repositories" / old_ca).exists()
+    # The next update uses it.
+    [row] = s.value(st, "update")
+    assert row["last_update"] == "ok" and row["tls_warnings"] == [], row
+    # The text output.
+    shown = invoke(["repo", "set-ca", "secure", CA2, "--root", st], add_root=False).stdout.decode()
+    assert shown.startswith("CA file of repository secure replaced: ") and "next update" in shown, shown
+    # Skipped certificates: a warning at this command, ca_skipped in --json.
+    mixed = scratch / "set-ca-mixed.pem"
+    mixed.write_bytes((CERTS / "zero.pem").read_bytes() + CA2.read_bytes())
+    os.chmod(mixed, 0o644)
+    out = s.value(st, "repo", "set-ca", "secure", mixed)
+    assert len(out["ca_skipped"]) == 1 and out["ca_skipped"][0].startswith(f"{mixed}:1: certificate skipped"), out
+    shown = invoke(["repo", "set-ca", "secure", mixed, "--root", st], add_root=False)
+    lines = [l for l in shown.stdout.decode().splitlines() + shown.stderr.decode().splitlines() if l.startswith("warning:")]
+    assert len(lines) == 1 and "certificate skipped" in lines[0], lines
+    s.value(st, "repo", "set-ca", "secure", CA2)
+    assert len(ca_files(st)) == 1
+    # Refusals: nothing changes.
+    snap = snapshot(st / "repositories")
+    empty = scratch / "set-ca-empty.pem"
+    empty.write_bytes(b"# no certificate here\n")
+    os.chmod(empty, 0o644)
+    error = s.error(st, "repo", "set-ca", "secure", empty)
+    assert error["code"] == "ca" and "no certificate" in error["message"], error
+    link = scratch / "set-ca-link.pem"
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    link.symlink_to(CA)
+    error = s.error(st, "repo", "set-ca", "secure", link)
+    assert error["code"] == "ca", error
+    error = s.error(st, "repo", "set-ca", "missing", CA)
+    assert error["code"] == "not-found", error
+    for args in [["repo", "set-ca", "secure"], ["repo", "set-ca", "secure", CA, "--ca", CA],
+                 ["repo", "set-ca", "secure", CA, "--dry-run"], ["repo", "set-ca", "secure", CA, "extra"]]:
+        error = s.error(st, *args, status=2)
+        assert error["code"] == "usage", (args, error)
+    assert snapshot(st / "repositories") == snap
+    # Only an https:// repository has a CA file: an http:// and a local one are
+    # refused, unchanged.
+    plain = serve(s.base, cert=None)
+    for kind, location in [("http", f"{plain.url}/repo-secure"), ("local", s.base / "repo-secure")]:
+        other = s.state(f"https-set-ca-{kind}")
+        s.value(other, "repo", "add", "secure", location, "--root-sha256", digest)
+        kept = snapshot(other / "repositories")
+        error = s.error(other, "repo", "set-ca", "secure", CA)
+        assert error["code"] == "invalid" and "not an https:// repository" in error["message"], (kind, error)
+        assert snapshot(other / "repositories") == kept, kind
+    # A damaged stored copy (missing, or replaced by a symbolic link): set-ca
+    # replaces it, and the damage message names it as a remedy.
+    [current] = ca_files(st)
+    (st / "repositories" / current).unlink()
+    row = s.value(st, "repo", "list")[0]
+    assert row["status"] == "damaged" and "repo set-ca secure FILE" in row["message"], row
+    s.value(st, "repo", "set-ca", "secure", CA2)
+    assert s.value(st, "repo", "list")[0]["status"] == "ok" and len(ca_files(st)) == 1
+    [current] = ca_files(st)
+    target = st / "elsewhere.pem"
+    target.write_bytes(CA2.read_bytes())
+    (st / "repositories" / current).unlink()
+    (st / "repositories" / current).symlink_to(target)
+    assert s.value(st, "repo", "list")[0]["status"] == "damaged"
+    s.value(st, "repo", "set-ca", "secure", CA2)
+    assert s.value(st, "repo", "list")[0]["status"] == "ok" and len(ca_files(st)) == 1
+    assert not (st / "repositories" / current).is_symlink() and target.exists()
+    assert s.value(st, "check")["ok"]
+    matrix.append("repo set-ca (178.b): replaces the copy in one commit, the old copy deleted, no connection, state and "
+                  "last result unchanged, the next update uses it; skipped certificates warned; no usable certificate, "
+                  "a symbolic link, an unknown name, usage errors, http:// and local repositories refused unchanged; "
+                  "a missing or symlinked copy replaced")
+
+
 # ------------------------------------------------------------------ certificate change, drops
 def certificate_change(digest):
     """A server whose certificate is replaced by one from another CA between two
@@ -1110,10 +1225,11 @@ def certificate_precedence(digest):
 
 # ------------------------------------------------------------------ fault matrices
 def faults(digest):
-    """Error and SIGKILL at every checkpoint of repo add, repo remove and the
+    """Error and SIGKILL at every checkpoint of repo add, repo remove, the
     re-add of a removed https:// repository (which resumes the retained state:
     it drops the retained entry, deletes the old state file and stores a new CA
-    copy): afterwards the list loads and names only files that are there, at most
+    copy) and repo set-ca (178.b: a new copy before the commit, the old one
+    deleted after it): afterwards the list loads and names only files that are there, at most
     one CA file no list names is left (between writing it and the commit, or the
     commit and deleting it), and one more successful command (the command again,
     or an update where it was committed) leaves exactly the files the list names
@@ -1161,6 +1277,7 @@ def faults(digest):
 
     add_args = ["repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA]
     readd_args = ["repo", "add", "secure", url, "--root-sha256", digest, "--ca", again]
+    set_ca_args = ["repo", "set-ca", "secure", again]
 
     def readd_retry():
         if listed() == ["secure"]:
@@ -1173,6 +1290,9 @@ def faults(digest):
         ("repo remove", baseline, ["repo", "remove", "secure"], 6,
          lambda: listed() == [] or s.value(work, "repo", "remove", "secure"), "repo-ca-removed"),
         ("repo add of a removed repository", removed, readd_args, 8, readd_retry, "repo-ca-written"),
+        # Owners' answer 178.b: the new copy is written before the commit, the old
+        # one deleted after it; running set-ca again finishes either way.
+        ("repo set-ca", baseline, set_ca_args, 7, lambda: s.value(work, *set_ca_args), "repo-ca-written"),
     ]
     lines = []
     for label, source, args, expected, retry, step in cases:
@@ -1206,6 +1326,9 @@ def faults(digest):
                 kept = {n for n in present() if not n.startswith(".tmp-")}
                 assert kept == named() or (label == "repo remove" and len(kept - named()) == 1
                                            and ca_files(work)), (label, number, killed, present(), named())
+                if label == "repo set-ca":
+                    entry = json.loads((work / "repositories/list.json").read_text())["repositories"][0]
+                    assert entry["ca"]["sha256"] == hashlib.sha256(again.read_bytes()).hexdigest(), entry
                 checked = s.value(work, "check")
                 assert checked["ok"] and present() == named(), (label, number, killed, checked)
                 assert len(ca_files(work)) == len(listed())
@@ -1288,7 +1411,7 @@ try:
                 ("certificate_change", lambda: certificate_change(digest)), ("damaged_ca", lambda: damaged_ca(digest)),
                 ("two_cas", two_cas), ("faults", lambda: faults(digest)), ("user_scope", lambda: user_scope(digest)),
                 ("three_transports", three_transports), ("root_limits", root_limits),
-                ("certificate_precedence", lambda: certificate_precedence(digest))]
+                ("certificate_precedence", lambda: certificate_precedence(digest)), ("set_ca", lambda: set_ca(digest))]
     for name, section in sections:
         if not only or name in only:
             section()
