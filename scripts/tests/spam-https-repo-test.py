@@ -191,6 +191,18 @@ def context(cert, tls12=False, alpn=True):
     return ctx
 
 
+def oversized_block(bad):
+    """A PEM CERTIFICATE block of 1,400 base64 lines (67,200 bytes, over sloptls's
+    64 KiB certificate limit): skipped as too large when its base64 is valid; with
+    `bad`, its final quartet is incomplete, which refuses the whole file at the END
+    line, 1,402 (PR #123's maintainer review P3, through PR #127): 181.a's warning
+    covers certificates SPAM cannot use, not a malformed encoding."""
+    body = ["A" * 64] * 1400
+    if bad:
+        body[-1] = body[-1][:-1]
+    return "-----BEGIN CERTIFICATE-----\n" + "\n".join(body) + "\n-----END CERTIFICATE-----\n"
+
+
 def serve(directory, cert="server", tls12=False, alpn=True):
     server = httpfixture.RepoServer(directory, tls=context(cert, tls12, alpn) if cert else None)
     servers.append(server)
@@ -448,6 +460,7 @@ def refusals(digest):
         ("only-bad.pem", "-----BEGIN CERTIFICATE-----\nMAMCAQA=\n-----END CERTIFICATE-----\n",
          "no certificate in the trust-anchor file can be used"),
         ("only-zero.pem", (CERTS / "zero.pem").read_text(), "no certificate in the trust-anchor file can be used"),
+        ("oversized-bad.pem", oversized_block(True) + CA.read_text(), "line 1402: invalid base64"),
     ]:
         f = unsafe / name
         f.write_text(text)
@@ -457,7 +470,7 @@ def refusals(digest):
     matrix.append("refusals at repo add: another CA, expired, not yet valid, wrong name, expired CA, TLS 1.2, no ALPN; "
                   "--ca missing (no connection), twice, with http:// or a directory, mixed mirrors; 3 hosts TLS cannot check "
                   "(URL and mirror); 8 unsafe paths; "
-                  "5 unusable files with lines")
+                  "6 unusable files with lines (one an oversized block with a broken final quartet)")
 
 
 def mirror_moves(digest):
@@ -874,6 +887,20 @@ def set_ca(digest):
     os.chmod(empty, 0o644)
     error = s.error(st, "repo", "set-ca", "secure", empty)
     assert error["code"] == "ca" and "no certificate" in error["message"], error
+    # An oversized block: skipped with a warning when its base64 is valid, the whole
+    # file refused at its END line when not (as at repo add).
+    for bad in (False, True):
+        big = scratch / f"set-ca-oversized-{int(bad)}.pem"
+        big.write_text(oversized_block(bad) + CA2.read_text())
+        os.chmod(big, 0o644)
+        if bad:
+            error = s.error(st, "repo", "set-ca", "secure", big)
+            assert error["code"] == "ca" and "line 1402: invalid base64" in error["message"], error
+        else:
+            out = s.value(st, "repo", "set-ca", "secure", big)
+            assert len(out["ca_skipped"]) == 1 and out["ca_skipped"][0].startswith(f"{big}:1: certificate skipped"), out
+            s.value(st, "repo", "set-ca", "secure", CA2)
+            snap = snapshot(st / "repositories")
     link = scratch / "set-ca-link.pem"
     if link.is_symlink() or link.exists():
         link.unlink()
