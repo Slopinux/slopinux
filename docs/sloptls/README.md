@@ -12,7 +12,8 @@ production-ready** (AGENTS.md §8a).
 | 2 (D-110) | slopcrypto: P-256 ECDH, ECDSA P-256/P-384, RSA PKCS#1 v1.5/PSS verification | PR #114 |
 | 3 (D-115, this document) | sloptls: DER, X.509 parsing, chain validation, host names, trust anchors | PR #123 |
 | 4 (D-117, §10 below) | sloptls: TLS 1.3 record layer, key schedule and handshake (RFC 8448 traces) | this branch |
-| 5 | `https://` repositories in `spam` with `--ca FILE` | planned |
+| 5 (D-119) | `https://` in SPAM's download library (`spam/src/transport.rs`, `http.rs`) | branch `stage8-13e-https-download` |
+| 6 (D-120) | `https://` repositories in the `spam repo` commands with `--ca FILE` | planned |
 
 Decisions: D-094 (scope), D-110 (key and signature policy), D-115 (part 3, including
 the owners' answers of 2026-12-07: the eight answers given with the task, and their
@@ -804,3 +805,46 @@ around the record size, `seal` has room for the whole record when it copies the
 plaintext (a test-build observation, independent of the allocator), and after a forced
 failure the span is zero. What they cannot show: what the allocator does with memory
 freed before plaintext was copied, and compiler-made copies.
+
+### 10.10 The first caller: SPAM's download library (part 5, D-119)
+
+`spam/src/transport.rs` drives the `Client` under SPAM's `poll` loop (docs/spam/README.md,
+"HTTPS in the download library"). How it uses the API, for the next caller:
+
+- `Client::new(Config { server_name: ServerName::parse(url_host)?, anchors, now })`
+  right after the TCP connect, with `now` from `CLOCK_REALTIME` at that moment and one
+  `Rc<TrustAnchors>` shared by every connection.
+- Handshake step: send `output()` until the socket would block (`consume_output` with
+  what was sent), one `recv`, `receive`, send again; `status()` says Connected,
+  Handshaking or Failed (`error()`). The request is written only when Connected.
+- `receive` may take fewer bytes than offered (decrypted data waits): the caller keeps
+  the rest and passes it again after `read`; it does not `recv` again while such bytes
+  wait, so its own buffer stays at one `recv`.
+- `receive` returning `Err` does not end reading: data authenticated before the failure
+  is still returned by `read`, then the error. The transport ignores the `Err` of
+  `receive` and lets `read` report it in order.
+- At the end of the socket: `receive_eof()` once, then `read` until `Ok(0)` with
+  `is_read_closed()` (close_notify), `Err(Truncated)` (no close_notify) or another error.
+  The HTTP layer judges `Truncated` against the response's own framing (owners' answer
+  1 of 2026-12-07, D-119).
+- Dropping the stream: `close()` unless already Failed or write-closed, one
+  non-blocking send of `output()`, then the `Client` is dropped (it wipes itself).
+
+Found while integrating, reported and not changed (the TLS client is another agent's):
+nothing wrong was found. Points a next caller should know: (1) a `Random` failure
+cannot be provoked through the production API (`Client::new` always uses the kernel),
+so callers can only test their mapping of `TlsError::Random`, not the path; (2)
+`TlsError::Truncated` means the same during the handshake and after it, so a caller
+that words its messages differently (SPAM: "closed the connection during the TLS
+handshake" versus "possible truncation") has to track the phase itself; (3)
+`close()` before the handshake is complete fails the connection with `Canceled`, so
+`error()` after an orderly drop is not a server failure; (4, fix round 2 of D-119)
+after the client records a failure, sending its alert may fail (a server that resets
+at once): a caller must take `error()` before reporting a socket error, or a
+certificate refusal reads as a network failure; (5) the client drops
+change_cipher_spec records before the server's Finished without a count, so a server
+can keep a handshake's socket readable indefinitely: the caller's connect limit has
+to hold on its ready path too (SPAM's does since fix round 2); a count limit would be
+the TLS client's decision (not changed here, reported); (6) the anchor file now gives
+`LoadedAnchors`: SPAM's test program prints every skipped certificate as
+`FILE:LINE: certificate skipped: REASON`.

@@ -211,8 +211,10 @@ def cases(fx, m1, m2, p1, p2):
     check("6 redirects: refused", r.failure() == "0:too-many-redirects", r.results)
     r = run([("loop", 1 << 20, False, [f"{m1}/loop/a"])], what="redirect loop")
     check("redirect loop: refused", r.failure() == "0:redirect-loop", r.results)
-    r = run([("https", 1 << 20, False, [f"{m1}/tohttps"])], what="redirect to https")
-    check("redirect to https: not supported yet", r.failure() == "0:https-unsupported", r.results)
+    # Stage 8 #13 part 5 (D-119): an https:// target is followed only with trust
+    # anchors; this run passes none, so the redirect still fails that mirror.
+    r = run([("https", 1 << 20, False, [f"{m1}/tohttps"])], what="redirect to https without trust anchors")
+    check("redirect to https without trust anchors: refused", r.failure() == "0:no-trust-anchors", r.results)
     r = run([("noloc", 1 << 20, False, [f"{m1}/nolocation"])], what="redirect without Location")
     check("redirect without Location: refused", r.failure() == "0:missing-location", r.results)
 
@@ -227,7 +229,7 @@ def cases(fx, m1, m2, p1, p2):
     r = run([("allfail", 1 << 20, False, [f"http://127.0.0.1:{dead}/x", f"{m1}/status/500", f"{m2}/tohttps"])],
             what="all mirrors failing")
     check("all mirrors failing: each attempt reported",
-          r.failure() == "0:connect:111,1:status:500,2:https-unsupported", r.results)
+          r.failure() == "0:connect:111,1:status:500,2:no-trust-anchors", r.results)
     dead_socket.close()
 
     # Resume.

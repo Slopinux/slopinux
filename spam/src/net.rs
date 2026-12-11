@@ -42,6 +42,17 @@ pub fn now_ms() -> Result<u64, i32> {
     Ok(sec.saturating_mul(1000).saturating_add(msec))
 }
 
+/// Seconds since 1970-01-01T00:00:00Z from the real-time clock, for certificate
+/// validity (D-119), or the errno of a failed `clock_gettime`.
+pub fn unix_time() -> Result<i64, i32> {
+    let mut ts = Timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `ts` is a valid, writable `struct timespec`.
+    if unsafe { c::clock_gettime(c::CLOCK_REALTIME, &mut ts) } != 0 {
+        return Err(ffi::errno());
+    }
+    Ok(ts.tv_sec)
+}
+
 /// Why a lookup failed: the `enum slop_resolve_status` value and, for a local
 /// error, its errno. A local error (an unusable hosts file or resolv.conf) is not
 /// the mirror's fault; see [`ResolveFailure::is_local`].
@@ -198,8 +209,8 @@ pub fn connect_result(fd: &Fd) -> i32 {
     error
 }
 
-/// `send` without blocking or SIGPIPE: bytes sent, `Ok(0)` if it would block, or the
-/// errno.
+/// `send` without blocking or SIGPIPE: bytes sent, `Ok(0)` if it would block (or
+/// `bytes` is empty), or the errno.
 pub fn send(fd: &Fd, bytes: &[u8]) -> Result<usize, i32> {
     // SAFETY: `bytes` is valid for reading for its whole length.
     let n = unsafe { c::send(fd.0, bytes.as_ptr().cast(), bytes.len(), c::MSG_NOSIGNAL | c::MSG_DONTWAIT) };

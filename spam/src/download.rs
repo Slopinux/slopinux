@@ -13,15 +13,27 @@
 //!
 //! Name resolution (`slop_resolve`) blocks the loop while it runs, bounded by the
 //! connect limit; numeric addresses and /etc/hosts names do not wait.
+//!
+//! `https://` URLs (Stage 8 #13 part 5, D-119) need [`Options::anchors`]: without
+//! them a job with an `https://` mirror is refused before anything is downloaded, and
+//! a redirect to `https://` fails that mirror. Every TLS connection is verified for
+//! the host of the URL it fetches; a refused server certificate fails that mirror and
+//! the next one is tried (owners' answer of 2026-12-07 to D-119 question 1). That
+//! server (its TLS name and port) is not contacted again for the same job, by a later
+//! mirror or by a redirect (the maintainer's P2 of 2026-12-07); the next job tries it
+//! again (owners' answer 144.a of 2026-12-11).
 
 use alloc::ffi::CString;
+use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use sloplibc::ffi;
 use sloplibc::net::{self as c, Pollfd};
 
-use crate::http::{Error, Limits, Transfer};
+use sloptls::TrustAnchors;
+
+use crate::http::{Error, Limits, Refused, Transfer};
 use crate::net::{self, Resolver};
 use crate::url::Url;
 
@@ -31,7 +43,8 @@ pub const MAX_CONCURRENCY: usize = 16;
 pub const MAX_MIRRORS: usize = 16;
 /// The most jobs in one call.
 pub const MAX_JOBS: usize = 4096;
-/// The `recv` buffer shared by all transfers.
+/// The `recv` buffer shared by all transfers (over TLS, half of it receives and half
+/// takes the decrypted data).
 const RECV_BUFFER: usize = 32 * 1024;
 /// The longest single `poll` wait; deadlines are rechecked after it.
 const MAX_POLL_MS: u64 = 60_000;
@@ -95,6 +108,10 @@ pub struct Options {
     pub hosts: Option<CString>,
     pub resolv: Option<CString>,
     pub dns_port: u16,
+    /// The CA certificates that `https://` servers are verified against (from the
+    /// file the user names; no CA certificates are shipped, D-094). Shared by every
+    /// connection. `None`: `https://` is refused.
+    pub anchors: Option<Rc<TrustAnchors>>,
 }
 
 /// What [`run`] reports while it works. `job` is an index into the jobs.
@@ -145,6 +162,9 @@ struct Active {
     mirror: usize,
     transfer: Transfer,
     attempts: Vec<(usize, Error)>,
+    /// The `https://` servers whose certificate was refused for this job (at most one
+    /// per attempt, so at most [`MAX_MIRRORS`]); never contacted again for it.
+    refused: Vec<Refused>,
     revents: i16,
 }
 
@@ -169,6 +189,15 @@ fn validate(jobs: &[Job], options: &Options) -> Result<(), Error> {
         let size = job.content.max_size();
         if size == 0 || i64::try_from(size).is_err() {
             return Err(Error::Invalid("maximum size out of range"));
+        }
+        // D-119 open questions, conservative answers: never https:// without trust
+        // anchors, and no mirror list that mixes http:// and https://.
+        let https = job.urls.iter().filter(|url| url.is_https()).count();
+        if https > 0 && options.anchors.is_none() {
+            return Err(Error::NoTrustAnchors);
+        }
+        if https > 0 && https < job.urls.len() {
+            return Err(Error::Invalid("mirrors mix http:// and https://"));
         }
         if jobs[..i].iter().any(|other| other.sink == job.sink) {
             return Err(Error::Invalid("two downloads share a sink"));
@@ -230,6 +259,7 @@ fn prepare_sink(job: &Job) -> Result<u64, Error> {
 struct Runner<'a, 'o> {
     jobs: &'a [Job],
     limits: Limits,
+    anchors: Option<Rc<TrustAnchors>>,
     resolver: Resolver,
     results: Vec<Option<Outcome>>,
     observer: &'o mut dyn FnMut(Event<'_>),
@@ -237,8 +267,16 @@ struct Runner<'a, 'o> {
 
 impl Runner<'_, '_> {
     /// Starts an attempt on `mirror` or later mirrors of `job`, from a sink holding
-    /// `written` bytes. Records the job's result if no attempt could start.
-    fn start(&mut self, job: usize, mut mirror: usize, written: u64, mut attempts: Vec<(usize, Error)>) -> Option<Active> {
+    /// `written` bytes, avoiding the servers in `refused`. Records the job's result
+    /// if no attempt could start.
+    fn start(
+        &mut self,
+        job: usize,
+        mut mirror: usize,
+        written: u64,
+        mut attempts: Vec<(usize, Error)>,
+        refused: Vec<Refused>,
+    ) -> Option<Active> {
         let spec = &self.jobs[job];
         while let Some(url) = spec.urls.get(mirror) {
             (self.observer)(Event::Attempt { job, mirror, url });
@@ -250,12 +288,14 @@ impl Runner<'_, '_> {
                     spec.content.max_size(),
                     spec.content.sha256(),
                     self.limits,
+                    self.anchors.clone(),
+                    &refused,
                     &mut self.resolver,
                     now,
                 )
             });
             match started {
-                Ok(transfer) => return Some(Active { job, mirror, transfer, attempts, revents: 0 }),
+                Ok(transfer) => return Some(Active { job, mirror, transfer, attempts, refused, revents: 0 }),
                 Err(error) => {
                     (self.observer)(Event::MirrorFailed { job, mirror, error: &error });
                     let last = error.is_final();
@@ -279,6 +319,14 @@ impl Runner<'_, '_> {
     /// Handles a failed attempt: the next mirror, or the end of the job.
     fn failed(&mut self, mut active: Active, error: Error) -> Option<Active> {
         (self.observer)(Event::MirrorFailed { job: active.job, mirror: active.mirror, error: &error });
+        // D-119 (the maintainer's P2 of 2026-12-07): a refused certificate is never
+        // tried again on that server for this file, whichever mirror or redirect
+        // leads there. One entry per attempt at most; the bound is a safeguard.
+        if let Some(refusal) = active.transfer.refusal(&error) {
+            if active.refused.len() < MAX_MIRRORS && !active.refused.iter().any(|r| r.name == refusal.name && r.port == refusal.port) {
+                active.refused.push(refusal);
+            }
+        }
         let kept = active.transfer.fail(&error);
         if let Ok(done) = kept {
             (self.observer)(Event::Progress { job: active.job, done, total: None });
@@ -298,7 +346,7 @@ impl Runner<'_, '_> {
             Ok(written) => {
                 let job = active.job;
                 drop(active.transfer);
-                self.start(job, active.mirror + 1, written, active.attempts)
+                self.start(job, active.mirror + 1, written, active.attempts, active.refused)
             }
         }
     }
@@ -338,6 +386,7 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
     let mut runner = Runner {
         jobs,
         limits: options.limits,
+        anchors: options.anchors.clone(),
         resolver: Resolver::new(options.hosts.clone(), options.resolv.clone(), options.dns_port),
         results: (0..jobs.len()).map(|_| None).collect(),
         observer,
@@ -351,7 +400,7 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
             next_job += 1;
             match prepare_sink(&jobs[job]) {
                 Ok(written) => {
-                    if let Some(a) = runner.start(job, 0, written, Vec::new()) {
+                    if let Some(a) = runner.start(job, 0, written, Vec::new(), Vec::new()) {
                         active.push(a);
                     }
                 }

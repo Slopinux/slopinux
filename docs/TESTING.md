@@ -717,7 +717,8 @@ never end up in a runtime image, and the ELF audit enforces that.
 - No QEMU suite for sloptls: it makes no system calls besides memory, so the host run
   executes the same static binary a VM would (D-115, and for part 4's library D-117;
   the loopback suite uses only local processes). The TLS client gets system tests
-  with part 5 (Stage 8 criteria 7 and 11).
+  with part 6 (the `spam repo` commands, D-120; Stage 8 criteria 7 and 11); part 5
+  (D-119) is the download library and runs on the host like PR #111's.
 - `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs
   to the UBSan build's `-n` syntax-only stdin path. Byte and token sequences,
   valid and deliberately incomplete grammar, and truncated and mutated
@@ -1445,6 +1446,196 @@ never end up in a runtime image, and the ELF audit enforces that.
   downloader (which must end the attempt with an error, not abort), and refuses
   two jobs writing one file through one path opened twice, a hard link, a `dup`,
   and a first and third job, leaving every file's old content untouched.
+  Stage 8 #13 part 5 (D-119) changed two of its checks by the owners' decision that
+  an `https://` redirect target is now followed: "redirect to https" now expects
+  `no-trust-anchors` (the suite passes no CA file, so the target is still refused
+  and only that mirror fails), and "all mirrors failing" expects
+  `2:no-trust-anchors` for the same mirror.
+
+- Stage 8 #13 part 5 (D-119, HTTPS in the download library). `make spam-https-run`
+  (part of `make check`; loopback only, no root):
+  - `spam-https-test unit` and `spam-https-test-ubsan unit` (42 checks each):
+    `spam::transport::TlsStream` over a fake socket against the scripted TLS 1.3
+    server of `tests/spam/https-server.rs` (built only from the sloptls test server's
+    independent `tls-proto.rs` and the Ed25519 chain of `tls-certs.rs`; the client is
+    the production `Client` with kernel randomness). The reference exchange, ALPN
+    confirmed, a server without ALPN refused in the handshake with
+    no_application_protocol and no request sent (D-117 T-3 as answered on 2026-12-11;
+    until then this case expected the server to be used), 1-byte reads of many small records with empty records and
+    tickets (decrypted data waits in the client; the transport's own buffer is not
+    used, since each 8 KiB `recv` is taken whole); 20 socket behaviours (recv and send limits of 1 to 4,096
+    bytes, four would-block masks) each giving exactly the reference; would-block at
+    each single call in turn (all identical to the reference); EPIPE at each of 12
+    send calls (`Io(32)`, no stall); the end of the stream after every byte count of
+    the server's output, with close_notify and without it: inside the handshake
+    `Truncated` and nothing delivered, otherwise exactly the response bytes of the
+    records complete before the cut, then `Truncated` (or the clean end); no request
+    before the handshake for a server that stops before ServerHello, after it, or
+    before Finished, and `user_canceled` then close_notify when such a stream is
+    dropped; a wrong host name and an unknown CA refused with nothing sent after;
+    close_notify when a connected stream is dropped; back-pressure (fix round 1):
+    one 64 KiB `recv` of several full records while nothing is read makes the
+    client refuse bytes, a second `fill` must not receive (the server's count of sent
+    bytes is unchanged although more is queued), and the 150,000-byte response
+    arrives whole and in order, then close_notify. `download::run`'s 16 KiB `recv`
+    never makes the client refuse bytes (D-119 says why).
+  - `spam-https-test fuzz` (400 cases, seed 0x5119) and its UBSan twin (100 cases,
+    seed 0x5120): the real `spam::http::Transfer` over a TCP connection on
+    127.0.0.1 to the scripted server in the same process. Each case draws the body
+    (0 to 66,000 bytes), the framing (`Content-Length`, chunked with random chunk
+    sizes and trailers, close-delimited), the record sizes (1 byte to 2^14), empty
+    records, tickets, ALPN, suite, how the flight is split, the TCP write sizes, the
+    `recv` buffer of each step (2 to 65,536 bytes), the order of server and client
+    steps, false readiness reports, and time jumps to the next deadline when nothing
+    can happen (after waiting 3 × 20 ms for bytes in flight). Half the cases are
+    valid with every ending the owners accept (close_notify with and without the TCP
+    close, a TCP close without close_notify after a complete response, a server that
+    keeps the connection open): each must give exactly the body and success. The
+    other half are hostile, each with its exact expected error and sink: a
+    close-delimited body cut without close_notify (`tls-truncated`, body kept) or left
+    open (`idle-timeout`), a response cut and closed without (`tls-truncated`) or with
+    close_notify (`protocol:Truncated`/`NoResponse`), a damaged record after the
+    response or inside it (`BadRecordMac`, nothing kept), a fatal alert after it,
+    70 empty records, 17 tickets, a server that stops before ServerHello, after it or
+    before Finished (`tls-handshake-timeout`, no request seen), no response
+    (`idle-timeout`), the wrong host name (`HostNameMismatch`), a server without ALPN
+    (`tls:Fatal(NoApplicationProtocol)`, no request seen; since 2026-12-11 the valid
+    cases always confirm ALPN, before 30% of all cases had no ALPN and were expected to
+    succeed). Every case: no
+    application data before the client's Finished, no non-TLS byte from the client,
+    the request seen exactly when the handshake completed, no hang (a step budget).
+    Seeds 1 to 6 and 0xdead with 600 cases each passed locally. The cases depend
+    on the seed and also on socket timing (the driver's random choices follow
+    readiness), so two runs with one seed need not draw the same mix. Before them,
+    three fixed cases (fix round 1): the server sends its whole response, in one
+    write, with its handshake flight before the request arrives, and keeps the
+    connection open (`Content-Length` with close_notify, chunked without it,
+    close-delimited with it): each must succeed, which needs the read right after
+    the request is sent. Then two deterministic seam cases: readiness at the connect
+    limit (fix round 2) and, since fix round 3, a server that answers the client's
+    Finished with a fatal alert (internal_error) and a reset (SO_LINGER 0) before the
+    transfer's next step writes the request; once the reset has arrived that write
+    fails, and the result must be `tls:PeerAlert(80)` (answer 145.b).
+  - `scripts/tests/spam-https-test.py` drives `spam-http-test --ca FILE` (266
+    checks). Certificates are made with the `openssl` command (a P-256 CA in the
+    anchor file, an unrelated CA, leaves for mirror.test, second.test, wrong.test and
+    the IP 127.0.0.1, an expired leaf, a chain whose intermediate is signed with
+    SHA-1, a 1,024-bit RSA leaf). Against `openssl s_server -HTTP` (TLS 1.3): a plain
+    download, a 20 MiB + 12,345-byte body with size and SHA-256 checked, a server
+    without ALPN (refused: `tls:Fatal(NoApplicationProtocol):handshake`, "did not
+    agree to http/1.1 (ALPN)", next mirror used; used until 2026-12-11), a TLS 1.2-only server (`tls:PeerAlert(70)`, "does not
+    support TLS 1.3", next mirror used), and each certificate failure (wrong name,
+    unknown CA, expired, SHA-1, small RSA key, a bad signature: the stated error and
+    message for the first mirror, and since the owners' answer of 2026-12-07 the file
+    from the second mirror). Against the plain suite's
+    fixture behind Python's `ssl` (TLS 1.3 only; paths under `/nonotify/` end without
+    close_notify): the exact request bytes, a host name in capitals, a trailing dot
+    refused; every end of a response (`Content-Length` and chunked with and without
+    close_notify: success; one byte short with a TCP close: `tls-truncated`, with
+    close_notify: `protocol:Truncated`; a chunked body cut; close-delimited with
+    close_notify: success, without: `tls-truncated` with the body kept and resumed by
+    the next mirror through a 416); a server that keeps the connection open after a
+    complete response (done after the idle limit of 1 s, not 5 s; with an idle limit
+    of 10 s, after the 2 s cap: 2.06 s measured); resume after a cut
+    with and without close_notify (`Range` checked); 10 downloads 5 at a time (the
+    server's peak is 5; at most 5 sockets); redirects http → https (followed and
+    verified; refused without a CA file), https → https to another name (its
+    certificate is checked; the old name's certificate is refused), https → http
+    (`https-downgrade`, next mirror used, nothing fetched over http), and on the
+    second hop of https → https → http and http → https → http (refused; the final
+    http server sees no connection); 5 redirects whose first goes from http to https
+    succeed and a 6th is `too-many-redirects`; a loop after http → https is
+    `redirect-loop`; `https://` without a CA file, as the mirror and as a redirect
+    target, refused with no connection to the target, and a mixed mirror list
+    refused before any connection; an IP
+    literal with an iPAddress certificate (accepted) and with a DNS one (refused);
+    stalls after the handshake and in the body (idle limit) and a server that keeps
+    the socket readable (total limit). Against a raw TLS server on `ssl.MemoryBIO`
+    that controls every TCP write: response, close_notify and the TCP end in one
+    write (`Content-Length` and close-delimited: success), the same with the
+    connection left open and unread (success at once, 0.03 s measured, idle limit
+    10 s: the close_notify already received ends it), a damaged record after a
+    complete response (`BadRecordMac`, nothing kept), silence after the ClientHello
+    and a handshake kept alive by change_cipher_spec records every 100 ms (both end
+    at the connect limit). Every stall also checks that the client's CPU time stays
+    under a third of the time it waited (measured: 0.01 s over 1 to 2 s).
+  - Mutants (single changes in a scratch copy, 2026-12-07; each run against
+    `spam-unit`, `spam-https-test unit`, 200 fuzz cases and the loopback suite; all
+    13 caught): the request written raw while the handshake runs (transport "no request
+    before the handshake", 3 checks, the server sees non-TLS bytes); the TLS name kept
+    from the previous URL after a redirect (loopback "redirect https -> https to another
+    name" and "the new name must match"); a plaintext fallback after a failed handshake
+    (transport "host name: handshake refused", fuzz WrongHost, loopback "TLS 1.2-only
+    server"); unauthenticated bytes handed on after a TLS failure (fuzz TooManyEmpty
+    gives `protocol:BadLineEnding`); `receive_eof` not called (transport end-of-stream
+    cases, fuzz CutThenClose, loopback "end: …" truncation cases); a close-delimited
+    body accepted without close_notify (`judge_tls_end` table, fuzz, loopback end and
+    resume cases); an https → http redirect followed (loopback "redirect https ->
+    http", 2 checks); trust anchors optional (loopback "https without trust anchors"
+    and "redirect http -> https without trust anchors"); POLLOUT always wanted, a busy
+    loop (loopback "no busy loop": CPU 5.0 s over 5.0 s, and the stall limits; fuzz
+    total-timeout); a refused certificate trying the next mirror (loopback certificate
+    cases "job stopped", "nothing written"); the handshake not bounded by the connect
+    limit (loopback change_cipher_spec case: 8.1 s); the closing wait unbounded
+    (loopback "server keeps the connection open": 5.02 s); an authentication failure
+    after a complete response accepted (fuzz GarbageAfter, loopback damaged record).
+  - Fix round 2 (the maintainer's P2 findings and the owners' answers of
+    2026-12-07), each test committed before its fix (`82d69a5`) and failing on
+    `75fc1d5`: the seam harness reports readiness at the connect limit during the
+    handshake and expects `tls-handshake-timeout` (before: `Ok`; deterministic); the
+    loopback CCS flood keeps the handshake's socket readable and must end within 0.5 s
+    of a 1.5 s connect limit (before: 2.26 s, now 1.51 s; not deterministic alone,
+    since the timer path also runs whenever the socket is momentarily empty); a fake
+    socket whose send fails after the ClientHello must give the certificate failure,
+    not `Io(32)` (unit, wrong name and unknown CA); a raw server that sends its
+    certificate and resets at once, for expired, wrong name, unknown issuer and bad
+    signature, must give `tls-certificate:KIND` (before: `io:104`), then the second
+    mirror, with one connection to the refused server; the owners' answer: a refused
+    certificate on the first mirror, on a redirect target, and on every mirror (each
+    mirror's own failure listed), with one connection to the refused server; PR
+    #111's 64-bit edge cases (`Content-Range` at 2^64−1, `Content-Length:
+    18446744073709551615`, maximal chunk sizes) and two jobs writing one file, over
+    TLS. `spam-unit`: a refused certificate is no longer final.
+  - Fix round 3 (2026-12-11: the owners' answers 138.a and 145.b and the maintainer's
+    P2 of 2026-12-07 on `d2617c3`), tests committed before each change:
+    - ALPN (commit `7ae139d`, after the merge of `stage8-13d-tls13` brought the
+      refusal): the expectations changed in the transport unit case, the fuzz (new
+      hostile kind `NoAlpn`) and the s_server case. With the old expectations on the
+      merged code: unit FAIL "transport: a server without ALPN is used None" (1 of 41),
+      fuzz FAIL on its first fixed case (`tls:Fatal(NoApplicationProtocol)`), loopback
+      FAIL "s_server without ALPN: used for HTTP/1.1" (1 of 246); with the new ones:
+      42, PASS, 247.
+    - Refused authorities (commit `0505541`, failing on `7ae139d`): four loopback
+      cases with a server whose certificate has expired, each with two good mirrors:
+      two mirrors on that server at different paths; two mirrors that redirect to it;
+      a mirror on it, then a mirror that redirects back to the same URL; a mirror that
+      redirects to it, then a mirror on it. Each must contact it once (before: twice,
+      FAIL 4 of 266), fail the first two mirrors with `tls-certificate:Expired` and
+      use the third. A fifth case pins answer 144.a: two files of one run each
+      contact it once (passed before and after).
+    - Alert before a reset while sending (commit `a2a4d55`): the seam case above.
+      Before: `Err("io")` in 3 of 3 runs; after: PASS. Also run with seeds 0x77,
+      0xdead and 0x1234 (400 cases each): PASS.
+  - Mutants of fix round 1 (the independent review's survivors, rebuilt from its
+    descriptions in a scratch copy; all 8 now caught): the downgrade refused only on
+    the first hop (loopback "redirect https -> https -> http" and "http -> https ->
+    http": refused on the second hop, the http server saw no connection); the visited
+    list cleared when the scheme changes (loopback "6 redirects, the first from http to
+    https: too-many-redirects"); the anchors check only after the connect (loopback
+    "redirect http -> https without trust anchors: the target saw no connection");
+    the closing cap replaced by the idle limit (loopback "the closing wait is capped
+    at 2 s with idle 10 s": 5.02 s); no read of what the client holds when the
+    response completes (loopback "data and close_notify in one write, connection left
+    open": 2.02 s); pending bytes never given back (unit "back-pressure: every byte in
+    order", fuzz fixed case "early response, close-delimited"); `fill` receiving
+    while refused bytes wait (unit "back-pressure: no recv while refused bytes
+    wait"); no read right after the request (fuzz fixed case "early response,
+    Content-Length").
+  - No QEMU suite in this part, like the HTTP library of D-092 (its QEMU end-to-end
+    test belongs to the integration): the library has no command a booted image could
+    run, and the host suites run the same static binaries a VM would. The HTTPS system
+    test (ROADMAP criterion 11, a server on the test host with a test CA) comes with
+    the `spam repo` commands in part 6 (D-120).
 
 ## Continuous integration
 
