@@ -620,7 +620,10 @@ decision file; the rules and the index of all decisions are in
 ## D-121 — The heap allocator scales with the number of blocks (supersedes part of D-013)
 
 - **Date:** 2026-12-07 · **Status:** accepted; the owner's decisions of 2026-12-07 are
-  recorded at the end (amended the same day after the PR #128 review).
+  recorded at the end (amended the same day after the PR #128 review). Amended
+  2026-12-11: the free last block is used when it fits (the review finding of
+  2026-12-07 on the bounded search), and the owners' answers on PID 1 (point 5 at the
+  end).
   Numbers D-110 to D-139 are reserved for the effort this belongs to; D-110 to D-120 are
   taken by open pull requests, hence the gap after D-101 on `main`.
 - **Problem:** D-013's allocator costs time proportional to the number of heap blocks
@@ -679,8 +682,19 @@ decision file; the rules and the index of all decisions are in
     from 256 bytes up, request above the class's lower bound), its first 8 entries are
     tried; then the first block of the first non-empty class whose blocks all fit is
     taken. Nothing further is searched: a fitting block deeper in the own class is
-    passed over and the heap grows instead. Requests of 64 KiB or more are cut from the
-    top of the chosen free block, smaller ones from its bottom.
+    passed over and the heap grows instead, except the free last block: when it fits,
+    `extend_heap` unlinks it and uses it as it is (2026-12-11). Requests of 64 KiB or
+    more are cut from the top of the chosen free block, smaller ones from its bottom.
+  - *The free last block (review finding of 2026-12-07, fixed 2026-12-11):* eight
+    smaller entries of the request's class can hide a free last block of the same class
+    that fits. Before the fix `extend_heap` then extended that block by "request minus
+    its size", an unsigned difference that wrapped; the wrapped value failed
+    `page_round`, so `malloc` returned ENOMEM with the break unrestricted and room in
+    the heap (the debug build, which never extends a free last block, appended a new
+    block instead, or returned ENOMEM under a limited break). Now `extend_heap` first
+    validates the last block as before (sane header, ends exactly at the heap end), then
+    unlinks and returns it when it is free and fits, in both builds; it extends it only
+    when it is smaller than the request, so the difference cannot wrap.
   - *`free`:* both neighbours are reached through the boundary tags and merged at once
     when free (default build), so no two free blocks are ever adjacent and there are at
     most (live blocks + 1) free blocks. A merged-away header has its magic wiped. The
@@ -712,14 +726,16 @@ decision file; the rules and the index of all decisions are in
     no-split paths (`nosplit-exact`, `nosplit-near`). `cut_top`/`split_block` then use
     that checked size.
   - `extend_heap` and realloc's growth at the end: `last_block` must be sane and end
-    exactly at the heap end before its size is used.
+    exactly at the heap end before its size is used, to decide a fit (the free last
+    block reused as it is, then unlinked by `bin_remove`) or the growth.
   - `bin_remove`: list neighbours must be free blocks with the magic inside the arena
     and point back before any write (safe unlink); a list walk checks each back link.
   - The debug build's per-call walk uses `check_listed` too.
 - **Per-call bound** (headers, list entries and bitmap words examined; copying and
   zeroing not counted): `malloc`/`calloc` at most 24 (3 bitmap words, 8 probes of 2,
   one entry of 2 plus its unlink, the split's successor, a merge of the rest with a free
-  successor: 2 + 1); `free` at most 5; `realloc` at most 59 (its own 2 checks, 1 for a
+  successor: 2 + 1; the free last block reused after the probes costs 3 + 16 + 1 for
+  its unlink = 20, and its split has no successor to check); `free` at most 5; `realloc` at most 59 (its own 2 checks, 1 for a
   free successor, 3 bitmap words, an allocation with headroom that fails, one without,
   and the `free`); in practice 35 when the heap can grow. No sequence of calls exceeds
   these, including under exhaustion: the price is that ENOMEM can be returned while a
@@ -727,7 +743,7 @@ decision file; the rules and the index of all decisions are in
   bound) that fits lies beyond the 8 probes. The test asserts at most 64 after every
   call; measured maxima below.
 - **Heap bound.** The heap grows only when no free block of a class above the
-  request's, and none of the 8 probed, fits. Every free block is then smaller than 5/4
+  request's, none of the 8 probed and not the free last block fits. Every free block is then smaller than 5/4
   of the largest request's class bound, and there are at most (live blocks + 1) of
   them, so: heap ≤ live payload × 9/8 (realloc headroom) + 32 × live blocks +
   (live blocks + 1) × (5/4 × largest request + 48) + 64 KiB. A bounded live set
@@ -795,7 +811,8 @@ decision file; the rules and the index of all decisions are in
   - If something other than the allocator moves the program break, further growth
     fails with ENOMEM (accepted by the owner).
   - Under exhaustion `malloc` may return ENOMEM although a fitting block of the
-    request's own class lies beyond its 8 probes (see the per-call bound).
+    request's own class lies beyond its 8 probes (see the per-call bound); never when
+    that block is the free last block (2026-12-11).
   - `realloc` keeps up to an eighth of headroom; a shrink by less than that gives
     nothing back.
   - Placement differs from address-ordered first fit; one `libc-test` check assumed it
@@ -870,7 +887,10 @@ decision file; the rules and the index of all decisions are in
   the last 8 bytes, M15 unbounded own-class probes, M18 `next_block` without the
   boundary-tag comparison) now fail: M10 in `size-past-end16`/`32` (wrong diagnostic),
   M13 in `malloc-debug`'s `uaf-last`, M15 in `scan` (per-call budget), M18 in
-  `size-skip`.
+  `size-skip`. The free-last-block case (`malloc-test tail unlimited|pinned`, all four
+  builds) was committed before its fix and failed on the unfixed allocator: the default
+  and UBSan builds returned ENOMEM (errno 12) in both modes, the debug builds grew the
+  heap by 65,536 bytes (unrestricted) or returned ENOMEM (pinned break).
 - **Evidence (review round, 2026-12-07, arm64 Mac: build container, test VM and QEMU
   under TCG):** `malloc-test-run` and `malloc-debug-run` PASS in the container and in the
   test VM as root; `libc-test-run` PASS in all four builds in the test VM as an
@@ -881,6 +901,16 @@ decision file; the rules and the index of all decisions are in
   builds), `malloc-test.c`, `malloc-test-probe.c` (with its two documented exemptions)
   and `malloc-debug.c`; Clippy clean on `malloc-scale-rust`. The file move was checked
   object for object (eight builds) and with identical suite output. Not run locally:
+  `make check`, `make run-tests`, `repro-check`, the full `make analyze` (CI).
+- **Evidence (free last block, 2026-12-11, build container on the arm64 Mac, after
+  merging `main`):** `malloc-test-run` FAIL before the fix with exactly the eight new
+  `tail` runs failing, PASS after it; every other line of its log (each workload, the
+  Rust test, each differential trace, in all four builds) is identical before and
+  after, so the measurements and maxima above are unchanged; the reused last block's
+  call examined 20 in the default and UBSan builds (41 in the debug builds, which walk
+  every free block). `malloc-debug-run` PASS; `-fanalyzer` clean on `malloc.c` (default
+  and debug), `malloc-test.c`, `malloc-test-probe.c` and `libc-test.c` (debug), run
+  through `scripts/analyze.sh` with `ANALYZE_ROOTS`. Not run locally: `libc-test-run`,
   `make check`, `make run-tests`, `repro-check`, the full `make analyze` (CI).
 - **Consequences:** still not thread-safe; memory is never returned to the kernel; the
   debug build remains O(freed bytes) per call by design. The consistent-forger and
@@ -911,7 +941,12 @@ decision file; the rules and the index of all decisions are in
      kernel panics. The premise "it does not today" was wrong; no build-time check was
      added, because it would fail now; making slopinit allocation-free (a fixed record
      queue, environment and unit loading without the heap) is a separate task in
-     STATUS.md, and the owner may want to revisit point 1 for PID 1 until it is done.
+     STATUS.md.
+     *The owners' answers (relayed by the project member who forwards the owners'
+     decisions, 2026-12-11):* until slopinit is allocation-free, a heap corruption
+     detected in PID 1 "ends like every other process (the system stops)": no exception
+     for PID 1, which is what is built. Making slopinit allocation-free (a separate pull
+     request in `slopinit`): "Do it now". That work has not been started.
 
 ## D-125 — `ioctl_int` for virtual-terminal requests that take an integer
 

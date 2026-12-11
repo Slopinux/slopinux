@@ -140,7 +140,14 @@ are in D-121; one finding against the new rule that PID 1 does not allocate is u
 builds as user (127 s) and root (129 s) in the test VM, `run-test-libc` and
 `run-test-libc-ubsan` PASS, `ubsan-trap-run` PASS, `slopsh-test` PASS (171) and
 `spam-unit-run` PASS (3,113); `make check`, `run-tests` and `repro-check` run in CI for
-the pull request.
+the pull request. 2026-12-11, after merging `main`: the review finding on the bounded
+search is fixed: eight smaller entries of a class could hide a fitting free last block,
+and `extend_heap` then computed a wrapped growth and `malloc` returned ENOMEM with an
+unrestricted break. The validated last block is now reused when it fits (D-121; the
+call examines 20). The new `malloc-test tail` case failed before the fix in all four
+builds and passes after it; `malloc-test-run` and `malloc-debug-run` PASS, every other
+`malloc-test` measurement unchanged, `-fanalyzer` clean on the touched files
+(container). `libc-test-run` and the CI suites were not run locally.
 
 **Slopsh prompt configuration (owner request, D-101):** `~/.slopsh.conf` now
 configures the left and right prompt (`{user}`, `{cwd}`, `{mark}`, `{status}`,
@@ -1272,7 +1279,7 @@ Target list in `docs/ROADMAP.md` Stage 2.
 | `memchr` `strtok_r` `strdup` | implemented | `libc-test-string.c` (count limits, NUL, independent state, independent copy) on the host and in QEMU |
 | `environ` / auxv handoff | implemented | `libc-test` (controlled env on the host, kernel env as PID 1, AT_NULL/AT_PAGESZ) |
 | `memcpy` `memmove` `memset` `memcmp` | implemented | `libc-test` (overlap both ways, zero count, memcmp count limit and embedded NUL), host and QEMU |
-| `malloc` `calloc` `realloc` `free` | implemented (D-121: segregated free lists, boundary tags) | `libc-test` (split adjacency, odd-size alignment, forced move, shrink, zeroing, realloc preservation, coalescing, calloc overflow including a wrapping product, near-SIZE_MAX/PTRDIFF_MAX ENOMEM, limited-brk ENOMEM), host and QEMU; the low-RLIMIT_AS case is host-only; `malloc-test-run` (D-121): no single call examines more than 64 headers (checked after every call; measured at most 20 in eleven workloads including four adversarial ones, 9 in the Rust test, 31 in the differential traces; D-013 needed up to 65,000 per call on average, the first round up to 16,006 in one call), heaps within 5/4, 3/2 or 2 times D-013's on the same traces, Rust metadata entries up to 131,072, 21 misuse and corruption probes with fixed outcomes plus 25 characterisation probes in the default and UBSan builds, differential traces of about 1.58 million calls against a model in all four builds with and without a heap limit; `malloc-debug-run` adds writes to the first and last byte of a freed payload |
+| `malloc` `calloc` `realloc` `free` | implemented (D-121: segregated free lists, boundary tags) | `libc-test` (split adjacency, odd-size alignment, forced move, shrink, zeroing, realloc preservation, coalescing, calloc overflow including a wrapping product, near-SIZE_MAX/PTRDIFF_MAX ENOMEM, limited-brk ENOMEM), host and QEMU; the low-RLIMIT_AS case is host-only; `malloc-test-run` (D-121): no single call examines more than 64 headers (checked after every call; measured at most 20 in eleven workloads including four adversarial ones, 9 in the Rust test, 31 in the differential traces; D-013 needed up to 65,000 per call on average, the first round up to 16,006 in one call), heaps within 5/4, 3/2 or 2 times D-013's on the same traces, Rust metadata entries up to 131,072, 21 misuse and corruption probes with fixed outcomes plus 25 characterisation probes in the default and UBSan builds, a fitting free last block hidden behind eight smaller free blocks of its class reused without heap growth (break unrestricted and pinned, all four builds), differential traces of about 1.58 million calls against a model in all four builds with and without a heap limit; `malloc-debug-run` adds writes to the first and last byte of a freed payload |
 | UBSan trap build (`libsloplibc-ubsan.a`, `libsloplibc-ubsan-debug.a`, D-017) | implemented | `libc-test-ubsan` passes every `libc-test` script mode on the host and `make run-test-libc-ubsan` in QEMU (761 trap sites, none hit); `libc-test-ubsan-debug` and `malloc-debug-ubsan` run the suite and the allocator corruption probes against the UBSan debug allocator (host); `ubsan-trap`: signed overflow, shift, integer division by zero, out-of-bounds index, misaligned load, null read, float-to-int overflow, `__builtin_unreachable` and an overflow inside sloplibc's `abs` each end with status 132; both libraries contain traps, every UBSan binary links a UBSan library, no sanitizer runtime symbols (mutation-checked) |
 | allocator debug mode (`-DSLOP_MALLOC_DEBUG=1`) | implemented | `malloc-debug`: guard-canary overwrite (including alignment slack), double free, write-after-free and realloc-after-free each abort with status 134 and a diagnostic; normal allocation passes; `libc-test-debug` runs the full suite against this allocator |
 | `strlen` `strcpy` `strncpy` `strcat` | implemented | `libc-test-string.c` (empty and 1000-byte strings, embedded NUL, guard bytes after each destination, `strncpy` NUL padding, no terminator at count, truncation, count 0, no read past the source NUL), host and QEMU |
@@ -1614,7 +1621,11 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   `main.c` calls `setenv` for the default environment, and unit loading calls
   `opendir`, `slop_config_parse_file`, `getpwnam` and `getgrnam`, which allocate in
   sloplibc. Until this is removed, a detected heap corruption in PID 1 ends PID 1 and
-  the kernel panics. No build-time check yet (it would fail); see *Next tasks*.
+  the kernel panics. The owners' answers (relayed by the project member who forwards
+  the owners' decisions, 2026-12-11): until then, PID 1 "ends like every other process
+  (the system stops)", which is what is built; making slopinit allocation-free: "Do it
+  now", as a separate pull request in `slopinit`. **That work has not been started.**
+  No build-time check yet (it would fail); see *Next tasks*.
 - **Allocator residual (D-121):** an overflow that rewrites consistent headers and
   boundary records (216 bytes in the probe), or a write after free by an attacker who
   knows heap addresses and controls two blocks, can still obtain an overlapping block
@@ -1907,7 +1918,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    uses the merged resolver/TCP API
    with its own I/O limits. Agree #14's compiler scope before starting.
    #81 remains a non-blocking follow-up (#79, #80 and #82 were fixed on `main`).
-3. Make slopinit allocation-free in PID 1 (owner rule, D-121): a fixed-size queue for
+3. Make slopinit allocation-free in PID 1 (owner rule, D-121; the owners' answer of
+   2026-12-11: "Do it now", a separate pull request; not started): a fixed-size queue for
    forwarded journal records instead of `malloc`, the default environment without
    `setenv`'s heap copy, and unit loading without `opendir`, the configuration parser's
    and the user database's heap use (or those made allocation-free in sloplibc). Then

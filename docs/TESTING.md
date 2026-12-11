@@ -116,6 +116,12 @@ never end up in a runtime image, and the ELF audit enforces that.
     and writes after free over the links must end in 0 or 134; the consistent forger
     (`forge-large`) and the forger who knows heap addresses (`uaf-forge`) may obtain an
     overlapping block, but only inside the arena (never exit 7), D-121's residual;
+  - `malloc-test tail unlimited|pinned` in all four builds (the PR #128 review's free
+    last block): the heap ends in a free block of 1,264 bytes, eight free blocks of
+    1,024 bytes of the same class come before it on that class's list and no larger
+    free block exists; a request for 1,104 bytes must get the last block without
+    growing the heap, with the break unrestricted and with it pinned at the heap end,
+    and in the default and UBSan builds that call must stay within the per-call maximum;
   - every workload once in the UBSan build and, except `scan`, in both debug builds
     (contents and consistency; the debug builds never merge free blocks and re-check
     every freed byte per call, so they have no per-call limit);
