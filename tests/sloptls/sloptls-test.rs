@@ -1,4 +1,7 @@
-//! Stage 8 #13 part 3 (D-115): the sloptls unit and chain suite.
+//! Stage 8 #13 parts 3 and 4 (D-115, D-117): the sloptls unit and chain suite, and the
+//! TLS 1.3 client's codec, key schedule and record layer (RFC 8448 values), against the
+//! production library. (The client against the scripted server needs the test hooks
+//! and runs in `sloptls-trace`.)
 //!
 //! DER reader and time values, names, extensions, algorithms and keys, the certificate
 //! parser and its limits, host names, the trust-anchor file, the generated chains (each
@@ -30,6 +33,10 @@ mod anchor_cases;
 mod chain_cases;
 #[path = "rfc-cases.rs"]
 mod rfc_cases;
+#[path = "rfc8448.rs"]
+mod rfc8448;
+#[path = "tls-unit-cases.rs"]
+mod tls_unit_cases;
 
 fn sloptls_test(_args: sloplibc::args::Args) -> i32 {
     let mut t = support::Tally::new();
@@ -39,6 +46,7 @@ fn sloptls_test(_args: sloplibc::args::Args) -> i32 {
     anchor_cases::run(&mut t);
     chain_cases::run(&mut t);
     rfc_cases::run(&mut t);
+    tls_unit_cases::run(&mut t);
     if t.failures == 0 {
         outln!("sloptls-test: PASS ({} checks)", t.checks).ok();
         0

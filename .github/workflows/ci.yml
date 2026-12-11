@@ -99,10 +99,10 @@ jobs:
           pacman -Suu --noconfirm --needed \
               gcc binutils make python git cpio diffutils grep sed gawk findutils \
               coreutils e2fsprogs fakeroot qemu-system-x86 qemu-system-x86-firmware \
-              linux-zen rustup
+              linux-zen rustup openssl
           # linux-zen's mkinitcpio hook installs D-010's default kernel path.
           test -f /boot/vmlinuz-linux-zen
-          pacman -Q gcc binutils python qemu-system-x86 linux-zen fakeroot rustup
+          pacman -Q gcc binutils python qemu-system-x86 linux-zen fakeroot rustup openssl
 
       - uses: actions/checkout@v7
         with:
