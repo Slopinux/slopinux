@@ -653,14 +653,15 @@ def deadline_cases(fx, m1, p1):
     # Bytes that reached the socket before the deadline while another job's lookup
     # blocked the loop are still taken (third review of PR #129): job 0's second
     # server drips its 6 bytes from 1 s to about 2 s, its deadline is 3 s; job 1
-    # ends at about 1.2 s and job 2 then looks up a name until its own deadline
-    # (about 4.2 s), so the loop sees job 0's bytes only after job 0's deadline.
+    # ends at about 1.2 s and job 2 then looks up a name until job 0's deadline
+    # (owners' answer 192.b: every lookup is cut at the earliest limit of the
+    # running downloads), so the loop sees job 0's bytes only at that deadline.
     r = run([("late-a", 1 << 20, False, [stall, f"{m1}/drip/6"]), ("late-b", 1 << 20, False, [f"{m1}/drip/7"]),
              ("late-c", 1 << 20, False, [f"http://silent.test:{p1}/plain/10"])],
             concurrency=2, connect=5000, idle=1000, total=10000, job_limit=3000, what="bytes in time", **dns)
     check(f"bytes in time: the file completes (at {r.finished_at(0)} s, deadline 3 s)",
           r.ok(0) and content("late-a") == body(6), (r.results, r.finished_at(0)))
-    check("bytes in time: the lookup ends at its job's deadline", r.failure(2) == "0:job-timeout", r.results)
+    check("bytes in time: the lookup is cut at the other file's limit", r.failure(2) == "0:resolve", r.results)
     # Past the deadline one read, and only one: job 0 (deadline 3 s) drips until
     # 4 s; job 3 starts when job 2 ends (about 1.2 s) and its redirect lookup
     # blocks the loop until about 3.2 s; job 1's redirect (sent at 2.5 s) then

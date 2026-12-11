@@ -292,6 +292,7 @@ impl Runner<'_, '_> {
                 self.job_deadlines[job] = Some(now.saturating_add(limit));
             }
         }
+        self.cap_lookups();
         while let Some(url) = spec.urls.get(mirror) {
             if self.job_deadlines[job].is_some_and(|d| net::now_ms().is_ok_and(|now| now >= d)) {
                 attempts.push((mirror, Error::JobTimeout));
@@ -337,6 +338,20 @@ impl Runner<'_, '_> {
         }
         self.finish(job, Err(Failure { attempts }));
         None
+    }
+
+    /// Cuts lookups short at the earliest overall limit of the running jobs
+    /// (started, not finished), the starting one included (owners' answer 192.b,
+    /// D-118): a lookup blocks every download, so none may run over because of it.
+    fn cap_lookups(&mut self) {
+        let earliest = self
+            .job_deadlines
+            .iter()
+            .zip(&self.results)
+            .filter(|(_, result)| result.is_none())
+            .filter_map(|(deadline, _)| *deadline)
+            .min();
+        self.resolver.cap_at(earliest);
     }
 
     fn finish(&mut self, job: usize, outcome: Outcome) {
@@ -485,6 +500,7 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
             let step = if a.revents != 0 {
                 let revents = a.revents;
                 a.revents = 0;
+                runner.cap_lookups();
                 let step = a.transfer.on_ready(revents, now, &mut buffer, &mut runner.resolver);
                 match step {
                     Ok(progress) if expired && !progress.complete => Err(Error::JobTimeout),
