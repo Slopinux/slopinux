@@ -626,7 +626,23 @@ checks (test VM, 100 s) and `spam-fuzz` 12,000 per family (4,645 accepted update
 fails 12 unit checks and the fuzz oracle (scenario 1,314); no same-file requirement
 2 (fuzz 5,644); no parent comparison 12 (fuzz 1,314); the earlier rollback mutants
 still fail (root-only progress 30, equal-version adoption 2, reset on key addition
-4, reset before expiry 1). Open owner questions: none;
+4, reset before expiry 1). **Third re-review fix (2026-12-07, P2):** a
+root raising the timestamp or snapshot threshold without removing a key dropped the
+stored parent file and the reference it named, so after an interrupted refresh an
+older child was accepted again. The references now live in the state (format 1
+with a `references` member, always written; a state without it is read with the
+references its stored parent files name: owner answer to question 193, 2026-12-11)
+and only the recovery reset forgets them. Before the fix 4 named `spam-unit`
+checks failed and the fuzz oracle failed seed 0x1234 (scenario 7,565); with the
+new generated shape the default seed fails the unfixed library at scenario 0.
+Independent review follow-up: derived references are checked on load (2 checks
+failed before), a same-version targets reference with another digest or length
+(the version-only mutant now fails 2 checks), replays of another file at the named
+version after a threshold increase (4 checks; the pre-fix library accepts them),
+the fuzz oracle compares the written references. After (local, dev container):
+`spam-unit` 4,097 checks and `spam-fuzz` (seed 0x5a3 via the runner) PASS. Mutants:
+no load validation of the references fails 8 checks, no reset in `recover` 2.
+Open owner questions: none;
 D-091 decision 14 (a never-updated unavailable repository blocks every name) is an
 agent assumption (confirmed by the owner on 2026-12-07, D-114).
 

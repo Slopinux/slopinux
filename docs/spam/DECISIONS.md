@@ -484,19 +484,48 @@ decision file; the rules and the index of all decisions are in
     A key removed and re-added within one walk is therefore no removal.
   - *Child references (TUF 5.4.3.2, 5.5.5; PR #109 review, 2026-12-07):* a new
     timestamp's snapshot reference and a new snapshot's targets reference must not go
-    backward from the reference the trusted parent names, from the stored child or
-    from the child's floor; backward is a lower version or the same version naming
+    backward from the reference the latest accepted parent named (kept in the state,
+    see below), from the stored child or from the child's floor; backward is a lower version or the same version naming
     another file (length or SHA-256 differs). The first implementation compared only
     with the downloaded child's version: after an update kept timestamp 2 (naming
     snapshot 2) but snapshot 2 never arrived, a newer timestamp naming snapshot 1
     again was accepted, so an attacker who can interrupt one refresh could move the
-    reference back; the same for targets. The trusted parent counts even if expired
-    (TUF uses the trusted file for this check whatever its expiry). The references
-    live in the stored files, so the state format is unchanged. A stored file
-    dropped after a root change takes its reference with it (as TUF, which would no
-    longer load that file), while the floors stay; the recovery reset (key removal)
-    forgets files and floors alike, as TUF 5.3.11 deletes the trusted timestamp and
-    snapshot.
+    reference back; the same for targets. The parent's reference counts even if the
+    parent expired (TUF uses the trusted file for this check whatever its expiry). The recovery
+    reset (key removal) forgets files, floors and references alike, as TUF 5.3.11
+    deletes the trusted timestamp and snapshot.
+  - *Named references in the trusted state (PR #109 re-review P2, 2026-12-07;
+    owner question 193, answered 2026-12-11):* the reference was first read from the
+    stored parent file, so a root raising the timestamp or snapshot threshold
+    without removing a key (no recovery) dropped that file and its reference while
+    the floors stayed, and after an interrupted refresh an older child was accepted
+    again. The state now keeps each reference the latest accepted parent named
+    (`references`, docs/spam/README.md) through that drop and serialisation; only
+    the recovery reset forgets it. Owner answer to question 193, relayed by the
+    project member who forwards the owners' decisions on 2026-12-11: "b) Add the
+    field and keep format number 1 (state files written by earlier builds are read
+    as not having it)" (the other options were a) format number 2 with format 1
+    still read, which was built first on a relayed interim answer and is replaced,
+    and c) no new field, the rollback floor raised only). So `spec` stays 1 (2 is
+    refused like any unknown number), `to_bytes` always writes `references`, and a
+    state without it is read with the references its stored parent files name.
+    Those derived references pass the same checks as stored ones (review P3-1),
+    so a state never loads once and fails after the next save. Agent's choices, the
+    stricter reading where there was one, awaiting the owners: a stored reference
+    must equal the one a stored parent file names (`null` refused then); a reference
+    needs a parent floor; `null` with a child floor and no stored parent is
+    accepted, because a state an earlier build wrote after its parent file was
+    dropped is exactly that; the two shapes are told apart only by the member's
+    presence, and when present it must be complete and valid (`null` or a partial
+    object refused), every other member staying required. Consequences for
+    repository operators (from rules above, not new decisions): a snapshot
+    re-signed in place after thresholds rise (same version, new bytes, named by a
+    new timestamp) is refused with `Rollback(Snapshot)` until a new snapshot
+    version is published, because one version of a role is one file, so a
+    threshold change needs new versions (the project's publisher never changes a
+    complete document); and raising a threshold no longer drops a reference planted
+    with a compromised timestamp or snapshot key: only removing that key (the
+    recovery reset) does, as the maintainer asked.
   - *Equal timestamp version (TUF 5.4.3):* a timestamp with the trusted version is no
     change: the new file is discarded and the trusted one is used (its expiry still
     applies, so an expired trusted timestamp cannot be refreshed under the same
@@ -517,15 +546,15 @@ decision file; the rules and the index of all decisions are in
     bounds; the stored root file against its OWN key list and threshold only (no
     older root is kept to chain it to); the recovery key lists; each stored
     timestamp, snapshot and targets file against the stored root's thresholds and
-    name, at exactly its floor's version and an `issued` time not above the floor.
-    Not checked on load: the clock and expiry (`targets` and `update` check them
+    name, at exactly its floor's version and an `issued` time not above the floor;
+    the named references (above). Not checked on load: the clock and expiry (`targets` and `update` check them
     against the time they are given).
 - **Remaining deviations from TUF:** repository name and `issued` checks are
   additions; first trust is a root-file hash instead of a root file shipped with the
   client; no delegations (decision 9); consistent snapshots are always on and only
   SHA-256 with an exact length is used; version floors survive when a stored file is
-  dropped after a root change (TUF would lose the reference with the file);
-  fast-forward recovery is triggered by key removal (as above), which is how this
+  dropped after a root change, and so do the named references (TUF would lose the
+  reference with the file); fast-forward recovery is triggered by key removal (as above), which is how this
   project reads TUF's "keys have been rotated".
 - **Packages and selection:** `check_package` enforces decision 2 and also requires
   the package's signed metadata to repeat the entry's name, version, architectures
@@ -562,7 +591,8 @@ decision file; the rules and the index of all decisions are in
   particular owner. HTTP is #10; an absolute URL location is refused with
   `Location` until then.
 - **Open questions awaiting the owner:** none. Decision 14 was an assumption until
-  the owner confirmed it on 2026-12-07 (D-114).
+  the owner confirmed it on 2026-12-07 (D-114). The agent's choices under *Named
+  references in the trusted state* are assumptions the owners may still revise.
 - **Testing:** see STATUS.md and TESTING.md; hand-made cases for every role,
   thresholds and each criterion 9 result, generated inputs for every parser, a
   multi-update oracle over generated root chains and releases, a selection oracle,
