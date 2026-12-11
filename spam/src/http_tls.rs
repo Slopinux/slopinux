@@ -249,6 +249,41 @@ fn drain<S: Socket>(tls: &mut TlsStream<S>, out: &mut [u8]) -> Drained {
     }
 }
 
+/// Sends what is queued, then the rest of `request` from `sent` (advanced by what the
+/// TLS client took), then what that queued. `Ok(true)` once the whole request was
+/// sent.
+pub(super) fn send_request<S: Socket>(tls: &mut TlsStream<S>, request: &[u8], sent: &mut usize) -> Result<bool, StreamError> {
+    let flushed = tls.flush()?;
+    if flushed && *sent < request.len() {
+        *sent += tls.write(&request[*sent..])?;
+    }
+    Ok(*sent >= request.len() && tls.flush()?)
+}
+
+/// The error of a failure while the request is sent (owners' answer 145.b of
+/// 2026-12-11, D-119). A server may send a fatal alert and reset the connection at
+/// once; the reset then fails the client's `send` while the alert waits unread in the
+/// kernel. So after a socket error, what arrived is read once before reporting: one
+/// `recv` into the first half of `buffer` (the receive path's share; at most 16 KiB
+/// with `download::run`), passed to the TLS client, which authenticates it as usual.
+/// If the client then holds a TLS failure (the server's alert, or a record that fails
+/// authentication), that is the error; otherwise, also when the stream simply ended,
+/// the socket error. The handshake is complete here, so no certificate failure can
+/// arise or be replaced, and nothing of this attempt is in the sink yet: either error
+/// fails the mirror alike.
+pub(super) fn send_failure<S: Socket>(tls: &mut TlsStream<S>, error: StreamError, buffer: &mut [u8]) -> Error {
+    let StreamError::Io(errno) = error else {
+        return stream_error(error);
+    };
+    let half = buffer.len() / 2;
+    // A second socket error says nothing new; the first one is reported then.
+    let _ = tls.fill(&mut buffer[..half]);
+    match tls.client().error() {
+        None | Some(TlsError::Truncated) => Error::Io(errno),
+        Some(error) => Error::Tls { error, handshake: false },
+    }
+}
+
 /// A stream failure outside the handshake.
 pub(super) fn stream_error(error: StreamError) -> Error {
     match error {

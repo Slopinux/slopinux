@@ -41,7 +41,7 @@ use crate::url::{Url, UrlError};
 #[path = "http_tls.rs"]
 mod tls;
 pub use tls::{judge_tls_end, tls_text, TlsEnd, TLS_CLOSE_WAIT_MS};
-use tls::{handshake_error, stream_error};
+use tls::{handshake_error, send_failure, send_request};
 
 /// The `User-Agent` sent with every request: a fixed name, nothing about the user,
 /// the machine or the version.
@@ -665,11 +665,12 @@ impl Transfer {
             }
             (Phase::Sending, Some(Stream::Tls(tls))) => {
                 let before = tls.activity();
-                let flushed = tls.flush().map_err(stream_error)?;
-                if flushed && self.sent < self.request.len() {
-                    self.sent += tls.write(&self.request[self.sent..]).map_err(stream_error)?;
-                }
-                let done = self.sent >= self.request.len() && tls.flush().map_err(stream_error)?;
+                let done = match send_request(tls, &self.request, &mut self.sent) {
+                    Ok(done) => done,
+                    // The server's alert, if one arrived before a reset, is what the
+                    // user sees (owners' answer 145.b of 2026-12-11, D-119).
+                    Err(error) => return Err(send_failure(tls, error, buffer)),
+                };
                 if tls.activity() != before {
                     self.phase_deadline = now.saturating_add(idle);
                 }
