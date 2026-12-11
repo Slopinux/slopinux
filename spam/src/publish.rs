@@ -197,7 +197,8 @@ impl Status {
     }
 }
 
-fn header_of(role: Role, bytes: &[u8]) -> Option<Header> {
+/// The header of a signed document of `role`, if it parses.
+pub fn header_of(role: Role, bytes: &[u8]) -> Option<Header> {
     let envelope = Envelope::parse(bytes, role).ok()?;
     match role {
         Role::Root => Root::parse(&envelope.document).ok().map(|d| d.header),
