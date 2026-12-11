@@ -19,7 +19,9 @@ Decisions: D-094 (scope), D-110 (key and signature policy), D-115 (part 3, inclu
 the owners' answers of 2026-12-07: the eight answers given with the task, and their
 answers to every open question, O-1 to O-17 and the review's A to H, given later the
 same day and implemented in fix round 2), D-117 (part 4, the TLS 1.3 client, with its
-questions T-1 to T-11 and the owners' answers recorded there).
+questions T-1 to T-11 and the owners' answers recorded there, including the answers of
+2026-12-11 to questions 138, 139, 142 and 143: T-3 changed back to refusing a server
+that does not confirm ALPN, the rest confirmed as built).
 
 ## 1. Modules
 
@@ -520,7 +522,7 @@ c.close();                     // connected: close_notify; handshaking: user_can
                                // close_notify, the connection fails with Canceled
 c.status()                     // Handshaking | Connected | Failed
 c.negotiated()                 // suite, group, signature scheme, hello_retry,
-                               // alpn: Alpn::Confirmed(b"http/1.1") | Alpn::NotConfirmed
+                               // alpn: Alpn::Confirmed(b"http/1.1") (always, T-3)
 c.error(), c.alert_sent(), c.delivered(), c.is_read_closed(), c.is_write_closed()
 TlsError::{Fatal(Reason), Certificate(Error), PeerAlert(u8), Truncated, Canceled, NotReady, Random}
     .alert() / .message()
@@ -534,9 +536,13 @@ was actually queued; `TlsError::Canceled` and `Client::delivered()` are new; `re
 returns data received before a failure or the end of the transport first, then the
 error; `receive` returns `NotReady` after `receive_eof`. T-3 round (owners' answer of
 2026-12-07): `Negotiated::alpn` is now `Alpn` (`Confirmed(protocol)` or `NotConfirmed`)
-instead of `Option<Vec<u8>>`, and a server without an ALPN reply is accepted
-(`NotConfirmed`; the connection is used for HTTP/1.1 anyway); `Reason::NoApplicationProtocol`
-is gone.
+instead of `Option<Vec<u8>>`, and a server without an ALPN reply was accepted
+(`NotConfirmed`); `Reason::NoApplicationProtocol` was removed. T-3 answered again
+(question 138.a, relayed by the project member who forwards the owners' decisions,
+2026-12-11): a server without an ALPN reply is refused again with
+`Reason::NoApplicationProtocol` (no_application_protocol); the `Alpn` type stays, and a
+handshake completed by `Client::new` always reports `Alpn::Confirmed(b"http/1.1")`
+(`NotConfirmed` only in the test build's RFC 8448 replays, which offer no ALPN).
 
 **Reading to the end.** Call `read` until it returns `Ok(0)` with `is_read_closed()`
 (the server closed with close_notify: the data is complete) or an error. The three
@@ -652,7 +658,7 @@ unless another place is named.
 | 7.1–7.3 | key schedule and traffic keys | `keyschedule.rs` | unit RFC 8448 §3/§5 values, trace |
 | 7.2 | traffic secret update | `next_traffic_secret` | "data under the server's updated key", loopback `K` |
 | 9.2 | mandatory extensions sent; SNI for DNS names only (RFC 6066 3) | `Client::new` | "ClientHello server_name", "ClientHello for an IP address has no server_name" |
-| RFC 7301 | no ALPN reply: accepted, `Alpn::NotConfirmed` (T-3, owners' answer); a reply names exactly one offered protocol: not offered illegal_parameter, several or malformed decode_error | `on_encrypted_extensions` | "no ALPN reply" (3 cases, data both ways), "ALPN protocol not offered", "ALPN naming http/1.0", "ALPN with two protocols", "... http/1.1 twice", "... an empty name/list", "... no list", "... list/name length too long", "... a trailing byte", "duplicate ALPN", loopback "server without ALPN" |
+| RFC 7301 | no ALPN reply: no_application_protocol (3.2; T-3, owners' answer 138.a of 2026-12-11); a reply names exactly one offered protocol: not offered illegal_parameter, several or malformed decode_error | `on_encrypted_extensions` | "no ALPN reply" (4 cases: status, alert, alert on the wire, message, nothing negotiated, write refused), "ALPN protocol not offered", "ALPN naming http/1.0", "ALPN with two protocols", "... http/1.1 twice", "... an empty name/list", "... no list", "... list/name length too long", "... a trailing byte", "duplicate ALPN", loopback "ALPN not agreed (server without ALPN)" |
 | RFC 6066 3 | server_name reply empty; not for an IP host | same | "server_name with data", "server_name acknowledged for an IP host" |
 
 Not implemented (owners' decisions or by design): PSK, resumption and 0-RTT (4.2.9–
@@ -713,18 +719,21 @@ record_size_limit (T-5).
 Each implemented as (a) unless answered; alternatives in D-117. Cost of (a), from the
 review of 2026-12-07. All were answered on 2026-12-07, relayed by the project member
 who forwards the owners' decisions (T-1, T-2, T-4 to T-7 and T-9 to T-11 as questions
-109–112, keeping (a)):
+109–112, keeping (a)). On 2026-12-11 (relayed by the project member who forwards the
+owners' decisions) T-3 was answered again (question 138: (a), refused) and T-8
+(question 139: (b)), T-7's change_cipher_spec count (question 143: (a), no count limit)
+and the receive-side AES-GCM limit (question 142: (a)) were confirmed as built:
 
 | Question | (a), implemented | Cost |
 |---|---|---|
 | T-1 middlebox compatibility mode | **answered**: off (kept) | rare failures behind old middleboxes |
 | T-2 key shares in the first ClientHello | **answered**: X25519 only (kept) | one extra round trip with servers that only offer P-256 |
-| T-3 ALPN not confirmed | **answered**: accepted, `Alpn::NotConfirmed`, used as HTTP/1.1 | — |
+| T-3 ALPN not confirmed | **answered 2026-12-11**: refused, no_application_protocol (the 2026-12-07 answer "accepted" is replaced) | refuses RFC 7301-compliant servers that ignore ALPN |
 | T-4 signature schemes advertised | **answered**: both D-117 lists sent (kept) | none known |
 | T-5 record_size_limit and padding | **answered**: neither, no padding (kept) | record sizes visible to traffic analysis |
-| T-6 KeyUpdate initiation, AEAD limits | **answered**: never initiated; the connection ends at the limit (kept) | none in practice (2^24 records ≈ 256 GiB per AES key) |
-| T-7 limits on server messages | **answered**: §10.4 (kept) | none known |
-| T-8 end of the transport without close_notify | **answered**: the client reports `Truncated` (data and `delivered()` kept, §10.3); the HTTP layer accepts a response complete by its stated length | — |
+| T-6 KeyUpdate initiation, AEAD limits | **answered**: never initiated; the connection ends at the limit (kept), on receiving too (confirmed 2026-12-11) | none in practice (2^24 records ≈ 256 GiB per AES key) |
+| T-7 limits on server messages | **answered**: §10.4 (kept); no count limit on dropped change_cipher_spec records, confirmed 2026-12-11 | none known |
+| T-8 end of the transport without close_notify | **answered** (confirmed 2026-12-11): the client reports `Truncated` (data and `delivered()` kept, §10.3); the HTTP layer accepts a response complete by its stated length | — |
 | T-9 half-close | **answered**: writes refused after the server's close_notify (kept) | none for HTTP/1.1 |
 | T-10 CertificateRequest | **answered**: empty Certificate (kept) | strictly better than aborting |
 | T-11 alert edge cases | **answered**: D-117 (a), user_canceled fatal (kept) | diagnostics only |
@@ -741,7 +750,9 @@ add` (if the owners confirm that form). The host name from the URL goes through
 `ServerName::parse`. `read` until `Ok(0)` with `is_read_closed()` or an error. Under
 T-8 (answered): after `Err(Truncated)` the response is accepted if the bytes read
 (`delivered()`) complete it by its stated length, else the transfer fails; any other
-error fails it. Under T-3 (answered): `Alpn::NotConfirmed` is not an error. Acceptance (ROADMAP criterion 11): a QEMU system test against an HTTPS
+error fails it. Under T-3 (answered again 2026-12-11): a server that does not confirm
+ALPN fails the handshake with `Reason::NoApplicationProtocol`, like any other handshake
+refusal. Acceptance (ROADMAP criterion 11): a QEMU system test against an HTTPS
 server on the test host with a test CA, which must also reject a wrong host name, an
 expired or untrusted certificate and a downgrade.
 

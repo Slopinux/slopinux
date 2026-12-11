@@ -91,6 +91,27 @@ fn flight_case(t: &mut Tally, what: &str, opts: Options, alert: A, edit: impl Fn
     fails(t, what, &client, &mut server, alert);
 }
 
+/// The client and server after the server's whole flight (with a HelloRetryRequest
+/// when the options ask for P-256) was fed to the client, whatever the client did.
+fn through_flight(opts: Options, seed: u8) -> (Client, Server) {
+    let (mut client, hello) = ts::client(seed);
+    let mut server = Server::new(opts);
+    if let Some(hrr) = server.client_hello(&hello) {
+        let _ = client.receive(&plain(content::HANDSHAKE, &hrr));
+        let hello2 = ts::handshake_from_records(client.output());
+        let n = client.output().len();
+        client.consume_output(n);
+        assert!(server.client_hello(&hello2).is_none(), "second HelloRetryRequest");
+    }
+    let sh = server.server_hello();
+    server.accept_server_hello(&sh);
+    let _ = client.receive(&plain(content::HANDSHAKE, &sh));
+    let flight = server.flight().concat();
+    let rec = server.seal(content::HANDSHAKE, &flight);
+    let _ = client.receive(&rec);
+    (client, server)
+}
+
 fn set_body(msg: &mut Vec<u8>, body: &[u8]) {
     let ty = msg[0];
     *msg = proto::handshake(ty, body);
@@ -179,27 +200,21 @@ fn successes(t: &mut Tally) {
     let opts = Options { request_certificate: true, ..Options::default() };
     t.check(ts::connect(opts, 4).is_some_and(|(c, _)| c.status() == Status::Connected), "CertificateRequest: empty Certificate, then Finished (server checks)");
 
-    // D-117 T-3 (owners' answer of 2026-12-07): no ALPN reply is accepted and reported as
-    // not confirmed, never as http/1.1; data flows both ways.
+    // D-117 T-3 (owners' answer 138.a of 2026-12-11, which replaces the answer of
+    // 2026-12-07): a server that completes its flight without confirming the offered
+    // "http/1.1" (no ALPN extension) is refused with no_application_protocol; nothing
+    // can be written.
     for (what, opts) in [
         ("no ALPN reply", Options { alpn: None, ..Options::default() }),
         ("no ALPN reply, no server_name acknowledgement (empty EncryptedExtensions)", Options { alpn: None, sni_ack: false, ..Options::default() }),
         ("no ALPN reply, P-256 after HelloRetryRequest, CertificateRequest", Options { alpn: None, group: NamedGroup::Secp256r1, request_certificate: true, ..Options::default() }),
+        ("no ALPN reply, AES-128-GCM", Options { alpn: None, suite: CipherSuite::Aes128GcmSha256, ..Options::default() }),
     ] {
-        let Some((mut client, mut server)) = ts::connect(opts, 14) else {
-            t.check(false, &alloc::format!("{}: connected", what));
-            continue;
-        };
-        t.eq(client.status(), Status::Connected, &alloc::format!("{}: connected", what));
-        t.eq(client.negotiated().map(|n| n.alpn), Some(Alpn::NotConfirmed), &alloc::format!("{}: Alpn::NotConfirmed", what));
-        t.eq(client.write(b"GET / HTTP/1.1\r\n\r\n"), Ok(18), &alloc::format!("{}: write", what));
-        let out = client.output().to_vec();
-        client.consume_output(out.len());
-        t.eq(server.open_client(&out), Some(alloc::vec![(content::APPLICATION_DATA, b"GET / HTTP/1.1\r\n\r\n".to_vec())]), &alloc::format!("{}: the server reads the request", what));
-        let rec = server.seal(content::APPLICATION_DATA, b"HTTP/1.1 200 OK\r\n");
-        client.receive(&rec).ok();
-        let mut buf = [0u8; 32];
-        t.eq(client.read(&mut buf).map(|n| buf[..n].to_vec()), Ok(b"HTTP/1.1 200 OK\r\n".to_vec()), &alloc::format!("{}: read", what));
+        let (mut client, mut server) = through_flight(opts, 14);
+        fails(t, what, &client, &mut server, A::NoApplicationProtocol);
+        t.eq(client.error().map(|e| e.message()), Some("the server did not agree to http/1.1 (ALPN)"), &alloc::format!("{}: message", what));
+        t.check(client.negotiated().is_none(), &alloc::format!("{}: nothing negotiated", what));
+        t.check(client.write(b"GET / HTTP/1.1\r\n\r\n").is_err(), &alloc::format!("{}: write refused", what));
     }
 
     // Byte-by-byte delivery and coalesced delivery give the same result.
