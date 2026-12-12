@@ -1,0 +1,55 @@
+/* status: 0 */
+/* Overriding initializers (C17 6.7.9p19) as the analysis flattens them (README §9,
+ * D-113): a later initializer of a subobject replaces what earlier ones put in it.
+ * Zero-fill elements: a braced list or string for part of an earlier struct or union
+ * value in an automatic object zeroes that part first. Where slopcc keeps the rest of
+ * the earlier value (D-113, an agent's choice awaiting the owners) GCC drops all of it;
+ * those lines check each compiler against its own rule (RUNTEST_SLOPCC, test_run.py). */
+#include "runtest.h"
+
+struct In { int x, y, z; };
+struct Mid { int p; struct In in; int q; };
+struct Out { struct Mid a; int t; };
+struct S { int n; char name[8]; };
+struct W { struct S s; int k; };
+union U { int i; struct In in; };
+struct UW { union U u; int k; };
+
+static struct In iv = { 1, 2, 3 };
+static struct Mid mv = { 1, { 2, 3, 4 }, 5 };
+static struct S sv = { 3, "abcdefg" };
+
+#ifdef RUNTEST_SLOPCC
+#define KEPT(slopcc, gcc) (slopcc)
+#else
+#define KEPT(slopcc, gcc) (gcc)
+#endif
+
+static void zero_fill(void)
+{
+    union U uv = { .in = { 11, 12, 13 } };
+    struct Out o = { .a = mv, .a.in = { 7 }, .t = 9 };
+    struct W w = { .s = sv, .s.name = "xy", .k = 4 };
+    struct UW u = { .u = uv, .u.in = { 7 } };
+    struct Mid m2 = { .in = iv, .in.y = 9 };
+
+    p_i("o.a.in", o.a.in.x * 100 + o.a.in.y * 10 + o.a.in.z);
+    p_i("o.t", o.t);
+    p_i("o.a.p,q kept by the documented rule", o.a.p == KEPT(1, 0) && o.a.q == KEPT(5, 0));
+    p_bytes("w.s.name", w.s.name, sizeof w.s.name);
+    p_i("w.k", w.k);
+    p_i("w.s.n kept by the documented rule", w.s.n == KEPT(3, 0));
+    p_i("u.u.in", u.u.in.x * 100 + u.u.in.y * 10 + u.u.in.z);
+    p_i("u.k", u.k);
+    p_i("m2.in.y", m2.in.y);
+    p_i("m2.in.x,z kept by the documented rule",
+        m2.in.x == KEPT(1, 0) && m2.in.z == KEPT(3, 0) && m2.p == 0 && m2.q == 0);
+    p_i("compound literal", (&(struct Out){ .a = mv, .a.in = { 6, 5 } })->a.in.y +
+                            (&(struct Out){ .a = mv, .a.in = { 6, 5 } })->a.in.z);
+}
+
+int main(void)
+{
+    zero_fill();
+    return 0;
+}
