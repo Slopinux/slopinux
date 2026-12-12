@@ -228,7 +228,7 @@ enum node_kind {
      * their b is NULL), so a run of labels is not nested */
     N_WHILE,         /* a, b */
     N_DO,            /* b, a */
-    N_FOR,           /* a: N_DECL or N_EXPR or NULL, b, c, d: body */
+    N_FOR,           /* a: N_DECL, N_STATIC_ASSERT, N_EXPR or NULL, b, c, d: body */
     N_GOTO,          /* name */
     N_CONTINUE, N_BREAK,
     N_RETURN,        /* a or NULL */
