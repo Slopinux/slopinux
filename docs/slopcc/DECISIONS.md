@@ -125,13 +125,14 @@ purpose and is not renumbered.*
   failure paths of `#include` and the push functions have diagnostics. The tests now
   check every diagnostic's location, read the output back, compare a sample with
   the binary, reach the expansion limit, and take the differential test's runs from
-  the real build's compile commands (docs/slopcc/README.md §4, §5).
+  the real build's compile commands (docs/slopcc/README.md §4, §6).
 - **Second review round of the 14a pull request (2026-12-12, agent; work resumed after
   the pause of 2026-12-07):** (1) a line splice can leave `??` before a trigraph
   character inside a literal after phase 1 (`"?\`+new-line+`?="` is `"??="`); the `-E`
   writer wrote it verbatim, so the output preprocessed again changed the value (`"#"`).
   It now writes such a `?` as `\?` inside literals (`"?\?="`, same value; a `#pragma`
-  body outside literals gets a space, file names in markers and `__FILE__` get
+  body outside literals gets a space, on the 14a branch only: from 14b on such a pragma
+  is refused, D-111; file names in markers and `__FILE__` get
   `\077`). **The agent's choice, awaiting the owners:** GCC 16.2.1 writes these literals
   unchanged, so for these inputs `slopcc -E` is not spelled like `gcc -E` (criterion
   12.2); GCC's own output is not re-readable (`"#"`, and the build's `-Werror` rejects
@@ -142,13 +143,20 @@ purpose and is not renumbered.*
   outside the replacement list of a variadic macro (C17 6.10.3p5) is now an error
   wherever it occurs in processed text: as a macro name, in `#undef`, `#ifdef`,
   `#ifndef`, `defined`, evaluated `#if`/`#elif`, `#include`, `#line`, `#pragma`,
-  `_Pragma`, macro arguments, ordinary text and `-D`/`-U`; skipped groups and `#error`
-  text are not checked (as other text there). An error, not a warning, because slopcc
+  `_Pragma`, macro arguments, ordinary text and `-D`/`-U`; skipped groups are not
+  checked. An error, not a warning, because slopcc
   has none and §1 item 14 puts C17 before GCC (GCC 16.2.1 warns; it errs only with
   `-Werror` or `-pedantic-errors`, and it does not diagnose an evaluated `#elif`).
   **The agent's choice, awaiting the owners:** a `##` result that spells `__VA_ARGS__`
   is an error too (the identifier does not occur in the source text; GCC warns);
-  the alternative is to accept it. Table in docs/slopcc/README.md §5.
+  the alternative is to accept it. **The agent's choice, awaiting the owners:**
+  `__VA_ARGS__` in `#error` text is not diagnosed (it is tolerated like other text in
+  `#error`, and the directive fails anyway; case `va-args-error`). GCC 16.2.1 does
+  diagnose it (a warning, an error with `-Werror` or `-pedantic-errors`), and C17
+  6.10.3p5 can be read as applying there; the alternative is to refuse it. Table in
+  docs/slopcc/README.md §6. An independent review of the round (2026-12-12) added the
+  case `trigraph-file-name` (every trigraph a splice can leave in a `#line` file name);
+  the code is unchanged.
 - **Open points:** none (2026-12-07): every question asked is answered and every
   proposal approved (items 20-29).
 - **Consequences:** sloplibc's sources stay as they are (answer 10: slopcc supports
