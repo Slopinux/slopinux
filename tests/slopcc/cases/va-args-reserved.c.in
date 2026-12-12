@@ -18,8 +18,8 @@
 int __VA_ARGS__;
 #define id(x) x
 int a = id(__VA_ARGS__);
-#pragma p __VA_ARGS__
-_Pragma("p __VA_ARGS__")
+/* #pragma and _Pragma operands are in va-args-pragma: such a pragma is also refused
+ * (only the three GCC diagnostic forms pass, D-111), which adds a second error. */
 #define cat(a, b) a ## b
 int cat(__VA_, ARGS__);
 #if 0
