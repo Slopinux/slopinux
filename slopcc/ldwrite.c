@@ -66,7 +66,8 @@ static int keep_local(const struct ld_obj *o, size_t i)
     return o->sec[s->shndx].kind == SK_ALLOC;
 }
 
-/* Which output sections are written: those with contents or with a symbol in them. */
+/* Which output sections are written: those with contents or with a symbol in them
+   (a common symbol is in .bss, also one of size 0). */
 static void choose_sections(struct ld *ld, struct shtab *sh)
 {
     int used[OUT_COUNT];
@@ -75,6 +76,10 @@ static void choose_sections(struct ld *ld, struct shtab *sh)
 
     for (k = 0; k < OUT_COUNT; k++)
         used[k] = ld->out[k].size != 0;
+    for (i = 0; i < ld->nsyms; i++) {
+        if (ld->syms[i]->state == GS_COMMON)
+            used[OUT_BSS] = 1;
+    }
     for (i = 0; i < ld->nobj; i++) {
         const struct ld_obj *o = ld->obj[i];
 
@@ -298,10 +303,17 @@ int ld_write(struct ld *ld, struct buf *image)
     for (k = 0; k < OUT_COUNT; k++) {
         const struct ld_outsec *out = &ld->out[k];
 
+        uint64_t off = out->addr - LD_BASE;
+
         if (sh.idx[k] == 0)
             continue;
-        put_shdr(image, sh.name[k], out_type[k], out_flags[k], out->addr,
-                 out->addr - LD_BASE, out->size, 0, 0, out->align, 0);
+        /* A section without bytes that is written only for its symbols can lie past
+           the loaded part (an empty .data after .text): its offset is kept inside the
+           file. */
+        if (out->size == 0 && out_type[k] == SHT_PROGBITS && off > loaded)
+            off = loaded;
+        put_shdr(image, sh.name[k], out_type[k], out_flags[k], out->addr, off, out->size,
+                 0, 0, out->align, 0);
     }
     put_shdr(image, sh.name[OUT_COUNT], SHT_SYMTAB, 0, 0, sym_off, symtab.len, sh.strtab,
              nlocal, 8, ELF_SYM_SIZE);

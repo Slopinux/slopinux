@@ -748,3 +748,14 @@ _start:
 --- symbols
 >>>
 status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0xe8 memsz 0xe8 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x10 memsz 0x10 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x10 align 1
+.bss NOBITS AW addr 0x402000 offset 0x2000 size 0x0 align 4
+.symtab SYMTAB - addr 0x0 offset 0x1010 size 0x48 align 8 link 4 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x1058 size 0xa align 1
+.shstrtab STRTAB - addr 0x0 offset 0x1062 size 0x26 align 1
+symbol GLOBAL NOTYPE _start .text 0x401000 size 0
+symbol GLOBAL OBJECT x .bss 0x402000 size 0
