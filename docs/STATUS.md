@@ -147,7 +147,13 @@ unrestricted break. The validated last block is now reused when it fits (D-121; 
 call examines 20). The new `malloc-test tail` case failed before the fix in all four
 builds and passes after it; `malloc-test-run` and `malloc-debug-run` PASS, every other
 `malloc-test` measurement unchanged, `-fanalyzer` clean on the touched files
-(container). `libc-test-run` and the CI suites were not run locally.
+(container). `libc-test-run` and the CI suites were not run locally. 2026-12-12, after
+merging `main` again (container): `make all` builds and audits; `malloc-test-run` and
+`malloc-debug-run` PASS with the measurements above unchanged; `spam-unit-run` PASS with
+5,952 checks, as on `main`; `analyze-test` and `-fanalyzer` on `malloc.c` and its tests
+clean. `libc-test` cannot start under Rosetta (exit 139, the same on `main`); run under
+`qemu-x86_64` on a tmpfs, all four builds fail only the `finit_module` EPERM check, the
+same single failure as `main`'s binaries.
 
 **Slopsh prompt configuration (owner request, D-101):** `~/.slopsh.conf` now
 configures the left and right prompt (`{user}`, `{cwd}`, `{mark}`, `{status}`,
@@ -2675,18 +2681,15 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   (`profiles/.create-HEX/`) are never cleaned up until work item #12; they keep
   their data on disk. `profile list` (and anything else that lists a state
   directory) fails above 32,768 directory entries (`fs::Fd::children` limit).
-- sloplibc's allocator (`sloplibc/src/stdlib.c`, first fit over the list of all
-  blocks; `free` coalesces) makes every allocation O(live blocks), so code that
-  builds many objects is quadratic: a targets document of 1,024 entries parses in
-  8.5 s and one of 2,048 in 38 s under Rosetta (measured 2026-12-07), so the
-  format's 16,384 would take on the order of 40 minutes. A repository could stall a
-  client this way once `spam repo update` parses real targets files (Stage 8 #9
-  part 2). Not fixed here (another component); the repository fuzz families keep no
-  cross-scenario caches for the same reason (TESTING.md). Measured again through
-  the repository commands of #9 part 2 (a query loading one repository's trusted
-  state): 500 / 1,000 / 2,000 entries took 1.3 / 5 / 19 s under Rosetta, about 20
-  minutes at 16,384 (D-114 review round 1 point 8). Needs a faster allocator (a
-  `sloplibc:` task).
+- SPAM's metadata cost under the old allocator: D-013's first fit over all blocks made
+  every allocation O(live blocks), so a targets document of 1,024 entries parsed in
+  8.5 s and one of 2,048 in 38 s under Rosetta (2026-12-07); 500 / 1,000 / 2,000
+  entries through the repository commands took 1.3 / 5 / 19 s (D-114 review round 1
+  point 8). D-121 (PR #128) bounds every allocator call; `malloc-scale-rust` builds
+  16,384 metadata entries through Rust's global allocator with at most 9 headers per
+  call. **Not measured yet:** the real `Targets::parse` and the repository commands
+  on a 16,384-entry document; the repository fuzz families still keep no
+  cross-scenario caches (TESTING.md).
 - HTTPS in the download library (D-119): the owners answered the open questions on
   2026-12-07 (a refused certificate now fails that mirror only; the rest as built;
   the wording per alert and three new points in D-119 still to confirm). Before that,

@@ -1574,8 +1574,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   (`SPAM_FUZZ_TIMEOUT` overrides); `spam-unit` took 98 s (71 s before, already above
   the former 60 s), so `spam-unit-test.sh` allows 300 s (`SPAM_UNIT_HOST_TIMEOUT`
   overrides). The repository fuzz families now keep no cache across scenarios:
-  sloplibc's first-fit allocator slows down as long-lived blocks accumulate, and a
-  cache over all scenarios made the run superlinear (2,000 inputs: 1,114 s before,
+  D-013's first-fit allocator (replaced by D-121) slowed down as long-lived blocks
+  accumulated, and a cache over all scenarios made the run superlinear (2,000 inputs: 1,114 s before,
   19 s after, same results).
   Child references (PR #109 review, TUF 5.4.3.2/5.5.5) have named cases for an
   update interrupted after accepting a timestamp or a snapshot (child missing,
@@ -1596,10 +1596,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   recipe twin, the writer and `repo_sign::sign` refusing, 256-entry documents and
   the check itself over 16,384 entries within 1,000 ms (18 ms under Rosetta; a
   correct but pairwise check took 9,055 ms). A whole 16,384-entry document is not
-  parsed in the unit suite: sloplibc's allocator walks every heap block on each
-  allocation, so building and parsing a targets document is quadratic in its
-  entries (1,024 entries parse in 8.5 s and 2,048 in 38 s under Rosetta), whatever
-  the overlap check does (STATUS.md, *Known issues*).
+  parsed in the unit suite: D-013's allocator walked every heap block on each
+  allocation, so building and parsing a targets document was quadratic in its
+  entries (1,024 entries parsed in 8.5 s and 2,048 in 38 s under Rosetta), whatever
+  the overlap check does. D-121 bounds every allocator call; the unit suite has not
+  been extended to a whole document since (STATUS.md, *Known issues*).
 
 - Stage 8 #9 part 2 (repository commands, D-114) adds to `spam-unit`
   `repo-config-cases`: the repository list format (valid, every field malformed,
