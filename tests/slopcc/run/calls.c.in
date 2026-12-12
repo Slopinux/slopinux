@@ -1,0 +1,189 @@
+/* status: 0 */
+/* Functions and calls: 0 to 16 arguments of mixed widths (registers and the stack),
+ * small integer and _Bool arguments and results, every integer return type, pointers,
+ * direct and indirect calls, arrays of function pointers, functions returning function
+ * pointers, deep and mutual recursion, a frame of more than 1 MiB, old-style definitions
+ * (the callee converts the promoted arguments), calls without a prototype, recursion
+ * through a function pointer, and nested calls as arguments. Recursion depth is 20,000:
+ * slopcc's unoptimised frames take up to 144 bytes per level here, about 3 MB of the
+ * 8 MiB default stack. */
+#include "runtest.h"
+
+/* Old-style definitions are deliberate. */
+#pragma GCC diagnostic ignored "-Wold-style-definition"
+#pragma GCC diagnostic ignored "-Wstrict-prototypes"
+
+static int zero(void) { return 17; }
+static long one(long a) { return a * 3; }
+static int two(char a, unsigned char b) { return a * 1000 + b; }
+static long long three(short a, unsigned short b, _Bool c) { return (long long)a * 100000 + b * 10 + c; }
+static unsigned long six(int a, unsigned b, long c, unsigned long d, signed char e, short f)
+{
+    return (unsigned long)a + b + c + d + e + f;
+}
+static long seven(int a, int b, int c, int d, int e, int f, int g)
+{
+    return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7L * g;
+}
+static long long eight(char a, short b, int c, long d, unsigned char e, unsigned short f,
+                       unsigned g, unsigned long h)
+{
+    return a + b + c + d + e + f + (long long)g + (long long)h;
+}
+static long many(int a1, long a2, short a3, char a4, unsigned char a5, unsigned short a6,
+                 _Bool a7, signed char a8, long long a9, unsigned a10, int *a11, char a12,
+                 short a13, _Bool a14, unsigned long a15, int a16)
+{
+    unsigned long h = 0;
+
+    h = h * 31 + (unsigned long)a1; h = h * 31 + (unsigned long)a2;
+    h = h * 31 + (unsigned long)a3; h = h * 31 + (unsigned long)a4;
+    h = h * 31 + a5; h = h * 31 + a6; h = h * 31 + a7; h = h * 31 + (unsigned long)a8;
+    h = h * 31 + (unsigned long)a9; h = h * 31 + a10; h = h * 31 + (unsigned long)*a11;
+    h = h * 31 + (unsigned long)a12; h = h * 31 + (unsigned long)a13; h = h * 31 + a14;
+    h = h * 31 + a15; h = h * 31 + (unsigned long)a16;
+    return (long)h;
+}
+
+/* every return type */
+static char r_c(int x) { return x; }
+static signed char r_sc(int x) { return x; }
+static unsigned char r_uc(int x) { return x; }
+static short r_s(int x) { return x; }
+static unsigned short r_us(int x) { return x; }
+static _Bool r_b(long x) { return x; }
+static int r_i(long x) { return x; }
+static unsigned r_u(long x) { return x; }
+static long r_l(int x) { return x; }
+static unsigned long r_ul(int x) { return x; }
+static long long r_ll(unsigned x) { return x; }
+static int *r_p(int *p, int k) { return p + k; }
+static void r_v(int *p) { *p = 99; return; }
+
+/* function pointers */
+static int add(int a, int b) { return a + b; }
+static int sub(int a, int b) { return a - b; }
+static int mul(int a, int b) { return a * b; }
+static int (*const table[3])(int, int) = { add, sub, mul };
+static int (*pick(int k))(int, int) { return table[k % 3]; }
+static int apply(int (*f)(int, int), int a, int b) { return f(a, b); }
+
+/* recursion */
+static long fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+static int is_odd(unsigned n);
+static int is_even(unsigned n) { return n == 0 ? 1 : is_odd(n - 1); }
+static int is_odd(unsigned n) { return n == 0 ? 0 : is_even(n - 1); }
+static long depth(long n, long acc) { return n == 0 ? acc : depth(n - 1, acc + n); }
+static unsigned ack(unsigned m, unsigned n)
+{
+    if (m == 0)
+        return n + 1;
+    if (n == 0)
+        return ack(m - 1, 1);
+    return ack(m - 1, ack(m, n - 1));
+}
+static long via_ptr(long (*self)(), long n) { return n == 0 ? 0 : n + self(self, n - 1); }
+
+/* a frame of more than 1 MiB */
+static unsigned long big_frame(unsigned seed)
+{
+    unsigned char buf[1 << 20];
+    int ints[4096];
+    unsigned long sum = 0;
+    unsigned i;
+
+    for (i = 0; i < sizeof buf; i++)
+        buf[i] = (unsigned char)(i * seed);
+    for (i = 0; i < 4096; i++)
+        ints[i] = (int)i - 2048;
+    for (i = 0; i < sizeof buf; i += 4093)
+        sum += buf[i];
+    for (i = 0; i < 4096; i += 7)
+        sum += (unsigned long)(long)ints[i];
+    return sum + buf[sizeof buf - 1] + ints[4095];
+}
+
+/* old-style definitions: the arguments arrive promoted and are converted here */
+static int old2(a, b)
+    char a;
+    unsigned short b;
+{
+    return a * 100000 + b;
+}
+static long old_mixed(c, s, b, l, p)
+    signed char c;
+    short s;
+    _Bool b;
+    long l;
+    int *p;
+{
+    return ((c * 1000L + s) * 10 + b) * 1000 + l + *p;
+}
+static int old_none() { return 5; }
+
+/* calls without a prototype in scope (declared without a parameter list) */
+static int noproto();
+static long noproto_l();
+
+int main(void)
+{
+    int k = 11, v = 0;
+    int arr[4] = { 1, 2, 3, 4 };
+    volatile int vi = -1;
+
+    p_i("zero", zero());
+    p_i("one", one(-7));
+    p_i("two", two(-5, 250));
+    p_i("three", three(-32768, 65535, 2));
+    p_x("six", six(-1, 0xffffffffu, -1L, 1, -128, -32768));
+    p_i("seven", seven(1, 2, 3, 4, 5, 6, 7));
+    p_i("eight", eight(-1, -2, -3, -4, 255, 65535, 0xffffffffu, 0xfffffffffful));
+    p_i("many", many(1, -2, 3, -4, 200, 60000, 1, -100, 1LL << 40, 4000000000u, &k, 'z',
+                     -1, 0, 123456789012ul, -16));
+    p_i("nested", seven(two(1, 2), one(2), zero(), (int)three(0, 1, 1), six(1, 1, 1, 1, 1, 1),
+                        add(sub(10, 3), mul(2, 3)), r_i(-5)));
+
+    p_i("r_c", r_c(0x1ff));
+    p_i("r_sc", r_sc(0x80));
+    p_i("r_uc", r_uc(-1));
+    p_i("r_s", r_s(0x18000));
+    p_i("r_us", r_us(-2));
+    p_i("r_b", r_b(0x100000000));
+    p_i("r_i", r_i(0x1ffffffffl));
+    p_x("r_u", r_u(-3));
+    p_i("r_l", r_l(-6));
+    p_x("r_ul", r_ul(-6));
+    p_i("r_ll", r_ll(0xfffffffe));
+    p_i("r_p", *r_p(arr, 2));
+    r_v(&v);
+    p_i("r_v", v);
+    p_i("r_c + r_uc", r_c(-1) + r_uc(-1));
+    p_i("vi through r_sc", r_sc(vi));
+
+    p_i("table", table[0](3, 4) * 10000 + table[1](3, 4) * 100 + table[2](3, 4));
+    p_i("pick", pick(5)(6, 7));
+    p_i("apply", apply(sub, 1, 100));
+    p_i("apply pick", apply(pick(0), 20, 22));
+    p_i("(*f)()", (*pick(1))(5, 8));
+    p_i("(**f)()", (**table[2])(9, 9));
+
+    p_i("fib", fib(24));
+    p_i("even 20001", is_even(20001));
+    p_i("odd 20001", is_odd(20001));
+    p_i("depth", depth(20000, 0));
+    p_i("ack", ack(2, 300));
+    p_i("via_ptr", via_ptr(via_ptr, 1000));
+    p_x("big_frame", big_frame(7));
+    p_x("big_frame again", big_frame(13));
+
+    p_i("old2", old2(-3, 65535));
+    p_i("old2 promoted", old2(0x17f, 0x1ffff));
+    p_i("old_mixed", old_mixed(-2, 300, 7, 40L, &k));
+    p_i("old_none", old_none());
+    p_i("noproto", noproto(3, (char)4));
+    p_i("noproto_l", noproto_l(-9L));
+    return 0;
+}
+
+static int noproto(int a, int b) { return a * 10 + b; }
+static long noproto_l(long a) { return a * a; }

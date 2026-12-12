@@ -1,0 +1,175 @@
+/* status: 0 */
+/* Integer conversions (C17 6.3.1): every integer type to every integer type from
+ * boundary values (casts, assignment, arguments and results through prototypes), the
+ * integer promotions and usual arithmetic conversions in mixed expressions, _Bool from
+ * integers and pointers, pointer-integer round trips. The source values go through
+ * volatile objects, so both compilers convert at run time. */
+#include <stdint.h>
+
+/* The conversions below are deliberate. */
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Woverflow"
+#pragma GCC diagnostic ignored "-Wbool-operation"
+
+#include "runtest.h"
+
+static const unsigned long long vals[] = {
+    0, 1, 2, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000, 0xffff, 0x10000, 0x7fffffff,
+    0x80000000, 0xffffffff, 0x100000000, 0x7fffffffffffffff, 0x8000000000000000,
+    0xffffffffffffffff, 0xfffffffffffffffe, 0x123456789abcdef0, 0xffffffff80000000,
+    0xffffffffffff8000, 0xffffffffffffff80, 0xfedcba9876543210
+};
+
+#define SIGNED(name, T, x) p_i(name, (long long)(T)(x))
+#define UNSIGNED(name, T, x) p_x(name, (unsigned long long)(T)(x))
+
+#define TO_ALL(x) do { \
+        UNSIGNED("  _Bool", _Bool, x); \
+        SIGNED("  char", char, x); \
+        SIGNED("  signed char", signed char, x); \
+        UNSIGNED("  unsigned char", unsigned char, x); \
+        SIGNED("  short", short, x); \
+        UNSIGNED("  unsigned short", unsigned short, x); \
+        SIGNED("  int", int, x); \
+        UNSIGNED("  unsigned", unsigned, x); \
+        SIGNED("  long", long, x); \
+        UNSIGNED("  unsigned long", unsigned long, x); \
+        SIGNED("  long long", long long, x); \
+        UNSIGNED("  unsigned long long", unsigned long long, x); \
+    } while (0)
+
+#define FROM(T) do { \
+        volatile T src = (T)vals[i]; \
+        T s = src; \
+        put_s(#T "\n"); \
+        TO_ALL(s); \
+    } while (0)
+
+static signed char to_sc(long x) { return x; }
+static unsigned short to_us(long long x) { return x; }
+static int to_i(unsigned long x) { return x; }
+static _Bool to_b(int x) { return x; }
+static long from_sc(signed char c) { return c; }
+static unsigned long from_uc(unsigned char c) { return c; }
+static long long from_s(short s) { return s; }
+static unsigned from_b(_Bool b) { return b; }
+
+int main(void)
+{
+    unsigned i;
+    volatile int m1 = -1, big = 2000000000;
+    volatile unsigned u1 = 1, umax = 0xffffffffu;
+    volatile long lm = -5;
+    volatile unsigned long ul = 3;
+    volatile char c = -100;
+    volatile unsigned char uc = 200;
+    volatile short sh = -30000;
+    volatile unsigned short us = 60000;
+    char cv;
+    unsigned char ucv;
+    short shv;
+    _Bool bv;
+    int x = 0;
+    int *ptr = &x;
+    uintptr_t up;
+
+    for (i = 0; i < sizeof vals / sizeof vals[0]; i++) {
+        put_s("value ");
+        put_hex(vals[i]);
+        put_s("\n");
+        FROM(_Bool);
+        FROM(char);
+        FROM(signed char);
+        FROM(unsigned char);
+        FROM(short);
+        FROM(unsigned short);
+        FROM(int);
+        FROM(unsigned);
+        FROM(long);
+        FROM(unsigned long);
+        FROM(long long);
+        FROM(unsigned long long);
+    }
+    /* usual arithmetic conversions and promotions */
+    p_i("-1 < 1u", m1 < u1);
+    p_i("-1 < 1l", m1 < (long)u1);
+    p_i("-1L < 1u", lm < (long)u1);
+    p_i("-5L < 3ul", lm < ul);
+    p_x("m1 + ul", m1 + ul);
+    p_x("m1 * u1", m1 * u1);
+    p_i("big + big (long)", (long)big + big);
+    p_x("umax + 1", umax + 1);
+    p_x("umax + 1L", umax + 1L);
+    p_i("c * 2", c * 2);
+    p_i("uc * 2", uc * 2);
+    p_i("uc + c", uc + c);
+    p_i("sh - us", sh - us);
+    p_i("us * us (unsigned)", (long long)((unsigned)us * us));
+    p_i("~uc", ~uc);
+    p_i("-uc", -uc);
+    p_x("-u1", -u1);
+    p_i("c >> 1", c >> 1);
+    p_i("uc << 24 >> 24 (int)", (int)((unsigned)uc << 24) >> 24);
+    p_i("sizeof(c + c)", sizeof(c + c));
+    p_i("sizeof(uc + ul)", sizeof(uc + ul));
+    /* implicit conversions by assignment, compound assignment, ++, arguments, return */
+    cv = 300;
+    p_i("cv = 300", cv);
+    cv += 100;
+    p_i("cv += 100", cv);
+    ucv = 250;
+    ucv += 10;
+    p_i("ucv += 10", ucv);
+    ucv = 0;
+    ucv--;
+    p_i("ucv--", ucv);
+    shv = 32767;
+    shv++;
+    p_i("shv++", shv);
+    shv *= 3;
+    p_i("shv *= 3", shv);
+    shv = -7;
+    shv /= 2;
+    p_i("shv /= 2", shv);
+    shv = -7;
+    shv %= 4;
+    p_i("shv %= 4", shv);
+    ucv = 0x81;
+    ucv <<= 1;
+    p_i("ucv <<= 1", ucv);
+    cv = -128;
+    cv >>= 3;
+    p_i("cv >>= 3", cv);
+    bv = 256;
+    p_i("bv = 256", bv);
+    bv = 0;
+    bv++;
+    p_i("bv++", bv);
+    bv++;
+    p_i("bv++ again", bv);
+    bv--;
+    p_i("bv--", bv);
+    bv--;
+    p_i("bv-- again", bv);
+    bv = ptr;
+    p_i("bv = ptr", bv);
+    bv = 0;
+    p_i("bv = 0", bv);
+    bv += 5;
+    p_i("bv += 5", bv);
+    bv &= 2;
+    p_i("bv &= 2", bv);
+    p_i("to_sc", to_sc(0x1ff));
+    p_i("to_us", to_us(-1));
+    p_i("to_i", to_i(0x180000000ul));
+    p_i("to_b", to_b(4));
+    p_i("from_sc", from_sc(-3));
+    p_i("from_uc", (long)from_uc(255));
+    p_i("from_s", from_s(-32768));
+    p_i("from_b", from_b(7));
+    up = (uintptr_t)ptr;
+    p_i("round trip", (int *)up == ptr);
+    p_i("(long)(char)-1", (long)(char)m1);
+    p_i("(unsigned long)(int)-1 == ULONG_MAX", (unsigned long)m1 == 0xfffffffffffffffful);
+    return 0;
+}

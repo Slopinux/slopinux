@@ -1239,3 +1239,116 @@ designated elements `[N]=1,` exceed the limit even with `--dump-tree`, and the
 memory-limit message has no location (one of the diagnostics criterion 12.1 allows
 without one, owner, §1 item 27). The Slopinux sources are far below it (`slopcc-diff`'s 264
 preprocessing runs of every source total 3,080,620 tokens, about 11,700 per run).
+
+## 10. Code generation for integer and pointer code (14d)
+
+`slopcc -S file.c` compiles a translation unit to x86-64 assembly text (AT&T syntax)
+for the GNU assembler now and for `slopas` (14g) later; `slopcc --dump-ir file.c`
+writes the intermediate representation instead. Everything that is not integer or
+pointer code is refused with `FILE:LINE: error: ... is not supported yet (sub-item
+14e|14f)`. The rest of this section is completed as 14d proceeds.
+
+### What slopcc emits
+
+This is the contract with the assembler (14g): `slopas` must accept exactly this and
+produce the same section contents, symbols and relocations as GNU `as`; slopcc emits
+nothing else. Every line is one of the forms below. An instruction line is a tab, the
+mnemonic, and, if it has operands, a tab and the operands separated by `, ` (comma,
+space). A directive line is a tab, the directive, and a tab and its arguments if it has
+any. A label line is the name and `:` at the start of the line. There are no comments,
+no blank lines, no macros, no `.if`, no `.set`/`.equ`, no CFI directives, no `.file`
+or `.loc`, no `.ident`, no string directives and no expressions other than
+`symbol+N`/`symbol-N`. The file ends with a newline.
+
+**Names.**
+
+- C identifiers, unchanged (`[A-Za-z_][A-Za-z0-9_]*`; slopcc refuses `$` and
+  universal character names in identifiers): functions and objects with linkage.
+- `.LB<n>`: code labels, one per basic block, `<n>` decimal from 0, unique in the file.
+- `.Lstr<n>`: string literals; `.Ls<n>`: static objects at block scope; `.Lcl<n>`:
+  compound literals at file scope. `<n>` is decimal, one counter for the three, unique in
+  the file. Like every `.L` name they are local labels that do not go into the symbol
+  table (GNU `as` turns a relocation against one into one against its section symbol).
+
+**Numbers** are decimal: `-?[0-9]+`. No hexadecimal, octal or character constants.
+
+**Directives.**
+
+| Directive | Forms | Use |
+|---|---|---|
+| `.text` | no argument | before a function |
+| `.data` | no argument | before a writable object with a nonzero byte |
+| `.section` | `.section\t.rodata` | before a `const` (not `volatile`) object, a string literal |
+| `.bss` | no argument | before a writable object that is all zero |
+| `.section` | `.section\t.note.GNU-stack,"",@progbits` | the last line of every file |
+| `.globl` | `.globl\tNAME` | before the label of a function or object with external linkage |
+| `.type` | `.type\tNAME, @function` and `.type\tNAME, @object` | before the label of every function and object not named `.L…` |
+| `.size` | `.size\tNAME, N` | after the label of every object not named `.L…` (never for functions) |
+| `.balign` | `.balign\tN`, `N` a power of two from 2 to 2^28 | before the label of an object whose alignment is more than 1 |
+| `.byte` | `.byte\tB,B,…`, 1 to 16 values 0-255, separated by `,` without a space | object bytes |
+| `.zero` | `.zero\tN`, `N` ≥ 1 | `N` zero bytes; the only content of a `.bss` object |
+| `.quad` | `.quad\tNAME`, `.quad\tNAME+N`, `.quad\tNAME-N` | an 8-byte address constant (`R_X86_64_64`) |
+
+A section directive is written only when the section changes. Functions are never
+aligned by a directive (the assembler would have to fill with NOPs) and objects in
+`.text` do not occur. Data of an object is a sequence of `.byte`, `.zero` and `.quad`
+lines whose sizes add up to the object's size; an object of size 0 has only its label.
+
+**Registers.** 64-bit: `%rax %rcx %rdx %rsi %rdi %r8 %r9 %r11 %rbp %rsp`; 32-bit: `%eax
+%ecx %edx %esi %edi %r8d %r9d`; 16-bit: `%ax`; 8-bit: `%al %cl`. No other register.
+
+**Memory operands** (`M` below):
+
+- `D(%rbp)`: `D` a signed decimal in 32 bits (it may be 0 or positive).
+- `(%rcx)`, `(%rdi)`, `D(%rcx)`, `D(%rdi)`: `D` a nonzero signed decimal in 32 bits.
+- `NAME(%rip)`, `NAME+N(%rip)`, `NAME-N(%rip)`: `N` from 1 to 2^24 - 1;
+  `R_X86_64_PC32` with addend `±N - 4` (the operand is the last part of every instruction
+  that uses it: no immediate follows a `%rip` operand).
+- `N(%rsp)`: `N` a non-negative multiple of 8 (written also when 0, as `0(%rsp)`), only
+  as `movq %rax, N(%rsp)`.
+
+No index register and no scale is ever used. `I` below is an immediate `$D`.
+
+**Instructions.** Every mnemonic carries its size suffix, except where the operand
+size is fixed (`cltd`, `cqto`, `leave`, `ret`, `call`, jumps, `setCC`, `rep movsb`,
+`rep stosb`).
+
+| Mnemonic | Operand forms |
+|---|---|
+| `pushq` | `%rbp` |
+| `movq` | `%rsp, %rbp`; `M, R64` with `R64` one of `%rax %rcx %rdx %rsi %rdi %r8 %r9 %r11`; `R64, M` with `R64` one of `%rax %rcx %rdx %rsi %rdi %r8 %r9`; `I, M` and `I, %rax`, `I, %rcx` with `I` in signed 32 bits (sign-extended); `%rax, N(%rsp)` |
+| `movabsq` | `I, %rax` and `I, %rcx` with `I` a signed 64-bit value outside the 32-bit range |
+| `movl` | `M, R32` and `R32, M` with `R32` one of `%eax %ecx %edx %esi %edi %r8d %r9d`; `I, M` with `I` in signed 32 bits; `$0, %eax`; `%eax, %eax` (zero-extends) |
+| `movw` | `%ax, M` |
+| `movb` | `%al, M` |
+| `movsbl`, `movzbl` | `M, %eax`; `%al, %eax` |
+| `movswl`, `movzwl` | `M, %eax`; `%ax, %eax` |
+| `movslq` | `%eax, %rax` |
+| `leaq` | `M, %rax`; `M, %rdi` |
+| `addl subl imull andl orl xorl` | `%ecx, %eax` |
+| `addq subq imulq andq orq xorq` | `%rcx, %rax` |
+| `xorl` | also `%edx, %edx` and `%eax, %eax` |
+| `shll sarl shrl` | `%cl, %eax` |
+| `shlq sarq shrq` | `%cl, %rax` |
+| `negl notl` | `%eax` |
+| `negq notq` | `%rax` |
+| `cltd`, `cqto` | none |
+| `idivl divl` | `%ecx` |
+| `idivq divq` | `%rcx` |
+| `cmpl` | `%ecx, %eax` |
+| `cmpq` | `%rcx, %rax` |
+| `testl` | `%eax, %eax` |
+| `testq` | `%rax, %rax` |
+| `sete setne setl setle setg setge setb setbe seta setae` | `%al` |
+| `je jne jl jle jg jge jb jbe ja jae` | `.LB<n>` |
+| `jmp` | `.LB<n>` |
+| `call` | `NAME` (a function: `R_X86_64_PLT32` for a global symbol, as GNU `as` does); `*%r11` |
+| `subq`, `addq` | `I, %rsp` with `I` a positive multiple of 16 below 2^31 |
+| `leave`, `ret` | none |
+| `rep movsb`, `rep stosb` | none (the mnemonic is written as `rep movsb`, with one space) |
+
+**Branches.** Conditional and unconditional jumps go only to `.LB<n>` labels of the
+same function. slopcc does not choose their size: GNU `as` relaxes them to the short
+form (rel8) when the target is in range and uses rel32 otherwise. `slopas` may relax the
+same way or always use rel32; acceptance (14g) then compares section contents with GNU
+`as` only if it relaxes identically, which is the assembler agent's choice to record.

@@ -1,0 +1,16 @@
+/* IR of control flow: && and || as branches, ?: with a value, a switch dispatched by a
+ * binary search over its sorted cases (more than four), break and default. */
+int f(int a, int b)
+{
+    int r = a && b ? 10 : 20;
+
+    switch (a) {
+    case 9: r += 1; break;
+    case 1: r += 2;
+    case 3: r += 3; break;
+    case 7: r -= 1; break;
+    case 5: r = 0; break;
+    default: r = -1;
+    }
+    return r || b;
+}

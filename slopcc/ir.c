@@ -1,0 +1,554 @@
+/*
+ * Building the IR (ir.h): a function's blocks, virtual registers, frame slots and
+ * instructions, all allocated from the function's arena; and ir_check(), which
+ * verifies the shape of a finished function (every block ends in exactly one
+ * terminator, every operand is a vreg of the right type) before it is written, so a
+ * lowering bug is an internal error, not wrong assembly.
+ */
+
+#include <stdio.h>
+#include <string.h>
+
+#include "ir.h"
+
+/* Zeroed memory from the function's arena; a fatal error when its cap is reached. */
+void *ir_alloc(struct cg *g, size_t size)
+{
+    void *p = cc_arena_alloc(&g->arena, size == 0 ? 1 : size);
+
+    if (p == NULL) {
+        if (!g->pp->fatal)
+            pp_fatal_at(g->pp, g->fn != NULL ? g->fn->file : NULL,
+                        g->fn != NULL ? g->fn->line : 0,
+                        "function too large: its code needs more than %lu MiB",
+                        (unsigned long)(IR_MEMORY >> 20));
+        g->failed = 1;
+        return NULL;
+    }
+    memset(p, 0, size == 0 ? 1 : size);
+    return p;
+}
+
+/* The source location new instructions get. */
+void ir_located(struct cg *g, const char *file, unsigned line)
+{
+    g->lfile = file;
+    g->lline = line;
+}
+
+struct ir_func *ir_new_func(struct cg *g, struct ir_sym *sym, const char *file, unsigned line)
+{
+    struct ir_func *f = ir_alloc(g, sizeof *f);
+
+    if (f == NULL)
+        return NULL;
+    f->sym = sym;
+    f->file = file;
+    f->line = line;
+    f->capvregs = 64;
+    f->vtype = ir_alloc(g, f->capvregs);
+    f->nvregs = 1; /* vreg 0 is "none" */
+    if (f->vtype == NULL)
+        return NULL;
+    g->fn = f;
+    f->cur = ir_block(g);
+    if (f->cur != NULL) {
+        f->blocks = f->last = f->cur;
+    }
+    return f;
+}
+
+/* A new vreg of the given type (0 after a failure). */
+unsigned ir_vreg(struct cg *g, int type)
+{
+    struct ir_func *f = g->fn;
+
+    if (f == NULL || g->failed)
+        return 0;
+    if (f->nvregs >= IR_MAX_VREGS) {
+        if (!g->pp->fatal)
+            pp_fatal_at(g->pp, f->file, f->line, "function too large: more than %u "
+                        "values", IR_MAX_VREGS);
+        g->failed = 1;
+        return 0;
+    }
+    if (f->nvregs == f->capvregs) {
+        unsigned char *n = ir_alloc(g, (size_t)f->capvregs * 2);
+
+        if (n == NULL)
+            return 0;
+        memcpy(n, f->vtype, f->capvregs);
+        f->vtype = n;
+        f->capvregs *= 2;
+    }
+    f->vtype[f->nvregs] = (unsigned char)type;
+    return f->nvregs++;
+}
+
+int ir_type_of(const struct cg *g, unsigned v)
+{
+    return v != 0 && g->fn != NULL && v < g->fn->nvregs ? g->fn->vtype[v] : IT_NONE;
+}
+
+/* A new frame slot; its number (slots are numbered from 1; 0 after a failure). */
+unsigned ir_slot(struct cg *g, uint64_t size, uint64_t align, const char *name)
+{
+    struct ir_func *f = g->fn;
+    struct ir_slot *s;
+
+    if (f == NULL || g->failed)
+        return 0;
+    if (f->nslots + 1 >= f->capslots) {
+        unsigned cap = f->capslots == 0 ? 16 : f->capslots * 2;
+        struct ir_slot *n = ir_alloc(g, (size_t)cap * sizeof *n);
+
+        if (n == NULL)
+            return 0;
+        if (f->capslots != 0)
+            memcpy(n, f->slots, (size_t)f->capslots * sizeof *n);
+        f->slots = n;
+        f->capslots = cap;
+        if (f->nslots == 0)
+            f->nslots = 1; /* slot 0 is "none" */
+    }
+    s = &f->slots[f->nslots];
+    s->size = size;
+    s->align = align == 0 ? 1 : align;
+    s->name = name;
+    return f->nslots++;
+}
+
+/* A new block, not yet placed in the layout (ir_place). */
+struct ir_block *ir_block(struct cg *g)
+{
+    struct ir_block *b;
+
+    if (g->labels >= IR_MAX_LABELS) {
+        if (!g->pp->fatal)
+            pp_fatal_at(g->pp, g->fn != NULL ? g->fn->file : NULL,
+                        g->fn != NULL ? g->fn->line : 0,
+                        "translation unit too large: more than %u code labels",
+                        IR_MAX_LABELS);
+        g->failed = 1;
+        return NULL;
+    }
+    b = ir_alloc(g, sizeof *b);
+    if (b == NULL)
+        return NULL;
+    b->id = g->labels++;
+    return b;
+}
+
+/* Appends b to the layout; instructions go there from now on. The block left open
+ * before it falls through into it. */
+void ir_place(struct cg *g, struct ir_block *b)
+{
+    struct ir_func *f = g->fn;
+
+    if (b == NULL || f == NULL)
+        return;
+    if (f->cur != NULL && !ir_terminated(g))
+        ir_jmp(g, b);
+    if (f->last != NULL)
+        f->last->next = b;
+    else
+        f->blocks = b;
+    f->last = b;
+    f->cur = b;
+}
+
+static int is_terminator(int op)
+{
+    return op == IR_JMP || op == IR_BR || op == IR_BRCMP || op == IR_RET;
+}
+
+/* Whether the current block has ended (or there is none: unreachable code). */
+int ir_terminated(const struct cg *g)
+{
+    const struct ir_block *b = g->fn != NULL ? g->fn->cur : NULL;
+
+    return b == NULL || (b->tail != NULL && is_terminator(b->tail->op));
+}
+
+/*
+ * A new instruction at the end of the current block. Code after a terminator is
+ * unreachable (after `return`, `break`, `goto`): it goes into a fresh block that
+ * nothing jumps to, so it is still lowered and checked.
+ */
+struct ir_ins *ir_ins(struct cg *g, int op, int type)
+{
+    struct ir_ins *i;
+    struct ir_func *f = g->fn;
+
+    if (f == NULL || g->failed)
+        return NULL;
+    if (ir_terminated(g)) {
+        struct ir_block *b = ir_block(g);
+
+        if (b == NULL)
+            return NULL;
+        f->last->next = b;
+        f->last = b;
+        f->cur = b;
+    }
+    i = ir_alloc(g, sizeof *i);
+    if (i == NULL)
+        return NULL;
+    i->op = (unsigned short)op;
+    i->type = (unsigned char)type;
+    i->file = g->lfile;
+    i->line = g->lline;
+    if (f->cur->tail != NULL)
+        f->cur->tail->next = i;
+    else
+        f->cur->head = i;
+    f->cur->tail = i;
+    return i;
+}
+
+void ir_jmp(struct cg *g, struct ir_block *to)
+{
+    struct ir_ins *i;
+
+    if (ir_terminated(g) && g->fn != NULL && g->fn->cur != NULL)
+        return;
+    i = ir_ins(g, IR_JMP, IT_NONE);
+    if (i != NULL)
+        i->t = to;
+}
+
+unsigned ir_const(struct cg *g, int type, int64_t value)
+{
+    unsigned d = ir_vreg(g, type);
+    struct ir_ins *i = ir_ins(g, IR_CONST, type);
+
+    if (i == NULL)
+        return 0;
+    i->dst = d;
+    i->imm = type == IT_I32 ? (int64_t)(int32_t)(uint32_t)(uint64_t)value : value;
+    return d;
+}
+
+unsigned ir_binop(struct cg *g, int op, int type, unsigned a, unsigned b)
+{
+    unsigned d = ir_vreg(g, type);
+    struct ir_ins *i = ir_ins(g, op, type);
+
+    if (i == NULL)
+        return 0;
+    i->dst = d;
+    i->a = a;
+    i->b = b;
+    return d;
+}
+
+unsigned ir_unop(struct cg *g, int op, int type, unsigned a)
+{
+    return ir_binop(g, op, type, a, 0);
+}
+
+unsigned ir_setcc(struct cg *g, int cc, unsigned a, unsigned b)
+{
+    unsigned d = ir_vreg(g, IT_I32);
+    struct ir_ins *i = ir_ins(g, IR_SETCC, ir_type_of(g, a));
+
+    if (i == NULL)
+        return 0;
+    i->dst = d;
+    i->a = a;
+    i->b = b;
+    i->cc = (unsigned char)cc;
+    return d;
+}
+
+void ir_brcmp(struct cg *g, int cc, unsigned a, unsigned b, struct ir_block *t,
+              struct ir_block *f)
+{
+    struct ir_ins *i = ir_ins(g, IR_BRCMP, ir_type_of(g, a));
+
+    if (i == NULL)
+        return;
+    i->a = a;
+    i->b = b;
+    i->cc = (unsigned char)cc;
+    i->t = t;
+    i->f = f;
+}
+
+void ir_br(struct cg *g, unsigned a, struct ir_block *t, struct ir_block *f)
+{
+    struct ir_ins *i = ir_ins(g, IR_BR, ir_type_of(g, a));
+
+    if (i == NULL)
+        return;
+    i->a = a;
+    i->t = t;
+    i->f = f;
+}
+
+unsigned ir_ext(struct cg *g, int type, unsigned a, int size, int sign)
+{
+    unsigned d = ir_vreg(g, type);
+    struct ir_ins *i = ir_ins(g, IR_EXT, type);
+
+    if (i == NULL)
+        return 0;
+    i->dst = d;
+    i->a = a;
+    i->size = (unsigned char)size;
+    i->sign = (unsigned char)sign;
+    return d;
+}
+
+unsigned ir_trunc(struct cg *g, unsigned a)
+{
+    return ir_unop(g, IR_TRUNC, IT_I32, a);
+}
+
+unsigned ir_load(struct cg *g, int type, const struct ir_mem *m, int size, int sign, int vol)
+{
+    unsigned d = ir_vreg(g, type);
+    struct ir_ins *i = ir_ins(g, IR_LOAD, type);
+
+    if (i == NULL)
+        return 0;
+    i->dst = d;
+    i->mem = *m;
+    i->size = (unsigned char)size;
+    i->sign = (unsigned char)sign;
+    i->is_volatile = (unsigned char)vol;
+    return d;
+}
+
+void ir_store(struct cg *g, const struct ir_mem *m, unsigned v, int size, int vol)
+{
+    struct ir_ins *i = ir_ins(g, IR_STORE, ir_type_of(g, v));
+
+    if (i == NULL)
+        return;
+    i->a = v;
+    i->mem = *m;
+    i->size = (unsigned char)size;
+    i->is_volatile = (unsigned char)vol;
+}
+
+unsigned ir_addr(struct cg *g, const struct ir_mem *m)
+{
+    unsigned d;
+    struct ir_ins *i;
+
+    if (m->base == MB_REG && m->off == 0)
+        return m->v;
+    d = ir_vreg(g, IT_I64);
+    i = ir_ins(g, IR_ADDR, IT_I64);
+    if (i == NULL)
+        return 0;
+    i->dst = d;
+    i->mem = *m;
+    return d;
+}
+
+void ir_copy_to(struct cg *g, unsigned dst, unsigned src)
+{
+    struct ir_ins *i = ir_ins(g, IR_COPY, ir_type_of(g, dst));
+
+    if (i == NULL)
+        return;
+    i->dst = dst;
+    i->a = src;
+}
+
+/* A symbol: `persistent` ones (objects and functions with linkage, file-scope compound
+ * literals) live in the translation unit's arena, the others in the function's. */
+struct ir_sym *ir_sym(struct cg *g, const char *name, int is_func, int persistent)
+{
+    struct ir_sym *s = persistent ? salloc(g->s, sizeof *s) : ir_alloc(g, sizeof *s);
+
+    if (s == NULL) {
+        g->failed = 1;
+        return NULL;
+    }
+    s->name = name;
+    s->is_func = (unsigned char)is_func;
+    return s;
+}
+
+/* A generated local data label: `.L<prefix><n>`, numbered in the translation unit. */
+struct ir_sym *ir_gen_sym(struct cg *g, const char *prefix, int persistent)
+{
+    char text[48];
+    size_t n;
+    char *name;
+
+    if (g->symbols >= IR_MAX_SYMBOLS) {
+        if (!g->pp->fatal)
+            pp_fatal_at(g->pp, g->fn != NULL ? g->fn->file : NULL,
+                        g->fn != NULL ? g->fn->line : 0,
+                        "translation unit too large: more than %u data labels",
+                        IR_MAX_SYMBOLS);
+        g->failed = 1;
+        return NULL;
+    }
+    (void)snprintf(text, sizeof text, ".L%s%u", prefix, g->symbols++);
+    n = strlen(text);
+    name = persistent ? salloc(g->s, n + 1) : ir_alloc(g, n + 1);
+    if (name == NULL) {
+        g->failed = 1;
+        return NULL;
+    }
+    memcpy(name, text, n + 1);
+    return ir_sym(g, name, 0, persistent);
+}
+
+const char *ir_op_name(int op)
+{
+    static const char *const names[IR_OP_COUNT] = {
+        "const", "addr", "param", "copy", "load", "store",
+        "add", "sub", "mul", "sdiv", "udiv", "srem", "urem", "and", "or", "xor",
+        "shl", "sar", "shr", "neg", "not", "setcc", "ext", "trunc", "call", "zero",
+        "copymem", "jmp", "br", "brcmp", "ret"
+    };
+
+    return op >= 0 && op < IR_OP_COUNT ? names[op] : "?";
+}
+
+const char *ir_cc_name(int cc)
+{
+    static const char *const names[] = { "eq", "ne", "lt", "le", "gt", "ge", "ult", "ule",
+                                         "ugt", "uge" };
+
+    return cc >= 0 && cc <= CC_UGE ? names[cc] : "?";
+}
+
+/* ----------------------------------------------------------------- checker */
+
+static int vreg_ok(const struct ir_func *f, unsigned v, int type)
+{
+    return v != 0 && v < f->nvregs && (type == IT_NONE || f->vtype[v] == type);
+}
+
+static int mem_ok(const struct ir_func *f, const struct ir_mem *m)
+{
+    switch (m->base) {
+    case MB_FRAME:
+        return m->v != 0 && m->v < f->nslots && m->off > -((int64_t)1 << 31) &&
+               m->off < ((int64_t)1 << 31);
+    case MB_SYMBOL:
+        return m->sym != NULL && m->off > -((int64_t)1 << 24) && m->off < ((int64_t)1 << 24);
+    case MB_REG:
+        return vreg_ok(f, m->v, IT_I64) && m->off > -((int64_t)1 << 31) &&
+               m->off < ((int64_t)1 << 31);
+    default:
+        return 0;
+    }
+}
+
+static int size_ok(int size)
+{
+    return size == 1 || size == 2 || size == 4 || size == 8;
+}
+
+/* Why instruction i is malformed, or NULL. */
+static const char *ins_problem(const struct ir_func *f, const struct ir_ins *i)
+{
+    int t = i->type;
+
+    switch (i->op) {
+    case IR_CONST:
+        return vreg_ok(f, i->dst, t) ? NULL : "const";
+    case IR_ADDR:
+        return vreg_ok(f, i->dst, IT_I64) && mem_ok(f, &i->mem) ? NULL : "addr";
+    case IR_PARAM:
+        return vreg_ok(f, i->dst, t) && i->imm >= 0 && (uint64_t)i->imm < f->nparams
+               ? NULL : "param";
+    case IR_COPY:
+        return vreg_ok(f, i->dst, t) && vreg_ok(f, i->a, t) ? NULL : "copy";
+    case IR_LOAD:
+        if (!vreg_ok(f, i->dst, t) || !mem_ok(f, &i->mem) || !size_ok(i->size))
+            return "load";
+        return (t == IT_I32 && i->size <= 4) || (t == IT_I64 && i->size == 8) ? NULL
+               : "load size";
+    case IR_STORE:
+        if (!vreg_ok(f, i->a, t) || !mem_ok(f, &i->mem) || !size_ok(i->size))
+            return "store";
+        return (t == IT_I32 && i->size <= 4) || (t == IT_I64 && i->size == 8) ? NULL
+               : "store size";
+    case IR_ADD: case IR_SUB: case IR_MUL: case IR_SDIV: case IR_UDIV: case IR_SREM:
+    case IR_UREM: case IR_AND: case IR_OR: case IR_XOR: case IR_SHL: case IR_SAR:
+    case IR_SHR:
+        return vreg_ok(f, i->dst, t) && vreg_ok(f, i->a, t) && vreg_ok(f, i->b, t) &&
+               t != IT_NONE ? NULL : "binary";
+    case IR_NEG: case IR_NOT:
+        return vreg_ok(f, i->dst, t) && vreg_ok(f, i->a, t) && t != IT_NONE ? NULL : "unary";
+    case IR_SETCC:
+        return vreg_ok(f, i->dst, IT_I32) && vreg_ok(f, i->a, t) && vreg_ok(f, i->b, t) &&
+               i->cc <= CC_UGE && t != IT_NONE ? NULL : "setcc";
+    case IR_EXT:
+        if (!vreg_ok(f, i->dst, t) || !vreg_ok(f, i->a, IT_NONE))
+            return "ext";
+        if (i->size == 4)
+            return t == IT_I64 && f->vtype[i->a] == IT_I32 ? NULL : "ext 4";
+        return (i->size == 1 || i->size == 2) && t == IT_I32 ? NULL : "ext size";
+    case IR_TRUNC:
+        return vreg_ok(f, i->dst, IT_I32) && vreg_ok(f, i->a, IT_I64) ? NULL : "trunc";
+    case IR_CALL: {
+        unsigned k;
+
+        if (i->dst != 0 && !vreg_ok(f, i->dst, t))
+            return "call result";
+        if (i->sym == NULL && !vreg_ok(f, i->a, IT_I64))
+            return "call target";
+        for (k = 0; k < i->nargs; k++) {
+            if (!vreg_ok(f, i->args[k], IT_NONE))
+                return "call argument";
+        }
+        return NULL;
+    }
+    case IR_ZERO:
+        return mem_ok(f, &i->mem) && i->imm > 0 ? NULL : "zero";
+    case IR_COPYMEM:
+        return mem_ok(f, &i->mem) && vreg_ok(f, i->b, IT_I64) && i->imm > 0 ? NULL
+               : "copymem";
+    case IR_JMP:
+        return i->t != NULL ? NULL : "jmp";
+    case IR_BR:
+        return vreg_ok(f, i->a, t) && i->t != NULL && i->f != NULL ? NULL : "br";
+    case IR_BRCMP:
+        return vreg_ok(f, i->a, t) && vreg_ok(f, i->b, t) && i->cc <= CC_UGE &&
+               i->t != NULL && i->f != NULL ? NULL : "brcmp";
+    case IR_RET:
+        return i->a == 0 || vreg_ok(f, i->a, t) ? NULL : "ret";
+    default:
+        return "unknown operation";
+    }
+}
+
+/* 0 if f is well formed, else an internal error (a bug in the lowering) and -1. */
+int ir_check(struct cg *g, struct ir_func *f)
+{
+    const struct ir_block *b;
+
+    for (b = f->blocks; b != NULL; b = b->next) {
+        const struct ir_ins *i;
+
+        if (b->tail == NULL || !is_terminator(b->tail->op)) {
+            cg_error(g, f->file, f->line, "internal error: IR block %u does not end in "
+                     "a jump or return", b->id);
+            return -1;
+        }
+        for (i = b->head; i != NULL; i = i->next) {
+            const char *why = ins_problem(f, i);
+
+            if (why == NULL && is_terminator(i->op) && i != b->tail)
+                why = "terminator inside a block";
+            if (why != NULL) {
+                cg_error(g, i->file != NULL ? i->file : f->file,
+                         i->file != NULL ? i->line : f->line,
+                         "internal error: malformed IR instruction (%s, %s)",
+                         ir_op_name(i->op), why);
+                return -1;
+            }
+        }
+    }
+    return 0;
+}

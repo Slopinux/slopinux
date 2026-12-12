@@ -1,0 +1,171 @@
+/* status: 0 */
+/* Initializers (C17 6.7.9) of static and automatic objects: scalars, arrays of every
+ * element size with and without designators, overrides, brace elision, nested
+ * aggregates, string literals (plain, L, u, U, u8; exact, shorter and unsized arrays),
+ * unions, bit-fields, _Alignas, compound literals, address constants with offsets, and
+ * every byte of the static ones. Automatic objects are dumped only where they have no
+ * padding (padding of automatic objects is unspecified, 6.7.9p10). */
+#include <stddef.h>
+
+#include "runtest.h"
+
+/* Brace elision, overrides and strings without room for the null are deliberate. */
+#pragma GCC diagnostic ignored "-Wmissing-braces"
+#pragma GCC diagnostic ignored "-Woverride-init"
+#pragma GCC diagnostic ignored "-Wunterminated-string-initialization"
+
+struct pt { short x, y; };
+struct mix { char c; int i; long long l; struct pt p[2]; unsigned char tail[3]; };
+union un { unsigned char b[6]; int i; short s; };
+struct bits { unsigned a : 4, b : 12; int c : 7; _Bool d : 1; unsigned e : 32; };
+struct nest { struct pt p; int arr[3]; union un u; };
+
+static int i0;
+static int i1 = -5;
+static const long long cll = 0x0102030405060708;
+static unsigned char uca[7] = { 1, 2, [5] = 250, 3 - 4 };
+static short sha[] = { [3] = -2, 7, [1] = 0x1234 };
+static unsigned ua[2][3] = { 1, 2, 3, 4 };
+static long long lla[3] = { [2] = -1, [0] = 0x7fffffffffffffff };
+static struct mix gm = { 'x', 0x12345678, -2, { { 1, 2 }, 3, 4 }, "ab" };
+static struct mix gm2 = { .p[1].y = 9, .c = 1, .tail = { [2] = 5 }, .i = 6, .c = 2 };
+static union un gu1 = { { 1, 2, 3, 4, 5, 6 } };
+static union un gu2 = { .s = -3 };
+static struct bits gb = { 15, 0xabc, -64, 1, 0xfedcba98 };
+static struct bits gb2 = { .c = 5, .a = 3, .e = 1 };
+static struct nest gn = { { 1, 2 }, { 3 }, { .i = 0x01020304 } };
+static struct nest gn2 = { 1, 2, 3, 4, 5, { { 6, 7 } } };
+static char s1[] = "hello";
+static char s2[8] = "hi";
+static char s3[3] = "abc";
+static const char *const sp = "string";
+static unsigned short wu[] = u"éz";
+static int wl[4] = L"ab";
+static unsigned wU[] = U"\U0001F600!";
+static char s8[] = u8"é";
+static char sarr[2][4] = { "ab", "cdef" };
+static _Alignas(32) char al32 = 7;
+static _Alignas(8) short al8[3] = { 1 };
+static int tent;
+static int tent;
+static int tent2[4];
+int pub = 3;
+const int pubc = 4;
+static const struct pt cpt = { -1, -2 };
+
+/* address constants */
+static int target[10];
+static int *pa = &target[3];
+static int *pb = target + 7;
+static char *pc = (char *)&target[1] + 2;
+static short *pd = &gm.p[1].y;
+static int *pe = &((struct nest *)&gn)->arr[2];
+static const char *pf = "lit" + 1;
+static int (*pfn)(void);
+static int func(void) { return 42; }
+static int (*pfn2)(void) = func;
+static int (*fns[2])(void) = { 0, &func };
+static int *pg = (int[]){ 10, 20, 30 } + 1;
+static struct pt *ph = &(struct pt){ 5, 6 };
+static long addrdiff = (long)(sizeof target);
+static int *pz = 0;
+static void *pv = (void *)0;
+static int *pself[2] = { 0, (int *)&pself };
+
+static int locals(int n)
+{
+    int a[5] = { n, [3] = n * 2 };
+    long long b[2] = { [1] = n };
+    struct pt p = { .y = (short)n };
+    struct pt q = p;
+    char s[6] = "ab";
+    unsigned short w[] = u"xy";
+    union un u = { .i = n };
+    struct bits bits = { .b = (unsigned)n, .e = 0xffffffffu };
+    int *ptr = &a[2];
+    struct pt arr[3] = { [2] = { 1, 1 }, [0].y = 3 };
+    int x = n + 1, y = x * 2, z = y - x;
+    struct pt *cl = &(struct pt){ (short)y, (short)z };
+    int sum = 0, k;
+
+    p_bytes("a", a, sizeof a);
+    p_bytes("b", b, sizeof b);
+    p_bytes("p", &p, sizeof p);
+    p_bytes("q", &q, sizeof q);
+    p_bytes("s", s, sizeof s);
+    p_bytes("w", w, sizeof w);
+    p_x("u.i", (unsigned)u.i);
+    p_x("bits.a", bits.a);
+    p_x("bits.b", bits.b);
+    p_i("bits.c", bits.c);
+    p_x("bits.e", bits.e);
+    p_i("ptr - a", ptr - a);
+    p_bytes("arr", arr, sizeof arr);
+    p_i("x y z", x * 10000 + y * 100 + z);
+    p_i("cl", cl->x * 100 + cl->y);
+    for (k = 0; k < 3; k++) {
+        int fresh = k;           /* initialized on every pass */
+        static int once = 100;   /* initialized once */
+        fresh += 1;
+        once += 1;
+        sum += fresh * 1000 + once;
+    }
+    return sum;
+}
+
+int main(void)
+{
+    p_i("i0", i0);
+    p_i("i1", i1);
+    p_bytes("cll", &cll, sizeof cll);
+    p_bytes("uca", uca, sizeof uca);
+    p_i("sizeof sha", sizeof sha);
+    p_bytes("sha", sha, sizeof sha);
+    p_bytes("ua", ua, sizeof ua);
+    p_bytes("lla", lla, sizeof lla);
+    p_bytes("gm", &gm, sizeof gm);
+    p_bytes("gm2", &gm2, sizeof gm2);
+    p_bytes("gu1", &gu1, sizeof gu1);
+    p_bytes("gu2", &gu2, sizeof gu2);
+    p_bytes("gb", &gb, sizeof gb);
+    p_bytes("gb2", &gb2, sizeof gb2);
+    p_bytes("gn", &gn, sizeof gn);
+    p_bytes("gn2", &gn2, sizeof gn2);
+    p_bytes("s1", s1, sizeof s1);
+    p_bytes("s2", s2, sizeof s2);
+    p_bytes("s3", s3, sizeof s3);
+    put_s(sp);
+    put_s("\n");
+    p_bytes("wu", wu, sizeof wu);
+    p_bytes("wl", wl, sizeof wl);
+    p_bytes("wU", wU, sizeof wU);
+    p_bytes("s8", s8, sizeof s8);
+    p_bytes("sarr", sarr, sizeof sarr);
+    p_i("al32 aligned", ((unsigned long)&al32 & 31) == 0);
+    p_i("al32", al32);
+    p_i("al8 aligned", ((unsigned long)al8 & 7) == 0);
+    p_bytes("al8", al8, sizeof al8);
+    p_i("tent", tent);
+    p_bytes("tent2", tent2, sizeof tent2);
+    p_i("pub", pub);
+    p_i("pubc", pubc);
+    p_i("cpt", cpt.x * 10 + cpt.y);
+    p_i("pa", pa - target);
+    p_i("pb", pb - target);
+    p_i("pc", pc - (char *)target);
+    p_i("pd", (char *)pd - (char *)&gm);
+    p_i("pe", (char *)pe - (char *)&gn);
+    put_s(pf);
+    put_s("\n");
+    p_i("pfn", pfn == 0);
+    p_i("pfn2", pfn2());
+    p_i("fns", fns[0] == 0 && fns[1] == func);
+    p_i("pg", pg[0] * 100 + pg[1] + pg[-1]);
+    p_i("ph", ph->x * 10 + ph->y);
+    p_i("addrdiff", addrdiff);
+    p_i("pz pv", pz == 0 && pv == 0);
+    p_i("pself", pself[0] == 0 && pself[1] == (int *)pself);
+    p_i("locals", locals(7));
+    p_i("locals again", locals(-3));
+    return 0;
+}

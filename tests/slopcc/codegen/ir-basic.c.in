@@ -1,0 +1,14 @@
+/* IR of the basic forms: parameters, a narrow parameter canonicalized, a local in a
+ * slot, arithmetic, a comparison as a branch, a loop, a call, a return. */
+int g(int);
+
+int f(signed char c, long n)
+{
+    int s = 0;
+
+    while (n > 0) {
+        s += c;
+        n--;
+    }
+    return g(s) + 1;
+}

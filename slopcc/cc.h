@@ -238,6 +238,11 @@ struct decl {
     struct type *deftype;     /* function definition: its own type, whose parameters the
                                  body uses (type becomes the composite type) */
     struct init_elem *elems;  /* the analysed initializer (sinit.c) */
+    /* code generation (14d, ir.h) */
+    void *cg;                 /* entity with linkage, or object with static storage and
+                                 no linkage: its struct ir_sym */
+    unsigned cg_slot;         /* automatic object or parameter: its frame slot */
+    unsigned cg_gen;          /* the function lowering cg and cg_slot were set in */
 };
 
 enum linkage { L_NONE, L_INTERNAL, L_EXTERNAL };
@@ -377,6 +382,9 @@ struct node {
     unsigned char cst;        /* enum const_kind */
     unsigned char cerr;       /* why a constant could not be evaluated (sema.h CE_*) */
     unsigned char analysed;
+    /* code generation (14d, ir.h) */
+    void *cg;                 /* N_LABEL: its block in the function being lowered */
+    unsigned cg_gen;          /* the function lowering cg was set in */
 };
 
 /* ---------------------------------------------------------------- builtins */
@@ -561,5 +569,10 @@ int cc_sema(struct parser *p, struct sema **out);
 int sema_errors(const struct sema *s);
 int cc_dump_types(struct sema *s, struct cc_buf *out,
                   int (*flush)(void *ctx, const char *data, size_t len), void *ctx);
+
+/* cgen.c: code generation (14d) for an analysed translation unit without errors:
+ * x86-64 assembly text, or the IR as text (ir.h). */
+int cc_codegen(struct sema *s, int dump_ir, struct cc_buf *out,
+               int (*flush)(void *ctx, const char *data, size_t len), void *ctx);
 
 #endif

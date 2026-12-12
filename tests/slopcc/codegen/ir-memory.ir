@@ -1,0 +1,104 @@
+function f [global] params 4 vregs 86
+  slot 1 p: size 8, align 8
+  slot 2 q: size 8, align 8
+  slot 3 e: size 8, align 8
+  slot 4 c: size 8, align 8
+  slot 5 t: size 24, align 8
+  B0:
+    v1:i64 = param 0
+    v2:i64 = param 1
+    v3:i64 = param 2
+    v4:i64 = param 3
+    store.8 [slot1+0], v1
+    store.8 [slot2+0], v2
+    store.8 [slot3+0], v3
+    store.8 [slot4+0], v4
+    zero [slot5+0], 24
+    v5:i32 = const 0
+    v6:i32 = load.1z [slot5+0]
+    v7:i64 = ext.4z v6
+    v8:i64 = const -16
+    v9:i64 = and v7, v8
+    v10:i64 = ext.4z v5
+    v11:i64 = const 0
+    v12:i64 = shl v10, v11
+    v13:i64 = const 15
+    v14:i64 = and v12, v13
+    v15:i64 = or v9, v14
+    v16:i32 = trunc v15
+    store.1 [slot5+0], v16
+    v17:i64 = const 60
+    v18:i64 = shl v14, v17
+    v19:i64 = const 60
+    v20:i64 = shr v18, v19
+    v21:i32 = trunc v20
+    v22:i64 = load.8 [slot1+0]
+    v23:i32 = load.2z [v22+0]
+    v24:i64 = ext.4z v23
+    v25:i64 = const 48
+    v26:i64 = shl v24, v25
+    v27:i64 = const 52
+    v28:i64 = shr v26, v27
+    v29:i32 = trunc v28
+    v30:i32 = const 3
+    v31:i32 = add v29, v30
+    v32:i32 = load.2z [v22+0]
+    v33:i64 = ext.4z v32
+    v34:i64 = const -65521
+    v35:i64 = and v33, v34
+    v36:i64 = ext.4z v31
+    v37:i64 = const 4
+    v38:i64 = shl v36, v37
+    v39:i64 = const 65520
+    v40:i64 = and v38, v39
+    v41:i64 = or v35, v40
+    v42:i32 = trunc v41
+    store.2 [v22+0], v42
+    v43:i64 = const 48
+    v44:i64 = shl v40, v43
+    v45:i64 = const 52
+    v46:i64 = shr v44, v45
+    v47:i32 = trunc v46
+    v48:i64 = load.8 [slot1+0]
+    v49:i64 = load.8 [slot2+0]
+    copymem [v49+0], [v48], 24
+    v50:i64 = load.8 [slot2+0]
+    copymem [slot5+0], [v50], 24
+    v51:i64 = addr [slot5+0]
+    v52:i32 = load.2z [slot5+0]
+    v53:i64 = ext.4z v52
+    v54:i64 = const 48
+    v55:i64 = shl v53, v54
+    v56:i64 = const 52
+    v57:i64 = shr v55, v56
+    v58:i32 = trunc v57
+    v59:i64 = load.8 [slot4+0]
+    v60:i32 = load.1z [v59+0]
+    v61:i32 = add v58, v60
+    v62:i32 = ext.1z v61
+    v63:i64 = load.8 [slot4+0]
+    store.1 [v63+0], v62
+    v64:i64 = load.8 [slot3+0]
+    v65:i32 = const 2
+    v66:i64 = ext.4s v65
+    v67:i64 = const 8
+    v68:i64 = mul v66, v67
+    v69:i64 = add v64, v68
+    v70:i64 = load.8 [slot3+0]
+    v71:i64 = sub v69, v70
+    v72:i64 = const 8
+    v73:i64 = sdiv v71, v72
+    v74:i64 = load.8 [slot1+0]
+    v75:i32 = load.1z [v74+0]
+    v76:i64 = ext.4z v75
+    v77:i64 = const 60
+    v78:i64 = shl v76, v77
+    v79:i64 = const 60
+    v80:i64 = shr v78, v79
+    v81:i32 = trunc v80
+    v82:i64 = ext.4z v81
+    v83:i64 = add v73, v82
+    v84:i64 = addr [slot5+8]
+    v85:i64 = load.8 [v84+8]
+    v86:i64 = add v83, v85
+    ret.i64 v86

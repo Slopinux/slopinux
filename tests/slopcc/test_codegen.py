@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""slopcc code generation cases (make slopcc-codegen-test; docs/slopcc/README.md §10).
+
+On both builds (slopcc and slopcc-ubsan):
+
+  tests/slopcc/codegen/NAME.c.in with NAME.ir
+      `--dump-ir` must give exactly NAME.ir (checked by hand), and `-S` must give
+      assembly that GNU as accepts;
+  tests/slopcc/codegen/refused.cases
+      `### NAME`, a program, `>>>`, and the exact diagnostics: what 14d does not do
+      yet (README §10 "What slopcc refuses") gives `FILE:LINE: error: not supported
+      yet: ...` with status 1, with -S and with --dump-ir, and leaves no output file;
+
+and generated cases: the driver (-S writes BASE.s in the current directory, -o, -c
+refused, -S with --dump-ir, the output file equal to the input, an output that cannot
+be written), a frame larger than the limit, and the same output on every run.
+
+Case inputs are NAME.c.in, never NAME.c: `make analyze` compiles every *.c in the tree.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
+BINARIES = [os.path.join(BUILD, "bin", "slopcc"), os.path.join(BUILD, "bin", "slopcc-ubsan")]
+CASES = os.path.join("tests", "slopcc", "codegen")
+SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen")
+AS = os.environ.get("AS", "as")
+TIMEOUT = 300
+
+checks = 0
+failures = 0
+
+
+def check(ok, what, detail=""):
+    global checks, failures
+    checks += 1
+    if not ok:
+        failures += 1
+        print("slopcc-codegen-test: FAIL: %s" % what)
+        if detail:
+            print("    " + detail.replace("\n", "\n    "))
+
+
+def run(argv, cwd=ROOT):
+    p = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       timeout=TIMEOUT)
+    return (p.returncode, p.stdout.decode("utf-8", "replace"),
+            p.stderr.decode("utf-8", "replace"))
+
+
+def read(path):
+    with open(os.path.join(ROOT, path), encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def write(path, data):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(data)
+
+
+def assembles(asm, tag):
+    obj = asm + ".o"
+    rc, out, err = run([AS, "--64", "-o", obj, asm])
+    check(rc == 0 and err == "", "%s: GNU as accepts the assembly" % tag, err)
+
+
+def ir_cases(binary, d):
+    names = sorted(n[:-len(".c.in")] for n in os.listdir(os.path.join(ROOT, CASES))
+                   if n.endswith(".c.in"))
+    for name in names:
+        src = os.path.join(CASES, name + ".c.in")
+        tag = "%s %s" % (os.path.basename(binary), name)
+        want_path = os.path.join(CASES, name + ".ir")
+        if not check(os.path.exists(os.path.join(ROOT, want_path)), tag, "no .ir file"):
+            continue
+        want = read(want_path)
+        rc, out, err = run([binary, "--dump-ir", src])
+        check(rc == 0 and err == "" and out == want, tag + " --dump-ir",
+              "status %d\n--- stderr:\n%s--- stdout:\n%s--- expected:\n%s" % (rc, err, out, want))
+        asm = os.path.join(d, name + ".s")
+        rc, out, err = run([binary, "-S", "-o", asm, src])
+        if check(rc == 0 and out == "" and err == "", tag + " -S", "status %d\n%s%s" % (rc, out, err)):
+            assembles(asm, tag)
+    return len(names)
+
+
+def refused_cases():
+    text = read(os.path.join(CASES, "refused.cases"))
+    out = []
+    for block in re.split(r"^### ", text, flags=re.M)[1:]:
+        name, rest = block.split("\n", 1)
+        if "\n>>>\n" not in "\n" + rest:
+            raise SystemExit("slopcc-codegen-test: refused.cases: %s has no >>> line" % name)
+        source, expected = ("\n" + rest).split("\n>>>\n", 1)
+        out.append((name.strip(), source[1:] + ("\n" if source[1:] else ""), expected))
+    return out
+
+
+def refused(binary, d, cases):
+    for name, source, expected in cases:
+        path = os.path.join(d, name + ".c")
+        write(path, source)
+        want = expected.replace("FILE", path)
+        tag = "%s refused %s" % (os.path.basename(binary), name)
+        asm = os.path.join(d, name + ".s")
+        write(asm, "old contents\n")
+        rc, out, err = run([binary, "-S", "-o", asm, path])
+        check(rc == 1 and out == "" and err == want and want != "", tag,
+              "status %d\n--- stdout:\n%s--- stderr:\n%s--- expected:\n%s" % (rc, out, err, want))
+        check(not os.path.exists(asm) or read(asm) == "old contents\n",
+              tag + ": no output left (an error before code generation leaves the file alone)")
+        rc, out, err = run([binary, "--dump-ir", path])
+        check(rc == 1 and out == "" and err == want, tag + " (--dump-ir)",
+              "status %d\n--- stdout:\n%s--- stderr:\n%s" % (rc, out[:500], err))
+
+
+def generated(binary, d):
+    b = os.path.basename(binary)
+
+    def expect(tag, args, status, err=None, err_contains=None, out=None, cwd=ROOT):
+        rc, o, e = run([binary] + args, cwd=cwd)
+        ok = rc == status
+        if err is not None:
+            ok = ok and e == err
+        if err_contains is not None:
+            ok = ok and err_contains in e
+        if out is not None:
+            ok = ok and o == out
+        check(ok, "%s %s" % (b, tag), "status %d\n--- stdout:\n%s--- stderr:\n%s" % (rc, o[:2000], e))
+        return o
+
+    src = os.path.join(d, "prog.c")
+    write(src, "int f(int x) { return x + 1; }\n")
+    abs_src = os.path.abspath(os.path.join(ROOT, src))
+
+    # -S writes BASE.s in the current directory
+    cwd = os.path.join(ROOT, d, "cwd")
+    shutil.rmtree(cwd, ignore_errors=True)
+    os.makedirs(cwd)
+    expect("-S default output", ["-S", abs_src], 0, err="", out="", cwd=cwd)
+    check(os.listdir(cwd) == ["prog.s"], "%s -S writes prog.s in the current directory" % b,
+          " ".join(os.listdir(cwd)))
+    text = read(os.path.join(cwd, "prog.s")) if os.path.exists(os.path.join(cwd, "prog.s")) else ""
+    check(text.startswith("\t.text\n") and
+          text.endswith("\t.section\t.note.GNU-stack,\"\",@progbits\n"),
+          "%s -S output starts with .text and ends with the GNU-stack note" % b, text[:300])
+    write(os.path.join(cwd, "two.c.in"), "int g;\n")
+    expect("-S default output of NAME.c.in", ["-S", "two.c.in"], 0, err="", cwd=cwd)
+    check(os.path.exists(os.path.join(cwd, "two.c.s")), "%s -S two.c.in writes two.c.s" % b)
+
+    # the output goes to -o, the same text every time and from both builds
+    a1 = os.path.join(d, "a1.s")
+    a2 = os.path.join(d, "a2.s")
+    expect("-S -o", ["-S", "-o", a1, src], 0, err="", out="")
+    expect("-S -o again", ["-S", "-o", a2, src], 0, err="", out="")
+    check(os.path.exists(os.path.join(ROOT, a1)) and read(a1) == read(a2) and read(a1) == text,
+          "%s the same output on every run and in every directory" % b)
+    ir = expect("--dump-ir to standard output", ["--dump-ir", src], 0, err="")
+    check(ir.startswith("function f [global] params 1 "), "%s --dump-ir text" % b, ir[:200])
+
+    usage_err = "slopcc: -c needs the assembler slopas (sub-item 14g), which does not exist yet: " \
+                "compile with -S and assemble the output\n"
+    expect("-c refused", ["-c", src], 2, err_contains=usage_err)
+    expect("-S with --dump-ir", ["-S", "--dump-ir", src], 2, err_contains="slopcc: ")
+    expect("-o is the input", ["-S", "-o", src, src], 2,
+           err_contains="slopcc: the output file is the input file: %s\n" % src)
+    same = os.path.join(d, "same.s")
+    write(same, "int f(void) { return 0; }\n")
+    expect("default output is the input", ["-S", "same.s"], 2,
+           err_contains="slopcc: the output file is the input file: same.s\n", cwd=os.path.join(ROOT, d))
+    expect("default output is the input by another name", ["-S", os.path.abspath(same)], 2,
+           err_contains="slopcc: the output file is the input file: same.s\n", cwd=os.path.join(ROOT, d))
+    expect("-o names the input by another name", ["-E", "-o", "./same.s", "same.s"], 2,
+           err_contains="slopcc: the output file is the input file: ./same.s\n", cwd=os.path.join(ROOT, d))
+    check(read(same) == "int f(void) { return 0; }\n", "%s the input is not overwritten" % b)
+    if os.path.exists("/dev/full"):
+        expect("output that cannot be written", ["-S", "-o", "/dev/full", src], 1,
+               err_contains="slopcc: cannot write /dev/full: ")
+    expect("output in a missing directory", ["-S", "-o", os.path.join(d, "no", "x.s"), src], 1,
+           err_contains="slopcc: cannot create ")
+
+    # a frame larger than the limit (IR_MAX_FRAME, 2^30 bytes) is an error at the function
+    big = os.path.join(d, "bigframe.c")
+    write(big, "void use(char *);\n"
+               "void f(void)\n{\n    char a[1073741825];\n    use(a);\n}\n"
+               "void g(void)\n{\n    char a[536870912], b[536870912];\n    use(a);\n    use(b);\n}\n"
+               "void h(void)\n{\n    char a[1000000];\n    use(a);\n}\n")
+    expect("frames larger than 2^30 bytes", ["-S", "-o", os.path.join(d, "bigframe.s"), big], 1,
+           err="%s:2: error: function frame too large: more than 1073741824 bytes\n"
+               "%s:7: error: function frame too large: more than 1073741824 bytes\n" % (big, big))
+
+
+def main():
+    for b in BINARIES:
+        if not os.access(b, os.X_OK):
+            print("slopcc-codegen-test: FAIL: %s is missing; run make slopcc" % b)
+            return 1
+    for n in os.listdir(os.path.join(ROOT, CASES)):
+        if n.endswith(".c"):
+            print("slopcc-codegen-test: FAIL: %s/%s: test inputs are NAME.c.in" % (CASES, n))
+            return 1
+    cases = refused_cases()
+    nir = 0
+    for b in BINARIES:
+        d = os.path.join(SCRATCH, os.path.basename(b))
+        shutil.rmtree(os.path.join(ROOT, d), ignore_errors=True)
+        os.makedirs(os.path.join(ROOT, d))
+        nir = ir_cases(b, d)
+        refused(b, d, cases)
+        generated(b, d)
+    if failures:
+        print("slopcc-codegen-test: FAIL (%d of %d checks)" % (failures, checks))
+        return 1
+    print("slopcc-codegen-test: PASS (%d checks: %d IR dump cases, %d refused programs and the "
+          "generated cases, each on slopcc and slopcc-ubsan)" % (checks, nir, len(cases)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

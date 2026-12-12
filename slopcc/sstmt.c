@@ -426,7 +426,7 @@ void block_item(struct sema *s, struct node *n)
  * (6.7.4p7). A later declaration can still make it an external definition, so the
  * 6.7.4p3 checks are recorded while the body is analysed and reported at the end.
  */
-static int inline_definition(const struct decl *d)
+int inline_definition(const struct decl *d)
 {
     const struct decl *p;
 

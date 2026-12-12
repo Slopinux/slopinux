@@ -1,0 +1,13 @@
+/* status: 0 */
+/* Reaching the } that ends main returns 0 (C17 5.1.2.2.3), even after values were
+ * left in the return register by calls. */
+#include "runtest.h"
+
+static int nonzero(void) { return 99; }
+
+int main(void)
+{
+    int x = nonzero();
+
+    p_i("x", x);
+}
