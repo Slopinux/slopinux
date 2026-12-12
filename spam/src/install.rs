@@ -187,6 +187,14 @@ impl Prepared {
             (Store::open(target, access)?, None, None)
         };
         let mut installed = Vec::new();
+        // The profile's lockfile (D-135): repository versions outside it are not
+        // considered, and an archive outside it is refused.
+        let lock_path = crate::lockfile::shown(&target.shown_profile());
+        let locked = match &store {
+            Some(s) => s.lockfile()?,
+            // Also a profile without a generation (review of D-135, P3-3).
+            None => store::bare_lockfile(target, scope_root.as_ref())?,
+        };
         if let Some(s) = &store {
             s.audit()?;
             for record in &s.db.packages {
@@ -199,6 +207,15 @@ impl Prepared {
                 });
             }
         }
+        if let Some(l) = &locked {
+            for c in supplied.iter().chain(file.iter()) {
+                let r = &c.record;
+                if !locked_archive(l, &installed, r) {
+                    return Err(crate::lockfile::refused(&r.name, &r.version, Some(&r.archive), l, &lock_path));
+                }
+            }
+        }
+        let mut withheld: Vec<Package> = Vec::new();
         // NAME from repositories: the requested name's entries are selected and
         // one version is chosen first (with the installed ones); discovery then
         // follows only what that version can need (maintainer finding P2).
@@ -213,7 +230,7 @@ impl Prepared {
                     let loaded = Loaded::load(&repos, fs::now()?);
                     let sources = loaded.sources();
                     let stop = |stop| repo_install::stopped(stop, &loaded);
-                    let offers = repo_install::requested(&sources, &spec.name, repos::ARCHITECTURE).map_err(stop)?;
+                    let mut offers = repo_install::requested(&sources, &spec.name, repos::ARCHITECTURE).map_err(stop)?;
                     let considered = installed.len() + offers.len();
                     if considered > resolver::MAX_CANDIDATES {
                         return Err(stop(repo_install::Stop::Limit));
@@ -222,6 +239,13 @@ impl Prepared {
                     // P2; owners' answer 190.b): only the chosen version's entries
                     // get resolver metadata, so another version's relations are
                     // never parsed.
+                    if let Some(l) = &locked {
+                        let all = chosen_version(spec, &installed, &offers)?;
+                        offers.retain(|o| offered(l, o.target));
+                        if let (None, Some(v)) = (chosen_version(spec, &installed, &offers)?, all) {
+                            return Err(crate::lockfile::refused(&spec.name, &v, None, l, &lock_path));
+                        }
+                    }
                     let version = chosen_version(spec, &installed, &offers)?;
                     let mut pool = Vec::new();
                     for offer in &offers {
@@ -243,6 +267,10 @@ impl Prepared {
                     .map_err(stop)?;
                     claimed = found.claimed;
                     for offer in &found.offers {
+                        if locked.as_ref().is_some_and(|l| !offered(l, offer.target)) {
+                            withhold(&mut withheld, &loaded, offer.repository, offer.target, optional);
+                            continue;
+                        }
                         supplied.push(placeholder(&loaded, offer.repository, offer.target, optional)?);
                     }
                     chosen = Some(picked);
@@ -287,7 +315,15 @@ impl Prepared {
         let root_index = candidates.len();
         candidates.push(root);
         let metadata: Vec<_> = candidates.iter().map(|c| c.metadata.clone()).collect();
-        let selected = resolver::solve_claimed(&metadata, root_index, &keep, &claimed)?;
+        let selected = resolver::solve_claimed(&metadata, root_index, &keep, &claimed).map_err(|e| {
+            outside_lock(
+                e,
+                &metadata,
+                &withheld,
+                |all| resolver::solve_claimed(all, root_index, &keep, &claimed),
+                &lock_path,
+            )
+        })?;
         fetch_selected(
             &mut candidates,
             &selected,
@@ -307,6 +343,8 @@ impl Prepared {
             .collect();
         db.selections = versions::reselect(&old, &db.packages, Some((&root_name, &root_version)))?;
         let db = finish(db, &candidates, &selected)?;
+        let before = store.as_ref().map(|s| s.db.clone()).unwrap_or_else(Database::empty);
+        crate::lockfile::check(locked.as_ref(), &before, &db, &lock_path)?;
         Ok(Self {
             store,
             target: target.clone(),
@@ -374,6 +412,8 @@ impl Prepared {
             .store
             .as_mut()
             .ok_or(Error::Invalid("missing writable store"))?;
+        // The lock rule (D-135) before anything is cached or staged.
+        crate::lockfile::guard(s.home(), self.target.policy(), &s.lock_path(), &s.db, &self.db)?;
         // Archives fetched from a repository are kept in the scope's cache
         // (owner decision 7 of D-114) before anything is staged.
         if self.selected.iter().any(|&i| self.candidates[i].cache) {
@@ -396,6 +436,74 @@ impl Prepared {
         s.publish(self.db.clone(), hook)?;
         self.db = s.db.clone();
         Ok(())
+    }
+}
+/// Whether a supplied archive may be installed under `lock` (D-135): it is
+/// locked, or it is an installed record exactly (name, version and archive).
+fn locked_archive(lock: &crate::lockfile::Lock, installed: &[Candidate], r: &Record) -> bool {
+    lock.allows(&r.name, &r.version, &r.archive)
+        || installed
+            .iter()
+            .any(|i| i.record.name == r.name && i.record.version == r.version && i.record.archive == r.archive)
+}
+/// Whether a repository entry is locked (D-135): its name, version and archive
+/// digest are a lock entry.
+pub(crate) fn offered(lock: &crate::lockfile::Lock, entry: &crate::repo_metadata::Target) -> bool {
+    lock.allows(&entry.name, &entry.version, &database::hex(&entry.sha256))
+}
+/// Keep the resolver metadata of a repository entry the lock left out (D-135),
+/// once per name and version, for `outside_lock`. An entry whose metadata
+/// cannot be read is not kept (the first error then stands).
+pub(crate) fn withhold(withheld: &mut Vec<Package>, loaded: &Loaded, position: usize, entry: &crate::repo_metadata::Target, optional: bool) {
+    if withheld.iter().any(|p| p.name == entry.name && p.version.as_str() == entry.version) {
+        return;
+    }
+    if let Ok(c) = placeholder(loaded, position, entry, optional) {
+        withheld.push(c.metadata);
+    }
+}
+/// Solve `roots` one at a time, each solve keeping everything selected so far
+/// (upgrade and import).
+pub(crate) fn solve_each(
+    metadata: &[Package],
+    roots: &[usize],
+    keep: &[usize],
+    claimed: &alloc::collections::BTreeSet<String>,
+) -> Result<Vec<usize>> {
+    let mut selected = keep.to_vec();
+    for &root in roots {
+        selected = resolver::solve_claimed(metadata, root, &selected, claimed)?;
+    }
+    Ok(selected)
+}
+/// A resolver failure `e` after the lock left out the repository entries
+/// `withheld` (D-135). It is the lock's refusal (`locked`) only when the lock
+/// is what forbids the request: `retry`, the same solve over `metadata` with
+/// `withheld` appended, succeeds (review P3-2). When that solve fails too, its
+/// own error is returned: it is what fails also without the lock. A retry that
+/// stops for another reason (a limit) keeps `e`.
+pub(crate) fn outside_lock(
+    e: Error,
+    metadata: &[Package],
+    withheld: &[Package],
+    retry: impl FnOnce(&[Package]) -> Result<Vec<usize>>,
+    path: &str,
+) -> Error {
+    if withheld.is_empty() || !matches!(e, Error::Dependency(_) | Error::Missing(_)) {
+        return e;
+    }
+    let mut all = metadata.to_vec();
+    all.extend(withheld.iter().cloned());
+    match (retry(&all), e) {
+        (Ok(_), Error::Dependency(why) | Error::Missing(why)) => repos::error(
+            "locked",
+            format!(
+                "{}; the profile is locked by {}, so repository versions outside the lock were not considered; nothing was changed (spam unlock removes the lock)",
+                why, path
+            ),
+        ),
+        (Err(other @ (Error::Dependency(_) | Error::Missing(_))), _) => other,
+        (_, e) => e,
     }
 }
 /// Fetch the chosen repository archives of `selected` (cache, local repository

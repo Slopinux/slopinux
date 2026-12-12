@@ -342,7 +342,7 @@ pub fn read_public(path: &str) -> Result<Key> {
 
 /// Creates `name` in `dir` exclusively (no-follow, never replacing anything) with
 /// exactly `mode`, writes `bytes` and syncs the file.
-fn create(dir: &Fd, name: &str, bytes: &[u8], mode: u32) -> Result<()> {
+pub(crate) fn create(dir: &Fd, name: &str, bytes: &[u8], mode: u32) -> Result<()> {
     let c = CString::new(name).map_err(|_| Error::Invalid("NUL in path"))?;
     // SAFETY: terminated leaf name; exclusive create of a new regular file whose
     // initial mode already grants nothing beyond `mode & 0600`.

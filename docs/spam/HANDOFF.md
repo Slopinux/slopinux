@@ -6,11 +6,34 @@ and containing `stage8-10a-http-client` (PR #111, D-092) until that is merged. T
 #9 notes below were written on `stage8-9b-repo-commands`; the rest of this file was
 last refreshed for #8 on `stage8-8-profiles`.
 
+## Stage 8 #12 part 3 (D-135): `lock`, `unlock`, `export`, `import`
+
+Branch `stage8-12c-lock`, stacked on `stage8-12b-upgrade` (part 2 below).
+- **Code.** `spam/src/lockfile.rs`: the lockfile format (`Lock::of`, `encode`,
+  `parse`, `allows`), `read` (owner, mode, single link, bound), the lock rule
+  (`added`, `check`, `guard`, `refused`), `write`/`remove` (the commit points of
+  `lock`/`unlock`) and `check_profile` (`spam check`). The rule is applied in
+  `install::Prepared::prepare` (repository offers and discovered entries filtered
+  by `install::offered`, local archives by `locked_archive`, `outside_lock` for a
+  resolver failure after filtering), in `upgrade::compare`/`plan` (status
+  `Locked`), in `import::plan`, on each finished plan, in `Prepared::commit` and in
+  `Store::publish`. `spam/src/export.rs`: the export format and the file's path
+  rules (`keyfile::split`, `fs::absolute`, `keyfile::create`); `spam/src/import.rs`:
+  the multi-root planner (the per-name path of `install NAME`). CLI: `cli::lock`,
+  `export`, `import`, and `apply` (shared by install and import).
+- **Downloads.** `import` fetches archives like `install NAME`; `lock`, `unlock`
+  and `export` contact nothing. When this branch meets `stage8-12d-config`, add
+  `import` to `cli::downloads()` together with `upgrade`.
+- **Open.** D-135's first two questions (the two file formats), its agent's
+  choices (a)–(s) and the independent review's four questions await the owners; change only what an answer changes, with its
+  tests (`tests/spam/lock-cases.rs`, `tests/spam/lock-fuzz.rs`,
+  `scripts/tests/spam-lock-test.py`).
+
 ## Stage 8 #12 part 2 (D-134): `outdated`, `upgrade`, recommendations
 
 Branch `stage8-12b-upgrade`, stacked on `stage8-10b-http-repos` (PR #129).
 - **Code.** `spam/src/upgrade.rs`: `newer` (the only place an upgrade chooses a
-  version; a lockfile check goes in front of it), `compare` (statuses per installed
+  version; under a lockfile `compare` gives it only locked offers, D-135), `compare` (statuses per installed
   name), `outdated`, `plan` (the upgrade under the scope lock, building an
   `install::Prepared` that `commit` publishes) and `removals` (answer 6). Shared with
   install: `install::fetch_selected` and `install::finish`; recommendations:

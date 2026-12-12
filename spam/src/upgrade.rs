@@ -20,6 +20,7 @@ use crate::{
     database::{self, Database, Record},
     fs::{self, Error, Result},
     install::{self, Candidate, Prepared},
+    lockfile::Lock,
     json::Json,
     query::Answer,
     repo_config,
@@ -57,6 +58,9 @@ pub enum Status {
     Unavailable,
     /// The name is listed only in entries this version does not read.
     Unsupported,
+    /// A newer version is offered, but not in the profile's lockfile: it is
+    /// held (D-135).
+    Locked,
 }
 
 impl Status {
@@ -69,6 +73,7 @@ impl Status {
             Status::Absent => "not-offered",
             Status::Unavailable => "unavailable",
             Status::Unsupported => "unsupported",
+            Status::Locked => "locked",
         }
     }
 }
@@ -96,8 +101,8 @@ pub struct Row {
 /// every installed version of the name, so an upgrade never goes back to an
 /// older version, and a pre-release only when the newest installed version is
 /// a pre-release itself (D-134 (c)). None: nothing to upgrade. This is the only
-/// place an upgrade chooses a version (a later lockfile check belongs in front
-/// of it).
+/// place an upgrade chooses a version; under a lockfile it is given only the
+/// locked offers (`compare`, D-135).
 pub fn newer(installed: &[Version], offered: &[Version]) -> Option<usize> {
     let pick = versions::newest(offered, 0..offered.len())?;
     let top = installed.iter().max()?;
@@ -108,8 +113,10 @@ pub fn newer(installed: &[Version], offered: &[Version]) -> Option<usize> {
 }
 
 /// Compare every installed name of `db` with the repositories as `loaded`
-/// sees them now. Pure apart from the given state.
-pub fn compare(db: &Database, loaded: &Loaded) -> Result<Vec<Row>> {
+/// sees them now. Pure apart from the given state. Under `lock` (D-135) an
+/// upgrade may take only a locked offer: a newer version outside the lock is
+/// `Locked`, and `available` is the locked version an upgrade would take.
+pub fn compare(db: &Database, loaded: &Loaded, lock: Option<&Lock>) -> Result<Vec<Row>> {
     let sources = loaded.sources();
     let mut rows = Vec::new();
     for selection in &db.selections {
@@ -161,6 +168,15 @@ pub fn compare(db: &Database, loaded: &Loaded) -> Result<Vec<Row>> {
                     .collect::<Result<Vec<_>>>()?;
                 row.repository = Some(e.name.clone());
                 row.available = versions::newest(&offered, 0..offered.len()).map(|k| offered[k].as_str().to_string());
+                let within = match lock {
+                    None => newer(&installed, &offered),
+                    Some(l) => {
+                        let keep: Vec<usize> =
+                            (0..offers.len()).filter(|&k| install::offered(l, offers[k])).collect();
+                        let allowed: Vec<Version> = keep.iter().map(|&k| offered[k].clone()).collect();
+                        newer(&installed, &allowed).map(|k| keep[k])
+                    }
+                };
                 row.status = match newer(&installed, &offered) {
                     None => {
                         held_back(&mut row, &installed, &offered);
@@ -187,7 +203,21 @@ pub fn compare(db: &Database, loaded: &Loaded) -> Result<Vec<Row>> {
                         ));
                         Status::Source
                     }
-                    Some(_) => Status::Outdated,
+                    Some(_) => match (within, lock) {
+                        (Some(k), _) => {
+                            row.available = Some(offered[k].as_str().to_string());
+                            Status::Outdated
+                        }
+                        (None, Some(l)) => {
+                            row.message = Some(format!(
+                                "{} is not in the lockfile of the profile (locked: {}); spam unlock removes the lock",
+                                versions::identity(name, row.available.as_deref().unwrap_or("")),
+                                l.versions(name).join(", ")
+                            ));
+                            Status::Locked
+                        }
+                        (None, None) => Status::Current,
+                    },
                 };
             }
         }
@@ -254,7 +284,7 @@ fn row_text(row: &Row) -> String {
             row.available.as_deref().unwrap_or(""),
             row.repository.as_deref().unwrap_or("")
         ),
-        Status::Pinned | Status::Source => format!(
+        Status::Pinned | Status::Source | Status::Locked => format!(
             "{} held ({} available): {}",
             what,
             row.available.as_deref().unwrap_or(""),
@@ -318,8 +348,12 @@ pub fn ages(loaded: &Loaded) -> (Json, Vec<String>) {
 pub fn outdated(target: &Target) -> Result<Answer> {
     let store = store::Store::open(target, Access::Read)?;
     let db = store.as_ref().map(|s| s.db.clone()).unwrap_or_else(Database::empty);
+    let lock = match &store {
+        Some(s) => s.lockfile()?,
+        None => None,
+    };
     let (_repos, loaded) = crate::repo_cli::snapshot(target, fs::now()?)?;
-    let rows = compare(&db, &loaded)?;
+    let rows = compare(&db, &loaded, lock.as_ref())?;
     let (repositories, mut lines) = ages(&loaded);
     let mut shown = 0;
     for row in rows.iter().filter(|r| r.status != Status::Current && r.status != Status::Absent) {
@@ -398,7 +432,7 @@ fn too_many(installed: usize, upgraded: usize, named: bool) -> Error {
 }
 
 /// Whether `e` is the resolver's or the graph's package limit.
-fn package_limit(e: &Error) -> bool {
+pub(crate) fn package_limit(e: &Error) -> bool {
     matches!(e, Error::Invalid("package limit")) || matches!(e, Error::Dependency(m) if m == "package limit")
 }
 
@@ -409,6 +443,7 @@ fn refused(row: &Row) -> Option<Error> {
         Status::Current | Status::Outdated => None,
         Status::Pinned => Some(Error::Pinned(message)),
         Status::Source => Some(repos::error("unsupported", message)),
+        Status::Locked => Some(repos::error("locked", message)),
         Status::Unsupported => Some(repos::error("unsupported", message)),
         Status::Unavailable => Some(repos::error("unavailable", message)),
         Status::Absent => Some(repos::error(
@@ -442,9 +477,11 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
         });
     };
     s.audit()?;
+    let locked = s.lockfile()?;
+    let lock_path = s.lock_path();
     let repos = Repos::open(root, &target.shown_state(), target.policy(), false)?;
     let loaded = Loaded::load(&repos, fs::now()?);
-    let rows = compare(&s.db, &loaded)?;
+    let rows = compare(&s.db, &loaded, locked.as_ref())?;
     let repositories = ages(&loaded);
     let wanted: Vec<&Row> = match name {
         Some(n) => {
@@ -494,6 +531,7 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
     let mut steps = Vec::new();
     let installed_metadata: Vec<_> = installed.iter().map(|c| c.metadata.clone()).collect();
     let mut considered = installed.len();
+    let mut withheld = Vec::new();
     for row in &roots {
         let old = installed
             .iter()
@@ -509,7 +547,7 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
         let with_optional = installed[old].record.with_optional;
         let mut pool = Vec::new();
         for offer in &offers {
-            if offer.target.version == version {
+            if offer.target.version == version && locked.as_ref().is_none_or(|l| install::offered(l, offer.target)) {
                 pool.push(install::placeholder(&loaded, offer.repository, offer.target, with_optional)?);
             }
         }
@@ -549,6 +587,10 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
             if supplied.iter().any(known) || picked.iter().any(|(c, _)| known(c)) {
                 continue;
             }
+            if locked.as_ref().is_some_and(|l| !install::offered(l, offer.target)) {
+                install::withhold(&mut withheld, &loaded, offer.repository, offer.target, false);
+                continue;
+            }
             considered += 1;
             if considered > MAX_CANDIDATES {
                 return Err(stop(repo_install::Stop::Limit));
@@ -577,10 +619,16 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
     let metadata: Vec<_> = candidates.iter().map(|c| c.metadata.clone()).collect();
     // One root at a time: each solve keeps everything selected so far, and the
     // claimed-name rule applies to every package it adds (D-114).
-    let mut selected = keep;
-    for &(root_index, _) in &roots_at {
-        selected = resolver::solve_claimed(&metadata, root_index, &selected, &claimed).map_err(limit)?;
-    }
+    let order: Vec<usize> = roots_at.iter().map(|&(i, _)| i).collect();
+    let mut selected = install::solve_each(&metadata, &order, &keep, &claimed).map_err(|e| {
+        install::outside_lock(
+            limit(e),
+            &metadata,
+            &withheld,
+            |all| install::solve_each(all, &order, &keep, &claimed),
+            &lock_path,
+        )
+    })?;
     let kept = removals(&s.db, &candidates, &mut selected, &roots_at).map_err(limit)?;
     let cache = if roots_at.is_empty() {
         None
@@ -609,6 +657,7 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
         }
     }
     let db = install::finish(db, &candidates, &selected)?;
+    crate::lockfile::check(locked.as_ref(), &s.db, &db, &lock_path)?;
     let prepared = Prepared {
         store,
         target: target.clone(),

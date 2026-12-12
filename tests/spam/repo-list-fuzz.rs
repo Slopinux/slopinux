@@ -292,6 +292,8 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         b"--forget",
         // D-134: outdated and upgrade [NAME].
         b"upgrade", b"outdated", b"--with-optional", b"--yes",
+        // D-135: lock, unlock, export FILE, import FILE.
+        b"lock", b"unlock", b"export", b"import", b"list.txt",
     ];
     for i in 0..count {
         let mut args: Vec<Vec<u8>> = alloc::vec![b"spam".to_vec()];
@@ -384,6 +386,23 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
             if has(b"--with") || has(b"--key") || has(b"--with-optional") || has(b"--forget") {
                 return Err(format!("upgrade accepted an install or repository option {}", i));
             }
+        }
+        // D-135: lock and unlock take no operand; export and import exactly one
+        // FILE; export changes no state (no --dry-run); none takes install's
+        // or the repository commands' options.
+        if matches!(command, b"lock" | b"unlock") && words.len() != 1 {
+            return Err(format!("{} accepted with an operand {}", String::from_utf8_lossy(command), i));
+        }
+        if matches!(command, b"export" | b"import") && words.len() != 2 {
+            return Err(format!("{} accepted without exactly one FILE {}", String::from_utf8_lossy(command), i));
+        }
+        if command == b"export" && has(b"--dry-run") {
+            return Err(format!("export accepted --dry-run {}", i));
+        }
+        if matches!(command, b"lock" | b"unlock" | b"export" | b"import")
+            && (has(b"--with") || has(b"--key") || has(b"--with-optional") || has(b"--forget") || has(b"--mirror"))
+        {
+            return Err(format!("{} accepted an install or repository option {}", String::from_utf8_lossy(command), i));
         }
     }
     Ok(())

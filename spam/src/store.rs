@@ -248,6 +248,42 @@ pub fn open_scope(target: &Target, access: Access) -> Result<Opened> {
         Ok(Opened { store: None, root: Some(shared), lock })
     }
 }
+/// The directory of a profile that has no `Store` (no generation yet), for
+/// its lockfile (D-135, review P3-3): the lockfile is seen whether or not the
+/// profile has a generation. `root` is the scope root when the caller holds
+/// it; otherwise the root is opened here, read only. None when the scope or
+/// the profile directory does not exist.
+pub fn bare_home(target: &Target, root: Option<&Fd>) -> Result<Option<Fd>> {
+    let policy = target.policy();
+    let opened;
+    let root = match root {
+        Some(r) => r,
+        None => match open_root(&target.state, policy, false, target.public)? {
+            Some(r) => {
+                opened = r;
+                &opened
+            }
+            None => return Ok(None),
+        },
+    };
+    let profiles = match root.managed_dir("profiles", false, policy) {
+        Ok(d) => d,
+        Err(Error::Io(ffi::ENOENT)) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    match profiles.managed_dir(&target.profile, false, policy) {
+        Ok(d) => Ok(Some(d)),
+        Err(Error::Io(ffi::ENOENT)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+/// The lockfile of a profile without a generation (see `bare_home`).
+pub fn bare_lockfile(target: &Target, root: Option<&Fd>) -> Result<Option<crate::lockfile::Lock>> {
+    match bare_home(target, root)? {
+        Some(home) => crate::lockfile::read(&home, target.policy(), &crate::lockfile::shown(&target.shown_profile())),
+        None => Ok(None),
+    }
+}
 impl Store {
     /// A missing or inactive default profile returns None unless `access` is
     /// Create. A named profile must exist (`spam profile create`); an existing
@@ -339,6 +375,18 @@ impl Store {
     }
     fn policy(&self) -> Policy {
         self.target.policy()
+    }
+    /// The profile directory (`STATE/profiles/NAME`), for the lockfile.
+    pub fn home(&self) -> &Fd {
+        &self.home
+    }
+    /// The shown path of the profile's lockfile (D-135).
+    pub fn lock_path(&self) -> String {
+        crate::lockfile::shown(&self.target.shown_profile())
+    }
+    /// The profile's lockfile (D-135); None when it has none.
+    pub fn lockfile(&self) -> Result<Option<crate::lockfile::Lock>> {
+        crate::lockfile::read(&self.home, self.policy(), &self.lock_path())
     }
     /// A new descriptor for the state root (profile create/remove).
     pub fn root_dir(&self) -> Result<Fd> {
@@ -515,6 +563,8 @@ impl Store {
         Ok(())
     }
     pub fn publish(&mut self, mut db: Database, hook: Hook) -> Result<()> {
+        // The lock rule (D-135) at the one place every change commits.
+        crate::lockfile::guard(&self.home, self.policy(), &self.lock_path(), &self.db, &db)?;
         db.owners()?;
         db.check_limits()?;
         db.id = fs::random_name("g-")?;

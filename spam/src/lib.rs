@@ -38,6 +38,9 @@ pub mod profile;
 mod install;
 mod plan;
 pub mod upgrade;
+pub mod lockfile;
+pub mod export;
+pub mod import;
 
 pub mod url;
 pub mod http_response;
