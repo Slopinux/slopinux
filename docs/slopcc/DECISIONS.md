@@ -419,16 +419,20 @@ agent.*
   `N_STATIC_ASSERT` as the `for`'s `a` operand, new in 14b's review round) is checked
   like every other static assertion: `for (_Static_assert(0, "false"); 0; ) {}` is an
   error, as are a non-constant, floating or erroneous condition there; it was accepted
-  unchecked. The rest of 6.8.5p3 was already diagnosed and agrees with GCC: `static`,
-  `extern`, `typedef`, `_Thread_local`, a function declaration, a new struct, union or
-  enum tag (`struct S *p`, `struct S;`, `enum E { A } e`) and enumeration constants are
-  errors; `auto`, `register`, a struct without a tag and a tag declared before are
+  unchecked. The rest of 6.8.5p3 was diagnosed, as GCC does, for the declaration's
+  specifiers and declarators only (corrected in the next entry: a tag or enumeration
+  constant inside one of its expressions, or inside a static assertion there, was
+  accepted): `static`, `extern`, `typedef`, `_Thread_local`, a function declaration, a
+  new struct, union or enum tag (`struct S *p`, `struct S;`, `enum E { A } e`) and
+  enumeration constants are errors; `auto`, `register`, a struct without a tag and a tag declared before are
   accepted (a tag and an enumeration constant are identifiers, 6.2.1p1, so declaring one
   violates the paragraph; nothing in it or its footnote changes that). (2) A floating
   constant converted implicitly to an integer type in a required constant expression is
   range-checked as a cast of one was (6.3.1.4p1, 6.6p4): `static int i = 1e300;`,
   `static unsigned u = -1.0;` and `{ 1, 1e300 }` for an `int[2]` are errors, as GCC
-  makes them; `_Bool` has no range (6.3.1.2: `static _Bool b = 1e300;` stays valid).
+  makes them; `_Bool` has no range (6.3.1.2: `static _Bool b = 1e300;` stays valid;
+  a bit-field's own width was not checked, and a cast to `_Bool` of a constant of
+  10^40 or more was refused: both corrected in the next entry).
   The check takes a floating constant under any unary `+` and `-` (also in a cast, so
   `(int)-1e300` is now an error too), computed exactly from its digits; the boundaries
   are exact (`-0x1p63` fits `long`, `0x1p63` does not). Such an implicit conversion stays
@@ -448,6 +452,35 @@ agent.*
   not `_Generic(1, int: (void *)0)` (6.3.2.3p3 names only a cast to `void *`; 6.5.1.1p3
   gives a generic selection the type and value of its result, not the property), so
   `f == _Generic(1, int: (void *)0)` with a function `f` is refused; GCC accepts it.
+- **Third review round (2026-12-12, PR #122, independent review of the second):** (1)
+  6.8.5p3 now covers everything the declaration of a `for` statement declares, also
+  inside its expressions and inside a static assertion there: `for
+  (_Static_assert(sizeof(struct T { int x; }) == 4, ""); ;)`, `for (int i =
+  sizeof(struct U { int a; }); ;)` and the same with `sizeof(enum { Q })` are errors,
+  as in GCC. The reviewer's suggestion, to report everything the `for`'s scope gained,
+  was checked against the code and not taken as it stood: the scope also holds what
+  the second and third clauses declare, and 6.8.5p3 covers only the declaration (GCC
+  agrees: `for (; sizeof(struct X { int a; }); )` and a tag in an expression as the
+  first clause are valid). So the parser records the scope's bindings as they stand
+  after a declaration clause (`struct scope`'s `for_decl`; bindings are only
+  prepended), and 14c reports each tag, and each enum without a tag, found there, once
+  and in source order; the direct form `for (struct V { int a; } *p = 0; ;)` keeps its
+  one error, and the declarators' storage classes keep their own check. A tag in a
+  prototype's parameters (`int (*fp)(struct P { int a; } *)`) is in prototype scope
+  and allowed, as in GCC. (2) A floating constant in an initializer of a bit-field is
+  range-checked against the bit-field's width and signedness (6.7.2.1p10, 6.3.1.4p1):
+  `{ 7.0 }` for an `int b : 3` and `{ 2.0 }` for an `unsigned b : 1` are errors, as in
+  GCC; `_Bool` bit-fields have no range. (3) A cast to `_Bool` of a floating constant
+  too large for any integer type (10^40 or more, 2^130 or more in hexadecimal) is 1
+  (6.3.1.2p1), no longer refused as out of range. (4) Chains of unary `+` and `-`
+  (`- -2147483648.0`, `+-1.0` for `unsigned`) are tested. **The agent's choice,
+  awaiting the owners:** a conditional operator in an address constant is refused
+  (`int a[2]; static int *p = 1 ? a : 0;`, `0 ? &x : &y`): 6.6p9 lists the operators an
+  address constant may be made with, and `?:` is not among them; GCC accepts it (6.6p10
+  lets an implementation accept other forms). This behaviour predates the round; it is
+  now pinned by a constraint case and listed in docs/slopcc/README.md §9 ("Stricter
+  than GCC"). The alternative is to accept a `?:` whose condition is an integer
+  constant and whose selected operand is an address constant.
 - **Why:** annotating the existing tree is the smallest design and keeps every node's
   location; conversion nodes keep the operand types 14k needs; defined 128-bit arithmetic
   is exact for every integer type including `__int128` and cannot itself misbehave;
