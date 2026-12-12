@@ -136,7 +136,7 @@ class Gen:
         r = self.r
         if kind == "i8s":
             return "$%d" % self.edge(-128, 127)
-        if kind == "i8":
+        if kind in ("i8", "u8"):
             return "$%d" % self.edge(0, 255)
         if kind == "i64":
             return "$%d" % r.choice([2 ** 31, -2 ** 31 - 1, 2 ** 63 - 1, -2 ** 63,
@@ -172,7 +172,7 @@ class Gen:
             return "%cl"
         if cls == "1":
             return "$1"
-        if cls in ("i", "i8s", "i8", "i64"):
+        if cls in ("i", "i8s", "i8", "u8", "i64"):
             return self.imm(size or "l", cls)
         if cls == "x":
             return r.choice(XMM)
