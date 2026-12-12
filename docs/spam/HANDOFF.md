@@ -52,6 +52,45 @@ for a new TLS error, `repo_http::tls_class`, `down` and `ranked`.
   (transactions history, rollback, lockfiles, cleanup of retained objects); ROADMAP
   Stage 8 has their criteria.
 
+## Stage 8 #12 part 3 (D-135): `lock`, `unlock`, `export`, `import`
+
+Branch `stage8-12c-lock`, stacked on `stage8-12b-upgrade` (part 2 below).
+- **Code.** `spam/src/lockfile.rs`: the lockfile format (`Lock::of`, `encode`,
+  `parse`, `allows`), `read` (owner, mode, single link, bound), the lock rule
+  (`added`, `check`, `guard`, `refused`), `write`/`remove` (the commit points of
+  `lock`/`unlock`) and `check_profile` (`spam check`). The rule is applied in
+  `install::Prepared::prepare` (repository offers and discovered entries filtered
+  by `install::offered`, local archives by `locked_archive`, `outside_lock` for a
+  resolver failure after filtering), in `upgrade::compare`/`plan` (status
+  `Locked`), in `import::plan`, on each finished plan, in `Prepared::commit` and in
+  `Store::publish`. `spam/src/export.rs`: the export format and the file's path
+  rules (`keyfile::split`, `fs::absolute`, `keyfile::create`); `spam/src/import.rs`:
+  the multi-root planner (the per-name path of `install NAME`). CLI: `cli::lock`,
+  `export`, `import`, and `apply` (shared by install and import).
+- **Downloads.** `import` fetches archives like `install NAME`; `lock`, `unlock`
+  and `export` contact nothing. When this branch meets `stage8-12d-config`, add
+  `import` to `cli::downloads()` together with `upgrade`.
+- **Open.** D-135's first two questions (the two file formats), its agent's
+  choices (a)–(s) and the independent review's four questions await the owners; change only what an answer changes, with its
+  tests (`tests/spam/lock-cases.rs`, `tests/spam/lock-fuzz.rs`,
+  `scripts/tests/spam-lock-test.py`).
+
+## Stage 8 #12 part 2 (D-134): `outdated`, `upgrade`, recommendations
+
+Branch `stage8-12b-upgrade`, stacked on `stage8-10b-http-repos` (PR #129).
+- **Code.** `spam/src/upgrade.rs`: `newer` (the only place an upgrade chooses a
+  version; under a lockfile `compare` gives it only locked offers, D-135), `compare` (statuses per installed
+  name), `outdated`, `plan` (the upgrade under the scope lock, building an
+  `install::Prepared` that `commit` publishes) and `removals` (answer 6). Shared with
+  install: `install::fetch_selected` and `install::finish`; recommendations:
+  `Prepared::recommendations`. CLI: `cli::upgrade`, `with_recommendations`.
+- **Downloads.** `upgrade` fetches archives (HTTP repositories too) through
+  `repo_install::fetch_all`, as `install NAME`; `outdated` contacts nothing. A
+  configuration branch's list of downloading commands must include `upgrade`.
+- **Open.** D-134's agent's choices (a)–(s) and the seven questions from the independent review await the owners; change only the
+  behaviour an answer changes, with its tests (`tests/spam/upgrade-cases.rs`,
+  `scripts/tests/spam-upgrade-test.py`).
+
 ## Earlier: the HTTPS integration on top of #10 part 2 (done in #13 part 6, D-120)
 
 Updated 2026-12-07 on `stage8-10b-http-repos` (Stage 8 #10 part 2, D-118: HTTP

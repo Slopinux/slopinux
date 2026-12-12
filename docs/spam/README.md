@@ -29,6 +29,9 @@ system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
 the HTTP/1.1 download library (part 1, D-092) and HTTP repositories in the
 commands with mirrors and download progress (part 2, D-118).
 Item #12 part 1 adds `history`/`transaction list`, `rollback` and `clean` (D-131);
+#12 part 2 (D-134) adds `spam outdated`, `spam upgrade [NAME]` and optional
+dependencies shown as recommendations; #12 part 3 (D-135) adds `spam lock`, `spam
+unlock`, `spam export FILE` and `spam import FILE`.
 `cache clean` and the rest of #12 are unfinished. HTTPS (#13),
 recipes (#11) and the rest remain. See
 STATUS.md for validation evidence;
@@ -1169,7 +1172,7 @@ or a kill at any checkpoint the list and the cache are consistent and `check`
 passes (tested at every checkpoint).
 
 **Still missing:** HTTPS
-(#13), `upgrade`, `outdated`, lockfiles and `spam cache clean` (#12: the cache is
+(#13) and `spam cache clean` (#12: the cache is
 `STATE/cache/`, files `<SHA-256>.slpkg`, owner and mode of the scope; nothing else
 references them, so removing any file is safe while no `spam` holds the scope
 lock), build recipes and `install --build` (#11).
@@ -2155,6 +2158,232 @@ client certificates, proxies, connection reuse or session resumption.
 **Tests.** `make spam-https-repo-run` (the real `spam` against TLS servers on
 127.0.0.1) and `run-test-spam-https` (QEMU, criterion 11); `spam-unit`'s
 `https-repo-cases.rs` and the list fuzz family's `ca` values; TESTING.md.
+
+### Upgrades, `outdated` and recommendations (Stage 8 #12 part 2, D-134)
+
+The owners' answers 6, 7 and 15 (relayed by the project member who forwards the
+owners' decisions, 2026-12-06), the agent's choices (a)–(s) awaiting the owners
+and the owners' questions from the independent review
+are in D-134. Examples:
+
+```sh
+spam update                      # refresh metadata (= spam repo update, answer 7)
+spam outdated                    # installed packages against that metadata
+spam upgrade --dry-run           # the plan: installs, removals, kept versions
+spam upgrade                     # every outdated package of the profile
+spam upgrade hello --profile work
+spam install app                 # prints app's optional dependencies as recommendations
+```
+
+**No refresh, no background.** `outdated` and `upgrade` use the metadata the last
+`spam update` (or `repo update`, `repo add`) fetched and say when that was (JSON
+`repositories`: `name`, `checked`, `last_update`, `status`; human "metadata from the
+last spam update at TIME (N hours ago)"). `outdated` is the only update notice;
+nothing runs in the background (answer 15).
+
+**What is compared.** Per installed name of the profile: its newest installed
+version against the repository `install NAME` would use (D-091 selection: the first
+available repository that lists it). The candidate is the version `install NAME`
+would choose (newest, a release preferred), and it counts only when it is newer
+than every installed version of the name (`upgrade::newer`, the one place an
+upgrade chooses a version). A release is never replaced by a pre-release, and an
+installed pre-release is replaced by a newer pre-release only while the repository
+lists no release at all (with `1.0.0` listed beside `2.0.0-rc.2`, an installed
+`2.0.0-rc.1` stays). `available` is never older than the installed version, and a
+`current` row with a newer `available` says why it is not taken. Versions of equal
+precedence order by their text, so `1.0.0+a` → `1.0.0+b` is an upgrade (choice
+(p)). Status
+per name: `current`; `outdated` (upgrade takes it); `pinned` (held); `other-source`
+(held: the installed version came from a local archive or another repository, and
+an upgrade takes a version only from the repository it came from); `not-offered`;
+`unavailable` (the deciding repository's last update failed, its metadata expired
+or its state is damaged; never skipped to a later repository); `unsupported`
+(listed only as a recipe).
+
+**`spam outdated`** (read-only; no operand, no `--dry-run`; an ordinary user may run
+it on the system scope): JSON `packages` (every installed name: `name`, `installed`,
+`default`, `pinned`, `from`, `repository`, `available`, `status`, `message`),
+`repositories`, `profile`, `scope`; exit 0 also with unavailable repositories. Human
+output: the ages, one line per name that is not `current`/`not-offered`
+(`hello 1.0.0 -> 1.1.0 (repository main)`, `… held (…)`, `… unknown: …`) and a count.
+
+**`spam upgrade [NAME]`** (a mutation: `--dry-run`, `--json`, scopes and profiles as
+every mutation; `NAME@VERSION` and install's options are usage errors). Without NAME
+every `outdated` name, with NAME that one (`not-found` when it is not installed or
+no repository lists it, `pinned`, `unsupported` for another source or a recipe,
+`unavailable`; `current` is no change). An unavailable repository that decides any
+installed name refuses `upgrade` entirely (`unavailable`, nothing changed). Each new
+version is installed like `install NAME` installs it: its dependencies from the
+repositories (claimed names, D-114), the resolver (once per upgraded name, keeping
+everything selected so far), the archives from the cache or the repository, each
+accepted only after `repository::check_package`, the permission, file, alias and
+link checks, one generation switch, the scope lock from planning to commit. The new
+record keeps the replaced record's base reason and optional selection, not its
+protection. Then each replaced version is removed **unless** (answer 6) its name is
+pinned (pinned names are not upgraded; but an upgrade of another package can
+install a second version of a pinned name beside it when its new version requires
+one, pin and default unchanged, as `install pa@2` does), it is protected (`spam
+protect`), or it is still needed: another remaining package requires the name at a
+version only it satisfies among the packages *of that name* (a package that
+merely provides the name does not count, install's claimed-name rule; stricter
+than `spam remove`), or the dependency graph of the rest cannot be built without
+it. With several installed versions the newest is the one
+replaced. The default moves to the new version when the replaced version was the
+default. The replaced version's own dependencies stay (run `spam autoremove`); a new
+version that conflicts with an installed one refuses the upgrade.
+Output: the plan (printed before anything is staged; `install`, `remove`, `default`,
+link entries and `{"action":"keep","name","version","reason"}` for every replaced
+version that stays), the usual transaction fields, `upgrades` (`name`, `from`, `to`,
+`repository`), `kept` (`reason` `protected` or `needed`, `message`), `held` (rows
+as in `outdated`), `repositories`, `recommendations`. Human: the ages, `upgrade NAME
+FROM -> TO (repository R)`, `keep …`, `held …`, the summary line. Checkpoints: those
+of `install NAME` (24 for hello and libgreet, two `cache-written`).
+
+**Recommendations** (answer 15). `install` (by name or archive, dry runs and
+installs that change nothing) and `upgrade` list the optional dependencies of the
+requested package and of every record they add or replace, unless that record's
+optional dependencies are selected (`--with-optional`): JSON `recommendations`
+(`package` as `name@version`, `requirement` in its normal form, `installed`: a
+package of the resulting state satisfies it); human `recommended by app@1.0.0:
+extra@>=1.0.0 (not installed)` — a statement, no command to follow. Nothing is
+installed for them.
+
+**Limits.** The candidate bound (512) counts, for each upgraded name, what `install
+NAME` counts (the installed versions and the name's entries), and towards the plan
+only the chosen version's entries and the dependencies. The replaced versions stay
+in the plan until every new version is solved, and a plan may hold at most 256
+package versions: a full `upgrade` with more installed plus upgraded versions than
+that is refused (`invalid`, with the numbers; nothing changed) and `outdated`
+says so; `spam upgrade NAME` upgrades one name at a time. Planning time grows
+faster than linearly with the number of upgraded names (D-134, known limit).
+`outdated` answers `busy` while an upgrade or install holds the scope lock.
+
+**Network.** `upgrade` downloads archives from HTTP repositories (as `install NAME`),
+also with `--dry-run` (as `install --dry-run`); `outdated` and recommendations
+contact nothing.
+
+**Still missing in #12:** history/rollback/clean, configuration files, `doctor`,
+environments, completion, metapackages (other branches). Lockfiles and
+export/import are #12 part 3 (D-135, next section); under a lockfile `upgrade`
+takes only locked versions.
+
+Tests: `spam-unit` (`upgrade-cases.rs`), `spam-fuzz` (command lines), `spam-core`
+(`scripts/tests/spam-upgrade-test.py`, run by `spam-repo-test.py`).
+
+### Lockfiles, export and import (Stage 8 #12 part 3, D-135)
+
+The owners' answers 8 and 9 (relayed by the project member who forwards the
+owners' decisions, 2026-12-06), the two file formats (the first two questions for
+the owners), the agent's choices (a)–(s) and four questions from the
+independent review, all awaiting the owners, are in D-135.
+Examples:
+
+```sh
+spam lock                        # record the profile's exact versions and archives
+spam install hello@2.0           # refused while locked (error code locked)
+spam unlock                      # remove the lockfile
+spam export ~/packages.txt       # the explicitly installed NAME@VERSION list
+spam import ~/packages.txt --profile work   # install that list from the repositories
+```
+
+**The lockfile** is `STATE/profiles/NAME/lock.json` (per profile and scope; owner
+and mode of the scope's files), exactly:
+
+```text
+{"format":1,"packages":[{"archive":"<SHA-256 of the archive>","name":"hello","version":"1.0.0"},…]}
+```
+
+and a final LF: every installed record of the profile (explicit and dependency,
+every installed version), sorted by name and version order, at most 256. Read
+without following links, only as a single-link regular file of the scope's owner
+with the scope's mode, at most 128 KiB, strictly (exact keys, format 1, valid
+names and versions, lowercase digests, no duplicates) and only in the canonical
+form `spam lock` writes, so the same profile always gives the same bytes.
+
+**`spam lock [--dry-run]`** writes it (a new `.tmp-` file, synced, renamed into
+place); refused (`exists`) when anything is at its name and (`not-found`) for a
+profile without packages. **`spam unlock [--dry-run]`** removes it (`not-found` when
+there is none); it removes a damaged lockfile too, but only a single-link regular
+file of the scope's owner (anything else is left alone, `invalid`). Output: the
+plan, the transaction fields, `lockfile` and, for `lock`, `packages` (`name`,
+`version`, `archive`). Checkpoints: `lock-written`, `before-commit`, `committed`,
+`commit-synced` (lock); `before-commit`, `committed`, `commit-synced` (unlock).
+
+**While locked**, every record an operation would add (one not installed with the
+same name, version and archive) must be a lock entry, or the whole operation is
+refused with the code `locked` and nothing changes: `install NAME` takes the newest
+locked version of the name (so after `remove` the locked version comes back),
+`NAME@SPEC` and dependency discovery see only locked repository entries, a local
+archive (`FILE.slpkg`, `--with`) must be locked by name, version and digest,
+`upgrade` holds a newer version outside the lock (status `locked` in `outdated`
+and `held`; `upgrade NAME` is error `locked`), and `import` sees only locked
+entries. The rule is checked again on every plan, before an install or import
+stages anything, and in `Store::publish`, where every change commits. A resolver
+failure is `locked` only when the lock is what forbids the request (the same
+solve with the entries the lock left out succeeds); otherwise it is that solve's
+own error, e.g. `dependency` for a dependency no repository offers (D-135 (o)).
+The lockfile counts also in a profile without a generation yet (made by `spam
+profile create`): planning, `check` and `unlock` see it as the commit does. `remove`,
+`autoremove`, marks, protection, `use` and `pin` add nothing and are not affected.
+A lockfile that cannot be used refuses everything that would add a record, plus
+`upgrade`, `outdated` and `check`, with `invalid`; removals still work. `spam
+check` reads the lockfile of the selected profile only (`--profile`, `default`
+without it; other profiles' lockfiles are not read) and removes interrupted
+lockfile writes there (single-link regular `.tmp-` files of the scope's owner; a
+link, directory, FIFO or another owner's file of that name is reported and left
+alone). `unlock` runs the store audit first, like every change. After `unlock` everything behaves exactly as before
+`lock` (tested against a profile that was never locked).
+
+**The export file**, exactly:
+
+```text
+# spam export 1
+hello@1.0.0
+tool@1.0.0
+```
+
+one `NAME@VERSION` LF per explicitly installed record, sorted by name and version
+order; at most 256 lines and 65,552 bytes (the largest file `export` writes: 256
+lines of the longest `NAME@VERSION`, 255 bytes; `export` writes only what `import`
+reads back); no comments, blank lines, spaces, CR or duplicates; canonical bytes
+only. **`spam export FILE`** creates it exclusively
+with mode 0600 (never replacing anything, never through a symbolic link) in a
+directory reached without symbolic links whose components are owned by root or
+the caller and not writable by group or others (a root-owned sticky directory
+such as /tmp allowed): the `--key` rule. It changes no state (no `--dry-run`; an
+ordinary user may export the system scope). JSON: `ok`, `path`, `packages`,
+`profile`, `scope`.
+
+**`spam import FILE [--dry-run]`** reads the file under the same rule (a
+single-link regular file owned by root or the caller, not writable by group or
+others) and installs exactly the listed versions from the configured repositories
+in one generation switch, into a profile without packages (`exists` otherwise,
+also for a file that lists nothing; into a profile without packages such a file
+changes nothing).
+Every name takes the path of `install NAME`: the first available repository that
+lists it decides it (a later repository's version is never used), signed
+metadata, dependency discovery with claimed names, the resolver once per listed
+package, archive fetching and every check. Listed packages are explicit, the rest
+dependencies. All or nothing: every listed version its deciding repository does
+not offer is named and nothing is installed (`not-found`). The file adds no
+repository, key or archive. Pins, default versions, protection and
+`--with-optional` are not in the file and are not restored (D-135 (p)). Output as
+`install` plus `imported`; checkpoints those of `install NAME`.
+
+**Limits.** The 512-candidate bound counts, for each listed name, what `install
+NAME` counts (that name's entries), and the chosen version's entries towards the
+plan's total. The listed packages and their dependencies together can be at most
+256 package versions, the limit of a profile; above that the import is refused
+(`invalid`, naming the limit and the number listed) and nothing changes. Measured
+under x86_64 emulation with 256 packages of the longest names: `import` of 255
+packages 68 s, `lock` 7.2 s (a 91,162-byte lockfile), `check` with it 7.7 s,
+`export` 2.3 s.
+
+**Network.** `import` downloads archives from HTTP repositories (as `install
+NAME`); `lock`, `unlock` and `export` contact nothing.
+
+Tests: `spam-unit` (`lock-cases.rs`), `spam-fuzz` (lockfiles, export files, command
+lines), `spam-core` (`scripts/tests/spam-lock-test.py`, run by `spam-repo-test.py`).
 
 ### Package format version 1 (Stage 8 #4, D-096)
 

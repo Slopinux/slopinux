@@ -2395,6 +2395,129 @@ never end up in a runtime image, and the ELF audit enforces that.
   19 families × 12,000, the history suite 494 commands; the full `spam-core` and
   `run-test-spam-core` run on CI.
 
+- Stage 8 #12 part 2 (D-134): `outdated`, `upgrade [NAME]` and recommendations.
+  `spam-unit` (`tests/spam/upgrade-cases.rs`, 19 checks): `upgrade::newer` (a newer
+  release, the same version, an older one, nothing offered, a major version, a
+  newer pre-release while a release is offered, a release never replaced by a
+  pre-release, a pre-release by a newer pre-release or the release, the release
+  rule picking a version older than an installed pre-release, every installed
+  version compared, a patch release), `upgrade::compare` without repositories and
+  with a damaged first repository (every name `unavailable`, never a later
+  repository), the metadata ages and the status codes. `spam-fuzz`'s repository
+  command lines also generate `upgrade`, `outdated`, `--with-optional` and
+  `--yes`: an accepted `outdated` has no operand and no `--dry-run`, an accepted
+  `upgrade` at most one NAME without `@` and none of `--with`, `--key`,
+  `--with-optional`, `--forget`. `spam-core` runs
+  `scripts/tests/spam-upgrade-test.py` (from `spam-repo-test.py`, 501 commands on
+  its own): usage errors and an empty state (nothing created); `update` refreshing
+  what `outdated` compares while `outdated`/`upgrade` never fetch metadata (they
+  report each repository's last update); a dry run's complete plan with nothing
+  changed; an upgrade of an application and its library with both old versions
+  removed, reasons and the default kept, `check` passing and a second upgrade a no
+  change; no downgrade and no pre-release (repository newest older than installed,
+  a newer pre-release only); a pinned name held (`upgrade NAME` is `pinned`, the
+  pin and default unchanged); a version still needed by another package kept with
+  a `keep` plan entry; a protected old version kept beside the new default; several
+  installed versions (the newest replaced, a `use` default kept, a major version
+  crossed); a named profile upgraded alone; the first-repository rule (a later
+  repository's newer version never considered), a package from a local archive or
+  from a removed repository held (`unsupported` for `upgrade NAME`), an unavailable
+  first repository making `outdated` say `unavailable` and `upgrade` refuse with
+  nothing changed, a name no repository lists; a newer archive swapped on the
+  server refused `untrusted` with nothing changed; recommendations at install by
+  name and from an archive, in a dry run, for a package already installed
+  (`installed: true`), none with `--with-optional`, at upgrade, and an optional
+  selection kept by the upgraded version; error and self-SIGKILL at every one of
+  the upgrade's 24 checkpoints (two `cache-written`, two `store-published`), each
+  followed by `check`, a state with either the old or the new versions, and a
+  retry. Two mutants were caught: `newer` without the not-older check (5 unit
+  checks and the host basics case fail) and removal ignoring protection (the
+  protected-version case fails).
+  After the independent review (501 commands): the recommendation line in its
+  three cases (a local archive, a dependency recommender, a newer version in the
+  repository), neutral with `installed`/`not installed`; the limits (two names of
+  257 versions each upgraded in one run under the per-name 512-candidate count; 129
+  names above the 256-version package limit refused with the limit, the counts and
+  `spam upgrade NAME`, nothing changed, `outdated` saying so, and `upgrade NAME`
+  working); a replaced version another package requires by name kept although a
+  different name provides that version; a stuck pre-release (`available` the
+  newest listed, never older than installed, and the reason); version order
+  (1.9.0 → 1.10.0, a release not replaced by a pre-release, a pre-release by a
+  newer pre-release and then by the release, a release with only a newer
+  pre-release listed); the first repository dropping a name (`other-source`, the
+  later repository's version never taken) and expiring (`unavailable`, upgrade
+  refused); conflicts (a swapped archive `untrusted`, a conflict with an
+  installed package and a self-conflict refused with nothing changed); a pinned
+  dependency (upgrading `pa` installs `pb` 2.0.0 beside the pinned 1.0.0). The
+  review's mutants M7 (versions compared as text; `multi9` stays current) and M2
+  (the pre-release rule removed; `prer` becomes outdated) fail the host suite.
+
+- Stage 8 #12 part 3 (D-135): `lock`, `unlock`, `export FILE`, `import FILE`.
+  `spam-unit` (`tests/spam/lock-cases.rs`, 66 checks): the lockfile's canonical
+  bytes from a profile (every record, version order, the same profile giving the
+  same bytes) and its strict parser (another format, unknown or missing fields, a
+  name that is not a package name, invalid or empty versions, uppercase, short or
+  non-hex digests, no final LF, non-canonical spacing, duplicates, unsorted names
+  or versions, more than 256 entries, larger than its bound, duplicate keys); the
+  lock rule (`allows` on name, version and digest; `check` passing removals and
+  unchanged records and refusing another version or archive with a message naming
+  the locked versions and the file); the export file's lines (explicit records
+  only, version order), canonical bytes and strict parser (no header, another
+  format, blank lines, comments, CR, spaces, invalid names and versions, two `@`,
+  duplicates, unsorted, more than 256 lines, larger than its bound). `spam-fuzz` has
+  two new families (lockfiles and export files: generated from random profiles,
+  hand-built with hostile fields, mutated; an accepted input must be canonical,
+  within every bound, sorted, unique and valid) and command lines with the four
+  commands (`lock`/`unlock` take no operand, `export`/`import` exactly one FILE,
+  `export` no `--dry-run`, none of them install's or the repository commands'
+  options). `spam-core` runs `scripts/tests/spam-lock-test.py` (from
+  `spam-repo-test.py`, 668 commands on its own): usage errors and an empty state;
+  `lock` (dry run, exact bytes and mode, `exists` on a second lock); with a newer
+  release, every path that picks a version held to the lock: `outdated`
+  (`locked`), `upgrade` of all (held), `upgrade NAME`, `install NAME` (the locked
+  version), `install NAME@SPEC`, a local archive, `--with`, another archive of a
+  locked version, dry runs, a dependency pulled in (the locked version, not the
+  newest) and a dependency only an unlocked version satisfies (`locked`); remove,
+  autoremove, pin and unpin unaffected; `unlock` then compared with a twin profile
+  that was never locked (`outdated`, dry runs and the upgrade give the same
+  answers); hostile lockfiles (non-canonical, another format, no LF, a bad name,
+  duplicates, huge, empty, another mode, a symbolic link, a hard link, a directory,
+  another owner as root) refusing additions, `upgrade` and `check` while removals
+  work, `unlock` removing only a plain file of the scope's owner, `check` removing
+  an interrupted write; `export` (exact bytes and mode, never replacing, never
+  through a link, refused under a group-writable or missing directory or with `..`)
+  and `import` (dry run, the same records and reasons, the same file exported
+  again, `exists` for a profile with packages, all or nothing for a missing name,
+  a version not offered and `1.0` against `1.0.0`, no repository, the first
+  repository deciding a name, hostile files: group- or other-writable, duplicates,
+  unsorted, a bad name, no LF, no header, huge, a symbolic link, a hard link, a
+  FIFO, a group-writable directory) and import into a locked profile; error and
+  self-SIGKILL at every checkpoint of `lock`, `unlock` and `import`, each followed by
+  a passing `check`, the old or the new state, and a successful retry.
+  After the independent review (`spam-unit` 71 checks in `lock-cases.rs`; the host
+  suite 756 commands): the largest export file (256 lines of the longest
+  `NAME@VERSION`, 65,552 bytes) reads back and one byte more is refused, in the
+  unit cases and through `import`, and the largest lockfile (91,162 bytes) reads
+  back; a lockfile placed while `spam-fault` is held after the commit step's check
+  (`SPAM_TEST_HOLD` at `cache-written` for an install by name, at `locked` for a
+  local archive) is still refused `locked` by `Store::publish`, with nothing
+  installed; hostile `.tmp-` entries in the profile directory (a symbolic link, a
+  hard link, a directory, a FIFO, another owner as root) are reported by `check`
+  and left alone; a lockfile in a profile without a generation refuses a dry run,
+  a local archive and `import`, is validated by `check` (its interrupted writes
+  removed) and removed by `unlock` (a link left alone); a header-only import into a
+  profile with packages is refused `exists`; a dependency no repository offers
+  gives the same `dependency` error as a twin that was never locked (install, dry
+  run, import, `upgrade NAME`, `upgrade`) while one only an unlocked version
+  satisfies stays `locked`; two names with 257 listed versions each are imported
+  together, and 129 listed packages with 129 dependencies are refused with the
+  package limit and the numbers, nothing changed. The review's surviving mutants
+  (no check in `Store::publish`; no check there or at the commit step; `check`
+  removing any `.tmp-` entry) fail the host suite; `spam-unit` does not notice
+  them. Removing only the commit step's check is not caught: no checkpoint lies
+  between planning and that check for a local repository, and `Store::publish`
+  refuses everything it would.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
