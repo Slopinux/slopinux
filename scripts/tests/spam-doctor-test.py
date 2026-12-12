@@ -733,9 +733,41 @@ def env_shell(c):
     assert got is None and b"fault-step: 1 exec" in r.stderr, r.stderr
 
 
+def other_parts(c):
+    """Stage 8 #12: the files the other parts write are not damage. History
+    records (previous.json, part 1) in every generation, a rollback and a clean,
+    a lockfile (part 3), and a user configuration file (part 4, D-132) outside
+    the state: doctor reports nothing and --fix --yes changes nothing."""
+    d = Doctor(c, "other-parts")
+    d.install("dpone")
+    d.install("dptwo")
+    d.val("lock")
+    assert d.val("rollback")["changed"]
+    d.val("clean", "--yes")
+    d.val("export", d.base / "exported")
+    assert (d.profile("default") / "lock.json").is_file()
+    generations = list((d.profile("default") / "generations").iterdir())
+    assert generations and all((g / "previous.json").is_file() for g in generations), generations
+    before = d.snap()
+    for extra in [(), ("--fix", "--yes")]:
+        report, _ = d.doctor(*extra)
+        assert report["ok"] and report["problems"] == [] and report["notes"] == [], (extra, report)
+        assert report["profiles"] == [{"name": "default", "packages": 1}], report
+        assert d.snap() == before, extra
+    # The user scope with a configuration file and its own state.
+    d.val("config", "set", "download.idle_timeout_ms", "3000", mine=True)
+    d.install("dpone", mine=True)
+    before = d.snap()
+    for extra in [(), ("--fix", "--yes")]:
+        report, _ = d.doctor(*extra, mine=True)
+        assert report["ok"] and report["problems"] == [], (extra, report)
+        assert d.snap() == before, extra
+
+
 def test(c):
     usage(c)
     clean(c)
+    other_parts(c)
     pending_pointers(c)
     damaged_profiles(c)
     links(c)
