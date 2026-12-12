@@ -220,18 +220,19 @@ def sec_key(obj, sec):
 
 
 def expected_value(rtype, S, A, P):
-    """(value as the field holds it, fits) for one relocation."""
+    """(value as the field holds it, fits) for one relocation: the psABI calculation
+    modulo 2^64, the result read as unsigned (R_X86_64_32) or signed (32S, PC32,
+    PLT32) 64-bit number for the range check, as GNU ld and lld do."""
+    M = 2**64
     if rtype == elfread.R_X86_64_64:
-        return (S + A) & (2**64 - 1), True
+        return (S + A) % M, True
     if rtype == elfread.R_X86_64_32:
-        v = S + A
-        return v & 0xFFFFFFFF, 0 <= v < 2**32
-    if rtype == elfread.R_X86_64_32S:
-        v = S + A
-        return v & 0xFFFFFFFF, -2**31 <= v < 2**31
-    if rtype in (elfread.R_X86_64_PC32, elfread.R_X86_64_PLT32):
-        v = S + A - P
-        return v & 0xFFFFFFFF, -2**31 <= v < 2**31
+        v = (S + A) % M
+        return v & 0xFFFFFFFF, v < 2**32
+    if rtype in (elfread.R_X86_64_32S, elfread.R_X86_64_PC32, elfread.R_X86_64_PLT32):
+        v = (S + A - (0 if rtype == elfread.R_X86_64_32S else P)) % M
+        sv = v - M if v >= 2**63 else v
+        return v & 0xFFFFFFFF, -2**31 <= sv < 2**31
     raise ValueError("relocation type %d" % rtype)
 
 

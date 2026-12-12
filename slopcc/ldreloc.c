@@ -8,70 +8,26 @@
  *   R_X86_64_32     word32  S + A        zero-extended: 0 <= v < 2^32
  *   R_X86_64_32S    word32  S + A        sign-extended: -2^31 <= v < 2^31
  *
- * Values are computed exactly (128-bit, below) and a value that does not fit its field
- * is an error naming the file, section, offset and symbol; it is never truncated. Every
- * other relocation type is refused.
+ * Values are computed modulo 2^64, as the psABI's 64-bit address arithmetic does (and
+ * GNU ld and lld): a 32-bit field must hold the result read as an unsigned 64-bit
+ * number (R_X86_64_32) or as a signed one (R_X86_64_32S, PC32, PLT32). A value that
+ * does not fit is an error naming the file, section, offset and symbol; it is never
+ * truncated. Every other relocation type is refused.
  */
 
 #include "elf.h"
 #include "ld.h"
 
-/* A 128-bit two's-complement value, enough for S + A - P exactly. */
-struct wide {
-    uint64_t lo;
-    uint64_t hi;
-};
-
-static struct wide w_from_u(uint64_t v)
+/* 1 if v, read as a signed 64-bit number, is in [-2^31, 2^31). */
+static int fits_s32(uint64_t v)
 {
-    struct wide w;
-
-    w.lo = v;
-    w.hi = 0;
-    return w;
+    return v < 0x80000000u || v >= 0xffffffff80000000u;
 }
 
-static struct wide w_from_s(int64_t v)
+/* 1 if v is in [0, 2^32). */
+static int fits_u32(uint64_t v)
 {
-    struct wide w;
-
-    w.lo = (uint64_t)v;
-    w.hi = v < 0 ? UINT64_MAX : 0;
-    return w;
-}
-
-static struct wide w_add(struct wide a, struct wide b)
-{
-    struct wide r;
-
-    r.lo = a.lo + b.lo;
-    r.hi = a.hi + b.hi + (r.lo < a.lo ? 1u : 0u);
-    return r;
-}
-
-static struct wide w_neg(struct wide a)
-{
-    struct wide r;
-
-    r.lo = ~a.lo + 1u;
-    r.hi = ~a.hi + (r.lo == 0 ? 1u : 0u);
-    return r;
-}
-
-/* 1 if w is in [-2^31, 2^31). */
-static int fits_s32(struct wide w)
-{
-    if (w.hi == 0)
-        return w.lo < 0x80000000u;
-    if (w.hi == UINT64_MAX)
-        return w.lo >= 0xffffffff80000000u;
-    return 0;
-}
-
-/* 1 if w is in [0, 2^32). */
-static int fits_u32(struct wide w)
-{
-    return w.hi == 0 && w.lo <= 0xffffffffu;
+    return v <= 0xffffffffu;
 }
 
 static const char *const type_names[] = {
@@ -117,8 +73,7 @@ static int apply(struct ld *ld, struct ld_obj *o, unsigned sec, const struct eob
                  unsigned char *image)
 {
     const struct eobj_sec *s = &o->e.sec[sec];
-    uint64_t size = r->type == R_X86_64_64 ? 8 : 4, sval, p;
-    struct wide v;
+    uint64_t size = r->type == R_X86_64_64 ? 8 : 4, sval, p, v;
     unsigned char *field;
 
     switch (r->type) {
@@ -138,11 +93,11 @@ static int apply(struct ld *ld, struct ld_obj *o, unsigned sec, const struct eob
     if (!ld_symbol_value(ld, o, r->sym, &sval))
         return 0;
     p = o->sec[sec].addr + r->offset;
-    v = w_add(w_from_u(sval), w_from_s(r->addend));
+    v = sval + (uint64_t)r->addend; /* modulo 2^64 */
     field = image + (p - LD_BASE);
     switch (r->type) {
     case R_X86_64_64:
-        elf_wr64(field, v.lo);
+        elf_wr64(field, v);
         return 1;
     case R_X86_64_32:
         if (!fits_u32(v))
@@ -153,12 +108,12 @@ static int apply(struct ld *ld, struct ld_obj *o, unsigned sec, const struct eob
             return rel_error(ld, o, sec, r, "value does not fit in 32 bits (signed)");
         break;
     default: /* PC32, PLT32 */
-        v = w_add(v, w_neg(w_from_u(p)));
+        v -= p;
         if (!fits_s32(v))
             return rel_error(ld, o, sec, r, "PC-relative value does not fit in 32 bits");
         break;
     }
-    elf_wr32(field, (uint32_t)(v.lo & 0xffffffffu));
+    elf_wr32(field, (uint32_t)(v & 0xffffffffu));
     return 1;
 }
 
