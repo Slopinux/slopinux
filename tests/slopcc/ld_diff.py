@@ -66,7 +66,8 @@ PYTHON = sys.executable
 SLOPLD = os.path.join(BUILD, "bin", "slopld")
 WORK = os.path.join(BUILD, "test", "slopld", "diff")
 TIMEOUT = 300
-MIN_LINKS = 63
+BUILD_TIMEOUT = 3600
+MIN_LINKS = 67
 LDFLAGS = {"-static", "-no-pie", "-nostdlib", "-nostartfiles", "-nodefaultlibs"}
 GNU_DEFINED = {"__bss_start", "_edata", "_end"}
 PAGE = 0x1000
@@ -121,6 +122,13 @@ def link_commands():
     if not targets:
         fail("make -pq lists no ELF-audit stamps under %s" % BUILD)
     targets.append(os.path.join(BUILD, "bin", "toolchain-probe"))
+    # Build them first: not every audited binary is part of `make all`.
+    built = subprocess.run([MAKE, "-j%d" % (os.cpu_count() or 1)] + targets, cwd=ROOT,
+                           env=make_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           timeout=BUILD_TIMEOUT)
+    if built.returncode != 0:
+        fail("building the audited binaries failed:\n" +
+             built.stdout.decode("utf-8", "replace")[-4000:])
     dry = subprocess.run([MAKE, "-n", "-B"] + targets, cwd=ROOT, env=make_env(),
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
     if dry.returncode != 0:
