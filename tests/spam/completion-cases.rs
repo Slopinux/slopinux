@@ -56,8 +56,8 @@ fn sample(words: &str) -> Option<Vec<&'static str>> {
         // `--json` needs `--dry-run` here (D-136).
         "env shell" => vec!["env", "shell", "work", "--dry-run"],
         "repo unpublish" => vec![
-            "repo", "unpublish", "/d", "pkg", "--root-sha256", HEX, "--reason", "r", "--expires", date_targets,
-            "--signing-key", "/k",
+            "repo", "unpublish", "/d", "pkg", "--all-versions", "--root-sha256", HEX, "--reason", "r", "--expires",
+            date_targets, "--signing-key", "/k",
         ],
         "repo clean" => vec!["repo", "clean", "/d", "--root-sha256", HEX],
         "repo remove" => vec!["repo", "remove", "name"],
@@ -108,15 +108,18 @@ fn validate(words: &[&str]) -> Result<(), String> {
     cli::validate_arguments(&args)
 }
 
-/// Whether the parser knows `words` as a command (any error but "unknown").
+/// Words that take a subcommand. `config` is also a command of its own.
+const GROUPS: &[&str] = &["repo", "profile", "key", "transaction", "cache", "env", "config"];
+
+/// Whether the parser knows `words` as a command (any error but "unknown" or
+/// a group word's "needs SUBCOMMAND").
 fn known(words: &[&str]) -> bool {
     match validate(words) {
         Ok(()) => true,
         Err(m) => {
             m != "missing or unknown command"
-                && !m.starts_with("repo needs")
-                && !m.starts_with("profile needs")
-                && m != "key needs generate FILE"
+                && !GROUPS.iter().any(|g| m.starts_with(&format!("{} needs", g)))
+                && !m.starts_with("config takes no argument")
         }
     }
 }
@@ -138,7 +141,7 @@ fn table(c: &mut Checks) {
         if known(&[t]) && !matches!(t.as_str(), "repo" | "profile" | "key") {
             c.check(in_table(t), &format!("completion: the parser knows `{}` but COMMANDS lacks it", t));
         }
-        for group in ["repo", "profile", "key"] {
+        for &group in GROUPS {
             if known(&[group, t]) {
                 c.check(
                     in_table(&format!("{} {}", group, t)),
