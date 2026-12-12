@@ -280,8 +280,9 @@ def generated_cases(binary, tag):
 
 def bound_cases(binary, tag):
     """Costs that must not grow with the input in a product (README §11 "Limits"): the
-    time for switching sections must not depend on how many sections there are. Measured
-    as a ratio of two runs, so that the machine's speed does not matter."""
+    time for relaxing a chain of jumps grows about linearly with its length, and the
+    time for switching sections does not depend on how many sections there are.
+    Measured as ratios of two runs, so that the machine's speed does not matter."""
     import time
 
     switches = 200000
@@ -301,6 +302,29 @@ def bound_cases(binary, tag):
                 return None
             best = t if best is None else min(best, t)
         return best
+
+    def chain(n):
+        """n jumps, each in range only while the next one is short: they grow one per
+        pass, from the last to the first (the worst case for jumps that never shrink)."""
+        out = []
+        for k in range(1, n + 1):
+            out.append(".LJ%d: jmp .LT%d\n\t.skip 27, 0x90\n" % (k, k))
+            if k > 1:
+                out.append(".LT%d:\n" % (k - 1))
+            out.append("\t.skip 71, 0x90\n")
+        out.append("\t.skip 200, 0x90\n.LT%d:\n\tret\n" % n)
+        return "".join(out)
+
+    short = timed("chain-21000", chain(21000))
+    long = timed("chain-100000", chain(100000))
+    if short is not None and long is not None:
+        check(long < 10 * short + 0.5, "%s: relaxing a chain of 100,000 jumps takes at most "
+              "about 5 times as long as one of 21,000" % tag,
+              "%.2f s against %.2f s" % (long, short))
+        text = text_of(os.path.join(SCRATCH, "bound-chain-100000-%s.o" % tag))
+        check(len(text) == 100000 * 103 + 201 and
+              all(text[k * 103] == 0xe9 for k in range(100000)),
+              "%s: every jump of the chain is near" % tag)
 
     few = timed("sections-few", "\t.section .s0,\"a\"\n" + "\t.section .s0\n" * switches)
     many = timed("sections-many", "".join("\t.section .s%d,\"a\"\n" % i for i in range(3990)) +
