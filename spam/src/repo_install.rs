@@ -129,6 +129,7 @@ pub fn discover<'a>(
 /// optional dependencies are followed, and `own`, the name of the package being
 /// built, is never looked up, also when a dependency needs it (a build never
 /// shows the package it builds; the resolver then refuses such a dependency).
+/// `own` is in the returned claimed names, so no `provides` can stand in for it.
 pub fn discover_build<'a>(
     sources: &[Source<'a>],
     wants: &[Requirement],
@@ -136,7 +137,12 @@ pub fn discover_build<'a>(
     own: &str,
 ) -> core::result::Result<Found<'a>, Stop> {
     let start = Start { root: None, skip: Some(own), queue: wants.to_vec(), installed: &[], optional: false, considered: 0 };
-    follow(sources, architecture, start)
+    let mut found = follow(sources, architecture, start)?;
+    // The package being built is never looked up, but its name is claimed: only a
+    // package of that name may meet a requirement of it, never another package's
+    // `provides` (D-139 C10).
+    found.claimed.insert(own.to_string());
+    Ok(found)
 }
 
 struct Start<'p> {

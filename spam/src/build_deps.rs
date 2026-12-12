@@ -126,22 +126,29 @@ pub fn resolve(root: &Fd, state: &str, recipe: &Recipe, wants: &[Requirement]) -
         let texts: Vec<String> = wants.iter().map(Requirement::text).collect();
         let none: [String; 0] = [];
         let root_package = Package::from_lists(&recipe.name, version, [&texts[..], &none, &none, &none, &none], false)?;
+        // The recipe's own name is never looked up, and a build never shows a package
+        // that needs it: such an entry is no candidate at all (otherwise the root,
+        // which carries the name, or another package's `provides` would meet the
+        // requirement). The resolver then takes another version or refuses, and the
+        // message names every such entry.
         let mut packages = alloc::vec![root_package];
-        for offer in &found.offers {
-            packages.push(repo_install::package(offer.target, false)?);
-        }
-        // The recipe's own name is never looked up, so only the root carries it: an
-        // entry that needs it either closes a cycle or finds no compatible
-        // version, and the resolver refuses it; the message names every such entry.
+        let mut origin = Vec::with_capacity(found.offers.len());
         let mut own = String::new();
-        for p in &packages[1..] {
+        for (k, offer) in found.offers.iter().enumerate() {
+            let p = repo_install::package(offer.target, false)?;
+            let mut needs_own = false;
             for r in p.requirements().filter(|r| r.name == recipe.name) {
+                needs_own = true;
                 own.push_str(&format!(
                     "; {}@{} requires {}, the package this recipe builds, which a build never shows",
                     p.name,
                     p.version,
                     if r.constraint.as_str() == "*" { r.name.clone() } else { r.text() }
                 ));
+            }
+            if !needs_own {
+                packages.push(p);
+                origin.push(k);
             }
         }
         // A plain requirement never takes a pre-release (the rule for runtime
@@ -163,7 +170,7 @@ pub fn resolve(root: &Fd, state: &str, recipe: &Recipe, wants: &[Requirement]) -
         })?;
         let mut chosen: Vec<Chosen> = Vec::new();
         for &i in selected.iter().filter(|&&i| i != 0) {
-            let offer = &found.offers[i - 1];
+            let offer = &found.offers[origin[i - 1]];
             let entry = loaded.entries.get(offer.repository).ok_or(Error::Invalid("repository position"))?;
             chosen.push(Chosen {
                 name: offer.target.name.clone(),
