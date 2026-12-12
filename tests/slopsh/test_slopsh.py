@@ -373,7 +373,8 @@ esac
         (self.work / "spam").symlink_to(BUILD / "bin" / "spam")
         session = self.editor_terminal(HOME=str(self.work))
         self.assertIn(b"\r\nspam 0.1.0\r\n", session.run(b"spam --vers\t"))
-        self.assertIn(b"no repositories configured", session.run(b"spam repo li\t"))
+        # --user: as root a bare `spam repo list` would read the host's /var/lib/spam.
+        self.assertIn(b"no repositories configured", session.run(b"spam --user repo li\t"))
 
     def test_editor_highlights_quotes_operators_and_comments(self):
         session = self.editor_terminal()
