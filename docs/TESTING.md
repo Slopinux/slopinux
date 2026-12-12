@@ -443,7 +443,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   and the whole map), checks every successful link with the ELF audit, the psABI
   relocation model and a second link, runs the linked programs that only compute and
   exit next to the same link made by GNU ld, and adds generated malformed objects and
-  archives (`tests/slopcc/elfwrite.py`), command-line, file and limit cases; all on
+  archives (`tests/slopcc/elfwrite.py`), command-line, file and limit cases (among them
+  output or map naming an input or each other, a write failing under a file-size limit,
+  and a time bound on archive rescans); all on
   `slopld` and `slopld-ubsan`, which must agree byte for byte. `slopld-diff` links every
   C program of the build (from `make -n -B` of every audit stamp, at least `MIN_LINKS`)
   with GNU ld and with slopld: both audited, the same archive members, input sections and
@@ -454,11 +456,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   requires the bytes of `ar rcsD`, reads hand-made archives back with `ar t`, `nm -s`,
   GNU ld and slopld, checks determinism and every diagnostic, on `sloparc` and
   `sloparc-ubsan`. `slopld-fuzz` runs `build/bin/slopld-fuzz` (UBSan traps, slopld's and
-  sloparc's code in-process): 12,000 generated, damaged, mutated-seed and garbage
+  sloparc's code in-process): an interface check that `ar_parse` reads nothing past the
+  size it is given, then 12,000 generated, damaged, mutated-seed and garbage
   objects and archives, no crash, trap or hang (`timeout 900`), success exactly without
   errors, every accepted output a well-formed static executable, archives read back;
   `tests/slopcc/ld_fuzz_check.py` checks 400 saved accepted links with the relocation
-  model, `readelf` and the ELF audit.
+  model, `readelf` and the ELF audit (the seed is fixed: the same 400 links every run, a
+  regression corpus).
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.
