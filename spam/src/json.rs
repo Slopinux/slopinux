@@ -448,6 +448,39 @@ pub fn to_string(value: &Json) -> String {
     out
 }
 
+/// `to_string` for output to a terminal or pipe (`--json`): characters
+/// `display::unsafe_char` names are written as `\uXXXX` escapes (a surrogate
+/// pair above U+FFFF), so the text is valid JSON that decodes to the same
+/// strings and no such character reaches a terminal raw (D-114).
+pub fn to_string_terminal(value: &Json) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let plain = to_string(value);
+    let mut out = String::with_capacity(plain.len());
+    let unit = |out: &mut String, u: u32| {
+        out.push_str("\\u");
+        for shift in [12, 8, 4, 0] {
+            out.push(HEX[((u >> shift) & 15) as usize] as char);
+        }
+    };
+    // Outside strings only ASCII occurs, and every unsafe character inside a
+    // string is escaped the same way, so a scan of the whole text is enough.
+    for c in plain.chars() {
+        if crate::display::unsafe_char(c) {
+            let code = c as u32;
+            if code > 0xFFFF {
+                let v = code - 0x10000;
+                unit(&mut out, 0xD800 + (v >> 10));
+                unit(&mut out, 0xDC00 + (v & 0x3FF));
+            } else {
+                unit(&mut out, code);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Writes `value` with two-space indentation and a final newline.
 pub fn to_string_pretty(value: &Json) -> String {
     let mut out = String::new();
