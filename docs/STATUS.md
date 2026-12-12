@@ -772,6 +772,13 @@ analyze`, the other QEMU suites, `spam-core-run` and the host suites of the
 repository stack (CI runs them). Known gaps: store objects and cached archives of
 build dependencies are never removed (#12; a store cleanup must spare a running
 build's objects, D-139 C5); `PATH` inside the build stays `/bin` (C4).
+Maintainer review (2026-12-12): one P2, fixed with tests first: another package's
+`provides` could stand in for the package being built; now an entry that needs the
+recipe's name is no candidate and the name is claimed (D-139 C10). Part 3's review
+fixes are merged in (escaped names, the metadata size check, the QEMU network
+check). Evidence: `spam-build-run` PASS 2,272 checks as uid 1000 (container; the
+root branch not rerun); Clippy of the spam library PASS; the QEMU suite (62 checks)
+was not booted locally, CI runs it.
 
 **Stage 8 #11 part 3: recipes, `spam build` and `spam package` (D-133, 2026-12-12,
 branch `stage8-11c-build`, stacked on `stage8-11b-archives`):** `spam build DIR

@@ -3467,7 +3467,11 @@ PR description.
   resolver (only the package being built carries the name, so the requirement either
   closes a cycle or finds no compatible version), and the message names every
   dependency that needs it ("...; X@V requires NAME, the package this recipe builds,
-  which a build never shows"). Until the independent review this held only when no
+  which a build never shows"). Since the maintainer's review an entry that needs the
+  name is no candidate at all, and the name is claimed (`discover_build` adds it), so
+  another package's `provides` can no longer stand in for the package being built:
+  before, the root met the requirement in the search and the cycle check then routed
+  it through the provider, and the build went ahead. Until the independent review this held only when no
   repository listed the name: a repository that did could put its own copy of the
   package being built at `/deps/NAME` through a dependency. (Allow it on purpose,
   for example an older compiler to bootstrap a newer one, also when declared
@@ -3533,6 +3537,23 @@ package nor the object), the pre-release message, tests for the permission check
 (M9) and for the signed digest (M2), the QEMU suite with a second, pulled-in
 dependency, and the host suite's check count. Documented: C1 (pre-releases), C5
 (damaged objects no profile uses), C10.
+
+**Maintainer review of the build-dependency part (2026-12-12).** One P2: a recipe
+for `app` with `build = ["needsapp", "appfork"]`, where `needsapp` requires `app` and
+`appfork` provides `app@2.0`, built with `appfork` standing in for the package being
+built. Fixed with the test first (that case, and the same with `needsapp` requiring
+`app@>=2.0`; the refusal names `needsapp`). Adding the name to the claimed names, as
+the review suggested, was not enough on its own (C10 above): the fix also leaves
+every entry that needs the recipe's name out of the resolver's candidates. Agent's
+choice, awaiting the owners: that leaving-out (C10 already refuses such an entry on
+every route; leaving it out lets the resolver take another version of a dependency
+that does not need it instead of refusing the build). A `provides` entry without a
+version (`provides = ["app"]`) cannot stand in either: the package format refuses
+it (capability@VERSION), which the host suite checks. The escaping of D-133 covers
+this part too: its messages carry only names and versions checked to be ASCII
+identifiers and versions; a name planted in a store object is not shown (the audit
+names its directory), and the host suite checks that no control byte reaches the
+terminal.
 
 **Open questions for the owners (this part).**
 

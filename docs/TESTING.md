@@ -1472,7 +1472,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   archive of the same name, version and length in its place (only the signed
   SHA-256 tells it apart), a dependency with a file its owner cannot read (the
   install permission rules), a modified store object (the message names it and the
-  package; after it is removed the next build unpacks it again); a
+  package; after it is removed the next build unpacks it again; a name with an
+  escape sequence planted there reaches no terminal); another package's `provides`
+  never stands in for the package being built (`needsapp` requires `app` or
+  `app@>=2.0`, `appfork` provides `app@2.0`: refused, naming `needsapp`), and a
+  `provides` entry without a version cannot be packaged; a
   dangling link in a dependency is unpacked as a link and never followed (and a link
   above the package root cannot be packaged); the scope lock refuses a second build
   and an install while a build holds it, and is released afterwards; an injected
@@ -1480,7 +1484,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   repository (the package is absent or complete, every published store object is
   complete, then `check`, `list`, `verify`, `install`, `autoremove`, `check` and the
   same build pass and give the same package). 2,176 checks as uid 1000 and 11 as
-  root, about 35 s in the emulated container.
+  root, about 35 s in the emulated container; 2,272 as uid 1000 with part 3's
+  review fixes merged and the maintainer's review of this part (2026-12-12; the
+  root branch was not rerun).
 - `make run-test-spam-build` adds the recipe `deps` and, as uid 1000 inside the VM,
   `spam package` of a dependency (`greeter`) and of its runtime dependency
   (`greetlib`), `key generate` (four roles), `repo create`, `repo publish`, `repo
@@ -1491,7 +1497,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   `/deps/greeter`, create or overwrite anything in `/deps/greetlib`, create
   `/deps/planted` or read SPAM's repository list; both are unpacked in the store,
   absent from `spam list`, and `check` and `verify` pass. 60 checks in all, 15 s
-  under TCG on the Mac (2026-12-12).
+  under TCG on the Mac (2026-12-12); 62 with part 3's network check merged (not
+  booted locally).
 
 - Stage 8 #9 part 1 (repository metadata library, D-091) adds to `spam-unit` named
   cases for every role document, envelopes and thresholds, each criterion 9 result,
