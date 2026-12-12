@@ -549,6 +549,66 @@ and 1 by the owner's decision); `slopcc-sema-fuzz` PASS (12,000 inputs; GCC chec
 2,000: 35 accepted by both, 1,957 rejected by both, 6 only by slopcc's strict rules, 2
 refused by GCC only for `(char)1e3` not evaluated). Not run: `analyze.sh`, `make
 check`, `make run-tests`; CI runs them.
+*Fourth review round (2026-12-12, PR #122; finding P1-1 of the independent review of
+14d, PR #185):* the flattened initializer did not let a braced list override what
+earlier designators had put inside its subobject (`{ .in.y = 2, .in = { 7 } }` kept
+`y` 2; `int a[2][2] = { [0][1] = 4, [0] = { 1 } };` kept 4). Choosing another union
+member did not drop what the old member had initialized either (`{ .s.a = 1, .t.y = 2 }`
+kept `s.a`). Fixed in `slopcc/sinit.c`: every initializer of a subobject drops the
+earlier elements inside it, and selecting another union member drops what the old
+member initialized. Overridden initializers are therefore not evaluated, as in GCC.
+The elements are indexed by bit range in an AVL tree. Tests came first: the new
+`init-override` tree case failed on the old code, and in the new `slopcc-sema-diff`
+comparison 307 of 1,200 generated static objects differed from GCC's bytes. **New in
+the interface to 14d:** an element with `expr == NULL` zeroes its subobject. It occurs
+only in automatic objects, for a braced list or string inside an earlier struct or
+union value. 14d's `lower_auto_init` must handle it (D-113, README §7). An earlier
+value under a later designator keeps its other bytes (GCC drops them): the agent's
+choice, awaiting the owners (D-113, README §9). Mutation pass over the changed lines:
+24 mutants. 3 did not compile (an unused parameter or variable under `-Werror`). 11
+were killed by the first tests and 9 by cases added after the pass. 1 survives: no
+double rotation in the AVL balance, which changes only the tree's height, never the
+elements. Evidence, 2026-12-12, dev container, code at `679f7071`, one suite at a
+time: `slopcc-test` PASS (340 checks); `slopcc-parse-test` PASS (398 checks);
+`slopcc-parse` PASS (291 runs, 58,809 declaration types equal to GCC's);
+`slopcc-sema-test` PASS (664 checks: 13 analysed-tree cases, 98 constraint cases, 29
+valid programs, 12 owner-decided differences); `slopcc-sema` PASS (6,183 items of the
+sources and 438 of the cases equal to GCC's, 190 wrong and 29 valid programs, 12
+differences confirmed); `slopcc-sema-diff` PASS (5,796 types, 3,260 values, 278
+undefined evaluations, function forms 20 and 1 by the owner's decision, 1,200
+initialized objects byte-for-byte equal to GCC's from 3,961 elements);
+`slopcc-sema-fuzz` PASS (12,000 inputs; GCC check of 2,000: 35 accepted by both, 1,957
+rejected by both, 6 only by slopcc's strict rules, 2 refused by GCC only for
+`(char)1e3` not evaluated); `decisions-check` PASS. The preprocessor's diff and fuzz
+suites were not run (nothing they cover changed). Not run: `analyze.sh`, `make check`,
+`make run-tests`; CI runs them. An older bug found in this round is fixed in the
+fifth.
+*Fifth review round (2026-12-12, PR #122):* an array designator whose expression held a
+compound literal nested deeply enough to grow the initializer frame stack wrote its index
+into the old copy of the stack (a pointer kept across the expression's analysis), so the
+next positional item went to the wrong element (`int a[10] = { [sizeof((char[1]…[1]){…})
++ 3] = 1, 2 };` with 20 levels put the `2` at index 1, GCC at 5). Wrong results only:
+the arena never frees, so the old copy was valid memory. No tool of the project could
+have caught it (UBSan does not check heap lifetimes); only the differential tests can.
+Fixed in `slopcc/sinit.c` (the frame is fetched again). The audit of every pointer into
+a growable buffer kept across a call that can grow it found no other case (D-113). Tests
+came first: `tests/slopcc/sema/init-frames` (3 objects, the stack grown to 32, 64 and
+128 frames) failed on the old code. The `slopcc-sema-diff` generator now also writes
+array designators whose index expressions analyse compound literals; on the old code it
+failed (`init03.c` `g612`: GCC's bytes differ). D-113 now says plainly that the struct
+value choice of the fourth round rests only on the agent's unverified memory of DR 413.
+The element interface is unchanged.
+Evidence, 2026-12-12, dev container, code and tests at `5505993f`, one suite at a time:
+`slopcc-test` PASS (340 checks); `slopcc-parse-test` PASS (398 checks); `slopcc-parse`
+PASS (58,809 declaration types equal to GCC's); `slopcc-sema-test` PASS (668 checks: 14
+analysed-tree cases, 98 constraint cases, 29 valid programs, 12 owner-decided
+differences); `slopcc-sema` PASS (6,183 items of the sources and 446 of the cases equal
+to GCC's); `slopcc-sema-diff` PASS (5,796 types, 3,260 values, 278 undefined
+evaluations, function forms 20 and 1 by the owner's decision, 1,200 initialized objects
+byte-for-byte equal to GCC's from 4,321 elements); `slopcc-sema-fuzz` PASS (12,000
+inputs); `decisions-check` PASS (again after this paragraph). Not run: the
+preprocessor's diff and fuzz suites (nothing they cover changed), `analyze.sh`, `make
+check`, `make run-tests`; CI runs them.
 **Stage 8 #14 part 8 (slopcc 14h, D-141, [docs/slopcc/README.md](slopcc/README.md) §12):** the
 static linker `slopld` and the archiver `sloparc` on branch `stage8-14h-slopld` (stacked
 on the 14c branch, merged at `ca5c8dc7` and, in the fix round, at `037f1b1d`). `slopld [-static] [--wrap=S]... [-Map=FILE] -o
