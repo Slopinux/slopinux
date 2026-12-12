@@ -389,6 +389,50 @@ def leftovers(c):
     assert d.snap() == before
 
 
+def reader_leftovers(c):
+    """An ordinary user's read-only doctor of the system scope cannot tell a
+    `.tmp-` file of an interrupted write from one root is writing right now
+    (it takes no lock): the message says both and the remedy is root's."""
+    if not c["ROOT"]:
+        print("spam-doctor: SKIP when not root: a read-only doctor of a root-owned system state",
+              flush=True)
+        return
+    d = Doctor(c, "reader")
+    d.install("dralpha")
+    cache = d.state / "cache"
+    cache.mkdir(mode=0o755)
+    leftover = cache / (".tmp-" + "6" * 32)
+    leftover.write_text("partial")
+    leftover.chmod(0o644)
+
+    def drop():
+        os.setgroups([])
+        os.setgid(1000)
+        os.setuid(1000)
+
+    opened = (c["scratch"], d.base)
+    for path in opened:
+        path.chmod(0o755)
+    try:
+        probe = subprocess.run([sys.executable, "-c", f"import os; os.listdir({str(cache)!r})"],
+                               preexec_fn=drop, capture_output=True)
+        if probe.returncode != 0:
+            print("spam-doctor: SKIP: uid 1000 cannot reach the scratch directory", flush=True)
+            return
+        before = d.snap()
+        r = c["invoke"](["doctor", "--system", "--json", "--root", d.state], status=1, add_root=False,
+                        environment=d.env, setup=drop)
+        report = json.loads(r.stdout)
+        assert report["read_only"], report
+        p = one(report, area="cache")
+        assert p["code"] == "interrupted" and "root's running operation" in p["message"], p
+        assert p["remedy"] == "run spam doctor --fix --yes as root" and not p["fixed"], p
+        assert d.snap() == before
+    finally:
+        for path in opened:
+            path.chmod(0o700)
+
+
 def hostile_names(c):
     """A name with a line break in the state never starts a line of doctor's
     human report: a forged verdict, repair or note stays inside its own line."""
@@ -658,6 +702,7 @@ def test(c):
     links(c)
     hostile_pointer_links(c)
     leftovers(c)
+    reader_leftovers(c)
     hostile_names(c)
     repositories(c)
     busy(c)
