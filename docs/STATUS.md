@@ -1740,6 +1740,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| Claude Opus 5.5 | 2026-12-13 | Stage 8 #14f: slopcc variadic functions, structures by value, the rest of the x86-64 SysV ABI, `__int128`, the builtins and the `__asm__` subset (branch `stage8-14f-slopcc-abi`) |
 
 ## Components
 
