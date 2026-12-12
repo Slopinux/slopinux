@@ -258,6 +258,123 @@ class SlopshTests(unittest.TestCase):
         self.assertIn(b"\a", result)
         self.assertIn(b"\r\n<nomatch>\r\n", result)
 
+    # The completion hook (D-137): a fake `spam` that answers `spam completion`
+    # by its first word after `completion` and otherwise prints its arguments.
+    HOOK_HELPER = r"""#!/bin/sh
+w=%s
+[ "$1" = completion ] || { for a; do printf '<%%s>\n' "$a"; done; exit 0; }
+shift
+for a; do printf '%%s\0' "$a"; done > "$w/hook-args"
+mode=$1
+echo $$ > "$w/hook-pid"
+{ [ -t 0 ] || [ -t 1 ] || [ -t 2 ]; } && echo tty > "$w/hook-tty"
+read -r stat < /proc/$$/stat
+set -- $stat
+[ "$5" = $$ ] && echo own > "$w/hook-group"
+case $mode in
+sleep) while :; do :; done ;;
+flood) while :; do printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n'; done ;;
+partial) printf 'install' ;;
+fail) printf 'install\n'; exit 1 ;;
+hostile) exec "$w/cat" "$w/hostile-output" ;;
+remove) printf 'alpha\nalpine\nzeta\n' ;;
+*) printf 'install\ninfo\n' ;;
+esac
+"""
+
+    def hook_terminal(self):
+        helper = self.work / "spam"
+        helper.write_text(self.HOOK_HELPER % self.work)
+        helper.chmod(0o755)
+        return self.editor_terminal()
+
+    def hook_arguments(self):
+        path = self.work / "hook-args"
+        if not path.exists():
+            return None
+        arguments = path.read_bytes().split(b"\0")[:-1]
+        path.unlink()
+        return arguments
+
+    def test_completion_hook_runs_the_command(self):
+        session = self.hook_terminal()
+        self.assertIn(b"\r\n<install>\r\n", session.run(b"spam ins\t"))
+        self.assertEqual(self.hook_arguments(), [b"ins"])
+        # The helper's standard streams are not the terminal and it has its own
+        # process group, so keys typed meanwhile signal only the shell.
+        self.assertFalse((self.work / "hook-tty").exists())
+        self.assertTrue((self.work / "hook-group").exists())
+        # Earlier words, unescaped; candidates the prefix does not start are
+        # dropped; ambiguous ones extend to their common prefix only.
+        result = session.run(b"spam remove --root my\\ dir al\t")
+        self.assertEqual(self.hook_arguments(), [b"remove", b"--root", b"my dir", b"al"])
+        self.assertIn(b"\r\n<remove>\r\n<--root>\r\n<my dir>\r\n<alp>\r\n", result)
+        # An empty word after a space is passed as an empty argument.
+        self.assertIn(b"\r\n<in>\r\n", session.run(b"spam \t"))
+        self.assertEqual(self.hook_arguments(), [b""])
+        # After a pipe the next simple command counts.
+        self.assertIn(b"\r\n<info>\r\n", session.run(b"printf x | spam inf\t"))
+        self.assertEqual(self.hook_arguments(), [b"inf"])
+
+    def test_completion_hook_treats_output_as_hostile(self):
+        # A terminal title escape, a space, 300 bytes, a control byte, an empty
+        # line, a NUL and one valid name.
+        (self.work / "hostile-output").write_bytes(
+            b"\x1b]0;pwned\x07\nhas space\n" + b"0" * 300 + b"\nbad\x01x\n\nnul\x00x\ngood\n")
+        session = self.hook_terminal()
+        result = session.run(b"spam hostile \t")
+        self.assertEqual(self.hook_arguments(), [b"hostile", b""])
+        self.assertIn(b"\r\n<hostile>\r\n<good>\r\n", result)
+        self.assertNotIn(b"pwned", result)
+        self.assertNotIn(b"has space", result)
+        # Output without a final newline or from a failed helper is ignored, and
+        # the usual file completion applies.
+        (self.work / "install-me").touch()
+        for mode in (b"partial", b"fail"):
+            result = session.run(b"spam " + mode + b" ins\t")
+            self.assertEqual(self.hook_arguments(), [mode, b"ins"])
+            self.assertIn(b"\r\n<" + mode + b">\r\n<install-me>\r\n", result)
+
+    def test_completion_hook_is_bounded_in_time_and_size(self):
+        session = self.hook_terminal()
+        # A helper that never ends and one that writes without end are killed
+        # after a second or 64 KiB; then the usual file completion applies.
+        for mode in (b"sleep", b"flood"):
+            target = mode + b"-target"
+            (self.work / target.decode()).touch()
+            started = time.monotonic()
+            session.send(b"spam " + mode + b" " + mode + b"-t\t")
+            session.read_until(target)
+            self.assertLess(time.monotonic() - started, 4, mode)
+            self.assertEqual(self.hook_arguments(), [mode, mode + b"-t"])
+            pid = int((self.work / "hook-pid").read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)                # killed and reaped
+            result = session.run(b"")
+            self.assertIn(b"\r\n<" + mode + b">\r\n<" + target + b">\r\n", result)
+
+    def test_completion_hook_runs_only_for_plain_literal_words(self):
+        (self.work / "install-me").touch()
+        session = self.hook_terminal()
+        # Quotes, expansions, here-documents, redirections, an assignment prefix
+        # and the command word itself: no helper runs.
+        for line in (b"spam 'ins\t'", b"spam \"ins\t\"", b"spam $HOME\t", b"spam `x\t`",
+                     b"spam 'a b' ins\t", b"spam $X ins\t", b"spam x* ins\t",
+                     b"spam <<E ins\t\nE", b"spam >/dev/null ins\t", b"X=1 spam ins\t",
+                     b"spa\t", b"echo spam ins\t"):
+            session.run(line)
+            self.assertIsNone(self.hook_arguments(), line)
+        # A shell function named spam is what the line would run: no helper.
+        session.run(b"spam() { printf '<fn>\\n'; }")
+        self.assertIn(b"\r\n<fn>\r\n", session.run(b"spam ins\t"))
+        self.assertIsNone(self.hook_arguments())
+
+    def test_completion_hook_with_the_real_spam(self):
+        (self.work / "spam").symlink_to(BUILD / "bin" / "spam")
+        session = self.editor_terminal(HOME=str(self.work))
+        self.assertIn(b"\r\nspam 0.1.0\r\n", session.run(b"spam --vers\t"))
+        self.assertIn(b"no repositories configured", session.run(b"spam repo li\t"))
+
     def test_editor_highlights_quotes_operators_and_comments(self):
         session = self.editor_terminal()
         result = session.run(b"printf '<%s>\\n' 'a#b' | cat # comment")
