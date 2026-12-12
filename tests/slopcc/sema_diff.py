@@ -296,8 +296,12 @@ def expression_types(dump):
             # a comma operator's value is no constant expression (6.6p3): type only
             value = m2.group(1) if m2.group(2) is None else None
             rest = rest[:m2.start()]
-        elif rest.endswith(" constant"):
-            rest = rest[:-len(" constant")]
+        else:
+            # an arithmetic constant expression, also one with an error where evaluated
+            m3 = re.search(r" constant( <undefined>| <maybe undefined>| \(comma: [^()]*\))?$",
+                           rest)
+            if m3:
+                rest = rest[:m3.start()]
         if rest.endswith(" lvalue"):
             rest = rest[:-len(" lvalue")]
         out[int(m.group(1))] = (rest, value, bitfield_value(lines, i + 1))
