@@ -506,7 +506,9 @@ agent.*
 - **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
   owner's decisions of D-095: an original static linker and a separate archiver command
   named `sloparc`, items 4, 13 and 23). Every choice below that the owners did not make
-  is listed under "the agent's choices, awaiting the owners".
+  is listed under "the agent's choices, awaiting the owners". Updated in the fix round
+  after the independent review (2026-12-12): items 8, 10, 18, 20, 21 and 22 changed,
+  items 23 to 35 added.
 - **Problem:** sub-item 14h must link the project's C programs without GNU ld and make
   its archives without GNU ar, so that 14i and 14j can build with slopcc's tools only.
   The output must pass the ELF audit (ARCHITECTURE.md §4.1) and behave like the
@@ -560,15 +562,24 @@ agent.*
   8. **Stack:** `PT_GNU_STACK` is always RW; an object whose `.note.GNU-stack` asks for an
      executable stack is refused, one without the note is accepted. Alternatives: refuse
      a missing note too; follow GNU ld (a missing note may mean an executable stack).
+     (A note with other flags is refused too: item 28.)
   9. **An undefined weak reference is an error**, like a strong one (the ELF audit
      allows no undefined symbol). Alternative: resolve it to 0, as the gABI allows for
      executables.
-  10. **Archive rule:** GNU ld's without `--start-group`: a member is linked when its
-      archive's index defines a symbol that is undefined and strongly referenced at that
-      moment; the index is scanned until a pass links nothing; earlier archives are not
-      scanned again; weak references and common symbols pull nothing. Alternatives:
-      rescan every archive until nothing changes (`--start-group` semantics, or lld's
-      order-independent rule), which could link members GNU ld would not.
+  10. **Archive rule:** GNU ld's without `--start-group`, as observed with GNU ld 2.47
+      (changed in the fix round after the review found that GNU ld links a member for a
+      common symbol): a member is linked when its archive's index names a symbol that at
+      that moment is undefined and strongly referenced, or common while the member
+      defines it strongly (in a section or absolute; a weak or common definition in the
+      member does not link it); the index is scanned until a pass links nothing; earlier
+      archives are not scanned again; weak references pull nothing. `slopld-test` runs
+      each observed case against GNU ld (strong in `.data`, absolute, smaller, in a later
+      archive, in a rescan, common, weak, weak then strong). The rescans examine only
+      entries that can link a member (README §12), with the same result as scanning the
+      whole index each pass. Alternatives: rescan every archive until nothing changes
+      (`--start-group` semantics, or lld's order-independent rule), which could link
+      members GNU ld would not; the earlier rule (commons pull nothing), simpler but
+      unlike GNU ld.
   11. **An archive without a symbol index is refused.** Alternative: read every
       member's symbol table instead.
   12. **Options:** exactly `-static` (accepted, no effect), `-Map=FILE`/`-Map FILE`,
@@ -591,26 +602,89 @@ agent.*
       script does by name patterns.
   18. **Limits:** 4096 input files, 256 `--wrap` options, 65,536 objects, 1,000,000
       symbols per object, section alignment 65,536, 64 MiB per input file, addresses
-      below 2 GiB, a 256 MiB arena, 20 errors (README §12 says why each is enough).
-      Alternatives: larger limits; no limits but the arena.
+      below 2 GiB, a 256 MiB arena, 20 errors (README §12 says why each is enough). An
+      archive index costs up to 49 bytes per entry in the arena (16 to read it, up to 33
+      for the bounded rescans), so an index of a few million entries reaches the arena
+      limit. Alternatives: larger limits; no limits but the arena.
   19. **Relocation arithmetic modulo 2^64**, as GNU ld and lld compute it: a 32-bit
       field takes the 64-bit result read as unsigned (`R_X86_64_32`) or signed (the
       others). Alternative: exact (wider than 64-bit) arithmetic, which refuses for
       example `R_X86_64_32S` of an absolute symbol 0xffffffff80000000 with addend 0
       that GNU ld accepts (slopld's first version did this).
-  20. **Diagnostics escape control bytes** (`\xNN`); the link map writes names as they
-      are (as GNU ld does). Alternatives: escape in the map too; refuse names with
-      control bytes.
+  20. **Diagnostics escape control bytes** (`\xNN`), usage messages too since the fix
+      round; the link map writes names as they are (as GNU ld does). A diagnostic longer
+      than 1023 bytes is cut and ends in `... [cut at 1023 of N bytes]` (before the fix
+      round it was cut without a mark). Alternatives: escape in the map too; refuse
+      names with control bytes; a buffer sized to the message (allocated, which the
+      memory-limit diagnostic itself cannot rely on).
   21. **Files:** the output and the map are written only after a link without errors;
       an existing output is unlinked first (so a symlink is replaced, not followed); the
       output is created with mode 0777 less the umask; if the map cannot be written the
-      output is removed. Alternative: GNU ld's (it also unlinks first).
+      output is removed. Writing is not atomic: the file is created under its final name
+      and written in place. A failed write (full disk, file-size limit) is reported and
+      the partial file removed; a failed removal is reported (since the fix round). If
+      the tool is killed while writing, a partial file is left under the final name with
+      the final mode (an executable that may be truncated). Alternatives: GNU ld's (it
+      also unlinks first and writes in place); write to a temporary name in the same
+      directory and rename it over the output, so the final name only ever holds a
+      complete file.
   22. **`sloparc` does only `rcs` on a new archive:** an existing archive is an error
       (the Makefile removes it first); no other operation or modifier; every input must
       be an ELF64 x86-64 relocatable object with a distinct last path component; dates,
       uid and gid 0 and mode 644 (GNU ar's `D` mode). Alternatives: replace members of
       an existing archive as `ar r` does; accept any file as a member; real dates and
       owners (as `ar U`).
+
+  Added in the fix round (the review listed items 23 to 31 and the changes to items 10
+  and 20 as choices the code made without recording them; 32 to 35 are choices of the
+  fix round itself):
+
+  23. **`--wrap=S` given twice is an error.** Alternative: accept it, as GNU ld 2.47 does.
+  24. **sloparc refuses to make an archive without members** ("no input files").
+      Alternative: write `!<arch>\n` alone, as `ar rcsD e.a` does.
+  25. **The output and the map may not be an input or each other** (new behaviour of the
+      fix round): an output or map that names an input, by name or as another name of
+      the same file (`./x.o`, `dir/../x.o`, a hard link, a symbolic link to it), and a map
+      that names the output are refused before anything is written or unlinked. GNU ld
+      refuses an output that is an input. Alternatives: compare names only; no check
+      (before the fix round the input or the output was overwritten).
+  26. **`STT_COMMON` (type 5) and weak common symbols are refused**; only `STT_OBJECT`
+      commons (what GNU `as` writes) are accepted. Alternative: accept `STT_COMMON` and
+      treat a weak common as GNU ld does.
+  27. **An empty `.text` is an error** ("no code"), besides the entry-point rule.
+      Alternative: rely on the entry point only.
+  28. **`.note.GNU-stack` must have no flags at all.** An executable note is refused as
+      "an executable stack is not supported"; since the fix round any other flag is
+      refused naming it ("flags 0x1 are not supported (only none: a non-executable
+      stack)"), no longer as an executable stack. Alternative: accept a note without the
+      executable flag whatever its other flags.
+  29. **A hidden global is written with its definition's `st_other`**, not the most
+      constraining visibility seen; a symbol made local by a hidden reference keeps
+      `STV_DEFAULT`. Alternative: write the most constraining visibility.
+  30. **sloparc refuses symbol bindings other than local, global and weak** (new
+      behaviour of the fix round; before, such symbols were left out of the index).
+      Alternatives: index binding 10 (GNU_UNIQUE) as GNU ar does and leave the others
+      out; index every non-local binding.
+  31. **Names that start with `-` are options**, for slopld's inputs and sloparc's
+      archive and inputs; there is no `--`. `./-x.o` works. Alternative: accept `--` to end
+      the options.
+  32. **A strong definition that replaces a common symbol gives the output symbol its
+      own size and type**, also size 0 and no type; GNU ld 2.47 then keeps the common
+      symbol's size and type (observed: a 1-byte definition without `.size` replacing
+      `.comm foo,4,4`: slopld size 0 NOTYPE, GNU ld size 4 OBJECT; with `.size foo,1`
+      both write 1). GNU ld also warns about the size and alignment change; slopld does
+      not. Alternative: GNU ld's rule.
+  33. **Empty output sections with a symbol get a section header** (since the fix round:
+      `.rodata`, `.text` or `.data` that holds only a symbol, and `.bss` when common
+      symbols exist, even of size 0); an empty `.data` placed past the end of the loaded
+      bytes gets the offset of that end. Alternatives: make such symbols absolute;
+      always write every output section header.
+  34. **The bounded rescans' memory** (item 18): up to 33 bytes per index entry.
+      Alternative: scan the whole index each pass (no memory, but passes × entries
+      work).
+  35. **No warnings**: slopld and sloparc print only errors (GNU ld warns, for example,
+      about a common symbol replaced by a smaller definition). Alternative: warnings
+      on standard error that do not change the exit status.
 - **Why:** the survey bounds the work to what the build needs and makes every refusal a
   deliberate one; each layout and rule choice is the simplest one the ELF audit, the
   kernel's loader and the differential test against GNU ld accept; the arena and the
