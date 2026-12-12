@@ -153,6 +153,7 @@ pub fn plan(target: &Target, name: &str, env: &[&[u8]]) -> Result<Launch> {
                 ),
             )
         })?;
+        store.check_pending()?;
         store.audit()?;
         // The store (and the scope lock it holds) is released here, before exec.
     }

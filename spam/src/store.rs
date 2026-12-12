@@ -389,6 +389,11 @@ impl Store {
     fn recover_pointer(&self) -> Result<()> {
         recover_pointer(&self.home, self.policy()).map(|_| ())
     }
+    /// Fails when the profile's `current.next` is not a pending pointer SPAM
+    /// writes (as `pending` checks it); a valid one changes nothing active.
+    pub fn check_pending(&self) -> Result<()> {
+        pending(&self.home, self.policy()).map(|_| ())
+    }
     pub fn object(&self, digest: &str) -> Result<Fd> {
         database::unhex32(digest)?;
         self.objects.managed_dir(digest, false, self.policy())
