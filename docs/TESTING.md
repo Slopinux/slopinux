@@ -442,7 +442,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   `NAME.c.in`) against exact expected results (diagnostics, or headers, symbols, values
   and the whole map), checks every successful link with the ELF audit, the psABI
   relocation model and a second link, runs the linked programs that only compute and
-  exit next to the same link made by GNU ld, and adds generated malformed objects and
+  exit next to the same link made by GNU ld (a case's result must not depend on an
+  address, since the two layouts differ; without running, GNU ld must also have linked
+  the same archive members and defined the same global symbols; a GNU-linked program
+  that cannot run here, under Rosetta one whose writable segment holds only `.bss`, is
+  a counted `SKIP` naming the case, and only CI compares that run; as root the
+  unreadable-input case is a counted `SKIP` for both tools, 619 checks and 2 skipped
+  instead of 621), and adds generated malformed objects and
   archives (`tests/slopcc/elfwrite.py`), command-line, file and limit cases (among them
   output or map naming an input or each other, a write failing under a file-size limit,
   and a time bound on archive rescans); all on
@@ -451,8 +457,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   with GNU ld and with slopld: both audited, the same archive members, input sections and
   symbols, every byte checked against the relocation model for each output's layout,
   and harmless programs run from both binaries with the same output and status (under
-  Rosetta a GNU-linked binary with a `.bss`-only segment does not start and is reported
-  as not comparable). `sloparc-test` makes the build's archives again with sloparc and
+  Rosetta a GNU-linked binary with a `.bss`-only segment does not start and is a counted
+  `SKIP` line naming the run; only CI compares it). `sloparc-test` makes the build's archives again with sloparc and
   requires the bytes of `ar rcsD`, reads hand-made archives back with `ar t`, `nm -s`,
   GNU ld and slopld, checks determinism and every diagnostic, on `sloparc` and
   `sloparc-ubsan`. `slopld-fuzz` runs `build/bin/slopld-fuzz` (UBSan traps, slopld's and

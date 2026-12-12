@@ -612,6 +612,23 @@ identical, `slophello` not comparable under Rosetta); `slopcc-parse` and `slopcc
 PASS (306 runs of 274 sources); `-fanalyzer` clean on the 15 C files of 14h;
 `decisions-check` PASS. Not run: `make check`, `make analyze`, `repro-check`, `make
 run-tests`; CI runs them.
+CI run 49001093321 on `1334a39e` failed `slopld-test` in one case,
+`archive-common-member-common` (GNU-linked run exit 48, slopld's 0). From the outputs'
+bytes both linkers did the same: neither linked `def.o`, and `foo` is `main.o`'s 4-byte
+common in both. The program exited with the low byte of `foo`'s address, and the
+layouts differ (GNU ld 0x403030, slopld 0x402000), so the case was wrong, not slopld. The
+local run never compared it: Rosetta does not start GNU ld's `.bss`-only layout, and the
+runner printed a line and passed. Now the case exits with `foo`'s distance from a
+`.bss` label (4; GNU ld's bytes give 4 as well). A GNU-linked run that cannot execute is
+a counted `SKIP` naming the case, in `slopld-test` and `slopld-diff`. `slopld-test` also
+compares, without running, the archive members and global symbols of GNU ld's link. A
+mutant that links a member for a common definition fails it even while the run is
+skipped. As root, the unreadable-input case is now a counted `SKIP` on both tools; that
+is the 621/619 difference. Dev container: `slopld-test` PASS (621 checks, 404
+relocations, 3 skipped: the GNU-linked runs of `bss-only`,
+`archive-common-member-common` and `archive-common-weak-definition`, which only CI
+compares); as root, the generated cases give 535 checks and 2 skipped (537 as uid 1000);
+`slopld-diff` PASS (68 links, 25 runs identical, `slophello` a counted SKIP).
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
 Rust gzip/DEFLATE, whole-archive Ed25519 verification, per-file SHA-256 checksums,
