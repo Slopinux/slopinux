@@ -193,6 +193,12 @@ static void scalar_init(struct ictx *c, struct target *t, struct node *e)
     e = assign_conv(c->s, e, t->type, "initializing", e);
     if (is_error(e->ety))
         return;
+    /* a bit-field has the range of its width (6.7.2.1p10), which the conversion to its
+     * declared type did not check (6.3.1.4p1; _Bool has none, 6.3.1.2) */
+    if (t->member != NULL && t->member->bitfield && e->kind == N_CONV &&
+        e->cerr == CE_NONE && int_kind(t->type) != TY_BOOL && is_floating(e->a->ety))
+        e->cerr = (unsigned char)float_range(c->s, e->a, t->member->bwidth,
+                                             is_signed_kind(int_kind(t->type)));
     if (c->is_static && !static_init_ok(c->s, e, t->type))
         return;
     add_elem(c, t, e);

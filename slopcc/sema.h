@@ -188,6 +188,7 @@ struct cint node_value(const struct node *n);
 void set_value(struct node *n, struct cint v);
 int const_int(struct sema *s, struct node *e, const char *what, struct cint *v);
 int is_npc(const struct node *e);
+int float_range(struct sema *s, const struct node *e, unsigned width, int is_signed);
 int is_addr_const(struct sema *s, const struct node *e);
 int static_init_ok(struct sema *s, struct node *e, struct type *to);
 const char *cerr_text(int cerr);
