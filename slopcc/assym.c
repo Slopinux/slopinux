@@ -293,8 +293,9 @@ int as_emit(struct as *as, const void *bytes, size_t len, int is_data)
     }
     if (grow(as, sec, len) < 0)
         return -1;
-    if (len > 0 || !is_data)
-        sec->last_data = (unsigned char)is_data;
+    /* GNU as: a data directive that writes no byte still counts as data for the NOP
+     * padding of a following alignment */
+    sec->last_data = (unsigned char)is_data;
     return 0;
 }
 
@@ -303,13 +304,9 @@ int as_emit_zero(struct as *as, uint64_t count)
     static const unsigned char zeros[256];
     struct as_sec *sec = as_sec(as, as->cur);
 
-    if (sec->type == SHT_NOBITS) {
-        if (grow(as, sec, count) < 0)
-            return -1;
-        if (count > 0)
-            sec->last_data = 1;
-        return 0;
-    }
+    sec->last_data = 1; /* also for no byte, as as_emit */
+    if (sec->type == SHT_NOBITS)
+        return grow(as, sec, count);
     if (count > AS_MAX_SECTION_SIZE) {
         as_error(as, "section %s too large (more than %u bytes in all sections)",
                  sec->name, AS_MAX_SECTION_SIZE);

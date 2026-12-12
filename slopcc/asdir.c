@@ -148,6 +148,8 @@ static int emit_bytes(struct as *as, const struct as_bytes *b)
 {
     size_t i, n;
 
+    if (b->len == 0)
+        return as_emit(as, "", 0, 1); /* data for the padding rule (as_emit) */
     for (i = 0; i < b->chunks.count; i++) {
         const unsigned char *p = as_bytes_piece(b, i, &n);
 
@@ -358,6 +360,8 @@ static int skip(struct as *as, const char *p, int fill_allowed)
         as_error(as, "size %lld too large", (long long)n);
         return -1;
     }
+    if (n == 0)
+        return as_emit(as, "", 0, 1); /* data for the padding rule (as_emit) */
     while (n-- > 0) {
         unsigned char b = (unsigned char)fill;
 
@@ -418,6 +422,8 @@ static int fill(struct as *as, const char *p)
     /* GNU as: the value is 4 bytes; a larger size gets zeros after them */
     for (i = 0; i < 8; i++)
         buf[i] = i < 4 ? (unsigned char)((uint64_t)value >> (8 * i)) : 0u;
+    if (rep == 0)
+        return as_emit(as, buf, 0, 1); /* data for the padding rule (as_emit) */
     while (rep-- > 0) {
         if (as_emit(as, buf, (size_t)size, 1) < 0)
             return -1;
