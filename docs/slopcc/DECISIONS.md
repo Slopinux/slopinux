@@ -270,11 +270,12 @@ decision.*
 ## D-113 — slopcc's semantic analysis: types, conversions, constants and layout (Stage 8 #14c)
 
 *Numbers D-100 to D-112 are allocated to other branches; this entry is D-113 on purpose
-and is not renumbered. The parser's decision is D-111. D-110 to D-139 are reserved for
-the Stage 8 branches managed in this effort (D-110 #13 part 2, D-111 the parser, D-112
-the build sandbox, D-113 this sub-item, D-114 to D-116 SPAM repository commands, the
-TLS library and repository publishing); the next compiler sub-item takes its number
-from the managing agent.*
+and is not renumbered. The parser's decision is D-111. The block D-110 to D-139 was
+reserved for the Stage 8 branches managed in this effort (D-110 #13 part 2, D-111 the
+parser, D-112 the build sandbox, D-113 this sub-item, D-114 to D-116 SPAM repository
+commands, the TLS library and repository publishing) and is no longer (2026-12-12): the
+rest went to other work. The next compiler sub-item, 14d, takes D-140 from the managing
+agent.*
 
 - **Date:** 2026-12-07 · **Status:** agent decision (engineering design inside the
   owner's decisions of D-095: the C subset of Slopinux's sources, the GCC constructs they
@@ -413,6 +414,40 @@ from the managing agent.*
   zero-ness of the simplest floating conditions (a floating constant from its digits)
   now and refuse the rest. 14e, which computes floating values, is to decide all of
   them.
+- **Second review round, after the merge of the final 14b branch (2026-12-12, PR
+  #122):** (1) A static assertion as a `for` statement's declaration (an
+  `N_STATIC_ASSERT` as the `for`'s `a` operand, new in 14b's review round) is checked
+  like every other static assertion: `for (_Static_assert(0, "false"); 0; ) {}` is an
+  error, as are a non-constant, floating or erroneous condition there; it was accepted
+  unchecked. The rest of 6.8.5p3 was already diagnosed and agrees with GCC: `static`,
+  `extern`, `typedef`, `_Thread_local`, a function declaration, a new struct, union or
+  enum tag (`struct S *p`, `struct S;`, `enum E { A } e`) and enumeration constants are
+  errors; `auto`, `register`, a struct without a tag and a tag declared before are
+  accepted (a tag and an enumeration constant are identifiers, 6.2.1p1, so declaring one
+  violates the paragraph; nothing in it or its footnote changes that). (2) A floating
+  constant converted implicitly to an integer type in a required constant expression is
+  range-checked as a cast of one was (6.3.1.4p1, 6.6p4): `static int i = 1e300;`,
+  `static unsigned u = -1.0;` and `{ 1, 1e300 }` for an `int[2]` are errors, as GCC
+  makes them; `_Bool` has no range (6.3.1.2: `static _Bool b = 1e300;` stays valid).
+  The check takes a floating constant under any unary `+` and `-` (also in a cast, so
+  `(int)-1e300` is now an error too), computed exactly from its digits; the boundaries
+  are exact (`-0x1p63` fits `long`, `0x1p63` does not). Such an implicit conversion stays
+  an arithmetic constant, not an integer constant expression (6.6p6 allows a floating
+  constant only as a cast's immediate operand). In an argument, a `return`, an
+  assignment or an automatic initializer no constant expression is required, so nothing
+  is reported (GCC warns only); the conversion is undefined when evaluated (14k).
+  **The agent's choice, awaiting the owners:** a conversion to an integer type of a
+  floating expression other than such a constant (`static int i = 1e300 + 0;`,
+  `(double)1e300`, `1 ? 1e300 : 0`) needs floating evaluation and is accepted unchecked
+  until 14e (GCC rejects these three). Alternatives: (a) refuse every such required
+  conversion as "not supported yet", which also refuses valid ones such as `static int
+  j = 1.5 * 2;`; (b) evaluate the simplest forms now. **Open owners' questions:** the
+  floating-condition choice above (`CE_UNDECIDED`), and whether a generic selection
+  whose result is a null pointer constant is one itself: slopcc takes `_Generic(1, int:
+  0)` as an integer constant expression of value 0, so as a null pointer constant, but
+  not `_Generic(1, int: (void *)0)` (6.3.2.3p3 names only a cast to `void *`; 6.5.1.1p3
+  gives a generic selection the type and value of its result, not the property), so
+  `f == _Generic(1, int: (void *)0)` with a function `f` is refused; GCC accepts it.
 - **Why:** annotating the existing tree is the smallest design and keeps every node's
   location; conversion nodes keep the operand types 14k needs; defined 128-bit arithmetic
   is exact for every integer type including `__int128` and cannot itself misbehave;
