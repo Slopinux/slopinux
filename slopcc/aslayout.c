@@ -334,7 +334,7 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
     if (a.add->kind == SK_LABEL && is_local(a.add)) {
         struct as_sec *ts = as_sec(as, a.add->pos.sec);
 
-        if ((ts->flags & ELF_SHF_MERGE) && v != 0) {
+        if ((ts->flags & SHF_MERGE) && v != 0) {
             /* The relocation names the symbol the input names (which may be set to
              * the label by .set); it is kept in the symbol table, followed by the
              * symbols it is set to, in the order GNU as gives them. */
@@ -367,7 +367,7 @@ static int build(struct as *as, uint32_t s, struct as_sec *sec, unsigned char **
     uint64_t from = 0;
 
     *outp = NULL;
-    if (sec->type == ELF_SHT_NOBITS)
+    if (sec->type == SHT_NOBITS)
         return 0;
     out = as_zalloc(as, (size_t)sec->size + 1u);
     fixed = as_alloc(as, (size_t)sec->fixed + 1u);

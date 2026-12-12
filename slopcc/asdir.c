@@ -270,7 +270,7 @@ static int data(struct as *as, const char *p, int size)
         } else {
             struct as_sec *sec = as_sec(as, as->cur);
 
-            if (sec->type == ELF_SHT_NOBITS) {
+            if (sec->type == SHT_NOBITS) {
                 as_error(as, "symbol value in section %s, which has no contents",
                          sec->name);
                 return -1;
@@ -488,11 +488,11 @@ static int align_to(struct as *as, unsigned p2, int64_t fill, int64_t max)
         return -1;
     it->p2 = (unsigned char)p2;
     it->max = (uint32_t)(max >= (int64_t)1 << p2 ? 0 : max);
-    it->fill_nop = (sec->flags & ELF_SHF_EXECINSTR) && sec->type != ELF_SHT_NOBITS &&
+    it->fill_nop = (sec->flags & SHF_EXECINSTR) && sec->type != SHT_NOBITS &&
                    (fill < 0 || (fill & 0xff) == 0x90);
     it->fill = (unsigned char)(fill < 0 ? 0 : fill);
     it->after_data = sec->last_data;
-    if (sec->type == ELF_SHT_NOBITS && (fill & 0xff) != 0 && fill >= 0) {
+    if (sec->type == SHT_NOBITS && (fill & 0xff) != 0 && fill >= 0) {
         as_error(as, "non-zero fill in section %s, which has no contents", sec->name);
         return -1;
     }
@@ -520,7 +520,7 @@ static int section(struct as *as, const char *p)
     const char *name, *q;
     size_t len;
     uint64_t flags = 0, entsize = 0;
-    uint32_t type = ELF_SHT_PROGBITS;
+    uint32_t type = SHT_PROGBITS;
     struct as_bytes fl;
     size_t i;
 
@@ -540,11 +540,11 @@ static int section(struct as *as, const char *p)
         unsigned char c = ((unsigned char **)as_vec_at(&fl.chunks, 0))[0][i];
 
         switch (c) {
-        case 'a': flags |= ELF_SHF_ALLOC; break;
-        case 'w': flags |= ELF_SHF_WRITE; break;
-        case 'x': flags |= ELF_SHF_EXECINSTR; break;
-        case 'M': flags |= ELF_SHF_MERGE; break;
-        case 'S': flags |= ELF_SHF_STRINGS; break;
+        case 'a': flags |= SHF_ALLOC; break;
+        case 'w': flags |= SHF_WRITE; break;
+        case 'x': flags |= SHF_EXECINSTR; break;
+        case 'M': flags |= SHF_MERGE; break;
+        case 'S': flags |= SHF_STRINGS; break;
         default:
             as_error(as, "section flag '%c' is not supported", c);
             return -1;
@@ -563,11 +563,11 @@ static int section(struct as *as, const char *p)
         for (e = t; as_is_symchar((unsigned char)*e); e++)
             ;
         if (e - t == 8 && memcmp(t, "progbits", 8) == 0)
-            type = ELF_SHT_PROGBITS;
+            type = SHT_PROGBITS;
         else if (e - t == 6 && memcmp(t, "nobits", 6) == 0)
-            type = ELF_SHT_NOBITS;
+            type = SHT_NOBITS;
         else if (e - t == 4 && memcmp(t, "note", 4) == 0)
-            type = ELF_SHT_NOTE;
+            type = SHT_NOTE;
         else {
             as_error(as, "section type %.*s is not supported", (int)(e - q), q);
             return -1;
@@ -584,7 +584,7 @@ static int section(struct as *as, const char *p)
                 as_error(as, "entry size %lld out of range", (long long)es);
                 return -1;
             }
-            if (!(flags & ELF_SHF_MERGE)) {
+            if (!(flags & SHF_MERGE)) {
                 as_error(as, "an entry size needs the M flag (not supported otherwise)");
                 return -1;
             }
@@ -593,11 +593,11 @@ static int section(struct as *as, const char *p)
     }
     if (end_of_args(as, p) < 0)
         return -1;
-    if ((flags & ELF_SHF_MERGE) && entsize == 0) {
+    if ((flags & SHF_MERGE) && entsize == 0) {
         as_error(as, "the M flag needs an entry size");
         return -1;
     }
-    if ((flags & ELF_SHF_STRINGS) && !(flags & ELF_SHF_MERGE)) {
+    if ((flags & SHF_STRINGS) && !(flags & SHF_MERGE)) {
         as_error(as, "the S flag without M is not supported");
         return -1;
     }
@@ -648,11 +648,11 @@ static int type_directive(struct as *as, const char *p)
     for (e = t; as_is_symchar((unsigned char)*e); e++)
         ;
     if (e - t == 8 && memcmp(t, "function", 8) == 0)
-        type = ELF_STT_FUNC;
+        type = STT_FUNC;
     else if (e - t == 6 && memcmp(t, "object", 6) == 0)
-        type = ELF_STT_OBJECT;
+        type = STT_OBJECT;
     else if (e - t == 6 && memcmp(t, "notype", 6) == 0)
-        type = ELF_STT_NOTYPE;
+        type = STT_NOTYPE;
     else {
         as_error(as, "symbol type %.*s is not supported", (int)(e - t), t);
         return -1;
@@ -743,7 +743,7 @@ static int comm(struct as *as, const char *p)
         sym->kind = SK_LABEL;
         sym->line = as->line;
         if (sym->type == 0xff)
-            sym->type = ELF_STT_OBJECT;
+            sym->type = STT_OBJECT;
         if (!sym->has_size) {
             sym->has_size = 1;
             sym->size.c = size;
@@ -815,8 +815,8 @@ static int ident(struct as *as, const char *p)
     if (as_parse_string(as, &p, &b) < 0 || end_of_args(as, p) < 0)
         return -1;
     if (as->comment_sec == 0) {
-        if (as_section(as, ".comment", 8, 1, ELF_SHT_PROGBITS,
-                       ELF_SHF_MERGE | ELF_SHF_STRINGS, 1) < 0)
+        if (as_section(as, ".comment", 8, 1, SHT_PROGBITS,
+                       SHF_MERGE | SHF_STRINGS, 1) < 0)
             return -1;
         as->comment_sec = as->cur + 1u;
         if (as_emit(as, "", 1, 1) < 0)
@@ -851,11 +851,11 @@ int as_directive(struct as *as, const char *name, size_t len, const char *args)
     if (is(name, len, ".local"))
         return symbol_list(as, args, BIND_LOCAL, 0);
     if (is(name, len, ".hidden"))
-        return symbol_list(as, args, BIND_NONE, ELF_STV_HIDDEN);
+        return symbol_list(as, args, BIND_NONE, STV_HIDDEN);
     if (is(name, len, ".protected"))
-        return symbol_list(as, args, BIND_NONE, ELF_STV_PROTECTED);
+        return symbol_list(as, args, BIND_NONE, STV_PROTECTED);
     if (is(name, len, ".internal"))
-        return symbol_list(as, args, BIND_NONE, ELF_STV_INTERNAL);
+        return symbol_list(as, args, BIND_NONE, STV_INTERNAL);
     if (is(name, len, ".type"))
         return type_directive(as, args);
     if (is(name, len, ".size"))

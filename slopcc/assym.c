@@ -136,16 +136,16 @@ static int name_prefix(const char *name, size_t len, const char *base)
  * the survey met (README §10); 0 if the name has no default. */
 static int default_attrs(const char *name, size_t len, uint32_t *type, uint64_t *flags)
 {
-    *type = ELF_SHT_PROGBITS;
+    *type = SHT_PROGBITS;
     if (name_prefix(name, len, ".text"))
-        *flags = ELF_SHF_ALLOC | ELF_SHF_EXECINSTR;
+        *flags = SHF_ALLOC | SHF_EXECINSTR;
     else if (name_prefix(name, len, ".data"))
-        *flags = ELF_SHF_ALLOC | ELF_SHF_WRITE;
+        *flags = SHF_ALLOC | SHF_WRITE;
     else if (name_prefix(name, len, ".rodata"))
-        *flags = ELF_SHF_ALLOC;
+        *flags = SHF_ALLOC;
     else if (name_prefix(name, len, ".bss")) {
-        *type = ELF_SHT_NOBITS;
-        *flags = ELF_SHF_ALLOC | ELF_SHF_WRITE;
+        *type = SHT_NOBITS;
+        *flags = SHF_ALLOC | SHF_WRITE;
     } else if (name_is(name, len, ".note.GNU-stack"))
         *flags = 0;
     else
@@ -182,7 +182,7 @@ static int new_section(struct as *as, const char *name, size_t len, uint32_t typ
         return -1;
     sec->sym->is_section = 1;
     sec->sym->kind = SK_LABEL;
-    sec->sym->type = ELF_STT_SECTION;
+    sec->sym->type = STT_SECTION;
     sec->sym->secidx = (uint32_t)as->secs.count;
     sec->sym->pos.sec = (uint32_t)as->secs.count;
     slot = as_vec_push(as, &as->secs);
@@ -263,7 +263,7 @@ int as_emit(struct as *as, const void *bytes, size_t len, int is_data)
 {
     struct as_sec *sec = as_sec(as, as->cur);
 
-    if (sec->type == ELF_SHT_NOBITS) {
+    if (sec->type == SHT_NOBITS) {
         size_t i;
 
         if (!is_data && len > 0) {
@@ -292,7 +292,7 @@ int as_emit_zero(struct as *as, uint64_t count)
     static const unsigned char zeros[256];
     struct as_sec *sec = as_sec(as, as->cur);
 
-    if (sec->type == ELF_SHT_NOBITS) {
+    if (sec->type == SHT_NOBITS) {
         if (grow(as, sec, count) < 0)
             return -1;
         if (count > 0)

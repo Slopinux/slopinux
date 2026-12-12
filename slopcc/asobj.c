@@ -122,24 +122,6 @@ static void st_write(const struct strtab *t, unsigned char *out)
     }
 }
 
-static void wr16(unsigned char *p, uint32_t v)
-{
-    p[0] = (unsigned char)v;
-    p[1] = (unsigned char)(v >> 8);
-}
-
-static void wr32(unsigned char *p, uint32_t v)
-{
-    wr16(p, v & 0xffffu);
-    wr16(p + 2, v >> 16);
-}
-
-static void wr64(unsigned char *p, uint64_t v)
-{
-    wr32(p, (uint32_t)v);
-    wr32(p + 4, (uint32_t)(v >> 32));
-}
-
 struct esym {
     struct as_sym *sym; /* NULL: the FILE symbol */
     uint32_t name;
@@ -156,7 +138,7 @@ static int sym_value(struct as *as, struct as_sym *s, struct esym *e)
         if (as_resolve_sym(as, s, &r, s->line) < 0)
             return -1;
         if (r.add == NULL) {
-            e->shndx = ELF_SHN_ABS;
+            e->shndx = SHN_ABS;
             e->value = (uint64_t)r.c;
             return 0;
         }
@@ -175,16 +157,16 @@ static int sym_value(struct as *as, struct as_sym *s, struct esym *e)
         e->value = as_pos_addr(as, &s->pos);
         break;
     case SK_ABS:
-        e->shndx = ELF_SHN_ABS;
+        e->shndx = SHN_ABS;
         e->value = (uint64_t)s->absval;
         break;
     case SK_COMMON:
-        e->shndx = ELF_SHN_COMMON;
+        e->shndx = SHN_COMMON;
         e->value = s->calign;
         e->size = s->csize;
         break;
     default:
-        e->shndx = ELF_SHN_UNDEF;
+        e->shndx = SHN_UNDEF;
         e->value = 0;
         break;
     }
@@ -236,8 +218,8 @@ static int symbols(struct as *as, struct esym **out, size_t *count, size_t *nloc
     k = 1; /* null symbol */
     if (as->file_name != NULL) {
         es[k].sym = NULL;
-        es[k].info = (unsigned char)(ELF_STB_LOCAL << 4 | ELF_STT_FILE);
-        es[k].shndx = ELF_SHN_ABS;
+        es[k].info = (unsigned char)(STB_LOCAL << 4 | STT_FILE);
+        es[k].shndx = SHN_ABS;
         k++;
     }
     /* kept temporary labels, in the order they were kept */
@@ -265,7 +247,7 @@ static int symbols(struct as *as, struct esym **out, size_t *count, size_t *nloc
                 if (!s->kept || pass != 0)
                     continue;
                 es[k].sym = s;
-                es[k].info = (unsigned char)(ELF_STB_LOCAL << 4 | ELF_STT_SECTION);
+                es[k].info = (unsigned char)(STB_LOCAL << 4 | STT_SECTION);
                 es[k].shndx = (uint16_t)as_sec(as, s->secidx)->index;
                 s->elf_index = (uint32_t)k;
                 k++;
@@ -290,10 +272,10 @@ static int symbols(struct as *as, struct esym **out, size_t *count, size_t *nloc
                             s->name);
                 return -1;
             }
-            bind = s->bind == BIND_WEAK ? ELF_STB_WEAK : global ? ELF_STB_GLOBAL : ELF_STB_LOCAL;
+            bind = s->bind == BIND_WEAK ? STB_WEAK : global ? STB_GLOBAL : STB_LOCAL;
             type = attr_source(s, 0)->type;
             if (type == 0xff)
-                type = s->kind == SK_COMMON ? ELF_STT_OBJECT : ELF_STT_NOTYPE;
+                type = s->kind == SK_COMMON ? STT_OBJECT : STT_NOTYPE;
             es[k].sym = s;
             es[k].info = (unsigned char)(bind << 4 | type);
             es[k].other = s->vis;
@@ -328,7 +310,7 @@ static void place(struct shdr *sh, size_t idx, size_t nsh, uint64_t *off)
         return;
     *off = (*off + a - 1u) & ~(a - 1u);
     sh[idx].offset = *off;
-    if (sh[idx].type != ELF_SHT_NOBITS)
+    if (sh[idx].type != SHT_NOBITS)
         *off += sh[idx].size;
 }
 
@@ -378,16 +360,16 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
     if (sh == NULL || relnames == NULL || note == NULL)
         return -1;
     /* the GNU property note */
-    wr32(note, 4);
-    wr32(note + 4, 32);
-    wr32(note + 8, ELF_NT_GNU_PROPERTY_TYPE_0);
+    elf_wr32(note, 4);
+    elf_wr32(note + 4, 32);
+    elf_wr32(note + 8, NT_GNU_PROPERTY_TYPE_0);
     memcpy(note + 12, "GNU", 4);
-    wr32(note + 16, GNU_PROPERTY_X86_ISA_1_USED);
-    wr32(note + 20, 4);
-    wr32(note + 24, as->insn_count ? GNU_PROPERTY_X86_ISA_1_BASELINE : 0);
-    wr32(note + 32, GNU_PROPERTY_X86_FEATURE_2_USED);
-    wr32(note + 36, 4);
-    wr32(note + 40, GNU_PROPERTY_X86_FEATURE_2_X86 |
+    elf_wr32(note + 16, GNU_PROPERTY_X86_ISA_1_USED);
+    elf_wr32(note + 20, 4);
+    elf_wr32(note + 24, as->insn_count ? GNU_PROPERTY_X86_ISA_1_BASELINE : 0);
+    elf_wr32(note + 32, GNU_PROPERTY_X86_FEATURE_2_USED);
+    elf_wr32(note + 36, 4);
+    elf_wr32(note + 40, GNU_PROPERTY_X86_FEATURE_2_X86 |
                     (as->used_x87 ? GNU_PROPERTY_X86_FEATURE_2_X87 : 0) |
                     (as->used_xmm ? GNU_PROPERTY_X86_FEATURE_2_XMM : 0));
     /* section name strings: .symtab .strtab .shstrtab first, as GNU as */
@@ -417,8 +399,8 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
             memcpy(relnames[i], ".rela", 5);
             memcpy(relnames[i] + 5, sec->name, nl + 1u);
             r->sname = relnames[i];
-            r->type = ELF_SHT_RELA;
-            r->flags = ELF_SHF_INFO_LINK;
+            r->type = SHT_RELA;
+            r->flags = SHF_INFO_LINK;
             r->size = (uint64_t)sec->relocs.count * ELF_RELA_SIZE;
             r->link = symtab_idx;
             r->info = sec->index;
@@ -429,25 +411,25 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
         }
     }
     sh[note_idx].sname = ".note.gnu.property";
-    sh[note_idx].type = ELF_SHT_NOTE;
-    sh[note_idx].flags = ELF_SHF_ALLOC;
+    sh[note_idx].type = SHT_NOTE;
+    sh[note_idx].flags = SHF_ALLOC;
     sh[note_idx].size = 48;
     sh[note_idx].align = 8;
     sh[note_idx].data = note;
     if (st_add(as, &shstr, ".note.gnu.property") < 0)
         return -1;
     sh[symtab_idx].sname = ".symtab";
-    sh[symtab_idx].type = ELF_SHT_SYMTAB;
+    sh[symtab_idx].type = SHT_SYMTAB;
     sh[symtab_idx].size = (uint64_t)nsym * ELF_SYM_SIZE;
     sh[symtab_idx].link = strtab_idx;
     sh[symtab_idx].info = (uint32_t)nlocal;
     sh[symtab_idx].align = 8;
     sh[symtab_idx].entsize = ELF_SYM_SIZE;
     sh[strtab_idx].sname = ".strtab";
-    sh[strtab_idx].type = ELF_SHT_STRTAB;
+    sh[strtab_idx].type = SHT_STRTAB;
     sh[strtab_idx].align = 1;
     sh[shstrtab_idx].sname = ".shstrtab";
-    sh[shstrtab_idx].type = ELF_SHT_STRTAB;
+    sh[shstrtab_idx].type = SHT_STRTAB;
     sh[shstrtab_idx].align = 1;
     /* symbol names */
     for (i = 1; i < nsym; i++) {
@@ -479,7 +461,7 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
     /* layout */
     off = ELF_EHDR_SIZE;
     for (ish = 1; ish < nsh; ish++) {
-        if (sh[ish].type == ELF_SHT_RELA || ish == symtab_idx || ish == strtab_idx ||
+        if (sh[ish].type == SHT_RELA || ish == symtab_idx || ish == strtab_idx ||
             ish == shstrtab_idx)
             continue;
         place(sh, ish, nsh, &off);
@@ -487,7 +469,7 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
     place(sh, symtab_idx, nsh, &off);
     place(sh, strtab_idx, nsh, &off);
     for (ish = 1; ish < nsh; ish++) {
-        if (sh[ish].type == ELF_SHT_RELA)
+        if (sh[ish].type == SHT_RELA)
             place(sh, ish, nsh, &off);
     }
     place(sh, shstrtab_idx, nsh, &off);
@@ -506,12 +488,12 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
     for (i = 0; i < nsym; i++) {
         unsigned char *p = symdata + i * ELF_SYM_SIZE;
 
-        wr32(p, es[i].name);
-        p[4] = es[i].info;
-        p[5] = es[i].other;
-        wr16(p + 6, es[i].shndx);
-        wr64(p + 8, es[i].value);
-        wr64(p + 16, es[i].size);
+        elf_wr32(p + ST_NAME, es[i].name);
+        p[ST_INFO] = es[i].info;
+        p[ST_OTHER] = es[i].other;
+        elf_wr16(p + ST_SHNDX, es[i].shndx);
+        elf_wr64(p + ST_VALUE, es[i].value);
+        elf_wr64(p + ST_SIZE, es[i].size);
     }
     sh[symtab_idx].data = symdata;
     sh[strtab_idx].data = strdata;
@@ -530,39 +512,42 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
         for (r = 0; r < sec->relocs.count; r++) {
             struct as_reloc *rel = as_vec_at(&sec->relocs, r);
 
-            wr64(rd + r * ELF_RELA_SIZE, rel->offset);
-            wr64(rd + r * ELF_RELA_SIZE + 8, (uint64_t)rel->sym->elf_index << 32 | rel->type);
-            wr64(rd + r * ELF_RELA_SIZE + 16, (uint64_t)rel->addend);
+            unsigned char *q = rd + r * ELF_RELA_SIZE;
+
+            elf_wr64(q + RA_OFFSET, rel->offset);
+            elf_wr64(q + RA_INFO, (uint64_t)rel->sym->elf_index << 32 | rel->type);
+            elf_wr64(q + RA_ADDEND, (uint64_t)rel->addend);
         }
         sh[sec->relindex].data = rd;
     }
     /* ELF header */
     memcpy(out, "\177ELF", 4);
-    out[4] = 2; /* ELFCLASS64 */
-    out[5] = 1; /* ELFDATA2LSB */
-    out[6] = 1; /* EV_CURRENT */
-    wr16(out + 16, ELF_ET_REL);
-    wr16(out + 18, ELF_EM_X86_64);
-    wr32(out + 20, 1);
-    wr64(out + 40, off);
-    wr16(out + 52, ELF_EHDR_SIZE);
-    wr16(out + 58, ELF_SHDR_SIZE);
-    wr16(out + 60, (uint32_t)nsh);
-    wr16(out + 62, shstrtab_idx);
+    out[ELF_EI_CLASS] = ELFCLASS64;
+    out[ELF_EI_DATA] = ELFDATA2LSB;
+    out[ELF_EI_VERSION] = EV_CURRENT;
+    out[ELF_EI_OSABI] = ELFOSABI_NONE;
+    elf_wr16(out + EH_TYPE, ET_REL);
+    elf_wr16(out + EH_MACHINE, EM_X86_64);
+    elf_wr32(out + EH_VERSION, EV_CURRENT);
+    elf_wr64(out + EH_SHOFF, off);
+    elf_wr16(out + EH_EHSIZE, ELF_EHDR_SIZE);
+    elf_wr16(out + EH_SHENTSIZE, ELF_SHDR_SIZE);
+    elf_wr16(out + EH_SHNUM, (uint16_t)nsh);
+    elf_wr16(out + EH_SHSTRNDX, (uint16_t)shstrtab_idx);
     for (ish = 1; ish < nsh; ish++) {
         unsigned char *p = out + off + ish * ELF_SHDR_SIZE;
 
-        if (sh[ish].type != ELF_SHT_NOBITS && sh[ish].size && sh[ish].data != NULL)
+        if (sh[ish].type != SHT_NOBITS && sh[ish].size && sh[ish].data != NULL)
             memcpy(out + sh[ish].offset, sh[ish].data, (size_t)sh[ish].size);
-        wr32(p, sh[ish].name);
-        wr32(p + 4, sh[ish].type);
-        wr64(p + 8, sh[ish].flags);
-        wr64(p + 24, sh[ish].offset);
-        wr64(p + 32, sh[ish].size);
-        wr32(p + 40, sh[ish].link);
-        wr32(p + 44, sh[ish].info);
-        wr64(p + 48, sh[ish].align);
-        wr64(p + 56, sh[ish].entsize);
+        elf_wr32(p + SH_NAME, sh[ish].name);
+        elf_wr32(p + SH_TYPE, sh[ish].type);
+        elf_wr64(p + SH_FLAGS, sh[ish].flags);
+        elf_wr64(p + SH_OFFSET, sh[ish].offset);
+        elf_wr64(p + SH_SIZE, sh[ish].size);
+        elf_wr32(p + SH_LINK, sh[ish].link);
+        elf_wr32(p + SH_INFO, sh[ish].info);
+        elf_wr64(p + SH_ADDRALIGN, sh[ish].align);
+        elf_wr64(p + SH_ENTSIZE, sh[ish].entsize);
     }
     *outp = out;
     return 0;
