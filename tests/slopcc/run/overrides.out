@@ -9,3 +9,32 @@ u.k=0
 m2.in.y=9
 m2.in.x,z kept by the documented rule=1
 compound literal=5
+static
+nest=1700
+row: 01 00 00 00 00 00 00 00 08 00 00 00 06 00 00 00
+sw.t=2
+str1: 61 62 00 00 00 00
+str1.n=0
+str2: 61 51 63 64 65 00
+str2.n=3
+bits=10300
+bitsin=200
+elide=1250
+elide2=1290
+arr=4531
+automatic
+nest=1700
+row: 01 00 00 00 00 00 00 00 08 00 00 00 06 00 00 00
+sw.t=2
+str1: 61 62 00 00 00 00
+str1.n=0
+str2: 61 51 63 64 65 00
+str2.n=3
+bits=10300
+bitsin=200
+elide=1250
+elide2=1290
+arr=4531
+side=207
+snest=2040
+calls (overridden initializers are not evaluated)=20
