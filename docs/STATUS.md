@@ -1492,7 +1492,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim (display phases T, G0/G1a, G2a and G3 finished 2026-12-10) |
+| Claude Opus 5.5 | 2026-12-12 | Stage 8 #14g: the assembler `slopas` (branch `stage8-14g-slopas`, D-142) |
 
 ## Components
 
