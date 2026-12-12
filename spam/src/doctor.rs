@@ -351,11 +351,17 @@ fn links(r: &mut Report, s: &Store, apply: bool, hook: Hook) -> Result<()> {
 /// Repository availability (stored state only), then the repository and cache
 /// directories as `spam check` checks them.
 fn repositories(r: &mut Report, target: &Target, apply: bool, hook: Hook) -> Result<()> {
+    // The messages of damaged repository states: the check of repositories/
+    // fails on the first of them with the same error, reported once here.
+    let mut states = Vec::new();
     match repo_cli::health(target) {
         Ok(list) => {
             for h in list {
                 if let Some((code, message)) = h.problem {
                     let damaged = code == crate::repo_config::code(crate::repo_metadata::Error::State);
+                    if damaged {
+                        states.push(message.clone());
+                    }
                     r.findings.push(Finding {
                         area: "repository",
                         name: h.name.clone(),
@@ -379,28 +385,28 @@ fn repositories(r: &mut Report, target: &Target, apply: bool, hook: Hook) -> Res
         Err(e) => r.error("repositories", "", &e),
     }
     let shown = target.shown_state();
-    leftovers(r, "repositories", &shown, apply, |repair| {
+    leftovers(r, "repositories", &shown, &states, apply, |repair| {
         repo_cli::check_repositories(target, repair, hook)
     })?;
-    leftovers(r, "cache", &shown, apply, |repair| repo_cli::check_cache(target, repair, hook))
+    leftovers(r, "cache", &shown, &[], apply, |repair| repo_cli::check_cache(target, repair, hook))
 }
 
 /// One directory's check result: its first problem, or the `.tmp-` files of
 /// interrupted writes found, which `apply` removes with a second, repairing pass
-/// (only when the whole directory passed the first).
+/// (only when the whole directory passed the first). An error that is one of
+/// `reported` (a damaged repository state) is not reported again.
 fn leftovers(
     r: &mut Report,
     area: &'static str,
     state: &str,
+    reported: &[String],
     apply: bool,
     check: impl Fn(bool) -> Result<Vec<String>>,
 ) -> Result<()> {
     let found = match check(false) {
         Ok(found) => found,
         Err(e) => {
-            // A damaged state is already reported once by the availability check.
-            let message = cli::message(&e);
-            if !r.findings.iter().any(|f| f.message.ends_with(&message)) {
+            if !reported.contains(&cli::message(&e)) {
                 r.error(area, "", &e);
             }
             return Ok(());
