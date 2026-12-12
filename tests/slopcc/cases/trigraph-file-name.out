@@ -1,0 +1,22 @@
+#line 10 "a?\077="
+const char *f0 = "a?\077=";
+#line 20 "b?\077("
+const char *f1 = "b?\077(";
+#line 30 "c?\077/"
+const char *f2 = "c?\077/";
+#line 40 "d?\077)"
+const char *f3 = "d?\077)";
+#line 50 "e?\077'"
+const char *f4 = "e?\077'";
+#line 60 "f?\077<"
+const char *f5 = "f?\077<";
+#line 70 "g?\077!"
+const char *f6 = "g?\077!";
+#line 80 "h?\077>"
+const char *f7 = "h?\077>";
+#line 90 "i?\077-"
+const char *f8 = "i?\077-";
+#line 100 "j??\077=x"
+const char *f9 = "j??\077=x";
+#line 110 "k?=??"
+const char *f10 = "k?=??";
