@@ -427,16 +427,9 @@ void lower_local_decl(struct cg *g, struct decl *d)
         return;
     }
     if (d->duration == SD_STATIC) {
-        struct ir_sym *s = ir_gen_sym(g, "s", 0);
-        struct ir_data *data;
-
-        if (s == NULL)
-            return;
-        d->cg = s;
-        d->cg_gen = g->gen;
-        data = data_object(g, d, s, t, 0, 1);
-        if (data != NULL)
-            cg_pending(g, data);
+        /* __func__ (C17 6.4.2.2) is written only if it is used (cg_decl_sym) */
+        if (!d->implicit)
+            (void)cg_block_static(g, d);
         return;
     }
     align = cg_object_align(d, t);

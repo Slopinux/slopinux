@@ -86,8 +86,26 @@ uint64_t cg_object_align(const struct decl *d, const struct type *t)
     return a;
 }
 
+/* A block-scope static object of the function being lowered: a `.Ls` symbol, and its
+ * data, written after the function. */
+struct ir_sym *cg_block_static(struct cg *g, struct decl *d)
+{
+    struct ir_sym *s = ir_gen_sym(g, "s", 0);
+    struct ir_data *data;
+
+    if (s == NULL)
+        return NULL;
+    d->cg = s;
+    d->cg_gen = g->gen;
+    data = data_object(g, d, s, d->type, 0, 1);
+    if (data != NULL)
+        cg_pending(g, data);
+    return s;
+}
+
 /* The symbol of an object or function with linkage (one per entity, named as in C),
- * or of a block-scope static object (set where it is declared). */
+ * or of a block-scope static object (set where it is declared; __func__ where it is
+ * first used, so that a function that does not use it has no such object). */
 struct ir_sym *cg_decl_sym(struct cg *g, struct decl *d)
 {
     if (d->kind == D_FUNC || d->linkage != L_NONE) {
@@ -99,6 +117,8 @@ struct ir_sym *cg_decl_sym(struct cg *g, struct decl *d)
     }
     if (d->cg_gen == g->gen && d->cg != NULL)
         return d->cg;
+    if (d->implicit && g->fn != NULL)
+        return cg_block_static(g, d);
     cg_error(g, d->file, d->line, "internal error: static object '%s' used before its "
              "declaration", d->name != NULL ? d->name->name : "?");
     return NULL;

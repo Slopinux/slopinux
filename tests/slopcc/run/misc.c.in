@@ -58,7 +58,9 @@ static int next_id(void)
 
 static void show_func(void)
 {
-    put_s(__func__);
+    static const char *const self = __func__;   /* an address constant of __func__ */
+
+    put_s(self);
     put_s(" ");
     p_i("sizeof __func__", sizeof __func__);
 }
