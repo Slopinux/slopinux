@@ -38,6 +38,16 @@ pub(crate) struct Candidate {
     /// when the install commits.
     pub(crate) cache: bool,
 }
+/// One optional dependency shown at install (owners' answer 15, D-134).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recommendation {
+    /// The package that names it, as `name@version`.
+    pub package: String,
+    /// The optional requirement in its normal form (`name@CONSTRAINT`).
+    pub requirement: String,
+    /// Whether a package of the planned state satisfies it already.
+    pub installed: bool,
+}
 pub struct Prepared {
     /// The opened profile; None when it is missing or has no generation yet.
     /// Nothing is created while planning: a refusal (including a foreign
@@ -51,6 +61,10 @@ pub struct Prepared {
     /// generation yet (`store::open_scope`); `commit` hands them to the store.
     pub(crate) scope_root: Option<Fd>,
     pub(crate) lock: Option<Fd>,
+    /// The identity (`name@version`) of the requested package, whose optional
+    /// dependencies are shown as recommendations even when it was already
+    /// installed (owners' answer 15, D-134).
+    pub(crate) requested: Option<String>,
 }
 pub(crate) fn installable(p: &package::VerifiedPackage, policy: Policy) -> Result<()> {
     let meta =
@@ -301,7 +315,39 @@ impl Prepared {
             selected,
             scope_root,
             lock,
+            requested: Some(root_identity),
         })
+    }
+    /// Optional dependencies shown as recommendations (owners' answer 15,
+    /// D-134): for the requested package (also when it was installed already)
+    /// and every record this plan adds or replaces, unless its optional
+    /// dependencies are selected (`--with-optional`), each optional
+    /// requirement, and whether a package of the planned state satisfies it.
+    /// Computed from signed metadata only; nothing is installed for them.
+    pub fn recommendations(&self) -> Vec<Recommendation> {
+        let old = self.store.as_ref().map(|s| &s.db.packages);
+        let planned: Vec<&Candidate> = self
+            .selected
+            .iter()
+            .map(|&i| &self.candidates[i])
+            .filter(|c| self.db.packages.iter().any(|r| r.identity() == c.record.identity()))
+            .collect();
+        let mut out = Vec::new();
+        for c in &planned {
+            let identity = c.record.identity();
+            let changed = old.is_none_or(|old| !old.contains(&c.record));
+            if c.record.with_optional || !(changed || self.requested.as_deref() == Some(identity.as_str())) {
+                continue;
+            }
+            for req in &c.metadata.optional {
+                out.push(Recommendation {
+                    package: identity.clone(),
+                    requirement: req.text(),
+                    installed: planned.iter().any(|p| p.metadata.satisfies(req)),
+                });
+            }
+        }
+        out
     }
     pub fn changed(&self) -> bool {
         self.store.as_ref().is_none_or(|s| {

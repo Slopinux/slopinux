@@ -479,6 +479,33 @@ fn with_field(mut value: Json, key: &str, field: Json) -> Json {
     }
     value
 }
+/// Optional dependencies of an install or upgrade as recommendations (owners'
+/// answer 15, D-134): JSON `recommendations` (`package`, `requirement`,
+/// `installed`), one human line each. Nothing is installed for them.
+fn with_recommendations(value: Json, mut human: String, list: &[crate::install::Recommendation]) -> (Json, String) {
+    let rows = list
+        .iter()
+        .map(|r| {
+            database::object(&[
+                ("package", text(&r.package)),
+                ("requirement", text(&r.requirement)),
+                ("installed", Json::Bool(r.installed)),
+            ])
+        })
+        .collect();
+    for r in list {
+        let name = r.package.split('@').next().unwrap_or("");
+        human.push_str(&if r.installed {
+            format!("\nrecommended by {}: {} (installed)", r.package, r.requirement)
+        } else {
+            format!(
+                "\nrecommended by {}: {} (not installed; spam install {} --with-optional installs it)",
+                r.package, r.requirement, name
+            )
+        });
+    }
+    (with_field(value, "recommendations", Json::Array(rows)), human)
+}
 /// `spam upgrade [NAME]` (D-134): the plan (record changes, `~/.local/bin`
 /// changes and the replaced versions kept) is shown before anything is staged;
 /// then one generation switch.
@@ -492,8 +519,8 @@ fn upgrade(o: &Options, target: &Target, hook: Hook) -> Result<()> {
         hook,
     };
     let mut up = crate::upgrade::plan(target, name, o.dry, downloads)?;
-    let (db, changed, mut plan) = match up.prepared.as_mut() {
-        None => (Database::empty(), false, Vec::new()),
+    let (db, changed, mut plan, recommended) = match up.prepared.as_mut() {
+        None => (Database::empty(), false, Vec::new(), Vec::new()),
         Some(planned) => {
             let changed = planned.changed();
             let old = planned.store.as_ref().map(|s| s.db.clone()).unwrap_or_else(Database::empty);
@@ -505,7 +532,7 @@ fn upgrade(o: &Options, target: &Target, hook: Hook) -> Result<()> {
                 Json::Array(list) => list,
                 other => alloc::vec![other],
             };
-            (planned.db.clone(), changed, plan)
+            (planned.db.clone(), changed, plan, planned.recommendations())
         }
     };
     for k in &up.kept {
@@ -583,6 +610,7 @@ fn upgrade(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     );
     let value = with_field(value, "held", Json::Array(held.iter().map(|r| crate::upgrade::row_json(r)).collect()));
     let value = with_field(value, "repositories", core::mem::replace(&mut up.repositories.0, Json::Null));
+    let (value, human) = with_recommendations(value, human, &recommended);
     output(o, value, &human)
 }
 /// `spam profile list|create|remove`.
@@ -747,10 +775,13 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
         };
         let plan = full_plan(&old, &planned.db, links.as_ref());
         show_plan(o, &plan)?;
+        let recommended = planned.recommendations();
         if !o.dry && changed {
             planned.commit(hook)?;
         }
-        return transaction_output(o, &planned.db, &target, changed, plan);
+        let (value, human) = transaction_answer(o, &planned.db, &target, changed, plan);
+        let (value, human) = with_recommendations(value, human, &recommended);
+        return output(o, value, &human);
     }
     if o.command == "upgrade" {
         return upgrade(o, &target, hook);

@@ -543,6 +543,7 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
         selected,
         scope_root,
         lock,
+        requested: None,
     };
     Ok(Upgrade {
         prepared: Some(prepared),
