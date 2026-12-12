@@ -359,6 +359,10 @@ impl<'a> Parser<'a> {
     fn document(&mut self, mut located: Option<&mut Located>) -> Result<Table, Error> {
         let mut root = TableNode::new(Kind::Explicit);
         let mut current: Vec<String> = Vec::new();
+        // The line of the last recorded statement, counted onwards from there
+        // (statements only move forward; rescanning from the start for each one
+        // made a file of thousands of statements quadratic).
+        let mut counted = (0usize, 1u32);
         loop {
             self.skip_spaces();
             match self.peek() {
@@ -374,7 +378,7 @@ impl<'a> Parser<'a> {
                     let at = self.pos;
                     current = self.header(&mut root)?;
                     if let Some(list) = located.as_deref_mut() {
-                        list.push((current.clone(), self.line_at(at)));
+                        list.push((current.clone(), self.line_from(&mut counted, at)));
                     }
                     self.end_of_line()?;
                 }
@@ -384,7 +388,7 @@ impl<'a> Parser<'a> {
                     if let Some(list) = located.as_deref_mut() {
                         let mut path = current.clone();
                         path.extend(key.iter().cloned());
-                        list.push((path, self.line_at(at)));
+                        list.push((path, self.line_from(&mut counted, at)));
                     }
                     let table = descend(&mut root, &current).map_err(|k| self.error_at(at, k))?;
                     insert_dotted(table, key, value).map_err(|k| self.error_at(at, k))?;
@@ -395,9 +399,19 @@ impl<'a> Parser<'a> {
         Ok(root.into_table())
     }
 
-    /// The line (from 1) of the byte position `at`.
-    fn line_at(&self, at: usize) -> u32 {
-        self.error_at(at, ErrorKind::UnexpectedEnd).line
+    /// The line (from 1) of the byte position `at`, given `counted`: an earlier
+    /// position and its line, which becomes `at` and its line.
+    fn line_from(&self, counted: &mut (usize, u32), at: usize) -> u32 {
+        let (from, line) = *counted;
+        let line = match self.text.get(from..at) {
+            Some(between) => {
+                let breaks = between.bytes().filter(|b| *b == b'\n').count();
+                line.saturating_add(u32::try_from(breaks).unwrap_or(u32::MAX))
+            }
+            None => self.error_at(at, ErrorKind::UnexpectedEnd).line,
+        };
+        *counted = (at, line);
+        line
     }
 
     fn error_at(&self, at: usize, kind: ErrorKind) -> Error {

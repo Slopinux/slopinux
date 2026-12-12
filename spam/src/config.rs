@@ -148,40 +148,112 @@ pub fn parse(text: &[u8]) -> core::result::Result<Values, Problem> {
         message: format!("{}", e.kind),
     })?;
     let mut values: Values = [None; 3];
-    let mut problems: Vec<Problem> = Vec::new();
-    let mut refuse = |path: &[&str], message: String| {
-        problems.push(Problem { line: line_of(&located, path), column: 0, message });
-    };
+    let mut found: Vec<Found> = Vec::new();
     for (key, value) in &root {
         if key != TABLE {
-            refuse(&[key], format!("unknown key {} (spam config knows {})", shown(key), known()));
+            found.push(Found { key, leaf: None, why: Why::Unknown, line: 0 });
             continue;
         }
         let Some(table) = value.as_table() else {
-            refuse(&[key], format!("{} must be a table ([{}])", TABLE, TABLE));
+            found.push(Found { key, leaf: None, why: Why::NotTable, line: 0 });
             continue;
         };
         for (leaf, value) in table {
-            let full = format!("{}.{}", TABLE, shown(leaf));
+            let refused = |why| Found { key, leaf: Some(leaf), why, line: 0 };
             let Some(i) = SETTINGS.iter().position(|s| s.leaf == leaf) else {
-                refuse(&[TABLE, leaf], format!("unknown key {} (spam config knows {})", full, known()));
+                found.push(refused(Why::Unknown));
                 continue;
             };
             match value.as_integer() {
-                None => refuse(&[TABLE, leaf], format!("{} must be an integer (milliseconds)", full)),
+                None => found.push(refused(Why::NotInteger)),
                 Some(n) => match u32::try_from(n) {
                     Ok(v) if (MIN..=MAX).contains(&v) => values[i] = Some(v),
-                    _ => refuse(
-                        &[TABLE, leaf],
-                        format!("{} must be between {} and {} milliseconds (24 hours), not {}", full, MIN, MAX, n),
-                    ),
+                    _ => found.push(refused(Why::Range(n))),
                 },
             }
         }
     }
-    match problems.into_iter().min_by_key(|p| p.line) {
-        Some(p) => Err(p),
+    place(&mut found, &located);
+    match found.into_iter().min_by_key(|f| f.line) {
+        Some(f) => Err(Problem { line: f.line, column: 0, message: f.message() }),
         None => Ok(values),
+    }
+}
+
+/// Why [`parse`] refuses a key; the message is built only for the problem it
+/// reports (a hostile file has thousands).
+enum Why {
+    Unknown,
+    NotTable,
+    NotInteger,
+    Range(i64),
+}
+
+/// A refused key: `key` at the top, or `leaf` in the table `key` ([`TABLE`]),
+/// and the line of the statement that defines it.
+struct Found<'a> {
+    key: &'a str,
+    leaf: Option<&'a str>,
+    why: Why,
+    line: u32,
+}
+
+impl Found<'_> {
+    fn message(&self) -> String {
+        let full = match self.leaf {
+            Some(leaf) => format!("{}.{}", TABLE, shown(leaf)),
+            None => shown(self.key),
+        };
+        match self.why {
+            Why::Unknown => format!("unknown key {} (spam config knows {})", full, known()),
+            Why::NotTable => format!("{} must be a table ([{}])", TABLE, TABLE),
+            Why::NotInteger => format!("{} must be an integer (milliseconds)", full),
+            Why::Range(n) => {
+                format!("{} must be between {} and {} milliseconds (24 hours), not {}", full, MIN, MAX, n)
+            }
+        }
+    }
+}
+
+/// Set the line of every refused key, in one pass over the statements with no
+/// allocation per statement (a hostile file has thousands): the first statement
+/// inside the key (its own key line or a header below it), else, for a key of
+/// the table, the last statement that is the table itself (an inline table),
+/// else 0.
+fn place(found: &mut [Found], located: &toml::Located) {
+    let mut keys: Vec<(&str, usize)> = Vec::new();
+    let mut leaves: Vec<(&str, usize)> = Vec::new();
+    for (i, f) in found.iter().enumerate() {
+        match f.leaf {
+            None => keys.push((f.key, i)),
+            Some(leaf) => leaves.push((leaf, i)),
+        }
+    }
+    keys.sort_unstable();
+    leaves.sort_unstable();
+    let find = |list: &[(&str, usize)], name: &str| {
+        list.binary_search_by(|(n, _)| (*n).cmp(name)).ok().map(|at| list[at].1)
+    };
+    let mut table_line = 0;
+    for (path, line) in located {
+        let Some(key) = path.first() else { continue };
+        let mut first = |i: Option<usize>| {
+            if let Some(f) = i.and_then(|i| found.get_mut(i)) {
+                if f.line == 0 {
+                    f.line = *line;
+                }
+            }
+        };
+        first(find(&keys, key));
+        if key == TABLE {
+            match path.get(1) {
+                None => table_line = *line,
+                Some(leaf) => first(find(&leaves, leaf)),
+            }
+        }
+    }
+    for f in found.iter_mut().filter(|f| f.line == 0 && f.leaf.is_some()) {
+        f.line = table_line;
     }
 }
 
@@ -192,21 +264,6 @@ fn shown(key: &str) -> String {
         text = text.chars().take(64).collect::<String>() + "...";
     }
     text
-}
-
-/// The line of the statement that defines `path`: the first statement inside it
-/// (its own key line or a header below it), else the longest statement that
-/// contains it (an inline table or the header of its table).
-fn line_of(located: &toml::Located, path: &[&str]) -> u32 {
-    let within = |p: &Vec<String>| p.len() >= path.len() && p.iter().zip(path).all(|(a, b)| a == b);
-    if let Some((_, line)) = located.iter().find(|(p, _)| within(p)) {
-        return *line;
-    }
-    located
-        .iter()
-        .filter(|(p, _)| p.len() < path.len() && p.iter().zip(path).all(|(a, b)| a == b))
-        .max_by_key(|(p, _)| p.len())
-        .map_or(0, |(_, line)| *line)
 }
 
 /// Where a value comes from.
