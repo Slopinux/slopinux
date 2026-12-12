@@ -1447,7 +1447,8 @@ slopld's `slopcc/elf.h` (the same file as on the 14h branch, unchanged), slopas'
 additions are in `slopcc/aself.h` (`R_X86_64_16`, `R_X86_64_8` and the GNU property
 note constants).
 
-**Against what `slopld` accepts (14h, §10 and §7 on that branch).** OS/ABI 0, ABI
+**Against what `slopld` accepts (14h: §12, the linker and archiver, and its part of §7;
+on the 14h branch at `ca13968c` that section was still numbered §10).** OS/ABI 0, ABI
 version 0, flags 0, no program headers, no `SHT_REL`, groups, TLS or `.eh_frame`:
 slopas meets these. Locals are never undefined or common (an undefined `.L` symbol is an
 error; `.local` commons are allocated in `.bss`). Differences, recorded for the owners
@@ -1579,5 +1580,5 @@ fixed with regression cases.
   with their `-I`/`-D` options first. The objects already equal GNU `as`'s, so the
   libraries built with them should be identical to today's apart from the
   string-table layout (names stored once, suffixes not merged).
-- **For 14h/slopld:** see "Against what `slopld` accepts" above; the three differences
+- **For 14h/slopld (§12):** see "Against what `slopld` accepts" above; the three differences
   are open owners' questions (D-142).
