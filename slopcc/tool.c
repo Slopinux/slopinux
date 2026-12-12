@@ -208,6 +208,49 @@ int tool_read_file(struct tool *t, const char *path, size_t max,
     return 1;
 }
 
+int tool_target_of(struct tool *t, const char *path, struct tool_target *x)
+{
+    struct stat st;
+    const char *slash = strrchr(path, '/');
+    char *dir;
+    size_t n;
+
+    memset(x, 0, sizeof *x);
+    if (stat(path, &st) == 0) {
+        x->has_file = 1;
+        x->dev = (unsigned long long)st.st_dev;
+        x->ino = (unsigned long long)st.st_ino;
+    }
+    x->base = slash != NULL ? slash + 1 : path;
+    if (x->base[0] == '\0')
+        return 1;
+    n = slash == NULL ? 0 : slash == path ? 1 : (size_t)(slash - path);
+    dir = tool_alloc(t, n + 2);
+    if (dir == NULL)
+        return 0;
+    if (n == 0) {
+        dir[0] = '.';
+        dir[1] = '\0';
+    } else {
+        memcpy(dir, path, n);
+        dir[n] = '\0';
+    }
+    if (stat(dir, &st) == 0) {
+        x->has_entry = 1;
+        x->dir_dev = (unsigned long long)st.st_dev;
+        x->dir_ino = (unsigned long long)st.st_ino;
+    }
+    return 1;
+}
+
+int tool_same_target(const struct tool_target *a, const struct tool_target *b)
+{
+    if (a->has_file && b->has_file && a->dev == b->dev && a->ino == b->ino)
+        return 1;
+    return a->has_entry && b->has_entry && a->dir_dev == b->dir_dev &&
+           a->dir_ino == b->dir_ino && strcmp(a->base, b->base) == 0;
+}
+
 int tool_write_file(struct tool *t, const char *path, const void *data, size_t size,
                     unsigned mode, int replace)
 {

@@ -33,6 +33,40 @@ static int usage(const char *why, const char *what)
     return 2;
 }
 
+/*
+ * The output and the map must not be an input or each other (by name, through another
+ * path such as "./x.o", or as a hard or symbolic link to the same file): checked after
+ * the inputs are read and before anything is written or removed.
+ */
+static int check_targets(struct tool *t, const char *output, const char *map_path,
+                         const struct ld_input_file *inputs, size_t ninputs)
+{
+    struct tool_target out, map, in;
+    size_t i;
+    int map_done = 0, out_done = 0;
+
+    if (!tool_target_of(t, output, &out) ||
+        (map_path != NULL && !tool_target_of(t, map_path, &map)))
+        return 0;
+    if (map_path != NULL && tool_same_target(&map, &out)) {
+        tool_error(t, "cannot write %s: it is also the output %s", map_path, output);
+        map_done = 1;
+    }
+    for (i = 0; i < ninputs && !t->fatal; i++) {
+        if (!tool_target_of(t, inputs[i].path, &in))
+            return 0;
+        if (!out_done && tool_same_target(&out, &in)) {
+            tool_error(t, "cannot write %s: it is the input %s", output, inputs[i].path);
+            out_done = 1;
+        }
+        if (map_path != NULL && !map_done && tool_same_target(&map, &in)) {
+            tool_error(t, "cannot write %s: it is the input %s", map_path, inputs[i].path);
+            map_done = 1;
+        }
+    }
+    return t->errors == 0;
+}
+
 int main(int argc, char **argv)
 {
     static struct tool t;
@@ -97,6 +131,8 @@ int main(int argc, char **argv)
         }
     }
     if (t.errors != 0)
+        return 1;
+    if (!check_targets(&t, output, map_path, inputs, ninputs))
         return 1;
     opt.inputs = inputs;
     opt.ninputs = ninputs;

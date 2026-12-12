@@ -57,6 +57,21 @@ int is_pow2(uint64_t v);
 int tool_read_file(struct tool *t, const char *path, size_t max,
                    unsigned char **data, size_t *size);
 
+/* What writing to a path would replace: the file it names now (following symbolic
+   links), and the directory entry (its directory's identity and the last component). */
+struct tool_target {
+    int has_file, has_entry;
+    unsigned long long dev, ino;          /* the file, if has_file */
+    unsigned long long dir_dev, dir_ino;  /* its directory, if has_entry */
+    const char *base;                     /* the last component, if has_entry */
+};
+
+/* Fills `x` for `path` (stat(2) of the path and of its directory; a path that does not
+   exist yet has no file part). 0 only when the memory limit was reached. */
+int tool_target_of(struct tool *t, const char *path, struct tool_target *x);
+/* 1 if the two name the same file or the same directory entry. */
+int tool_same_target(const struct tool_target *a, const struct tool_target *b);
+
 /* Writes `size` bytes to a new file `path`, created with `mode` (less the umask). With
    `replace` an existing `path` is unlinked first; without it an existing `path` is an
    error. On failure gives a diagnostic, removes what was written and returns 0. */
