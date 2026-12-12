@@ -60,7 +60,8 @@ static int symbol_name(struct as *as, const char **p, struct as_sym **out)
 }
 
 /* String literal with GNU as escapes: \b \f \n \r \t \\ \" \' octal \NNN (at most
- * 3 digits, value up to 255) and \xH or \xHH. */
+ * 3 digits, value up to 255; a digit 8 or 9 among the three is refused) and \xH or
+ * \xHH. */
 int as_parse_string(struct as *as, const char **pp, struct as_bytes *out)
 {
     const char *p = as_skip_space(*pp);
@@ -118,7 +119,18 @@ int as_parse_string(struct as *as, const char **pp, struct as_bytes *out)
                 c = (unsigned char)v;
                 break;
             default:
-                if (c >= '0' && c <= '7') {
+                if (c >= '0' && c <= '9') {
+                    /* GNU as takes up to three decimal digits as octal ones ("\18"
+                     * is 0x10); slopas refuses a digit 8 or 9 among them */
+                    const char *d = p - 1;
+
+                    for (n = 1; n < 3 && d[n] >= '0' && d[n] <= '9'; n++)
+                        ;
+                    if (memchr(d, '8', (size_t)n) != NULL || memchr(d, '9', (size_t)n) != NULL) {
+                        as_error(as, "octal escape \\%.*s has a digit 8 or 9 (GNU as reads it "
+                                 "as an octal digit)", (int)n, d);
+                        return -1;
+                    }
                     v = (unsigned)(c - '0');
                     for (n = 1; n < 3 && *p >= '0' && *p <= '7'; n++)
                         v = v * 8u + (unsigned)(*p++ - '0');
