@@ -421,7 +421,12 @@ SLOPAS_OBJS := $(OBJ)/slopcc/asmain.o $(SLOPAS_LIB_OBJS)
 SLOPAS := $(BIN)/slopas
 SLOPAS_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPAS_OBJS))
 SLOPAS_UBSAN := $(BIN)/slopas-ubsan
-SLOPAS_AUDITS := $(BUILD)/.audit-slopas $(BUILD)/.audit-slopas-ubsan
+SLOPAS_FUZZ_OBJS := $(OBJ)/ubsan/tests/slopcc/as-fuzz.o \
+                    $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPAS_LIB_OBJS))
+SLOPAS_FUZZ := $(BIN)/slopas-fuzz
+SLOPAS_AUDITS := $(BUILD)/.audit-slopas $(BUILD)/.audit-slopas-ubsan $(BUILD)/.audit-slopas-fuzz
+SLOPAS_FUZZ_CASES := 12000
+SLOPAS_FUZZ_GAS_CASES := 10000
 SLOPCC_FUZZ_CASES := 12000
 SLOPCC_PARSE_FUZZ_CASES := 12000
 SLOPCC_SEMA_FUZZ_CASES := 12000
@@ -664,7 +669,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         spam-unit-run spam-fuzz-run spam-unit-initramfs run-test-spam-unit \
         slopcc slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
         slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
-        slopas slopas-test slopas-diff
+        slopas slopas-test slopas-diff slopas-fuzz
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -1814,6 +1819,11 @@ $(SLOPAS_AUDITS): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
 	@touch $@
 	@echo "$*: audited"
 
+$(SLOPAS_FUZZ): $(SLOPAS_FUZZ_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopas-fuzz.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
 slopas: $(SLOPAS_AUDITS)
 
 $(SLOPCC_AUDITS): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
@@ -2788,6 +2798,16 @@ slopas-test: $(SLOPAS_AUDITS)
 slopas-diff: $(SLOPAS_AUDITS) $(BUILD)/.audit-slopcc
 	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/slopas_diff.py
 
+# slopas: grammar-directed programs from the instruction table compared with GNU as, then
+# generated, mutated and garbage inputs through the UBSan build (docs/slopcc/README.md §10).
+slopas-fuzz: $(SLOPAS_AUDITS)
+	@timeout 1200 env BUILD="$(BUILD)" $(PYTHON) tests/slopcc/slopas_fuzz_gas.py \
+	    $(SLOPAS_FUZZ_GAS_CASES)
+	@rm -rf $(BUILD)/test/slopas/fuzz
+	@mkdir -p $(BUILD)/test/slopas/fuzz
+	@timeout 900 $(SLOPAS_FUZZ) $(SLOPAS_FUZZ_CASES) -w$(BUILD)/test/slopas/fuzz \
+	    -x$(SLOPAS) tests/slopcc/as/obj/*.s
+
 userdb-fuzz: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
              tests/sloplibc/gen/gen-userdb-fuzz.py scripts/tests/userdb-fuzz-test.sh
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/userdb-fuzz-test.sh
@@ -2845,7 +2865,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
        spam-http-run elf-audit-test decisions-check decisions-check-test slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
        slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
-       slopas-test slopas-diff
+       slopas-test slopas-diff slopas-fuzz
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
@@ -2905,6 +2925,6 @@ clean:
 
 -include $(SLOPCC_OBJS:.o=.d) $(SLOPCC_UBSAN_OBJS:.o=.d) $(SLOPCC_PP_FUZZ_OBJS:.o=.d) \
          $(SLOPCC_PARSE_FUZZ_OBJS:.o=.d) $(SLOPCC_SEMA_FUZZ_OBJS:.o=.d) \
-         $(SLOPAS_OBJS:.o=.d) $(SLOPAS_UBSAN_OBJS:.o=.d)
+         $(SLOPAS_OBJS:.o=.d) $(SLOPAS_UBSAN_OBJS:.o=.d) $(SLOPAS_FUZZ_OBJS:.o=.d)
 
 -include $(SLOPNET_OBJS:.o=.d)
