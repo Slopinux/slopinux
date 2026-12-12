@@ -1,6 +1,6 @@
 /*
  * slopld-fuzz: generated inputs for slopld and sloparc (Stage 8 #14h, D-141,
- * docs/slopcc/README.md §10 "Tests"). Built with UBSan traps; runs ld_link() and
+ * docs/slopcc/README.md §12 "Tests"). Built with UBSan traps; runs ld_link() and
  * ar_build()/ar_parse() in-process.
  *
  *   slopld-fuzz COUNT -wWORKDIR SEED...
@@ -34,7 +34,7 @@
  *
  *  - ld_link() succeeds exactly when no error was reported, and every diagnostic line
  *    is "slopld: error: ..." (sloparc's likewise);
- *  - an accepted output is a static executable as README §10 describes it: ELF header,
+ *  - an accepted output is a static executable as README §12 describes it: ELF header,
  *    3 or 4 program headers (LOAD R, LOAD RX, maybe LOAD RW, GNU_STACK RW), every
  *    segment page-aligned at file offset = address - 0x400000, its file bytes inside
  *    the file (a bss-only segment has none), below 0x80000000, none writable and

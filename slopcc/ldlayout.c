@@ -1,5 +1,5 @@
 /*
- * slopld's layout (ld.h; docs/slopcc/README.md §10, "Output file"):
+ * slopld's layout (ld.h; docs/slopcc/README.md §12, "Output file"):
  *
  *   address LD_BASE, file offset 0   ELF header, program headers  \ LOAD  R
  *                                    .rodata                      /

@@ -1,5 +1,5 @@
 # slopld output layout and link map (tests/slopcc/test_ld.py; docs/slopcc/README.md
-# §10): segments, section placement and alignment, the symbol table, the map.
+# §12): segments, section placement and alignment, the symbol table, the map.
 
 ### minimal
 === a.s

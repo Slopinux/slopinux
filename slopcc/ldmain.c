@@ -1,5 +1,5 @@
 /*
- * slopld: the Slopinux static linker (sub-item 14h, D-141, docs/slopcc/README.md §10).
+ * slopld: the Slopinux static linker (sub-item 14h, D-141, docs/slopcc/README.md §12).
  *
  *   slopld [-static] [--wrap=SYMBOL]... [-Map=FILE] -o OUTPUT INPUT...
  *

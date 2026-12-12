@@ -1,5 +1,5 @@
 # slopld symbol resolution and archives (tests/slopcc/test_ld.py; docs/slopcc/README.md
-# §10): strong, weak and common symbols, visibility, --wrap, undefined symbols, the
+# §12): strong, weak and common symbols, visibility, --wrap, undefined symbols, the
 # archive rule.
 
 ### weak-and-strong

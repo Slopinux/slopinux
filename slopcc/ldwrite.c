@@ -1,5 +1,5 @@
 /*
- * slopld's output file (ld.h; docs/slopcc/README.md §10, "Output file"):
+ * slopld's output file (ld.h; docs/slopcc/README.md §12, "Output file"):
  *
  *   ELF header, program headers, .rodata | .text | .data   (at address - LD_BASE)
  *   .symtab, .strtab, .shstrtab, section headers           (after the loaded part)

@@ -1,4 +1,4 @@
-# slopld relocation cases (tests/slopcc/test_ld.py; docs/slopcc/README.md §10).
+# slopld relocation cases (tests/slopcc/test_ld.py; docs/slopcc/README.md §12).
 # Each of the five relocation types slopld supports, at the edges of its range, and
 # one program that uses all five and runs. abs.s defines absolute symbols, so that a
 # value reaches its boundary exactly, whatever the layout.

@@ -2,7 +2,7 @@
 #define SLOPCC_TOOL_H
 
 /*
- * What slopld and sloparc share (docs/slopcc/README.md §10): diagnostics, the capped
+ * What slopld and sloparc share (docs/slopcc/README.md §12): diagnostics, the capped
  * arena every allocation comes from, a growing byte buffer, and reading and writing
  * whole files. Both tools read untrusted input; every size computed from it goes
  * through the overflow-checked helpers here.

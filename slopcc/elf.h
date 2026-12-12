@@ -2,7 +2,7 @@
 #define SLOPCC_ELF_H
 
 /*
- * ELF64 and x86-64 definitions for slopld and sloparc (docs/slopcc/README.md §10),
+ * ELF64 and x86-64 definitions for slopld and sloparc (docs/slopcc/README.md §12),
  * written from the System V gABI (ELF-64 object file format) and the System V
  * x86-64 psABI. Only what the two tools use is defined.
  *

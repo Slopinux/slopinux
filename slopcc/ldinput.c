@@ -1,7 +1,7 @@
 /*
  * slopld inputs (ld.h): objects and archives, and what slopld supports in them.
  *
- * Supported is what the project's C builds use (docs/slopcc/README.md §10, "Survey"),
+ * Supported is what the project's C builds use (docs/slopcc/README.md §12, "Survey"),
  * completely; anything else is refused with a diagnostic naming the file, the section
  * or symbol and the feature, never linked in some approximate way:
  *

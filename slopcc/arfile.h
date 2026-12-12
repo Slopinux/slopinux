@@ -2,7 +2,7 @@
 #define SLOPCC_ARFILE_H
 
 /*
- * The System V / GNU `ar` archive format (docs/slopcc/README.md §10): reading for
+ * The System V / GNU `ar` archive format (docs/slopcc/README.md §12): reading for
  * slopld (arread.c), writing for sloparc (arwrite.c).
  *
  * An archive is the magic "!<arch>\n" followed by members, each a 60-byte header (name

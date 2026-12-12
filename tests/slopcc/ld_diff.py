@@ -10,7 +10,7 @@ UBSan build. Each is linked twice from the same objects and archives:
     -Wl,-Map=... -o ...`), into build/test/slopld/diff/NAME/gnu;
   - by slopld with the same inputs in the same order and the same --wrap options.
 
-Checked for every link (docs/slopcc/README.md §10, "Tests"):
+Checked for every link (docs/slopcc/README.md §12, "Tests"):
 
  1. both binaries pass the ELF audit (scripts/elf-audit.py) with their own maps;
  2. both linkers linked the same archive members (the maps' "Archive member included"

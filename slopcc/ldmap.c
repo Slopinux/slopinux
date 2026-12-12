@@ -1,5 +1,5 @@
 /*
- * slopld's link map (-Map; docs/slopcc/README.md §10, "Link map"). The layout follows
+ * slopld's link map (-Map; docs/slopcc/README.md §12, "Link map"). The layout follows
  * the one GNU ld prints, because the ELF audit (scripts/elf-audit.py, ARCHITECTURE.md
  * §4.1) reads it: one "LOAD PATH" line per input file, the "Linker script and memory
  * map" heading, and under each output section its input sections, each followed by the

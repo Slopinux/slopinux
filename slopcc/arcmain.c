@@ -1,5 +1,5 @@
 /*
- * sloparc: the Slopinux archiver (sub-item 14h, D-141, docs/slopcc/README.md §10).
+ * sloparc: the Slopinux archiver (sub-item 14h, D-141, docs/slopcc/README.md §12).
  *
  *   sloparc rcs ARCHIVE OBJECT...
  *

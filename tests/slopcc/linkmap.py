@@ -1,6 +1,6 @@
 """Parsing the link maps of GNU ld and slopld (the part the slopld tests compare).
 
-Both print the same layout (docs/slopcc/README.md §10, "Link map"): the archive members
+Both print the same layout (docs/slopcc/README.md §12, "Link map"): the archive members
 linked and why, then after "Linker script and memory map" one LOAD line per input file
 and, under each output section, its input sections
 

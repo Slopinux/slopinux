@@ -409,7 +409,7 @@ SLOPCC_PARSE_FUZZ := $(BIN)/slopcc-parse-fuzz
 SLOPCC_SEMA_FUZZ_OBJS := $(OBJ)/ubsan/tests/slopcc/sema-fuzz.o \
                          $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCC_LIB_OBJS))
 SLOPCC_SEMA_FUZZ := $(BIN)/slopcc-sema-fuzz
-# slopld, the static linker, and sloparc, the archiver (14h, D-141, README §10); their
+# slopld, the static linker, and sloparc, the archiver (14h, D-141, README §12); their
 # UBSan trap builds and slopld-fuzz, which runs generated objects and archives through
 # both in-process.
 SLOPLD_COMMON_OBJS := $(OBJ)/slopcc/arena.o $(OBJ)/slopcc/tool.o $(OBJ)/slopcc/elfobj.o \

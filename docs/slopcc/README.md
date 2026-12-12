@@ -18,7 +18,7 @@ on 2026-12-12** with the second review rounds of 14a (the `-E` spelling of liter
 which a line splice leaves a trigraph, and the reserved uses of `__VA_ARGS__`; §4, §6,
 D-095), 14b (a static assertion as a `for` statement's declaration; §5, D-111) and 14c
 (§9, D-113); **14d is next (§7).** In parallel, sub-item 14h — the static linker
-`slopld` and the archiver `sloparc` (§10, D-141) — is implemented and tested against
+`slopld` and the archiver `sloparc` (§12, D-141) — is implemented and tested against
 GNU ld and GNU ar; the build still links with GNU ld until 14i.
 
 ## 1. Owner decisions (2026-12-06, D-095)
@@ -230,7 +230,7 @@ CFLAGS, static, ELF-audited, `-fanalyzer` clean, part of `repro-check`).
 | `slopcc/sexpr.c`, `sconv.c`, `sbinary.c`, `sbuiltin.c` | expressions: primary, postfix and unary operators and the dispatcher; conversions and the assignment rules; binary, conditional and assignment operators; the `__builtin_*` calls |
 | `slopcc/sinit.c`, `sdecl.c`, `sstmt.c` | initializers; declarations, linkage, tentative definitions; statements and function definitions |
 | `slopcc/tdump.c` | the `--dump-types` text |
-| `slopcc/elf.h`, `tool.c`, `elfobj.c`, `arread.c`, `arwrite.c`, `ld*.c`, `arcmain.c` (and their headers) | the static linker `slopld` and the archiver `sloparc` (14h); one row each in §10, "Files" |
+| `slopcc/elf.h`, `tool.c`, `elfobj.c`, `arread.c`, `arwrite.c`, `ld*.c`, `arcmain.c` (and their headers) | the static linker `slopld` and the archiver `sloparc` (14h); one row each in §12, "Files" |
 | `tests/slopcc/` | case runners and cases (`cases/` preprocessor, `parse/` parser, `sema/` semantic analysis), differential tests, whole-source tests, the GCC oracle (`oracle.py`), fuzz drivers |
 
 ## 4. The preprocessor (14a)
@@ -700,7 +700,7 @@ parameters LINE)` or `(scope: statement LINE)`.
 | `slopcc-sema-fuzz` | `build/bin/slopcc-sema-fuzz` (`tests/slopcc/sema-fuzz.c`; UBSan traps; preprocessor, parser, analysis and `--dump-types` in-process): the sources unchanged without error, then 12,000 generated inputs — type-directed random programs (structs with bit-fields and attributes, enums, initializers with designators, constant expressions with overflow, functions with switch, goto, loops and typed expressions, builtins, `_Generic`, compound literals; half of them with a deliberately ill-typed choice in about one in twelve places) and mutated sources — under a 64 MiB arena; checked: parsing and analysis fail exactly when errors were reported, an accepted input dumps, every diagnostic is located and their number equals the error count, under 30 s per input, every 97th input gives the same dump and diagnostics again. A hang fails by `timeout 900`. Every fourth type-directed program is saved with slopcc's verdict and `tests/slopcc/sema_fuzz_gcc_check.py` requires `gcc -std=c17 -pedantic-errors` (not `-w`, which silences its pedantic errors) to agree, except for counted classes where slopcc is strict by the owner's decision (bit-fields of other integer types, an evaluated out-of-range floating conversion in a constant expression, static initializers that 6.6 does not make constant but GCC folds), where the owner decided against GCC on 2026-12-07 (a prototype against a function defined without one; casts between function pointers and `void *`, qualified function types, `void main`; the generator produces none of these today, but they would be counted, not silent) or GCC is stricter than C17 (`(char)1e3` in an operand of an integer constant expression that is not evaluated) |
 
 The linker and archiver suites (`slopld-test`, `slopld-diff`, `sloparc-test`,
-`slopld-fuzz`, 14h) are described in §10, "Tests".
+`slopld-fuzz`, 14h) are described in §12, "Tests".
 
 **Naming rule for test inputs.** A C file that is test data (a case, a parser or
 code-generator input, deliberately invalid code) is named `NAME.c.in`, never `NAME.c`:
@@ -952,7 +952,7 @@ build). Nothing of 14d exists yet: no IR, no code generator, no `tests/slopcc/ru
   hand line by line (the review that matters: a wrong expected tree hides a bug), so
   check a new `.tree` or `.types` the same way. GCC is the one oracle module
   (`tests/slopcc/oracle.py`); extend it rather than adding another.
-- **14h, the linker and the archiver (§10, D-141), for 14g and 14i.** `slopld` and
+- **14h, the linker and the archiver (§12, D-141), for 14g and 14i.** `slopld` and
   `sloparc` are done and tested against GNU ld and GNU ar on every link and archive of
   the build; nothing in the build uses them yet.
   - **What `slopas` (14g) must produce so that slopld links it** (slopld refuses
@@ -977,7 +977,7 @@ build). Nothing of 14d exists yet: no IR, no code generator, no `tests/slopcc/ru
     absolute), never undefined or common; globals `STB_GLOBAL` or `STB_WEAK`, untyped,
     object or function, named; common symbols global with a power-of-two alignment up
     to 65,536 in `st_value`; `st_other` only the visibility bits; a defined symbol's
-    value at most its section's size. Relocations: the five types of §10, field inside
+    value at most its section's size. Relocations: the five types of §12, field inside
     its section, symbol index valid and not 0; references to local labels through
     section symbols (as GNU `as` writes them) are fine. GNU `as` output already meets
     all this (the survey); `slopld-diff` linking slopas-built objects is a ready check.
@@ -1356,7 +1356,10 @@ memory-limit message has no location (one of the diagnostics criterion 12.1 allo
 without one, owner, §1 item 27). The Slopinux sources are far below it (`slopcc-diff`'s 264
 preprocessing runs of every source total 3,080,620 tokens, about 11,700 per run).
 
-## 10. The static linker `slopld` and the archiver `sloparc` (14h)
+*§10 (code generation, 14d) and §11 (the assembler, 14g) arrive with their branches;
+14e will use §13 and 14f §14.*
+
+## 12. The static linker `slopld` and the archiver `sloparc` (14h)
 
 ```
 slopld [-static] [--wrap=SYMBOL]... [-Map=FILE] -o OUTPUT INPUT...

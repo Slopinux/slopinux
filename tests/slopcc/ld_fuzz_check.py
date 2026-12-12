@@ -5,7 +5,7 @@ For every WORKDIR/accepted/N/ (generated objects, maybe an archive, the output a
 its map): every relocation of every linked input section must hold the psABI value
 computed from the output's symbols and the map's section addresses, and the input
 bytes must be copied unchanged around the fields (the model of slopld-diff,
-tests/slopcc/ld_diff.py); the segments must follow README §10 (check_layout); readelf
+tests/slopcc/ld_diff.py); the segments must follow README §12 (check_layout); readelf
 must read the output without a warning; and the ELF audit must pass on it.
 """
 

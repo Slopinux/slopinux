@@ -436,7 +436,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   conversion in an operand that is not evaluated); those are counted by class in its
   output.
 - `make slopld-test`, `make slopld-diff`, `make sloparc-test`, `make slopld-fuzz` (all
-  part of `make check`; Stage 8 #14h, D-141, docs/slopcc/README.md §10) — the static
+  part of `make check`; Stage 8 #14h, D-141, docs/slopcc/README.md §12) — the static
   linker `slopld` and the archiver `sloparc`. `slopld-test` runs the hand-written cases
   of `tests/slopcc/ld/*.cases` (objects from GNU `as` and `$(CC)`, C test data named
   `NAME.c.in`) against exact expected results (diagnostics, or headers, symbols, values

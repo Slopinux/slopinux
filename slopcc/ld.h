@@ -2,7 +2,7 @@
 #define SLOPCC_LD_H
 
 /*
- * slopld, the Slopinux static linker (sub-item 14h, D-141, docs/slopcc/README.md §10).
+ * slopld, the Slopinux static linker (sub-item 14h, D-141, docs/slopcc/README.md §12).
  * It links ELF64 x86-64 relocatable objects and System V archives into a static
  * ET_EXEC executable without PT_INTERP, PT_DYNAMIC or any dynamic section.
  *
@@ -23,7 +23,7 @@
 #include "elfobj.h"
 #include "tool.h"
 
-/* Limits (each a diagnostic; README §10, "Limits"). */
+/* Limits (each a diagnostic; README §12, "Limits"). */
 #define LD_MAX_INPUTS 4096u           /* files on the command line */
 #define LD_MAX_WRAPS 256u             /* --wrap options */
 #define LD_MAX_OBJECTS 65536u         /* objects linked, archive members included */

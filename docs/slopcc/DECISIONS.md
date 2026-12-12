@@ -518,7 +518,7 @@ agent.*
   against field-by-field little-endian access with every offset checked (chosen: no
   misaligned or type-punned access, and every read can be bounds-checked first); a
   fixed layout against a configurable one (chosen: fixed).
-- **Choice:** docs/slopcc/README.md §10 is the reference (survey, rules, layout,
+- **Choice:** docs/slopcc/README.md §12 is the reference (survey, rules, layout,
   relocations, map, limits, tests). In short: `slopld [-static] [--wrap=SYMBOL]...
   [-Map=FILE] -o OUTPUT INPUT...` links ELF64 x86-64 `ET_REL` objects and archives
   into a static `ET_EXEC` with three page-aligned LOAD segments (R: headers and
@@ -591,7 +591,7 @@ agent.*
       script does by name patterns.
   18. **Limits:** 4096 input files, 256 `--wrap` options, 65,536 objects, 1,000,000
       symbols per object, section alignment 65,536, 64 MiB per input file, addresses
-      below 2 GiB, a 256 MiB arena, 20 errors (README §10 says why each is enough).
+      below 2 GiB, a 256 MiB arena, 20 errors (README §12 says why each is enough).
       Alternatives: larger limits; no limits but the arena.
   19. **Relocation arithmetic modulo 2^64**, as GNU ld and lld compute it: a 32-bit
       field takes the 64-bit result read as unsigned (`R_X86_64_32`) or signed (the

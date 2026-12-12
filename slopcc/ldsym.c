@@ -1,7 +1,7 @@
 /*
  * slopld's global symbol table and symbol resolution (ld.h).
  *
- * Rules (the gABI's "Symbol Table" section; docs/slopcc/README.md §10):
+ * Rules (the gABI's "Symbol Table" section; docs/slopcc/README.md §12):
  *   - a strong definition beats a weak one and a common symbol; two strong definitions
  *     are an error;
  *   - a common symbol beats a weak definition; two common symbols of one name are one

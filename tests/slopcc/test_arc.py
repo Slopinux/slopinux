@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sloparc-test: the archiver sloparc (14h, D-141, docs/slopcc/README.md §10).
+"""sloparc-test: the archiver sloparc (14h, D-141, docs/slopcc/README.md §12).
 
 1. The build's archives: for every `ar rcs` command of the Makefile (the archives in
    SLOPARC_LIBS), sloparc on the same objects must give exactly the bytes of
