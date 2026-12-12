@@ -822,9 +822,10 @@ never end up in a runtime image, and the ELF audit enforces that.
     4 x 39 = 156 → 180; the 154-check version took
     29-30 s, the first 91-check one 12-14 s, and 4 s under KVM in CI). No x86_64 TCG
     measurement yet.
-  - 60 s `run-test-spam-build` (Stage 8 #11 part 3, D-133): 30 checks took 13-14 s
-    under TCG on the Mac (2026-12-12), 4 x 14 = 56 → 60. No x86_64 TCG measurement
-    yet.
+  - 60 s `run-test-spam-build` (Stage 8 #11 parts 3 and 4, D-133, D-139): with the
+    build dependency (54 checks) it took 13-15 s under TCG on the Mac (2026-12-12),
+    4 x 15 = 60, unchanged (the 30-check part 3 version took 13-14 s). No x86_64 TCG
+    measurement yet.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
     (F alone: 21 s → 90). Holds.
   - 360 s `run-test-login`: A 84 s → 360 (F 61.3 s → 270). Holds.
@@ -1420,6 +1421,52 @@ never end up in a runtime image, and the ELF audit enforces that.
   file in `$DESTDIR`, a script past `--time-limit 2` (stopped before its 30 s sleep),
   `spam build` as root and a system with `max_user_namespaces` 0; no build directory
   is left. 30 checks, 14 s under TCG on the Mac (2026-12-12); deadline 60 s.
+
+### Build dependencies from repositories (Stage 8 #11 part 4, D-139)
+
+- `spam-unit` `recipe` cases add the cache key over build dependencies: a set of
+  digests in any order gives one key; a changed, added, removed or one-bit-different
+  digest changes it; no dependencies keeps D-133's key. Two expected keys were
+  computed independently (Python's `hashlib` over the documented encoding)
+  (5,677 checks with the merged repository stack).
+- The `recipe` fuzz family also checks, for every accepted recipe, the cache key
+  over a random set of up to 7 digests: shuffled gives the same key; one flipped
+  bit, a dropped or an added digest gives another.
+- `make spam-build-run` now also needs `spam-core-fixture` (it crafts one archive
+  that `spam package` would refuse). Dependency packages are made with the real
+  `spam package`, repositories with the real `key generate`, `repo create` and `repo
+  publish`, and added with `repo add` (local directories, and the same repository
+  behind the suite's loopback HTTP server). Checked: the declared dependency and its
+  runtime dependency are shown from their store objects, kept in the package cache,
+  read by the stand-in (`depcopy`), listed in the answer, and no profile is created;
+  a cache hit fetches nothing; a newer dependency version rebuilds and the same set
+  again is cached; a constraint picks its version; an installed version neither
+  counts nor changes (the generation stays), and `verify`, `check`, `remove`,
+  `autoremove` and `install` work with the build's store objects; HTTP repositories;
+  the first repository listing a name wins; 62 shown, 63 refused; refused with
+  nothing unpacked, nothing run and nothing written: no repository, a removed
+  repository, an unknown name, invalid syntax and constraints, no matching version,
+  a recipe naming itself, a dependency that needs the package being built, two
+  versions of one name, another architecture, an unavailable repository (also with
+  a cache entry), a later repository with unknown names only for names it could
+  list, an archive that differs from its signed entry, a modified store object; a
+  dangling link in a dependency is unpacked as a link and never followed (and a link
+  above the package root cannot be packaged); the scope lock refuses a second build
+  and an install while a build holds it, and is released afterwards; an injected
+  error and a kill at every checkpoint of a build with dependencies from an HTTP
+  repository (the package is absent or complete, every published store object is
+  complete, then `check`, `list`, `verify`, `install`, `autoremove`, `check` and the
+  same build pass and give the same package). 2,012 checks, about 35 s in the
+  emulated container.
+- `make run-test-spam-build` adds the recipe `deps` and, as uid 1000 inside the VM,
+  `spam package` of a dependency, `key generate` (four roles), `repo create`, `repo
+  publish`, `repo add` and `build --install`: the script read
+  `/deps/greeter/share/greeter/data`, ran `/deps/greeter/bin/greet` with slopsh, saw
+  only `greeter` in `/deps`, and could not create, overwrite, chmod or unlink
+  anything in `/deps/greeter`, create `/deps/planted` or read SPAM's repository
+  list; the dependency is unpacked in the store, absent from `spam list`, and
+  `check` and `verify` pass. 54 checks in all, 13-15 s under TCG on the Mac
+  (2026-12-12).
 
 - Stage 8 #9 part 1 (repository metadata library, D-091) adds to `spam-unit` named
   cases for every role document, envelopes and thresholds, each criterion 9 result,

@@ -29,8 +29,11 @@ system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
 HTTP repositories in the commands with mirrors and download progress (part 2,
 D-118). Item #11 part 1 adds the isolated build sandbox as a library (D-112);
 part 2 adds the source-archive reader and the patch applier, also as libraries (D-129);
-part 3 adds recipes, `spam build` and `spam package` (D-133), without build
-dependencies and `install --build`. HTTPS (#13) and the rest remain. See
+part 3 adds recipes, `spam build` and `spam package` (D-133); part 4 resolves a
+recipe's build dependencies from the scope's repositories into the store and shows
+them read-only in the sandbox (D-139). `spam install --build NAME` and `install
+NAME --build`/`--binary` are unfinished (how a repository carries a recipe is an
+owners' question in D-139). HTTPS (#13) and the rest remain. See
 STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
@@ -817,9 +820,10 @@ other default limits, the fixed environment (`PATH`, `HOME` and `TMPDIR` inside 
 build area, `SOURCE_DATE_EPOCH`, `LANG=C`, `TZ=UTC`, plus `DESTDIR`, `SPAM_TARGET` and
 `SPAM_OPT_*`, no user variables), the base system's `/bin` as `Spec::base_bin`, a fresh
 private build area per build of which only `$DESTDIR` is copied out, and
-byte-identical builds. **Still to do:** build dependencies resolved from repositories
-and signed recipes in repositories (`install --build NAME`, decision 7), both after
-#9/#10, and a minimal seccomp filter.
+byte-identical builds. Build dependencies resolved from repositories are done (part
+4, D-139). **Still to do:** signed recipes in repositories (`install --build NAME`,
+decision 7; how a repository carries them is an owners' question in D-139) and a
+minimal seccomp filter.
 
 ### Source archives and patches (Stage 8 #11 part 2, D-129)
 
@@ -883,10 +887,10 @@ per file, 256 MiB of results.
 ### Recipes, `spam build` and `spam package` (Stage 8 #11 part 3, D-133)
 
 `spam/src/{recipe,build,build_tree}.rs` and the two commands. The owners' answers and
-every agent's choice (marked as awaiting the owners) are in D-133. **Unfinished:**
-build dependencies from repositories (a recipe that declares any is refused) and
-`spam install --build NAME` (repository recipes) need repositories (#9, #10) and are
-not implemented.
+every agent's choice (marked as awaiting the owners) are in D-133; build
+dependencies (part 4) are in D-139 and the section after this one. **Unfinished:**
+`spam install --build NAME` and `spam install NAME --build`/`--binary` (repository
+recipes; the owners' question in D-139) and seccomp (D-112).
 
 **Recipe directory.** `package.toml`, the build script, `sources/` (local source
 archives) and `patches/`; nothing else is read. Checksums live only in `package.toml`
@@ -903,7 +907,7 @@ architecture = ["x86_64"] # exactly one entry: the build's target
 
 [dependencies]
 runtime = []
-build = []                # must be empty for now (needs repositories)
+build = ["cc", "libz@>=1.2"]  # NAME or NAME@CONSTRAINT, from the scope's repositories
 optional = []
 
 [[source]]                # or one [source] table; 1 to 16 sources
@@ -935,14 +939,21 @@ ordinary user only (root is refused, also as a group). In order:
    (`--option` sets a declared option; undeclared or repeated names are refused), the
    script, the patches, the signing key's public half and every local source's
    SHA-256. An existing output file is refused here.
-2. Unless `--no-cache`: a cached package for the same inputs is verified with the key
+2. Build dependencies, if the recipe declares any, are resolved from the scope's
+   repositories under the scope lock, from signed metadata alone (D-139, next
+   section); nothing is fetched yet.
+3. Unless `--no-cache`: a cached package for the same inputs is verified with the key
    and copied to the output (`(reused from the build cache)`); nothing runs.
-3. A private build directory `STATE/build/build-RANDOM` (0700) is created; `http://`
+4. The chosen dependency archives are fetched (package cache, local repository or
+   HTTP), checked against their signed entries, kept in the package cache and
+   unpacked into the store; then the scope lock is released.
+5. A private build directory `STATE/build/build-RANDOM` (0700) is created; `http://`
    sources are downloaded into it (at most 4 at once, each at most 320 MiB) and
    checked. Each source must hold exactly one top-level directory, which is unpacked
    to `area/src/NAME` with every time set to 0; its patches are applied in order.
-4. The script runs in the build sandbox (D-112) as `/bin/slopsh /recipe/SCRIPT`:
+6. The script runs in the build sandbox (D-112) as `/bin/slopsh /recipe/SCRIPT`:
    `/bin` is the base system's, read-only; `/recipe` holds only the script, read-only;
+   each build dependency is at `/deps/NAME`, read-only;
    `/build` (`src/`, `destdir/`, `home/`, `tmp/`) is writable and the working
    directory; no network; umask 022; time limit `--time-limit` (default 3,600 s). Its
    only environment is `DESTDIR=/build/destdir`, `HOME=/build/home`, `LANG=C`,
@@ -950,13 +961,13 @@ ordinary user only (root is refused, also as a group). In order:
    `SPAM_TARGET=<architecture>`, `TMPDIR=/build/tmp`, `TZ=UTC`. Its output goes to a
    log file that is shown on standard error afterwards, every byte other than
    printable ASCII, tab and newline as `\xNN`. The signing key is never inside.
-5. A nonzero exit, a signal or the time limit fails the build. Otherwise everything in
+7. A nonzero exit, a signal or the time limit fails the build. Otherwise everything in
    `$DESTDIR` becomes the package, checked like any package (D-096) and more: refused
    are an empty `$DESTDIR`, files not owned by the user, hard links, set-user-ID,
    set-group-ID and sticky bits, devices, FIFOs and sockets, unreadable entries,
    absolute or escaping symbolic links, invalid names, more than 4,096 entries or
    256 MiB.
-6. The key file is read again and must still hold the same key; the package is
+8. The key file is read again and must still hold the same key; the package is
    signed. Its metadata is `package.toml` unchanged plus a table that marks it as
    built locally:
 
@@ -968,16 +979,18 @@ ordinary user only (root is refused, also as a group). In order:
    GREETING = "hi"
    ```
 
-7. The build directory is removed (also after any failure; a killed `spam` leaves it
+9. The build directory is removed (also after any failure; a killed `spam` leaves it
    behind). The package goes to the cache (unless `--no-cache`) and to
    `OUTPUT/NAME-VERSION-ARCH.slpkg` (default: the working directory), each written as
    a 0600 temporary file and renamed over a name that must still be free.
-8. `--install` installs the new package into the current (or `--profile`) profile with
+10. `--install` installs the new package into the current (or `--profile`) profile with
    the build's public key, as `spam install FILE --key` would.
 
 The output names the file, its SHA-256 and the public key that verifies it
 (`--json`: `ok`, `package`, `name`, `version`, `architecture`, `sha256`, `cached`,
-`public_key` and, with `--install`, `install`).
+`public_key`, `build_dependencies` (each `name`, `version`, `repository`, `sha256`)
+and, with `--install`, `install`); the text answer adds one line per dependency,
+`build dependency: NAME@VERSION from repository REPO at /deps/NAME`.
 
 **Signing key.** A file of the user's own (single link, no group or other access) with
 the 32-byte Ed25519 seed: 32 raw bytes or 64 lowercase hex digits and an optional
@@ -986,7 +999,8 @@ derives the public key or signs, and wipes it.
 
 **Build cache.** `STATE/build-cache/KEY.slpkg`, where KEY is the SHA-256 over
 `package.toml`, the script, every patch in order, the resolved options, the target
-and the signing public key (build dependencies join once they exist). Sources are
+the archive SHA-256 of every build dependency shown (sorted, D-139) and the signing
+public key. Sources are
 covered by their checksums in `package.toml`; the base system's `/bin` is not part of
 the key. A cache entry that does not verify or is not this recipe's package is an
 error (remove it or use `--no-cache`); `--no-cache` neither reads nor writes the
@@ -1002,6 +1016,57 @@ Tests: `make spam-build-run` (host suite with a stand-in for the sandbox that ne
 runs a script), the `recipe` cases of `spam-unit`, three `spam-fuzz` families
 (recipes, `--option` arguments, file names) and `make run-test-spam-build` (QEMU: the
 real sandbox). See TESTING.md.
+
+### Build dependencies from repositories (Stage 8 #11 part 4, D-139)
+
+`spam/src/build_deps.rs`. Owners' answer 61.a: build dependencies are "resolved from
+repositories into the store and shown read-only inside the sandbox; they are not
+installed into any profile"; 62.a: the cache reuses a package "when recipe, sources,
+build dependencies and target are unchanged". Everything else below is an agent's
+choice awaiting the owners (D-139 lists the alternatives).
+
+- **Declaring.** `[dependencies] build` entries are `NAME` or `NAME@CONSTRAINT`, the
+  syntax of runtime dependencies (`cc`, `cc@=1.0`, `libz@>=1.2`). A recipe may not
+  name the package it builds.
+- **Resolving.** Under the scope lock, from the scope's configured repositories only,
+  through the path of `spam install NAME` (D-091, D-114, D-118): the first repository
+  that lists a name wins entirely; a repository that is unavailable and may list the
+  name stops the build (also when a cached package exists; there is no offline
+  mode); only entries for x86_64 or `any`; the resolver with the claimed-name rule
+  chooses versions, newest first. The runtime dependencies of every chosen package are
+  resolved and shown too; optional ones are not. Installed packages never count: a
+  profile's version is neither used nor changed. The package being built is never
+  looked up in the repositories, and a dependency that needs it is refused (a
+  cycle). Refused as well: two versions of one name, and more than 62 packages.
+- **Fetching and unpacking.** Only on a cache miss: each archive comes from the
+  package cache (re-verified), a local repository directory or HTTP, is checked
+  against its signed length, SHA-256, publisher key and architecture and against the
+  install permission rules, is kept in `STATE/cache/`, and is unpacked into
+  `STATE/store/SHA-256/` exactly as an install stages it (an existing object is
+  audited, and a modified one refuses the build). At most 128 MiB of archives per
+  build. No profile, database or generation is written. The lock is released before
+  the build directory is created.
+- **What the script sees.** Each package's tree read-only (and `nosuid`, `nodev`) at
+  `/deps/NAME`, e.g. `/deps/cc/bin/cc`. `PATH` stays `/bin`; there is no new
+  environment variable. SPAM never runs, reads or follows anything of a
+  dependency's content outside the sandbox: it verifies and unpacks the archive
+  (no link is followed while unpacking) and the sandbox binds the tree.
+- **Cache key.** The archive SHA-256 of every shown package, sorted, 32 bytes each, in
+  the field D-133 reserved; a recipe without dependencies keeps its D-133 key.
+  Computed from the signed metadata, so a cache hit fetches nothing.
+- **What is left behind.** Store objects and cached archives of build dependencies are
+  in no profile and are kept, like the objects `remove` leaves (cleanup is #12). No
+  command walks `STATE/store/`; `install`, `verify`, `autoremove` and `check` meet
+  such objects only when an install of the same archive reuses one (and audits it).
+- **Scope.** The scope the build runs in, which is always the user's (or `--root`'s):
+  `spam build` refuses root and `--system` needs root. A user's build never uses the
+  system scope's repositories.
+- **Checkpoints.** A build with dependencies passes install's checkpoints:
+  `download-started`, `download-finished`, `cache-written`, `locked`,
+  `store-created`, `store-extracted`, `archive-written`, `store-published`.
+
+**Not built:** `spam install --build NAME` and `spam install NAME --build`/`--binary`
+need a way for repositories to carry recipes; D-139 asks the owners to choose one.
 
 ### Repository metadata (Stage 8 #9 part 1, D-091)
 

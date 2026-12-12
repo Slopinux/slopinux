@@ -3193,3 +3193,182 @@ user namespaces refused, and no build directory left.
   (decision 19).
 - **Evidence:** STATUS.md (Stage 8 #10 part 2) and TESTING.md list the suites, their
   numbers and the mutants.
+
+## D-139 — Build dependencies from repositories (Stage 8 #11 part 4)
+
+- **Date:** 2026-12-12 · **Status:** implemented on `stage8-11d-build-deps` (stacked on
+  `stage8-11c-build`, with `stage8-10b-http-repos` merged in). The owners' answers
+  below are decided; every item marked **agent's choice** is the implementing
+  agent's most conservative reading, **awaiting the owners**. **Unfinished:** `spam
+  install --build NAME` and `spam install NAME --build` / `--binary` are not built:
+  how a repository carries a recipe is the owners' question at the end of this
+  entry. The sandbox's seccomp filter (D-112) stays unfinished.
+- **Problem:** D-133 refused every recipe that declares build dependencies and left an
+  empty build-dependency field in the cache key, because resolving them needs
+  repositories (#9, #10). With repositories in place, a recipe's `[dependencies]
+  build` entries must reach the build script.
+- **Owners' answers** (2026-12-07, questions 61 and 62, relayed by the project member
+  who forwards the owners' decisions):
+  - 61.a: "How declared build dependencies reach the build: (a) Resolved from
+    repositories into the store and shown read-only inside the sandbox; they are not
+    installed into any profile."
+  - 62.a: the build cache reuses a package "when recipe, sources, build dependencies
+    and target are unchanged".
+  - The trust path is the one of `spam install NAME` (D-091, D-114, D-118): first
+    repository wins, signed metadata, archive hash, architecture, no bypass of
+    removed or unavailable repositories (from the task brief of this part).
+- **What a build does now** (`spam/src/build_deps.rs`, `build.rs`): after the recipe,
+  options, script, patches, key and local sources are checked, it takes the scope
+  lock and resolves the build dependencies from signed metadata alone; their
+  archives' signed digests go into the cache key; on a cache hit the package is
+  copied and nothing is fetched. On a miss each archive is fetched (package cache,
+  local repository or HTTP, the HTTP ones in one run of the download library),
+  checked against its signed entry and the install permission rules, kept in the
+  package cache and unpacked into `STATE/store/SHA-256/` by the same staging code as
+  an install (`store::stage_object`; an existing object is audited instead). The lock
+  is released, the build area is prepared, and the sandbox binds each package's
+  `root/` read-only at `/deps/NAME` next to `/bin` and `/recipe`. No profile,
+  database or generation is written.
+- **Shared changes:** `store::stage_object` and `store::audit_object` are the bodies of
+  `Store::stage` and `Store::audit_record`, taking the scope's `store/` directory
+  instead of a profile (no behaviour change for installs); `repo_install::discover`
+  and the new `discover_build` share one loop (`follow`), the second without a root
+  name to look up and without installed packages; `install::installable` is visible
+  to the crate; `recipe::CacheInput` has `build_dependencies`; `build::Job` has
+  `dependencies` and `build::Request` has `progress`.
+
+**Agent's choices (alternatives; recommendation).** Each is also a question in the
+PR description.
+
+- C1 *Syntax and versions:* an entry is `NAME` or `NAME@CONSTRAINT`, the syntax of
+  runtime dependencies (`package.toml` parsing already refuses anything else); the
+  resolver picks the newest version that satisfies every requirement. (Names only;
+  exact versions only.) Keep.
+- C2 *A dependency's runtime dependencies are pulled in*, with the same discovery,
+  resolver and claimed-name rule as `install NAME`; optional dependencies are not.
+  All of them are shown and all are in the cache key. (Show only the declared
+  packages, so a recipe lists every library itself; include optional ones.) Keep: a
+  compiler without its libraries cannot run.
+- C3 *A dependency already installed in a profile:* never counts. Build dependencies
+  are always resolved from the repositories, and no profile is read or changed;
+  when the same archive is installed, the build shares its store object (audited).
+  (Prefer a matching installed version, as `install NAME` does for requirements.)
+  Keep: the build then depends only on repository content, which the cache key
+  records.
+- C4 *What the script sees, and where:* each package's tree as packaged, read-only,
+  `nosuid` and `nodev`, at `/deps/NAME` (`/deps/cc/bin/cc`); `PATH` stays `/bin` and
+  there is no new environment variable; one version per name (two required versions
+  are refused); at most 62 packages (the sandbox's 64 inputs less `/bin` and
+  `/recipe`). (One merged tree at `/deps` like a profile's tree, which needs
+  collision rules; `PATH=/bin:/deps/A/bin:...` in name order; a `SPAM_DEPS`
+  variable.) **Recommend deciding on `PATH`** before real recipes exist: appending
+  each `/deps/NAME/bin` in name order is what most build scripts will want.
+- C5 *Where the unprofiled store objects live and who removes them:* in the scope's
+  shared store `STATE/store/SHA-256/` (content-addressed, so an install of the same
+  archive reuses and audits it), and the fetched archives in the package cache
+  `STATE/cache/` (D-114 decision 7). Nothing removes them now. Store objects that no
+  profile references already existed (`remove` keeps them, D-093/D-097: cleanup is
+  #12), and no command walks `STATE/store/`, so `verify`, `autoremove`, `check` and
+  `install` meet them only through an install of the same archive. (A separate
+  `STATE/build-deps/` area emptied after every build; a record of which build uses
+  which object.) **Recommend for #12:** a store cleanup removes objects no
+  generation references only under the scope lock and must not remove those of a
+  running build, which holds no lock while its script runs (C6), e.g. by keeping a
+  record in the build's private directory.
+- C6 *Locking:* the scope lock is taken before the repositories are read and held
+  through resolution, the cache lookup, downloads and unpacking (as `install NAME`
+  holds it from planning to commit), then released before the build area is created;
+  no lock is held while the script runs. Meanwhile another command gets "another spam
+  process holds the state lock". (Hold it for the whole build, which blocks every
+  command for up to the time limit; a shared lock.) Keep.
+- C7 *An unavailable repository:* exactly as `install NAME`: one that is unavailable and
+  may list a name stops the build, even when the build cache holds a package for
+  the recipe (the key cannot be computed without resolving); there is no offline
+  mode. A removed repository is not consulted (its retained trust state only
+  protects a later `repo add`). (Fall back to the newest cache entry for the recipe.)
+  Keep.
+- C8 *`--no-cache`:* bypasses only the build cache. Dependency archives still come from
+  the package cache when it holds a copy that passes the signed entry's check, and an
+  existing store object is audited and reused. (Also bypass the package cache.)
+  Keep: both are checked against signed metadata.
+- C9 *System and user scope:* dependencies come from the scope the build runs in. As
+  `spam build` refuses root and `--system` requires root, that is always the user
+  scope (or `--root DIR`); a user's build never uses the system scope's repositories
+  (D-114 decision 4). (Let a user's build read the system scope's repositories.)
+  Keep.
+- C10 *The package being built:* never looked up in the repositories (`install NAME`
+  looks up its root's name; a build has no root there), so a later unavailable
+  repository whose names are unknown does not stop a build whose dependencies an
+  earlier repository lists. A recipe naming itself is refused; a dependency that
+  needs the package being built closes a cycle, which the resolver refuses, and the
+  message names it. Keep.
+- C11 *Cache key:* the archive SHA-256 of every shown package (declared and pulled in),
+  sorted and concatenated, 32 bytes each, in the field D-133 reserved; computed from
+  the signed metadata before anything is fetched; a recipe without dependencies keeps
+  its D-133 key, so existing cache entries stay valid. (Names and versions instead
+  of digests.) Keep: a digest covers the whole signed archive.
+- C12 *Limits:* the dependency archives of one build together at most 128 MiB (one
+  install's bound); at most 62 packages; the resolver's 512 candidates.
+- C13 *Output:* `--json` lists `build_dependencies` (`name`, `version`, `repository`,
+  `sha256`), also for a cached build; the text answer adds `build dependency:
+  NAME@VERSION from repository REPO at /deps/NAME`.
+- C14 *Checkpoints:* no new labels; a build with dependencies passes install's
+  `download-started`, `download-finished`, `cache-written`, `locked`,
+  `store-created`, `store-extracted`, `archive-written` and `store-published`, then
+  the build's own (D-133).
+
+**Security.** A repository is hostile, as always; a dependency's content is hostile
+to the host: SPAM verifies the archive against its signed entry and its publisher
+signature, checks the install permission rules, unpacks it without following links
+(D-096; the package format already refuses a link that climbs above the package
+root) and never executes, reads or follows anything in it outside the sandbox, which
+binds the tree read-only, `nosuid` and `nodev`. A modified store object refuses the
+build instead of being shown. The signing key is still never inside the sandbox.
+
+**Testing.** `spam-unit` cache-key cases (same set in any order gives the same key; a
+changed, added, removed or one-bit-different digest changes it; no dependencies
+keeps D-133's key, checked against independently computed values); the `recipe`
+fuzz family checks the same invariants on random digest sets; `make
+spam-build-run` builds recipes with dependencies from local and loopback-HTTP
+repositories made with the real publisher commands (what is shown, store objects,
+package cache, no profile, cache hits that fetch nothing, a newer dependency
+rebuilding, constraints, an installed version ignored, `install`/`verify`/`remove`/
+`autoremove`/`check` afterwards, first repository wins, 62 shown and 63 refused,
+every refusal of the trust path with nothing unpacked or run, a dangling link
+never followed, the scope lock, and an injected error and a kill at every
+checkpoint followed by `check`, `list`, `verify`, `install`, `autoremove` and the
+same build); `make run-test-spam-build` (QEMU) builds a recipe whose dependency the
+user packaged, published and signed, through the real sandbox: the script reads and
+runs it at `/deps/greeter`, cannot create, overwrite, chmod or unlink anything there
+or read SPAM's state, and the dependency is in the store and in no profile.
+
+**Owners' question: how does a repository carry a recipe?** (`spam install --build
+NAME`, `install NAME --build` / `--binary`; not built.) Today's clients (D-091)
+read only targets entries of kind `package`, skip entries of any other kind (the
+kind `recipe` is reserved for this), and refuse the whole targets file if a
+`package` entry has a field they do not know; the snapshot has exactly one member,
+`targets`, and an unknown member makes them refuse it.
+
+- **(a) A recipe as its own kind of signed entry in the targets metadata.** A `recipe`
+  entry (name, version, URL, length, SHA-256, publisher keys) for a recipe archive
+  (`package.toml`, script, `patches/`, `sources/`) next to the binary entries.
+  Cost: a recipe archive format, `repo publish` accepting recipe archives, the
+  client reading the new entries; `repo sign` unchanged (it signs the targets file as
+  a whole). Older clients: keep working; they skip recipe entries, and a name that
+  a repository lists only as a recipe is reported to them as "only in entries of a
+  kind this version does not read" (that repository wins the name, so they do not
+  fall through to a later repository). **Recommended:** it is what D-091 reserved,
+  and nothing breaks for older clients.
+- **(b) A recipe archive attached to the binary package's entry** (extra fields with
+  the recipe's URL, length and SHA-256). Cost: the least new metadata, but a recipe
+  can only exist next to a binary. Older clients: they refuse the whole targets file
+  as soon as one entry has the new fields, so every repository that publishes one
+  becomes unusable to them until they upgrade.
+- **(c) A separate signed recipes list** (its own metadata file, referenced from the
+  snapshot or signed by its own role). Cost: the most work: a new file or role in
+  `repo create`, `publish`, `sign` and `rotate-key`, and in the client's update and
+  rollback checks. Older clients: they refuse the new snapshot member or root role,
+  so the repository becomes unusable to them.
+- **(d) No recipes in repositories.** Recipes stay local directories (`spam build
+  DIR`); `install --build NAME` and `--binary` are dropped from the specification.
+  Cost: none; repositories and clients unchanged.
