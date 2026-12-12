@@ -2,6 +2,40 @@
 
 Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
 
+**SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
+2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
+(item 11 merged with main, `f814bab7`) merged in, one merge commit. Where the two
+items meet, each point has a test committed before its fix: completion knows
+`build` and `package` and their options (D-137); `spam build` is a downloading
+command and its sources and dependency archives use the configured download
+limits, `--time-limit` keeps its meaning (D-132); the item-12 commands' treatment
+of `[local-build]` packages and of the build's files (`STATE/build/`,
+`STATE/build-cache/`, build-dependency store objects and archives), also while a
+build holds the lock, is pinned in `spam-build-test.py` (D-133, D-136, D-138,
+D-139). Nothing new is removed: `clean` keeps build-dependency store objects (D-139
+C5), `cache clean` keeps `STATE/build-cache/` and removes build-dependency archives
+in `STATE/cache/` like any cached archive (D-138), and doctor reports none of the
+build's files (D-136); each is the
+agent's choice awaiting the owners, recorded in those notes. Evidence (Docker
+`slopinux-dev`, x86_64 under emulation, uid 1000, `build/test` on a tmpfs and the
+tree mounted at `/w`: the Mac bind mount reports a symbolic link's mode as 0755 and
+the worktree path is too long for a Unix socket): `spam-unit` PASS 7,444 checks;
+`spam-fuzz` × 1,000 PASS; Clippy PASS for the spam library, sloplibc, `spam`,
+`spam-unit`, `spam-fuzz`, `spam-fault`, `spam-core-selftest`,
+`spam-build-fixture`, `spam-build-selftest` and `spam-archive`; `make
+decisions-check` PASS; `spam-build-run` PASS 2,346 checks (2,278 + 18 for the
+configured limits + 50 for the item-12 commands); `spam-archive-run` PASS 743;
+`spam-sandbox-run` PASS 108, 8 SKIP (Docker's seccomp refuses `unshare`); `make
+spam-config-run` PASS 187 (186 + the unreadable-file case, which the bind mount
+skipped); through the scratch drivers: history 560, upgrade 501, lock 774,
+repository rules 261, doctor 237, completion 29, metapackages 73, cache clean 265,
+unpublish 139 commands; `spam-http-repo-servers.py` 287 and
+`spam-https-repo-test.py` 756 commands (installed-program runs replaced by a file
+check). **Not run locally:** the full `spam-core-run` (it stops at its first run of
+an installed `slophello`, which Rosetta refuses with "bss_size overflow"), the full
+`spam-http-repo` suite, the root branches, the QEMU suites, `make check`, `make
+run-tests`. CI runs them.
+
 **SPAM item 12 combined (Stage 8 #12, branch `stage8-12-management`, 2026-12-12; not
 merged, no PR yet).** The seven parts are merged onto `main` (`5dd0e033`), one merge
 commit each: part 1 history (D-131), part 3 lockfiles (D-135, bringing part 2
@@ -3647,10 +3681,10 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    its PR's CI result.
    Next on this chain: HTTPS on top of it (#13; docs/spam/HANDOFF.md says where TLS plugs
    in). #12 part 7 (`spam cache clean`, D-138) is on `stage8-12g-cache-clean`, stacked on
-   this branch; the owners should answer D-138's agent's choices, and its build-cache
-   part waits for #11 part 3 (`stage8-11c-build`) to meet it. All seven #12 parts
-   are combined on `stage8-12-management` (top of this file); next is merging item
-   11 (`stage8-11-build`) into it and checking where the two items meet. Start with
+   this branch; the owners should answer D-138's agent's choices, including whether
+   `cache clean` should remove build caches. All seven #12 parts are combined on
+   `stage8-12-management`, and items 11 and 12 together on `stage8-11-12-spam` (top
+   of this file), one PR to `main`; next is its review and CI. Start with
    [docs/spam/HANDOFF.md](spam/HANDOFF.md); docs/spam/README.md/D-089, D-090 and D-093 describe the
    contracts (D-090 supersedes D-089's v1/v2 readability). #10
    uses the merged resolver/TCP API
