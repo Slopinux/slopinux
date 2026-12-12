@@ -36,6 +36,9 @@ void tool_release(struct tool *t);
 /* `NAME: error: MESSAGE`, with control bytes of MESSAGE written as \xNN. After TOOL_MAX_ERRORS errors a last line says so and
    t->fatal is set; later errors are counted but not printed. */
 void tool_error(struct tool *t, const char *fmt, ...);
+/* Writes `s` with its control bytes as \xNN: names come from input files and the
+   command line, and must neither end a diagnostic's line nor drive the terminal. */
+void tool_put_escaped(FILE *f, const char *s);
 void tool_verror(struct tool *t, const char *fmt, va_list ap);
 
 /* Allocation from the arena; NULL after reporting the memory limit (once). Arrays are

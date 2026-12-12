@@ -25,10 +25,12 @@
 
 static int usage(const char *why, const char *what)
 {
-    if (what != NULL)
-        (void)fprintf(stderr, "slopld: %s: %s\n", why, what);
-    else
-        (void)fprintf(stderr, "slopld: %s\n", why);
+    (void)fprintf(stderr, "slopld: %s", why);
+    if (what != NULL) {
+        (void)fputs(": ", stderr);
+        tool_put_escaped(stderr, what);
+    }
+    (void)putc('\n', stderr);
     (void)fputs(USAGE, stderr);
     return 2;
 }

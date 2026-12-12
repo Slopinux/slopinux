@@ -26,6 +26,18 @@ void tool_release(struct tool *t)
     cc_arena_release(&t->arena);
 }
 
+void tool_put_escaped(FILE *f, const char *s)
+{
+    const unsigned char *p;
+
+    for (p = (const unsigned char *)s; *p != 0; p++) {
+        if (*p < 0x20 || *p == 0x7f)
+            (void)fprintf(f, "\\x%02x", (unsigned)*p);
+        else
+            (void)putc(*p, f);
+    }
+}
+
 void tool_verror(struct tool *t, const char *fmt, va_list ap)
 {
     char msg[1024];
@@ -35,17 +47,8 @@ void tool_verror(struct tool *t, const char *fmt, va_list ap)
         return;
     (void)vsnprintf(msg, sizeof msg, fmt, ap);
     if (t->diag != NULL) {
-        const unsigned char *p;
-
-        /* Names come from the input files: control bytes are written as \xNN so that
-           a name can neither end the line nor drive the terminal. */
         (void)fprintf(t->diag, "%s: error: ", t->name);
-        for (p = (const unsigned char *)msg; *p != 0; p++) {
-            if (*p < 0x20 || *p == 0x7f)
-                (void)fprintf(t->diag, "\\x%02x", (unsigned)*p);
-            else
-                (void)putc(*p, t->diag);
-        }
+        tool_put_escaped(t->diag, msg);
         (void)putc('\n', t->diag);
     }
     if (t->errors >= TOOL_MAX_ERRORS) {
