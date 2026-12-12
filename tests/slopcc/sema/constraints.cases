@@ -1059,3 +1059,15 @@ FILE:13: error: floating constant out of the range of the integer type in a cons
 FILE:14: error: floating constant out of the range of the integer type in a constant expression
 FILE:15: error: floating constant out of the range of the integer type in a constant expression
 FILE:16: error: floating constant out of the range of the integer type in a constant expression
+### float-constant-under-unary-chains-out-of-range
+static int i1 = - -2147483648.0;
+static unsigned u1 = +-1.0;
+static unsigned u2 = - - -1.0;
+static int i2 = -+-2147483648.0;
+static unsigned u3 = -+ +1.0;
+>>>
+FILE:1: error: floating constant out of the range of the integer type in a constant expression
+FILE:2: error: floating constant out of the range of the integer type in a constant expression
+FILE:3: error: floating constant out of the range of the integer type in a constant expression
+FILE:4: error: floating constant out of the range of the integer type in a constant expression
+FILE:5: error: floating constant out of the range of the integer type in a constant expression

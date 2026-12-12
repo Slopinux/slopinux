@@ -186,3 +186,11 @@ static int j = (_Bool)-1e300;
 static int k = (_Bool)-0x1p200;
 static _Bool b = (_Bool)1e300;
 static int h = (_Bool)0.5;
+### float-constant-under-unary-chains-in-range
+static unsigned u1 = - -1.0;
+static unsigned u2 = -+-1.0;
+static unsigned u3 = - - - -1.0;
+static int i1 = - -2147483647.0;
+static int i2 = - - -2147483648.0;
+static unsigned char c1 = +255.0;
+static unsigned char c2 = -+-255.9;
