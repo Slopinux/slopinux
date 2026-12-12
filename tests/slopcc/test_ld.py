@@ -975,6 +975,50 @@ def run_files():
                 err("cannot write no/m: No such file or directory"))
     if os.path.exists(os.path.join(d, "out")):
         fail("files map dir missing", "the output stayed after the map failed")
+    # The output or the map naming an input, or each other: refused before anything is
+    # written or removed (by name, through "./" or "sub/..", a hard link or a symbolic
+    # link to the input).
+    write(d, "c.o", good().bytes())
+    os.link(os.path.join(d, "c.o"), os.path.join(d, "hard.o"))
+    os.symlink("c.o", os.path.join(d, "soft.o"))
+    os.mkdir(os.path.join(d, "sub"))
+    write(d, "lib.a", ew.archive([("f.o", f_object().build().bytes())], [("f", 0)]))
+    same = [
+        (["-Map=b.out", "-o", "b.out", "a.o"], "cannot write b.out: it is also the output b.out"),
+        (["-Map=./b.out", "-o", "b.out", "a.o"],
+         "cannot write ./b.out: it is also the output b.out"),
+        (["-Map=sub/../b.out", "-o", "b.out", "a.o"],
+         "cannot write sub/../b.out: it is also the output b.out"),
+        (["-o", "c.o", "c.o"], "cannot write c.o: it is the input c.o"),
+        (["-o", "./c.o", "c.o"], "cannot write ./c.o: it is the input c.o"),
+        (["-o", "sub/../c.o", "c.o"], "cannot write sub/../c.o: it is the input c.o"),
+        (["-o", "hard.o", "c.o"], "cannot write hard.o: it is the input c.o"),
+        (["-o", "soft.o", "c.o"], "cannot write soft.o: it is the input c.o"),
+        (["-o", "c.o", "soft.o"], "cannot write c.o: it is the input soft.o"),
+        (["-Map=c.o", "-o", "out", "c.o"], "cannot write c.o: it is the input c.o"),
+        (["-o", "lib.a", "a.o", "lib.a"], "cannot write lib.a: it is the input lib.a"),
+    ]
+    keep = {f: open(os.path.join(d, f), "rb").read() for f in ("a.o", "c.o", "lib.a")}
+    for args, msg in same:
+        n += expect("files same %r" % args, args, d, 1, err(msg))
+        for f, data in keep.items():
+            with open(os.path.join(d, f), "rb") as fh:
+                if fh.read() != data:
+                    fail("files same %r" % args, "%s was changed" % f)
+        if os.path.lexists(os.path.join(d, "b.out")) or \
+                os.path.lexists(os.path.join(d, "out")):
+            fail("files same %r" % args, "an output was written")
+        if not os.path.islink(os.path.join(d, "soft.o")) or \
+                os.stat(os.path.join(d, "hard.o")).st_ino != os.stat(os.path.join(d, "c.o")).st_ino:
+            fail("files same %r" % args, "a link to the input was replaced")
+    # The same with an existing map file: it stays as it is.
+    write(d, "b.out", b"old")
+    n += expect("files same existing", ["-Map=b.out", "-o", "./b.out", "a.o"], d, 1,
+                err("cannot write b.out: it is also the output ./b.out"))
+    with open(os.path.join(d, "b.out"), "rb") as fh:
+        if fh.read() != b"old":
+            fail("files same existing", "b.out was changed")
+    os.unlink(os.path.join(d, "b.out"))
     # An existing output is replaced: also a read-only one, and a symbolic link is
     # replaced, not followed.
     write(d, "out", b"old")
