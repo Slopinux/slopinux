@@ -598,13 +598,14 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (twenty-six: `run-test`,
+- `make run-tests` — runs every QEMU suite (twenty-seven: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
-  `run-test-spam-sandbox` and the three UBSan images); it fails if any suite fails.
+  `run-test-spam-sandbox`, `run-test-spam-build` and the three UBSan images); it
+  fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)
@@ -820,6 +821,9 @@ never end up in a runtime image, and the ELF audit enforces that.
     4 x 39 = 156 → 180; the 154-check version took
     29-30 s, the first 91-check one 12-14 s, and 4 s under KVM in CI). No x86_64 TCG
     measurement yet.
+  - 60 s `run-test-spam-build` (Stage 8 #11 part 3, D-133): 30 checks took 13-14 s
+    under TCG on the Mac (2026-12-12), 4 x 14 = 56 → 60. No x86_64 TCG measurement
+    yet.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
     (F alone: 21 s → 90). Holds.
   - 360 s `run-test-login`: A 84 s → 360 (F 61.3 s → 270). Holds.
@@ -1341,6 +1345,73 @@ never end up in a runtime image, and the ELF audit enforces that.
   file-size-limit staging case always runs. About 25 s in the emulated development
   container (739 checks, 743 where permissions are enforced). Report in
   `build/reports/spam-archive-*.txt`.
+
+### Recipes, `spam build` and `spam package` (Stage 8 #11 part 3, D-133)
+
+- `spam-unit` (also `run-test-spam-unit` in QEMU) adds the `recipe` cases
+  (`tests/spam/recipe-cases.rs`): valid recipes with one and several sources, every
+  refusal of `Recipe::parse` with its exact error (tables, keys, sources, URLs,
+  `https://`, file names, checksums, duplicates, patches, script, options, metadata,
+  dependencies, architecture), every limit at and over its bound (16/17 sources,
+  64/65 patches, 64/65 options, option names of 64/65 bytes, 64 KiB), `--option`
+  parsing, the built metadata and that every input of the cache key changes it
+  (3,954 checks).
+- `spam-fuzz` adds three families (`tests/spam/recipe-fuzz.rs`): generated and
+  mutated recipes (deterministic parsing; an accepted recipe obeys every bound and
+  rule by independent oracles; its built metadata is valid package metadata that
+  carries the target and options back and is itself refused as a recipe; its cache
+  key changes with the target and every option), `--option` arguments (accepted
+  exactly when an independent oracle accepts; values survive the metadata's
+  quoting) and recipe file names (`valid_file_name` and `compression` against
+  oracles; never `.`, `..`, empty, over 255 bytes or a path).
+- `make spam-build-run` (part of `make check`; `scripts/tests/spam-build-test.py`,
+  programs `spam` and `spam-build-fixture`, scratch `build/test/spam-build`):
+  `spam-build-fixture` is the real `spam` command with a stand-in for the sandbox
+  that never executes anything: it reports the script name, time limit, environment
+  and the visible inputs, and follows a `fake-install` file in each unpacked source
+  (create files, directories and links in `$DESTDIR`, log text, exit, signal, time
+  out). Checked: usage errors; every refusal of a recipe, option, source (wrong
+  SHA-256 local and downloaded, 404, nothing listening), patch (missing, wrong
+  order), archive (two top directories, the same top directory twice, an escaping
+  link, mislabelled compression), key (format, size, group-readable, symbolic link)
+  and output (already there), each with its message, with nothing run, nothing
+  written to the output directory and no build directory left; `http://` sources
+  from a loopback server; patch order; the fixed environment; byte-identical builds;
+  the cache (reused, `--no-cache` neither reads nor writes, every input of the key;
+  a damaged entry, another build's validly signed entry with other metadata, a
+  symbolic link, a hard link and a directory at the entry's name each refused with
+  its exact message and code, nothing removed, `--no-cache` building past it; the
+  swapped entry with the same metadata but other patches pinned as accepted, a
+  known limit of D-133 B9); plain messages for refused archives, gzip data and
+  patches and for an unreadable recipe directory or `package.toml`; the key file changed while the build is held (refused before signing,
+  nothing written); hostile `$DESTDIR` contents planted while the build is
+  held at its `build-run` checkpoint (hard link, FIFO, socket, set-group-ID,
+  non-UTF-8 and control-character names, unreadable directory and file, `destdir`
+  replaced by a link, 4,097 entries, 129 levels); removal of a 400-level tree with
+  unreadable, read-only and non-UTF-8 directories; `--install` (also with
+  `--profile`), recorded as built locally in the stored package; `spam package`
+  and its refusals; an injected error and a kill at every checkpoint of a build with
+  `--install` (the package and cache entry are absent or complete, no temporary
+  file after an error, `spam check` passes, all or nothing installed); as root,
+  that `build` and `package` are refused, and that `spam build` run as an ordinary
+  user whose group, or a supplementary group, is 0 is refused before anything is
+  read or written (the other cases need an ordinary user). Under Docker Desktop on macOS run it with `BUILD` on the container's own
+  storage: the shared folder reports symbolic links as mode 0755, which makes the
+  installed package fail `spam check`'s comparison (Linux symbolic links are always
+  0777). 791 checks as an ordinary user and 11 as root, about 5 s each in the
+  emulated container. Report in
+  `build/reports/spam-build-*.txt`.
+- `make run-test-spam-build` (part of `make run-tests`) boots `spam-build-selftest`
+  as PID 1 (`scripts/make-spam-build-initramfs.py`: the real `spam`, slopsh,
+  Slopbox and `sandbox-probe` in `/bin`, three recipes in `/fixtures`), moves the
+  root onto a tmpfs and runs `/bin/spam` as uid 1000 with its default state
+  directory: a real build through the sandbox with a patch and an option, installed
+  with `--install`; the script's probes show it could not write `/recipe`, `/bin` or
+  `/`, read the signing key, connect or become uid 0; the log holds no key; two
+  `--no-cache` builds and two cache hits are byte-identical; refused: a set-user-ID
+  file in `$DESTDIR`, a script past `--time-limit 2` (stopped before its 30 s sleep),
+  `spam build` as root and a system with `max_user_namespaces` 0; no build directory
+  is left. 30 checks, 14 s under TCG on the Mac (2026-12-12); deadline 60 s.
 
 ## Continuous integration
 

@@ -111,7 +111,8 @@ pub fn valid_path(path: &str) -> bool {
             .split('/')
             .all(|c| !c.is_empty() && c != "." && c != ".." && c.len() <= 255)
 }
-fn metadata(input: &str) -> Result<(), Error> {
+/// Check a package's TOML metadata: the `[package]` and `[dependencies]` rules above.
+pub fn metadata(input: &str) -> Result<(), Error> {
     if input.len() > 65536 {
         return Err(Error::Limit);
     }

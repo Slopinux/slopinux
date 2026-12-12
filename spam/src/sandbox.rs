@@ -192,7 +192,7 @@ pub(crate) struct Identity {
     pub gid: u32,
 }
 
-fn identity() -> Result<Identity, Error> {
+pub(crate) fn identity() -> Result<Identity, Error> {
     let (mut ruid, mut euid, mut suid) = (0u32, 0u32, 0u32);
     let (mut rgid, mut egid, mut sgid) = (0u32, 0u32, 0u32);
     // SAFETY: each pointer refers to a live, writable u32.
