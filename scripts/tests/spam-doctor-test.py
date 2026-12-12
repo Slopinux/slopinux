@@ -563,6 +563,23 @@ def env_shell(c):
     r, got = shell("work", status=1)
     assert got is None and b"modified" in r.stderr, r.stderr
     stray.unlink()
+    # Nor is a profile whose current.next is not a pointer spam writes (spam
+    # check refuses it); a dry run says the same.
+    work = d.state / "profiles/work"
+    for make in (lambda p: p.symlink_to("generations/not-a-generation"), lambda p: p.mkdir(),
+                 lambda p: p.write_text("not a link")):
+        make(work / "current.next")
+        r, got = shell("work", "--dry-run", "--json", status=1)
+        assert got is None and json.loads(r.stderr)["error"]["code"] in ("invalid", "io"), r.stderr
+        r, got = shell("work", status=1)
+        assert got is None, r.stderr
+        target = work / "current.next"
+        target.rmdir() if target.is_dir() and not target.is_symlink() else target.unlink()
+    # A pending pointer of an interrupted operation does not change what is active.
+    pointer(work)
+    r, got = shell("work")
+    assert got["env"]["SPAM_ENV"] == "work", got
+    (work / "current.next").unlink()
     # A state path PATH would split is refused.
     colon = d.base / "co:lon"
     r = c["invoke"](["env", "shell", "work", "--root", colon], status=1, add_root=False, environment=base)
