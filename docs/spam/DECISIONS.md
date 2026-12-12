@@ -3322,6 +3322,9 @@ decision file; the rules and the index of all decisions are in
   nothing to remove (AGENTS.md §5). It is unfinished. The open repository PR
   stack (#124 and the PRs based on it, D-114) adds `STATE/cache/<SHA-256>.slpkg`
   and names `spam cache clean` as #12's; the command belongs after that merges.
+  **Since:** built by #12 part 7 (D-138), together with this part on the combined
+  branch `stage8-12-management` (2026-12-12); its build-cache part is unfinished
+  (D-138).
 - **Limits:**
   - `clean` lists `generations/` with the shared directory reader, which reads at
     most 32,768 entries (`Fd::children`, unchanged). Above that, earlier states and
@@ -3476,7 +3479,7 @@ decision file; the rules and the index of all decisions are in
   ```
 
   Every command that may download (`repo add`, `repo update`, `update`, `install
-  NAME`) reads the files first, before it opens or locks anything, and puts each
+  NAME`; with the other #12 parts also `upgrade` and `import`, below) reads the files first, before it opens or locks anything, and puts each
   configured value in place through `repo_http::set_limits` (the only setter, D-118);
   a key no file sets keeps its default. Nothing else changed in the download path:
   `repo_http::limits()` feeds `options()`, `job_limit_ms`, `download_all` and
@@ -3694,6 +3697,20 @@ decision file; the rules and the index of all decisions are in
      (question 17); a leftover temporary file also follows a `set` that failed
      after writing it; a no-change `set` keeps a wrong mode (question 19); the
      line endings of inserted lines (question 20).
+- **Combined with the other #12 parts (`stage8-12-management`, 2026-12-12):**
+  `upgrade` (D-134) and `import` (D-135) fetch archives as `install NAME` does
+  (`repo_install::fetch_all`, main's HTTP/HTTPS path), so `cli::downloads()` lists
+  them: they read the files first and a file that cannot be used refuses them
+  before any request. Before the fix both ran with the default limits (host case:
+  a 1.5 s silence accepted under a configured 500 ms idle limit). Pinned by the
+  unit case `config commands` and by `configured_limits` in
+  `spam-http-repo-servers.py` (500 ms refuses each with `fetch`, 3000 ms accepts
+  it, a broken file refuses both before any request). No other command of the
+  seven parts contacts a server: `outdated` (metadata of the last update, D-134
+  (h)), `history`, `transaction list`, `rollback`, `clean`, `cache clean`,
+  `lock`, `unlock`, `export`, `doctor` (stored state only), `env shell`,
+  `completion`, `repo set-ca` (no connection, D-120) and `repo clean` (a local
+  repository directory); the unit case lists each as reading no file.
 - **Known message inaccuracy on the base (`stage8-10b-http-repos`, D-118), not
   changed here:** with one server, a metadata download cut by the per-attempt
   limit is reported as "the file took longer than its overall limit over all
@@ -3936,6 +3953,21 @@ decision file; the rules and the index of all decisions are in
   `outdated` shows), P3-6 (the recommendation line); P2-1 made a clear refusal
   (choice (s)); P3-3, P3-2, P3-4, P3-5 listed as choices (g), (p), (q), (r);
   P3-7 test gaps closed; P3-8 recorded as a known limit; P3-9 corrected above.
+- **Combined with D-130 (`stage8-12-management`, 2026-12-12), the agent's choice,
+  awaiting the owners:** when the first repository that lists an installed name
+  removed every version of it (`repo unpublish`, D-130), `outdated` keeps the
+  status `not-offered` (no new status value) and names the repository and the
+  removal records in `repository` and `message`; its human output shows the row
+  (`app 1.0.0 not offered: repository main removed every version of it: 1.0.0
+  (REASON); …`). `upgrade NAME` refuses `not-found` with the message `install NAME`
+  gives; a full `upgrade` leaves the name alone; a later repository's package of
+  that name is never taken. Before, the row said only that no repository offers
+  the name, and `upgrade NAME` that no configured repository lists it. Host case:
+  `spam-unpublish-test.py` `basics()`.
+- **Question for the owners (D-120 meets this decision and D-135):** `install
+  --json` carries the TLS warnings (`tls_warnings`, answer 184.b); `upgrade` and
+  `import` print them on standard error in human output, but their `--json`
+  answers have no `tls_warnings` field. No decision says which; not built.
 - **Evidence:** STATUS.md (Stage 8 #12 part 2) and TESTING.md.
 
 ## D-135 — `spam lock`, `spam unlock`, `spam export FILE` and `spam import FILE`
@@ -4033,7 +4065,8 @@ decision file; the rules and the index of all decisions are in
   `install NAME` does (`repo_install::fetch_all`), never metadata; `lock`,
   `unlock` and `export` contact nothing. When this branch meets
   `stage8-12d-config` (which adds `cli::downloads()`), `import` must be added
-  there together with `upgrade`.
+  there together with `upgrade` (done on the combined branch
+  `stage8-12-management`, D-132).
 - **The agent's choices, awaiting the owners** (each built as option 1):
   - (a) **Per profile and scope.** One lockfile per profile; other profiles and
     the other scope are not affected. Options: 1. as built; 2. per scope.
@@ -4166,6 +4199,17 @@ decision file; the rules and the index of all decisions are in
   while the process is held after the commit step's check, and hostile `.tmp-`
   entries. From the D-134 review round: import's candidate count and its
   package-limit message (choice (s)).
+- **Combined with D-131 (`stage8-12-management`, 2026-12-12), the agent's choice,
+  awaiting the owners:** a rollback is a change like any other, so the lock rule
+  holds for it (the check in `Store::publish`). A rollback that only removes
+  records or brings back locked versions is done; one that would bring back a
+  version outside the lockfile is refused `locked` and changes nothing; after
+  `unlock` it is done. `rollback --dry-run` now refuses it the same way (before,
+  the dry run answered `ok` with the plan the real rollback refused). `clean`
+  and `cache clean` leave `lock.json` alone; an `import` after `cache clean`
+  fetches the archives again. Host cases: `spam-lock-test.py`
+  `rollback_locked()`, `spam-doctor-test.py` `other_parts()`,
+  `spam-http-repo-servers.py` `configured_limits()`.
 - **Evidence:** STATUS.md (Stage 8 #12 part 3) and TESTING.md.
 
 ## D-136 — `spam doctor` and `spam env shell`
@@ -4364,6 +4408,15 @@ decision file; the rules and the index of all decisions are in
 - **Stopped on:** nothing needed a new stored record or a repair that could destroy
   state; the deletion of retained data (choice 2 b) is the closest such point and is
   not built.
+- **Combined with the other #12 parts (`stage8-12-management`, 2026-12-12):** doctor
+  reports no damage for history records (`previous.json`) after a rollback and a
+  clean, a lockfile, an exported file or a user configuration file, and `--fix
+  --yes` changes nothing (host case `other_parts()`). **Not built, listed for the
+  owners:** doctor does not run `spam check`'s lockfile check (D-135): with a
+  `lock.json` that is not valid JSON, `doctor` passes while `check` fails `invalid`
+  (seen 2026-12-12 with a scratch probe, not a committed test). Doctor does not
+  read the configuration files either. Whether doctor should run those checks is
+  a question for the owners; the merge of the parts added no check.
 - **Evidence:** STATUS.md (Stage 8 #12 part 5) and TESTING.md.
 
 ## D-137 — `spam completion`, the Slopsh completion hook, and metapackages
@@ -4600,6 +4653,21 @@ decision file; the rules and the index of all decisions are in
     deliberate fault that survived the old tests.
 
   The rest is listed above as choices 13 to 18 and as the further questions.
+- **Combined with the other #12 parts and main's D-120/D-130 commands
+  (`stage8-12-management`, 2026-12-12):** the table now has every command and
+  option of the seven parts and of main's newer repository commands: `history`,
+  `transaction list`, `rollback`, `clean`, `outdated`, `upgrade` (installed
+  names), `lock`, `unlock`, `export`, `import`, `config`, `config set` (`--user`,
+  `--system`, `--json`, `--verbose`), `doctor` (`--fix`, `--yes`), `env shell`
+  (profiles other than `default`, which it refuses), `cache clean`, `repo
+  set-ca` (repositories), `repo add --ca`, `repo unpublish` and `repo clean`;
+  `--ca` and `--reason` take a value. The guard unit test checks the table
+  against the parser for every group (`repo`, `profile`, `key`, `transaction`,
+  `cache`, `env`, `config`). Before, it failed 17 checks ("parser knows X but
+  COMMANDS lacks it"). The agent's choices, awaiting the owners: after `config`
+  (a command and a group) its options and `set` are offered; `rollback ID` (a
+  generation ID) and `config set KEY` (a setting name) are not completed, since no
+  rule of this decision reads generation IDs or setting names.
 - **Evidence:** STATUS.md and TESTING.md (Stage 8 #12 part 6).
 
 ## D-138 — `spam cache clean` (Stage 8 #12 part 7)

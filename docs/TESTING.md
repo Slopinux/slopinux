@@ -2738,6 +2738,30 @@ never end up in a runtime image, and the ELF audit enforces that.
   `--system`) and writes nothing anywhere under the scratch directory, and
   `config get` is a usage error. 186 commands as uid 1000 with the scratch
   directory on the macOS bind mount.
+- Stage 8 #12 combined (`stage8-12-management`, 2026-12-12): the seven parts merged
+  onto `main`; each point where they meet has a case committed before its fix.
+  `spam-unit`: the completion cases sample every command and option of the seven
+  parts and of `repo set-ca`/`unpublish`/`clean` (`combined`), and the guard checks
+  the table against the parser for the groups `repo`, `profile`, `key`,
+  `transaction`, `cache`, `env` and `config` (it failed 17 checks after the merges);
+  `config commands` classifies `upgrade` and `import` (with `--dry-run` and
+  `--profile`) as reading the configuration and 14 more command lines of the parts
+  (`outdated`, `lock`, `unlock`, `export`, `history`, `transaction list`,
+  `rollback`, `clean`, `cache clean`, `doctor`, `doctor --fix`, `env shell`,
+  `repo set-ca`, `repo clean`) as not reading it. `configured_limits()` adds
+  `upgrade` and `import` (into a new profile after `cache clean`): a first archive
+  request held back 1.5 s fails `fetch` under `idle_timeout_ms = 500` and passes
+  under 3000, and a broken file refuses both before any request.
+  `spam-unpublish-test.py` `basics()`: after every version of an installed
+  package is removed, `outdated` names the repository and the removal (status
+  `not-offered`), `upgrade NAME` refuses `not-found` with it, and a full
+  `upgrade --dry-run` plans only the other name. `spam-lock-test.py`
+  `rollback_locked()`: in a locked profile a rollback that removes records or
+  brings back locked versions is done, one that brings back unlocked versions is
+  refused `locked` with and without `--dry-run` and changes nothing, and after
+  `unlock` it is done. `spam-doctor-test.py` `other_parts()`: history records
+  after a rollback and a clean, a lockfile, an exported file and a user
+  configuration file give no finding, and `--fix --yes` changes nothing.
 
 ## Continuous integration
 

@@ -1,5 +1,23 @@
 # SPAM handoff — Stage 8 #9 parts 2 to 4, #10 part 2, #13 part 6
 
+## Item 12 combined (`stage8-12-management`, 2026-12-12)
+
+The seven item-12 parts are merged onto `main` (5dd0e033) on `stage8-12-management`,
+one merge commit each, in this order: `stage8-12a-history` (part 1, D-131),
+`stage8-12c-lock` (part 3, D-135, bringing part 2, D-134), `stage8-12e-doctor`
+(part 5, D-136), `stage8-12f-completion` (part 6, D-137), `stage8-12g-cache-clean`
+(part 7, D-138), `stage8-12d-config` at `60e9118b` (part 4, D-132). The points where
+the parts meet were fixed after the merges, each test first, and recorded in the
+nearer decision: completion of every command (D-137), `upgrade` and `import` reading
+the configured download limits (D-132), a package its repository removed in
+`outdated`/`upgrade` (D-134), `rollback --dry-run` under a lockfile (D-135), doctor
+and the other parts' files (D-136). Open for the owners: the agent's choices those
+notes list, `tls_warnings` in `upgrade`/`import --json` (D-134), doctor and the
+lockfile check (D-136). Next: merge item 11 (`stage8-11-build`) and check where the
+two items meet (completion of the build commands, `cli::downloads()` for source
+downloads, `doctor`/`clean`/`cache clean` against the build cache and build
+directories).
+
 ## Next session: after `https://` repositories (#13 part 6, D-120)
 
 Updated 2026-12-11 on `stage8-13f-https-repos` (base: PR #129's `stage8-10b-http-repos`,
@@ -48,9 +66,9 @@ for a new TLS error, `repo_http::tls_class`, `down` and `ranked`.
   close_notify answers being re-confirmed); D-118's readings awaiting confirmation (#129); D-115
   and D-117's points under re-confirmation (#123, #125). Change only the behaviour an
   answer names, with its test.
-- **Not started:** item 11 (build system: recipes, isolated builds) and item 12
-  (transactions history, rollback, lockfiles, cleanup of retained objects); ROADMAP
-  Stage 8 has their criteria.
+- **Since (2026-12-12):** item 12's seven parts are combined on
+  `stage8-12-management` (section "Item 12 combined" above); item 11 is on
+  `stage8-11-build`.
 
 ## Stage 8 #12 part 3 (D-135): `lock`, `unlock`, `export`, `import`
 

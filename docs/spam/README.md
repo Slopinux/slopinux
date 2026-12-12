@@ -1595,9 +1595,8 @@ refuses (`invalid`, nothing removed) and says so, while `history` and `check`
 still work. `history` and `clean` take time that grows with the square of the
 number of states, from sloplibc's allocator on `main` (measurements in D-131).
 
-**Unfinished:** `spam cache clean` (answer 5) is not built: `main` has no download
-or build cache to clean yet (they come with the repository and build items).
-Removing store objects no generation uses, abandoned generations and retired
+**Unfinished:** `spam cache clean` (answer 5) is built by #12 part 7 (D-138) except
+its build-cache part (build caches come with item 11). Removing store objects no generation uses, abandoned generations and retired
 profiles is left to the owners' answers on D-131's questions.
 
 ### Development workflow
@@ -2250,7 +2249,10 @@ it on the system scope): JSON `packages` (every installed name: `name`, `install
 `default`, `pinned`, `from`, `repository`, `available`, `status`, `message`),
 `repositories`, `profile`, `scope`; exit 0 also with unavailable repositories. Human
 output: the ages, one line per name that is not `current`/`not-offered`
-(`hello 1.0.0 -> 1.1.0 (repository main)`, `… held (…)`, `… unknown: …`) and a count.
+(`hello 1.0.0 -> 1.1.0 (repository main)`, `… held (…)`, `… unknown: …`), a line for
+a `not-offered` name whose repository removed every version of it (`app 1.0.0 not
+offered: repository main removed every version of it: …`; `upgrade app` then
+refuses `not-found` as `install app` does; D-134, with D-130) and a count.
 
 **`spam upgrade [NAME]`** (a mutation: `--dry-run`, `--json`, scopes and profiles as
 every mutation; `NAME@VERSION` and install's options are usage errors). Without NAME
@@ -2330,6 +2332,12 @@ spam unlock                      # remove the lockfile
 spam export ~/packages.txt       # the explicitly installed NAME@VERSION list
 spam import ~/packages.txt --profile work   # install that list from the repositories
 ```
+
+The lock also holds for `spam rollback` (#12 part 1): a rollback that would bring
+back a version outside the lockfile is refused `locked`, also as `--dry-run`, and
+changes nothing; one that only removes records or brings back locked versions is
+done (the agent's choice, awaiting the owners; D-135). `clean` and `cache clean`
+leave the lockfile alone.
 
 **The lockfile** is `STATE/profiles/NAME/lock.json` (per profile and scope; owner
 and mode of the scope's files), exactly:
@@ -2551,7 +2559,10 @@ It offers commands, subcommands and each command's options, and from the local
 state installed package names, profile names and repository names of the scope the
 earlier words select (`--user`, `--system`, `--root DIR`, `--profile NAME`). It
 reads without the state lock, creates and downloads nothing, and an unreadable
-state gives no names. An empty answer means SPAM has nothing to offer there (a
+state gives no names. It knows every command and option of Stage 8 #12 and of the
+repository commands (`repo set-ca`, `repo unpublish`, `repo clean`); it does not
+complete a generation ID after `rollback` or a setting name after `config set`
+(D-137, the agent's choices awaiting the owners). An empty answer means SPAM has nothing to offer there (a
 file, directory, URL or new name); the shell then completes file names. In Slopsh,
 Tab on an argument of `spam` asks it when `spam` is the first command on the line
 (see [the Slopsh reference](../slopsh/README.md#interactive-editing-and-history)).
@@ -2616,8 +2627,8 @@ Values are whole milliseconds from 1 to 86400000 (24 hours). The per-file limit 
 all servers ("Time limits" in "HTTP repositories") is derived from them, so it
 changes with them.
 
-**Which commands use them.** `repo add`, `repo update`, `update` and `install NAME`
-read the files before they open or lock anything and use the values they set;
+**Which commands use them.** `repo add`, `repo update`, `update`, `install NAME`,
+`upgrade` and `import` read the files before they open or lock anything and use the values they set;
 `spam config` shows them. No other command reads the files.
 
 **A file that cannot be used** refuses those four commands (error `invalid`, exit 1,
