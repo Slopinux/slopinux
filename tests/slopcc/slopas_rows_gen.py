@@ -30,7 +30,7 @@ def build():
     src = src.replace(a, a + '        fprintf(stderr, "ROW %d\\n", i);\n')
     open(T + "/asinsn.c", "w").write(src)
     objs = []
-    for s in ["asmain", "arena", "asutil", "assym", "asexpr", "asparse", "asdir", "astab", "asinsn", "aslayout", "asobj"]:
+    for s in ["asmain", "arena", "asutil", "assym", "asexpr", "asparse", "asdir", "astab", "asinsn", "asopnd", "aslayout", "asobj"]:
         o = "%s/%s.o" % (T, s)
         subprocess.check_call(["gcc"] + CFLAGS + ["-Werror", "-I" + T, "-c", "-o", o,
                                "%s/%s.c" % (T, s)])

@@ -415,8 +415,8 @@ SLOPCC_AUDITS := $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan \
 # slopas (14g, D-142): the assembler, GNU as AT&T syntax to ELF64 relocatable objects.
 SLOPAS_LIB_OBJS := $(OBJ)/slopcc/arena.o $(OBJ)/slopcc/asutil.o $(OBJ)/slopcc/assym.o \
                    $(OBJ)/slopcc/asexpr.o $(OBJ)/slopcc/asparse.o $(OBJ)/slopcc/asdir.o \
-                   $(OBJ)/slopcc/astab.o $(OBJ)/slopcc/asinsn.o $(OBJ)/slopcc/aslayout.o \
-                   $(OBJ)/slopcc/asobj.o
+                   $(OBJ)/slopcc/astab.o $(OBJ)/slopcc/asinsn.o $(OBJ)/slopcc/asopnd.o \
+                   $(OBJ)/slopcc/aslayout.o $(OBJ)/slopcc/asobj.o
 SLOPAS_OBJS := $(OBJ)/slopcc/asmain.o $(SLOPAS_LIB_OBJS)
 SLOPAS := $(BIN)/slopas
 SLOPAS_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPAS_OBJS))
