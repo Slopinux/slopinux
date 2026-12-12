@@ -933,6 +933,9 @@ def run_options():
                 "-plugin", "-nostdlib", "--start-group", "-O2", "-Wl,-Map=x", "--entry=_start",
                 "-M", "--Map=x", "-map=x", "-o=out"):
         bad.append((["-o", "x", opt, "a.o"], usage("unknown option", opt)))
+    # Control bytes of an argument are escaped in a usage message too.
+    bad.append((["-o", "x", "-\x1b[2J\n\x7f", "a.o"],
+                usage("unknown option", "-\\x1b[2J\\x0a\\x7f")))
     for args, text in bad:
         n += expect("options %r" % args, args, d, 2, text)
         if os.path.exists(os.path.join(d, "x")):

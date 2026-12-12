@@ -367,7 +367,10 @@ def diagnostics():
                        (["rcs"], usage("no archive given")),
                        (["rcs", "l.a"], usage("no input files")),
                        (["rcs", "-v", "a.o"], usage("unknown option", "-v")),
-                       (["rcs", "l.a", "a.o", "--"], usage("unknown option", "--"))):
+                       (["rcs", "l.a", "a.o", "--"], usage("unknown option", "--")),
+                       (["r\x1b\n", "l.a", "a.o"],
+                        usage("only the operation rcs is supported, not", "r\\x1b\\x0a")),
+                       (["rcs", "l.a", "a.o", "-\x7f"], usage("unknown option", "-\\x7f"))):
         n += expect("usage %r" % args, args, d, 2, text, "l.a")
     for args in (["rcs", "l.a", "a.o"], ["-rcs", "l.a", "a.o"], ["src", "l.a", "a.o"],
                  ["csr", "l.a", "a.o"]):
