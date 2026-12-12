@@ -13,6 +13,12 @@
  * Conversions follow the N_CONV nodes and casts the analysis inserted; the operands of
  * a binary operator already have the common type. Recursion follows the tree, whose
  * depth the parser bounds (CC_MAX_TREE_DEPTH plus the inserted conversions).
+ *
+ * Floating values (14e, README §13): the IR converts only between a signed 64-bit
+ * integer and a floating type (itof, ftoi); the other integer types go through ext and
+ * trunc, unsigned 64-bit ones through a branch on the top bit. Comparisons use the
+ * ordered conditions (a NaN makes them false, != true); the floating builtins
+ * sloplibc's <math.h> uses are comparisons with constants.
  */
 
 #include "ir.h"
@@ -47,6 +53,104 @@ static int signed_type(const struct type *t)
     return is_integer(t) && is_signed_kind(int_kind(t));
 }
 
+/* Floating constants the lowering needs, by their bits in each format (IEEE binary32,
+ * binary64, x87 80-bit: significand with its explicit integer bit, then sign and
+ * exponent). */
+enum { FK_ONE, FK_2P63, FK_2P64, FK_INF, FK_MAX, FK_MIN };
+
+static unsigned float_k(struct cg *g, int it, int which, int neg)
+{
+    static const uint32_t f32[] = { 0x3f800000, 0x5f000000, 0x5f800000, 0x7f800000,
+                                    0x7f7fffff, 0x00800000 };
+    static const uint64_t f64[] = { 0x3ff0000000000000, 0x43e0000000000000,
+                                    0x43f0000000000000, 0x7ff0000000000000,
+                                    0x7fefffffffffffff, 0x0010000000000000 };
+    static const uint16_t f80[] = { 0x3fff, 0x403e, 0x403f, 0x7fff, 0x7ffe, 0x0001 };
+
+    if (it == IT_F32)
+        return ir_fconst(g, it, f32[which] | (neg ? 0x80000000u : 0), 0);
+    if (it == IT_F64)
+        return ir_fconst(g, it, f64[which] | (neg ? (uint64_t)1 << 63 : 0), 0);
+    return ir_fconst(g, it, which == FK_MAX ? ~(uint64_t)0 : (uint64_t)1 << 63,
+                     f80[which] | (neg ? 0x8000u : 0));
+}
+
+/* An integer value v of type `from` converted to floating IR type tt (6.3.1.4p2: the
+ * conversion rounds as the current mode says, to nearest). */
+static unsigned int_to_float(struct cg *g, unsigned v, const struct type *from, int tt)
+{
+    struct ir_block *big, *end;
+    unsigned r, x;
+
+    if (ir_type_of(g, v) == IT_I32)
+        return ir_unop(g, IR_ITOF, tt, ir_ext(g, IT_I64, v, 4, signed_type(from)));
+    if (signed_type(from))
+        return ir_unop(g, IR_ITOF, tt, v);
+    /* an unsigned 64-bit value: one with the top bit set is converted as a negative
+     * one, and 2^64 added (exact in the 64-bit significand of a long double); for float
+     * and double, its half with the lowest bit kept (so that rounding the half rounds
+     * the value correctly) is converted and doubled */
+    r = ir_vreg(g, tt);
+    big = ir_block(g);
+    end = ir_block(g);
+    if (tt == IT_F80) {
+        x = ir_unop(g, IR_ITOF, tt, v);
+        ir_copy_to(g, r, x);
+        ir_brcmp(g, CC_LT, v, ir_const(g, IT_I64, 0), big, end);
+        ir_place(g, big);
+        ir_copy_to(g, r, ir_binop(g, IR_ADD, tt, x, float_k(g, tt, FK_2P64, 0)));
+    } else {
+        struct ir_block *small = ir_block(g);
+        unsigned one, half;
+
+        ir_brcmp(g, CC_LT, v, ir_const(g, IT_I64, 0), big, small);
+        ir_place(g, small);
+        ir_copy_to(g, r, ir_unop(g, IR_ITOF, tt, v));
+        ir_jmp(g, end);
+        ir_place(g, big);
+        one = ir_const(g, IT_I64, 1);
+        half = ir_binop(g, IR_SHR, IT_I64, v, one);
+        x = ir_binop(g, IR_OR, IT_I64, half, ir_binop(g, IR_AND, IT_I64, v, one));
+        x = ir_unop(g, IR_ITOF, tt, x);
+        ir_copy_to(g, r, ir_binop(g, IR_ADD, tt, x, x));
+    }
+    ir_place(g, end);
+    return r;
+}
+
+/* A floating value v converted to integer type `to` (not _Bool) of IR type tt: its
+ * integral part (6.3.1.4p1; a value out of the type's range is undefined, 14k). */
+static unsigned float_to_int(struct cg *g, unsigned v, const struct type *to, int tt)
+{
+    unsigned x;
+    uint64_t size = cg_size(to);
+
+    if (tt == IT_I64 && !signed_type(to)) {
+        /* unsigned 64-bit: a value from 2^63 on is converted less 2^63, the top bit
+         * set again */
+        int ft = ir_type_of(g, v);
+        struct ir_block *small = ir_block(g), *big = ir_block(g), *end = ir_block(g);
+        unsigned r = ir_vreg(g, IT_I64), lim = float_k(g, ft, FK_2P63, 0);
+
+        ir_brcmp(g, CC_LT, v, lim, small, big);
+        ir_place(g, small);
+        ir_copy_to(g, r, ir_unop(g, IR_FTOI, IT_I64, v));
+        ir_jmp(g, end);
+        ir_place(g, big);
+        x = ir_unop(g, IR_FTOI, IT_I64, ir_binop(g, IR_SUB, ft, v, lim));
+        ir_copy_to(g, r, ir_binop(g, IR_XOR, IT_I64, x, ir_const(g, IT_I64, INT64_MIN)));
+        ir_place(g, end);
+        return r;
+    }
+    x = ir_unop(g, IR_FTOI, IT_I64, v);
+    if (tt == IT_I64)
+        return x;
+    x = ir_trunc(g, x);
+    if (size < 4)
+        x = ir_ext(g, IT_I32, x, (int)size, signed_type(to));
+    return x;
+}
+
 /* Makes a value received from outside (a parameter, a call's result: the ABI leaves
  * the bits above a narrow value unspecified) canonical for t. */
 unsigned lower_canonical(struct cg *g, unsigned v, const struct type *t)
@@ -58,12 +162,11 @@ unsigned lower_canonical(struct cg *g, unsigned v, const struct type *t)
     return ir_ext(g, IT_I32, v, (int)size, t->kind != TY_BOOL && signed_type(t));
 }
 
-/* The value v of type `from` converted to type `to` (C17 6.3.1.2, 6.3.1.3, 6.3.2.3):
- * integers and pointers. Floating types never get here (cg_ir_type refuses them). */
+/* The value v of type `from` converted to type `to` (C17 6.3.1.2-6.3.1.5, 6.3.2.3). */
 unsigned lower_convert(struct cg *g, unsigned v, const struct type *from, const struct type *to)
 {
     uint64_t fw, tw;
-    int fs, ts, ft;
+    int fs, ts, ft, tt;
 
     if (v == 0 || g->failed)
         return 0;
@@ -73,10 +176,18 @@ unsigned lower_convert(struct cg *g, unsigned v, const struct type *from, const 
     if (to->kind == TY_BOOL) {
         if (from->kind == TY_BOOL)
             return v;
-        return ir_setcc(g, CC_NE, v, ir_const(g, ft, 0));
+        return ir_setcc(g, CC_NE, v, ir_const(g, ft, 0)); /* bits 0: +0.0 */
     }
-    if (cg_ir_type(g, to, g->lfile, g->lline) == IT_NONE)
+    tt = cg_ir_type(g, to, g->lfile, g->lline);
+    if (tt == IT_NONE)
         return 0;
+    if (IT_FLOATING(tt)) {
+        if (IT_FLOATING(ft))
+            return ft == tt ? v : ir_unop(g, IR_FCONV, tt, v);
+        return int_to_float(g, v, from, tt);
+    }
+    if (IT_FLOATING(ft))
+        return float_to_int(g, v, to, tt);
     fw = cg_size(from);
     tw = cg_size(to);
     fs = signed_type(from);
@@ -183,6 +294,8 @@ static unsigned arith(struct cg *g, int punct, const struct type *t, unsigned a,
 
     if (a == 0 || b == 0)
         return 0;
+    if (IT_FLOATING(it) && (op == IR_SDIV || op == IR_UDIV))
+        op = IR_FDIV;
     if (op == IR_SHL || op == IR_SAR || op == IR_SHR)
         b = lower_convert(g, b, bt, it == IT_I64 ? g->s->basic[TY_ULONG] : g->s->basic[TY_UINT]);
     return ir_binop(g, op, it, a, b);
@@ -277,11 +390,13 @@ void lower_cond(struct cg *g, struct node *e, struct ir_block *t, struct ir_bloc
         const struct type *ta = e->a->ety;
         unsigned a = lower_rvalue(g, e->a), b = lower_rvalue(g, e->b);
 
-        ir_brcmp(g, cc_of(e->op, signed_type(ta)), a, b, t, f);
+        ir_brcmp(g, cc_of(e->op, signed_type(ta) || is_floating(ta)), a, b, t, f);
         return;
     }
     v = lower_rvalue(g, e);
-    if (v != 0)
+    if (v != 0 && IT_FLOATING(ir_type_of(g, v)))
+        ir_brcmp(g, CC_NE, v, ir_const(g, ir_type_of(g, v), 0), t, f);
+    else if (v != 0)
         ir_br(g, v, t, f);
 }
 
@@ -324,7 +439,7 @@ unsigned lower_assign(struct cg *g, struct node *e)
     return lower_store(g, &lv, v);
 }
 
-/* ++ and -- (prefix and postfix) on integers and pointers. */
+/* ++ and -- (prefix and postfix) on integers, floating values and pointers. */
 static unsigned incdec(struct cg *g, struct node *e, int punct, int postfix)
 {
     struct lval lv;
@@ -341,9 +456,10 @@ static unsigned incdec(struct cg *g, struct node *e, int punct, int postfix)
         /* computed in the promoted type, converted back (a _Bool becomes 0 or 1) */
         struct type *pt = promoted(g->s, unqual(g->s, t));
         unsigned w = lower_convert(g, old, t, pt);
+        int wt = ir_type_of(g, w);
 
-        v = ir_binop(g, punct == P_INC ? IR_ADD : IR_SUB, ir_type_of(g, w), w,
-                     ir_const(g, ir_type_of(g, w), 1));
+        v = ir_binop(g, punct == P_INC ? IR_ADD : IR_SUB, wt, w,
+                     IT_FLOATING(wt) ? float_k(g, wt, FK_ONE, 0) : ir_const(g, wt, 1));
         v = lower_convert(g, v, pt, t);
     }
     v = lower_store(g, &lv, v);
@@ -466,13 +582,119 @@ static unsigned conversion(struct cg *g, struct node *e)
     }
 }
 
+/*
+ * A classification of floating value v (I32, 0 or 1): isnan (v != v), isinf (v is
+ * +inf or -inf), isfinite (-MAX <= v <= MAX), isnormal (MIN <= |v| <= MAX, MIN the
+ * smallest normal value), signbit (the sign bit, read from memory). Comparisons are
+ * quiet: a quiet NaN raises no exception.
+ */
+static unsigned classify_float(struct cg *g, int which, unsigned v)
+{
+    int t = ir_type_of(g, v);
+    unsigned a, b;
+
+    switch (which) {
+    case B_ISNAN:
+        return ir_setcc(g, CC_NE, v, v);
+    case B_ISINF:
+        a = ir_setcc(g, CC_EQ, v, float_k(g, t, FK_INF, 0));
+        b = ir_setcc(g, CC_EQ, v, float_k(g, t, FK_INF, 1));
+        return ir_binop(g, IR_OR, IT_I32, a, b);
+    case B_ISFINITE:
+        a = ir_setcc(g, CC_LE, v, float_k(g, t, FK_MAX, 0));
+        b = ir_setcc(g, CC_GE, v, float_k(g, t, FK_MAX, 1));
+        return ir_binop(g, IR_AND, IT_I32, a, b);
+    case B_ISNORMAL: {
+        unsigned pos, neg;
+
+        a = ir_setcc(g, CC_GE, v, float_k(g, t, FK_MIN, 0));
+        b = ir_setcc(g, CC_LE, v, float_k(g, t, FK_MAX, 0));
+        pos = ir_binop(g, IR_AND, IT_I32, a, b);
+        a = ir_setcc(g, CC_LE, v, float_k(g, t, FK_MIN, 1));
+        b = ir_setcc(g, CC_GE, v, float_k(g, t, FK_MAX, 1));
+        neg = ir_binop(g, IR_AND, IT_I32, a, b);
+        return ir_binop(g, IR_OR, IT_I32, pos, neg);
+    }
+    default: { /* B_SIGNBIT: the top bit of the float's 4 bytes, the double's 8, the
+                  long double's 10 (bit 15 of its last 2) */
+        struct ir_mem m;
+        int size = t == IT_F32 ? 4 : t == IT_F64 ? 8 : 10;
+
+        m.base = MB_FRAME;
+        m.v = ir_slot(g, 16, 16, NULL);
+        m.sym = NULL;
+        m.off = 0;
+        if (m.v == 0)
+            return 0;
+        ir_store(g, &m, v, size, 0);
+        m.off = t == IT_F32 ? 0 : t == IT_F64 ? 4 : 8;
+        a = ir_load(g, IT_I32, &m, t == IT_F80 ? 2 : 4, 0, 0);
+        return ir_binop(g, IR_SHR, IT_I32, a, ir_const(g, IT_I32, t == IT_F80 ? 15 : 31));
+    }
+    }
+}
+
+/* __builtin_fpclassify(nan, infinite, normal, subnormal, zero, x): the argument for
+ * x's class. Every argument is evaluated, in order. */
+static unsigned fpclassify(struct cg *g, struct node *e)
+{
+    static const int tests[] = { B_ISNAN, B_ISINF, B_ISNORMAL, -1 };
+    static const int pick[] = { 0, 1, 2, 4 }; /* -1: zero */
+    unsigned vals[5], x, r;
+    struct node *arg = e->a;
+    struct ir_block *end;
+    int k;
+
+    for (k = 0; k < 5 && arg != NULL; k++, arg = arg->next)
+        vals[k] = lower_rvalue(g, arg);
+    if (arg == NULL || k != 5) {
+        cg_error(g, e->file, e->line, "internal error: __builtin_fpclassify arguments");
+        return 0;
+    }
+    x = lower_rvalue(g, arg);
+    if (x == 0 || g->failed)
+        return 0;
+    r = ir_vreg(g, IT_I32);
+    end = ir_block(g);
+    for (k = 0; k < 4; k++) {
+        struct ir_block *yes = ir_block(g), *no = ir_block(g);
+
+        if (tests[k] >= 0)
+            ir_br(g, classify_float(g, tests[k], x), yes, no);
+        else
+            ir_brcmp(g, CC_EQ, x, ir_const(g, ir_type_of(g, x), 0), yes, no);
+        ir_place(g, yes);
+        ir_copy_to(g, r, vals[pick[k]]);
+        ir_jmp(g, end);
+        ir_place(g, no);
+    }
+    ir_copy_to(g, r, vals[3]); /* subnormal */
+    ir_place(g, end);
+    return r;
+}
+
 static unsigned builtin(struct cg *g, struct node *e)
 {
     const struct builtin_info *b = builtin_info(e->builtin);
     char what[96];
 
-    (void)snprintf(what, sizeof what, "%s (sub-item %s)", b != NULL ? b->name : "builtin",
-                   e->builtin >= B_HUGE_VAL && e->builtin <= B_FPCLASSIFY ? "14e" : "14f");
+    switch (e->builtin) {
+    case B_ISNAN: case B_ISINF: case B_ISFINITE: case B_ISNORMAL: case B_SIGNBIT: {
+        unsigned v = lower_rvalue(g, e->a);
+
+        return v == 0 || g->failed ? 0 : classify_float(g, e->builtin, v);
+    }
+    case B_FPCLASSIFY:
+        return fpclassify(g, e);
+    default:
+        break;
+    }
+    if (e->builtin >= B_HUGE_VAL && e->builtin <= B_NANL) {
+        /* constants, folded by the analysis (sconst.c) */
+        cg_error(g, e->file, e->line, "internal error: floating builtin without a value");
+        return 0;
+    }
+    (void)snprintf(what, sizeof what, "%s (sub-item 14f)", b != NULL ? b->name : "builtin");
     cg_unsupported(g, e->file, e->line, what);
     return 0;
 }
@@ -533,6 +755,8 @@ unsigned lower_rvalue(struct cg *g, struct node *e)
     }
     if (is_folded(e)) {
         t = cg_ir_type(g, e->ety, e->file, e->line);
+        if (IT_FLOATING(t))
+            return ir_fconst(g, t, e->ival, e->ihi); /* the value's bits (sconst.c) */
         return t == IT_NONE ? 0 : ir_const(g, t, const_i64(e));
     }
     if (is_struct_union(e->ety))
@@ -552,8 +776,8 @@ unsigned lower_rvalue(struct cg *g, struct node *e)
             return 0;
         return lower_load(g, &lv);
     }
-    case N_FLOAT:
-        cg_unsupported(g, e->file, e->line, "floating-point code (sub-item 14e)");
+    case N_FLOAT: /* always folded (sconst.c) */
+        cg_error(g, e->file, e->line, "internal error: floating constant without a value");
         return 0;
     case N_INT: case N_CHAR:
         return ir_const(g, cg_ir_type(g, e->ety, e->file, e->line), const_i64(e));
@@ -566,10 +790,6 @@ unsigned lower_rvalue(struct cg *g, struct node *e)
     case N_UNARY:
         return unary(g, e);
     case N_CAST:
-        if (is_floating(e->a->ety) || is_floating(e->ety)) {
-            cg_unsupported(g, e->file, e->line, "floating-point code (sub-item 14e)");
-            return 0;
-        }
         return convert_node(g, e->a, e->ety);
     case N_BINARY:
         return binary(g, e);
@@ -581,11 +801,6 @@ unsigned lower_rvalue(struct cg *g, struct node *e)
         lower_effect(g, e->a);
         return lower_rvalue(g, e->b);
     case N_CONV:
-        if ((is_floating(e->a->ety) || is_floating(e->ety)) && e->op != CV_DECAY &&
-            e->op != CV_FUNC) {
-            cg_unsupported(g, e->file, e->line, "floating-point code (sub-item 14e)");
-            return 0;
-        }
         return conversion(g, e);
     case N_BUILTIN:
         return builtin(g, e);

@@ -1,36 +1,3 @@
-### float-local
-int f(void) { double d = 1.0; return 0; }
->>>
-FILE:1: error: not supported yet: floating-point code (sub-item 14e)
-### float-parameter
-int f(double x) { return 0; }
->>>
-FILE:1: error: not supported yet: floating-point code (sub-item 14e)
-### float-return
-float g(void);
-int f(void) { g(); return 0; }
->>>
-FILE:2: error: not supported yet: floating-point code (sub-item 14e)
-### float-arith-on-int
-int f(int i) { return i * 1.5; }
->>>
-FILE:1: error: not supported yet: floating-point code (sub-item 14e)
-### float-cast
-long f(long i) { return (long)(float)i; }
->>>
-FILE:1: error: not supported yet: floating-point code (sub-item 14e)
-### float-static-init
-double d = 1.5;
->>>
-FILE:1: error: not supported yet: floating-point initializers (sub-item 14e)
-### float-member-init
-struct s { int i; float x; } v = { 1, 2.0f };
->>>
-FILE:1: error: not supported yet: floating-point initializers (sub-item 14e)
-### float-constant-converted-at-run-time
-int f(void) { int x = 1e30; return x; }
->>>
-FILE:1: error: not supported yet: floating-point code (sub-item 14e)
 ### variadic-definition
 int f(int n, ...) { return n; }
 >>>
@@ -77,10 +44,14 @@ FILE:1: error: not supported yet: __int128 objects (sub-item 14f)
 unsigned f(unsigned x) { return __builtin_clz(x); }
 >>>
 FILE:1: error: not supported yet: __builtin_clz (sub-item 14f)
-### builtin-14e
-int f(void) { return __builtin_huge_val() > 0; }
+### nan-with-payload
+double f(void) { return __builtin_nan("1"); }
 >>>
-FILE:1: error: not supported yet: floating-point code (sub-item 14e)
+FILE:1: error: not supported yet: a NaN with a payload (__builtin_nan with a nonempty string; no Slopinux source uses one)
+### complex
+double _Complex z;
+>>>
+FILE:1: error: '_Complex' is not supported (an optional feature of C17)
 ### builtin-unreachable
 void f(void) { __builtin_unreachable(); }
 >>>
@@ -114,11 +85,11 @@ union u { int *p; char c[8]; } v = { .p = &x, .c[1] = 2 };
 >>>
 FILE:2: error: not supported yet: an initializer that overwrites part of an address constant
 ### one-error-per-function
-int f(double x) { return x > 1.0; }
+int f(unsigned x) { return __builtin_clz(x); }
 int g(int n, ...) { return n; }
 int h(void) { return 1; }
-long k(void) { return (long)2.5f + (long)(float)k(); }
+long k(void) { __asm__(""); return (long)2.5f + (long)(float)k(); }
 >>>
-FILE:1: error: not supported yet: floating-point code (sub-item 14e)
+FILE:1: error: not supported yet: __builtin_clz (sub-item 14f)
 FILE:2: error: not supported yet: variadic function definitions (sub-item 14f)
-FILE:4: error: not supported yet: floating-point code (sub-item 14e)
+FILE:4: error: not supported yet: __asm__ statements (sub-item 14f)
