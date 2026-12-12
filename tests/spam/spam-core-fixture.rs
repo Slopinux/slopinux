@@ -54,25 +54,14 @@ fn fixture_main(args: sloplibc::args::Args) -> i32 {
         });
         offset += 1;
     }
-    let mut data = Vec::new();
-    let mut buf = [0u8; 4096];
-    while !meta {
-        // SAFETY: writable buffer, exact bound.
-        let n = unsafe { ffi::read(0, buf.as_mut_ptr().cast(), buf.len()) };
-        if n < 0 {
-            if ffi::errno() == ffi::EINTR {
-                continue;
-            }
-            return 1;
+    let data = if meta {
+        Vec::new()
+    } else {
+        match read_input() {
+            Some(data) => data,
+            None => return 1,
         }
-        if n == 0 {
-            break;
-        }
-        if data.len() + n as usize > 1024 * 1024 {
-            return 1;
-        }
-        data.extend_from_slice(&buf[..n as usize]);
-    }
+    };
     if !meta {
         entries.push(Entry {
             path: path.to_string(),
@@ -105,5 +94,28 @@ fn fixture_main(args: sloplibc::args::Args) -> i32 {
     match package::build(&metadata, &entries, &SEED) {
         Ok(bytes) => i32::from(write_all(1, &bytes).is_err()),
         Err(_) => 1,
+    }
+}
+
+/// Standard input, at most 1 MiB; None on a read error or a larger input.
+fn read_input() -> Option<Vec<u8>> {
+    let mut data = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        // SAFETY: writable buffer, exact bound.
+        let n = unsafe { ffi::read(0, buf.as_mut_ptr().cast(), buf.len()) };
+        if n < 0 {
+            if ffi::errno() == ffi::EINTR {
+                continue;
+            }
+            return None;
+        }
+        if n == 0 {
+            return Some(data);
+        }
+        if data.len() + n as usize > 1024 * 1024 {
+            return None;
+        }
+        data.extend_from_slice(&buf[..n as usize]);
     }
 }
