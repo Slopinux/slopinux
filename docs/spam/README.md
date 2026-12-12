@@ -1054,17 +1054,24 @@ choice awaiting the owners (D-139 lists the alternatives).
   that lists a name wins entirely; a repository that is unavailable and may list the
   name stops the build (also when a cached package exists; there is no offline
   mode); only entries for x86_64 or `any`; the resolver with the claimed-name rule
-  chooses versions, newest first. The runtime dependencies of every chosen package are
-  resolved and shown too; optional ones are not. Installed packages never count: a
-  profile's version is neither used nor changed. The package being built is never
-  looked up in the repositories, and a dependency that needs it is refused (a
-  cycle). Refused as well: two versions of one name, and more than 62 packages.
+  chooses versions, newest first, with the rule for runtime dependencies: a plain
+  `NAME` never takes a pre-release, also when a repository lists only pre-releases
+  (unlike `spam install NAME`, which then installs the newest pre-release; the
+  refusal says so, and `NAME@>=2.0~rc1` takes one). The runtime dependencies of
+  every chosen package are resolved and shown too; optional ones are not. Installed
+  packages never count: a profile's version is neither used nor changed. A build
+  never shows a package with the name it builds: that name is never looked up in the
+  repositories, also when a dependency needs it, and a dependency that needs it is
+  refused (with or without a version requirement), naming that dependency. Refused
+  as well: two versions of one name, and more than 62 packages.
 - **Fetching and unpacking.** Only on a cache miss: each archive comes from the
   package cache (re-verified), a local repository directory or HTTP, is checked
   against its signed length, SHA-256, publisher key and architecture and against the
   install permission rules, is kept in `STATE/cache/`, and is unpacked into
   `STATE/store/SHA-256/` exactly as an install stages it (an existing object is
-  audited, and a modified one refuses the build). At most 128 MiB of archives per
+  audited, and a modified one refuses the build with a message that names the object
+  and the package: if `spam check` passes, no profile uses it, and removing that
+  directory lets the next build unpack it again). At most 128 MiB of archives per
   build. No profile, database or generation is written. The lock is released before
   the build directory is created.
 - **What the script sees.** Each package's tree read-only (and `nosuid`, `nodev`) at
@@ -1079,6 +1086,8 @@ choice awaiting the owners (D-139 lists the alternatives).
   in no profile and are kept, like the objects `remove` leaves (cleanup is #12). No
   command walks `STATE/store/`; `install`, `verify`, `autoremove` and `check` meet
   such objects only when an install of the same archive reuses one (and audits it).
+  So a damaged object no profile uses is not reported by `spam check` and nothing
+  repairs it (D-139 C5, an open question).
 - **Scope.** The scope the build runs in, which is always the user's (or `--root`'s):
   `spam build` refuses root and `--system` needs root. A user's build never uses the
   system scope's repositories.

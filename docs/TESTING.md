@@ -823,7 +823,7 @@ never end up in a runtime image, and the ELF audit enforces that.
     29-30 s, the first 91-check one 12-14 s, and 4 s under KVM in CI). No x86_64 TCG
     measurement yet.
   - 60 s `run-test-spam-build` (Stage 8 #11 parts 3 and 4, D-133, D-139): with the
-    build dependency (54 checks) it took 13-15 s under TCG on the Mac (2026-12-12),
+    build dependencies (60 checks) it took 15 s under TCG on the Mac (2026-12-12),
     4 x 15 = 60, unchanged (the 30-check part 3 version took 13-14 s). No x86_64 TCG
     measurement yet.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
@@ -1454,27 +1454,37 @@ never end up in a runtime image, and the ELF audit enforces that.
   the first repository listing a name wins; 62 shown, 63 refused; refused with
   nothing unpacked, nothing run and nothing written: no repository, a removed
   repository, an unknown name, invalid syntax and constraints, no matching version,
-  a recipe naming itself, a dependency that needs the package being built, two
+  a recipe naming itself, a dependency that needs the package being built (also
+  when a repository lists that name, with or without a version requirement, and not
+  looked up: a later repository with unknown names does not block it), a package
+  listed only as pre-releases (a plain dependency refused with a message saying
+  why; a constraint that allows it builds; `install NAME` installs it), two
   versions of one name, another architecture, an unavailable repository (also with
   a cache entry), a later repository with unknown names only for names it could
-  list, an archive that differs from its signed entry, a modified store object; a
+  list, an archive that differs from its signed entry, another validly signed
+  archive of the same name, version and length in its place (only the signed
+  SHA-256 tells it apart), a dependency with a file its owner cannot read (the
+  install permission rules), a modified store object (the message names it and the
+  package; after it is removed the next build unpacks it again); a
   dangling link in a dependency is unpacked as a link and never followed (and a link
   above the package root cannot be packaged); the scope lock refuses a second build
   and an install while a build holds it, and is released afterwards; an injected
   error and a kill at every checkpoint of a build with dependencies from an HTTP
   repository (the package is absent or complete, every published store object is
   complete, then `check`, `list`, `verify`, `install`, `autoremove`, `check` and the
-  same build pass and give the same package). 2,012 checks, about 35 s in the
-  emulated container.
+  same build pass and give the same package). 2,176 checks as uid 1000 and 11 as
+  root, about 35 s in the emulated container.
 - `make run-test-spam-build` adds the recipe `deps` and, as uid 1000 inside the VM,
-  `spam package` of a dependency, `key generate` (four roles), `repo create`, `repo
-  publish`, `repo add` and `build --install`: the script read
-  `/deps/greeter/share/greeter/data`, ran `/deps/greeter/bin/greet` with slopsh, saw
-  only `greeter` in `/deps`, and could not create, overwrite, chmod or unlink
-  anything in `/deps/greeter`, create `/deps/planted` or read SPAM's repository
-  list; the dependency is unpacked in the store, absent from `spam list`, and
-  `check` and `verify` pass. 54 checks in all, 13-15 s under TCG on the Mac
-  (2026-12-12).
+  `spam package` of a dependency (`greeter`) and of its runtime dependency
+  (`greetlib`), `key generate` (four roles), `repo create`, `repo publish`, `repo
+  add` and `build --install` of a recipe that declares only `greeter`: the script
+  read `/deps/greeter/share/greeter/data` and `/deps/greetlib/share/greetlib/data`,
+  ran `/deps/greeter/bin/greet` with slopsh, saw exactly `greeter` and `greetlib` in
+  `/deps`, and could not create, overwrite, chmod or unlink anything in
+  `/deps/greeter`, create or overwrite anything in `/deps/greetlib`, create
+  `/deps/planted` or read SPAM's repository list; both are unpacked in the store,
+  absent from `spam list`, and `check` and `verify` pass. 60 checks in all, 15 s
+  under TCG on the Mac (2026-12-12).
 
 - Stage 8 #9 part 1 (repository metadata library, D-091) adds to `spam-unit` named
   cases for every role document, envelopes and thresholds, each criterion 9 result,

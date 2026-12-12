@@ -3352,7 +3352,8 @@ time limit (B18), temporary files (B10), sizes the script controls (Security), a
   `Store::stage` and `Store::audit_record`, taking the scope's `store/` directory
   instead of a profile (no behaviour change for installs); `repo_install::discover`
   and the new `discover_build` share one loop (`follow`), the second without a root
-  name to look up and without installed packages; `install::installable` is visible
+  name to look up, without installed packages and never looking up the recipe's own
+  name; `repo_install::Found` also reports names listed only as pre-releases; `install::installable` is visible
   to the crate; `recipe::CacheInput` has `build_dependencies`; `build::Job` has
   `dependencies` and `build::Request` has `progress`.
 
@@ -3361,8 +3362,15 @@ PR description.
 
 - C1 *Syntax and versions:* an entry is `NAME` or `NAME@CONSTRAINT`, the syntax of
   runtime dependencies (`package.toml` parsing already refuses anything else); the
-  resolver picks the newest version that satisfies every requirement. (Names only;
-  exact versions only.) Keep.
+  resolver picks the newest version that satisfies every requirement, with the rule
+  for runtime dependencies, not the one of `spam install NAME`: a plain `NAME` never
+  takes a pre-release, also when a repository lists only pre-releases (`install NAME`
+  then installs the newest pre-release). The refusal says so ("only pre-releases of
+  NAME are listed (...): like a runtime dependency, a build dependency takes a
+  pre-release only when its constraint allows one, for example NAME@>=VERSION").
+  (Names only; exact versions only; let a plain `NAME` take a pre-release when
+  nothing else is listed, as `install NAME` does.) Keep: a build should not pick up a
+  pre-release unless the recipe says so.
 - C2 *A dependency's runtime dependencies are pulled in*, with the same discovery,
   resolver and claimed-name rule as `install NAME`; optional dependencies are not.
   All of them are shown and all are in the cache key. (Show only the declared
@@ -3388,7 +3396,16 @@ PR description.
   `STATE/cache/` (D-114 decision 7). Nothing removes them now. Store objects that no
   profile references already existed (`remove` keeps them, D-093/D-097: cleanup is
   #12), and no command walks `STATE/store/`, so `verify`, `autoremove`, `check` and
-  `install` meet them only through an install of the same archive. (A separate
+  `install` meet them only through an install of the same archive. *Known limit,
+  made more common by this part:* a damaged store object that no profile uses is not
+  reported by `spam check` (it passes) and nothing repairs it; every build without a
+  cache hit that shows it, and every install of that archive, then fails. The build
+  says which object and package it is and what to do ("If spam check passes, no
+  profile uses it: remove that directory and build again ... If spam check reports
+  it, a profile uses it too, and removing it would damage that profile"); an install
+  still gives the older message "modified, missing or unmanaged files: PATH;
+  mutation refused". This predates this part (objects left by `spam remove`) and is
+  open question 3. (A separate
   `STATE/build-deps/` area emptied after every build; a record of which build uses
   which object.) **Recommend for #12:** a store cleanup removes objects no
   generation references only under the scope lock and must not remove those of a
@@ -3415,12 +3432,20 @@ PR description.
   scope (or `--root DIR`); a user's build never uses the system scope's repositories
   (D-114 decision 4). (Let a user's build read the system scope's repositories.)
   Keep.
-- C10 *The package being built:* never looked up in the repositories (`install NAME`
-  looks up its root's name; a build has no root there), so a later unavailable
-  repository whose names are unknown does not stop a build whose dependencies an
-  earlier repository lists. A recipe naming itself is refused; a dependency that
-  needs the package being built closes a cycle, which the resolver refuses, and the
-  message names it. Keep.
+- C10 *The package being built:* a build never shows a package with the name it
+  builds. That name is never looked up in the repositories, also when a dependency
+  needs it (`install NAME` looks up its root's name; a build has no root there), so
+  a later unavailable repository whose names are unknown does not stop a build
+  because of it. A recipe naming itself is refused (with or without a version); a
+  dependency that needs it, with or without a version requirement, is refused by the
+  resolver (only the package being built carries the name, so the requirement either
+  closes a cycle or finds no compatible version), and the message names every
+  dependency that needs it ("...; X@V requires NAME, the package this recipe builds,
+  which a build never shows"). Until the independent review this held only when no
+  repository listed the name: a repository that did could put its own copy of the
+  package being built at `/deps/NAME` through a dependency. (Allow it on purpose,
+  for example an older compiler to bootstrap a newer one, also when declared
+  directly.) Keep until the owners answer open question 1.
 - C11 *Cache key:* the archive SHA-256 of every shown package (declared and pulled in),
   sorted and concatenated, 32 bytes each, in the field D-133 reserved; computed from
   the signed metadata before anything is fetched; a recipe without dependencies keeps
@@ -3458,8 +3483,44 @@ never followed, the scope lock, and an injected error and a kill at every
 checkpoint followed by `check`, `list`, `verify`, `install`, `autoremove` and the
 same build); `make run-test-spam-build` (QEMU) builds a recipe whose dependency the
 user packaged, published and signed, through the real sandbox: the script reads and
-runs it at `/deps/greeter`, cannot create, overwrite, chmod or unlink anything there
-or read SPAM's state, and the dependency is in the store and in no profile.
+runs it at `/deps/greeter` and reads its runtime dependency at `/deps/greetlib`,
+cannot create, overwrite, chmod or unlink anything there or read SPAM's state, and
+both are in the store and in no profile. Added after the review: a repository that
+lists a package with the recipe's name, reached directly with a version or through a
+dependency with or without one, refused on every route, and not looked up (a later
+repository with unknown names does not block it); a package listed only as
+pre-releases (refused as a plain dependency with the explaining message, built with
+a constraint that allows it, installed by `install NAME`); a dependency with a file
+its owner cannot read (kills mutant M9, which skipped the install permission
+check); another validly signed archive of the same name, version and length in
+place of the listed one (kills mutant M2, which skipped the SHA-256 comparison); the
+message for a damaged store object and the build after the object is removed.
+
+**Independent review (2026-12-12).** A read-only review by another agent found no
+P1, one P2 and six P3 points; no dependency the trust rules forbid, no escape or
+exposure through `/deps`, no damage to a profile or the store, and nothing lost in
+any of the three merges (it recomputed each merge and compared every conflict).
+P2: C10's "never looked up, and a dependency that needs it is refused" was false
+when a repository listed the recipe's name; fixed with tests first (the name is
+never looked up). P3, fixed: the damaged-store-object message (it named neither the
+package nor the object), the pre-release message, tests for the permission check
+(M9) and for the signed digest (M2), the QEMU suite with a second, pulled-in
+dependency, and the host suite's check count. Documented: C1 (pre-releases), C5
+(damaged objects no profile uses), C10.
+
+**Open questions for the owners (this part).**
+
+1. *May a build ever see a package with the same name as the one it builds?* For
+   example an older compiler to bootstrap a newer one. Today it never does, on any
+   route (C10). Choices: never (today); allow it when the recipe declares it
+   directly; allow it on every route.
+2. *Should a plain build dependency `NAME` take a pre-release when a repository
+   lists only pre-releases, as `spam install NAME` does?* Today it does not (C1).
+3. *How should a damaged store object that no profile uses be reported and
+   repaired?* By `spam check`, by the store cleanup of #12, or by the build itself
+   (unpack it again from its archive)? Today only the build's message says what to
+   do (C5).
+4. *Should each `/deps/NAME/bin` be put on `PATH`?* (C4.)
 
 **Owners' question: how does a repository carry a recipe?** (`spam install --build
 NAME`, `install NAME --build` / `--binary`; not built.) Today's clients (D-091)
