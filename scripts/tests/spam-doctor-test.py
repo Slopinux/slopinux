@@ -192,6 +192,24 @@ def pending_pointers(c):
     assert one(report, name="idle")["fix"] is None and not one(report, name="idle")["fixed"], report
     assert report["remaining"] == 2 and err["code"] == "problems"
     assert d.snap() == before and (outside / "keep").read_text() == "keep"
+    # A pointer with the right text that another account owns is not SPAM's
+    # either (only root can give a link to another uid).
+    if not c["ROOT"]:
+        print("spam-doctor: SKIP when not root: a pending pointer owned by another uid (needs lchown)",
+              flush=True)
+        return
+    (d.profile("work") / "current.next").unlink()
+    (d.profile("idle") / "current.next").unlink()
+    foreign = d.profile("work") / "current.next"
+    pointer(d.profile("work"))
+    os.lchown(foreign, 1000, 1000)
+    before = d.snap()
+    report, err = d.doctor("--fix", "--yes", status=1)
+    p = one(report, name="work")
+    assert p["code"] == "invalid" and "foreign pending pointer" in p["message"], p
+    assert p["fix"] is None and not p["fixed"] and err["code"] == "problems", report
+    assert d.snap() == before and os.lstat(foreign).st_uid == 1000
+    foreign.unlink()
 
 
 def damaged_profiles(c):
@@ -490,8 +508,14 @@ def matrix(c):
 
 
 SHELL_SCRIPT = """import json, os, sys
+fds = {}
+for fd in os.listdir("/proc/self/fd"):
+    try:
+        fds[fd] = os.readlink("/proc/self/fd/" + fd)
+    except OSError:
+        pass
 with open(os.environ["DOCTOR_SHELL_OUT"], "w") as f:
-    json.dump({"argv": sys.argv, "env": dict(os.environ)}, f)
+    json.dump({"argv": sys.argv, "env": dict(os.environ), "fds": fds}, f)
 sys.exit(int(os.environ.get("DOCTOR_SHELL_STATUS", "0")))
 """
 
@@ -521,6 +545,11 @@ def env_shell(c):
 
     r, got = shell("work")
     assert got["argv"] == [str(script)], got
+    # The shell inherits no descriptor of spam's: nothing in the state, not the lock.
+    state = os.path.realpath(d.state)
+    leaked = {fd: path for fd, path in got["fds"].items()
+              if path == state or path.startswith(state + "/")}
+    assert not leaked, got["fds"]
     expected = dict(base, PATH=f"{bin_dir}:/usr/bin:/bin", SPAM_ENV="work")
     assert {k: got["env"].get(k) for k in expected} == expected, got["env"]
     # Nothing else is added (Python itself may set LC_CTYPE, PEP 538).
