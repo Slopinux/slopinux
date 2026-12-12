@@ -1,6 +1,6 @@
 /*
  * slopas-fuzz: generated, mutated and garbage inputs for the assembler slopas (Stage 8
- * #14g, docs/slopcc/README.md §10). Built with UBSan traps; runs slopas in-process.
+ * #14g, docs/slopcc/README.md §11). Built with UBSan traps; runs slopas in-process.
  *
  *   slopas-fuzz COUNT -wWORKDIR -xSLOPAS FILE...
  *
@@ -668,11 +668,16 @@ static int run_binary(void)
     if (pid < 0)
         return -1;
     if (pid == 0) {
-        int e = open(err_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        int e = open(err_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644), err;
 
-        if (e < 0 || dup2(e, 2) < 0)
+        if (e < 0)
+            _exit(126);
+        err = dup2(e, 2);
+        (void)close(e);
+        if (err < 0)
             _exit(126);
         (void)execve(slopas_path, argv, envp);
+        (void)close(err);
         _exit(127);
     }
     while (waitpid(pid, &status, 0) < 0) {
