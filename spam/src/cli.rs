@@ -23,6 +23,9 @@ commands: install FILE.slpkg|NAME[@VERSION], remove NAME[@VERSION], list [NAME],
           info NAME[@VERSION], owns PATH, files NAME[@VERSION], verify NAME[@VERSION],
           check, mark-explicit, mark-dependency, protect, unprotect NAME[@VERSION]
 Versions: versions NAME, current NAME, use NAME@VERSION, pin NAME[@VERSION], unpin NAME.
+Updates: outdated (installed packages against the repositories' metadata of the last
+          spam update), upgrade [NAME] [--dry-run] (newer versions from the repository
+          each package came from; old versions go unless pinned, protected or needed).
 Profiles: profile list, profile create NAME, profile remove NAME [--yes].
 Repositories (per scope, in the order added; the first that has a name wins):
           repo add NAME DIRECTORY|http://URL --root-sha256 HEX [--mirror http://URL ...],
@@ -197,8 +200,8 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         "install" | "remove" | "info" | "owns" | "files" | "verify" | "mark-explicit"
         | "mark-dependency" | "protect" | "unprotect" | "deps" | "rdeps" | "graph"
         | "versions" | "current" | "use" | "pin" | "unpin" => Some(true),
-        "check" | "autoremove" => Some(false),
-        "list" | "update" => None,
+        "check" | "autoremove" | "outdated" => Some(false),
+        "list" | "update" | "upgrade" => None,
         "search" => Some(true),
         "repo" => match o.sub.as_deref() {
             Some("list") => Some(false),
@@ -237,7 +240,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
     if o.command == "use" && !argument.contains('@') {
         return Err("use requires NAME@VERSION".to_string());
     }
-    if matches!(o.command.as_str(), "versions" | "current" | "unpin" | "list") && argument.contains('@') {
+    if matches!(o.command.as_str(), "versions" | "current" | "unpin" | "list" | "upgrade") && argument.contains('@') {
         return Err(format!("{} takes a package NAME without @VERSION", o.command));
     }
     if o.command != "install" && (!o.candidates.is_empty() || o.optional) {
@@ -358,6 +361,7 @@ fn is_mutation(command: &str) -> bool {
             | "use"
             | "pin"
             | "unpin"
+            | "upgrade"
     )
 }
 fn text(s: &str) -> Json {
@@ -435,6 +439,17 @@ fn transaction_output(
     changed: bool,
     plan: Json,
 ) -> Result<()> {
+    let (value, human) = transaction_answer(o, db, target, changed, plan);
+    output(o, value, &human)
+}
+/// The result of a transaction: the JSON object and the human summary line.
+fn transaction_answer(
+    o: &Options,
+    db: &Database,
+    target: &Target,
+    changed: bool,
+    plan: Json,
+) -> (Json, String) {
     let path = format!("{}/current/tree", target.shown_profile());
     let value = database::object(&[
         ("plan", plan),
@@ -455,7 +470,120 @@ fn transaction_output(
     } else {
         "no change".to_string()
     };
-    output(o, value, &format!("{}; active files: {}", summary, path))
+    (value, format!("{}; active files: {}", summary, path))
+}
+/// Add a field to a JSON object.
+fn with_field(mut value: Json, key: &str, field: Json) -> Json {
+    if let Json::Object(map) = &mut value {
+        map.insert(key.to_string(), field);
+    }
+    value
+}
+/// `spam upgrade [NAME]` (D-134): the plan (record changes, `~/.local/bin`
+/// changes and the replaced versions kept) is shown before anything is staged;
+/// then one generation switch.
+fn upgrade(o: &Options, target: &Target, hook: Hook) -> Result<()> {
+    let name = o.argument.as_deref();
+    if let Some(n) = name {
+        Spec::parse(n)?;
+    }
+    let downloads = crate::repo_install::Downloads {
+        progress: if o.json { None } else { crate::progress::stderr_terminal() },
+        hook,
+    };
+    let mut up = crate::upgrade::plan(target, name, o.dry, downloads)?;
+    let (db, changed, mut plan) = match up.prepared.as_mut() {
+        None => (Database::empty(), false, Vec::new()),
+        Some(planned) => {
+            let changed = planned.changed();
+            let old = planned.store.as_ref().map(|s| s.db.clone()).unwrap_or_else(Database::empty);
+            let links = match (&planned.store, changed) {
+                (Some(s), true) => s.link_plan(&planned.db)?,
+                _ => None,
+            };
+            let plan = match full_plan(&old, &planned.db, links.as_ref()) {
+                Json::Array(list) => list,
+                other => alloc::vec![other],
+            };
+            (planned.db.clone(), changed, plan)
+        }
+    };
+    for k in &up.kept {
+        plan.push(database::object(&[
+            ("action", text("keep")),
+            ("name", text(&k.name)),
+            ("version", text(&k.version)),
+            ("reason", text(k.reason)),
+        ]));
+    }
+    let plan = Json::Array(plan);
+    show_plan(o, &plan)?;
+    let mut db = db;
+    if let (Some(planned), true, false) = (up.prepared.as_mut(), changed, o.dry) {
+        planned.commit(hook)?;
+        db = planned.db.clone();
+    }
+    let (value, mut human) = transaction_answer(o, &db, target, changed, plan);
+    let held: Vec<&crate::upgrade::Row> = up
+        .rows
+        .iter()
+        .filter(|r| {
+            matches!(r.status, crate::upgrade::Status::Pinned | crate::upgrade::Status::Source | crate::upgrade::Status::Unsupported)
+                && name.is_none_or(|n| n == r.name)
+        })
+        .collect();
+    let mut lines = up.repositories.1.clone();
+    for s in &up.steps {
+        lines.push(format!("upgrade {} {} -> {} (repository {})", s.name, s.from, s.to, s.repository));
+    }
+    for k in &up.kept {
+        lines.push(format!("keep {}", k.message));
+    }
+    for r in &held {
+        lines.push(format!("held {}: {}", r.name, r.message.as_deref().unwrap_or("")));
+    }
+    if up.steps.is_empty() {
+        lines.push("nothing to upgrade".to_string());
+    }
+    lines.push(human);
+    human = lines.join("\n");
+    let value = with_field(
+        value,
+        "upgrades",
+        Json::Array(
+            up.steps
+                .iter()
+                .map(|s| {
+                    database::object(&[
+                        ("name", text(&s.name)),
+                        ("from", text(&s.from)),
+                        ("to", text(&s.to)),
+                        ("repository", text(&s.repository)),
+                    ])
+                })
+                .collect(),
+        ),
+    );
+    let value = with_field(
+        value,
+        "kept",
+        Json::Array(
+            up.kept
+                .iter()
+                .map(|k| {
+                    database::object(&[
+                        ("name", text(&k.name)),
+                        ("version", text(&k.version)),
+                        ("reason", text(k.reason)),
+                        ("message", text(&k.message)),
+                    ])
+                })
+                .collect(),
+        ),
+    );
+    let value = with_field(value, "held", Json::Array(held.iter().map(|r| crate::upgrade::row_json(r)).collect()));
+    let value = with_field(value, "repositories", core::mem::replace(&mut up.repositories.0, Json::Null));
+    output(o, value, &human)
 }
 /// `spam profile list|create|remove`.
 fn profiles(o: &Options, target: &Target, hook: Hook) -> Result<()> {
@@ -623,6 +751,13 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             planned.commit(hook)?;
         }
         return transaction_output(o, &planned.db, &target, changed, plan);
+    }
+    if o.command == "upgrade" {
+        return upgrade(o, &target, hook);
+    }
+    if o.command == "outdated" {
+        let (value, human) = crate::upgrade::outdated(&target)?;
+        return output(o, value, &human);
     }
     let named = !matches!(o.command.as_str(), "list" | "check" | "autoremove" | "owns");
     let spec = if named {

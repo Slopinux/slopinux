@@ -58,7 +58,7 @@ fn writer(target: &Target, create: bool) -> Result<Option<(Fd, Fd)>> {
 /// committed a newer list in between (none deletes states today; cleanup #12
 /// may), so the list is read again, up to three times, before such a state is
 /// reported as damaged.
-fn snapshot(target: &Target, now: u64) -> Result<(Repos, Loaded)> {
+pub(crate) fn snapshot(target: &Target, now: u64) -> Result<(Repos, Loaded)> {
     let missing = repos::Unusable::Missing.text();
     let mut tries = 0;
     loop {
