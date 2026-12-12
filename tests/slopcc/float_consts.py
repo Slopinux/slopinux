@@ -14,6 +14,8 @@ What is generated (seeded, deterministic):
   - halfway points between two adjacent values of each type, written exactly in
     decimal (up to 11,500 digits for long double subnormals), and the same just above
     and just below (a digit appended), across normal, subnormal and overflow ranges;
+    in the first unit also two halfway points of each type followed by 12,000 zeros and
+    a 1, past the 12,000 significant digits slopcc keeps (its sticky digit);
   - random decimal and hexadecimal constants with every exponent range, long digit
     strings, the extreme values of each type;
   - random constant expressions: + - * /, unary -, casts between the floating types and
@@ -150,6 +152,16 @@ def extremes(p, emin, emax, sfx):
             "0." + "0" * 300 + "1" + sfx, "1" + "0" * 400 + ".0" + sfx]
 
 
+def padded_halfways(p, sfx):
+    """Halfway points 1 + 2^-p and 0.5 + 2^-(p+1) followed by 12,000 zeros and a 1: the 1
+    is past the 12,000 significant digits slopcc keeps (FV_DIGITS in slopcc/sfval.c), so
+    only its sticky digit tells these from the exact halfway point, which rounds to even
+    (down); the value is just above it and rounds up."""
+    pad = "0" * 12000 + "1"
+    return ["1." + str(5 ** p).rjust(p, "0") + pad + sfx,
+            "0." + str(((1 << p) + 1) * 5 ** (p + 1)) + pad + sfx]
+
+
 INT_LITERALS = ["0", "1", "-1", "7", "2147483647", "-2147483647 - 1", "4294967295u",
                 "9007199254740993LL", "9007199254740993ull", "16777217", "-16777217",
                 "9223372036854775807LL", "-9223372036854775807LL - 1",
@@ -251,6 +263,8 @@ def unit(rnd, index):
         name, sfx, p, emin, emax = t
         tag = {"float": "f32", "double": "f64", "long double": "f80"}[name]
         items = list(extremes(p, emin, emax, sfx))
+        if index == 0:
+            items += padded_halfways(p, sfx)
         while len(items) < PER_ARRAY // 2:
             items.append(halfway_constant(rnd, p, emin, emax, sfx) if rnd.random() < 0.5
                          else g.leaf(t))
