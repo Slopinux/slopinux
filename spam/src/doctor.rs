@@ -214,6 +214,9 @@ fn profile(
             return Ok(());
         }
     };
+    // A pending pointer spam does not write leaves the profile unclean:
+    // ~/.local/bin is then not checked, as after a failed audit.
+    let mut clean = true;
     match store::pending(&home, policy) {
         Ok(None) => {}
         Ok(Some(_)) => {
@@ -237,7 +240,10 @@ fn profile(
             }
             r.findings.push(f);
         }
-        Err(e) => r.error("profile", name, &e),
+        Err(e) => {
+            r.error("profile", name, &e);
+            clean = false;
+        }
     }
     let active = match store::presence(root, name) {
         Ok(p) => p == Presence::Active,
@@ -268,6 +274,9 @@ fn profile(
     r.profiles.push((name.to_string(), s.db.packages.len()));
     if let Err(e) = s.audit() {
         r.error("profile", name, &e);
+        clean = false;
+    }
+    if !clean {
         if t.bin.is_some() {
             r.notes.push(
                 "~/.local/bin was not checked: the default profile has the problem above (links are repaired only in a clean profile, as by spam check)"
