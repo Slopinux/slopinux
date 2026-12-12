@@ -21,7 +21,9 @@ Case inputs are NAME.c.in, never NAME.c: `make analyze` compiles every *.c in th
 
 import os
 import re
+import resource
 import shutil
+import signal
 import subprocess
 import sys
 
@@ -252,6 +254,32 @@ def generated(binary, d):
                "%s:7: error: function frame too large: more than 1073741824 bytes\n" % (big, big))
 
     # every error is found before anything is written: a frame error after more than
+    # a write error part way (the file size limit, RLIMIT_FSIZE, with SIGXFSZ ignored):
+    # a file this run created is removed, an existing regular file is left empty
+    big = os.path.join(d, "bigout.c")
+    write(big, "".join("int f%d(int a) { int b = a * 3 + %d; return b / 7 - a; }\n" % (k, k)
+                       for k in range(3000)))
+
+    def small_files():
+        resource.setrlimit(resource.RLIMIT_FSIZE, (65536, 65536))
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+
+    for what, before in (("a file it created", None), ("an existing file", "precious\n")):
+        dst = os.path.join(d, "fsize.s")
+        if os.path.exists(dst):
+            os.remove(dst)
+        if before is not None:
+            write(dst, before)
+        p = subprocess.run([binary, "-S", "-o", dst, big], cwd=ROOT, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=TIMEOUT, preexec_fn=small_files)
+        e = p.stderr.decode("utf-8", "replace")
+        after = read(dst) if os.path.exists(os.path.join(ROOT, dst)) else None
+        check(p.returncode == 1 and e.startswith("slopcc: cannot write %s: " % dst) and
+              after == (None if before is None else ""),
+              "%s a write error removes %s or leaves it empty" % (b, what),
+              "status %d, %r, after: %r" % (p.returncode, e, None if after is None else
+                                            after[:80]))
+
     # 1 MiB of assembly (written in chunks of 1 MiB) sends nothing to a pipe, and comes
     # with the refusals after it
     late = os.path.join(d, "lateframe.c")
