@@ -15,7 +15,7 @@
 #include "astab.h"
 
 enum {
-    K_NONE, K_R, K_RM, K_M, K_ACC, K_CL, K_ONE, K_I, K_I8S, K_I8, K_I64,
+    K_NONE, K_R, K_RM, K_M, K_ACC, K_CL, K_ONE, K_I, K_I8S, K_I8, K_U8, K_I64,
     K_R8, K_R16, K_R32, K_R64, K_RM8, K_RM16, K_RM32, K_RM64,
     K_X, K_XM, K_ST0, K_STI, K_REL, K_IND
 };
@@ -25,7 +25,8 @@ static const struct {
     unsigned char cls;
 } class_names[] = {
     { "r", K_R }, { "rm", K_RM }, { "m", K_M }, { "a", K_ACC }, { "cl", K_CL },
-    { "1", K_ONE }, { "i", K_I }, { "i8s", K_I8S }, { "i8", K_I8 }, { "i64", K_I64 },
+    { "1", K_ONE }, { "i", K_I }, { "i8s", K_I8S }, { "i8", K_I8 }, { "u8", K_U8 },
+    { "i64", K_I64 },
     { "r8", K_R8 }, { "r16", K_R16 }, { "r32", K_R32 }, { "r64", K_R64 },
     { "rm8", K_RM8 }, { "rm16", K_RM16 }, { "rm32", K_RM32 }, { "rm64", K_RM64 },
     { "x", K_X }, { "xm", K_XM }, { "st0", K_ST0 }, { "sti", K_STI }, { "rel", K_REL },
@@ -585,6 +586,7 @@ static int match_op(unsigned char cls, const struct opnd *op, unsigned size)
     case K_I: return op->kind == O_IMM && imm_fits(op, size);
     case K_I8S: return op->kind == O_IMM && imm8s_fits(op, size);
     case K_I8: return op->kind == O_IMM && as_value_const(&op->v) && fits(op->v.c, -128, 255);
+    case K_U8: return op->kind == O_IMM && as_value_const(&op->v) && fits(op->v.c, 0, 255);
     case K_I64: return op->kind == O_IMM;
     case K_R8: return is_gpr(op, 1);
     case K_R16: return is_gpr(op, 2);
@@ -809,7 +811,7 @@ static int modrm_bytes(struct as *as, struct enc *e, const struct opnd *op, unsi
 
 static int imm_class(unsigned char cls)
 {
-    return cls == K_I || cls == K_I8S || cls == K_I8 || cls == K_I64;
+    return cls == K_I || cls == K_I8S || cls == K_I8 || cls == K_U8 || cls == K_I64;
 }
 
 static int encode(struct as *as, const struct crow *c, const struct opnd *ops,
@@ -901,7 +903,8 @@ static int encode(struct as *as, const struct crow *c, const struct opnd *ops,
         }
         for (i = 0; i < c->nops; i++) {
             if (imm_class(c->ops[i])) {
-                int isz = c->ops[i] == K_I64 ? 8 : (c->ops[i] == K_I8S || c->ops[i] == K_I8) ? 1
+                int isz = c->ops[i] == K_I64 ? 8
+                          : (c->ops[i] == K_I8S || c->ops[i] == K_I8 || c->ops[i] == K_U8) ? 1
                           : size == 1 ? 1 : size == 2 ? 2 : 4;
                 int kind = (isz == 4 && size == 8) ? FK_S32 : FK_DATA;
 

@@ -20,9 +20,10 @@
  *            m           memory
  *            r8 r16 r32 r64 rm8 rm16 rm32 rm64   fixed-size forms
  *            cl 1        %cl / the constant 1 (implicit, not encoded)
- *            i i8s i8 i64   immediate: of the operand size (16 bits for w, 32 for l
- *                        and q, sign-extended for q); 8 bits sign-extended; one byte;
- *                        64 bits
+ *            i i8s i8 u8 i64   immediate: of the operand size (16 bits for w, 32 for
+ *                        l and q, sign-extended for q); 8 bits sign-extended; one byte
+ *                        (-128..255); one byte 0..255 (GNU as refuses negative counts
+ *                        there); 64 bits
  *            x xm        %xmm register / or memory
  *            st0 sti     %st or %st(0) (implicit) / %st(i)
  *            rel         branch target (no $)
@@ -172,7 +173,7 @@ const struct as_row as_rows[] = {
     { "rol", "b", "rm", "d0 /0" },
     { "rol", "wlq", "1,rm", "d1 /0" },
     { "rol", "wlq", "cl,rm", "d3 /0" },
-    { "rol", "wlq", "i8,rm", "c1 /0" },
+    { "rol", "wlq", "u8,rm", "c1 /0" },
     { "rol", "wlq", "rm", "d1 /0" },
     { "ror", "b", "1,rm", "d0 /1" },
     { "ror", "b", "cl,rm", "d2 /1" },
@@ -180,7 +181,7 @@ const struct as_row as_rows[] = {
     { "ror", "b", "rm", "d0 /1" },
     { "ror", "wlq", "1,rm", "d1 /1" },
     { "ror", "wlq", "cl,rm", "d3 /1" },
-    { "ror", "wlq", "i8,rm", "c1 /1" },
+    { "ror", "wlq", "u8,rm", "c1 /1" },
     { "ror", "wlq", "rm", "d1 /1" },
     { "shl", "b", "1,rm", "d0 /4" },
     { "shl", "b", "cl,rm", "d2 /4" },
@@ -188,7 +189,7 @@ const struct as_row as_rows[] = {
     { "shl", "b", "rm", "d0 /4" },
     { "shl", "wlq", "1,rm", "d1 /4" },
     { "shl", "wlq", "cl,rm", "d3 /4" },
-    { "shl", "wlq", "i8,rm", "c1 /4" },
+    { "shl", "wlq", "u8,rm", "c1 /4" },
     { "shl", "wlq", "rm", "d1 /4" },
     { "sal", "b", "1,rm", "d0 /4" },
     { "sal", "b", "cl,rm", "d2 /4" },
@@ -196,7 +197,7 @@ const struct as_row as_rows[] = {
     { "sal", "b", "rm", "d0 /4" },
     { "sal", "wlq", "1,rm", "d1 /4" },
     { "sal", "wlq", "cl,rm", "d3 /4" },
-    { "sal", "wlq", "i8,rm", "c1 /4" },
+    { "sal", "wlq", "u8,rm", "c1 /4" },
     { "sal", "wlq", "rm", "d1 /4" },
     { "shr", "b", "1,rm", "d0 /5" },
     { "shr", "b", "cl,rm", "d2 /5" },
@@ -204,7 +205,7 @@ const struct as_row as_rows[] = {
     { "shr", "b", "rm", "d0 /5" },
     { "shr", "wlq", "1,rm", "d1 /5" },
     { "shr", "wlq", "cl,rm", "d3 /5" },
-    { "shr", "wlq", "i8,rm", "c1 /5" },
+    { "shr", "wlq", "u8,rm", "c1 /5" },
     { "shr", "wlq", "rm", "d1 /5" },
     { "sar", "b", "1,rm", "d0 /7" },
     { "sar", "b", "cl,rm", "d2 /7" },
@@ -212,11 +213,11 @@ const struct as_row as_rows[] = {
     { "sar", "b", "rm", "d0 /7" },
     { "sar", "wlq", "1,rm", "d1 /7" },
     { "sar", "wlq", "cl,rm", "d3 /7" },
-    { "sar", "wlq", "i8,rm", "c1 /7" },
+    { "sar", "wlq", "u8,rm", "c1 /7" },
     { "sar", "wlq", "rm", "d1 /7" },
-    { "shld", "wlq", "i8,r,rm", "0f a4 /r" },
+    { "shld", "wlq", "u8,r,rm", "0f a4 /r" },
     { "shld", "wlq", "cl,r,rm", "0f a5 /r" },
-    { "shrd", "wlq", "i8,r,rm", "0f ac /r" },
+    { "shrd", "wlq", "u8,r,rm", "0f ac /r" },
     { "shrd", "wlq", "cl,r,rm", "0f ad /r" },
 
     /* one-operand arithmetic (f6/f7, fe/ff /n) */
@@ -263,13 +264,13 @@ const struct as_row as_rows[] = {
 
     /* bit operations */
     { "bt", "wlq", "r,rm", "0f a3 /r" },
-    { "bt", "wlq", "i8,rm", "0f ba /4" },
+    { "bt", "wlq", "u8,rm", "0f ba /4" },
     { "bts", "wlq", "r,rm", "0f ab /r" },
-    { "bts", "wlq", "i8,rm", "0f ba /5" },
+    { "bts", "wlq", "u8,rm", "0f ba /5" },
     { "btr", "wlq", "r,rm", "0f b3 /r" },
-    { "btr", "wlq", "i8,rm", "0f ba /6" },
+    { "btr", "wlq", "u8,rm", "0f ba /6" },
     { "btc", "wlq", "r,rm", "0f bb /r" },
-    { "btc", "wlq", "i8,rm", "0f ba /7" },
+    { "btc", "wlq", "u8,rm", "0f ba /7" },
     { "bsf", "wlq", "rm,r", "0f bc /r" },
     { "bsr", "wlq", "rm,r", "0f bd /r" },
     { "bswap", "lq", "r", "0f c8+r" },
@@ -396,16 +397,16 @@ const struct as_row as_rows[] = {
     { "punpckhdq", "", "xm,x", "66 0f 6a /r" },
     { "punpckhqdq", "", "xm,x", "66 0f 6d /r" },
     { "pshufd", "", "i8,xm,x", "66 0f 70 /r" },
-    { "psrlw", "", "i8,x", "66 0f 71 /2" },
-    { "psraw", "", "i8,x", "66 0f 71 /4" },
-    { "psllw", "", "i8,x", "66 0f 71 /6" },
-    { "psrld", "", "i8,x", "66 0f 72 /2" },
-    { "psrad", "", "i8,x", "66 0f 72 /4" },
-    { "pslld", "", "i8,x", "66 0f 72 /6" },
-    { "psrlq", "", "i8,x", "66 0f 73 /2" },
-    { "psrldq", "", "i8,x", "66 0f 73 /3" },
-    { "psllq", "", "i8,x", "66 0f 73 /6" },
-    { "pslldq", "", "i8,x", "66 0f 73 /7" },
+    { "psrlw", "", "u8,x", "66 0f 71 /2" },
+    { "psraw", "", "u8,x", "66 0f 71 /4" },
+    { "psllw", "", "u8,x", "66 0f 71 /6" },
+    { "psrld", "", "u8,x", "66 0f 72 /2" },
+    { "psrad", "", "u8,x", "66 0f 72 /4" },
+    { "pslld", "", "u8,x", "66 0f 72 /6" },
+    { "psrlq", "", "u8,x", "66 0f 73 /2" },
+    { "psrldq", "", "u8,x", "66 0f 73 /3" },
+    { "psllq", "", "u8,x", "66 0f 73 /6" },
+    { "pslldq", "", "u8,x", "66 0f 73 /7" },
 
     /* x87 loads and stores */
     { "fld", "", "sti", "d9 c0+i" },
