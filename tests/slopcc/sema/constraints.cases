@@ -1071,3 +1071,14 @@ FILE:2: error: floating constant out of the range of the integer type in a const
 FILE:3: error: floating constant out of the range of the integer type in a constant expression
 FILE:4: error: floating constant out of the range of the integer type in a constant expression
 FILE:5: error: floating constant out of the range of the integer type in a constant expression
+### conditional-of-address-constants-in-static-initializer
+int a[2], x, y;
+static int *p1 = 1 ? a : 0;
+static int *p2 = 1 ? &x : 0;
+static int *p3 = 0 ? &x : &y;
+static int *p4 = (1 ? &x : 0) + 1;
+>>>
+FILE:2: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:3: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:4: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:5: error: initializer element is not a constant expression (C17 6.7.9p4)
