@@ -370,7 +370,7 @@ def diagnostics():
                        (["rcs", "l.a", "text.o"], err("text.o: not an ELF file")),
                        (["rcs", "l.a", "exec.o"],
                         err("exec.o: not a relocatable object (ELF type 2)")),
-                       (["rcs", "l.a", "a\nb.o"], err("a\nb.o: not a usable member name")),
+                       (["rcs", "l.a", "a\nb.o"], err("a\\x0ab.o: not a usable member name")),
                        (["rcs", "l.a", "nope.o", "nope2.o"],
                         err("cannot read nope.o: No such file or directory",
                             "cannot read nope2.o: No such file or directory")),
