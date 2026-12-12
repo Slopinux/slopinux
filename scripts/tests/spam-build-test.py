@@ -1551,6 +1551,33 @@ def management(repo):
     run(st, "check")
 
 
+def install_answer(repo):
+    """build --install's `install` member is install's own answer (where items 11
+    and 12 meet): the built package's optional dependencies as recommendations
+    (D-134, owners' answer 15), in --json and in the text, and `tls_warnings`
+    (owners' answer 184.b). A built package is installed as a local file, which
+    fetches nothing, so its `tls_warnings` is always empty."""
+    src = {"tool.sh": b"echo tool\n", "fake-install": b"dir bin 755\ncopy tool.sh bin/tool 755\n"}
+    d, r, out = recipe("answer", [("file", "tool-1.tar", tar_bytes("tool-1", src), [], None)], name="tool", version="1.0")
+    toml = r / "package.toml"
+    toml.write_text(toml.read_text().replace("optional = []", 'optional = ["libcc"]', 1))
+    st = client("answer-json", [repo])
+    j = json.loads(build_in(st, r, out, "--install", "--json").stdout)
+    want = [{"package": "tool@1.0", "requirement": "libcc@*", "installed": False}]
+    check(j["install"]["recommendations"] == want, f"answer: build --install --json recommends the optional dependency {j}")
+    check(j["install"]["tls_warnings"] == [], f"answer: build --install --json has an empty tls_warnings {j}")
+    check(json.loads(run(st, "list", "--json").stdout)[0]["name"] == "tool", "answer: only the built package is installed")
+    # The text answer ends with the same recommendation.
+    st = client("answer-text", [repo])
+    res = build_in(st, r, fresh("answer-text-out"), "--install")
+    check("\nrecommended by tool@1.0: libcc@* (not installed)" in res.stdout.decode(), f"answer: the text recommendation {res.stdout}")
+    # Installed already: the recommendation says so.
+    st = client("answer-installed", [repo])
+    run(st, "install", "libcc")
+    j = json.loads(build_in(st, r, fresh("answer-installed-out"), "--install", "--json").stdout)
+    check(j["install"]["recommendations"] == [dict(want[0], installed=True)], f"answer: an installed optional dependency {j}")
+
+
 if ROOT:
     as_root()
     skipped.append("build and package as an ordinary user: this run is uid 0, where both are refused (checked); the ordinary-user CI job runs them")
@@ -1575,6 +1602,7 @@ else:
     dependency_faults(main_repo)
     configured_limits(main_repo)
     management(main_repo)
+    install_answer(main_repo)
 server.shutdown()
 lines = [f"spam-build: PASS ({checks} checks)"] + [f"SKIP: {s}" for s in skipped]
 report.write_text("\n".join(lines) + "\n")
