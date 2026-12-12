@@ -64,7 +64,7 @@ static int run_stages(struct sh_state *shell, const struct sh_pipeline *pipeline
     }
     pid_t children[SH_WORDS_MAX];
     size_t started = 0;
-    struct sh_launch launch = {0, 1, 0, 1};   /* every stage joins the first's group */
+    struct sh_launch launch = {0, 1, 0, 1, 0};   /* every stage joins the first's group */
     int input_fd = -1;
     int failed = 0;
 

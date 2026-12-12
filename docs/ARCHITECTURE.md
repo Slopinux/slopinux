@@ -9,7 +9,7 @@ verify them in the stage noted and then remove the marker.
  ┌──────────────────────────────────────────────┐
  │ Slopinux userspace (all original code)        │
  │  slopinit · sloplog · slopsh · slopbox ·      │
- │  spam · slopnet · slopcrypto · …               │
+ │  spam · sloptls · slopnet · slopcrypto · …     │
  │  └── sloplibc (C)  /  Rust no_std components  │
  ├──────────────────── syscall ABI ──────────────┤
  │ Linux kernel (stock, only pre-existing part)  │
@@ -57,6 +57,17 @@ persistent journal under `/var/log/slop/` (D-053). The kernel command-line word
 before any unit or account file is read, to repair a broken account database; exiting
 it ends whatever the shell left running and continues the normal boot (D-077, procedure
 in §9).
+
+**Rule for PID 1 (the owner, 2026-12-07, D-121): code that runs as PID 1 does not
+allocate from the heap.** The allocator ends the process with status 134 when it detects
+heap corruption (D-121), and PID 1 ending makes the kernel panic. Code that runs in a
+child after `fork` is not PID 1. **Not met yet:** slopinit links the allocator and calls
+it in PID 1 (`logfwd.c` queues each forwarded journal record with `malloc`; `main.c`'s
+`setenv`; unit loading's `opendir`, `slop_config_parse_file`, `getpwnam`, `getgrnam`).
+Making slopinit allocation-free is a task in STATUS.md; when it is done, a build-time
+check is cheap and sound (slopinit's linker map must not include sloplibc's `malloc.o`)
+and goes into the ELF audit or the slopinit suite. It is not there yet because it would
+fail today.
 
 ### 2.1 Display and terminals
 
@@ -217,6 +228,12 @@ return `Result<(), Errno>`), `args` and `entry!`. A program is one `rustc` invoc
 `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a `#![no_std]` crate root
 has no Clippy target.
 
+The second Rust library is `sloptls/` (crate `sloptls`, `build/lib/libsloptls.rlib`,
+D-115): X.509 parsing, chain validation and host names, later the TLS 1.3 client. It
+links like `spam` (rlib plus `libslopcrypto.a`), declares its slopcrypto functions in the
+shared `sloplibc/rust/ffi.rs`, and keeps all its `unsafe` code in `sloptls/src/verify.rs`.
+Its API, limits and RFC 5280 step table are in [docs/sloptls/README.md](sloptls/README.md).
+
 ## 5. Syscall layer
 
 - Lives in `sloplibc/` (C), `arch/x86_64/` subdirectory for the arch-specific parts.
@@ -236,6 +253,28 @@ has no Clippy target.
   `slopconfig.h` (the configuration parser, D-049), `slopresolv.h` (name resolution and
   TCP connect with a time limit, re-entrant, for C callers and Rust through FFI, D-074)
   and `slopcursor.h` (the bounds-checked reader the network parsers use).
+- SPAM's build sandbox (D-112) adds `sched.h` (`CLONE_NEW*`, `unshare`, and the
+  Slopinux call `slop_clone(flags)`: a fork whose child starts in new namespaces; any
+  flag other than a namespace flag is refused with EINVAL), `pivot_root` in
+  `sys/mount.h`, `chroot`, `sethostname` and `close_range` in `unistd.h`,
+  `sys/prctl.h` (`prctl` with four explicit arguments), `sys/capability.h`
+  (`capget`/`capset`, version 3 structures), `sys/resource.h`
+  (`getrlimit`/`setrlimit`), `O_PATH` and `EUSERS`.
+- The heap (`sloplibc/src/malloc.c` with `malloc-debug.h` and `malloc-test-hooks.h`,
+  D-013 as amended by D-121): one arena grown with `brk(2)`, 32-byte headers with
+  boundary tags (own size, previous block's size), free blocks on 171 size-class lists
+  with a bitmap, links inside the free payload. Every call examines a bounded number of
+  headers (at most 24 for `malloc`, 5 for `free`, 59 for `realloc`): `malloc` probes 8
+  entries of its own class, then takes the first block of a larger class, else grows
+  the heap; `free` merges with free neighbours at once; `realloc` keeps an eighth of
+  headroom and grows a block that ends the heap in place. Blocks of 64 KiB or more are
+  cut from the top of a free block. No size read from a header is used before the
+  boundary tags on both sides agree, and every list link is checked against the arena
+  and its back link; detected corruption (and `realloc` of a freed block) ends the
+  process with a diagnostic and status 134 (`_exit`, not SIGABRT). `-DSLOP_MALLOC_DEBUG=1`
+  adds canaries, poisoning and per-call re-checks (64-byte headers);
+  `-DSLOP_MALLOC_TEST=1` adds the visit counters and the consistency checker that only
+  the `malloc-test` programs link.
 
 ## 6. Slopinux System Interface (SSI) — draft conventions
 
@@ -355,7 +394,8 @@ Common conventions every component follows. Expanded as components appear.
                         socket 0600, owned by the unit's uid/gid)
 /tmp            tmpfs
 /var/lib/slop/  persistent state (package database, …)
-/var/lib/spam/  SPAM system scope (D-093): store/, profiles/NAME/{current,generations};
+/var/lib/spam/  SPAM system scope (D-093): store/, profiles/NAME/{current,generations},
+                repositories/ (list.json, trusted states) and cache/ (D-114);
                 root-owned, directories 0755, files 0644, .lock 0600;
                 profiles/default/current/tree/bin is on every login PATH
 ~/.local/share/spam/  SPAM user scope (same layout, private 0700/0600)
@@ -389,6 +429,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make analyze` | GCC `-fanalyzer` over the C sources (part of `make check`) | 2 |
 | `make libc-test-debug` | Build and audit the libc test suite against the debug allocator (run by `make check`) | 2 |
 | `make malloc-debug` / `make malloc-debug-run` | Build and audit / run the allocator debug-mode probes (run by `make check`) | 2 |
+| `make malloc-test` / `make malloc-test-run` | Build and audit / run the allocator scaling, differential and corruption tests in all four allocator builds and through Rust (D-121, run by `make check`) | 2 |
 | `make libc-test-ubsan` / `make libc-test-ubsan-debug` / `make malloc-debug-ubsan` | Build and audit the libc test suite (default or debug allocator) and the allocator probes with sloplibc built with UBSan traps, D-017 (run by `make check`) | 2 |
 | `make ubsan-trap` / `make ubsan-trap-run` | Build and audit / run the UBSan trap probes (run by `make check`) | 2 |
 | `make math-consts-check` | Regenerate the maths constant tables and compare with the committed file, D-018 (run by `make check`) | 2 |
@@ -402,6 +443,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit Slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
 | `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the slopcrypto vector suite (SHA-256/HMAC/PBKDF2; SHA-512/Ed25519, D-066; the TLS 1.3 primitives, D-094; P-256 ECDH, ECDSA and RSA verification, D-110) in normal and UBSan-trap builds; run it with the disassembly branch checks | 6 |
+| `make sloptls-test-run` / `sloptls-fuzz-run` | Build/audit the sloptls suite (normal, and over the UBSan-trap sloplibc and slopcrypto) and fuzz program; run them (D-115) | 8 |
 | `make slopuser` / `slopuser-test` / `slopuser-test-run` | Build/audit the account tool and its scratch-root test build; run the host suite | 6 |
 | `make getty` / `login` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, setuid password tool and hash test binary | 6 |
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
@@ -608,6 +650,25 @@ network drivers are requested (D-100).
   be readable by everyone and contain nothing group- or other-writable, since their
   programs are on every login `PATH`. SPAM changes only symlinks it created in
   `~/.local/bin`, and refuses an install whose program name is taken there.
+- **Build scripts (D-112):** run only through `spam::sandbox::run`, never as root
+  (uid/gid 0 is refused before anything is created), as the fixed build ID 7000 (uid
+  and gid, mapped to the caller's own; the same on every machine) in new
+  user, PID, mount, network, UTS and IPC namespaces, inside a fresh read-only tmpfs
+  root after `pivot_root` with the host's mount tree detached: only the declared
+  inputs (read-only), one writable build area, a minimal `/dev` and a private
+  `/proc`. No capabilities (empty bounding set, locked securebits), `no_new_privs`,
+  `nosuid` everywhere, no nested user namespace, no network, a new session, all
+  other descriptors closed, the exact environment given. Every process of the
+  sandbox ends with the call (the sandbox's PID 1 exits or is killed at the time
+  limit). Any failed setup step stops the build; there is no unsandboxed mode.
+  The caller's descriptors never reach the script (its stdout/stderr are a pipe the
+  sandbox copies into the caller's regular file or pipe, and a write error there
+  stops the build with `Output(errno)`; stdin is the sandbox's `/dev/null`); the
+  specification's resource limits bind the script, not the copying init; the base
+  system's `/bin` is refused unless it and every entry are root's and not writable by
+  group or others; every host path must follow SPAM's state-path ownership rule and the
+  build area must be the caller's mode-0700 directory, whose contents are untrusted
+  after a run (D-112).
 - **Network:** no listening services by default. Any listener needs a security review entry
   in DECISIONS.md. Name lookup and outgoing TCP (sloplibc `slopresolv.h`, D-074) work for
   ordinary users: the resolver reads its hosts file and resolv.conf only if they are
@@ -652,6 +713,7 @@ docs/        project documentation; docs/<component>/ holds one component's refe
 scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
+sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopuser/    account tool, getty, login and passwd (Stage 6)
 slopgfx/     framebuffer colour/fill/rectangle/image/text tool (display phases G1a–G3)
 tests/       cross-component and system (QEMU) tests

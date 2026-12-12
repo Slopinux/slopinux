@@ -141,8 +141,16 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         b"create",
         b"work",
         b"--yes",
+        b"cache",
+        b"clean",
         b"../bad",
         b".hidden",
+        b"history",
+        b"transaction",
+        b"list",
+        b"rollback",
+        b"clean",
+        b"g-0123456789abcdef0123456789abcdef",
     ];
     for i in 0..count {
         let n = 1 + rng.below(10);
@@ -176,12 +184,53 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
             if options.contains(&&b"--user"[..]) && options.contains(&&b"--system"[..]) {
                 return Err(format!("--user with --system accepted {}", i));
             }
+            // Stage 8 #12 part 7 (D-138): the cache is the scope's, never a profile's.
+            if options.get(1) == Some(&&b"cache"[..]) && options.contains(&&b"--profile"[..]) {
+                return Err(format!("cache with --profile accepted {}", i));
+            }
             for pair in options.windows(2) {
                 if pair[0] == b"--profile"
                     && !core::str::from_utf8(pair[1]).is_ok_and(spam::scope::valid_profile)
                 {
                     return Err(format!("invalid --profile accepted {}", i));
                 }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Stage 8 #12 part 1 (D-131): generated `previous.json` history records. The
+/// parser never panics; a record it accepts names a well-formed generation (or
+/// none) and SPAM's own encoding of that answer parses back to it.
+pub(super) fn previous(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
+    use spam::history::{encode_previous, parse_previous};
+    let id = "g-0123456789abcdef0123456789abcdef";
+    let bases = [
+        encode_previous(None),
+        encode_previous(Some(id)),
+        format!(" {{ \"previous\" : \"{}\" , \"format\" : 1 }}", id).into_bytes(),
+    ];
+    for i in 0..count {
+        let mut bytes = bases[rng.below(bases.len())].clone();
+        if i % 4 != 0 {
+            mutate(rng, &mut bytes);
+        }
+        let first = parse_previous(&bytes);
+        let again = parse_previous(&bytes);
+        if format!("{:?}", first) != format!("{:?}", again) {
+            return Err(format!("history record nondeterminism {}", i));
+        }
+        if let Ok(answer) = first {
+            *accepted += 1;
+            if answer.as_deref().is_some_and(|g| !database::generation(g)) {
+                return Err(format!("history record with a malformed generation accepted {}", i));
+            }
+            if bytes.len() > spam::history::MAX_PREVIOUS {
+                return Err(format!("oversized history record accepted {}", i));
+            }
+            if parse_previous(&encode_previous(answer.as_deref())).ok() != Some(answer) {
+                return Err(format!("history record round trip {}", i));
             }
         }
     }
