@@ -130,3 +130,67 @@ int h(int c)
         return g(1e300);
     return 1e300 + x;
 }
+### for-clauses-that-may-declare-tags
+struct G { int a; };
+void f(void)
+{
+    for ((void)sizeof(struct W { int a; }); ;) break;
+    for (; sizeof(struct X { int a; }); ) break;
+    for (;; (void)sizeof(enum { Y })) break;
+    for (int i = sizeof(struct { int a; }); ;) break;
+    for (_Static_assert(sizeof(struct { int a; }) == 4, ""); ;) break;
+    for (int i = sizeof(struct G); ;) break;
+    for (register struct G *p = 0; ;) break;
+    for (int (*fp)(struct P { int a; } *) = 0; ;) break;
+}
+### float-constants-within-bit-field-range
+static struct { int b : 3; } s1 = { 3.9 };
+static struct { int b : 3; } s2 = { -4.9 };
+static struct { unsigned b : 1; } s3 = { 1.9 };
+static struct { unsigned b : 1; } s4 = { -0.9 };
+static struct { signed int b : 5; } s5 = { 15.5 };
+static struct { signed int b : 5; } s6 = { -16.5 };
+static struct { unsigned b : 32; } s7 = { 4294967295.5 };
+static struct { _Bool b : 1; } s8 = { 1e300 };
+static struct { _Bool b : 1; } s9 = { -2.0 };
+static struct { int b : 3; } s10 = { +3.0 };
+static struct { unsigned b : 3; } s11 = { 0x1.cp2 };
+static struct { unsigned b : 1; } s12 = { (unsigned)2.0 };
+static struct { int b : 3; } s13 = { - -3.0 };
+void f(void) { struct { int b : 3; } s = { 7.0 }; (void)s; }
+### bool-casts-of-floating-constants
+_Static_assert((_Bool)1e300, "huge");
+_Static_assert((_Bool)1e300 == 1, "one");
+_Static_assert((_Bool)1e39, "below the old limit");
+_Static_assert((_Bool)1e40, "at the old limit");
+_Static_assert((_Bool)0x1p129, "binary, below the old limit");
+_Static_assert((_Bool)0x1p130, "binary, at the old limit");
+_Static_assert((_Bool)1e300L, "long double");
+_Static_assert((_Bool)1e4000L, "long double, beyond double");
+_Static_assert((_Bool)3.4e38f, "float");
+_Static_assert((_Bool)123456789012345678901234567890123456789012345.5, "45 digits");
+_Static_assert(!(_Bool)0.0, "zero");
+_Static_assert(!(_Bool)0x0p0, "hexadecimal zero");
+_Static_assert(!(_Bool)0e999999, "zero, huge exponent");
+_Static_assert((_Bool)1e-300, "tiny");
+_Static_assert((_Bool)1e-320, "subnormal double");
+_Static_assert((_Bool)0x1p-1074, "smallest subnormal double");
+_Static_assert((_Bool)0x0.0000000000001p-1022, "smallest subnormal double, spelled out");
+_Static_assert((_Bool)1e-40f, "subnormal float");
+_Static_assert((_Bool)0x1p-149f, "smallest subnormal float");
+enum { A = (_Bool)1e300 };
+_Static_assert(A == 1, "enumerator");
+static int a[(_Bool)0x1p200];
+static int i = (_Bool)0x1p200;
+static int j = (_Bool)-1e300;
+static int k = (_Bool)-0x1p200;
+static _Bool b = (_Bool)1e300;
+static int h = (_Bool)0.5;
+### float-constant-under-unary-chains-in-range
+static unsigned u1 = - -1.0;
+static unsigned u2 = -+-1.0;
+static unsigned u3 = - - - -1.0;
+static int i1 = - -2147483647.0;
+static int i2 = - - -2147483648.0;
+static unsigned char c1 = +255.0;
+static unsigned char c2 = -+-255.9;
