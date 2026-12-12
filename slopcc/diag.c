@@ -188,8 +188,10 @@ int buf_putc(struct pp *pp, struct cc_buf *buf, char c)
 
 /*
  * Appends file name `name` as the inside of a string literal: '"' and '\\' get a
- * backslash, control bytes and DEL become three-digit octal escapes. Used for #line
- * markers and __FILE__; do_line() in directive.c reads these escapes back.
+ * backslash, control bytes and DEL become three-digit octal escapes, and so does a '?'
+ * after a '?' and before a trigraph character (a line splice can make such a name),
+ * which would otherwise read back as a trigraph. Used for #line markers and __FILE__;
+ * do_line() in directive.c reads these escapes back.
  */
 int buf_append_file_name(struct pp *pp, struct cc_buf *buf, const char *name)
 {
@@ -203,7 +205,8 @@ int buf_append_file_name(struct pp *pp, struct cc_buf *buf, const char *name)
             char esc[2] = { '\\', (char)c };
 
             rc = buf_append(pp, buf, esc, 2);
-        } else if (c < 0x20 || c == 0x7f) {
+        } else if (c < 0x20 || c == 0x7f ||
+                   (c == '?' && i > 0 && name[i - 1] == '?' && pp_trigraph_char(name[i + 1]))) {
             char esc[4] = { '\\', (char)('0' + (c >> 6)), (char)('0' + ((c >> 3) & 7)),
                             (char)('0' + (c & 7)) };
 

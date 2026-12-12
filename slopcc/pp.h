@@ -230,6 +230,7 @@ const char *src_error_text(int err);
 const char *src_dirname(struct pp *pp, const char *path);
 void lexer_start(struct lexer *lx, struct srcfile *src, unsigned cond_base);
 unsigned lexer_line(struct lexer *lx, size_t off);
+int pp_trigraph_char(char c);
 
 /* lex.c */
 int lex_next(struct pp *pp, struct lexer *lx, struct tok *t, int header_ok);
