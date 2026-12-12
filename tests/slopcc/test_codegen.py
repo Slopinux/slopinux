@@ -195,11 +195,15 @@ def generated(binary, d):
     # it ("not computable at load time"); run/initializers.c.in has the forms GCC takes
     bsrc = os.path.join(d, "boolptr.c")
     bout = os.path.join(d, "boolptr.s")
-    write(bsrc, "int w[4];\n_Bool b = &w[2];\n_Bool c = (char *)w + 3;\n")
+    write(bsrc, "int w[4];\n_Bool b = &w[2];\n_Bool c = (char *)w + 3;\n_Bool e = \"abc\";\n"
+                "struct S { int i; _Bool m; } s = { 1, &w[1] };\n")
     expect("address constants converted to _Bool", ["-S", "-o", bout, bsrc], 0, err="", out="")
     btext = read(bout) if os.path.exists(os.path.join(ROOT, bout)) else ""
     check(re.search(r"^b:\n\t\.size\tb, 1\n\t\.byte\t1\n", btext, re.M) is not None and
-          re.search(r"^c:\n\t\.size\tc, 1\n\t\.byte\t1\n", btext, re.M) is not None,
+          re.search(r"^c:\n\t\.size\tc, 1\n\t\.byte\t1\n", btext, re.M) is not None and
+          re.search(r"^e:\n\t\.size\te, 1\n\t\.byte\t1\n", btext, re.M) is not None and
+          re.search(r"^s:\n\t\.size\ts, 8\n\t\.byte\t1,0,0,0\n\t\.byte\t1\n", btext, re.M)
+          is not None,
           "%s address constants converted to _Bool are 1" % b, btext[:600])
 
     # a refusal does not touch the output even through a symbolic link, and a
