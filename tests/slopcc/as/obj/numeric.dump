@@ -1,0 +1,13 @@
+section .text PROGBITS AX align=1 entsize=0 size=29
+  0000: 90 eb fd eb 00 90 eb fd 03 00 00 00 07 00 00 00
+  0010: 00 00 00 00 00 00 00 00 14 00 00 00 c3
+section .data PROGBITS AW align=1 entsize=0 size=0
+section .bss NOBITS AW align=1 entsize=0 size=0
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+symbol 1: [section .text] LOCAL SECTION .text value=0x0 size=0
+symbol 2: here LOCAL NOTYPE .text value=0x10 size=0
+first global: 3
+.rela.text 0x10 R_X86_64_64 [section .text]+16

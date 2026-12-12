@@ -1,0 +1,32 @@
+section .text PROGBITS AX align=1 entsize=0 size=8
+  0000: e8 00 00 00 00 c3 c3 90
+section .data PROGBITS AW align=1 entsize=0 size=24
+  0000: 00 00 00 00 00 00 00 00 0a 00 00 00 0b 00 00 00
+  0010: 00 00 00 00 00 00 00 00
+section .bss NOBITS AW align=8 entsize=0 size=36
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+symbol 1: symbols.c LOCAL FILE ABS value=0x0 size=0
+symbol 2: lfn LOCAL FUNC .text value=0x6 size=1
+symbol 3: lc1 LOCAL OBJECT .bss value=0x10 size=16
+symbol 4: lc2 LOCAL OBJECT .bss value=0x20 size=4
+symbol 5: alias LOCAL OBJECT .data value=0x0 size=8
+symbol 6: alias4 LOCAL OBJECT .data value=0x4 size=8
+symbol 7: ten LOCAL NOTYPE ABS value=0xa size=0
+symbol 8: eleven LOCAL NOTYPE ABS value=0xb size=0
+symbol 9: fn GLOBAL FUNC .text value=0x0 size=6
+symbol 10: ext_fn GLOBAL NOTYPE UNDEF value=0x0 size=0
+symbol 11: wk WEAK NOTYPE HIDDEN .text value=0x7 size=0
+symbol 12: prot GLOBAL NOTYPE PROTECTED .text value=0x8 size=0
+symbol 13: intl GLOBAL NOTYPE INTERNAL .text value=0x8 size=0
+symbol 14: obj GLOBAL OBJECT .data value=0x0 size=8
+symbol 15: ext_data GLOBAL NOTYPE UNDEF value=0x0 size=0
+symbol 16: gc GLOBAL OBJECT COMMON value=0x10 size=24
+symbol 17: galias GLOBAL FUNC .text value=0x6 size=1
+symbol 18: wundef WEAK NOTYPE UNDEF value=0x0 size=0
+first global: 9
+.rela.data 0x0 R_X86_64_64 ext_data+0
+.rela.data 0x10 R_X86_64_64 wundef+0
+.rela.text 0x1 R_X86_64_PLT32 ext_fn-4

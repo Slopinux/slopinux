@@ -1,0 +1,264 @@
+#ifndef SLOPCC_AS_H
+#define SLOPCC_AS_H
+
+/*
+ * slopas, the Slopinux assembler (Stage 8 #14g, D-142, docs/slopcc/README.md §10).
+ *
+ * It reads GNU `as` AT&T syntax for x86-64 -- the subset that GCC emits for
+ * Slopinux's C sources and that sloplibc's two .S files use (the survey in the README)
+ * -- and writes an ELF64 relocatable object with the same section contents, symbols
+ * and relocations as GNU `as`. Everything outside that subset is refused with a
+ * FILE:LINE diagnostic, never assembled differently.
+ *
+ * Structure: the input is parsed statement by statement (asparse.c, asdir.c,
+ * asinsn.c); bytes go into the current section, and everything whose size or value is
+ * not known yet becomes a variable item (a relaxable jump or an alignment, aslayout.c)
+ * or a fixup (a field to fill in or relocate after layout). After the last line,
+ * aslayout.c relaxes the jumps to a fixed point, computes every address, resolves
+ * the fixups into bytes or relocations and asobj.c writes the object.
+ *
+ * Memory: everything comes from one capped arena (AS_ARENA_LIMIT); the limits below
+ * bound every input-controlled size, so a hostile input ends with a diagnostic.
+ */
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "arena.h"
+
+/* Limits (each reached by an input gives a located error; README §10 "Limits"). */
+#define AS_ARENA_LIMIT (1024u * 1024u * 1024u) /* all memory of one run */
+#define AS_MAX_INPUT (64u * 1024u * 1024u)     /* input file */
+#define AS_MAX_LINE 65536u                     /* bytes in one line */
+#define AS_MAX_SECTIONS 4000u                  /* sections (ELF needs < 0xff00 with .rela) */
+#define AS_MAX_SECTION_SIZE (256u * 1024u * 1024u) /* bytes of one section, and of all */
+#define AS_MAX_SYMBOLS 2000000u                /* symbols, labels included */
+#define AS_MAX_EXPR_DEPTH 64                   /* nesting of expressions */
+#define AS_MAX_ERRORS 20                       /* then stop */
+#define AS_MAX_ALIGN 28                        /* .p2align 28 = 256 MiB */
+#define AS_MAX_RELAX_WORK 400000000u           /* item visits of branch relaxation */
+#define AS_MAX_EQU_DEPTH 64                    /* chain of .set symbols */
+
+/* Growable array in blocks: elements never move, the block table doubles. */
+#define AS_VEC_BLOCK 1024u
+struct as_vec {
+    unsigned char **blocks;
+    size_t nblocks;
+    size_t capblocks;
+    size_t count;
+    size_t esize;
+};
+
+/* Byte buffer in fixed chunks (section contents, string tables). */
+#define AS_CHUNK 65536u
+struct as_bytes {
+    struct as_vec chunks; /* of unsigned char *, each AS_CHUNK bytes */
+    uint64_t len;
+};
+
+struct as_sym;
+
+/* An expression value: add - sub + c. Either symbol may be NULL. */
+struct as_value {
+    struct as_sym *add;
+    struct as_sym *sub;
+    int64_t c;
+};
+
+/* A position in a section: `fixed` bytes of fixed content and `nvar` variable items
+ * before it. Its address is fixed + (sizes of the first nvar items). */
+struct as_pos {
+    uint32_t sec;
+    uint32_t nvar;
+    uint64_t fixed;
+};
+
+enum { SK_UNDEF, SK_LABEL, SK_EQU, SK_ABS, SK_COMMON };
+enum { BIND_NONE, BIND_LOCAL, BIND_GLOBAL, BIND_WEAK };
+
+struct as_sym {
+    const char *name;   /* NUL-terminated; "" for `.` positions */
+    size_t len;
+    struct as_sym *hnext;
+    uint32_t order;     /* creation order (symbol table order) */
+    unsigned char kind; /* SK_* */
+    unsigned char bind; /* BIND_* given by .globl, .weak, .local */
+    unsigned char type; /* STT_* from .type, or 0xff for none */
+    unsigned char vis;  /* STV_* */
+    unsigned char temp; /* .L name, numeric label or `.`: not written unless kept */
+    unsigned char kept; /* a relocation refers to it by name */
+    unsigned char is_section;
+    unsigned char has_size;
+    unsigned char referenced; /* used in an expression */
+    unsigned line;      /* line of the definition, or of the first use */
+    struct as_pos pos;  /* SK_LABEL */
+    struct as_value equ; /* SK_EQU: the value it stands for */
+    int64_t absval;     /* SK_ABS */
+    uint64_t csize, calign; /* SK_COMMON */
+    struct as_value size; /* .size expression */
+    unsigned size_line;
+    uint32_t secidx;    /* is_section: the section */
+    uint32_t elf_index; /* index in .symtab, 0 if not written */
+    uint32_t kept_order; /* order in which it was kept */
+};
+
+/* Variable items. */
+enum { IT_JMP, IT_JCC, IT_ALIGN };
+
+struct as_item {
+    uint64_t fixed;     /* fixed bytes of the section before the item */
+    unsigned char kind;
+    unsigned char cc;   /* IT_JCC: condition code */
+    unsigned char big;  /* jump: near form (or not resolvable here) */
+    unsigned char local; /* jump: target resolved in this section */
+    unsigned char p2;   /* IT_ALIGN: log2 of the alignment */
+    unsigned char fill_nop; /* IT_ALIGN: NOP padding (else `fill`) */
+    unsigned char after_data; /* IT_ALIGN: data came last (NOP padding starts with 0x90) */
+    unsigned char fill;
+    uint32_t max;       /* IT_ALIGN: most bytes to skip (0: no limit) */
+    unsigned line;
+    struct as_value target; /* jump */
+    uint64_t size;      /* current size */
+    uint64_t addr;      /* current address */
+};
+
+/* Fixup kinds. */
+enum {
+    FK_DATA,   /* absolute field of 1, 2, 4 or 8 bytes, R_X86_64_8/16/32/64 */
+    FK_S32,    /* absolute sign-extended 32-bit field, R_X86_64_32S */
+    FK_PC32,   /* PC-relative 32-bit field, R_X86_64_PC32 */
+    FK_BRANCH  /* call/jmp/jcc target: PC32 against a section, PLT32 against a symbol */
+};
+
+struct as_fix {
+    struct as_pos pos;  /* the field */
+    unsigned char size;
+    unsigned char kind;
+    unsigned char from_item; /* emitted for a jump item (its relocation comes last) */
+    unsigned char signed_range; /* FK_DATA: the field holds a signed value (imm of a q op) */
+    int64_t pcadj;      /* PC-relative: bytes from the field to the end of the instruction */
+    struct as_value val;
+    unsigned line;
+};
+
+struct as_sec {
+    const char *name;
+    uint32_t type;
+    uint64_t flags;
+    uint64_t entsize;
+    uint64_t align;
+    struct as_bytes data; /* fixed content (empty for SHT_NOBITS) */
+    uint64_t fixed;     /* fixed bytes so far (also for SHT_NOBITS) */
+    struct as_vec items; /* struct as_item */
+    struct as_vec fixes; /* struct as_fix, in creation order */
+    unsigned char last_data; /* the last thing emitted was data, not an instruction */
+    unsigned char any_insn;
+    struct as_sym *sym;  /* section symbol (written only if a relocation uses it) */
+    uint64_t *prefix;    /* layout: address of item i is prefix[i] + fixed offset */
+    uint64_t size;       /* layout: final size */
+    uint32_t index;      /* ELF section index */
+    uint32_t relindex;   /* ELF index of .rela, 0 if none */
+    struct as_vec relocs; /* struct as_reloc, written in order */
+};
+
+struct as_reloc {
+    uint64_t offset;
+    uint32_t type;
+    struct as_sym *sym;
+    int64_t addend;
+};
+
+/* A .local symbol given storage by .comm. */
+struct as_lcomm {
+    struct as_sym *sym;
+    uint64_t size;
+    unsigned p2;
+};
+
+struct as {
+    struct cc_arena arena;
+    const char *file;     /* for diagnostics */
+    unsigned line;
+    int errors;
+    int stop;             /* too many errors or out of memory */
+    int insn_count;       /* for .note.gnu.property */
+    int used_xmm;
+    int used_x87;         /* an instruction GNU as counts as x87 (fcomi, fcmov, ...) */
+    struct as_vec secs;   /* struct as_sec * */
+    uint32_t cur;         /* current section */
+    struct as_sym **htab;
+    size_t hsize;
+    size_t nsyms;
+    struct as_vec syms;   /* struct as_sym *, in creation order */
+    uint32_t nkept;
+    struct as_sym *file_sym; /* from .file */
+    const char *file_name;
+    uint32_t comment_sec;   /* .comment index + 1, 0 if none */
+    /* numeric local labels 0-99: definitions so far */
+    uint32_t fb_count[100];
+    struct as_sym *fb_last[100];
+    struct as_sym *fb_next[100];
+    uint64_t total_bytes;
+    struct as_vec lcomms; /* struct as_lcomm, in order */
+    unsigned char **out;  /* layout: final contents of each section (NULL for NOBITS) */
+};
+
+/* asutil.c */
+void as_error(struct as *as, const char *fmt, ...);
+void as_error_at(struct as *as, unsigned line, const char *fmt, ...);
+void *as_alloc(struct as *as, size_t size);
+void *as_zalloc(struct as *as, size_t size);
+char *as_strndup(struct as *as, const char *s, size_t len);
+void as_vec_init(struct as_vec *v, size_t esize);
+void *as_vec_push(struct as *as, struct as_vec *v);
+void *as_vec_at(const struct as_vec *v, size_t i);
+int as_bytes_append(struct as *as, struct as_bytes *b, const void *data, size_t len);
+void as_bytes_copy(const struct as_bytes *b, unsigned char *out);
+
+/* assym.c */
+struct as_sym *as_sym_get(struct as *as, const char *name, size_t len);
+struct as_sym *as_sym_lookup(struct as *as, const char *name, size_t len);
+struct as_sym *as_sym_anon(struct as *as);
+struct as_sec *as_sec(const struct as *as, uint32_t i);
+int as_section(struct as *as, const char *name, size_t len, int have_attrs, uint32_t type,
+               uint64_t flags, uint64_t entsize);
+void as_here(struct as *as, struct as_pos *pos);
+int as_define_label(struct as *as, struct as_sym *sym);
+int as_emit(struct as *as, const void *bytes, size_t len, int is_data);
+int as_emit_zero(struct as *as, uint64_t count);
+int as_add_fix(struct as *as, size_t at, int size, int kind, int64_t pcadj,
+               const struct as_value *val);
+struct as_item *as_add_item(struct as *as, int kind);
+int as_resolve_sym(struct as *as, struct as_sym *sym, struct as_value *out, unsigned line);
+
+/* asexpr.c: expressions. `p` is advanced past the expression. */
+int as_parse_expr(struct as *as, const char **p, struct as_value *out);
+int as_value_const(const struct as_value *v);
+int as_is_symchar(int c);
+int as_is_symstart(int c);
+const char *as_skip_space(const char *p);
+int as_numeric_label_ref(struct as *as, const char *p, size_t len, struct as_sym **out);
+
+/* asdir.c */
+int as_directive(struct as *as, const char *name, size_t len, const char *args);
+int as_parse_string(struct as *as, const char **p, struct as_bytes *out);
+int as_lcomm_finish(struct as *as);
+
+/* asinsn.c */
+int as_instruction(struct as *as, const char *mnem, size_t len, const char *args);
+
+/* asparse.c */
+int as_assemble(struct as *as, const char *file, const char *text, size_t len);
+int as_set_symbol(struct as *as, struct as_sym *sym, const char *p);
+
+/* aslayout.c */
+int as_layout(struct as *as);
+uint64_t as_pos_addr(struct as *as, const struct as_pos *pos);
+
+/* asobj.c */
+int as_write_object(struct as *as, unsigned char **out, size_t *outlen);
+
+void as_init(struct as *as);
+void as_release(struct as *as);
+
+#endif
