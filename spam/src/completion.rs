@@ -157,6 +157,9 @@ struct Line<'a> {
     dashdash: bool,
     user: bool,
     system: bool,
+    /// `--install` (not as another option's value): `build` takes `--profile`
+    /// only with it.
+    install: bool,
     root: Option<&'a str>,
     profile: Option<&'a str>,
 }
@@ -180,6 +183,8 @@ fn walk<'a>(words: &[&'a str]) -> Line<'a> {
             line.user = true;
         } else if word == "--system" {
             line.system = true;
+        } else if word == "--install" {
+            line.install = true;
         }
     }
     line
@@ -229,7 +234,14 @@ pub fn candidates(before: &[&str], current: &str, names: &dyn Fn(Names, &Scope) 
         Some(_) => Vec::new(),
         None if current.starts_with('-') && !line.dashdash => match (found, line.positional.is_empty()) {
             (_, true) => FIRST.iter().map(|s| s.to_string()).collect(),
-            (Some((c, _)), false) => c.common.iter().chain(c.options).map(|s| s.to_string()).collect(),
+            (Some((c, _)), false) => c
+                .common
+                .iter()
+                .chain(c.options)
+                // The parser refuses `build --profile` without `--install`.
+                .filter(|o| !(c.words == "build" && **o == "--profile" && !line.install))
+                .map(|s| s.to_string())
+                .collect(),
             (None, false) => Vec::new(),
         },
         None => match (line.positional.len(), found) {
