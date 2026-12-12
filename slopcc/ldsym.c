@@ -198,7 +198,7 @@ int ld_symbol_value(struct ld *ld, struct ld_obj *o, size_t i, uint64_t *value)
     }
     if (o->sec[s->shndx].kind != SK_ALLOC) {
         tool_error(ld->t, "%s: symbol %s refers to section %s, which slopld does not keep",
-                   ld_where(o), s->name[0] != '\0' ? s->name : "(unnamed)",
+                   ld_where(o), s->name[0] != '\0' ? s->name : eobj_secname(&o->e, s->shndx),
                    eobj_secname(&o->e, s->shndx));
         return 0;
     }

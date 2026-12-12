@@ -114,16 +114,6 @@ static int read_sections(struct tool *t, struct eobj *o)
             tool_error(t, "%s: section %u: contents outside the file", o->where, i);
             return 0;
         }
-        if (s->align != 0 && !is_pow2(s->align)) {
-            tool_error(t, "%s: section %u: alignment %llu is not a power of two", o->where,
-                       i, (unsigned long long)s->align);
-            return 0;
-        }
-        if (s->align > EOBJ_MAX_ALIGN) {
-            tool_error(t, "%s: section %u: alignment %llu is larger than %u", o->where, i,
-                       (unsigned long long)s->align, EOBJ_MAX_ALIGN);
-            return 0;
-        }
     }
     if (o->sec[shstrndx].type != SHT_STRTAB)
         return bad(t, o, "the section name table is not a string table");
@@ -140,6 +130,20 @@ static int read_sections(struct tool *t, struct eobj *o)
             return 0;
         }
         o->sec[i].name = (const char *)names + n;
+    }
+    for (i = 1; i < shnum; i++) {
+        const struct eobj_sec *s = &o->sec[i];
+
+        if (s->align != 0 && !is_pow2(s->align)) {
+            tool_error(t, "%s: section %s: alignment %llu is not a power of two", o->where,
+                       eobj_secname(o, i), (unsigned long long)s->align);
+            return 0;
+        }
+        if (s->align > EOBJ_MAX_ALIGN) {
+            tool_error(t, "%s: section %s: alignment %llu is larger than %u", o->where,
+                       eobj_secname(o, i), (unsigned long long)s->align, EOBJ_MAX_ALIGN);
+            return 0;
+        }
     }
     return 1;
 }
