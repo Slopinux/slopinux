@@ -12,6 +12,7 @@
 //! fetched archives in the package cache and store objects (no profile); the
 //! build area is removed afterwards, whatever happened.
 use crate::build_deps::{self, Chosen, Shown};
+use crate::build_text;
 use crate::build_tree::{self, Refusal};
 use crate::database::hex;
 use crate::download::{self, Content, Job as Download};
@@ -175,7 +176,12 @@ fn read_in(dir: &Fd, path: &str, max: usize, what: &str) -> Result<Vec<u8>> {
 /// The 32-byte Ed25519 seed in a signing key file: 32 raw bytes, or 64 lowercase
 /// hex digits with an optional final newline (the format of `--key`).
 fn read_seed(path: &str) -> Result<[u8; 32]> {
-    let mut raw = fs::read_secret(path, SIGNING_KEY_MAX)?;
+    let mut raw = fs::read_secret(path, SIGNING_KEY_MAX).map_err(|e| match e {
+        Error::Io(2) => fail(format!("the signing key file {} does not exist", path)),
+        Error::Io(40) => fail(format!("the signing key file {} is a symbolic link, which spam does not follow", path)),
+        Error::Io(n) => fail(format!("the signing key file {} could not be read (errno {})", path, n)),
+        e => e,
+    })?;
     let mut seed = [0u8; 32];
     let ok = if raw.len() == 32 {
         seed.copy_from_slice(&raw);
@@ -266,10 +272,6 @@ fn refusal(where_: &str, r: Refusal) -> Error {
     }
 }
 
-fn tar_text(e: tar::Error) -> String {
-    format!("{:?}", e)
-}
-
 /// Unpack source `n` (1-based) into `src/`: the archive must hold exactly one
 /// top-level directory, which becomes `src/NAME`; then its patches, in order.
 fn unpack_source(src: &Fd, n: usize, bytes: &[u8], compression: tar::Compression, patches: &[(String, Vec<u8>)]) -> Result<String> {
@@ -277,11 +279,11 @@ fn unpack_source(src: &Fd, n: usize, bytes: &[u8], compression: tar::Compression
     let stream = match compression {
         tar::Compression::None => bytes,
         tar::Compression::Gzip => {
-            plain = tar::decompress(bytes).map_err(|e| fail(format!("source {}: not a valid .tar.gz archive: {}", n, tar_text(e))))?;
+            plain = tar::decompress(bytes).map_err(|e| fail(format!("source {}: not a valid .tar.gz archive: {}", n, build_text::archive(e))))?;
             &plain
         }
     };
-    let archive = tar::Archive::parse(stream).map_err(|e| fail(format!("source {}: refused archive: {}", n, tar_text(e))))?;
+    let archive = tar::Archive::parse(stream).map_err(|e| fail(format!("source {}: refused archive: {}", n, build_text::archive(e))))?;
     let top = archive.entries().first().map(|e| e.path.split('/').next().unwrap_or("").to_string()).unwrap_or_default();
     let single = !top.is_empty()
         && archive.entries().iter().all(|e| e.path == top || e.path.starts_with(&format!("{}/", top)))
@@ -295,7 +297,7 @@ fn unpack_source(src: &Fd, n: usize, bytes: &[u8], compression: tar::Compression
         Err(e) => return Err(e),
     }
     let leaf = format!(".unpack-{}", n);
-    archive.unpack_at(src.0, &leaf, SOURCE_DATE_EPOCH).map_err(|e| fail(format!("source {}: unpacking failed: {}", n, tar_text(e))))?;
+    archive.unpack_at(src.0, &leaf, SOURCE_DATE_EPOCH).map_err(|e| fail(format!("source {}: unpacking failed: {}", n, build_text::archive(e))))?;
     let holder = src.dir(&leaf)?;
     holder.rename(&top, src, &top)?;
     drop(holder);
@@ -305,7 +307,7 @@ fn unpack_source(src: &Fd, n: usize, bytes: &[u8], compression: tar::Compression
     let tree = src.dir(&top)?;
     for (patch, text) in patches {
         crate::patch_apply::apply(tree.0, text, SOURCE_DATE_EPOCH)
-            .map_err(|e| fail(format!("source {}: patch {} does not apply: {:?}", n, patch, e)))?;
+            .map_err(|e| fail(format!("source {}: {}", n, build_text::patch(patch, e))))?;
     }
     Ok(top)
 }
@@ -385,7 +387,7 @@ fn sandbox_text(e: sandbox::Error) -> Error {
             why
         )),
         sandbox::Error::Output(n) => fail(format!("the build log could not be written (errno {}); the build was stopped", n)),
-        e => fail(format!("the build sandbox could not run the script: {:?}", e)),
+        e => fail(format!("the build sandbox could not run the script: {}", e)),
     }
 }
 
@@ -504,7 +506,12 @@ struct Work {
 impl Drop for Work {
     fn drop(&mut self) {
         if let Err(e) = build_tree::remove(&self.parent, &self.name) {
-            let _ = sloplibc::errln!("spam: could not remove the build directory {}: {:?}", self.name, e);
+            let why = match e {
+                Error::Io(n) => format!("errno {}", n),
+                Error::Invalid(why) => why.to_string(),
+                _ => "an unexpected error".to_string(),
+            };
+            let _ = sloplibc::errln!("spam: could not remove the build directory {}: {}", self.name, why);
         }
     }
 }
@@ -512,6 +519,9 @@ impl Drop for Work {
 /// `spam build DIR`: see the module documentation.
 pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
     refuse_root("build")?;
+    // The sandbox's own refusal of ID 0, also as a group or a supplementary group
+    // (D-112), checked here too so that nothing is read, fetched or unpacked first.
+    sandbox::identity().map_err(sandbox_text)?;
     let dir = open_dir(request.recipe, "recipe directory")?;
     let inputs = read_inputs(&dir, request.options)?;
     let public = public_key(request.sign_key)?;
@@ -549,6 +559,13 @@ pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
         build_dependencies: &digests,
     });
     let cache_name = format!("{}.slpkg", key);
+    let cache_shown = format!("{}/build-cache/{}", store::normal(request.state), cache_name);
+    let unusable = |why: String| {
+        fail(format!(
+            "the build cache entry {} {}; remove it, or build with --no-cache (which neither reads nor replaces it)",
+            cache_shown, why
+        ))
+    };
     let shown = format!("{}/{}", request.output.trim_end_matches('/'), inputs.file);
     let finish = |bytes: &[u8], cached: bool| -> Result<Built> {
         publish(&out, &inputs.file, bytes, hook, "build-output")?;
@@ -568,16 +585,19 @@ pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
         match cache.read(&cache_name, package::MAX_PACKAGE, false) {
             Ok(bytes) => {
                 let verified = package::verify(&bytes, &public).map_err(|_| {
-                    fail(format!("the build cache entry {} does not verify with this signing key; remove it or build with --no-cache", cache_name))
+                    unusable("does not verify with this signing key (it is damaged or was signed with another key)".to_string())
                 })?;
                 let expected = recipe::built_metadata(&inputs.text, &inputs.recipe.target, &inputs.options);
                 if verified.metadata() != expected {
-                    return Err(fail(format!("the build cache entry {} is not this recipe's package; remove it or build with --no-cache", cache_name)));
+                    return Err(unusable("is not this recipe's package (its package.toml or [local-build] differs from this build's)".to_string()));
                 }
                 drop(plan);
                 return finish(&bytes, true);
             }
             Err(Error::Io(2)) => {}
+            Err(Error::Io(40)) => return Err(unusable("is a symbolic link, which spam does not follow".to_string())),
+            Err(Error::Invalid(_)) => return Err(unusable("is not a single-link regular file of at most 128 MiB".to_string())),
+            Err(Error::Io(n)) => return Err(unusable(format!("could not be read (errno {})", n))),
             Err(e) => return Err(e),
         }
     }

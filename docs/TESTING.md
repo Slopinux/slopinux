@@ -1394,8 +1394,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   and output (already there), each with its message, with nothing run, nothing
   written to the output directory and no build directory left; `http://` sources
   from a loopback server; patch order; the fixed environment; byte-identical builds;
-  the cache (reused, `--no-cache` neither reads nor writes, every input of the key,
-  a damaged entry refused); hostile `$DESTDIR` contents planted while the build is
+  the cache (reused, `--no-cache` neither reads nor writes, every input of the key;
+  a damaged entry, another build's validly signed entry with other metadata, a
+  symbolic link, a hard link and a directory at the entry's name each refused with
+  its exact message and code, nothing removed, `--no-cache` building past it; the
+  swapped entry with the same metadata but other patches pinned as accepted, a
+  known limit of D-133 B9); plain messages for refused archives, gzip data and
+  patches; the key file changed while the build is held (refused before signing,
+  nothing written); hostile `$DESTDIR` contents planted while the build is
   held at its `build-run` checkpoint (hard link, FIFO, socket, set-group-ID,
   non-UTF-8 and control-character names, unreadable directory and file, `destdir`
   replaced by a link, 4,097 entries, 129 levels); removal of a 400-level tree with
@@ -1404,11 +1410,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   and its refusals; an injected error and a kill at every checkpoint of a build with
   `--install` (the package and cache entry are absent or complete, no temporary
   file after an error, `spam check` passes, all or nothing installed); as root,
-  only that `build` and `package` are refused (the other cases need an ordinary
-  user). Under Docker Desktop on macOS run it with `BUILD` on the container's own
+  that `build` and `package` are refused, and that `spam build` run as an ordinary
+  user whose group, or a supplementary group, is 0 is refused before anything is
+  read or written (the other cases need an ordinary user). Under Docker Desktop on macOS run it with `BUILD` on the container's own
   storage: the shared folder reports symbolic links as mode 0755, which makes the
   installed package fail `spam check`'s comparison (Linux symbolic links are always
-  0777). 708 checks, about 5 s in the emulated container. Report in
+  0777). 779 checks as an ordinary user and 11 as root, about 5 s each in the
+  emulated container. Report in
   `build/reports/spam-build-*.txt`.
 - `make run-test-spam-build` (part of `make run-tests`) boots `spam-build-selftest`
   as PID 1 (`scripts/make-spam-build-initramfs.py`: the real `spam`, slopsh,

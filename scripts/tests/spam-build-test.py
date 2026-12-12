@@ -328,26 +328,62 @@ def success():
         if undo:
             undo()
         check(json.loads(res.stdout)["cached"] is False, f"cache key: {label} changes it")
+        return (o / pkg.name).read_bytes()
     toml_text = (r / "package.toml").read_text()
-    rebuilt("option", {"extra": ["--option", "LEVEL=3"]})
+    level3 = rebuilt("option", {"extra": ["--option", "LEVEL=3"]})
     rebuilt("default", {"extra": []})
     rebuilt("signing key", {"key": key2})
     rebuilt("script", {}, lambda: (r / "build.sh").write_text("echo changed\n"), lambda: (r / "build.sh").write_text("echo never run on the host\n"))
     (r / "patches/two.patch").write_text(PATCH2.replace("twice", "twice!"))
-    rebuilt("patch text", {})
+    other_patch = rebuilt("patch text", {})
     (r / "patches/two.patch").write_text(PATCH2)
     rebuilt("package.toml", {}, lambda: (r / "package.toml").write_text(toml_text + "# a comment\n"), lambda: (r / "package.toml").write_text(toml_text))
-    # A damaged cache entry is reported, not used.
-    entries = {p: p.read_bytes() for p in cache.iterdir()}
-    for p in cache.iterdir():
-        data = bytearray(p.read_bytes())
-        data[-1] ^= 1
-        p.write_bytes(bytes(data))
-    o5 = fresh("out-damaged")
-    res = spam(["build", r, "--sign-key", key, "--output", o5, "--option", "LEVEL=2"], status=1)
-    check("does not verify with this signing key" in err(res) and not any(o5.iterdir()), "cache: a damaged entry is refused")
-    for p, data in entries.items():
-        p.write_bytes(data)
+    # The entry of this build (LEVEL=2): the only one after the first build.
+    mine = before[0]
+    check(mine.read_bytes() == pkg.read_bytes(), "cache: the entry holds this build's package")
+    # Known limit (D-133 B9): a cache hit checks the signature and the metadata
+    # (package.toml and [local-build]); the script and the patch bytes are not in
+    # the metadata. An entry of a build with the same package.toml and options but
+    # other patch bytes, placed under this build's key, is accepted. Pinned so that
+    # a change to this is deliberate.
+    mine.write_bytes(other_patch)
+    o_swap = fresh("out-swapped")
+    res = spam(["build", r, "--sign-key", key, "--output", o_swap, "--option", "LEVEL=2", "--json"])
+    _, swapped = read_slpkg(o_swap / pkg.name)
+    check(json.loads(res.stdout)["cached"] is True and swapped["bin/hello"][2] == b"echo hello, patched twice!\n",
+          "cache, known limit: an entry with the same metadata but other patch bytes is accepted")
+    mine.write_bytes(pkg.read_bytes())
+    # An entry that cannot be used is an error that names it and says why; nothing
+    # is removed, and --no-cache builds without reading or replacing it (agent's
+    # choice, D-133 B9).
+    remedy = "; remove it, or build with --no-cache (which neither reads nor replaces it)"
+    def bad_entry(label, plant, why):
+        mine.unlink()
+        plant()
+        o = fresh("out-bad-" + label)
+        res = spam(["build", r, "--sign-key", key, "--output", o, "--option", "LEVEL=2", "--json"], status=1)
+        e = json.loads(res.stderr)["error"]
+        check(e == {"code": "build", "message": f"the build cache entry {mine} {why}{remedy}"}, f"cache, {label}: {e}")
+        check(not any(o.iterdir()) and "stand-in:" not in err(res) and os.path.lexists(mine), f"cache, {label}: nothing written, run or removed")
+        res = spam(["build", r, "--sign-key", key, "--output", o, "--option", "LEVEL=2", "--no-cache"])
+        check((o / pkg.name).read_bytes() == pkg.read_bytes() and os.path.lexists(mine), f"cache, {label}: --no-cache builds and leaves the entry")
+        if mine.is_dir() and not mine.is_symlink():
+            mine.rmdir()
+        else:
+            mine.unlink()
+        mine.write_bytes(pkg.read_bytes())
+    flipped = bytearray(pkg.read_bytes())
+    flipped[-1] ^= 1
+    bad_entry("damaged", lambda: mine.write_bytes(bytes(flipped)),
+              "does not verify with this signing key (it is damaged or was signed with another key)")
+    # Validly signed, but another build's package (LEVEL=3): the metadata differs.
+    bad_entry("metadata", lambda: mine.write_bytes(level3),
+              "is not this recipe's package (its package.toml or [local-build] differs from this build's)")
+    spare = d / "spare.slpkg"
+    spare.write_bytes(pkg.read_bytes())
+    bad_entry("symlink", lambda: mine.symlink_to(spare), "is a symbolic link, which spam does not follow")
+    bad_entry("hard-link", lambda: os.link(spare, mine), "is not a single-link regular file of at most 128 MiB")
+    bad_entry("directory", lambda: mine.mkdir(), "is not a single-link regular file of at most 128 MiB")
     # The output exists: refused before anything runs.
     res = spam(["build", r, "--sign-key", key, "--output", out, "--no-cache"], status=1)
     check("already exists" in err(res) and "stand-in:" not in err(res), "output: an existing package is never replaced")
@@ -396,6 +432,7 @@ def refusals():
         res = spam(["build", r, "--sign-key", key, "--output", out, "--no-cache", *args], status=status)
         check(text_in_error in err(res), f"refused {label}: {err(res)}")
         check("stand-in:" not in err(res), f"refused {label}: nothing ran")
+        check("Io(" not in err(res) and "{ " not in err(res), f"refused {label}: no internal error text {err(res)}")
         nothing_left(out, label)
     def toml_edit(old, new):
         def f(r):
@@ -422,13 +459,18 @@ def refusals():
     case("no-patches-dir", "no patches/ directory", sources=[("file", "hello-1.0.tar", good, ["nope.patch"], None)])
     case("option-undeclared", "the recipe declares no such option", args=["--option", "NOPE=1"])
     case("option-twice", "given twice", args=["--option", "A=1", "--option", "A=2"], options='A = "0"\n')
-    case("patch-order", "patch two.patch does not apply", sources=[("file", "hello-1.0.tar", good, ["two.patch", "one.patch"], None)],
+    case("patch-order", "spam: source 1: patch two.patch does not apply: hello.sh: hunk 1 does not match the file at its stated lines\n", sources=[("file", "hello-1.0.tar", good, ["two.patch", "one.patch"], None)],
          patches={"one.patch": PATCH1, "two.patch": PATCH2})
     case("two-tops", "exactly one top-level directory", sources=[("file", "hello-1.0.tar", tar_bytes("hello-1.0", SRC, extra_top="other"), [], None)])
-    case("escape", "refused archive", sources=[("file", "hello-1.0.tar", tar_bytes("hello-1.0", {"l": ("link", "../../x")}), [], None)])
+    case("escape", "spam: source 1: refused archive: a symbolic link is absolute, malformed or leads outside the archive\n", sources=[("file", "hello-1.0.tar", tar_bytes("hello-1.0", {"l": ("link", "../../x")}), [], None)])
     case("same-top", "already unpacked src/hello-1.0", sources=[("file", "hello-1.0.tar", good, [], None),
                                                                ("file", "hello-copy.tar", tar_bytes("hello-1.0", {"x": b"y"}), [], None)])
-    case("mislabelled", "not a valid .tar.gz", sources=[("file", "hello-1.0.tar.gz", good, [], None)])
+    case("mislabelled", "spam: source 1: not a valid .tar.gz archive: the gzip header is invalid\n", sources=[("file", "hello-1.0.tar.gz", good, [], None)])
+    case("patch-through-link", "spam: source 1: patch m.patch does not apply: l/a: a directory on the way is a symbolic link or not a directory\n",
+         sources=[("file", "hello-1.0.tar", tar_bytes("hello-1.0", {"real": ("dir",), "real/a": b"x\n", "l": ("link", "real")}), ["m.patch"], None)],
+         patches={"m.patch": "--- a/l/a\n+++ b/l/a\n@@ -1 +1 @@\n-x\n+y\n"})
+    case("patch-garbage", "spam: source 1: patch m.patch is refused at line 1: a line that is not part of a diff\n",
+         sources=[("file", "hello-1.0.tar", good, ["m.patch"], None)], patches={"m.patch": "From: someone\n"})
     case("long-name", "longer than 255 bytes", name="n" * 128, version="1" * 125)
     case("recipe-missing", "does not exist", mutate=lambda r: shutil.rmtree(r))
     # Key refusals.
@@ -452,6 +494,7 @@ def refusals():
     d, r, out = recipe("key-link", [("file", "hello-1.0.tar", good, [], None)])
     res = spam(["build", r, "--sign-key", link, "--output", out], status=1)
     check("stand-in:" not in err(res), "key: a symbolic link is not followed")
+    check(err(res) == f"spam: the signing key file {link} is a symbolic link, which spam does not follow\n", f"key: link message {err(res)}")
     nothing_left(out, "key link")
 
 
@@ -480,29 +523,54 @@ def runs():
     check(b"\x1b" not in res.stderr and "hello \\x1b[2J world" in err(res), "log: control bytes are shown escaped")
 
 
+def hold_build(label, r, out, sign_key, at_hold, extra=("--no-cache",)):
+    """Run a build held just before the stand-in runs, call at_hold(build
+    directory), let it go on; returns (exit status, the rest of standard error)."""
+    cmd = [str(fixture), "build", str(r), "--sign-key", str(sign_key), "--output", str(out), *extra, "--root", str(state)]
+    p = subprocess.Popen(cmd, env=dict(env, SPAM_TEST_HOLD="build-run"), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=scratch)
+    while True:
+        line = p.stderr.readline().decode()
+        if not line or line.startswith("fault-hold:"):
+            break
+    dirs = build_dirs()
+    check(len(dirs) == 1, f"{label}: one build directory while held")
+    at_hold(dirs[0])
+    p.stdin.write(b"x")
+    p.stdin.close()
+    rest = p.stderr.read().decode()
+    p.wait(60)
+    p.stdout.close()
+    p.stderr.close()
+    return p.returncode, rest
+
+
+def key_changed():
+    """The signing key file is read again before signing; a different key there
+    fails the build (D-133 B15): nothing is written to the output or the cache."""
+    d, r, out = recipe("key-changed", [("file", "h-1.tar", tar_bytes("h-1", {"fake-install": b"file ok 644 x\n"}), [], None)])
+    changing = d / "key"
+    changing.write_bytes(SEED)
+    changing.chmod(0o600)
+    cache = state / "build-cache"
+    before = sorted(cache.iterdir()) if cache.exists() else []
+    status, rest = hold_build("key-changed", r, out, changing, lambda _: changing.write_bytes(SEED2), extra=())
+    check(status == 1 and "spam: the signing key file changed during the build" in rest, f"key changed: {rest}")
+    nothing_left(out, "key changed")
+    check((sorted(cache.iterdir()) if cache.exists() else []) == before, "key changed: no cache entry is written")
+    # The same file holding the same key again: the build goes through.
+    status, rest = hold_build("key-unchanged", r, out, changing, lambda _: changing.write_bytes(SEED2), extra=("--no-cache",))
+    check(status == 0 and (out / "hello-1.0-x86_64.slpkg").exists(), f"key unchanged: {rest}")
+
+
 def hostile_destdir():
     """Hold the build before the stand-in runs and plant what a script could leave."""
     def held(label, plant, text, install=b"file ok 644 x\n"):
         d, r, out = recipe(label, [("file", "h-1.tar", tar_bytes("h-1", {"fake-install": install}), [], None)])
-        cmd = [str(fixture), "build", str(r), "--sign-key", str(key), "--output", str(out), "--no-cache", "--root", str(state)]
-        p = subprocess.Popen(cmd, env=dict(env, SPAM_TEST_HOLD="build-run"), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=scratch)
-        lines = []
-        while True:
-            line = p.stderr.readline().decode()
-            lines.append(line)
-            if not line or line.startswith("fault-hold:"):
-                break
-        dirs = build_dirs()
-        check(len(dirs) == 1, f"{label}: one build directory while held")
-        area = dirs[0] / "area"
-        plant(area / "destdir", area)
-        p.stdin.write(b"x")
-        p.stdin.close()
-        rest = p.stderr.read().decode()
-        p.wait(60)
-        p.stdout.close()
-        p.stderr.close()
-        check(p.returncode == 1 and text in rest, f"{label}: {rest}")
+        def at_hold(work):
+            area = work / "area"
+            plant(area / "destdir", area)
+        status, rest = hold_build(label, r, out, key, at_hold)
+        check(status == 1 and text in rest, f"{label}: {rest}")
         nothing_left(out, label)
     held("hardlink", lambda dd, a: ((dd / "a").write_text("a"), os.link(dd / "a", dd / "b")), "is a hard link")
     held("fifo", lambda dd, a: os.mkfifo(dd / "p"), "device, FIFO or socket")
@@ -656,6 +724,33 @@ def as_root():
         check(f"spam {command} refuses to run as root" in err(res), f"root: {command} is refused")
     nothing_left(out, "root")
     check(not (state / "build-cache").exists(), "root: no state is written")
+    # An ordinary user whose group is 0 (D-112: group 0 is refused, also as a
+    # supplementary group): spam build refuses before any source is read, any
+    # download starts or any state is created. spam package runs nothing and does
+    # not check the group (agent's choice, D-133).
+    nobody = 65534
+    scratch.chmod(0o755)
+    g = fresh("group-0")
+    os.chown(g, nobody, 0)
+    gr = g / "recipe"
+    shutil.copytree(r, gr)
+    gkey = g / "key"
+    gkey.write_bytes(SEED)
+    gout = g / "out"
+    gout.mkdir()
+    for top, dirs, files in os.walk(g):
+        for name in [top, *[os.path.join(top, x) for x in dirs + files]]:
+            os.chown(name, nobody, nobody)
+    gkey.chmod(0o600)
+    gstate = g / "state"
+    for groups, label in (([], "primary"), ([0], "supplementary")):
+        res = subprocess.run([str(fixture), "build", str(gr), "--sign-key", str(gkey), "--output", str(gout), "--root", str(gstate)],
+                             env=dict(env, HOME=str(g)), capture_output=True, timeout=120, cwd=g,
+                             user=nobody, group=0 if label == "primary" else nobody, extra_groups=groups)
+        text = res.stderr.decode(errors="replace")
+        check(res.returncode == 1 and text == "spam: spam build refuses to run with user or group ID 0, also as a supplementary group (D-112)\n",
+              f"root: group 0 ({label}) is refused first: {res.returncode} {text}")
+        check(not any(gout.iterdir()) and not gstate.exists(), f"root: group 0 ({label}): nothing is written")
 
 
 
@@ -1082,6 +1177,7 @@ else:
     refusals()
     runs()
     hostile_destdir()
+    key_changed()
     install()
     package_cmd()
     faults()

@@ -53,6 +53,7 @@ pub mod http;
 pub mod download;
 
 pub mod recipe;
+pub mod build_text;
 pub mod build_tree;
 pub mod build;
 pub mod build_deps;
