@@ -52,7 +52,8 @@ pub enum Status {
     /// A newer version is offered by a repository the installed version did not
     /// come from (a local archive, or another repository): it is held.
     Source,
-    /// No configured repository lists the name.
+    /// No configured repository lists the name, or the first that has it
+    /// removed every version of it (D-130; `message` says so).
     Absent,
     /// The repository that decides the name is unavailable (D-091 decision 11).
     Unavailable,
@@ -139,7 +140,20 @@ pub fn compare(db: &Database, loaded: &Loaded, lock: Option<&Lock>) -> Result<Ve
         };
         let entry = |i: usize| loaded.entries.get(i).ok_or(Error::Invalid("repository position"));
         match repository::select(&sources, name, repos::ARCHITECTURE) {
-            Selection::Absent | Selection::Removed(..) => {}
+            Selection::Absent => {}
+            // The first repository that has the name removed every version of
+            // it (D-130): still not offered, never taken from a later
+            // repository, but named as install NAME names it (the agent's
+            // choice under D-134, awaiting the owners).
+            Selection::Removed(i, records) => {
+                let e = entry(i)?;
+                row.repository = Some(e.name.clone());
+                row.message = Some(format!(
+                    "repository {} removed every version of it: {}; a later repository's package of that name is not used",
+                    e.name,
+                    repos::removal_list(&records).join(", ")
+                ));
+            }
             Selection::Unavailable(i, reason) => {
                 let e = entry(i)?;
                 row.repository = Some(e.name.clone());
@@ -297,7 +311,10 @@ fn row_text(row: &Row) -> String {
             Some(m) => format!("{} current: {}", what, m),
             None => format!("{} current", what),
         },
-        Status::Absent => format!("{} not offered by any configured repository", what),
+        Status::Absent => match &row.message {
+            Some(m) => format!("{} not offered: {}", what, m),
+            None => format!("{} not offered by any configured repository", what),
+        },
     }
 }
 
@@ -360,7 +377,7 @@ pub fn outdated(target: &Target) -> Result<Answer> {
         lines.push(row_text(row));
         shown += 1;
     }
-    for row in rows.iter().filter(|r| r.status == Status::Current && r.message.is_some()) {
+    for row in rows.iter().filter(|r| matches!(r.status, Status::Current | Status::Absent) && r.message.is_some()) {
         lines.push(row_text(row));
     }
     let count = rows.iter().filter(|r| r.status == Status::Outdated).count();
@@ -446,10 +463,10 @@ fn refused(row: &Row) -> Option<Error> {
         Status::Locked => Some(repos::error("locked", message)),
         Status::Unsupported => Some(repos::error("unsupported", message)),
         Status::Unavailable => Some(repos::error("unavailable", message)),
-        Status::Absent => Some(repos::error(
-            "not-found",
-            format!("{} is installed, but no configured repository lists it", row.name),
-        )),
+        Status::Absent => Some(match &row.message {
+            Some(m) => Error::Missing(format!("{} ({})", row.name, m)),
+            None => repos::error("not-found", format!("{} is installed, but no configured repository lists it", row.name)),
+        }),
     }
 }
 
