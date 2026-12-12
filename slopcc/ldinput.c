@@ -140,8 +140,14 @@ static int classify(struct ld *ld, struct ld_obj *o)
             } else if (s->type == SHT_PROGBITS && strcmp(s->name, ".comment") == 0) {
                 ls->kind = SK_DISCARD;
             } else if (s->type == SHT_PROGBITS && strcmp(s->name, ".note.GNU-stack") == 0) {
-                if (s->flags != 0)
+                if ((s->flags & SHF_EXECINSTR) != 0)
                     return sec_error(ld, o, i, "an executable stack is not supported");
+                if (s->flags != 0) {
+                    tool_error(ld->t, "%s: section %s: flags 0x%llx are not supported (only "
+                               "none: a non-executable stack)", ld_where(o),
+                               eobj_secname(&o->e, i), (unsigned long long)s->flags);
+                    return 0;
+                }
                 ls->kind = SK_STACK;
             } else {
                 return sec_error(ld, o, i, "this non-allocated section is not supported");
