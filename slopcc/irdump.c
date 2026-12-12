@@ -1,25 +1,26 @@
 /*
  * slopcc --dump-ir: the IR of every function and static object as text (ir.h,
- * docs/slopcc/README.md §10 "IR dump"), the oracle of tests/slopcc/ir/NAME.ir and the
- * form in which 14l shows its transformations. One line per instruction:
+ * docs/slopcc/README.md §10 "IR and its dump"), the oracle of the hand-checked cases
+ * tests/slopcc/codegen/NAME.ir and the form in which 14l shows its transformations.
+ * One line per instruction:
  *
  *   function f [global] params 2 vregs 7
  *     slot 1 x: size 4, align 4
  *     B3:
  *       v1:i32 = param 0
- *       store.4 [slot1], v1
+ *       store.4 [slot1+0], v1
  *       v3:i32 = load.4s [slot1+0]
  *       v4:i32 = add v2, v3
  *       brcmp lt.i32 v4, v5 ? B4 : B5
  *       v6:i64 = call f(v1, v2)  (noproto: %al set)
  *       ret.i32 v6
- *   data x [global] .data size 8 align 8
+ *   data x [global] .data size 16 align 8
  *     bytes 1 0 0 0
  *     zero 4
  *     addr .Lstr0+0
  *
  * Block numbers are the labels the assembly uses (.LB3). Memory operands are
- * [slotN+OFF], [SYMBOL+OFF] or [vN+OFF].
+ * [slotN+OFF], [SYMBOL+OFF] or [vN+OFF], OFF signed.
  */
 
 #include <stdio.h>
