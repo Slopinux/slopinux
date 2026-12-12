@@ -433,7 +433,7 @@ SLOPCC_AUDITS := $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan \
                  $(BUILD)/.audit-slopcc-pp-fuzz $(BUILD)/.audit-slopcc-parse-fuzz \
                  $(BUILD)/.audit-slopcc-sema-fuzz $(BUILD)/.audit-slopld \
                  $(BUILD)/.audit-slopld-ubsan $(BUILD)/.audit-sloparc \
-                 $(BUILD)/.audit-sloparc-ubsan
+                 $(BUILD)/.audit-sloparc-ubsan $(BUILD)/.audit-slopld-fuzz
 SLOPCC_FUZZ_CASES := 12000
 SLOPCC_PARSE_FUZZ_CASES := 12000
 SLOPCC_SEMA_FUZZ_CASES := 12000
@@ -676,7 +676,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         spam-unit-run spam-fuzz-run spam-unit-initramfs run-test-spam-unit \
         slopcc slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
         slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
-        slopld-diff slopld-test sloparc-test
+        slopld-diff slopld-test sloparc-test slopld-fuzz
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -2802,6 +2802,17 @@ slopld-test: $(BUILD)/.audit-slopld $(BUILD)/.audit-slopld-ubsan $(BUILD)/.audit
              $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@BUILD="$(BUILD)" CC="$(CC)" $(PYTHON) tests/slopcc/test_ld.py
 
+# Generated, mutated and garbage objects and archives through the UBSan builds of
+# slopld's and sloparc's code (14h, D-141; tests/slopcc/ld-fuzz.c); the accepted links
+# it saves are checked against the relocation model, readelf and the ELF audit.
+slopld-fuzz: $(BUILD)/.audit-slopld-fuzz $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPCRYPTO_LIB) \
+             $(SLOPLD_OBJS)
+	@rm -rf $(BUILD)/test/slopld/fuzz
+	@mkdir -p $(BUILD)/test/slopld/fuzz
+	@timeout 900 $(SLOPLD_FUZZ) $(SLOPLD_FUZZ_CASES) -w$(BUILD)/test/slopld/fuzz \
+	    $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPCRYPTO_LIB) $(SLOPLD_OBJS)
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/ld_fuzz_check.py $(BUILD)/test/slopld/fuzz
+
 # sloparc (14h, D-141): every archive of the build made again by sloparc and compared
 # with `ar rcsD`; hand-made archives read by ar t, nm -s, GNU ld and slopld;
 # determinism; every diagnostic; on sloparc and sloparc-ubsan.
@@ -2876,7 +2887,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
        spam-http-run elf-audit-test decisions-check decisions-check-test slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
        slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
-       slopld-diff slopld-test sloparc-test
+       slopld-diff slopld-test sloparc-test slopld-fuzz
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
