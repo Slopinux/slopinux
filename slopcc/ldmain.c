@@ -15,6 +15,7 @@
  * no output or map written), 2 usage errors.
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -148,7 +149,9 @@ int main(int argc, char **argv)
     if (!tool_write_file(&t, output, image.data, image.len, 0777u, 1))
         return 1;
     if (map_path != NULL && !tool_write_file(&t, map_path, map.data, map.len, 0666u, 1)) {
-        (void)unlink(output);
+        if (unlink(output) != 0)
+            tool_error(&t, "cannot remove %s after the map failed: %s", output,
+                       strerror(errno));
         return 1;
     }
     tool_release(&t);

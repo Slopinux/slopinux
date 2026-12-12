@@ -259,6 +259,14 @@ int tool_same_target(const struct tool_target *a, const struct tool_target *b)
            a->dir_ino == b->dir_ino && strcmp(a->base, b->base) == 0;
 }
 
+/* After a failed write: the partly written file is removed, or a diagnostic says it
+   is left. */
+static void remove_partial(struct tool *t, const char *path)
+{
+    if (unlink(path) != 0)
+        tool_error(t, "cannot remove the partly written %s: %s", path, strerror(errno));
+}
+
 int tool_write_file(struct tool *t, const char *path, const void *data, size_t size,
                     unsigned mode, int replace)
 {
@@ -286,20 +294,20 @@ int tool_write_file(struct tool *t, const char *path, const void *data, size_t s
                 continue;
             tool_error(t, "cannot write %s: %s", path, strerror(errno));
             (void)close(fd);
-            (void)unlink(path);
+            remove_partial(t, path);
             return 0;
         }
         if (n == 0) {
             tool_error(t, "cannot write %s: no progress", path);
             (void)close(fd);
-            (void)unlink(path);
+            remove_partial(t, path);
             return 0;
         }
         done += (size_t)n;
     }
     if (close(fd) != 0) {
         tool_error(t, "cannot write %s: %s", path, strerror(errno));
-        (void)unlink(path);
+        remove_partial(t, path);
         return 0;
     }
     return 1;
