@@ -11,6 +11,9 @@ Nothing compiles yet: without `-E`, `slopcc` refuses with exit status 2. The own
 answered the compiler questions on 2026-12-06 (§1). ROADMAP.md Stage 8 criterion 12 and
 the plan below follow those answers; the parts of the wording the agents added to make
 the criteria testable are marked *proposed* and await the owner's confirmation (§7).
+The compiler work was paused on 2026-12-07 and resumed on 2026-12-12 with the second
+review round of 14a (the `-E` spelling of literals in which a line splice leaves a
+trigraph, and the reserved uses of `__VA_ARGS__`; §4, §5, D-095).
 
 ## 1. Owner decisions (2026-12-06, D-095)
 
@@ -205,7 +208,12 @@ of every generated input is located and that their number equals the error count
   macros with `__VA_ARGS__`, rescanning, the no-recursion rule, redefinition only
   when identical (6.10.3p2). C17 constraints are errors: missing white space after an
   object-like macro name, `#` not followed by a parameter, `##` at either end,
-  `__VA_ARGS__` outside a variadic macro, a variadic macro invoked without an
+  `__VA_ARGS__` anywhere but the replacement list of a variadic macro (6.10.3p5: also
+  as the name of `#define` or `#undef`, a parameter name, in `#ifdef`, `#ifndef`,
+  `defined`, an evaluated `#if` or `#elif`, `#include`, `#line`, `#pragma` or
+  `_Pragma`, a macro argument, ordinary text, a `-D` or `-U` option and the result of
+  `##`; not in skipped groups or in `#error` text, which are tolerated like other text
+  there; table in §5), a variadic macro invoked without an
   argument for `...` (C17 6.10.3p4; GCC accepts that without `-pedantic`), an
   invalid paste result, a `#` result that is not a valid string literal.
 - **`#if`:** full integer constant expressions in `intmax_t`/`uintmax_t` with C's
@@ -280,7 +288,13 @@ would otherwise paste together; `#pragma` lines are written as such.
 
 The output reads back — through `slopcc -E` again — as the same tokens: a space
 separates tokens that would form a trigraph across their boundary (`?` `?` `=`), a
-backslash before `u`/`U` and a `$` next to an identifier character; a stray `\`
+backslash before `u`/`U` and a `$` next to an identifier character; inside a string
+literal or character constant, a `?` that follows a `?` and precedes a trigraph
+character is written as the escape sequence `\?` (C17 6.4.4.4), which has the same
+value — trigraphs are replaced in phase 1 and lines spliced in phase 2, so
+`"?\`+new-line+`?="` is the literal `"??="`, which written as such would read back as
+`"#"` — and in a `#pragma` body outside a literal a space separates such `?` tokens;
+file names in markers and in `__FILE__` write that `?` as `\077`; a stray `\`
 token at the end of a line is followed by `/**/`, so the new-line does not become a
 line splice; file names in markers are escaped (`\\`, `\"`, octal for control bytes)
 as `#line` reads them back; and a `#` (or `%:`) that macro replacement puts first on a
@@ -291,6 +305,13 @@ line is open — at the very start of the output or right after a `#pragma` line
 because nothing may precede it on its line; `pp_write_text()` then returns 1 instead
 of 0 (the text is still written; `slopcc -E` exits 0). `slopcc-test` reads back the
 output of every accepted case and `slopcc-fuzz` that of the generated inputs.
+
+GCC 16.2.1 writes such literals unchanged (`"??="`); its output is not re-readable
+(preprocessed again it gives `"#"`, and the build's `-Werror` rejects the trigraph). For
+these inputs slopcc's `-E` output keeps the value and is therefore not spelled like
+`gcc -E` (criterion 12.2 asks for token-identical output); no Slopinux source contains
+one, so `slopcc-diff` is unaffected. This is the agent's choice, awaiting the owners
+(D-095, review round of 2026-12-12, with the alternatives).
 
 ### Memory and limits
 
@@ -315,9 +336,9 @@ Each limit has a test (§5), with two that the `slopcc` binary cannot reach:
 
 | Target | What |
 |---|---|
-| `slopcc-test` | `tests/slopcc/test_slopcc.py`: every `tests/slopcc/cases/*.c.in` with exact expected output (`.out`), expected tokens (`.tok`, used for the standard's examples) or exact diagnostics and status 1 (`.err`); the output of every accepted case is read back (`slopcc -E` of its `-E` output must give the same tokens); plus generated cases: usage errors (also a new-line in a `-D` value), `-o`, phase 1-2 bytes (NUL, lone CR, CR LF, backslash-new-line and backslash at end of file), the limits (16 MiB file, `#include` depth 64, 4096 `#include`s, `#if` depth 256, 256 macro parameters, argument nesting 256, expression depth 256, runaway expansion against the 256 MiB arena, 20 errors; the two exceptions of §4 "Memory and limits"), FIFO and directory includes; all run on `slopcc` and on its UBSan trap build `slopcc-ubsan` |
+| `slopcc-test` | `tests/slopcc/test_slopcc.py`: every `tests/slopcc/cases/*.c.in` with exact expected output (`.out`), expected tokens (`.tok`, used for the standard's examples) or exact diagnostics and status 1 (`.err`); the output of every accepted case is read back (`slopcc -E` of its `-E` output must give the same tokens); the `-E` output of `trigraph-splice` preprocessed again by `slopcc -E` and by `$(CC) -E` with the build's `CFLAGS` (minus `-MMD -MP`) must keep the value of every literal and the `#line` file name (escape sequences decoded); plus generated cases: usage errors (also a new-line in a `-D` value), `-o`, phase 1-2 bytes (NUL, lone CR, CR LF, backslash-new-line and backslash at end of file), the limits (16 MiB file, `#include` depth 64, 4096 `#include`s, `#if` depth 256, 256 macro parameters, argument nesting 256, expression depth 256, runaway expansion against the 256 MiB arena, 20 errors; the two exceptions of §4 "Memory and limits"), FIFO and directory includes; all run on `slopcc` and on its UBSan trap build `slopcc-ubsan` |
 | `slopcc-diff` | `tests/slopcc/diff_gcc.py`: the runs are the real build's compile commands (`make -n -B` of every ELF-audit stamp, which executes nothing): every C source an audited binary compiles — every component, every variant (`-DSLOP_MALLOC_DEBUG=1`, `-DSLOPLOG_TEST`, …), every test program — preprocessed by `$(CC) -E` with that command's options (minus the ones that write files, so GCC gets the build's predefined macros: `-O2`, `-fno-pie`, …) and by `slopcc -E` with its `-I`/`-D`/`-U` options; compared as token sequences (white space and line markers ignored), the first difference printed. Commands whose options give GCC the same predefined macros (`-dM`) run once. It fails if a C source under a component directory is compiled by no audited binary (except the four listed in `NOT_BUILT` with their reasons: the toolchain probe and three deliberately non-conforming ELF-audit fixtures), if a required component has no run, or if there are fewer than `MIN_RUNS` runs (224 on 2026-12-06, after `main` added `sloplibc/src/at.c`); assembler sources (`.S`) are not covered (14g) |
-| `slopcc-fuzz` | `build/bin/slopcc-pp-fuzz` (UBSan traps, preprocessor in-process): interface checks first (the input-nesting limit of `pp_push_file`, `pp_push_buffer` and `pp_push_command_line` gives a diagnostic; the expansion limit is reached with a 1 GiB arena); every input file preprocesses without error; then 12,000 generated inputs (token soup with directives, macro definitions, broken literals and comments, splices, trigraphs, stray bytes, universal character names, `$`, exponential expansions, deep nesting; and real sources with random mutations) under an 8 MiB arena. Checked for each input: `pp_write_text()` fails exactly when errors were reported; every diagnostic is `FILE:LINE: error: ...` and their number equals the error count; under 30 s per input; the `-E` output reads back as the same token sequence (every accepted token-soup input, every 4th accepted mutated source; those few whose output must start a line with a `#` from macro replacement, §4, are counted instead); every 97th input gives the same result again; every 40th input also goes through the real `slopcc` binary, which must give the same output and status 0, or status 1, no output and the same diagnostics (inputs that only the 8 MiB limit rejects are skipped). A hang fails by `timeout 600` |
+| `slopcc-fuzz` | `build/bin/slopcc-pp-fuzz` (UBSan traps, preprocessor in-process): interface checks first (the input-nesting limit of `pp_push_file`, `pp_push_buffer` and `pp_push_command_line` gives a diagnostic; the expansion limit is reached with a 1 GiB arena); every input file preprocesses without error; then 12,000 generated inputs (token soup with directives, macro definitions, broken literals and comments, splices, trigraphs, splices that leave a trigraph in a literal, stray bytes, universal character names, `$`, exponential expansions, deep nesting; and real sources with random mutations) under an 8 MiB arena. Checked for each input: `pp_write_text()` fails exactly when errors were reported; every diagnostic is `FILE:LINE: error: ...` and their number equals the error count; under 30 s per input; the `-E` output reads back as the same token sequence (a `\?` the writer puts into a literal counts as `?`; every accepted token-soup input, every 4th accepted mutated source; those few whose output must start a line with a `#` from macro replacement, §4, are counted instead); every 97th input gives the same result again; every 40th input also goes through the real `slopcc` binary, which must give the same output and status 0, or status 1, no output and the same diagnostics (inputs that only the 8 MiB limit rejects are skipped). A hang fails by `timeout 600` |
 
 **Naming rule for test inputs.** A C file that is test data (a case, a parser or
 code-generator input, deliberately invalid code) is named `NAME.c.in`, never `NAME.c`:
@@ -331,8 +352,9 @@ The C17 examples typed in from the standard: 6.10.3.3 (`hash_hash`), 6.10.3.4 (`
 6.10.3.5 examples 1-7 (example 4 with its `#include`), and 6.10.9 (`_Pragma` from a
 macro).
 
-On the arm64 Mac of D-070, `slopcc` cannot run under Rosetta: the three targets run in
-the x86-64 test VM (see the handoff below) or in CI.
+On the arm64 Mac of D-070, `slopcc`, `slopcc-ubsan` and `slopcc-pp-fuzz` ran directly in
+the x86-64 `slopinux-dev:latest` container on 2026-12-12, and so did the three targets
+(earlier sessions used the x86-64 test VM, see the handoff below); CI runs them too.
 
 ### C17 6.10 rules and their cases
 
@@ -344,7 +366,7 @@ the cases are `tests/slopcc/cases/NAME.c.in`, plus the generated cases of
 | C17 | Rule | Cases |
 |---|---|---|
 | 5.1.1.2 p1 (1) | trigraphs, CR LF, NUL and lone CR refused | `trigraph`, `utf8`; *gen* NUL byte, lone CR, CR LF |
-| 5.1.1.2 p1 (2) | line splices; final new-line; backslash at end of file | `splice`, `comments`; *gen* no final new-line, backslash-new-line at EOF, backslash at EOF |
+| 5.1.1.2 p1 (2) | line splices; final new-line; backslash at end of file; a splice that leaves a trigraph in a literal (after phase 1, so not replaced) | `splice`, `comments`, `trigraph-splice`; *gen* no final new-line, backslash-new-line at EOF, backslash at EOF, `trigraph-splice` two passes |
 | 5.1.1.2 p1 (3), 6.4 | preprocessing tokens, comments, header names, other characters; UCNs and `$` refused | `tokens`, `comments`, `digraph`, `utf8`, `stray-byte`, `unterminated-comment`, `unterminated-literal`, `ucn`, `dollar` |
 | 6.10 p1-p4 | directive syntax, `%:`, directive names, non-directives and invalid directives | `invalid-directive`, `digraph`, `if-basic` (`#` with a comment), `cond-errors` |
 | 6.10 p5 | only space and tab inside directives (form feed and vertical tab are errors there) | `directive-space`, `if-basic` (`# if` with spaces) |
@@ -359,7 +381,7 @@ the cases are `tests/slopcc/cases/NAME.c.in`, plus the generated cases of
 | 6.10.3 p1-p2 | identical redefinition only | `define-undef`, `define-errors` |
 | 6.10.3 p3 | white space after an object-like macro name | `define-errors` |
 | 6.10.3 p4 | argument count; variadic macros need an argument for `...` | `args-errors`, `variadic` |
-| 6.10.3 p5-p6 | `__VA_ARGS__` only in variadic macros; unique parameters | `define-errors` |
+| 6.10.3 p5-p6 | `__VA_ARGS__` only in the replacement list of a variadic macro (table below); unique parameters | `define-errors`, `va-args-reserved`, `va-args-cmdline`, `va-args-line`, `va-args-error`, `va-args-skipped` |
 | 6.10.3 p7-p9 | object-like replacement | `object`, `predefined` |
 | 6.10.3 p10 | function-like macros, `(` after new-lines and directives | `function`, `peek-directive`, `name-include-end` |
 | 6.10.3 p11 | argument collection; directives in arguments refused; arguments end with the file | `function`, `args-directive`, `args-unterminated`, `args-include-end` |
@@ -377,17 +399,42 @@ the cases are `tests/slopcc/cases/NAME.c.in`, plus the generated cases of
 | 6.10.8 p2 | predefined macros cannot be defined or undefined | `define-errors` |
 | 6.10.8.2, 6.10.8.3 | environment and feature macros: none defined in 14a (§4) | `predefined` (`__STDC_IEC_559__` stays an identifier) |
 | 6.10.9 | `_Pragma`, destringizing | `pragma`, `pragma-bad`, `pragma-destringize`, `std-6.10.9-pragma` |
-| (`-E` output) | separation of tokens, re-readable output | `paste-avoid`, `bs-eol`, `hash-bol`, `line-name`, every case read back |
+| (`-E` output) | separation of tokens, re-readable output, literal values kept | `paste-avoid`, `bs-eol`, `hash-bol`, `line-name`, `trigraph-splice`, every case read back |
 | (command line) | `-D`, `-U`, each option its own line | `cmdline`, `cmdline-errors`, `cmdline-backslash`; *gen* usage errors |
 
 No rule of 6.10 is without a case. 6.10.2 p5 (the mapping of header names to files) is
 implementation-defined; slopcc uses the name as a path (`include`, `include-bad`).
 
+**`__VA_ARGS__` (C17 6.10.3p5, 2026-12-12).** slopcc has no warnings: like every other
+constraint violation of the preprocessor (§4), these are errors, and where GCC accepts
+what C17 forbids slopcc reports an error (owners, §1 item 14). GCC 16.2.1 reports
+`'__VA_ARGS__' can only appear in the expansion of a C99 variadic macro` as a pedantic
+warning: a warning by default, an error with the build's `-Werror` or with
+`-pedantic-errors`; the macro is still defined or used.
+
+| Use of `__VA_ARGS__` | slopcc | GCC 16.2.1 | Case |
+|---|---|---|---|
+| `#define __VA_ARGS__ 1`, `#define __VA_ARGS__(x) x` | error; not defined | warning; defined | `va-args-reserved` |
+| `#undef __VA_ARGS__` | error | warning | `va-args-reserved` |
+| `-D __VA_ARGS__=1`, `-U __VA_ARGS__` | error at `<command line>` | warning | `va-args-cmdline` |
+| a parameter name: `f(__VA_ARGS__)`, `g(x, __VA_ARGS__)` | error ("expected a parameter name", as before) | warning | `define-errors`, `va-args-reserved` |
+| `defined __VA_ARGS__`, `defined(__VA_ARGS__)`, `#ifdef`, `#ifndef`, `#if __VA_ARGS__` | error | warning | `va-args-reserved` |
+| `#elif __VA_ARGS__` that is evaluated (after `#if 0`) | error | **not diagnosed** (yet the line is evaluated: `#elif 1/0` is an error) | `va-args-reserved` |
+| the replacement list of a macro that is not variadic | error (as before) | warning | `define-errors`, `va-args-reserved` |
+| ordinary text; a macro argument | error | warning | `va-args-reserved` |
+| `#pragma` and `_Pragma` operands, `#include`, `#line` | error | warning | `va-args-reserved`, `va-args-line` |
+| the result of `##` (`__VA_ ## ARGS__`) | error (*the agent's choice, awaiting the owners*: the identifier does not occur in the source text; GCC warns too) | warning | `va-args-reserved` |
+| `#error` text | not diagnosed (tolerated like other text there; the `#error` is an error anyway) | warning | `va-args-error` |
+| skipped groups, an `#elif` that is not evaluated | not diagnosed | not diagnosed | `va-args-skipped` |
+| the replacement list of a variadic macro | allowed | allowed | `va-args-skipped`, `variadic` |
+
 ### Differential test exceptions
 
-None: on 2026-12-06 all 224 preprocessing runs of the build's compile commands (194
-sources, 2,794,839 tokens; merged head of PR #108) were identical to `gcc -E` (GCC
-16.2.1). An exception would go into `EXCEPTIONS` in
+None: on 2026-12-12 all 260 preprocessing runs of the build's compile commands (228
+sources, 2,946,805 tokens; this branch after merging `main` and the review fixes) were
+identical to `gcc -E` (GCC 16.2.1); on 2026-12-06 there were 224 runs. The literals of
+§4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
+`gcc -E` on purpose; no Slopinux source has one. An exception would go into `EXCEPTIONS` in
 `tests/slopcc/diff_gcc.py` with its reason and be listed here.
 
 ### Mutation check
@@ -411,15 +458,15 @@ differential test, is what guards them.
   section 3 for the compiler's own code.
 - **Test inputs:** name C test data `NAME.c.in` (section 5, naming rule); only real
   test programs are `*.c`.
-- **Build and test on the owner's Mac:** build in the `slopinux-dev:issues` container
-  (`make -j4 slopcc`); run `slopcc` only in the x86-64 test VM (QEMU TCG in the
-  container, the repository over 9p; see docs/DEPENDENCIES.md D-070 and the
-  `experiments/rust-rewrite` branch's `scripts/dev-container/vm-run.sh`), e.g.
-  `BUILD=$PWD/build python3 tests/slopcc/test_slopcc.py`. `slopcc-diff` needs `make`
-  and `gcc` in the VM (the test VM's rootfs has both); `slopcc-fuzz` needs the work
-  directory `build/test/slopcc/fuzz` and `-x build/bin/slopcc` (see the Makefile
-  target). Do not run `make check` or `make run-tests` locally; CI runs them on every
-  pull request.
+- **Build and test on the owner's Mac:** build and run in the x86-64
+  `slopinux-dev:latest` container (the `:issues` tag no longer exists):
+  `docker run --rm --platform linux/amd64 --user 1000:1000 -v "$PWD":"$PWD" -w "$PWD"
+  slopinux-dev:latest sh -c 'make -j6 slopcc && make slopcc-test'` (a worktree also
+  needs the main repository's `.git` mounted at its own path). On 2026-12-12
+  `slopcc-test`, `slopcc-diff`, `slopcc-fuzz` and `scripts/analyze.sh` with
+  `ANALYZE_ROOTS="slopcc tests/slopcc"` all ran there directly; earlier sessions used
+  the x86-64 test VM (docs/DEPENDENCIES.md D-070). Do not run `make check` or
+  `make run-tests` locally; CI runs them on every pull request.
 
 ## 7. Proposals awaiting the owner's confirmation
 

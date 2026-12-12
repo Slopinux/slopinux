@@ -309,7 +309,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopcc-ubsan` against exact expected output (`.out`), the standard's expected
   tokens (`.tok`, the C17 6.10.3.3/6.10.3.4/6.10.3.5/6.10.9 examples) or exact
   diagnostics with exit status 1 (`.err`), reads the output of every accepted case
-  back (its `-E` output preprocessed again must give the same tokens), and adds
+  back (its `-E` output preprocessed again must give the same tokens), checks that the
+  `-E` output of the `trigraph-splice` case preprocessed again by slopcc and by `$(CC) -E`
+  with the build's `CFLAGS` keeps every literal's value and the `#line` file name, and adds
   generated cases: usage errors (status 2), `-o`, phase 1-2 bytes (NUL, lone CR, CR
   LF, backslash-new-line and backslash at end of file), the limits (16 MiB file,
   `#include` depth 64, 4096 `#include`s, `#if` depth 256, 256 macro parameters,
@@ -326,15 +328,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   runs than `MIN_RUNS`. `slopcc-fuzz` runs `slopcc-pp-fuzz` (UBSan traps, preprocessor
   in-process): interface checks (nesting limit of the push functions, the expansion
   limit with a 1 GiB arena), the sources unchanged without error, then 12,000
-  generated inputs (token soup, runaway expansions, deep nesting, mutated sources)
+  generated inputs (token soup, splices that leave a trigraph in a literal, runaway
+  expansions, deep nesting, mutated sources)
   under an 8 MiB arena. For each input it checks that `pp_write_text()` fails exactly
   when errors were reported, that every diagnostic is `FILE:LINE: error: ...` and
   their number equals the error count, a 30 s per-input budget, that the `-E` output
   reads back as the same tokens (all accepted token soup, every 4th accepted mutated
   source), that every 97th input gives the same result again, and for every 40th
   input that the real `slopcc` binary gives the same output, status and
-  diagnostics. A crash is a UBSan trap; a hang fails by `timeout 600`. slopcc cannot
-  run under Rosetta: on the arm64 Mac of D-070 these run in the test VM. C files that
+  diagnostics. A crash is a UBSan trap; a hang fails by `timeout 600`. On the arm64 Mac
+  of D-070 the three targets ran directly in the x86-64 `slopinux-dev:latest` container
+  on 2026-12-12 (earlier sessions used the test VM). C files that
   are test data (cases, parser and code-generator inputs) are named `NAME.c.in`, never
   `NAME.c`: `make analyze` compiles every `*.c` as a program source, and `slopcc-test`
   fails on a `*.c` under `tests/slopcc/cases/`.
