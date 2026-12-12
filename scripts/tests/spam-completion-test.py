@@ -57,12 +57,15 @@ def test(c):
     assert complete("repo", "remove", "", root=missing) == []
     assert not missing.exists()
 
-    # An unsafe state root gives no names (and no message on the terminal).
+    # An unsafe state root gives no names (and no message on the terminal). Its
+    # mode is put back as spam made it: 0700 for an ordinary user, 0755 for root
+    # (--root without --user is then the system scope, D-093).
+    mode = state.stat().st_mode & 0o7777
     state.chmod(0o777)
     try:
         assert complete("remove", "") == []
     finally:
-        state.chmod(0o700)
+        state.chmod(mode)
     assert complete("remove", "") == ["alpha", "alpine", "beta"]
 
     # Repository names come from the scope's repository list.
