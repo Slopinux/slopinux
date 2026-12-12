@@ -80,13 +80,12 @@ static void sort_entries(struct entry *e, struct entry *tmp, size_t n)
     memcpy(e, tmp, n * sizeof *e);
 }
 
-static void object_sections(struct ld *ld, struct buf *m, const struct ld_obj *o,
-                            unsigned k, const struct entry *e, size_t ne)
+static void object_sections(struct buf *m, const struct ld_obj *o, unsigned k,
+                            const struct entry *e, size_t ne)
 {
     size_t i;
     unsigned j;
 
-    (void)ld;
     for (j = 1; j < o->e.shnum; j++) {
         const struct ld_sec *s = &o->sec[j];
 
@@ -166,7 +165,7 @@ void ld_write_map(struct ld *ld, struct buf *m)
                 ne++;
             }
             sort_entries(e, tmp, ne);
-            object_sections(ld, m, o, k, e, ne);
+            object_sections(m, o, k, e, ne);
         }
         if (k == OUT_BSS) {
             for (i = 0; i < ld->nsyms; i++) {
