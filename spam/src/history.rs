@@ -414,7 +414,8 @@ fn inspect(generations: &Fd, name: &str, policy: Policy, partial: bool) -> Resul
         }
         names.insert(child);
     }
-    if !partial && !(names.contains("database.json") && names.contains("tree") && names.contains("aliases")) {
+    let complete = names.contains("database.json") && names.contains("tree") && names.contains("aliases");
+    if !(partial || complete) {
         return Err(Error::Dirty(format!("generations/{} is incomplete", name)));
     }
     Ok(())
