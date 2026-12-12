@@ -1681,7 +1681,7 @@ Each is a located error, never a crash; the frame limit has a test
 
 ### Real sources
 
-`make slopcc-codegen-sources` (2026-12-12, x86-64 container, 1 min 40 s): of the 300
+`make slopcc-codegen-sources` (2026-12-12, x86-64 container, 44 s): of the 300
 runs of the `slopcc-diff` set, 83 compile and assemble (110,094 lines of assembly), 217
 are refused, none fails. A refused run reports every construct it meets; the reasons
 (runs, then constructs):
