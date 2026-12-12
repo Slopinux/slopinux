@@ -48,7 +48,7 @@ use crate::{
     package,
     publish::{self, Base, Create, Plan, Release, Status, ORDER},
     repo_config,
-    repo_metadata::{hex, Document, Error as MetaError, Key, Role, Root, Target, Targets, MAX_ROOT, MAX_TIMESTAMP},
+    repo_metadata::{hex, Document, Error as MetaError, Key, Removed, Role, Root, Target, Targets, MAX_ROOT, MAX_TIMESTAMP},
     repo_sign::Envelope,
     repo_trust::{self, Verified, MAX_ROOT_STEPS},
     repository::{self, FetchError, LocalDirectory, Transport},
@@ -654,6 +654,8 @@ pub struct Report {
     pub committed: bool,
     pub status: Vec<Status>,
     pub added: Vec<Target>,
+    /// The removal records this run added (`spam repo unpublish`, D-130).
+    pub unpublished: Vec<Removed>,
     /// The fingerprint to hand out: the SHA-256 of the newest root file in
     /// place after the command (for an uncommitted `create`, of its complete
     /// root file, which becomes `metadata/root/1.json`), and its version.
@@ -994,13 +996,17 @@ fn finish(
             .map(|r| (package::sha256(&r.bytes), r.doc.header.version))
             .unwrap_or(([0; 32], 0)),
     };
-    let added = archives.iter().map(|(t, _)| t.clone()).collect();
+    // Every entry the release adds or removes, whichever command made it
+    // (review finding P2-1): a holder who signs or completes someone else's
+    // pending release sees what it changes.
+    let (added, unpublished) = publish::changes(&release, base);
     Ok(Report {
         repository: release.plan.repository.clone(),
         directory: repo.path.clone(),
         committed,
         status: release.status(base),
         added,
+        unpublished,
         root_sha256,
         root_version,
         removed: repo.removed.clone(),
@@ -1060,7 +1066,7 @@ pub fn create(repo: &Opened, name: &str, roles: &NewRoles, signing: &Signing) ->
         issued: now,
         expires: expires.clone(),
         root: Some(root),
-        targets: Some(Targets { header, packages: Vec::new(), unread: Vec::new() }),
+        targets: Some(Targets { header, packages: Vec::new(), unread: Vec::new(), removed: Vec::new() }),
     };
     let start = Start { base: None, pending: None, newest: None };
     finish(repo, start, Some(Release::new(plan)), &make, &[], None, signing)
@@ -1102,6 +1108,17 @@ pub fn publish(repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)
     let base = start.base.as_ref().ok_or(Error::Invalid("base"))?;
     let mut targets = base.targets.doc.clone();
     for (entry, _) in &archives {
+        // Owners' answer 154.a (D-130): a removed name and version is never
+        // published again, on any architecture.
+        if let Some(gone) = targets.removal(&entry.name, &entry.version) {
+            return Err(refuse(
+                "exists",
+                format!(
+                    "{} {} was removed from the repository ({}) and a removed name and version is never published again; publish another version",
+                    gone.name, gone.version, gone.reason
+                ),
+            ));
+        }
         if let Some(old) = targets.packages.iter().find(|e| publish::clash(e, entry)) {
             return Err(refuse(
                 "exists",
@@ -1126,6 +1143,111 @@ pub fn publish(repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)
     };
     let make = Create { issued: now, expires: expires.clone(), root: None, targets: Some(targets) };
     finish(repo, start, Some(Release::new(plan)), &make, &archives, Some(anchor), signing)
+}
+
+/// What `spam repo unpublish` removes (D-130): the operands, the reason stored
+/// with each removal, and whether removing what other entries depend on is
+/// allowed (`--ignore-dependents`).
+pub struct Removal<'a> {
+    pub operands: &'a [publish::Unpublish],
+    pub reason: &'a str,
+    pub dependents: bool,
+}
+
+/// `spam repo unpublish DIR NAME[@VERSION] …` (D-130): new targets without the
+/// matching entries and with a removal record for each (and, when given their
+/// dates, snapshot and timestamp), signed and committed exactly as `publish`
+/// does (owners' answer 157.a). The archives stay in `packages/` until
+/// `spam repo clean` (answer 153.c).
+pub fn unpublish(repo: &Opened, anchor: &[u8; 32], removal: &Removal, signing: &Signing) -> Result<Report> {
+    let (expires, now) = (signing.expires, signing.now);
+    future(expires, now)?;
+    let start = repo.start(anchor, now)?;
+    if start.pending.is_some() {
+        return Err(pending_error(&repo.path));
+    }
+    let base = start.base.as_ref().ok_or(Error::Invalid("base"))?;
+    // The report's `unpublished` comes from the release itself (`publish::changes`).
+    let (targets, _) = publish::unpublished(&base.targets.doc, removal.operands, removal.reason, removal.dependents)?;
+    let plan = Plan {
+        repository: base.root.doc.header.repository.clone(),
+        base: Some(package::sha256(&base.timestamp.bytes)),
+        root: base.root.doc.header.version,
+        roles: publish::closure(&[Role::Targets]),
+    };
+    let make = Create { issued: now, expires: expires.clone(), root: None, targets: Some(targets) };
+    finish(repo, start, Some(Release::new(plan)), &make, &[], Some(anchor), signing)
+}
+
+/// The archive digests `spam repo clean` may delete (D-130): those of removal
+/// records that no current package entry has and no skipped entry mentions,
+/// each once, in record order.
+pub fn deletable(targets: &Targets) -> Vec<[u8; 32]> {
+    let mut out: Vec<[u8; 32]> = Vec::new();
+    for record in &targets.removed {
+        let digest = hex(&record.sha256);
+        let used = targets.packages.iter().any(|p| p.sha256 == record.sha256) || targets.unread.iter().any(|u| u.mentions(&digest));
+        if !used && !out.contains(&record.sha256) {
+            out.push(record.sha256);
+        }
+    }
+    out
+}
+
+/// What `spam repo clean` did.
+pub struct Cleaned {
+    pub repository: String,
+    pub directory: String,
+    /// Archive files deleted (`packages/<SHA-256>.slpkg`).
+    pub deleted: Vec<String>,
+    /// Entries at a removed archive's name that are not regular files: left alone.
+    pub left: Vec<String>,
+    /// Leftovers of interrupted runs removed when the directory was opened.
+    pub removed: Vec<String>,
+}
+
+/// `spam repo clean DIR --root-sha256 HEX` (D-130, owners' answer 153.c): the
+/// separate, explicit step that deletes the archives of removed entries. The
+/// repository is verified from the fingerprint as by every publisher command;
+/// only `packages/<SHA-256>.slpkg` files whose SHA-256 a signed removal record
+/// names and no current entry (package or unread) names are deleted, one
+/// `unlink` and a directory sync each (checkpoint `archive-removed`). Nothing
+/// else is touched: no metadata changes and no key is needed. Refused while a
+/// release is pending.
+pub fn clean(repo: &Opened, anchor: &[u8; 32], now: u64, hook: Hook) -> Result<Cleaned> {
+    let start = repo.start(anchor, now)?;
+    if start.pending.is_some() {
+        return Err(pending_error(&repo.path));
+    }
+    let base = start.base.as_ref().ok_or(Error::Invalid("base"))?;
+    let targets = &base.targets.doc;
+    let mut cleaned = Cleaned {
+        repository: base.root.doc.header.repository.clone(),
+        directory: repo.path.clone(),
+        deleted: Vec::new(),
+        left: Vec::new(),
+        removed: repo.removed.clone(),
+    };
+    let Some(packages) = repo.sub(&["packages"], false)? else {
+        return Ok(cleaned);
+    };
+    for sha256 in deletable(targets) {
+        let digest = hex(&sha256);
+        let leaf = format!("{}.slpkg", digest);
+        let shown = format!("packages/{}", leaf);
+        match fs::lstat(&packages, &leaf) {
+            Err(Error::Io(ffi::ENOENT)) => {}
+            Ok(st) if st.st_mode & ffi::S_IFMT == ffi::S_IFREG => {
+                packages.unlink(&leaf).map_err(|e| io(&shown, e))?;
+                packages.sync()?;
+                cleaned.deleted.push(shown);
+                hook("archive-removed")?;
+            }
+            Ok(_) => cleaned.left.push(shown),
+            Err(e) => return Err(io(&shown, e)),
+        }
+    }
+    Ok(cleaned)
 }
 
 /// `spam repo sign DIR`: with a pending release, adds signatures and creates the

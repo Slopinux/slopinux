@@ -353,6 +353,7 @@ fn targets(packages: Vec<Target>) -> Targets {
         },
         packages,
         unread: Vec::new(),
+        removed: Vec::new(),
     }
 }
 
