@@ -14,7 +14,8 @@ if work.exists():
     shutil.rmtree(work)
 for name in ["bin", "dev"]:
     (work / name).mkdir(parents=True, mode=0o755)
-for name, destination in [("spam-core-selftest", "init"), ("spam", "bin/spam"), ("slophello", "bin/slophello")]:
+for name, destination in [("spam-core-selftest", "init"), ("spam", "bin/spam"), ("slophello", "bin/slophello"),
+                          ("slopsh", "bin/slopsh")]:
     shutil.copyfile(build / "bin" / name, work / destination)
     (work / destination).chmod(0o755)
 subprocess.run([sys.executable, root / "scripts/mkcpio.py", work,

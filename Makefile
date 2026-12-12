@@ -784,7 +784,7 @@ run-test-spam-unit: $(SPAM_UNIT_INITRAMFS)
 
 .PHONY: spam-core-initramfs run-test-spam-core
 SPAM_CORE_INITRAMFS := $(BUILD)/spam-core-initramfs.cpio
-$(SPAM_CORE_INITRAMFS): $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam $(SLOPHELLO_AUDIT) scripts/make-spam-core-initramfs.py scripts/mkcpio.py
+$(SPAM_CORE_INITRAMFS): $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam $(SLOPHELLO_AUDIT) $(SLOPSH_AUDIT) scripts/make-spam-core-initramfs.py scripts/mkcpio.py
 	@BUILD="$(BUILD)" $(PYTHON) scripts/make-spam-core-initramfs.py
 spam-core-initramfs: $(SPAM_CORE_INITRAMFS)
 run-test-spam-core: $(SPAM_CORE_INITRAMFS)
