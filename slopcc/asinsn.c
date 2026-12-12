@@ -54,6 +54,7 @@ struct crow {
     unsigned char modrm; /* MR_* */
     unsigned char ext;
     unsigned char x87;   /* sets the x87 feature bit of .note.gnu.property */
+    unsigned char xmm;   /* sets the XMM feature bit (an x or xm class, or XMM) */
     int next;            /* next row of the same name, -1 */
 };
 
@@ -149,6 +150,8 @@ static int compile_row(const struct as_row *row, struct crow *c)
             c->rexw = 1;
         } else if (e - p == 3 && memcmp(p, "X87", 3) == 0) {
             c->x87 = 1;
+        } else if (e - p == 3 && memcmp(p, "XMM", 3) == 0) {
+            c->xmm = 1;
         } else if (*p == '/') {
             if (e - p == 2 && p[1] == 'r')
                 c->modrm = MR_REG;
@@ -195,6 +198,8 @@ static int compile_row(const struct as_row *row, struct crow *c)
     for (i = 0; i < c->nops; i++) {
         if (c->ops[i] == K_NONE)
             return -1;
+        if (c->ops[i] == K_X || c->ops[i] == K_XM)
+            c->xmm = 1;
     }
     return 0;
 }
@@ -1014,6 +1019,8 @@ static int try_rows(struct as *as, const char *name, size_t nlen, int want_cc, i
             return jump(as, &ops[0], c->cc ? cc : -1) < 0 ? -1 : 1;
         if (c->x87)
             as->used_x87 = 1;
+        if (c->xmm)
+            as->used_xmm = 1;
         if (c->plus == 'r' && c->opc[0] == 0x90 && nops == 2 && ops[0].kind == O_REG &&
             ops[1].kind == O_REG && ops[0].reg.num == 0 && ops[1].reg.num == 0) {
             /* xchg of the accumulator with itself: in 64-bit mode 90 is nop, which would
@@ -1125,9 +1132,5 @@ int as_instruction(struct as *as, const char *mnem, size_t len, const char *args
         return -1;
     }
     as->insn_count++;
-    for (i = 0; i < nops; i++) {
-        if (ops[i].kind == O_REG && ops[i].reg.cls == RC_XMM)
-            as->used_xmm = 1;
-    }
     return 0;
 }

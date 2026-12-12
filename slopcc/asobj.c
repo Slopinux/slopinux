@@ -20,8 +20,9 @@
  * .note.gnu.property: GNU as on the build hosts (Arch Linux binutils) writes the x86
  * ISA level and the features used; slopas writes the same: ISA_1_USED is the
  * baseline when the input has an instruction (else 0), FEATURE_2_USED is x86, plus
- * X87 after fcomi, fucomi or fcmov (the x87 instructions GNU as counts), plus XMM when
- * an instruction uses an %xmm register.
+ * X87 after fcomi, fucomi or fcmov (the x87 instructions GNU as counts), plus XMM after
+ * any SSE instruction, whatever its operands (the table rows with an x or xm operand
+ * class, or marked XMM; checked against GNU as for every row, README §11).
  */
 
 #include <string.h>

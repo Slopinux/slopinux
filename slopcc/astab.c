@@ -31,7 +31,9 @@
  *          register operand in the opcode; XX+i: the %st(i) number in the opcode;
  *          XX+cc: the condition code in the opcode; /r: ModRM with a register
  *          operand; /0../7: ModRM with that extension; /rr: ModRM with the one
- *          register operand as both reg and r/m.
+ *          register operand as both reg and r/m; X87 / XMM: the row sets that
+ *          feature bit of .note.gnu.property (a row with an x or xm operand sets XMM
+ *          without the marker; GNU as sets X87 only for fcomi, fucomi and fcmov).
  * The ModRM r/m operand is the one whose class allows memory; with two register
  * operands and no such class, the first (the AT&T source) is r/m.
  */
