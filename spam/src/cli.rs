@@ -7,7 +7,7 @@ use crate::{
     fs::{self, Error, Result},
     install::{Prepared, Request},
     json::{self, Json},
-    package, profile, query, recipe, repo_cli, repo_config,
+    package, profile, query, recipe, repo_cli, repo_config, repos,
     scope::{self, Target},
     links::{self, LinkSync},
     store::{self, Access, Hook, Store},
@@ -27,7 +27,9 @@ Versions: versions NAME, current NAME, use NAME@VERSION, pin NAME[@VERSION], unp
 Profiles: profile list, profile create NAME, profile remove NAME [--yes].
 Repositories (per scope, in the order added; the first that has a name wins):
           repo add NAME DIRECTORY|http://URL --root-sha256 HEX [--mirror http://URL ...],
-          repo list, repo remove NAME, repo set-mirrors NAME [--mirror http://URL ...],
+          repo add NAME https://URL --root-sha256 HEX --ca FILE [--mirror https://URL ...],
+          repo list, repo remove NAME, repo set-mirrors NAME [--mirror URL ...],
+          repo set-ca NAME FILE (replaces an https:// repository's CA file),
           repo update [NAME] (also: update [NAME]), search TEXT; info NAME shows a
           repository's entry for a package that is not installed. install NAME
           (without --with) takes NAME and its dependencies from the repositories.
@@ -56,7 +58,11 @@ Publishing (a repository directory and key files; no scope, profile or state):
             --expires targets=DATE [--expires snapshot=DATE --expires timestamp=DATE] --signing-key FILE ...,
           repo sign DIR --root-sha256 HEX [--expires ROLE=DATE ...] [--signing-key FILE ...],
           repo rotate-key DIR --root-sha256 HEX --role ROLE --old FILE.pub --new FILE.pub
-            --expires root=DATE [--expires ROLE=DATE ...] --signing-key FILE ...
+            --expires root=DATE [--expires ROLE=DATE ...] --signing-key FILE ...,
+          repo unpublish DIR NAME[@VERSION] ... --root-sha256 HEX --reason TEXT [--all-versions]
+            [--ignore-dependents] --expires targets=DATE [--expires snapshot=DATE
+            --expires timestamp=DATE] --signing-key FILE ...,
+          repo clean DIR --root-sha256 HEX (deletes the archives of removed packages)
           ROLE: root, timestamp, snapshot, targets; DATE: YYYY-MM-DDTHH:MM:SSZ (UTC).";
 struct Options {
     command: String,
@@ -87,6 +93,8 @@ struct Options {
     root_sha256: Option<String>,
     /// `repo add … --mirror URL` (repeatable, in order; D-118).
     mirrors: Vec<String>,
+    /// `repo add NAME https://… --ca FILE` (D-120).
+    ca: Option<String>,
     /// `repo remove --forget NAME`.
     forget: bool,
 }
@@ -117,6 +125,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         extra: None,
         root_sha256: None,
         mirrors: Vec::new(),
+        ca: None,
         forget: false,
     };
     let mut positional = false;
@@ -132,7 +141,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         if !positional && text.starts_with('-') {
             match text {
                 "--root" | "--key" | "--profile" | "--with" | "--sign-key" | "--output" | "--option"
-                | "--time-limit" | "--root-sha256" | "--mirror" => {
+                | "--time-limit" | "--root-sha256" | "--mirror" | "--ca" => {
                     let value = args
                         .next()
                         .ok_or_else(|| format!("{} requires a value", text))?;
@@ -180,6 +189,11 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                         "--key" => {
                             if o.key.replace(value.to_string()).is_some() {
                                 return Err("duplicate --key".to_string());
+                            }
+                        }
+                        "--ca" => {
+                            if o.ca.replace(value.to_string()).is_some() {
+                                return Err("duplicate --ca".to_string());
                             }
                         }
                         "--root-sha256" => {
@@ -233,7 +247,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
             o.sub = Some(text.to_string());
         } else if o.argument.is_none() {
             o.argument = Some(text.to_string());
-        } else if o.command == "repo" && o.sub.as_deref() == Some("add") && o.extra.is_none() {
+        } else if o.command == "repo" && matches!(o.sub.as_deref(), Some("add" | "set-ca")) && o.extra.is_none() {
             o.extra = Some(text.to_string());
         } else {
             return Err("too many arguments".to_string());
@@ -249,11 +263,11 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         "search" => Some(true),
         "repo" => match o.sub.as_deref() {
             Some("list") => Some(false),
-            Some("add" | "remove" | "set-mirrors") => Some(true),
+            Some("add" | "remove" | "set-mirrors" | "set-ca") => Some(true),
             Some("update") => None,
             _ => {
                 return Err(
-                    "repo needs list, add NAME URL --root-sha256 HEX, remove NAME, set-mirrors NAME [--mirror URL ...] or update [NAME]"
+                    "repo needs list, add NAME URL --root-sha256 HEX, remove NAME, set-mirrors NAME [--mirror URL ...], set-ca NAME FILE or update [NAME]"
                         .to_string(),
                 )
             }
@@ -343,9 +357,7 @@ fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
         // rules and duplicates among them; the rest when the command runs.
         let mut seen: Vec<String> = Vec::new();
         for m in &o.mirrors {
-            let m = repo_config::mirror(m).map_err(|r| match r {
-                repo_config::Refused::Unavailable(m) | repo_config::Refused::Invalid(m) => m.to_string(),
-            })?;
+            let m = repo_config::mirror(m, repo_config::is_https(m)).map_err(|r| r.message().to_string())?;
             if seen.contains(&m) {
                 return Err("a mirror is given twice".to_string());
             }
@@ -354,6 +366,17 @@ fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
         if seen.len() > repo_config::MAX_MIRRORS {
             return Err("at most 8 mirrors per repository".to_string());
         }
+        // D-120: one scheme per repository (checked against its URL when the
+        // command runs).
+        if seen.iter().any(|m| repo_config::is_https(m)) && seen.iter().any(|m| repo_config::is_http(m)) {
+            return Err("mirrors may not mix http:// and https://".to_string());
+        }
+    }
+    if o.ca.is_some() && !add {
+        return Err("--ca is only valid for repo add (to change a repository's CA file: repo set-ca NAME FILE)".to_string());
+    }
+    if o.command == "repo" && o.sub.as_deref() == Some("set-ca") && o.extra.is_none() {
+        return Err("repo set-ca needs NAME FILE: the repository and its new CA file (PEM)".to_string());
     }
     if o.forget && !(o.command == "repo" && o.sub.as_deref() == Some("remove")) {
         return Err("--forget is only valid for repo remove NAME".to_string());
@@ -380,11 +403,20 @@ fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
     }
     if add {
         let url = o.extra.as_deref().ok_or("repo add needs NAME URL --root-sha256 HEX")?;
-        let refused = |r| match r {
-            repo_config::Refused::Unavailable(m) | repo_config::Refused::Invalid(m) => m.to_string(),
-        };
+        let refused = |r: repo_config::Refused| r.message().to_string();
         let url = repo_config::location(url).map_err(refused)?;
         repo_config::mirrors(&url, &o.mirrors).map_err(refused)?;
+        // D-120: no CA certificates are shipped and there is no default, so an
+        // https:// repository needs its own CA file, and nothing else takes one.
+        match (repo_config::is_https(&url), o.ca.is_some()) {
+            (true, false) => {
+                return Err("an https:// repository needs --ca FILE: the CA certificates (PEM) its servers are verified against; no CA certificates are shipped and there is no default".to_string())
+            }
+            (false, true) => {
+                return Err("--ca is only for an https:// repository URL (an http:// or local repository is not reached over TLS)".to_string())
+            }
+            _ => {}
+        }
         let hex = o.root_sha256.as_deref().ok_or(
             "repo add requires --root-sha256 HEX: the SHA-256 of a root metadata file obtained from a trusted place",
         )?;
@@ -460,6 +492,34 @@ fn target(o: &Options) -> Result<Target> {
         fs::environment("HOME").as_deref(),
     )
 }
+/// The CA file of `repo add --ca FILE` (D-120): read under the rules of a
+/// trusted `--key` file (no symbolic link in the path, every ancestor and the
+/// file owned by root or the caller and not writable by group or others, a
+/// single-link regular file), at most sloptls's 4 MiB, and parsed as PEM
+/// certificates (D-115: a malformed file is refused with its line; a
+/// certificate sloptls cannot use is skipped and named in a warning; a file
+/// with no usable certificate is refused).
+fn read_ca(path: &str) -> Result<repo_cli::CaFile> {
+    let refused = |why: String| repos::error("ca", format!("the CA file {} cannot be used: {}", path, why));
+    let bytes = fs::read_external(path, repos::MAX_CA, true).map_err(|e| {
+        refused(match e {
+            Error::Io(n) => fs::errno_text(n).to_string(),
+            Error::Invalid("file exceeds limit" | "expected a bounded single-link regular file") => {
+                "it must be a single-link regular file of at most 4 MiB".to_string()
+            }
+            Error::Invalid(m) => m.replace("key", "CA").to_string(),
+            _ => "it cannot be read safely".to_string(),
+        })
+    })?;
+    let (anchors, skipped) = sloptls::TrustAnchors::from_pem(&bytes).map_err(|e| refused(repos::ca_error(&e)))?.into_parts();
+    // D-115 fix round 2: a certificate the parser refuses is skipped, never
+    // dropped silently: each is a warning of `repo add`.
+    let skipped = skipped
+        .iter()
+        .map(|s| format!("{}:{}: certificate skipped: {}", path, s.line, s.kind.message()))
+        .collect();
+    Ok(repo_cli::CaFile { bytes, anchors: alloc::rc::Rc::new(anchors), skipped })
+}
 fn trusted_key(path: &str) -> Result<[u8; 32]> {
     let raw = fs::read_external(path, 128, true)?;
     if raw.len() == 32 {
@@ -492,14 +552,18 @@ fn full_plan(old: &Database, new: &Database, links: Option<&LinkSync>) -> Json {
     }
     Json::Array(plan)
 }
+/// `tls_warnings`: an install's refused-certificate warnings (D-120, owners'
+/// answer 184.b), a member of its JSON document only; the text output has
+/// shown them on standard error already. `None` for the other commands.
 fn transaction_output(
     o: &Options,
     db: &Database,
     target: &Target,
     changed: bool,
     plan: Json,
+    tls_warnings: Option<&[String]>,
 ) -> Result<()> {
-    let (value, human) = transaction_answer(o, db, target, changed, plan);
+    let (value, human) = transaction_answer(o, db, target, changed, plan, tls_warnings);
     output(o, value, &human)
 }
 fn transaction_answer(
@@ -508,9 +572,10 @@ fn transaction_answer(
     target: &Target,
     changed: bool,
     plan: Json,
+    tls_warnings: Option<&[String]>,
 ) -> (Json, String) {
     let path = format!("{}/current/tree", target.shown_profile());
-    let value = database::object(&[
+    let mut value = database::object(&[
         ("plan", plan),
         ("ok", Json::Bool(true)),
         ("changed", Json::Bool(changed && !o.dry)),
@@ -521,6 +586,9 @@ fn transaction_answer(
         ("profile", text(&target.profile)),
         ("scope", text(target.kind.text())),
     ]);
+    if let (Some(warnings), Json::Object(members)) = (tls_warnings, &mut value) {
+        members.insert("tls_warnings".to_string(), Json::Array(warnings.iter().map(|w| text(w)).collect()));
+    }
     let operation = if o.command == "build" {
         "install".to_string()
     } else {
@@ -684,6 +752,7 @@ fn build_command(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
         no_cache: o.no_cache,
         seconds: o.time_limit.unwrap_or(build::DEFAULT_SECONDS),
         progress: if o.json { None } else { crate::progress::stderr_terminal() },
+        warnings: !o.json,
     };
     let built = build::build(&request, runner, hook)?;
     let (mut fields, mut human) = built_answer(&built, "built");
@@ -706,6 +775,7 @@ fn install(o: &Options, target: &Target, request: &Request, key: Option<&[u8; 32
         o.dry,
         crate::repo_install::Downloads {
             progress: if o.json { None } else { crate::progress::stderr_terminal() },
+            warnings: !o.json,
             hook,
         },
     )?;
@@ -739,7 +809,7 @@ fn install(o: &Options, target: &Target, request: &Request, key: Option<&[u8; 32
     if !o.dry && changed {
         planned.commit(hook)?;
     }
-    Ok(transaction_answer(o, &planned.db, target, changed, plan))
+    Ok(transaction_answer(o, &planned.db, target, changed, plan, Some(&planned.tls_warnings)))
 }
 /// `spam repo …`, `spam update` and `spam search` (repo_cli.rs).
 fn repositories(o: &Options, target: &Target, hook: Hook) -> Result<()> {
@@ -757,10 +827,15 @@ fn repositories(o: &Options, target: &Target, hook: Hook) -> Result<()> {
                 .as_deref()
                 .and_then(repo_config::digest)
                 .ok_or(Error::Invalid("--root-sha256"))?;
-            (repo_cli::add(target, argument.unwrap_or(""), &url, &mirrors, &digest, hook)?, None)
+            let ca = o.ca.as_deref().map(read_ca).transpose()?;
+            (repo_cli::add(target, argument.unwrap_or(""), &url, &mirrors, ca.as_ref(), &digest, hook)?, None)
         }
         ("repo", Some("remove")) => (repo_cli::remove(target, argument.unwrap_or(""), o.forget, hook)?, None),
         ("repo", Some("set-mirrors")) => (repo_cli::set_mirrors(target, argument.unwrap_or(""), &o.mirrors, hook)?, None),
+        ("repo", Some("set-ca")) => {
+            let ca = read_ca(o.extra.as_deref().unwrap_or(""))?;
+            (repo_cli::set_ca(target, argument.unwrap_or(""), &ca, hook)?, None)
+        }
         _ => repo_cli::update(target, argument, hook)?,
     };
     output(o, answer.0, &answer.1)?;
@@ -827,7 +902,7 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
         .unwrap_or_else(Database::empty);
     if is_mutation(&o.command) {
         if o.command == "autoremove" && store.is_none() {
-            return transaction_output(o, &db, &target, false, Json::Array(Vec::new()));
+            return transaction_output(o, &db, &target, false, Json::Array(Vec::new()), None);
         }
         let s = store
             .as_mut()
@@ -859,6 +934,7 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
             &target,
             changed,
             plan,
+            None,
         );
     }
     let spec = spec.as_ref();
@@ -876,6 +952,8 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
                 // D-114: info of a package that is not installed shows the
                 // repository's entry (read without the lock this store holds).
                 Err(Error::Missing(_)) if o.command == "info" => repo_cli::info(&target, named()?)?,
+                // D-130: whether its repository still offers it, and why not.
+                Ok(answer) if o.command == "info" => repo_cli::annotate(&target, answer)?,
                 other => other?,
             }
         }
@@ -893,6 +971,9 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
             // The scope's repositories and cache: a writer removes interrupted
             // `.tmp-` writes; damaged entries fail the check (D-114).
             let removed = repo_cli::check(&target, !reader)?;
+            // Owners' answer 155.b of D-130: installed packages their repository
+            // no longer offers are reported (they stay installed; check passes).
+            let gone = repo_cli::gone(&target, &db)?;
             let mut human = "check: PASS".to_string();
             if !removed.is_empty() {
                 human = format!("{}\nremoved interrupted writes: {}", human, removed.join(", "));
@@ -919,6 +1000,9 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
             for w in &report.warnings {
                 human = format!("{}\nwarning: {}", human, w);
             }
+            for g in &gone {
+                human = format!("{}\nwarning: {}", human, g.text());
+            }
             if reader {
                 human.push_str("\nread-only check of the system scope: nothing was repaired (only root can repair it)");
                 if pending {
@@ -944,7 +1028,11 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
                         ),
                     ),
                     ("occupied", Json::Array(report.occupied.iter().map(|p| text(p)).collect())),
-                    ("warnings", Json::Array(report.warnings.iter().map(|w| text(w)).collect())),
+                    (
+                        "warnings",
+                        Json::Array(report.warnings.iter().cloned().chain(gone.iter().map(|g| g.text())).map(|w| text(&w)).collect()),
+                    ),
+                    ("unpublished", Json::Array(gone.iter().map(repo_cli::Gone::json).collect())),
                     ("read_only", Json::Bool(reader)),
                     ("pending_pointer", Json::Bool(pending)),
                 ]),
@@ -1022,7 +1110,8 @@ pub fn run_with(args: sloplibc::args::Args, hook: Hook, runner: Runner) -> i32 {
         Err(e) => fail(options.json, options.command == "build" || options.command == "package", &e),
     }
 }
-/// `spam key generate` and `spam repo create|publish|sign|rotate-key` (D-116).
+/// `spam key generate` and `spam repo create|publish|sign|rotate-key|unpublish`
+/// (D-116, D-130).
 fn publish(input: &[&[u8]], json: bool, hook: Hook) -> i32 {
     let options = match crate::publish_cli::parse(input) {
         Ok(o) => o,

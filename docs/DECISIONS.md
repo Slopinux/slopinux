@@ -125,8 +125,12 @@ one and mark the old one `Superseded by D-NNN`.
 | D-110 | Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification | [slopcrypto](slopcrypto/DECISIONS.md) |
 | D-112 | SPAM's isolated build sandbox (Stage 8 #11 part 1) | [spam](spam/DECISIONS.md) |
 | D-114 | SPAM repository commands and install by name from signed local repositories | [spam](spam/DECISIONS.md) |
+| D-115 | sloptls part 3: X.509 parsing, chain validation and host names | [sloptls](sloptls/DECISIONS.md) |
 | D-116 | Repository publishing: `spam repo create|publish|sign|rotate-key` and `spam key generate` | [spam](spam/DECISIONS.md) |
+| D-117 | sloptls part 4: the TLS 1.3 client (record layer, key schedule, handshake) | [sloptls](sloptls/DECISIONS.md) |
 | D-118 | HTTP repositories in the `spam` commands: transport, mirrors, progress | [spam](spam/DECISIONS.md) |
+| D-119 | HTTPS in SPAM's HTTP client and download library (Stage 8 #13 part 5) | [spam](spam/DECISIONS.md) |
+| D-120 | `https://` repositories in the `spam` commands (Stage 8 #13 part 6) | [spam](spam/DECISIONS.md) |
 | D-122 | Decisions split into project-wide and per-component files | project (this file) |
 | D-123 | VGA text console uses the kernel's virtual terminal, not 0xB8000 | project (this file) |
 | D-124 | `tty` unit key selects a terminal for `console = interactive` | [slopinit](slopinit/DECISIONS.md) |
@@ -135,6 +139,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-127 | slopgfx G2: bounded P6 PPM images and line/blit primitives | [slopgfx](slopgfx/DECISIONS.md) |
 | D-128 | slopgfx G3: an original 5x7 bitmap font and text rendering | [slopgfx](slopgfx/DECISIONS.md) |
 | D-129 | Source archives and patches for the build system (Stage 8 #11 part 2) | [spam](spam/DECISIONS.md) |
+| D-130 | Removing a package from a repository: `spam repo unpublish` and `spam repo clean` | [spam](spam/DECISIONS.md) |
 | D-133 | Recipes, `spam build` and `spam package` (Stage 8 #11 part 3) | [spam](spam/DECISIONS.md) |
 | D-139 | Build dependencies from repositories (Stage 8 #11 part 4) | [spam](spam/DECISIONS.md) |
 

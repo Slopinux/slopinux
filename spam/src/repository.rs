@@ -16,7 +16,7 @@
 use crate::{
     fs::{self, Fd},
     package::{self, VerifiedPackage},
-    repo_metadata::{Error, Key, Location, Target, Targets},
+    repo_metadata::{Error, Key, Location, Removed, Target, Targets},
     toml,
 };
 use alloc::{
@@ -79,8 +79,60 @@ pub enum Net {
     /// A redirect could not be followed: no single `Location`, an invalid
     /// target, a loop or more than five.
     Redirect,
-    /// A redirect to `https://`, which this version cannot follow.
+    /// A redirect to `https://` from a repository without CA certificates (an
+    /// `http://` repository has no `--ca`, so it cannot verify a TLS server).
     Https,
+    /// TLS to an `https://` server failed (D-120).
+    Tls(Tls),
+}
+
+impl Tls {
+    /// A refused server or CA certificate (as opposed to a protocol failure).
+    pub fn certificate(self) -> bool {
+        matches!(
+            self,
+            Tls::UnknownCa
+                | Tls::HostName
+                | Tls::Expired
+                | Tls::NotYetValid
+                | Tls::CaExpired
+                | Tls::CaNotYetValid
+                | Tls::Certificate
+        )
+    }
+}
+
+/// Why TLS to an `https://` server failed, as stored in a repository's `result`
+/// code (D-120). The download library's text (`http::tls_text`) gives the
+/// details in messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tls {
+    /// The server's certificate chain does not end at a CA certificate of the
+    /// repository's CA file.
+    UnknownCa,
+    /// The server's certificate does not name the host of the URL.
+    HostName,
+    /// The server's certificate (or one it chains to) has expired.
+    Expired,
+    /// The server's certificate (or one it chains to) is not yet valid.
+    NotYetValid,
+    /// A CA certificate of the repository's CA file has expired.
+    CaExpired,
+    /// A CA certificate of the repository's CA file is not yet valid.
+    CaNotYetValid,
+    /// Another certificate refusal (an algorithm, key size or extension that
+    /// D-115 does not accept).
+    Certificate,
+    /// The server does not support TLS 1.3.
+    Version,
+    /// The connection ended without close_notify before the response was
+    /// complete.
+    Truncated,
+    /// A redirect from `https://` to `http://` (refused as a downgrade, D-119).
+    Downgrade,
+    /// Any other TLS failure (an alert, a protocol error, a handshake timeout is
+    /// `Net::Timeout`).
+    Other,
 }
 
 /// Reads repository files. Paths are relative, `/`-separated and already validated
@@ -331,6 +383,11 @@ pub enum Selection<'a> {
     /// The repository at this position is unavailable for `Error`, and the policy
     /// says it may decide this name: no later repository may supply it.
     Unavailable(usize, Error),
+    /// The first repository that has the name has removed every version of it:
+    /// its signed removal records (D-130, review finding P2-2; the agent's
+    /// choice, awaiting the owners) keep the name, so no later repository may
+    /// supply it.
+    Removed(usize, Vec<&'a Removed>),
 }
 
 /// Whether an unavailable repository blocks `name` for the repositories after it
@@ -351,6 +408,10 @@ fn unavailable_blocks(last: Option<&Targets>, name: &str, architecture: &str) ->
 /// across repositories. Only real package names count, not `provides`.
 /// An unavailable repository before the winner ends the selection with
 /// `Unavailable` when `unavailable_blocks` says so, instead of falling through.
+/// A repository whose removal records name `name` (on any architecture) and
+/// that offers no usable version of it ends the selection with `Removed`
+/// (D-130). An unavailable repository's removal records do not block (D-130
+/// open question 3).
 pub fn select<'a>(repositories: &[Source<'a>], name: &str, architecture: &str) -> Selection<'a> {
     for (i, source) in repositories.iter().enumerate() {
         match source {
@@ -361,6 +422,10 @@ pub fn select<'a>(repositories: &[Source<'a>], name: &str, architecture: &str) -
                 }
                 if targets.lists_unread(name) {
                     return Selection::Unsupported(i);
+                }
+                let gone = targets.removed_of(name);
+                if !gone.is_empty() {
+                    return Selection::Removed(i, gone);
                 }
             }
             Source::Unavailable { reason, last } => {

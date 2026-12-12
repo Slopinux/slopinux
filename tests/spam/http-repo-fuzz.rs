@@ -584,7 +584,7 @@ fn scenarios(rng: &mut Rng, count: u64, stats: &mut [usize; 3]) -> Result<(), St
         }
         let bootstrap = rng.chance(30);
         let (pids, urls) = start_servers(&served, &scripts)?;
-        let mut http = match HttpRepository::new(&urls[0], &urls[1..]) {
+        let mut http = match HttpRepository::new(&urls[0], &urls[1..], None) {
             Ok(h) => RepoTransport::Http(h),
             Err(e) => {
                 stop_servers(&pids);

@@ -72,6 +72,7 @@ pub struct Shown {
 /// The resolved dependencies of one build, with the scope lock held.
 pub struct Plan {
     _lock: Fd,
+    repositories: Repos,
     loaded: Loaded,
     pub chosen: Vec<Chosen>,
 }
@@ -197,7 +198,7 @@ pub fn resolve(root: &Fd, state: &str, recipe: &Recipe, wants: &[Requirement]) -
         }
         chosen
     };
-    Ok(Plan { _lock: lock, loaded, chosen })
+    Ok(Plan { _lock: lock, repositories, loaded, chosen })
 }
 
 impl Plan {
@@ -213,7 +214,9 @@ impl Plan {
         let hook: Hook = downloads.hook;
         let cache = Cache::open(root, state, POLICY, false)?;
         let wanted: Vec<(usize, &Target)> = self.chosen.iter().map(|c| (c.position, &c.target)).collect();
-        let archives = repo_install::fetch_all(&self.loaded.entries, &cache, &wanted, downloads, true)?;
+        // Refused-certificate warnings were written to standard error unless the
+        // output is JSON (`downloads.warnings`); a build's answer does not list them.
+        let (archives, _) = repo_install::fetch_all(&self.repositories, &self.loaded.entries, &cache, &wanted, downloads, true)?;
         let mut records = Vec::with_capacity(archives.len());
         for ((archive, _), chosen) in archives.iter().zip(&self.chosen) {
             crate::install::installable(&archive.package, POLICY)?;

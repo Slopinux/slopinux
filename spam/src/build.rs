@@ -118,6 +118,9 @@ pub struct Request<'a> {
     pub seconds: u32,
     /// The terminal width when download progress is drawn on standard error.
     pub progress: Option<usize>,
+    /// Write refused-certificate warnings of dependency downloads to standard
+    /// error (D-120; not with `--json`).
+    pub warnings: bool,
 }
 
 /// A finished `spam build` or `spam package`.
@@ -498,6 +501,8 @@ fn fetch(inputs: &Inputs, work: &Fd) -> Result<BTreeMap<usize, Vec<u8>>> {
         hosts: None,
         resolv: None,
         dns_port: 0,
+        // https:// sources are refused (`Recipe::parse`), so no CA certificates.
+        anchors: None,
         stop_after_failure: false,
     };
     let results = download::run(&jobs, &options, &mut |_| {}).map_err(|e| fail(format!("downloading sources failed: {}", e)))?;
@@ -622,7 +627,7 @@ pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
     // Fetched, checked and unpacked into the store under the lock, which is
     // released before anything of the build itself is prepared.
     let shown: Vec<Shown> = match plan {
-        Some(p) => p.stage(&root, &state, crate::repo_install::Downloads { progress: request.progress, hook })?,
+        Some(p) => p.stage(&root, &state, crate::repo_install::Downloads { progress: request.progress, warnings: request.warnings, hook })?,
         None => Vec::new(),
     };
     let builds = root.private_dir("build", true)?;

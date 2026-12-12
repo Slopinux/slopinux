@@ -1973,6 +1973,7 @@ fn packages(c: &mut Checks, keys: &Keys) {
         header: targets.header.clone(),
         packages: Vec::new(),
         unread: Vec::new(),
+        removed: Vec::new(),
     };
     use repository::{Selection, Source};
     let order = [Source::Verified(&empty), Source::Verified(&a), Source::Verified(&b)];

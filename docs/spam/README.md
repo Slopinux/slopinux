@@ -25,15 +25,17 @@ system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
 (part 2, D-114): `repo add|list|remove|update`, `update`, `search`, `info` and
 `install NAME` from signed repositories in local directories, with a package cache.
 #9 part 3 (D-116) adds the publisher commands `repo create|publish|sign|rotate-key` and
-`spam key generate`. #10 adds the HTTP/1.1 download library (part 1, D-092) and
-HTTP repositories in the commands with mirrors and download progress (part 2,
-D-118). Item #11 part 1 adds the isolated build sandbox as a library (D-112);
-part 2 adds the source-archive reader and the patch applier, also as libraries (D-129);
-part 3 adds recipes, `spam build` and `spam package` (D-133); part 4 resolves a
-recipe's build dependencies from the scope's repositories into the store and shows
-them read-only in the sandbox (D-139). `spam install --build NAME` and `install
-NAME --build`/`--binary` are unfinished (how a repository carries a recipe is an
-owners' question in D-139). HTTPS (#13) and the rest remain. See
+`spam key generate`; part 4 (D-130) adds `repo unpublish` and `repo clean`. #10 adds
+the HTTP/1.1 download library (part 1, D-092) and HTTP repositories in the
+commands with mirrors and download progress (part 2, D-118). #13 adds HTTPS to the
+download library (part 5, D-119) and `https://` repositories (part 6, D-120). Item
+#11 part 1 adds the isolated build sandbox as a library (D-112); part 2 adds the
+source-archive reader and the patch applier, also as libraries (D-129); part 3 adds
+recipes, `spam build` and `spam package` (D-133); part 4 resolves a recipe's build
+dependencies from the scope's repositories into the store and shows them read-only
+in the sandbox (D-139). `spam install --build NAME` and `install NAME
+--build`/`--binary` are unfinished (how a repository carries a recipe is an owners'
+question in D-139), and so are `https://` recipe sources (D-133). The rest remains. See
 STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
@@ -1197,6 +1199,19 @@ errors. Every document has:
   (`TargetKind` / `Selection::Unsupported`), and so the document re-writes whole.
   It is covered by the file's signatures and hash, is never installable and never
   shadows or changes a `package` entry of the same name.
+  **Removal records** (D-130): targets may also have `removed`, the signed list of
+  package entries `spam repo unpublish` removed. It is written only when it has a
+  record (an empty array is refused), so a document without it has none and the
+  format number stays 1. Each record has exactly `name`, `version`, `architecture`,
+  `sha256` (copied from the removed entry, under the entry rules) and `reason`
+  (the description rule: 1–4,096 bytes, no control characters). `removed` holds at
+  most 16,384 records, a bound of its own beside the 16,384 package entries; each
+  record's architecture strings count against the shared budget of 131,072
+  strings, and the whole file stays within 8 MiB. Records keep the architecture
+  rule among themselves, and no `package` entry may have a record's name and an
+  equal-precedence version. A SPAM build from before D-130 refuses a targets file
+  with `removed` as malformed (the format number did not change), so it cannot use
+  a repository after that repository's first removal.
 
 Bounds on whole files: root 64 KiB, timestamp and snapshot 16 KiB, targets 8 MiB.
 
@@ -1391,7 +1406,8 @@ decisions 7, 11, 14); to reorder, remove and add again (with the same root
 fingerprint the add resumes from the kept trusted state, see `repo remove` below). A repository URL is an
 absolute local directory (stored normalised; `.`/`..` components, relative paths and
 other schemes are refused) or, since D-118, an `http://` URL ("HTTP repositories"
-below); `https://` (#13) is refused with a message saying it is not available yet.
+below), or since D-120 an `https://` URL with `--ca FILE` ("HTTPS repositories"
+below).
 At most 16 repositories per scope.
 
 **Layout** (in the scope's state directory, with its owner and modes: user 0700/0600,
@@ -1492,7 +1508,8 @@ scope's profiles and named by the archive's signed SHA-256.
   the scope in order; per repository and name the newest version (a release
   preferred), all `versions`, `repository` and `description`. A repository that is
   unavailable now is skipped and listed under `skipped` with its reason (open
-  question 8). JSON: `{"results":[…],"skipped":[…]}`; no match is not an error.
+  question 8). JSON: `{"results":[…],"skipped":[…],"removed":[…]}` (`removed`: D-130);
+  no match is not an error.
 - `info NAME[@SPEC]`: an installed package as before, now with `installed: true`
   and `repository`; a package that is not installed shows the entry `install`
   would choose from the repository selection would use (open question 6):
@@ -1686,9 +1703,8 @@ public key their signature must verify with.
   equal apart from build metadata are one version, `any` overlaps every
   architecture); an archive listing `any` beside other architectures, or one
   architecture twice, is `invalid`. Disjoint variants of one version publish, in
-  one run or several; nothing is removed yet (the owners decided on
-  2026-12-07 that a remove command will exist; its meaning is still to be decided, so it
-  is not in this release). Snapshot and timestamp are signed in the same run when their
+  one run or several. A name and version that `repo unpublish` removed is never
+  published again (`exists`, naming the reason; answer 154.a, D-130). Snapshot and timestamp are signed in the same run when their
   dates and keys are given (answered 2026-12-07); otherwise the release waits.
 - `repo sign DIR --root-sha256 HEX [--expires ROLE=DATE …] [--signing-key FILE …]`:
   with a pending release (below), adds the given keys' signatures, creates the
@@ -1787,8 +1803,7 @@ release is pending `pending/`. Directories 0755, files 0644.
 
 **Limits:** archives as for packages (128 MiB), 64 archives and 64 signing keys per
 command, 32 keys per role, 8 publisher keys; the metadata bounds of D-091 (a targets
-file over 8 MiB or 16,384 entries is refused). Not supported: removing packages
-(a command is decided, its meaning is not yet),
+file over 8 MiB or 16,384 entries is refused). Not supported:
 changing thresholds or the number of keys, one key in several roles, HTTP upload
 (#10), building packages (#11). A `repository.json` replaced by an older, validly
 signed one with no newer files left behind is not noticed by the publisher (clients
@@ -1798,6 +1813,105 @@ Tests: `spam-unit` (`publish-cases`), `spam-fuzz` (dates, key files, plans,
 publisher command lines, failure-injected publisher sequences), `spam-core`
 (`scripts/tests/spam-publish-test.py`) and `run-test-spam-publish`; see
 TESTING.md.
+
+### Removing packages from a repository (Stage 8 #9 part 4, D-130)
+
+The owners' answers 152–161 of 2026-12-11 are in D-130. A removal is a release like a
+publish: the same keys, thresholds, pending flow, checks, write order and errors as
+"Publishing a repository" above (answer 157.a).
+
+```sh
+spam repo unpublish /srv/repo hello@1.0.0 --reason "crashes on start" --root-sha256 HEX \
+    --expires targets=2027-06-01T00:00:00Z --expires snapshot=2027-01-01T00:00:00Z \
+    --expires timestamp=2026-12-31T00:00:00Z \
+    --signing-key ~/keys/targets --signing-key ~/keys/snapshot --signing-key ~/keys/timestamp
+spam repo unpublish /srv/repo oldtool --all-versions --reason "no longer maintained" …
+spam repo clean /srv/repo --root-sha256 HEX     # later: delete the removed archives
+```
+
+- `repo unpublish DIR NAME[@VERSION] … --reason TEXT [--all-versions]
+  [--ignore-dependents] --root-sha256 HEX --expires targets=DATE [--expires
+  snapshot=DATE --expires timestamp=DATE] --signing-key FILE …`: new targets without
+  the named entries and with one removal record per removed entry, carrying the
+  reason. Up to 64 operands (answer 160.a). `NAME@VERSION` is an exact version (no
+  constraint) and removes every entry of equal precedence, on every architecture;
+  a bare `NAME` removes every version and needs `--all-versions` (answer 152.c).
+  `--reason` is required, 1–4,095 bytes (the command line's bound on any argument)
+  without control characters, one for the
+  whole run, and shown to clients (answer 161.b); treat it as public. Refused:
+  an operand that matches no entry (`not-found`, naming earlier removals of it and
+  their reasons); as usage errors (exit 2) an operand that only names entries
+  another operand already removes, duplicate operands, a bare `NAME` without
+  `--all-versions`, `--all-versions` with only `NAME@VERSION` operands, and
+  `--expires root`; and removing what a remaining entry of the repository requires
+  (`dependency`; runtime, build and optional requirements and provided capabilities
+  count, even when another remaining version would satisfy them), unless
+  `--ignore-dependents` is given (answer 156.a). A release never adds and removes
+  packages at once.
+- The archive stays at `packages/<SHA-256>.slpkg` (answer 153.c): a client in the
+  middle of an update, or a mirror that is behind, can still fetch it.
+  `repo clean DIR --root-sha256 HEX` is the separate step that deletes it: after
+  verifying the repository from the fingerprint it deletes, for each removal record,
+  the archive file of that digest when no package entry or skipped entry still names
+  it. It takes no keys, changes no metadata, and is refused while a release is
+  pending; a non-regular file at that path is left alone and reported. Checkpoint
+  `archive-removed` after each deletion (unlink and directory sync).
+- `repo publish` and `repo sign` copy the removal records into every later targets
+  file unchanged; a pending targets file that drops or edits a record, drops an
+  entry without its record, or both adds and drops entries is refused
+  (`repository`), and so is one that changes entries or records at all in a
+  release whose plan lists root (a key rotation, a renewal that includes root, or
+  `create`).
+- **Co-signing.** The pending plan does not say which command made a release: a
+  publish, a removal and a targets renewal all plan targets, snapshot and
+  timestamp, so a holder of one targets key could put a removal (or an addition)
+  into a pending targets renewal. Every publisher command that makes, signs or
+  completes a release therefore reports what its targets file adds (`added`) and
+  removes (`unpublished`, with the reasons) against the current targets, read from
+  the file itself. Before adding your signature to someone else's pending release,
+  run `spam repo sign DIR --root-sha256 HEX` without keys and read those lines.
+
+**Output** (`--json`): every publisher command's report has `added` and
+`unpublished` (per removal record the release adds: `name`, `version`,
+`architecture`, `sha256`, `reason`); the human `removed …` line says the archive
+stays until `spam repo clean`.
+`repo clean`: `repository`, `directory`, `deleted` and `left` (paths under DIR)
+and `removed` (leftovers of interrupted runs).
+
+**Clients** (answers 155.b, 158.b, 161.b). Every reason is repository text and is
+printed escaped like every other repository string.
+
+- `spam update` / `repo update`: each repository row gets `disappeared`: packages
+  installed (in any profile of the scope) from that repository that the targets
+  before the update offered and the new targets do not, with `profile`, `name`,
+  `version`, `repository` and `reason` (`null` when no removal record names it).
+  Human output prints a `warning:` line each. The warning is given in the update in
+  which the package disappears; `check` keeps reporting it afterwards.
+- `spam check` warns (JSON `unpublished` with the same fields, also in `warnings`)
+  about each installed package whose repository, configured and readable, no longer
+  offers its name and version for this machine. The package stays installed and
+  `check` still passes; a repository that cannot be read is skipped.
+- `spam info NAME` of an installed package adds `removal` (`null`, or `repository`
+  and `reason`). For a name that is not installed, `info` adds `removed` (`version`,
+  `architecture`, `reason`) from the chosen repository's records, and its not-found
+  message names removed versions with their reasons, from the repository that
+  holds the name only.
+- A repository whose removal records name a package (on any architecture) keeps
+  the name for selection (D-091 decision 7) when it offers no usable version of
+  it: a later repository's package of that name is not chosen. `install` (also for
+  a dependency, and also when a version is installed) and `info` stop with
+  not-found naming the repository and each removed version with its reason. An
+  unavailable repository blocks only the names its last targets listed as
+  entries, not names it only removed (D-130 open question 3).
+- `spam search TEXT` adds `removed`: the removal records whose name matches, with
+  `name`, `version`, `repository` and `reason` (human `removed:` lines). Other
+  removed versions are simply absent from the results, and `install NAME@VERSION`
+  of one says not-found without the reason while its repository still offers
+  other versions of the name.
+
+Tests: `spam-unit` (`unpublish-cases`), `spam-fuzz` (removal records in targets
+documents; removals in failure-injected publisher sequences), `spam-core`
+(`scripts/tests/spam-unpublish-test.py`); see TESTING.md.
 
 ### Development workflow
 
@@ -1830,8 +1944,9 @@ STATUS.md; #79, #80 and #82 were fixed on `main`.
 
 ### HTTP client (Stage 8 #10 part 1, D-092)
 
-A library only (`spam/src/{url,http_response,net,http,download}.rs`); no `spam`
-command uses it yet. Owner decisions (D-092): at most **5 redirects** per request;
+A library only (`spam/src/{url,http_response,net,transport,http,download}.rs`); no
+`spam` command uses it yet. `https://` is the next section (Stage 8 #13 part 5,
+D-119). Owner decisions (D-092): at most **5 redirects** per request;
 mirrors tried **in the configured order**; parallel downloads **in one process** on
 non-blocking sockets with a validated concurrency (1–16; the product default is 5,
 as in pacman, applied by the integration PR); a mirror whose content is wrong
@@ -1849,11 +1964,11 @@ truncated. `Content::Bounded { max_size }` is
 for a file nobody can know beforehand (TUF-style timestamp metadata): only the
 bound is enforced and the caller verifies the content.
 
-**Supported subset.** `http://host[:port]/path?query` URLs (DNS names, dotted IPv4,
-bracketed IPv6; an empty port means 80; no user information; RFC 3986 characters
-and `%HH` escapes; dot segments removed; a fragment is checked and dropped);
-`https://` fails with "HTTPS is not supported yet", every other scheme with
-"unsupported URL scheme". `GET` with `Host`, `User-Agent: spam`, `Accept-Encoding:
+**Supported subset.** `http://host[:port]/path?query` and `https://…` URLs (DNS
+names, dotted IPv4, bracketed IPv6; an empty port means 80, or 443 for `https`; no
+user information; RFC 3986 characters and `%HH` escapes; dot segments removed; a
+fragment is checked and dropped); every other scheme fails with "unsupported URL
+scheme". `GET` with `Host`, `User-Agent: spam`, `Accept-Encoding:
 identity`, `Range: bytes=N-` when resuming and `Connection: close`; one connection
 per request. Responses: HTTP/1.x status lines, `Content-Length` (leading zeros
 allowed), a single `Transfer-Encoding: chunked` (empty list elements ignored;
@@ -1881,8 +1996,10 @@ file past its limit, and a lookup cut that way fails as unanswered.
 **Redirects.** 301, 302, 303, 307, 308 with exactly one `Location`, resolved per
 RFC 3986 §5.2 (absolute, `//host`, `/path`, relative and `?query` forms). A target
 already visited in the chain is `redirect-loop`; the 6th redirect is
-`too-many-redirects`; `https://` is `https-unsupported` and fails only that
-mirror. `Range` is carried to the target. **A redirect may lead to any host and
+`too-many-redirects`; an `https://` target is followed over TLS, verified for the
+target's host (D-119; without trust anchors `no-trust-anchors`, which fails only that
+mirror); `https://` to `http://` is `https-downgrade`. `Range` is carried to the
+target. **A redirect may lead to any host and
 port, including loopback (`127.0.0.1`, `::1`) and private addresses** (owner):
 a mirror can make SPAM send a plain `GET` with the fixed headers to a service on
 the user's machine or network. Nothing but the request line, `Host` and the fixed
@@ -1929,7 +2046,12 @@ total }` (bytes in the sink, total once known; also after a failed attempt),
 
 | Code | Meaning | Next mirror? |
 |---|---|---|
-| `bad-url` / `https-unsupported` | invalid mirror URL or redirect target; HTTPS | yes |
+| `bad-url` | invalid mirror URL or redirect target | yes |
+| `no-trust-anchors` / `https-downgrade` / `tls-name` | an `https://` redirect target without trust anchors; `https://` → `http://`; a host TLS cannot verify (D-119) | yes |
+| `tls-handshake-timeout` | the TLS handshake passed the connect or idle limit | yes |
+| `tls-certificate` | the server's certificate was refused, on the mirror or a redirect target | yes (owners' answer of 2026-12-07); nothing kept |
+| `tls-truncated` | the connection ended without close_notify before the response was complete | yes, partial kept |
+| `tls` | any other TLS failure (an alert from the server, also one that arrived just before a reset while the request was sent; a record that fails authentication; TLS 1.2 only; no ALPN confirmation, …); also a failing random source (final) | yes, nothing kept |
 | `resolve` | the name did not resolve (`slop_resolve` status) | yes |
 | `connect` / `connect-timeout` | every address failed or the connect limit passed | yes |
 | `io` | `send`/`recv` failed (e.g. reset) | yes, partial kept |
@@ -1957,7 +2079,7 @@ length, the sink length plus received bytes, deadlines) uses checked or saturati
 arithmetic; a number that does not fit ends that attempt with an error, never an
 abort (the program is built with `panic = "abort"` and overflow checks).
 
-**Deliberately not implemented or stricter than the RFCs:** HTTPS (#13), proxies,
+**Deliberately not implemented or stricter than the RFCs:** proxies,
 cookies, authentication, content codings, keep-alive/pooling, pipelining, HTTP/2,
 conditional requests and `If-Range`, retries on the same mirror, IDNs, IPv6 zone
 identifiers; host names with a trailing dot (`a.example.`) are refused; lines
@@ -2006,12 +2128,14 @@ left out, other %-escapes in upper case, IPv6 in its shortest form
 (`[0:0::1]` → `[::1]`), no trailing slash except the root path (`http://host/`).
 Number-like names such as `2130706433` or `0x7f.1` are DNS names, not addresses.
 Repository files are below the URL (`URL/repository.json`, `URL/metadata/…`,
-archive paths). `https://` is refused ("HTTPS arrives with TLS, Stage 8 work item
-13"). The publisher commands still write only local directories.
+archive paths). `https://` URLs follow the same rules with `--ca FILE` since D-120
+("HTTPS repositories" below). The publisher commands still write only local
+directories.
 
 **Mirrors** (answered): `--mirror URL`, repeatable, with `repo add` or `repo
 set-mirrors NAME` (which replaces the stored mirrors; none clears them), at most 8,
-only for an `http://` repository, each an `http://` URL under the same rules, none
+only for a remote repository, each a URL of the repository's scheme (`http://`, or
+`https://` since D-120) under the same rules, none
 equal to the URL or another mirror. `repo set-mirrors` changes nothing else: the
 URL, the root fingerprint and the trusted versions stay, so a server replaying an
 older release is still refused. For every file the URL is tried first, then each
@@ -2122,16 +2246,16 @@ proxy variables are ignored; numeric addresses are accepted.
 
 **List format** (answered, D-118 175.b; the reading is the agent's choice,
 awaiting the owners). `STATE/repositories/list.json` is format 2 (with `retained`)
-and every entry has `"mirrors":[…]` (empty for a directory) and `"ca":null`
-(reserved for the HTTPS integration's CA file; this version refuses any other
-value), a local-only list too. A format 2 list without those two members (written
+and every entry has `"mirrors":[…]` (empty for a directory) and `"ca"` (`null`, or
+for an `https://` repository its stored CA file, D-120: `{"file":"c-…","sha256":…}`),
+a local-only list too. A format 2 list without those two members (written
 by the version before mirrors) is read as having no mirrors and no CA and is
 written back with them; its entries must be local directories, and a list mixing
 entries with and without them is refused. Format 1 is still read. There is no
 format 3: it is refused like any unknown format.
 
 **Content codings, authentication, cookies, keep-alive:** not supported. **HTTPS:**
-Stage 8 #13.
+"HTTPS repositories" below (D-120).
 
 Tests: `spam-unit` (`http-repo-cases`: URL rules and forms, mirrors, the list format,
 failure classes and messages, archive sources, the next-server table, the per-file
@@ -2142,6 +2266,255 @@ URLs and mirrors), `make spam-http-run` (the download library),
 `make spam-http-repo-run` (the real `spam` against misbehaving loopback servers,
 including `spam-http-repo-servers.py`) and `run-test-spam-http` (criterion 7 in
 QEMU); see TESTING.md.
+
+### HTTPS in the download library (Stage 8 #13 part 5, D-119)
+
+A library feature like the HTTP client; the `spam repo` commands use it in part 6
+(D-120). TLS is the project's own TLS 1.3 client (`sloptls`, D-117) with the
+owners' policy (D-094, D-110, D-115): TLS 1.3 only, no CA certificates shipped, no
+revocation. Like all Slopinux crypto it has had no independent review and is **not
+secure or production-ready**. Trust in packages still comes only from signatures and
+hashes; TLS adds privacy and defence in depth, and is never allowed to be silently
+absent.
+
+**What is verified, for every `https://` request** (a mirror URL or a redirect
+target): the server's certificate chain against the caller's trust anchors
+(`download::Options::anchors`, read by the caller from the file the user names), for
+the host of the URL being fetched (after a redirect: the target's), at the time of
+the real-time clock when the connection starts; its CertificateVerify signature and
+Finished. Only then is the request written. A DNS host is sent as server_name; an IP
+literal needs an iPAddress entry and sends none. Any TLS failure fails the attempt;
+nothing falls back to plain TCP. ALPN "http/1.1" is offered; a server that does not
+confirm it is refused in the handshake (code `tls`, "the server did not agree to
+http/1.1 (ALPN)"), a mirror failure like any other TLS refusal (owners' answer 138.a
+of 2026-12-11, which replaced answer 2 of 2026-12-07; D-117 T-3).
+
+**Where a response ends** (owners' answer 1, `http::judge_tls_end`): close_notify is a
+proper end. A connection that ends without it is accepted only after a response that
+is complete by its own framing (`Content-Length` reached, or the last chunk and the
+trailer end); otherwise it is `tls-truncated`: always for a close-delimited body,
+which only close_notify can end. After a complete response the client sends
+close_notify, takes what it already received (the server's close_notify often comes
+with the last data), and otherwise reads on for at most 2 s (and the idle limit) for
+the server's close_notify or the end of the connection; a record that fails authentication or a
+fatal alert there still fails the attempt (the agent's reading of the answer).
+
+**Refused before any connection:** an `https://` URL without trust anchors (a job's
+mirror: the whole run is refused, "https:// needs trusted CA certificates, and none
+were given (pass the CA file)"; a redirect target: that mirror fails, before the
+target's lookup); a mirror list that mixes `http://` and `https://`. **Refused during a download:** a redirect from
+`https://` to `http://`, on any hop of a redirect chain (that mirror fails); a refused
+certificate, on the mirror or on a redirect target: that mirror fails and the next
+one is tried (owners' answer of 2026-12-07); the refusal is reported as itself (never
+as a socket error, even when the server resets before the client's alert) and the
+refused server (its TLS name and port) is not contacted again for that file, whether
+a later mirror names it at any path or a later mirror redirects to it: that mirror
+fails with the same `tls-certificate` error (the maintainer's P2 of 2026-12-07, fix
+round 3). The next file of the same run tries it again (owners' answer 144.a of
+2026-12-11). A server that sends a fatal alert and resets the connection while the
+request is being sent is reported with its alert, not as a socket error (owners'
+answer 145.b of 2026-12-11; one bounded `recv` before reporting).
+
+**Limits.** The limits of the HTTP client hold unchanged above TLS. The connect limit
+covers the lookup, the TCP connect and the TLS handshake; the idle limit applies to
+the handshake too, so a server that stalls inside the handshake, or keeps it alive
+with change_cipher_spec records, is stopped. sloptls bounds records (2^14 bytes of
+plaintext), handshake messages (512 KiB), post-handshake messages and empty records
+(docs/sloptls/README.md §10.4). Per TLS connection at most about 0.6 MiB of buffers; one
+socket per transfer; with 5 transfers at most 5 sockets and about 3.1 MiB (D-119).
+
+**Errors a user sees** (`Display` of `http::Error`): "unknown CA: the server's
+certificate is not issued by a trusted certificate authority (check the CA file)";
+"the server's certificate does not match the host name"; "the server's certificate
+has expired" / "is not yet valid (check the system clock)"; "the server's certificate
+was refused: SHA-1 signatures are refused" (and the other reasons of sloptls); "the
+server does not support TLS 1.3 (only TLS 1.3 is accepted)"; "the server ended the
+TLS connection with the alert NAME (CODE)"; "the server closed the connection during
+the TLS handshake"; "the connection ended without a TLS close_notify before the
+response was complete (possible truncation)"; "TLS handshake timed out"; "refused a
+redirect from https:// to http://".
+
+**Not supported:** connection reuse (every request is a new connection and a full
+handshake), session resumption, HTTPS proxies, client certificates, a system CA
+store.
+
+**Owners' answers of 2026-12-07 (D-119)**, with the review's costs: a refused
+certificate, on a mirror or a redirect target, fails that mirror only (changed;
+before, the job stopped); mixed `http://`/`https://` lists refused (as built; no
+`http://` fallback next to `https://` mirrors); https → http redirects refused, on
+every hop (as built; mirrors that redirect to plain-HTTP CDNs fail); kept as built:
+`Range` resume across schemes, no trust anchors refused before any connection, a TLS
+failure after a complete response fails the attempt (the next one starts from byte
+0), a fresh connection and full handshake per file. Still open: the wording per
+alert. **Owners' answers of 2026-12-11 (D-119**, relayed by the project member who
+forwards the owners' decisions, 2026-12-11): a server that does not confirm ALPN is
+refused (138.a, changed); a missing close_notify is an error only if the response was
+not complete by its stated length (139.b, confirmed); a mirror refused for one file is
+tried again for the next (144.a, confirmed); a server's alert before a reset while
+the request is sent is reported as the alert (145.b, built); at the key-usage limit
+nothing is kept and the next mirror starts from the beginning (146.a, confirmed).
+
+**Known property of the HTTP design (D-092):** a body cut on one mirror and resumed
+with `Range` from a mirror that serves different content is accepted when the caller
+gives no expected hash (`Content::Bounded`); there is no `If-Range`. Callers that
+download trusted data pass `Content::Known` or verify signatures or hashes after the
+download (D-119 names the repository code's cases).
+
+**For part 6 (the `spam repo` commands, D-120).** The CA file is given as `spam repo
+add NAME URL --ca FILE` and stored for that repository; mirrors as `--mirror URL`
+(owners' answer 3). Part 6 reads the stored CA file (at most 4 MiB), calls
+`sloptls::TrustAnchors::from_pem(&bytes)` (an `AnchorError { kind, line }` gives the
+user `kind.message()` and the line; never the file's content), shows every skipped
+certificate as a warning (`FILE:LINE: certificate skipped: REASON`; sloptls fix round
+2: certificates the parser refuses are skipped, never dropped silently) and passes
+the anchors to the library:
+
+```rust
+let (anchors, skipped) = TrustAnchors::from_pem(&ca_file_bytes)?.into_parts();
+for s in &skipped {
+    warn!("{}:{}: certificate skipped: {}", ca_path, s.line, s.kind.message());
+}
+let anchors = Rc::new(anchors);
+let options = download::Options {
+    concurrency: 5, limits: http::Limits::DEFAULT,
+    hosts: None, resolv: None, dns_port: 0,
+    anchors: Some(anchors),           // None for http:// repositories
+};
+let jobs = vec![download::Job { urls: mirror_urls, sink, content, resume }];
+let outcomes = download::run(&jobs, &options, &mut observer)?;
+```
+
+`urls` are the repository's mirrors joined with `Url::child` (all `https://` or all
+`http://`); `download::run` returns `Err(Error::NoTrustAnchors)` for an `https://`
+job without anchors and `Err(Error::Invalid("mirrors mix http:// and https://"))` for
+a mixed list, before anything is downloaded. Failures print with `Display` (the texts
+above); `Error::code()` is stable for `--json`. One `TrustAnchors` per repository
+(jobs of several repositories with different CA files go in separate `run` calls).
+A refused certificate is a mirror failure since the owners' answer of 2026-12-07:
+`Event::MirrorFailed` with `Error::Tls { error: TlsError::Certificate(_), .. }` (code
+`tls-certificate`) is the warning to show for that mirror when a later one succeeds,
+and a failure lists each mirror's own error. A later mirror of the same job on a
+server already refused (directly or by a redirect) is not contacted and fails with
+the same event and error (fix round 3; D-119 lists this as the agent's choice). The QEMU system test (ROADMAP criterion 11: an HTTPS server on the test host with a
+test CA; wrong host name, expired and untrusted certificates and a downgrade refused)
+is part 6's.
+
+**Tests.** `make spam-https-run` (TESTING.md): the transport over a fake socket and
+the HTTP-over-TLS seam fuzz against the scripted TLS server of
+`tests/spam/https-server.rs` (`spam-https-test`, with a UBSan-trap twin), and
+`scripts/tests/spam-https-test.py` against `openssl s_server` and Python's `ssl` on
+127.0.0.1.
+
+### HTTPS repositories (Stage 8 #13 part 6, D-120)
+
+The `spam` commands reach `https://` repositories through the download library's
+TLS 1.3 (D-119, sloptls D-115/D-117). Trust in packages is exactly what it is for a
+local directory and for `http://` (D-091, D-114, D-118): the repository's name and
+`--root-sha256`, signed metadata, thresholds, rollback and freeze protection, expiry,
+the signed length and SHA-256 of every archive and its publisher signature. TLS adds
+privacy and a second check on who answers; it never replaces any of those checks.
+Like all Slopinux crypto it has had no independent review and is not described as
+secure or production-ready.
+
+#### Using an HTTPS repository
+
+1. Get the repository's root fingerprint (`--root-sha256`) and its CA certificate
+   file (PEM) from a place you trust; no CA certificates are shipped with Slopinux and
+   there is no default.
+2. `spam repo add NAME https://HOST[:PORT]/PATH --root-sha256 HEX --ca FILE
+   [--mirror https://… …]` (add `--system` as root for every user). The CA file must
+   be a single-link regular file of at most 4 MiB, owned by you or root, not writable
+   by group or others, with no symbolic link in its path (the rules of `--key`). A
+   malformed file is refused with its line; a certificate in it that sloptls cannot use
+   is skipped with a warning `FILE:LINE: certificate skipped: REASON` (a block too
+   large for a certificate is skipped too, but only if its base64 is valid). The
+   first update runs over TLS 1.3 before anything is written; the server must
+   confirm ALPN `http/1.1` (D-117 answer 138.a). A refusal creates nothing.
+3. spam keeps a copy of the file in the scope's state
+   (`repositories/c-<32 hex>.pem`, named with its SHA-256 by `list.json`); every later
+   `update` and `install` uses that copy, never the original file. `repo list` shows
+   `(CA file sha256 HEX)` and `ca_sha256` in `--json`.
+4. `--ca` is accepted only for `https://`; mirrors must use the URL's scheme (also with
+   `repo set-mirrors`); a redirect from `https://` to `http://` is refused on every
+   hop; archives come only from the repository's own servers. An `https://` host must
+   be one TLS can check a certificate for: a DNS name, a dotted IPv4 address (four
+   numbers 0 to 255 without leading zeros) or a bracketed IPv6 address; a name ending
+   in a number that is no such address (`1.2.3.4.5`, `127.000.000.001`) is refused
+   with a usage error naming it (as URL, as mirror and in a stored list). `http://`
+   keeps sending such names to DNS.
+5. A server whose certificate is refused fails for that file only: the next server is
+   tried, and if it succeeds the refused one is reported as a warning (`warning: …`
+   lines; `tls_warnings` in `--json` of `repo add` and `update`; `warning:
+   REPOSITORY: …` on standard error for `install`, and `tls_warnings` with
+   `REPOSITORY: …` items in `install --json`), once per server and reason per command
+   however many files it failed (the server is still tried first for each file; within
+   one file's download it is not contacted again, also not through another mirror
+   URL on it, D-119). For
+   metadata, the main URL is the exception (D-118, owners' answer 170.b): a main URL
+   whose certificate is refused is *down*, like one that cannot be reached, so the
+   update (or `repo add`) fails with that reason and the mirrors are not asked;
+   archives at install still move from the main URL to the mirrors. When every server
+   asked is refused, the error lists each server's own reason. A refused certificate
+   outranks every other network failure in the stored code, whatever the order of the
+   servers (owners' answer 187.a): a refused server and one that cannot be reached give
+   `net-tls-…`, not `net-connect`; a server's 404 still comes first (`missing:…`), and
+   a wrong file, a file over its bound or a local failure as the last attempt still
+   decide.
+6. To use a new CA file (an expired or replaced CA): `spam repo set-ca NAME FILE`
+   (owners' answer 178.b). FILE is read under the rules of step 2 (skipped
+   certificates are warned about at this command, `ca_skipped` in `--json`); its bytes
+   become the new stored copy in one list commit and the old copy is deleted. Nothing
+   else changes: no connection is made, the trusted state and the last update's
+   result stay, and the next `update` uses the new file. Only an `https://` repository
+   has a CA file to replace (`invalid` otherwise); `--dry-run` is refused as for every
+   repository command. Removing and adding the repository again also works: the same
+   name and fingerprint resume the kept trusted state. `repo remove` and `repo remove
+   --forget` delete the CA copy.
+7. A missing, changed or unreadable CA copy makes the repository *damaged* (it blocks
+   the names it may provide and nothing is fetched from it); `repo list`, `search` and
+   `check` say so and name the remedies (`repo set-ca`, or step 6's remove and add).
+   Read-only commands and installs from the cache open no connection and do not parse
+   the copy.
+
+The repository list stays format 2 (owners' answer 175.b): the `ca` member of an
+`https://` entry is `{"file":"c-…","sha256":"…"}`, `null` for every other entry.
+
+Stored result codes of TLS failures (`repo list`'s `last_update`): `…:net-tls-NAME`
+with NAME `unknown-ca`, `host-name`, `expired`, `not-yet-valid`, `ca-expired`,
+`ca-not-yet-valid`, `certificate`, `version`, `truncated`, `downgrade` or `other`;
+`net-https` is an `http://` repository redirected to `https://` (it has no CA file).
+
+#### Serving a repository over HTTPS
+
+The publisher commands write a local directory (D-116); any web server may serve it
+over TLS. What the client requires (D-094, D-110, D-115, D-117, D-119; several of
+these rules came from the owners' answers of 2026-12-07 and some still await
+re-confirmation, see D-115/D-117/D-119):
+
+- TLS 1.3 only (a TLS 1.2-only server gets `net-tls-version`), one of the suites and
+  groups of D-094 (AES-128-GCM-SHA256 or ChaCha20-Poly1305-SHA256; X25519 or P-256).
+  ALPN `http/1.1` may be confirmed or not; another protocol is refused.
+- A certificate chain to a CA certificate in the file users give with `--ca` (the CA
+  certificate itself, or a pinned server certificate, may be the anchor). Every
+  certificate in the path: X.509 v3, DER, valid at the client's clock (no grace),
+  keys RSA 2,048–4,096 bits with e = 65537, EC P-256/P-384 or Ed25519; signatures
+  with SHA-256/384/512 (never SHA-1), ECDSA hash matching its curve; no name
+  constraints or policy extensions in the path. The server certificate names the host
+  in subjectAltName (dNSName for names, iPAddress for IP addresses; the subject CN is
+  not used); keyUsage, if present, allows digitalSignature; extendedKeyUsage, if
+  present, includes serverAuth; it is not a CA certificate. Full rules: docs/sloptls/README.md §4–§6.
+- One full handshake per file; the server may end each response with close_notify
+  (preferred) or without it after a response complete by its own length
+  (`Content-Length` or chunked); a close-delimited body needs close_notify.
+- Mirrors are other `https://` base URLs serving the same files; each needs a
+  certificate the same CA file verifies (one CA file per repository).
+
+Not supported: a system trust store or default CA file, revocation (CRL, OCSP),
+client certificates, proxies, connection reuse or session resumption.
+
+**Tests.** `make spam-https-repo-run` (the real `spam` against TLS servers on
+127.0.0.1) and `run-test-spam-https` (QEMU, criterion 11); `spam-unit`'s
+`https-repo-cases.rs` and the list fuzz family's `ca` values; TESTING.md.
 
 ### Package format version 1 (Stage 8 #4, D-096)
 

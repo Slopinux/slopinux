@@ -19,6 +19,8 @@ pub const EINTR: c_int = 4;
 pub const EIO: c_int = 5;
 pub const EBADF: c_int = 9;
 pub const ENOMEM: c_int = 12;
+pub const EINVAL: c_int = 22;
+pub const EBADMSG: c_int = 74;
 
 // fcntl.h: x86_64 Linux values, kept identical to the C declarations.
 pub const O_WRONLY: c_int = 1;
@@ -105,7 +107,6 @@ pub const CLONE_NEWPID: c_int = 0x2000_0000;
 pub const CLONE_NEWNET: c_int = 0x4000_0000;
 pub const EUSERS: c_int = 87;
 pub const EPERM: c_int = 1;
-pub const EINVAL: c_int = 22;
 pub const ENOTDIR: c_int = 20;
 pub const EROFS: c_int = 30;
 
@@ -334,6 +335,110 @@ extern "C" {
         length: size_t,
         signature: *const u8,
     ) -> c_int;
+    pub fn slop_ecdsa_p256_sha256_verify(
+        public_key: *const u8,
+        message: *const c_void,
+        length: size_t,
+        signature: *const u8,
+    ) -> c_int;
+    pub fn slop_ecdsa_p384_sha384_verify(
+        public_key: *const u8,
+        message: *const c_void,
+        length: size_t,
+        signature: *const u8,
+    ) -> c_int;
+    pub fn slop_rsa_pkcs1_v15_verify(
+        modulus: *const u8,
+        modulus_length: size_t,
+        exponent: *const u8,
+        exponent_length: size_t,
+        hash: c_int,
+        message: *const c_void,
+        length: size_t,
+        signature: *const u8,
+        signature_length: size_t,
+    ) -> c_int;
+    pub fn slop_rsa_pss_verify(
+        modulus: *const u8,
+        modulus_length: size_t,
+        exponent: *const u8,
+        exponent_length: size_t,
+        hash: c_int,
+        message: *const c_void,
+        length: size_t,
+        signature: *const u8,
+        signature_length: size_t,
+    ) -> c_int;
+
+    // slopcrypto.h, for the TLS 1.3 protocol in sloptls (Stage 8 #13 part 4, D-117);
+    // slop_sha256_init/update/final are declared above with the SPAM ones.
+    pub fn slop_hmac_sha256(
+        key: *const c_void,
+        key_length: size_t,
+        data: *const c_void,
+        length: size_t,
+        out: *mut u8,
+    );
+    pub fn slop_hkdf_sha256_extract(
+        salt: *const c_void,
+        salt_length: size_t,
+        ikm: *const c_void,
+        ikm_length: size_t,
+        prk: *mut u8,
+    ) -> c_int;
+    pub fn slop_hkdf_sha256_expand(
+        prk: *const u8,
+        prk_length: size_t,
+        info: *const c_void,
+        info_length: size_t,
+        out: *mut u8,
+        out_length: size_t,
+    ) -> c_int;
+    pub fn slop_chacha20_poly1305_seal(
+        key: *const u8,
+        nonce: *const u8,
+        aad: *const c_void,
+        aad_length: size_t,
+        plaintext: *const c_void,
+        length: size_t,
+        ciphertext: *mut u8,
+        tag: *mut u8,
+    ) -> c_int;
+    pub fn slop_chacha20_poly1305_open(
+        key: *const u8,
+        nonce: *const u8,
+        aad: *const c_void,
+        aad_length: size_t,
+        ciphertext: *const c_void,
+        length: size_t,
+        tag: *const u8,
+        plaintext: *mut u8,
+    ) -> c_int;
+    pub fn slop_aes128_gcm_seal(
+        key: *const u8,
+        nonce: *const u8,
+        aad: *const c_void,
+        aad_length: size_t,
+        plaintext: *const c_void,
+        length: size_t,
+        ciphertext: *mut u8,
+        tag: *mut u8,
+    ) -> c_int;
+    pub fn slop_aes128_gcm_open(
+        key: *const u8,
+        nonce: *const u8,
+        aad: *const c_void,
+        aad_length: size_t,
+        ciphertext: *const c_void,
+        length: size_t,
+        tag: *const u8,
+        plaintext: *mut u8,
+    ) -> c_int;
+    pub fn slop_x25519(out: *mut u8, scalar: *const u8, point: *const u8) -> c_int;
+    pub fn slop_x25519_public_key(public_key: *mut u8, scalar: *const u8) -> c_int;
+    pub fn slop_p256_public_key(public_key: *mut u8, private_key: *const u8) -> c_int;
+    pub fn slop_p256_ecdh(shared: *mut u8, private_key: *const u8, peer_public_key: *const u8) -> c_int;
+    pub fn slop_constant_time_equal(left: *const c_void, right: *const c_void, length: size_t) -> c_int;
     pub fn slop_wipe(buffer: *mut c_void, length: size_t);
 
     // sched.h, sys/mount.h, unistd.h: namespaces and root changes (D-112)
@@ -382,6 +487,10 @@ extern "C" {
     // sys/reboot.h
     pub fn slop_reboot(cmd: c_uint) -> c_int;
 }
+
+const _: () = assert!(core::mem::size_of::<Sha256Ctx>() == 112);
+const _: () = assert!(core::mem::offset_of!(Sha256Ctx, bit_length) == 32);
+const _: () = assert!(core::mem::offset_of!(Sha256Ctx, used) == 104);
 
 /// The current value of `errno`.
 pub fn errno() -> c_int {

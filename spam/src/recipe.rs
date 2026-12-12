@@ -203,8 +203,8 @@ fn source(n: usize, value: &Value) -> Result<Source, Error> {
         (None, None) => return Err(Error::Source(n, "needs url or file")),
         (Some(u), None) => {
             let url = match Url::parse(u) {
+                Ok(url) if url.scheme() == "https" => return Err(Error::Https(n)),
                 Ok(url) => url,
-                Err(UrlError::HttpsUnsupported) => return Err(Error::Https(n)),
                 Err(UrlError::UnsupportedScheme) => return Err(Error::Source(n, "only http:// URLs are supported")),
                 Err(_) => return Err(Error::Source(n, "invalid URL")),
             };
