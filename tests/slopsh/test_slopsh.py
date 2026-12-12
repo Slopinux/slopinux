@@ -38,7 +38,7 @@ def visible(data):
 class Terminal:
     """Slopsh on a pseudo-terminal, as its controlling terminal (a session leader)."""
 
-    def __init__(self, test, env, cwd, columns=0):
+    def __init__(self, test, env, cwd, columns=0, shell=SHELL):
         self.test = test
         self.primary, secondary = os.openpty()
         if columns:
@@ -47,7 +47,7 @@ class Terminal:
         def controlling_terminal():
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
-        self.child = subprocess.Popen([SHELL], stdin=secondary, stdout=secondary,
+        self.child = subprocess.Popen([shell], stdin=secondary, stdout=secondary,
                                       stderr=secondary, env=env, cwd=cwd,
                                       start_new_session=True,
                                       preexec_fn=controlling_terminal)
@@ -130,8 +130,9 @@ class SlopshTests(unittest.TestCase):
             self.assertEqual(result.stderr, b"")
         return result
 
-    def editor_terminal(self, columns=0, **variables):
-        terminal = Terminal(self, dict(self.env, TERM="xterm", **variables), self.work, columns)
+    def editor_terminal(self, columns=0, shell=SHELL, **variables):
+        terminal = Terminal(self, dict(self.env, TERM="xterm", **variables), self.work, columns,
+                            shell)
         self.addCleanup(terminal.close)
         terminal.read_until(b"slopsh$ ")
         return terminal
@@ -270,8 +271,11 @@ echo $$ > "$w/hook-pid"
 { [ -t 0 ] || [ -t 1 ] || [ -t 2 ]; } && echo tty > "$w/hook-tty"
 read -r stat < /proc/$$/stat
 set -- $stat
-[ "$5" = $$ ] && echo own > "$w/hook-group"
+g=; [ "$5" = $$ ] && g=group; [ "$6" = $$ ] && [ "$7" = 0 ] && g="$g session"
+echo "$g" > "$w/hook-group"
 case $mode in
+tty) printf '\033]0;TTYWRITE\007TTYTEXT' 2>/dev/null >/dev/tty && echo wrote > "$w/hook-ttywrite"
+     printf 'install\n' ;;
 sleep) while :; do :; done ;;
 flood) while :; do printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n'; done ;;
 partial) printf 'install' ;;
@@ -282,11 +286,11 @@ remove) printf 'alpha\nalpine\nzeta\n' ;;
 esac
 """
 
-    def hook_terminal(self):
+    def hook_terminal(self, shell=SHELL, **variables):
         helper = self.work / "spam"
         helper.write_text(self.HOOK_HELPER % self.work)
         helper.chmod(0o755)
-        return self.editor_terminal()
+        return self.editor_terminal(shell=shell, **variables)
 
     def hook_arguments(self):
         path = self.work / "hook-args"
@@ -300,10 +304,10 @@ esac
         session = self.hook_terminal()
         self.assertIn(b"\r\n<install>\r\n", session.run(b"spam ins\t"))
         self.assertEqual(self.hook_arguments(), [b"ins"])
-        # The helper's standard streams are not the terminal and it has its own
-        # process group, so keys typed meanwhile signal only the shell.
+        # The helper's standard streams are not the terminal, and it leads its
+        # own session without a controlling terminal.
         self.assertFalse((self.work / "hook-tty").exists())
-        self.assertTrue((self.work / "hook-group").exists())
+        self.assertEqual((self.work / "hook-group").read_text(), "group session\n")
         # Earlier words, unescaped; candidates the prefix does not start are
         # dropped; ambiguous ones extend to their common prefix only.
         result = session.run(b"spam remove --root my\\ dir al\t")
@@ -334,6 +338,26 @@ esac
             result = session.run(b"spam " + mode + b" ins\t")
             self.assertEqual(self.hook_arguments(), [mode, b"ins"])
             self.assertIn(b"\r\n<" + mode + b">\r\n<install-me>\r\n", result)
+
+    def test_completion_hook_cannot_reach_the_terminal(self):
+        # The helper has no controlling terminal: opening /dev/tty fails, so a
+        # title escape and text written there never reach the screen.
+        session = self.hook_terminal()
+        result = session.run(b"spam tty \t")
+        self.assertEqual(self.hook_arguments(), [b"tty", b""])
+        self.assertNotIn(b"TTYWRITE", result)
+        self.assertNotIn(b"TTYTEXT", result)
+        self.assertFalse((self.work / "hook-ttywrite").exists())
+        self.assertIn(b"\r\n<tty>\r\n<install>\r\n", result)
+
+    def test_completion_hook_does_not_run_an_undetached_helper(self):
+        # If the helper cannot leave the shell's session it does not run; the
+        # usual file completion applies.
+        (self.work / "install-me").touch()
+        session = self.hook_terminal(shell=FAULT_SHELL, SLOPSH_TEST_SETSID_ERROR="1")
+        result = session.run(b"spam ins\t")
+        self.assertIsNone(self.hook_arguments())
+        self.assertIn(b"\r\n<install-me>\r\n", result)
 
     def test_completion_hook_is_bounded_in_time_and_size(self):
         session = self.hook_terminal()
