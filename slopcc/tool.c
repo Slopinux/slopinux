@@ -41,14 +41,19 @@ void tool_put_escaped(FILE *f, const char *s)
 void tool_verror(struct tool *t, const char *fmt, va_list ap)
 {
     char msg[1024];
+    int len;
 
     t->errors++;
     if (t->fatal)
         return;
-    (void)vsnprintf(msg, sizeof msg, fmt, ap);
+    len = vsnprintf(msg, sizeof msg, fmt, ap);
     if (t->diag != NULL) {
         (void)fprintf(t->diag, "%s: error: ", t->name);
         tool_put_escaped(t->diag, msg);
+        /* A longer message (a long file name) is cut, and says so. */
+        if (len >= (int)sizeof msg)
+            (void)fprintf(t->diag, "... [cut at %u of %d bytes]", (unsigned)sizeof msg - 1u,
+                          len);
         (void)putc('\n', t->diag);
     }
     if (t->errors >= TOOL_MAX_ERRORS) {
