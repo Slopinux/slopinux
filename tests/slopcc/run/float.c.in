@@ -71,7 +71,7 @@ static double sd[] = { 1.0 / 3.0, 0.1 + 0.2, 2.2250738585072014e-308, 4.9e-324,
 static long double sl[] = { 1.0L / 3.0L, 0.1L, 1.18973149535723176502e+4932L,
                             3.64519953188247460253e-4951L, (long double)18446744073709551615ULL };
 static int si[] = { (int)2.9, (int)-2.9, (unsigned char)255.5, (_Bool)0.5, (_Bool)-0.0,
-                    1.5 > 1.0, (int)(1e10 / 1e9) };
+                    1.5 > 1.0, (int)(1e10 / 1e9), (_Bool)-1e40, (_Bool)-0x1p300 };
 
 struct mixed {
     char c;
@@ -307,7 +307,7 @@ static void memory(void)
         p_d("sd", sd[k]);
     for (k = 0; k < 5; k++)
         p_ld("sl", sl[k]);
-    for (k = 0; k < 7; k++)
+    for (k = 0; k < 9; k++)
         p_i("si", si[k]);
 }
 
