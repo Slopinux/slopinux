@@ -5,6 +5,9 @@ Run on slopas and on slopas-ubsan (the UBSan trap build); both must give the sam
 result.
 
   tests/slopcc/as/encode.txt   instructions with their exact bytes
+  tests/slopcc/as/rows.txt     forms of every row of the instruction table with their bytes
+                               and property-note features (written by slopas_rows_gen.py
+                               from GNU as; checked here without it)
   tests/slopcc/as/obj/NAME.s   whole objects: NAME.dump is the expected dump
                                (tests/slopcc/as_elf.py dump(): sections with their
                                contents, symbols, relocations)
@@ -122,6 +125,82 @@ def encode_cases(binary, tag):
                 check(g[off:off + len(want)] == want, "GNU as: encode.txt:%d %s" % (n, insn),
                       "expected %s, GNU as %s" % (want.hex(" "), g[off:off + len(want)].hex(" ")))
                 off += len(want)
+
+
+def table_rows():
+    """The rows of slopcc/astab.c, as written."""
+    import re
+    with open(os.path.join(ROOT, "slopcc", "astab.c")) as f:
+        return re.findall(r'\{ "([^"]*)", "([^"]*)", "([^"]*)", "([^"]*)" \}', f.read())
+
+
+def features_of(path):
+    """The GNU_PROPERTY_X86_FEATURE_2_USED value of an object's .note.gnu.property."""
+    o = read_obj(path)
+    b = next((s.data for s in o.sections if s.name == ".note.gnu.property"), b"")
+    if not b:
+        return 0
+    namesz, descsz = int.from_bytes(b[0:4], "little"), int.from_bytes(b[4:8], "little")
+    off = 12 + ((namesz + 3) & ~3)
+    while off < 12 + ((namesz + 3) & ~3) + descsz:
+        t, sz = int.from_bytes(b[off:off + 4], "little"), int.from_bytes(b[off + 4:off + 8], "little")
+        if t == 0xc0010001:
+            return int.from_bytes(b[off + 8:off + 8 + sz], "little")
+        off += 8 + ((sz + 7) & ~7)
+    return 0
+
+
+def rows_cases(binary, tag):
+    """tests/slopcc/as/rows.txt (slopas_rows_gen.py): every row of the table has forms,
+    with their bytes; each x87 or xmm row sets its feature bit alone, and the other rows
+    together set none."""
+    import shlex
+    rows, cur = [], None
+    with open(os.path.join(CASES, "rows.txt")) as f:
+        for n, line in enumerate(f, 1):
+            if line.startswith("#= "):
+                head, feats = line[3:].rsplit("|", 1)
+                cur = (tuple(shlex.split(head)), feats.split(), [])
+                rows.append(cur)
+            elif line.strip() and not line.startswith("#"):
+                insn, hexbytes = (x.strip() for x in line.split("|"))
+                cur[2].append((n, insn, bytes.fromhex(hexbytes)))
+    table = table_rows()
+    check([r[0] for r in rows] == table, "%s: rows.txt has the rows of astab.c, in order" % tag,
+          "missing %s" % [r for r in table if r not in [x[0] for x in rows]][:5])
+    check(all(r[2] for r in rows), "%s: rows.txt has forms for every row" % tag)
+    lines = [x for r in rows for x in r[2]]
+    src = os.path.join(SCRATCH, "rows.s")
+    with open(src, "w") as f:
+        f.write("".join("\t%s\n" % insn for _, insn, _ in lines))
+    obj = os.path.join(SCRATCH, "rows-%s.o" % tag)
+    rc, _, err = run([binary, "-o", obj, src])
+    if not check(rc == 0 and err == "", "%s: rows.txt assembles" % tag, err):
+        return
+    got = text_of(obj)
+    off = 0
+    for n, insn, want in lines:
+        if not check(got[off:off + len(want)] == want, "%s: rows.txt:%d %s" % (tag, n, insn),
+                     "expected %s, got %s" % (want.hex(" "), got[off:off + len(want)].hex(" "))):
+            return
+        off += len(want)
+    check(off == len(got), "%s: rows.txt: %d bytes expected, %d written" % (tag, off, len(got)))
+    plain = [insn for r in rows if r[1] == ["x86"] for _, insn, _ in r[2]]
+    with open(src, "w") as f:
+        f.write("".join("\t%s\n" % insn for insn in plain))
+    rc, _, err = run([binary, "-o", obj, src])
+    check(rc == 0 and features_of(obj) == 1, "%s: rows.txt: the x86-only rows set no other "
+          "feature" % tag, "status %d, features %#x" % (rc, features_of(obj) if rc == 0 else -1))
+    for head, feats, forms in rows:
+        if feats == ["x86"]:
+            continue
+        want = 1 | (2 if "x87" in feats else 0) | (8 if "xmm" in feats else 0)
+        with open(src, "w") as f:
+            f.write("\t%s\n" % forms[0][1])
+        rc, _, err = run([binary, "-o", obj, src])
+        check(rc == 0 and features_of(obj) == want, "%s: rows.txt:%d %s sets features %#x" %
+              (tag, forms[0][0], forms[0][1], want),
+              "status %d, features %#x" % (rc, features_of(obj) if rc == 0 else -1))
 
 
 def obj_cases(binary, tag):
@@ -363,6 +442,7 @@ def main():
     for binary in BINARIES:
         tag = os.path.basename(binary)
         encode_cases(binary, tag)
+        rows_cases(binary, tag)
         obj_cases(binary, tag)
         err_cases(binary, tag)
         generated_cases(binary, tag)
