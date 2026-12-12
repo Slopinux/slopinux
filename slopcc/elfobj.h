@@ -15,8 +15,9 @@
 
 #include "tool.h"
 
-/* Symbols per object; more is refused (bounds the tables built from them). */
-#define EOBJ_MAX_SYMS 4000000u
+/* Symbols per object; more is refused (bounds the tables built from them). The build's
+   largest object has a few thousand. */
+#define EOBJ_MAX_SYMS 1000000u
 
 struct eobj_sec {
     const char *name;     /* from the section name table */
