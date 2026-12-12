@@ -434,6 +434,30 @@ never end up in a runtime image, and the ELF audit enforces that.
   22) or GCC is stricter than C17 (an integer constant expression with an out-of-range
   conversion in an operand that is not evaluated); those are counted by class in its
   output.
+- `make slopld-test`, `make slopld-diff`, `make sloparc-test`, `make slopld-fuzz` (all
+  part of `make check`; Stage 8 #14h, D-141, docs/slopcc/README.md §10) — the static
+  linker `slopld` and the archiver `sloparc`. `slopld-test` runs the hand-written cases
+  of `tests/slopcc/ld/*.cases` (objects from GNU `as` and `$(CC)`, C test data named
+  `NAME.c.in`) against exact expected results (diagnostics, or headers, symbols, values
+  and the whole map), checks every successful link with the ELF audit, the psABI
+  relocation model and a second link, runs the linked programs that only compute and
+  exit next to the same link made by GNU ld, and adds generated malformed objects and
+  archives (`tests/slopcc/elfwrite.py`), command-line, file and limit cases; all on
+  `slopld` and `slopld-ubsan`, which must agree byte for byte. `slopld-diff` links every
+  C program of the build (from `make -n -B` of every audit stamp, at least `MIN_LINKS`)
+  with GNU ld and with slopld: both audited, the same archive members, input sections and
+  symbols, every byte checked against the relocation model for each output's layout,
+  and harmless programs run from both binaries with the same output and status (under
+  Rosetta a GNU-linked binary with a `.bss`-only segment does not start and is reported
+  as not comparable). `sloparc-test` makes the build's archives again with sloparc and
+  requires the bytes of `ar rcsD`, reads hand-made archives back with `ar t`, `nm -s`,
+  GNU ld and slopld, checks determinism and every diagnostic, on `sloparc` and
+  `sloparc-ubsan`. `slopld-fuzz` runs `build/bin/slopld-fuzz` (UBSan traps, slopld's and
+  sloparc's code in-process): 12,000 generated, damaged, mutated-seed and garbage
+  objects and archives, no crash, trap or hang (`timeout 900`), success exactly without
+  errors, every accepted output a well-formed static executable, archives read back;
+  `tests/slopcc/ld_fuzz_check.py` checks 400 saved accepted links with the relocation
+  model, `readelf` and the ELF audit.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.

@@ -438,7 +438,7 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 | 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | planned |
 | 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | planned |
 | 13 | HTTPS: original TLS 1.3 client with certificate validation | planned |
-| 14 | An original Slopinux compiler, `slopcc`, so packages build from source on Slopinux (D-064, D-095, [docs/slopcc/README.md](slopcc/README.md)); sub-items 14a–14n below | in progress (14a: lexer and preprocessor; 14b: parser) |
+| 14 | An original Slopinux compiler, `slopcc`, so packages build from source on Slopinux (D-064, D-095, [docs/slopcc/README.md](slopcc/README.md)); sub-items 14a–14n below | in progress (14a: lexer and preprocessor; 14b: parser; 14c: semantic analysis; 14h: static linker and archiver) |
 
 Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
 
@@ -565,7 +565,7 @@ acceptance test in full. The scope comes from the owner's answers (D-095).
 | 14e | Floating point including `long double` | corpus with floating point; libc-test float/math/printf parts | planned |
 | 14f | Variadics, structs by value, rest of the ABI, `__int128`, builtins, `__asm__` subset | ABI matrix against GCC; each builtin and `__asm__` use in a run test | planned |
 | 14g | Assembler `slopas` (ELF64 objects), sloplibc's `.S` files as they are | same sections, symbols, relocations as GNU `as`; ≥ 10,000 inputs | planned |
-| 14h | Static linker `slopld` and the archiver `sloparc` | ELF audit passes; programs run; ≥ 10,000 inputs | planned |
+| 14h | Static linker `slopld` and the archiver `sloparc` | ELF audit passes; programs run; ≥ 10,000 inputs | in review (stacked on 14c) |
 | 14i | `libsloplibc.a` built by slopcc's tools | libc-test passes (host, QEMU) | planned |
 | 14j | Every other C component and the C test programs built by slopcc's tools | every component suite and the QEMU suites | planned |
 | 14k | Trap-on-undefined-behaviour instrumentation | a case per check; every UBSan suite with slopcc-built UBSan binaries | planned |

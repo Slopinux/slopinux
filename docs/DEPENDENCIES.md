@@ -32,10 +32,10 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | Name | Version | Purpose | Required | Verified |
 |---|---|---|---|---|
 | GCC | 16.2.1 20260810 | C compiler | yes | yes 2026-12-01 |
-| GNU ld | 2.47 (binutils) | Linker | yes | yes 2026-12-01 |
+| GNU ld | 2.47 (binutils) | Linker; the reference `slopld-diff` and `slopld-test` compare slopld with (D-141) | yes | yes 2026-12-01; as reference 2026-12-12 |
 | GNU make | 4.4.1 | Build orchestration | yes | yes 2026-12-01 |
 | Python 3 | 3.14.10 | Build/test scripts | yes | yes 2026-12-01 |
-| binutils (`ar`, `readelf`, `objdump`, `nm`) | 2.47 | Static archives and ELF audit | yes | yes 2026-12-01 |
+| binutils (`ar`, `as`, `readelf`, `objdump`, `nm`) | 2.47 | Static archives and ELF audit; slopld and sloparc tests (D-141): `as` assembles the `.s` inputs of `slopld-test`, `ar rcsD` is the byte reference of `sloparc-test` and `ar t`/`nm -s` read its archives back, `readelf` checks `slopld-fuzz` outputs | yes | yes 2026-12-01; tests 2026-12-12 |
 | git | 2.56.1 | Version control | yes | yes 2026-12-01 |
 | GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, `mknod`, `mkfifo`, `sha256sum`, …) | 9.12 | Test runner, initramfs and disk-image assembly | yes | yes 2026-12-01 |
 | GNU awk (`awk`) | 5.4.1 | QEMU serial-line checks and disk-test reports | yes | yes 2026-12-04 |

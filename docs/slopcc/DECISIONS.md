@@ -457,3 +457,125 @@ agent.*
   member offsets, bit-field positions and flattened initializers. Floating values of
   constant expressions are computed in 14e. `make check` gains `slopcc-sema-test`,
   `slopcc-sema`, `slopcc-sema-diff` and `slopcc-sema-fuzz`.
+
+## D-141 — slopld, the static linker, and sloparc, the archiver (Stage 8 #14h)
+
+*D-140 is 14d's (assigned by the managing agent); D-142 is the assembler's (14g).*
+
+- **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
+  owner's decisions of D-095: an original static linker and a separate archiver command
+  named `sloparc`, items 4, 13 and 23). Every choice below that the owners did not make
+  is listed under "the agent's choices, awaiting the owners".
+- **Problem:** sub-item 14h must link the project's C programs without GNU ld and make
+  its archives without GNU ar, so that 14i and 14j can build with slopcc's tools only.
+  The output must pass the ELF audit (ARCHITECTURE.md §4.1) and behave like the
+  GNU-linked binaries; the inputs (objects and archives) are untrusted.
+- **Options considered:** a general linker (linker scripts, the GNU options, dynamic
+  linking) against exactly what the build's links use, surveyed from the real link
+  commands, with everything else refused by name (chosen: AGENTS.md §8 "keep it simple",
+  and a feature nobody uses would be untested); C structs overlaid on the file bytes
+  against field-by-field little-endian access with every offset checked (chosen: no
+  misaligned or type-punned access, and every read can be bounds-checked first); a
+  fixed layout against a configurable one (chosen: fixed).
+- **Choice:** docs/slopcc/README.md §10 is the reference (survey, rules, layout,
+  relocations, map, limits, tests). In short: `slopld [-static] [--wrap=SYMBOL]...
+  [-Map=FILE] -o OUTPUT INPUT...` links ELF64 x86-64 `ET_REL` objects and archives
+  into a static `ET_EXEC` with three page-aligned LOAD segments (R: headers and
+  `.rodata`; RX: `.text`; RW: `.data` and `.bss`) and `PT_GNU_STACK` RW; the five
+  relocation types of the build with overflow checks; GNU ld's archive rule; the gABI's
+  symbol rules with weak and common symbols; a GNU-format link map for the audit.
+  `sloparc rcs ARCHIVE OBJECT...` writes the System V / GNU format with symbol index and
+  long-name table, deterministic. Both are plain C17 in `slopcc/` (they are commands of
+  the compiler component), share one capped arena and `slopcc/elf.h` (ELF definitions
+  written from the gABI and psABI; no system or kernel header).
+- **The agent's choices, awaiting the owners** (each implemented in its most
+  conservative reading; none blocks 14i):
+  1. **Two separate binaries** `slopld` and `sloparc` in `slopcc/`. Alternatives: one
+     multi-call binary (like slopbox) installed under several names; top-level
+     directories `slopld/` and `sloparc/`.
+  2. **Layout:** base address 0x400000 (GNU ld's for x86-64), three LOAD segments R
+     (headers and `.rodata`), RX (`.text`), RW (`.data`, `.bss`), each starting on a page
+     of its own in memory and in the file, so no page has two sets of permissions.
+     Alternatives: GNU ld's default (`-z separate-code`: R headers, RX `.text`, R
+     `.rodata`, RW), four segments; segments that share file pages (smaller files, as
+     GNU ld does for RW); one RX segment for headers, code and constants (rejected:
+     constants executable).
+  3. **A `.bss`-only RW segment** has file size 0 and `p_offset` = address − 0x400000,
+     which can lie past the end of the file (a segment with `p_filesz` 0 has no file
+     bytes to load; `slopld-test`'s `bss-only` case runs such a program).
+     Alternatives: pad the file up to that offset (larger files); place the segment
+     at the next page after the file's end with a matching address. GNU ld puts such a
+     segment at an address that is not page-aligned; Rosetta refuses to run those
+     binaries (`slophello`), slopld's run there.
+  4. **Mergeable sections are copied, not merged** (`.rodata.str1.*`, `.rodata.cst*`).
+     Alternative: merge identical strings and constants as GNU ld does (smaller
+     output, more code, and the relocation model must follow the merge).
+  5. **Nothing is garbage-collected** (the build does not use `--gc-sections`).
+  6. **`.comment` and `.note.gnu.property` are dropped**, listed in the map; no build ID,
+     no `PT_GNU_PROPERTY`. Alternatives: keep a merged `.comment` and the property note
+     as GNU ld does.
+  7. **Debug sections are refused** (the build compiles without `-g`). Alternatives:
+     drop them; copy them unallocated.
+  8. **Stack:** `PT_GNU_STACK` is always RW; an object whose `.note.GNU-stack` asks for an
+     executable stack is refused, one without the note is accepted. Alternatives: refuse
+     a missing note too; follow GNU ld (a missing note may mean an executable stack).
+  9. **An undefined weak reference is an error**, like a strong one (the ELF audit
+     allows no undefined symbol). Alternative: resolve it to 0, as the gABI allows for
+     executables.
+  10. **Archive rule:** GNU ld's without `--start-group`: a member is linked when its
+      archive's index defines a symbol that is undefined and strongly referenced at that
+      moment; the index is scanned until a pass links nothing; earlier archives are not
+      scanned again; weak references and common symbols pull nothing. Alternatives:
+      rescan every archive until nothing changes (`--start-group` semantics, or lld's
+      order-independent rule), which could link members GNU ld would not.
+  11. **An archive without a symbol index is refused.** Alternative: read every
+      member's symbol table instead.
+  12. **Options:** exactly `-static` (accepted, no effect), `-Map=FILE`/`-Map FILE`,
+      `--wrap=SYMBOL`/`--wrap SYMBOL` and `-o OUTPUT`, which is required; any other
+      option is a usage error. Alternatives: GNU ld's default output `a.out`; `-e` and
+      other GNU options.
+  13. **Entry point:** `_start`, which must be defined in a `.text` input section.
+      Alternative: GNU ld's fallback (a warning and the start of `.text`).
+  14. **No linker-defined symbols** (`__bss_start`, `_edata`, `_end`, `__ehdr_start`,
+      `_GLOBAL_OFFSET_TABLE_`): no source uses them. Alternative: define GNU ld's set.
+  15. **Visibility:** a hidden or internal reference or definition makes the global
+      local in the output; protected is kept and resolved like default.
+  16. **Output symbol table:** file symbols and local function, object and untyped
+      symbols of each object, the hidden globals made local, then the globals; no
+      section symbols. Alternatives: no symbol table (as `-s`); GNU ld's (with section
+      symbols and its own symbols).
+  17. **Section whitelist with exact flags:** `.text*` alloc+exec, `.rodata*` alloc
+      (+merge, +strings), `.data*` alloc+write, `.bss*` NOBITS alloc+write; anything
+      else refused by name. Alternative: place sections by flags, as GNU ld's default
+      script does by name patterns.
+  18. **Limits:** 4096 input files, 256 `--wrap` options, 65,536 objects, 1,000,000
+      symbols per object, section alignment 65,536, 64 MiB per input file, addresses
+      below 2 GiB, a 256 MiB arena, 20 errors (README §10 says why each is enough).
+      Alternatives: larger limits; no limits but the arena.
+  19. **Relocation arithmetic modulo 2^64**, as GNU ld and lld compute it: a 32-bit
+      field takes the 64-bit result read as unsigned (`R_X86_64_32`) or signed (the
+      others). Alternative: exact (wider than 64-bit) arithmetic, which refuses for
+      example `R_X86_64_32S` of an absolute symbol 0xffffffff80000000 with addend 0
+      that GNU ld accepts (slopld's first version did this).
+  20. **Diagnostics escape control bytes** (`\xNN`); the link map writes names as they
+      are (as GNU ld does). Alternatives: escape in the map too; refuse names with
+      control bytes.
+  21. **Files:** the output and the map are written only after a link without errors;
+      an existing output is unlinked first (so a symlink is replaced, not followed); the
+      output is created with mode 0777 less the umask; if the map cannot be written the
+      output is removed. Alternative: GNU ld's (it also unlinks first).
+  22. **`sloparc` does only `rcs` on a new archive:** an existing archive is an error
+      (the Makefile removes it first); no other operation or modifier; every input must
+      be an ELF64 x86-64 relocatable object with a distinct last path component; dates,
+      uid and gid 0 and mode 644 (GNU ar's `D` mode). Alternatives: replace members of
+      an existing archive as `ar r` does; accept any file as a member; real dates and
+      owners (as `ar U`).
+- **Why:** the survey bounds the work to what the build needs and makes every refusal a
+  deliberate one; each layout and rule choice is the simplest one the ELF audit, the
+  kernel's loader and the differential test against GNU ld accept; the arena and the
+  checked readers bound memory and keep hostile input from reaching undefined
+  behaviour, which the UBSan fuzz run checks.
+- **Consequences:** `make check` gains `slopld-test`, `slopld-diff`, `sloparc-test` and
+  `slopld-fuzz`. The build still links with GNU ld and archives with GNU ar; 14i
+  switches to slopld and sloparc. The assembler (14g, D-142) must produce objects within
+  the survey (README §7 lists what slopld accepts) and can share `slopcc/elf.h`.
