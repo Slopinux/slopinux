@@ -463,15 +463,31 @@ fn read_in(dir: &Fd, path: &str, leaf: &str, source: Source) -> core::result::Re
 }
 
 /// Open the directory of a configuration file without creating anything.
-/// `Ok(None)`: a component is missing.
+/// `Ok(None)`: a component is missing, or a directory on the path is one spam
+/// does not trust (a symbolic link, writable by group or others) and nothing at
+/// all exists where the configuration directory would be (D-132 question 8):
+/// then there is no file to trust or refuse. Anything there (a directory, a
+/// file, a link), and any other answer than "no such file", keeps the refusal.
 fn open_dir(dir: &str, path: &str, source: Source) -> core::result::Result<Option<Fd>, String> {
     let fd = match fs::absolute(dir, false) {
         Ok(fd) => fd,
         Err(Error::Io(ffi::ENOENT)) => return Ok(None),
+        Err(e @ Error::Invalid(m)) if m == fs::SYMLINK_COMPONENT || m == "unsafe state path ancestor" => {
+            return if absent(dir) { Ok(None) } else { Err(failed(path, &e)) };
+        }
         Err(e) => return Err(failed(path, &e)),
     };
     check_dir(&fd, path, source)?;
     Ok(Some(fd))
+}
+
+/// Whether nothing exists at the absolute path `dir`. The lookup goes through
+/// the ancestors `fs::absolute` refused (it follows their links; the last
+/// component is not followed), and only `ENOENT` counts: nothing is read
+/// through them, and the only answer taken from them is "nothing configured".
+fn absent(dir: &str) -> bool {
+    let Ok(root) = fs::absolute("/", false) else { return false };
+    matches!(fs::lstat(&root, dir), Err(Error::Io(ffi::ENOENT)))
 }
 
 /// Read one configuration file.
