@@ -8,7 +8,8 @@
  *
  * The input is one file of GNU `as` AT&T syntax, already preprocessed; standard input
  * is not read. Exit status: 0 success, 1 errors in the input or in reading or writing
- * (diagnostics on standard error, no output file left behind), 2 usage errors.
+ * (diagnostics on standard error; the output file is not touched unless writing
+ * starts, see write_output), 2 usage errors.
  */
 
 #include <errno.h>
@@ -109,26 +110,74 @@ static char *read_input(struct as *as, const char *path, size_t *len)
     return data;
 }
 
+/* -o naming the input file (by name, hard link or symbolic link): refused before
+ * anything is written. */
+static int same_file(const char *input, const char *output)
+{
+    struct stat in, out;
+
+    if (stat(input, &in) != 0 || stat(output, &out) != 0)
+        return 0;
+    if (in.st_dev != out.st_dev || in.st_ino != out.st_ino)
+        return 0;
+    (void)fprintf(stderr, "slopas: cannot write %s: it is the input %s\n", output, input);
+    return 1;
+}
+
+/*
+ * Writes the object (README §11). A new file is created with mode 0666 less the umask;
+ * an existing one is written only if it is a regular file, and keeps its mode. When
+ * writing fails, the file is removed only if this run created it: slopas never removes
+ * a file it did not create.
+ */
 static int write_output(const char *path, const unsigned char *data, size_t len)
 {
-    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOCTTY, 0644);
+    int created = 1, fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOCTTY, 0666);
+    struct stat st;
+    const char *what = NULL;
 
+    if (fd < 0 && errno == EEXIST) {
+        created = 0;
+        /* a FIFO or device is refused before it is opened (a directory fails to open) */
+        if (stat(path, &st) == 0 && !S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) {
+            (void)fprintf(stderr, "slopas: cannot write %s: not a regular file\n", path);
+            return -1;
+        }
+        fd = open(path, O_WRONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
+        if (fd >= 0 && fstat(fd, &st) != 0) {
+            what = strerror(errno);
+        } else if (fd >= 0 && !S_ISREG(st.st_mode)) {
+            what = "not a regular file";
+        } else if (fd >= 0 && ftruncate(fd, 0) != 0) {
+            what = strerror(errno);
+        }
+        if (what != NULL) {
+            (void)fprintf(stderr, "slopas: cannot write %s: %s\n", path, what);
+            (void)close(fd);
+            return -1;
+        }
+    }
     if (fd < 0) {
-        (void)fprintf(stderr, "slopas: cannot create %s: %s\n", path, strerror(errno));
+        (void)fprintf(stderr, "slopas: cannot %s %s: %s\n", created ? "create" : "write", path,
+                      strerror(errno));
         return -1;
     }
-    if (write_all(fd, data, len) < 0) {
-        (void)fprintf(stderr, "slopas: cannot write %s: %s\n", path, strerror(errno));
-        (void)close(fd);
-        (void)unlink(path);
-        return -1;
+    if (write_all(fd, data, len) < 0)
+        what = strerror(errno);
+    if (close(fd) != 0 && what == NULL)
+        what = strerror(errno);
+    if (what == NULL)
+        return 0;
+    if (!created) {
+        (void)fprintf(stderr, "slopas: cannot write %s: %s (the partly written file is left)\n",
+                      path, what);
+    } else {
+        (void)fprintf(stderr, "slopas: cannot write %s: %s\n", path, what);
+        if (unlink(path) != 0)
+            (void)fprintf(stderr, "slopas: cannot remove the partly written %s: %s\n", path,
+                          strerror(errno));
     }
-    if (close(fd) != 0) {
-        (void)fprintf(stderr, "slopas: cannot write %s: %s\n", path, strerror(errno));
-        (void)unlink(path);
-        return -1;
-    }
-    return 0;
+    return -1;
 }
 
 int main(int argc, char **argv)
@@ -170,6 +219,8 @@ int main(int argc, char **argv)
     if (output == NULL)
         return usage("no output file (-o)", NULL);
 
+    if (same_file(input, output))
+        return 1;
     as_init(&as);
     text = read_input(&as, input, &len);
     if (text != NULL && as_assemble(&as, input, text, len) == 0 && !as.errors &&
