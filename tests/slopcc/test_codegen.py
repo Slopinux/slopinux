@@ -9,7 +9,8 @@ On both builds (slopcc and slopcc-ubsan):
   tests/slopcc/codegen/refused.cases
       `### NAME`, a program, `>>>`, and the exact diagnostics: what 14d does not do
       yet (README §10 "The border") gives `FILE:LINE: error: not supported
-      yet: ...` with status 1, with -S and with --dump-ir, and leaves no output file;
+      yet: ...` with status 1, with -S and with --dump-ir; an existing output file is
+      left as it was and none is created;
 
 and generated cases: the driver (-S writes BASE.s in the current directory, -o, -c
 refused, -S with --dump-ir, the output file equal to the input, an output that cannot
@@ -114,8 +115,12 @@ def refused(binary, d, cases):
         rc, out, err = run([binary, "-S", "-o", asm, path])
         check(rc == 1 and out == "" and err == want and want != "", tag,
               "status %d\n--- stdout:\n%s--- stderr:\n%s--- expected:\n%s" % (rc, out, err, want))
-        check(not os.path.exists(asm) or read(asm) == "old contents\n",
-              tag + ": no output left (an error before code generation leaves the file alone)")
+        check(os.path.exists(os.path.join(ROOT, asm)) and read(asm) == "old contents\n",
+              tag + ": a refusal leaves an existing output file as it was")
+        fresh = os.path.join(d, name + ".new.s")
+        rc, out, err = run([binary, "-S", "-o", fresh, path])
+        check(rc == 1 and not os.path.lexists(os.path.join(ROOT, fresh)),
+              tag + ": a refusal creates no output file")
         rc, out, err = run([binary, "--dump-ir", path])
         check(rc == 1 and out == "" and err == want, tag + " (--dump-ir)",
               "status %d\n--- stdout:\n%s--- stderr:\n%s" % (rc, out[:500], err))
@@ -196,6 +201,24 @@ def generated(binary, d):
     check(re.search(r"^b:\n\t\.size\tb, 1\n\t\.byte\t1\n", btext, re.M) is not None and
           re.search(r"^c:\n\t\.size\tc, 1\n\t\.byte\t1\n", btext, re.M) is not None,
           "%s address constants converted to _Bool are 1" % b, btext[:600])
+
+    # a refusal does not touch the output even through a symbolic link, and a
+    # successful compilation writes the link's target
+    tgt = os.path.join(d, "target.s")
+    lnk = os.path.join(d, "link.s")
+    bad = os.path.join(d, "refused.c")
+    write(tgt, "precious\n")
+    write(bad, "double g(double x) { return x; }\n")
+    if os.path.lexists(os.path.join(ROOT, lnk)):
+        os.unlink(os.path.join(ROOT, lnk))
+    os.symlink("target.s", os.path.join(ROOT, lnk))
+    expect("refused with -o a symbolic link", ["-S", "-o", lnk, bad], 1,
+           err_contains="not supported yet")
+    check(os.path.islink(os.path.join(ROOT, lnk)) and read(tgt) == "precious\n",
+          "%s a refusal leaves a symbolic link and its target alone" % b)
+    expect("-S -o a symbolic link", ["-S", "-o", lnk, src], 0, err="", out="")
+    check(os.path.islink(os.path.join(ROOT, lnk)) and read(tgt) == text,
+          "%s -S -o a symbolic link writes its target" % b)
 
     # a frame larger than the limit (IR_MAX_FRAME, 2^30 bytes) is an error at the function
     big = os.path.join(d, "bigframe.c")
