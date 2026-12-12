@@ -15,6 +15,11 @@ import shutil
 from runpy import run_path
 
 
+def same(what, got, want):
+    """Fail with the value actually seen."""
+    assert got == want, f"{what}: got {got!r}, want {want!r}"
+
+
 def test(c):
     run, value, package = c["run"], c["value"], c["package"]
     key, state, profile = c["key"], c["state"], c["profile"]
@@ -47,90 +52,97 @@ def test(c):
     # The archive has no files and no payload: 32 + index + 0 + 64 bytes.
     raw = kit.read_bytes()
     index_length = int.from_bytes(raw[16:24], "little")
-    assert int.from_bytes(raw[24:32], "little") == 0 and len(raw) == 32 + index_length + 64
-    assert json.loads(raw[32:32 + index_length])["files"] == []
+    same("payload length", int.from_bytes(raw[24:32], "little"), 0)
+    same("archive length", len(raw), 32 + index_length + 64)
+    same("index files", json.loads(raw[32:32 + index_length])["files"], [])
 
     # Install: the metapackage is explicit, what it depends on is a dependency.
     plan = value("install", kit, "--with", tool, "--with", lib, "--key", key, "--dry-run")
     assert {p["name"] for p in plan["plan"]} == {"kit", "metatool", "metalib"}, plan
-    assert not (profile / "current").exists()
-    assert install(kit, tool, lib)["changed"]
-    assert reasons() == {"kit": "explicit", "metatool": "dependency", "metalib": "dependency"}
-    assert tree() == ["bin", "bin/metatool", "lib", "lib/metalib"], tree()
+    same("current after a dry run", (profile / "current").exists(), False)
+    same("install changed", install(kit, tool, lib)["changed"], True)
+    same("reasons", reasons(), {"kit": "explicit", "metatool": "dependency", "metalib": "dependency"})
+    same("tree", tree(), ["bin", "bin/metatool", "lib", "lib/metalib"])
     info = value("info", "kit")
     assert info["reason"] == "explicit" and info["version"] == "1.0.0", info
-    assert value("files", "kit") == [], value("files", "kit")
-    assert value("verify", "kit")["ok"]
-    assert value("owns", "bin/metatool") == ["metatool"]
-    assert value("deps", "kit") == ["metalib@1.0.0", "metatool@1.0.0"]
-    assert value("rdeps", "metatool") == ["kit@1.0.0"]
+    same("files kit", value("files", "kit"), [])
+    same("verify kit", value("verify", "kit")["ok"], True)
+    same("owns", value("owns", "bin/metatool"), ["metatool"])
+    same("deps", value("deps", "kit"), ["metalib@1.0.0", "metatool@1.0.0"])
+    same("rdeps", value("rdeps", "metatool"), ["kit@1.0.0"])
     graph = value("graph", "kit")
     assert {(e["from"], e["to"]) for e in graph["edges"]} == {
         ("kit@1.0.0", "metalib@1.0.0"), ("kit@1.0.0", "metatool@1.0.0")}, graph
-    assert value("check")["ok"]
+    same("check", value("check")["ok"], True)
     # The dependencies cannot be removed while the metapackage needs them.
     refused = run("remove", "metatool", status=1)
     assert json.loads(refused.stderr)["error"]["code"] == "dependency", refused.stderr
     # Installing it again changes nothing.
-    assert not install(kit)["changed"]
+    same("reinstall changed", install(kit)["changed"], False)
 
     # Remove: the dependencies stay until autoremove (D-089 rules).
     value("remove", "kit")
-    assert reasons() == {"metatool": "dependency", "metalib": "dependency"}
-    assert tree() == ["bin", "bin/metatool", "lib", "lib/metalib"], tree()
+    same("reasons after remove", reasons(), {"metatool": "dependency", "metalib": "dependency"})
+    same("tree after remove", tree(), ["bin", "bin/metatool", "lib", "lib/metalib"])
     preview = value("autoremove", "--dry-run")
     assert sorted(p["name"] for p in preview["plan"]) == ["metalib", "metatool"], preview
     value("autoremove")
-    assert reasons() == {} and tree() == []
+    same("reasons after autoremove", reasons(), {})
+    same("tree after autoremove", tree(), [])
 
     # A dependency the user installed explicitly first stays explicit, and a
     # protected one is kept by autoremove.
     install(tool)
     install(kit, lib)
-    assert reasons() == {"kit": "explicit", "metatool": "explicit", "metalib": "dependency"}
+    same("reasons", reasons(), {"kit": "explicit", "metatool": "explicit", "metalib": "dependency"})
     value("protect", "metalib")
     value("remove", "kit")
-    assert not value("autoremove")["changed"]
-    assert reasons() == {"metatool": "explicit", "metalib": "dependency"}
+    same("autoremove of a protected one", value("autoremove")["changed"], False)
+    same("reasons", reasons(), {"metatool": "explicit", "metalib": "dependency"})
     value("unprotect", "metalib")
     value("autoremove")
-    assert reasons() == {"metatool": "explicit"}
+    same("reasons", reasons(), {"metatool": "explicit"})
     value("remove", "metatool")
 
     # A metapackage of metapackages; marking it a dependency makes the whole
     # set removable by autoremove.
     outer = meta("bigkit", dependency="kit")
     install(outer, kit, tool, lib)
-    assert reasons() == {"bigkit": "explicit", "kit": "dependency", "metatool": "dependency",
-                         "metalib": "dependency"}
+    same("reasons", reasons(), {"bigkit": "explicit", "kit": "dependency", "metatool": "dependency",
+                                "metalib": "dependency"})
     value("mark-dependency", "bigkit")
     value("autoremove")
-    assert reasons() == {} and tree() == []
+    same("reasons", reasons(), {})
+    same("tree", tree(), [])
 
     # A metapackage without dependencies installs and removes like any package.
     empty = meta("nothing")
-    assert install(empty)["changed"] and reasons() == {"nothing": "explicit"}
-    assert value("verify", "nothing")["ok"] and value("files", "nothing") == []
-    assert tree() == []
+    same("install changed", install(empty)["changed"], True)
+    same("reasons", reasons(), {"nothing": "explicit"})
+    same("verify nothing", value("verify", "nothing")["ok"], True)
+    same("files nothing", value("files", "nothing"), [])
+    same("tree", tree(), [])
     value("remove", "nothing")
-    assert reasons() == {}
+    same("reasons", reasons(), {})
 
     # Versions: two versions of a metapackage with different dependencies.
     kit2 = meta("kit", "2.0.0", dependency="metatool")
     install(kit, tool, lib)
     install(kit2)
-    assert sorted(r["version"] for r in value("list", "kit")) == ["1.0.0", "2.0.0"], value("list", "kit")
-    assert {"kit@1.0.0", "kit@2.0.0"} <= {a["alias"] for a in value("versions", "kit")["aliases"]}
-    assert value("current", "kit")["version"] == "2.0.0"
+    same("versions", sorted(r["version"] for r in value("list", "kit")), ["1.0.0", "2.0.0"])
+    aliases = {a["alias"] for a in value("versions", "kit")["aliases"]}
+    assert {"kit@1.0.0", "kit@2.0.0"} <= aliases, f"aliases: got {aliases!r}"
+    same("current", value("current", "kit")["version"], "2.0.0")
     value("use", "kit@1.0.0")
-    assert value("current", "kit")["version"] == "1.0.0"
-    assert (profile / "current/aliases/kit@2.0.0").is_dir()
+    same("current after use", value("current", "kit")["version"], "1.0.0")
+    same("alias tree kit@2.0.0", (profile / "current/aliases/kit@2.0.0").is_dir(), True)
     value("remove", "kit@1.0.0")
     value("autoremove")
-    assert reasons() == {"kit": "explicit", "metatool": "dependency"}, reasons()
+    same("reasons", reasons(), {"kit": "explicit", "metatool": "dependency"})
     value("remove", "kit")
     value("autoremove")
-    assert reasons() == {} and value("check")["ok"]
+    same("reasons", reasons(), {})
+    same("check", value("check")["ok"], True)
 
     # The user scope links the dependencies' programs into ~/.local/bin; the
     # metapackage has none. Only these packages are removed again (the HOME
@@ -141,13 +153,14 @@ def test(c):
         return json.loads(c["invoke"]([*args, "--json", "--user"], add_root=False).stdout)
 
     links_before = sorted(home_bin.iterdir()) if home_bin.exists() else []
-    assert user("install", kit, "--with", tool, "--with", lib, "--key", key)["changed"]
-    assert (home_bin / "metatool").is_symlink() and not (home_bin / "kit").exists()
-    assert user("check")["ok"]
+    same("user install changed", user("install", kit, "--with", tool, "--with", lib, "--key", key)["changed"], True)
+    same("~/.local/bin/metatool is a link", (home_bin / "metatool").is_symlink(), True)
+    same("~/.local/bin/kit exists", (home_bin / "kit").exists(), False)
+    same("user check", user("check")["ok"], True)
     user("remove", "kit")
     user("remove", "metatool")
     user("remove", "metalib")
-    assert (sorted(home_bin.iterdir()) if home_bin.exists() else []) == links_before
+    same("~/.local/bin", sorted(home_bin.iterdir()) if home_bin.exists() else [], links_before)
 
     # A repository built with the real publisher commands serves a metapackage;
     # install NAME takes it and its dependencies from there (D-114, D-116).
@@ -156,17 +169,20 @@ def test(c):
     directory = p.base / "meta-repo"
     digest = p.create(directory, name="meta")
     out = p.publish(directory, digest, [kit, tool, lib])
-    assert out["committed"] and sorted(a["name"] for a in out["added"]) == ["kit", "metalib", "metatool"], out
+    same("committed", out["committed"], True)
+    same("published", sorted(a["name"] for a in out["added"]), ["kit", "metalib", "metatool"])
     client = p.client("meta")
-    assert p.cval(client, "repo", "add", "meta", directory, "--root-sha256", digest)["repository"]["packages"] == 3
-    found = p.cval(client, "info", "kit")
-    assert found["name"] == "kit", found
-    assert p.cval(client, "install", "kit")["changed"]
+    added = p.cval(client, "repo", "add", "meta", directory, "--root-sha256", digest)
+    same("repository packages", added["repository"]["packages"], 3)
+    same("info name", p.cval(client, "info", "kit")["name"], "kit")
+    same("install by name changed", p.cval(client, "install", "kit")["changed"], True)
     listed = {r["name"]: r["reason"] for r in p.cval(client, "list")}
-    assert listed == {"kit": "explicit", "metatool": "dependency", "metalib": "dependency"}, listed
+    same("client reasons", listed, {"kit": "explicit", "metatool": "dependency", "metalib": "dependency"})
     top = client / "profiles/default/current/tree"
-    assert sorted(str(f.relative_to(top)) for f in top.rglob("*")) == ["bin", "bin/metatool", "lib", "lib/metalib"]
+    same("client tree", sorted(str(f.relative_to(top)) for f in top.rglob("*")),
+         ["bin", "bin/metatool", "lib", "lib/metalib"])
     p.cval(client, "remove", "kit")
     p.cval(client, "autoremove")
-    assert p.cval(client, "list") == [] and p.cval(client, "check")["ok"]
+    same("client list", p.cval(client, "list"), [])
+    same("client check", p.cval(client, "check")["ok"], True)
     c["matrix"].append("metapackages: install, remove, autoremove, versions and a published repository")

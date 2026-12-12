@@ -26,18 +26,23 @@ def test(c):
         assert result.stderr == b"", result.stderr
         return result.stdout.decode().split("\n")[:-1] if result.stdout else []
 
+    def expect(words, want, root=state):
+        """`spam completion --root ROOT WORDS...` prints exactly `want`."""
+        got = complete(*words, root=root)
+        assert got == want, f"spam completion {' '.join(map(str, words))!r}: got {got!r}, want {want!r}"
+
     spam("install", package("alpha"), "--key", key, "--root", state)
     spam("install", package("alpine"), "--key", key, "--root", state)
     spam("install", package("beta"), "--key", key, "--root", state)
     spam("profile", "create", "work", "--root", state)
-    assert complete("remove", "") == ["alpha", "alpine", "beta"]
-    assert complete("info", "alp") == ["alpha", "alpine"]
-    assert complete("remove", "alpha", "") == []
-    assert complete("in") == ["info", "install"]
-    assert complete("--profile", "") == ["default", "work"]
-    assert complete("--profile", "work", "remove", "") == []
-    assert complete("profile", "remove", "w") == ["work"]
-    assert complete("install", "--with-") == ["--with-optional"]
+    expect(("remove", ""), ["alpha", "alpine", "beta"])
+    expect(("info", "alp"), ["alpha", "alpine"])
+    expect(("remove", "alpha", ""), [])
+    expect(("in",), ["info", "install"])
+    expect(("--profile", ""), ["default", "work"])
+    expect(("--profile", "work", "remove", ""), [])
+    expect(("profile", "remove", "w"), ["work"])
+    expect(("install", "--with-"), ["--with-optional"])
 
     # The state is neither changed nor locked: with the lock held elsewhere
     # (spam itself then reports busy) completion still answers.
@@ -46,16 +51,16 @@ def test(c):
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         busy = spam("list", "--json", "--root", state, status=1)
         assert json.loads(busy.stderr)["error"]["code"] == "busy", busy.stderr
-        assert complete("remove", "") == ["alpha", "alpine", "beta"]
-        assert complete("--profile", "") == ["default", "work"]
-    assert metadata(state) == before
+        expect(("remove", ""), ["alpha", "alpine", "beta"])
+        expect(("--profile", ""), ["default", "work"])
+    assert metadata(state) == before, "spam completion changed the state"
 
     # A missing state is not created.
     missing = c["scratch"] / "completion-missing"
-    assert complete("remove", "", root=missing) == []
-    assert complete("--profile", "", root=missing) == ["default"]
-    assert complete("repo", "remove", "", root=missing) == []
-    assert not missing.exists()
+    expect(("remove", ""), [], root=missing)
+    expect(("--profile", ""), ["default"], root=missing)
+    expect(("repo", "remove", ""), [], root=missing)
+    assert not missing.exists(), f"spam completion created {missing}"
 
     # An unsafe state root gives no names (and no message on the terminal). Its
     # mode is put back as spam made it: 0700 for an ordinary user, 0755 for root
@@ -63,19 +68,19 @@ def test(c):
     mode = state.stat().st_mode & 0o7777
     state.chmod(0o777)
     try:
-        assert complete("remove", "") == []
+        expect(("remove", ""), [])
     finally:
         state.chmod(mode)
-    assert complete("remove", "") == ["alpha", "alpine", "beta"]
+    expect(("remove", ""), ["alpha", "alpine", "beta"])
 
     # Repository names come from the scope's repository list.
     pub = run_path(str(c["root"] / "scripts/tests/spam-publish-test.py"))["Pub"](c)
     directory = pub.base / "completion-repo"
     digest = pub.create(directory, name="extras")
     spam("repo", "add", "extras", directory, "--root-sha256", digest, "--json", "--root", state)
-    assert complete("repo", "remove", "") == ["extras"]
-    assert complete("update", "ex") == ["extras"]
-    assert complete("repo", "set-mirrors", "x") == []
+    expect(("repo", "remove", ""), ["extras"])
+    expect(("update", "ex"), ["extras"])
+    expect(("repo", "set-mirrors", "x"), [])
 
     # A missing word is a usage error; no state is involved.
     result = subprocess.run([c["cli"], "completion"], capture_output=True, timeout=30, cwd=c["scratch"])
