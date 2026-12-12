@@ -301,6 +301,12 @@ fn user(c: &mut Checks, digest: &str) -> Result<()> {
     );
     c.check(exited(&spawn(g, "/home/guest/.local/bin/hello", &[], &GUEST_ENV, None), 0), "user: the switched default runs");
     spam(c, g, &["check"], 0, "user: check");
+    spam(c, g, &["cache", "clean", "--yes"], 0, "user: cache clean");
+    c.check(
+        fs::absolute(&format!("{}/cache", state), false).and_then(|d| d.children()).is_ok_and(|f| f.is_empty()),
+        "user: the cache is empty",
+    );
+    spam(c, g, &["check"], 0, "user: check after cache clean");
     spam(c, g, &["remove", "hello@2.0.0"], 0, "user: remove 2.0.0");
     spam(c, g, &["remove", "hello"], 0, "user: remove 1.0.0");
     spam(c, g, &["autoremove"], 0, "user: autoremove removes the dependency");
@@ -347,9 +353,21 @@ fn system(c: &mut Checks, digest: &str) -> Result<()> {
     spam(c, g, &["--system", "repo", "remove", NAME], 1, "system: the user cannot remove");
     spam(c, g, &["--system", "repo", "update"], 1, "system: the user cannot update");
     spam(c, g, &["--system", "install", "hello@2"], 1, "system: the user cannot install");
+    spam(c, g, &["--system", "cache", "clean", "--yes"], 1, "system: the user cannot clean the cache");
     c.check(snapshot_var()? == before, "system: the user's commands changed nothing in /var/lib/spam");
     spam(c, None, &["update"], 0, "system: root updates");
     spam(c, None, &["check"], 0, "system: check");
+    // Stage 8 #12 part 7 (D-138): cache clean removes the downloaded archives only.
+    spam(c, None, &["cache", "clean"], 1, "system: cache clean without --yes is refused");
+    spam(c, None, &["cache", "clean", "--dry-run", "--yes"], 0, "system: cache clean dry run");
+    c.check(cache.children()?.len() == 2, "system: the dry run removed nothing");
+    spam(c, None, &["cache", "clean", "--yes"], 0, "system: root cleans the cache");
+    c.check(cache.children()?.is_empty(), "system: the cache is empty");
+    c.check(mode("/var/lib/spam/cache") == Some((0, 0o755)), "system: cache/ stays, root 0755");
+    c.check(mode("/var/lib/spam/repositories/list.json") == Some((0, 0o644)), "system: the repository list stays");
+    spam(c, None, &["check"], 0, "system: check after cache clean");
+    spam(c, None, &["install", "hello@2"], 0, "system: install fetches into the cache again");
+    c.check(cache.children()?.len() == 1, "system: one archive fetched again");
     spam(c, None, &["repo", "remove", NAME], 0, "system: root removes the repository");
     spam(c, None, &["info", "hello"], 0, "system: the installed package stays");
     Ok(())
