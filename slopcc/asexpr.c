@@ -86,6 +86,15 @@ static int add_values(struct as *as, struct as_value *a, const struct as_value *
         }
         a->sub = subs[i];
     }
+    /* Two labels defined already in the same section with no jump or alignment
+     * between them: the difference is known now, and GNU as uses it now (an
+     * immediate or displacement then gets its short form). */
+    if (a->add != NULL && a->sub != NULL && a->add->kind == SK_LABEL &&
+        a->sub->kind == SK_LABEL && a->add->pos.sec == a->sub->pos.sec &&
+        a->add->pos.nvar == a->sub->pos.nvar) {
+        a->c = (int64_t)((uint64_t)a->c + a->add->pos.fixed - a->sub->pos.fixed);
+        a->add = a->sub = NULL;
+    }
     return 0;
 }
 

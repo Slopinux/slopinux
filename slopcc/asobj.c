@@ -319,6 +319,19 @@ struct shdr {
     const char *sname;
 };
 
+/* Gives section `idx` its file offset (a slot past `nsh` is not written). */
+static void place(struct shdr *sh, size_t idx, size_t nsh, uint64_t *off)
+{
+    uint64_t a = sh[idx].align ? sh[idx].align : 1u;
+
+    if (idx >= nsh)
+        return;
+    *off = (*off + a - 1u) & ~(a - 1u);
+    sh[idx].offset = *off;
+    if (sh[idx].type != ELF_SHT_NOBITS)
+        *off += sh[idx].size;
+}
+
 int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
 {
     struct esym *es;
@@ -341,17 +354,25 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
         sec->relindex = sec->relocs.count ? (uint32_t)ish++ : 0;
     }
     note_idx = (uint32_t)ish++;
-    symtab_idx = (uint32_t)ish++;
-    strtab_idx = (uint32_t)ish++;
-    shstrtab_idx = (uint32_t)ish++;
-    nsh = ish;
-    if (nsh >= 0xff00u) {
+    if (ish >= 0xff00u - 3u) {
         as_error_at(as, 0, "too many sections for ELF");
         return -1;
     }
     if (symbols(as, &es, &nsym, &nlocal) < 0)
         return -1;
-    sh = as_zalloc(as, nsh * sizeof *sh);
+    /* GNU as writes no .symtab and .strtab when there is no symbol; they then use a
+     * slot after the last header, which is not written. */
+    if (nsym > 1) {
+        symtab_idx = (uint32_t)ish++;
+        strtab_idx = (uint32_t)ish++;
+        shstrtab_idx = (uint32_t)ish++;
+        nsh = ish;
+    } else {
+        shstrtab_idx = (uint32_t)ish++;
+        nsh = ish;
+        symtab_idx = strtab_idx = (uint32_t)nsh;
+    }
+    sh = as_zalloc(as, (nsh + 1u) * sizeof *sh);
     relnames = as_zalloc(as, (nsec + 1u) * sizeof *relnames);
     note = as_zalloc(as, 48);
     if (sh == NULL || relnames == NULL || note == NULL)
@@ -457,27 +478,19 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
     }
     /* layout */
     off = ELF_EHDR_SIZE;
-#define PLACE(idx) do { \
-        uint64_t a_ = sh[idx].align ? sh[idx].align : 1u; \
-        off = (off + a_ - 1u) & ~(a_ - 1u); \
-        sh[idx].offset = off; \
-        if (sh[idx].type != ELF_SHT_NOBITS) \
-            off += sh[idx].size; \
-    } while (0)
     for (ish = 1; ish < nsh; ish++) {
         if (sh[ish].type == ELF_SHT_RELA || ish == symtab_idx || ish == strtab_idx ||
             ish == shstrtab_idx)
             continue;
-        PLACE(ish);
+        place(sh, ish, nsh, &off);
     }
-    PLACE(symtab_idx);
-    PLACE(strtab_idx);
+    place(sh, symtab_idx, nsh, &off);
+    place(sh, strtab_idx, nsh, &off);
     for (ish = 1; ish < nsh; ish++) {
         if (sh[ish].type == ELF_SHT_RELA)
-            PLACE(ish);
+            place(sh, ish, nsh, &off);
     }
-    PLACE(shstrtab_idx);
-#undef PLACE
+    place(sh, shstrtab_idx, nsh, &off);
     off = (off + 7u) & ~(uint64_t)7u;
     *outlen = (size_t)(off + nsh * ELF_SHDR_SIZE);
     out = as_zalloc(as, *outlen);
