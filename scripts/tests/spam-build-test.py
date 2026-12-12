@@ -31,9 +31,11 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import ssl
 import stat
 import struct
 import subprocess
+import sys
 import tarfile
 import threading
 import time
@@ -1195,6 +1197,49 @@ def dependency_refusals(repo):
     shutil.rmtree(obj)
 
 
+def https_dependencies(repo):
+    """Build dependencies from an https:// repository take the path of `install
+    NAME` (D-120): `repo add --ca FILE` stores the CA certificate, and the build
+    fetches the archives over TLS 1.3, verified against it. The server side is
+    Python's ssl (OpenSSL) on 127.0.0.1; `openssl` makes the certificates."""
+    sys.path.insert(0, str(root / "tests/spam"))
+    import httpfixture
+    certs = fresh("https-certs")
+
+    def openssl(*args):
+        subprocess.run(("openssl",) + args, cwd=certs, check=True, capture_output=True, timeout=60)
+    ec = ["-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256"]
+    openssl("genpkey", *ec, "-out", "ca.key")
+    (certs / "ca.ext").write_text("basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n")
+    openssl("req", "-new", "-key", "ca.key", "-subj", "/CN=spam build test CA", "-out", "ca.csr")
+    openssl("x509", "-req", "-sha256", "-in", "ca.csr", "-key", "ca.key", "-days", "30", "-extfile", "ca.ext", "-out", "ca.pem")
+    openssl("genpkey", *ec, "-out", "server.key")
+    (certs / "server.ext").write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
+                                      "extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\nauthorityKeyIdentifier=keyid\n")
+    openssl("req", "-new", "-key", "server.key", "-subj", "/CN=server", "-out", "server.csr")
+    openssl("x509", "-req", "-sha256", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-days", "30",
+            "-extfile", "server.ext", "-out", "server.pem")
+    (certs / "ca.pem").chmod(0o644)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.load_cert_chain(certs / "server.pem", certs / "server.key")
+    ctx.set_alpn_protocols(["http/1.1"])
+    tls = httpfixture.RepoServer(repo.dir.parent, tls=ctx)
+    try:
+        st = fresh("deps-https") / "state"
+        run(st, "repo", "add", repo.name, f"{tls.url}/{repo.dir.name}", "--root-sha256", repo.digest, "--ca", certs / "ca.pem")
+        d, r, out = dep_recipe("deps-https-build", ["cc@=1.0"])
+        before = tls.handshakes
+        j = json.loads(build_in(st, r, out, "--json").stdout)
+        check([(x["name"], x["version"], x["repository"]) for x in j["build_dependencies"]] == [("cc", "1.0", "main"), ("libcc", "2.0", "main")],
+              f"https: dependencies from an https:// repository {j}")
+        check(tls.handshakes > before and any(p.endswith(".slpkg") for p in tls.paths()), f"https: the archives came over TLS {tls.paths()}")
+        check((st / "store" / sha(PKGS["cc1"]) / "root/bin/cc").read_bytes() == b"cc 1.0\n", "https: unpacked from the TLS download")
+        check(read_slpkg(out / "app-1.0-x86_64.slpkg")[1]["bin/cc"][2] == b"cc 1.0\n", "https: the script read the dependency")
+    finally:
+        tls.stop()
+
+
 def hostile_dependency(repo):
     """A dependency's content is never followed outside the sandbox. The package
     format already refuses a link that climbs above the package's root (D-096);
@@ -1333,6 +1378,7 @@ else:
     main_repo = dependencies()
     dependency_limits(main_repo)
     dependency_refusals(main_repo)
+    https_dependencies(main_repo)
     hostile_dependency(main_repo)
     dependency_lock(main_repo)
     dependency_faults(main_repo)
