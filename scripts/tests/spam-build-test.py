@@ -1447,6 +1447,110 @@ def configured_limits(repo):
         slow.shutdown()
 
 
+def management(repo):
+    """Stage 8 #11 meets #12: a package installed by `build --install` (a local
+    archive marked [local-build], from no repository) under outdated, upgrade,
+    export/import, history/rollback and a lockfile (D-134, D-135, D-131); and
+    the build's own files (build cache, unprofiled store objects of build
+    dependencies, their cached archives, a build directory and a temporary
+    cache file a killed build leaves) under doctor, clean and cache clean
+    (D-136, D-131, D-138), also while a build's script runs (D-139 C5)."""
+    st = client("management", [repo])
+
+    def j(*args, status=0, exe=cli):
+        r = run(st, *args, "--json", status=status, exe=exe)
+        return json.loads(r.stdout if status == 0 else r.stderr)
+
+    def tree(*parts):
+        p = st.joinpath(*parts)
+        return sorted(str(x.relative_to(st)) for x in p.rglob("*")) if p.exists() else []
+
+    src = {"hello.sh": b"echo local\n", "fake-install": b"dir bin 755\ncopy hello.sh bin/localapp 755\n"}
+    d, r, out = recipe("management", [("file", "l-1.tar", tar_bytes("l-1", src), [], None)], name="localapp", version="1.0")
+    run(st, "install", "libcc")
+    build_in(st, r, out, "--install")
+    # outdated: from no repository, listed by none: not-offered; upgrade NAME refuses.
+    row = {x["name"]: x for x in j("outdated")["packages"]}["localapp"]
+    check(row["status"] == "not-offered" and row["from"] is None and row["repository"] is None, f"management: outdated {row}")
+    e = j("upgrade", "localapp", status=1)["error"]
+    check(e["code"] == "not-found" and "no configured repository lists it" in e["message"], f"management: upgrade NAME {e}")
+    check(not j("upgrade")["changed"], "management: a full upgrade leaves it alone")
+    # export lists it; import takes names from the repositories only, so it refuses.
+    listing = d / "exported"
+    run(st, "export", listing)
+    check(listing.read_text() == "# spam export 1\nlibcc@2.0\nlocalapp@1.0\n", f"management: export {listing.read_text()!r}")
+    run(st, "profile", "create", "other")
+    e = j("import", listing, "--profile", "other", status=1)["error"]
+    check(e["code"] == "not-found" and "localapp" in e["message"], f"management: import refuses a local build {e}")
+    check(json.loads(run(st, "list", "--profile", "other", "--json").stdout) == [], "management: nothing imported")
+    # history and rollback: the install is a state like any other.
+    first = generation(st)
+    check(j("history")[0]["changes"][0]["name"] == "localapp", "management: history lists the install")
+    names = lambda: [x["name"] for x in json.loads(run(st, "list", "--json").stdout)]
+    check(j("rollback")["changed"] and names() == ["libcc"], "management: rolled back")
+    check(j("rollback")["changed"] and generation(st) != first, "management: rolled forward again")
+    run(st, "verify", "localapp")
+    # Under a lockfile a newly built version is a local archive outside the lock.
+    run(st, "lock")
+    d2, r2, out2 = recipe("management-2", [("file", "l-2.tar", tar_bytes("l-2", src), [], None)], name="localapp", version="2.0")
+    before = generation(st)
+    res = build_in(st, r2, out2, "--install", "--json", status=1)
+    e = json.loads([x for x in err(res).splitlines() if x.startswith("{")][-1])["error"]
+    check(e["code"] == "locked" and generation(st) == before, f"management: build --install refused under a lock {e}")
+    run(st, "unlock")
+    build_in(st, r2, fresh("management-2b"), "--install")
+    check(json.loads(run(st, "info", "localapp", "--json").stdout)["version"] == "2.0", "management: installed after unlock")
+    # Build dependencies: unprofiled store objects, cached archives, a cache entry.
+    _, dr, dout = dep_recipe("management-deps", ["cc"])
+    build_in(st, dr, dout)
+    objects = tree("store")
+    check(any(x.endswith("/root/bin/cc") for x in objects), "management: dependency objects in the store")
+    # What a killed build leaves (D-133 B10).
+    left = st / "build" / "build-0123456789abcdef"
+    left.mkdir(mode=0o700)
+    (left / "partial").write_bytes(b"x")
+    tmp = st / "build-cache" / ".spam-build-0123456789abcdef"
+    tmp.write_bytes(b"x")
+    tmp.chmod(0o600)
+    kept = (tree("store"), tree("build"), tree("build-cache"))
+    for extra in ((), ("--fix", "--yes")):
+        rep = j("doctor", *extra)
+        check(rep["ok"] and rep["problems"] == [], f"management: doctor {extra} {rep}")
+        check((tree("store"), tree("build"), tree("build-cache")) == kept, f"management: doctor {extra} changes nothing")
+    run(st, "check")
+    # clean removes old states only (D-131): never a store object, the build cache or a build directory.
+    j("clean", "--yes")
+    check((tree("store"), tree("build"), tree("build-cache")) == kept, "management: clean leaves the build's files")
+    # cache clean removes the cached archives only (D-138; build caches unfinished).
+    cached = tree("cache")
+    check(cached != [], "management: dependency archives cached")
+    j("cache", "clean", "--yes")
+    check(tree("cache") in ([], ["cache"]) and (tree("store"), tree("build"), tree("build-cache")) == kept,
+          f"management: cache clean removes only STATE/cache {tree('cache')}")
+    # While a build's script runs (no lock, D-139 C6): clean and cache clean
+    # proceed and the running build's objects stay.
+    _, hr, hout = dep_recipe("management-held", ["cc"])
+    cmd = [str(fixture), "build", str(hr), "--sign-key", str(key), "--output", str(hout), "--no-cache", "--root", str(st)]
+    p = subprocess.Popen(cmd, env=dict(env, SPAM_TEST_HOLD="build-run"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, cwd=scratch)
+    while True:
+        line = p.stderr.readline().decode()
+        if not line or line.startswith("fault-hold:"):
+            break
+    during = tree("store")
+    j("clean", "--yes")
+    j("cache", "clean", "--yes")
+    check(tree("store") == during, "management: the running build's objects stay")
+    p.stdin.write(b"x")
+    p.stdin.close()
+    rest = p.stderr.read().decode()
+    p.wait(60)
+    p.stdout.close()
+    p.stderr.close()
+    check(p.returncode == 0 and (hout / "app-1.0-x86_64.slpkg").exists(), f"management: the held build finishes {rest}")
+    run(st, "check")
+
+
 if ROOT:
     as_root()
     skipped.append("build and package as an ordinary user: this run is uid 0, where both are refused (checked); the ordinary-user CI job runs them")
@@ -1470,6 +1574,7 @@ else:
     dependency_lock(main_repo)
     dependency_faults(main_repo)
     configured_limits(main_repo)
+    management(main_repo)
 server.shutdown()
 lines = [f"spam-build: PASS ({checks} checks)"] + [f"SKIP: {s}" for s in skipped]
 report.write_text("\n".join(lines) + "\n")
