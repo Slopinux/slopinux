@@ -1,0 +1,21 @@
+/* A static assertion is a declaration (C17 6.7, 6.7.10) that declares no identifier,
+ * so it may be the declaration of a for statement (6.8.5p3), with or without the
+ * other two clauses; the fifth loop is the 14b review's example. */
+_Static_assert(1, "at file scope");
+void f(int n)
+{
+    _Static_assert(1, "in a block");
+    for (_Static_assert(1, "all three"); n; n--)
+        ;
+    for (_Static_assert(sizeof(int) == 4, "neither");;)
+        break;
+    for (_Static_assert(1, "only a condition"); n;)
+        break;
+    for (_Static_assert(1, "only a step");; n++)
+        break;
+    for (_Static_assert(1, ""); 0; ) {}
+    for (_Static_assert(1, "two " "pieces");;) {
+        _Static_assert(1, "in the body");
+        break;
+    }
+}
