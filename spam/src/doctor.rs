@@ -71,13 +71,21 @@ impl Report {
     pub fn repairable(&self) -> usize {
         self.findings.iter().filter(|f| !f.fixed && f.fix.is_some()).count()
     }
-    fn error(&mut self, area: &'static str, name: &str, e: &Error) {
+    /// A finding for an error about `path` (empty when unknown): the message
+    /// names the path unless the error's own text already does.
+    fn error(&mut self, area: &'static str, name: &str, path: &str, e: &Error) {
         let remedy = remedy(e);
+        let text = cli::message(e);
+        let message = if path.is_empty() || text.contains(path) {
+            text
+        } else {
+            format!("{}: {}", path, text)
+        };
         self.findings.push(Finding {
             area,
             name: name.to_string(),
             code: cli::code(e).to_string(),
-            message: cli::message(e),
+            message,
             fix: None,
             remedy,
             fixed: false,
@@ -113,7 +121,7 @@ pub fn run(target: &Target, apply: bool, hook: Hook) -> Result<Report> {
         // No state directory: nothing installed, nothing configured.
         Ok(None) => return Ok(r),
         Err(e) => {
-            r.error("state", "", &e);
+            r.error("state", "", &target.shown_state(), &e);
             return Ok(r);
         }
     };
@@ -127,7 +135,7 @@ pub fn run(target: &Target, apply: bool, hook: Hook) -> Result<Report> {
             Err(Error::Io(ffi::ENOENT)) if !apply => None,
             Err(Error::Busy) => return Err(Error::Busy),
             Err(e) => {
-                r.error("state", "", &e);
+                r.error("state", "", &format!("{}/.lock", target.shown_state()), &e);
                 return Ok(r);
             }
         }
@@ -142,10 +150,11 @@ pub fn run(target: &Target, apply: bool, hook: Hook) -> Result<Report> {
 
 fn profiles(r: &mut Report, target: &Target, root: &Fd, apply: bool, hook: Hook) -> Result<()> {
     let policy = target.policy();
+    let shown = format!("{}/profiles", target.shown_state());
     match root.dir("profiles") {
         Err(Error::Io(ffi::ENOENT)) => return Ok(()),
         Err(e) => {
-            r.error("profile", "", &e);
+            r.error("profile", "", &shown, &e);
             return Ok(());
         }
         Ok(_) => {}
@@ -153,19 +162,18 @@ fn profiles(r: &mut Report, target: &Target, root: &Fd, apply: bool, hook: Hook)
     let profiles = match root.managed_dir("profiles", false, policy) {
         Ok(fd) => fd,
         Err(e) => {
-            r.error("profile", "", &e);
+            r.error("profile", "", &shown, &e);
             return Ok(());
         }
     };
     let mut names = match profiles.children() {
         Ok(names) => names,
         Err(e) => {
-            r.error("profile", "", &e);
+            r.error("profile", "", &shown, &e);
             return Ok(());
         }
     };
     names.sort();
-    let shown = format!("{}/profiles", target.shown_state());
     for name in names {
         if name.starts_with(".create-") {
             r.notes.push(format!(
@@ -180,6 +188,7 @@ fn profiles(r: &mut Report, target: &Target, root: &Fd, apply: bool, hook: Hook)
         if name.starts_with('.') || !scope::valid_profile(&name) {
             r.error(
                 "profile",
+                "",
                 "",
                 &Error::Dirty(format!("unmanaged entry in profiles: {}/{}", shown, name)),
             );
@@ -210,7 +219,7 @@ fn profile(
         Ok(home) => home,
         Err(e) => {
             r.profiles.push((name.to_string(), 0));
-            r.error("profile", name, &e);
+            r.error("profile", name, &shown, &e);
             return Ok(());
         }
     };
@@ -241,7 +250,7 @@ fn profile(
             r.findings.push(f);
         }
         Err(e) => {
-            r.error("profile", name, &e);
+            r.error("profile", name, &format!("{}/current.next", shown), &e);
             clean = false;
         }
     }
@@ -249,14 +258,14 @@ fn profile(
         Ok(p) => p == Presence::Active,
         Err(e) => {
             r.profiles.push((name.to_string(), 0));
-            r.error("profile", name, &e);
+            r.error("profile", name, &shown, &e);
             return Ok(());
         }
     };
     if !active {
         r.profiles.push((name.to_string(), 0));
         if let Err(e) = home.managed_dir("generations", false, policy) {
-            r.error("profile", name, &e);
+            r.error("profile", name, &format!("{}/generations", shown), &e);
         }
         return Ok(());
     }
@@ -267,13 +276,13 @@ fn profile(
         Ok(s) => s,
         Err(e) => {
             r.profiles.push((name.to_string(), 0));
-            r.error("profile", name, &e);
+            r.error("profile", name, &shown, &e);
             return Ok(());
         }
     };
     r.profiles.push((name.to_string(), s.db.packages.len()));
     if let Err(e) = s.audit() {
-        r.error("profile", name, &e);
+        r.error("profile", name, &shown, &e);
         clean = false;
     }
     if !clean {
@@ -297,7 +306,7 @@ fn links(r: &mut Report, s: &Store, apply: bool, hook: Hook) -> Result<()> {
         Ok(Some(sync)) => sync,
         Ok(None) => return Ok(()),
         Err(e) => {
-            r.error("links", scope::DEFAULT, &e);
+            r.error("links", scope::DEFAULT, s.target.bin.as_deref().unwrap_or(""), &e);
             return Ok(());
         }
     };
@@ -382,7 +391,7 @@ fn repositories(r: &mut Report, target: &Target, apply: bool, hook: Hook) -> Res
                 r.repositories.push(h.name);
             }
         }
-        Err(e) => r.error("repositories", "", &e),
+        Err(e) => r.error("repositories", "", &format!("{}/repositories", target.shown_state()), &e),
     }
     let shown = target.shown_state();
     leftovers(r, "repositories", &shown, &states, apply, |repair| {
@@ -407,7 +416,7 @@ fn leftovers(
         Ok(found) => found,
         Err(e) => {
             if !reported.contains(&cli::message(&e)) {
-                r.error(area, "", &e);
+                r.error(area, "", &format!("{}/{}", state, area), &e);
             }
             return Ok(());
         }
