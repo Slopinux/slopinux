@@ -489,6 +489,46 @@ agent.*
   now pinned by a constraint case and listed in docs/slopcc/README.md §9 ("Stricter
   than GCC"). The alternative is to accept a `?:` whose condition is an integer
   constant and whose selected operand is an address constant.
+- **Fourth review round (2026-12-12, PR #122, from the independent review of 14d, PR
+  #185, finding P1-1):** a braced list for a subobject did not override what earlier
+  initializers had put inside it (`struct out s = { .in.y = 2, .in = { 7 } };` left
+  `s.in.y` 2; `int a[2][2] = { [0][1] = 4, [0] = { 1 } };` left `a[0][1]` 4): the
+  flattened initializer only appended elements, and "a later element overrides an
+  earlier one for the same subobject" could not say that a braced list zeroes the
+  members it does not list (6.7.9p19-21). The reviewer's analysis is right; the
+  reviewer's suggestion (drop the earlier elements inside the subobject) is right for
+  structs and arrays but not enough: GCC (and 6.7.2.1p16, one member of a union holds
+  a value) also drops what an earlier designator initialized through another member of
+  a union, also where the bytes do not overlap (`union { struct { int a, b; } s;
+  struct { int x, y; } t; } u = { .s.a = 1, .t.y = 2 };` has `t.x` 0), and bit-fields
+  in one byte are separate subobjects (overlap counts bits, not bytes). Now every
+  initializer of a subobject drops the earlier elements inside it, and selecting
+  another member of a union drops what was initialized through the old member. A later
+  scalar keeps its siblings (`{ .in = { 1, 2, 3 }, .in.y = 5 }` is 1, 5, 3). Brace
+  elision initializes members one by one (`{ .in.y = 2, .in = 7 }` keeps `y` 2). All of
+  this is compared with GCC byte for byte (`slopcc-sema-diff`, 1,200 generated static
+  objects; tests/slopcc/sema/init-override). The elements are indexed by bit range in
+  an AVL tree, so an override is a logarithmic search, whatever the order of the
+  designators. **The agent's choices, awaiting the owners:** (1) an overridden
+  initializer is dropped and never evaluated (`int a[1] = { [0] = f(1), [0] = 2 };`
+  does not call `f`). The footnote to 6.7.9p23 leaves it unspecified whether it is
+  evaluated; GCC does not evaluate it either. (2) An earlier struct or union *value*
+  stays when a later designator initializes part of it (`struct out o = { .in = t,
+  .in.y = 9 };` keeps `t.x` and `t.z`), as the agent recalls the committee's answer
+  to DR 413 reading 6.7.9p19: implicit initialization does not override explicit
+  initialization. The DR text was not checked in this session. GCC instead
+  drops the whole value (`o.in` is 0, 9, 0). This predates the round; only automatic
+  objects take such values. (3) A braced list or string inside such a value has to zero
+  its subobject without zeroing the rest of the value. That is a new kind of element in
+  the flattened initializer: an element whose `expr` is NULL zeroes its subobject (`struct b
+  b1 = { .a = av, .a.in = { 7 } };` gives `av`, `zero-fill struct in`, `7`). It occurs
+  only in objects of automatic storage duration, and only in this case. **This changes
+  the interface to the code generator:** 14d's `lower_auto_init` (and anything else
+  that walks `decl->elems` of an automatic object) must zero the subobject's
+  `cg_size(e->type)` bytes for such an element instead of dereferencing `expr`; 14d's
+  `data_object` never sees one, because static objects take no struct or union values.
+  The alternative would follow GCC: drop the value, and then no new element is needed.
+  It would change behaviour (2) as well.
 - **Why:** annotating the existing tree is the smallest design and keeps every node's
   location; conversion nodes keep the operand types 14k needs; defined 128-bit arithmetic
   is exact for every integer type including `__int128` and cannot itself misbehave;

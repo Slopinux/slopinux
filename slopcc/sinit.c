@@ -13,8 +13,8 @@
  * drops what was initialized through the old one (6.7.2.1p16: one member holds a
  * value). Brace elision initializes the members one by one, not the subaggregate. What
  * stays overlapping is an earlier struct or union value around a later element, which
- * the later element overwrites in part (DR 413 reads 6.7.9p19 so: what the value
- * initialized explicitly stays; GCC drops the value, see D-113). A braced list or
+ * the later element overwrites in part (what the value initialized explicitly stays,
+ * the reading of 6.7.9p19 in DR 413; GCC drops the value, see D-113). A braced list or
  * string inside such a value needs its zeroing written out: an element with a NULL
  * expr, the only kind of zero-fill element, which therefore appears only in objects of
  * automatic storage duration. The elements are indexed by their bit range in an AVL
