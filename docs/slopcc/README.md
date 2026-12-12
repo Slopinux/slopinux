@@ -82,7 +82,7 @@ the agents' plan (*proposed*, §8); the scope they implement is the owner's (§1
 
 | # | Sub-item | Acceptance test |
 |---|---|---|
-| 14a | Criteria and plan; component; lexer and preprocessor (`slopcc -E`) | `slopcc-test` (a case for every rule of C17 6.10, table in §5; every C17 6.10.3.5 example), `slopcc-diff` (token-identical to `gcc -E` with the real build's options on every C source an audited binary compiles), `slopcc-fuzz` (12,000 generated inputs, UBSan build, -E output read back, a sample through the binary) |
+| 14a | Criteria and plan; component; lexer and preprocessor (`slopcc -E`) | `slopcc-test` (a case for every rule of C17 6.10, table in §6; every C17 6.10.3.5 example), `slopcc-diff` (token-identical to `gcc -E` with the real build's options on every C source an audited binary compiles), `slopcc-fuzz` (12,000 generated inputs, UBSan build, -E output read back, a sample through the binary) |
 | 14b | Parser: declarations, declarators, types, statements, expressions, initializers, the GCC syntax the sources use (`__attribute__`, `__asm__`, `__int128`, `__builtin_*` calls) → syntax tree | every C source of every component (the `slopcc-diff` set) parses; a syntax-tree dump of hand-written cases matches exactly; malformed cases give FILE:LINE diagnostics; ≥ 10,000 generated inputs without crash or hang |
 | 14c | Semantic analysis: scopes, types, conversions, integer constant expressions, `sizeof`/`_Alignof`/`offsetof`, struct and union layout of the x86-64 SysV ABI, `_Static_assert`, `__int128`, the attributes the sources use | `slopcc -fsyntax-only` accepts every C source above; size, alignment and member offsets of every struct and union in Slopinux's headers equal GCC's (generated probes); every constraint violation of a case list is diagnosed. *Proposed:* from 14c `slopcc` defines `__STDC_NO_VLA__`, `__STDC_NO_ATOMICS__` and `__STDC_NO_THREADS__` (C17 6.10.8.3): variable length arrays, `_Atomic` and `<threads.h>` are not supported and no Slopinux source uses them |
 | 14d | Code generation for integer and pointer code (x86-64, AT&T assembly text) and the SysV calling convention for scalars | a run-test corpus (`tests/slopcc/run/`) compiled by slopcc, assembled and linked by the GNU tools against sloplibc, gives the same output and exit status as the GCC build; calls between slopcc- and GCC-compiled functions in both directions |
@@ -325,7 +325,9 @@ literal or character constant, a `?` that follows a `?` and precedes a trigraph
 character is written as the escape sequence `\?` (C17 6.4.4.4), which has the same
 value — trigraphs are replaced in phase 1 and lines spliced in phase 2, so
 `"?\`+new-line+`?="` is the literal `"??="`, which written as such would read back as
-`"#"` — and in a `#pragma` body outside a literal a space separates such `?` tokens;
+`"#"` — and in a `#pragma` body outside a literal a space separates such `?` tokens
+(unreachable since every pragma but the three `GCC diagnostic` forms is refused, §1
+item 19; the literal in `#pragma GCC diagnostic ignored "..."` is covered);
 file names in markers and in `__FILE__` write that `?` as `\077`; a stray `\`
 token at the end of a line is followed by `/**/`, so the new-line does not become a
 line splice; file names in markers are escaped (`\\`, `\"`, octal for control bytes)
@@ -666,7 +668,7 @@ the cases are `tests/slopcc/cases/NAME.c.in`, plus the generated cases of
 | 6.10.3 p1-p2 | identical redefinition only | `define-undef`, `define-errors` |
 | 6.10.3 p3 | white space after an object-like macro name | `define-errors` |
 | 6.10.3 p4 | argument count; variadic macros need an argument for `...` | `args-errors`, `variadic` |
-| 6.10.3 p5-p6 | `__VA_ARGS__` only in the replacement list of a variadic macro (table below); unique parameters | `define-errors`, `va-args-reserved`, `va-args-cmdline`, `va-args-line`, `va-args-error`, `va-args-skipped` |
+| 6.10.3 p5-p6 | `__VA_ARGS__` only in the replacement list of a variadic macro (table below); unique parameters | `define-errors`, `va-args-reserved`, `va-args-pragma`, `va-args-cmdline`, `va-args-line`, `va-args-error`, `va-args-skipped` |
 | 6.10.3 p7-p9 | object-like replacement | `object`, `predefined` |
 | 6.10.3 p10 | function-like macros, `(` after new-lines and directives | `function`, `peek-directive`, `name-include-end` |
 | 6.10.3 p11 | argument collection; directives in arguments refused; arguments end with the file | `function`, `args-directive`, `args-unterminated`, `args-include-end` |
@@ -707,7 +709,7 @@ warning: a warning by default, an error with the build's `-Werror` or with
 | `#elif __VA_ARGS__` that is evaluated (after `#if 0`) | error | **not diagnosed** (yet the line is evaluated: `#elif 1/0` is an error) | `va-args-reserved` |
 | the replacement list of a macro that is not variadic | error (as before) | warning | `define-errors`, `va-args-reserved` |
 | ordinary text; a macro argument | error | warning | `va-args-reserved` |
-| `#pragma` and `_Pragma` operands, `#include`, `#line` | error | warning | `va-args-reserved`, `va-args-line` |
+| `#pragma` and `_Pragma` operands, `#include`, `#line` | error (a `#pragma` or `_Pragma` is also refused as a pragma, §1 item 19) | warning | `va-args-pragma`, `va-args-reserved`, `va-args-line` |
 | the result of `##` (`__VA_ ## ARGS__`) | error (*the agent's choice, awaiting the owners*: the identifier does not occur in the source text; GCC warns too) | warning | `va-args-reserved` |
 | `#error` text | not diagnosed (tolerated like other text there; the `#error` is an error anyway) | warning | `va-args-error` |
 | skipped groups, an `#elif` that is not evaluated | not diagnosed | not diagnosed | `va-args-skipped` |
@@ -715,9 +717,10 @@ warning: a warning by default, an error with the build's `-Werror` or with
 
 ### Differential test exceptions
 
-None: on 2026-12-12 all 260 preprocessing runs of the build's compile commands (228
-sources, 2,946,805 tokens; this branch after merging `main` and the review fixes) were
-identical to `gcc -E` (GCC 16.2.1); on 2026-12-06 there were 224 runs. The literals of
+None: on 2026-12-12 all 272 preprocessing runs of the build's compile commands (240
+sources, 3,042,843 tokens; the 14b branch after merging the 14a branch with `main` and
+its review fixes; 260 runs of 228 sources on the 14a branch) were identical to `gcc -E`
+(GCC 16.2.1); on 2026-12-06 there were 224 runs. The literals of
 §4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
 `gcc -E` on purpose; no Slopinux source has one. An exception would go into `EXCEPTIONS` in
 `tests/slopcc/diff_gcc.py` with its reason and be listed here.
