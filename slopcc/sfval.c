@@ -263,7 +263,10 @@ int fv_parse(const char *text, size_t len, int kind, struct fval *r)
         point = 4 * ((long long)dot - (long long)first) + exp;
     else
         point = (long long)dot - (long long)first + exp;
-    if (hex ? point - 1 > 16384 : point - 1 > 4932) {
+    /* certainly infinite in every type: the value is at least B^(point-1) with B = 10,
+     * or 2^(point-4) in hexadecimal (a leading hex digit may have one significant bit
+     * only), and every type's largest value is below 2^16384 < 10^4933 */
+    if (hex ? point - 4 >= 16384 : point - 1 >= 4933) {
         *r = fv_inf(kind, 0);
         return 0;
     }

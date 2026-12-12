@@ -141,6 +141,10 @@ def extremes(p, emin, emax, sfx):
             decimal_of(1, emin - p) + sfx,                          # half of it: 0
             decimal_of(3, emin - p - 1) + sfx,                      # 3/4 of it: rounds up
             "0x1p%d%s" % (emax + 1, sfx), "0x1p%d%s" % (emin - p + 1, sfx),
+            # the top in hexadecimal, with leading digits of 1 to 4 significant bits
+            "0x1.%sp%d%s" % (format(((1 << (p - 1)) - 1) << (-(p - 1) % 4), "x"), emax, sfx),
+            "0x1p%d%s" % (emax, sfx), "0x8p%d%s" % (emax - 3, sfx),
+            "0x0.1p%d%s" % (emax + 4, sfx), "0x3p%d%s" % (emax - 1, sfx),
             "0x1.8p%d%s" % (emin - p, sfx), "0x1p%d%s" % (emin - p, sfx),
             "0e0" + sfx, "0x0p0" + sfx, "1e999999" + sfx, "1e-999999" + sfx,
             "0." + "0" * 300 + "1" + sfx, "1" + "0" * 400 + ".0" + sfx]

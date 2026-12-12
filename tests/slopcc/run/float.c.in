@@ -311,11 +311,18 @@ static void memory(void)
         p_i("si", si[k]);
 }
 
+/* the boundaries of the classes: smallest normal, largest subnormal, largest finite */
+static volatile float vfb[] = { 0x1p-126f, 0x1.fffffcp-127f, 0x1.fffffep127f };
+static volatile double vdb[] = { 0x1p-1022, 0x1.ffffffffffffep-1023, 0x1.fffffffffffffp1023 };
+static volatile long double vlb[] = { 0x1p-16382L, 0x1.fffffffffffffffcp-16383L,
+                                      0x1.fffffffffffffffep16383L };
+
 static void builtins(void)
 {
     double n = vd[5] / vd[5], inf = vd[4] * vd[4];
     float fi = vf[4] * vf[4];
     long double li = vl[4] * vl[4];
+    int k;
 
     p_i("isnan", __builtin_isnan(n) != 0);
     p_i("isnan1", __builtin_isnan(vd[0]) != 0);
@@ -337,6 +344,20 @@ static void builtins(void)
     p_i("isnormalneg", __builtin_isnormal(vd[1]) != 0);
     p_i("isnormallsub", __builtin_isnormal(vl[6]) != 0);
     p_i("isnormalf", __builtin_isnormal(vf[2]) != 0);
+    for (k = 0; k < 3; k++) {
+        p_i("bound-normalf", __builtin_isnormal(vfb[k]) != 0);
+        p_i("bound-normalf-", __builtin_isnormal(-vfb[k]) != 0);
+        p_i("bound-normal", __builtin_isnormal(vdb[k]) != 0);
+        p_i("bound-normal-", __builtin_isnormal(-vdb[k]) != 0);
+        p_i("bound-normall", __builtin_isnormal(vlb[k]) != 0);
+        p_i("bound-normall-", __builtin_isnormal(-vlb[k]) != 0);
+        p_i("bound-finitef", __builtin_isfinite(-vfb[k]) != 0);
+        p_i("bound-finite", __builtin_isfinite(vdb[k]) != 0);
+        p_i("bound-finitel", __builtin_isfinite(-vlb[k]) != 0);
+        p_i("bound-inf", __builtin_isinf(vdb[k]) != 0);
+        p_i("bound-class", __builtin_fpclassify(10, 20, 30, 40, 50, vdb[k]));
+        p_i("bound-classl", __builtin_fpclassify(10, 20, 30, 40, 50, -vlb[k]));
+    }
     p_i("signbit", __builtin_signbit(vd[1]) != 0);
     p_i("signbit+", __builtin_signbit(vd[0]) != 0);
     p_i("signbit-0", __builtin_signbit(-vd[5]) != 0);
