@@ -335,6 +335,15 @@ def diagnostics():
         f.write(ew.exit_object().build().ehdr("type", 2).bytes())
     with open(os.path.join(d, "exists.a"), "wb") as f:
         f.write(b"keep")
+    # Symbol bindings other than local, global and weak (3 reserved, 10 GNU_UNIQUE, 13
+    # processor-specific), with OS/ABI 0: refused by name, as slopld refuses them.
+    for bind in (3, 10, 13):
+        o = ew.Obj()
+        t = o.sec(".text", ew.SHT_PROGBITS, ew.SHF_ALLOC | ew.SHF_EXECINSTR, b"\xc3\xc3")
+        o.sym("glob", 0, 1, ew.STB_GLOBAL, ew.STT_FUNC, shndx=t)
+        o.sym("odd", 1, 1, bind, ew.STT_FUNC, shndx=t)
+        with open(os.path.join(d, "b%d.o" % bind), "wb") as f:
+            f.write(o.build().bytes())
 
     def usage(why, what=None):
         return "sloparc: %s%s\n" % (why, ": " + what if what is not None else "") + USAGE
@@ -371,6 +380,12 @@ def diagnostics():
                        (["rcs", "l.a", "exec.o"],
                         err("exec.o: not a relocatable object (ELF type 2)")),
                        (["rcs", "l.a", "a\nb.o"], err("a\\x0ab.o: not a usable member name")),
+                       (["rcs", "l.a", "a.o", "b3.o"],
+                        err("b3.o: symbol odd: unsupported symbol binding 3")),
+                       (["rcs", "l.a", "b10.o"],
+                        err("b10.o: symbol odd: unsupported symbol binding 10")),
+                       (["rcs", "l.a", "b13.o"],
+                        err("b13.o: symbol odd: unsupported symbol binding 13")),
                        (["rcs", "l.a", "nope.o", "nope2.o"],
                         err("cannot read nope.o: No such file or directory",
                             "cannot read nope2.o: No such file or directory")),
