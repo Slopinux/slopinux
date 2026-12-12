@@ -23,7 +23,8 @@
  *  - the -E output of every accepted token-soup input and of every 4th accepted
  *    mutated source (they are large; this keeps the run time down), preprocessed
  *    again, gives the same token sequence as the input (pp_next: kind and spelling
- *    of every token), unless pp_write_text() returned 1 (a '#' from macro
+ *    of every token; a "\\?" that the writer puts into a literal counts as '?', see
+ *    hash_spelling), unless pp_write_text() returned 1 (a '#' from macro
  *    replacement that had to start an output line; counted);
  *  - every 97th input gives the same output and diagnostics when run again;
  *  - every SAMPLE_EVERY-th input is also written to WORKDIR and run through the real
@@ -113,7 +114,9 @@ static const char *const frags[] = {
     "1u", "1ull", "1lul", "'a'", "'\\n'", "'\\x100'", "'\\777'", "''", "L'x'", "\"s\"",
     "\"\\\"\"", "u8\"x\"", "'", "\"", "<stdio.h>", "\"nofile.h\"", "/*", "*/", "/**/",
     "//", "\\\n", "\n", "\n", "\n", "\n", " ", "\t", "?\?=", "?\?/", "?\?/\n", "\r\n",
-    "\r", "\x01", "\xff", "\xc3\xa9", "@", "$", "`", "\\", "\f", "\v", "\\u00e9", "#line 3 \"a\\\\b\""
+    "\r", "\x01", "\xff", "\xc3\xa9", "@", "$", "`", "\\", "\f", "\v", "\\u00e9", "#line 3 \"a\\\\b\"",
+    /* a splice that leaves "??" before a trigraph character after phase 1 */
+    "\"?\\\n?=\"", "'?\\\n?/'", "\"a?\\\n?'\"", "?\\\n?(", "#line 9 \"?\\\n?-\""
 };
 
 static int append_bytes(char *buf, size_t *len, const char *s, size_t n)
@@ -272,6 +275,36 @@ static const char *dir_of(const char *path, char *dir, size_t size)
     return dir;
 }
 
+/*
+ * Hashes a token's spelling as the -E writer may spell it again (ppout.c, put_text):
+ * inside a literal "\\?" counts as '?', and outside one (a pragma body) a space between
+ * '?' and "?X", X a trigraph character, is skipped. Both have the same value or tokens.
+ */
+static uint64_t hash_spelling(uint64_t h, const char *s, size_t n)
+{
+    size_t i;
+    char quote = 0;
+
+    for (i = 0; i < n; i++) {
+        char c = s[i];
+
+        if (quote != 0 && c == '\\' && i + 1 < n) {
+            h = s[i + 1] == '?' ? hash_bytes(h, "?", 1) : hash_bytes(h, s + i, 2);
+            i++;
+            continue;
+        }
+        if (quote != 0 && c == quote)
+            quote = 0;
+        else if (quote == 0 && (c == '"' || c == '\''))
+            quote = c;
+        else if (quote == 0 && c == ' ' && i > 0 && s[i - 1] == '?' && i + 2 < n &&
+                 s[i + 1] == '?' && s[i + 2] != '\0' && strchr("=(/)'<!>-", s[i + 2]) != NULL)
+            continue;
+        h = hash_bytes(h, &c, 1);
+    }
+    return h;
+}
+
 static int read_all(const char *path, char *buf, size_t cap, size_t *len)
 {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -332,7 +365,7 @@ static int run_job(const struct job *j, struct result *r)
                     unsigned char kind = t->kind;
 
                     r->digest = hash_bytes(r->digest, (const char *)&kind, 1);
-                    r->digest = hash_bytes(r->digest, t->text, t->len);
+                    r->digest = hash_spelling(r->digest, t->text, t->len);
                     r->digest = hash_bytes(r->digest, "", 1);
                     r->ntokens++;
                 }
