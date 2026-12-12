@@ -877,15 +877,53 @@ pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
 /// `spam check` for the scope's repositories and cache: every configured
 /// repository's state must load, the cache must hold only archives named by
 /// their own SHA-256, and a writer removes `.tmp-` files of interrupted writes.
-/// Returns what was removed.
-pub fn check(target: &Target, repair: bool) -> Result<Vec<String>> {
+/// Returns the interrupted writes found (removed when `repair`).
+pub fn check(target: &Target, repair: bool, hook: Hook) -> Result<Vec<String>> {
+    let mut found = check_repositories(target, repair, hook)?;
+    found.extend(check_cache(target, repair, hook)?);
+    Ok(found)
+}
+
+/// The repository half of `check` (doctor reports it separately from the cache).
+pub fn check_repositories(target: &Target, repair: bool, hook: Hook) -> Result<Vec<String>> {
     let policy = target.policy();
     let Some(root) = store::open_root(&target.state, policy, false, target.public)? else {
         return Ok(Vec::new());
     };
-    let mut removed = Repos::open(&root, &target.shown_state(), policy, false)?.check(repair)?;
-    removed.extend(
-        crate::cache::Cache::open(&root, &target.shown_state(), policy, false)?.check(repair)?,
-    );
-    Ok(removed)
+    Repos::open(&root, &target.shown_state(), policy, false)?.check(repair, hook)
+}
+
+/// The cache half of `check`.
+pub fn check_cache(target: &Target, repair: bool, hook: Hook) -> Result<Vec<String>> {
+    let policy = target.policy();
+    let Some(root) = store::open_root(&target.state, policy, false, target.public)? else {
+        return Ok(Vec::new());
+    };
+    crate::cache::Cache::open(&root, &target.shown_state(), policy, false)?.check(repair, hook)
+}
+
+/// One configured repository as `spam doctor` sees it.
+pub struct Health {
+    pub name: String,
+    /// None when it is usable now, else the reason code (as `repo list` gives
+    /// it) and its message (a damaged state names the file and the remedy).
+    pub problem: Option<(String, String)>,
+}
+
+/// Every configured repository in list order, from the stored state only:
+/// nothing is fetched.
+pub fn health(target: &Target) -> Result<Vec<Health>> {
+    let now = fs::now()?;
+    let (repos, loaded) = snapshot(target, now)?;
+    let mut out = Vec::new();
+    for (i, (entry, state)) in repos.list.entries.iter().zip(&loaded.states).enumerate() {
+        let problem = match state {
+            Err(why) => Some((repo_config::code(MetaError::State), repos.damaged(entry, why))),
+            Ok(_) => loaded
+                .reason(i)
+                .map(|r| (repo_config::code(r), repo_config::describe(r))),
+        };
+        out.push(Health { name: entry.name.clone(), problem });
+    }
+    Ok(out)
 }

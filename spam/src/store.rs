@@ -164,6 +164,39 @@ pub fn no_profile(name: &str) -> Error {
         name, name
     ))
 }
+/// A profile's pending generation pointer (`current.next`), left by a running
+/// or interrupted operation: None when there is none. Refused when it is not one
+/// SPAM writes (another link text, another owner, not a symbolic link).
+pub fn pending(home: &Fd, policy: Policy) -> Result<Option<String>> {
+    match home.readlink("current.next") {
+        Ok(s) => {
+            if !s
+                .strip_prefix("generations/")
+                .is_some_and(database::generation)
+            {
+                return Err(Error::Invalid("unexpected pending pointer"));
+            }
+            let st = lstat(home, "current.next")?;
+            if st.st_uid != policy.owner() {
+                return Err(Error::Invalid("foreign pending pointer"));
+            }
+            Ok(Some(s))
+        }
+        Err(Error::Io(ffi::ENOENT)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+/// Remove a checked pending pointer under the scope lock (every writer does it
+/// before planning; the pointer rename never happened, so nothing is lost).
+/// Returns whether there was one.
+pub fn recover_pointer(home: &Fd, policy: Policy) -> Result<bool> {
+    if pending(home, policy)?.is_none() {
+        return Ok(false);
+    }
+    home.unlink("current.next")?;
+    home.sync()?;
+    Ok(true)
+}
 /// Read a profile's active database (empty when it has no `current`).
 pub fn load(home: &Fd, generations: &Fd, policy: Policy) -> Result<Database> {
     let target = match home.readlink("current") {
@@ -354,24 +387,12 @@ impl Store {
         }
     }
     fn recover_pointer(&self) -> Result<()> {
-        match self.home.readlink("current.next") {
-            Ok(s) => {
-                if !s
-                    .strip_prefix("generations/")
-                    .is_some_and(database::generation)
-                {
-                    return Err(Error::Invalid("unexpected pending pointer"));
-                }
-                let st = lstat(&self.home, "current.next")?;
-                if st.st_uid != self.policy().owner() {
-                    return Err(Error::Invalid("foreign pending pointer"));
-                }
-                self.home.unlink("current.next")?;
-                self.home.sync()
-            }
-            Err(Error::Io(ffi::ENOENT)) => Ok(()),
-            Err(e) => Err(e),
-        }
+        recover_pointer(&self.home, self.policy()).map(|_| ())
+    }
+    /// Fails when the profile's `current.next` is not a pending pointer SPAM
+    /// writes (as `pending` checks it); a valid one changes nothing active.
+    pub fn check_pending(&self) -> Result<()> {
+        pending(&self.home, self.policy()).map(|_| ())
     }
     pub fn object(&self, digest: &str) -> Result<Fd> {
         database::unhex32(digest)?;
@@ -591,17 +612,30 @@ impl Store {
         let current = links::desired(&self.db)?;
         LinkSync::plan(&directory, &self.path, loaded, &current, db, check).map(Some)
     }
-    /// `check`: bring ~/.local/bin to the active generation after an
+    /// The repair `check` makes in ~/.local/bin, planned and not applied (None
+    /// without integration): bring the links to the active generation after an
     /// interrupted operation, release names another entry took, adopt SPAM's
     /// exact links missing from the record and rebuild a damaged record.
-    pub fn repair_links(&self) -> Result<links::Report> {
-        let Some(sync) = self.links_for(&self.db, true)? else {
-            return Ok(links::Report::default());
-        };
+    pub fn link_check(&self) -> Result<Option<LinkSync>> {
+        self.links_for(&self.db, true)
+    }
+    /// Apply a `link_check` plan: the record ahead, then the links, as after a
+    /// generation switch (checkpoints `links-intent`, `links-removed`,
+    /// `links-added`, `links-recorded`).
+    pub fn apply_link_repair(&self, sync: &LinkSync, hook: Hook) -> Result<()> {
         if sync.pending_work() {
             sync.record_intent(&self.home, self.policy())?;
-            sync.apply(&self.home, self.policy(), no_fault)?;
+            hook("links-intent")?;
+            sync.apply(&self.home, self.policy(), hook)?;
         }
+        Ok(())
+    }
+    /// `check`: `link_check` applied.
+    pub fn repair_links(&self) -> Result<links::Report> {
+        let Some(sync) = self.link_check()? else {
+            return Ok(links::Report::default());
+        };
+        self.apply_link_repair(&sync, no_fault)?;
         Ok(sync.report())
     }
 }

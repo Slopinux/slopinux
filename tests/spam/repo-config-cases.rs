@@ -672,8 +672,12 @@ fn files(c: &mut Checks) {
     let dir = root.dir("repositories").unwrap();
     let leftovers = dir.children().unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
     c.check(leftovers == 1, "repo files: the interrupted write leaves one .tmp- file");
-    c.check(repos.check(false).map(|r| r.len()).ok() == Some(0), "repo files: a read-only check removes nothing");
-    c.check(repos.check(true).map(|r| r.len()).ok() == Some(1), "repo files: a writer check removes the .tmp- file");
+    c.check(repos.check(false, no_fault).map(|r| r.len()).ok() == Some(1), "repo files: a read-only check finds the .tmp- file");
+    let still = dir.children().unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
+    c.check(still == 1, "repo files: a read-only check removes nothing");
+    c.check(repos.check(true, no_fault).map(|r| r.len()).ok() == Some(1), "repo files: a writer check removes the .tmp- file");
+    let gone = dir.children().unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
+    c.check(gone == 0, "repo files: the .tmp- file is gone after a writer check");
     repos.commit(list.clone(), no_fault).unwrap();
     let back = Repos::open(&root, &path, policy, false).unwrap();
     c.check(back.list == list, "repo files: the committed list reads back");
@@ -721,9 +725,9 @@ fn files(c: &mut Checks) {
     dir.unlink("list.json").unwrap();
     dir.write_new_mode("list.json", &list_bytes, 0o600).unwrap();
     dir.write_new_mode("unexpected", b"x", 0o600).unwrap();
-    c.check(matches!(back.check(true), Err(FsError::Dirty(_))), "repo files: an unmanaged entry fails the check");
+    c.check(matches!(back.check(true, no_fault), Err(FsError::Dirty(_))), "repo files: an unmanaged entry fails the check");
     dir.unlink("unexpected").unwrap();
-    c.check(back.check(true).ok() == Some(Vec::new()), "repo files: a clean directory passes the check");
+    c.check(back.check(true, no_fault).ok() == Some(Vec::new()), "repo files: a clean directory passes the check");
     // Owners' answers of 2026-12-07: a removed repository's state is retained in
     // the list; states no list names are deleted after a successful update.
     let mut repos = Repos::open(&root, &path, policy, false).unwrap();
@@ -751,7 +755,7 @@ fn files(c: &mut Checks) {
     repos.commit(damaged, no_fault).unwrap();
     let back = Repos::open(&root, &path, policy, false).unwrap();
     c.check(
-        matches!(back.check(false), Err(FsError::Repo("invalid", ref m)) if m.contains("retained")),
+        matches!(back.check(false, no_fault), Err(FsError::Repo("invalid", ref m)) if m.contains("retained")),
         "repo files: check reports a retained state that cannot be used",
     );
     repos.commit(list.clone(), no_fault).unwrap();
@@ -765,7 +769,7 @@ fn files(c: &mut Checks) {
     let bytes = fx::archive("1.0.0", fx::PUBLISHER);
     cache.put(&bytes, no_fault).unwrap();
     c.check(matches!(cache.get(t), Ok(Lookup::Hit(ref a)) if a.bytes == bytes), "repo cache: a verified archive reads back");
-    c.check(cache.check(true).ok() == Some(Vec::new()), "repo cache: a clean cache passes the check");
+    c.check(cache.check(true, no_fault).ok() == Some(Vec::new()), "repo cache: a clean cache passes the check");
     let cdir = root.dir("cache").unwrap();
     let file = spam::cache::name(&t.sha256);
     let mut flipped = bytes.clone();
@@ -775,7 +779,7 @@ fn files(c: &mut Checks) {
     cdir.write_new_mode(&file, &flipped, 0o600).unwrap();
     c.check(matches!(cache.get(t), Ok(Lookup::Stale(_))), "repo cache: a tampered cached archive is stale, never a hit");
     c.check(cdir.read(&file, package::MAX_PACKAGE, true).ok() == Some(flipped.clone()), "repo cache: reading a stale file leaves it");
-    c.check(matches!(cache.check(true), Err(FsError::Dirty(_))), "repo cache: check reports a file whose digest differs from its name");
+    c.check(matches!(cache.check(true, no_fault), Err(FsError::Dirty(_))), "repo cache: check reports a file whose digest differs from its name");
     cdir.unlink(&file).unwrap();
     cdir.write_new_mode(&file, &[bytes.clone(), b"x".to_vec()].concat(), 0o600).unwrap();
     c.check(matches!(cache.get(t), Ok(Lookup::Stale(_))), "repo cache: a longer cached file is stale");

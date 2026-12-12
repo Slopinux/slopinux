@@ -1565,6 +1565,52 @@ never end up in a runtime image, and the ELF audit enforces that.
   deadline, so a file kept for one more pass would end only after that file's
   hash; the check compares the two finish times.
 
+- Stage 8 #12 part 5 (D-136, `spam doctor` and `spam env shell`). `spam-unit`
+  adds `env-cases`: the shell's environment (the profile's directory in front of
+  PATH or alone, every other variable kept, duplicate PATH entries, `SPAM_ENV`,
+  nesting refused, hostile profile names and directories refused, a PATH that is
+  not UTF-8), the shell (`$SHELL`, `/bin/slopsh`, unsafe values refused) and the
+  accepted and refused `doctor`/`env` command lines; `repo-config-cases` now sees a
+  read-only directory check report a `.tmp-` file without removing it. `spam-core`
+  runs `scripts/tests/spam-doctor-test.py`: usage errors; a clean scope (exact JSON,
+  `--fix --yes` changes nothing, a missing state is not created); pending pointers
+  in an active and an inactive profile (reported, `confirm` without `--yes`, removed
+  with nothing else changed) and hostile ones (a link out of the state, a regular
+  file: reported, kept, not followed); five profiles damaged in five ways plus
+  unmanaged `profiles/` entries, all reported in one run, none changed; the state
+  root's mode and the old layout; every `~/.local/bin` repair (add, adopt,
+  release, rebuild, a lost record) and the notes (an occupied name, a symlinked
+  `~/.local/bin` nothing is written through, a dirty default profile whose links
+  are not checked); `.tmp-` leftovers in `repositories/` and `cache/` removed and
+  hostile ones (a link to a file outside, a directory) kept, and no repair in a
+  directory with another problem; repository availability (a failed update, a
+  damaged state reported once, an unusable retained state) with nothing fetched;
+  the scope lock both ways; error and self-SIGKILL at each of the 9 checkpoints of a
+  `--fix --yes` run that makes every kind of repair, after which the next run
+  passes with the same final tree; and `env shell` through a real exec of a test
+  `SHELL` that records its argv, environment and exit status (PATH, `SPAM_ENV`,
+  every other variable, no PATH, the exit status, the dry run, refusals running
+  nothing, a damaged profile, a state path with `:`, the `exec` checkpoint).
+  `run-test-spam-core` (now with `/bin/slopsh` in its image) runs `env shell` as
+  uid 1000 with the real slopsh reading a script: the profile's program is found
+  through PATH, `SPAM_ENV` and PATH are as documented, the shell's exit status is
+  spam's, and a nested call is refused (202 checks, 19 s under TCG).
+  After the independent review the doctor suite also covers: a default profile whose
+  `current.next` is not SPAM's (a link with another text, a directory, a file) next
+  to a missing link, where `--fix --yes` leaves `~/.local/bin` as it is; as root, a
+  pointer `lchown`ed to another uid, reported `foreign pending pointer` and kept
+  (printed SKIP when not root); state names with a line break that try to forge
+  `doctor: PASS`, `fixed:` and `note:` lines; as root, an ordinary user's read-only
+  `doctor --system` hedging on a `.tmp-` file with root's remedy (needs the
+  container's own storage: a macOS bind mount shows every file as owned by the
+  caller; SKIP when uid 1000 cannot reach the scratch directory); two problems
+  whose errors read the same (a symlinked profile, a symlinked `cache/`), both
+  reported, each naming its path; and in `env shell`, the three hostile
+  `current.next` forms refused (dry run too) while a valid pending pointer starts
+  the shell, the shell's open descriptors (none in the state, not the lock) and a
+  shell that cannot start (`SHELL` missing or not executable, the default
+  `/bin/slopsh` absent) named with its source.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
