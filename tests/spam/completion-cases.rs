@@ -60,6 +60,9 @@ fn sample(words: &str) -> Option<Vec<&'static str>> {
             date_targets, "--signing-key", "/k",
         ],
         "repo clean" => vec!["repo", "clean", "/d", "--root-sha256", HEX],
+        // Stage 8 #11 (D-133): `--profile` with build needs `--install`.
+        "build" => vec!["build", "/r", "--sign-key", "/k", "--install"],
+        "package" => vec!["package", "/r", "--sign-key", "/k"],
         "repo remove" => vec!["repo", "remove", "name"],
         "repo set-mirrors" => vec!["repo", "set-mirrors", "name"],
         "repo update" => vec!["repo", "update"],
@@ -98,6 +101,8 @@ fn value(option: &str) -> &'static str {
         "--expires" => "snapshot=2030-01-01T00:00:00Z",
         "--role" => "root",
         "--reason" => "r",
+        "--option" => "o=1",
+        "--time-limit" => "60",
         _ => "/v",
     }
 }
@@ -307,6 +312,7 @@ fn positions(c: &mut Checks) {
     c.check(offered(&["remove", "--"], "-") == list(&[]), "completion: `--` ends the options");
     c.check(offered(&["--", "remove"], "al") == list(&["alpha", "alpine"]), "completion: the command after `--`");
     combined(c);
+    building(c);
     // Hostile names from the state are never offered.
     c.check(
         completion::candidates(&["remove"], "", &hostile) == list(&["ok"]),
@@ -383,6 +389,35 @@ fn combined(c: &mut Checks) {
     );
     c.check(offered(&["repo", "unpublish", "/d", "--reason"], "") == list(&[]), "completion: --reason takes text");
     c.check(offered(&["repo", "clean", "/d"], "--") == list(&["--json", "--root-sha256", "--verbose"]), "completion: repo clean options");
+}
+
+/// Stage 8 #11 meets #12 part 6: `spam build` and `spam package` (D-133).
+fn building(c: &mut Checks) {
+    let first = offered(&[], "");
+    for word in ["build", "package"] {
+        c.check(first.iter().any(|f| f == word), &format!("completion: the first word offers {}", word));
+    }
+    c.check(offered(&["build"], "") == list(&[]), "completion: build DIR is a directory");
+    c.check(offered(&["package"], "") == list(&[]), "completion: package DIR is a directory");
+    c.check(
+        offered(&["build", "/r"], "--")
+            == list(&[
+                "--install", "--json", "--no-cache", "--option", "--output", "--profile", "--root", "--sign-key",
+                "--system", "--time-limit", "--user", "--verbose",
+            ]),
+        "completion: build options (no --dry-run)",
+    );
+    c.check(
+        offered(&["package", "/r"], "--") == list(&["--json", "--output", "--sign-key", "--verbose"]),
+        "completion: package options (no scope, root or profile)",
+    );
+    for option in ["--sign-key", "--output", "--option", "--time-limit"] {
+        c.check(
+            offered(&["build", "/r", option], "") == list(&[]),
+            &format!("completion: build {} takes a value", option),
+        );
+    }
+    c.check(offered(&["build", "/r", "--install", "--profile"], "w") == list(&["work"]), "completion: build --profile NAME");
 }
 
 fn usage(c: &mut Checks) {
