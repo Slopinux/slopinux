@@ -50,3 +50,5 @@ pub mod http_response;
 pub mod net;
 pub mod http;
 pub mod download;
+
+pub mod recipe;
