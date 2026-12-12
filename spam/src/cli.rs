@@ -634,27 +634,38 @@ fn doctor(o: &Options, target: &Target, hook: Hook) -> Result<()> {
         ("scope", text(target.kind.text())),
         ("state", text(&target.shown_state())),
     ]);
+    // Every interpolated text is one escaped line, so a line break in a state
+    // name can never start a forged line of the report.
+    let one = crate::display::line;
     let mut human = format!(
         "doctor: {} scope at {}: {} profile(s), {} repositor{} checked",
         target.kind.text(),
-        target.shown_state(),
+        one(&target.shown_state()),
         report.profiles.len(),
         report.repositories.len(),
         if report.repositories.len() == 1 { "y" } else { "ies" }
     );
     for f in &report.findings {
         let what = if f.name.is_empty() { f.area.to_string() } else { format!("{} {}", f.area, f.name) };
-        human.push_str(&format!("\n{}: {}: {}: {}", if f.fixed { "fixed" } else { "problem" }, what, f.code, f.message));
+        human.push_str(&format!(
+            "\n{}: {}: {}: {}",
+            if f.fixed { "fixed" } else { "problem" },
+            one(&what),
+            one(&f.code),
+            one(&f.message)
+        ));
         match (&f.fix, &f.remedy) {
-            (Some(fix), _) if f.fixed => human.push_str(&format!("\n  repaired: {}", fix)),
-            (Some(fix), Some(remedy)) => human.push_str(&format!("\n  spam doctor --fix --yes would: {}; {}", fix, remedy)),
-            (Some(fix), None) => human.push_str(&format!("\n  spam doctor --fix --yes would: {}", fix)),
-            (None, Some(remedy)) => human.push_str(&format!("\n  not repaired by spam doctor --fix; {}", remedy)),
+            (Some(fix), _) if f.fixed => human.push_str(&format!("\n  repaired: {}", one(fix))),
+            (Some(fix), Some(remedy)) => {
+                human.push_str(&format!("\n  spam doctor --fix --yes would: {}; {}", one(fix), one(remedy)))
+            }
+            (Some(fix), None) => human.push_str(&format!("\n  spam doctor --fix --yes would: {}", one(fix))),
+            (None, Some(remedy)) => human.push_str(&format!("\n  not repaired by spam doctor --fix; {}", one(remedy))),
             (None, None) => human.push_str("\n  not repaired by spam doctor --fix"),
         }
     }
     for n in &report.notes {
-        human.push_str(&format!("\nnote: {}", n));
+        human.push_str(&format!("\nnote: {}", one(n)));
     }
     if report.read_only {
         human.push_str("\nread-only check of the system scope: nothing can be repaired (only root can repair it)");
