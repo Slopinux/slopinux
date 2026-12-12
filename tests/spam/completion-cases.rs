@@ -41,7 +41,25 @@ fn sample(words: &str) -> Option<Vec<&'static str>> {
         "profile create" => vec!["profile", "create", "p"],
         "profile remove" => vec!["profile", "remove", "p"],
         "repo list" => vec!["repo", "list"],
-        "repo add" => vec!["repo", "add", "name", "http://example.test/r", "--root-sha256", HEX],
+        // https:// with its CA file, so `--ca` (D-120) is accepted with it.
+        "repo add" => vec!["repo", "add", "name", "https://example.test/r", "--root-sha256", HEX, "--ca", "/c.pem"],
+        "repo set-ca" => vec!["repo", "set-ca", "name", "/c.pem"],
+        // Stage 8 #12 parts 1–5 and 7, and main's D-130 publisher commands.
+        "history" | "outdated" | "lock" | "unlock" | "clean" | "doctor" | "config" => vec![static_word(words)],
+        "transaction list" => vec!["transaction", "list"],
+        "rollback" => vec!["rollback", "g-0123456789abcdef0123456789abcdef"],
+        "upgrade" => vec!["upgrade", "pkg"],
+        "export" => vec!["export", "/e"],
+        "import" => vec!["import", "/e"],
+        "cache clean" => vec!["cache", "clean"],
+        "config set" => vec!["config", "set", "download.connect_timeout_ms", "1000"],
+        // `--json` needs `--dry-run` here (D-136).
+        "env shell" => vec!["env", "shell", "work", "--dry-run"],
+        "repo unpublish" => vec![
+            "repo", "unpublish", "/d", "pkg", "--root-sha256", HEX, "--reason", "r", "--expires", date_targets,
+            "--signing-key", "/k",
+        ],
+        "repo clean" => vec!["repo", "clean", "/d", "--root-sha256", HEX],
         "repo remove" => vec!["repo", "remove", "name"],
         "repo set-mirrors" => vec!["repo", "set-mirrors", "name"],
         "repo update" => vec!["repo", "update"],
@@ -72,13 +90,14 @@ fn static_word(word: &str) -> &'static str {
 fn value(option: &str) -> &'static str {
     match option {
         "--root-sha256" => HEX,
-        "--mirror" => "http://mirror.test/r",
+        "--mirror" => "https://mirror.test/r",
         "--profile" | "--name" => "p",
         "--with" => "/w.slpkg",
         "--role-key" => "root=/x.pub",
         "--threshold" => "root=1",
         "--expires" => "snapshot=2030-01-01T00:00:00Z",
         "--role" => "root",
+        "--reason" => "r",
         _ => "/v",
     }
 }
@@ -226,7 +245,11 @@ fn positions(c: &mut Checks) {
     );
     c.check(offered(&[], "in") == list(&["info", "install"]), "completion: a command prefix");
     c.check(
-        offered(&["repo"], "") == list(&["add", "create", "list", "publish", "remove", "rotate-key", "set-mirrors", "sign", "update"]),
+        offered(&["repo"], "")
+            == list(&[
+                "add", "clean", "create", "list", "publish", "remove", "rotate-key", "set-ca", "set-mirrors", "sign",
+                "unpublish", "update",
+            ]),
         "completion: repo subcommands",
     );
     c.check(offered(&["key"], "") == list(&["generate"]), "completion: key subcommand");
@@ -280,11 +303,83 @@ fn positions(c: &mut Checks) {
     // After `--` every word is an operand.
     c.check(offered(&["remove", "--"], "-") == list(&[]), "completion: `--` ends the options");
     c.check(offered(&["--", "remove"], "al") == list(&["alpha", "alpine"]), "completion: the command after `--`");
+    combined(c);
     // Hostile names from the state are never offered.
     c.check(
         completion::candidates(&["remove"], "", &hostile) == list(&["ok"]),
         "completion: names with controls, spaces, non-ASCII, NUL or over 255 bytes are dropped",
     );
+}
+
+/// The commands of Stage 8 #12 parts 1–5 and 7 and of main's HTTPS (D-120) and
+/// removal (D-130) commands, completed by the rules above: package operands offer
+/// installed names, repository operands repository names, a profile operand the
+/// profile names (never `default` where the command refuses it), and files, new
+/// names, state IDs and settings nothing.
+fn combined(c: &mut Checks) {
+    let first = offered(&[], "");
+    for word in [
+        "history", "transaction", "rollback", "clean", "upgrade", "outdated", "lock", "unlock", "export", "import",
+        "config", "doctor", "env", "cache",
+    ] {
+        c.check(first.iter().any(|f| f == word), &format!("completion: the first word offers {}", word));
+    }
+    c.check(offered(&["transaction"], "") == list(&["list"]), "completion: transaction subcommand");
+    c.check(offered(&["cache"], "") == list(&["clean"]), "completion: cache subcommand");
+    c.check(offered(&["env"], "") == list(&["shell"]), "completion: env subcommand");
+    c.check(offered(&["config"], "") == list(&["set"]), "completion: config subcommand");
+    c.check(offered(&["upgrade"], "al") == list(&["alpha", "alpine"]), "completion: installed names for upgrade");
+    c.check(offered(&["upgrade", "alpha"], "") == list(&[]), "completion: upgrade takes one NAME");
+    c.check(offered(&["rollback"], "") == list(&[]), "completion: rollback offers no state IDs");
+    c.check(offered(&["export"], "") == list(&[]), "completion: export names a file");
+    c.check(offered(&["import"], "") == list(&[]), "completion: import names a file");
+    c.check(offered(&["history"], "") == list(&[]), "completion: history takes no operand");
+    c.check(offered(&["config", "set"], "") == list(&[]), "completion: config set offers no keys");
+    // `env shell default` is refused (D-136), so `default` is not offered.
+    c.check(offered(&["env", "shell"], "") == list(&["scope-d-none-none", "work"]), "completion: env shell profiles");
+    c.check(offered(&["env", "shell"], "d") == list(&[]), "completion: env shell never offers default");
+    c.check(offered(&["repo", "set-ca"], "m") == list(&["main", "mirror"]), "completion: repo set-ca NAME");
+    c.check(offered(&["repo", "set-ca", "main"], "") == list(&[]), "completion: repo set-ca FILE is a file");
+    c.check(
+        offered(&["clean"], "--") == list(&["--dry-run", "--json", "--profile", "--root", "--system", "--user", "--verbose", "--yes"]),
+        "completion: clean options",
+    );
+    c.check(
+        offered(&["cache", "clean"], "--") == list(&["--dry-run", "--json", "--root", "--system", "--user", "--verbose", "--yes"]),
+        "completion: cache clean options (no --profile)",
+    );
+    c.check(
+        offered(&["upgrade"], "--") == list(&["--dry-run", "--json", "--profile", "--root", "--system", "--user", "--verbose"]),
+        "completion: upgrade options",
+    );
+    c.check(
+        offered(&["doctor"], "--") == list(&["--fix", "--json", "--root", "--system", "--user", "--verbose", "--yes"]),
+        "completion: doctor options (no --profile or --dry-run)",
+    );
+    c.check(
+        offered(&["config"], "--") == list(&["--json", "--root", "--system", "--user", "--verbose"]),
+        "completion: config options",
+    );
+    c.check(
+        offered(&["config", "set"], "--") == list(&["--json", "--system", "--user", "--verbose"]),
+        "completion: config set options (no --root)",
+    );
+    c.check(
+        offered(&["env", "shell"], "--") == list(&["--dry-run", "--json", "--root", "--system", "--user", "--verbose"]),
+        "completion: env shell options (no --profile)",
+    );
+    c.check(offered(&["repo", "add"], "--c") == list(&["--ca"]), "completion: repo add --ca");
+    c.check(offered(&["repo", "add", "--ca"], "") == list(&[]), "completion: --ca names a file");
+    c.check(
+        offered(&["repo", "unpublish", "/d"], "--")
+            == list(&[
+                "--all-versions", "--expires", "--ignore-dependents", "--json", "--reason", "--root-sha256",
+                "--signing-key", "--verbose",
+            ]),
+        "completion: repo unpublish options",
+    );
+    c.check(offered(&["repo", "unpublish", "/d", "--reason"], "") == list(&[]), "completion: --reason takes text");
+    c.check(offered(&["repo", "clean", "/d"], "--") == list(&["--json", "--root-sha256", "--verbose"]), "completion: repo clean options");
 }
 
 fn usage(c: &mut Checks) {
