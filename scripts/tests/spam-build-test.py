@@ -471,6 +471,26 @@ def refusals():
     case("patch-garbage", "spam: source 1: patch m.patch is refused at line 1: a line that is not part of a diff\n",
          sources=[("file", "hello-1.0.tar", good, ["m.patch"], None)], patches={"m.patch": "From: someone\n"})
     case("long-name", "longer than 255 bytes", name="n" * 128, version="1" * 125)
+    # The package's metadata is package.toml plus the [local-build] table a build
+    # adds; over D-096's 65,536 bytes it is refused before any source is read or
+    # anything runs, with that reason. Exactly 65,536 bytes builds.
+    def padded(total, options=None):
+        def f(r):
+            p = r / "package.toml"
+            t = p.read_text()
+            added = len('\n[local-build]\ntarget = "x86_64"\n')
+            if options:
+                added += len("\n[local-build.options]\n") + sum(len(f'{k} = "{v}"\n') for k, v in options.items())
+            p.write_text(t + "#" * (total - added - len(t) - 1) + "\n")
+        return f
+    case("metadata-size", "spam: package.toml and the [local-build] table spam build adds come to 65,537 bytes; package metadata is at most 65,536 bytes (D-096)\n",
+         mutate=padded(65537))
+    case("metadata-size-option", "come to 65,537 bytes", mutate=padded(65537, {"LEVEL": "12"}), args=["--option", "LEVEL=12"], options='LEVEL = "1"\n')
+    d, r, out = recipe("metadata-limit", [("file", "hello-1.0.tar", good, [], None)])
+    padded(65536)(r)
+    spam(["build", r, "--sign-key", key, "--output", out, "--no-cache"])
+    meta, _ = read_slpkg(out / "hello-1.0-x86_64.slpkg")
+    check(len(meta.encode()) == 65536, f"metadata-limit: exactly 65,536 bytes build {len(meta.encode())}")
     case("recipe-missing", "does not exist", mutate=lambda r: shutil.rmtree(r))
     case("recipe-unreadable", "/recipe cannot be opened: permission denied\n", mutate=lambda r: r.chmod(0o000))
     case("toml-unreadable", "spam: package.toml cannot be read: permission denied\n", mutate=lambda r: (r / "package.toml").chmod(0o000))
