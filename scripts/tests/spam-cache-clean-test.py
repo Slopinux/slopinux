@@ -190,6 +190,15 @@ def hostile(s, add, directory, digest, listing):
         outside.mkdir(mode=0o700)
         (outside / "keep").write_bytes(b"outside")
         (outside / (SHA + ".slpkg")).write_bytes(b"outside archive")
+        # Another state's cache: only archives spam would accept, of the right
+        # owner and modes, so only the link itself can refuse it (review P3-1).
+        other = outside / "other-state/cache"
+        other.mkdir(parents=True, mode=0o700)
+        other.chmod(dmode)
+        for content in [b"other archive one", b"other archive two"]:
+            archive = other / (hashlib.sha256(content).hexdigest() + ".slpkg")
+            archive.write_bytes(content)
+            archive.chmod(fmode)
         add(s, work, "cache", directory, digest)
         cache = work / "cache"
         cache.mkdir(mode=0o700)
@@ -229,6 +238,10 @@ def hostile(s, add, directory, digest, listing):
         shutil.rmtree(cache)
         cache.symlink_to(outside)
 
+    def cache_link_other(cache):
+        shutil.rmtree(cache)
+        cache.symlink_to(outside / "other-state/cache")
+
     def cache_file(cache):
         shutil.rmtree(cache)
         cache.write_bytes(b"not a directory")
@@ -254,6 +267,7 @@ def hostile(s, add, directory, digest, listing):
         ("an archive of mode 0666", plant(SHA + ".slpkg", regular(0o666))),
         ("an archive of mode 4600", plant(SHA + ".slpkg", regular(0o4600))),
         ("a cache directory that is a symbolic link", cache_link),
+        ("a cache directory linked to another state's sound cache", cache_link_other),
         ("a cache directory that is a file", cache_file),
         (f"a cache directory of mode {other_dmode:o}", cache_mode),
     ]
