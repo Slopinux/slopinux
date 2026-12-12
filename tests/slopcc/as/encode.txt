@@ -17,6 +17,10 @@ addw $1000, %ax              | 66 05 e8 03
 addl $1000, %ecx             | 81 c1 e8 03 00 00
 addl $127, %ecx              | 83 c1 7f
 addl $128, %ecx              | 81 c1 80 00 00 00    # 128 does not fit imm8s
+addw $65535, %cx             | 66 83 c1 ff
+addw $65408, %cx             | 66 83 c1 80
+addw $65407, %cx             | 66 81 c1 7f ff
+andl $4294967295, %ecx       | 83 e1 ff
 addl $-128, %ecx             | 83 c1 80
 addl $0xffffffff, %eax       | 83 c0 ff             # truncated to 32 bits: -1
 addq $-1, %rax               | 48 83 c0 ff
@@ -78,6 +82,10 @@ leaq (%rip), %rax            | 48 8d 05 00 00 00 00
 leaq 8(%rsp), %rdi           | 48 8d 7c 24 08
 leal (%rax,%rax,2), %eax     | 8d 04 40
 leaq -8(%rbp,%rcx,8), %rdx   | 48 8d 54 cd f8
+movq (%r8), %rax             | 49 8b 00
+movl 4(%r8,%r8,2), %ecx      | 43 8b 4c 40 04
+movq (%rax,%r8,8), %rdx      | 4a 8b 14 c0
+leaq (%r9,%r8), %rsi         | 4b 8d 34 01
 
 # XCHG, PUSH, POP
 xchgq %rax, %rcx             | 48 91
