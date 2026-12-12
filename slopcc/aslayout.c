@@ -423,10 +423,12 @@ static int build(struct as *as, uint32_t s, struct as_sec *sec, unsigned char **
             else
                 memset(q, it->fill, (size_t)it->size);
         } else if (!it->big) {
-            int64_t addend;
+            int64_t addend = 0, d;
             struct as_sym *t = local_target(as, s, it, &addend);
-            int64_t d = (int64_t)(as_pos_addr(as, &t->pos) + (uint64_t)addend - (it->addr + 2u));
 
+            if (t == NULL) /* relaxation found it local; only an error gets here */
+                return -1;
+            d = (int64_t)(as_pos_addr(as, &t->pos) + (uint64_t)addend - (it->addr + 2u));
             q[0] = it->kind == IT_JMP ? 0xeb : (unsigned char)(0x70u + it->cc);
             q[1] = (unsigned char)d;
         } else {
@@ -439,11 +441,13 @@ static int build(struct as *as, uint32_t s, struct as_sec *sec, unsigned char **
                 q[1] = (unsigned char)(0x80u + it->cc);
             }
             if (it->local) {
-                int64_t addend;
+                int64_t addend = 0, d;
                 struct as_sym *t = local_target(as, s, it, &addend);
-                int64_t d = (int64_t)(as_pos_addr(as, &t->pos) + (uint64_t)addend -
-                                      (it->addr + it->size));
 
+                if (t == NULL)
+                    return -1;
+                d = (int64_t)(as_pos_addr(as, &t->pos) + (uint64_t)addend -
+                              (it->addr + it->size));
                 if (d < INT32_MIN || d > INT32_MAX)
                     as_error_at(as, it->line, "jump displacement out of range");
                 put_le(q + len, (uint64_t)d, 4);
