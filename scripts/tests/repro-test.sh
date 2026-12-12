@@ -43,7 +43,7 @@ if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
         login-initramfs slopsh-ubsan ubsan-components \
-        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs spam-sandbox-initramfs slopnet-parser-test resolv-test \
+        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs spam-sandbox-initramfs spam-build-initramfs slopnet-parser-test resolv-test \
         >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
@@ -54,7 +54,7 @@ if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
         login-initramfs slopsh-ubsan ubsan-components \
-        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs spam-sandbox-initramfs slopnet-parser-test resolv-test \
+        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs spam-sandbox-initramfs spam-build-initramfs slopnet-parser-test resolv-test \
         >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
@@ -168,6 +168,8 @@ compare_pair "spam-sandbox-test" "$B1/bin/spam-sandbox-test" "$B2/bin/spam-sandb
 compare_pair "spam-sandbox-selftest" "$B1/bin/spam-sandbox-selftest" "$B2/bin/spam-sandbox-selftest"
 compare_pair "sandbox-probe" "$B1/bin/sandbox-probe" "$B2/bin/sandbox-probe"
 compare_pair "spam-sandbox initramfs" "$B1/spam-sandbox-initramfs.cpio" "$B2/spam-sandbox-initramfs.cpio"
+compare_pair "spam-build-selftest" "$B1/bin/spam-build-selftest" "$B2/bin/spam-build-selftest"
+compare_pair "spam-build initramfs" "$B1/spam-build-initramfs.cpio" "$B2/spam-build-initramfs.cpio"
 compare_pair "spam-unit initramfs" \
     "$B1/spam-unit-initramfs.cpio" "$B2/spam-unit-initramfs.cpio"
 compare_pair "rust-test initramfs" \
@@ -183,7 +185,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, ratelimit-test (default/UBSan), journal-fuzz (default/debug/UBSan), the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopinit/slopctl/sloplogd/slopbox/slopuser/login/passwd and the slopuser/passwd test builds with UBSan traps, stage6-disk-test, stage6-journal-record, stage6-crash-writer, slopnet, slopnet-parser-test, resolv-test, the Stage 6 disk and root images (the root image with its ext4 journal), rust-test (Stage 8 #1), spam-unit, spam-fuzz, spam-codec and spam-package (Stage 8 #3/#4), the spam CLI/core test programs, spam-http-test (Stage 8 #10), spam-archive (Stage 8 #11 part 2), spam-build-fixture (part 3) and all thirteen initramfs archives are byte-identical"
+    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, ratelimit-test (default/UBSan), journal-fuzz (default/debug/UBSan), the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopinit/slopctl/sloplogd/slopbox/slopuser/login/passwd and the slopuser/passwd test builds with UBSan traps, stage6-disk-test, stage6-journal-record, stage6-crash-writer, slopnet, slopnet-parser-test, resolv-test, the Stage 6 disk and root images (the root image with its ext4 journal), rust-test (Stage 8 #1), spam-unit, spam-fuzz, spam-codec and spam-package (Stage 8 #3/#4), the spam CLI/core test programs, spam-http-test (Stage 8 #10), spam-archive (Stage 8 #11 part 2), spam-build-fixture and spam-build-selftest (part 3) and all fourteen initramfs archives are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

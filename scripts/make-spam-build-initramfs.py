@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Build the reproducible QEMU-only image of the spam build suite (D-133).
+
+/init is spam-build-selftest; /bin holds the real spam, slopsh and slopbox (with
+the command links the recipes' scripts use) and the sandbox-probe helper, and is
+the base /bin the build sandbox shows read-only. /fixtures holds three recipes
+that share one source archive: `hello` (a patch, an option and probes of what the
+script must not reach), `suid` (leaves a set-user-ID file in $DESTDIR) and `slow`
+(sleeps past a short time limit). The self-test copies them after it moves the
+root onto a tmpfs; FIXTURES there must list exactly the files written here.
+"""
+from pathlib import Path
+import gzip
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import hashlib
+
+root = Path(__file__).resolve().parents[1]
+build = Path(os.environ.get("BUILD", root / "build")).resolve()
+if not build.is_relative_to(root / "build"):
+    raise SystemExit("BUILD must be inside the repository's build directory")
+work = build / "rootfs-spam-build"
+if work.exists():
+    shutil.rmtree(work)
+for name in ["bin", "dev", "fixtures"]:
+    (work / name).mkdir(parents=True, mode=0o755)
+for name, destination in [("spam-build-selftest", "init"), ("spam", "bin/spam"), ("slopsh", "bin/slopsh"),
+                          ("slopbox", "bin/slopbox"), ("sandbox-probe", "bin/sandbox-probe")]:
+    shutil.copyfile(build / "bin" / name, work / destination)
+    (work / destination).chmod(0o755)
+for command in ["cat", "chmod", "cp", "echo", "env", "mkdir", "sleep"]:
+    os.symlink("slopbox", work / "bin" / command)
+
+
+def source():
+    """hello-1.0.tar.gz: fixed owners, modes and times, so the image is reproducible."""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        def add(name, content=None):
+            info = tarfile.TarInfo(name)
+            info.mtime = 0
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            if content is None:
+                info.type = tarfile.DIRTYPE
+                info.mode = 0o755
+                tar.addfile(info)
+            else:
+                info.mode = 0o644
+                info.size = len(content)
+                tar.addfile(info, io.BytesIO(content))
+        add("hello-1.0")
+        add("hello-1.0/README", b"A test source for spam build (D-133).\n")
+        add("hello-1.0/hello.sh", b"echo hello\n")
+    return gzip.compress(data.getvalue(), mtime=0)
+
+
+ARCHIVE = source()
+DIGEST = hashlib.sha256(ARCHIVE).hexdigest()
+PATCH = "--- a/hello.sh\n+++ b/hello.sh\n@@ -1 +1 @@\n-echo hello\n+echo hello, patched\n"
+
+# Each probe prints "NAME refused" when the operation fails, "NAME allowed" if not.
+PROBES = [
+    ("recipe", "write /recipe/planted"),
+    ("bin", "write /bin/planted"),
+    ("root", "write /planted"),
+    ("key", "read /home/guest/key"),
+    ("network", "connect 10.0.2.2 80"),
+    ("setuid", "setuid"),
+]
+SCRIPTS = {
+    "hello": "\n".join([
+        "# slopsh-version: 1",
+        "cd /build/src/hello-1.0 || exit 3",
+        'mkdir -p "$DESTDIR/bin" "$DESTDIR/share/hello" || exit 4',
+        'cp hello.sh "$DESTDIR/bin/hello" || exit 5',
+        'chmod 755 "$DESTDIR/bin/hello" || exit 6',
+        'echo "$SPAM_OPT_GREETING $SPAM_TARGET $SOURCE_DATE_EPOCH $TZ $HOME" > "$DESTDIR/share/hello/info"',
+        'p="$DESTDIR/share/hello/probes"',
+        *[f'sandbox-probe {args} >/dev/null 2>&1 && echo "{name} allowed" >> "$p" || echo "{name} refused" >> "$p"'
+          for name, args in PROBES],
+        "env",
+        "",
+    ]),
+    "suid": "\n".join([
+        "# slopsh-version: 1",
+        'cp /bin/sandbox-probe "$DESTDIR/su" || exit 3',
+        'chmod 4755 "$DESTDIR/su" || exit 4',
+        "",
+    ]),
+    "slow": "\n".join([
+        "# slopsh-version: 1",
+        'echo started > "$DESTDIR/started"',
+        "sleep 30",
+        "",
+    ]),
+}
+for name, script in SCRIPTS.items():
+    recipe = work / "fixtures" / name
+    (recipe / "sources").mkdir(parents=True, mode=0o755)
+    (recipe / "sources" / "hello-1.0.tar.gz").write_bytes(ARCHIVE)
+    patches = '\npatches = ["fix.patch"]' if name == "hello" else ""
+    options = '\n[options]\nGREETING = "hello"\n' if name == "hello" else ""
+    (recipe / "package.toml").write_text(f"""[package]
+name = "{name}"
+version = "1.0"
+description = "spam build test recipe"
+license = "MIT"
+maintainer = "tests"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = []
+optional = []
+
+[source]
+file = "hello-1.0.tar.gz"
+sha256 = "{DIGEST}"{patches}
+
+[build]
+script = "./build.sh"
+{options}""")
+    (recipe / "build.sh").write_text(script)
+    if name == "hello":
+        (recipe / "patches").mkdir(mode=0o755)
+        (recipe / "patches" / "fix.patch").write_text(PATCH)
+subprocess.run([sys.executable, root / "scripts/mkcpio.py", work,
+                build / "spam-build-initramfs.cpio", "--device", "dev/console:0600:5:1"],
+               check=True)
