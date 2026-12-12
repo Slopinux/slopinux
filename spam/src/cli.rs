@@ -494,15 +494,14 @@ fn with_recommendations(value: Json, mut human: String, list: &[crate::install::
         })
         .collect();
     for r in list {
-        let name = r.package.split('@').next().unwrap_or("");
-        human.push_str(&if r.installed {
-            format!("\nrecommended by {}: {} (installed)", r.package, r.requirement)
-        } else {
-            format!(
-                "\nrecommended by {}: {} (not installed; spam install {} --with-optional installs it)",
-                r.package, r.requirement, name
-            )
-        });
+        // A neutral statement (review of D-134, P3-6): a command to follow
+        // could fail, change a reason or install another version.
+        human.push_str(&format!(
+            "\nrecommended by {}: {} ({})",
+            r.package,
+            r.requirement,
+            if r.installed { "installed" } else { "not installed" }
+        ));
     }
     (with_field(value, "recommendations", Json::Array(rows)), human)
 }
