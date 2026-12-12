@@ -57,7 +57,8 @@ static volatile long long vll[] = { 7, -7, 9007199254740993LL, -9223372036854775
 static volatile unsigned long long vull[] = { 7, 9223372036854775808ULL,
                                               18446744073709551615ULL,
                                               9223372036854777856ULL,
-                                              9223372036854776833ULL, 0x8000000000000401ULL };
+                                              9223372036854776833ULL, 0x8000000000000401ULL,
+                                              0 };
 static volatile signed char vsc = -100;
 static volatile unsigned char vuc = 200;
 static volatile short vs = -30000;
@@ -139,6 +140,11 @@ static void conversions(void)
     p_d("ull2dsmall", (double)vull[0]);
     p_ld("ull2l", vull[2]);
     p_ld("ull2lbig", vull[3]);
+    p_f("ull2f0", (float)vull[6]);
+    p_d("ull2d0", (double)vull[6]);
+    p_ld("ull2l0", vull[6]);
+    p_d("ull2d63", (double)vull[1]);
+    p_ld("ull2l63", vull[1]);
     p_f("sc2f", vsc);
     p_d("uc2d", vuc);
     p_ld("s2l", vs);
