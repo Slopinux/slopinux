@@ -685,3 +685,6 @@ def test(c):
     c["matrix"].extend(matrices(s, directory, digest))
     from runpy import run_path
     run_path(str(c["root"] / "scripts/tests/spam-repo-rules-test.py"))["test"](s)
+    # Stage 8 #12 part 7 (D-138): spam cache clean.
+    for line in run_path(str(c["root"] / "scripts/tests/spam-cache-clean-test.py"))["test"](s, standard, add):
+        print(line)
