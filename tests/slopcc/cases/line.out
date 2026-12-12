@@ -1,0 +1,14 @@
+#line 1 "tests/slopcc/cases/line.c.in"
+first
+#line 10 "tests/slopcc/cases/line.c.in"
+ten 10
+#line 20 "renamed.c"
+twenty 20 "renamed.c"
+#line 30 "named.c"
+thirty 30 "named.c"
+
+thirty_two
+#line 1 "tests/slopcc/cases/inc/plain.h"
+from_plain_h
+#line 34 "named.c"
+back

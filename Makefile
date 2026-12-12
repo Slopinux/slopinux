@@ -380,6 +380,25 @@ SLOPSH_UBSAN_FAULT_OBJ := $(OBJ)/ubsan/tests/slopsh/fd-faults.o
 SLOPSH_UBSAN := $(BIN)/slopsh-ubsan
 SLOPSH_UBSAN_FAULT := $(BIN)/slopsh-fault-test-ubsan
 SLOPSH_UBSAN_AUDITS := $(BUILD)/.audit-slopsh-ubsan $(BUILD)/.audit-slopsh-fault-test-ubsan
+
+# Stage 8 #14 (D-095, docs/slopcc/README.md): slopcc, the Slopinux C compiler. So far the
+# preprocessor (slopcc -E); slopcc-ubsan is its UBSan trap build and slopcc-pp-fuzz
+# runs generated inputs through the instrumented preprocessor in-process.
+SLOPCC_LIB_OBJS := $(OBJ)/slopcc/arena.o $(OBJ)/slopcc/diag.o $(OBJ)/slopcc/source.o \
+                   $(OBJ)/slopcc/lex.o $(OBJ)/slopcc/macro.o $(OBJ)/slopcc/directive.o \
+                   $(OBJ)/slopcc/ppexpr.o $(OBJ)/slopcc/ppout.o
+SLOPCC_OBJS := $(OBJ)/slopcc/main.o $(SLOPCC_LIB_OBJS)
+SLOPCC := $(BIN)/slopcc
+SLOPCC_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCC_OBJS))
+SLOPCC_UBSAN := $(BIN)/slopcc-ubsan
+SLOPCC_PP_FUZZ_OBJS := $(OBJ)/ubsan/tests/slopcc/pp-fuzz.o \
+                       $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCC_LIB_OBJS))
+SLOPCC_PP_FUZZ := $(BIN)/slopcc-pp-fuzz
+SLOPCC_AUDITS := $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan \
+                 $(BUILD)/.audit-slopcc-pp-fuzz
+SLOPCC_FUZZ_CASES := 12000
+# Real sources the fuzz test mutates, and the include path they need.
+SLOPCC_FUZZ_SOURCES := $(sort $(wildcard sloplibc/src/*.c slopbox/*.c slopsh/*.c slopcc/*.c))
 # Stage 6 criterion 8: UBSan trap builds of the remaining runtime components. Each
 # component object is compiled with UBSAN_FLAGS and linked against the UBSan sloplibc and
 # the original _start. The production binaries are exercised by the host suites where
@@ -614,7 +633,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         run-test-userdb-recovery \
         math-consts-check clean \
         rust-test rust-test-run rust-test-initramfs run-test-rust elf-audit-test \
-        spam-unit-run spam-fuzz-run spam-unit-initramfs run-test-spam-unit
+        spam-unit-run spam-fuzz-run spam-unit-initramfs run-test-spam-unit \
+        slopcc slopcc-test slopcc-diff slopcc-fuzz
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -624,7 +644,8 @@ all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
      $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS) $(RUST_TEST_AUDIT) \
-     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam-http-test
+     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam-http-test \
+     $(SLOPCC_AUDITS)
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -1705,6 +1726,46 @@ $(SLOPSH_UBSAN_AUDITS): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
 
 slopsh-ubsan: $(SLOPSH_UBSAN_AUDITS)
 
+# ---------------------------------------------------------------------------
+# slopcc (Stage 8 #14, D-095)
+
+$(OBJ)/slopcc/%.o: slopcc/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-slopcc-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -c -o $@ $<
+
+$(OBJ)/ubsan/slopcc/%.o: slopcc/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopcc-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -c -o $@ $<
+
+$(OBJ)/ubsan/tests/slopcc/%.o: tests/slopcc/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopcc-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopcc -c -o $@ $<
+
+$(SLOPCC): $(SLOPCC_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopcc.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(SLOPCC_UBSAN): $(SLOPCC_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopcc-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(SLOPCC_PP_FUZZ): $(SLOPCC_PP_FUZZ_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopcc-pp-fuzz.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(SLOPCC_AUDITS): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
+	@$(BUILD_STEP) $(LOGS)/audit-$*.log $(PYTHON) scripts/elf-audit.py --map $<.map $<
+	@touch $@
+	@echo "$*: audited"
+
+slopcc: $(SLOPCC_AUDITS)
+
 # Stage 6 criterion 8: UBSan trap builds of slopinit, slopctl, sloplogd, slopbox,
 # slopuser, login and passwd (plus the passwd/slopuser test builds so the full code runs
 # on the host). The probes in ubsan-trap-test.sh check every *-ubsan binary for traps and
@@ -2604,6 +2665,21 @@ slopsh-test-ubsan: slopsh-ubsan $(SLOPBOX_AUDIT)
 slopsh-fuzz: slopsh-ubsan
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/fuzz_slopsh.py
 
+# slopcc: directive and macro cases with exact expected output or diagnostics, run on
+# slopcc and slopcc-ubsan; the token-by-token comparison with $(CC) -E on every C
+# source of sloplibc, slopbox, slopsh and slopcc; generated inputs (docs/slopcc/README.md).
+slopcc-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
+	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" $(PYTHON) tests/slopcc/test_slopcc.py
+
+slopcc-diff: $(BUILD)/.audit-slopcc
+	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/diff_gcc.py
+
+slopcc-fuzz: $(BUILD)/.audit-slopcc-pp-fuzz $(BUILD)/.audit-slopcc
+	@mkdir -p $(BUILD)/test/slopcc/fuzz
+	@timeout 600 $(SLOPCC_PP_FUZZ) $(SLOPCC_FUZZ_CASES) -w$(BUILD)/test/slopcc/fuzz \
+	    -x$(SLOPCC) -Isloplibc/include -Isloplibc/arch/x86_64 -Islopinit -Isloplog \
+	    $(SLOPCC_FUZZ_SOURCES)
+
 userdb-fuzz: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
              tests/sloplibc/gen/gen-userdb-fuzz.py scripts/tests/userdb-fuzz-test.sh
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/userdb-fuzz-test.sh
@@ -2659,7 +2735,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
-       spam-http-run elf-audit-test decisions-check decisions-check-test
+       spam-http-run elf-audit-test decisions-check decisions-check-test slopcc-test slopcc-diff slopcc-fuzz
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
@@ -2716,5 +2792,7 @@ clean:
          $(SLOPUSER_UBSAN_OBJS:.o=.d) $(SLOPUSER_TEST_UBSAN_OBJS:.o=.d) \
          $(LOGIN_UBSAN_OBJS:.o=.d) $(PASSWD_UBSAN_OBJS:.o=.d) \
          $(PASSWD_TEST_UBSAN_OBJS:.o=.d)
+
+-include $(SLOPCC_OBJS:.o=.d) $(SLOPCC_UBSAN_OBJS:.o=.d) $(SLOPCC_PP_FUZZ_OBJS:.o=.d)
 
 -include $(SLOPNET_OBJS:.o=.d)

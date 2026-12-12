@@ -438,7 +438,7 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 | 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | planned |
 | 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | planned |
 | 13 | HTTPS: original TLS 1.3 client with certificate validation | planned |
-| 14 | An original Slopinux compiler, so packages build from source on Slopinux (D-064) | planned |
+| 14 | An original Slopinux compiler, `slopcc`, so packages build from source on Slopinux (D-064, D-095, [docs/slopcc/README.md](slopcc/README.md)); sub-items 14a–14n below | in progress (14a: lexer and preprocessor) |
 
 Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
 
@@ -483,11 +483,95 @@ Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
     vectors of each primitive it uses, connects to a test server on the host with a
     test certificate authority, and rejects a wrong host name, an expired or
     untrusted certificate and a downgrade.
-12. The compiler is original Slopinux code (D-064). Its measurable criteria (language
-    subset, assembler and linker, what it must compile) are written with the owners
-    before work item 14 starts.
+12. The compiler is original Slopinux code (D-064). Its criteria follow the owner's
+    decisions and answers of 2026-12-06 (D-095, [docs/slopcc/README.md](slopcc/README.md) §1), which are
+    **owner-approved**; wording marked *(proposed)* was added by the agents to make a
+    criterion testable and **awaits the owner's confirmation** (docs/slopcc/README.md §7).
+    1. *Originality and build.* `slopcc` (preprocessor, compiler and driver), `slopas`
+       (assembler), `slopld` (static linker) and the archiver (its own command; name
+       *(proposed)* `slopar`) are original C17 code in `slopcc/` without GCC
+       extensions; built by the Makefile like every C component they pass the ELF
+       audit, `make analyze` and `repro-check`. Every parser of external input in them
+       (preprocessor, C parser, assembler, linker/archive reader) has a generated-input
+       test of at least 10,000 cases in `make check` with no crash, UBSan trap or
+       timeout, and malformed input gives a `FILE:LINE` diagnostic and a non-zero exit.
+       *(proposed)* Every diagnostic about the input is one line
+       `FILE:LINE: error: MESSAGE` with the presumed location; the only diagnostics
+       without one are usage errors, an input file that cannot be opened or read, a
+       failure before any file is open, and the "too many errors" line after the 20th
+       located error. The format is checked by the exact `.err` files of each
+       sub-item's case suite and by its generated-input test, which checks every
+       diagnostic of every input and, for a sample, the real binary's output and status.
+    2. *Preprocessor.* `slopcc -E` output is token-identical to `gcc -E` for every C
+       source that an audited binary compiles — every component and every C test
+       program (owner) — with the options of that real compile command (`make
+       slopcc-diff`, which takes the runs from `make -n` of the build); any file that
+       cannot match is listed with its reason in docs/slopcc/README.md and accepted by the owner.
+       Every directive and every macro rule of C17 6.10, including the standard's
+       examples, has a case with exact expected output (`make slopcc-test`); the table
+       in docs/slopcc/README.md §5 maps each paragraph of 6.10 to its cases.
+    3. *Language and ABI.* Every C source of every component is accepted, including the
+       GCC constructs they use — `__attribute__`, the `__builtin_*` functions,
+       `__int128` and the subset of `__asm__` the sources need — with no source
+       rewritten to avoid them (owner); struct layouts equal GCC's; a run-test corpus and
+       an ABI matrix (every argument class, variadic calls, structures by value) give
+       the same results as GCC in calls in both directions.
+    4. *Building Slopinux.* sloplibc's C library `libsloplibc.a` and `start.o` (its two
+       `.S` files assembled by `slopas` as they are; sloplibc's Rust crate
+       `sloplibc/rust/` stays with rustc — owner), slopbox, slopsh, slopinit, sloplog,
+       slopcrypto, slopuser, slopnet, slophello and the C test programs, built with
+       slopcc, `slopas`, `slopld` and the archiver alone, pass their suites (`libc-test`
+       normal and debug-allocator builds, `slopbox-test`, `slopsh-test` and every other
+       component suite) on the host and the QEMU suites that boot them. The UBSan trap
+       builds are built with slopcc's own trap-on-undefined-behaviour instrumentation
+       and pass their suites too (owner). *(proposed)* "Alone" is shown by running these
+       builds with a `PATH` that contains only the slop tools and the non-compiler build
+       tools (in the test VM or a Slopinux image), so that any call of `gcc`, `cc`,
+       `cpp`, `as`, `ld` or `ar` fails, and by checking the recorded compile and link
+       commands.
+    5. *Self-hosting.* slopcc built by GCC (stage 1) builds slopcc (stage 2), which
+       builds slopcc (stage 3); stages 2 and 3 are byte-identical and stage 2 passes
+       every slopcc test. *(proposed)* Each stage is linked against the
+       `libsloplibc.a` and `start.o` compiled by the stage before it (stage 2 against
+       stage 1's, stage 3 against stage 2's), and those two archives are byte-identical
+       too.
+    6. *Basic optimisation (owner).* With optimisation on, slopcc performs constant
+       folding and propagation, dead-code elimination and register allocation, each
+       with tests showing the transformation; and the self-compiled slopcc (stage 2)
+       is at least 2x faster and at least 25% smaller than the same compiler built
+       with optimisation off. *(proposed)* Measured on the workload "compile every C
+       source of `libsloplibc.a` to objects": speed as the executed user-space
+       instruction count, counted with QEMU's instruction-counting plugin
+       (deterministic, so one run each), size as the `.text` size of the `slopcc`
+       binary.
+    7. *Delivery.* A `slopcc` SPAM package (`slopcc`, `slopas`, `slopld`, the archiver,
+       sloplibc's headers, `libsloplibc.a`, `start.o`) is built by `spam build`; a test
+       recipe that declares it as a build dependency builds a C program in QEMU and the
+       program runs. slopcc is not in the base image.
 13. `make check` and `make run-tests` pass, including every earlier suite, and the
     evidence is recorded in STATUS.md.
+
+### Work item 14 — slopcc sub-items (order and tests proposed, awaiting the owner's confirmation)
+
+One pull request each, in this order; [docs/slopcc/README.md](slopcc/README.md) §2 gives each one's
+acceptance test in full. The scope comes from the owner's answers (D-095).
+
+| # | Sub-item | Acceptance test (summary) | State |
+|---|---|---|---|
+| 14a | Criteria and plan; component; lexer and preprocessor | `slopcc-test` (every C17 6.10 rule), `slopcc-diff` (token-identical to `gcc -E` with the build's options), `slopcc-fuzz` (12,000 inputs) | in review (PR #108) |
+| 14b | Parser and syntax tree, with the GCC syntax the sources use | all sources of all components parse; exact syntax-tree dumps; ≥ 10,000 generated inputs | planned |
+| 14c | Semantic analysis, types, struct layout | `-fsyntax-only` on all sources; layouts equal GCC's; constraint cases | planned |
+| 14d | Code generation, integer and pointer code | run-test corpus equal to GCC builds; calls both ways | planned |
+| 14e | Floating point including `long double` | corpus with floating point; libc-test float/math/printf parts | planned |
+| 14f | Variadics, structs by value, rest of the ABI, `__int128`, builtins, `__asm__` subset | ABI matrix against GCC; each builtin and `__asm__` use in a run test | planned |
+| 14g | Assembler `slopas` (ELF64 objects), sloplibc's `.S` files as they are | same sections, symbols, relocations as GNU `as`; ≥ 10,000 inputs | planned |
+| 14h | Static linker `slopld` and the archiver (name proposed: `slopar`) | ELF audit passes; programs run; ≥ 10,000 inputs | planned |
+| 14i | `libsloplibc.a` built by slopcc's tools | libc-test passes (host, QEMU) | planned |
+| 14j | Every other C component and the C test programs built by slopcc's tools | every component suite and the QEMU suites | planned |
+| 14k | Trap-on-undefined-behaviour instrumentation | a case per check; every UBSan suite with slopcc-built UBSan binaries | planned |
+| 14l | Basic optimisation | criterion 12.6 | planned |
+| 14m | Self-hosting | stage 2 = stage 3 byte for byte | planned |
+| 14n | SPAM package | `spam build` recipe with slopcc as build dependency, in QEMU (needs item 11) | planned |
 
 ## Stage 9 — Networking
 

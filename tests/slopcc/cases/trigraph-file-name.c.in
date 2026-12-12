@@ -1,0 +1,36 @@
+/* File names in which a line splice leaves a trigraph after phase 1 (C17 5.1.1.2):
+ * the line markers and __FILE__ write the second ? as \077, so that a second pass
+ * keeps the name (test_slopcc.py, two_pass_values). ?= and a final ?? stay as they are. */
+#line 10 "a?\
+?="
+const char *f0 = __FILE__;
+#line 20 "b?\
+?("
+const char *f1 = __FILE__;
+#line 30 "c?\
+?/"
+const char *f2 = __FILE__;
+#line 40 "d?\
+?)"
+const char *f3 = __FILE__;
+#line 50 "e?\
+?'"
+const char *f4 = __FILE__;
+#line 60 "f?\
+?<"
+const char *f5 = __FILE__;
+#line 70 "g?\
+?!"
+const char *f6 = __FILE__;
+#line 80 "h?\
+?>"
+const char *f7 = __FILE__;
+#line 90 "i?\
+?-"
+const char *f8 = __FILE__;
+#line 100 "j??\
+?=x"
+const char *f9 = __FILE__;
+#line 110 "k?=?\
+?"
+const char *f10 = __FILE__;

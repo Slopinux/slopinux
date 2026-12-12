@@ -1,0 +1,9 @@
+/* C17 6.10p5: the only white space inside a directive is space and tab. A form feed
+   or vertical tab there is an error; elsewhere, and in skipped groups, it is white space. */
+#define A1
+#if1
+#endif
+ab
+#if 0
+#define B2
+#endif

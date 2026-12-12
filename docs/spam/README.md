@@ -84,7 +84,7 @@ item 12 adds history and rollback; it does not make an unsafe database safe late
 
 Items 13 and 14 are the last of the stage. The compiler is original Slopinux code
 (D-064), so the dependency rule (AGENTS.md §3) stays as it is; its scope (language
-subset, assembler, linker) is agreed with the owners before item 14 starts.
+subset, assembler, linker) was agreed with the owner on 2026-12-06 (D-095, docs/slopcc/README.md).
 
 
 ### Local CLI and atomic database (Stage 8 #5, D-097)

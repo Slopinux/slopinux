@@ -1,0 +1,54 @@
+/* C17 5.1.1.2: trigraphs are replaced in phase 1 and lines are spliced in phase 2, so
+ * a splice can leave "??" before a trigraph character inside a literal. The -E output
+ * must keep every literal's value, and the file names of its line markers, when it is
+ * preprocessed again (test_slopcc.py, two_pass_values). */
+const char *eq = "?\
+?=";
+const char *lp = "?\
+?(";
+const char *sl = "?\
+?/";
+const char *rp = "?\
+?)";
+const char *ap = "?\
+?'";
+const char *lt = "?\
+?<";
+const char *ex = "?\
+?!";
+const char *gt = "?\
+?>";
+const char *mi = "?\
+?-";
+const char *nl = "a?\
+?/n";
+const char *run = "??\
+?=";
+const char *esc = "\?\
+?=";
+const char *bs = "\\?\
+?=";
+int c1 = '?\
+?=';
+int c2 = '?\
+?';
+const int *w = L"?\
+?=";
+const char *u8 = u8"?\
+?=";
+int u = U'?\
+?-';
+#define S(x) #x
+const char *st = S(?\
+?=);
+const char *st2 = S("?\
+?=");
+const char *dv = DV;
+#line 100 "x?\
+?=y.c"
+const char *f = __FILE__;
+#pragma msg("?\
+?=") ?\
+?(
+_Pragma("msg2(\"?\
+?)\")")

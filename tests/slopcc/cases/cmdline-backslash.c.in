@@ -1,0 +1,3 @@
+/* Each -D option is its own line, read without phases 1-2: a value ending in a
+   backslash keeps it as a token, and trigraphs in values are not replaced (as GCC). */
+A B T C

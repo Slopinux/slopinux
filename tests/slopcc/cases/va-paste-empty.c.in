@@ -1,0 +1,7 @@
+/* x ## __VA_ARGS__ with empty variable arguments (C17 6.10.3.3: a placemarker). */
+#define e(x, ...) x ## __VA_ARGS__
+#define e2(...) a ## __VA_ARGS__ ## b
+e(1,)
+e2()
+e(1,2)
+e2(_)

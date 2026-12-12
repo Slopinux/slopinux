@@ -1,0 +1,7 @@
+/* A stray backslash at the end of an output line is followed by an empty comment, so
+   that the output does not read back as a line splice; a backslash before u or U is
+   separated from it, so that it does not read back as a universal character name. */
+#define C(x) x
+C(\)
+C(\)u1
+a C(\) b

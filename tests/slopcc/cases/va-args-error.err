@@ -1,0 +1,1 @@
+tests/slopcc/cases/va-args-error.c.in:3: error: #error __VA_ARGS__

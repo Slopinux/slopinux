@@ -183,10 +183,11 @@ decisions in `DECISIONS.md`), named after its top-level source directory.
 | `docs/TESTING.md` | Test categories, how tests are run, quality gates |
 | `docs/STATUS.md` | Real state of every component, claims, known issues, next tasks |
 | `docs/DECISIONS.md` | Project-wide decision records (date, problem, options, choice, why) and the index of every decision number |
-| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit, sloplog, slopbox, slopsh, slopuser, slopcrypto, slopnet, spam) |
+| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit, sloplog, slopbox, slopsh, slopuser, slopcrypto, slopnet, spam, slopcc) |
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
 | `docs/slopsh/README.md` | Slopsh language reference and per-phase implementation reports |
 | `docs/slopnet/README.md` | slopnet commands, output formats, configuration files and limits |
+| `docs/slopcc/README.md` | slopcc C compiler: owner decisions, plan and sub-items, design, supported language, tests, handoff |
 | `docs/spam/README.md` | SPAM package manager: the owners' specification and the implementation notes |
 | `docs/spam/HANDOFF.md` | Current SPAM session handoff: PR stack, CI blocker, next-item entry points and validation workflow |
 

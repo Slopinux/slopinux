@@ -1,0 +1,1 @@
+tests/slopcc/cases/include-self.c.in:1: error: #include nested too deeply (limit 64)

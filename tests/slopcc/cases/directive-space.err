@@ -1,0 +1,2 @@
+tests/slopcc/cases/directive-space.c.in:3: error: form feed in a preprocessing directive
+tests/slopcc/cases/directive-space.c.in:4: error: vertical tab in a preprocessing directive

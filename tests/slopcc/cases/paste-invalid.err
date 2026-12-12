@@ -1,0 +1,4 @@
+tests/slopcc/cases/paste-invalid.c.in:2: error: pasting "+" and "/" does not give a valid preprocessing token
+tests/slopcc/cases/paste-invalid.c.in:2: error: pasting "/" and "/" does not give a valid preprocessing token
+tests/slopcc/cases/paste-invalid.c.in:2: error: pasting "x" and "+" does not give a valid preprocessing token
+tests/slopcc/cases/paste-invalid.c.in:2: error: pasting "1" and ""s"" does not give a valid preprocessing token
