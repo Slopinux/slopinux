@@ -118,7 +118,7 @@ pub fn resolve(root: &Fd, state: &str, recipe: &Recipe, wants: &[Requirement]) -
     let loaded = Loaded::load(&repositories, fs::now()?);
     let chosen = {
         let sources = loaded.sources();
-        let found = repo_install::discover_build(&sources, wants, repos::ARCHITECTURE)
+        let found = repo_install::discover_build(&sources, wants, repos::ARCHITECTURE, &recipe.name)
             .map_err(|stop| repo_install::stopped(stop, &loaded))?;
         // The package being built stands at index 0 as the resolver's root: its
         // runtime requirements are the build dependencies.
@@ -130,13 +130,20 @@ pub fn resolve(root: &Fd, state: &str, recipe: &Recipe, wants: &[Requirement]) -
         for offer in &found.offers {
             packages.push(repo_install::package(offer.target, false)?);
         }
-        // An entry that needs the package being built would be satisfied by the
-        // root and closes a cycle, which the resolver refuses; the message names it.
-        let own = packages[1..]
-            .iter()
-            .find(|p| p.requirements().any(|r| r.name == recipe.name))
-            .map(|p| format!("; {}@{} requires {}, the package this recipe builds", p.name, p.version, recipe.name))
-            .unwrap_or_default();
+        // The recipe's own name is never looked up, so only the root carries it: an
+        // entry that needs it either closes a cycle or finds no compatible
+        // version, and the resolver refuses it; the message names every such entry.
+        let mut own = String::new();
+        for p in &packages[1..] {
+            for r in p.requirements().filter(|r| r.name == recipe.name) {
+                own.push_str(&format!(
+                    "; {}@{} requires {}, the package this recipe builds, which a build never shows",
+                    p.name,
+                    p.version,
+                    if r.constraint.as_str() == "*" { r.name.clone() } else { r.text() }
+                ));
+            }
+        }
         let selected = resolver::solve_claimed(&packages, 0, &[], &found.claimed).map_err(|e| match e {
             Error::Dependency(m) => fail(format!("the build dependencies cannot be resolved: {}{}", m, own)),
             other => other,

@@ -116,27 +116,31 @@ pub fn discover<'a>(
     if optional || root.with_optional {
         queue.extend(root.optional.iter().cloned());
     }
-    let start = Start { root: Some((&root.name, root.version.as_str())), queue, installed, optional, considered };
+    let start = Start { root: Some((&root.name, root.version.as_str())), skip: None, queue, installed, optional, considered };
     follow(sources, architecture, start)
 }
 
 /// Discovery for a build's declared build dependencies (D-139): the same lookup
 /// and following rules as `discover`, starting from `wants` alone. No installed
 /// package counts (a build shows packages from the repositories only), no
-/// optional dependencies are followed, and no root name is looked up (the
-/// package being built is not taken from a repository).
+/// optional dependencies are followed, and `own`, the name of the package being
+/// built, is never looked up, also when a dependency needs it (a build never
+/// shows the package it builds; the resolver then refuses such a dependency).
 pub fn discover_build<'a>(
     sources: &[Source<'a>],
     wants: &[Requirement],
     architecture: &str,
+    own: &str,
 ) -> core::result::Result<Found<'a>, Stop> {
-    let start = Start { root: None, queue: wants.to_vec(), installed: &[], optional: false, considered: 0 };
+    let start = Start { root: None, skip: Some(own), queue: wants.to_vec(), installed: &[], optional: false, considered: 0 };
     follow(sources, architecture, start)
 }
 
 struct Start<'p> {
     /// The package being installed (name, version): looked up first and never followed.
     root: Option<(&'p str, &'p str)>,
+    /// A name never looked up (a build's own package name).
+    skip: Option<&'p str>,
     queue: Vec<Requirement>,
     installed: &'p [Package],
     optional: bool,
@@ -144,7 +148,7 @@ struct Start<'p> {
 }
 
 fn follow<'a>(sources: &[Source<'a>], architecture: &str, start: Start) -> core::result::Result<Found<'a>, Stop> {
-    let Start { root, mut queue, installed, optional, considered } = start;
+    let Start { root, skip, mut queue, installed, optional, considered } = start;
     let mut claimed: BTreeSet<String> = BTreeSet::new();
     let mut offers: Vec<Offer<'a>> = Vec::new();
     let mut lists: BTreeMap<String, Vec<Offer<'a>>> = BTreeMap::new();
@@ -170,7 +174,7 @@ fn follow<'a>(sources: &[Source<'a>], architecture: &str, start: Start) -> core:
     let mut next = 0;
     while let Some(req) = queue.get(next).cloned() {
         next += 1;
-        if installed.iter().any(|p| p.name == req.name && req.constraint.matches(&p.version)) {
+        if skip == Some(req.name.as_str()) || installed.iter().any(|p| p.name == req.name && req.constraint.matches(&p.version)) {
             continue;
         }
         for offer in lookup(&req.name, &mut claimed)? {
