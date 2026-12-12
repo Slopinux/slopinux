@@ -1122,3 +1122,20 @@ FILE:2: error: initializer element is not a constant expression (C17 6.7.9p4)
 FILE:3: error: initializer element is not a constant expression (C17 6.7.9p4)
 FILE:4: error: initializer element is not a constant expression (C17 6.7.9p4)
 FILE:5: error: initializer element is not a constant expression (C17 6.7.9p4)
+### for-declaration-reports-each-tag-once
+void f(void)
+{
+    for (enum { D1, D2 = sizeof(struct Q { int a; }), D3 } e = D1; ;) break;
+    for (enum E2 { C1 = sizeof(struct Q2 { int a; }), C2 } e = C1; ;) break;
+}
+>>>
+FILE:3: error: a for statement may only declare objects, not enumeration constants (C17 6.8.5p3)
+FILE:3: error: a for statement may only declare objects, not the tag 'struct Q' (C17 6.8.5p3)
+FILE:4: error: a for statement may only declare objects, not the tag 'enum E2' (C17 6.8.5p3)
+FILE:4: error: a for statement may only declare objects, not the tag 'struct Q2' (C17 6.8.5p3)
+### bit-field-erroneous-floating-initializer
+static struct { int b : 3; } s1 = { 1 / 0 + 0.5 };
+static struct { unsigned b : 1; } s2 = { (0, 0.5) };
+>>>
+FILE:1: error: division by zero in a constant expression
+FILE:2: error: comma operator in a constant expression (C17 6.6p3)
