@@ -97,6 +97,17 @@ int ar_build(struct tool *t, const struct ar_input *in, size_t n, struct buf *ou
         names[i] = name;
         if (!eobj_parse(t, &obj[i], in[i].path, in[i].data, in[i].size))
             return 0;
+        /* The index lists global and weak symbols; another binding in the global part
+           (reserved, OS- or processor-specific) is refused, as slopld refuses it. */
+        for (j = obj[i].first_global; j < obj[i].nsym; j++) {
+            const struct eobj_sym *s = &obj[i].sym[j];
+
+            if (s->bind != STB_GLOBAL && s->bind != STB_WEAK) {
+                tool_error(t, "%s: symbol %s: unsupported symbol binding %u", in[i].path,
+                           s->name[0] != '\0' ? s->name : "(unnamed)", (unsigned)s->bind);
+                return 0;
+            }
+        }
         for (j = obj[i].first_global; j < obj[i].nsym; j++) {
             if (!indexed(&obj[i].sym[j]))
                 continue;

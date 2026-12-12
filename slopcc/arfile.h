@@ -70,8 +70,8 @@ struct ar_input {
  * each member's symbol-table order), the long-name table if a name needs it, then the
  * members. Every date, uid and gid is 0 and every mode 644, so the output depends only
  * on the inputs' names and bytes. Each input must be an ELF64 x86-64 relocatable
- * object (eobj_parse); member names must be unique, non-empty and contain no "/" or
- * newline. Returns 0 after a diagnostic.
+ * object (eobj_parse) whose global symbols are global or weak; member names must be
+ * unique, non-empty and contain no "/" or newline. Returns 0 after a diagnostic.
  */
 int ar_build(struct tool *t, const struct ar_input *in, size_t n, struct buf *out);
 
