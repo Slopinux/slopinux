@@ -757,12 +757,14 @@ spam-http-run: $(BUILD)/.audit-spam-http-test
 spam-archive-run: $(BUILD)/.audit-spam-archive
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/spam-archive-test.py
 
-# Stage 8 #11 part 3 (D-133): spam build and spam package on the host, with a
-# stand-in for the sandbox (spam-build-fixture never runs a build script) and a
-# loopback HTTP server; confined to BUILD/test/spam-build. The sandbox itself is
+# Stage 8 #11 parts 3 and 4 (D-133, D-139): spam build and spam package on the
+# host, with a stand-in for the sandbox (spam-build-fixture never runs a build
+# script), a loopback HTTP server and build dependencies from repositories made
+# with the publisher commands (spam-core-fixture crafts one hostile archive);
+# confined to BUILD/test/spam-build. The sandbox itself is
 # exercised by run-test-spam-build in QEMU.
 .PHONY: spam-build-run
-spam-build-run: $(BUILD)/.audit-spam $(BUILD)/.audit-spam-build-fixture
+spam-build-run: $(BUILD)/.audit-spam $(BUILD)/.audit-spam-build-fixture $(BUILD)/.audit-spam-core-fixture
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/spam-build-test.py
 
 # Stage 8 #10 part 2 (D-118): HTTP repositories through the real spam against the
