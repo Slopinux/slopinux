@@ -327,6 +327,107 @@ def hostile(s, f):
     assert s.value(state, "check")["removed"] == []
 
 
+
+def held(s, state, args, label):
+    """Start the fault CLI on `state` and hold it at the first checkpoint
+    `label` (SPAM_TEST_HOLD); release() lets it go on."""
+    c = s.c
+    command = [str(c["fault"]), *map(str, args), "--json", "--root", str(state)]
+    proc = subprocess.Popen(command, cwd=c["scratch"], env=dict(c["env"], SPAM_TEST_HOLD=label),
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    seen = []
+    while True:
+        line = proc.stderr.readline()
+        assert line, (command, seen, proc.wait(timeout=30))
+        seen.append(line)
+        if line.strip() == f"fault-hold: {label}".encode():
+            return proc
+
+
+def release(proc):
+    out, err = proc.communicate(b"x", timeout=60)
+    return proc.returncode, out, err
+
+
+def commit_guards(s, f):
+    """Review of D-135, T1 (mutants M2 and M10): the lock rule in
+    Store::publish, the last place every change passes. A lockfile that appears
+    after the commit step's own check (the process is held at a checkpoint after
+    it, while it holds the scope lock) must still refuse the change there, with
+    nothing installed."""
+    state = f.state(s, "lk-guard")
+    s.value(state, "install", "tool")
+    mode = file_mode(state)
+    only_tool = lock_bytes([("tool", "1.0.0", f.tool)])
+    key = s.c["key"]
+    for args, label in ((["install", "hello"], "cache-written"),
+                        (["install", f.hello1, "--with", f.lib1, "--key", key], "locked")):
+        before = s.names(state)
+        proc = held(s, state, args, label)
+        path = lockfile(state)
+        path.write_bytes(only_tool)
+        os.chmod(path, mode)
+        rc, out, err = release(proc)
+        assert rc == 1, (args, rc, out, err)
+        lines = [l for l in err.splitlines() if l.startswith(b"{")]
+        error = json.loads(lines[-1])["error"]
+        assert error["code"] == "locked" and "hello" in error["message"], (args, error)
+        assert s.names(state) == before == {("tool", "1.0.0")}, (args, s.names(state))
+        checked = s.value(state, "check")
+        assert checked["ok"] and not tmp_leftovers(state), (args, checked)
+        s.value(state, "unlock")
+    # Without the lockfile the same install goes through.
+    s.value(state, "install", "hello")
+    assert ("hello", "1.0.0") in s.names(state)
+
+
+def hostile_leftovers(s, f):
+    """Review of D-135, T2 (mutant M12): `spam check` removes only an
+    interrupted lockfile write, a single-link regular file of the scope's owner
+    named `.tmp-` and 32 hex digits. A link, a hard link, a directory, a FIFO or
+    another owner's file under that name is reported and left alone."""
+    state = f.state(s, "lk-leftovers")
+    s.value(state, "install", "tool")
+    s.value(state, "lock")
+    home = state / "profiles/default"
+    mode = file_mode(state)
+    stale = home / (".tmp-" + "cd" * 16)
+    target = s.base / "lk-leftover-target"
+    target.write_bytes(b"not spam's")
+    os.chmod(target, mode)
+
+    def made(kind):
+        if kind == "symbolic link":
+            os.symlink(target, stale)
+        elif kind == "hard link":
+            os.link(target, stale)
+        elif kind == "directory":
+            stale.mkdir()
+        elif kind == "fifo":
+            os.mkfifo(stale, mode)
+        elif kind == "another owner":
+            stale.write_bytes(b"partial")
+            os.chmod(stale, mode)
+            os.chown(stale, 1, 1)
+
+    kinds = ["symbolic link", "hard link", "directory", "fifo"]
+    if s.c.get("ROOT"):
+        kinds.append("another owner")
+    for kind in kinds:
+        made(kind)
+        error = s.error(state, "check")
+        assert "left alone" in error["message"] and stale.name in error["message"], (kind, error)
+        assert os.path.lexists(stale), kind
+        if kind == "hard link":
+            assert target.read_bytes() == b"not spam's" and target.stat().st_nlink == 2
+        if stale.is_dir() and not stale.is_symlink():
+            stale.rmdir()
+        else:
+            stale.unlink()
+        assert s.value(state, "check")["ok"], kind
+    assert target.read_bytes() == b"not spam's"
+
+
 def export_import(s):
     """Answer 9: export lists the explicitly installed records; import installs
     them from the repositories, all or nothing, through install's trust path."""
@@ -563,5 +664,7 @@ def test(s):
     usage(s)
     f = lock_paths(s)
     hostile(s, f)
+    commit_guards(s, f)
+    hostile_leftovers(s, f)
     g, listed = export_import(s)
     s.c["matrix"].extend(matrices(s, g, listed))
