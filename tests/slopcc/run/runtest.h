@@ -11,10 +11,16 @@
 #include <string.h>
 #include <unistd.h>
 
+/* Standard output. A nonzero initialized object (volatile, so GCC keeps it), so that every test program has a
+ * .data section: the x86-64 emulation of the arm64 development Mac (Rosetta) refuses
+ * to load a program whose writable segment has no bytes in the file (only .bss), with
+ * "bss_size overflow"; real x86-64 and CI do not care. */
+static volatile int runtest_fd = 1;
+
 static inline void put_raw(const char *s, size_t n)
 {
     while (n != 0) {
-        ssize_t w = write(1, s, n);
+        ssize_t w = write(runtest_fd, s, n);
 
         if (w <= 0)
             return;
