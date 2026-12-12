@@ -59,6 +59,8 @@ mod publish_cases;
 mod http_repo_cases;
 #[path = "upgrade-cases.rs"]
 mod upgrade_cases;
+#[path = "lock-cases.rs"]
+mod lock_cases;
 
 struct Checks {
     run: u32,
@@ -90,6 +92,7 @@ fn spam_unit(_args: sloplibc::args::Args) -> i32 {
     publish_cases::run(&mut c);
     http_repo_cases::run(&mut c);
     upgrade_cases::run(&mut c);
+    lock_cases::run(&mut c);
     json_cases(&mut c);
     toml_cases(&mut c);
     version_cases(&mut c);
