@@ -204,7 +204,7 @@ fn cache(c: &mut Checks) {
     let options = BTreeMap::new();
     let key = [7u8; 32];
     let patches: [&[u8]; 2] = [b"p1", b"p2"];
-    let base = CacheInput { package_toml: b"toml", script: b"script", patches: &patches, options: &options, target: "x86_64", public_key: &key };
+    let base = CacheInput { package_toml: b"toml", script: b"script", patches: &patches, options: &options, target: "x86_64", public_key: &key, build_dependencies: &[] };
     let k = recipe::cache_key(&base);
     c.check(k.len() == 64 && k == recipe::cache_key(&base), "cache key: 64 hex digits, stable");
     let mut other = BTreeMap::new();
@@ -225,6 +225,23 @@ fn cache(c: &mut Checks) {
     for (i, v) in variants.iter().enumerate() {
         c.check(recipe::cache_key(v) != k, &format!("cache key: input change {} changes the key", i));
     }
+    // Build dependencies (D-139). The expected keys were computed independently
+    // (Python's hashlib over the documented encoding).
+    c.check(k == "5d2f9bfe21aa27369e015a44eca92401cc7e29978c840126832d769ef89ccda0", "cache key: no build dependencies keeps D-133's key");
+    let (one, two, changed) = ([1u8; 32], [2u8; 32], [3u8; 32]);
+    let pair = [one, two];
+    let reversed = [two, one];
+    let with = |deps: &[[u8; 32]]| recipe::cache_key(&CacheInput { build_dependencies: deps, ..base });
+    c.check(with(&pair) == "659f91a3e4794c801e5cdacf9e1b6e1b3c5dc2e36d9c86add79d9917b99e5bd3", "cache key: two dependencies, sorted and concatenated");
+    c.check(with(&reversed) == with(&pair), "cache key: the same dependencies in another order give the same key");
+    c.check(with(&pair) == with(&pair), "cache key: the same dependencies give the same key");
+    c.check(with(&[one, changed]) != with(&pair), "cache key: a changed dependency changes the key");
+    c.check(with(&[one]) != with(&pair), "cache key: a removed dependency changes the key");
+    c.check(with(&[one, two, changed]) != with(&pair), "cache key: an added dependency changes the key");
+    c.check(with(&[one]) != k, "cache key: one dependency differs from none");
+    let mut near = two;
+    near[31] ^= 1;
+    c.check(with(&[one, near]) != with(&pair), "cache key: one bit of a dependency digest changes the key");
 }
 
 pub fn run(c: &mut Checks) {

@@ -52,7 +52,9 @@ pub struct Prepared {
     scope_root: Option<Fd>,
     lock: Option<Fd>,
 }
-fn installable(p: &package::VerifiedPackage, policy: Policy) -> Result<()> {
+/// The architecture and permission checks every installed or staged archive
+/// passes (also a build's dependencies, D-139).
+pub(crate) fn installable(p: &package::VerifiedPackage, policy: Policy) -> Result<()> {
     let meta =
         crate::toml::parse(p.metadata().as_bytes()).map_err(|_| Error::Invalid("metadata"))?;
     let arches = meta

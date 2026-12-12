@@ -434,6 +434,10 @@ pub struct CacheInput<'a> {
     pub options: &'a BTreeMap<String, String>,
     pub target: &'a str,
     pub public_key: &'a [u8; 32],
+    /// The archive SHA-256 of every package the build shows (the declared build
+    /// dependencies and the runtime dependencies they pull in, D-139), in any
+    /// order: the key sorts them.
+    pub build_dependencies: &'a [[u8; 32]],
 }
 
 /// The cache key: SHA-256 over a fixed domain and every input, each with its
@@ -456,9 +460,14 @@ pub fn cache_key(input: &CacheInput) -> String {
         field("option-value", v.as_bytes());
     }
     field("target", input.target.as_bytes());
-    // Resolved build dependencies (their archive digests) join here once
-    // repositories can supply them; today a recipe with any is refused.
-    field("build-dependencies", b"");
+    // The shown packages' archive digests, sorted, 32 bytes each: one fixed-size
+    // encoding per set, whatever order they were resolved in (owners' answer
+    // 62.a, D-139). No dependencies is the empty field of D-133, so earlier
+    // cache entries keep their keys.
+    let mut digests = input.build_dependencies.to_vec();
+    digests.sort_unstable();
+    digests.dedup();
+    field("build-dependencies", &digests.concat());
     field("signing-key", input.public_key);
     crate::database::hex(&package::sha256(&data))
 }

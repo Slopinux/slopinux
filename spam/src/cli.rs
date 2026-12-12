@@ -609,7 +609,7 @@ fn profiles(o: &Options, target: &Target, hook: Hook) -> Result<()> {
 }
 /// What `spam build` and `spam package` print about the package.
 fn built_answer(b: &build::Built, verb: &str) -> (Vec<(&'static str, Json)>, String) {
-    let fields = alloc::vec![
+    let mut fields = alloc::vec![
         ("ok", Json::Bool(true)),
         ("package", text(&b.path)),
         ("name", text(&b.name)),
@@ -627,6 +627,35 @@ fn built_answer(b: &build::Built, verb: &str) -> (Vec<(&'static str, Json)>, Str
         b.sha256,
         database::hex(&b.public_key)
     );
+    if verb != "built" {
+        return (fields, human);
+    }
+    // The build dependencies shown at /deps/NAME (D-139); names and versions
+    // passed the signed metadata's checks.
+    let list = b
+        .dependencies
+        .iter()
+        .map(|d| {
+            database::object(&[
+                ("name", text(&d.name)),
+                ("version", text(&d.version)),
+                ("repository", text(&d.repository)),
+                ("sha256", text(&database::hex(&d.sha256))),
+            ])
+        })
+        .collect();
+    fields.push(("build_dependencies", Json::Array(list)));
+    let mut human = human;
+    for d in &b.dependencies {
+        human.push_str(&format!(
+            "\nbuild dependency: {}@{} from repository {} at {}/{}",
+            d.name,
+            d.version,
+            d.repository,
+            build::DEPS_INSIDE,
+            d.name
+        ));
+    }
     (fields, human)
 }
 /// `spam build` and `spam package` (D-133).
@@ -654,6 +683,7 @@ fn build_command(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
         sign_key,
         no_cache: o.no_cache,
         seconds: o.time_limit.unwrap_or(build::DEFAULT_SECONDS),
+        progress: if o.json { None } else { crate::progress::stderr_terminal() },
     };
     let built = build::build(&request, runner, hook)?;
     let (mut fields, mut human) = built_answer(&built, "built");

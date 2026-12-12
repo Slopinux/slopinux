@@ -55,6 +55,7 @@ pub mod download;
 pub mod recipe;
 pub mod build_tree;
 pub mod build;
+pub mod build_deps;
 pub mod repo_metadata;
 pub mod repo_sign;
 pub mod repo_trust;

@@ -3,10 +3,15 @@
 //! every source's SHA-256 (downloading `http://` ones) and unpacks and patches
 //! them into a fresh private build area, all before the build script starts; the
 //! script then runs in the isolated sandbox (D-112) with a fixed environment, and
-//! only what it installed into `$DESTDIR` becomes the signed package. Before the
-//! package is signed SPAM writes nothing but its state directory, the empty
-//! `build/` and `build-cache/` directories in it and the private build directory;
-//! the build area is removed afterwards, whatever happened.
+//! only what it installed into `$DESTDIR` becomes the signed package. Declared build
+//! dependencies are resolved from the scope's repositories and shown read-only at
+//! `/deps/NAME` (`build_deps`, D-139). Before the package is signed SPAM writes
+//! nothing but its state directory, the empty `build/` and `build-cache/`
+//! directories in it, the private build directory and, for a recipe with build
+//! dependencies, what an install writes before its commit: the scope lock file,
+//! fetched archives in the package cache and store objects (no profile); the
+//! build area is removed afterwards, whatever happened.
+use crate::build_deps::{self, Chosen, Shown};
 use crate::build_tree::{self, Refusal};
 use crate::database::hex;
 use crate::download::{self, Content, Job as Download};
@@ -34,6 +39,8 @@ pub const INSIDE: &str = "/build";
 pub const RECIPE_INSIDE: &str = "/recipe";
 /// The base system's shell runs the script (owners' answer, 2026-12-06).
 pub const SHELL: &str = "/bin/slopsh";
+/// Where build dependencies are shown: `/deps/NAME` (D-139).
+pub const DEPS_INSIDE: &str = build_deps::INSIDE;
 /// The base system's `/bin`, the only program directory a build sees.
 pub const BASE_BIN: &str = "/bin";
 /// The umask the script starts with, so modes do not depend on the caller's.
@@ -55,6 +62,8 @@ pub struct Job<'a> {
     /// Where the script's output goes (the build log, a regular file).
     pub log: i32,
     pub seconds: u32,
+    /// The build dependencies, each shown read-only at `/deps/NAME` (D-139).
+    pub dependencies: &'a [Shown],
 }
 
 /// What runs a job: `sandbox_runner` in the `spam` command; test programs pass a
@@ -62,15 +71,20 @@ pub struct Job<'a> {
 pub type Runner = fn(&Job) -> core::result::Result<Outcome, sandbox::Error>;
 
 /// Run the script with `/bin/slopsh` in the sandbox: the base system's `/bin`
-/// (held to the owners' rule) and the script's directory read-only, the build
-/// area writable and the working directory, the time limit and nothing else.
+/// (held to the owners' rule), the script's directory and each build dependency's
+/// store tree read-only, the build area writable and the working directory, the
+/// time limit and nothing else.
 pub fn sandbox_runner(job: &Job) -> core::result::Result<Outcome, sandbox::Error> {
     let script = format!("{}/{}", RECIPE_INSIDE, job.script);
     let args = [script.as_str()];
-    let inputs = [
+    let insides: Vec<String> = job.dependencies.iter().map(|d| format!("{}/{}", build_deps::INSIDE, d.name)).collect();
+    let mut inputs = alloc::vec![
         Bind { host: BASE_BIN, inside: BASE_BIN },
         Bind { host: job.recipe, inside: RECIPE_INSIDE },
     ];
+    for (d, inside) in job.dependencies.iter().zip(&insides) {
+        inputs.push(Bind { host: &d.host, inside });
+    }
     let spec = Spec {
         program: SHELL,
         args: &args,
@@ -101,6 +115,8 @@ pub struct Request<'a> {
     pub sign_key: &'a str,
     pub no_cache: bool,
     pub seconds: u32,
+    /// The terminal width when download progress is drawn on standard error.
+    pub progress: Option<usize>,
 }
 
 /// A finished `spam build` or `spam package`.
@@ -116,6 +132,8 @@ pub struct Built {
     pub cached: bool,
     /// The public key that verifies it.
     pub public_key: [u8; 32],
+    /// The build dependencies it was built with (D-139), by name.
+    pub dependencies: Vec<Chosen>,
 }
 
 fn fail(message: String) -> Error {
@@ -380,17 +398,14 @@ struct Inputs {
     /// Per source, its patches' names and bytes.
     patches: Vec<Vec<(String, Vec<u8>)>>,
     file: String,
+    /// The parsed build dependencies.
+    wants: Vec<crate::resolver::Requirement>,
 }
 
 fn read_inputs(dir: &Fd, given: &[(String, String)]) -> Result<Inputs> {
     let bytes = read_in(dir, "package.toml", recipe::MAX_RECIPE, "package.toml")?;
     let recipe = Recipe::parse(&bytes).map_err(|e| fail(e.message()))?;
-    if !recipe.build_dependencies.is_empty() {
-        return Err(fail(format!(
-            "this recipe declares build dependencies ({}); resolving them needs repository support that is not in this build of spam (Stage 8 #9 and #10), so recipes with build dependencies cannot be built yet",
-            recipe.build_dependencies.join(", ")
-        )));
-    }
+    let wants = build_deps::requirements(&recipe)?;
     let options = recipe.resolve_options(given).map_err(|e| fail(e.message()))?;
     let script = read_in(dir, &recipe.script, recipe::MAX_SCRIPT, &format!("the build script {}", recipe.script))?;
     let mut patches = Vec::new();
@@ -410,7 +425,7 @@ fn read_inputs(dir: &Fd, given: &[(String, String)]) -> Result<Inputs> {
     let file = recipe::package_file_name(&recipe.name, &recipe.version, &recipe.target)
         .ok_or_else(|| fail("NAME-VERSION-ARCH.slpkg would be longer than 255 bytes".to_string()))?;
     let text = String::from_utf8(bytes).map_err(|_| Error::Invalid("package.toml is not UTF-8"))?;
-    Ok(Inputs { text, recipe, options, script, patches, file })
+    Ok(Inputs { text, recipe, options, script, patches, file, wants })
 }
 
 /// Read and check source `n`'s file in `sources/`.
@@ -513,6 +528,16 @@ pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
         Err(e) => return Err(e),
     }
     let root = store::open_root(request.state, fs::Policy::Private, true, false)?.ok_or(Error::Invalid("state root"))?;
+    let state = store::normal(request.state);
+    // Resolved from signed metadata alone, under the scope lock (D-139); nothing
+    // is fetched before the cache was consulted.
+    let plan = if inputs.wants.is_empty() {
+        None
+    } else {
+        Some(build_deps::resolve(&root, &state, &inputs.recipe, &inputs.wants)?)
+    };
+    let chosen: Vec<Chosen> = plan.as_ref().map(|p| p.chosen.clone()).unwrap_or_default();
+    let digests: Vec<[u8; 32]> = plan.as_ref().map(build_deps::Plan::digests).unwrap_or_default();
     let patch_bytes: Vec<&[u8]> = inputs.patches.iter().flatten().map(|(_, b)| b.as_slice()).collect();
     let key = recipe::cache_key(&CacheInput {
         package_toml: inputs.text.as_bytes(),
@@ -521,6 +546,7 @@ pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
         options: &inputs.options,
         target: &inputs.recipe.target,
         public_key: &public,
+        build_dependencies: &digests,
     });
     let cache_name = format!("{}.slpkg", key);
     let shown = format!("{}/{}", request.output.trim_end_matches('/'), inputs.file);
@@ -534,6 +560,7 @@ pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
             sha256: hex(&package::sha256(bytes)),
             cached,
             public_key: public,
+            dependencies: chosen.clone(),
         })
     };
     if !request.no_cache {
@@ -547,17 +574,24 @@ pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
                 if verified.metadata() != expected {
                     return Err(fail(format!("the build cache entry {} is not this recipe's package; remove it or build with --no-cache", cache_name)));
                 }
+                drop(plan);
                 return finish(&bytes, true);
             }
             Err(Error::Io(2)) => {}
             Err(e) => return Err(e),
         }
     }
+    // Fetched, checked and unpacked into the store under the lock, which is
+    // released before anything of the build itself is prepared.
+    let shown: Vec<Shown> = match plan {
+        Some(p) => p.stage(&root, &state, crate::repo_install::Downloads { progress: request.progress, hook })?,
+        None => Vec::new(),
+    };
     let builds = root.private_dir("build", true)?;
     let name = fs::random_name("build-")?;
     let work_fd = builds.mkdir_mode(&name, 0o700)?;
     let work = Work { parent: builds.dir(".")?, name: name.clone() };
-    let base = format!("{}/build/{}", store::normal(request.state), name);
+    let base = format!("{}/build/{}", state, name);
     let remote = fetch(&inputs, &work_fd)?;
     // The script, alone in a read-only directory.
     let recipe_dir = work_fd.mkdir_mode("recipe", 0o700)?;
@@ -592,6 +626,7 @@ pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
         env: &env_refs,
         log: log.0,
         seconds: request.seconds,
+        dependencies: &shown,
     };
     hook("build-run")?;
     // SAFETY: umask only changes this process's file creation mask.
@@ -650,5 +685,6 @@ pub fn package_tree(recipe: &str, output: &str, sign_key: &str, hook: Hook) -> R
         sha256: hex(&package::sha256(&bytes)),
         cached: false,
         public_key: public,
+        dependencies: Vec::new(),
     })
 }
