@@ -1012,6 +1012,20 @@ def dependency_refusals(repo):
                               make_package("a", "1.0", {"a": b"a"}, runtime=["x@=1.0"]),
                               make_package("b", "1.0", {"b": b"b"}, runtime=["x@=2.0"])])
     refused("deps-two-versions", client("deps-pair", [pair]), ["a", "b"], "two versions of x")
+    # Only pre-releases listed: spam install NAME takes the newest one, but a build
+    # dependency follows the rule for runtime dependencies and takes one only when
+    # its constraint allows it; the refusal says so (agent's choice, D-139).
+    pre = Repo("pre", [make_package("pre", "2.0~rc1", {"p": b"p"}), make_package("usespre", "1.0", {"u": b"u"}, runtime=["pre"])])
+    st = client("deps-pre-install", [pre])
+    run(st, "install", "pre")
+    check([p["version"] for p in json.loads(run(st, "list", "--json").stdout)] == ["2.0~rc1"], "pre-release: install NAME takes it")
+    st = client("deps-pre", [pre])
+    hint = "; only pre-releases of pre are listed (2.0~rc1): like a runtime dependency, a build dependency takes a pre-release only when its constraint allows one, for example pre@>=2.0~rc1"
+    res = refused("deps-pre", st, ["pre"], "the build dependencies cannot be resolved: app@1.0 requires pre@* (no compatible candidate)" + hint + "\n")
+    res = refused("deps-pre-runtime", st, ["usespre"], hint + "\n")
+    d, r, out = dep_recipe("deps-pre-ok", ["pre@>=2.0~rc1"], install=b"file ok 644 x\n")
+    j = json.loads(build_in(st, r, out, "--json").stdout)
+    check([(x["name"], x["version"]) for x in j["build_dependencies"]] == [("pre", "2.0~rc1")], f"pre-release: a constraint that allows it {j}")
     # Another architecture is never chosen.
     arm = Repo("arm", [make_package("armonly", "1.0", {"f": b"arm"}, arch='"aarch64"')])
     refused("deps-arch", client("deps-arm", [arm]), ["armonly"], "cannot be resolved")
