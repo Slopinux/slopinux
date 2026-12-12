@@ -780,6 +780,25 @@ check). Evidence: `spam-build-run` PASS 2,272 checks as uid 1000 (container; the
 root branch not rerun); Clippy of the spam library PASS; the QEMU suite (62 checks)
 was not booted locally, CI runs it.
 
+**Stage 8 #11 merged with main (2026-12-12, branch `stage8-11-build`).** Parts 1–4
+(`stage8-11d-build-deps`, which holds the three others) merged with `main` (Stage 8
+#13's HTTPS work, D-115 to D-120, and D-130). Item 11 now uses main's code paths: build
+dependencies are fetched by main's `repo_install::fetch_all`, so `https://`
+repositories added with `repo add --ca FILE` work for them (new host-suite case);
+TLS warnings go to standard error, but `build --json` has no `tls_warnings` (agent's
+choice, owners' question in D-139); `Recipe::parse` uses main's `https`-aware URL
+parser and still refuses `https://` sources, now with the real reason (no option
+names their CA certificates; owners' question in D-133; test first). Evidence
+(container, uid 1000): `make all` and the Clippy targets of the spam library,
+sloplibc, spam, spam-build-selftest, spam-build-fixture, spam-fuzz and spam-unit
+clean; `spam-unit-run` PASS 6,261 checks; `spam-build-run` PASS 2,278 checks;
+`spam-archive-run` PASS 743 checks; `spam-sandbox-run` PASS 108 checks, 8 SKIP
+(Docker's seccomp refuses `unshare`); `spam-fuzz` PASS at 2,000 inputs (seed
+0x5a3); `spam-https-repo` and `spam-http-repo` suites PASS with their runs of the
+installed `slophello` stood in (Rosetta cannot run it); `make decisions-check` PASS.
+Not run locally: the root branches, the QEMU suites, `spam-core-run`, `make check`,
+`make run-tests` (CI runs them).
+
 **Stage 8 #11 part 3: recipes, `spam build` and `spam package` (D-133, 2026-12-12,
 branch `stage8-11c-build`, stacked on `stage8-11b-archives`):** `spam build DIR
 --sign-key FILE` checks the recipe (`package.toml` with `[source]`/`[[source]]`,
@@ -2420,7 +2439,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim (Stage 8 #11 part 4, D-139, finished 2026-12-12 on `stage8-11d-build-deps`) |
+| — | — | no active claim (Stage 8 #11 parts 1–4 finished 2026-12-12 and merged with `main` on `stage8-11-build`) |
 
 ## Components
 

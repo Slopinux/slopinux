@@ -925,8 +925,8 @@ GREETING = "hello"
 ```
 
 Refused: any other top-level table or key (also `[local-build]`, which SPAM writes);
-unknown keys in a source or in `[build]`; `https://` sources (until TLS exists) and
-other schemes; source file names other than `*.tar` and `*.tar.gz` (letters, digits,
+unknown keys in a source or in `[build]`; `https://` sources (no option names their CA
+certificates yet; D-133) and other schemes; source file names other than `*.tar` and `*.tar.gz` (letters, digits,
 `. _ + -`); a source without `sha256`; the same URL, file, checksum or patch twice;
 more than 64 patches; option names other than `[A-Z][A-Z0-9_]*` (at most 64 bytes)
 and values other than printable ASCII (at most 256 bytes); more than 64 options;

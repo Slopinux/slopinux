@@ -2132,6 +2132,20 @@ than the log; the size refusal reads "package.toml and the [local-build] table s
 build adds come to N bytes; package metadata is at most 65,536 bytes (D-096)"; the
 probe's address and port (127.0.0.1:9).
 
+**Merged with main's HTTPS work (2026-12-12, branch `stage8-11-build`).** The owners'
+answer "`https://` is refused until TLS exists" no longer settles the question:
+main now has TLS (D-119) and `https://` repositories with `repo add --ca FILE`
+(D-120), but `spam build` has no option that names CA certificates, and SPAM ships
+none (D-094), so an `https://` source could not be verified. Agent's choice,
+awaiting the owners: `https://` sources stay refused, and the message now gives
+that reason ("https:// sources are refused: spam build has no option yet to name the
+CA certificates that verify them (SPAM ships none, D-094); use http:// …") instead of
+a TLS client that does not exist yet; the test changed first. Owners' question: should
+`spam build` accept `https://` sources, and from where do it take the CA certificates
+((a) a `--ca FILE` option on `spam build`; (b) a `ca` file named in `package.toml`'s
+source; (c) keep them refused; the SHA-256 already decides what is trusted)? The
+download code is ready for either: `download::Options.anchors` is `None` today.
+
 **Open questions for the owners (this part).**
 
 1. *Should a cache hit be checked against every input?* Today a reused package is
@@ -3555,6 +3569,17 @@ this part too: its messages carry only names and versions checked to be ASCII
 identifiers and versions; a name planted in a store object is not shown (the audit
 names its directory), and the host suite checks that no control byte reaches the
 terminal.
+
+**Merged with main's HTTPS work (2026-12-12, branch `stage8-11-build`).** Build
+dependencies are fetched through main's `repo_install::fetch_all`, so an `https://`
+repository added with `repo add --ca FILE` works for them with its stored CA file,
+as it does for `install`; the host suite builds from one (a loopback TLS 1.3 server
+with a CA the suite makes). TLS warnings for a mirror whose certificate was refused
+go to standard error as `install` writes them. Agent's choice, awaiting the owners:
+`spam build --json` does not carry `install --json`'s `tls_warnings` member; with
+`--json` the warnings are neither printed nor in the answer (the build answer's
+format is D-133's and was not extended in a merge). Owners' question: add
+`tls_warnings` to `build --json`, as for `install --json` (D-120 P)?
 
 **Open questions for the owners (this part).**
 
