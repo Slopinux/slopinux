@@ -1026,3 +1026,36 @@ FILE:17: error: a for statement may only declare objects, not the tag 'struct S1
 FILE:17: error: a for statement may only declare objects, not the tag 'struct S2' (C17 6.8.5p3)
 FILE:18: error: a for statement may only declare objects with storage class auto or register ('TW', C17 6.8.5p3)
 FILE:18: error: a for statement may only declare objects, not the tag 'struct W' (C17 6.8.5p3)
+### float-constant-out-of-bit-field-range
+struct B { int b : 3; };
+static struct { int b : 3; } s1 = { 7.0 };
+static struct { unsigned b : 1; } s2 = { 2.0 };
+static struct { int b : 3; } s3 = { 4.0 };
+static struct { int b : 3; } s4 = { -5.0 };
+static struct { unsigned b : 1; } s5 = { -1.0 };
+static struct { signed int b : 5; } s6 = { 16.0 };
+static struct { signed int b : 5; } s7 = { -17.0 };
+static struct { unsigned b : 32; } s8 = { 4294967296.0 };
+static struct { int a; int b : 3; } s9 = { .b = 7.0 };
+static struct { int a; int b : 3; } s10[2] = { [1].b = 4.0f };
+static struct B *p = &(struct B){ 7.0 };
+static struct { int b : 3; } s11 = { - -4.0 };
+static struct { unsigned b : 3; } s12 = { 0x1p3 };
+static struct { int b : 3; } s13 = { 7.0L };
+void f(void) { static struct { int b : 3; } s = { 7.0 }; (void)s; }
+>>>
+FILE:2: error: floating constant out of the range of the integer type in a constant expression
+FILE:3: error: floating constant out of the range of the integer type in a constant expression
+FILE:4: error: floating constant out of the range of the integer type in a constant expression
+FILE:5: error: floating constant out of the range of the integer type in a constant expression
+FILE:6: error: floating constant out of the range of the integer type in a constant expression
+FILE:7: error: floating constant out of the range of the integer type in a constant expression
+FILE:8: error: floating constant out of the range of the integer type in a constant expression
+FILE:9: error: floating constant out of the range of the integer type in a constant expression
+FILE:10: error: floating constant out of the range of the integer type in a constant expression
+FILE:11: error: floating constant out of the range of the integer type in a constant expression
+FILE:12: error: floating constant out of the range of the integer type in a constant expression
+FILE:13: error: floating constant out of the range of the integer type in a constant expression
+FILE:14: error: floating constant out of the range of the integer type in a constant expression
+FILE:15: error: floating constant out of the range of the integer type in a constant expression
+FILE:16: error: floating constant out of the range of the integer type in a constant expression

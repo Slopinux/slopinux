@@ -143,3 +143,18 @@ void f(void)
     for (register struct G *p = 0; ;) break;
     for (int (*fp)(struct P { int a; } *) = 0; ;) break;
 }
+### float-constants-within-bit-field-range
+static struct { int b : 3; } s1 = { 3.9 };
+static struct { int b : 3; } s2 = { -4.9 };
+static struct { unsigned b : 1; } s3 = { 1.9 };
+static struct { unsigned b : 1; } s4 = { -0.9 };
+static struct { signed int b : 5; } s5 = { 15.5 };
+static struct { signed int b : 5; } s6 = { -16.5 };
+static struct { unsigned b : 32; } s7 = { 4294967295.5 };
+static struct { _Bool b : 1; } s8 = { 1e300 };
+static struct { _Bool b : 1; } s9 = { -2.0 };
+static struct { int b : 3; } s10 = { +3.0 };
+static struct { unsigned b : 3; } s11 = { 0x1.cp2 };
+static struct { unsigned b : 1; } s12 = { (unsigned)2.0 };
+static struct { int b : 3; } s13 = { - -3.0 };
+void f(void) { struct { int b : 3; } s = { 7.0 }; (void)s; }

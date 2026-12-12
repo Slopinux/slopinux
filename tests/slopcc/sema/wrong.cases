@@ -650,3 +650,14 @@ void f(void)
     for (int i = sizeof(enum { Q }); ;) break;
 }
 >>> 3
+### float-constant-out-of-signed-bit-field-range
+static struct { int b : 3; } s = { 7.0 };
+>>> 1
+### float-constant-out-of-unsigned-bit-field-range
+static struct { unsigned b : 1; } s = { 2.0 };
+>>> 1
+### float-constant-below-signed-bit-field-range
+struct S { int a; int b : 5; };
+static struct S s = { 0,
+                      -17.0 };
+>>> 3
