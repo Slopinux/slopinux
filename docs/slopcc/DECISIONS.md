@@ -356,6 +356,29 @@ from the managing agent.*
      between a function pointer and `void *` (`(void *)f`, `(void (*)(void))p`), `const F
      f;` for a function type `F` (`typedef int F(void);`), `void main(void)`, a
      `_Noreturn` function that can return: (a) accept, as now; (b) reject like GCC.
+- **Second review round (2026-12-12, PR #122):** two findings of the maintainer's review
+  are fixed. (1) The error of a constant evaluation (`cerr`: overflow, division by
+  zero, a bad shift, a floating constant cast out of range, a comma operator) is passed
+  on by every conversion and operator from the operands that are evaluated, whatever the
+  constant class of the result, and checked for arithmetic constant expressions too:
+  `static double x = 1 / 0;` and `static double y = 1.0 + 1 / 0;` are errors. With that,
+  a comma operator with arithmetic constant operands has the class of its right operand
+  and `CE_COMMA`, so `static double d = 1 ? 2.0 : (0, 3.0);` is valid (6.6p3; GCC
+  agrees; it was refused before). (2) A null pointer constant is an integer constant
+  expression with the value 0, cast at most once to `void *` (6.3.2.3p3):
+  `(void *)(void *)0` is a null pointer value only. The agent's readings, which GCC
+  shares: `(void *const)0` is a null pointer constant (6.5.4p5: a cast's type is
+  unqualified), `(const void *)0` is not (its type is not `void *`).
+  **The agent's choice, awaiting the owners:** an operand with an evaluation error that
+  is evaluated or not depending on a floating condition (`static int u = 0.0 && 1 / 0;`,
+  `static double v = 1.0 ? 1.0 : 1 / 0;`) cannot be decided in 14c, which does not
+  compute floating values. slopcc refuses such a required constant expression as "not
+  supported yet" (`CE_UNDECIDED`). Alternatives: (a) accept it, which also accepts the
+  invalid `static int w = 1.0 && 1 / 0;` (the behaviour before this round); (b) report
+  the operand's error, which rejects valid C that GCC accepts; (c) decide the
+  zero-ness of the simplest floating conditions (a floating constant from its digits)
+  now and refuse the rest. 14e, which computes floating values, is to decide all of
+  them.
 - **Why:** annotating the existing tree is the smallest design and keeps every node's
   location; conversion nodes keep the operand types 14k needs; defined 128-bit arithmetic
   is exact for every integer type including `__int128` and cannot itself misbehave;
