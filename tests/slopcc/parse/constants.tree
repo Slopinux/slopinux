@@ -1,0 +1,12 @@
+var 2 i: array[] of long
+  = {0, 7, 8, 31, 31, 2147483647, 2147483648:long, 9223372036854775807:long, 2147483647, 2147483648:unsigned int, 4294967295:unsigned int, 4294967296:long, 9223372036854775808:unsigned long, 2147483647, 2147483648:unsigned int, 1:unsigned int, 1:unsigned int, 4294967295:unsigned int, 4294967296:unsigned long, 18446744073709551615:unsigned long, 1:long, 1:long, 1:unsigned long, 1:unsigned long, 1:unsigned long, 1:unsigned long, 1:long long, 1:long long, 1:unsigned long long, 1:unsigned long long, 1:unsigned long long, 1:unsigned long long, 2147483648:long, 18446744073709551615:unsigned long, 9223372036854775807:long long, 9223372036854775808:unsigned long long}
+var 11 f: array[] of double
+  = {1.0:double, 1.:double, .5:double, 1e3:double, 1E-3:double, 1.5e+3:double, 0x1p3:double, 0x1.8p-1:double, 0X.8P0:double, 1.0f:float, 1.0F:float, 1.0l:long double, 1.0L:long double, 1e3f:float}
+var 12 ch: array[] of int
+  = {'97', '10', '39', '34', '63', '92', '7', '8', '12', '13', '9', '11', '0', '65', '-1', '65', '-1', '127'}
+var 14 w: array[] of int
+  = {L'97', L'-1', u'98', u'65535', U'99', U'128512', L'233', L'233'}
+var 15 s: array[] of pointer to char
+  = {"", "abc", "abc", "tab\x09here", "\"quoted\" \\ back", "AB\x00" "end", "\xff\x80", "\xc3\xa9", "\xc3\xa9", u8"u8plain", u8"plainu8"}
+var 19 ws: array[] of pointer to void
+  = {L"wide", L"ab", L"ab", u"\xd83d\xde00", U"\x0001f600", L"\x000000e9"}

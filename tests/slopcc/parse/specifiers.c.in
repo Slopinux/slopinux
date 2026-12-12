@@ -1,0 +1,34 @@
+/* Type specifier combinations (C17 6.7.2p2), storage classes, function specifiers,
+ * qualifiers and _Alignas. */
+void *v0;
+char c0; signed char c1; unsigned char c2;
+short s0; signed short s1; short int s2; signed short int s3;
+unsigned short u0; unsigned short int u1;
+int i0; signed i1; signed int i2;
+unsigned u2; unsigned int u3;
+long l0; signed long l1; long int l2; signed long int l3;
+unsigned long ul0; unsigned long int ul1;
+long long ll0; signed long long ll1; long long int ll2; signed long long int ll3;
+unsigned long long ull0; unsigned long long int ull1;
+float f0; double d0; long double ld0;
+_Bool b0;
+int long signed unsigned_order_does_not_matter;
+long int long ll4;
+__int128 w0; signed __int128 w1; unsigned __int128 w2;
+extern int e0;
+static int st0;
+_Thread_local int tl0;
+static _Thread_local int tl1;
+extern _Thread_local int tl2;
+const volatile int cv0;
+int const ci0;
+_Alignas(16) char al0[3];
+_Alignas(long) char al1;
+inline int in0(void);
+_Noreturn void nr0(void);
+static inline int in1(void);
+void auto_and_register(void)
+{
+    auto int a;
+    register int r;
+}

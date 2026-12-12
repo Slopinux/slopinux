@@ -1,4 +1,5 @@
-/* C17 6.10.9 EXAMPLE: _Pragma made by a macro */
+/* C17 6.10.9 EXAMPLE: _Pragma made by a macro. Destringized and replaced as the
+   standard says; the resulting pragma is refused (owner, 2026-12-06). */
 #define LISTING(x) PRAGMA(listing on #x)
 #define PRAGMA(x) _Pragma(#x)
 LISTING ( ..\listing.dir )

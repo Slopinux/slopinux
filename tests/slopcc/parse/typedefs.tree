@@ -1,0 +1,42 @@
+typedef 2 T: int
+typedef 3 TP: pointer to T@2
+typedef 3 TA: array[2] of T@2
+typedef 4 F: function(int) returning int
+var 5 t1: T@2
+var 6 t2: TP@3
+var 7 t3: const T@2
+var 8 t4: TA@3
+function 9 f1: F@4
+var 10 T1: unsigned int
+definition 11 scopes: function(void) returning void
+  block 12
+    implicit 12 __func__: static array[7] of const char
+      = "scopes"
+    var 13 a: T@2
+      = 1
+    block 14
+      var 15 T: int
+        = 2
+      expr 16: (T@15 * a@13)
+      block 17
+        typedef 18 T: char
+        var 19 b: pointer to T@18
+      expr 21: (T@15 = 3)
+    var 23 c: pointer to T@2
+    var 24 T: T@2
+      = (sizeof T@24)
+    expr 25: (T@24 * 4)
+definition 27 enum_hides_typedef: function(void) returning void
+  block 28
+    implicit 28 __func__: static array[19] of const char
+      = "enum_hides_typedef"
+    define 29: enum @29
+      enumerator 29 T = 7
+    declaration 29: enum @29
+    var 30 x: int
+      = (T@29 * 2)
+function 32 params: function(T: T@2) returning void
+function 33 params2: function(T@2, function(T@2) returning int) returning void
+function 34 params3: function(U: int) returning void
+typedef 35 U: long
+function 36 params4: function(function(U@35) returning int) returning void

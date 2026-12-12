@@ -1,0 +1,11 @@
+/* Every pragma the sources do not use is an error (owner, 2026-12-06), from #pragma
+ * and from _Pragma. */
+#pragma STDC FP_CONTRACT ON
+#pragma pack(1)
+#pragma
+#pragma GCC diagnostic warning "-Wall"
+#pragma GCC diagnostic ignored
+#pragma GCC diagnostic push extra
+_Pragma("message(\"q\")")
+#define DO(x) _Pragma(#x)
+DO(GCC poison x)

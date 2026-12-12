@@ -1,0 +1,76 @@
+typedef 2 va_list: __builtin_va_list
+typedef 3 u128: unsigned __int128
+function 4 exit: function(status: int) returning void [after: noreturn]
+function 5 printf: function(format: pointer to const char, ...) returning int [after: format(printf, 1, 2)]
+function 6 vprintf: function(format: pointer to const char, ap: va_list@2) returning int [after: format(printf, 1, 0)]
+definition 7 helper: static function(x: int) returning int [noinline]
+  block 7
+    implicit 7 __func__: static array[7] of const char
+      = "helper"
+    return 7: x@7
+define 8: struct Packed@8 [packed, aligned(8)]
+  member 8 c: char
+  member 8 i: int
+declaration 8: struct Packed@8
+define 9: struct Hdr@9
+  member 9 a: int
+  member 9 b: long
+declaration 9: struct Hdr@9
+definition 10 sum: function(n: int, ...) returning int
+  block 11
+    implicit 11 __func__: static array[4] of const char
+      = "sum"
+    var 12 ap: va_list@2
+    var 12 copy: va_list@2
+    var 13 total: int
+      = 0
+    expr 15: __builtin_va_start(ap@12, n@10)
+    expr 16: __builtin_va_copy(copy@12, ap@12)
+    while 17: ((n@10--) > 0)
+      expr 18: (total@13 += __builtin_va_arg(ap@12, int))
+    expr 19: __builtin_va_end(copy@12)
+    expr 20: __builtin_va_end(ap@12)
+    return 21: total@13
+definition 23 maths: function(x: double, y: long double) returning double
+  block 24
+    implicit 24 __func__: static array[6] of const char
+      = "maths"
+    var 25 v: unsigned long
+      = 3
+    var 26 over: int
+    switch 27: ((int) x@23)
+      block 27
+        case 28: 1
+          expr 29: (x@23 = __builtin_huge_val())
+        null 30 [fallthrough]
+        case 31: 2
+          expr 32: (y@23 = ((__builtin_huge_vall() + __builtin_nanl("")) + __builtin_inff()))
+        break 33
+        default 34
+          expr 35: __builtin_unreachable()
+    expr 37: (over@26 = (__builtin_mul_overflow(v@25, v@25, (&v@25)) + __builtin_add_overflow(1, 2, (&over@26))))
+    return 38: ((((((((__builtin_isnan(x@23) + __builtin_isinf(y@23)) + __builtin_clzl(v@25)) + __builtin_bswap32(1:unsigned int)) + __builtin_bswap16(1)) + __builtin_fpclassify(0, 1, 2, 3, 4, x@23)) + __builtin_signbit(y@23)) + __builtin_offsetof(struct Hdr@9, b)) + __builtin_offsetof(struct Hdr@9, a))
+definition 43 root: function(x: double) returning double
+  block 44
+    implicit 44 __func__: static array[5] of const char
+      = "root"
+    var 45 r: double
+    asm 46: "sqrtsd %1, %0"
+      output: "=x" (r@45)
+      input: "x" (x@43)
+    asm volatile 47: ""
+      clobber: "memory"
+    asm volatile 48: "nop"
+    asm volatile 49: "syscall"
+      output: "=a" (r@45)
+      input: "a" (1:long)
+      input: [named] "D" (((long) x@43))
+      clobber: "rcx"
+      clobber: "r11"
+      clobber: "memory"
+    return 50: r@45
+definition 52 wide: function(a: u128@3) returning u128@3
+  block 52
+    implicit 52 __func__: static array[5] of const char
+      = "wide"
+    return 52: (a@52 * a@52)

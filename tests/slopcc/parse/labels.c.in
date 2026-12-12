@@ -1,0 +1,22 @@
+/* Labels have their own name space; `T:` is a label even when T names a typedef. */
+typedef int T;
+int f(int x)
+{
+    goto T;
+T:
+    x++;
+L: L2: ;
+    switch (x) {
+    case 1:
+    case 2 + 3:
+        x = 0;
+        break;
+    default:
+        goto L;
+    }
+    {
+        T *p = &x;
+    M:  (*p)--;
+    }
+    return x;
+}

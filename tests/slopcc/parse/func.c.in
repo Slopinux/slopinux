@@ -1,0 +1,6 @@
+/* __func__ is complete: an array of the name's length plus one, with the name
+ * (C17 6.4.2.2). */
+const char *where(void)
+{
+    return __func__;
+}

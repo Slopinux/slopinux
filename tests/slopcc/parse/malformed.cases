@@ -1,0 +1,485 @@
+### missing-semicolon
+int x
+>>>
+FILE:1: error: expected ';' after a declaration at end of input
+### implicit-int
+static x;
+const y = 1;
+>>>
+FILE:1: error: type specifier missing (C17 has no implicit int)
+FILE:2: error: type specifier missing (C17 has no implicit int)
+### implicit-int-function
+f(void) { return 0; }
+>>>
+FILE:1: error: unknown type name 'f' (C17 has no implicit int)
+### file-scope-semicolon
+int x;;
+>>>
+FILE:1: error: extra ';' outside a function (C17 6.9)
+### empty-translation-unit
+>>>
+FILE:1: error: a translation unit needs at least one declaration (C17 6.9)
+### specifier-combinations
+int int a;
+short long b;
+signed unsigned c;
+long long long d;
+float int e;
+void unsigned f;
+double long long g;
+_Bool char h;
+unsigned unsigned i;
+>>>
+FILE:1: error: two or more data types in declaration specifiers
+FILE:2: error: invalid combination of 'short' and 'long'
+FILE:3: error: both 'signed' and 'unsigned' in declaration specifiers
+FILE:4: error: 'long long long' is too long
+FILE:5: error: two or more data types in declaration specifiers
+FILE:6: error: invalid combination of type specifiers
+FILE:7: error: invalid combination of type specifiers
+FILE:8: error: two or more data types in declaration specifiers
+FILE:9: error: duplicate 'signed' or 'unsigned'
+### storage-classes
+static extern int x;
+_Thread_local _Thread_local int y;
+>>>
+FILE:1: error: multiple storage classes in declaration specifiers
+FILE:2: error: duplicate '_Thread_local'
+### typedef-in-expression
+typedef int T;
+int f(void) { return T; }
+>>>
+FILE:2: error: unexpected type name 'T': expected an expression
+### assign-to-binary
+int a, b;
+void f(void) { a + b = 1; }
+>>>
+FILE:2: error: the left operand of '=' is not a unary expression
+### assign-to-conditional
+int a, b;
+void f(void) { a ? a : b = 1; }
+>>>
+FILE:2: error: the left operand of '=' is not a unary expression
+### assign-to-cast
+int a;
+void f(void) { (long)a = 1; }
+>>>
+FILE:2: error: the left operand of '=' is not a unary expression
+### increment-cast
+int a;
+void f(void) { ++(int)a; }
+>>>
+FILE:2: error: a cast is not allowed here (only a unary expression)
+### undeclared
+int f(void) { return y + z; }
+>>>
+FILE:1: error: 'y' undeclared
+FILE:1: error: 'z' undeclared
+### undeclared-after-scope
+void f(void) { { int y; } y = 1; }
+>>>
+FILE:1: error: 'y' undeclared
+### typedef-hidden-by-variable
+typedef int T;
+void f(void) { int T; T x; }
+>>>
+FILE:2: error: expected ';' after an expression before 'x'
+### declaration-after-label
+void f(void) { L: int x; }
+>>>
+FILE:1: error: 'int' cannot start a statement here
+### else-without-if
+void f(void) { else; }
+>>>
+FILE:1: error: 'else' cannot start a statement here
+### unterminated-block
+void f(void) {
+>>>
+FILE:1: error: expected '}' at end of input
+### unbalanced-parenthesis
+int x = (1 + 2;
+>>>
+FILE:1: error: expected ')' before ';'
+### stray-at
+int x = 1 @ 2;
+>>>
+FILE:1: error: stray '@' in program
+### stray-hash
+int x = 1 # 2;
+>>>
+FILE:1: error: stray '#' in program
+### integer-constants
+int a = 08;
+int b = 0x;
+long c = 18446744073709551616;
+long d = 1lul;
+long e = 18446744073709551615;
+int f = 0b101;
+int g = 1uu;
+int h = 1lL;
+>>>
+FILE:1: error: invalid digit '8' in octal constant
+FILE:2: error: invalid integer constant '0x'
+FILE:3: error: integer constant '18446744073709551616' is too large for its type
+FILE:4: error: invalid suffix on integer constant '1lul'
+FILE:5: error: integer constant '18446744073709551615' is too large for its type
+FILE:6: error: invalid suffix on integer constant '0b101'
+FILE:7: error: invalid suffix on integer constant '1uu'
+FILE:8: error: invalid suffix on integer constant '1lL'
+### floating-constants
+double a = 1e;
+double b = 0x1.0;
+double c = 1.0fl;
+double d = 1.0q;
+double e = 0x.p1;
+>>>
+FILE:1: error: invalid floating constant '1e'
+FILE:2: error: invalid floating constant '0x1.0'
+FILE:3: error: invalid floating constant '1.0fl'
+FILE:4: error: invalid floating constant '1.0q'
+FILE:5: error: invalid floating constant '0x.p1'
+### character-constants
+int a = 'ab';
+int b = '\q';
+int c = '\x100';
+int d = 'é';
+int e = '\u0041';
+int i = '\u00e9';
+int f = u'\U0001F600';
+int g = '\x';
+int h = '\u12';
+>>>
+FILE:1: error: multi-character character constant not supported
+FILE:2: error: unknown escape sequence '\q'
+FILE:3: error: character constant out of range for its type
+FILE:4: error: multi-character character constant not supported
+FILE:5: error: invalid universal character name
+FILE:6: error: character constant does not fit in char
+FILE:7: error: character constant out of range for its type
+FILE:8: error: \x used with no following hex digits
+FILE:9: error: incomplete universal character name
+### string-escape
+char *a = "\x100";
+char *b = "\777";
+>>>
+FILE:1: error: escape sequence out of range
+FILE:2: error: escape sequence out of range
+### string-kinds
+void *a = u"a" U"b";
+>>>
+FILE:1: error: concatenation of different kinds of string literals
+### string-u8-wide
+void *a = u8"a" L"b";
+>>>
+FILE:1: error: concatenation of different kinds of string literals
+### unknown-attribute
+void f(void) __attribute__((weird));
+>>>
+FILE:1: error: unknown attribute 'weird'
+### attribute-arguments
+void f(void) __attribute__((noreturn(1)));
+>>>
+FILE:1: error: attribute 'noreturn' takes no arguments
+### format-attribute
+int p(const char *, ...) __attribute__((format(printf, 1)));
+>>>
+FILE:1: error: expected ',' before ')'
+### asm-goto
+void f(void) { __asm__ goto("jmp %l0" :::: out); out: ; }
+>>>
+FILE:1: error: not supported yet: asm goto
+### asm-label
+int x __asm__("y");
+>>>
+FILE:1: error: not supported yet: an __asm__ label on a declaration
+### asm-file-scope
+__asm__("nop");
+>>>
+FILE:1: error: not supported yet: __asm__ outside a function
+### asm-template
+void f(void) { __asm__(1); }
+>>>
+FILE:1: error: expected an assembler template (a string literal) before '1'
+### builtin-arguments
+int x = __builtin_clzl(1, 2);
+>>>
+FILE:1: error: '__builtin_clzl' takes 1 argument
+### builtin-not-called
+double (*p)(void) = __builtin_huge_val;
+>>>
+FILE:1: error: '__builtin_huge_val' must be called
+### builtin-unknown
+int x = __builtin_foo(1);
+>>>
+FILE:1: error: '__builtin_foo' undeclared
+### builtin-va-arg-type
+void f(__builtin_va_list ap) { int x = __builtin_va_arg(ap, 1); }
+>>>
+FILE:1: error: expected a type name before '1'
+### atomic
+_Atomic int x;
+>>>
+FILE:1: error: _Atomic is not supported (an optional feature of C17)
+### complex
+double _Complex z;
+>>>
+FILE:1: error: '_Complex' is not supported (an optional feature of C17)
+### vla-star
+void f(int n, int a[*]);
+>>>
+FILE:1: error: variable length arrays are not supported ([*])
+### static-without-size
+void f(int a[static]);
+>>>
+FILE:1: error: 'static' in an array declarator needs a size
+### ellipsis-first
+void f(...);
+>>>
+FILE:1: error: '...' needs a named parameter before it
+### struct-redefinition
+struct S { int a; };
+struct S { int b; };
+>>>
+FILE:2: error: redefinition of 'struct S'
+### tag-kind-mismatch
+struct S;
+union S *p;
+>>>
+FILE:2: error: 'S' declared as a struct and used as a union
+### enum-forward
+enum E *p;
+>>>
+FILE:1: error: 'enum E' used before its definition (C17 6.7.2.3p3)
+### empty-struct
+struct S {};
+>>>
+FILE:1: error: struct with no members (C17 6.7.2.1)
+### empty-enum
+enum E {};
+>>>
+FILE:1: error: enum with no enumerators (C17 6.7.2.2)
+### empty-initializer
+int a[2] = {};
+>>>
+FILE:1: error: empty initializer braces (not C17)
+### designator-without-equals
+int a[2] = { [0] 1 };
+>>>
+FILE:1: error: expected '=' after a designator before '1'
+### storage-class-in-member
+struct S { static int x; };
+>>>
+FILE:1: error: 'static' not allowed in a member declaration
+### typedef-with-body
+typedef int F(void) { return 0; }
+>>>
+FILE:1: error: a typedef cannot have a function body
+### definition-through-typedef
+typedef int F(void);
+F f { return 0; }
+>>>
+FILE:2: error: expected ';' after a declaration before '{'
+### nested-function
+void f(void) { void g(void) { } }
+>>>
+FILE:1: error: expected ';' after a declaration before '{'
+### do-without-while
+void f(void) { do ; }
+>>>
+FILE:1: error: expected 'while' after the body of 'do' before '}'
+### goto-without-label
+void f(void) { goto 1; }
+>>>
+FILE:1: error: expected a label name after 'goto' before '1'
+### case-without-colon
+void f(int x) { switch (x) { case 1 x = 2; } }
+>>>
+FILE:1: error: expected ':' after 'case' before 'x'
+### static-assert-without-message
+_Static_assert(1);
+>>>
+FILE:1: error: expected ',' and a message in _Static_assert before ')'
+### alignof-expression
+int a;
+int b = _Alignof a;
+>>>
+FILE:2: error: expected '(' and a type name after '_Alignof' before 'a'
+### member-name
+struct S { int m; } s;
+int x = s.;
+>>>
+FILE:2: error: expected a member name after '.' before ';'
+### parameter-unknown-type
+void f(foo x);
+>>>
+FILE:1: error: unknown type name 'foo'
+### for-static-assert-no-message
+void f(void)
+{ for (_Static_assert(1);;) ; }
+>>>
+FILE:2: error: expected ',' and a message in _Static_assert before ')'
+### for-static-assert-no-string
+void f(void)
+{ for (_Static_assert(1, );;) ; }
+>>>
+FILE:2: error: expected a string literal before ')'
+### for-static-assert-no-open-parenthesis
+void f(void)
+{ for (_Static_assert 1, "x");;) ; }
+>>>
+FILE:2: error: expected '(' after '_Static_assert' before '1'
+### for-static-assert-no-close-parenthesis
+void f(void)
+{ for (_Static_assert(1, "x";;) ; }
+>>>
+FILE:2: error: expected ')' before ';'
+### for-static-assert-no-semicolon
+void f(void)
+{ for (_Static_assert(1, "x") 0;) ; }
+>>>
+FILE:2: error: expected ';' after _Static_assert before '0'
+### expression-expected
+int x = ;
+>>>
+FILE:1: error: expected an expression before ';'
+### declarator-expected
+int 3;
+>>>
+FILE:1: error: expected an identifier or '(' before '3'
+### designator-member-name
+struct S { int m; } s = { . = 2 };
+>>>
+FILE:1: error: expected a member name after '.' before '='
+### cast-in-unary-position
+int a;
+long b = sizeof (int) a;
+>>>
+FILE:2: error: expected ';' after a declaration before 'a'
+### nested-redefinition
+struct s { struct s { int x; } a; int y; };
+>>>
+FILE:1: error: nested redefinition of 'struct s'
+### nested-redefinition-enum
+enum e { A = sizeof(enum e { B }) };
+>>>
+FILE:1: error: nested redefinition of 'enum e'
+### tag-attribute-after-definition
+struct __attribute__((packed)) s { char c; int i; };
+struct __attribute__((aligned(8))) s x;
+>>>
+FILE:2: error: __attribute__ on 'struct s' where it is not defined (GCC ignores it)
+### tag-attribute-before-definition
+struct __attribute__((packed)) t;
+struct t { char c; int i; };
+>>>
+FILE:1: error: __attribute__ on 'struct t' where it is not defined (GCC ignores it)
+### parameter-function-specifiers
+void f(inline int x);
+void g(_Noreturn int y);
+void h(_Thread_local int z);
+>>>
+FILE:1: error: 'inline' not allowed in a parameter declaration (C17 6.7.4)
+FILE:2: error: '_Noreturn' not allowed in a parameter declaration (C17 6.7.4)
+FILE:3: error: '_Thread_local' not allowed in a parameter declaration
+### statement-scopes
+int f(int x)
+{
+    if (sizeof(enum { E1 = 1 })) ;
+    switch (sizeof(enum { E2 = 1 })) ;
+    while (sizeof(enum { E3 = 1 })) break;
+    do ; while (sizeof(enum { E4 = 1 }));
+    for (; sizeof(enum { E5 = 1 });) break;
+    if (x) (void)sizeof(enum { E6 = 1 }); else (void)sizeof(enum { E7 = 1 });
+    while (x) (void)sizeof(enum { E8 = 1 });
+    return E1 + E2 + E3 + E4 + E5 + E6 + E7 + E8;
+}
+>>>
+FILE:10: error: 'E1' undeclared
+FILE:10: error: 'E2' undeclared
+FILE:10: error: 'E3' undeclared
+FILE:10: error: 'E4' undeclared
+FILE:10: error: 'E5' undeclared
+FILE:10: error: 'E6' undeclared
+FILE:10: error: 'E7' undeclared
+FILE:10: error: 'E8' undeclared
+### else-if-scope
+int f(int x)
+{
+    if (x) ; else if (sizeof(enum { E1 = 1 })) ; else return E1;
+    return E1;
+}
+>>>
+FILE:4: error: 'E1' undeclared
+### definition-attribute-after-declarator
+void f(void) __attribute__((noreturn)) { for (;;); }
+>>>
+FILE:1: error: attributes should be specified before the declarator in a function definition
+### attribute-in-declarator
+int *__attribute__((aligned(8))) p;
+>>>
+FILE:1: error: not supported yet: __attribute__ inside a declarator
+### asm-inline
+void f(void) { __asm__ inline("nop"); }
+>>>
+FILE:1: error: not supported yet: asm inline
+### pragma-pack
+#pragma pack(1)
+int x;
+>>>
+FILE:1: error: #pragma "pack(1)" is not supported (only GCC diagnostic push, pop and ignored "...")
+### pragma-stdc
+#pragma STDC FP_CONTRACT ON
+int x;
+>>>
+FILE:1: error: #pragma "STDC FP_CONTRACT ON" is not supported (only GCC diagnostic push, pop and ignored "...")
+### pragma-operator
+_Pragma("GCC poison x") int x;
+>>>
+FILE:1: error: #pragma "GCC poison x" is not supported (only GCC diagnostic push, pop and ignored "...")
+### oldstyle-undeclared-parameter
+int f(a, b) int a; { return a + b; }
+>>>
+FILE:1: error: parameter 'b' is not declared (C17 6.9.1p6: there is no implicit int)
+### oldstyle-duplicate-declaration
+int g(a) int a, a; { return a; }
+>>>
+FILE:1: error: parameter 'a' declared twice
+### oldstyle-not-in-list
+int h(a) int a, c; { return a; }
+>>>
+FILE:1: error: declaration of 'c', which is not in the identifier list
+### oldstyle-storage-class
+int i(a) static int a; { return a; }
+>>>
+FILE:1: error: a storage class other than 'register' in a parameter declaration
+### oldstyle-initializer
+int j(a) int a = 1; { return a; }
+>>>
+FILE:1: error: parameter 'a' is initialized
+### oldstyle-in-declaration
+int k(a, b);
+int (*fp)(c);
+>>>
+FILE:1: error: parameter names without types: an identifier list is only allowed in a function definition (C17 6.7.6.3p3)
+FILE:2: error: parameter names without types: an identifier list is only allowed in a function definition (C17 6.7.6.3p3)
+### oldstyle-typedef-in-list
+typedef int T;
+int m(a, T) int a; { return a; }
+>>>
+FILE:2: error: typedef name 'T' in an identifier list (C17 6.9.1p6)
+### oldstyle-empty-declaration
+int n(a) int; int a; { return a; }
+>>>
+FILE:1: error: a parameter declaration without a declarator
+### oldstyle-repeated-name
+int y(a, a) int a; { return a; }
+>>>
+FILE:1: error: parameter 'a' appears twice in the identifier list
+### oldstyle-prototyped-definition
+int s(void) int a; { return a; }
+>>>
+FILE:1: error: old-style parameter declarations in a prototyped function definition
+### oldstyle-thread-local
+int x(a) _Thread_local int a; { return a; }
+>>>
+FILE:1: error: '_Thread_local' not allowed in a parameter declaration

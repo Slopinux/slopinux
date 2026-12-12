@@ -43,7 +43,6 @@ const char *st2 = "\"?\?=\"";
 const char *dv = "?\?=";
 #line 100 "x?\077=y.c"
 const char *f = "x?\077=y.c";
-#pragma msg("?\?=") ? ?(
+#pragma GCC diagnostic ignored "?\?="
 
-
-#pragma msg2("?\?)")
+#pragma GCC diagnostic ignored "?\?)"
