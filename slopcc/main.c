@@ -158,8 +158,8 @@ static int sink_write(void *ctx, const char *data, size_t len)
  * file. */
 static int sink_close(struct sink *k, int ok)
 {
-    struct stat st;
-    int fd;
+    struct stat st, at;
+    int fd, regular;
 
     if (ok && sink_open(k) < 0)
         return 1;
@@ -167,23 +167,21 @@ static int sink_close(struct sink *k, int ok)
         return ok ? 0 : 1;
     fd = k->fd;
     k->fd = -1;
+    regular = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
     if (ok) {
         if (close(fd) == 0)
             return 0;
         (void)fprintf(stderr, "slopcc: cannot write %s: %s\n", k->path, strerror(errno));
-        /* O_EXCL created `path` itself (it follows no link): remove it if it still is
-         * that regular file */
-        if (k->created && lstat(k->path, &st) == 0 && S_ISREG(st.st_mode))
-            (void)unlink(k->path);
-        return 1;
-    }
-    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
-        if (k->created)
-            (void)unlink(k->path);
-        else
+    } else {
+        if (regular && !k->created)
             (void)ftruncate(fd, 0);
+        (void)close(fd);
     }
-    (void)close(fd);
+    /* O_EXCL created `path` itself (it follows no link): removed only while the name
+     * still is that regular file */
+    if (regular && k->created && lstat(k->path, &at) == 0 && S_ISREG(at.st_mode) &&
+        at.st_dev == st.st_dev && at.st_ino == st.st_ino)
+        (void)unlink(k->path);
     return 1;
 }
 
