@@ -34,6 +34,7 @@ pub mod query;
 pub mod scope;
 pub mod links;
 pub mod profile;
+pub mod history;
 
 mod install;
 mod plan;

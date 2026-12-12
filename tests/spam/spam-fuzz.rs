@@ -121,7 +121,7 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
         return 2;
     };
     let mut rng = Rng(seed | 1);
-    let mut stats = [0usize; 18];
+    let mut stats = [0usize; 19];
     let mut roles = [0usize; 4];
     let (mut states, mut updates, mut selected, mut arches, mut flips) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let (mut lists, mut codes, mut repo_args) = (0usize, 0usize, 0usize);
@@ -146,6 +146,7 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
         .and_then(|()| alias_fuzz::run(&mut rng, count, &mut stats[15]))
         .and_then(|()| http_fuzz::urls(&mut rng, count, &mut stats[16]))
         .and_then(|()| http_fuzz::responses(&mut rng, count, &mut stats[17]))
+        .and_then(|()| database_fuzz::previous(&mut rng, count, &mut stats[18]))
         .and_then(|()| repo_fuzz::parsers(&mut rng, count, &mut roles))
         .and_then(|()| repo_fuzz::state(&mut rng, count, &mut states))
         .and_then(|()| repo_fuzz::workflow(&mut rng, count, &mut updates))
@@ -164,9 +165,9 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
     match result {
         Ok(()) => {
             let printed = outln!(
-                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {}, resolver {}, name@spec {}, alias entries {}, multi-version resolver {}, profile names {}, link plans {}, link records {}, alias trees {}, url {}, http response {}, repository root {}, timestamp {}, snapshot {}, targets {}, repository state {}, accepted updates {}, repository selections found {}, targets architecture sets {}, repository lists {}, result codes {}, repository command lines {}, publisher dates {}, private key files {}, pending plans {}, publisher command lines {}, publisher operations committed {} of count/4 run (architecture variants committed {}, removals committed {}, refused as the oracle said (architecture rule, removed versions) {}, pending releases tampered with {}), HTTP repository transport scenarios accepted {} of {} run ({} with 2 to 4 servers); {} single-bit metadata mutations refused)",
+                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {}, resolver {}, name@spec {}, alias entries {}, multi-version resolver {}, profile names {}, link plans {}, link records {}, alias trees {}, url {}, http response {}, history records {}, repository root {}, timestamp {}, snapshot {}, targets {}, repository state {}, accepted updates {}, repository selections found {}, targets architecture sets {}, repository lists {}, result codes {}, repository command lines {}, publisher dates {}, private key files {}, pending plans {}, publisher command lines {}, publisher operations committed {} of count/4 run (architecture variants committed {}, removals committed {}, refused as the oracle said (architecture rule, removed versions) {}, pending releases tampered with {}), HTTP repository transport scenarios accepted {} of {} run ({} with 2 to 4 servers); {} single-bit metadata mutations refused)",
                 seed, count, stats[0], stats[1], stats[2], stats[3], stats[4], stats[5], stats[6], stats[7], stats[8],
-                stats[9], stats[10], stats[11], stats[12], stats[13], stats[14], stats[15], stats[16], stats[17],
+                stats[9], stats[10], stats[11], stats[12], stats[13], stats[14], stats[15], stats[16], stats[17], stats[18],
                 roles[0], roles[1], roles[2], roles[3], states, updates, selected, arches, lists, codes, repo_args,
                 published[0], published[1], published[2], published[3], published[4], variants, removals, rule, tampered,
                 transport_runs[0], transport_runs[1], transport_runs[2], flips

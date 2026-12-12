@@ -138,6 +138,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-127 | slopgfx G2: bounded P6 PPM images and line/blit primitives | [slopgfx](slopgfx/DECISIONS.md) |
 | D-128 | slopgfx G3: an original 5x7 bitmap font and text rendering | [slopgfx](slopgfx/DECISIONS.md) |
 | D-130 | Removing a package from a repository: `spam repo unpublish` and `spam repo clean` | [spam](spam/DECISIONS.md) |
+| D-131 | SPAM history, rollback and clean of package states (Stage 8 #12 part 1) | [spam](spam/DECISIONS.md) |
 
 ---
 
