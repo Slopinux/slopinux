@@ -70,3 +70,4 @@ pub mod publish_cli;
 pub mod repo_http;
 pub mod repo_transport;
 pub mod progress;
+pub mod completion;

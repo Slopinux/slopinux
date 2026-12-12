@@ -290,7 +290,7 @@ static int run_program(struct sh_state *shell, struct simple *simple, int child)
     if (child)
         return run_external(shell, simple);
 
-    struct sh_launch launch = {0, 1, 0, 1};
+    struct sh_launch launch = {0, 1, 0, 1, 0};
     pid_t pid = sh_fork(shell, &launch);
     if (pid < 0)
         return 1;
@@ -498,7 +498,7 @@ static void execute_background(struct sh_state *shell, const struct sh_pipeline 
         shell->status = 1;
         return;
     }
-    struct sh_launch launch = {0, 0, 1, 1};
+    struct sh_launch launch = {0, 0, 1, 1, 0};
     pid_t pid = sh_fork(shell, &launch);
     if (pid < 0) {
         sh_job_discard(job);

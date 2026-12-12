@@ -32,7 +32,8 @@ Item #12 part 1 adds `history`/`transaction list`, `rollback` and `clean` (D-131
 #12 part 2 (D-134) adds `spam outdated`, `spam upgrade [NAME]` and optional
 dependencies shown as recommendations; #12 part 3 (D-135) adds `spam lock`, `spam
 unlock`, `spam export FILE` and `spam import FILE`; #12 part 5 adds `spam doctor`
-and `spam env shell` (D-136).
+and `spam env shell` (D-136); #12 part 6 adds `spam completion` with a Slopsh
+completion hook and supported metapackages (D-137).
 `cache clean` and the rest of #12 are unfinished. HTTPS (#13),
 recipes (#11) and the rest remain. See
 STATUS.md for validation evidence;
@@ -2482,6 +2483,56 @@ Tests: `spam-unit` (`env-cases`: the environment, the shell, the command lines),
 state, every repair, hostile trees, the lock, the `--fix` fault matrix, `env
 shell` through a real exec of a test shell) and `run-test-spam-core` (`env shell`
 with the real slopsh as uid 1000); see TESTING.md.
+
+### Completion and metapackages (Stage 8 #12 part 6, D-137)
+
+Owner answers 13 and 14 (relayed by the project member who forwards the owners'
+decisions, 2026-12-06): `spam completion` with a completion hook in Slopsh, and
+metapackages only; named groups are postponed (D-137 says what they would need).
+
+**`spam completion WORD...`** prints the completions of the last WORD of the
+command line `spam WORD...`, one per line. The last WORD is the prefix being
+completed (it may be empty); the earlier words are taken verbatim.
+
+```sh
+spam completion in              # info, install
+spam completion repo ''         # add create list publish remove rotate-key ...
+spam completion remove al       # installed packages starting with "al"
+spam completion --profile ''    # default and the other profiles
+spam completion profile remove ''  # the other profiles (default cannot be removed)
+spam completion repo remove ''  # configured repositories
+spam completion install --w     # --with --with-optional
+```
+
+It offers commands, subcommands and each command's options, and from the local
+state installed package names, profile names and repository names of the scope the
+earlier words select (`--user`, `--system`, `--root DIR`, `--profile NAME`). It
+reads without the state lock, creates and downloads nothing, and an unreadable
+state gives no names. An empty answer means SPAM has nothing to offer there (a
+file, directory, URL or new name); the shell then completes file names. In Slopsh,
+Tab on an argument of `spam` asks it when `spam` is the first command on the line
+(see [the Slopsh reference](../slopsh/README.md#interactive-editing-and-history)).
+
+To add a command to completion, add its line to `COMMANDS` in
+`spam/src/completion.rs` (and an option with a value to `VALUE_OPTIONS`) and a
+valid sample command line to `sample()` in `tests/spam/completion-cases.rs`; the
+unit test fails while the parser knows a command the table lacks.
+
+**Metapackages** are ordinary signed packages with an empty file list that depend
+on others: `[dependencies] runtime = ['editor', 'compiler@>=2.0.0']` and no files.
+`spam install kit` makes `kit` explicit and what it depends on dependencies;
+`spam remove kit` leaves them, and `spam autoremove` removes those nothing else
+needs (an explicit or protected one stays, D-089). Every command already handled
+them; there is no new package field. `spam files kit --json` prints `[]`; the
+plain `spam files kit` prints one empty line (the base branch's output for an
+empty list, unchanged here).
+
+Tests: `spam-unit` (`completion-cases`: the table against the parser, every
+position, hostile names), `make spam-core-run` (`spam-completion-test.py`: names
+from a real state with the lock held elsewhere, nothing created or changed;
+`spam-meta-test.py`: metapackages locally, in the user scope, with versions and
+from a repository made with the real publisher commands) and `make slopsh-test`
+(the hook); see TESTING.md.
 
 ### Package format version 1 (Stage 8 #4, D-096)
 

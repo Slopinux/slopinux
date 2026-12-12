@@ -18,7 +18,7 @@ use alloc::{
     vec::Vec,
 };
 use sloplibc::{errln, outln};
-const HELP: &str = "usage: spam COMMAND [ARG] [--user|--system] [--profile NAME] [--root DIR] [--key FILE] [--json] [--dry-run]
+pub const HELP: &str = "usage: spam COMMAND [ARG] [--user|--system] [--profile NAME] [--root DIR] [--key FILE] [--json] [--dry-run]
 commands: install FILE.slpkg|NAME[@VERSION], remove NAME[@VERSION], list [NAME],
           info NAME[@VERSION], owns PATH, files NAME[@VERSION], verify NAME[@VERSION],
           check, mark-explicit, mark-dependency, protect, unprotect NAME[@VERSION]
@@ -72,7 +72,9 @@ Publishing (a repository directory and key files; no scope, profile or state):
             [--ignore-dependents] --expires targets=DATE [--expires snapshot=DATE
             --expires timestamp=DATE] --signing-key FILE ...,
           repo clean DIR --root-sha256 HEX (deletes the archives of removed packages)
-          ROLE: root, timestamp, snapshot, targets; DATE: YYYY-MM-DDTHH:MM:SSZ (UTC).";
+          ROLE: root, timestamp, snapshot, targets; DATE: YYYY-MM-DDTHH:MM:SSZ (UTC).
+Completion: completion WORD... prints the completions of the last WORD of spam WORD...,
+          one per line (for shells; reads local state only, without its lock).";
 struct Options {
     command: String,
     /// `profile` subcommand: list, create or remove.
@@ -263,6 +265,9 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                 )
             }
         },
+        "completion" => {
+            return Err("completion must come directly after spam: spam completion WORD...".to_string())
+        }
         _ => return Err("missing or unknown command".to_string()),
     };
     if o.user && o.system {
@@ -1639,6 +1644,10 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
         return 1;
     }
     let input: Vec<_> = args.take(129).collect();
+    // Stage 8 #12 part 6 (D-137): every word after `completion` is verbatim.
+    if input.get(1) == Some(&&b"completion"[..]) {
+        return crate::completion::run(&input[2..]);
+    }
     let json = input.iter().any(|a| *a == b"--json");
     // Repository publishing (D-116) has its own options and acts on no state.
     if crate::publish_cli::wants(&input) {
