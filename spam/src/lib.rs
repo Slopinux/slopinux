@@ -42,3 +42,7 @@ pub mod http_response;
 pub mod net;
 pub mod http;
 pub mod download;
+pub mod repo_metadata;
+pub mod repo_sign;
+pub mod repo_trust;
+pub mod repository;

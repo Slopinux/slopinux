@@ -242,11 +242,17 @@ impl Fd {
         if trusted && (st.st_uid != 0 && st.st_uid != uid() || st.st_mode & 0o022 != 0) {
             return Err(Error::Invalid("unsafe file owner or permissions"));
         }
+        let data = fd.read_to_end(max)?;
+        fd.close()?;
+        Ok(data)
+    }
+    /// Reads this descriptor to its end, refusing more than `max` bytes.
+    pub fn read_to_end(&self, max: usize) -> Result<Vec<u8>> {
         let mut data = Vec::new();
         let mut buffer = [0; 8192];
         loop {
             // SAFETY: buffer is writable for exactly its length.
-            let n = unsafe { ffi::read(fd.0, buffer.as_mut_ptr().cast(), buffer.len()) };
+            let n = unsafe { ffi::read(self.0, buffer.as_mut_ptr().cast(), buffer.len()) };
             if n < 0 {
                 if ffi::errno() == ffi::EINTR {
                     continue;
@@ -261,7 +267,6 @@ impl Fd {
             }
             data.extend_from_slice(&buffer[..n as usize]);
         }
-        fd.close()?;
         Ok(data)
     }
     pub fn link(&self, path: &str, target: &str) -> Result<()> {

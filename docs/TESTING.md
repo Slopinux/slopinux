@@ -1072,7 +1072,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   SYNs to a full accept queue not dropped) prints a SKIP line with the reason. It
   also passes as root (CI's `make check (root)`). A hang of the test program ends
   as a failure line after 60 s. The `spam-unit` and `spam-fuzz` runners allow
-  180 s and 300 s; the scripts give the emulated timings these are derived from.
+  300 s and 2,400 s (with PR #109's repository cases and families); the scripts
+  give the emulated timings these are derived from.
   After the maintainer's review of PR #111: `spam-unit` checks `Content-Range`
   values at the 64-bit edges (`bytes N-18446744073709551615/*` refused, ...614
   accepted); the HTTP response fuzz family puts edge values (0, 1, 2^63-1, 2^63,
@@ -1083,6 +1084,65 @@ never end up in a runtime image, and the ELF audit enforces that.
   downloader (which must end the attempt with an error, not abort), and refuses
   two jobs writing one file through one path opened twice, a hard link, a `dup`,
   and a first and third job, leaving every file's old content untouched.
+
+- Stage 8 #9 part 1 (repository metadata library, D-091) adds to `spam-unit` named
+  cases for every role document, envelopes and thresholds, each criterion 9 result,
+  hash bootstrap, persisted partial progress followed by a replay (also after a
+  reload), equal-version timestamps, fast-forward recovery on key removal only, root
+  walks (expired intermediates, the 1,024-root bound), selection and the local
+  transport (FIFO, hard link, symlink, bounds). `spam-fuzz` gains four 12,000-input
+  repository families: role documents, serialised trusted states (including partial
+  progress), a multi-update workflow oracle (generated root chains with key
+  additions/removals and thresholds above 1, duplicate/corrupt/unknown signers,
+  three releases with equal and lower versions, a failure injected after any step,
+  replays and reloads, update times at every expiry and `issued` boundary; the oracle
+  follows TUF's numbered client steps and must match the result and the exact
+  persisted state after every call), a selection oracle of the owner's rules
+  (which also asserts that no selection holds two entries of one version), a
+  targets-architecture family (several entries per version, `any`, overlapping and
+  disjoint sets, build-metadata twins, skipped entries; the reader must accept
+  exactly what a pairwise reading of the rule allows);
+  plus single-bit mutation of every byte of every signed role file, and of snapshot
+  and targets again with the listings above re-signed.
+
+  Runner limits (hang guards, derived from measurements on the documented local
+  setup, arm64 Mac, test VM under QEMU TCG with other agents' VMs sharing Docker's
+  CPUs, same VM job, 2026-12-06): `spam-fuzz 0x5a3 12000` took 992 s with these
+  families and 538 s for the families before the review fixes (the new oracle signs
+  and verifies far more per input; run directly under Rosetta it is the other way
+  round, 95-106 s against 198 s, because the old families' cache dominated there),
+  so `spam-fuzz-test.sh` allows 2,400 s
+  (`SPAM_FUZZ_TIMEOUT` overrides); `spam-unit` took 98 s (71 s before, already above
+  the former 60 s), so `spam-unit-test.sh` allows 300 s (`SPAM_UNIT_HOST_TIMEOUT`
+  overrides). The repository fuzz families now keep no cache across scenarios:
+  sloplibc's first-fit allocator slows down as long-lived blocks accumulate, and a
+  cache over all scenarios made the run superlinear (2,000 inputs: 1,114 s before,
+  19 s after, same results).
+
+  Child references (PR #109 review, TUF 5.4.3.2/5.5.5) have named cases for an
+  update interrupted after accepting a timestamp or a snapshot (child missing,
+  unreadable, failing its hash, failing its signature threshold), the state saved
+  and reloaded, then a replay naming the older snapshot or targets (refused); a
+  newer reference (accepted); the same reference again (accepted, child fetched
+  again); the same version naming another file (refused); an expired retained
+  parent (still refuses); a root adding a timestamp key (still refuses) or removing
+  it (recovery reset, accepted). The multi-update fuzz oracle models the rule from
+  the specification over the scenario parameters, releases reuse files of any
+  earlier release, and an interruption is injected after the timestamp or snapshot
+  step in one update of three; that oracle failed the unfixed library at scenario
+  1,314.
+
+  The architecture rule (PR #109 re-review) has named cases for both orders of
+  `any` against a concrete architecture, `any` twice, the first and third of three
+  entries overlapping, `any` with others inside one entry, an architecture twice in
+  one entry, build-metadata twins, disjoint variants that stay accepted, a skipped
+  recipe twin, the writer and `repo_sign::sign` refusing, 256-entry documents and
+  the check itself over 16,384 entries within 1,000 ms (18 ms under Rosetta; a
+  correct but pairwise check took 9,055 ms). A whole 16,384-entry document is not
+  parsed in the unit suite: sloplibc's allocator walks every heap block on each
+  allocation, so building and parsing a targets document is quadratic in its
+  entries (1,024 entries parse in 8.5 s and 2,048 in 38 s under Rosetta), whatever
+  the overlap check does (STATUS.md, *Known issues*).
 
 ## Continuous integration
 
