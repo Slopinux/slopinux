@@ -130,13 +130,19 @@ def read_back(binary, tag, args, source):
 
 # The literal values (prefix, quote and value with escapes decoded) and the #line file
 # name of the trigraph-splice case, in output order (C17 5.1.1.2 phases 1-2).
-TRIGRAPH_CASE = os.path.join(CASES, "trigraph-splice")
 TRIGRAPH_VALUES = [
     '"??="', '"??("', '"??/"', '"??)"', "\"??'\"", '"??<"', '"??!"', '"??>"', '"??-"',
     '"a??/n"', '"???="', '"??="', '"\\??="', "'??='", "'??'", 'L"??="', 'u8"??="',
     "U'??-'", '"??="', '""??=""', '"??="', '"x??=y.c"', '"??="', '"??)"',
 ]
 TRIGRAPH_FILE = "x??=y.c"
+# The trigraph-file-name case: each name is also the value of the __FILE__ after it.
+TRIGRAPH_NAMES = ["a??=", "b??(", "c??/", "d??)", "e??'", "f??<", "g??!", "h??>", "i??-",
+                  "j???=x", "k?=??"]
+TWO_PASS_CASES = [
+    ("trigraph-splice", TRIGRAPH_VALUES, [TRIGRAPH_FILE]),
+    ("trigraph-file-name", ['"%s"' % n for n in TRIGRAPH_NAMES], TRIGRAPH_NAMES),
+]
 _SIMPLE_ESCAPES = {"'": "'", '"': '"', "?": "?", "\\": "\\", "a": "\a", "b": "\b",
                    "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 _MARKER_NAME = re.compile(r'^#\s*(?:line\s+)?[0-9]+\s+("(?:[^"\\]|\\.)*")')
@@ -182,27 +188,30 @@ def literal_values(text):
 
 
 def two_pass_values(binary):
-    """The -E output of the trigraph-splice case, preprocessed again by slopcc and by $(CC)
-    with the build's options, keeps every literal's value and the #line file name."""
-    tag = "%s trigraph-splice two passes" % os.path.basename(binary)
-    d = os.path.join(SCRATCH, os.path.basename(binary), "two-pass")
-    os.makedirs(d, exist_ok=True)
-    first = os.path.join(d, "trigraph-splice.i")
-    args = [w for w in shlex.split(read(TRIGRAPH_CASE + ".args")) if w != "@markers"]
-    rc1, _, err1 = run(binary, ["-E", "-o", first] + args + [TRIGRAPH_CASE + ".c.in"])
-    rc2, out2, err2 = run(binary, ["-E", first])
-    cflags = [f for f in shlex.split(CFLAGS) if f not in ("-MMD", "-MP")]
-    g = subprocess.run([CC] + cflags + ["-E", "-x", "c", first], cwd=ROOT,
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
-    passes = [("first", rc1, err1, read(first) if rc1 == 0 else ""), ("slopcc again", rc2, err2, out2),
-              (CC + " -E", g.returncode, g.stderr.decode("utf-8", "replace"),
-               g.stdout.decode("utf-8", "replace"))]
-    for what, rc, err, text in passes:
-        values, names = literal_values(text)
-        check(rc == 0 and err == "" and values == TRIGRAPH_VALUES and TRIGRAPH_FILE in names,
-              "%s (%s)" % (tag, what),
-              "status %d, stderr %r\n  values: %s\n  wanted: %s\n  marker file names: %s" %
-              (rc, err, values, TRIGRAPH_VALUES, names))
+    """The -E output of each TWO_PASS_CASES case, preprocessed again by slopcc and by $(CC)
+    with the build's options, keeps every literal's value and the #line file names."""
+    for name, want_values, want_names in TWO_PASS_CASES:
+        base = os.path.join(CASES, name)
+        tag = "%s %s two passes" % (os.path.basename(binary), name)
+        d = os.path.join(SCRATCH, os.path.basename(binary), "two-pass")
+        os.makedirs(d, exist_ok=True)
+        first = os.path.join(d, name + ".i")
+        args = [w for w in shlex.split(read(base + ".args")) if w != "@markers"]
+        rc1, _, err1 = run(binary, ["-E", "-o", first] + args + [base + ".c.in"])
+        rc2, out2, err2 = run(binary, ["-E", first])
+        cflags = [f for f in shlex.split(CFLAGS) if f not in ("-MMD", "-MP")]
+        g = subprocess.run([CC] + cflags + ["-E", "-x", "c", first], cwd=ROOT,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
+        passes = [("first", rc1, err1, read(first) if rc1 == 0 else ""),
+                  ("slopcc again", rc2, err2, out2),
+                  (CC + " -E", g.returncode, g.stderr.decode("utf-8", "replace"),
+                   g.stdout.decode("utf-8", "replace"))]
+        for what, rc, err, text in passes:
+            values, names = literal_values(text)
+            check(rc == 0 and err == "" and values == want_values and
+                  all(n in names for n in want_names), "%s (%s)" % (tag, what),
+                  "status %d, stderr %r\n  values: %s\n  wanted: %s\n  marker file names: %s"
+                  "\n  wanted among them: %s" % (rc, err, values, want_values, names, want_names))
 
 
 def generated(binary):
