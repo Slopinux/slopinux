@@ -158,23 +158,22 @@ static struct binding *reverse_bindings(struct binding *b)
  * enumeration constant, also not inside one of its expressions or inside a static
  * assertion there (`int i = sizeof(struct S { int a; })`). What it declared is the
  * part of the for statement's scope that the parser recorded as for_decl (the other
- * clauses may declare tags: 6.8.5p3 does not cover them). One error per tag, and per
- * enum without a tag, in source order; ordinary identifiers other than enumeration
+ * clauses may declare tags: 6.8.5p3 does not cover them). One error per tag (bound
+ * once), and per enum without a tag, in source order; ordinary identifiers other than enumeration
  * constants are the declaration's own declarators, checked by for_stmt.
  */
 static void for_tags(struct sema *s, struct node *n)
 {
     struct binding *list = reverse_bindings(n->scope->for_decl), *b;
-    const struct tag *last = NULL;
 
     for (b = list; b != NULL; b = b->scope_next) {
         const struct tag *t = b->is_tag ? b->tag
                               : b->decl != NULL && b->decl->kind == D_ENUMCONST
                               ? b->decl->deftag : NULL;
 
-        if (t == NULL || t == last || (!b->is_tag && t->name != NULL))
+        /* an enum without a tag is reported at its first enumerator */
+        if (t == NULL || (!b->is_tag && (t->name != NULL || b->decl != t->enumerators)))
             continue;
-        last = t;
         if (t->name != NULL)
             serr(s, n->a, "a for statement may only declare objects, not the tag '%s %s' "
                  "(C17 6.8.5p3)", t->kind == TY_STRUCT ? "struct" : t->kind == TY_UNION
