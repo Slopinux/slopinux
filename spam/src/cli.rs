@@ -6,7 +6,7 @@ use crate::{
     fs::{self, Error, Result},
     install::{Prepared, Request},
     json::{self, Json},
-    package, profile, query, repo_cli, repo_config,
+    config, package, profile, query, repo_cli, repo_config,
     scope::{self, Target},
     links::{self, LinkSync},
     store::{self, Access, Hook, Store},
@@ -51,7 +51,12 @@ Publishing (a repository directory and key files; no scope, profile or state):
           repo sign DIR --root-sha256 HEX [--expires ROLE=DATE ...] [--signing-key FILE ...],
           repo rotate-key DIR --root-sha256 HEX --role ROLE --old FILE.pub --new FILE.pub
             --expires root=DATE [--expires ROLE=DATE ...] --signing-key FILE ...
-          ROLE: root, timestamp, snapshot, targets; DATE: YYYY-MM-DDTHH:MM:SSZ (UTC).";
+          ROLE: root, timestamp, snapshot, targets; DATE: YYYY-MM-DDTHH:MM:SSZ (UTC).
+Configuration (/etc/spam/config.toml, then ~/.config/spam/config.toml for the user scope;
+          none with --root): config shows the settings in effect and where each comes from;
+          config set KEY VALUE changes the file of the scope (--user or --system).
+          KEY: download.connect_timeout_ms, download.idle_timeout_ms,
+          download.attempt_timeout_ms; VALUE: milliseconds, 1 to 86400000.";
 struct Options {
     command: String,
     /// `profile` subcommand: list, create or remove.
@@ -182,11 +187,13 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
             }
         } else if o.command.is_empty() {
             o.command = text.to_string();
-        } else if matches!(o.command.as_str(), "profile" | "repo") && o.sub.is_none() {
+        } else if matches!(o.command.as_str(), "profile" | "repo" | "config") && o.sub.is_none() {
             o.sub = Some(text.to_string());
         } else if o.argument.is_none() {
             o.argument = Some(text.to_string());
-        } else if o.command == "repo" && o.sub.as_deref() == Some("add") && o.extra.is_none() {
+        } else if matches!((o.command.as_str(), o.sub.as_deref()), ("repo", Some("add")) | ("config", Some("set")))
+            && o.extra.is_none()
+        {
             o.extra = Some(text.to_string());
         } else {
             return Err("too many arguments".to_string());
@@ -216,6 +223,11 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
             Some("create" | "remove") => Some(true),
             _ => return Err("profile needs list, create NAME or remove NAME".to_string()),
         },
+        "config" => match o.sub.as_deref() {
+            None => Some(false),
+            Some("set") => Some(true),
+            _ => return Err("config takes no argument (show the settings) or set KEY VALUE".to_string()),
+        },
         _ => return Err("missing or unknown command".to_string()),
     };
     if o.user && o.system {
@@ -234,6 +246,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         }
     }
     repository_arguments(&o)?;
+    config_arguments(&o)?;
     if o.command == "use" && !argument.contains('@') {
         return Err("use requires NAME@VERSION".to_string());
     }
@@ -331,9 +344,60 @@ fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
     }
     Ok(())
 }
+/// The rules of `spam config [set KEY VALUE]` (D-132).
+fn config_arguments(o: &Options) -> core::result::Result<(), String> {
+    if o.command != "config" {
+        return Ok(());
+    }
+    if o.profile.is_some() {
+        return Err("settings belong to the configuration files, not a profile: --profile does not apply".to_string());
+    }
+    if o.dry {
+        return Err("--dry-run is not available for spam config".to_string());
+    }
+    if o.sub.as_deref() != Some("set") {
+        return Ok(());
+    }
+    if o.root.is_some() {
+        return Err(
+            "spam config set does not apply with --root: a state chosen with --root reads no configuration file"
+                .to_string(),
+        );
+    }
+    let key = o.argument.as_deref().unwrap_or("");
+    if config::index(key).is_none() {
+        return Err(format!(
+            "unknown setting {} (spam config knows {})",
+            crate::display::line(key),
+            config::known()
+        ));
+    }
+    let value = o.extra.as_deref().ok_or("config set needs KEY VALUE")?;
+    config::value(value).map(|_| ())
+}
+/// Commands that may download (D-132): they read the configuration files first.
+fn downloads(o: &Options) -> bool {
+    match o.command.as_str() {
+        "repo" => matches!(o.sub.as_deref(), Some("add" | "update")),
+        "update" => true,
+        "install" => !archive_path(o.argument.as_deref().unwrap_or("")) && o.candidates.is_empty(),
+        _ => false,
+    }
+}
 /// An install argument naming a local archive rather than NAME[@VERSION].
 fn archive_path(argument: &str) -> bool {
     argument.contains('/') || argument.ends_with(".slpkg")
+}
+/// Whether the command line `args` (with the program name) reads the
+/// configuration files and applies their limits before it runs: exactly the
+/// commands that may download ([`downloads`], D-132). A command line that does
+/// not parse is an error; publishing commands never download.
+pub fn reads_configuration(args: &[&[u8]]) -> core::result::Result<bool, String> {
+    validate_arguments(args)?;
+    if crate::publish_cli::wants(args) {
+        return Ok(false);
+    }
+    parse(args.iter().copied()).map(|o| downloads(&o))
 }
 /// Validate command syntax without reading files or changing state.
 pub fn validate_arguments(args: &[&[u8]]) -> core::result::Result<(), String> {
@@ -376,6 +440,7 @@ fn output(o: &Options, value: Json, human: &str) -> Result<()> {
 fn read_only(o: &Options) -> bool {
     match o.command.as_str() {
         "repo" | "profile" => o.sub.as_deref() == Some("list"),
+        "config" => o.sub.is_none(),
         "update" => false,
         command => !is_mutation(command),
     }
@@ -529,6 +594,97 @@ fn profiles(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     };
     output(o, value, &summary)
 }
+/// `spam config` and `spam config set KEY VALUE` (config.rs, D-132).
+fn configuration(o: &Options, target: &Target, home: Option<&str>, hook: Hook) -> Result<()> {
+    if o.sub.as_deref() == Some("set") {
+        let key = o.argument.as_deref().unwrap_or("");
+        let index = config::index(key).ok_or(Error::Invalid("unknown setting"))?;
+        let value = config::value(o.extra.as_deref().unwrap_or("")).map_err(|m| Error::Repo("invalid", m))?;
+        let done = config::set(target.kind, home, index, value, hook)?;
+        let previous = done.previous.map_or(Json::Null, |v| Json::from_u64(u64::from(v)));
+        let value_json = Json::from_u64(u64::from(value));
+        let json = database::object(&[
+            ("ok", Json::Bool(true)),
+            ("changed", Json::Bool(done.changed)),
+            ("file", text(&done.path)),
+            ("key", text(key)),
+            ("value", value_json),
+            ("previous", previous),
+            ("removed", Json::Array(done.removed.iter().map(|r| text(r)).collect())),
+            ("scope", text(target.kind.text())),
+        ]);
+        // Each line escaped whole (a path may hold a line break, D-132).
+        let mut human = crate::display::line(&if done.changed {
+            format!(
+                "{} = {} in {}{}",
+                key,
+                value,
+                done.path,
+                match done.previous {
+                    Some(v) => format!(" (was {})", v),
+                    None => " (the file did not set it before)".to_string(),
+                }
+            )
+        } else {
+            format!("no change: {} is already {} in {}", key, value, done.path)
+        });
+        if !done.removed.is_empty() {
+            let removed = format!("removed interrupted writes: {}", done.removed.join(", "));
+            human = format!("{}\n{}", human, crate::display::line(&removed));
+        }
+        return output(o, json, &human);
+    }
+    let report = config::load(target.kind, o.root.is_some(), home);
+    let path_of = |source: config::Source| {
+        report.files.iter().find(|(p, _)| p.source == source).map(|(p, _)| p.path.as_str()).unwrap_or("")
+    };
+    let mut rows = Vec::new();
+    let mut lines = Vec::new();
+    for (i, setting) in config::SETTINGS.iter().enumerate() {
+        let (value, source) = (report.effective.values[i], report.effective.sources[i]);
+        rows.push(database::object(&[
+            ("key", text(setting.key)),
+            ("value", Json::from_u64(u64::from(value))),
+            ("source", text(source.text())),
+            ("default", Json::from_u64(u64::from(setting.default))),
+        ]));
+        // Each line escaped whole: a path may hold a line break (D-132).
+        lines.push(crate::display::line(&match source {
+            config::Source::Default => format!("{} = {} (default; {})", setting.key, value, setting.about),
+            s => format!("{} = {} ({} file {}; {})", setting.key, value, s.text(), path_of(s), setting.about),
+        }));
+    }
+    let mut files = Vec::new();
+    for (place, read) in &report.files {
+        let (status, error) = match read {
+            config::Read::Missing => ("missing", None),
+            config::Read::Values(_) => ("read", None),
+            config::Read::Broken(m) => ("invalid", Some(m.as_str())),
+        };
+        files.push(database::object(&[
+            ("path", text(&place.path)),
+            ("source", text(place.source.text())),
+            ("status", text(status)),
+            ("error", error.map_or(Json::Null, text)),
+        ]));
+        lines.push(crate::display::line(&match error {
+            None => format!("{} file {}: {}", place.source.text(), place.path, status),
+            Some(m) => format!("{} file {}: cannot be used: {}", place.source.text(), place.path, m),
+        }));
+    }
+    if o.root.is_some() {
+        lines.push("with --root DIR no configuration file is read: every setting has its default".to_string());
+    }
+    let broken = report.broken().map(str::to_string);
+    let json = database::object(&[
+        ("ok", Json::Bool(broken.is_none())),
+        ("files", Json::Array(files)),
+        ("settings", Json::Array(rows)),
+        ("scope", text(target.kind.text())),
+    ]);
+    output(o, json, &lines.join("\n"))?;
+    broken.map_or(Ok(()), |m| Err(config::refusal(&m)))
+}
 /// `spam repo …`, `spam update` and `spam search` (repo_cli.rs).
 fn repositories(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     let argument = o.argument.as_deref();
@@ -564,6 +720,15 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
     let target = target(o)?;
     if o.command == "profile" {
         return profiles(o, &target, hook);
+    }
+    let home = fs::environment("HOME");
+    if o.command == "config" {
+        return configuration(o, &target, home.as_deref(), hook);
+    }
+    // Before anything is opened or locked: a file that cannot be used refuses
+    // the command, and the configured time limits are in place for it.
+    if downloads(o) {
+        config::apply(target.kind, o.root.is_some(), home.as_deref())?;
     }
     if matches!(o.command.as_str(), "repo" | "update" | "search") {
         return repositories(o, &target, hook);
