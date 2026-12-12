@@ -6,6 +6,22 @@ and containing `stage8-10a-http-client` (PR #111, D-092) until that is merged. T
 #9 notes below were written on `stage8-9b-repo-commands`; the rest of this file was
 last refreshed for #8 on `stage8-8-profiles`.
 
+## Stage 8 #12 part 2 (D-134): `outdated`, `upgrade`, recommendations
+
+Branch `stage8-12b-upgrade`, stacked on `stage8-10b-http-repos` (PR #129).
+- **Code.** `spam/src/upgrade.rs`: `newer` (the only place an upgrade chooses a
+  version; a lockfile check goes in front of it), `compare` (statuses per installed
+  name), `outdated`, `plan` (the upgrade under the scope lock, building an
+  `install::Prepared` that `commit` publishes) and `removals` (answer 6). Shared with
+  install: `install::fetch_selected` and `install::finish`; recommendations:
+  `Prepared::recommendations`. CLI: `cli::upgrade`, `with_recommendations`.
+- **Downloads.** `upgrade` fetches archives (HTTP repositories too) through
+  `repo_install::fetch_all`, as `install NAME`; `outdated` contacts nothing. A
+  configuration branch's list of downloading commands must include `upgrade`.
+- **Open.** D-134's agent's choices (a)–(o) await the owners; change only the
+  behaviour an answer changes, with its tests (`tests/spam/upgrade-cases.rs`,
+  `scripts/tests/spam-upgrade-test.py`).
+
 ## Next session: the HTTPS integration on top of #10 part 2
 
 - **What exists (D-118).** `repo add NAME http://URL --root-sha256 HEX [--mirror

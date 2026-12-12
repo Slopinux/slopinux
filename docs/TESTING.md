@@ -1565,6 +1565,45 @@ never end up in a runtime image, and the ELF audit enforces that.
   deadline, so a file kept for one more pass would end only after that file's
   hash; the check compares the two finish times.
 
+- Stage 8 #12 part 2 (D-134): `outdated`, `upgrade [NAME]` and recommendations.
+  `spam-unit` (`tests/spam/upgrade-cases.rs`, 19 checks): `upgrade::newer` (a newer
+  release, the same version, an older one, nothing offered, a major version, a
+  newer pre-release while a release is offered, a release never replaced by a
+  pre-release, a pre-release by a newer pre-release or the release, the release
+  rule picking a version older than an installed pre-release, every installed
+  version compared, a patch release), `upgrade::compare` without repositories and
+  with a damaged first repository (every name `unavailable`, never a later
+  repository), the metadata ages and the status codes. `spam-fuzz`'s repository
+  command lines also generate `upgrade`, `outdated`, `--with-optional` and
+  `--yes`: an accepted `outdated` has no operand and no `--dry-run`, an accepted
+  `upgrade` at most one NAME without `@` and none of `--with`, `--key`,
+  `--with-optional`, `--forget`. `spam-core` runs
+  `scripts/tests/spam-upgrade-test.py` (from `spam-repo-test.py`, 416 commands on
+  its own): usage errors and an empty state (nothing created); `update` refreshing
+  what `outdated` compares while `outdated`/`upgrade` never fetch metadata (they
+  report each repository's last update); a dry run's complete plan with nothing
+  changed; an upgrade of an application and its library with both old versions
+  removed, reasons and the default kept, `check` passing and a second upgrade a no
+  change; no downgrade and no pre-release (repository newest older than installed,
+  a newer pre-release only); a pinned name held (`upgrade NAME` is `pinned`, the
+  pin and default unchanged); a version still needed by another package kept with
+  a `keep` plan entry; a protected old version kept beside the new default; several
+  installed versions (the newest replaced, a `use` default kept, a major version
+  crossed); a named profile upgraded alone; the first-repository rule (a later
+  repository's newer version never considered), a package from a local archive or
+  from a removed repository held (`unsupported` for `upgrade NAME`), an unavailable
+  first repository making `outdated` say `unavailable` and `upgrade` refuse with
+  nothing changed, a name no repository lists; a newer archive swapped on the
+  server refused `untrusted` with nothing changed; recommendations at install by
+  name and from an archive, in a dry run, for a package already installed
+  (`installed: true`), none with `--with-optional`, at upgrade, and an optional
+  selection kept by the upgraded version; error and self-SIGKILL at every one of
+  the upgrade's 24 checkpoints (two `cache-written`, two `store-published`), each
+  followed by `check`, a state with either the old or the new versions, and a
+  retry. Two mutants were caught: `newer` without the not-older check (5 unit
+  checks and the host basics case fail) and removal ignoring protection (the
+  protected-version case fails).
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
