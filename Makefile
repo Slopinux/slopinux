@@ -676,7 +676,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         spam-unit-run spam-fuzz-run spam-unit-initramfs run-test-spam-unit \
         slopcc slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
         slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
-        slopld-diff slopld-test
+        slopld-diff slopld-test sloparc-test
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -2802,6 +2802,15 @@ slopld-test: $(BUILD)/.audit-slopld $(BUILD)/.audit-slopld-ubsan $(BUILD)/.audit
              $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@BUILD="$(BUILD)" CC="$(CC)" $(PYTHON) tests/slopcc/test_ld.py
 
+# sloparc (14h, D-141): every archive of the build made again by sloparc and compared
+# with `ar rcsD`; hand-made archives read by ar t, nm -s, GNU ld and slopld;
+# determinism; every diagnostic; on sloparc and sloparc-ubsan.
+sloparc-test: $(BUILD)/.audit-sloparc $(BUILD)/.audit-sloparc-ubsan $(BUILD)/.audit-slopld
+	@BUILD="$(BUILD)" AR="$(AR)" MAKE="$(MAKE)" \
+	    SLOPARC_LIBS="$(SLOPLIBC_LIB) $(SLOPLIBC_DEBUG_LIB) $(SLOPLIBC_UBSAN_LIB) \
+	    $(SLOPLIBC_UBSAN_DEBUG_LIB) $(SLOPCRYPTO_LIB) $(SLOPCRYPTO_UBSAN_LIB)" \
+	    $(PYTHON) tests/slopcc/test_arc.py
+
 slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
 	@rm -rf $(BUILD)/test/slopcc/parse-fuzz
 	@mkdir -p $(BUILD)/test/slopcc/parse-fuzz/gcc
@@ -2867,7 +2876,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
        spam-http-run elf-audit-test decisions-check decisions-check-test slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
        slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
-       slopld-diff slopld-test
+       slopld-diff slopld-test sloparc-test
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
