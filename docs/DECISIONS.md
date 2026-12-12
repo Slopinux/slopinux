@@ -133,6 +133,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-126 | slopgfx starts on fbdev, 32 bpp, with KD_GRAPHICS | [slopgfx](slopgfx/DECISIONS.md) |
 | D-127 | slopgfx G2: bounded P6 PPM images and line/blit primitives | [slopgfx](slopgfx/DECISIONS.md) |
 | D-128 | slopgfx G3: an original 5x7 bitmap font and text rendering | [slopgfx](slopgfx/DECISIONS.md) |
+| D-136 | `spam doctor` and `spam env shell` | [spam](spam/DECISIONS.md) |
 
 ---
 

@@ -2352,3 +2352,132 @@ decision file; the rules and the index of all decisions are in
   (decision 19).
 - **Evidence:** STATUS.md (Stage 8 #10 part 2) and TESTING.md list the suites, their
   numbers and the mutants.
+
+## D-136 — `spam doctor` and `spam env shell`
+
+- **Date:** 2026-12-12. **Status:** implemented on `stage8-12e-doctor` (Stage 8 #12
+  part 5), stacked on `stage8-10b-http-repos` (PR #129, D-118). Two answers of the
+  owners (relayed by the project member who forwards the owners' decisions,
+  2026-12-06) decide the commands; everything they leave open is built in the
+  strictest reading (the one that refuses more, shows more, changes less and adds
+  the fewest new concepts) and listed below as the agent's choices, awaiting the
+  owners. Validation is recorded in STATUS.md.
+- **Problem:** the specification (§14, §15) lists `spam doctor`, and §4.3 `spam env
+  shell`. `spam check` already audits one profile and repairs some state, but stops
+  at the first problem and never looks at the other profiles; nothing starts a shell
+  with a named profile's programs.
+- **Owners' answers (2026-12-06):**
+  10. `spam env shell NAME` starts a shell whose PATH has that profile's programs
+      first; nothing else is isolated. (An environment is a named profile: D-093.)
+  11. `spam doctor` checks every profile, links and repositories and repairs with
+      `--fix`.
+- **Built:**
+  1. **doctor reuses `check`.** Each area runs `spam check`'s own code once and
+     records its first problem instead of failing: the state root (`open_root`),
+     every entry of `profiles/` (names, `.create-` leftovers), per profile the
+     pending pointer (`store::pending`, the validation every writer runs), its
+     directory and `generations/`, opening the active generation and
+     `Store::audit` (records, store objects, `tree/`, `aliases/`), for the default
+     profile of the default user state `~/.local/bin` (`Store::link_check`, the plan
+     `check` applies), the availability of every configured repository from its
+     stored state (`repo_cli::health`, the `repo list` reasons), and the
+     `repositories/` and `cache/` directories (`Repos::check`, `Cache::check`).
+     The only refactoring: `check`'s pointer, link and leftover steps became
+     functions both commands call; `check` behaves as before.
+  2. **Repairs (`--fix --yes`)**: only those `spam check` or every profile change
+     already makes, after the same validation, under the scope lock: remove a
+     checked pending pointer `current.next` (checkpoint `pointer-removed`); bring
+     `~/.local/bin` to the active generation of a *clean* default profile (link,
+     unlink, adopt, release, rebuild `links.json`; `links-intent`,
+     `links-removed`, `links-added`, `links-recorded`); remove `.tmp-` files of
+     interrupted writes in `repositories/` and `cache/` (`leftover-removed`) when
+     the rest of that directory passes. Every run starts with `locked`. A
+     leftover that is not a plain file of the scope's owner, a pointer with another
+     text, owner or type, and every link out of SPAM's directories are reported and
+     never removed or followed. Everything else is reported with a remedy.
+  3. **Output:** JSON `ok`, `fix`, `problems` (`area`, `name`, `code`, `message`,
+     `fix`, `remedy`, `fixed`), `remaining`, `repairable`, `notes`, `profiles`
+     (`name`, `packages`), `repositories`, `read_only`, `scope`, `state`; human
+     output one `problem:`/`fixed:` line per problem with the repair or remedy,
+     `note:` lines and `doctor: PASS` or the count. Exit status 1 with code
+     `problems` when any problem remains (after the report), `confirm` when
+     `--fix` lacks `--yes`, `busy`, `permission` as usual.
+  4. **env shell:** opens the named profile like a query (the scope lock while it
+     reads, none for an ordinary user reading the system scope), runs `check`'s
+     audit on it, builds the environment and replaces itself (`execve`) with the
+     shell. Checkpoint `exec` just before. sloplibc's Rust FFI gains `environ`
+     (`ffi::environ()`), declared like `errno`.
+- **The agent's choices, awaiting the owners:**
+  1. *What doctor checks:* (a) as built (decision 1: `check`'s checks for every
+     profile, links, repository availability from stored state, repository and
+     cache directories, leftovers named above); (b) more checks (name them).
+  2. *What `--fix` repairs:* (a) as built: only the three repairs of decision 2;
+     (b) also delete other leftovers (`profiles/.create-*`, `store/stage-*`,
+     `.tmp-*` beside `links.json`, unused generations): these are directories or
+     data nothing deletes today, so they wait for cleanup (#12) or this answer.
+     Today `.create-*` is a note and the others are not reported.
+  3. *Confirmation:* (a) as built: `--fix` without `--yes` prints the report and
+     fails `confirm`, changing nothing, when there is something to repair; (b)
+     `--fix` repairs at once, as `check` does.
+  4. *Exit status:* (a) as built: 1 with code `problems` while any problem remains
+     (also after `--fix` when some could not be repaired); (b) 0 whenever the report
+     was printed.
+  5. *Problems or notes:* (a) as built: names another entry occupies in
+     `~/.local/bin`, an unusable `~/.local/bin` and `.create-` leftovers are notes
+     (`check` passes with them); (b) problems.
+  6. *A scope the caller may not write:* (a) as built: an ordinary user may run
+     `doctor --system` read-only and without the lock (a pending pointer there may
+     be root's running operation, and the message says so); `--fix` is refused
+     `permission` before anything; (b) refuse `doctor --system` for ordinary users.
+  7. *Network:* (a) as built: never; a repository is judged by its stored state and
+     `spam repo update NAME` is the remedy; (b) an option that refreshes first.
+  8. *`--dry-run`:* (a) as built: refused (usage), `doctor` without `--fix` is the
+     dry run; (b) `--fix --dry-run` accepted as the same.
+  9. *`--profile`:* (a) as built: refused, doctor checks every profile; (b) limits
+     the run to one profile.
+  10. *Repairs next to other problems:* (a) as built: a directory's `.tmp-` files
+      are removed only when the rest of it passes, links only in a clean default
+      profile (as `check`); a pending pointer is removed even in a damaged profile
+      (as every writer does before looking at the profile); (b) every repair
+      regardless; (c) no repair in a profile with any other problem.
+  11. *Repository availability:* (a) as built: a repository whose last update failed
+      or whose metadata expired is a problem (exit 1) with the remedy `spam repo
+      update NAME`; (b) a note.
+  12. *The lock without `--fix`:* (a) as built: the owner's doctor holds the scope
+      lock (others get `busy`), but does not create a missing `.lock`; (b) no lock.
+  13. *Which shell:* (a) as built: `$SHELL` when set, an absolute path without
+      control characters (anything else is refused, `invalid`), else
+      `/bin/slopsh`; (b) the account's shell from the account database; (c)
+      always `/bin/slopsh`.
+  14. *The PATH entry:* (a) as built: `STATE/profiles/NAME/current/tree/bin`,
+      through `current` like the `~/.local/bin` links (an install into the profile
+      from inside the shell is visible at once), in front of the caller's PATH, or
+      alone when PATH is unset or empty; every other PATH entry stays; (b) the
+      generation's own directory, fixed for the shell's lifetime; (c) also the
+      profile's aliases.
+  15. *Marking the environment:* (a) as built: `SPAM_ENV=NAME` only; (b) more
+      variables (scope, state) or a prompt change.
+  16. *NAME:* (a) as built: a valid profile name (usage error otherwise); a missing
+      profile and one with no packages yet are `not-found`; `default` is refused
+      (`invalid`: its programs are already on PATH); (b) `default` allowed; (c) an
+      empty profile allowed.
+  17. *Nesting:* (a) as built: refused (`invalid`) while `SPAM_ENV` is set; (b) the
+      new profile replaces the old one's PATH entry; (c) stacked.
+  18. *Exit status:* (a) as built: spam is replaced by the shell (`execve`), so the
+      shell's status is the command's; (b) spawn and wait.
+  19. *Output:* (a) as built: one line on stderr before the shell starts;
+      `--dry-run` shows the shell, its argv, the PATH entry and the two changed
+      variables (JSON only with `--dry-run`, since the shell's own output follows);
+      (b) the complete environment in the dry run; (c) no line before the shell.
+  20. *Safety:* (a) as built: the profile must pass `check`'s audit, and a state
+      path containing `:` or a control character is refused (PATH would read it
+      differently); (b) start a damaged profile with a warning.
+  21. *Other `env` subcommands* (§4.3 `create`, `install`, `remove`): (a) as built:
+      not added; `spam env` without `shell` names `spam profile create` and
+      `--profile`; (b) add them as aliases.
+  22. *System scope:* (a) as built: an ordinary user may enter a profile of the
+      system scope (read-only, like a query); (b) refused.
+- **Stopped on:** nothing needed a new stored record or a repair that could destroy
+  state; the deletion of retained data (choice 2 b) is the closest such point and is
+  not built.
+- **Evidence:** STATUS.md (Stage 8 #12 part 5) and TESTING.md.

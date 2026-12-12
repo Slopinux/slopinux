@@ -27,7 +27,8 @@ system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
 #9 part 3 (D-116) adds the publisher commands `repo create|publish|sign|rotate-key` and
 `spam key generate`. #10 adds the HTTP/1.1 download library (part 1, D-092) and
 HTTP repositories in the commands with mirrors and download progress (part 2,
-D-118). HTTPS (#13), recipes (#11) and the rest remain. See
+D-118). #12 part 5 adds `spam doctor` and `spam env shell` (D-136).
+HTTPS (#13), recipes (#11) and the rest remain. See
 STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
@@ -534,7 +535,7 @@ A named profile must be created first (otherwise `not-found`, nothing created).
 
 `default` is always the active profile; there is no command to switch it. Only
 `default` is integrated: in the user scope through `~/.local/bin`, in the system
-scope through `PATH`. `spam env` (#12) will build on named profiles.
+scope through `PATH`. `spam env shell NAME` (#12, D-136) starts a shell with a named profile first in PATH.
 
 **Executables.** User scope, default profile, default state only: for every NAME
 for which a lookup of `current/tree/bin/NAME` ends at a regular file of the merged
@@ -1689,6 +1690,89 @@ URLs and mirrors), `make spam-http-run` (the download library),
 `make spam-http-repo-run` (the real `spam` against misbehaving loopback servers,
 including `spam-http-repo-servers.py`) and `run-test-spam-http` (criterion 7 in
 QEMU); see TESTING.md.
+
+### Doctor and environments (Stage 8 #12 part 5, D-136)
+
+The owners' answers 10 and 11 of 2026-12-06 are recorded in D-136; the details
+below that they leave open are the agent's choices, awaiting the owners (D-136
+lists each with its options). Examples:
+
+```sh
+spam doctor                       # check every profile, ~/.local/bin, repositories, cache
+spam doctor --json
+spam doctor --fix                 # shows what it would repair; refused without --yes
+spam doctor --fix --yes           # repairs what spam check would repair
+spam --system doctor              # an ordinary user: read-only report of the system scope
+spam profile create work
+spam install ./tool.slpkg --key ./publisher.pub --profile work
+spam env shell work               # $SHELL (or /bin/slopsh) with work's programs first in PATH
+spam env shell work --dry-run --json
+```
+
+**`spam doctor [--fix [--yes]]`** checks the whole scope (user, system or a
+`--root` state) and reports every problem instead of stopping at the first. It
+runs `spam check`'s own checks once per area: the state root; every entry of
+`profiles/` (an invalid name or an unknown `.` entry is a problem, an interrupted
+`profile create` a note); per profile a pending pointer `current.next` (an
+interrupted operation), its directory and `generations/`, its active database and
+the complete audit (records, store objects, `tree/`, `aliases/`); for the default
+profile of the default user state `~/.local/bin` and `links.json` (only when that
+profile is clean, as for `check`); every configured repository's availability
+from its stored state (a failed last update or expired metadata, a damaged state:
+the reasons `repo list` shows); and the `repositories/` and `cache/` directories
+(states, retained states, owners and modes, cached archives against their names,
+`.tmp-` files of interrupted writes). It never contacts a repository. `--profile`
+and `--dry-run` are usage errors (doctor without `--fix` changes nothing).
+
+`--fix --yes` makes only the repairs `check` or every change of a profile already
+makes, under the scope lock: it removes a checked pending pointer, brings
+`~/.local/bin` to the active generation of a clean default profile, and removes
+`.tmp-` files in `repositories/` and `cache/` when the rest of that directory
+passes. Anything that is not exactly what SPAM writes (another link text, owner
+or type, a symbolic link out of the state) is reported and left alone. Without
+`--yes`, `--fix` prints the report and fails `confirm` without changing anything.
+Other problems are reported with a remedy (`spam repo update NAME`, remove and add
+a damaged repository, restore or move an unmanaged entry by hand).
+
+Output: JSON `ok`, `fix`, `problems` (each `area`: `state`, `profile`, `links`,
+`repository`, `repositories` or `cache`; `name`; `code`: the error code `check`
+would give, `interrupted`, `links`, or a repository's reason code; `message`;
+`fix`: the repair `--fix` makes or null; `remedy` or null; `fixed`), `remaining`,
+`repairable`, `notes`, `profiles` (`name`, `packages`), `repositories`,
+`read_only`, `scope`, `state`. The human output has one `problem:` or `fixed:`
+line per problem with an indented repair or remedy, `note:` lines and `doctor:
+PASS` or the count. Exit status 0 when no problem remains; otherwise the report is
+printed and the command fails with code `problems` (exit 1). An ordinary user may
+run `doctor --system` (read-only, without the lock, `read_only: true`); `--fix`
+there is `permission`. The owner's doctor holds the scope lock (`busy` while
+another `spam` runs). Checkpoints of `--fix --yes`: `locked`, then per profile
+`pointer-removed`, `links-intent`, `links-removed`, `links-added`,
+`links-recorded` as they apply, and `leftover-removed` per file; after an error
+or a kill at any of them the next `doctor --fix --yes` finishes the repairs.
+
+**`spam env shell NAME [--dry-run]`** starts the user's shell with the named
+profile's programs first in PATH; nothing else is isolated (owners' answer 10).
+NAME is a named profile (`default` is refused: its programs are already on PATH)
+with installed packages; it must pass `check`'s audit. The shell is `$SHELL` (an
+absolute path; anything else is refused) or `/bin/slopsh`; its argv is just its
+path. Its environment is the caller's with `PATH=STATE/profiles/NAME/current/tree/bin:`
+followed by the caller's PATH (only the profile's directory when PATH is unset or
+empty) and `SPAM_ENV=NAME`; it inherits the working directory and descriptors.
+The entry goes through `current`, so an install into the profile from inside the
+shell is visible at once. `spam` replaces itself with the shell, so the shell's
+exit status is the command's. Refused: running it inside another `env shell`
+(`SPAM_ENV` set), a state path containing `:` or a control character, a `--json`
+without `--dry-run`, `--profile`. `--dry-run` prints the shell, argv, the PATH
+entry and the two changed variables (JSON `ok`, `dry_run`, `profile`, `scope`,
+`shell`, `argv`, `path`, `environment`). An ordinary user may enter a profile of the
+system scope. `spam env` has no other subcommands: an environment is a named
+profile (`spam profile create`, `--profile`).
+
+Tests: `spam-unit` (`env-cases`: the environment, the shell, the command lines),
+`spam-core` (`scripts/tests/spam-doctor-test.py`: every check against a damaged
+state, every repair, hostile trees, the lock, the `--fix` fault matrix, `env
+shell` through a real exec of a test shell) and `run-test-spam-core` (`env shell`
+with the real slopsh as uid 1000); see TESTING.md.
 
 ### Package format version 1 (Stage 8 #4, D-096)
 
