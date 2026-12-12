@@ -1529,7 +1529,8 @@ host suites with installed programs' runs stubbed (Rosetta cannot run them):
 `faults` 369 commands, `three_transports` 165, `set_ca` 45, `certificate_precedence`
 33) and `spam-http-repo-run` PASS (827 commands); `spam-https-run` also had one failure
 in `deadline_cases` from a test-server race (a closed `RawTls` server answering a later
-one's connection), fixed in the fixture and rerun; mutants M22–M24
+one's connection), fixed in the fixture and rerun (the same fix is on PR #127 as
+`763fe93`, merged back in); mutants M22–M24
 (TESTING.md). Not run: the test VM, QEMU, `make check`, `make run-tests`,
 `repro-check`, the full `make analyze`, the host suites as root (CI).
 Then PR #127's head `a1713a9` merged in (2026-12-11; with it PR #125 `6976f0e`, PR
@@ -1549,9 +1550,11 @@ UBSan), Clippy clean for the spam library, `spam`, `spam-unit`, `spam-http-test`
 `spam-https-repo-run` with installed programs stubbed, every one of its 16 sections
 PASS run one by one (`faults` 369 commands, `three_transports` 165, `damaged_ca` 53,
 `refusals` 50, `mirror_moves` 49, `set_ca` 48; `root_limits` 18.0, 18.0 and 16.2 s).
-Not run: the test VM, QEMU (`run-test-spam-https`, whose server now confirms ALPN, is
-untested since), `make check`, `make run-tests`, `repro-check`, the full `make
-analyze` (CI).
+Not run locally: the test VM, QEMU, `make check`, `make run-tests`, `repro-check`,
+the full `make analyze`. CI at `82fd2f4` (run 48898077672): `make check`, `make check
+(root)` and `make run-tests` succeeded, with `spam-https-repo` 756 commands as `slop`
+and 755 as root, `spam-https` 278 checks, and the QEMU `spam-https` boot PASS with its
+server confirming ALPN.
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
 including the real ext4 root image and the two-boot integration suite, and acceptance
 criteria 1–9 are met with the evidence below. Criterion 8's UBSan trap builds now exist for
