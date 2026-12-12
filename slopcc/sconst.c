@@ -96,12 +96,18 @@ static int value_signed(const struct node *n)
     return is_signed_kind(int_kind(n->ety));
 }
 
-/* An integer constant expression with the value 0, or one cast to void * (6.3.2.3p3). */
+/*
+ * A null pointer constant (6.3.2.3p3): an integer constant expression with the value
+ * 0, or such an expression cast to void *. One cast only: `(void *)(void *)0` and
+ * `(void *)(char *)0` are null pointers but no null pointer constants, nor is a cast
+ * to a pointer to qualified void. A cast's type is unqualified (6.5.4p5), so
+ * `(void *const)0` is one.
+ */
 int is_npc(const struct node *e)
 {
     if (e->kind == N_CAST && is_pointer(e->ety) && is_void(e->ety->base) &&
-        e->ety->base->quals == 0 && e->ety->quals == 0)
-        return is_npc(e->a);
+        e->ety->base->quals == 0)
+        e = e->a;
     return is_integer(e->ety) && e->cst == CK_INT && e->cerr == CE_NONE &&
            ci_zero_p(node_value(e));
 }
