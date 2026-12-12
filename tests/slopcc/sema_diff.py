@@ -35,6 +35,19 @@ A fixed-seed generator writes three kinds of programs:
                rejects must be the lines GCC rejects (compatibility and composite types,
                6.7.6.3p15 and 6.2.7p3; calls with and without a prototype, 6.5.2.2).
 
+  initializers INITS static objects of nested struct, union, array and bit-field types
+               with random initializer lists that override one another: designator
+               chains into subobjects that braced lists, strings or scalars
+               initialized before, braced lists and strings for subobjects that
+               designators initialized before, other members of unions, brace elision,
+               positional items (also right after an array designator), and array
+               designators whose index expression analyses a compound literal: nested
+               up to 100 levels (growing the initializer frame stack inside the
+               designator) or of a struct type with an initializer of its own. Each object's bytes are computed from slopcc's
+               flattened initializer (--dump-types: the elements applied in order on
+               zeroed memory, C17 6.7.9p19-21) and compared with the bytes GCC puts in
+               the object file (section .slopprobe, read with objcopy and readelf).
+
 Acceptance is compared too: every generated expression is a statement on its own line,
 and the lines slopcc rejects must be the lines GCC (-std=c17 -pedantic-errors) rejects.
 The first difference is printed and the test fails.
@@ -61,6 +74,8 @@ EXPRESSIONS = 3000
 CONSTANTS = 3000
 STRUCTS = 600
 FUNCTIONS = 1500
+INITS = 1200
+INIT_CHUNK = 200
 FN_CHUNK = 4
 TIMEOUT = 600
 GCC_STRICT = ["-std=c17", "-pedantic-errors"]
@@ -616,6 +631,268 @@ def functions(rng, failures, stats):
     stats["fn_owner"] = owner
 
 
+
+INIT_PRELUDE = """\
+struct ip { int x, y, z; };
+struct op { struct ip in; short w; char c[5]; };
+union up { struct { int a, b; } s; struct { short x, y; } t; long l; char c[8];
+           struct ip i; struct { short h; struct ip in; } n; };
+struct bp { unsigned a : 3, b : 5; int c : 7; unsigned char d; };
+struct mp { int k; union up u; struct op o[2]; struct bp b;
+            struct { int p; union { char q; int r; }; }; };
+"""
+
+# The prelude's types for the generator: ("int", bits, signed), ("bf", width, signed),
+# ("array", element, length), ("struct" | "union", [(name or None, type)]).
+_I = ("int", 32, True)
+_IP = ("struct", [("x", _I), ("y", _I), ("z", _I)])
+_OP = ("struct", [("in", _IP), ("w", ("int", 16, True)), ("c", ("array", ("int", 8, True), 5))])
+_UP = ("union", [("s", ("struct", [("a", _I), ("b", _I)])),
+                 ("t", ("struct", [("x", ("int", 16, True)), ("y", ("int", 16, True))])),
+                 ("l", ("int", 64, True)), ("c", ("array", ("int", 8, True), 8)), ("i", _IP),
+                 ("n", ("struct", [("h", ("int", 16, True)), ("in", _IP)]))])
+_BP = ("struct", [("a", ("bf", 3, False)), ("b", ("bf", 5, False)), ("c", ("bf", 7, True)),
+                  ("d", ("int", 8, False))])
+_MP = ("struct", [("k", _I), ("u", _UP), ("o", ("array", _OP, 2)), ("b", _BP),
+                  (None, ("struct", [("p", _I), (None, ("union", [("q", ("int", 8, True)),
+                                                                   ("r", _I)]))]))])
+INIT_TYPES = [("struct ip", _IP), ("struct op", _OP), ("union up", _UP), ("struct bp", _BP),
+              ("struct mp", _MP), ("struct op", ("array", _OP, 3), "[3]"),
+              ("union up", ("array", _UP, 2), "[2]"), ("int", ("array", ("array", _I, 3), 2),
+                                                      "[2][3]"),
+              ("char", ("array", ("array", ("int", 8, True), 6), 3), "[3][6]"),
+              ("struct mp", ("array", _MP, 2), "[2]"), ("int", ("array", _I, None), "[]")]
+
+
+class Inits:
+    """Random initializer lists whose items override one another."""
+
+    def __init__(self, rng):
+        self.rng = rng
+
+    @staticmethod
+    def named(t):
+        """The members a designator can name: anonymous members' members included."""
+        out = []
+        for name, mt in t[1]:
+            if name is None:
+                out.extend(Inits.named(mt))
+            else:
+                out.append((name, mt))
+        return out
+
+    def scalar(self, t):
+        bits, signed = t[1], t[2]
+        lo, hi = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
+        lo, hi = max(lo, -1000), min(hi, 1000)
+        return str(self.rng.randint(lo, hi))
+
+    def value(self, t, depth):
+        """A complete initializer for an object of type t: braced for an aggregate (the
+        types are finite, so is the recursion; depth is the list nesting)."""
+        if t[0] in ("int", "bf"):
+            return self.scalar(t)
+        if t[0] == "array" and t[1][0] == "int" and t[1][1] == 8 and self.rng.random() < 0.4:
+            n = t[2] if t[2] is not None else 6
+            return '"%s"' % "".join(self.rng.choice("abcxyz")
+                                    for _ in range(self.rng.randint(0, n)))
+        return self.braced(t, depth)
+
+    DEEP = [1, 2, 3, 5, 8, 13, 20, 30, 45, 70, 100]
+
+    def index(self, i, depth):
+        """Array index i, sometimes as an integer constant expression that analyses a
+        compound literal: deeply nested (the initializer frame stack grows inside the
+        designator, sinit.c) or of a struct type with a generated initializer."""
+        r = self.rng.random()
+        if r < 0.7 or depth > 1:
+            return str(i)
+        if r < 0.85:
+            n = self.rng.choice(self.DEEP)
+            return "sizeof((char%s){%s0%s}) - 1 + %d" % ("[1]" * n, "{" * (n - 1),
+                                                         "}" * (n - 1), i)
+        name, t = self.rng.choice([e for e in INIT_TYPES if len(e) == 2])
+        return "sizeof((%s)%s) / sizeof(%s) - 1 + %d" % (name, self.braced(t, depth + 2),
+                                                         name, i)
+
+    def designator(self, t, depth):
+        """A designator chain into t, the type it reaches and, when its last designator
+        is an array index, (array length or None, index)."""
+        chain = ""
+        while True:
+            last = None
+            if t[0] == "array":
+                n = t[2] if t[2] is not None else 5
+                i = self.rng.randrange(n)
+                chain += "[%s]" % self.index(i, depth)
+                last = (t[2], i)
+                t = t[1]
+            else:
+                name, t = self.rng.choice(self.named(t))
+                chain += "." + name
+            if t[0] not in ("array", "struct", "union") or self.rng.random() < 0.5:
+                return chain, t, last
+
+    @staticmethod
+    def first_scalar(t):
+        while t[0] in ("array", "struct", "union"):
+            t = t[1] if t[0] == "array" else t[1][0][1]
+        return t
+
+    def braced(self, t, depth):
+        items = []
+        if t[0] == "array":
+            count = t[2] if t[2] is not None else 3
+            subs = [t[1]] * count
+        elif t[0] == "struct":
+            subs = [mt for _, mt in t[1]]
+        else:
+            subs = [t[1][0][1]]
+        # positional items first, then designated ones that override them and each other
+        for st in subs[:self.rng.randint(0, min(2, len(subs)))]:
+            items.append(self.value(st, depth + 1))
+        for _ in range(self.rng.randint(0 if items else 1, 4)):
+            chain, st, last = self.designator(t, depth)
+            whole = True
+            if st[0] in ("int", "bf"):
+                items.append("%s = %s" % (chain, self.scalar(st)))
+            elif self.rng.random() < 0.7:
+                items.append("%s = %s" % (chain, self.value(st, depth + 1)))
+            else:
+                # brace elision: one scalar for the subaggregate's first scalar
+                items.append("%s = %s" % (chain, self.scalar(self.first_scalar(st))))
+                whole = False
+            # a positional item continues after the designated element of the array
+            if (whole and last is not None and (last[0] is None or last[1] + 1 < last[0])
+                    and self.rng.random() < 0.5):
+                items.append(self.value(st, depth + 1))
+        return "{ %s }" % ", ".join(items)
+
+    def object(self, i):
+        entry = self.rng.choice(INIT_TYPES)
+        name, t = entry[0], entry[1]
+        suffix = entry[2] if len(entry) > 2 else ""
+        return "%s g%d%s = %s;" % (name, i, suffix, self.braced(t, 0))
+
+
+INIT_SCALARS = {"char": 1, "signed char": 1, "unsigned char": 1, "short": 2,
+                "unsigned short": 2, "int": 4, "unsigned int": 4, "long": 8,
+                "unsigned long": 8}
+INIT_VAR = re.compile(r"^var \d+ (g\d+): ")
+INIT_ELEM = re.compile(r"^  init @(\d+)(?:\.(\d+):(\d+))?: (.*)$")
+INIT_VALUE = re.compile(r" = (-?\d+)$")
+INIT_STRING = re.compile(r'^    string "([a-z]*)": ')
+INIT_ARRAY = re.compile(r"^array\[(\d+)\] of (.*)$")
+
+
+def init_bytes(dump):
+    """{name: [(offset, bit, width, type, value or string)]} of slopcc's dump."""
+    objects, cur = {}, None
+    lines = dump.splitlines()
+    for i, line in enumerate(lines):
+        m = INIT_VAR.match(line)
+        if m:
+            cur = objects.setdefault(m.group(1), [])
+            continue
+        m = INIT_ELEM.match(line)
+        if m and cur is not None:
+            child = lines[i + 1] if i + 1 < len(lines) else ""
+            s = INIT_STRING.match(child)
+            v = INIT_VALUE.search(child)
+            cur.append((int(m.group(1)), int(m.group(2) or 0), int(m.group(3) or 0),
+                        m.group(4), s.group(1) if s else int(v.group(1)) if v else None))
+        elif not line.startswith("  "):
+            cur = None
+    return objects
+
+
+def apply_elements(size, elems):
+    """The object's bytes: the elements applied in order on zeroed memory."""
+    data = bytearray(size)
+    for off, bit, width, ty, val in elems:
+        if val is None:
+            return None, "element @%d of type %s has no constant value" % (off, ty)
+        if isinstance(val, str):
+            m = INIT_ARRAY.match(ty)
+            if not m or m.group(2) != "char":
+                return None, "string for type %s" % ty
+            n = int(m.group(1))
+            data[off:off + n] = (val.encode() + b"\0" * n)[:n]
+        elif width:
+            pos = off * 8 + bit
+            for b in range(width):
+                byte, sh = divmod(pos + b, 8)
+                data[byte] = (data[byte] & ~(1 << sh)) | (((val >> b) & 1) << sh)
+        elif ty in INIT_SCALARS:
+            n = INIT_SCALARS[ty]
+            data[off:off + n] = (val & ((1 << (8 * n)) - 1)).to_bytes(n, "little")
+        else:
+            return None, "element @%d of type %s" % (off, ty)
+    return bytes(data), None
+
+
+def object_bytes(text):
+    """{symbol: bytes} of the objects GCC put in section .slopprobe."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        obj = os.path.join(tmp, "i.o")
+        binary = os.path.join(tmp, "i.bin")
+        p = subprocess.run([CC, "-std=c17", "-w", "-c", "-x", "c", "-", "-o", obj],
+                           input=text.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           timeout=TIMEOUT)
+        if p.returncode != 0:
+            return None, p.stderr.decode("utf-8", "replace")[:3000]
+        q = subprocess.run(["objcopy", "-O", "binary", "--only-section=.slopprobe", obj, binary],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
+        r = subprocess.run(["readelf", "-sW", obj], stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=TIMEOUT)
+        if q.returncode != 0 or r.returncode != 0:
+            return None, "objcopy or readelf failed"
+        with open(binary, "rb") as f:
+            data = f.read()
+    out = {}
+    for line in r.stdout.decode("utf-8", "replace").splitlines():
+        parts = line.split()
+        if len(parts) >= 8 and re.match(r"^g\d+$", parts[7]):
+            value, size = int(parts[1], 16), int(parts[2], 0)
+            out[parts[7]] = data[value:value + size]
+    return out, None
+
+
+def initializers(rng, failures, stats):
+    gen = Inits(rng)
+    for start in range(0, INITS, INIT_CHUNK):
+        objs = [gen.object(i) for i in range(start, start + INIT_CHUNK)]
+        path = os.path.join(OUT, "init%02d.c" % (start // INIT_CHUNK))
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(INIT_PRELUDE + "\n".join(objs) + "\n")
+        rc, dump, err = slopcc(path, "--dump-types")
+        if rc != 0:
+            failures.append("%s: slopcc rejects it:\n%s" % (path, err[:2000]))
+            continue
+        gtext = INIT_PRELUDE + "\n".join("__attribute__((section(\".slopprobe\"), used)) " + o
+                                         for o in objs) + "\n"
+        got, problem = object_bytes(gtext)
+        if got is None:
+            failures.append("%s: %s rejects it:\n%s" % (path, CC, problem))
+            continue
+        mine = init_bytes(dump)
+        for i, o in enumerate(objs):
+            name = "g%d" % (start + i)
+            if name not in got or name not in mine:
+                failures.append("%s: %s missing (%s %s)" % (path, name, name in got, name in mine))
+                continue
+            data, problem = apply_elements(len(got[name]), mine[name])
+            if problem is not None:
+                failures.append("%s: %s: %s" % (path, name, problem))
+            elif data != got[name]:
+                failures.append("%s: %s: slopcc's elements give %s, %s's object %s\n  %s" %
+                                (path, name, data.hex(), CC, got[name].hex(), o))
+            else:
+                stats["init_equal"] += 1
+                stats["init_elems"] += len(mine[name])
+
+
 def main():
     if not os.access(SLOPCC, os.X_OK):
         print("slopcc-sema-diff: FAIL: %s is missing; run make slopcc" % SLOPCC)
@@ -625,7 +902,8 @@ def main():
     gen = Gen(rng)
     failures = []
     stats = dict(types=0, values=0, undefined=0, rejected=0,
-                 inexpressible=0, bitfield=0, layout_checks=0, layout_skipped=0)
+                 inexpressible=0, bitfield=0, layout_checks=0, layout_skipped=0,
+                 init_equal=0, init_elems=0)
     batch = 500
     exprs = [gen.expr(1 + rng.randrange(4)) for _ in range(EXPRESSIONS)]
     for i in range(0, len(exprs), batch):
@@ -635,6 +913,7 @@ def main():
         expression_batch("const%02d" % (i // batch), consts[i:i + batch], failures, stats)
     layouts(rng, failures, stats)
     functions(rng, failures, stats)
+    initializers(rng, failures, stats)
     for f in failures[:20]:
         print("slopcc-sema-diff: FAIL: " + f)
     if failures:
@@ -645,13 +924,15 @@ def main():
           "%d rejected by both, %d types not expressible, %d bit-field values not compared "
           "(GCC's own bit-field types); %d structs and unions: %d layout items equal, %d "
           "not compared (no file-scope name reaches them); %d function-form cases: %d "
-          "accepted and %d rejected by both, %s)" %
+          "accepted and %d rejected by both, %s; %d initialized objects with overriding "
+          "initializers: all %d byte-for-byte equal to %s's, from %d elements)" %
           (EXPRESSIONS, CONSTANTS, stats["types"], stats["values"], CC, stats["undefined"], CC,
            stats["rejected"], stats["inexpressible"],
            stats["bitfield"], STRUCTS, stats["layout_checks"], stats["layout_skipped"],
            FUNCTIONS, stats["fn_accepted"], stats["fn_rejected"],
            ", ".join("%d differ by the owner's decision: %s" % (v, FN_OWNER_CLASSES[k])
-                     for k, v in sorted(stats["fn_owner"].items()))))
+                     for k, v in sorted(stats["fn_owner"].items())),
+           INITS, stats["init_equal"], CC, stats["init_elems"]))
     return 0
 
 

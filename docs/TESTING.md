@@ -394,8 +394,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   aggregate nesting limit, size overflows, and every input-controlled sequence the
   analysis walks with 200,000 items (cases, case and label runs, `else if` arms,
   labels and gotos, typedef chains, redeclarations, statements, tentative definitions,
-  initializer elements) or at the parser's lower limit (16,384 enumerators and members,
-  1024 parameters). `slopcc-sema` analyses every C source of every
+  initializer elements; 50,000 overriding initializers in scattered order) or at the
+  parser's lower limit (16,384 enumerators and members, 1024 parameters). `slopcc-sema` analyses every C source of every
   component and test program with its build's options (the `slopcc-diff` runs plus the
   four `NOT_BUILT` sources), requiring no diagnostic (a listed exception would have to
   give exactly its listed diagnostics; there is none); GCC (`tests/slopcc/oracle.py`)
@@ -410,9 +410,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   rejections) accepted by both, and every program of `sema/gcc-differences.cases` (where
   slopcc differs from GCC by the owner's decisions of 2026-12-07, D-095 items 20-22)
   given slopcc's stated verdict and the opposite one by GCC. `slopcc-sema-diff` generates (fixed seed) 3,000
-  expressions, 3,000 integer constant expressions, 600 structs and unions and 1,500
+  expressions, 3,000 integer constant expressions, 600 structs and unions, 1,500
   combinations of function declarator forms (prototypes, `()`, old-style definitions,
-  calls and function pointers) and requires GCC to agree on which lines are rejected
+  calls and function pointers) and 1,200 static objects of nested struct, union, array
+  and bit-field types with initializers that override one another (designators into
+  what braced lists, strings or scalars initialized, braced lists and strings over
+  designated members, other union members, brace elision, positional items after
+  array designators whose index expressions analyse compound literals nested up to 100
+  levels). Each object's bytes,
+  computed from slopcc's flattened initializer, must equal the bytes GCC puts in its
+  object file. GCC must also agree on which lines are rejected
   (except the two named classes the owner decided against GCC, counted: a prototype
   pointer to a function defined without one, a `...` prototype after an old-style
   definition), on
