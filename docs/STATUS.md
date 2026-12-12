@@ -28,6 +28,18 @@ clippy-spam-core-fixture` clean with Clippy 1.100.1 (CI pins 1.96.0);
 locally: `make check`, `run-tests`, `analyze`, `repro-check`, QEMU; CI pending.
 On a macOS bind mount every file reports as executable, so the Slopsh PTY tests
 were run from a container-local copy of `build/bin`.
+CI's `make check (root)` on `2593d72` failed in `spam-completion-test.py`: after the
+unsafe-mode case the test put the state root back to 0700, but as root `--root DIR`
+without `--user` is the system scope, whose root must be 0755, so `spam
+completion` (like `spam list`, which says "system state root must be owned by root
+with mode 0755") rightly offered nothing. The test was wrong, not the command; an
+ordinary user was not affected. The test now restores the mode spam made, and the
+completion and metapackage checks print the value seen. Reproduced as uid 0 on
+container-local storage: the old module failed at the same line, the fixed
+completion module (27 commands) and the metapackage module (73) pass as uid 0
+and uid 1000. The Slopsh hook test with the real `spam` now lists the user scope's
+repositories, so as root it never reads `/var/lib/spam`; the six completion tests
+pass as uid 0 and uid 1000.
 
 **`/run` mode (STATUS audit, 2026-12-10).** slopinit mounted `/run` as tmpfs without
 `mode=`, so it was the tmpfs default 1777 (world-writable); it now passes `mode=0755`.
