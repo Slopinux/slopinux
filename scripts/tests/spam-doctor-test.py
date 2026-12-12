@@ -304,6 +304,30 @@ def links(c):
     assert list(bindir.iterdir()) == []
 
 
+def hostile_pointer_links(c):
+    """Review of PR #170, P2-1: a default profile whose current.next is not one
+    SPAM writes is not clean (spam check refuses it), so doctor --fix --yes must
+    not repair its ~/.local/bin either: it says the links were not checked."""
+    d = Doctor(c, "hostile-links")
+    d.install("dhalpha", mine=True)
+    d.install("dhbeta", mine=True)
+    bindir = d.home / ".local/bin"
+    (bindir / "dhalpha").unlink()
+    default = d.profile("default", mine=True)
+    for make in (lambda p: p.symlink_to("generations/not-a-generation"), lambda p: p.mkdir(),
+                 lambda p: p.write_text("not a link")):
+        make(default / "current.next")
+        before = d.snap(d.home)
+        assert d.error("check", mine=True)["code"] in ("invalid", "io")
+        report, _ = d.doctor("--fix", "--yes", status=1, mine=True)
+        assert not problems(report, area="links"), report
+        assert any("was not checked" in n for n in report["notes"]), report
+        assert one(report, name="default")["fix"] is None, report
+        assert d.snap(d.home) == before and not (bindir / "dhalpha").exists()
+        target = default / "current.next"
+        target.rmdir() if target.is_dir() and not target.is_symlink() else target.unlink()
+
+
 def leftovers(c):
     """`.tmp-` files of interrupted writes in repositories/ and cache/ are removed
     by --fix --yes; one that is not a plain file of the owner, an unmanaged entry
@@ -554,6 +578,7 @@ def test(c):
     pending_pointers(c)
     damaged_profiles(c)
     links(c)
+    hostile_pointer_links(c)
     leftovers(c)
     repositories(c)
     busy(c)
