@@ -27,7 +27,8 @@ system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
 #9 part 3 (D-116) adds the publisher commands `repo create|publish|sign|rotate-key` and
 `spam key generate`. #10 adds the HTTP/1.1 download library (part 1, D-092) and
 HTTP repositories in the commands with mirrors and download progress (part 2,
-D-118). HTTPS (#13), recipes (#11) and the rest remain. See
+D-118). #12 part 6 adds `spam completion` with a Slopsh completion hook and
+supported metapackages (D-137). HTTPS (#13), recipes (#11) and the rest remain. See
 STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
@@ -1689,6 +1690,53 @@ URLs and mirrors), `make spam-http-run` (the download library),
 `make spam-http-repo-run` (the real `spam` against misbehaving loopback servers,
 including `spam-http-repo-servers.py`) and `run-test-spam-http` (criterion 7 in
 QEMU); see TESTING.md.
+
+### Completion and metapackages (Stage 8 #12 part 6, D-137)
+
+Owner answers 13 and 14 (relayed by the project member who forwards the owners'
+decisions, 2026-12-06): `spam completion` with a completion hook in Slopsh, and
+metapackages only; named groups are postponed (D-137 says what they would need).
+
+**`spam completion WORD...`** prints the completions of the last WORD of the
+command line `spam WORD...`, one per line. The last WORD is the prefix being
+completed (it may be empty); the earlier words are taken verbatim.
+
+```sh
+spam completion in              # info, install
+spam completion repo ''         # add create list publish remove rotate-key ...
+spam completion remove al       # installed packages starting with "al"
+spam completion --profile ''    # default and the other profiles
+spam completion repo remove ''  # configured repositories
+spam completion install --w     # --with --with-optional
+```
+
+It offers commands, subcommands and each command's options, and from the local
+state installed package names, profile names and repository names of the scope the
+earlier words select (`--user`, `--system`, `--root DIR`, `--profile NAME`). It
+reads without the state lock, creates and downloads nothing, and an unreadable
+state gives no names. An empty answer means SPAM has nothing to offer there (a
+file, directory, URL or new name); the shell then completes file names. In Slopsh,
+Tab on an argument of `spam` asks it (see
+[the Slopsh reference](../slopsh/README.md#interactive-editing-and-history)).
+
+To add a command to completion, add its line to `COMMANDS` in
+`spam/src/completion.rs` (and an option with a value to `VALUE_OPTIONS`) and a
+valid sample command line to `sample()` in `tests/spam/completion-cases.rs`; the
+unit test fails while the parser knows a command the table lacks.
+
+**Metapackages** are ordinary signed packages with an empty file list that depend
+on others: `[dependencies] runtime = ['editor', 'compiler@>=2.0.0']` and no files.
+`spam install kit` makes `kit` explicit and what it depends on dependencies;
+`spam remove kit` leaves them, and `spam autoremove` removes those nothing else
+needs (an explicit or protected one stays, D-089). Every command already handled
+them; there is no new package field. `spam files kit` prints an empty list.
+
+Tests: `spam-unit` (`completion-cases`: the table against the parser, every
+position, hostile names), `make spam-core-run` (`spam-completion-test.py`: names
+from a real state with the lock held elsewhere, nothing created or changed;
+`spam-meta-test.py`: metapackages locally, in the user scope, with versions and
+from a repository made with the real publisher commands) and `make slopsh-test`
+(the hook); see TESTING.md.
 
 ### Package format version 1 (Stage 8 #4, D-096)
 

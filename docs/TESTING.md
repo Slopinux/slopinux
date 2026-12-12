@@ -1565,6 +1565,39 @@ never end up in a runtime image, and the ELF audit enforces that.
   deadline, so a file kept for one more pass would end only after that file's
   hash; the check compares the two finish times.
 
+- Stage 8 #12 part 6 (D-137, completion and metapackages). `spam-unit` adds
+  `completion-cases` (389 checks): every word of `spam --help` and the command
+  words of specification §14/§15 that the parser accepts as a command or a
+  `repo`/`profile`/`key` subcommand must be in `COMMANDS`; each table command has
+  a sample line the parser accepts, and each of its options (with a valid value)
+  keeps it accepted; a value option without its value is refused for that reason;
+  the candidates at every position (commands, subcommands, options before and after
+  the command, installed/profile/repository names, `--profile` values, the scope
+  words before the cursor, `--`, unknown commands, second operands) through a fake
+  name reader; names with a newline, space, tab, DEL, non-ASCII, NUL, an escape or
+  over 255 bytes dropped; usage errors. `make spam-core-run` runs two new modules:
+  `spam-completion-test.py` (the real `spam completion` against a real state:
+  installed, profile and repository names; the same answers while another process
+  holds the state lock, when `spam list` reports `busy`; the state's metadata
+  unchanged; a missing state not created; an unsafe state root gives no names;
+  a missing word exits 2) and `spam-meta-test.py` (a package with no files and no
+  payload: install with its dependencies as dependencies, `info`/`files`/`verify`/
+  `owns`/`deps`/`rdeps`/`graph`/`check`, removal refused while needed, `remove`
+  then `autoremove`, explicit and protected dependencies kept, a metapackage of
+  metapackages, one without dependencies, two versions with `use`, the user
+  scope's `~/.local/bin`, and `repo create|publish` then `install NAME` from that
+  repository). `make slopsh-test` (and `-ubsan`) adds five hook tests with a fake
+  `spam` (`/bin/sh`): arguments and unescaping, its own process group and no
+  terminal, common prefixes, hostile output, output without a final newline, a
+  failing helper, a helper that never ends and one that floods (each killed and
+  reaped, Tab answering within 4 s), and the cases where nothing may run; and one
+  with the real `spam`. `slopsh-test` now also needs `build/bin/spam`.
+  Mutants: a `rdeps` line removed from `COMMANDS` and `offerable()` accepting any
+  name each failed `spam-unit` (2 of 5,748 checks); the installed-name reader
+  taking the state lock failed `spam-completion-test.py` (the lock-held case);
+  the hook accepting control bytes failed the hostile-output test and the hook
+  without its time limit failed the bounded test.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull

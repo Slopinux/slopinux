@@ -2352,3 +2352,147 @@ decision file; the rules and the index of all decisions are in
   (decision 19).
 - **Evidence:** STATUS.md (Stage 8 #10 part 2) and TESTING.md list the suites, their
   numbers and the mutants.
+
+## D-137 — `spam completion`, the Slopsh completion hook, and metapackages
+
+- **Date:** 2026-12-12. **Status:** implemented on `stage8-12f-completion` (Stage 8
+  #12 part 6), stacked on `stage8-10b-http-repos` (PR #129, D-118). The Slopsh half
+  of the hook is described here too; `docs/slopsh/DECISIONS.md` points here.
+- **Owner answers** (relayed by the project member who forwards the owners'
+  decisions, 2026-12-06):
+  - Answer 13: "`spam completion`: add a completion hook to Slopsh as part of this
+    item."
+  - Answer 14: "Metapackages only (a package with no files that depends on
+    others); named groups postponed with a decision record."
+  Nothing else about these two features was decided by the owners. Every other
+  point below is the agent's choice, built in its most conservative reading and
+  listed at the end for the owners.
+- **Problem:** the specification (§14) lists `spam completion`, "Shell completion"
+  and "Package groups and metapackages". Slopsh's Tab completed only program and
+  file names (D-040), so `spam` commands, options and names could not be completed.
+- **What is built:**
+  1. `spam completion WORD...` prints the completions of the last WORD of the
+     command line `spam WORD...`, one per line, sorted, each printable ASCII
+     without spaces, at most 255 bytes. The last WORD is the prefix being
+     completed and may be empty; the earlier words are taken verbatim (no option
+     of `spam` applies to them; `completion` must be the first argument). It
+     offers the commands, the `repo`/`profile`/`key` subcommands, the options each
+     command accepts, and from the local state the installed package names (for
+     the commands that take an installed package), the profile names (`--profile`,
+     `profile remove`) and the repository names (`repo remove|set-mirrors|update`,
+     `update`) of the scope the earlier words select (`--user`, `--system`,
+     `--root DIR`, `--profile NAME`). It reads the state like the system scope's
+     lockless reader (D-093 answer I): it takes no lock, creates, repairs and
+     downloads nothing, and a missing, unsafe or damaged state gives no names and
+     no message. Exit status 0 (also with no candidates); 2 without a word or with a
+     word that is not UTF-8 or over 4,095 bytes, or with more than 126 words; 1 if
+     the output cannot be written.
+  2. **The table.** `spam/src/completion.rs` has one `COMMANDS` line per command:
+     its words, the options of its kind (`STATE` or `PUBLISHER`), its own options,
+     and what its first operand names. A new command is added with one line (and,
+     for an option with a value, an entry in `VALUE_OPTIONS`); the unit cases
+     (`tests/spam/completion-cases.rs`) also need a valid sample command line for it.
+     The unit test fails while a command the parser accepts (probed with every word
+     of `spam --help` and the command words of specification §14 and §15) is not in
+     the table, while a table command or option is refused by the parser, or while
+     a value option is not refused without its value.
+  3. **The Slopsh hook** (`slopsh/complete-hook.c`, the scanner in
+     `slopsh/complete.c`). When Tab completes an argument of a simple command whose
+     command word is literally `spam`, and every word before the cursor is a plain
+     literal word (no quotes, expansions, patterns, redirections or assignment
+     prefix; at most 64 words), and no shell function named `spam` exists, Slopsh
+     runs the `spam` that `PATH` gives, exactly as the command would, as
+     `spam completion WORD... PREFIX` with the backslashes of the words removed.
+     The helper's standard input and error are `/dev/null` and its output is a
+     pipe, so it cannot draw on the terminal; it runs in its own process group, so
+     keys typed meanwhile signal only the shell. The shell reads at most 64 KiB for
+     at most 1 second; a helper that is later, writes more, or is still running at
+     the deadline is killed with its group and reaped before the editor continues.
+     The output is treated as hostile: a line that is empty, over 255 bytes, has a
+     byte outside printable ASCII or a space, or does not start with the prefix is
+     skipped; an output that does not end in a newline, an exit status other than
+     0, a timeout or an oversized output give no candidates. Candidates are then
+     treated like file names: a unique one is inserted with a space, several extend
+     to their common prefix, and inserted shell syntax is escaped. With no
+     candidate the usual file completion applies (file and directory operands such
+     as `install ./x.slpkg` keep working). Nothing runs where Slopsh did not complete
+     before: in quotes, expansions and here-documents `completion_word` stops as it
+     did (D-040).
+  4. **Metapackages need no change.** A `.slpkg` v1 archive with an empty `files`
+     list and no payload is valid (D-096) and every existing path accepts it: the
+     archive reader and writer, `install` (local and by name), the resolver, the
+     store and the generation tree, `list`, `info`, `files` (empty), `verify`,
+     `owns`, `deps`, `rdeps`, `graph`, `check`, `use` and several versions, `remove`,
+     `autoremove`, `protect`, `mark-dependency`, the `~/.local/bin` links of the
+     user scope (none for the metapackage), `repo publish` and `install NAME` from
+     that repository. No field was added to the package format. Installing a
+     metapackage makes it explicit and the packages it depends on dependencies;
+     removing it leaves them to the D-089 autoremove rules (an explicit or
+     protected one stays). `scripts/tests/spam-meta-test.py` (run by
+     `make spam-core-run`) covers each of these; `spam-core-fixture` builds a
+     package with no files when its path is `-` (test fixture only).
+- **Named groups are postponed** (owner answer 14). Not built: no command, field or
+  file. What they would need, each a decision for the owners first: where a group
+  is defined (a new signed field or file in the repository metadata, which every
+  client and publisher must then keep compatible, or a local file); how a group is
+  named on the command line (`spam install @NAME` or a `spam group` command); the
+  install reason of the members (explicit or dependency) and whether the group
+  itself is recorded; what removing a group removes; and how a group that changes
+  between repository releases is updated. A metapackage already covers "install
+  this set together" without any of these.
+- **First question for the owners (a design decision: a protocol between the shell
+  and a program).** Built: Slopsh knows one command name, `spam`, and asks it with
+  `spam completion WORD... PREFIX`; the answer is one candidate per line.
+  Changing it later costs little today: both sides are in this repository and no
+  other program speaks the protocol, so a change is one PR to `slopsh/complete*.c`
+  and `spam/src/completion.rs` with their tests; nothing is stored. Once other
+  programs or packages answer `completion` the same way, it becomes an interface
+  they must keep. Alternatives:
+  - (a) as built: a fixed name in the shell, the program answers at Tab;
+  - (b) a list of command names in the Slopsh configuration file
+    (`.slopsh.conf`), each asked the same way, so other programs can join without
+    a shell change;
+  - (c) no program runs at Tab: packages install a completion description file
+    (a new data format) that the shell reads;
+  - (d) the answer with a kind per line (for example "this is a file operand, let
+    the shell complete files"), instead of the empty answer meaning "complete
+    files".
+- **Agent's choices, awaiting the owners** (each built in the reading that adds the
+  least and is easiest to change):
+  1. **No answer means file names.** When `spam` offers nothing, Tab completes
+     file names as before. Alternative: ring the bell and insert nothing for
+     `spam` arguments SPAM does not name.
+  2. **Bounds:** 1 second, 64 KiB of output, 255-byte names, 64 words. Alternatives:
+     other numbers (a slow disk or an emulated machine may need more than a
+     second; on a timeout Tab falls back to file names).
+  3. **When the hook runs:** only for plain literal words (listed in point 3
+     above). Alternatives: also pass quoted words after removing the quotes, or
+     run it after a redirection or an assignment prefix.
+  4. **Which `spam`:** the one `PATH` gives, as the command line would run it; a
+     shell function named `spam` turns the hook off. Alternative: always a fixed
+     path (`/usr/bin/spam`), or ignore functions.
+  5. **Errors are silent:** the helper's error output is discarded and a failed,
+     slow or malformed answer only falls back to file names. Alternative: a short
+     message above the prompt.
+  6. **What `spam completion` names:** commands, subcommands, options, installed
+     package names (not `NAME@VERSION`), profile names and repository names.
+     Not offered: package names available in repositories for `install` (they
+     would need the signed repository metadata read and checked at every Tab),
+     versions after `@`, and option values such as roles or dates. Alternatives:
+     add any of these.
+  7. **No lock and no messages:** names are read without the state lock (a running
+     `spam install` is never made to fail with `busy` by a Tab), and an unreadable
+     state gives no names. Alternatives: take the lock (and wait or fail), or print
+     why no names were found.
+  8. **Command form:** `spam completion` must be the first argument; its words are
+     never options of `spam`; there is no `--json`; `spam completion` alone is a
+     usage error. Alternatives: `spam completion` alone prints help or a script
+     for other shells; a `--json` form.
+  9. **Scope:** the `--user`, `--system`, `--root` and `--profile` words before the
+     cursor select whose names are offered; an ordinary user is offered the system
+     scope's names with `--system` (read-only, as `spam list --system`).
+  10. **A metapackage is not labelled:** it is an ordinary package with an empty
+      file list; `info` and `list` do not mark it. Alternatives: show
+      "(metapackage)" when a package has no files, or add a package field (a
+      format change).
+- **Evidence:** STATUS.md and TESTING.md (Stage 8 #12 part 6).

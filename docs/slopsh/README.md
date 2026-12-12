@@ -69,6 +69,18 @@ there is no completion inside quotes, expansions or here-documents. Hidden
 names are offered only after a leading dot. Inserted shell metacharacters are
 escaped so a completion stays one word.
 
+For an argument of `spam`, Tab first asks the program (D-137): when the command
+word is literally `spam`, no shell function of that name exists and every word
+before the cursor is a plain literal word (no quotes, expansions, patterns,
+redirections or assignment prefix; at most 64 words), Slopsh runs the `spam`
+found on `PATH` as `spam completion WORD... PREFIX` and completes from the names
+it prints, one per line. The helper gets `/dev/null` as input and error output and
+its own process group; it is killed if it runs longer than 1 second or writes more
+than 64 KiB. Names that are empty, longer than 255 bytes, contain a space or a
+byte outside printable ASCII, or do not start with the prefix are ignored; output
+without a final newline or a nonzero exit status is ignored as a whole. When the
+helper offers nothing, file names are completed as usual.
+
 On the editing row, quoted text is yellow, operators are cyan, and comments
 are dim. This is lightweight lexical highlighting of the draft; for example,
 it treats the contents of double quotes as quoted text and does not parse
@@ -1307,6 +1319,20 @@ runs a command with Up, alongside the existing multiline and job-control cases.
 The 2026-12-04 host benchmark (warm median of 60): 162,072-byte ELF, 0.206 ms
 startup, 0.416 ms for one Slopbox command, 2.417 ms for the 1,000-line script,
 12.757 ms for the 4.25 MB `cat | wc` pipeline, and 204 KiB RSS.
+
+### Completion hook for `spam` (Stage 8 #12 part 6, D-137)
+
+`slopsh/complete-hook.c` runs `spam completion` for Tab on an argument of `spam`,
+bounded in time (1 s) and output (64 KiB), with its output treated as hostile;
+`slopsh/complete.c` now records the words of the simple command before the
+cursor. The [editing reference](#interactive-editing-and-history) gives the rules.
+Five new host tests use a fake `spam` that answers by mode (arguments passed and
+unescaped, common prefixes, a title escape, spaces, a 300-byte name, control
+bytes and a NUL, output without a final newline, a failing helper, one that never
+ends and one that writes without end, each killed and reaped within the bound) and
+the real `spam` (`spam --vers` Tab runs `spam --version`). Nothing runs in
+quotes, expansions, here-documents, after a redirection or an assignment prefix,
+for the command word itself or when `spam` is a shell function.
 
 ### UBSan build and generated lexer/parser inputs (Stage 5 #10, D-041)
 
