@@ -327,9 +327,8 @@ literal or character constant, a `?` that follows a `?` and precedes a trigraph
 character is written as the escape sequence `\?` (C17 6.4.4.4), which has the same
 value — trigraphs are replaced in phase 1 and lines spliced in phase 2, so
 `"?\`+new-line+`?="` is the literal `"??="`, which written as such would read back as
-`"#"` — and in a `#pragma` body outside a literal a space separates such `?` tokens
-(unreachable since every pragma but the three `GCC diagnostic` forms is refused, §1
-item 19; the literal in `#pragma GCC diagnostic ignored "..."` is covered);
+`"#"` (also in an accepted `#pragma GCC diagnostic ignored "..."`, case
+`trigraph-splice`; a `#pragma` body outside a literal: below);
 file names in markers and in `__FILE__` write that `?` as `\077`; a stray `\`
 token at the end of a line is followed by `/**/`, so the new-line does not become a
 line splice; file names in markers are escaped (`\\`, `\"`, octal for control bytes)
@@ -341,6 +340,17 @@ line is open — at the very start of the output or right after a `#pragma` line
 because nothing may precede it on its line; `pp_write_text()` then returns 1 instead
 of 0 (the text is still written; `slopcc -E` exits 0). `slopcc-test` reads back the
 output of every accepted case and `slopcc-fuzz` that of the generated inputs.
+
+The writer (`put_text` in `slopcc/ppout.c`) also separates two such `?` with a space
+when they are in a `#pragma` body outside a literal. That output exists only on the 14a
+branch. From 14b on, every pragma but the three `GCC diagnostic` forms is refused before
+anything is written (§1 item 19, D-111), and an accepted form has only identifiers
+outside its one string literal, so no accepted input reaches that code here: ordinary
+tokens cannot contain `??` outside a literal (`?` tokens next to each other are
+separated by the boundary check instead), and no other directive body goes through
+`put_text`. A trap put into that code on 2026-12-12 was not reached by `slopcc-test`,
+`slopcc-fuzz` or `slopcc-diff`, and it fired as soon as the pragma check was switched
+off. The code stays (14a owns it; its case there covers it).
 
 GCC 16.2.1 writes such literals unchanged (`"??="`); its output is not re-readable
 (preprocessed again it gives `"#"`, and the build's `-Werror` rejects the trigraph). For
