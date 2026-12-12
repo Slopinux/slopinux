@@ -316,8 +316,8 @@ esac
         # An empty word after a space is passed as an empty argument.
         self.assertIn(b"\r\n<in>\r\n", session.run(b"spam \t"))
         self.assertEqual(self.hook_arguments(), [b""])
-        # After a pipe the next simple command counts.
-        self.assertIn(b"\r\n<info>\r\n", session.run(b"printf x | spam inf\t"))
+        # A subshell's only command counts.
+        self.assertIn(b"\r\n<info>\r\n", session.run(b"(spam inf\t)"))
         self.assertEqual(self.hook_arguments(), [b"inf"])
 
     def test_completion_hook_treats_output_as_hostile(self):
@@ -398,6 +398,20 @@ esac
                      b"spa\t", b"echo spam ins\t"):
             session.run(line)
             self.assertIsNone(self.hook_arguments(), line)
+        # A line with an earlier command: Tab cannot know what that command
+        # changes (PATH, functions, the directory), so no helper runs. The
+        # function definition comes last, as it stays defined.
+        for line in (b"printf x; spam ins\t", b"printf x && spam ins\t",
+                     b"printf x || spam ins\t", b"printf x | spam ins\t",
+                     b"printf x & spam ins\t", b"PATH=$PATH; spam ins\t",
+                     b"unset -f spam; spam() { printf '<fn>\\n'; }; spam ins\t"):
+            session.run(line)
+            self.assertIsNone(self.hook_arguments(), line)
+        session.run(b"unset -f spam")
+        session.send(b"(printf x\n")
+        session.read_until(b"> ")
+        session.run(b"spam ins\t)")
+        self.assertIsNone(self.hook_arguments(), b"newline")
         # A shell function named spam is what the line would run: no helper.
         session.run(b"spam() { printf '<fn>\\n'; }")
         self.assertIn(b"\r\n<fn>\r\n", session.run(b"spam ins\t"))
