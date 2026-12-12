@@ -82,7 +82,7 @@ CC_INCLUDES = ["-Isloplibc/include", "-Isloplibc/arch/x86_64", "-Islopinit", "-I
 NORMALISE = [(re.compile(rb"in \d+ us: [0-9.]+ MB/s"), b"in N us: N MB/s")]
 # The x86-64 emulation of an arm64 Mac (Rosetta, docs/DEPENDENCIES.md D-070) refuses
 # some GNU ld layouts (a bss-only segment that does not start on a page); such a run of
-# the GNU binary is reported as not comparable here. CI runs on x86-64, where it is
+# the GNU binary is a counted SKIP line naming the run. CI runs on x86-64, where it is
 # compared like every other run.
 EMULATOR_REFUSAL = b"rosetta error:"
 RUNS = [("slophello", [], b""),
@@ -548,9 +548,9 @@ def main():
         rs = run_program(slop, args, stdin, "%d-slopld" % n)
         if rg[2].startswith(EMULATOR_REFUSAL) and not rs[2].startswith(EMULATOR_REFUSAL):
             emulator += 1
-            print("slopld-diff: run %s %s: the GNU binary does not run under this emulator "
-                  "(%s); slopld's: status %s" % (prog, " ".join(args),
-                                                 rg[2].strip().decode("utf-8", "replace"), rs[0]))
+            print("slopld-diff: run %s %s: SKIP: the GNU-linked program cannot run here "
+                  "(%s), only CI compares this run; slopld's: status %s"
+                  % (prog, " ".join(args), rg[2].strip().decode("utf-8", "replace"), rs[0]))
             continue
         if rg != rs:
             failures += 1
@@ -559,7 +559,7 @@ def main():
         else:
             runs_ok += 1
     if emulator:
-        print("slopld-diff: %d run(s) not comparable under this emulator" % emulator)
+        print("slopld-diff: %d run(s) skipped: the GNU-linked program cannot run here" % emulator)
     print("slopld-diff: %d links, %d runs identical; slopld: %d relocations exact, %d bytes "
           "compared; GNU ld (checks the model): %d exact, %d by content, %d through a "
           "merged section symbol (not checkable)"
