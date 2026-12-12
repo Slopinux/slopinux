@@ -1870,7 +1870,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim (display phases T, G0/G1a, G2a and G3 finished 2026-12-10) |
+| Claude Opus 5.5 | 2026-12-12 | Stage 8 #11 part 4: build dependencies from repositories (owners' answers 61.a and 62.a, D-139), branch `stage8-11d-build-deps` |
 
 ## Components
 
