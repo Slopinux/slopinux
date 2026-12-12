@@ -141,6 +141,8 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         b"create",
         b"work",
         b"--yes",
+        b"cache",
+        b"clean",
         b"../bad",
         b".hidden",
     ];
@@ -175,6 +177,10 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
             }
             if options.contains(&&b"--user"[..]) && options.contains(&&b"--system"[..]) {
                 return Err(format!("--user with --system accepted {}", i));
+            }
+            // Stage 8 #12 part 7 (D-138): the cache is the scope's, never a profile's.
+            if options.get(1) == Some(&&b"cache"[..]) && options.contains(&&b"--profile"[..]) {
+                return Err(format!("cache with --profile accepted {}", i));
             }
             for pair in options.windows(2) {
                 if pair[0] == b"--profile"
