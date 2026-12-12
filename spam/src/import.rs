@@ -14,7 +14,7 @@ use crate::{
     cache::Cache,
     database::{self, Database, Reason},
     export::Line,
-    fs::{self, Result},
+    fs::{self, Error, Result},
     install::{self, Candidate, Prepared},
     lockfile,
     repo_install::{self, Downloads},
@@ -25,6 +25,18 @@ use crate::{
     versions,
 };
 use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
+
+/// The refusal of an import into a profile with `installed` package versions
+/// (D-135 (h)); also for a file that lists no package (review P3-4).
+pub fn occupied(target: &Target, installed: usize) -> Error {
+    repos::error(
+        "exists",
+        format!(
+            "profile {} already has {} installed package version(s); spam import installs only into a profile without packages (nothing was changed)",
+            target.profile, installed
+        ),
+    )
+}
 
 /// Plan the import of `wanted` (non-empty, as `export::parse` returns it).
 pub fn plan(target: &Target, wanted: &[Line], dry: bool, downloads: Downloads) -> Result<Prepared> {
@@ -38,14 +50,7 @@ pub fn plan(target: &Target, wanted: &[Line], dry: bool, downloads: Downloads) -
         // Conservative (D-135): import only fills an empty profile; it never
         // merges with, replaces or removes what is installed.
         if !s.db.packages.is_empty() {
-            return Err(repos::error(
-                "exists",
-                format!(
-                    "profile {} already has {} installed package version(s); spam import installs only into a profile without packages (nothing was changed)",
-                    target.profile,
-                    s.db.packages.len()
-                ),
-            ));
+            return Err(occupied(target, s.db.packages.len()));
         }
         locked = s.lockfile()?;
     } else {

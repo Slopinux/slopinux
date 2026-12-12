@@ -683,6 +683,10 @@ fn import(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     );
     if wanted.is_empty() {
         let db = Store::open(target, Access::Read)?.map(|s| s.db).unwrap_or_else(Database::empty);
+        // D-135 (h) also for a file that lists nothing (review P3-4).
+        if !db.packages.is_empty() {
+            return Err(crate::import::occupied(target, db.packages.len()));
+        }
         let (value, human) = transaction_answer(o, &db, target, false, Json::Array(Vec::new()));
         let value = with_field(value, "imported", names);
         return output(o, value, &format!("{} lists no package; nothing to import\n{}", path, human));
