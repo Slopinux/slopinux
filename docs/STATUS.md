@@ -598,6 +598,17 @@ array designators whose index expressions analyse compound literals; on the old 
 failed (`init03.c` `g612`: GCC's bytes differ). D-113 now says plainly that the struct
 value choice of the fourth round rests only on the agent's unverified memory of DR 413.
 The element interface is unchanged.
+Evidence, 2026-12-12, dev container, code and tests at `5505993f`, one suite at a time:
+`slopcc-test` PASS (340 checks); `slopcc-parse-test` PASS (398 checks); `slopcc-parse`
+PASS (58,809 declaration types equal to GCC's); `slopcc-sema-test` PASS (668 checks: 14
+analysed-tree cases, 98 constraint cases, 29 valid programs, 12 owner-decided
+differences); `slopcc-sema` PASS (6,183 items of the sources and 446 of the cases equal
+to GCC's); `slopcc-sema-diff` PASS (5,796 types, 3,260 values, 278 undefined
+evaluations, function forms 20 and 1 by the owner's decision, 1,200 initialized objects
+byte-for-byte equal to GCC's from 4,321 elements); `slopcc-sema-fuzz` PASS (12,000
+inputs); `decisions-check` PASS (again after this paragraph). Not run: the
+preprocessor's diff and fuzz suites (nothing they cover changed), `analyze.sh`, `make
+check`, `make run-tests`; CI runs them.
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
 Rust gzip/DEFLATE, whole-archive Ed25519 verification, per-file SHA-256 checksums,
