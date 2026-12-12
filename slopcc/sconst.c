@@ -11,11 +11,16 @@
  * form of the expression; the value of an integer constant expression is computed in
  * 128-bit arithmetic of its type (cint.c) and kept in ival/ihi. An evaluation that
  * C17 leaves undefined (signed overflow, division by zero, shifts out of range, a
- * floating constant out of range of the integer type) sets node->cerr instead; that
- * is diagnosed only where a constant expression is required (const_int(),
- * initializers of static objects), because elsewhere the expression is evaluated at
- * run time. Operands that are not evaluated (the other operand of && and || and the
- * unselected operand of ?: when the condition is a constant) do not pass on errors.
+ * floating constant out of range of the integer type) or a comma operator sets
+ * node->cerr instead. Every conversion and operator passes on the cerr of an evaluated
+ * operand, whatever the constant class of its result (`1.0 + 1 / 0` is an arithmetic
+ * constant expression with CE_DIVZERO); operands that are not evaluated (the other
+ * operand of && and || and the unselected operand of ?: when the condition decides)
+ * do not. When that condition is floating, its value is not known in 14c: an error
+ * in an operand it may skip is CE_UNDECIDED. The cerr is diagnosed only where a
+ * constant expression is required (const_int(), initializers of objects with static
+ * or thread storage duration: static_init_ok()), because elsewhere the expression is
+ * evaluated at run time.
  *
  * Address constants (6.6p9) are recognised by their form when an initializer of an
  * object with static storage duration needs one (is_addr_const()). Floating values
@@ -49,10 +54,21 @@ const char *cerr_text(int cerr)
                           "in a constant expression";
     case CE_NEGSHIFT: return "left shift of a negative value in a constant expression";
     case CE_COMMA: return "comma operator in a constant expression (C17 6.6p3)";
+    case CE_UNDECIDED: return "a constant expression whose invalid operand is evaluated "
+                              "or not depending on a floating value";
     case CE_FLOAT_RANGE: return "floating constant out of the range of the integer type "
                                 "in a constant expression";
     default: return "invalid constant expression";
     }
+}
+
+/* Diagnoses the cerr of e, a constant expression where one is required. */
+static void cerr_report(struct sema *s, const struct node *e)
+{
+    if (e->cerr == CE_UNDECIDED)
+        sunsupported(s, e->file, e->line, cerr_text(e->cerr));
+    else
+        serr(s, e, "%s", cerr_text(e->cerr));
 }
 
 /*
@@ -68,7 +84,7 @@ int const_int(struct sema *s, struct node *e, const char *what, struct cint *v)
         return -1;
     }
     if (e->cerr != CE_NONE) {
-        serr(s, e, "%s", cerr_text(e->cerr));
+        cerr_report(s, e);
         return -1;
     }
     *v = node_value(e);
@@ -134,13 +150,15 @@ void fold_conv(struct sema *s, struct node *n, struct node *from)
             }
             return;
         }
-        if (from->cst != CK_NONE && is_arith(from->ety))
+        if (from->cst != CK_NONE && is_arith(from->ety)) {
             n->cst = CK_ARITH;
+            n->cerr = from->cerr;
+        }
         return;
     }
     if (is_floating(to) && from->cst != CK_NONE && is_arith(from->ety)) {
         n->cst = CK_ARITH;
-        n->cerr = from->cst == CK_INT ? from->cerr : CE_NONE;
+        n->cerr = from->cerr;
     }
 }
 
@@ -156,12 +174,12 @@ void fold_unary(struct sema *s, struct node *n)
     n->cerr = CE_NONE;
     if (a->cst == CK_NONE || is_error(n->ety))
         return;
+    n->cerr = a->cerr;
     if (a->cst == CK_ARITH || !is_integer(a->ety)) {
         n->cst = CK_ARITH;
         return;
     }
     n->cst = CK_INT;
-    n->cerr = a->cerr;
     {
         struct cint v = node_value(a), r = v;
         int k = int_kind(n->ety);
@@ -191,6 +209,20 @@ void fold_unary(struct sema *s, struct node *n)
     }
 }
 
+/* Whether c, a constant condition without cerr, has a value known here: an integer
+ * constant expression (a floating one is computed by 14e). */
+static int known_condition(const struct node *c)
+{
+    return c->cst == CK_INT && is_integer(c->ety);
+}
+
+/* The cerr of an operator whose operand `may` is evaluated or not depending on a
+ * floating condition without cerr: CE_UNDECIDED if `may` has one. */
+static unsigned char undecided(const struct node *may)
+{
+    return may->cerr != CE_NONE ? CE_UNDECIDED : CE_NONE;
+}
+
 /*
  * Constant class of a binary node n over its converted operands a and b (n->op:
  * arithmetic, shift, comparison, bitwise or logical operator).
@@ -207,6 +239,19 @@ void fold_binary(struct sema *s, struct node *n)
         return;
     if (!is_arith(a->ety) || !is_arith(b->ety))
         return; /* pointer arithmetic and comparisons: address constants at most */
+    if (op == P_ANDAND || op == P_OROR) {
+        /* a is evaluated; b only if a does not decide (6.5.13p4, 6.5.14p4) */
+        int known = known_condition(a), left = known && !ci_zero_p(node_value(a));
+        int skip = known && (op == P_ANDAND ? !left : left);
+
+        n->cst = known && b->cst == CK_INT && is_integer(b->ety) ? CK_INT : CK_ARITH;
+        n->cerr = a->cerr != CE_NONE ? a->cerr : skip ? CE_NONE : known ? b->cerr
+                  : undecided(b);
+        if (n->cst == CK_INT && n->cerr == CE_NONE)
+            set_value(n, ci_u64(skip ? left : !ci_zero_p(node_value(b))));
+        return;
+    }
+    n->cerr = a->cerr != CE_NONE ? a->cerr : b->cerr;
     if (a->cst == CK_ARITH || b->cst == CK_ARITH || !is_integer(n->ety) ||
         !is_integer(a->ety) || !is_integer(b->ety)) {
         n->cst = CK_ARITH;
@@ -218,22 +263,6 @@ void fold_binary(struct sema *s, struct node *n)
         int k = int_kind(a->ety), sg = is_signed_kind(k), rc = CE_NONE;
         unsigned w = kind_width(k);
 
-        if (op == P_ANDAND || op == P_OROR) {
-            int left = !ci_zero_p(va);
-
-            if (a->cerr != CE_NONE) {
-                n->cerr = a->cerr;
-                return;
-            }
-            if (op == P_ANDAND ? !left : left) {
-                set_value(n, ci_u64(left ? 1 : 0));
-                return; /* b is not evaluated */
-            }
-            n->cerr = b->cerr;
-            set_value(n, ci_u64(ci_zero_p(vb) ? 0 : 1));
-            return;
-        }
-        n->cerr = a->cerr != CE_NONE ? a->cerr : b->cerr;
         switch (op) {
         case P_SHL: case P_SHR:
             rc = ci_shift(op, va, vb, value_signed(b), w, sg, &r);
@@ -267,21 +296,24 @@ void fold_cond(struct sema *s, struct node *n)
     if (is_error(n->ety) || c->cst == CK_NONE || t->cst == CK_NONE || f->cst == CK_NONE ||
         !is_arith(n->ety))
         return;
-    if (c->cst == CK_INT && t->cst == CK_INT && f->cst == CK_INT && is_integer(n->ety) &&
-        is_integer(c->ety)) {
-        struct node *sel;
-
-        n->cst = CK_INT;
-        if (c->cerr != CE_NONE) {
-            n->cerr = c->cerr;
-            return;
-        }
-        sel = ci_zero_p(node_value(c)) ? f : t;
-        n->cerr = sel->cerr;
-        set_value(n, node_value(sel));
+    n->cst = known_condition(c) && t->cst == CK_INT && f->cst == CK_INT &&
+             is_integer(n->ety) ? CK_INT : CK_ARITH;
+    if (c->cerr != CE_NONE) {
+        n->cerr = c->cerr;
         return;
     }
-    n->cst = CK_ARITH;
+    if (known_condition(c)) {
+        /* only the selected operand is evaluated (6.5.15p4) */
+        struct node *sel = ci_zero_p(node_value(c)) ? f : t;
+
+        n->cerr = sel->cerr;
+        if (n->cst == CK_INT)
+            set_value(n, node_value(sel));
+        return;
+    }
+    /* a floating condition: one of the two is evaluated, which one is not known yet */
+    n->cerr = t->cerr != CE_NONE && f->cerr != CE_NONE ? t->cerr
+              : t->cerr != CE_NONE ? undecided(t) : undecided(f);
 }
 
 /* ------------------------------------------------------ address constants */
@@ -373,8 +405,8 @@ int static_init_ok(struct sema *s, struct node *e, struct type *to)
     if (is_error(e->ety) || is_error(to))
         return 1;
     if (is_arith(to) && e->cst != CK_NONE) {
-        if (e->cst == CK_INT && e->cerr != CE_NONE) {
-            serr(s, e, "%s", cerr_text(e->cerr));
+        if (e->cerr != CE_NONE) {
+            cerr_report(s, e);
             return 0;
         }
         return 1;

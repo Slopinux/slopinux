@@ -46,10 +46,13 @@ struct cint {
     uint64_t lo, hi;
 };
 
-/* Why a constant could not be evaluated (node->cerr). */
+/* Why a constant expression is not valid where it is evaluated (node->cerr), for every
+ * constant class: the first such reason of an evaluated operand. */
 enum {
     CE_NONE, CE_OVERFLOW, CE_DIVZERO, CE_SHIFT, CE_NEGSHIFT, CE_FLOAT_RANGE,
-    CE_COMMA       /* a comma operator: constant only where it is not evaluated (6.6p3) */
+    CE_COMMA,      /* a comma operator: constant only where it is not evaluated (6.6p3) */
+    CE_UNDECIDED   /* an operand with one of the above is evaluated or not depending on
+                      a floating value, which 14c does not compute (14e) */
 };
 
 /* A would-be violation of 6.7.4p3 in a function that may be an inline definition;

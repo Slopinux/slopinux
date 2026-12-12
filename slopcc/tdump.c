@@ -21,7 +21,11 @@
  * lvalue). `= VALUE` is the value of an integer constant expression, `constant` marks
  * an arithmetic constant expression, `= <undefined>` an integer constant expression
  * whose evaluation is undefined, `= VALUE (comma: ...)` a comma operator with constant
- * operands (a constant expression only where it is not evaluated, 6.6p3). Implicit conversions are `convert REASON` lines above
+ * operands, or an expression containing one where it is evaluated (a constant
+ * expression only where it is not evaluated, 6.6p3). An arithmetic constant expression
+ * shows the same as `constant <undefined>` and `constant (comma: ...)`, and `constant
+ * <maybe undefined>` when such an operand is evaluated or not depending on a floating
+ * condition (sconst.c). Implicit conversions are `convert REASON` lines above
  * their operand: decay, function, null, pointer, promote, arith, assign, default-arg.
  * Initializers are listed flattened (sinit.c): `init @OFFSET[.BIT:WIDTH]: TYPE`.
  *
@@ -190,6 +194,12 @@ static void value_suffix(struct tdumper *w, const struct node *n)
         }
     } else if (n->cst != CK_NONE) {
         puts_(w, " constant");
+        if (n->cerr == CE_COMMA)
+            puts_(w, " (comma: not a constant expression where evaluated)");
+        else if (n->cerr == CE_UNDECIDED)
+            puts_(w, " <maybe undefined>");
+        else if (n->cerr != CE_NONE)
+            puts_(w, " <undefined>");
     }
 }
 
