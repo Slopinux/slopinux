@@ -813,7 +813,7 @@ def role_key(name):
     return k
 
 
-def make_package(name, version, files, runtime=(), arch='"x86_64"', modes=None):
+def make_package(name, version, files, runtime=(), arch='"x86_64"', modes=None, provides=()):
     """A dependency package made with the real `spam package`, signed with `key`."""
     d = fresh(f"pkg-{name}-{version}")
     p = d / "pkg"
@@ -828,6 +828,8 @@ def make_package(name, version, files, runtime=(), arch='"x86_64"', modes=None):
             target.chmod((modes or {}).get(path, 0o644))
     text = HEAD.format(name=name, version=version, arch=arch, build="")
     text = text.replace("runtime = []", "runtime = [" + ", ".join(f'"{r}"' for r in runtime) + "]")
+    if provides:
+        text = text.replace("\n\n[dependencies]", "\nprovides = [" + ", ".join(f'"{x}"' for x in provides) + "]\n\n[dependencies]")
     (p / "package.toml").write_text(text)
     res = spam(["package", p, "--sign-key", key, "--output", d, "--json"], root_state=False)
     if not publisher.exists():
@@ -1044,6 +1046,28 @@ def dependency_refusals(repo):
     refused("deps-self-version", st, ["app@>=2.0"], "build dependency app@>=2.0 names the package this recipe builds")
     refused("deps-self-newer", st, ["needsapp"], "; needsapp@1.0 requires app@>=2.0, the package this recipe builds, which a build never shows")
     refused("deps-self-bare", st, ["needsapp2"], "; needsapp2@1.0 requires app, the package this recipe builds, which a build never shows")
+    # Another package's provides never stands in for the package being built (D-139
+    # C10): the recipe's name is claimed, so only a package of that name could meet
+    # a requirement of it, and the dependency that needs it is named in the refusal.
+    fork = Repo("fork", [make_package("needsapp", "1.0", {"n1": b"n"}, runtime=["app"]),
+                         make_package("needsapp2", "1.0", {"n2": b"n"}, runtime=["app@>=2.0"]),
+                         make_package("appfork", "1.0", {"af": b"f"}, provides=["app@2.0"])])
+    st = client("deps-fork", [fork])
+    refused("deps-provides", st, ["needsapp", "appfork"],
+            "; needsapp@1.0 requires app, the package this recipe builds, which a build never shows\n")
+    refused("deps-provides-version", st, ["needsapp2", "appfork"],
+            "; needsapp2@1.0 requires app@>=2.0, the package this recipe builds, which a build never shows\n")
+    # A provides entry without a version cannot stand in either: the package
+    # format refuses it (capability@VERSION), so no such package can be made.
+    d = fresh("pkg-provides-bare")
+    p = d / "pkg"
+    (p / "payload").mkdir(parents=True)
+    (p / "payload/f").write_text("f\n")
+    (p / "package.toml").write_text(HEAD.format(name="appfork", version="1.0", arch='"x86_64"', build="")
+                                    .replace("\n\n[dependencies]", '\nprovides = ["app"]\n\n[dependencies]'))
+    res = spam(["package", p, "--sign-key", key, "--output", d], root_state=False, status=1)
+    check("a dependency is not NAME or NAME@CONSTRAINT" in err(res) and not (d / "appfork-1.0-x86_64.slpkg").exists(),
+          f"deps: a provides entry without a version is refused by the package format {err(res)}")
     # Two versions of one name.
     pair = Repo("pair", [make_package("x", "1.0", {"x1": b"1"}), make_package("x", "2.0", {"x2": b"2"}),
                               make_package("a", "1.0", {"a": b"a"}, runtime=["x@=1.0"]),
