@@ -448,10 +448,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   written in assembly (Rosetta 2 does not fault on a misaligned `movaps`).
   `slopcc-codegen-test` checks the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`
   against the hand-checked `.ir`; their `-S` output must assemble), every refusal of
-  `refused.cases` with its exact diagnostics (with `-S` and `--dump-ir`, no output file
-  left), the driver (default output name and directory, `-o`, `-c` refused, the output
-  equal to the input by any name, unwritable output), the frame limit and deterministic
-  output, on both builds. `slopcc-codegen-fuzz` generates 10,000 programs (seed 14,
+  `refused.cases` with its exact diagnostics (with `-S` and `--dump-ir`; a refusal
+  creates no output file and leaves an existing one alone), the driver (default output
+  name and directory, `-o`, `-o -`, `-c` refused, the output equal to the input by any
+  name, unwritable output, a symbolic link, a write error part way through under
+  `RLIMIT_FSIZE`), the frame limit (found before anything reaches a pipe), the agent's
+  observable choices of D-140 ("choices") and deterministic output, on both builds. `slopcc-codegen-fuzz` generates 10,000 programs (seed 14,
   `FUZZ_PROGRAMS`, `FUZZ_SEED`, `FUZZ_JOBS`) free of undefined behaviour by construction,
   100 per translation unit, builds them with slopcc and slopcc-ubsan (same text) and
   with GCC `-O2`, and requires the same output. `slopcc-codegen-sources` compiles every

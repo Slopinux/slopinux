@@ -848,6 +848,41 @@ that `slopcc-codegen-test` skipped its IR dump cases (its `check` returned nothi
 every case looked missing); with that fixed it catches the bit-field mutant through
 `ir-memory.ir`.
 
+The independent review of 14d ran 27 more mutants of 14d's files (`slopcc-codegen-test`,
+`slopcc-run-test`, the fuzzer and the sources). Two survived every suite and now fail:
+`scaled_index` scaling odd element sizes by `size & ~1` (killed by `pointers.c.in`'s
+run-time indexes on elements of 3, 5, 6 and 7 bytes) and `main` reaching its end
+without returning 0 (killed by `mainend.c.in`, whose `main` ends after a call that
+left 7 in `%eax`).
+
+The review's fix round checked its own changes with 14 mutants (2026-12-12, x86-64
+container, `slopcc-codegen-test` then `slopcc-run-test`):
+
+| Mutant | Killed by |
+|---|---|
+| automatic objects: members not looked into (`holds`, `cgen.c`) | codegen-test, refusal `float-automatic-structure-member` |
+| automatic objects: arrays not looked into | codegen-test, `float-automatic-array` |
+| compound literals not checked (`lmem.c`) | codegen-test, `float-automatic-compound-literal` |
+| declared automatic objects not checked (`lstmt.c`) | codegen-test, `float-automatic-object-unused` |
+| long lines cut at 511 bytes (`out_vfmt`) | run-test, `longnames` (GNU `as`) |
+| memory operands cut at 64 bytes (`mem_text`) | run-test, `longnames` (link) |
+| the frame limit only in the writing pass | codegen-test, frame cases |
+| the output opened before code generation (`main.c`) | codegen-test, "a refusal leaves an existing output file as it was" |
+| an existing file keeps partial output after a write error | codegen-test, write error (`RLIMIT_FSIZE`) |
+| an existing file removed after a write error | codegen-test, write error |
+| `_Bool` from an address without offset is 0 (`ldata.c`) | codegen-test, `_Bool` address constants |
+| no memory check between the passes (`cc_codegen`) | **survives** |
+| the longest name not recorded (`ir_sym`) | **survives** |
+| long diagnostics cut at 399 bytes (`cg_error`) | **survives** |
+
+The three survivors are not reached by any test: the memory check between the passes
+needs a translation unit whose first pass ends just below the 256 MiB limit (a search
+over 50,000 to 56,000 functions with block-scope statics found the first pass itself
+failing before the check could, with the check removed as well); without the recorded
+longest name the writing pass grows its buffers as it goes (`out_room`), which only
+moves where a memory limit would be reported; and the only code generator diagnostics
+that carry a name are internal errors no program reaches.
+
 ## 7. Handoff (for 14e, 14f and the assembler agent)
 
 **14d is done** (2026-12-12, branch `stage8-14d-slopcc-codegen`, stacked on 14c; §10,
@@ -1794,14 +1829,14 @@ buffer have tests (`slopcc-codegen-test`, `tests/slopcc/run/longnames.c.in`).
 
 ### Real sources
 
-`make slopcc-codegen-sources` (2026-12-12, x86-64 container, 44 s): of the 300
+`make slopcc-codegen-sources` (2026-12-12, x86-64 container, 38 s): of the 300
 runs of the `slopcc-diff` set, 83 compile and assemble (110,094 lines of assembly), 217
 are refused, none fails. A refused run reports every construct it meets; the reasons
 (runs, then constructs):
 
 | Runs | Constructs | Reason (sub-item) |
 |---|---|---|
-| 186 | 867 | call of a variadic function (14f) |
+| 186 | 873 | call of a variadic function (14f) |
 | 25 | 184 | floating-point code (14e) |
 | 22 | 178 | structure or union returned by value (14f) |
 | 21 | 36 | definition of a variadic function (14f) |
@@ -1814,6 +1849,7 @@ are refused, none fails. A refused run reports every construct it meets; the rea
 | 1 | 2 | `__builtin_bswap32` (14f) |
 | 1 | 1 | `__builtin_mul_overflow` (14f) |
 | 1 | 1 | `__builtin_va_arg` (14f) |
+| 1 | 1 | `__builtin_va_copy` (14f) |
 
 So `printf`-style calls alone keep most programs out until 14f.
 
