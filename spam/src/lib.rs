@@ -59,6 +59,7 @@ pub mod repository;
 pub mod repo_config;
 pub mod repos;
 pub mod cache;
+pub mod cache_clean;
 pub mod repo_install;
 pub mod repo_cli;
 

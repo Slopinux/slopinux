@@ -143,6 +143,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-135 | `spam lock`, `spam unlock`, `spam export FILE` and `spam import FILE` | [spam](spam/DECISIONS.md) |
 | D-136 | `spam doctor` and `spam env shell` | [spam](spam/DECISIONS.md) |
 | D-137 | `spam completion`, the Slopsh completion hook, and metapackages | [spam](spam/DECISIONS.md) |
+| D-138 | `spam cache clean` (Stage 8 #12 part 7) | [spam](spam/DECISIONS.md) |
 
 ---
 

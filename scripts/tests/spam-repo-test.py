@@ -690,3 +690,6 @@ def test(c):
     run_path(str(c["root"] / "scripts/tests/spam-upgrade-test.py"))["test"](s)
     # Stage 8 #12 part 3 (D-135): lock, unlock, export and import.
     run_path(str(c["root"] / "scripts/tests/spam-lock-test.py"))["test"](s)
+    # Stage 8 #12 part 7 (D-138): spam cache clean.
+    for line in run_path(str(c["root"] / "scripts/tests/spam-cache-clean-test.py"))["test"](s, standard, add):
+        print(line)
