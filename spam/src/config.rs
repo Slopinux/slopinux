@@ -650,14 +650,21 @@ pub fn rewrite(text: &str, index: usize, value: u32) -> Option<String> {
 
 /// The new text of a file whose current text is `old` (empty when missing)
 /// with setting `index` set to `value`, checked: the result must parse to
-/// exactly the old settings with that one value changed. The error says why
-/// the file cannot be changed (pure).
+/// exactly the old settings with that one value changed, and be at most
+/// [`MAX_BYTES`] (a larger file would be refused by every later read). The
+/// error says why the file cannot be changed (pure).
 pub fn set_text(old: &[u8], index: usize, value: u32) -> core::result::Result<(Values, String), String> {
     let before = parse(old).map_err(|p| p.at("FILE"))?;
     let text = core::str::from_utf8(old).map_err(|_| "not UTF-8".to_string())?;
     let mut expected = before;
     *expected.get_mut(index).ok_or("unknown setting")? = Some(value);
     let new = rewrite(text, index, value).ok_or_else(|| "unknown setting".to_string())?;
+    if new.len() > MAX_BYTES {
+        return Err(format!(
+            "{} = {} would make the file larger than {} bytes, the most spam reads",
+            SETTINGS[index].key, value, MAX_BYTES
+        ));
+    }
     match parse(new.as_bytes()) {
         Ok(after) if after == expected => Ok((before, new)),
         _ => Err(format!(
