@@ -487,6 +487,28 @@ def bare_profile(s, f):
     assert s.value(state, "check", *work)["ok"]
 
 
+
+def empty_import(s, f):
+    """Review of D-135, P3-4: a header-only export file follows choice (h)
+    like every other import: refused `exists` for a profile with packages
+    (also with no repository configured), a no-op for one without."""
+    listed = s.base / "lk-header-only.txt"
+    listed.write_bytes(b"# spam export 1\n")
+    os.chmod(listed, 0o600)
+    state = f.state(s, "lk-empty-import")
+    s.value(state, "install", "tool")
+    before = s.snapshot(state)
+    for args in (["import", listed], ["import", listed, "--dry-run"]):
+        error = s.error(state, *args)
+        assert error["code"] == "exists" and "nothing was changed" in error["message"], (args, error)
+    s.value(state, "repo", "remove", f.label)
+    assert code(s, state, "import", listed) == "exists"
+    assert s.names(state) == {("tool", "1.0.0")}
+    fresh = s.state("lk-empty-import-fresh")
+    value = s.value(fresh, "import", listed)
+    assert not value["changed"] and value["imported"] == [] and not fresh.exists(), value
+
+
 def export_import(s):
     """Answer 9: export lists the explicitly installed records; import installs
     them from the repositories, all or nothing, through install's trust path."""
@@ -726,5 +748,6 @@ def test(s):
     commit_guards(s, f)
     hostile_leftovers(s, f)
     bare_profile(s, f)
+    empty_import(s, f)
     g, listed = export_import(s)
     s.c["matrix"].extend(matrices(s, g, listed))
