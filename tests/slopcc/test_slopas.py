@@ -372,6 +372,30 @@ def memory_cases(binary, tag):
             os.unlink(obj)
 
 
+def longname_cases(binary, tag):
+    """Operands as long as a line may be: slopcc writes symbol names of any length
+    (README §11 "Limits")."""
+    name = "n" * 60000
+    src = os.path.join(SCRATCH, "longname.s")
+    with open(src, "w") as f:
+        f.write("\tmovq %s(%%rip), %%rax\n\tcall %s\n\tleaq %s+8(%%rip), %%rcx\n"
+                "\tmovl $%s, %%eax\n" % (name, name, name, name))
+    obj = os.path.join(SCRATCH, "longname-%s.o" % tag)
+    rc, _, err = run([binary, "-o", obj, src])
+    ok = rc == 0 and err == ""
+    if ok:
+        with open(obj, "rb") as f:
+            data = f.read()
+        o = as_elf.Obj(data)
+        text = next(x.data for x in o.sections if x.name == ".text")
+        rela = next(x for x in o.sections if x.name == ".rela.text")
+        ok = (text == bytes.fromhex("488b0500000000 e800000000 488d0d00000000 b800000000"
+                                    .replace(" ", "")) and
+              rela.size == 4 * 24 and (b"\0" + name.encode() + b"\0") in data)
+    check(ok, "%s: operands with a 60,000-byte symbol name" % tag,
+          "status %d, stderr %r" % (rc, err[:200]))
+
+
 def option_cases(binary, tag):
     src = os.path.join(SCRATCH, "options.s")
     with open(src, "w") as f:
@@ -510,6 +534,7 @@ def main():
         generated_cases(binary, tag)
         bound_cases(binary, tag)
         memory_cases(binary, tag)
+        longname_cases(binary, tag)
         option_cases(binary, tag)
         output_cases(binary, tag)
     print("slopas-test: %d checks, %d failures" % (checks, len(failures)))
