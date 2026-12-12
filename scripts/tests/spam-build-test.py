@@ -1360,6 +1360,93 @@ def dependency_faults(repo):
             check((o2 / "app-1.0-x86_64.slpkg").read_bytes() == good, f"deps fault {label}: the next build gives the same package")
 
 
+def configured_limits(repo):
+    """Stage 8 #11 meets #12 part 4 (D-132): `spam build` downloads, so it reads
+    the configuration files first like every downloading command, and the
+    configured per-attempt limits apply to its source downloads and to its build
+    dependencies' archives. `--time-limit` keeps its own meaning, the script's
+    time only (D-133 B18): a download is not counted against it. The user scope
+    of a test HOME (no --root: with --root no file is read)."""
+    class Slow(Quiet):
+        def do_GET(self):
+            time.sleep(1.5)
+            super().do_GET()
+
+    asked = []
+
+    class Counted(Slow):
+        def do_GET(self):
+            asked.append(self.path)
+            super().do_GET()
+
+    slow = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Counted, directory=str(served)))
+    threading.Thread(target=slow.serve_forever, daemon=True).start()
+    slow_url = f"http://127.0.0.1:{slow.server_address[1]}"
+    try:
+        data = tar_bytes("slow-1", {"fake-install": b"file slow.txt 644 slow\n"})
+        d, r, out = recipe("limits", [("url", "slow-1.tar", data, [], f"{slow_url}/slow-1.tar")], name="slow", version="1.0")
+        uhome = d / "home"
+        uhome.mkdir(mode=0o700)
+        user_state = uhome / ".local/share/spam"
+        conf = uhome / ".config/spam/config.toml"
+        user = {"HOME": str(uhome)}
+
+        def write(text):
+            conf.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            conf.write_text(text)
+            conf.chmod(0o600)
+
+        def build(recipe_dir, *extra, status=0):
+            return spam(["build", recipe_dir, "--sign-key", key, "--output", out, "--no-cache", *extra],
+                        status=status, root_state=False, extra_env=user)
+
+        def emptied(label):
+            check(not any(out.iterdir()), f"{label}: the output directory stays empty")
+            left = sorted((user_state / "build").iterdir()) if (user_state / "build").exists() else []
+            check(left == [], f"{label}: no build directory is left")
+
+        # Sources: refused under a 500 ms idle limit, built under 3000 ms.
+        write("[download]\nidle_timeout_ms = 500\n")
+        res = build(r, status=1)
+        check("no data received in time" in err(res) and "stand-in:" not in err(res),
+              f"limits: a source download stops at the configured idle limit {err(res)}")
+        emptied("limits: idle 500 ms")
+        write("[download]\nidle_timeout_ms = 3000\n")
+        build(r)
+        check((out / "slow-1.0-x86_64.slpkg").exists(), "limits: built under the larger configured limit")
+        (out / "slow-1.0-x86_64.slpkg").unlink()
+        # --time-limit covers the script only: a 1-second limit with a 1.5 s download.
+        res = build(r, "--time-limit", "1")
+        check("seconds=1" in err(res) and (out / "slow-1.0-x86_64.slpkg").exists(),
+              f"limits: the download is not counted against --time-limit {err(res)}")
+        (out / "slow-1.0-x86_64.slpkg").unlink()
+        # With --root no configuration file is read: the default 30 s applies.
+        write("[download]\nidle_timeout_ms = 500\n")
+        spam(["build", r, "--sign-key", key, "--output", out, "--no-cache", "--root", d / "root-state"],
+             root_state=False, extra_env=user)
+        (out / "slow-1.0-x86_64.slpkg").unlink()
+        # Build dependencies from an HTTP repository behind the same slow server.
+        write("[download]\nidle_timeout_ms = 3000\n")
+        repo_url = repo.served("limits-repo").replace(base_url, slow_url)
+        spam(["repo", "add", repo.name, repo_url, "--root-sha256", repo.digest], exe=cli, root_state=False, extra_env=user)
+        _, dr, _ = dep_recipe("limits-deps", ["cc"])
+        write("[download]\nidle_timeout_ms = 500\n")
+        res = build(dr, status=1)
+        check("no data received in time" in err(res) and "stand-in:" not in err(res),
+              f"limits: a build dependency's archive stops at the configured idle limit {err(res)}")
+        emptied("limits: dependency idle 500 ms")
+        write("[download]\nidle_timeout_ms = 3000\n")
+        build(dr)
+        check((out / "app-1.0-x86_64.slpkg").exists(), "limits: dependencies fetched under the larger limit")
+        # A file that cannot be used refuses the build before any request.
+        write("[download]\nidle_timeout_ms = 0\n")
+        asked.clear()
+        res = build(r, status=1)
+        check(f"{conf}:2:" in err(res) and asked == [], f"limits: a broken file refuses the build first {err(res)} {asked}")
+    finally:
+        slow.shutdown()
+
+
 if ROOT:
     as_root()
     skipped.append("build and package as an ordinary user: this run is uid 0, where both are refused (checked); the ordinary-user CI job runs them")
@@ -1382,6 +1469,7 @@ else:
     hostile_dependency(main_repo)
     dependency_lock(main_repo)
     dependency_faults(main_repo)
+    configured_limits(main_repo)
 server.shutdown()
 lines = [f"spam-build: PASS ({checks} checks)"] + [f"SKIP: {s}" for s in skipped]
 report.write_text("\n".join(lines) + "\n")

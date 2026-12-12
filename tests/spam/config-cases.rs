@@ -617,6 +617,9 @@ fn commands(c: &mut Checks) {
         &["upgrade", "hello", "--dry-run"],
         &["import", "/tmp/list"],
         &["import", "/tmp/list", "--dry-run", "--profile", "work"],
+        // Stage 8 #11 (D-133, D-139): sources and build dependencies.
+        &["build", "/tmp/r", "--sign-key", "/tmp/k"],
+        &["build", "/tmp/r", "--sign-key", "/tmp/k", "--install", "--time-limit", "60"],
     ];
     let other: &[&[&str]] = &[
         &["install", "./hello.slpkg", "--key", "k"],
@@ -670,6 +673,8 @@ fn commands(c: &mut Checks) {
         &["env", "shell", "work"],
         &["repo", "set-ca", "core", "/tmp/ca.pem"],
         &["repo", "clean", "/srv/repo", "--root-sha256", &root],
+        // `spam package` signs a tree and downloads nothing (D-133).
+        &["package", "/tmp/r", "--sign-key", "/tmp/k"],
         &["--help"],
         &["--version"],
     ];
