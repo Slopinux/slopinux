@@ -7,8 +7,9 @@ the base /bin the build sandbox shows read-only. /fixtures holds four recipes
 that share one source archive: `hello` (a patch, an option and probes of what the
 script must not reach), `suid` (leaves a set-user-ID file in $DESTDIR), `slow`
 (sleeps past a short time limit) and `deps` (D-139: declares the build dependency
-`greeter`, which the self-test packages and publishes into a repository of the
-user's, then reads and runs it at /deps/greeter and probes what it must not do). The self-test copies them after it moves the
+`greeter`, which needs `greetlib` at run time; the self-test packages and publishes
+both into a repository of the user's, then the script reads and runs them at
+/deps/greeter and /deps/greetlib and probes what it must not do). The self-test copies them after it moves the
 root onto a tmpfs; FIXTURES there must list exactly the files written here.
 """
 from pathlib import Path
@@ -81,6 +82,8 @@ DEP_PROBES = [
     ("deps-chmod", "chmod /deps/greeter/bin/greet"),
     ("deps-unlink", "unlink /deps/greeter/bin/greet"),
     ("deps-mkdir", "mkdir /deps/planted"),
+    ("deps-lib-create", "write /deps/greetlib/planted"),
+    ("deps-lib-overwrite", "write /deps/greetlib/share/greetlib/data"),
     ("state", "read /home/guest/.local/share/spam/repositories/list.json"),
 ]
 SCRIPTS = {
@@ -108,6 +111,7 @@ SCRIPTS = {
         'mkdir -p "$DESTDIR/share/app" || exit 3',
         'cat /deps/greeter/share/greeter/data > "$DESTDIR/share/app/data" || exit 4',
         'slopsh /deps/greeter/bin/greet > "$DESTDIR/share/app/greeting" || exit 5',
+        'cat /deps/greetlib/share/greetlib/data > "$DESTDIR/share/app/libdata" || exit 7',
         'ls /deps > "$DESTDIR/share/app/shown" || exit 6',
         'p="$DESTDIR/share/app/probes"',
         *[f'sandbox-probe {args} >/dev/null 2>&1 && echo "{name} allowed" >> "$p" || echo "{name} refused" >> "$p"'

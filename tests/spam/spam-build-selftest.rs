@@ -43,7 +43,10 @@ const FIXTURES: &[&str] = &[
 ];
 const ROLES: [&str; 4] = ["root", "timestamp", "snapshot", "targets"];
 const GREETER: &str = "/home/guest/greeter";
-const GREETER_TOML: &str = "[package]\nname = \"greeter\"\nversion = \"1.0\"\ndescription = \"a build dependency\"\nlicense = \"MIT\"\nmaintainer = \"tests\"\narchitecture = [\"x86_64\"]\n\n[dependencies]\nruntime = []\nbuild = []\noptional = []\n";
+const GREETER_TOML: &str = "[package]\nname = \"greeter\"\nversion = \"1.0\"\ndescription = \"a build dependency\"\nlicense = \"MIT\"\nmaintainer = \"tests\"\narchitecture = [\"x86_64\"]\n\n[dependencies]\nruntime = [\"greetlib\"]\nbuild = []\noptional = []\n";
+/// The runtime dependency of `greeter`: shown to the build without being declared.
+const GREETLIB: &str = "/home/guest/greetlib";
+const GREETLIB_TOML: &str = "[package]\nname = \"greetlib\"\nversion = \"1.0\"\ndescription = \"a runtime dependency of a build dependency\"\nlicense = \"MIT\"\nmaintainer = \"tests\"\narchitecture = [\"x86_64\"]\n\n[dependencies]\nruntime = []\nbuild = []\noptional = []\n";
 
 struct Checks {
     run: usize,
@@ -336,9 +339,15 @@ fn json_field(json: &str, name: &str) -> Option<String> {
 fn dependencies(c: &mut Checks, key: &str) -> Result<(), String> {
     for (d, mode) in [(GREETER, 0o700), ("/home/guest/greeter/payload", 0o755), ("/home/guest/greeter/payload/bin", 0o755),
                       ("/home/guest/greeter/payload/share", 0o755), ("/home/guest/greeter/payload/share/greeter", 0o755),
-                      ("/home/guest/dep", 0o700), ("/home/guest/keys", 0o700), ("/home/guest/out6", 0o700)] {
+                      ("/home/guest/dep", 0o700), ("/home/guest/keys", 0o700), ("/home/guest/out6", 0o700),
+                      (GREETLIB, 0o700), ("/home/guest/greetlib/payload", 0o755), ("/home/guest/greetlib/payload/share", 0o755),
+                      ("/home/guest/greetlib/payload/share/greetlib", 0o755)] {
         mkdir(d, mode, USER)?;
     }
+    write_file("/home/guest/greetlib/payload/share/greetlib/data", b"data of a runtime dependency\n", 0o644, USER)?;
+    write_file("/home/guest/greetlib/package.toml", GREETLIB_TOML.as_bytes(), 0o644, USER)?;
+    let r = spam(Some(USER), &["package", GREETLIB, "--sign-key", key, "--output", "/home/guest/dep"]);
+    expect(c, &r, 0, "greetlib-1.0-x86_64.slpkg", "deps: the runtime dependency is packaged");
     write_file("/home/guest/greeter/payload/bin/greet", b"# slopsh-version: 1\necho greeting from a dependency\n", 0o755, USER)?;
     write_file("/home/guest/greeter/payload/share/greeter/data", b"data of the dependency\n", 0o644, USER)?;
     write_file("/home/guest/greeter/package.toml", GREETER_TOML.as_bytes(), 0o644, USER)?;
@@ -362,7 +371,8 @@ fn dependencies(c: &mut Checks, key: &str) -> Result<(), String> {
     let r = spam(Some(USER), &args);
     expect(c, &r, 0, "root_sha256", "deps: the repository is created");
     let digest = json_field(&r.out, "root_sha256").ok_or("root digest")?;
-    let mut publish: Vec<String> = ["repo", "publish", "/home/guest/repo", "/home/guest/dep/greeter-1.0-x86_64.slpkg", "--root-sha256",
+    let mut publish: Vec<String> = ["repo", "publish", "/home/guest/repo", "/home/guest/dep/greeter-1.0-x86_64.slpkg",
+                                    "/home/guest/dep/greetlib-1.0-x86_64.slpkg", "--root-sha256",
                                     &digest, "--publisher-key", "/home/guest/packages.pub"].iter().map(|s| String::from(*s)).collect();
     for role in ["targets", "snapshot", "timestamp"] {
         for arg in [String::from("--expires"), format!("{}={}", role, far), String::from("--signing-key"), keyfile(role)] {
@@ -374,15 +384,20 @@ fn dependencies(c: &mut Checks, key: &str) -> Result<(), String> {
     expect(c, &spam(Some(USER), &["repo", "add", "main", "/home/guest/repo", "--root-sha256", &digest]), 0, "", "deps: the repository is added");
     let r = spam(Some(USER), &["build", "/fixtures/deps", "--sign-key", key, "--output", "/home/guest/out6", "--install"]);
     expect(c, &r, 0, "build dependency: greeter@1.0 from repository main at /deps/greeter", "deps: a recipe with a build dependency builds");
+    c.check(r.out.contains("build dependency: greetlib@1.0 from repository main at /deps/greetlib"),
+            "deps: the dependency's runtime dependency is shown too");
     let tree = format!("{}/profiles/default/current/tree/share/app", STATE);
     c.check(installed(&format!("{}/data", tree)) == "data of the dependency\n", "deps: the script read the dependency's file");
     c.check(installed(&format!("{}/greeting", tree)) == "greeting from a dependency\n", "deps: the script ran the dependency's script");
-    c.check(installed(&format!("{}/shown", tree)) == "greeter\n", "deps: /deps holds exactly the declared dependency");
+    c.check(installed(&format!("{}/libdata", tree)) == "data of a runtime dependency\n",
+            "deps: the script read the runtime dependency's file");
+    c.check(installed(&format!("{}/shown", tree)) == "greeter\ngreetlib\n",
+            "deps: /deps holds exactly the declared dependency and its runtime dependency");
     let probes = installed(&format!("{}/probes", tree));
-    for name in ["deps-create", "deps-overwrite", "deps-chmod", "deps-unlink", "deps-mkdir", "state"] {
+    for name in ["deps-create", "deps-overwrite", "deps-chmod", "deps-unlink", "deps-mkdir", "deps-lib-create", "deps-lib-overwrite", "state"] {
         c.check(probes.contains(&format!("{} refused\n", name)), &format!("deps: inside the sandbox: {} refused", name));
     }
-    if probes.contains("allowed") || probes.lines().count() != 6 {
+    if probes.contains("allowed") || probes.lines().count() != 8 {
         let _ = errln!("spam-build-selftest: dependency probes {:?}", probes);
     }
     let archive = read_file("/home/guest/dep/greeter-1.0-x86_64.slpkg").unwrap_or_default();
@@ -390,7 +405,11 @@ fn dependencies(c: &mut Checks, key: &str) -> Result<(), String> {
     c.check(read_file(&format!("{}/root/share/greeter/data", object)).as_deref() == Some(&b"data of the dependency\n"[..]),
             "deps: the dependency is unpacked into the store, unchanged");
     let list = spam(Some(USER), &["list"]);
-    let alone = list.status == 0 && list.out.contains("deps 1.0") && !list.out.contains("greeter");
+    let lib = read_file("/home/guest/dep/greetlib-1.0-x86_64.slpkg").unwrap_or_default();
+    let lib_object = format!("{}/store/{}", STATE, spam::database::hex(&spam::package::sha256(&lib)));
+    c.check(read_file(&format!("{}/root/share/greetlib/data", lib_object)).as_deref() == Some(&b"data of a runtime dependency\n"[..]),
+            "deps: the runtime dependency is unpacked into the store, unchanged");
+    let alone = list.status == 0 && list.out.contains("deps 1.0") && !list.out.contains("greeter") && !list.out.contains("greetlib");
     c.check(alone, "deps: the dependency is in no profile");
     if !alone {
         report(&list);
