@@ -633,7 +633,7 @@ INIT_PRELUDE = """\
 struct ip { int x, y, z; };
 struct op { struct ip in; short w; char c[5]; };
 union up { struct { int a, b; } s; struct { short x, y; } t; long l; char c[8];
-           struct ip i; };
+           struct ip i; struct { short h; struct ip in; } n; };
 struct bp { unsigned a : 3, b : 5; int c : 7; unsigned char d; };
 struct mp { int k; union up u; struct op o[2]; struct bp b;
             struct { int p; union { char q; int r; }; }; };
@@ -646,7 +646,8 @@ _IP = ("struct", [("x", _I), ("y", _I), ("z", _I)])
 _OP = ("struct", [("in", _IP), ("w", ("int", 16, True)), ("c", ("array", ("int", 8, True), 5))])
 _UP = ("union", [("s", ("struct", [("a", _I), ("b", _I)])),
                  ("t", ("struct", [("x", ("int", 16, True)), ("y", ("int", 16, True))])),
-                 ("l", ("int", 64, True)), ("c", ("array", ("int", 8, True), 8)), ("i", _IP)])
+                 ("l", ("int", 64, True)), ("c", ("array", ("int", 8, True), 8)), ("i", _IP),
+                 ("n", ("struct", [("h", ("int", 16, True)), ("in", _IP)]))])
 _BP = ("struct", [("a", ("bf", 3, False)), ("b", ("bf", 5, False)), ("c", ("bf", 7, True)),
                   ("d", ("int", 8, False))])
 _MP = ("struct", [("k", _I), ("u", _UP), ("o", ("array", _OP, 2)), ("b", _BP),
