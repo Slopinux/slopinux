@@ -28,12 +28,24 @@
 
 void cg_error(struct cg *g, const char *file, unsigned line, const char *fmt, ...)
 {
-    char msg[400];
+    char text[400], *msg = text;
     va_list ap;
+    int n;
 
     va_start(ap, fmt);
-    (void)vsnprintf(msg, sizeof msg, fmt, ap);
+    n = vsnprintf(text, sizeof text, fmt, ap);
     va_end(ap);
+    if (n > 0 && (size_t)n >= sizeof text) {
+        /* a message with a long name: formatted again at its full length */
+        msg = pp_alloc(g->pp, (size_t)n + 1);
+        if (msg != NULL) {
+            va_start(ap, fmt);
+            (void)vsnprintf(msg, (size_t)n + 1, fmt, ap);
+            va_end(ap);
+        } else {
+            msg = text;
+        }
+    }
     if (!g->failed)
         pp_error_at(g->pp, file != NULL ? file : g->s->p->main_file, line, "%s", msg);
     g->failed = 1;
@@ -445,7 +457,7 @@ int cc_codegen(struct sema *s, int dump_ir, struct cc_buf *out,
     g->ctx = ctx;
     g->section = -1;
     pass(g);
-    if (g->errors || s->pp->errors != 0)
+    if (g->errors || s->pp->errors != 0 || out_prepare(g) < 0)
         return -1;
     g->emit = 1;
     pass(g);

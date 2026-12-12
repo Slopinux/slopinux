@@ -50,15 +50,18 @@ static void ins(struct cg *g, const char *mnemonic, const char *operands)
     out_put(g, "\n", 1);
 }
 
+/* An instruction with formatted operands of any length (out_vfmt). */
 static void ins_fmt(struct cg *g, const char *mnemonic, const char *fmt, ...)
 {
-    char text[256];
     va_list ap;
 
+    out_put(g, "\t", 1);
+    out_str(g, mnemonic);
+    out_put(g, "\t", 1);
     va_start(ap, fmt);
-    (void)vsnprintf(text, sizeof text, fmt, ap);
+    out_vfmt(g, fmt, ap);
     va_end(ap);
-    ins(g, mnemonic, text);
+    out_put(g, "\n", 1);
 }
 
 /* "-N(%rbp)": the home of vreg v. */
@@ -96,33 +99,51 @@ static void store_reg(const struct frame *fr, unsigned v, const char *r32, const
 }
 
 /*
- * The operand text of memory operand m; a vreg base is loaded into `base` (a 64-bit
- * scratch register) first.
+ * The operand text of memory operand m, in buf (MEM_TEXT bytes) or, for a symbol name
+ * too long for it, in the code generator's scratch buffer (room for the longest name
+ * was made before the writing pass); a vreg base is loaded into `base` (a 64-bit
+ * scratch register) first. Only a symbol name has no bounded length.
  */
-static void mem_text(const struct frame *fr, const struct ir_mem *m, const char *base,
-                     char *buf, size_t size)
+#define MEM_TEXT 64
+
+static const char *mem_text(const struct frame *fr, const struct ir_mem *m, const char *base,
+                            char *buf)
 {
+    struct cg *g = fr->g;
+
     switch (m->base) {
     case MB_FRAME:
-        (void)snprintf(buf, size, "%lld(%%rbp)",
+        (void)snprintf(buf, MEM_TEXT, "%lld(%%rbp)",
                        (long long)(fr->f->slots[m->v].frame_off + m->off));
-        return;
-    case MB_SYMBOL:
+        return buf;
+    case MB_SYMBOL: {
+        size_t need = strlen(m->sym->name) + 32;
+        char *to = buf;
+
+        if (need > MEM_TEXT) {
+            g->scratch.len = 0;
+            if (out_room(g, &g->scratch, need) < 0) {
+                g->write_failed = 1;
+                return "";
+            }
+            to = g->scratch.data;
+        }
         if (m->off == 0)
-            (void)snprintf(buf, size, "%s(%%rip)", m->sym->name);
+            (void)snprintf(to, need, "%s(%%rip)", m->sym->name);
         else
-            (void)snprintf(buf, size, "%s%+lld(%%rip)", m->sym->name, (long long)m->off);
-        return;
+            (void)snprintf(to, need, "%s%+lld(%%rip)", m->sym->name, (long long)m->off);
+        return to;
+    }
     default: {
         char h[48];
 
         home(fr, m->v, h, sizeof h);
-        ins_fmt(fr->g, "movq", "%s, %s", h, base);
+        ins_fmt(g, "movq", "%s, %s", h, base);
         if (m->off == 0)
-            (void)snprintf(buf, size, "(%s)", base);
+            (void)snprintf(buf, MEM_TEXT, "(%s)", base);
         else
-            (void)snprintf(buf, size, "%lld(%s)", (long long)m->off, base);
-        return;
+            (void)snprintf(buf, MEM_TEXT, "%lld(%s)", (long long)m->off, base);
+        return buf;
     }
     }
 }
@@ -211,9 +232,9 @@ static void binary(const struct frame *fr, const struct ir_ins *i)
 
 static void load(const struct frame *fr, const struct ir_ins *i)
 {
-    char m[160];
+    char buf[MEM_TEXT];
+    const char *m = mem_text(fr, &i->mem, "%rcx", buf);
 
-    mem_text(fr, &i->mem, "%rcx", m, sizeof m);
     switch (i->size) {
     case 1: ins_fmt(fr->g, i->sign ? "movsbl" : "movzbl", "%s, %%eax", m); break;
     case 2: ins_fmt(fr->g, i->sign ? "movswl" : "movzwl", "%s, %%eax", m); break;
@@ -229,10 +250,11 @@ static void store(const struct frame *fr, const struct ir_ins *i)
                                       "movq" };
     static const char *const reg[] = { NULL, "%al", "%ax", NULL, "%eax", NULL, NULL, NULL,
                                        "%rax" };
-    char m[160];
+    char buf[MEM_TEXT];
+    const char *m;
 
     load_reg(fr, i->a, "%eax", "%rax");
-    mem_text(fr, &i->mem, "%rcx", m, sizeof m);
+    m = mem_text(fr, &i->mem, "%rcx", buf);
     ins_fmt(fr->g, mn[i->size], "%s, %s", reg[i->size], m);
 }
 
@@ -301,7 +323,7 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
                         const struct ir_block *next)
 {
     struct cg *g = fr->g;
-    char h[48], m[160];
+    char h[48], buf[MEM_TEXT];
 
     switch (i->op) {
     case IR_CONST:
@@ -316,8 +338,7 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
         }
         return;
     case IR_ADDR:
-        mem_text(fr, &i->mem, "%rcx", m, sizeof m);
-        ins_fmt(g, "leaq", "%s, %%rax", m);
+        ins_fmt(g, "leaq", "%s, %%rax", mem_text(fr, &i->mem, "%rcx", buf));
         store_reg(fr, i->dst, "%eax", "%rax");
         return;
     case IR_PARAM:
@@ -378,15 +399,13 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
         call(fr, i);
         return;
     case IR_ZERO:
-        mem_text(fr, &i->mem, "%rdi", m, sizeof m);
-        ins_fmt(g, "leaq", "%s, %%rdi", m);
+        ins_fmt(g, "leaq", "%s, %%rdi", mem_text(fr, &i->mem, "%rdi", buf));
         count_to_rcx(g, i->imm);
         ins(g, "xorl", "%eax, %eax");
         ins(g, "rep stosb", NULL);
         return;
     case IR_COPYMEM:
-        mem_text(fr, &i->mem, "%rdi", m, sizeof m);
-        ins_fmt(g, "leaq", "%s, %%rdi", m);
+        ins_fmt(g, "leaq", "%s, %%rdi", mem_text(fr, &i->mem, "%rdi", buf));
         home(fr, i->b, h, sizeof h);
         ins_fmt(g, "movq", "%s, %%rsi", h);
         count_to_rcx(g, i->imm);

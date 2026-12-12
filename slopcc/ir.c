@@ -370,6 +370,8 @@ struct ir_sym *ir_sym(struct cg *g, const char *name, int is_func, int persisten
     }
     s->name = name;
     s->is_func = (unsigned char)is_func;
+    if (strlen(name) > g->max_name)
+        g->max_name = strlen(name);
     return s;
 }
 

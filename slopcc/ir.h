@@ -39,6 +39,8 @@
  * translation unit.
  */
 
+#include <stdarg.h>
+
 #include "sema.h"
 #include "arena.h"
 
@@ -197,6 +199,8 @@ struct cg {
     void *ctx;
     int write_failed;
     int section;             /* the current section, -1 before the first */
+    size_t max_name;         /* the longest symbol name (pass 1 finds it) */
+    struct cc_buf scratch;   /* a memory operand too long for its caller's buffer */
 };
 
 /* ir.c */
@@ -302,6 +306,9 @@ void dump_data(struct cg *g, const struct ir_data *d);
 void out_put(struct cg *g, const char *s, size_t n);
 void out_str(struct cg *g, const char *s);
 void out_fmt(struct cg *g, const char *fmt, ...);
+void out_vfmt(struct cg *g, const char *fmt, va_list ap);
+int out_room(struct cg *g, struct cc_buf *b, size_t n);
+int out_prepare(struct cg *g);
 void out_section(struct cg *g, int section);
 void out_data(struct cg *g, const struct ir_data *d);
 void out_symbol_head(struct cg *g, const struct ir_sym *sym, int global, int is_func);

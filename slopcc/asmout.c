@@ -42,20 +42,88 @@ void out_str(struct cg *g, const char *s)
     out_put(g, s, strlen(s));
 }
 
-void out_fmt(struct cg *g, const char *fmt, ...)
+/*
+ * Makes room for n more bytes in b. cc_codegen() makes room for the longest line
+ * before the writing pass (from the longest symbol name, which is the only text of
+ * unbounded length in a line), so that pass never needs more memory; this is the
+ * fallback, and it fails only with a reported memory limit.
+ */
+int out_room(struct cg *g, struct cc_buf *b, size_t n)
+{
+    size_t cap;
+    char *data;
+
+    if (n <= b->cap - b->len)
+        return 0;
+    cap = b->cap < 256 ? 256 : b->cap;
+    while (cap - b->len < n) {
+        if (cap > (size_t)-1 / 2) {
+            pp_fatal_here(g->pp, "output too large");
+            return -1;
+        }
+        cap *= 2;
+    }
+    data = pp_alloc(g->pp, cap);
+    if (data == NULL)
+        return -1;
+    if (b->len != 0)
+        memcpy(data, b->data, b->len);
+    b->data = data;
+    b->cap = cap;
+    return 0;
+}
+
+/*
+ * Before the writing pass: room in the output buffer for a full chunk plus the longest
+ * line, and in the scratch buffer for the longest memory operand; both depend only on
+ * the longest symbol name, which pass 1 found. A memory limit is reported here, before
+ * anything is written.
+ */
+int out_prepare(struct cg *g)
+{
+    if (g->max_name > (size_t)-1 / 4)
+        return -1;
+    if (out_room(g, g->out, OUT_CHUNK + g->max_name + 4096) < 0 ||
+        out_room(g, &g->scratch, g->max_name + 64) < 0)
+        return -1;
+    return 0;
+}
+
+/* A formatted line of any length: short ones through a stack buffer, longer ones
+ * formatted again directly into the output buffer. Nothing is cut. */
+void out_vfmt(struct cg *g, const char *fmt, va_list ap)
 {
     char text[512];
-    va_list ap;
+    va_list again;
     int n;
 
-    va_start(ap, fmt);
-    n = vsnprintf(text, sizeof text, fmt, ap);
-    va_end(ap);
-    if (n < 0 || (size_t)n >= sizeof text) {
-        g->write_failed = 1;
+    if (g->write_failed)
         return;
+    va_copy(again, ap);
+    n = vsnprintf(text, sizeof text, fmt, ap);
+    if (n < 0) {
+        pp_fatal_here(g->pp, "internal error: output format");
+        g->write_failed = 1;
+    } else if ((size_t)n < sizeof text) {
+        out_put(g, text, (size_t)n);
+    } else if (out_room(g, g->out, (size_t)n + 1) < 0) {
+        g->write_failed = 1;
+    } else {
+        (void)vsnprintf(g->out->data + g->out->len, (size_t)n + 1, fmt, again);
+        g->out->len += (size_t)n;
+        if (g->out->len >= OUT_CHUNK)
+            out_drain(g);
     }
-    out_put(g, text, (size_t)n);
+    va_end(again);
+}
+
+void out_fmt(struct cg *g, const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    out_vfmt(g, fmt, ap);
+    va_end(ap);
 }
 
 void out_section(struct cg *g, int section)
