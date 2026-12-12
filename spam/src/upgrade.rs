@@ -464,7 +464,10 @@ fn refused(row: &Row) -> Option<Error> {
         Status::Unsupported => Some(repos::error("unsupported", message)),
         Status::Unavailable => Some(repos::error("unavailable", message)),
         Status::Absent => Some(match &row.message {
-            Some(m) => Error::Missing(format!("{} ({})", row.name, m)),
+            // Installed, but its repository removed every version of it (D-130):
+            // the refusal names the package as installed (the agent's choice
+            // under D-134, awaiting the owners).
+            Some(m) => repos::error("not-found", format!("{} is installed, but {}", row.name, m)),
             None => repos::error("not-found", format!("{} is installed, but no configured repository lists it", row.name)),
         }),
     }
