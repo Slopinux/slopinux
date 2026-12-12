@@ -734,7 +734,18 @@ fn system_history(c: &mut Checks) -> Result<()> {
     spam_as(c, None, &["check", "--system"], 0, "the system state is consistent after the rollback");
     spam_as(c, None, &["rollback"], 0, "root undoes the rollback (root without a flag: system scope)");
     spam_as(c, None, &["clean", "--system"], 1, "clean without --yes is refused");
+    let generations = "/var/lib/spam/profiles/default/generations";
+    let count = || fs::absolute(generations, false).and_then(|d| d.children()).map(|n| n.len()).ok();
+    let before_clean = count();
     spam_as(c, None, &["clean", "--system", "--yes"], 0, "root cleans the system scope's old states");
+    let after_clean = count();
+    c.check(
+        matches!((before_clean, after_clean), (Some(b), Some(a)) if a < b),
+        "clean removed at least one of the system scope's old states",
+    );
+    if !matches!((before_clean, after_clean), (Some(b), Some(a)) if a < b) {
+        let _ = errln!("spam-core-selftest: generations before clean {:?}, after {:?}", before_clean, after_clean);
+    }
     spam_as(c, None, &["check", "--system"], 0, "the system state is consistent after clean");
     spam_as(c, None, &["verify", "launch@1.0.0", "--system"], 0, "a kept package still verifies after clean");
     c.check(
