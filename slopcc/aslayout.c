@@ -1,0 +1,471 @@
+/*
+ * slopas: layout after the last line.
+ *
+ * Branch relaxation. A jmp or jcc whose target is a label in its own section (and
+ * not weak) starts in the short form (2 bytes, 8-bit displacement); every other jump
+ * is near (5 or 6 bytes) with a relocation. The first estimate gives every item its
+ * address with local jumps short and alignment padding computed from the address
+ * reached. Then passes run in address order until one changes nothing; a pass keeps a
+ * running "stretch" (how much the items before have grown in this pass) and for each
+ * item in turn:
+ *   - its address is its address of the last pass plus the stretch;
+ *   - an alignment gets the padding for that address;
+ *   - a short jump computes its displacement to the target: a target before the jump
+ *     has its address of this pass; a target after it has its address of the last
+ *     pass, plus the stretch if the stretch is negative or no alignment lies between
+ *     jump and target; if the stretch is positive, an alignment lies between and that
+ *     address is below the jump's displacement field, the jump is left alone in
+ *     this pass. A displacement outside -128..127 makes the jump near for good.
+ * Jumps never shrink. This is the behaviour GNU as shows (README §10 describes how it
+ * was established); it is not always the smallest layout -- a jump grown in an early
+ * pass stays near when alignment padding later shrinks -- and slopas follows it so
+ * that the bytes are the same. slopas-diff and slopas-fuzz compare them.
+ *
+ * Then every fixup is resolved: into bytes when its value is known (a constant, a
+ * difference of labels in one section, a PC-relative reference to a local label in
+ * its own section), else into a relocation, against the section symbol plus offset
+ * for a local label -- except in a mergeable section when the addend is not 0, where
+ * the label itself is kept -- and against the symbol for anything global, weak,
+ * common or undefined.
+ */
+
+#include <string.h>
+
+#include "as.h"
+#include "aself.h"
+
+/* The NOP sequences of GNU as for x86-64: the recommended multi-byte NOPs of the
+ * Intel manual (NOP, Vol. 2B) for 1-9 bytes, then with one and two 66/2e prefixes. */
+static const unsigned char nops[12][11] = {
+    { 0 },
+    { 0x90 },
+    { 0x66, 0x90 },
+    { 0x0f, 0x1f, 0x00 },
+    { 0x0f, 0x1f, 0x40, 0x00 },
+    { 0x0f, 0x1f, 0x44, 0x00, 0x00 },
+    { 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00 },
+    { 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00 },
+    { 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00 },
+};
+
+/* Padding of n bytes: after data a single 0x90 first; then the remainder of n
+ * modulo 11 as one NOP, then 11-byte NOPs. */
+static void nop_fill(unsigned char *out, uint64_t n, int after_data)
+{
+    uint64_t rest;
+
+    if (n == 0)
+        return;
+    if (after_data) {
+        *out++ = 0x90;
+        n--;
+    }
+    rest = n % 11u;
+    if (rest) {
+        memcpy(out, nops[rest], (size_t)rest);
+        out += rest;
+    }
+    for (n -= rest; n > 0; n -= 11u) {
+        memcpy(out, nops[11], 11);
+        out += 11;
+    }
+}
+
+static uint64_t align_size(const struct as_item *it, uint64_t addr)
+{
+    uint64_t a = (uint64_t)1 << it->p2, pad = (a - (addr & (a - 1u))) & (a - 1u);
+
+    if (it->max != 0 && pad > it->max)
+        return 0;
+    return pad;
+}
+
+uint64_t as_pos_addr(struct as *as, const struct as_pos *pos)
+{
+    struct as_sec *sec = as_sec(as, pos->sec);
+
+    return pos->fixed + sec->prefix[pos->nvar];
+}
+
+/* The label a jump targets if it is resolved in its own section, else NULL. */
+static struct as_sym *local_target(struct as *as, uint32_t secidx, struct as_item *it,
+                                   int64_t *addend)
+{
+    struct as_value r;
+
+    if (as_resolve_sym(as, it->target.add, &r, it->line) < 0)
+        return NULL;
+    *addend = (int64_t)((uint64_t)r.c + (uint64_t)it->target.c);
+    if (r.add == NULL) {
+        as_error_at(as, it->line, "jump to an absolute address is not supported");
+        return NULL;
+    }
+    if (r.add->kind != SK_LABEL || r.add->pos.sec != secidx || r.add->bind == BIND_WEAK)
+        return NULL;
+    return r.add;
+}
+
+/* One section: see the comment at the top. prefix[k] is the total size of items
+ * 0..k-1, so the address of a label after k items at fixed offset f is f + prefix[k]. */
+static int relax_section(struct as *as, uint32_t s, struct as_sec *sec, uint64_t *work)
+{
+    size_t n = sec->items.count, i;
+    uint64_t *old, *tfix, sum = 0;
+    uint32_t *tvar, *nalign;
+    int grew;
+
+    sec->prefix = as_alloc(as, (n + 1u) * sizeof *sec->prefix);
+    old = as_alloc(as, (n + 1u) * sizeof *old);
+    tfix = as_alloc(as, (n + 1u) * sizeof *tfix);
+    tvar = as_alloc(as, (n + 1u) * sizeof *tvar);
+    nalign = as_alloc(as, (n + 1u) * sizeof *nalign);
+    if (sec->prefix == NULL || old == NULL || tfix == NULL || tvar == NULL || nalign == NULL)
+        return -1;
+    /* first estimate: local jumps short, alignment from the address so far */
+    for (i = 0; i < n; i++) {
+        struct as_item *it = as_vec_at(&sec->items, i);
+
+        nalign[i] = i ? nalign[i - 1] : 0u;
+        sec->prefix[i] = sum;
+        it->addr = it->fixed + sum;
+        if (it->kind == IT_ALIGN) {
+            it->size = align_size(it, it->addr);
+            nalign[i]++;
+        } else {
+            int64_t addend;
+            struct as_sym *t = local_target(as, s, it, &addend);
+
+            if (as->errors)
+                return -1;
+            it->local = t != NULL;
+            it->big = !it->local;
+            it->size = it->big ? (it->kind == IT_JMP ? 5u : 6u) : 2u;
+            if (t != NULL) {
+                tvar[i] = t->pos.nvar;
+                tfix[i] = t->pos.fixed + (uint64_t)addend;
+            }
+        }
+        sum += it->size;
+    }
+    sec->prefix[n] = sum;
+    /* passes until nothing grows */
+    do {
+        int64_t stretch = 0;
+
+        grew = 0;
+        memcpy(old, sec->prefix, (n + 1u) * sizeof *old);
+        for (i = 0; i < n; i++) {
+            struct as_item *it = as_vec_at(&sec->items, i);
+            uint64_t size = it->size, target;
+            int64_t disp;
+            uint32_t k;
+
+            sec->prefix[i] = old[i] + (uint64_t)stretch;
+            it->addr = it->fixed + sec->prefix[i];
+            if (it->kind == IT_ALIGN) {
+                size = align_size(it, it->addr);
+            } else if (!it->big) {
+                k = tvar[i];
+                if (k <= i) {
+                    target = tfix[i] + sec->prefix[k];
+                } else {
+                    /* a forward target: its address from the last pass, moved by the
+                     * growth so far if no alignment lies between */
+                    target = tfix[i] + old[k];
+                    if (stretch < 0 || (stretch > 0 && nalign[k - 1] == nalign[i]))
+                        target += (uint64_t)stretch;
+                    else if (stretch > 0 && target < it->addr + 1u)
+                        target = it->addr + 2u; /* left as it is in this pass */
+                }
+                disp = (int64_t)(target - (it->addr + 2u));
+                if (disp < -128 || disp > 127) {
+                    it->big = 1;
+                    size = it->kind == IT_JMP ? 5u : 6u;
+                }
+            }
+            if (size != it->size) {
+                grew = 1;
+                stretch += (int64_t)(size - it->size);
+                it->size = size;
+            }
+        }
+        sec->prefix[n] = old[n] + (uint64_t)stretch;
+        *work += n + 1u;
+        if (*work > AS_MAX_RELAX_WORK) {
+            as_error_at(as, 0, "branch relaxation of section %s needs too many passes "
+                        "(limit of %u item visits)", sec->name, AS_MAX_RELAX_WORK);
+            return -1;
+        }
+    } while (grew);
+    sec->size = sec->fixed + sec->prefix[n];
+    if (sec->size > AS_MAX_SECTION_SIZE) {
+        as_error_at(as, 0, "section %s too large", sec->name);
+        return -1;
+    }
+    return 0;
+}
+
+static int relax(struct as *as)
+{
+    size_t s;
+    uint64_t work = 0;
+
+    for (s = 0; s < as->secs.count; s++) {
+        if (relax_section(as, (uint32_t)s, as_sec(as, (uint32_t)s), &work) < 0)
+            return -1;
+    }
+    return 0;
+}
+
+static int is_local(const struct as_sym *s)
+{
+    return s->bind == BIND_NONE || s->bind == BIND_LOCAL;
+}
+
+static void put_le(unsigned char *p, uint64_t v, int size)
+{
+    int i;
+
+    for (i = 0; i < size; i++)
+        p[i] = (unsigned char)(v >> (8 * i));
+}
+
+static int field_fits(int64_t v, int size, int kind, int signed_only)
+{
+    if (size == 8)
+        return 1;
+    if (kind == FK_S32 || kind == FK_PC32 || kind == FK_BRANCH || signed_only)
+        return v >= -((int64_t)1 << (size * 8 - 1)) && v < ((int64_t)1 << (size * 8 - 1));
+    return v >= -((int64_t)1 << (size * 8 - 1)) && v < ((int64_t)1 << (size * 8));
+}
+
+static int add_reloc(struct as *as, struct as_sec *sec, uint64_t offset, uint32_t type,
+                     struct as_sym *sym, int64_t addend)
+{
+    struct as_reloc *r = as_vec_push(as, &sec->relocs);
+
+    if (r == NULL)
+        return -1;
+    r->offset = offset;
+    r->type = type;
+    r->sym = sym;
+    r->addend = addend;
+    return 0;
+}
+
+static uint32_t reloc_type(int kind, int size, int named)
+{
+    switch (kind) {
+    case FK_S32: return R_X86_64_32S;
+    case FK_PC32: return R_X86_64_PC32;
+    case FK_BRANCH: return named ? R_X86_64_PLT32 : R_X86_64_PC32;
+    default:
+        return size == 8 ? R_X86_64_64 : size == 4 ? R_X86_64_32 : size == 2 ? R_X86_64_16
+                                                                           : R_X86_64_8;
+    }
+}
+
+/* Resolves one fixup of section `sec` (its bytes in `out`). */
+static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const struct as_fix *f)
+{
+    uint64_t p = as_pos_addr(as, &f->pos);
+    int pcrel = f->kind == FK_PC32 || f->kind == FK_BRANCH;
+    struct as_value a, b;
+    int64_t v;
+
+    if (f->val.add != NULL && as_resolve_sym(as, f->val.add, &a, f->line) < 0)
+        return -1;
+    if (f->val.add == NULL)
+        memset(&a, 0, sizeof a);
+    if (f->val.sub != NULL) {
+        if (as_resolve_sym(as, f->val.sub, &b, f->line) < 0)
+            return -1;
+        if (pcrel || a.add == NULL || b.add == NULL || a.add->kind != SK_LABEL ||
+            b.add->kind != SK_LABEL || a.add->pos.sec != b.add->pos.sec) {
+            as_error_at(as, f->line, "difference of symbols that are not labels in one "
+                        "section (not supported)");
+            return -1;
+        }
+        v = (int64_t)(as_pos_addr(as, &a.add->pos) + (uint64_t)a.c -
+                      as_pos_addr(as, &b.add->pos) - (uint64_t)b.c + (uint64_t)f->val.c);
+        a.add = NULL;
+    } else {
+        v = (int64_t)((uint64_t)a.c + (uint64_t)f->val.c);
+    }
+    if (a.add == NULL) {
+        if (pcrel) {
+            as_error_at(as, f->line, "PC-relative reference to an absolute value (not "
+                        "supported)");
+            return -1;
+        }
+        if (!field_fits(v, f->size, f->kind, 0)) {
+            as_error_at(as, f->line, "value %lld does not fit in %d byte%s", (long long)v,
+                        f->size, f->size > 1 ? "s" : "");
+            return -1;
+        }
+        put_le(out + p, (uint64_t)v, f->size);
+        return 0;
+    }
+    if (a.add->kind == SK_UNDEF && a.add->temp) {
+        as_error_at(as, f->line, "local symbol %s is not defined",
+                    a.add->name[0] ? a.add->name : "(numeric label)");
+        return -1;
+    }
+    if (a.add->kind == SK_UNDEF && a.add->bind == BIND_LOCAL) {
+        as_error_at(as, f->line, "symbol %s is declared .local but not defined", a.add->name);
+        return -1;
+    }
+    if (pcrel) {
+        v = (int64_t)((uint64_t)v - (uint64_t)f->pcadj);
+        if (a.add->kind == SK_LABEL && a.add->pos.sec == f->pos.sec && is_local(a.add)) {
+            int64_t d = (int64_t)(as_pos_addr(as, &a.add->pos) + (uint64_t)v - p);
+
+            if (!field_fits(d, f->size, f->kind, 1)) {
+                as_error_at(as, f->line, "PC-relative displacement out of range");
+                return -1;
+            }
+            put_le(out + p, (uint64_t)d, f->size);
+            return 0;
+        }
+    }
+    if (a.add->kind == SK_LABEL && is_local(a.add)) {
+        struct as_sec *ts = as_sec(as, a.add->pos.sec);
+
+        if ((ts->flags & ELF_SHF_MERGE) && v != 0) {
+            /* The relocation names the symbol the input names (which may be set to
+             * the label by .set); it is kept in the symbol table, followed by the
+             * symbols it is set to, in the order GNU as gives them. */
+            struct as_sym *k = f->val.add;
+            int depth = 0;
+
+            for (;;) {
+                if (!k->kept)
+                    k->kept_order = ++as->nkept;
+                k->kept = 1;
+                if (k->kind != SK_EQU || k->equ.add == NULL || ++depth > AS_MAX_EQU_DEPTH)
+                    break;
+                k = k->equ.add;
+            }
+            return add_reloc(as, sec, p, reloc_type(f->kind, f->size, 0), f->val.add,
+                             (int64_t)((uint64_t)v - (uint64_t)a.c));
+        }
+        ts->sym->kept = 1;
+        return add_reloc(as, sec, p, reloc_type(f->kind, f->size, 0), ts->sym,
+                         (int64_t)(as_pos_addr(as, &a.add->pos) + (uint64_t)v));
+    }
+    return add_reloc(as, sec, p, reloc_type(f->kind, f->size, 1), a.add, v);
+}
+
+/* Final contents of one section: fixed bytes with the items in between. */
+static int build(struct as *as, uint32_t s, struct as_sec *sec, unsigned char **outp)
+{
+    unsigned char *out, *fixed;
+    size_t n = sec->items.count, i;
+    uint64_t from = 0;
+
+    *outp = NULL;
+    if (sec->type == ELF_SHT_NOBITS)
+        return 0;
+    out = as_zalloc(as, (size_t)sec->size + 1u);
+    fixed = as_alloc(as, (size_t)sec->fixed + 1u);
+    if (out == NULL || fixed == NULL)
+        return -1;
+    if (sec->data.len)
+        as_bytes_copy(&sec->data, fixed);
+    for (i = 0; i < n; i++) {
+        struct as_item *it = as_vec_at(&sec->items, i);
+        unsigned char *q = out + it->addr;
+
+        memcpy(out + from + sec->prefix[i], fixed + from, (size_t)(it->fixed - from));
+        from = it->fixed;
+        if (it->kind == IT_ALIGN) {
+            if (it->fill_nop)
+                nop_fill(q, it->size, it->after_data);
+            else
+                memset(q, it->fill, (size_t)it->size);
+        } else if (!it->big) {
+            int64_t addend;
+            struct as_sym *t = local_target(as, s, it, &addend);
+            int64_t d = (int64_t)(as_pos_addr(as, &t->pos) + (uint64_t)addend - (it->addr + 2u));
+
+            q[0] = it->kind == IT_JMP ? 0xeb : (unsigned char)(0x70u + it->cc);
+            q[1] = (unsigned char)d;
+        } else {
+            int len = it->kind == IT_JMP ? 1 : 2;
+
+            if (it->kind == IT_JMP) {
+                q[0] = 0xe9;
+            } else {
+                q[0] = 0x0f;
+                q[1] = (unsigned char)(0x80u + it->cc);
+            }
+            if (it->local) {
+                int64_t addend;
+                struct as_sym *t = local_target(as, s, it, &addend);
+                int64_t d = (int64_t)(as_pos_addr(as, &t->pos) + (uint64_t)addend -
+                                      (it->addr + it->size));
+
+                put_le(q + len, (uint64_t)d, 4);
+            }
+        }
+    }
+    memcpy(out + from + sec->prefix[n], fixed + from, (size_t)(sec->fixed - from));
+    *outp = out;
+    return 0;
+}
+
+static int jump_relocs(struct as *as, struct as_sec *sec, uint32_t s, unsigned char *out)
+{
+    size_t i;
+
+    for (i = 0; i < sec->items.count; i++) {
+        struct as_item *it = as_vec_at(&sec->items, i);
+        struct as_fix f;
+
+        if (it->kind == IT_ALIGN || it->local)
+            continue;
+        memset(&f, 0, sizeof f);
+        /* the field lies inside the item: its fixed offset is taken relative to the
+         * sizes of the items before it */
+        f.pos.sec = s;
+        f.pos.nvar = (uint32_t)i;
+        f.pos.fixed = it->addr + (it->kind == IT_JMP ? 1u : 2u) - sec->prefix[i];
+        f.size = 4;
+        f.kind = FK_BRANCH;
+        f.pcadj = 4;
+        f.val = it->target;
+        f.line = it->line;
+        if (resolve(as, sec, out, &f) < 0)
+            return -1;
+    }
+    return 0;
+}
+
+int as_layout(struct as *as)
+{
+    size_t s;
+
+    if (relax(as) < 0)
+        return -1;
+    as->out = as_zalloc(as, (as->secs.count + 1u) * sizeof *as->out);
+    if (as->out == NULL)
+        return -1;
+    for (s = 0; s < as->secs.count; s++) {
+        struct as_sec *sec = as_sec(as, (uint32_t)s);
+        size_t i;
+
+        if (build(as, (uint32_t)s, sec, &as->out[s]) < 0)
+            return -1;
+        for (i = 0; i < sec->fixes.count; i++) {
+            if (resolve(as, sec, as->out[s], as_vec_at(&sec->fixes, i)) < 0 &&
+                as->stop)
+                return -1;
+        }
+        if (jump_relocs(as, sec, (uint32_t)s, as->out[s]) < 0 && as->stop)
+            return -1;
+    }
+    return as->errors ? -1 : 0;
+}
