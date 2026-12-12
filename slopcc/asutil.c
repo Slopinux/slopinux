@@ -17,10 +17,10 @@ static void report(struct as *as, unsigned line, const char *fmt, va_list ap)
     if (as->stop)
         return;
     (void)vsnprintf(msg, sizeof msg, fmt, ap);
-    (void)fprintf(stderr, "%s:%u: error: %s\n", as->file, line, msg);
+    (void)fprintf(as->diag, "%s:%u: error: %s\n", as->file, line, msg);
     as->errors++;
     if (as->errors >= AS_MAX_ERRORS) {
-        (void)fprintf(stderr, "slopas: error: too many errors (%d), stopping\n", as->errors);
+        (void)fprintf(as->diag, "slopas: error: too many errors (%d), stopping\n", as->errors);
         as->stop = 1;
     }
 }
@@ -51,7 +51,7 @@ void *as_alloc(struct as *as, size_t size)
         return NULL;
     p = cc_arena_alloc(&as->arena, size);
     if (p == NULL) {
-        (void)fprintf(stderr, "slopas: error: memory limit of %lu bytes exceeded\n",
+        (void)fprintf(as->diag, "slopas: error: memory limit of %lu bytes exceeded\n",
                       (unsigned long)as->arena.limit);
         as->errors++;
         as->stop = 1;
@@ -169,6 +169,7 @@ void as_bytes_copy(const struct as_bytes *b, unsigned char *out)
 void as_init(struct as *as)
 {
     memset(as, 0, sizeof *as);
+    as->diag = stderr;
     cc_arena_init(&as->arena, AS_ARENA_LIMIT);
     as_vec_init(&as->secs, sizeof(struct as_sec *));
     as_vec_init(&as->syms, sizeof(struct as_sym *));

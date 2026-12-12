@@ -102,7 +102,7 @@ static int st_finish(struct as *as, struct strtab *t)
         next[i] = head[h];
         head[h] = i;
         if (t->size > 0xffffffffu) {
-            as_error_at(as, 0, "string table too large");
+            as_error_at(as, as->line, "string table too large");
             return -1;
         }
     }
@@ -337,7 +337,7 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
     }
     note_idx = (uint32_t)ish++;
     if (ish >= 0xff00u - 3u) {
-        as_error_at(as, 0, "too many sections for ELF");
+        as_error_at(as, as->line, "too many sections for ELF");
         return -1;
     }
     if (symbols(as, &es, &nsym, &nlocal) < 0)

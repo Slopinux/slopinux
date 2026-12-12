@@ -195,14 +195,14 @@ static int relax_section(struct as *as, uint32_t s, struct as_sec *sec, uint64_t
         sec->prefix[n] = old[n] + (uint64_t)stretch;
         *work += n + 1u;
         if (*work > AS_MAX_RELAX_WORK) {
-            as_error_at(as, 0, "branch relaxation of section %s needs too many passes "
+            as_error_at(as, as->line, "branch relaxation of section %s needs too many passes "
                         "(limit of %u item visits)", sec->name, AS_MAX_RELAX_WORK);
             return -1;
         }
     } while (grew);
     sec->size = sec->fixed + sec->prefix[n];
     if (sec->size > AS_MAX_SECTION_SIZE) {
-        as_error_at(as, 0, "section %s too large", sec->name);
+        as_error_at(as, as->line, "section %s too large", sec->name);
         return -1;
     }
     return 0;

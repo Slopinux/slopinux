@@ -23,6 +23,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include "arena.h"
 
@@ -177,6 +178,7 @@ struct as_lcomm {
 
 struct as {
     struct cc_arena arena;
+    FILE *diag;           /* where diagnostics go (standard error) */
     const char *file;     /* for diagnostics */
     unsigned line;
     int errors;
