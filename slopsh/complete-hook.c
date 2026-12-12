@@ -18,9 +18,10 @@
  *
  * WORD... are the literal words after `spam` before the cursor and PREFIX is the
  * word being completed (possibly empty). The helper's standard input and error
- * are /dev/null and its output is a pipe, so it cannot draw on the terminal. It
- * runs in its own process group, so keys typed meanwhile signal only the shell,
- * and that group is killed when it is still running after HOOK_MS or writes more
+ * are /dev/null and its output is a pipe. It leads a new session, so it has no
+ * controlling terminal (opening /dev/tty fails) and cannot draw on the screen;
+ * a helper that cannot start that session does not run. Its process group (the
+ * session's) is killed when it is still running after HOOK_MS or writes more
  * than HOOK_OUTPUT bytes. Its output is hostile input: one candidate per line;
  * a line that is empty, longer than HOOK_NAME bytes, not printable ASCII without
  * spaces, or not starting with PREFIX is skipped. Output that does not end in a
@@ -91,7 +92,7 @@ static int finish(pid_t pid, const struct timespec *start, int kill_now)
             return -1;
         if (kill_now || elapsed_ms(start) >= HOOK_MS) {
             (void)kill(-pid, SIGKILL);
-            (void)kill(pid, SIGKILL);  /* if it never reached its own group */
+            (void)kill(pid, SIGKILL);  /* if it has not called setsid() yet */
             do {
                 waited = waitpid(pid, &status, 0);
             } while (waited < 0 && errno == EINTR);
@@ -152,13 +153,13 @@ int sh_complete_hook(struct sh_state *shell, char **words,
         return 0;
     }
     if (pid == 0) {
-        (void)setpgid(0, 0);
+        if (setsid() < 0)
+            _exit(127);
         int null = open("/dev/null", O_RDWR | O_CLOEXEC);
         if (null < 0 || sh_dup(null, 0) < 0 || sh_dup(pipefd[1], 1) < 0 || sh_dup(null, 2) < 0)
             _exit(127);
         _exit(sh_exec(argv, ""));
     }
-    (void)setpgid(pid, pid);           /* also done by the child; either wins */
     (void)close(pipefd[1]);
     long length = collect(pipefd[0], &start);
     (void)close(pipefd[0]);
