@@ -1182,8 +1182,9 @@ def run_rescan_bound(d):
     """Archive rescans are bounded (README §12): a chain of 30,000 members whose index
     lists each member before the one that needs it takes one pass per member, and the
     3,000,000 index entries of a symbol nobody wants must not be visited again in each
-    pass. Visiting every entry in every pass (9e10 visits) takes hours; the bounded
-    rescans take seconds. The limit of 60 seconds per link leaves room for a slow host."""
+    pass. Visiting every entry in every pass (9e10 visits) takes about 5 minutes (4e9
+    took 14.9 s in the dev container); the bounded rescans take seconds. The limit of
+    60 seconds per link leaves room for a slow host."""
     count, junk = 30000, 3000000
     members, idx = [], []
     for i in range(count):
