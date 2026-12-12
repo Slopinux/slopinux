@@ -34,6 +34,8 @@ pub mod query;
 pub mod scope;
 pub mod links;
 pub mod profile;
+pub mod doctor;
+pub mod env_shell;
 
 mod install;
 mod plan;

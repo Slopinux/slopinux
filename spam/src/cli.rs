@@ -6,7 +6,7 @@ use crate::{
     fs::{self, Error, Result},
     install::{Prepared, Request},
     json::{self, Json},
-    package, profile, query, repo_cli, repo_config,
+    doctor, env_shell, package, profile, query, repo_cli, repo_config,
     scope::{self, Target},
     links::{self, LinkSync},
     store::{self, Access, Hook, Store},
@@ -24,6 +24,10 @@ commands: install FILE.slpkg|NAME[@VERSION], remove NAME[@VERSION], list [NAME],
           check, mark-explicit, mark-dependency, protect, unprotect NAME[@VERSION]
 Versions: versions NAME, current NAME, use NAME@VERSION, pin NAME[@VERSION], unpin NAME.
 Profiles: profile list, profile create NAME, profile remove NAME [--yes].
+Health: doctor checks every profile, ~/.local/bin and the repositories and cache;
+          doctor --fix --yes also makes the safe repairs spam check makes.
+Environments: env shell NAME starts $SHELL (default /bin/slopsh) with profile NAME's
+          programs first in PATH and SPAM_ENV=NAME; env shell NAME --dry-run shows it.
 Repositories (per scope, in the order added; the first that has a name wins):
           repo add NAME DIRECTORY|http://URL --root-sha256 HEX [--mirror http://URL ...],
           repo list, repo remove NAME, repo set-mirrors NAME [--mirror http://URL ...],
@@ -76,6 +80,8 @@ struct Options {
     mirrors: Vec<String>,
     /// `repo remove --forget NAME`.
     forget: bool,
+    /// `doctor --fix`.
+    fix: bool,
 }
 fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<Options, String> {
     let _ = args.next();
@@ -99,6 +105,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         root_sha256: None,
         mirrors: Vec::new(),
         forget: false,
+        fix: false,
     };
     let mut positional = false;
     while let Some(raw) = args.next() {
@@ -160,6 +167,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                 "--system" => o.system = true,
                 "--yes" => o.yes = true,
                 "--forget" => o.forget = true,
+                "--fix" => o.fix = true,
                 "--explicit" => {
                     if o.filter.replace("explicit").is_some() {
                         return Err("conflicting list filters".to_string());
@@ -182,7 +190,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
             }
         } else if o.command.is_empty() {
             o.command = text.to_string();
-        } else if matches!(o.command.as_str(), "profile" | "repo") && o.sub.is_none() {
+        } else if matches!(o.command.as_str(), "profile" | "repo" | "env") && o.sub.is_none() {
             o.sub = Some(text.to_string());
         } else if o.argument.is_none() {
             o.argument = Some(text.to_string());
@@ -197,7 +205,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         "install" | "remove" | "info" | "owns" | "files" | "verify" | "mark-explicit"
         | "mark-dependency" | "protect" | "unprotect" | "deps" | "rdeps" | "graph"
         | "versions" | "current" | "use" | "pin" | "unpin" => Some(true),
-        "check" | "autoremove" => Some(false),
+        "check" | "autoremove" | "doctor" => Some(false),
         "list" | "update" => None,
         "search" => Some(true),
         "repo" => match o.sub.as_deref() {
@@ -216,6 +224,15 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
             Some("create" | "remove") => Some(true),
             _ => return Err("profile needs list, create NAME or remove NAME".to_string()),
         },
+        "env" => match o.sub.as_deref() {
+            Some("shell") => Some(true),
+            _ => {
+                return Err(
+                    "env needs shell NAME (an environment is a named profile: spam profile create NAME, spam install ... --profile NAME)"
+                        .to_string(),
+                )
+            }
+        },
         _ => return Err("missing or unknown command".to_string()),
     };
     if o.user && o.system {
@@ -225,6 +242,23 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         return Err("wrong number of arguments".to_string());
     }
     let argument = o.argument.as_deref().unwrap_or("");
+    if o.fix && o.command != "doctor" {
+        return Err("--fix is only valid for doctor".to_string());
+    }
+    if o.command == "doctor" && o.profile.is_some() {
+        return Err("spam doctor checks every profile of the scope: --profile does not apply".to_string());
+    }
+    if o.command == "env" {
+        if o.profile.is_some() {
+            return Err("spam env shell NAME names the profile: --profile does not apply".to_string());
+        }
+        if !scope::valid_profile(argument) {
+            return Err("invalid profile name".to_string());
+        }
+        if o.json && !o.dry {
+            return Err("--json requires --dry-run for env shell (the shell's own output follows)".to_string());
+        }
+    }
     if o.command == "profile" {
         if o.profile.is_some() {
             return Err("--profile cannot be combined with spam profile".to_string());
@@ -258,7 +292,11 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
     if o.command != "list" && o.filter.is_some() {
         return Err("list filters require list".to_string());
     }
-    if o.dry && !is_mutation(&o.command) && !matches!(o.sub.as_deref(), Some("create" | "remove")) {
+    if o.dry
+        && !is_mutation(&o.command)
+        && o.command != "env"
+        && !matches!(o.sub.as_deref(), Some("create" | "remove"))
+    {
         return Err("--dry-run requires a mutation".to_string());
     }
     Ok(o)
@@ -377,6 +415,7 @@ fn read_only(o: &Options) -> bool {
     match o.command.as_str() {
         "repo" | "profile" => o.sub.as_deref() == Some("list"),
         "update" => false,
+        "doctor" => !o.fix,
         command => !is_mutation(command),
     }
 }
@@ -554,6 +593,137 @@ fn repositories(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     output(o, answer.0, &answer.1)?;
     failure.map_or(Ok(()), Err)
 }
+/// `spam doctor [--fix [--yes]]` (D-136): print the report, then fail when
+/// problems remain (code `problems`) or when `--fix` lacks `--yes` (`confirm`,
+/// nothing changed).
+fn doctor(o: &Options, target: &Target, hook: Hook) -> Result<()> {
+    let apply = o.fix && o.yes;
+    let report = doctor::run(target, apply, hook)?;
+    let finding = |f: &doctor::Finding| {
+        database::object(&[
+            ("area", text(f.area)),
+            ("name", text(&f.name)),
+            ("code", text(&f.code)),
+            ("message", text(&f.message)),
+            ("fix", f.fix.as_deref().map_or(Json::Null, text)),
+            ("remedy", f.remedy.as_deref().map_or(Json::Null, text)),
+            ("fixed", Json::Bool(f.fixed)),
+        ])
+    };
+    let remaining = report.remaining();
+    let repairable = report.repairable();
+    let value = database::object(&[
+        ("ok", Json::Bool(remaining == 0)),
+        ("fix", Json::Bool(apply)),
+        ("problems", Json::Array(report.findings.iter().map(finding).collect())),
+        ("remaining", Json::from_u64(remaining as u64)),
+        ("repairable", Json::from_u64(repairable as u64)),
+        ("notes", Json::Array(report.notes.iter().map(|n| text(n)).collect())),
+        (
+            "profiles",
+            Json::Array(
+                report
+                    .profiles
+                    .iter()
+                    .map(|(n, p)| database::object(&[("name", text(n)), ("packages", Json::from_u64(*p as u64))]))
+                    .collect(),
+            ),
+        ),
+        ("repositories", Json::Array(report.repositories.iter().map(|n| text(n)).collect())),
+        ("read_only", Json::Bool(report.read_only)),
+        ("scope", text(target.kind.text())),
+        ("state", text(&target.shown_state())),
+    ]);
+    let mut human = format!(
+        "doctor: {} scope at {}: {} profile(s), {} repositor{} checked",
+        target.kind.text(),
+        target.shown_state(),
+        report.profiles.len(),
+        report.repositories.len(),
+        if report.repositories.len() == 1 { "y" } else { "ies" }
+    );
+    for f in &report.findings {
+        let what = if f.name.is_empty() { f.area.to_string() } else { format!("{} {}", f.area, f.name) };
+        human.push_str(&format!("\n{}: {}: {}: {}", if f.fixed { "fixed" } else { "problem" }, what, f.code, f.message));
+        match (&f.fix, &f.remedy) {
+            (Some(fix), _) if f.fixed => human.push_str(&format!("\n  repaired: {}", fix)),
+            (Some(fix), Some(remedy)) => human.push_str(&format!("\n  spam doctor --fix --yes would: {}; {}", fix, remedy)),
+            (Some(fix), None) => human.push_str(&format!("\n  spam doctor --fix --yes would: {}", fix)),
+            (None, Some(remedy)) => human.push_str(&format!("\n  not repaired by spam doctor --fix; {}", remedy)),
+            (None, None) => human.push_str("\n  not repaired by spam doctor --fix"),
+        }
+    }
+    for n in &report.notes {
+        human.push_str(&format!("\nnote: {}", n));
+    }
+    if report.read_only {
+        human.push_str("\nread-only check of the system scope: nothing can be repaired (only root can repair it)");
+    }
+    human.push_str(&if remaining == 0 {
+        "\ndoctor: PASS".to_string()
+    } else {
+        format!("\ndoctor: {} problem(s), {} repairable by spam doctor --fix --yes", remaining, repairable)
+    });
+    output(o, value, &human)?;
+    if o.fix && !o.yes && repairable > 0 {
+        return Err(Error::Confirm(format!(
+            "spam doctor --fix repairs the {} problem(s) shown only with --yes; nothing was changed",
+            repairable
+        )));
+    }
+    if remaining > 0 {
+        return Err(Error::Repo(
+            "problems",
+            format!(
+                "{} problem(s) remain ({} repairable by spam doctor --fix --yes); see the report",
+                remaining, repairable
+            ),
+        ));
+    }
+    Ok(())
+}
+/// `spam env shell NAME [--dry-run]` (D-136): replace this process with the
+/// shell (checkpoint `exec` just before), or show what it would run.
+fn env_shell(o: &Options, target: &Target, hook: Hook) -> Result<()> {
+    let name = o.argument.as_deref().unwrap_or("");
+    let current = env_shell::current();
+    let launch = env_shell::plan(target, name, &current)?;
+    if o.dry {
+        let value = database::object(&[
+            ("ok", Json::Bool(true)),
+            ("dry_run", Json::Bool(true)),
+            ("profile", text(&launch.profile)),
+            ("scope", text(target.kind.text())),
+            ("shell", text(&launch.shell)),
+            ("argv", Json::Array(launch.argv.iter().map(|a| text(a)).collect())),
+            ("path", text(&launch.bin)),
+            (
+                "environment",
+                database::object(&[
+                    ("PATH", text(&launch.path)),
+                    (env_shell::MARKER, text(&launch.profile)),
+                ]),
+            ),
+        ]);
+        let human = format!(
+            "would start {} with PATH={} and {}={}",
+            launch.shell,
+            launch.path,
+            env_shell::MARKER,
+            launch.profile
+        );
+        return output(o, value, &human);
+    }
+    errln!(
+        "spam: starting {} with profile {}'s programs first in PATH ({}); exit the shell to leave",
+        crate::display::line(&launch.shell),
+        launch.profile,
+        crate::display::line(&launch.bin)
+    )
+    .map_err(|e| Error::Io(e.0))?;
+    hook("exec")?;
+    Err(env_shell::exec(&launch))
+}
 fn execute(o: &Options, hook: Hook) -> Result<()> {
     if o.command == "help" {
         return output(o, text(HELP), HELP);
@@ -567,6 +737,12 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
     }
     if matches!(o.command.as_str(), "repo" | "update" | "search") {
         return repositories(o, &target, hook);
+    }
+    if o.command == "doctor" {
+        return doctor(o, &target, hook);
+    }
+    if o.command == "env" {
+        return env_shell(o, &target, hook);
     }
     let argument = o.argument.as_deref().unwrap_or("");
     if o.command == "install" {
