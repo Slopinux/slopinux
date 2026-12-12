@@ -381,8 +381,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   tokens (`.tok`, the C17 6.10.3.3/6.10.3.4/6.10.3.5/6.10.9 examples) or exact
   diagnostics with exit status 1 (`.err`), reads the output of every accepted case
   back (its `-E` output preprocessed again must give the same tokens), checks that the
-  `-E` output of the `trigraph-splice` case preprocessed again by slopcc and by `$(CC) -E`
-  with the build's `CFLAGS` keeps every literal's value and the `#line` file name, and adds
+  `-E` output of the `trigraph-splice` and `trigraph-file-name` cases (the latter has every
+  trigraph a line splice can leave in a `#line` file name and `__FILE__`) preprocessed again
+  by slopcc and by `$(CC) -E` with the build's `CFLAGS` keeps every literal's value and the
+  `#line` file names, and adds
   generated cases: usage errors (status 2), `-o`, phase 1-2 bytes (NUL, lone CR, CR
   LF, backslash-new-line and backslash at end of file), the limits (16 MiB file,
   `#include` depth 64, 4096 `#include`s, `#if` depth 256, 256 macro parameters,
