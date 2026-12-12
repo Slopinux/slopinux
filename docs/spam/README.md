@@ -747,10 +747,14 @@ errors. Every document has:
   record (an empty array is refused), so a document without it has none and the
   format number stays 1. Each record has exactly `name`, `version`, `architecture`,
   `sha256` (copied from the removed entry, under the entry rules) and `reason`
-  (the description rule: 1–4,096 bytes, no control characters). Records count
-  against the 16,384-entry and string bounds, keep the architecture rule among
-  themselves, and no `package` entry may have a record's name and an
-  equal-precedence version.
+  (the description rule: 1–4,096 bytes, no control characters). `removed` holds at
+  most 16,384 records, a bound of its own beside the 16,384 package entries; each
+  record's architecture strings count against the shared budget of 131,072
+  strings, and the whole file stays within 8 MiB. Records keep the architecture
+  rule among themselves, and no `package` entry may have a record's name and an
+  equal-precedence version. A SPAM build from before D-130 refuses a targets file
+  with `removed` as malformed (the format number did not change), so it cannot use
+  a repository after that repository's first removal.
 
 Bounds on whole files: root 64 KiB, timestamp and snapshot 16 KiB, targets 8 MiB.
 
@@ -1041,7 +1045,8 @@ scope's profiles and named by the archive's signed SHA-256.
   the scope in order; per repository and name the newest version (a release
   preferred), all `versions`, `repository` and `description`. A repository that is
   unavailable now is skipped and listed under `skipped` with its reason (open
-  question 8). JSON: `{"results":[…],"skipped":[…]}`; no match is not an error.
+  question 8). JSON: `{"results":[…],"skipped":[…],"removed":[…]}` (`removed`: D-130);
+  no match is not an error.
 - `info NAME[@SPEC]`: an installed package as before, now with `installed: true`
   and `repository`; a package that is not installed shows the entry `install`
   would choose from the repository selection would use (open question 6):
@@ -1368,7 +1373,8 @@ spam repo clean /srv/repo --root-sha256 HEX     # later: delete the removed arch
   reason. Up to 64 operands (answer 160.a). `NAME@VERSION` is an exact version (no
   constraint) and removes every entry of equal precedence, on every architecture;
   a bare `NAME` removes every version and needs `--all-versions` (answer 152.c).
-  `--reason` is required, 1–4,096 bytes without control characters, one for the
+  `--reason` is required, 1–4,095 bytes (the command line's bound on any argument)
+  without control characters, one for the
   whole run, and shown to clients (answer 161.b); treat it as public. Refused:
   an operand that matches no entry (`not-found`, naming earlier removals of it and
   their reasons); as usage errors (exit 2) an operand that only names entries
@@ -1390,11 +1396,22 @@ spam repo clean /srv/repo --root-sha256 HEX     # later: delete the removed arch
 - `repo publish` and `repo sign` copy the removal records into every later targets
   file unchanged; a pending targets file that drops or edits a record, drops an
   entry without its record, or both adds and drops entries is refused
-  (`repository`).
+  (`repository`), and so is one that changes entries or records at all in a
+  release whose plan lists root (a key rotation, a renewal that includes root, or
+  `create`).
+- **Co-signing.** The pending plan does not say which command made a release: a
+  publish, a removal and a targets renewal all plan targets, snapshot and
+  timestamp, so a holder of one targets key could put a removal (or an addition)
+  into a pending targets renewal. Every publisher command that makes, signs or
+  completes a release therefore reports what its targets file adds (`added`) and
+  removes (`unpublished`, with the reasons) against the current targets, read from
+  the file itself. Before adding your signature to someone else's pending release,
+  run `spam repo sign DIR --root-sha256 HEX` without keys and read those lines.
 
-**Output** (`--json`): `repo unpublish` reports as `repo publish` does, with
-`unpublished` (per removed entry: `name`, `version`, `architecture`, `sha256`,
-`reason`); the human line says the archive stays until `spam repo clean`.
+**Output** (`--json`): every publisher command's report has `added` and
+`unpublished` (per removal record the release adds: `name`, `version`,
+`architecture`, `sha256`, `reason`); the human `removed …` line says the archive
+stays until `spam repo clean`.
 `repo clean`: `repository`, `directory`, `deleted` and `left` (paths under DIR)
 and `removed` (leftovers of interrupted runs).
 
@@ -1414,8 +1431,20 @@ printed escaped like every other repository string.
 - `spam info NAME` of an installed package adds `removal` (`null`, or `repository`
   and `reason`). For a name that is not installed, `info` adds `removed` (`version`,
   `architecture`, `reason`) from the chosen repository's records, and its not-found
-  message names removed versions with their reasons. `search` and `install` simply
-  no longer see a removed version.
+  message names removed versions with their reasons, from the repository that
+  holds the name only.
+- A repository whose removal records name a package (on any architecture) keeps
+  the name for selection (D-091 decision 7) when it offers no usable version of
+  it: a later repository's package of that name is not chosen. `install` (also for
+  a dependency, and also when a version is installed) and `info` stop with
+  not-found naming the repository and each removed version with its reason. An
+  unavailable repository blocks only the names its last targets listed as
+  entries, not names it only removed (D-130 open question 3).
+- `spam search TEXT` adds `removed`: the removal records whose name matches, with
+  `name`, `version`, `repository` and `reason` (human `removed:` lines). Other
+  removed versions are simply absent from the results, and `install NAME@VERSION`
+  of one says not-found without the reason while its repository still offers
+  other versions of the name.
 
 Tests: `spam-unit` (`unpublish-cases`), `spam-fuzz` (removal records in targets
 documents; removals in failure-injected publisher sequences), `spam-core`

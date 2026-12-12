@@ -1432,6 +1432,26 @@ never end up in a runtime image, and the ELF audit enforces that.
   `repo sign` and a check that no `pending/` remains; and the private-key search
   over every output. Eight single-change mutants aimed at the new rules are each
   caught by named cases (STATUS.md).
+  Review round of PR #166 (2026-12-12) adds: `cosigning` (spam-unit: a holder's
+  pending removal completed by a co-signer, a removal planted in a pending targets
+  renewal, an entry added to one; the co-signer's report, also of `repo sign`
+  without keys, names each with its reason), `root_plans` (a renewal with root and
+  a targets key rotation, each turned into a removal and into an addition by one
+  targets holder: refused `repository`, clients unaffected; the honest forms
+  commit), `selection` (removal records keep the name from a later repository,
+  also records on another architecture; remaining versions still chosen; an
+  unavailable repository's records do not block, open question 3),
+  `clean_choice` (an archive a skipped entry mentions, or a current entry has, is
+  kept), a pending record differing only in architecture, the dependents rule
+  for a provider whose relation lists do not parse, and the 4,095-byte reason
+  bound. The selection fuzz oracle follows the new rule (its targets already carry
+  removal records). The host suite adds: the co-signer's JSON and human output
+  for an honest removal and for the reviewer's swapped renewal file (identical
+  plans), the reviewer's two-repository case (install by bare name, exact
+  version, series and as a dependency, info and search, all naming the first
+  repository's reason; another repository's reasons not shown), an installed
+  version left only for another architecture by fixture-made metadata (reported
+  with no reason), and error and self-SIGKILL at both checkpoints of `repo clean`.
 
 ## Continuous integration
 
