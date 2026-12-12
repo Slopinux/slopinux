@@ -1,0 +1,161 @@
+/* status: 0 */
+/* Calls between slopcc- and GCC-compiled code in both directions (System V ABI 3.2):
+ * 1 to 12 arguments of mixed widths in registers and on the stack, signed and unsigned
+ * char, short and _Bool arguments and their extension, every integer return type,
+ * pointers and function pointers, the callee-saved registers (GCC's g_keep keeps values
+ * in all of them across calls into slopcc code) and the stack alignment (GCC's
+ * g_aligned stores SSE values to its frame with aligned stores).
+ *
+ * In the slopcc build this file is compiled by slopcc and abi.gcc.c.in by GCC; in the
+ * GCC build both by GCC. Some functions are deliberately declared here with other
+ * parameter or return types than abi.gcc.c.in defines (s_take_*, g_probe*, g_wide_ret),
+ * to see the bits in the registers: what GCC does in the GCC build is what the ABI and
+ * GCC's code expect, and slopcc must do the same. */
+#include "runtest.h"
+
+long g_args1(signed char a);
+long g_args2(unsigned char a, short b);
+long g_args3(unsigned short a, _Bool b, int c);
+long g_args6(char a, unsigned b, long c, unsigned long d, short e, _Bool f);
+long g_args7(int a, int b, int c, int d, int e, int f, signed char g);
+long g_args8(long a, long b, long c, long d, long e, long f, unsigned short g, _Bool h);
+long g_args12(char a, unsigned char b, short c, unsigned short d, int e, unsigned f, long g,
+              unsigned long h, long long i, _Bool j, int *k, signed char l);
+char g_ret_c(int x);
+signed char g_ret_sc(int x);
+unsigned char g_ret_uc(int x);
+short g_ret_s(int x);
+unsigned short g_ret_us(int x);
+_Bool g_ret_b(int x);
+int g_ret_i(long x);
+unsigned g_ret_u(long x);
+long g_ret_l(int x);
+unsigned long g_ret_ul(int x);
+long long g_ret_ll(int x);
+unsigned long long g_ret_ull(int x);
+int *g_ret_p(int *p);
+void g_ret_v(int *p);
+int g_apply(int (*f)(int), int x);
+long g_aligned(int a, int b, int c, int d, int e, int f, int g);
+long g_keep(volatile int *src, int n);
+void g_calls_slopcc(void);
+/* probes (abi.gcc.c.in defines them with unsigned parameters and an int result) */
+unsigned g_probe_sc(signed char x);
+unsigned g_probe_uc(unsigned char x);
+unsigned g_probe_s(short x);
+unsigned g_probe_us(unsigned short x);
+unsigned g_probe_b(_Bool x);
+unsigned g_probe_c6(int a, int b, int c, int d, int e, char f);
+signed char g_wide_ret(int x);
+
+long s_args1(signed char a) { return a; }
+long s_args2(unsigned char a, short b) { return a * 100000L + b; }
+long s_args3(unsigned short a, _Bool b, int c) { return a * 10L + b + c * 1000000L; }
+long s_args6(char a, unsigned b, long c, unsigned long d, short e, _Bool f)
+{
+    return a + (long)b + c + (long)d + e + f;
+}
+long s_args7(int a, int b, int c, int d, int e, int f, signed char g)
+{
+    return a + 2L * b + 3L * c + 4L * d + 5L * e + 6L * f + 7L * g;
+}
+long s_args8(long a, long b, long c, long d, long e, long f, unsigned short g, _Bool h)
+{
+    return a - b + c - d + e - f + g * 2 + h;
+}
+long s_args12(char a, unsigned char b, short c, unsigned short d, int e, unsigned f, long g,
+              unsigned long h, long long i, _Bool j, int *k, signed char l)
+{
+    unsigned long x = 0;
+
+    x = x * 37 + (unsigned long)a; x = x * 37 + b; x = x * 37 + (unsigned long)c;
+    x = x * 37 + d; x = x * 37 + (unsigned long)e; x = x * 37 + f;
+    x = x * 37 + (unsigned long)g; x = x * 37 + h; x = x * 37 + (unsigned long)i;
+    x = x * 37 + j; x = x * 37 + (unsigned long)*k; x = x * 37 + (unsigned long)l;
+    *k += 1;
+    return (long)x;
+}
+char s_ret_c(int x) { return (char)x; }
+signed char s_ret_sc(int x) { return (signed char)x; }
+unsigned char s_ret_uc(int x) { return (unsigned char)x; }
+short s_ret_s(int x) { return (short)x; }
+unsigned short s_ret_us(int x) { return (unsigned short)x; }
+_Bool s_ret_b(int x) { return x; }
+int s_ret_i(long x) { return (int)x; }
+unsigned s_ret_u(long x) { return (unsigned)x; }
+long s_ret_l(int x) { return x; }
+unsigned long s_ret_ul(int x) { return (unsigned long)x; }
+long long s_ret_ll(int x) { return x; }
+unsigned long long s_ret_ull(int x) { return (unsigned long long)x; }
+int *s_ret_p(int *p) { return p + 1; }
+void s_ret_v(int *p) { *p = -77; }
+/* abi.gcc.c.in declares these with int parameters and passes values out of range */
+int s_take_sc(signed char x) { return x; }
+int s_take_uc(unsigned char x) { return x; }
+int s_take_s(short x) { return x; }
+int s_take_us(unsigned short x) { return x; }
+int s_take_b(_Bool x) { return x; }
+
+static int calls;
+int s_callback(int x)
+{
+    calls++;
+    return x * 2 + 1;
+}
+static int twice(int x) { return x * 2; }
+int (*s_get_fn(void))(int) { return twice; }
+
+int main(void)
+{
+    int k = 5;
+    int pair[2] = { 0, 0 };
+    volatile int src[7] = { 1, 2, 3, 4, 5, 6, 7 };
+    volatile int m1 = -1;
+
+    /* slopcc calls GCC */
+    p_i("g_args1", g_args1(-128));
+    p_i("g_args2", g_args2(255, -32768));
+    p_i("g_args3", g_args3(65535, 1, -7));
+    p_i("g_args6", g_args6(-1, 4000000000u, -5, 6, -7, 1));
+    p_i("g_args7", g_args7(1, 2, 3, 4, 5, 6, -128));
+    p_i("g_args8", g_args8(-1, -2, -3, -4, -5, -6, 65535, 1));
+    p_i("g_args12", g_args12('a', 200, -300, 60000, -70000, 3000000000u, -8, 9, -10, 1, &k, 127));
+    p_i("k after g_args12", k);
+    p_i("g_ret_c", g_ret_c(0x1ff));
+    p_i("g_ret_sc", g_ret_sc(0x80));
+    p_i("g_ret_uc", g_ret_uc(-1));
+    p_i("g_ret_s", g_ret_s(0x18000));
+    p_i("g_ret_us", g_ret_us(-2));
+    p_i("g_ret_b", g_ret_b(256));
+    p_i("g_ret_i", g_ret_i(0x1ffffffffl));
+    p_x("g_ret_u", g_ret_u(-3));
+    p_i("g_ret_l", g_ret_l(-6));
+    p_x("g_ret_ul", g_ret_ul(-6));
+    p_i("g_ret_ll", g_ret_ll(-7));
+    p_x("g_ret_ull", g_ret_ull(-7));
+    p_i("g_ret_p", g_ret_p(pair) == &pair[1]);
+    g_ret_v(&k);
+    p_i("g_ret_v", k);
+    p_i("g_apply(slopcc fn)", g_apply(twice, 21));
+    p_i("g_apply(s_callback)", g_apply(s_callback, 4));
+
+    /* the bits slopcc passes and the bits it uses of a result */
+    p_x("probe sc", g_probe_sc((signed char)m1));
+    p_x("probe uc", g_probe_uc((unsigned char)m1));
+    p_x("probe s", g_probe_s((short)m1));
+    p_x("probe us", g_probe_us((unsigned short)m1));
+    p_x("probe b", g_probe_b(m1));
+    p_x("probe b 0", g_probe_b(m1 + 1));
+    p_x("probe c6", g_probe_c6(1, 2, 3, 4, 5, (char)m1));
+    p_i("wide ret", g_wide_ret(0x1ff));
+
+    /* alignment and callee-saved registers */
+    p_i("g_aligned", g_aligned(1, 2, 3, 4, 5, 6, 7));
+    calls = 0;
+    p_i("g_keep", g_keep(src, 20));
+    p_i("callbacks", calls);
+
+    /* GCC calls slopcc */
+    g_calls_slopcc();
+    return 0;
+}

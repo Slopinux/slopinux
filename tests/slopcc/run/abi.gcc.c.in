@@ -1,0 +1,169 @@
+/* The GCC side of abi.c.in (always compiled by GCC; see abi.c.in). */
+#include "runtest.h"
+
+typedef int v4si __attribute__((vector_size(16)));
+
+/* defined in abi.c.in */
+long s_args1(signed char a);
+long s_args2(unsigned char a, short b);
+long s_args3(unsigned short a, _Bool b, int c);
+long s_args6(char a, unsigned b, long c, unsigned long d, short e, _Bool f);
+long s_args7(int a, int b, int c, int d, int e, int f, signed char g);
+long s_args8(long a, long b, long c, long d, long e, long f, unsigned short g, _Bool h);
+long s_args12(char a, unsigned char b, short c, unsigned short d, int e, unsigned f, long g,
+              unsigned long h, long long i, _Bool j, int *k, signed char l);
+char s_ret_c(int x);
+signed char s_ret_sc(int x);
+unsigned char s_ret_uc(int x);
+short s_ret_s(int x);
+unsigned short s_ret_us(int x);
+_Bool s_ret_b(int x);
+int s_ret_i(long x);
+unsigned s_ret_u(long x);
+long s_ret_l(int x);
+unsigned long s_ret_ul(int x);
+long long s_ret_ll(int x);
+unsigned long long s_ret_ull(int x);
+int *s_ret_p(int *p);
+void s_ret_v(int *p);
+int s_callback(int x);
+int (*s_get_fn(void))(int);
+/* deliberately declared with wider parameter types than abi.c.in defines: GCC puts the
+ * whole int in the register and slopcc's callee must use only the low bits (ABI 3.2.3) */
+int s_take_sc(int x);
+int s_take_uc(int x);
+int s_take_s(int x);
+int s_take_us(int x);
+int s_take_b(int x);
+
+/* probes: abi.c.in declares these with narrower parameter types, so these see the
+ * whole 32 bits slopcc puts in the register; GCC's caller extends char, short and _Bool
+ * arguments to 32 bits and GCC's code relies on it, so slopcc does the same */
+unsigned g_probe_sc(unsigned x) { return x; }
+unsigned g_probe_uc(unsigned x) { return x; }
+unsigned g_probe_s(unsigned x) { return x; }
+unsigned g_probe_us(unsigned x) { return x; }
+unsigned g_probe_b(unsigned x) { return x; }
+unsigned g_probe_c6(int a, int b, int c, int d, int e, unsigned f)
+{
+    return f + (unsigned)(a + b + c + d + e);
+}
+/* abi.c.in declares these with narrower return types: slopcc's caller must use only the
+ * low bits of %eax */
+int g_wide_ret(int x) { return x; }
+
+long g_args1(signed char a) { return a; }
+long g_args2(unsigned char a, short b) { return a * 100000L + b; }
+long g_args3(unsigned short a, _Bool b, int c) { return a * 10L + b + c * 1000000L; }
+long g_args6(char a, unsigned b, long c, unsigned long d, short e, _Bool f)
+{
+    return a + (long)b + c + (long)d + e + f;
+}
+long g_args7(int a, int b, int c, int d, int e, int f, signed char g)
+{
+    return a + 2L * b + 3L * c + 4L * d + 5L * e + 6L * f + 7L * g;
+}
+long g_args8(long a, long b, long c, long d, long e, long f, unsigned short g, _Bool h)
+{
+    return a - b + c - d + e - f + g * 2 + h;
+}
+long g_args12(char a, unsigned char b, short c, unsigned short d, int e, unsigned f, long g,
+              unsigned long h, long long i, _Bool j, int *k, signed char l)
+{
+    unsigned long x = 0;
+
+    x = x * 37 + (unsigned long)a; x = x * 37 + b; x = x * 37 + (unsigned long)c;
+    x = x * 37 + d; x = x * 37 + (unsigned long)e; x = x * 37 + f;
+    x = x * 37 + (unsigned long)g; x = x * 37 + h; x = x * 37 + (unsigned long)i;
+    x = x * 37 + j; x = x * 37 + (unsigned long)*k; x = x * 37 + (unsigned long)l;
+    *k += 1;
+    return (long)x;
+}
+char g_ret_c(int x) { return (char)x; }
+signed char g_ret_sc(int x) { return (signed char)x; }
+unsigned char g_ret_uc(int x) { return (unsigned char)x; }
+short g_ret_s(int x) { return (short)x; }
+unsigned short g_ret_us(int x) { return (unsigned short)x; }
+_Bool g_ret_b(int x) { return x; }
+int g_ret_i(long x) { return (int)x; }
+unsigned g_ret_u(long x) { return (unsigned)x; }
+long g_ret_l(int x) { return x; }
+unsigned long g_ret_ul(int x) { return (unsigned long)x; }
+long long g_ret_ll(int x) { return x; }
+unsigned long long g_ret_ull(int x) { return (unsigned long long)x; }
+int *g_ret_p(int *p) { return p + 1; }
+void g_ret_v(int *p) { *p = -77; }
+int g_apply(int (*f)(int), int x) { return f(x) + 1; }
+
+/* the stack alignment GCC relies on: aligned SSE stores to the frame, and stack
+ * arguments read at their offsets */
+long g_aligned(int a, int b, int c, int d, int e, int f, int g)
+{
+    volatile v4si buf[2];
+    v4si x = { a, b, c, d }, y = { e, f, g, 1 };
+
+    buf[0] = x;
+    buf[1] = buf[0] * y;
+    return (long)buf[1][0] + buf[1][1] + buf[1][2] + buf[1][3];
+}
+
+/* calls into slopcc code with values live in every callee-saved register */
+/* callee-saved: g_keep */
+long g_keep(volatile int *src, int n)
+{
+    unsigned long a = src[0], b = src[1], c = src[2], d = src[3], e = src[4], f = src[5];
+    unsigned long g = src[6], sum = 0;
+    int i;
+
+    for (i = 0; i < n; i++) {
+        sum += (unsigned long)s_callback(i) * (a + 1);
+        a = a * 3 + b;
+        b = b * 5 + c;
+        c = c * 7 + d;
+        d = d * 11 + e;
+        e = e * 13 + f;
+        f = f * 17 + g;
+        g = g * 19 + i;
+    }
+    return (long)(sum + a + b + c + d + e + f + g);
+}
+
+/* calls from GCC code into slopcc code */
+void g_calls_slopcc(void)
+{
+    int k = 5;
+    int pair[2] = { 0, 0 };
+    int (*fn)(int) = s_get_fn();
+
+    p_i("s_args1", s_args1(-128));
+    p_i("s_args2", s_args2(255, -32768));
+    p_i("s_args3", s_args3(65535, 1, -7));
+    p_i("s_args6", s_args6(-1, 4000000000u, -5, 6, -7, 1));
+    p_i("s_args7", s_args7(1, 2, 3, 4, 5, 6, -128));
+    p_i("s_args8", s_args8(-1, -2, -3, -4, -5, -6, 65535, 1));
+    p_i("s_args12", s_args12('a', 200, -300, 60000, -70000, 3000000000u, -8, 9, -10, 1, &k, 127));
+    p_i("k after s_args12", k);
+    p_i("s_ret_c", s_ret_c(0x1ff));
+    p_i("s_ret_sc", s_ret_sc(0x80));
+    p_i("s_ret_uc", s_ret_uc(-1));
+    p_i("s_ret_s", s_ret_s(0x18000));
+    p_i("s_ret_us", s_ret_us(-2));
+    p_i("s_ret_b", s_ret_b(256));
+    p_i("s_ret_i", s_ret_i(0x1ffffffffl));
+    p_x("s_ret_u", s_ret_u(-3));
+    p_i("s_ret_l", s_ret_l(-6));
+    p_x("s_ret_ul", s_ret_ul(-6));
+    p_i("s_ret_ll", s_ret_ll(-7));
+    p_x("s_ret_ull", s_ret_ull(-7));
+    p_i("s_ret_p", s_ret_p(pair) == &pair[1]);
+    s_ret_v(&k);
+    p_i("s_ret_v", k);
+    p_i("s_take_sc", s_take_sc(0x1ff));
+    p_i("s_take_uc", s_take_uc(0x1ff));
+    p_i("s_take_s", s_take_s(0x18000));
+    p_i("s_take_us", s_take_us(-1));
+    p_i("s_take_b", s_take_b(0x101));
+    p_i("s_take_b low byte 0", s_take_b(0x100));
+    p_i("fn from slopcc", fn(20));
+    p_i("g_apply(slopcc fn)", g_apply(fn, 30));
+}
