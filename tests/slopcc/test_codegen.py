@@ -206,6 +206,20 @@ def generated(binary, d):
           is not None,
           "%s address constants converted to _Bool are 1" % b, btext[:600])
 
+    # what needs no floating or 128-bit code is compiled although the types are
+    # involved (README §10 "The border"): pointers to them, copies of structures with
+    # such members through pointers, sizes, zero-initialized static objects
+    fsrc = os.path.join(d, "floatfree.c")
+    fout = os.path.join(d, "floatfree.s")
+    write(fsrc, "struct P { double x, y; __int128 w; };\n"
+                "void cp(struct P *a, struct P *b) { *a = *b; }\n"
+                "double *k(double *p, long i) { return p + i; }\n"
+                "long n(long double *p, long double *q) { return p - q; }\n"
+                "unsigned long z(void) { static double sd; static __int128 sw; "
+                "(void)&sd; (void)&sw; return sizeof(long double) + _Alignof(__int128); }\n")
+    expect("floating and __int128 types that need no such code", ["-S", "-o", fout, fsrc], 0,
+           err="", out="")
+
     # a refusal does not touch the output even through a symbolic link, and a
     # successful compilation writes the link's target
     tgt = os.path.join(d, "target.s")

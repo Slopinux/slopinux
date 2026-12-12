@@ -2,6 +2,24 @@
 int f(void) { double d = 1.0; return 0; }
 >>>
 FILE:1: error: not supported yet: floating-point code (sub-item 14e)
+### float-automatic-object-unused
+void f(void) { double d; }
+>>>
+FILE:1: error: not supported yet: floating-point code (sub-item 14e)
+### float-automatic-array
+void f(long double *); void g(void) { long double ld[4]; f(ld); }
+>>>
+FILE:1: error: not supported yet: floating-point code (sub-item 14e)
+### float-automatic-structure-member
+struct P { int i; struct { double x; } in[2]; };
+int f(void) { struct P p; p.i = 1; return p.i; }
+>>>
+FILE:2: error: not supported yet: floating-point code (sub-item 14e)
+### float-automatic-compound-literal
+struct P { int i; double x; };
+struct P *f(void) { return &(struct P){ 1 }; }
+>>>
+FILE:2: error: not supported yet: floating-point code (sub-item 14e)
 ### float-parameter
 int f(double x) { return 0; }
 >>>
@@ -67,6 +85,15 @@ FILE:4: error: not supported yet: structure or union passed by value (sub-item 1
 ### int128-arithmetic
 __int128 x;
 void f(void) { x = x + 1; }
+>>>
+FILE:2: error: not supported yet: __int128 arithmetic (sub-item 14f)
+### int128-automatic-object-unused
+void n(void) { __int128 x; }
+>>>
+FILE:1: error: not supported yet: __int128 arithmetic (sub-item 14f)
+### int128-automatic-union-member
+union U { int i; unsigned __int128 w; };
+int g(void) { return (union U){ 1 }.i; }
 >>>
 FILE:2: error: not supported yet: __int128 arithmetic (sub-item 14f)
 ### int128-static-init
