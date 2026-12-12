@@ -548,11 +548,21 @@ reserved for the compiler; D-113 explains).*
 - **The agent's choices, awaiting the owners** (each built in its most conservative
   reading, with its alternatives; none blocks 14e or 14f):
   1. **The driver.** `-S` writes `BASE.s` in the current directory (GCC's convention);
-     `-c` and linking are refused with a usage error naming `slopas`/`slopld` (14g,
-     14h); an output file left by a failure is removed. Alternatives: (a) as now;
-     (b) let `-c` run the host's GNU `as` until `slopas` exists (an external tool that
-     a Slopinux system would not have; it would also blur criterion 12's "slopcc's
-     tools only"); (c) `-S` without `-o` writes to standard output.
+     `-o -` writes a file named `-` (GCC writes standard output); `-c` and linking are
+     refused with a usage error naming `slopas`/`slopld` (14g, 14h). The output is
+     opened only when its first byte is written, after the first pass has found every
+     refusal, error and limit, so a program that fails to compile neither creates,
+     truncates nor removes anything. A failed write (a full disk, a closed pipe) leaves:
+     a regular file this run created removed (only while its name is still that file),
+     an existing regular file empty (it was truncated when opened), a device or pipe
+     with what was written before the failure; status 1 and a "cannot write" message.
+     Alternatives: (a) as now; (b) let `-c` run the host's GNU `as` until `slopas`
+     exists (an external tool that a Slopinux system would not have; it would also blur
+     criterion 12's "slopcc's tools only"); (c) `-S` without `-o` writes to standard
+     output; (d) `-o -` writes to standard output, as GCC does; (e) write a temporary
+     file next to the output and rename it at the end, so that a write error keeps an
+     existing file whole (but a symbolic link would be replaced by a file, and the
+     file's owner and mode would be lost).
   2. **An output file that is the input file** (by name or as another name of the same
      file) is refused in every mode, `-E`, `--dump-tree` and `--dump-types` included
      (before 14d, `slopcc -E -o x.c x.c` overwrote the source). Alternatives: (a) as
@@ -573,10 +583,14 @@ reserved for the compiler; D-113 explains).*
      (a) as now; (b) the ABI's minimum (pass the low bits, trust nothing).
   6. **C99 inline definitions are not emitted** (external linkage, all file-scope
      declarations `inline`, none `extern`; C17 6.7.4p7): another translation unit must
-     provide the external definition, as with GCC `-std=c17`. Alternatives: (a) as now;
-     (b) emit them as local functions.
-  7. **Automatic objects aligned to more than 16 bytes are refused** (the frame is
-     aligned to 16; no source asks for more). Alternatives: (a) as now; (b) realign the
+     provide the external definition, as with GCC `-std=c17`. A block-scope `extern`
+     declaration does not make the definition external (6.7.4p7 counts file-scope
+     declarations only); GCC 16 emits the function when such a declaration comes
+     before the definition (`tests/slopcc/test_codegen.py`, "choices"). Alternatives:
+     (a) as now; (b) emit them as local functions; (c) count block-scope declarations
+     as GCC does.
+  7. **Automatic objects aligned to more than 16 bytes are refused**, declared ones and
+     compound literals alike (the frame is aligned to 16; no source asks for more). Alternatives: (a) as now; (b) realign the
      frame in such functions (`andq $-N, %rsp` after the frame pointer).
   8. **`_Thread_local` objects are refused** (no Slopinux source uses them; sloplibc has
      no thread-local storage). Alternatives: (a) as now; (b) implement `%fs`-relative
@@ -598,6 +612,71 @@ reserved for the compiler; D-113 explains).*
       (`union { int *p; char c[8]; } v = { .p = &x, .c[1] = 2 };`: ELF has no relocation
       for part of an address). Alternatives: (a) as now; (b) accept it when the result
       can be computed (never, in general).
+  13. **Order of evaluation** (unspecified in C, C17 6.5p3; visible to programs with
+      side effects in more than one operand): call arguments left to right after the
+      function designator; simple and structure assignment evaluate the right operand
+      before the left; compound assignment and `++`/`--` evaluate (and load) the left
+      operand before the right. Alternatives: (a) as now; (b) arguments right to left,
+      as GCC often does; (c) left operand first everywhere.
+  14. **Tentative definitions are ordinary `.bss` definitions** (local or global), never
+      COMMON symbols (GCC's `-fno-common`, its default since GCC 10): two units that
+      both have `int x;` fail to link. Alternatives: (a) as now; (b) `.comm` symbols,
+      which the assembler and linker (14g, 14h) would then have to support.
+  15. **Every `static` function is emitted, used or not, `static inline` ones
+      included** (GCC drops unused `static inline` functions even at `-O0`): an unused
+      `static inline` function that calls something undefined makes the link fail
+      (such a program is invalid, C17 6.9p5; no Slopinux source does it, but every
+      unit including `sys/socket.h` carries the `slop_cmsg_*` functions). Alternatives:
+      (a) as now; (b) emit a `static` function only when it is referenced (from code,
+      an initializer or another emitted function).
+  16. **Bit-fields are accessed in exactly the bytes that hold them** (1 to 5); a unit
+      of 3 or 5 bytes is two accesses (2 + 1, 4 + 1 bytes), `volatile` bit-fields
+      included, where GCC accesses the declared type's width. What is an access to a
+      volatile object is implementation-defined (C17 6.7.3p8). Alternatives: (a) as now;
+      (b) the declared type's width where the structure's layout allows it, as GCC.
+  17. **Accesses to volatile objects** (implementation-defined, C17 6.7.3p8; compared
+      with GCC 16 `-O0`): volatile structures are copied and zeroed with `rep movsb` /
+      `rep stosb` (byte accesses; GCC uses 8- and 4-byte moves); the value of an
+      assignment to a volatile scalar is the value stored, not read again (as GCC); the
+      value of an assignment to a volatile structure is read again from it (`(vs =
+      vt).b` reads `vs.b`; GCC uses its own copy); a volatile scalar as an expression
+      statement (`v;`) is read, a volatile structure (`vs;`) is not (both as GCC).
+      Alternatives: (a) as now; (b) copies of volatile structures in the widest
+      aligned accesses, and no second read after a structure assignment, as GCC.
+  18. **Sections**: a `const` object goes to `.rodata` even when all its bytes are zero
+      (`.zero N`); any other object whose bytes are all zero, explicitly initialized or
+      not, goes to `.bss`, `const volatile` ones included; other objects go to `.data`,
+      `const volatile` ones included; only the object's own top-level qualifiers count
+      (a `const` structure with a `volatile` member goes to `.rodata`, as with GCC).
+      Alternatives: (a) as now; (b) GCC 16's placement, which puts `const volatile`
+      objects in `.rodata` like every other `const` one.
+  19. **Block-scope static objects, string literals and file-scope compound literals
+      have `.L` names**, which the assembler keeps out of the symbol table (GCC names
+      block-scope statics `x.0`, local symbols that `nm` and debuggers see).
+      Alternatives: (a) as now; (b) local symbols named after the object.
+  20. **An automatic aggregate with an initializer is zeroed whole with `rep stosb`
+      before its elements are stored**, even when every byte is initialized.
+      Alternatives: (a) as now; (b) zero only the bytes no element covers (gaps,
+      padding, the tail), as GCC.
+  21. **`__func__` exists only in functions that use it** (C17 6.4.2.2 declares it in
+      every function; no program can tell the difference). Alternatives: (a) as now;
+      (b) emit it for every function.
+  22. **Floating and `__int128` types where no such value is computed**: pointers to
+      them (arithmetic and differences included), copies of structures holding them
+      through pointers, `sizeof`/`_Alignof` and zero-initialized static objects are
+      compiled; an automatic object holding such a value at any depth (declared or a
+      compound literal; also an otherwise integer structure with a `double` member) is
+      refused like the values themselves ("floating-point code" for 14e, "`__int128`
+      arithmetic" for 14f), so that 14e and 14f lay out their frame slots. 14e and 14f
+      lift these refusals in `cg_auto_object()` (`cgen.c`). Alternatives: (a) as now;
+      (b) also refuse every use of such types (pointers, copies), which no correct code
+      needs; (c) accept automatic objects too, sized and aligned by type (correct
+      already, as 14d did before the review).
+
+  Items 13 to 22 were added after the first independent review of 14d, which found
+  them in the code; their behaviour was not changed, only checked against C17 and GCC
+  and pinned by tests (`tests/slopcc/test_codegen.py`, "choices", and the refusal
+  cases), except item 22, which refuses automatic objects that 14d had compiled.
 - **Why:** an IR with canonical values makes every C conversion explicit and gives 14k
   and 14l a place to work; homes for every value make the code correct at any depth
   without a register allocator; two passes guarantee no partial output; GCC is the oracle

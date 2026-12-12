@@ -862,12 +862,19 @@ null pointer constants, a static assertion in a `for` statement, floating ranges
 and enumeration constants inside a `for` declaration, bit-field ranges, `_Bool` casts of
 huge floating constants; §9) are merged into this branch.
 
-- **For 14e (floating point).** The refusals are in four places, each naming "14e":
-  `cg_ir_type()` (`cgen.c`; every value, object, parameter and result type goes
-  through it), `make_piece()` (`ldata.c`, static initializers), the conversions in
-  `lexpr.c` (`lower_convert` and the casts; floating constants converted at run time,
+- **For 14e (floating point).** The refusals are in five places, each naming "14e":
+  `cg_ir_type()` (`cgen.c`; every value, parameter and result type goes through it),
+  `cg_auto_object()` (`cgen.c`; automatic objects, declared or compound literals,
+  holding a floating value at any depth, even unused ones: a refusal added after the
+  review of 14d so that the border's "refused" is true, which 14e removes again),
+  `make_piece()` (`ldata.c`, static initializers), the conversions in `lexpr.c`
+  (`lower_convert` and the casts; floating constants converted at run time,
   `CE_FLOAT_RANGE` included) and `builtin()` (`lexpr.c`; the floating builtins, which
-  are now refused earlier through their floating result type). The IR has `i32` and
+  are now refused earlier through their floating result type). Already compiled, since
+  they need no floating code (D-140 item 22): pointers to floating types (arithmetic
+  and differences scale by 4, 8 or 16), copies of structures with floating members made
+  through pointers (`rep movsb`), `sizeof`/`_Alignof`, and zero static floating objects
+  (`.zero`). The IR has `i32` and
   `i64` only: add floating IR types, `ext`/`trunc`-like conversions (the 6.3.1.4 rules:
   truncation toward zero, out of range undefined, so 14k traps), and comparisons that
   respect unordered operands. The back end gives every vreg an 8-byte home: `long
@@ -886,10 +893,13 @@ huge floating constants; §9) are merged into this branch.
   structures returned or passed by value in a definition), `call()` (`lexpr.c`: calls
   to variadic functions, structure arguments), `lower_struct_value()` (`lmem.c`: a call
   returning a structure), `builtin()` (`lexpr.c`), the `N_ASM` case of `lower_stmt()`
-  (`lstmt.c`), `cg_ir_type()` and `make_piece()` (`__int128`). What the sources use
+  (`lstmt.c`), `cg_ir_type()`, `cg_auto_object()` and `make_piece()` (`__int128`). What the sources use
   (`slopcc-codegen-sources`, §10 "Real sources"): calls to variadic functions in 186 of
   300 runs (`printf` and the like; the largest group by far), variadic definitions in 21,
-  structures returned by value in 22 and passed by value in 9, `__int128` in 4,
+  structures returned by value in 22 and passed by value in 9, `__int128` arithmetic
+  in 3 (one of them, `tests/toolchain/audit/static-libgcc.c`, also has the run counted
+  for `__int128` static objects; one refusal per function hides the others, so
+  these are lower bounds),
   `__asm__` in 3 (`sloplibc/src/math.c`, `sloplibc/src/xpair.h`,
   `tests/sloplibc/libc-test-mtrans.c`), and the builtins `__builtin_bswap16`,
   `__builtin_bswap32`, `__builtin_clzl`, `__builtin_add_overflow`,
@@ -922,8 +932,12 @@ huge floating constants; §9) are merged into this branch.
   when the IR does. 14m: the output depends only on the input (no addresses, times or
   hash order; labels are numbered in source order), and slopcc and slopcc-ubsan give
   byte-identical text in every suite.
-- **Bugs found in earlier sub-items during 14d:** none in the preprocessor, parser or
-  analysis. Two behaviours of earlier sub-items met here are by decision, not bugs:
+- **Bugs found in earlier sub-items during 14d:** one, in the analysis (14c), found by
+  the independent review of 14d: a brace-enclosed initializer for a subobject did not
+  override earlier initializers of its members (C17 6.7.9p19), so 14d wrote the wrong
+  bytes for such static and automatic objects; it is being fixed on the 14c branch
+  (`sinit.c`), not in 14d's consumers, and 14d is to merge that fix (not merged yet). None
+  in the preprocessor or parser. Two behaviours of earlier sub-items met here are by decision, not bugs:
   bit-fields only of `_Bool`, `int`, `signed int` and `unsigned int` (§9), and
   multi-character constants refused (§4).
 
@@ -1091,13 +1105,18 @@ most conservative reading and recorded with its alternatives; none blocks 14e:
   not list `?:`; GCC accepts it); and the question whether a generic selection whose
   result is a null pointer constant is one (`f == _Generic(1, int: (void *)0)` with a
   function `f`: slopcc refuses, GCC accepts).
-- 14d (D-140): twelve choices of the code generator — the driver options, the output
+- 14d (D-140): twenty-two choices of the code generator — the driver options (`-o -`
+  a file, the output opened at its first byte, what a write error leaves), the output
   equal to the input refused, structure copy without `memcpy`, `%al` set to 0 for
   calls without a prototype, small arguments and return values extended to 32 bits,
   inline definitions not emitted, alignment above 16 and `_Thread_local` refused, no
-  `.size` and no alignment directive for functions, string literals not merged, the limits, and a
-  partial overwrite of an address constant refused. D-140 lists each with its
-  alternatives.
+  `.size` and no alignment directive for functions, string literals not merged, the
+  limits, a partial overwrite of an address constant refused; and, found by the
+  independent review (items 13-22): the order of evaluation, tentative definitions
+  without COMMON, every `static` function emitted, bit-field access widths, volatile
+  accesses, sections, `.L` names, zeroing before initializers, `__func__` only where
+  used, and automatic floating and `__int128` objects refused while pointers to those
+  types are compiled. D-140 lists each with its alternatives.
 
 **No other question is open.** The owner's answers of 2026-12-07 settled the three questions of the 14c
 review (§1 items 20-22) and approved every proposal the agents had made to make the
@@ -1431,7 +1450,9 @@ found in it (string literals, block-scope statics, `__func__` where it is used),
 its IR released. File-scope objects with an initializer are written where they are
 defined (`ldata.c`); objects only tentatively defined are written at the end (C17
 6.9.2p2). There are two passes over the tree: the first lowers everything and writes
-nothing, so that every error is found before any output; the second writes.
+nothing, so that every refusal, error and limit (the frame size; the memory the second
+pass needs) is found before any output; the second writes, and only a failed write can
+stop it.
 
 The driver (`main.c`):
 
@@ -1441,9 +1462,15 @@ The driver (`main.c`):
   and `-U` work as with `-E`.
 - An output file that is the input file, by name or as another name of the same file
   (device and inode), is refused (status 2).
-- If anything fails after the output file was opened (a refusal, an error, a write
-  error), the file is removed, so no partial assembly is left; status 1. A program that
-  fails earlier (preprocessing, parsing, analysis) never opens it.
+- The output file is opened only when its first byte is written, which is after the
+  first pass has found every refusal, error and limit: a program that fails to compile
+  (status 1) neither creates, truncates nor removes anything, whatever the output is (a
+  file, a symbolic link, a device). A write error (a full disk, a closed pipe; "cannot
+  write NAME: REASON", status 1) leaves a regular file this run created removed (only
+  while its name is still that file), an existing regular file empty (it was truncated
+  when opened) and a device or pipe with what was written before the error. A
+  successful run that writes nothing still creates the file.
+- `-o -` names a file called `-` (GCC writes to standard output; D-140 item 1).
 - `-c` is refused with a usage error (status 2) that names `slopas` (14g); so is
   linking: there is no mode without one of `-E`, `--dump-tree`, `-fsyntax-only`,
   `--dump-types`, `-S` and `--dump-ir`. Options GCC has and slopcc does not (`-O`,
@@ -1473,9 +1500,10 @@ Instructions: `const`, `addr`, `param`, `copy`, `load.N[s|z]` and `store.N` (N =
 neg not`, `set CC` (CC = `eq ne lt le gt ge ult ule ugt uge`), `ext.N[s|z]`, `trunc`,
 `call` (direct or through a vreg; `noproto` marks a call through a type without a
 prototype), `zero` and `copymem` (blocks of bytes); terminators `jmp`, `br` (non-zero),
-`brcmp CC`, `ret`. `ir_check` verifies every function before it is written (each block
-ends in one terminator, every operand defined and of the right type, branch targets in
-the function); a failure is an internal error, never wrong code.
+`brcmp CC`, `ret`. `ir_check` verifies every function before it is written: each block
+ends in one terminator, every operand is a vreg number in range with the right IR type
+(not that it was assigned before), every branch target is set (not that the block is
+placed in the function). A failure is an internal error, never wrong code.
 
 `--dump-ir` writes one line per instruction (format in `slopcc/irdump.c`):
 
@@ -1686,19 +1714,24 @@ in `tests/slopcc/codegen/refused.cases`.
 
 | WHAT | Refused where | Sub-item |
 |---|---|---|
-| `floating-point code` | any value, object, parameter, result or conversion of type `float`, `double` or `long double` in a function, including floating constants converted at run time and the floating builtins (`__builtin_huge_val`, `__builtin_inf`, `__builtin_nan`, `__builtin_isnan`, ...) | 14e |
+| `floating-point code` | any value, parameter, result or conversion of type `float`, `double` or `long double` in a function, including floating constants converted at run time and the floating builtins (`__builtin_huge_val`, `__builtin_inf`, `__builtin_nan`, `__builtin_isnan`, ...); any automatic object (declared or a compound literal) holding such a value as itself, an element or a member at any depth, used or not | 14e |
 | `floating-point initializers` | a static object, or a member of one, initialized with a floating value (a zero-initialized floating object is emitted: it needs no floating code) | 14e |
 | `variadic function definitions` | a definition with `...` | 14f |
 | `calls to variadic functions` | any call through a type with `...` (`printf` and the like) | 14f |
 | `structure or union passed by value` | a parameter (in a definition) or an argument of structure or union type | 14f |
 | `structure or union returned by value` | a definition returning one, or a call whose result is one | 14f |
-| `__int128 arithmetic` | any value of type `__int128` or `unsigned __int128` in a function | 14f |
+| `__int128 arithmetic` | any value of type `__int128` or `unsigned __int128` in a function; any automatic object holding one (as for floating objects) | 14f |
 | `__int128 objects` | a static object of such a type with an initializer | 14f |
 | `__builtin_NAME` | every other builtin call (`__builtin_clz`, `__builtin_bswap32`, `__builtin_mul_overflow`, `__builtin_unreachable`, `__builtin_va_*`, ...) | 14f |
 | `__asm__ statements` | any `__asm__` statement | 14f |
 | `_Thread_local objects (no Slopinux source uses them)` | a use or definition of a thread-local object | none planned |
-| `automatic objects aligned to more than 16 bytes` | an automatic object with `_Alignas` or `aligned` above 16 (the frame is aligned to 16 only; no source asks for more) | none planned |
+| `automatic objects aligned to more than 16 bytes` | an automatic object, declared or a compound literal, with `_Alignas` or `aligned` above 16 (the frame is aligned to 16 only; no source asks for more) | none planned |
 | `an initializer that overwrites part of an address constant` | a static initializer where a later element overwrites some but not all bytes of an address (ELF has no relocation for part of an address) | none planned |
+
+Where no floating or 128-bit value is computed, those types are compiled (D-140 item
+22): pointers to them (arithmetic and differences included), copies of structures that
+hold them made through pointers, `sizeof` and `_Alignof`, and static objects of them
+that are zero (a floating or `__int128` static initializer is refused, rows above).
 
 Everything else in C17 integer and pointer code is compiled: every integer type and
 `_Bool`, enumerations, pointers, arrays, structures and unions (members, bit-fields,
@@ -1716,7 +1749,8 @@ slopcc never emits a call to `memcpy` or `memset` (sloplibc provides them, but a
 the source does not contain would be a hidden dependency; D-140, choice 3).
 
 **Undefined behaviour in the source.** slopcc compiles every program the analysis
-accepts without crashing, whatever it does at run time: the operations are emitted as
+accepts, without crashing and with no output cut short (names and lines of any length),
+whatever it does at run time: the operations are emitted as
 written and the processor's result follows (division by zero and `INT_MIN / -1`
 raise SIGFPE, shift counts are masked to 5 or 6 bits, signed overflow wraps, no bounds
 are checked). A constant subexpression whose evaluation is undefined (`1 / 0` in a
@@ -1725,13 +1759,21 @@ undefined behaviour is 14k.
 
 ### Limits
 
-Each is a located error, never a crash; the frame limit has a test
-(`slopcc-codegen-test`).
+Each is an error, never a crash and never partial output: every one is found by the
+first pass, before anything is written. The frame limit and names far longer than any
+buffer have tests (`slopcc-codegen-test`, `tests/slopcc/run/longnames.c.in`).
 
+- Names and output lines: no limit of their own. A symbol name of any length is written
+  whole (the run test uses names of 153 to 100,000 characters); the bound is the
+  translation unit's memory (256 MiB, shared with the preprocessor and the analysis).
+- Memory of the writing pass: the first pass checks that the translation unit's arena
+  can hold what the second pass needs (as much as the first took, and an output buffer
+  of 1 MiB plus the longest line); otherwise "memory limit of 268435456 bytes exceeded"
+  before anything is written.
 - IR of one function: 256 MiB (the arena; "function too large").
 - Virtual registers of one function: 2^24.
-- Frame of one function: 2^30 bytes ("function frame too large"), so displacements fit
-  in 32 bits.
+- Frame of one function: 2^30 bytes ("function frame too large", found by the first
+  pass, also with `--dump-ir`), so displacements fit in 32 bits.
 - Code labels and generated data labels of one translation unit: 2,000,000,000 each.
 - One run of overlapping initializer pieces, and one string literal: 2^31 bytes
   (larger zero-filled objects are fine: gaps are `.zero`).
@@ -1745,8 +1787,8 @@ Each is a located error, never a crash; the frame limit has a test
 
 | Suite | What it checks |
 |---|---|
-| `slopcc-run-test` | `tests/slopcc/run/`: 13 programs (`abi`, `arith`, `basic`, `bitfields`, `calls`, `conversions`, `deep`, `fallthrough`, `initializers`, `misc` with two translation units, `pointers`, `statements`, `structs`), each built twice: by slopcc (`-S`, slopcc-ubsan must give the same text, GNU `as`) and by GCC with the project's CFLAGS, both linked against sloplibc like the project's programs and checked by the ELF audit; both must print exactly `NAME.out` (checked by hand where it can be: the boundary values, layouts and byte dumps; GCC's agreement shows the rest) and exit with the status the first line states. `abi.gcc.c.in` is always compiled by GCC, so calls cross between the compilers both ways; the test checks on GCC's assembly that `g_keep` really keeps values in every callee-saved register |
-| `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`, no output file left), the driver (default output name and directory, `-o`, `-c`, the output equal to the input by any name, unwritable output), the frame limit, the same output on every run; on slopcc and slopcc-ubsan |
+| `slopcc-run-test` | `tests/slopcc/run/`: 15 programs (`abi`, `arith`, `basic`, `bitfields`, `calls`, `conversions`, `deep`, `fallthrough`, `initializers`, `longnames` (names of 153 to 100,000 characters), `mainend` (`main` reaching its closing brace after a call that left 7 in `%eax`), `misc` with two translation units, `pointers` (also run-time indexes on elements of 3, 5, 6 and 7 bytes), `statements`, `structs`), each built twice: by slopcc (`-S`, slopcc-ubsan must give the same text, GNU `as`) and by GCC with the project's CFLAGS, both linked against sloplibc like the project's programs and checked by the ELF audit; both must print exactly `NAME.out` (checked by hand where it can be: the boundary values, layouts and byte dumps; GCC's agreement shows the rest) and exit with the status the first line states. `abi.gcc.c.in` is always compiled by GCC, so calls cross between the compilers both ways; the test checks on GCC's assembly that `g_keep` really keeps values in every callee-saved register |
+| `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`; a refusal creates no output file and leaves an existing one as it was), the driver (default output name and directory, `-o`, `-o -`, `-c`, the output equal to the input by any name, unwritable output, a symbolic link as output, a write error part way through a created and an existing file), the frame limit (also with `--dump-ir`, and found before anything is written to a pipe), static `_Bool` objects from address constants, what is compiled although floating or `__int128` types are involved, the agent's choices of D-140 that a program can observe ("choices": order of evaluation, sections, `.L` names, volatile accesses, bit-field widths, ...), the same output on every run; on slopcc and slopcc-ubsan |
 | `slopcc-codegen-fuzz` | 10,000 generated programs (`tests/slopcc/codegen_fuzz.py`, seed 14) free of undefined behaviour by construction (its docstring lists how), in units of 100, built by slopcc (and slopcc-ubsan, which must give the same text) and by GCC `-O2`; the outputs must agree |
 | `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set, 300 runs) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`) or is refused with "not supported yet" only, counted by reason; anything else fails |
 
