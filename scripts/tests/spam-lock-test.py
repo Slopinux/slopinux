@@ -509,6 +509,55 @@ def empty_import(s, f):
     assert not value["changed"] and value["imported"] == [] and not fresh.exists(), value
 
 
+
+def lock_errors(s, f):
+    """Review of D-135, P3-2: `locked` only when the lock is what forbids the
+    request. A dependency no repository offers fails with the resolver's own
+    error (as without the lock, never pointing at spam unlock), also when the
+    lock left out another entry; a dependency only an unlocked version
+    satisfies is `locked`. For install, import and upgrade."""
+    lib1 = archive(s, "lelib", "1.0.0", path="lib/lelib")
+    lib2 = archive(s, "lelib", "2.0.0", path="lib/lelib")
+    app = archive(s, "leapp", "1.0.0", dependency="lelib@>=1.0.0;leghost@>=1.0.0")
+    app2 = archive(s, "leneed", "1.0.0", dependency="lelib@>=2.0.0")
+    up1 = archive(s, "leup", "1.0.0", path="bin/leup")
+    up2 = archive(s, "leup", "2.0.0", dependency="lelib@>=1.0.0;leghost@>=1.0.0", path="bin/leup")
+    directory, root = repository(s, "lkerr", [lib1, lib2, app, app2, up1, up2])
+    locked_set = [("leapp", "1.0.0", app), ("lelib", "1.0.0", lib1), ("leneed", "1.0.0", app2),
+                  ("leup", "1.0.0", up1), ("leup", "2.0.0", up2)]
+    listed = {}
+    for name in ("leapp", "leneed"):
+        listed[name] = s.base / f"lk-err-{name}.txt"
+        listed[name].write_bytes(f"# spam export 1\n{name}@1.0.0\n".encode())
+        os.chmod(listed[name], 0o600)
+
+    def made(label, lock):
+        state = s.state(label)
+        add(s, state, "lkerr", directory, root)
+        s.value(state, "install", "leup@1.0.0")
+        s.value(state, "profile", "create", "work")
+        if lock:
+            mode = file_mode(state)
+            for profile in ("default", "work"):
+                lockfile(state, profile).write_bytes(lock_bytes(locked_set))
+                os.chmod(lockfile(state, profile), mode)
+        return state
+
+    locked, plain = made("lk-err-locked", True), made("lk-err-plain", False)
+    work = ["--profile", "work"]
+    for args in (["install", "leapp"], ["install", "leapp", "--dry-run"], ["import", listed["leapp"], *work],
+                 ["upgrade", "leup"], ["upgrade"]):
+        mine, theirs = s.error(locked, *args), s.error(plain, *args)
+        assert mine["code"] == theirs["code"] == "dependency", (args, mine, theirs)
+        assert "leghost" in mine["message"] and "unlock" not in mine["message"], (args, mine)
+        assert mine["message"] == theirs["message"], (args, mine, theirs)
+    for args in (["install", "leneed"], ["import", listed["leneed"], *work]):
+        error = s.error(locked, *args)
+        assert error["code"] == "locked" and "spam unlock" in error["message"], (args, error)
+        assert s.value(plain, *args)["changed"], args
+    assert s.names(locked) == {("leup", "1.0.0")} and s.names(locked, "work") == set()
+
+
 def export_import(s):
     """Answer 9: export lists the explicitly installed records; import installs
     them from the repositories, all or nothing, through install's trust path."""
@@ -749,5 +798,6 @@ def test(s):
     hostile_leftovers(s, f)
     bare_profile(s, f)
     empty_import(s, f)
+    lock_errors(s, f)
     g, listed = export_import(s)
     s.c["matrix"].extend(matrices(s, g, listed))
