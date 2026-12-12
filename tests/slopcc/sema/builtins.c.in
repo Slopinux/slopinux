@@ -40,3 +40,12 @@ int misc(double d, unsigned long ul, unsigned u)
         die(r);
     return r + slow(r) + printf_like("%d", r);
 }
+
+unsigned long bits(unsigned u, unsigned long ul, unsigned long long ull, char *d,
+                   const char *s)
+{
+    void *p = __builtin_memcpy(d, s, 4);
+
+    return (unsigned long)(__builtin_ctz(u) + __builtin_ctzl(ul) + __builtin_ctzll(ull)) +
+           (unsigned long)p;
+}

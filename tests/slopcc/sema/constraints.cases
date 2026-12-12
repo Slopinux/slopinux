@@ -651,6 +651,16 @@ FILE:13: error: 'struct s@11' has no member named 'c'
 FILE:14: error: the first argument of 'offsetof' has type 'int', not a complete struct or union (C17 7.19p3)
 FILE:15: error: argument 3 of '__builtin_add_overflow' is not a pointer to a non-const integer type other than _Bool and enum (has 'pointer to const int')
 FILE:16: error: argument 3 of '__builtin_add_overflow' is not a pointer to a non-const integer type other than _Bool and enum (has 'pointer to _Bool')
+### builtin-errors-2
+int f(double d, int *ip, const char *s) {
+    char *q = __builtin_memcpy(s, ip, 4);
+    return __builtin_ctz(d) + __builtin_ctzl(ip) + (q != 0) + (__builtin_memcpy(ip, 1, 2) != 0);
+}
+>>>
+FILE:2: error: passing argument 1 of 'pointer to void' from 'pointer to const char' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:3: error: argument 1 of '__builtin_ctz' does not have an integer type (has 'double')
+FILE:3: error: argument 1 of '__builtin_ctzl' does not have an integer type (has 'pointer to int')
+FILE:3: error: incompatible types passing argument 2 of 'pointer to const void' from 'int' (C17 6.5.16.1p1)
 ### asm-errors
 void f(int x) { __asm__("" : "r"(x)); __asm__("" : "=r"(x + 1)); __asm__("" : : "=r"(x)); }
 >>>

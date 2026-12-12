@@ -193,3 +193,35 @@ definition 26 misc: function(d: double, ul: unsigned long, u: unsigned int) retu
             convert decay: pointer to char
               string "%d": array[3] of char lvalue
           name r@28: int lvalue
+definition 44 bits: function(u: unsigned int, ul: unsigned long, ull: unsigned long long, d: pointer to char, s: pointer to const char) returning unsigned long [external]
+  param 44 u: unsigned int
+  param 44 ul: unsigned long
+  param 44 ull: unsigned long long
+  param 44 d: pointer to char
+  param 45 s: pointer to const char
+  block 46
+    implicit 46 __func__: array[5] of const char [none, static, definition]
+      init @0: array[5] of const char
+        string "bits": array[5] of char lvalue
+    var 47 p: pointer to void [none, automatic, definition]
+      init @0: pointer to void
+        builtin __builtin_memcpy: pointer to void
+          convert assign: pointer to void
+            name d@44: pointer to char lvalue
+          convert assign: pointer to const void
+            name s@45: pointer to const char lvalue
+          convert assign: unsigned long = 4
+            int 4: int = 4
+    return 49
+      binary +: unsigned long
+        cast: unsigned long
+          binary +: int
+            binary +: int
+              builtin __builtin_ctz: int
+                name u@44: unsigned int lvalue
+              builtin __builtin_ctzl: int
+                name ul@44: unsigned long lvalue
+            builtin __builtin_ctzll: int
+              name ull@44: unsigned long long lvalue
+        cast: unsigned long
+          name p@47: pointer to void lvalue
