@@ -909,7 +909,9 @@ huge floating constants; §9) are merged into this branch.
   they need no floating code (D-140 item 22): pointers to floating types (arithmetic
   and differences scale by 4, 8 or 16), copies of structures with floating members made
   through pointers (`rep movsb`), `sizeof`/`_Alignof`, and zero static floating objects
-  (`.zero`). The IR has `i32` and
+  (`.zero`). Automatic initializers may contain zero-fill elements (`expr ==
+  NULL`, §9): `lower_auto_init` zeroes their subobject; a floating member under one is
+  then stored by the element that follows. The IR has `i32` and
   `i64` only: add floating IR types, `ext`/`trunc`-like conversions (the 6.3.1.4 rules:
   truncation toward zero, out of range undefined, so 14k traps), and comparisons that
   respect unordered operands. The back end gives every vreg an 8-byte home: `long
@@ -931,7 +933,7 @@ huge floating constants; §9) are merged into this branch.
   (`lstmt.c`), `cg_ir_type()`, `cg_auto_object()` and `make_piece()` (`__int128`). What the sources use
   (`slopcc-codegen-sources`, §10 "Real sources"): calls to variadic functions in 186 of
   300 runs (`printf` and the like; the largest group by far), variadic definitions in 21,
-  structures returned by value in 22 and passed by value in 9, `__int128` arithmetic
+  structures returned by value in 23 and passed by value in 10, `__int128` arithmetic
   in 3 (one of them, `tests/toolchain/audit/static-libgcc.c`, also has the run counted
   for `__int128` static objects; one refusal per function hides the others, so
   these are lower bounds),
@@ -970,8 +972,16 @@ huge floating constants; §9) are merged into this branch.
 - **Bugs found in earlier sub-items during 14d:** one, in the analysis (14c), found by
   the independent review of 14d: a brace-enclosed initializer for a subobject did not
   override earlier initializers of its members (C17 6.7.9p19), so 14d wrote the wrong
-  bytes for such static and automatic objects; it is being fixed on the 14c branch
-  (`sinit.c`), not in 14d's consumers, and 14d is to merge that fix (not merged yet). None
+  bytes for such static and automatic objects. It was fixed on the 14c branch
+  (`sinit.c`, fourth and fifth 14c rounds), not in 14d's consumers, and merged here
+  (`2d3998bf`); `lower_auto_init` now handles the new zero-fill element (`b81fae6c`,
+  test first: slopcc crashed on it), `data_object` refuses one as an internal error,
+  and `tests/slopcc/run/overrides.c.in` checks nested structures, array rows, union
+  member switches, strings into character-array subobjects, bit-fields, brace elision
+  and dropped side effects in static and automatic objects against GCC (the slopcc
+  build before the merge printed 15 of its lines wrong). Where D-113 keeps the rest of
+  an earlier struct value and GCC drops it, the case checks each compiler against its
+  own rule (`RUNTEST_SLOPCC`). None
   in the preprocessor or parser. Two behaviours of earlier sub-items met here are by decision, not bugs:
   bit-fields only of `_Bool`, `int`, `signed int` and `unsigned int` (§9), and
   multi-character constants refused (§4).
@@ -1800,7 +1810,7 @@ in `tests/slopcc/codegen/refused.cases`.
 | `__asm__ statements` | any `__asm__` statement | 14f |
 | `_Thread_local objects (no Slopinux source uses them)` | a use or definition of a thread-local object | none planned |
 | `automatic objects aligned to more than 16 bytes` | an automatic object, declared or a compound literal, with `_Alignas` or `aligned` above 16 (the frame is aligned to 16 only; no source asks for more) | none planned |
-| `an initializer that overwrites part of an address constant` | a static initializer where a later element overwrites some but not all bytes of an address (ELF has no relocation for part of an address) | none planned |
+| `an initializer that overwrites part of an address constant` | a static initializer where a later element overwrites some but not all bytes of an address (ELF has no relocation for part of an address); no program reaches it since 14c drops overridden elements (a static object's elements never overlap), so it has no refusal case any more and stays as a guard (D-140 item 12) | none planned |
 
 Where no floating or 128-bit value is computed, those types are compiled (D-140 item
 22): pointers to them (arithmetic and differences included), copies of structures that
@@ -1861,25 +1871,25 @@ buffer have tests (`slopcc-codegen-test`, `tests/slopcc/run/longnames.c.in`).
 
 | Suite | What it checks |
 |---|---|
-| `slopcc-run-test` | `tests/slopcc/run/`: 15 programs (`abi`, `arith`, `basic`, `bitfields`, `calls`, `conversions`, `deep`, `fallthrough`, `initializers`, `longnames` (names of 153 to 100,000 characters), `mainend` (`main` reaching its closing brace after a call that left 7 in `%eax`), `misc` with two translation units, `pointers` (also run-time indexes on elements of 3, 5, 6 and 7 bytes), `statements`, `structs`), each built twice: by slopcc (`-S`, slopcc-ubsan must give the same text, GNU `as`) and by GCC with the project's CFLAGS, both linked against sloplibc like the project's programs and checked by the ELF audit; both must print exactly `NAME.out` (checked by hand where it can be: the boundary values, layouts and byte dumps; GCC's agreement shows the rest) and exit with the status the first line states. `abi.gcc.c.in` is always compiled by GCC, so calls cross between the compilers both ways; the test checks on GCC's assembly that `g_keep` really keeps values in every callee-saved register |
+| `slopcc-run-test` | `tests/slopcc/run/`: 16 programs (`abi`, `arith`, `basic`, `bitfields`, `calls`, `conversions`, `deep`, `fallthrough`, `initializers`, `longnames` (names of 153 to 100,000 characters), `mainend` (`main` reaching its closing brace after a call that left 7 in `%eax`), `misc` with two translation units, `overrides` (overriding initializers and zero-fill elements, static and automatic), `pointers` (also run-time indexes on elements of 3, 5, 6 and 7 bytes), `statements`, `structs`), each built twice: by slopcc (`-S`, slopcc-ubsan must give the same text, GNU `as`) and by GCC with the project's CFLAGS, both linked against sloplibc like the project's programs and checked by the ELF audit; both must print exactly `NAME.out` (checked by hand where it can be: the boundary values, layouts and byte dumps; GCC's agreement shows the rest) and exit with the status the first line states. `abi.gcc.c.in` is always compiled by GCC, so calls cross between the compilers both ways; the test checks on GCC's assembly that `g_keep` really keeps values in every callee-saved register |
 | `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`; a refusal creates no output file and leaves an existing one as it was), the driver (default output name and directory, `-o`, `-o -`, `-c`, the output equal to the input by any name, unwritable output, a symbolic link as output, a write error part way through a created and an existing file), the frame limit (also with `--dump-ir`, and found before anything is written to a pipe), static `_Bool` objects from address constants, what is compiled although floating or `__int128` types are involved, the agent's choices of D-140 that a program can observe ("choices": order of evaluation, sections, `.L` names, volatile accesses, bit-field widths, ...), the same output on every run; on slopcc and slopcc-ubsan |
 | `slopcc-codegen-fuzz` | 10,000 generated programs (`tests/slopcc/codegen_fuzz.py`, seed 14) free of undefined behaviour by construction (its docstring lists how), in units of 100, built by slopcc (and slopcc-ubsan, which must give the same text) and by GCC `-O2`; the outputs must agree |
 | `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set, 300 runs) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`) or is refused with "not supported yet" only, counted by reason; anything else fails |
 
 ### Real sources
 
-`make slopcc-codegen-sources` (2026-12-12, x86-64 container, 38 s): of the 300
+`make slopcc-codegen-sources` (2026-12-12, x86-64 container, after the final 14c merge, 40 s): of the 300
 runs of the `slopcc-diff` set, 83 compile and assemble (110,094 lines of assembly), 217
 are refused, none fails. A refused run reports every construct it meets; the reasons
 (runs, then constructs):
 
 | Runs | Constructs | Reason (sub-item) |
 |---|---|---|
-| 186 | 873 | call of a variadic function (14f) |
+| 186 | 874 | call of a variadic function (14f) |
 | 25 | 184 | floating-point code (14e) |
-| 22 | 178 | structure or union returned by value (14f) |
+| 23 | 182 | structure or union returned by value (14f) |
 | 21 | 36 | definition of a variadic function (14f) |
-| 9 | 28 | structure or union passed by value (14f) |
+| 10 | 39 | structure or union passed by value (14f) |
 | 3 | 3 | `__asm__` (14f) |
 | 3 | 6 | `__int128` arithmetic (14f) |
 | 2 | 18 | floating initializer (14e) |

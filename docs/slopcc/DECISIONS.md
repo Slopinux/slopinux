@@ -675,9 +675,13 @@ reserved for the compiler; D-113 explains).*
       string literal; each a located error. Alternatives: (a) as now; (b) larger limits
       with 64-bit displacements (`movabsq` address arithmetic) for frames above 2^31.
   12. **A static initializer that overwrites part of an address constant is refused**
-      (`union { int *p; char c[8]; } v = { .p = &x, .c[1] = 2 };`: ELF has no relocation
-      for part of an address). Alternatives: (a) as now; (b) accept it when the result
-      can be computed (never, in general).
+      (ELF has no relocation for part of an address). Alternatives: (a) as now; (b)
+      accept it when the result can be computed (never, in general). Since 14c's fix of
+      overriding initializers (fourth 14c round, merged in `2d3998bf`) no program
+      reaches it: a static object's elements never overlap, and the old example
+      `union { int *p; char c[8]; } v = { .p = &x, .c[1] = 2 };` now drops `.p` when
+      `.c` is chosen, as GCC does (`tests/slopcc/run/overrides.c.in`); the check stays
+      as a guard.
   13. **Order of evaluation** (unspecified in C, C17 6.5p3; visible to programs with
       side effects in more than one operand): call arguments left to right after the
       function designator; simple and structure assignment evaluate the right operand

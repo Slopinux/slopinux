@@ -452,7 +452,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   calls and is called by `abi.gcc.c.in`, always compiled by GCC: 1 to 12 arguments of
   every integer and pointer type, extension of narrow arguments and return values,
   callee-saved registers, and the stack alignment at calls, read directly by functions
-  written in assembly (Rosetta 2 does not fault on a misaligned `movaps`).
+  written in assembly (Rosetta 2 does not fault on a misaligned `movaps`). slopcc
+  compiles with `RUNTEST_SLOPCC` defined, so a program can check a result where
+  slopcc's documented behaviour differs from GCC's against each compiler's own rule.
   `slopcc-codegen-test` checks the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`
   against the hand-checked `.ir`; their `-S` output must assemble), every refusal of
   `refused.cases` with its exact diagnostics (with `-S` and `--dump-ir`; a refusal
