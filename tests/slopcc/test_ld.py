@@ -1083,6 +1083,10 @@ def run_files():
     if os.geteuid() != 0:
         n += expect("files unreadable", ["-o", "out", "secret.o"], d, 1,
                     err("cannot read secret.o: Permission denied"))
+    else:
+        for tool in (SLOPLD, SLOPLD_UBSAN):
+            skip("files unreadable (%s)" % os.path.basename(tool),
+                 "running as root, which can read a file of mode 0")
     # A diagnostic longer than 1023 bytes is cut, and the cut is marked.
     long_path = "missing/" + "a/" * 550 + "x.o"
     full = "cannot read %s: No such file or directory" % long_path
