@@ -2490,3 +2490,162 @@ decision file; the rules and the index of all decisions are in
   later repository's version is never taken (also not when the first is
   unavailable); never a downgrade; a pin is never bypassed. Each has a host case.
 - **Evidence:** STATUS.md (Stage 8 #12 part 2) and TESTING.md.
+
+## D-135 — `spam lock`, `spam unlock`, `spam export FILE` and `spam import FILE`
+
+- **Date:** 2026-12-12. **Status:** implemented on `stage8-12c-lock` (Stage 8 #12
+  part 3), stacked on `stage8-12b-upgrade` (D-134). The owners answered two
+  questions of this part on 2026-12-06 (relayed by the project member who
+  forwards the owners' decisions, 2026-12-06): answers 8 and 9 below. Both file
+  formats are new stored formats, so they are the first two questions for the
+  owners; every other point is the agent's choice, awaiting the owners (list at
+  the end), each taking the reading that refuses more and changes less.
+  Validation is recorded in STATUS.md.
+- **Problem:** the specification lists `spam lock`, `spam unlock`, `spam export`
+  and `spam import` with the headings "Lockfiles" and "Package export and
+  import", and nothing more.
+- **The owners' answers:**
+  - **8.** `spam lock` writes a lockfile with exact versions and hashes of the
+    profile; while it exists, installs and upgrades may only use those versions;
+    `spam unlock` removes it.
+  - **9.** `spam export` writes a small text file of the explicitly installed
+    packages; `spam import` installs them from repositories.
+- **Question 1 for the owners: the lockfile format and where it lives.** Built:
+  `STATE/profiles/NAME/lock.json`, one per profile of a scope, owned by the
+  scope's owner with the scope's file mode (0600 user, 0644 system), exactly
+  `{"format":1,"packages":[{"archive":HEX,"name":NAME,"version":VERSION},…]}` and
+  LF: one entry per installed record when locked (explicit and dependency, every
+  installed version), sorted by name and version order, at most 256;
+  `archive` is the archive's SHA-256 (also the store object's name). Parsing is
+  strict (exactly these keys, format 1, valid names and versions, 64 lowercase
+  hex digits, no duplicates, at most 128 KiB, and the bytes must be the canonical
+  encoding of what they parse to), so the same profile always gives the same
+  bytes. Alternatives: 2. a file the user names (`spam lock FILE`, kept anywhere,
+  e.g. in a project); 3. one lockfile per scope covering every profile; 4. also
+  record each record's repository, publisher key or reason; 5. a text format like
+  the export file. Cost of changing later: the format number makes a new format
+  possible without guessing (format 1 files would be read or refused
+  explicitly); moving the file means `lock`/`unlock`/`check` and the reader in
+  `lockfile.rs` change and existing lockfiles need a one-time move or a refusal
+  message; adding fields (repository, key) needs format 2.
+- **Question 2 for the owners: the export file format.** Built: a text file,
+  exactly `# spam export 1` LF and then `NAME@VERSION` LF per explicitly
+  installed record, sorted by name and version order; at most 256 lines and
+  64 KiB; no comments, blank lines, spaces, CR or duplicates; canonical bytes
+  only. Versions are recorded and `import` installs exactly those versions.
+  Alternatives: 2. names only (`import` takes each name's newest version); 3.
+  JSON; 4. also record the repository of each package, pins, defaults,
+  protection or `--with-optional`. Cost of changing later: the header carries the
+  format number, so a later format can be added beside format 1; going to names
+  only would make format-1 files with versions need a rule (exact, or ignore the
+  version).
+- **What was built.**
+  - `spam lock [--dry-run]` writes the lockfile of the profile's installed
+    records: written to a new `.tmp-` file, synced, then renamed into place (the
+    commit point; checkpoints `lock-written`, `before-commit`, `committed`,
+    `commit-synced`). Output: the plan `{"action":"lock","path",…,"packages"}`,
+    the transaction fields, `lockfile` and `packages` (`name`, `version`,
+    `archive`).
+  - `spam unlock [--dry-run]` removes it (`before-commit`, unlink, `committed`,
+    `commit-synced`).
+  - The lock rule: while the lockfile exists, every record a change would add
+    (one not installed with the same name, version and archive) must be a lock
+    entry, or the whole operation is refused with the error code `locked` before
+    anything is written. It is applied where versions are chosen — `install
+    NAME[@SPEC]` and dependency discovery consider only locked repository
+    entries, local archives (`FILE.slpkg`, `--with`) outside the lock are refused,
+    `upgrade::compare` gives `newer` only the locked offers (a newer version
+    outside the lock has the status `locked` and is held; `upgrade NAME` is error
+    `locked`), import considers only locked entries — then on every finished
+    plan, at the commit of an install or import before anything is cached or
+    staged, and finally in `Store::publish`, the one place every change of a
+    profile commits. A resolver failure after entries outside the lock were left
+    out is reported as `locked`.
+  - `spam export FILE` writes the export file of the profile's explicit records
+    (a query: no state is changed, no `--dry-run`, an ordinary user may export the
+    system scope).
+  - `spam import FILE [--dry-run]` installs the listed `NAME@VERSION`s from the
+    configured repositories in one generation switch, exactly as `install NAME`
+    takes a name (D-091 selection, signed metadata, discovery, the claimed-name
+    rule, the resolver once per listed package keeping what is selected so far,
+    `install::fetch_selected` with every archive check, `install::finish`);
+    listed packages are explicit, the rest dependencies; recommendations as at
+    install.
+  - `spam check` reads the lockfile (one that cannot be used fails the check) and
+    a writer removes interrupted lockfile writes (`.tmp-` files of the scope's
+    owner in the profile directory).
+- **Network:** `spam import` downloads archives from HTTP repositories as
+  `install NAME` does (`repo_install::fetch_all`), never metadata; `lock`,
+  `unlock` and `export` contact nothing. When this branch meets
+  `stage8-12d-config` (which adds `cli::downloads()`), `import` must be added
+  there together with `upgrade`.
+- **The agent's choices, awaiting the owners** (each built as option 1):
+  - (a) **Per profile and scope.** One lockfile per profile; other profiles and
+    the other scope are not affected. Options: 1. as built; 2. per scope.
+  - (b) **What "hashes" covers.** The archive's SHA-256 (the signed archive, the
+    store object). Options: 1. as built; 2. also the publisher key; 3. the
+    metadata or file tree digests.
+  - (c) **What is locked.** Every installed record: explicit and dependency,
+    every installed version. Options: 1. as built; 2. explicit records only
+    (dependencies free).
+  - (d) **A request the lock forbids.** Refused with `locked`, nothing changed;
+    `install NAME` takes the newest *locked* version of the name (with a release
+    preferred), so after `remove` the locked version comes back; a name not in
+    the lock is refused. Options: 1. as built; 2. install the newest version and
+    warn.
+  - (e) **Not affected.** `remove`, `autoremove`, `mark-*`, `protect`,
+    `unprotect`, `use`, `pin`, `unpin`, profiles, repositories and `update`: they
+    add no record. Options: 1. as built; 2. `remove` and `autoremove` also refused
+    while locked.
+  - (f) **`lock` when a lockfile exists.** Refused (`exists`); `spam unlock` first.
+    `lock` of a profile without packages is refused (`not-found`). Options: 1. as
+    built; 2. replace it; 3. `--force`.
+  - (g) **A lockfile that cannot be used** (a symbolic link, a hard link, not a
+    regular file, another owner or mode, too large, not exactly the format):
+    every operation that would add a record, `upgrade`, `outdated` and `check`
+    fail with `invalid` naming it; removals still work. `unlock` removes it when it
+    is a single-link regular file of the scope's owner (its content is not
+    read); anything else is left alone and reported. Options: 1. as built; 2.
+    ignore a damaged lockfile.
+  - (h) **Import into a profile with packages.** Refused (`exists`); import only
+    fills an empty profile. Options: 1. as built; 2. add the missing packages; 3.
+    make the profile match the file (removing the rest).
+  - (i) **A name missing everywhere.** All or nothing: every listed
+    `NAME@VERSION` the deciding repository does not offer is named, nothing is
+    installed (`not-found`). An unavailable deciding repository stops the import
+    (`unavailable`), as for `install NAME`. Options: 1. as built; 2. install the
+    rest and report the missing ones.
+  - (j) **Versions in the export file.** Recorded; import takes exactly that
+    version (`1.0` does not match `1.0.0` or the 1.0 series). Options: 1. as
+    built; 2. names only, newest at import; 3. record versions but import the
+    newest.
+  - (k) **Import into a locked profile.** Only locked entries are considered (a
+    profile without packages can still have a lockfile after `remove`); a listed
+    package outside the lock refuses the import (`locked`). Options: 1. as
+    built; 2. refuse import while locked.
+  - (l) **The export file on disk.** Created exclusively with mode 0600 (never
+    replacing anything, never through a symbolic link), in a directory reached
+    without symbolic links whose components are owned by root or the caller and
+    not writable by group or others (root-owned sticky directories such as /tmp
+    allowed), the `--key` rule. `import` reads it under the same rule; the file
+    must be a single-link regular file owned by root or the caller and not
+    writable by group or others. Options: 1. as built; 2. mode 0644; 3. allow
+    replacing with `--yes`.
+  - (m) **Dry runs.** `lock`, `unlock` and `import` take `--dry-run` (the plan,
+    no change; `import --dry-run` still fetches and checks the archives, as
+    `install --dry-run` does). `export` writes a file outside the state and has
+    none. Options: 1. as built; 2. `export --dry-run` printing the file.
+  - (n) **Upgrade under a lock.** `outdated` and `upgrade` show a newer version
+    outside the lock as `locked` (held, message naming the locked versions);
+    `upgrade` takes a newer *locked* version when the lock has one (possible
+    after `remove` of the newer one). Options: 1. as built; 2. hide such names.
+- **Security** (AGENTS.md §8a): both files are hostile input. The lockfile is
+  opened without following links and accepted only as a single-link regular file
+  of the scope's owner with the scope's mode, bounded and canonical; the export
+  file under the trusted-key path rules, bounded and canonical. The export file is
+  a list of names and versions only: import takes everything from the configured
+  repositories through `install NAME`'s path and adds no repository, key or
+  archive; a later repository never provides a name the first one decides. Both
+  parsers have a fuzz family (accepted input is canonical, bounded, sorted,
+  unique, valid). Each refusal has a host case.
+- **Evidence:** STATUS.md (Stage 8 #12 part 3) and TESTING.md.

@@ -1604,6 +1604,49 @@ never end up in a runtime image, and the ELF audit enforces that.
   checks and the host basics case fail) and removal ignoring protection (the
   protected-version case fails).
 
+- Stage 8 #12 part 3 (D-135): `lock`, `unlock`, `export FILE`, `import FILE`.
+  `spam-unit` (`tests/spam/lock-cases.rs`, 66 checks): the lockfile's canonical
+  bytes from a profile (every record, version order, the same profile giving the
+  same bytes) and its strict parser (another format, unknown or missing fields, a
+  name that is not a package name, invalid or empty versions, uppercase, short or
+  non-hex digests, no final LF, non-canonical spacing, duplicates, unsorted names
+  or versions, more than 256 entries, larger than its bound, duplicate keys); the
+  lock rule (`allows` on name, version and digest; `check` passing removals and
+  unchanged records and refusing another version or archive with a message naming
+  the locked versions and the file); the export file's lines (explicit records
+  only, version order), canonical bytes and strict parser (no header, another
+  format, blank lines, comments, CR, spaces, invalid names and versions, two `@`,
+  duplicates, unsorted, more than 256 lines, larger than 64 KiB). `spam-fuzz` has
+  two new families (lockfiles and export files: generated from random profiles,
+  hand-built with hostile fields, mutated; an accepted input must be canonical,
+  within every bound, sorted, unique and valid) and command lines with the four
+  commands (`lock`/`unlock` take no operand, `export`/`import` exactly one FILE,
+  `export` no `--dry-run`, none of them install's or the repository commands'
+  options). `spam-core` runs `scripts/tests/spam-lock-test.py` (from
+  `spam-repo-test.py`, 668 commands on its own): usage errors and an empty state;
+  `lock` (dry run, exact bytes and mode, `exists` on a second lock); with a newer
+  release, every path that picks a version held to the lock: `outdated`
+  (`locked`), `upgrade` of all (held), `upgrade NAME`, `install NAME` (the locked
+  version), `install NAME@SPEC`, a local archive, `--with`, another archive of a
+  locked version, dry runs, a dependency pulled in (the locked version, not the
+  newest) and a dependency only an unlocked version satisfies (`locked`); remove,
+  autoremove, pin and unpin unaffected; `unlock` then compared with a twin profile
+  that was never locked (`outdated`, dry runs and the upgrade give the same
+  answers); hostile lockfiles (non-canonical, another format, no LF, a bad name,
+  duplicates, huge, empty, another mode, a symbolic link, a hard link, a directory,
+  another owner as root) refusing additions, `upgrade` and `check` while removals
+  work, `unlock` removing only a plain file of the scope's owner, `check` removing
+  an interrupted write; `export` (exact bytes and mode, never replacing, never
+  through a link, refused under a group-writable or missing directory or with `..`)
+  and `import` (dry run, the same records and reasons, the same file exported
+  again, `exists` for a profile with packages, all or nothing for a missing name,
+  a version not offered and `1.0` against `1.0.0`, no repository, the first
+  repository deciding a name, hostile files: group- or other-writable, duplicates,
+  unsorted, a bad name, no LF, no header, huge, a symbolic link, a hard link, a
+  FIFO, a group-writable directory) and import into a locked profile; error and
+  self-SIGKILL at every checkpoint of `lock`, `unlock` and `import`, each followed by
+  a passing `check`, the old or the new state, and a successful retry.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
