@@ -70,6 +70,8 @@ pub struct Prepared {
     /// installed (owners' answer 15, D-134).
     pub(crate) requested: Option<String>,
 }
+/// The architecture and permission checks every installed or staged archive
+/// passes (also a build's dependencies, D-139).
 pub(crate) fn installable(p: &package::VerifiedPackage, policy: Policy) -> Result<()> {
     let meta =
         crate::toml::parse(p.metadata().as_bytes()).map_err(|_| Error::Invalid("metadata"))?;

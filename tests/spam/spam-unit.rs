@@ -1,6 +1,8 @@
 //! Stage 8 #3: hand-made cases for SPAM's JSON, TOML-subset and version parsers.
 //!
-//! Stage 8 #4 adds gzip/DEFLATE, signed containers and scratch-root extraction.
+//! Stage 8 #4 adds gzip/DEFLATE, signed containers and scratch-root extraction;
+//! Stage 8 #11 part 2 adds tar archives, pax records and patches (D-129); part 3
+//! adds build recipes, options and cache keys (D-133).
 //! Run via the test runner, which confines host writes to build/test/spam-unit.
 //!
 //! Every malformed input must give its defined error, and the line and column where
@@ -47,6 +49,14 @@ mod history_cases;
 mod http_fixture;
 #[path = "http-cases.rs"]
 mod http_cases;
+#[path = "tar-fixture.rs"]
+mod tar_fixture;
+#[path = "tar-cases.rs"]
+mod tar_cases;
+#[path = "patch-cases.rs"]
+mod patch_cases;
+#[path = "recipe-cases.rs"]
+mod recipe_cases;
 #[path = "repo-fixture.rs"]
 mod repo_fixture;
 #[path = "repo-cases.rs"]
@@ -102,6 +112,9 @@ fn spam_unit(_args: sloplibc::args::Args) -> i32 {
     alias_cases::run(&mut c);
     history_cases::run(&mut c);
     http_cases::run(&mut c);
+    tar_cases::run(&mut c);
+    patch_cases::run(&mut c);
+    recipe_cases::run(&mut c);
     repo_cases::run(&mut c);
     repo_config_cases::run(&mut c);
     publish_cases::run(&mut c);

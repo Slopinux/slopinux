@@ -1187,6 +1187,1006 @@ decision file; the rules and the index of all decisions are in
   [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html); no implementation
   source from another userspace was copied.
 
+## D-112 — SPAM's isolated build sandbox (Stage 8 #11 part 1)
+
+- **Date:** 2026-12-07 · **Status:** implemented on `stage8-11a-sandbox` (library and
+  tests only; no `spam build` yet). Owner-approved answers 1–8 below (2026-12-06) and
+  the owner's answers to every question this part raised (2026-12-07, "Owner answers"
+  below); the design inside them is the implementing agent's, recorded here. Numbered
+  D-112 because D-100–D-111 were taken on other branches.
+- **Problem:** build scripts are untrusted code (SPAM specification §7, §18). Item #11
+  needs a way to run one with only its declared inputs visible, without root, without
+  network and without any way to keep running or regain privilege afterwards.
+- **Owner decisions (2026-12-06, approved):**
+  1. A build script sees the base system's `/bin` read-only, the declared build
+     dependencies read-only, its sources, and one writable build/output area; nothing
+     else of the host filesystem.
+  2. On a kernel without unprivileged user namespaces the build fails with a clear
+     error. There is no `--no-sandbox` or other way to run a script unsandboxed.
+  3. `spam build` as root is refused.
+  4. Patches are applied by an original unified-diff applier inside SPAM, exact match
+     only (later part).
+  5. `.tar` and `.tar.gz` sources are unpacked by SPAM itself (later part).
+  6. `spam build`/`spam package` need `--sign-key FILE` (later part).
+  7. Repositories can carry signed recipes (later part).
+  8. Recipes declare a target; only x86_64 is tested (later part).
+  Agreed assumptions: sources are fetched and checksum-verified before the sandbox
+  starts; there is no network inside; builds use a fixed environment and fixed
+  timestamps so that two builds of a recipe are byte-identical.
+- **Owner answers (2026-12-07; relayed by the project member who forwards the owner's
+  decisions, through the managing agent) to the questions this part raised.** They
+  replace every "open owner question" earlier versions of this record listed.
+  - *Changing this part (implemented, below):* A. The script runs as **a fixed
+    unprivileged build ID, the same on every machine**, for reproducible builds, not
+    as the caller's uid/gid. B. The base system's `/bin` is **bound read-only as it is,
+    but the build is refused if any entry in it is not root-owned or is writable by
+    group or others**.
+  - *Confirming what is implemented:* the build area is a directory on disk;
+    supplementary groups are accepted (only declared inputs are visible, group 0 is
+    refused); no `/tmp` inside, only the build area is writable; the output is a
+    regular file or a pipe only; every component of every host path must be owned by
+    root or the caller and not writable by others (the state-path rule); when the
+    build log cannot be written the build fails with a clear error (`Output(errno)`);
+    the build log does not count against the build's file-size limit (the limits
+    apply to the script only); the overlap check's documented limits are accepted (a
+    build on overlayfs is refused outright; one directory reached through two
+    separate FUSE or network mounts is not detected).
+  - *For the later `spam build` parts (not implemented here):* the default limit is 1
+    hour wall clock, with a flag to change it, and no other default limits; the
+    environment is a fixed minimal set: `PATH`, `HOME` and `TMPDIR` inside the build
+    area, `SOURCE_DATE_EPOCH`, `LANG=C`, `TZ=UTC`, with no pass-through of user
+    variables; `spam build` always uses a fresh private build area and copies out only
+    the declared outputs, and the sandbox does no sweep of the area; a minimal seccomp
+    filter is added in a later part, not now. Together with decisions 1–8 above.
+- **Options considered for the isolation mechanism:**
+  - `chroot` or `MS_MOVE` + `chroot` into a prepared tree. Rejected as the only
+    barrier: the host's mount tree stays reachable from a process that gains
+    `CAP_SYS_CHROOT` in a nested user namespace.
+  - A setuid helper (as `newuidmap` does) to map more IDs or drop supplementary groups.
+    Rejected: `spam` is never setuid (D-064).
+  - seccomp filters. Not used: they need a BPF program generator; the namespace,
+    capability and mount barriers below are enough for the stated threats, and a
+    nested user namespace is blocked by the per-namespace limit instead.
+  - Unprivileged user namespace + `pivot_root` into a fresh tmpfs, the old root
+    detached. Chosen.
+- **Choice (`spam/src/sandbox*.rs`, entry point `sandbox::run(&Spec)`):** in order,
+  each step checked; any failure is reported as `Setup { step, errno }`, and a `Setup`
+  error is only ever sent before the script is started, so it always means the script
+  did not run. Nothing falls back to weaker isolation. (Amended 2026-12-07 after the
+  PR #121 review; the review's findings and evidence are listed below.)
+  1. The parent refuses, before anything is created: an invalid specification
+     (`sandbox_spec::check`: normalised absolute paths, no bind of `/`, `/proc`, `/sys`
+     or `/dev`, no bind over or in `/proc` or `/dev` inside, no nested or equal
+     targets, the build directory does not textually overlap an input, the program
+     lies inside a bind, environment `NAME=value` with unique valid names, bounded
+     counts and sizes, a time limit of 1 s to 7 days, no zero or infinite resource
+     limit); uid/gid 0 in any real, effective or saved ID or among the supplementary
+     groups (`Root`); differing real/effective/saved IDs, a non-dumpable caller, a
+     `/proc` that is not procfs, or a caller that ignores SIGCHLD or sets
+     SA_NOCLDWAIT (`Unverifiable`: the kernel would reap the sandbox and the result
+     would be lost); an output descriptor that is not a regular file or a pipe, is an
+     `O_PATH` descriptor or is not open with `O_WRONLY` or `O_RDWR` (Linux's access
+     mode 3 is refused) (`Unsafe`); a host path (every
+     input and the build area) with a symbolic link anywhere, or with any component
+     that is not owned by root or the caller, or that is writable by group or others
+     unless it is a root-owned sticky directory such as `/tmp` (`Unsafe`; SPAM's
+     state-path rule, `fs::absolute_with`, applied with the caller's real IDs before any
+     namespace exists, when root's files are still distinguishable); a build directory
+     that is not the caller's own with mode 0700 exactly (`Unsafe`). Then, when the
+     specification names one input as the base system's `/bin` (`Spec::base_bin`;
+     owner's answer B), `sandbox::check_base_bin` opens it without following symbolic
+     links and refuses the run (`BaseBin { entry, problem }`, naming the first
+     offending entry in byte order, "." for the directory) unless the directory is
+     root's and not writable by group or others and every entry, examined with
+     `lstat` through that open directory, is: a regular file owned by root without
+     group/other write (set-ID bits allowed: every bind is `nosuid`; a hard link is
+     judged by its inode, so a link to a user's file fails as that file); or a
+     symbolic link owned by root whose target is the bare name of another entry of
+     the same directory (no "/", ".", ".."; a dangling or absolute link is refused, so
+     no link leads out of the checked set); anything else, a subdirectory included,
+     is refused (the base `/bin` is flat; nothing is recursed into). At most 4,096
+     entries, UTF-8 names of at most 255 bytes. It runs here, with real IDs, because
+     inside the user namespace root's files cannot be told from anyone else's
+     (all show as 65534). It returns the directory's device and inode.
+  2. `slop_clone(CLONE_NEWUSER | CLONE_NEWPID)`: the child is PID 1 of a new PID
+     namespace. If it fails, a throwaway child tries `unshare(CLONE_NEWUSER)`; when
+     that fails too the error is `UserNamespaces(errno)` (owner decision 2).
+  3. The child sets `PR_SET_PDEATHSIG`=SIGKILL and stops if the parent is already
+     gone (a pipe whose write end only the parent holds); puts every signal back to
+     its default action with an empty mask (so neither it nor the script depends on
+     the caller's signal state); moves the report pipe and the output above 0-2;
+     writes `deny` to `/proc/self/setgroups` and maps the caller's uid and gid, and
+     nothing else, to the fixed build ID 7000 (owner's answer A; below) (EPERM or EACCES on these three writes, as a security module that
+     lets the namespace be created but not used gives, is reported as
+     `UserNamespaces`; `sandbox::user_namespace_refusal`); writes 0 to its user
+     namespace's `max_user_namespaces`; `unshare(CLONE_NEWNS | CLONE_NEWNET |
+     CLONE_NEWUTS | CLONE_NEWIPC)`; makes every mount private.
+  4. It opens each source (inputs, the build directory, `/dev/{null,zero,full,
+     random,urandom}`) from `/` component by component with `O_PATH | O_NOFOLLOW`
+     in its own mount namespace (a bind source must belong to it). The build
+     directory must still be the caller's with mode 0700 and not on a read-only mount.
+     The build directory may not be an input, lie inside one or contain one by any
+     path. The input named as the base `/bin` must have the device and inode the
+     parent checked (step `base-bin`, ESTALE otherwise: a caller-owned ancestor was
+     renamed in between); since that directory is root's and not writable by others,
+     only root can change its entries between the check and the bind, so what is
+     checked is what is mounted. The build area may not overlap an input (step
+     `overlap`, EEXIST), by two independent checks on the opened
+     directories: (a) the (device, inode) of each directory and of its ancestors,
+     walked through ".."; (b) since the second PR #121 review, each directory's path
+     inside its filesystem: the mount id from `/proc/self/fdinfo/N`, that mount's
+     device and root from `/proc/self/mountinfo`, and the directory's path below the
+     mount point (readlink of `/proc/self/fd/N`) give (device, path in the
+     filesystem); two directories on the same device whose paths are equal or nested
+     are refused. (a) alone missed a bind mount of a *subdirectory* (".." of a mount's
+     root leads to the mount point, not to the real parent); (b) sees through binds
+     at any depth and through the same filesystem mounted twice. mountinfo is parsed
+     as untrusted input (`sandbox_mounts.rs`: at most 1 MiB, 64 fields and 4,096-byte
+     paths, `\ooo` escapes decoded and checked, a malformed line or a duplicate mount
+     id refuses the whole text); anything unexpected, including a deleted directory,
+     refuses the build (`overlap` EINVAL). A directory on overlayfs is refused
+     (`overlap` EOPNOTSUPP): its layers can alias other paths in ways mountinfo does
+     not show. Not covered (residuals): the same tree reached through two separate
+     FUSE or network-filesystem mounts (each has its own device); btrfs subvolumes are
+     expected to work (mountinfo's root names the subvolume path; ".." crosses nested
+     subvolumes) but are untested; a same-user rename during the check is outside the
+     same-uid model. The claim is therefore: no overlap through any path on local
+     filesystems other than overlayfs, tested on tmpfs.
+  5. A fresh tmpfs is mounted over `/tmp` (only in the private namespace; the host's
+     `/tmp` is untouched and must exist). Each bind is made from `/proc/self/fd/N` of
+     the opened source (no path is resolved again), then remounted `nosuid,nodev`,
+     inputs also `ro`, keeping the source's locked `ro`/`noexec`/`nodev` flags.
+     `/dev` is a read-only tmpfs with the five device binds (read-only, `nosuid`,
+     `noexec`) and the links `fd`, `stdin`, `stdout`, `stderr` into `/proc/self/fd`.
+     `/proc` is a new proc instance (only the sandbox's PID namespace) with `/proc/sys`
+     bound read-only. There is no `/sys`, no `/tmp` and nothing else.
+  6. `pivot_root(".", ".")` into the tmpfs and `umount2(".", MNT_DETACH)` of the old
+     root; the root is remounted read-only, `nosuid,nodev,noexec`. The sandbox's init
+     then replaces its own descriptors 0-2 (the caller's, possibly a terminal) with
+     the sandbox's `/dev/null`.
+  7. Host name `spam-build`; working directory = the build directory's path inside;
+     `setsid()` (no controlling terminal, so no terminal input injection); core dumps
+     0 (inherited by the script); every descriptor except 0-2 (`/dev/null`), the
+     report pipe and the output is closed. The specification's resource limits are
+     not set here but in the script's process (step 9), since the second PR #121
+     review; per limit, for the init: `RLIMIT_FSIZE` would apply to the init's writes
+     into the caller's output and cut the log (the review's finding), so it binds the
+     script only; `RLIMIT_NOFILE` would count the init's descriptors (0-2, the report
+     pipe, the output and both ends of the relay pipe) and made `open_files = 4` fail
+     at `relay` with EMFILE, so it binds the script only (4 = 0-2 plus one file; 3
+     would be the bare minimum to start, the specification keeps 4); `RLIMIT_CPU` and `RLIMIT_AS` would let a long or large build's output
+     kill the init, which only copies bytes and reaps with a fixed 4 KiB buffer and no
+     allocation after the fork, bounded by the time limit; `RLIMIT_NPROC` is checked
+     at each fork against the forking process's limit and counts every process of
+     the sandbox's user namespace, the init included, so setting it on the script
+     bounds the whole sandbox (checked again in QEMU: 8 forks under a limit of 10).
+  8. Irreversible lockdown: `no_new_privs`, the whole bounding set dropped, ambient
+     set cleared, securebits `NOROOT`, `NO_SETUID_FIXUP`, `NO_CAP_AMBIENT_RAISE` and
+     all locks, every capability set emptied with `capset`, and the init made
+     non-dumpable (the script cannot ptrace it or read its memory).
+  9. It creates a pipe, makes its read end non-blocking (the init's last setup
+     step, before the fork) and forks the script: stdout and stderr are that pipe,
+     stdin the sandbox's `/dev/null`, all other descriptors closed, the
+     specification's resource limits set (soft = hard), `execve` with exactly the
+     specification's argv and environment. The init then runs one `poll` loop (at
+     most 100 ms a round): each round it reaps every finished process of the
+     namespace (so a stalled output never stops reaping), reads the pipe when its
+     buffer is empty, and writes at most 4,096 bytes to the caller's output only after
+     `POLLOUT`; EAGAIN and EINTR wait for the next round, so a non-blocking output
+     loses nothing and its flags are never changed. Any other write error (EFBIG,
+     ENOSPC, EPIPE, EIO, ...) is reported as `Output(errno)` and the init exits at
+     once, so the kernel kills the script and everything else; output is never
+     dropped silently. (The init ignores SIGPIPE and SIGXFSZ as a PID-namespace init
+     ignores every signal it has no handler for, so those arrive as EPIPE and EFBIG.)
+     When the script has ended the init kills every other process of the namespace
+     at once (`kill(-1, SIGKILL)`, as at the time limit), copies only the bytes the
+     pipe holds at that moment (`FIONREAD`), reports the script's wait status and
+     exits; the kernel then kills anything still dying. The parent waits for reports with `poll` until the time limit; at the
+     limit it sends SIGKILL to the sandbox's PID 1, which ends the whole namespace.
+     `run` returns only after reaping it, so no process of the sandbox is left
+     (`Outcome::Exited`, `Signaled`, `TimedOut`, or `Error::Output`). The result is
+     decided by `sandbox::conclude` from the reports: a setup failure wins, then an
+     output failure, then the time limit, then a lost wait inside, then the script's
+     reported status, which counts even if the parent's own wait failed (ECHILD when
+     something else reaped the init). Without a status report the result is `Lost`
+     (the script may have run), never `Setup`.
+- **What the script can do with its descriptors:** stdin is the sandbox's own
+  `/dev/null`, never a descriptor of the caller. stdout and stderr are a pipe the
+  sandbox created: reopening `/proc/self/fd/1` reaches only that pipe, so the script
+  cannot read back, truncate, `chmod` or otherwise touch the caller's output file or
+  pipe, nor the init's descriptors through `/proc/1/fd` (the init is non-dumpable;
+  checked); it can only produce output, which the init copies in order. The caller's
+  output is therefore required to be something writing to is safe for (regular file
+  or pipe); if it cannot be written (a pipe whose reader has gone, a full filesystem,
+  the caller's own file-size limit) the build stops with `Output(errno)`.
+- **The fixed build ID (owner's answer A).** uid and gid 7000 (`sandbox::BUILD_UID`,
+  `BUILD_GID`), fixed forever (changing it changes any build output that records
+  owners). Not 0 (root), not 65534 (the kernel's overflow ID, which every unmapped
+  owner shows as), not 1000 (the usual first user, so it is never mistaken for the
+  caller's own ID; the QEMU suite's user is 1000). Only this uid and gid exist inside,
+  each mapped to the caller's real uid and gid. How it shows: `id` and every
+  `get*id` call give 7000 for the real, effective and saved IDs; supplementary groups
+  show as 65534; in `/proc/N/status` `Uid:` and `Gid:` read 7000 four times;
+  files the script creates in the build area are 7000:7000 inside and the caller's
+  uid:gid on the host; the caller's own files in inputs show as 7000, root's and
+  other users' as 65534 (as before, with a different number); `setuid`/`setgid` to the
+  caller's real IDs fail with EINVAL (they do not exist inside). What still reveals
+  the caller's real IDs or identity to the script (residuals, not cheap to prevent):
+  `/proc/self/uid_map` and `gid_map` show the mapping by design (pinned by a check);
+  the descriptions of inherited keys and keyrings (for example a session keyring
+  named after the uid) where the script can read them; `/proc/self/mountinfo` shows the
+  host paths of the binds (a home directory's name, not a number); `/proc/1/cmdline`
+  shows the caller's command line.
+- **Implementation choices worth knowing:** inside the sandbox set-ID files have no
+  effect: only the build ID exists there (a set-ID file owned by the caller shows as
+  7000 and can at most switch to it; one owned by root or anyone else has an unmapped
+  owner, which the kernel ignores for set-ID), every bind is `nosuid` and
+  `no_new_privs` is set. The first is why a test
+  cannot observe the other two through a set-ID file; the suite checks the `nosuid`
+  mount flags and `no_new_privs` directly instead. Outside the sandbox nothing
+  removes set-ID bits the script leaves on files in the build area (below). The
+  script is not uid 0 even inside its namespace; `setuid(0)` fails with EINVAL
+  because uid 0 does not exist there. The uid-0 refusal happens before any namespace
+  exists. `pivot_root` from an initramfs root fails on kernels before about 6.18
+  (EINVAL at `pivot-root`); the QEMU suite runs from a tmpfs root as an installed
+  system would. An input with anything mounted beneath it is refused at `bind`
+  (EINVAL): the binds are not recursive, and the kernel refuses a non-recursive bind
+  of a tree with locked submounts. With soft = hard, the CPU limit ends a process
+  with SIGKILL (the hard limit is checked first), not SIGXCPU.
+- **The build area after a run is hostile data.** The script can leave there, as the
+  caller's own files: set-user-ID and set-group-ID files (`chmod` works; `nosuid`
+  only affects execution inside), symbolic links to anywhere, FIFOs, Unix sockets,
+  hard links between files of the build area, huge or sparse files (only bounded by
+  the file-size limit), deep trees and arbitrary names. It cannot create device nodes
+  (no CAP_MKNOD in the initial namespace) or files owned by anyone else. The mode-0700
+  rule keeps other users from reaching any of it; the later `spam build` parts must
+  treat the area as untrusted input (no following links, no executing, no trusting
+  modes) when they collect outputs. Owner's answer: `spam build` always uses a fresh
+  private area and copies out only the declared outputs; the sandbox sweeps nothing.
+- **Limits of this part (honest residuals):**
+  - Supplementary groups cannot be dropped by an unprivileged process (`setgroups` is
+    denied in the namespace); they still count for permission checks on the declared
+    inputs and the build directory, which are all the script can see. Group 0 is
+    refused.
+  - Without cgroups (Slopinux has none yet) there is no total memory bound for the
+    sandbox: `RLIMIT_AS` is per process. `RLIMIT_NPROC` is counted per user namespace
+    since Linux 5.14 ("ucounts: Move RLIMIT_NPROC into ucounts"; kernel/ucount.c,
+    `is_rlimit_overlimit`), so here it bounds the sandbox's own processes: checked in
+    QEMU, a limit of 10 allows 8 forks (the init and the script count) while 20 other
+    processes of the same user run outside. The wall-clock limit always applies.
+  - No disk quota: the build area and the caller's output file can fill the caller's
+    filesystem (only the per-file size limit applies).
+  - "No network" means no access to any network namespace's interfaces or abstract
+    Unix sockets (the host's abstract sockets are unreachable; checked). A Unix socket
+    file inside a declared input can still be connected to: a read-only mount does
+    not stop `connect()` (checked and named as a residual in the QEMU suite). `spam
+    build` must not put socket files into the inputs it assembles.
+  - `/proc/1/cmdline` inside shows the caller's command line (the sandbox's init is
+    a fork of the caller, with no exec; changing it needs privilege in the initial
+    namespace, so it is documented, not prevented). `/proc/self/cgroup` shows the
+    host's cgroup path (no cgroup namespace; pinned by a check). The caller's session
+    keyring is inherited. `/proc/self/uid_map` and `gid_map` show which real IDs the
+    build ID stands for (by design; see "The fixed build ID").
+  - The base `/bin` check reads every entry on every run: on the QEMU image's `/bin`
+    (15 entries) about 0.16 ms, on one shaped like the real image's (11 programs and
+    32 links, 43 entries) about 0.5 ms, under TCG emulation; native is faster. The
+    re-check of its device and inode in the child is not tested by a race (a rename
+    at the right moment cannot be produced on demand).
+  - Same-user processes outside the sandbox may change the declared directories
+    concurrently; that is outside SPAM's same-uid model (as for state directories).
+    The path rule above keeps every other user except root from doing so.
+  - The caller blocks in `run` until the sandbox ends; the output is a file or a pipe
+    another process drains.
+  - The caller must not reap children it did not create while `run` runs (a
+    `waitpid(-1)` elsewhere, or a SIGCHLD handler that reaps): the result then still
+    comes from the init's report, but the time-limit kill could in theory reach a
+    reused PID in the moment between the init's end and the report pipe's end of
+    file. sloplibc's `sigaction` installs no handlers, so a Slopinux caller cannot do
+    this by accident; only the robustness is tested (`conclude`, host suite).
+- **Tests:** `libc-test` cases for every new sloplibc call (all four host builds and
+  the QEMU images); `make spam-sandbox-run` (host: named specification cases, 12,000
+  generated specifications and 12,000 paths against an independent oracle, the uid-0
+  refusal as root, real runs where user namespaces exist, otherwise SKIP with the
+  reason); `make run-test-spam-sandbox` (QEMU PID 1, the user 1000, real `/bin/slopsh`,
+  Slopbox and the `sandbox-probe` helper; every property above as a named check).
+  Evidence and mutants: STATUS.md.
+- **CI containers (2026-12-07, PR #121's first CI run):** Docker's default seccomp
+  profile refuses `unshare` (any flags, `unshare(0)` included) and namespace `clone`
+  with EPERM. The sandbox reports that as `UserNamespaces(EPERM)`, the host suite
+  prints SKIP for its real runs, and `libc-test` skips its three `unshare` checks with
+  a named SKIP only when `unshare(0)` returns EPERM, which the kernel never does by
+  itself; never as PID 1 in QEMU, where every check runs (TESTING.md). The host
+  suite's real runs are skipped only when an independent probe, run first, positively
+  detects such a restriction (`unshare(0)` EPERM, `user.max_user_namespaces` or
+  `kernel.unprivileged_userns_clone` 0, or mounts covering parts of `/proc`) and the
+  first run fails exactly as that restriction makes it fail; any other failure fails.
+- **PR #121 review (2026-12-07):** an independent review of `4db9e2f` reproduced in
+  QEMU: (1) any descriptor was accepted as output, and a directory descriptor let the
+  script write and read the caller's home through `/proc/self/fd`; (2) set-ID files
+  left in a 0755 build area were usable by others on the host; (3) a caller ignoring
+  SIGCHLD got `Setup { step: Wait }` although the script had run, and the script
+  inherited ignored signals and the mask; (4) Unix sockets inside inputs are
+  reachable; (5) input paths ignored who owns their parent directories; plus missing
+  or weak tests and documentation the code did not bear out. Fixed as described in the
+  steps above (output check and relay pipe, mode 0700 and the path rule, signal reset,
+  SIGCHLD refusal, `Lost` for post-start errors, the overlap check, the
+  user-namespace mapping of map-write failures); (4) and the other residuals are
+  documented and pinned. Before/after evidence and mutants: STATUS.md and TESTING.md.
+- **Second PR #121 review (2026-12-07, of `76865f2`), each reproduced in QEMU first:**
+  (F1) the specification's `RLIMIT_FSIZE` applied to the init's writes into the
+  caller's output, and EFBIG/ENOSPC were dropped, so the log was silently cut and the
+  build succeeded; (F2) the overlap check missed an input or build area that is a bind
+  mount of a subdirectory of the other; (F3) EAGAIN on a non-blocking output dropped
+  data; (F4) a setup failure could be reported after the script started; (F6)
+  `open_files = 4` always failed (`relay` EMFILE, the init's descriptors counted);
+  (F8) an output opened with access mode 3 was accepted; plus the reviewer's
+  suspicions that the init stops reaping while blocked on the output and that a
+  caller reaping the init loses the result. Fixed as in steps 4, 7 and 9 above; the
+  two questions it raised (an unwritable log, the log and the file-size limit) were
+  answered by the owner as implemented. Before/after evidence and mutants: TESTING.md.
+- **Owner answers implemented (2026-12-07):** A (fixed build ID 7000) and B (the base
+  `/bin` rule), each with QEMU checks that fail against the library before it (8 for
+  A, 14 for B) and a mutant that the suite catches (TESTING.md).
+- **Maintainer review of PR #121 (2026-12-07, P2, of `c6521e2`; implemented
+  2026-12-11):** after reaping the script the init waited for an empty read, so a
+  background process that kept writing turned a finished build into `TimedOut`.
+  Now, at the script's exit, the init ends every remaining process with SIGKILL at
+  once, the same signal and lack of grace period as the time limit, then copies what
+  the pipe holds at that moment and returns the saved status (step 9). The copy is
+  bounded by that byte count, so neither a process that cannot be ended nor a pipe
+  that never reports end of file can hold it; only writing into a stalled caller
+  output still waits, bounded by the time limit as before. A failed `kill` (other
+  than ESRCH) or `FIONREAD` ends the run as `Lost`, like a failed wait. *Agent's
+  choice awaiting the owners* (the strictest reading of the review): no grace period
+  before SIGKILL, and output that background processes write after the script's exit
+  is dropped. Alternatives: SIGTERM first with a short grace period, or keep reading
+  for a fixed short time after the kill. QEMU checks: five runs with a 10 s limit
+  (writing, failing, silent and signal-ignoring background processes; the script's
+  own output just before its exit kept in full).
+
+## D-129 — Source archives and patches for the build system (Stage 8 #11 part 2)
+
+- **Date:** 2026-12-11 · **Status:** implemented on `stage8-11b-archives` (stacked on
+  `stage8-11a-sandbox`): library and tests only, no `spam` command or flag. The owners'
+  answers below are decided; every item marked **agent's choice** is the implementing
+  agent's most conservative reading, **awaiting the owners**.
+- **Problem:** a recipe names source archives (`.tar`, `.tar.gz`, each SHA-256-checked
+  before SPAM reads it) and an ordered list of patches. SPAM must unpack the archives
+  into a fresh private build directory and apply the patches before the build script
+  runs in the sandbox (D-112). Archives and patches come from the network or a recipe
+  author: hostile input whose result is a tree an unprivileged build will run in.
+- **Owners' answers.** 2026-12-06 (D-112 decisions 4 and 5, and the agreed
+  assumptions): patches are applied by an original unified-diff applier inside SPAM,
+  exact match only; `.tar` and `.tar.gz` are unpacked by SPAM itself, no xz for now;
+  sources need a SHA-256 and are fetched before the sandbox starts; builds use fixed
+  timestamps and environment. 2026-12-07, questions 50–55, relayed by the project
+  member who forwards the owners' decisions:
+  - 50: tar variants read: ustar, pax extended headers and GNU long names.
+  - 51: entry types: files, directories, and symbolic and hard links that stay
+    inside the unpacked tree; devices and FIFOs refuse the archive.
+  - 52: a hunk applies at its stated line numbers with every context line equal: no
+    offset, no fuzz.
+  - 53: a patch may change, create and delete text files; renames, mode changes and
+    binary patches are refused.
+  - 54: exactly one leading path component is stripped from every name.
+  - 55: a recipe's patches are applied in the order `package.toml` lists them. Here:
+    the applier takes one patch at a time, in the caller's order.
+- **Shape (follows D-096):** reading is a separate phase with no filesystem access.
+  `tar::Archive::parse` checks the whole archive (headers, names, types, links, modes,
+  limits) and returns borrowed, sorted entries; `unpack_at` creates a NEW directory
+  and extracts with `extract.rs`, the same code that extracts `.slpkg` packages (now
+  over borrowed entries, with an optional time; packages pass none and behave as
+  before). `patch::parse` checks the whole patch; `patch_apply::apply` reads every
+  target and computes every result in memory before writing anything. The names,
+  path, link, mode and limit rules are D-096's, through `package::validate_views`.
+- **Shared change:** the Rust FFI declares C sloplibc's existing `utimensat` and
+  `AT_SYMLINK_NOFOLLOW` (no C change).
+- **Shared change (review of this PR, P2-1, 2026-12-12):** D-096's link check
+  (`package::validate_views`, also used for signed packages and alias trees)
+  resolved every link from scratch over joined path strings: up to 8,192 steps
+  per link, each building a path of up to 4 KiB and looking it up, with no bound
+  over all links. A 20 MB archive inside every limit (4,091 entries: five chained
+  links of 4 KiB `a/../` targets and 4,070 links to the first, 16 directories of
+  240-byte names) ran for more than 56 minutes. The check now walks a tree of
+  entry numbers (parents by binary search, children in one sorted list) and
+  resolves each link once, reusing a link's result wherever another link reaches
+  it; it allocates nothing per link. Its work is linear in the size of the targets
+  (times a binary search). The rules and limits are unchanged (40 links and 8,192
+  steps per link, 128 levels, 4,096 bytes, links expanded before `..`), and so is
+  which packages, alias trees and archives are accepted, and which link is
+  reported as dangling: a new `spam-fuzz` family compares the check with the
+  previous code, kept as a test-only reference. No new limit or error.
+
+**Tar: agent's choices (alternatives; recommendation).**
+
+- T1 *Destination:* each archive is unpacked into its own new directory (a single name
+  below a caller's directory fd, created 0700, never an existing directory, never
+  followed); several archives are never merged into one tree. D-096's rule.
+  (Unpack into an existing build directory; merge archives.) Keep.
+- T2 *Top level:* the tree is unpacked exactly as stored; a single top-level
+  directory such as `xyz-1.2.3/` is not stripped. (Strip it.) Keep; the build
+  command decides where the build runs.
+- T3 *Compression:* the caller says `.tar` or `.tar.gz` (from the file name); the
+  content is never used to guess. A mismatch is refused (`Compression(Header)`, or a
+  tar error). (Detect by the gzip magic bytes.) Keep.
+- T4 *Names:* D-096's canonical relative UTF-8 paths (`valid_path`): refused are
+  absolute names, `..`, `.` (so a leading `./`, as `tar -C dir .` writes), empty
+  components, control characters, non-UTF-8 bytes, components over 255 bytes, paths
+  over 4,095 bytes or 128 components; no component is stripped or rewritten. One
+  trailing `/` is allowed on a directory only. Names are compared byte for byte (no
+  case folding, no Unicode normalisation). (Strip a leading `./` and ignore an entry
+  that is only `./`.) **Recommend allowing the `./` prefix**: archives made with
+  `tar -C dir .` are common and it adds no risk.
+- T5 *Parents:* every parent must be a directory entry of the archive (D-096's
+  explicit parents); a missing one, or a parent that is a file or symbolic link,
+  refuses the archive (`Parent`), so nothing is ever written through a link. Order
+  in the archive does not matter (entries are sorted before extraction). (Create
+  missing parents, e.g. 0755.) **Recommend creating missing parents with 0755**:
+  archives made from a list of files have no directory entries.
+- T6 *Duplicates:* the same path twice (also a file and a directory, or a directory
+  twice) refuses the archive (`Duplicate`, D-096). (Last one wins, as appending tools
+  intend.) Keep.
+- T7 *Types:* regular files (`0` and NUL), directories (`5`), symbolic links (`2`),
+  hard links (`1`) and the meta headers `x`, `g`, `L`, `K`. Everything else is
+  `EntryType`: devices and FIFOs (owners), and also contiguous files (`7`, which
+  POSIX allows reading as regular files) and every GNU or vendor type (sparse `S`,
+  multi-volume `M`, volume label `V`, incremental `D`, `N`, Solaris `A`, …).
+  (Read `7` as a regular file.) Keep.
+- T8 *Modes:* permission bits 0–0o777 are restored exactly (D-096), whatever the
+  umask; world-writable bits are kept (the tree is inside a 0700 root). Set-user-ID,
+  set-group-ID, sticky or file-type bits in the mode field refuse the archive
+  (`Mode`, D-096). A symbolic link's mode field is ignored (Linux keeps none; D-096
+  records 0o777). Owners (uid, gid, names) are never restored: files belong to the
+  caller. (Clear set-ID/sticky bits instead of refusing; normalise every mode to
+  0644/0755.) **Recommend clearing set-ID/sticky bits instead of refusing**: an
+  archive made inside a set-group-ID directory carries 02755 directories and is
+  harmless once the bit is gone.
+- T9 *Times:* every entry and the new root get the caller's time (whole seconds
+  since the epoch; the build command is expected to pass `SOURCE_DATE_EPOCH`) as
+  access and modification time when they are unpacked (reading a file later may
+  update its access time, as with any file); the archive's own times are ignored.
+  (The archive's times: also reproducible, since the archive is checksum-pinned, and
+  they keep generated files newer than their sources, which some `make` rules rely
+  on.) Keep, unless real recipes show the ordering matters.
+- T10 *Symbolic links:* D-096's rules: the target is relative, not empty, without
+  empty components; it is resolved as the kernel would (links expanded before `..`)
+  against the archive's own entries and may not leave the tree at any step (also
+  through other links); at most 40 hops. A target that does not exist is allowed
+  if its path stays inside (source trees contain links to files the build creates).
+  (Refuse dangling links.) Keep.
+- T11 *Hard links:* the target is an earlier regular file of the archive, named by
+  its archive path exactly (also through an earlier hard link); a later, missing,
+  directory, symbolic-link or outside target is `HardLink`. It is unpacked as an
+  independent copy with the target's bytes and mode, and the copy counts towards the
+  unpacked limit. (A real hard link: needs `linkat` in sloplibc.) Keep.
+- T12 *Headers:* the checksum is the unsigned byte sum (POSIX); a signed sum is
+  refused. Magic `ustar\0` + `00` (POSIX) or `ustar  \0` (GNU); a v7 header without
+  magic is `Magic`. The fields SPAM uses (mode, size, checksum) must be octal digits
+  followed only by NUL or space: leading spaces, signs and base-256 (GNU's encoding
+  for large numbers) are `Number`. Fields SPAM does not use (uid, gid, mtime, device
+  numbers, user and group names, GNU's fields in the prefix area) are not checked.
+  The ustar prefix is joined to the name with `/`; GNU headers have no prefix. A
+  directory or link entry with a non-zero size is `Size`. Keep.
+- T13 *pax records:* `LENGTH SP KEY=VALUE LF`, length decimal without leading zero,
+  at most 6 digits, exactly reaching the record's line feed; keys printable ASCII
+  without `=`; no bytes after the last record; at most 64 KiB per header. Honoured:
+  `path`, `linkpath`, `size` (a plain decimal; non-empty UTF-8 without NUL for the
+  names; an empty value, POSIX's "delete", is refused). Ignored: `atime`, `ctime`,
+  `mtime`, `uid`, `gid`, `uname`, `gname`, `comment`, `charset`, and extended
+  attributes `SCHILY.xattr.*`, `LIBARCHIVE.xattr.*` (never restored, D-096).
+  `hdrcharset` only with the UTF-8 value. Any other key refuses the archive
+  (`Pax(Key)`: `GNU.sparse.*`, ACLs, `SCHILY.dev`, …); a key twice in one header is
+  `Pax(Duplicate)`. (Ignore unknown keys, which POSIX permits.) Keep: an unknown key
+  may change what the entry means (sparse maps do).
+- T14 *Global headers (`g`):* accepted with ignored keys only (`git archive` writes a
+  `comment` with the commit id); `path`, `linkpath` or `size` in one is `Pax(Key)`.
+  Keep.
+- T15 *Meta headers:* at most one `x`, one `L` and one `K` before an entry, and they
+  must be followed by an entry (`Meta`); a pax `path` together with an `L` name, or a
+  `linkpath` with a `K` name, is `Meta`; so is a link name on a file or directory.
+  GNU long names: the name and exactly one NUL, at most 4,096 bytes (`LongName`,
+  `Limit`); the `L`/`K` header's own name field is ignored. Keep.
+- T16 *End:* two zero blocks are required; after them only zero bytes (tools pad to
+  10,240 bytes); the length is a whole number of 512-byte blocks; a single zero block
+  followed by a header is `Truncated`; other bytes after the end are `TrailingData`.
+  The gzip layer is SPAM's (concatenated members allowed, trailing bytes refused).
+  Keep.
+- T17 *Limits:* D-096's: at most 4,096 entries (after hard links), 256 MiB unpacked
+  (files, hard-link copies and link targets together), the path limits above; plus
+  320 MiB for the compressed input and for the tar stream (`MAX_ARCHIVE`), 16,384
+  header blocks, 64 KiB per pax header, 4,096 bytes per long name. Everything is
+  held in memory (input plus decompressed stream). (Larger limits for big sources:
+  GCC or LLVM have far more than 4,096 files.) **Recommend raising the entry limit for
+  source archives** (for example 65,536 entries and 1 GiB) when the first real recipe
+  needs it; memory then grows with it.
+
+**Patches: agent's choices (alternatives; recommendation).**
+
+- P1 *Format:* unified diffs as POSIX `diff -u`, GNU diffutils and git write them:
+  `--- OLD` / `+++ NEW` (a name ends at the first TAB; a timestamp after it is
+  ignored), hunks `@@ -l[,s] +l[,s] @@` (an omitted count is 1; text after the second
+  `@@` is ignored), lines ` `, `-`, `+`. Every byte must belong to a file section.
+- P2 *Text:* the patch is UTF-8 without NUL, ends with a line feed and has lines of
+  at most 64 KiB. A target file must be UTF-8 without NUL (`Binary`, `Encoding`).
+  Bytes are compared exactly: a carriage return is part of its line (no CR LF
+  conversion). (Accept any bytes except NUL in patches and targets.) **Recommend
+  accepting any bytes except NUL**: older sources contain Latin-1 files.
+- P3 *Text outside files:* refused (`Garbage`): an e-mail header or description
+  before the first file (`git format-patch`, Debian DEP-3 headers), text between
+  files and a trailer such as `-- ` + version. Named case (review, P3-3): the
+  output of `diff -r` / `diff -ruN` is refused too, because GNU diff writes a
+  command line such as `diff -ruN a/f b/f` before **every** file (`Garbage` at
+  line 1), and `Only in DIR: NAME` lines for files without `-N`. (Ignore text
+  before the first `diff --git` or `---` line; also accept the `diff …` line
+  before each file section when it names that section's two files; ignore or
+  keep refusing `Only in` lines.) **Recommend ignoring a leading description**:
+  most distributions' patches carry one; other text between files stays refused.
+  **Recommend also accepting `diff -r`'s per-file `diff …` line** (a common shape
+  of distribution patches; ignoring a leading description alone does not cover it,
+  as it also appears between files), **and keeping `Only in` lines refused**: they
+  mean the patch leaves out files that differ.
+- P4 *Empty context lines:* a hunk line that is empty (a context line whose leading
+  space was lost in e-mail) is `Hunk`. (Read it as an empty context line.) Keep.
+- P5 *Names:* quoted names (`"a/b c"`) and names ending in a space are `Header`;
+  after one component is stripped the rest must be a D-096 canonical path (`Path`;
+  an absolute name is refused, not made relative). Different old and new paths are a
+  rename (`Rename`); both `/dev/null` is `DevNull`. Keep.
+- P6 *Creation:* `--- /dev/null`, exactly one hunk `-0,0 +1,N`; nothing may exist at
+  the path (not even a symbolic link: `Exists`); its directory must exist
+  (`Missing`; directories are never created). Mode 0644, or git's `new file mode`
+  100644/100755. (Create missing directories, as `git apply` does.) **Recommend
+  creating missing directories with 0755**: patches that add a file in a new
+  directory exist.
+- P7 *Deletion:* `+++ /dev/null`; hunks may only remove lines, every line must match
+  and the whole file must be removed (`NotEmpty` otherwise). Directories left empty
+  stay. (Remove them.) Keep.
+- P8 *git headers:* a `diff --git a/P b/P` section must name the same path as its
+  `--- a/P` and `+++ b/P` lines (git's `a/`/`b/` prefixes). `index HASH..HASH[ MODE]`
+  (lowercase hex) is checked and ignored; `new file mode` and `deleted file mode`
+  must match a creation or deletion. `old mode`/`new mode`, `similarity index`,
+  `rename …`, `copy …`, `GIT binary patch`, `Binary files … differ` and modes other
+  than 100644/100755 (120000 symbolic link, 160000 submodule) are `Unsupported`. A
+  git section without `---`/`+++` lines (an empty file created or deleted, a mode-only
+  change) is `GitHeader`. (Accept creating and deleting empty files.) Keep.
+- P9 *Hunks:* in order, not overlapping, never two at one position; the new line
+  numbers must equal the old ones plus the earlier hunks' net change (owners' answer
+  52, also for the second line number); a hunk that changes nothing (`-l,0 +l,0`) is
+  `HunkHeader`; numbers have at most 9 digits and no leading zeros. A line after the
+  stated count belongs to the next section and is refused there. Keep.
+- P10 *No newline:* `\ No newline at end of file` exactly (git and GNU diff in the C
+  locale), once per line; after it no further line on that side of the file.
+  (Accept translated markers.) Keep.
+- P11 *Same file twice* in one patch is `Duplicate`. (Apply the sections in order.)
+  Keep.
+- P12 *Targets:* reached one component at a time without following symbolic links (a
+  linked or non-directory component is `NotDirectory`); the target must be a regular
+  file (`NotRegular`: symbolic links, FIFOs, devices; opened non-blocking) with one
+  link (`Linked`) and at most 64 MiB (`TooLarge`). A changed file keeps its
+  permission bits. Changed and created files, and each directory whose entries
+  changed, get the caller's time (as T9); untouched files keep theirs. Keep.
+- P13 *All or nothing:* parse, read and compute every file first (each result at
+  most 64 MiB, all results together at most 256 MiB, D-096's unpacked limit); any
+  refusal so far changes no file's content, permissions or modification time
+  (reading a target may update its access time). Then everything is staged: each
+  new content is written to a temporary file `.spam-patch-` + 32 random hex digits
+  beside its target (created 0600, then its mode and time, synced), and each file
+  to delete is moved aside to such a name in its directory (an empty file is
+  created exclusively and the target renamed over it, so nothing else is
+  replaced), which finds a directory that forbids the deletion before anything is
+  replaced (review, P3-1). A staging failure removes the temporary files and moves
+  the set-aside files back: file contents, permissions and modification times are
+  as before; the directories written in get a new modification time. Only then is
+  each new content renamed over its target and each set-aside file unlinked. This
+  last step can still leave part of the patch applied, in exactly these cases: an
+  I/O error (for example from the disk), or a target that this user may not
+  replace although its directory is writable: a file of another user in a sticky
+  directory, an immutable file, or a mount point. A tree unpacked by `tar`
+  contains none of them (T8 refuses sticky bits; owners and attributes are never
+  restored), so they arise only in a tree the caller made otherwise. The caller
+  discards the build directory on any error (D-096's boundary). (Also move every
+  changed target aside while staging, which closes the sticky and immutable cases
+  too; copy the whole tree first and swap it.) Keep.
+- P14 *Limits:* 4 MiB per patch, 64 KiB per line, 1,024 files and 65,536 hunks per
+  patch, 9-digit line numbers, 64 MiB per target, 256 MiB of results.
+
+**Errors.** `tar::Error`: `Limit`, `Compression(gzip::Error)`, `Truncated`, `Checksum`,
+`Magic`, `Number`, `EntryType`, `Pax(tar_pax::Error)` (`Limit`, `Length`, `Syntax`,
+`Duplicate`, `Key`, `Value`), `LongName`, `Meta`, `Path`, `Size`, `Mode`, `HardLink`,
+`Symlink`, `Duplicate`, `Parent`, `TrailingData`, `Destination` (bad leaf or time),
+`Io(errno)`. `patch::Error { kind, line }` with `kind` one of `Limit`, `Binary`,
+`Encoding`, `Unterminated`, `Empty`, `Garbage`, `Header`, `Path`, `Rename`, `DevNull`,
+`Unsupported`, `GitHeader`, `HunkHeader`, `Hunk`, `NoNewline`, `Order`, `Change`,
+`Duplicate`, `NoHunks` and the 1-based patch line. `patch_apply::Error`:
+`Patch(patch::Error)`, `File { path, problem }` with `problem` one of `Missing`,
+`Exists`, `NotDirectory`, `NotRegular`, `Linked`, `TooLarge`, `Binary`, `Encoding`,
+`Mismatch(hunk)`, `NotEmpty`, `Io(errno)`; `Limit`, `Time`, `Io(errno)`. How a
+command shows them is not decided here.
+
+**Testing.** Written from POSIX.1-2008 `pax` (ustar and pax formats), the GNU tar
+manual's format chapter, POSIX `diff`, the GNU diffutils manual and git's diff
+documentation; no implementation's source was read. Inputs come from independent
+writers: Python's `tarfile` (ustar, GNU, pax; gzip from Python's `gzip`) and
+`difflib.unified_diff`, plus a test-only tar writer and LCS diff writer in Rust.
+- `spam-unit` (also in QEMU): 216 new checks, every hand-made malformed archive, pax
+  header and patch with its defined error (and line); exact, offset, fuzz, no-newline,
+  creation and deletion cases in memory; since the review also a second marker after
+  a longer line, two hunks at one position and a correctly sized pax record with a
+  leading zero, each of which a surviving mutant accepted. 3,654 → 3,870 checks,
+  about +0.8 s of 34 s under emulation on the development Mac.
+- `spam-fuzz`: four new families of 12,000 inputs each: tar archives with
+  checksum-preserving header mutations (an accepted archive must also have every
+  parent as a directory entry and only links the reference below resolves inside
+  the tree), pax records, patches with apply-to-new-text checks, and `links`: random
+  trees with chains around 40 links, `./` walks around 8,192 steps, one link
+  followed up to 44 times in a row, cycles, escapes, missing and over-long
+  resolutions and malformed targets, where the link check must agree with the
+  previous implementation, kept as a test-only reference, on refusal and on the
+  first dangling link. Seed 0x5a3 accepts 4,521 archives, 6,484 pax headers, 6,071
+  patches and 5,442 trees; the whole program takes about 19 s.
+- `spam-archive-run` (new host suite, `make check`): 739 checks in 210 cases (743
+  where directory permissions are enforced). Validating the review's worst case at
+  every limit (4,096 entries, 16 directories of 240-byte names, five chained links
+  of 4 KiB `a/../` targets and 4,075 links to the first, or to a short target) must
+  finish within 60 s; it took 7.1 s here under emulation and did not finish in 60 s
+  before the fix (the review's series 100/200/400/800 links: 4.4/12.2/49.0/241 s
+  before, 0.04/0.06/0.08/0.21 s after; the full archive more than 56 minutes before,
+  6.9 s after; the control with links to a short target 26.9 s before, 6.9 s after).
+  Most of the remaining 7 s is spent in sloplibc's allocator, which walks every heap
+  block on each allocation and free: parsing 4,000 entries costs about 4 times as
+  much as 2,000 whatever the entries are (reported separately, not changed here).
+  Archives
+  from `tarfile` in GNU, pax (also with a global header) and ustar formats, plain and
+  gzip: trees equal the archive (types, bits, bytes, link targets) with the fixed time
+  everywhere and a 0700 root, under umask 000 and 077; 600 files; 60 levels; hostile
+  archives each give their error and create nothing (absolute, `..`, `./`, link
+  escapes direct and through chains, writing through a link, hard links out of the
+  tree, devices, FIFO, contiguous, set-ID and sticky bits, duplicates, missing
+  parent, non-UTF-8 name, a sparse pax key, 4,097 entries, 257 MiB through hard
+  links, an entry claiming 8 GiB, trailing data, truncation, mislabelled
+  compression, bad checksum, an existing or linked destination). 150 random
+  multi-file `difflib` patches (modify, create, delete, 0–4 context lines) apply
+  exactly; modes and times as stated; refused patches (mismatch in a later file,
+  offset, fuzz, symbolic-link target, linked directory, hard-linked file, FIFO,
+  binary and Latin-1 targets, missing, existing, missing directory, partial
+  deletion, `..`, absolute, rename, mode change, NUL) leave every entry's kind,
+  permission bits, bytes or link target and modification time as they were, with no
+  temporary file (access times are not compared: reading a target may update its
+  access time); a staging failure (file-size limit, and where permissions are
+  enforced an unwritable directory, for a changed file and for a deleted one)
+  removes what it staged and moves set-aside files back.
+- Isolated mutants (scratch edits, reverted, not committed): staged temporary files
+  not removed on a staging failure (caught by `spam-archive`); new line numbers not
+  checked (2 unit checks fail); context lines not compared (4 or more unit checks
+  fail); unknown pax keys ignored (unit checks fail); archive times not set (caught
+  by `spam-archive`). A hard link allowed to name any earlier entry survived and is
+  equivalent: the later conversion refuses a link whose target is not a file.
+- Mutants of the review fixes (same method): in the link check, a 41st link
+  allowed, nested steps not counted, a file reached through a link used as a
+  directory, a dangling link not inherited from the link it reaches, missing
+  components left out of the byte or the level count, and `..` at the root
+  allowed: each fails `spam-fuzz`. The review's surviving mutants (a second
+  no-newline marker, two hunks at one position, a pax length with a leading zero)
+  now each fail one `spam-unit` check, and skipping the link check in the tar
+  reader now fails `spam-fuzz` (an entry below a missing parent).
+
+## D-133 — Recipes, `spam build` and `spam package` (Stage 8 #11 part 3)
+
+- **Date:** 2026-12-12 · **Status:** implemented on `stage8-11c-build` (stacked on
+  `stage8-11b-archives`). The owners' answers below are decided; every item marked
+  **agent's choice** is the implementing agent's most conservative reading,
+  **awaiting the owners**. **Unfinished:** build dependencies resolved from
+  repositories (61.a) and `spam install --build NAME` (signed repository recipes)
+  need repositories (#9, #10) and are not implemented: a recipe that declares build
+  dependencies is refused with a message saying so, and the cache key has a fixed,
+  empty build-dependency field where their archive digests will go. The minimal
+  seccomp filter the owners asked for in D-112 ("added in a later part") is not
+  implemented either.
+- **Problem:** turn a recipe directory (specification §7) into a signed `.slpkg`
+  by running its untrusted build script in the sandbox of D-112 over sources and
+  patches handled by D-129, and sign a prepared tree without a script (`spam
+  package`), with a build cache and local installation (§8).
+- **Owners' answers.** 2026-12-06 (D-112 and the agreed assumptions): the script
+  sees the base `/bin` read-only plus declared build dependencies; without
+  unprivileged user namespaces the build fails with a clear error and there is no
+  `--no-sandbox`; `spam build` as root is refused; `--sign-key FILE` is needed for
+  build and package and install needs the matching public key; repositories can
+  carry signed recipes (`install --build NAME`); recipes declare a target and only
+  x86_64 is tested; sources need a SHA-256 and are fetched before the sandbox, with
+  no network inside; fixed timestamps and environment, default time limit 1 hour;
+  each build uses a fresh private area and only declared outputs are copied out;
+  the base system's slopsh runs the script; `https://` is refused until TLS exists.
+  2026-12-07, questions 55–66, relayed by the project member who forwards the
+  owners' decisions:
+  - 55.b: patches are applied in the order `package.toml` lists them.
+  - 56.a: the script installs into `$DESTDIR`; everything in it becomes the package.
+  - 57.a: checksums live only in `package.toml`.
+  - 58.a: several sources, as a list, each with a URL and a SHA-256.
+  - 59.a: files in `sources/` are allowed; a SHA-256 is still required.
+  - 60.a: named options with defaults; `--option NAME=VALUE`; the script sees
+    `SPAM_OPT_NAME`.
+  - 61.a: build dependencies are resolved from repositories into the store and shown
+    read-only (unfinished, see Status).
+  - 62.a: a build cache keyed on recipe, sources, build dependencies and target;
+    `--no-cache` forces a rebuild.
+  - 63.a: the output is `NAME-VERSION-ARCH.slpkg` in the current directory;
+    `--output DIR` changes it.
+  - 64.a: `spam package ./xyz` packs a prepared tree into a signed `.slpkg` without
+    running any script.
+  - 65.a: `--install` installs into the current profile, recorded as built locally.
+  - 66.a: the target is passed as `SPAM_TARGET`; SPAM does nothing else with it.
+- **Where each answer is in the code.** `recipe.rs` parses and checks
+  `package.toml` (58.a, 59.a, 57.a, 60.a, https refused) and computes the cache key
+  (62.a) and the built metadata (65.a); `build.rs` runs the steps listed in
+  README.md (sources before the sandbox, 55.b order, `SPAM_TARGET`, `SPAM_OPT_*`,
+  `SOURCE_DATE_EPOCH`, 3,600 s default, `/bin/slopsh`, base `/bin` read-only, root
+  refused, sandbox errors reported and never bypassed, 56.a `$DESTDIR`, 63.a output,
+  64.a `package_tree`); `build_tree.rs` collects `$DESTDIR` (and `payload/`) and
+  removes the build area; `cli.rs` adds the commands and flags (65.a `--install`
+  through the existing local install with the build's public key).
+- **Shared changes:** the Rust FFI declares C sloplibc's existing `chmod` and
+  `umask` (no C change); `package::metadata` is public; `fs::read_secret` and
+  `fs::wipe` read a secret file under the trusted-path rule and clear buffers;
+  `cli::run_with` takes the sandbox runner so the host suite can pass a stand-in.
+
+**Agent's choices (alternatives; recommendation).** Each is also a question in the
+PR description.
+
+- B1 *Recipe shape:* the specification's example: `[package]`, `[dependencies]`,
+  `[source]` or `[[source]]` (keys `url` or `file`, `sha256`, `patches`), `[build]
+  script`, and `[options]` NAME = "default". Patches are listed per source and
+  applied to that source's tree. Unknown tables and keys are refused. (Patches as a
+  top-level list applied to the first source; a `[[patch]]` table with a `source`
+  key.) Keep.
+- B2 *Target:* the single `architecture` entry is the target; two or more entries,
+  or none, are refused. (A `[build] target` key; a `--target` flag that must be
+  listed.) Keep until cross-compilation is designed.
+- B3 *Options:* names `[A-Z][A-Z0-9_]*`, at most 64 bytes; values printable ASCII,
+  at most 256 bytes; at most 64; every value is a string; undeclared or repeated
+  `--option` names are refused. (Lower-case names mapped to upper case; typed
+  values.) Keep.
+- B4 *Sources:* `.tar` and `.tar.gz` only (D-129), named by the file name (for a URL,
+  its last path segment); each must hold exactly one top-level directory, which
+  becomes `/build/src/NAME`; two sources with the same top-level name are refused;
+  at most 16 sources; the same URL, file or checksum twice is refused. (Unpack each
+  source as stored into `src/N/`; allow archives without a top directory.) Keep.
+- B5 *Patches:* files in `patches/`, at most 64 in all, each at most 4 MiB, no
+  checksum of their own (they are part of the recipe, like the script); the same
+  patch name twice is refused. Keep.
+- B6 *Build area:* `/build` is the working directory and holds `src/`, `destdir/`,
+  `home/` and `tmp/`; the script alone is in `/recipe`, read-only; `sources/`,
+  `patches/` and `package.toml` are not visible inside. (Show the whole recipe
+  directory read-only.) Keep: the script needs nothing else, and less is shown.
+- B7 *Environment and time:* exactly `DESTDIR`, `HOME`, `LANG=C`, `PATH=/bin`,
+  `SOURCE_DATE_EPOCH=0`, `SPAM_OPT_*`, `SPAM_TARGET`, `TMPDIR`, `TZ=UTC`; umask 022;
+  every unpacked and patched file gets time 0. (`SOURCE_DATE_EPOCH` from a recipe
+  key; the archives' own times, D-129 T9.) Keep.
+- B8 *Log:* the script's output goes to a private log file that is shown on
+  standard error after the run, with every byte other than printable ASCII, tab and
+  newline written as `\xNN`; it is not kept. (Live output; keep the log next to the
+  package.) **Recommend live output** once the sandbox can stream to a pipe the
+  caller drains while waiting; the escaping stays.
+- B9 *Cache:* `STATE/build-cache/<key>.slpkg`; the key also covers the signing public
+  key (a package is cached per key); the base `/bin` is not in the key (a changed
+  base system reuses old packages until `--no-cache`); `--no-cache` neither reads
+  nor writes, so it also leaves a bad entry in place; nothing removes entries (#12).
+  (Key over the base `/bin` too; rebuild over a bad entry; let `--no-cache` replace
+  a bad entry.) **Recommend adding the base `/bin`'s digest to the key** when
+  repositories pin base packages.
+  - *What a hit checks, exactly:* the entry is a single-link regular file of at most
+    128 MiB (a symbolic link, a hard link or a directory there is an error); its
+    signature verifies with this build's signing key; and its metadata equals this
+    recipe's `package.toml` plus `[local-build]` (target and options). An entry
+    that fails one of these is an error that names `STATE/build-cache/<key>.slpkg`
+    and the reason, and is not removed (agent's choice: the conservative one; today
+    every normal build of that recipe then fails until the user removes the file).
+  - *What a hit does not check (known limit):* the script and the patch bytes are
+    in the key but not in the metadata. A package built from the same `package.toml`
+    and options with another script or other patches, placed under this build's
+    key, is accepted, copied to the output and installed with `--install`. The
+    independent review showed this by renaming one recipe's entry to another's key;
+    the host suite pins it as a known limit, so a change is deliberate. Placing such
+    a file needs write access to the user's own private state directory (mode 0700),
+    which the build script does not have: it takes another program running as the
+    user, or a cache copied from somewhere else. The earlier wording here ("an entry
+    that is not this recipe's package is an error") claimed more than this.
+  - *SPAM's own version is not in the key (known limit):* the only version marker is
+    the fixed text `spam build cache 1` at the start of the key. A later SPAM that
+    unpacks, patches or runs builds differently reuses entries an older SPAM made;
+    one that changes the `[local-build]` format turns every old entry into an error
+    instead of a rebuild, unless that text is changed with it.
+- B10 *Build directories:* `STATE/build/build-RANDOM`, 0700, removed after every
+  run, success or failure (read-only, unreadable and deep trees the script left
+  included); a `spam` killed during a build leaves it behind, and `spam check`
+  ignores it. A `spam` killed between writing and renaming the cache entry or the
+  output also leaves a temporary file `.spam-build-<random>` in `STATE/build-cache/`
+  or in the output directory; it is never read or used, and nothing removes it.
+  (Remove leftovers at the next build; a `spam clean` in #12.) Keep for now; #12's
+  `clean` should remove both kinds, and who removes temporary files in the user's
+  output directory is part of the same open choice.
+- B11 *Output files:* created 0600 through a temporary file and a rename; an
+  existing `NAME-VERSION-ARCH.slpkg` is refused before anything runs. (0644;
+  `--force`.) Keep. *Limit:* the name is checked to be free again just before the
+  rename, but the rename itself replaces a file that appears in between (another
+  program of the same user, or a shared directory without the sticky bit). This is
+  suspected from the code, not reproduced. A rename that refuses an existing name
+  needs `renameat2` with `RENAME_NOREPLACE`, or `linkat` and `unlinkat`. SPAM's Rust
+  FFI has neither: C sloplibc has only a path-based `link`, and SPAM's store and
+  profile code rename only to names that may be replaced. A new sloplibc system-call
+  wrapper is not added in this part. So "never replaced" holds only when nothing
+  races the build for the same name.
+- B12 *Built locally:* recorded in the package's own metadata as a `[local-build]`
+  table (target, options), so the signature covers it; recipes and `spam package`
+  input may not contain that table; `spam info` does not show it yet. (A field in
+  the package database; showing it in `info`, which would then have to read the
+  archive.) **Recommend showing it in `info`.**
+- B13 *`spam package`:* `DIR/package.toml` (used unchanged, no `[local-build]`) and
+  `DIR/payload/` (the tree, with the `$DESTDIR` rules); refused as root and with
+  `--root`, `--profile`, `--user` and `--system`; no cache. (Use the recipe
+  directory's `$DESTDIR` from an earlier build; allow root, since nothing runs.)
+  Keep. *Group 0:* `spam package` refuses user ID 0 only; a user whose group or a
+  supplementary group is 0 may run it, since it runs nothing (agent's choice;
+  alternative: refuse group 0 as `spam build` does). `spam build` refuses group 0
+  first, before anything is read (D-112: "group 0 is refused").
+- B14 *`$DESTDIR` rules:* besides D-096: refused are an empty tree, entries not owned
+  by the user, hard links, set-user-ID, set-group-ID and sticky bits, devices, FIFOs,
+  sockets and unreadable entries. (Drop set-ID bits and copy hard links instead of
+  refusing.) Keep: a package with set-ID files needs an owners' decision anyway.
+- B15 *Signing key file:* 32 raw bytes or 64 lowercase hex digits (and an optional
+  newline), a single-link regular file of the user's with no group or other access,
+  in a directory that passes the trusted-path rule; read before the build (public
+  half only) and again to sign, which fails if it changed. (Keep the seed in memory
+  during the build.) Keep: the seed is never in memory while the script runs.
+- B16 *Flags:* `--time-limit SECONDS` (1–604,800) names the limit; `--profile` with
+  `build` requires `--install`. Keep.
+- B17 *Limits:* `package.toml` 64 KiB, script 1 MiB, 16 sources, 64 patches,
+  64 options; downloads at most 4 at once, 320 MiB each. Keep. There is no limit on
+  all sources together: every source is held in memory at once while sources are
+  unpacked. The review measured SPAM's peak memory at 111 MiB for one 40 MiB source
+  and 257 MiB for four; at the limits (16 × 320 MiB) that is an estimated 5–6 GiB of
+  memory, plus up to 5 GiB of downloads on disk. The 64 KiB bound on `package.toml`
+  also bounds parsing time: the TOML parser on `main` grows quadratically for some
+  shapes (about 4 s at 64 KiB under emulation; reported to the owners separately).
+- B18 *Downloads and the time limit:* `--time-limit` covers the script only. Each
+  download attempt may take up to an hour (the HTTP client's default total), four at
+  a time, so a recipe with 16 slow sources can spend about 4 hours before the
+  script's own limit starts; unpacking and patching are not limited in time either.
+  (Count downloads and unpacking against `--time-limit`; a separate total time for
+  downloads.) Keep until the owners answer.
+
+**Security.** Recipes, sources, patches and everything the script writes are hostile
+input. Before the package is signed, SPAM writes nothing but its state directory,
+the empty `build/` and `build-cache/` directories in it and the private build
+directory (the cache entry and the output are written only after signing, each
+through a temporary file and a rename). The signing key is read by SPAM outside the sandbox and
+is never visible inside it (QEMU checks that the script cannot read it, and both
+suites that no log or output contains it). The script's output is shown escaped,
+and so is every name from the build tree, `payload/`, an archive, a patch or a
+recipe (a key of `package.toml`) that a message shows: each byte that is not
+printable ASCII becomes `\xNN` (`build_text::shown`; the log keeps tabs and line
+feeds, a name does not).
+Every size SPAM itself reads is bounded (above, and D-096/D-129). What the script
+does is not: its disk use in the build area and the length of its build log have no
+limit (the owners' "no other default limits", D-112), so a script can fill the disk,
+and its whole log is copied to standard error. `http://` sources are fetched by
+SPAM as the user, outside the sandbox: a hostile recipe can make SPAM send requests
+to `127.0.0.1` or other private addresses, directly or through a redirect, and
+learn from success or failure whether such a URL serves bytes with a given SHA-256
+(open question 3 below).
+
+**Testing.** `spam-unit` `recipe` cases (every refusal of `Recipe::parse`, the limits
+at and over each bound, options, metadata, the cache key's inputs); `spam-fuzz`
+families `recipe`, `option` and `file name` (invariants against independent
+oracles); `make spam-build-run` on the host with `spam-build-fixture`, the real
+command with a stand-in for the sandbox that never executes a script (it follows a
+`fake-install` file of the unpacked source and reports what it saw): usage errors,
+every refusal with its message and with nothing written, `http://` sources from a
+loopback server, patch order, the fixed environment, byte-identical builds, the
+cache and every input of its key, hostile `$DESTDIR` contents planted while the
+build is held, removal of hostile build trees, `--install`, `spam package`, and an
+injected error and a kill at every checkpoint (no partial package or cache entry;
+`spam check` passes); `make run-test-spam-build` in QEMU with the real sandbox: a
+build as uid 1000 with a patch and an option, what the script could not reach
+(recipe, `/bin`, `/`, the key, the network, uid 0; for the network the suite first
+brings the host's loopback up and checks that there a connection to its closed
+port 9 gets ECONNREFUSED, so ENETUNREACH inside shows the sandbox's own network
+namespace, as in the D-112 suite), byte-identical rebuilds, the
+cache, `--install`, a set-user-ID output, a time limit, root and a system without
+user namespaces refused, and no build directory left. Added after the review: a cache
+entry signed with the right key whose metadata differs (it kills mutant M9, which
+deleted the metadata comparison); damaged, symbolic-link, hard-link and directory
+entries, each with its exact message and code, nothing removed, and `--no-cache`
+building past them; the swapped entry pinned as a known limit; the key file changed
+while the build is held (kills mutant M12); plain messages for refused archives, gzip
+data, patches, a symbolically linked key and an unreadable recipe directory or
+file; and, as root, a user with group 0 or a
+supplementary group 0 refused before anything is read or written.
+
+**Independent review (2026-12-12).** A read-only review by another agent found no
+P1, one P2 and eleven P3 points; the sandbox boundary, the key handling, source
+checking and the copy out of `$DESTDIR` held under every probe. P2: the docs claimed a
+cache hit detects "not this recipe's package", but the script and patches are not
+checked, and the metadata check had no test. Fixed in this part: the docs (B9), a
+test for the metadata check, a test pinning the swapped-entry limit, a test for the
+key changed during the build, messages that name the cache entry and the reason, plain
+messages instead of Rust debug text, and group 0 refused first. Documented: SPAM's
+version not in the key (B9), the check-then-rename window (B11), memory (B17), the
+time limit (B18), temporary files (B10), sizes the script controls (Security), and
+`spam package` with group 0 (B13).
+
+**Maintainer review of PR #171 (2026-12-12).** Three points, each fixed with its test
+first. P2: a name in `$DESTDIR` or `payload/` with a terminal escape sequence reached
+standard error unchanged in the refusal message; such names (and the recipe keys,
+archive top directories, patch paths and build dependencies a message shows) are now
+escaped as above, and the host suite checks that standard error holds no ESC or BEL
+byte for `$DESTDIR`, `payload/`, a top-level table key and an option name. P3: a
+`package.toml` that passes `Recipe::parse` but whose metadata with the
+`[local-build]` table goes over D-096's 65,536 bytes was found only after the
+script ran and was reported as "the package would exceed 128 MiB"; it is now
+refused while the inputs are read, after the options are resolved, with the real
+reason (exactly 65,536 bytes still builds). P3: the QEMU network probe connected to
+10.0.2.2 in an image without a network, which fails outside the sandbox too; it now
+connects to the host's loopback, brought up first (above). Agent's choices, awaiting
+the owners: a name in a message escapes every non-ASCII byte too (a UTF-8 name such
+as `café` shows as `caf\xc3\xa9`), tabs and line feeds included, which is stricter
+than the log; the size refusal reads "package.toml and the [local-build] table spam
+build adds come to N bytes; package metadata is at most 65,536 bytes (D-096)"; the
+probe's address and port (127.0.0.1:9).
+
+**Merged with main's HTTPS work (2026-12-12, branch `stage8-11-build`).** The owners'
+answer "`https://` is refused until TLS exists" no longer settles the question:
+main now has TLS (D-119) and `https://` repositories with `repo add --ca FILE`
+(D-120), but `spam build` has no option that names CA certificates, and SPAM ships
+none (D-094), so an `https://` source could not be verified. Agent's choice,
+awaiting the owners: `https://` sources stay refused, and the message now gives
+that reason ("https:// sources are refused: spam build has no option yet to name the
+CA certificates that verify them (SPAM ships none, D-094); use http:// …") instead of
+a TLS client that does not exist yet; the test changed first. Owners' question: should
+`spam build` accept `https://` sources, and from where do it take the CA certificates
+((a) a `--ca FILE` option on `spam build`; (b) a `ca` file named in `package.toml`'s
+source; (c) keep them refused; the SHA-256 already decides what is trusted)? The
+download code is ready for either: `download::Options.anchors` is `None` today.
+
+**Open questions for the owners (this part).**
+
+1. *Should a cache hit be checked against every input?* Today a reused package is
+   checked against the recipe's `package.toml` and options, but not against its
+   script or patches (B9). Choices:
+   (a) SPAM writes the cache key into the signed `[local-build]` table of every
+   locally built package, and a hit must carry this build's key. Every input is
+   then checked, and the signature protects it. Cost: one more line in the signed
+   metadata of locally built packages, which installed packages then show too; old
+   cache entries no longer match and are rebuilt (if the key's version text changes
+   with it) or become errors.
+   (b) A separate small file next to each cache entry that lists what it was built
+   from. Nothing signed changes, but the file is not signed, so it protects against
+   accidents, not against someone who can write the cache.
+   (c) Rebuild whenever in doubt: an entry that fails a check is rebuilt and
+   replaced instead of being an error. This changes what happens with a damaged
+   entry, but without (a) or (b) it still cannot see a swapped script or patch.
+   (d) Leave it as it is, documented.
+   **Recommendation: (a)**, since it is the only one that makes the docs' original
+   promise true. It changes the contents of signed metadata, which is why it waits
+   for you. Related: should a damaged entry stay an error (today) or be rebuilt,
+   and should `--no-cache` replace it?
+2. *Should SPAM's version be part of the cache key?* Today a newer SPAM reuses
+   packages an older one built (B9). Choices: a build-format number in the key that
+   is raised whenever building changes; SPAM's full version (every release then
+   rebuilds everything); leave it. **Recommendation: the build-format number.**
+3. *Should `http://` sources to private addresses be refused?* SPAM fetches sources
+   as the user, outside the sandbox, so a hostile recipe can make it contact
+   `127.0.0.1` or machines on the local network, directly or by a redirect.
+   Choices: refuse loopback, link-local and private addresses (also after a
+   redirect); refuse them unless a flag allows it; leave it. Refusing them would
+   stop local mirrors (and the host test suite's local server) unless a flag allows
+   them.
+4. *Should `--time-limit` also cover downloads and unpacking?* Today it covers the
+   script only (B18).
+5. *Should there be a total memory and disk budget per build for sources?* Today
+   only each source is limited (B17).
+6. *Group 0:* `spam build` now refuses it before anything is downloaded (D-112
+   already says group 0 is refused). Should `spam package`, which runs nothing,
+   refuse it too (B13)?
+
 ## D-114 — SPAM repository commands and install by name from signed local repositories
 
 - **Date:** 2026-12-07. **Status:** the owner answered the questions of Stage 8 #9
@@ -2353,6 +3353,278 @@ decision file; the rules and the index of all decisions are in
   (decision 19) is D-132.
 - **Evidence:** STATUS.md (Stage 8 #10 part 2) and TESTING.md list the suites, their
   numbers and the mutants.
+
+## D-139 — Build dependencies from repositories (Stage 8 #11 part 4)
+
+- **Date:** 2026-12-12 · **Status:** implemented on `stage8-11d-build-deps` (stacked on
+  `stage8-11c-build`, with `stage8-10b-http-repos` merged in). The owners' answers
+  below are decided; every item marked **agent's choice** is the implementing
+  agent's most conservative reading, **awaiting the owners**. **Unfinished:** `spam
+  install --build NAME` and `spam install NAME --build` / `--binary` are not built:
+  how a repository carries a recipe is the owners' question at the end of this
+  entry. The sandbox's seccomp filter (D-112) stays unfinished.
+- **Problem:** D-133 refused every recipe that declares build dependencies and left an
+  empty build-dependency field in the cache key, because resolving them needs
+  repositories (#9, #10). With repositories in place, a recipe's `[dependencies]
+  build` entries must reach the build script.
+- **Owners' answers** (2026-12-07, questions 61 and 62, relayed by the project member
+  who forwards the owners' decisions):
+  - 61.a: "How declared build dependencies reach the build: (a) Resolved from
+    repositories into the store and shown read-only inside the sandbox; they are not
+    installed into any profile."
+  - 62.a: the build cache reuses a package "when recipe, sources, build dependencies
+    and target are unchanged".
+  - The trust path is the one of `spam install NAME` (D-091, D-114, D-118): first
+    repository wins, signed metadata, archive hash, architecture, no bypass of
+    removed or unavailable repositories (from the task brief of this part).
+- **What a build does now** (`spam/src/build_deps.rs`, `build.rs`): after the recipe,
+  options, script, patches, key and local sources are checked, it takes the scope
+  lock and resolves the build dependencies from signed metadata alone; their
+  archives' signed digests go into the cache key; on a cache hit the package is
+  copied and nothing is fetched. On a miss each archive is fetched (package cache,
+  local repository or HTTP, the HTTP ones in one run of the download library),
+  checked against its signed entry and the install permission rules, kept in the
+  package cache and unpacked into `STATE/store/SHA-256/` by the same staging code as
+  an install (`store::stage_object`; an existing object is audited instead). The lock
+  is released, the build area is prepared, and the sandbox binds each package's
+  `root/` read-only at `/deps/NAME` next to `/bin` and `/recipe`. No profile,
+  database or generation is written.
+- **Shared changes:** `store::stage_object` and `store::audit_object` are the bodies of
+  `Store::stage` and `Store::audit_record`, taking the scope's `store/` directory
+  instead of a profile (no behaviour change for installs); `repo_install::discover`
+  and the new `discover_build` share one loop (`follow`), the second without a root
+  name to look up, without installed packages and never looking up the recipe's own
+  name; `repo_install::Found` also reports names listed only as pre-releases; `install::installable` is visible
+  to the crate; `recipe::CacheInput` has `build_dependencies`; `build::Job` has
+  `dependencies` and `build::Request` has `progress`.
+
+**Agent's choices (alternatives; recommendation).** Each is also a question in the
+PR description.
+
+- C1 *Syntax and versions:* an entry is `NAME` or `NAME@CONSTRAINT`, the syntax of
+  runtime dependencies (`package.toml` parsing already refuses anything else); the
+  resolver picks the newest version that satisfies every requirement, with the rule
+  for runtime dependencies, not the one of `spam install NAME`: a plain `NAME` never
+  takes a pre-release, also when a repository lists only pre-releases (`install NAME`
+  then installs the newest pre-release). The refusal says so ("only pre-releases of
+  NAME are listed (...): like a runtime dependency, a build dependency takes a
+  pre-release only when its constraint allows one, for example NAME@>=VERSION").
+  (Names only; exact versions only; let a plain `NAME` take a pre-release when
+  nothing else is listed, as `install NAME` does.) Keep: a build should not pick up a
+  pre-release unless the recipe says so.
+- C2 *A dependency's runtime dependencies are pulled in*, with the same discovery,
+  resolver and claimed-name rule as `install NAME`; optional dependencies are not.
+  All of them are shown and all are in the cache key. (Show only the declared
+  packages, so a recipe lists every library itself; include optional ones.) Keep: a
+  compiler without its libraries cannot run.
+- C3 *A dependency already installed in a profile:* never counts. Build dependencies
+  are always resolved from the repositories, and no profile is read or changed;
+  when the same archive is installed, the build shares its store object (audited).
+  (Prefer a matching installed version, as `install NAME` does for requirements.)
+  Keep: the build then depends only on repository content, which the cache key
+  records.
+- C4 *What the script sees, and where:* each package's tree as packaged, read-only,
+  `nosuid` and `nodev`, at `/deps/NAME` (`/deps/cc/bin/cc`); `PATH` stays `/bin` and
+  there is no new environment variable; one version per name (two required versions
+  are refused); at most 62 packages (the sandbox's 64 inputs less `/bin` and
+  `/recipe`). (One merged tree at `/deps` like a profile's tree, which needs
+  collision rules; `PATH=/bin:/deps/A/bin:...` in name order; a `SPAM_DEPS`
+  variable.) **Recommend deciding on `PATH`** before real recipes exist: appending
+  each `/deps/NAME/bin` in name order is what most build scripts will want.
+- C5 *Where the unprofiled store objects live and who removes them:* in the scope's
+  shared store `STATE/store/SHA-256/` (content-addressed, so an install of the same
+  archive reuses and audits it), and the fetched archives in the package cache
+  `STATE/cache/` (D-114 decision 7). Nothing removes them now. Store objects that no
+  profile references already existed (`remove` keeps them, D-093/D-097: cleanup is
+  #12), and no command walks `STATE/store/`, so `verify`, `autoremove`, `check` and
+  `install` meet them only through an install of the same archive. *Known limit,
+  made more common by this part:* a damaged store object that no profile uses is not
+  reported by `spam check` (it passes) and nothing repairs it; every build without a
+  cache hit that shows it, and every install of that archive, then fails. The build
+  says which object and package it is and what to do ("If spam check passes, no
+  profile uses it: remove that directory and build again ... If spam check reports
+  it, a profile uses it too, and removing it would damage that profile"); an install
+  still gives the older message "modified, missing or unmanaged files: PATH;
+  mutation refused". This predates this part (objects left by `spam remove`) and is
+  open question 3. (A separate
+  `STATE/build-deps/` area emptied after every build; a record of which build uses
+  which object.) **Recommend for #12:** a store cleanup removes objects no
+  generation references only under the scope lock and must not remove those of a
+  running build, which holds no lock while its script runs (C6), e.g. by keeping a
+  record in the build's private directory.
+- C6 *Locking:* the scope lock is taken before the repositories are read and held
+  through resolution, the cache lookup, downloads and unpacking (as `install NAME`
+  holds it from planning to commit), then released before the build area is created;
+  no lock is held while the script runs. Meanwhile another command gets "another spam
+  process holds the state lock". (Hold it for the whole build, which blocks every
+  command for up to the time limit; a shared lock.) Keep.
+- C7 *An unavailable repository:* exactly as `install NAME`: one that is unavailable and
+  may list a name stops the build, even when the build cache holds a package for
+  the recipe (the key cannot be computed without resolving); there is no offline
+  mode. A removed repository is not consulted (its retained trust state only
+  protects a later `repo add`). (Fall back to the newest cache entry for the recipe.)
+  Keep.
+- C8 *`--no-cache`:* bypasses only the build cache. Dependency archives still come from
+  the package cache when it holds a copy that passes the signed entry's check, and an
+  existing store object is audited and reused. (Also bypass the package cache.)
+  Keep: both are checked against signed metadata.
+- C9 *System and user scope:* dependencies come from the scope the build runs in. As
+  `spam build` refuses root and `--system` requires root, that is always the user
+  scope (or `--root DIR`); a user's build never uses the system scope's repositories
+  (D-114 decision 4). (Let a user's build read the system scope's repositories.)
+  Keep.
+- C10 *The package being built:* a build never shows a package with the name it
+  builds. That name is never looked up in the repositories, also when a dependency
+  needs it (`install NAME` looks up its root's name; a build has no root there), so
+  a later unavailable repository whose names are unknown does not stop a build
+  because of it. A recipe naming itself is refused (with or without a version); a
+  dependency that needs it, with or without a version requirement, is refused by the
+  resolver (only the package being built carries the name, so the requirement either
+  closes a cycle or finds no compatible version), and the message names every
+  dependency that needs it ("...; X@V requires NAME, the package this recipe builds,
+  which a build never shows"). Since the maintainer's review an entry that needs the
+  name is no candidate at all, and the name is claimed (`discover_build` adds it), so
+  another package's `provides` can no longer stand in for the package being built:
+  before, the root met the requirement in the search and the cycle check then routed
+  it through the provider, and the build went ahead. Until the independent review this held only when no
+  repository listed the name: a repository that did could put its own copy of the
+  package being built at `/deps/NAME` through a dependency. (Allow it on purpose,
+  for example an older compiler to bootstrap a newer one, also when declared
+  directly.) Keep until the owners answer open question 1.
+- C11 *Cache key:* the archive SHA-256 of every shown package (declared and pulled in),
+  sorted and concatenated, 32 bytes each, in the field D-133 reserved; computed from
+  the signed metadata before anything is fetched; a recipe without dependencies keeps
+  its D-133 key, so existing cache entries stay valid. (Names and versions instead
+  of digests.) Keep: a digest covers the whole signed archive.
+- C12 *Limits:* the dependency archives of one build together at most 128 MiB (one
+  install's bound); at most 62 packages; the resolver's 512 candidates.
+- C13 *Output:* `--json` lists `build_dependencies` (`name`, `version`, `repository`,
+  `sha256`), also for a cached build; the text answer adds `build dependency:
+  NAME@VERSION from repository REPO at /deps/NAME`.
+- C14 *Checkpoints:* no new labels; a build with dependencies passes install's
+  `download-started`, `download-finished`, `cache-written`, `locked`,
+  `store-created`, `store-extracted`, `archive-written` and `store-published`, then
+  the build's own (D-133).
+
+**Security.** A repository is hostile, as always; a dependency's content is hostile
+to the host: SPAM verifies the archive against its signed entry and its publisher
+signature, checks the install permission rules, unpacks it without following links
+(D-096; the package format already refuses a link that climbs above the package
+root) and never executes, reads or follows anything in it outside the sandbox, which
+binds the tree read-only, `nosuid` and `nodev`. A modified store object refuses the
+build instead of being shown. The signing key is still never inside the sandbox.
+
+**Testing.** `spam-unit` cache-key cases (same set in any order gives the same key; a
+changed, added, removed or one-bit-different digest changes it; no dependencies
+keeps D-133's key, checked against independently computed values); the `recipe`
+fuzz family checks the same invariants on random digest sets; `make
+spam-build-run` builds recipes with dependencies from local and loopback-HTTP
+repositories made with the real publisher commands (what is shown, store objects,
+package cache, no profile, cache hits that fetch nothing, a newer dependency
+rebuilding, constraints, an installed version ignored, `install`/`verify`/`remove`/
+`autoremove`/`check` afterwards, first repository wins, 62 shown and 63 refused,
+every refusal of the trust path with nothing unpacked or run, a dangling link
+never followed, the scope lock, and an injected error and a kill at every
+checkpoint followed by `check`, `list`, `verify`, `install`, `autoremove` and the
+same build); `make run-test-spam-build` (QEMU) builds a recipe whose dependency the
+user packaged, published and signed, through the real sandbox: the script reads and
+runs it at `/deps/greeter` and reads its runtime dependency at `/deps/greetlib`,
+cannot create, overwrite, chmod or unlink anything there or read SPAM's state, and
+both are in the store and in no profile. Added after the review: a repository that
+lists a package with the recipe's name, reached directly with a version or through a
+dependency with or without one, refused on every route, and not looked up (a later
+repository with unknown names does not block it); a package listed only as
+pre-releases (refused as a plain dependency with the explaining message, built with
+a constraint that allows it, installed by `install NAME`); a dependency with a file
+its owner cannot read (kills mutant M9, which skipped the install permission
+check); another validly signed archive of the same name, version and length in
+place of the listed one (kills mutant M2, which skipped the SHA-256 comparison); the
+message for a damaged store object and the build after the object is removed.
+
+**Independent review (2026-12-12).** A read-only review by another agent found no
+P1, one P2 and six P3 points; no dependency the trust rules forbid, no escape or
+exposure through `/deps`, no damage to a profile or the store, and nothing lost in
+any of the three merges (it recomputed each merge and compared every conflict).
+P2: C10's "never looked up, and a dependency that needs it is refused" was false
+when a repository listed the recipe's name; fixed with tests first (the name is
+never looked up). P3, fixed: the damaged-store-object message (it named neither the
+package nor the object), the pre-release message, tests for the permission check
+(M9) and for the signed digest (M2), the QEMU suite with a second, pulled-in
+dependency, and the host suite's check count. Documented: C1 (pre-releases), C5
+(damaged objects no profile uses), C10.
+
+**Maintainer review of the build-dependency part (2026-12-12).** One P2: a recipe
+for `app` with `build = ["needsapp", "appfork"]`, where `needsapp` requires `app` and
+`appfork` provides `app@2.0`, built with `appfork` standing in for the package being
+built. Fixed with the test first (that case, and the same with `needsapp` requiring
+`app@>=2.0`; the refusal names `needsapp`). Adding the name to the claimed names, as
+the review suggested, was not enough on its own (C10 above): the fix also leaves
+every entry that needs the recipe's name out of the resolver's candidates. Agent's
+choice, awaiting the owners: that leaving-out (C10 already refuses such an entry on
+every route; leaving it out lets the resolver take another version of a dependency
+that does not need it instead of refusing the build). A `provides` entry without a
+version (`provides = ["app"]`) cannot stand in either: the package format refuses
+it (capability@VERSION), which the host suite checks. The escaping of D-133 covers
+this part too: its messages carry only names and versions checked to be ASCII
+identifiers and versions; a name planted in a store object is not shown (the audit
+names its directory), and the host suite checks that no control byte reaches the
+terminal.
+
+**Merged with main's HTTPS work (2026-12-12, branch `stage8-11-build`).** Build
+dependencies are fetched through main's `repo_install::fetch_all`, so an `https://`
+repository added with `repo add --ca FILE` works for them with its stored CA file,
+as it does for `install`; the host suite builds from one (a loopback TLS 1.3 server
+with a CA the suite makes). TLS warnings for a mirror whose certificate was refused
+go to standard error as `install` writes them. Agent's choice, awaiting the owners:
+`spam build --json` does not carry `install --json`'s `tls_warnings` member; with
+`--json` the warnings are neither printed nor in the answer (the build answer's
+format is D-133's and was not extended in a merge). Owners' question: add
+`tls_warnings` to `build --json`, as for `install --json` (D-120 P)?
+
+**Open questions for the owners (this part).**
+
+1. *May a build ever see a package with the same name as the one it builds?* For
+   example an older compiler to bootstrap a newer one. Today it never does, on any
+   route (C10). Choices: never (today); allow it when the recipe declares it
+   directly; allow it on every route.
+2. *Should a plain build dependency `NAME` take a pre-release when a repository
+   lists only pre-releases, as `spam install NAME` does?* Today it does not (C1).
+3. *How should a damaged store object that no profile uses be reported and
+   repaired?* By `spam check`, by the store cleanup of #12, or by the build itself
+   (unpack it again from its archive)? Today only the build's message says what to
+   do (C5).
+4. *Should each `/deps/NAME/bin` be put on `PATH`?* (C4.)
+
+**Owners' question: how does a repository carry a recipe?** (`spam install --build
+NAME`, `install NAME --build` / `--binary`; not built.) Today's clients (D-091)
+read only targets entries of kind `package`, skip entries of any other kind (the
+kind `recipe` is reserved for this), and refuse the whole targets file if a
+`package` entry has a field they do not know; the snapshot has exactly one member,
+`targets`, and an unknown member makes them refuse it.
+
+- **(a) A recipe as its own kind of signed entry in the targets metadata.** A `recipe`
+  entry (name, version, URL, length, SHA-256, publisher keys) for a recipe archive
+  (`package.toml`, script, `patches/`, `sources/`) next to the binary entries.
+  Cost: a recipe archive format, `repo publish` accepting recipe archives, the
+  client reading the new entries; `repo sign` unchanged (it signs the targets file as
+  a whole). Older clients: keep working; they skip recipe entries, and a name that
+  a repository lists only as a recipe is reported to them as "only in entries of a
+  kind this version does not read" (that repository wins the name, so they do not
+  fall through to a later repository). **Recommended:** it is what D-091 reserved,
+  and nothing breaks for older clients.
+- **(b) A recipe archive attached to the binary package's entry** (extra fields with
+  the recipe's URL, length and SHA-256). Cost: the least new metadata, but a recipe
+  can only exist next to a binary. Older clients: they refuse the whole targets file
+  as soon as one entry has the new fields, so every repository that publishes one
+  becomes unusable to them until they upgrade.
+- **(c) A separate signed recipes list** (its own metadata file, referenced from the
+  snapshot or signed by its own role). Cost: the most work: a new file or role in
+  `repo create`, `publish`, `sign` and `rotate-key`, and in the client's update and
+  rollback checks. Older clients: they refuse the new snapshot member or root role,
+  so the repository becomes unusable to them.
+- **(d) No recipes in repositories.** Recipes stay local directories (`spam build
+  DIR`); `install --build NAME` and `--binary` are dropped from the specification.
+  Cost: none; repositories and clients unchanged.
 
 ## D-119 — HTTPS in SPAM's HTTP client and download library (Stage 8 #13 part 5)
 

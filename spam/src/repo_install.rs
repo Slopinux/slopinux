@@ -83,6 +83,9 @@ pub enum Stop {
 pub struct Found<'a> {
     pub offers: Vec<Offer<'a>>,
     pub claimed: BTreeSet<String>,
+    /// Names whose entries are all pre-releases, none of which a requirement
+    /// allowed: their versions as listed (for a build's refusal message).
+    pub prereleases: BTreeMap<String, Vec<String>>,
 }
 
 /// The entries of the requested `name` that the install may choose from (D-091
@@ -118,11 +121,53 @@ pub fn discover<'a>(
     optional: bool,
     considered: usize,
 ) -> core::result::Result<Found<'a>, Stop> {
+    let mut queue: Vec<Requirement> = root.runtime.clone();
+    if optional || root.with_optional {
+        queue.extend(root.optional.iter().cloned());
+    }
+    let start = Start { root: Some((&root.name, root.version.as_str())), skip: None, queue, installed, optional, considered };
+    follow(sources, architecture, start)
+}
+
+/// Discovery for a build's declared build dependencies (D-139): the same lookup
+/// and following rules as `discover`, starting from `wants` alone. No installed
+/// package counts (a build shows packages from the repositories only), no
+/// optional dependencies are followed, and `own`, the name of the package being
+/// built, is never looked up, also when a dependency needs it (a build never
+/// shows the package it builds; the resolver then refuses such a dependency).
+/// `own` is in the returned claimed names, so no `provides` can stand in for it.
+pub fn discover_build<'a>(
+    sources: &[Source<'a>],
+    wants: &[Requirement],
+    architecture: &str,
+    own: &str,
+) -> core::result::Result<Found<'a>, Stop> {
+    let start = Start { root: None, skip: Some(own), queue: wants.to_vec(), installed: &[], optional: false, considered: 0 };
+    let mut found = follow(sources, architecture, start)?;
+    // The package being built is never looked up, but its name is claimed: only a
+    // package of that name may meet a requirement of it, never another package's
+    // `provides` (D-139 C10).
+    found.claimed.insert(own.to_string());
+    Ok(found)
+}
+
+struct Start<'p> {
+    /// The package being installed (name, version): looked up first and never followed.
+    root: Option<(&'p str, &'p str)>,
+    /// A name never looked up (a build's own package name).
+    skip: Option<&'p str>,
+    queue: Vec<Requirement>,
+    installed: &'p [Package],
+    optional: bool,
+    considered: usize,
+}
+
+fn follow<'a>(sources: &[Source<'a>], architecture: &str, start: Start) -> core::result::Result<Found<'a>, Stop> {
+    let Start { root, skip, mut queue, installed, optional, considered } = start;
     let mut claimed: BTreeSet<String> = BTreeSet::new();
     let mut offers: Vec<Offer<'a>> = Vec::new();
     let mut lists: BTreeMap<String, Vec<Offer<'a>>> = BTreeMap::new();
     let mut followed: BTreeSet<(String, String)> = BTreeSet::new();
-    followed.insert((root.name.clone(), root.version.as_str().to_string()));
     let mut lookup = |name: &str, claimed: &mut BTreeSet<String>| -> core::result::Result<Vec<Offer<'a>>, Stop> {
         if let Some(found) = lists.get(name) {
             return Ok(found.clone());
@@ -137,15 +182,14 @@ pub fn discover<'a>(
         lists.insert(name.to_string(), found.clone());
         Ok(found)
     };
-    lookup(&root.name, &mut claimed)?;
-    let mut queue: Vec<Requirement> = root.runtime.clone();
-    if optional || root.with_optional {
-        queue.extend(root.optional.iter().cloned());
+    if let Some((name, version)) = root {
+        followed.insert((name.to_string(), version.to_string()));
+        lookup(name, &mut claimed)?;
     }
     let mut next = 0;
     while let Some(req) = queue.get(next).cloned() {
         next += 1;
-        if installed.iter().any(|p| p.name == req.name && req.constraint.matches(&p.version)) {
+        if skip == Some(req.name.as_str()) || installed.iter().any(|p| p.name == req.name && req.constraint.matches(&p.version)) {
             continue;
         }
         for offer in lookup(&req.name, &mut claimed)? {
@@ -169,7 +213,15 @@ pub fn discover<'a>(
             offers.push(offer);
         }
     }
-    Ok(Found { offers, claimed })
+    let mut prereleases = BTreeMap::new();
+    for (name, list) in &lists {
+        let all_pre = !list.is_empty()
+            && list.iter().all(|o| Version::parse(&o.target.version).is_ok_and(|v| v.is_prerelease()));
+        if all_pre && !offers.iter().any(|o| &o.target.name == name) {
+            prereleases.insert(name.clone(), list.iter().map(|o| o.target.version.clone()).collect());
+        }
+    }
+    Ok(Found { offers, claimed, prereleases })
 }
 
 /// The CLI error for a discovery stop.

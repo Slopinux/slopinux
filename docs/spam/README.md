@@ -27,16 +27,24 @@ system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
 #9 part 3 (D-116) adds the publisher commands `repo create|publish|sign|rotate-key` and
 `spam key generate`; part 4 (D-130) adds `repo unpublish` and `repo clean`. #10 adds
 the HTTP/1.1 download library (part 1, D-092) and HTTP repositories in the
-commands with mirrors and download progress (part 2, D-118).
-Item #12 part 1 adds `history`/`transaction list`, `rollback` and `clean` (D-131);
-#12 part 2 (D-134) adds `spam outdated`, `spam upgrade [NAME]` and optional
-dependencies shown as recommendations; #12 part 3 (D-135) adds `spam lock`, `spam
-unlock`, `spam export FILE` and `spam import FILE`; #12 part 4 (D-132) adds the
-configuration files and `spam config` with the per-attempt download limits as the
-only settings; #12 part 5 adds `spam doctor` and `spam env shell` (D-136); #12
-part 6 adds `spam completion` with a Slopsh completion hook and supported
-metapackages (D-137); #12 part 7 adds `spam cache clean` (D-138). The rest of #12
-is unfinished. HTTPS (#13), recipes (#11) and the rest remain. See
+commands with mirrors and download progress (part 2, D-118). #13 adds HTTPS to the
+download library (part 5, D-119) and `https://` repositories (part 6, D-120). Item
+#11 part 1 adds the isolated build sandbox as a library (D-112); part 2 adds the
+source-archive reader and the patch applier, also as libraries (D-129); part 3 adds
+recipes, `spam build` and `spam package` (D-133); part 4 resolves a recipe's build
+dependencies from the scope's repositories into the store and shows them read-only
+in the sandbox (D-139). Item #12 part 1 adds `history`/`transaction list`,
+`rollback` and `clean` (D-131); #12 part 2 (D-134) adds `spam outdated`, `spam
+upgrade [NAME]` and optional dependencies shown as recommendations; #12 part 3
+(D-135) adds `spam lock`, `spam unlock`, `spam export FILE` and `spam import FILE`;
+#12 part 4 (D-132) adds the configuration files and `spam config` with the
+per-attempt download limits as the only settings; #12 part 5 adds `spam doctor` and
+`spam env shell` (D-136); #12 part 6 adds `spam completion` with a Slopsh completion
+hook and supported metapackages (D-137); #12 part 7 adds `spam cache clean`
+(D-138). `spam install --build NAME` and `install NAME --build`/`--binary` are
+unfinished (how a repository carries a recipe is an owners' question in D-139), and
+so are `https://` recipe sources (D-133); named groups are postponed (D-137). The
+rest remains. See
 STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
@@ -661,6 +669,453 @@ aliases, 18 with four). `profile create`: `locked`,
 looks at the profile and decides everything under it (exists, database, audit,
 package count, `--yes`), so a concurrent install into a profile that looked empty
 either gets `busy` or makes the removal need `--yes` (PR #110 review).
+
+### Build sandbox (Stage 8 #11 part 1, D-112)
+
+A library only: `spam::sandbox::run(&Spec) -> Result<Outcome, Error>` runs one untrusted
+build script; there is no `spam build` yet. The owner's answers and the full design are
+in D-112; this section is the reference for the parts that build on it.
+
+**What the script sees.** A fresh root (a tmpfs, read-only) containing exactly:
+
+| Path | What |
+|---|---|
+| each input's `inside` path | the host directory, read-only, `nosuid,nodev` (the caller passes the base system's `/bin`, build dependencies and sources) |
+| the build area's `inside` path | the one writable host directory, `nosuid,nodev`; also the working directory |
+| `/dev` | read-only tmpfs: `null`, `zero`, `full`, `random`, `urandom` (the host's nodes, read-only, `nosuid,noexec`) and the links `fd -> /proc/self/fd`, `stdin`, `stdout`, `stderr` |
+| `/proc` | a new proc instance that shows only the sandbox's own processes; `/proc/sys` read-only |
+
+Not provided: `/sys`, `/tmp` (use a directory in the build area), `/etc`, any other host
+path, a terminal, a network (only a down loopback in its own network namespace).
+The host name is `spam-build`. Stdin is the sandbox's `/dev/null`; stdout and stderr
+are a pipe of the sandbox, which its init copies into the caller's output descriptor
+(a regular file or a pipe, open with `O_WRONLY` or `O_RDWR`; anything else is refused),
+so the script never holds a descriptor of the caller and cannot read back, truncate or
+change the caller's output through `/proc/self/fd`, nor reach the init's descriptors
+through `/proc/1/fd`. Output is never dropped: a non-blocking output is waited on
+(`poll` for `POLLOUT`; its flags are not changed), and any write error on it (EFBIG
+from the caller's own file-size limit, ENOSPC, EPIPE when a pipe's reader is gone, ...)
+ends the run at once with `Error::Output(errno)`, the script killed with the whole
+sandbox and the output incomplete. The environment is exactly the
+specification's list; every signal starts at its default action with an empty mask.
+The script runs as the fixed build ID, uid and gid 7000 (`sandbox::BUILD_UID`,
+`BUILD_GID`; owner's answer, D-112), the same on every machine: the only IDs mapped,
+each to the caller's real uid or gid. Inside, files the script creates and the
+caller's own files show as 7000, root's and other users' as 65534 (the overflow ID),
+supplementary groups as 65534; on the host the script's files belong to the caller.
+`/proc/self/uid_map` and `gid_map` still show which real IDs 7000 stands for (by
+design). The script has no
+capabilities, an empty bounding set, `no_new_privs`, locked securebits and no way to
+create a nested user namespace; inside, set-ID files have no effect (outside, see
+"The build area" below).
+
+**Specification (`sandbox_spec.rs`, checked before anything is opened).** `program`
+(absolute, inside a bind), `args`, `env` (`NAME=value`, unique valid names), `inputs`
+(at most 64 binds), `build` (one bind), `output` (descriptor), `limits` (`seconds`
+1–604,800 always; optional `cpu_seconds`, `file_size`, `processes`, `open_files` (at
+least 4: 0-2 and one more), `address_space`, never 0 or infinite; they are set in the
+script's process just before its exec and bind everything it starts, not the init that
+writes the output, so `file_size` never cuts the log; `processes` counts the init too). Paths are normalised absolute paths
+(no empty, `.` or `..` component, at most 4,095 bytes, components at most 255). A host
+source may not be `/` or lie in `/proc`, `/sys` or `/dev`; an inside path may not be
+`/` or cover or lie in `/proc` or `/dev`; bind targets may not be equal or nested; the
+build directory may not contain or lie in an input. At most 1,024 arguments, 1,024
+environment entries and 128 KiB of strings.
+
+**Host paths and descriptors (checked by `run`, error `Unsafe`).** Every component of
+every host path (inputs and build area) must be a real directory (no symbolic link),
+owned by root or the caller, and not writable by group or others unless it is a
+root-owned sticky directory such as `/tmp` (SPAM's state-path rule). The build area
+must be the caller's own directory with mode 0700 exactly. The build area may not be
+an input or lie inside or contain one under any path (step `overlap`, EEXIST): device
+and inode are compared along the ancestors of the opened directories, and each
+directory's path inside its filesystem (its mount's root from `/proc/self/mountinfo`,
+found by the mount id in fdinfo, plus its path below the mount point) is compared on
+the same device, which also catches a bind mount of a subdirectory. A directory on
+overlayfs is refused (`overlap` EOPNOTSUPP); malformed, oversized or ambiguous
+mountinfo, or a deleted directory, refuses the build (`overlap` EINVAL). The output
+descriptor must be a regular file or a pipe open with `O_WRONLY` or `O_RDWR` (not
+access mode 3), not an `O_PATH` descriptor. The
+caller must not ignore SIGCHLD (`Unverifiable`).
+
+**The build area after a run is hostile data.** The script can leave set-user-ID and
+set-group-ID files of the caller, symbolic links to anywhere, FIFOs, Unix sockets, hard
+links between its own files, huge or sparse files, deep trees and arbitrary names; it
+cannot create device nodes or files owned by anyone else. Mode 0700 keeps other users
+out; the later `spam build` parts must collect outputs without following links,
+executing anything or trusting modes. Owner's answer (D-112): `spam build` always
+uses a fresh private area and copies out only the declared outputs; `run` sweeps
+nothing.
+
+**The base system's `/bin` (`Spec::base_bin`, error `BaseBin { entry, problem }`).**
+The caller names which input is the base system's `/bin`. It is bound read-only as it
+is, but the run is refused unless the directory and every entry in it are owned by
+root and not writable by group or others (owner's answer, D-112). Checked by `run`
+before anything is created, with the caller's real IDs, through the opened directory,
+without following symbolic links: a regular file must be root's without group/other
+write (set-ID bits are allowed; a hard link counts as its inode); a symbolic link must
+be root's and point to the bare name of another entry of the same directory (no "/",
+".", ".."; dangling and absolute links are refused); a subdirectory, device, FIFO or
+socket is refused. At most 4,096 entries, UTF-8 names. The error names the first
+offending entry in byte order ("." for the directory itself). The sandbox then binds
+only the directory with the checked device and inode (step `base-bin`, ESTALE
+otherwise). Cost: about 0.5 ms per run for a `/bin` like the real image's (43
+entries) under TCG emulation. `sandbox::check_base_bin(path)` runs the same rule on its
+own.
+
+**Setup order** (`sandbox.rs` parent side, `sandbox_child.rs` child side; each step has
+the stable name shown, used in `Error::Setup { step, errno }`):
+`output` (the descriptor is open and not a terminal), `pipe`, `clone` (new user and PID
+namespace; the child is the namespace's PID 1), `parent` (die with the caller),
+`setgroups`, `uid-map`, `gid-map`, `nested-user-namespaces`, `unshare` (mount,
+network, UTS, IPC), `private-mounts`, `open-input`, `open-build` (owned by the caller,
+not read-only), `open-device` (all opened without following any symlink), `stage-root`
+(tmpfs over `/tmp` in the private namespace), `mount-point`, `bind`, `remount`, `dev`,
+`proc`, `pivot-root`, `detach-old-root`, `read-only-root`, `hostname`, `workdir`,
+`session`, `resource-limits` (core dumps 0 for the init; the specification's limits in
+the script's process before its exec), `close-descriptors`, `no-new-privs`,
+`bounding-set`, `ambient`, `securebits`, `capabilities`, `dumpable`, `fork`, `stdio`,
+`exec`, `wait`, and (added by the PR #121 review) `signals` (every signal to its
+default, empty mask), `init-stdio` (the init's own 0-2 become `/dev/null`), `relay`
+(the script's output pipe), `overlap` and, for the owner's base `/bin` rule,
+`base-bin` (the opened `/bin` is the checked one). A `Setup` error is only ever sent before
+the script is started (the init's last one is the relay pipe's `O_NONBLOCK`, set
+before the fork; the script's own process reports `stdio`, `close-descriptors`,
+`resource-limits` and `exec` before its exec). Before the clone the parent also refuses: an invalid
+specification (`Invalid`), any uid/gid 0 (`Root`, owner decision 3), differing
+real/effective/saved IDs, a non-dumpable caller, a `/proc` that is not procfs or an
+ignored SIGCHLD (`Unverifiable`), an unsafe output or host path (`Unsafe`), a base
+`/bin` that breaks the owner's rule (`BaseBin`). A refused
+user namespace is `UserNamespaces(errno)` (owner decision 2), also when a security
+module lets the namespace be created but refuses its ID maps (EPERM/EACCES on
+`setgroups`, `uid-map` or `gid-map`). `Lost(n)` means the sandbox ended without
+reporting the script's end (a wait status, or a negative errno when waiting failed):
+the script may have run.
+
+**End of a run.** The script's exit or signal is `Outcome::Exited`/`Signaled`. When the
+script ends, the sandbox's PID 1 exits and the kernel kills everything left (background
+jobs, double forks, processes ignoring signals). At the time limit the caller kills the
+sandbox's PID 1 (`Outcome::TimedOut`). A write error on the output ends the sandbox the
+same way (`Error::Output(errno)`). `run` returns only after that, so nothing of the
+sandbox survives the call. The init reaps every process of the namespace on each round
+of one `poll` loop (at most 100 ms), also while the output is stalled, and writes at
+most 4,096 bytes at a time only after `POLLOUT`. The result comes from the init's
+reports (`sandbox::conclude`): a setup failure wins, then an output failure, then the
+time limit, then the script's reported status, which counts even if waiting for the
+init failed. The caller must not reap children it did not create (`waitpid(-1)` from
+elsewhere) while `run` runs; sloplibc cannot install a SIGCHLD handler that would.
+
+**Host requirements.** Unprivileged user namespaces; `/proc` mounted; a `/tmp`
+directory (only the private namespace mounts over it); a root that `pivot_root` can
+leave (any installed system; an initramfs root works on kernels from about 6.18).
+
+**Limits and residuals** (D-112): supplementary groups stay (they cannot be dropped
+without privilege; group 0 is refused); no total memory bound without cgroups
+(`RLIMIT_AS` is per process; `RLIMIT_NPROC` counts the sandbox's own processes, per user
+namespace since Linux 5.14); no disk quota (the build area and the output file can
+fill the caller's filesystem); a Unix socket file inside a declared input can be
+connected to (a read-only mount does not stop `connect()`), so `spam build` must not
+put socket files into the inputs it assembles, while the host's abstract Unix sockets
+are unreachable; an input with anything mounted beneath it is refused at `bind`;
+`/proc/1/cmdline` shows the caller's command line, `/proc/self/cgroup` the host's
+cgroup path (no cgroup namespace), and the caller's session keyring is inherited;
+same-user concurrent changes to the declared directories (renames during the overlap
+check included) are outside the model; the overlap check is untested on btrfs
+subvolumes and cannot see the same tree reached through two separate FUSE or network
+mounts (different devices); overlayfs is refused.
+
+**The build command (decided by the owner, D-112).** Part 3 (D-133) implements
+recipes and their build sections; source download and checksums before the sandbox
+starts; the `.tar`/`.tar.gz` unpacker and the exact-match unified-diff applier (owner
+decisions 4–5, D-129); `spam build`/`spam package` with `--sign-key FILE` (decision
+6); the build cache; targets, only x86_64 tested (decision 8); `spam build` as root
+refused (decision 3) and no `--no-sandbox` (decision 2); from the owner's answers of
+2026-12-07: the default limit of 1 hour wall clock with a flag to change it and no
+other default limits, the fixed environment (`PATH`, `HOME` and `TMPDIR` inside the
+build area, `SOURCE_DATE_EPOCH`, `LANG=C`, `TZ=UTC`, plus `DESTDIR`, `SPAM_TARGET` and
+`SPAM_OPT_*`, no user variables), the base system's `/bin` as `Spec::base_bin`, a fresh
+private build area per build of which only `$DESTDIR` is copied out, and
+byte-identical builds. Build dependencies resolved from repositories are done (part
+4, D-139). **Still to do:** signed recipes in repositories (`install --build NAME`,
+decision 7; how a repository carries them is an owners' question in D-139) and a
+minimal seccomp filter.
+
+### Source archives and patches (Stage 8 #11 part 2, D-129)
+
+A library only (`spam/src/{tar,tar_pax,patch,patch_apply}.rs`); no command or flag yet.
+The owners' answers and every agent's choice (marked as awaiting the owners) are in
+D-129; this is the reference for the build command that will use them.
+
+**Archives.** `tar::unpack(bytes, Compression::None | Gzip, parent_fd, leaf, time)`, or
+`tar::decompress` + `tar::Archive::parse` (no filesystem access; `entries()` sorted)
++ `Archive::unpack_at(parent_fd, leaf, time)`. The caller names the compression from
+the source's file name. `leaf` is one new name below `parent_fd`; it is created 0700 and
+never merged into or followed; every entry and the root get `time` (seconds since the
+epoch). A refused archive creates nothing; an I/O error while unpacking can leave a
+partial `leaf`, which the caller discards (as for packages, D-096).
+
+| Accepted | Refused |
+|---|---|
+| ustar (`ustar\0` `00`) and GNU (`ustar  \0`) headers, unsigned checksum | v7 headers, signed checksums, base-256 or signed numbers in mode/size |
+| regular files, directories, symbolic links, hard links | devices, FIFOs, contiguous files, GNU sparse/volume/multi-volume/incremental and unknown types |
+| pax `x` records `path`, `linkpath`, `size`; ignored: times, owners, `comment`, `charset`, `SCHILY.xattr.*`, `LIBARCHIVE.xattr.*`, `hdrcharset` = UTF-8 | any other pax key, duplicate keys, empty values, more than 64 KiB |
+| pax `g` headers with ignored keys only (`git archive`'s `comment`) | `path`, `linkpath`, `size` in a global header |
+| GNU `L`/`K` long names (name + one NUL, at most 4,096 bytes) | repeated or dangling meta headers; a pax name and a long name for one entry |
+| canonical relative UTF-8 paths (D-096), one trailing `/` on directories | absolute names, `..`, `.`, `./` prefixes, empty components, control characters, non-UTF-8 |
+| permission bits 0–0o777, restored exactly | set-ID, sticky or type bits; owners are never restored |
+| symbolic links resolving inside the tree (may dangle) | absolute links, escapes (also through other links), more than 40 hops |
+| hard links to an earlier regular file, unpacked as a copy | hard links to anything else |
+| explicit parent directories, in any order | missing parents, parents that are files or links, duplicate paths |
+| two zero blocks, then only zero padding | truncation, a single zero block, trailing data |
+
+Limits: 320 MiB compressed and as a tar stream, 4,096 entries and 256 MiB unpacked
+(D-096; hard-link copies count), 16,384 headers, paths 4,095 bytes, 128 components,
+255 bytes each.
+
+**Patches.** `patch_apply::apply(tree_fd, patch_bytes, time)` applies one patch below
+`tree_fd` (the caller applies a recipe's patches one at a time, in its order);
+`patch::parse` alone checks a patch; `patch_apply::apply_file(old, &file)` applies one
+file's hunks in memory. Unified diffs from `diff -u` and git: one leading path
+component is stripped (`a/`, `b/`); a hunk applies only at its stated lines with every
+context line equal (also the new line numbers); `/dev/null` creates (mode 0644, or git's
+`new file mode` 100644/100755; the directory must exist) and deletes (the whole content
+must match); `\ No newline at end of file` is honoured. Refused: renames and copies, mode
+changes, binary patches, other git modes, git sections without `---`/`+++`, text outside
+file sections (e-mail headers, descriptions, trailers, and the `diff -ruN a/f b/f` line
+that `diff -r` writes before each file), quoted names, non-UTF-8 or NUL in the patch or
+a target, CR LF differences, the same file twice, targets that are not a single-link
+regular file reached without symbolic links. Changed files keep their mode and get
+`time`, as do the directories whose entries changed.
+
+All or nothing, with one stated gap (D-129 P13). A refused patch changes no file's
+content, permissions or modification time; reading a target may update its access
+time. Every change is staged first: new contents in temporary files, and files to
+delete moved aside to temporary names. A staging failure removes or moves back what
+was staged; only the directories it wrote in get a new modification time. Only then
+are the targets replaced. That last step can still leave part of the patch applied on
+an I/O error, or on a target this user may not replace although its directory is
+writable (another user's file in a sticky directory, an immutable file, a mount
+point; trees unpacked by `tar` contain none of these). The caller discards the tree on
+any error. Limits: 4 MiB per patch, 64 KiB per line, 1,024 files, 65,536 hunks, 64 MiB
+per file, 256 MiB of results.
+
+### Recipes, `spam build` and `spam package` (Stage 8 #11 part 3, D-133)
+
+`spam/src/{recipe,build,build_tree}.rs` and the two commands. The owners' answers and
+every agent's choice (marked as awaiting the owners) are in D-133; build
+dependencies (part 4) are in D-139 and the section after this one. **Unfinished:**
+`spam install --build NAME` and `spam install NAME --build`/`--binary` (repository
+recipes; the owners' question in D-139) and seccomp (D-112).
+
+**Recipe directory.** `package.toml`, the build script, `sources/` (local source
+archives) and `patches/`; nothing else is read. Checksums live only in `package.toml`
+(there is no `checksums` file).
+
+```toml
+[package]                 # the package metadata rules of D-096
+name = "xyz"
+version = "1.2.3"
+description = "Example package"
+license = "MIT"
+maintainer = "Someone"
+architecture = ["x86_64"] # exactly one entry: the build's target
+
+[dependencies]
+runtime = []
+build = ["cc", "libz@>=1.2"]  # NAME or NAME@CONSTRAINT, from the scope's repositories
+optional = []
+
+[[source]]                # or one [source] table; 1 to 16 sources
+url = "http://example.com/xyz-1.2.3.tar.gz"  # or: file = "xyz-1.2.3.tar.gz" in sources/
+sha256 = "64 lowercase hex digits"
+patches = ["fix-build.patch"]  # file names in patches/, applied in this order
+
+[build]
+script = "./build.sh"     # one file name in the recipe directory
+
+[options]                 # optional: NAME = "default"
+GREETING = "hello"
+```
+
+Refused: any other top-level table or key (also `[local-build]`, which SPAM writes);
+unknown keys in a source or in `[build]`; `https://` sources (no option names their CA
+certificates yet; D-133) and other schemes; source file names other than `*.tar` and `*.tar.gz` (letters, digits,
+`. _ + -`); a source without `sha256`; the same URL, file, checksum or patch twice;
+more than 64 patches; option names other than `[A-Z][A-Z0-9_]*` (at most 64 bytes)
+and values other than printable ASCII (at most 256 bytes); more than 64 options;
+`package.toml` over 64 KiB, a script over 1 MiB, a patch over 4 MiB; symbolic links
+for any file or directory SPAM reads.
+
+**`spam build DIR --sign-key FILE`** `[--option NAME=VALUE]... [--output DIR]
+[--no-cache] [--time-limit SECONDS] [--install [--profile NAME]] [--json]`, as an
+ordinary user only (user or group ID 0, also as a supplementary group, is refused
+before anything is read). In order:
+
+1. Everything is read and checked before anything is created: the recipe, the options
+   (`--option` sets a declared option; undeclared or repeated names are refused), the
+   script, the patches, the signing key's public half and every local source's
+   SHA-256. An existing output file is refused here, and so is a `package.toml`
+   whose metadata with the `[local-build]` table (step 8) would exceed D-096's
+   65,536 bytes.
+2. Build dependencies, if the recipe declares any, are resolved from the scope's
+   repositories under the scope lock, from signed metadata alone (D-139, next
+   section); nothing is fetched yet.
+3. Unless `--no-cache`: a cached package for the same inputs is checked (see *Build
+   cache* below for what that covers) and copied to the output (`(reused from the
+   build cache)`); nothing runs.
+4. The chosen dependency archives are fetched (package cache, local repository or
+   HTTP), checked against their signed entries, kept in the package cache and
+   unpacked into the store; then the scope lock is released.
+5. A private build directory `STATE/build/build-RANDOM` (0700) is created; `http://`
+   sources are downloaded into it (at most 4 at once, each at most 320 MiB; each
+   attempt may take up to an hour, and `--time-limit` does not count this time) and
+   checked. Each source must hold exactly one top-level directory, which is unpacked
+   to `area/src/NAME` with every time set to 0; its patches are applied in order.
+   Every source is held in memory at once while this happens (measured: 111 MiB for
+   one 40 MiB source, 257 MiB for four; estimated 5–6 GiB at the limit of 16 sources
+   of 320 MiB each).
+6. The script runs in the build sandbox (D-112) as `/bin/slopsh /recipe/SCRIPT`:
+   `/bin` is the base system's, read-only; `/recipe` holds only the script, read-only;
+   each build dependency is at `/deps/NAME`, read-only;
+   `/build` (`src/`, `destdir/`, `home/`, `tmp/`) is writable and the working
+   directory; no network; umask 022; time limit `--time-limit` (default 3,600 s). Its
+   only environment is `DESTDIR=/build/destdir`, `HOME=/build/home`, `LANG=C`,
+   `PATH=/bin`, `SOURCE_DATE_EPOCH=0`, `SPAM_OPT_NAME=VALUE` per option,
+   `SPAM_TARGET=<architecture>`, `TMPDIR=/build/tmp`, `TZ=UTC`. Its output goes to a
+   log file that is shown on standard error afterwards, every byte other than
+   printable ASCII, tab and newline as `\xNN`. The signing key is never inside.
+7. A nonzero exit, a signal or the time limit fails the build. Otherwise everything in
+   `$DESTDIR` becomes the package, checked like any package (D-096) and more: refused
+   are an empty `$DESTDIR`, files not owned by the user, hard links, set-user-ID,
+   set-group-ID and sticky bits, devices, FIFOs and sockets, unreadable entries,
+   absolute or escaping symbolic links, invalid names, more than 4,096 entries or
+   256 MiB. A refusal names the entry with every byte other than printable ASCII
+   as `\xNN` (so are names from archives, patches and `package.toml` keys in
+   other messages), so a name cannot send control sequences to the terminal.
+8. The key file is read again and must still hold the same key; the package is
+   signed. Its metadata is `package.toml` unchanged plus a table that marks it as
+   built locally:
+
+   ```toml
+   [local-build]
+   target = "x86_64"
+
+   [local-build.options]   # only if the recipe declares options
+   GREETING = "hi"
+   ```
+
+9. The build directory is removed (also after any failure; a killed `spam` leaves it
+   behind). The package goes to the cache (unless `--no-cache`) and to
+   `OUTPUT/NAME-VERSION-ARCH.slpkg` (default: the working directory), each written as
+   a 0600 temporary file `.spam-build-RANDOM` and renamed to its name after a check
+   that the name is free. The rename itself cannot refuse an existing name (SPAM has
+   no system call for that yet), so a file that appears between the check and the
+   rename (written by another program of the same user, or in a shared directory
+   without the sticky bit) is replaced. A `spam` killed between writing and renaming
+   leaves the temporary file behind; it is never used, and nothing removes it yet.
+10. `--install` installs the new package into the current (or `--profile`) profile with
+   the build's public key, as `spam install FILE --key` would.
+
+The output names the file, its SHA-256 and the public key that verifies it
+(`--json`: `ok`, `package`, `name`, `version`, `architecture`, `sha256`, `cached`,
+`public_key`, `build_dependencies` (each `name`, `version`, `repository`, `sha256`)
+and, with `--install`, `install`); the text answer adds one line per dependency,
+`build dependency: NAME@VERSION from repository REPO at /deps/NAME`.
+
+**Signing key.** A file of the user's own (single link, no group or other access) with
+the 32-byte Ed25519 seed: 32 raw bytes or 64 lowercase hex digits and an optional
+newline. SPAM reads it outside the sandbox, keeps the seed in memory only while it
+derives the public key or signs, and wipes it.
+
+**Build cache.** `STATE/build-cache/KEY.slpkg`, where KEY is the SHA-256 over
+`package.toml`, the script, every patch in order, the resolved options, the target
+the archive SHA-256 of every build dependency shown (sorted, D-139) and the signing
+public key. Sources are covered by their checksums in `package.toml`. Not in the key:
+the base system's `/bin` and SPAM's own version (a later SPAM that builds differently
+reuses entries an older one made). On a hit SPAM checks exactly three things: the
+entry is a single-link regular file of at most 128 MiB (not a symbolic link or a
+directory), its signature verifies with this signing key, and its metadata equals
+this recipe's `package.toml` plus `[local-build]` (target and options). The script,
+the patches and the build dependencies are not in the metadata, so they are not
+checked: an entry built from the same `package.toml` and options with another
+script, other patches or other build dependencies, if placed under this build's KEY,
+is accepted and used. Placing it there needs write access to the user's own private
+state directory, which the build script does not have. An entry that fails a check
+is an error that names it and says why (remove it, or use `--no-cache`); nothing is
+removed. `--no-cache` neither reads nor writes the cache, so it also leaves a bad
+entry in place. Nothing removes cache entries yet (cleanup is #12).
+
+**`spam package DIR --sign-key FILE [--output DIR] [--json]`** signs a prepared tree
+without running anything: `DIR/package.toml` (package metadata, exactly one
+architecture, no `[local-build]`) is used unchanged as the metadata and `DIR/payload/`
+becomes the package, with the `$DESTDIR` rules above. Refused as root (user ID 0;
+a group ID 0 is not checked, since nothing runs) and with `--root`, `--profile`,
+`--user` or `--system`.
+
+Tests: `make spam-build-run` (host suite with a stand-in for the sandbox that never
+runs a script), the `recipe` cases of `spam-unit`, three `spam-fuzz` families
+(recipes, `--option` arguments, file names) and `make run-test-spam-build` (QEMU: the
+real sandbox). See TESTING.md.
+
+### Build dependencies from repositories (Stage 8 #11 part 4, D-139)
+
+`spam/src/build_deps.rs`. Owners' answer 61.a: build dependencies are "resolved from
+repositories into the store and shown read-only inside the sandbox; they are not
+installed into any profile"; 62.a: the cache reuses a package "when recipe, sources,
+build dependencies and target are unchanged". Everything else below is an agent's
+choice awaiting the owners (D-139 lists the alternatives).
+
+- **Declaring.** `[dependencies] build` entries are `NAME` or `NAME@CONSTRAINT`, the
+  syntax of runtime dependencies (`cc`, `cc@=1.0`, `libz@>=1.2`). A recipe may not
+  name the package it builds.
+- **Resolving.** Under the scope lock, from the scope's configured repositories only,
+  through the path of `spam install NAME` (D-091, D-114, D-118): the first repository
+  that lists a name wins entirely; a repository that is unavailable and may list the
+  name stops the build (also when a cached package exists; there is no offline
+  mode); only entries for x86_64 or `any`; the resolver with the claimed-name rule
+  chooses versions, newest first, with the rule for runtime dependencies: a plain
+  `NAME` never takes a pre-release, also when a repository lists only pre-releases
+  (unlike `spam install NAME`, which then installs the newest pre-release; the
+  refusal says so, and `NAME@>=2.0~rc1` takes one). The runtime dependencies of
+  every chosen package are resolved and shown too; optional ones are not. Installed
+  packages never count: a profile's version is neither used nor changed. A build
+  never shows a package with the name it builds: that name is never looked up in the
+  repositories, also when a dependency needs it, and a dependency that needs it is
+  refused (with or without a version requirement), naming that dependency. Refused
+  as well: two versions of one name, and more than 62 packages.
+- **Fetching and unpacking.** Only on a cache miss: each archive comes from the
+  package cache (re-verified), a local repository directory or HTTP, is checked
+  against its signed length, SHA-256, publisher key and architecture and against the
+  install permission rules, is kept in `STATE/cache/`, and is unpacked into
+  `STATE/store/SHA-256/` exactly as an install stages it (an existing object is
+  audited, and a modified one refuses the build with a message that names the object
+  and the package: if `spam check` passes, no profile uses it, and removing that
+  directory lets the next build unpack it again). At most 128 MiB of archives per
+  build. No profile, database or generation is written. The lock is released before
+  the build directory is created.
+- **What the script sees.** Each package's tree read-only (and `nosuid`, `nodev`) at
+  `/deps/NAME`, e.g. `/deps/cc/bin/cc`. `PATH` stays `/bin`; there is no new
+  environment variable. SPAM never runs, reads or follows anything of a
+  dependency's content outside the sandbox: it verifies and unpacks the archive
+  (no link is followed while unpacking) and the sandbox binds the tree.
+- **Cache key.** The archive SHA-256 of every shown package, sorted, 32 bytes each, in
+  the field D-133 reserved; a recipe without dependencies keeps its D-133 key.
+  Computed from the signed metadata, so a cache hit fetches nothing.
+- **What is left behind.** Store objects and cached archives of build dependencies are
+  in no profile and are kept, like the objects `remove` leaves (cleanup is #12). No
+  command walks `STATE/store/`; `install`, `verify`, `autoremove` and `check` meet
+  such objects only when an install of the same archive reuses one (and audits it).
+  So a damaged object no profile uses is not reported by `spam check` and nothing
+  repairs it (D-139 C5, an open question).
+- **Scope.** The scope the build runs in, which is always the user's (or `--root`'s):
+  `spam build` refuses root and `--system` needs root. A user's build never uses the
+  system scope's repositories.
+- **Checkpoints.** A build with dependencies passes install's checkpoints:
+  `download-started`, `download-finished`, `cache-written`, `locked`,
+  `store-created`, `store-extracted`, `archive-written`, `store-published`.
+
+**Not built:** `spam install --build NAME` and `spam install NAME --build`/`--binary`
+need a way for repositories to carry recipes; D-139 asks the owners to choose one.
 
 ### Repository metadata (Stage 8 #9 part 1, D-091)
 

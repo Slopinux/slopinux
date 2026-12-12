@@ -2,11 +2,12 @@
 //! store.rs, scopes in scope.rs, profiles in profile.rs and ~/.local/bin in
 //! links.rs; this module handles byte arguments, plans, output and exit statuses.
 use crate::{
+    build::{self, Runner},
     database::{self, Database, Reason},
     fs::{self, Error, Result},
     install::{Prepared, Request},
     json::{self, Json},
-    cache_clean, config, doctor, env_shell, package, profile, query, repo_cli, repo_config, repos,
+    cache_clean, config, doctor, env_shell, package, profile, query, recipe, repo_cli, repo_config, repos,
     scope::{self, Target},
     links::{self, LinkSync},
     store::{self, Access, Hook, Store},
@@ -60,6 +61,11 @@ Each profile has STATE/profiles/NAME/current/tree/ and current/aliases/NAME@VERS
 --profile NAME selects one (default: default). --root DIR selects another state directory.
 Local candidates: --with FILE.slpkg (repeatable); --with-optional enables optional dependencies.
 Dependency commands: deps NAME[@VERSION], rdeps NAME[@VERSION], graph NAME[@VERSION], autoremove.
+Build: build DIR --sign-key FILE [--output DIR] [--option NAME=VALUE]... [--no-cache]
+       [--time-limit SECONDS] [--install [--profile NAME]]; package DIR --sign-key FILE [--output DIR].
+build runs DIR/package.toml's recipe in the build sandbox and writes NAME-VERSION-ARCH.slpkg;
+package signs DIR/payload/ with DIR/package.toml. Neither runs as root. --sign-key FILE is a
+private Ed25519 seed (32 raw bytes or 64 lowercase hex digits, mode 0600).
 Publishing (a repository directory and key files; no scope, profile or state):
           key generate FILE (FILE mode 0600 and FILE.pub),
           repo create DIR --name NAME --role-key ROLE=FILE.pub ... [--threshold ROLE=M]
@@ -98,6 +104,13 @@ struct Options {
     filter: Option<&'static str>,
     candidates: Vec<String>,
     optional: bool,
+    sign_key: Option<String>,
+    output: Option<String>,
+    /// `--option NAME=VALUE`, checked, in the order given.
+    build_options: Vec<(String, String)>,
+    no_cache: bool,
+    install_after: bool,
+    time_limit: Option<u32>,
     /// The second operand of `repo add NAME DIRECTORY`.
     extra: Option<String>,
     root_sha256: Option<String>,
@@ -128,6 +141,12 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         filter: None,
         candidates: Vec::new(),
         optional: false,
+        sign_key: None,
+        output: None,
+        build_options: Vec::new(),
+        no_cache: false,
+        install_after: false,
+        time_limit: None,
         extra: None,
         root_sha256: None,
         mirrors: Vec::new(),
@@ -147,7 +166,8 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         }
         if !positional && text.starts_with('-') {
             match text {
-                "--root" | "--key" | "--profile" | "--with" | "--root-sha256" | "--mirror" | "--ca" => {
+                "--root" | "--key" | "--profile" | "--with" | "--sign-key" | "--output" | "--option"
+                | "--time-limit" | "--root-sha256" | "--mirror" | "--ca" => {
                     let value = args
                         .next()
                         .ok_or_else(|| format!("{} requires a value", text))?;
@@ -159,8 +179,33 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                     if value.starts_with("--") {
                         return Err(format!("{} requires a value before the next option", text));
                     }
+                    let once = |slot: &mut Option<String>| {
+                        if slot.replace(value.to_string()).is_some() {
+                            Err(format!("duplicate {}", text))
+                        } else {
+                            Ok(())
+                        }
+                    };
                     match text {
                         "--with" => o.candidates.push(value.to_string()),
+                        "--sign-key" => once(&mut o.sign_key)?,
+                        "--output" => once(&mut o.output)?,
+                        "--option" => {
+                            if o.build_options.len() >= recipe::MAX_OPTIONS {
+                                return Err("too many --option settings".to_string());
+                            }
+                            o.build_options.push(recipe::parse_option(value).map_err(|e| e.message())?);
+                        }
+                        "--time-limit" => {
+                            let seconds = (!value.is_empty() && value.len() <= 6 && value.bytes().all(|b| b.is_ascii_digit()))
+                                .then(|| value.parse::<u32>().ok())
+                                .flatten()
+                                .filter(|s| (1..=crate::sandbox_spec::MAX_SECONDS).contains(s))
+                                .ok_or_else(|| "--time-limit takes whole seconds from 1 to 604800".to_string())?;
+                            if o.time_limit.replace(seconds).is_some() {
+                                return Err("duplicate --time-limit".to_string());
+                            }
+                        }
                         "--mirror" => o.mirrors.push(value.to_string()),
                         "--root" => {
                             if o.root.replace(value.to_string()).is_some() {
@@ -193,6 +238,8 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                     }
                 }
                 "--with-optional" => o.optional = true,
+                "--no-cache" => o.no_cache = true,
+                "--install" => o.install_after = true,
                 "--json" => o.json = true,
                 "--dry-run" => o.dry = true,
                 "--verbose" => o.verbose = true,
@@ -243,7 +290,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
     let wants = match o.command.as_str() {
         "install" | "remove" | "info" | "owns" | "files" | "verify" | "mark-explicit"
         | "mark-dependency" | "protect" | "unprotect" | "deps" | "rdeps" | "graph"
-        | "versions" | "current" | "use" | "pin" | "unpin" => Some(true),
+        | "versions" | "current" | "use" | "pin" | "unpin" | "build" | "package" => Some(true),
         "check" | "autoremove" | "history" | "clean" | "outdated" | "lock" | "unlock" | "doctor" => Some(false),
         "export" | "import" => Some(true),
         "list" | "update" | "rollback" | "upgrade" => None,
@@ -351,6 +398,22 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         if !archives && o.key.is_some() {
             return Err("--key needs a local archive (FILE.slpkg or --with)".to_string());
         }
+    }
+    let building = o.command == "build";
+    if !building && o.command != "package" && (o.sign_key.is_some() || o.output.is_some()) {
+        return Err("--sign-key and --output require build or package".to_string());
+    }
+    if !building && (!o.build_options.is_empty() || o.no_cache || o.install_after || o.time_limit.is_some()) {
+        return Err("--option, --no-cache, --install and --time-limit require build".to_string());
+    }
+    if (building || o.command == "package") && o.sign_key.is_none() {
+        return Err(format!("{} needs --sign-key FILE (owners' decision, D-112)", o.command));
+    }
+    if building && o.profile.is_some() && !o.install_after {
+        return Err("--profile with build requires --install".to_string());
+    }
+    if o.command == "package" && (o.root.is_some() || o.profile.is_some() || o.user || o.system) {
+        return Err("--root, --profile, --user and --system do not apply to package".to_string());
     }
     if o.command != "list" && o.filter.is_some() {
         return Err("list filters require list".to_string());
@@ -554,7 +617,8 @@ fn read_only(o: &Options) -> bool {
     match o.command.as_str() {
         "repo" | "profile" => o.sub.as_deref() == Some("list"),
         "config" => o.sub.is_none(),
-        "update" | "cache" => false,
+        // `build` writes the scope's build cache (and installs with --install).
+        "update" | "cache" | "build" => false,
         "doctor" => !o.fix,
         command => !is_mutation(command),
     }
@@ -671,8 +735,13 @@ fn transaction_answer(
         ("profile", text(&target.profile)),
         ("scope", text(target.kind.text())),
     ]);
-    let operation =
-        operation.unwrap_or_else(|| format!("{} {}", o.command, o.argument.as_deref().unwrap_or("")));
+    let operation = operation.unwrap_or_else(|| {
+        if o.command == "build" {
+            "install".to_string()
+        } else {
+            format!("{} {}", o.command, o.argument.as_deref().unwrap_or(""))
+        }
+    });
     let summary = if o.dry {
         format!("would {}", operation)
     } else if changed {
@@ -839,7 +908,18 @@ fn upgrade(o: &Options, target: &Target, hook: Hook) -> Result<()> {
 /// Show and (unless a dry run) commit a planned install or import: the plan
 /// (record changes and `~/.local/bin` changes, a foreign entry refusing it
 /// before anything is staged), the commit, the answer with recommendations.
-fn apply(o: &Options, target: &Target, mut planned: Prepared, hook: Hook, extra: Option<(&str, Json, String)>) -> Result<()> {
+fn apply(o: &Options, target: &Target, planned: Prepared, hook: Hook, extra: Option<(&str, Json, String)>) -> Result<()> {
+    let (value, human) = answer(o, target, planned, hook, extra)?;
+    output(o, value, &human)
+}
+/// `apply` without the printing: the answer as JSON and as text.
+fn answer(
+    o: &Options,
+    target: &Target,
+    mut planned: Prepared,
+    hook: Hook,
+    extra: Option<(&str, Json, String)>,
+) -> Result<(Json, String)> {
     let changed = planned.changed();
     let old = planned
         .store
@@ -872,15 +952,15 @@ fn apply(o: &Options, target: &Target, mut planned: Prepared, hook: Hook, extra:
         planned.commit(hook)?;
     }
     let (mut value, mut human) = transaction_answer(o, &planned.db, target, changed, plan, None);
-    if o.command == "install" {
+    // install's TLS warnings (184.b), also in build --install's `install` member.
+    if matches!(o.command.as_str(), "install" | "build") {
         value = with_tls_warnings(value, Some(&planned.tls_warnings));
     }
     if let Some((key, field, line)) = extra {
         value = with_field(value, key, field);
         human = format!("{}\n{}", line, human);
     }
-    let (value, human) = with_recommendations(value, human, &recommended);
-    output(o, value, &human)
+    Ok(with_recommendations(value, human, &recommended))
 }
 /// `spam import FILE` (D-135): the export file's `NAME@VERSION` list from the
 /// repositories, all or nothing, into a profile without packages.
@@ -1189,6 +1269,113 @@ fn configuration(o: &Options, target: &Target, home: Option<&str>, hook: Hook) -
     ]);
     output(o, json, &lines.join("\n"))?;
     broken.map_or(Ok(()), |m| Err(config::refusal(&m)))
+}
+/// What `spam build` and `spam package` print about the package.
+fn built_answer(b: &build::Built, verb: &str) -> (Vec<(&'static str, Json)>, String) {
+    let mut fields = alloc::vec![
+        ("ok", Json::Bool(true)),
+        ("package", text(&b.path)),
+        ("name", text(&b.name)),
+        ("version", text(&b.version)),
+        ("architecture", text(&b.architecture)),
+        ("sha256", text(&b.sha256)),
+        ("cached", Json::Bool(b.cached)),
+        ("public_key", text(&database::hex(&b.public_key))),
+    ];
+    let human = format!(
+        "{} {}{}\nsha256: {}\nverify with public key: {}",
+        verb,
+        b.path,
+        if b.cached { " (reused from the build cache)" } else { "" },
+        b.sha256,
+        database::hex(&b.public_key)
+    );
+    if verb != "built" {
+        return (fields, human);
+    }
+    // The build dependencies shown at /deps/NAME (D-139); names and versions
+    // passed the signed metadata's checks.
+    let list = b
+        .dependencies
+        .iter()
+        .map(|d| {
+            database::object(&[
+                ("name", text(&d.name)),
+                ("version", text(&d.version)),
+                ("repository", text(&d.repository)),
+                ("sha256", text(&database::hex(&d.sha256))),
+            ])
+        })
+        .collect();
+    fields.push(("build_dependencies", Json::Array(list)));
+    let mut human = human;
+    for d in &b.dependencies {
+        human.push_str(&format!(
+            "\nbuild dependency: {}@{} from repository {} at {}/{}",
+            d.name,
+            d.version,
+            d.repository,
+            build::DEPS_INSIDE,
+            d.name
+        ));
+    }
+    (fields, human)
+}
+/// `spam build` and `spam package` (D-133).
+fn build_command(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
+    if fs::uid() == 0 {
+        return Err(Error::Permission(format!(
+            "spam {} refuses to run as root (owners' decision, D-112): run it as an ordinary user",
+            o.command
+        )));
+    }
+    let argument = o.argument.as_deref().unwrap_or("");
+    let sign_key = o.sign_key.as_deref().unwrap_or("");
+    let output_dir = o.output.as_deref().unwrap_or(".");
+    if o.command == "package" {
+        let built = build::package_tree(argument, output_dir, sign_key, hook)?;
+        let (fields, human) = built_answer(&built, "packaged");
+        return output(o, database::object(&fields), &human);
+    }
+    let target = target(o)?;
+    let request = build::Request {
+        recipe: argument,
+        state: &target.state,
+        output: output_dir,
+        options: &o.build_options,
+        sign_key,
+        no_cache: o.no_cache,
+        seconds: o.time_limit.unwrap_or(build::DEFAULT_SECONDS),
+        progress: if o.json { None } else { crate::progress::stderr_terminal() },
+        warnings: !o.json,
+    };
+    let built = build::build(&request, runner, hook)?;
+    let (mut fields, mut human) = built_answer(&built, "built");
+    if o.install_after {
+        let request = Request::File(built.path.clone());
+        let (value, text) = install(o, &target, &request, Some(&built.public_key), hook)?;
+        fields.push(("install", value));
+        human = format!("{}\n{}", human, text);
+    }
+    output(o, database::object(&fields), &human)
+}
+/// Plan and commit an install; its answer as JSON and as text (`apply`'s,
+/// with the lock rule, recommendations and TLS warnings).
+fn install(o: &Options, target: &Target, request: &Request, key: Option<&[u8; 32]>, hook: Hook) -> Result<(Json, String)> {
+    let planned = Prepared::prepare(
+        target,
+        request,
+        &o.candidates,
+        key,
+        o.optional,
+        o.dry,
+        crate::repo_install::Downloads {
+            progress: if o.json { None } else { crate::progress::stderr_terminal() },
+            warnings: !o.json,
+            hook,
+        },
+    )?;
+    answer(o, target, planned, hook, None)
 }
 /// `spam repo …`, `spam update` and `spam search` (repo_cli.rs).
 fn repositories(o: &Options, target: &Target, hook: Hook) -> Result<()> {
@@ -1568,12 +1755,15 @@ fn cache_clean(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     };
     output(o, value, &summary)
 }
-fn execute(o: &Options, hook: Hook) -> Result<()> {
+fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
     if o.command == "help" {
         return output(o, text(HELP), HELP);
     }
     if o.command == "version" {
         return output(o, text("spam 0.1.0"), "spam 0.1.0");
+    }
+    if o.command == "build" || o.command == "package" {
+        return build_command(o, hook, runner);
     }
     let target = target(o)?;
     if o.command == "profile" {
@@ -1855,10 +2045,15 @@ pub fn code(e: &Error) -> &'static str {
         Error::NoState(_) => "not-found",
         Error::History(_) => "invalid",
         Error::Links(_) | Error::LinkDirectory(_) => "invalid",
+        Error::Build(_) => "build",
         Error::Repo(code, _) => code,
     }
 }
 pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
+    run_with(args, hook, build::sandbox_runner)
+}
+/// `run` with another way to run build scripts: test programs only (D-133).
+pub fn run_with(args: sloplibc::args::Args, hook: Hook, runner: Runner) -> i32 {
     // Before any argument or environment variable is looked at.
     if !fs::ids_match() {
         let _ = errln!(
@@ -1897,9 +2092,9 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
     {
         return 1;
     }
-    match execute(&options, hook) {
+    match execute(&options, hook, runner) {
         Ok(()) => 0,
-        Err(e) => fail(options.json, &e),
+        Err(e) => fail(options.json, options.command == "build" || options.command == "package", &e),
     }
 }
 /// `spam key generate` and `spam repo create|publish|sign|rotate-key|unpublish`
@@ -1915,11 +2110,11 @@ fn publish(input: &[&[u8]], json: bool, hook: Hook) -> i32 {
     match crate::publish_cli::execute(&options, hook) {
         Ok((value, human, failure)) => {
             if let Err(e) = crate::publish_cli::print(options.json, &value, &human) {
-                return fail(options.json, &e);
+                return fail(options.json, false, &e);
             }
-            failure.map_or(0, |e| fail(options.json, &e))
+            failure.map_or(0, |e| fail(options.json, false, &e))
         }
-        Err(e) => fail(options.json, &e),
+        Err(e) => fail(options.json, false, &e),
     }
 }
 fn usage(json: bool, message: &str) -> i32 {
@@ -1954,7 +2149,8 @@ pub fn message(e: &Error) -> String {
         | Error::Permission(message)
         | Error::Confirm(message)
         | Error::Links(message)
-        | Error::LinkDirectory(message) => message.clone(),
+        | Error::LinkDirectory(message)
+        | Error::Build(message) => message.clone(),
         Error::Exists(name) => format!("profile already exists: {}", name),
         Error::OldLayout(path) => format!(
             "unsupported state layout: {} is from a SPAM development build before profiles; this version neither reads nor migrates it (move the state directory away and reinstall)",
@@ -1975,8 +2171,15 @@ pub fn message(e: &Error) -> String {
     }
 }
 /// Prints `e` (code and message; JSON with `--json`) and returns exit status 1.
-fn fail(json_output: bool, e: &Error) -> i32 {
-    let message = message(e);
+/// `writes_package`: the command was `build` or `package`, whose `Exists` is the
+/// output file appearing while it was written.
+fn fail(json_output: bool, writes_package: bool, e: &Error) -> i32 {
+    let message = match e {
+        Error::Exists(name) if writes_package => {
+            format!("{} appeared while the package was written; nothing was replaced", name)
+        }
+        _ => message(e),
+    };
     if json_output {
         let _ = errln!(
             "{}",

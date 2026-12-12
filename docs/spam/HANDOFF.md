@@ -398,6 +398,11 @@ sources of truth. Refresh this handoff when the next milestone changes its facts
 - Items #6 (PR #102) and #7 (PR #106) are merged into `main`.
 - Item #8 is [PR #110](https://github.com/Slopinux/slopinux/pull/110), branch
   `stage8-8-profiles`, based on `main`. PR #121 (the build sandbox) is stacked on it.
+- Item #11 continues the stack: PR #165 (part 2, source archives and patches,
+  `stage8-11b-archives`, D-129) on PR #121, and part 3 (recipes, `spam build`,
+  `spam package`, D-133) on `stage8-11c-build`, stacked on PR #165, and part 4
+  (build dependencies from repositories, D-139) on `stage8-11d-build-deps`, stacked
+  on part 3 with `stage8-10b-http-repos` merged in.
 - Parallel branches add new modules only: repository metadata (`spam/src/repo*`,
   D-091), the HTTP client (`spam/src/http*`, `url.rs`, `download.rs`, D-092), TLS
   primitives in `slopcrypto/` (D-094) and a compiler in `slopcc/` (D-095).

@@ -961,12 +961,13 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (twenty-eight: `run-test`,
+- `make run-tests` — runs every QEMU suite (thirty: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
-  `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`, `run-test-spam-repo`,
+  `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
+  `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
   `run-test-spam-http`, `run-test-spam-publish` and the three UBSan images); it fails
   if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
@@ -1177,6 +1178,17 @@ never end up in a runtime image, and the ELF audit enforces that.
     each `run-test-stage6-disk` boot. Slowest: A 14 s (`-libc-ubsan`; F at most 11 s,
     `run-test-slopnet`), and A's 20 s for both disk boots, 11 s a boot by F's 56 %
     share → 60. Holds.
+  - 180 s `run-test-spam-sandbox` (Stage 8 #11 part 1, D-112): with the maintainer's
+    drain checks the suite has 217 checks and took 44 s under TCG on the Mac
+    (2026-12-11), 4 x 44 = 176 → 180, unchanged (with the owner's answers 205 checks
+    took 40-41 s, 4 x 41 = 164; the 173-check version took 37-39 s,
+    4 x 39 = 156 → 180; the 154-check version took
+    29-30 s, the first 91-check one 12-14 s, and 4 s under KVM in CI). No x86_64 TCG
+    measurement yet.
+  - 60 s `run-test-spam-build` (Stage 8 #11 parts 3 and 4, D-133, D-139): with the
+    build dependencies (60 checks) it took 15 s under TCG on the Mac (2026-12-12),
+    4 x 15 = 60, unchanged (the 30-check part 3 version took 13-14 s). No x86_64 TCG
+    measurement yet.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
     (F alone: 21 s → 90). Holds.
   - 360 s `run-test-login`: A 84 s → 360 (F 61.3 s → 270). Holds.
@@ -1472,6 +1484,400 @@ never end up in a runtime image, and the ELF audit enforces that.
   `no-trust-anchors` (the suite passes no CA file, so the target is still refused
   and only that mirror fails), and "all mirrors failing" expects
   `2:no-trust-anchors` for the same mirror.
+
+### Build sandbox suites (Stage 8 #11 part 1, D-112)
+
+- `make spam-sandbox-run` (part of `make check`; `scripts/tests/spam-sandbox-test.sh`,
+  program `spam-sandbox-test`) prepares `build/test/spam-sandbox` (`bin/` with copies of
+  slopsh, Slopbox with command links and `sandbox-probe`, `src/`, `build/`, a secret)
+  and runs: named specification cases (every refusal reason of `sandbox_spec::check`,
+  neighbours that must pass such as `/srcx` next to `/src` and `/procx`, unique stable
+  step codes); 12,000 generated specifications, each a valid one with every field
+  replaced by a generated value with probability 1/12, compared with an independent
+  oracle written over component vectors (accept/reject must agree; between 20 % and
+  80 % must be accepted), and 12,000 generated paths against the same oracle. As root
+  it checks that `run` returns `Root` and that the script did not run, and prints SKIP
+  for the ordinary-user runs. As an ordinary user it first runs one real sandbox; if
+  the host refuses user namespaces (`UserNamespaces`), covers part of `/proc` (a
+  container: `proc` setup EPERM) or cannot verify isolation, every real case prints
+  SKIP with that reason and none counts as passed. Otherwise: output, exit status,
+  exact environment, writes outside the build area (`/`, `/bin`, an input, `/tmp`,
+  `/proc/self/root`, `..`, the host path of the secret), reading the secret, a down
+  loopback only and ENETUNREACH, no capabilities, mount EPERM, nested user namespace
+  ENOSPC, no leaked descriptor, the time limit, and no sandbox process left after a
+  double fork. The report lists every SKIP line.
+  Whether the real runs are skipped is decided once, before any sandbox runs, by an
+  independent probe of the host (`restricted_host`): `unshare(0)` failing with EPERM
+  (a system-call filter), `user.max_user_namespaces` or
+  `kernel.unprivileged_userns_clone` set to 0, or mounts covering parts of `/proc` (a
+  container). The real cases are skipped only when such a restriction is detected
+  and the first run fails exactly as it makes it fail (`UserNamespaces`, or `proc`
+  EPERM for a covered `/proc`); every other failure is a FAIL, and each SKIP line
+  names the detected restriction and the first run's result. Checked in the test VM:
+  normally 0 skips; with `user.max_user_namespaces=0` 8 SKIPs naming that sysctl; as
+  root the uid-0 refusal and 1 SKIP. Refusals that need no namespace run everywhere,
+  also in CI's container: a directory, `O_PATH` or read-only output, a 0755 build
+  area, a symbolic link in a host path, the base `/bin` rule on the suite's own `bin/`
+  (refused at "." for an ordinary user, who owns it; accepted as root, whose copy of
+  regular files and local links it is); and the mapping of setgroups/uid_map/gid_map
+  EPERM/EACCES to `UserNamespaces` (and of nothing else) is checked as a table. The
+  generated specifications also name a base `/bin` index (sometimes out of range);
+  3,848 of 12,000 are accepted.
+  Pure-code tables (second review round): the mountinfo parser of the overlap check
+  (`sandbox_mounts`: the proc(5) example line with `\040`, optional fields, twelve
+  malformed lines refused, a path over 4,096 bytes, over 64 fields, one malformed line
+  refusing the whole text, a duplicate mount id, text over 1 MiB, `mnt_id` from
+  fdinfo, the in-filesystem path of a directory below a bind of a subdirectory,
+  `/aliasx` not below `/alias`, nesting both ways) and `sandbox::conclude`, which turns
+  the init's reports and the wait result into the run's result (the script's status
+  counts even when the wait failed with ECHILD; a setup failure wins, then an output
+  failure, then the time limit, then a lost wait).
+- `make run-test-spam-sandbox` (part of `make run-tests`) boots
+  `spam-sandbox-selftest` as PID 1 with the real `/bin/slopsh`, Slopbox and
+  `sandbox-probe` (`scripts/make-spam-sandbox-initramfs.py`). It first runs a build
+  while `/tmp` does not exist (setup must stop at `stage-root`, the script must not
+  run), then moves the root onto a tmpfs as an installed system has it, mounts
+  `/proc`, `/dev` and `/tmp`, brings the host's loopback up, starts a process of the
+  user outside, and runs every check as uid/gid 1000 through `spam::sandbox::run`,
+  each a named PASS/FAIL line: output and exit status; exact environment; `/dev` and
+  `/` contents; no `/sys`; host name; only the sandbox's processes in `/proc`; only
+  descriptors 0-2, stdin `/dev/null`, with an inheritable secret descriptor open in
+  the caller; writes to `/`, `/bin`, `/tmp`, the home directory, an input, through
+  `..`, `/proc/self/root`, `/proc/1/root`, a host-planted and a script-planted
+  symlink, `/dev`, and nothing appearing outside; hard link to an input (EXDEV),
+  mknod, remount and umount refused; the secret unreadable directly and through
+  `/proc/self/root` and `/proc/1/root`; inputs read-only (EROFS also on a directory
+  the user owns); only a down loopback, ENETUNREACH outside and on the loopback,
+  no new network namespace; not root, no capabilities, set-user-ID and set-group-ID
+  root binaries gain nothing, mount/chroot/setuid/setgid/sethostname refused, no
+  nested user namespace; the outside process invisible to `kill` and surviving
+  `kill(-1, SIGKILL)` inside; nothing left after `&` and a double fork; a script
+  ignoring every signal ended at a 3 s limit; the file-size limit; and the refusals
+  and injected failures, none of which runs the script: uid 0, a terminal as output,
+  a non-dumpable caller, an input with a submount (`bind` EINVAL), a symlink in an
+  input path (`Unsafe`, before any namespace exists), a build area the user does not
+  own (`Unsafe`), a missing program (`exec` ENOENT), and user namespaces disabled with
+  `max_user_namespaces=0` (`UserNamespaces`). Deadline 180 s (rule above).
+- Mutation evidence (2026-12-07, isolated copies outside the repository, never
+  committed): without `CLONE_NEWNET` the suite fails the loopback and connection
+  checks; without the capability drop it fails the capability check; with inputs not
+  remounted read-only it fails the five user-owned-input checks (it first passed,
+  which exposed that the read-only checks only used a root-owned input; the
+  user-owned input was added). The PR #121 review round's mutants are listed below.
+- PR #121 review round (2026-12-07): the suite grew to 154 checks. Each finding has a
+  check that fails against the previous library (`4db9e2f`/`1440a94` plus only the
+  new enum variants the checks name): a directory, `O_PATH`, read-only or terminal
+  output refused, and the reviewer's directory-output script writes and reads
+  nothing; the script's stdout is the sandbox's pipe (the caller's earlier output
+  cannot be read back, its file keeps content and mode 0600); a pipe as output works;
+  a 0755 build area refused; a set-user-ID file the script leaves in a mode-0700
+  area is unreachable for another user (and its bit pinned as hostile data); the
+  script starts with no ignored or blocked signal although the caller ignores and
+  blocks several; a caller ignoring SIGCHLD is refused before the script runs; inputs
+  below another user's or a group-writable directory refused, below root's sticky
+  `/tmp` accepted; an input that is, or contains, the build area under another path
+  (host bind mounts) refused at `overlap`; a symbolic link in a host path refused
+  before any namespace exists. Properties that had no check of their own: mount
+  flags of `/bin`, an input, the build area, `/` and `/proc/sys`; a device node in an
+  input cannot be opened (`nodev`); securebits; separate ipc, uts, net, mnt, pid and
+  user namespaces (and, pinned as a residual, the host's cgroup namespace); no
+  controlling terminal although the caller has one; no sandbox process survives the
+  caller's SIGKILL, SIGTERM or SIGINT; RLIMIT_CORE 0; the CPU, open-files,
+  address-space and process limits enforced (the process limit counts only the
+  sandbox's processes: 8 forks with 20 more processes of the user outside);
+  supplementary group 0, differing IDs, a build area on a read-only mount and a host
+  `/dev/null` that is not a character device refused; a Unix socket in an input
+  reachable (pinned residual) and the host's abstract sockets unreachable.
+  Mutants of the fixed library, each failing at least one check: without `nosuid` on the binds (mount flags; and the `/tmp` input, whose host mount
+  locks `nosuid`), without `nodev` (mount flags, the device node in an input), without
+  `no_new_privs` (capability check), without `PR_SET_PDEATHSIG` (no process may
+  survive the caller: all three signals), without `setsid` (controlling terminal),
+  without the IPC namespace (namespace links), with `/proc/sys` writable (mount
+  flags), without securebits, without the signal reset (signal state), without the
+  relay pipe (the three output-file checks), without the host-path rule (other
+  user's and group-writable ancestors, the symbolic link), without the overlap check
+  (both alias cases). Twelve mutants, twelve caught.
+- Second PR #121 review round (2026-12-07): the suite grew to 173 checks. Against the
+  previous library (`76865f2` plus only an unused `Error::Output` variant so the
+  checks compile) these failed and now pass: a script under a 100,000-byte file-size
+  limit writing 200,000 bytes to stdout delivers the whole log (the limit binds the
+  script, not the init that writes the log); the caller's own `RLIMIT_FSIZE`, a full
+  64 KiB tmpfs and a pipe whose reader has gone each end the run with
+  `Output(EFBIG|ENOSPC|EPIPE)` (before: `Exited(0)` with the log silently cut) and
+  leave no sandbox process; a non-blocking pipe read 3 s late receives every byte;
+  40 orphans 50 ms apart under a process limit of 20 are reaped while a blocking pipe
+  is stalled for 3 s (before: 25 forks failed); an output opened with access mode 3
+  is refused (`Unsafe`); an open-files limit of 4 runs the script with one descriptor
+  to spare (before: `Setup { relay, EMFILE }`; 3 is refused by the specification
+  check, host suite); an input that is a bind of a subdirectory of the build area, and
+  a build area that is a bind of a subdirectory of an input, are refused at `overlap`
+  (before: both ran). Added without a failing "before" because the property already
+  held: the script cannot list or open `/proc/1/fd` (the init's descriptors, the
+  caller's output among them); the caller-death checks now first see the script
+  running (`/proc/N/cmdline`) before killing the caller (positive control). Mutants
+  (same method): the specification's limits back on the init (file-size log and
+  open-files 4 checks), no limits on the script (the six limit checks and open-files
+  4), output write errors ignored (the three `Output` checks), writing without waiting
+  for `POLLOUT` (the stalled-orphans check), that plus EAGAIN treated as fatal (the
+  late non-blocking pipe and the stalled orphans), access mode 3 accepted, the init
+  left dumpable (its environment and its descriptors readable), the mountinfo check
+  removed (both nested-bind cases), both overlap checks removed (all four alias
+  cases), and again the relay removed and `PR_SET_PDEATHSIG` removed: all caught. In
+  the host suite (run in the test VM): a failed wait overriding the reported status,
+  escapes not decoded, the mount-point prefix not compared, malformed lines skipped,
+  the 1 MiB bound removed: all caught. Two survive, both equivalent here: the ".."
+  lineage overlap check removed (the mountinfo check refuses the same cases on tmpfs;
+  the lineage check stays for trees mountinfo cannot see, such as btrfs subvolumes
+  reached through ".."), and EAGAIN treated as fatal while writes still wait for
+  `POLLOUT` (a pipe that polls writable takes a 4,096-byte write).
+- Owner's answers (2026-12-07, D-112): the suite grew to 205 checks; every run now
+  names the image's real `/bin` as the base `/bin`. Fixed build ID: against the
+  library before it (`f24dce5` plus only the two constants) 8 checks fail and now pass:
+  real, effective and saved uid and gid are 7000 (`sandbox-probe: ids 1000 1000 1000 /
+  1000 1000 1000` before); `Uid:`/`Gid:` in `/proc/self/status` and `/proc/1/status`
+  show only 7000; `setuid`/`setgid` to the caller's 1000 fail with EINVAL (before:
+  succeeded); a file the script creates is 7000:7000 inside (`1000:1000` before) and
+  1000:1000 on the host; the caller's own input file shows as 7000; the pinned
+  residual that `uid_map`/`gid_map` read `7000 1000 1`. Root's and another user's
+  files show as 65534 (held before too). Base `/bin` rule: against the library before
+  it (`32b249f` plus only the new field, error variant and an accept-everything
+  `check_base_bin`) 14 checks fail (`got Ok(Exited(0)), want Err(BaseBin { ... })`)
+  and now pass: an entry the user owns, a group-writable and an other-writable entry,
+  a hard link to the user's file, a symbolic link with an absolute target, one leading
+  out with "..", a dangling one, a subdirectory, a FIFO, a root-owned sticky `/bin`
+  writable by everyone, a `/bin` the user owns, the first offending entry in byte
+  order named, a command replaced by a user's file between runs (and accepted again
+  once restored), and no refused run started the script. A group-writable `/bin` is
+  refused by the host-path rule already (checked). The cost is printed: 0.16 ms per
+  check on the image's `/bin` (15 entries) and 0.46-0.52 ms on a `/bin` shaped like
+  the real image's (43 entries), under TCG. Mutants: the caller's IDs mapped instead
+  of 7000 (the 8 build-ID checks), the `/bin` check removed (all 14), any symbolic
+  link target accepted (the three link checks and "no refused run"): all caught.
+- Not testable as an ordinary user in QEMU, so covered otherwise: a security module
+  refusing the ID-map writes (no AppArmor/SELinux in the images; the mapping is a
+  table check in the host suite); the caller dying in the short window between the
+  clone and `PR_SET_PDEATHSIG` (the lifeline pipe; not reproducible on demand); a
+  system-call filter (the CI container, recorded in STATUS.md). Set-ID files cannot
+  show an effect inside even without `nosuid` and `no_new_privs`, because only the
+  build ID is mapped; those two are checked directly (mount flags, the
+  `no_new_privs` flag). Not tested at all (no such filesystem in the images): the
+  overlap check on btrfs subvolumes, FUSE or network filesystems and the refusal of
+  overlayfs (D-112 residuals); a caller's SIGCHLD handler reaping the init (sloplibc's
+  `sigaction` installs no handlers; `conclude`'s ECHILD case is a table check); the
+  child's re-check that the base `/bin` it opened is the one the caller checked (a
+  rename at the right moment cannot be produced on demand).
+- The new sloplibc calls (`unshare`, `slop_clone`, `pivot_root`, `chroot`,
+  `sethostname`, `prctl`, `capget`, `capset`, `getrlimit`, `setrlimit`,
+  `close_range`, `O_PATH`) are covered by `tests/sloplibc/libc-test-sandbox.c` in all
+  four libc builds on the host (harmless paths only: invalid arguments, missing paths,
+  namespace changes inside a child) and in the QEMU images as root (a private mount
+  namespace, tmpfs, `MS_MOVE`, `chroot`, `pivot_root` and `umount2` in a child).
+  Failure lines print the returned value and errno (or the failed step of a child).
+- Containers: Docker's default seccomp profile refuses `unshare` with EPERM for every
+  flag set, `unshare(0)` included, although the kernel returns 0 for no flags without
+  any check (kernel/fork.c, `ksys_unshare`); PR #121's first CI run failed on this. So a
+  host run that sees `unshare(0)` fail with EPERM skips exactly the three `unshare`
+  checks and records the reason in `libc-test-skips` in its working directory;
+  `scripts/tests/libc-test.sh` prints each distinct reason once as `libc-test: SKIP:`
+  and lists it under `skipped:` in its report (stdout stays byte-identical). Any other
+  result of `unshare(0)` is checked as before, and as PID 1 (QEMU) EPERM is a FAIL, so
+  `run-test-libc` and `run-test-libc-ubsan` always run the three checks. The other new
+  calls behave the same in a container: `slop_clone` with namespace flags fails
+  (EPERM, accepted as "refused"), `pivot_root` EPERM (accepted), `chroot` and
+  `sethostname` get the kernel's own answers, `prctl`, `capget`/`capset`,
+  `setrlimit` and `close_range` are not filtered. `libc-test slop-sandbox` (host only)
+  runs just these cases. Locally under Rosetta `close_range` is ENOSYS (not
+  implemented by the translator, also with seccomp disabled), so those checks fail
+  there; use the test VM.
+
+### Source archives and patches (Stage 8 #11 part 2, D-129)
+
+- `spam-unit` (also `run-test-spam-unit` in QEMU) adds 216 checks (`tests/spam/
+  tar-cases.rs`, `patch-cases.rs`): hand-made archives built by the test-only writer
+  `tests/spam/tar-fixture.rs` (every header, pax, long-name, path, type, mode, link,
+  duplicate, parent and framing refusal with its `tar::Error`; a valid archive with
+  every accepted form), pax records (each `tar_pax::Error`) and patches (each
+  `patch::ErrorKind` with its line; exact, offset, fuzz, CR LF, no-newline, creation
+  and deletion applied in memory). No filesystem access; about 0.8 s more under
+  emulation (3,654 → 3,870 checks).
+- `spam-fuzz` adds four 12,000-input families. `tests/spam/archive-fuzz.rs`: tar
+  archives (generated valid ones must parse to exactly the generated entries;
+  wild ones with hostile names, kinds and modes; half mutated, half of those by
+  header edits with the checksum fixed; accepted archives must satisfy the D-096
+  invariants, have every parent as a directory entry and only links that the
+  reference resolver of `link-fuzz.rs` resolves inside the tree), pax records
+  (records written back parse to the same records) and patches (an LCS diff writer
+  with 0–3 context lines, creations, deletions and `\ No newline` markers;
+  unmutated patches must apply to exactly the new text). `tests/spam/link-fuzz.rs`
+  (`links`): the shared link check of packages, alias trees and archives
+  (`database::check_links`) against the previous implementation, kept as a
+  test-only reference, on random trees near every bound (40 links, 8,192 steps, 128
+  levels, 4,096 bytes; cycles, escapes, files used as directories, malformed
+  targets); both must agree on refusal and on the first dangling link. The tar
+  families' oracle is still structural for everything else the reader checks
+  (names, types, modes, hard links): those rules are pinned by the hand-made
+  `spam-unit` cases.
+- `make spam-archive-run` (part of `make check`; `scripts/tests/spam-archive-test.py`,
+  program `spam-archive`, scratch `build/test/spam-archive`): archives written by
+  Python's `tarfile` (GNU, pax, ustar; plain and gzip) unpacked and compared entry by
+  entry (types, permission bits, bytes, link targets, the fixed time, a 0700 root,
+  umask 000 and 077); hostile archives each refused with their error and nothing
+  created; 150 random multi-file `difflib` patches applied exactly; refused patches
+  leave every entry's kind, permission bits, bytes or link target and modification
+  time as they were, with no temporary file (access times are not compared: reading
+  a target may update them). Link validation of a worst-case archive at every limit
+  (4,096 entries, paths near 4,095 bytes, five chained 4 KiB `a/../` links and 4,075
+  links to them, or to a short target; `spam-archive check`) must finish within 60 s:
+  7.1 s in the emulated container, more than 56 minutes before D-129's fix. The
+  unwritable-directory staging cases (a changed file and a deleted one) print one
+  `SKIP` where directory permissions are not enforced (root, or Docker Desktop's
+  shared folders on macOS; with `BUILD` on the container's own `/tmp` they run); the
+  file-size-limit staging case always runs. About 25 s in the emulated development
+  container (739 checks, 743 where permissions are enforced). Report in
+  `build/reports/spam-archive-*.txt`.
+
+### Recipes, `spam build` and `spam package` (Stage 8 #11 part 3, D-133)
+
+- `spam-unit` (also `run-test-spam-unit` in QEMU) adds the `recipe` cases
+  (`tests/spam/recipe-cases.rs`): valid recipes with one and several sources, every
+  refusal of `Recipe::parse` with its exact error (tables, keys, sources, URLs,
+  `https://`, file names, checksums, duplicates, patches, script, options, metadata,
+  dependencies, architecture), every limit at and over its bound (16/17 sources,
+  64/65 patches, 64/65 options, option names of 64/65 bytes, 64 KiB), `--option`
+  parsing, the built metadata and that every input of the cache key changes it
+  (3,954 checks).
+- `spam-fuzz` adds three families (`tests/spam/recipe-fuzz.rs`): generated and
+  mutated recipes (deterministic parsing; an accepted recipe obeys every bound and
+  rule by independent oracles; its built metadata is valid package metadata that
+  carries the target and options back and is itself refused as a recipe; its cache
+  key changes with the target and every option), `--option` arguments (accepted
+  exactly when an independent oracle accepts; values survive the metadata's
+  quoting) and recipe file names (`valid_file_name` and `compression` against
+  oracles; never `.`, `..`, empty, over 255 bytes or a path).
+- `make spam-build-run` (part of `make check`; `scripts/tests/spam-build-test.py`,
+  programs `spam` and `spam-build-fixture`, scratch `build/test/spam-build`):
+  `spam-build-fixture` is the real `spam` command with a stand-in for the sandbox
+  that never executes anything: it reports the script name, time limit, environment
+  and the visible inputs, and follows a `fake-install` file in each unpacked source
+  (create files, directories and links in `$DESTDIR`, log text, exit, signal, time
+  out). Checked: usage errors; every refusal of a recipe, option, source (wrong
+  SHA-256 local and downloaded, 404, nothing listening), patch (missing, wrong
+  order), archive (two top directories, the same top directory twice, an escaping
+  link, mislabelled compression), key (format, size, group-readable, symbolic link)
+  and output (already there), each with its message, with nothing run, nothing
+  written to the output directory and no build directory left; `http://` sources
+  from a loopback server; patch order; the fixed environment; byte-identical builds;
+  the cache (reused, `--no-cache` neither reads nor writes, every input of the key;
+  a damaged entry, another build's validly signed entry with other metadata, a
+  symbolic link, a hard link and a directory at the entry's name each refused with
+  its exact message and code, nothing removed, `--no-cache` building past it; the
+  swapped entry with the same metadata but other patches pinned as accepted, a
+  known limit of D-133 B9); plain messages for refused archives, gzip data and
+  patches and for an unreadable recipe directory or `package.toml`; the key file changed while the build is held (refused before signing,
+  nothing written); hostile `$DESTDIR` contents planted while the build is
+  held at its `build-run` checkpoint (hard link, FIFO, socket, set-group-ID,
+  non-UTF-8 and control-character names, names with a terminal escape sequence
+  shown escaped with no ESC or BEL byte on standard error (also in `payload/` and
+  in `package.toml` keys), unreadable directory and file, `destdir`
+  replaced by a link, 4,097 entries, 129 levels); removal of a 400-level tree with
+  unreadable, read-only and non-UTF-8 directories; `--install` (also with
+  `--profile`), recorded as built locally in the stored package; `spam package`
+  and its refusals; an injected error and a kill at every checkpoint of a build with
+  `--install` (the package and cache entry are absent or complete, no temporary
+  file after an error, `spam check` passes, all or nothing installed); as root,
+  that `build` and `package` are refused, and that `spam build` run as an ordinary
+  user whose group, or a supplementary group, is 0 is refused before anything is
+  read or written (the other cases need an ordinary user). Under Docker Desktop on macOS run it with `BUILD` on the container's own
+  storage: the shared folder reports symbolic links as mode 0755, which makes the
+  installed package fail `spam check`'s comparison (Linux symbolic links are always
+  0777). Metadata with the `[local-build]` table over 65,536 bytes is refused
+  before anything runs; exactly 65,536 bytes builds. 865 checks as an ordinary
+  user (2026-12-12) and 11 as root, about 5 s each in the
+  emulated container. Report in
+  `build/reports/spam-build-*.txt`.
+- `make run-test-spam-build` (part of `make run-tests`) boots `spam-build-selftest`
+  as PID 1 (`scripts/make-spam-build-initramfs.py`: the real `spam`, slopsh,
+  Slopbox and `sandbox-probe` in `/bin`, three recipes in `/fixtures`), moves the
+  root onto a tmpfs and runs `/bin/spam` as uid 1000 with its default state
+  directory: a real build through the sandbox with a patch and an option, installed
+  with `--install`; the script's probes show it could not write `/recipe`, `/bin` or
+  `/`, read the signing key, connect or become uid 0 (the network: PID 1 brings
+  the host's loopback up, where a connection to port 9 gets ECONNREFUSED; inside
+  the same connection must get ENETUNREACH); the log holds no key; two
+  `--no-cache` builds and two cache hits are byte-identical; refused: a set-user-ID
+  file in `$DESTDIR`, a script past `--time-limit 2` (stopped before its 30 s sleep),
+  `spam build` as root and a system with `max_user_namespaces` 0; no build directory
+  is left. 32 checks since the PR #171 review (30 checks, 14 s under TCG on the
+  Mac before it, 2026-12-12); deadline 60 s.
+
+### Build dependencies from repositories (Stage 8 #11 part 4, D-139)
+
+- `spam-unit` `recipe` cases add the cache key over build dependencies: a set of
+  digests in any order gives one key; a changed, added, removed or one-bit-different
+  digest changes it; no dependencies keeps D-133's key. Two expected keys were
+  computed independently (Python's `hashlib` over the documented encoding)
+  (5,677 checks with the merged repository stack).
+- The `recipe` fuzz family also checks, for every accepted recipe, the cache key
+  over a random set of up to 7 digests: shuffled gives the same key; one flipped
+  bit, a dropped or an added digest gives another.
+- `make spam-build-run` now also needs `spam-core-fixture` (it crafts one archive
+  that `spam package` would refuse). Dependency packages are made with the real
+  `spam package`, repositories with the real `key generate`, `repo create` and `repo
+  publish`, and added with `repo add` (local directories, and the same repository
+  behind the suite's loopback HTTP server). Checked: the declared dependency and its
+  runtime dependency are shown from their store objects, kept in the package cache,
+  read by the stand-in (`depcopy`), listed in the answer, and no profile is created;
+  a cache hit fetches nothing; a newer dependency version rebuilds and the same set
+  again is cached; a constraint picks its version; an installed version neither
+  counts nor changes (the generation stays), and `verify`, `check`, `remove`,
+  `autoremove` and `install` work with the build's store objects; HTTP repositories;
+  the first repository listing a name wins; 62 shown, 63 refused; refused with
+  nothing unpacked, nothing run and nothing written: no repository, a removed
+  repository, an unknown name, invalid syntax and constraints, no matching version,
+  a recipe naming itself, a dependency that needs the package being built (also
+  when a repository lists that name, with or without a version requirement, and not
+  looked up: a later repository with unknown names does not block it), a package
+  listed only as pre-releases (a plain dependency refused with a message saying
+  why; a constraint that allows it builds; `install NAME` installs it), two
+  versions of one name, another architecture, an unavailable repository (also with
+  a cache entry), a later repository with unknown names only for names it could
+  list, an archive that differs from its signed entry, another validly signed
+  archive of the same name, version and length in its place (only the signed
+  SHA-256 tells it apart), a dependency with a file its owner cannot read (the
+  install permission rules), a modified store object (the message names it and the
+  package; after it is removed the next build unpacks it again; a name with an
+  escape sequence planted there reaches no terminal); another package's `provides`
+  never stands in for the package being built (`needsapp` requires `app` or
+  `app@>=2.0`, `appfork` provides `app@2.0`: refused, naming `needsapp`), and a
+  `provides` entry without a version cannot be packaged; a
+  dangling link in a dependency is unpacked as a link and never followed (and a link
+  above the package root cannot be packaged); the scope lock refuses a second build
+  and an install while a build holds it, and is released afterwards; an injected
+  error and a kill at every checkpoint of a build with dependencies from an HTTP
+  repository (the package is absent or complete, every published store object is
+  complete, then `check`, `list`, `verify`, `install`, `autoremove`, `check` and the
+  same build pass and give the same package). 2,176 checks as uid 1000 and 11 as
+  root, about 35 s in the emulated container; 2,272 as uid 1000 with part 3's
+  review fixes merged and the maintainer's review of this part (2026-12-12; the
+  root branch was not rerun). After the merge with `main` (branch
+  `stage8-11-build`): dependencies from an `https://` repository added with `repo
+  add --ca FILE` (a loopback TLS 1.3 server whose CA and certificate for 127.0.0.1
+  the suite makes with `openssl`): built, handshakes seen, the dependency and its
+  runtime dependency in the store and in the answer; and the `https://` source
+  refusal names its real reason (no option names CA certificates). 2,278 checks as
+  uid 1000 (2026-12-12; the root branch was not rerun).
+- `make run-test-spam-build` adds the recipe `deps` and, as uid 1000 inside the VM,
+  `spam package` of a dependency (`greeter`) and of its runtime dependency
+  (`greetlib`), `key generate` (four roles), `repo create`, `repo publish`, `repo
+  add` and `build --install` of a recipe that declares only `greeter`: the script
+  read `/deps/greeter/share/greeter/data` and `/deps/greetlib/share/greetlib/data`,
+  ran `/deps/greeter/bin/greet` with slopsh, saw exactly `greeter` and `greetlib` in
+  `/deps`, and could not create, overwrite, chmod or unlink anything in
+  `/deps/greeter`, create or overwrite anything in `/deps/greetlib`, create
+  `/deps/planted` or read SPAM's repository list; both are unpacked in the store,
+  absent from `spam list`, and `check` and `verify` pass. 60 checks in all, 15 s
+  under TCG on the Mac (2026-12-12); 62 with part 3's network check merged (not
+  booted locally).
 
 - Stage 8 #9 part 1 (repository metadata library, D-091) adds to `spam-unit` named
   cases for every role document, envelopes and thresholds, each criterion 9 result,
