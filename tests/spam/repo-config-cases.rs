@@ -37,16 +37,17 @@ fn locations(c: &mut Checks) {
     c.check(repo_config::location("/srv/repo") == Ok("/srv/repo".to_string()), "repo list: an absolute directory is accepted");
     c.check(repo_config::location("//srv//repo/") == Ok("/srv/repo".to_string()), "repo list: a directory is normalised");
     c.check(repo_config::location("/") == Ok("/".to_string()), "repo list: the root directory is a path");
-    // Stage 8 #10 part 2 (D-118): http:// is accepted now; https:// is still
-    // refused as not available yet (HTTPS, #13).
+    // Stage 8 #10 part 2 (D-118): http:// is accepted; Stage 8 #13 part 6
+    // (D-120): https:// too (in any letter case, never taken as a path), with
+    // --ca required by the command line.
     c.check(
         repo_config::location("http://example.org/repo") == Ok("http://example.org/repo".to_string()),
         "repo list: http:// is accepted (D-118)",
     );
     for (url, what) in [("https://example.org/repo", "https://"), ("HTTPS://example.org/repo", "HTTPS://")] {
         c.check(
-            matches!(repo_config::location(url), Err(Refused::Unavailable(m)) if m.contains("not available yet")),
-            &format!("repo list: {} is refused as not available yet, not taken as a path", what),
+            repo_config::location(url).as_deref() == Ok("https://example.org/repo"),
+            &format!("repo list: {} is an https:// repository URL (D-120), not taken as a path", what),
         );
     }
     for (url, what) in [
@@ -167,6 +168,7 @@ fn entry(name: &str, state: u8) -> Entry {
         name: name.to_string(),
         url: format!("/srv/{}", name),
         mirrors: Vec::new(),
+        ca: None,
         root_sha256: [state; 32],
         state: format!("s-{:032x}", state),
         state_sha256: [state ^ 0x5a; 32],

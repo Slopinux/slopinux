@@ -41,7 +41,8 @@ pub enum Error {
     LinkDirectory(String),
     /// A repository operation failed (Stage 8 #9 part 2, D-114): the CLI error
     /// code (`repository`, `unavailable`, `untrusted`, `fetch`, `unsupported`,
-    /// `exists`, `not-found`, `invalid`) and the message.
+    /// `exists`, `not-found`, `invalid`; `ca` for a `--ca` file that cannot be
+    /// used, D-120) and the message.
     Repo(&'static str, String),
 }
 pub type Result<T> = core::result::Result<T, Error>;

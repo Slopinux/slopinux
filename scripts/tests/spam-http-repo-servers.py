@@ -709,7 +709,7 @@ def set_mirrors(v):
     la = s.publish(ld, "lc", roots=[s.root()], packages=tool())["1"]
     s.value(st, "repo", "add", "lc", str(ld), "--root-sha256", la)
     error = s.error(st, "repo", "set-mirrors", "lc", "--mirror", m1.url)
-    assert "mirrors need an http:// repository URL" in error["message"], error
+    assert "mirrors need an http:// or https:// repository URL" in error["message"], error
     # #124's retained states pass through untouched; the list is written in its
     # current format (3: it has an HTTP repository).
     od = v["fresh_dir"]("setm-other")

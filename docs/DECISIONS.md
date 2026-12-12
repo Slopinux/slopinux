@@ -124,8 +124,12 @@ one and mark the old one `Superseded by D-NNN`.
 | D-101 | Slopsh prompt configuration: data, not a startup script | [slopsh](slopsh/DECISIONS.md) |
 | D-110 | Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification | [slopcrypto](slopcrypto/DECISIONS.md) |
 | D-114 | SPAM repository commands and install by name from signed local repositories | [spam](spam/DECISIONS.md) |
+| D-115 | sloptls part 3: X.509 parsing, chain validation and host names | [sloptls](sloptls/DECISIONS.md) |
 | D-116 | Repository publishing: `spam repo create|publish|sign|rotate-key` and `spam key generate` | [spam](spam/DECISIONS.md) |
+| D-117 | sloptls part 4: the TLS 1.3 client (record layer, key schedule, handshake) | [sloptls](sloptls/DECISIONS.md) |
 | D-118 | HTTP repositories in the `spam` commands: transport, mirrors, progress | [spam](spam/DECISIONS.md) |
+| D-119 | HTTPS in SPAM's HTTP client and download library (Stage 8 #13 part 5) | [spam](spam/DECISIONS.md) |
+| D-120 | `https://` repositories in the `spam` commands (Stage 8 #13 part 6) | [spam](spam/DECISIONS.md) |
 | D-122 | Decisions split into project-wide and per-component files | project (this file) |
 | D-123 | VGA text console uses the kernel's virtual terminal, not 0xB8000 | project (this file) |
 | D-124 | `tty` unit key selects a terminal for `console = interactive` | [slopinit](slopinit/DECISIONS.md) |

@@ -154,8 +154,9 @@ def usage(s, state):
         error = s.error(state, *args, status=2)
         assert error["code"] == "usage", (args, error)
     # http:// is accepted since Stage 8 #10 part 2 (D-118; its refusals and its
-    # use are in scripts/tests/spam-http-repo-test.py); https:// is still refused.
-    for url, what in [("https://example.org/r", "HTTPS arrives")]:
+    # use are in scripts/tests/spam-http-repo-test.py); https:// without --ca is
+    # refused (D-120: no CA certificates are shipped; spam-https-repo-test.py).
+    for url, what in [("https://example.org/r", "needs --ca FILE")]:
         error = s.error(state, "repo", "add", "main", url, "--root-sha256", digest, status=2)
         assert error["code"] == "usage" and what in error["message"], error
     assert not state.exists()
