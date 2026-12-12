@@ -199,6 +199,38 @@ def generated_cases(binary, tag):
         check(not os.path.exists(obj), "%s: generated %s leaves no object" % (tag, name))
 
 
+def bound_cases(binary, tag):
+    """Costs that must not grow with the input in a product (README §11 "Limits"): the
+    time for switching sections must not depend on how many sections there are. Measured
+    as a ratio of two runs, so that the machine's speed does not matter."""
+    import time
+
+    switches = 200000
+
+    def timed(name, text):
+        src = os.path.join(SCRATCH, "bound-%s.s" % name)
+        with open(src, "w") as f:
+            f.write(text)
+        obj = os.path.join(SCRATCH, "bound-%s-%s.o" % (name, tag))
+        best = None
+        for _ in range(2):
+            t = time.monotonic()
+            rc, _, err = run([binary, "-o", obj, src])
+            t = time.monotonic() - t
+            if rc != 0:
+                check(False, "%s: bound %s assembles" % (tag, name), err)
+                return None
+            best = t if best is None else min(best, t)
+        return best
+
+    few = timed("sections-few", "\t.section .s0,\"a\"\n" + "\t.section .s0\n" * switches)
+    many = timed("sections-many", "".join("\t.section .s%d,\"a\"\n" % i for i in range(3990)) +
+                 "\t.section .s3989\n" * switches)
+    if few is not None and many is not None:
+        check(many < 3 * few + 0.5, "%s: %d section switches take as long with 3,990 sections "
+              "as with one" % (tag, switches), "%.2f s against %.2f s" % (many, few))
+
+
 def option_cases(binary, tag):
     src = os.path.join(SCRATCH, "options.s")
     with open(src, "w") as f:
@@ -334,6 +366,7 @@ def main():
         obj_cases(binary, tag)
         err_cases(binary, tag)
         generated_cases(binary, tag)
+        bound_cases(binary, tag)
         option_cases(binary, tag)
         output_cases(binary, tag)
     print("slopas-test: %d checks, %d failures" % (checks, len(failures)))
