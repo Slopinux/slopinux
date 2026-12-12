@@ -402,6 +402,20 @@ static int fill(struct as *as, const char *p)
         as_error(as, ".fill of %lld bytes is too large", (long long)rep);
         return -1;
     }
+    if (rep > 0 && value != 0) {
+        /* GNU as writes the low bytes of the value, at most 4, and says nothing when
+           more do not fit; slopas refuses the value (D-142 choice 4) */
+        int w = size < 4 ? (int)size : 4;
+        int fits = w == 0 ? 0
+                   : value >= -((int64_t)1 << (8 * w - 1)) && value < ((int64_t)1 << (8 * w));
+
+        if (!fits) {
+            as_error(as, "fill value %lld does not fit in %d byte%s%s", (long long)value, w,
+                     w == 1 ? "" : "s",
+                     size > 4 ? " (.fill writes at most 4 bytes of the value)" : "");
+            return -1;
+        }
+    }
     if (value == 0)
         return as_emit_zero(as, (uint64_t)(rep * size));
     /* GNU as: the value is 4 bytes; a larger size gets zeros after them */
