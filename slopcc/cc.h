@@ -433,7 +433,10 @@ enum scope_kind {
 
 struct scope {
     struct scope *parent;
-    struct binding *bindings;
+    struct binding *bindings;  /* newest first */
+    struct binding *for_decl;  /* the scope of a for statement whose first clause is a
+                                  declaration: `bindings` as it stood after that clause,
+                                  so this list holds what it declared (C17 6.8.5p3) */
     unsigned char kind;        /* enum scope_kind */
     const char *file;          /* where it starts */
     unsigned line;
