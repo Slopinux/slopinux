@@ -447,9 +447,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopas-test` runs, on `slopas` and `slopas-ubsan`, the instructions of
   `tests/slopcc/as/encode.txt` against their exact bytes (written from the Intel and AMD
   manuals), the whole objects of `tests/slopcc/as/obj/*.s` against hand-checked dumps,
-  the diagnostics of `tests/slopcc/as/err/*.s` with exact text and line, generated
-  limit cases and the option parser; `SLOPAS_TEST_GAS=1` also checks every encoding and
-  object against GNU `as`. `slopas-diff` assembles `gcc -S` of every compile command of
+  the diagnostics of `tests/slopcc/as/err/*.s` with exact text and line, every row of
+  the instruction table with the bytes and `.note.gnu.property` bits GNU `as` gave once
+  (`tests/slopcc/as/rows.txt`, written by `tests/slopcc/slopas_rows_gen.py` after a
+  table change), generated limit cases, bounds on the time of relaxing chains of
+  jumps and of switching among many sections (as ratios of two runs), inputs inside
+  the limits that must not reach the memory limit, operands with a 60,000-byte name,
+  the option parser and the output file rules (`-o` naming the input, what a failed
+  run leaves, modes under three umasks); `SLOPAS_TEST_GAS=1` also checks every
+  encoding and object against GNU `as`. `slopas-diff` assembles `gcc -S` of every compile command of
   the build (the runs of `slopcc-diff`) and sloplibc's `.S` files (through
   `slopcc -E -P`) with GNU `as` and with `slopas` and compares the objects
   (`tests/slopcc/as_elf.py`: headers, sections, contents, symbols and relocations in

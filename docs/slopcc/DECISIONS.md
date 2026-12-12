@@ -600,7 +600,10 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   displacement, `rbp`/`r13` bases with a zero `disp8`, `rsp`/`r12` bases with a SIB,
   register-register forms in GNU's direction, `xchg %eax,%eax` as `87 c0` (90 is `nop`
   in 64-bit mode) and `xchg %rax,%rax` as `90`, `R_X86_64_32` for the displacement of a
-  16- or 32-bit `lea`, `PLT32` for calls and jumps to symbols, `PC32` to sections.
+  16- or 32-bit `lea`, `PLT32` for calls and jumps that name a symbol without an
+  addend, `PC32` with an addend and to sections. A `.set` alias of a label is resolved
+  as GNU resolves it: a local alias as the label's own position, a global or weak one
+  named in the relocation (review round of 2026-12-12).
 - **Relaxation:** GNU `as`'s algorithm, so that the sizes agree: every jump to a label of
   the same section that is local starts short; passes go through the section in address
   order keeping the growth so far ("stretch"); a backward target uses its address of
@@ -609,13 +612,23 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   left for the next pass); a displacement outside -128..127 makes the jump near for
   good; alignment padding is recomputed in each pass; passes repeat until nothing
   grows. Jumps never shrink, so the passes end (each grows at least one of finitely many
-  jumps), bounded by `AS_MAX_RELAX_WORK` item visits. The result is a fixed point but
+  jumps). A pass evaluates only the items whose result can differ from their last
+  evaluation: every item in the first pass, then an alignment reached with a non-zero
+  stretch, a short jump across an item that changed (a backward one in the same pass, a
+  forward one in the next) and a forward jump held back by an alignment; addresses come
+  from a Fenwick tree of the sizes. The result is the same as evaluating every item in
+  every pass (3,000 random relaxation programs gave byte-identical objects with both and
+  with GNU `as`); a chain of n jumps that grow one per pass costs about n log n instead
+  of n². The work is bounded by `AS_MAX_RELAX_WORK` item evaluations (review round of
+  2026-12-12; before, every pass visited every item and a 21,000-jump chain of 2 MB
+  reached the bound). The result is a fixed point but
   not always the smallest one (`tests/slopcc/as/obj/relax-order.s` keeps a near jump
   whose displacement would fit in a byte, as GNU `as` does). Proven on the corpus: all
   513 `slopas-diff` objects and 10,000 generated programs have GNU's sizes.
 - **Alignment fill:** in code GNU's NOP sequences (the SDM's recommended 1-9 byte NOPs,
   then 10 and 11 bytes with `66`/`2e` prefixes; the remainder first, then 11-byte ones),
-  one `0x90` first when data came last in the section, and from 88 bytes of padding a
+  one `0x90` first when data came last in the section (also a data directive that
+  writes no byte, `.skip 0` or `.ascii ""`, as GNU), and from 88 bytes of padding a
   `jmp` over the rest (rel8 up to 129 bytes, else rel32); zeros elsewhere; the maximum
   skip as GNU.
 - **Objects:** ELF64 `ET_REL`, sections in GNU's order (`.text`, `.data`, `.bss`, then
@@ -636,9 +649,14 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
 - **Input and limits:** one input file, read whole (at most 64 MiB, lines at most
   65,536 bytes); every input-controlled size has a limit (README §11 "Limits": 4,000
   sections, 256 MiB per section, 2,000,000 symbols, expressions 64 deep, `.set` chains
-  64 long, alignment 2^28, 400,000,000 relaxation steps, 1 GiB of memory); reaching one
-  gives a located error. Assembly stops after 20 errors. The object is written only when
-  there was no error.
+  64 long, alignment 2^28, 400,000,000 relaxation item evaluations, 1 GiB of memory);
+  reaching one gives a located error, except the memory limit. Memory grows with what the
+  input holds (arrays and byte buffers start small and double; a section's bytes are
+  copied once for the layout and once into the object), so a section of 256 MiB
+  assembles; inputs that reach several limits at once can still reach the memory limit,
+  whose error names no line. The size limit for all sections is checked again after
+  relaxation, at the alignment or jump that ends beyond it. Assembly stops after 20
+  errors. The object is written only when there was no error.
 - **Program:** C17 freestanding against sloplibc, the source rules of slopcc
   (README §3), static, audited; one arena for all memory; `slopas`, `slopas-ubsan`
   (UBSan traps) and the fuzz driver `slopas-fuzz` are built and audited by `make`.
@@ -656,8 +674,9 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      `-fno-asynchronous-unwind-tables` and no `.S` file uses them, so no `.eh_frame` is
      written. Alternatives: generate `.eh_frame` as GNU `as` does; accept and ignore
      them (objects would then differ from GNU's).
-  2. Debug information is refused (`.file N "name"`, `.loc`, `.debug_*` sections); a
-     plain `.file "name"` gives the file symbol. Alternative: DWARF line tables.
+  2. Debug information is refused (`.file N "name"`, `.loc`, sections `.debug*`,
+     `.zdebug*`; unwind sections `.eh_frame*` too); a plain `.file "name"` gives the
+     file symbol. Alternative: DWARF line tables.
   3. Command line: `slopas [--64] -o out.o file.s`; `-o` is required (GNU writes
      `a.out`), exactly one input file, standard input is not read (`-` is refused),
      every other option is an error. GCC's driver also passes `-I DIR` (for
@@ -666,7 +685,8 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      Alternatives: GNU's default output name, reading standard input, accepting and
      ignoring those and more GNU options.
   4. Values that do not fit their field (`.byte 300`, `movb $256, %al`, `.long
-     0x100000000`) are errors; GNU `as` warns and truncates.
+     0x100000000`, a `.fill` value that does not fit the at most 4 bytes `.fill` writes
+     of it) are errors; GNU `as` warns and truncates (for `.fill` it says nothing).
   5. A symbol defined twice and a `.L` symbol used but never defined are errors.
   6. Local labels: numeric labels `0:` to `99:` only.
   7. `.byte sym` and `.value sym` give `R_X86_64_8` and `R_X86_64_16` as GNU `as` does;
@@ -674,12 +694,75 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      No Slopinux source and nothing slopcc emits uses them.
   8. Alignments up to 2^28 are accepted (the 14d contract allows `.balign` up to that);
      `slopld` accepts section alignments and `.comm` alignments only up to 65,536.
-  9. Sections with any name and the flags `a`, `w`, `x`, `M`, `S` and types
-     `@progbits`, `@nobits`, `@note` are accepted, as GNU `as` accepts them; `slopld`
-     accepts only `.text*`, `.rodata*`, `.data*`, `.bss*` and a few named ones with
-     fixed flags. Alternative: refuse in slopas what slopld refuses.
+  9. Sections with any name GNU `as` gives no attributes of its own and the flags `a`,
+     `w`, `x`, `M`, `S` and types `@progbits`, `@nobits`, `@note` are accepted, as GNU
+     `as` accepts them; `slopld` accepts only `.text*`, `.rodata*`, `.data*`, `.bss*`
+     and a few named ones with fixed flags. Alternative: refuse in slopas what slopld
+     refuses. Two more objects slopas writes as GNU does and slopld refuses: a symbol
+     whose value lies outside its section (`.set A, main2+1000`), and relocations in a
+     section slopld does not keep (`.section .comment,"MS",@progbits,1` with `.quad
+     main` gives `.rela.comment`).
   10. `.note.gnu.property` is always written, as GNU `as` 2.47 does (slopld drops it).
   11. The string tables are not suffix-merged (see the comparison rule).
+
+  Added in the review round of 2026-12-12 (the review listed choices the code made
+  without a record; those changed in that round are recorded with their new behaviour):
+
+  12. (new) `-o` naming the input, by name or through a hard or symbolic link, is refused
+      before anything is read or written (GNU `as` refuses it too; slopas used to
+      overwrite the input).
+  13. (new) What a failed run leaves: nothing is written, truncated or removed when an
+      error is found before writing starts, so an existing output file stays as it was
+      (stale); slopas removes only a regular file it created in this run when writing it
+      fails, and a failed write into an existing file leaves it partly written (said in
+      the message); a FIFO, device or directory as output is refused without opening it
+      for writing. Alternative: GNU `as`'s behaviour, which removes the output file,
+      even one that existed before, when the run fails.
+  14. (new) A new object is created with mode 0666 less the umask, as GNU `as` does
+      and as slopld creates its archives and link maps; an existing file keeps its mode.
+      Before the round slopas used 0644.
+  15. (new) `>>` is a logical shift, as in GNU `as`; `/` and `%` are signed (before the
+      round `>>` was arithmetic).
+  16. (new) Names without `$` (GNU accepts `foo$bar`); mnemonics, registers and
+      directives in lower case only (GNU accepts `MOVQ %RAX`).
+  17. (new) Diagnostics escape control bytes (below 0x20 and 0x7f) as `\xNN` and are
+      cut at 1,024 bytes with `... [cut at 1023 of N bytes]`, as slopld does; bytes from
+      0x80 are written as they are. Operands may be as long as a line (before the round
+      at most 511 bytes, which slopcc's long symbol names could exceed).
+  18. (new) Section names GNU `as` treats specially (found by experiment with GNU `as`
+      2.47, README §11 "Section names"): names whose type or flags GNU changes or
+      completes (`.text`, `.data`, `.rodata`, `.bss` and their kin, `.note*`) are
+      accepted only with the attributes GNU gives them, or without flags; names GNU
+      gives other types or uses for itself (`.init_array`, `.tdata`, `.rel*`, `.symtab`,
+      `.dynamic`, `.stab*`, `.gnu.lto_*`, …) are refused. Alternatives: GNU's behaviour
+      (it completes the flags silently, warns about others, and changes the type).
+  19. (new) Shift and rotate counts of 16-, 32- and 64-bit operands, `shld`/`shrd`,
+      `bt*` and `psrl*`/`psll*`/`psra*` counts are 0..255 (GNU refuses negative ones
+      too); byte shifts and `shufps`/`shufpd`/`pshufd` take -128..255, where GNU also
+      takes -129 and 256 with a warning.
+  20. (new) Octal escapes with a digit 8 or 9 among their three digits (`"\18"`) are
+      refused; GNU `as` reads them as octal digits (`"\18"` is 0x10, `"\189"` 0x89).
+  21. (new) Refused where GNU `as` accepts (each a located error, kept in this round):
+      a second `.set`/`=` of a symbol, a second `.file`, a second `.size`, a conflicting
+      `.type`, `.local` after `.comm`, `.comm` without an alignment, `.p2align N,,0`,
+      `\x` with more than two digits and unknown escapes (GNU warns and keeps the
+      character), `rep; movsb` written as two statements, `cvtsi2sd (%rax), %xmm0`
+      without a suffix (GNU assumes `l`), `sete %eax`, shift counts of 64 or more in
+      expressions (GNU warns), juxtaposed strings in `.ascii`, label differences across
+      sections (`.quad g - .`, GNU writes `R_X86_64_PC64`). Alternative for each: GNU's
+      behaviour.
+  22. (new) The limit values of README §11 "Limits" (64 MiB input, 65,536-byte lines,
+      4,000 sections, 256 MiB of section bytes, 2,000,000 symbols, nesting 64, `.set`
+      chains 64, alignment 2^28, 400,000,000 relaxation evaluations, 1 GiB of memory, 20
+      errors). The relaxation bound can still be reached by valid input in one shape:
+      a long chain of jumps that grow one per pass followed by many alignments that pass
+      the growth on (each growth re-evaluates the alignments after it); GNU `as` is
+      quadratic on every growing chain.
+  23. (new) Errors found after the last line name the statement they concern (the value,
+      the jump, the alignment or jump that makes the sections too large, the item being
+      evaluated when the relaxation bound is reached); "string table too large" and "too
+      many sections for ELF", which the other limits make unreachable, name the last
+      line.
 - **Consequences:** `make check` gains `slopas-test`, `slopas-diff` and `slopas-fuzz`;
   14i can assemble sloplibc with `slopas`; the code generator must keep to the
   accepted subset (README §11 handoff).

@@ -616,8 +616,8 @@ of a survey (sloplibc's two `.S` files, `gcc -S` of every C source of the build,
 contract and output) into ELF64 objects with GNU `as` 2.47's section contents, symbols
 and relocations: a 421-row instruction table written from the Intel and AMD manuals,
 GNU's encoding choices, its relaxation algorithm and NOP padding; everything else is
-refused with `FILE:LINE`. Eleven choices await the owners (D-142, README §8), among them
-three differences from what slopld accepts (`R_X86_64_8`/`16`, alignments above 65,536,
+refused with `FILE:LINE`. Twenty-three choices await the owners (D-142, README §8; twelve
+added in the review round), among them five differences from what slopld accepts (`R_X86_64_8`/`16`, alignments above 65,536,
 sections outside its whitelist). Local evidence, 2026-12-12, in the
 `slopinux-dev:latest` container: `slopas-test` PASS (674 checks on `slopas` and
 `slopas-ubsan`; 971 with every case also checked against GNU `as`); `slopas-diff` PASS
@@ -640,6 +640,27 @@ inputs), `slopcc-test` PASS (340 checks, 80 case files), `slopcc-parse` PASS (30
 of 270 sources with the slopas sources, 61,424 declaration types equal to GCC's),
 `slopcc-sema` PASS (302 runs, 6,615 items of the sources and 321 of the cases equal to
 GCC's, 190 wrong and 29 valid programs), `decisions-check` PASS.
+Review round of 2026-12-12 (independent review, P1-1..P1-6, P2-1..P2-9, P3-1..P3-11):
+every finding was reproduced and fixed test-first, or recorded as a choice awaiting the
+owners; the final 14c head `edd17e5d` was merged in. Fixed among others: memory and time
+that grew with the number of strings or sections, relaxation that refused a valid
+chain of 21,000 jumps (now evaluating only the items that can change), the 511-byte
+operand limit (operands may now be as long as a line), unlocated size errors after
+relaxation, empty data before alignment padding (a difference from GNU `as` found by a
+new random relaxation comparison), octal escapes with the digit 8 or 9 (refused), and a
+CI analyzer finding in the jump writer. Every row of the table is checked against GNU
+`as` (`rows.txt`, 2,443 forms with bytes and property-note bits); all 366 forms of
+14e's floating-point code were already in the table and are an object case; 14e's
+run-test corpus (16 assemblies) and six fuzz units (5.4 million lines) through a
+comparing `AS` gave objects equal to GNU `as`'s. Every mutant of the review and 26 of
+this round's own fail `slopas-test` (one review mutant is equivalent). On head
+`d0468436`, one suite at a time: `slopas-test` PASS (5,988 checks), `slopas-diff` PASS
+(515 inputs, 481,296 instructions, 8,091,309 bytes, all the same), `slopas-fuzz` PASS
+(10,000 programs the same as GNU `as`, 418 of 418 rows; 12,000 UBSan inputs),
+`slopcc-test` PASS (340 checks), `slopcc-parse` PASS (303 runs of 271 sources, 61,796
+declaration types equal to GCC's), `slopcc-sema` PASS (303 runs, 6,720 items of the
+sources and 446 of the cases equal to GCC's), the analyzer clean on the 11 slopas
+sources and `as-fuzz.c`.
 Not run: `make check`, `make analyze`, `repro-check`, `make run-tests`; libc-test does
 not run in the emulated container for any build; CI runs them.
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
