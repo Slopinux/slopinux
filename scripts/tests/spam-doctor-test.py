@@ -433,6 +433,22 @@ def reader_leftovers(c):
             path.chmod(0o700)
 
 
+def distinct_errors(c):
+    """Two different problems whose errors read the same (a profile that is a
+    symbolic link, a cache directory that is one) are both reported."""
+    d = Doctor(c, "distinct")
+    d.install("dyalpha")
+    d.val("profile", "create", "work")
+    (d.state / "profiles/alias").symlink_to("work")
+    outside = d.base / "elsewhere"
+    outside.mkdir(mode=d.dir_mode)
+    (d.state / "cache").symlink_to(outside)
+    report, _ = d.doctor(status=1)
+    one(report, area="profile", name="alias")
+    one(report, area="cache")
+    assert report["remaining"] == 2, report
+
+
 def hostile_names(c):
     """A name with a line break in the state never starts a line of doctor's
     human report: a forged verdict, repair or note stays inside its own line."""
@@ -704,6 +720,7 @@ def test(c):
     leftovers(c)
     reader_leftovers(c)
     hostile_names(c)
+    distinct_errors(c)
     repositories(c)
     busy(c)
     matrix(c)
