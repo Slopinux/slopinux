@@ -72,20 +72,24 @@ pub enum Error {
 }
 
 impl Error {
-    /// A sentence for the command's error message.
+    /// A sentence for the command's error message. Keys come from the recipe (or
+    /// the command line) and are shown escaped (`build_text::shown`).
     pub fn message(&self) -> String {
         match self {
             Self::Toml(e) => format!("package.toml: {}", e),
             Self::Metadata(_) => "package.toml: [package] and [dependencies] do not meet the package metadata rules (name, version, description, license, maintainer, architecture; runtime, build and optional arrays)".to_string(),
             Self::Dependency => "package.toml: a dependency is not NAME or NAME@CONSTRAINT".to_string(),
             Self::Table(name) if name == BUILT_TABLE => format!("package.toml: [{}] is written by spam build and may not appear in a recipe or package input", BUILT_TABLE),
-            Self::Table(name) => format!("package.toml: unknown top-level key or table '{}' (a recipe has package, dependencies, source, build and options)", name),
+            Self::Table(name) => format!(
+                "package.toml: unknown top-level key or table '{}' (a recipe has package, dependencies, source, build and options)",
+                crate::build_text::shown(name)
+            ),
             Self::Target => "package.toml: architecture must list exactly one entry, the build's target".to_string(),
             Self::Source(n, why) => format!("package.toml: source {}: {}", n, why),
             Self::Https(n) => format!("package.toml: source {}: https:// sources are refused until SPAM's TLS client exists (Stage 8 #13); use http:// (the SHA-256 is what makes a source trusted) or a file in sources/", n),
             Self::Patch(n, why) => format!("package.toml: a patch of source {}: {}", n, why),
             Self::Script(why) => format!("package.toml: [build] script: {}", why),
-            Self::Option(name, why) => format!("option {}: {}", name, why),
+            Self::Option(name, why) => format!("option {}: {}", crate::build_text::shown(name), why),
         }
     }
 }
