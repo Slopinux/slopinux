@@ -169,16 +169,19 @@ pub fn package(
                 ("pinned", Json::Bool(db.is_pinned(p))),
                 ("archive", text(&p.archive)),
                 ("files", Json::from_u64(p.files.len() as u64)),
+                ("installed", Json::Bool(true)),
+                ("repository", p.repository.as_deref().map_or(Json::Null, text)),
             ]),
             format!(
-                "{} {}\nreason: {}\nprotected: {}\ndefault: {}\npinned: {}\nfiles: {}",
+                "{} {}\nreason: {}\nprotected: {}\ndefault: {}\npinned: {}\nfiles: {}\nrepository: {}",
                 p.name,
                 p.version,
                 p.reason.text(),
                 p.protected,
                 db.is_default(p),
                 db.is_pinned(p),
-                p.files.len()
+                p.files.len(),
+                p.repository.as_deref().unwrap_or("none (installed from a local archive)")
             ),
         )),
         _ => {
