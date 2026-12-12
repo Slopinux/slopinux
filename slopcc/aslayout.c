@@ -250,7 +250,8 @@ static void changed(struct relax *r, uint32_t c)
  * a forward one in the next), and a forward jump left alone or held back by an
  * alignment in the last pass. prefix[k] is the total size of items 0..k-1, so the
  * address of a label after k items at fixed offset f is f + prefix[k]. */
-static int relax_section(struct as *as, uint32_t s, struct as_sec *sec, uint64_t *work)
+static int relax_section(struct as *as, uint32_t s, struct as_sec *sec, uint64_t *work,
+                         uint64_t *total)
 {
     size_t n = sec->items.count, i;
     uint64_t sum = 0;
@@ -391,6 +392,9 @@ static int relax_section(struct as *as, uint32_t s, struct as_sec *sec, uint64_t
         r.next = h;
         r.pass++;
     } while (grew);
+    /* the final addresses; the limit on the bytes of all sections (grow() checked the
+     * fixed bytes) is checked again with the padding and jumps, at the first item that
+     * ends beyond it */
     sum = 0;
     for (i = 0; i < n; i++) {
         struct as_item *it = as_vec_at(&sec->items, i);
@@ -398,23 +402,26 @@ static int relax_section(struct as *as, uint32_t s, struct as_sec *sec, uint64_t
         sec->prefix[i] = sum;
         it->addr = it->fixed + sum;
         sum += it->size;
+        if (it->addr + it->size > AS_MAX_SECTION_SIZE - *total ||
+            (i + 1u == n && sec->fixed + sum > AS_MAX_SECTION_SIZE - *total)) {
+            as_error_at(as, it->line, "section %s too large (more than %u bytes in all "
+                        "sections)", sec->name, AS_MAX_SECTION_SIZE);
+            return -1;
+        }
     }
     sec->prefix[n] = sum;
     sec->size = sec->fixed + sec->prefix[n];
-    if (sec->size > AS_MAX_SECTION_SIZE) {
-        as_error_at(as, as->line, "section %s too large", sec->name);
-        return -1;
-    }
+    *total += sec->size;
     return 0;
 }
 
 static int relax(struct as *as)
 {
     size_t s;
-    uint64_t work = 0;
+    uint64_t work = 0, total = 0;
 
     for (s = 0; s < as->secs.count; s++) {
-        if (relax_section(as, (uint32_t)s, as_sec(as, (uint32_t)s), &work) < 0)
+        if (relax_section(as, (uint32_t)s, as_sec(as, (uint32_t)s), &work, &total) < 0)
             return -1;
     }
     return 0;
