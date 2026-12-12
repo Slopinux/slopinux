@@ -31,10 +31,15 @@ skipped); through the scratch drivers: history 560, upgrade 501, lock 774,
 repository rules 261, doctor 237, completion 29, metapackages 73, cache clean 265,
 unpublish 139 commands; `spam-http-repo-servers.py` 287 and
 `spam-https-repo-test.py` 756 commands (installed-program runs replaced by a file
-check). **Not run locally:** the full `spam-core-run` (it stops at its first run of
-an installed `slophello`, which Rosetta refuses with "bss_size overflow"), the full
-`spam-http-repo` suite, the root branches, the QEMU suites, `make check`, `make
-run-tests`. CI runs them.
+check). After the review round and the merge of `main` with the D-121 allocator
+(`2694d4b6`), on that allocator: `make all` OK; `spam-unit` PASS 7,446;
+`spam-build-run` PASS 2,360 (+ 13 for `build --install`'s answer, + 1 for the
+damaged-object message); config 187, lock 774, upgrade 501, history 560, doctor 237;
+`spam-fuzz` × 1,000 PASS; `malloc-test-run` PASS; `make decisions-check` PASS;
+Clippy PASS for the ten targets above. **Not run locally:** the full `spam-core-run`
+(it stops at its first run of an installed `slophello`, which Rosetta refuses with
+"bss_size overflow"), the full `spam-http-repo` suite, the root branches, the QEMU
+suites, `make check`, `make run-tests`. CI runs them.
 
 **SPAM item 12 combined (Stage 8 #12, branch `stage8-12-management`, 2026-12-12; not
 merged, no PR yet).** The seven parts are merged onto `main` (`5dd0e033`), one merge
