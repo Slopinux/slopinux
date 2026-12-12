@@ -38,7 +38,7 @@
 #define AS_MAX_EXPR_DEPTH 64                   /* nesting of expressions */
 #define AS_MAX_ERRORS 20                       /* then stop */
 #define AS_MAX_ALIGN 28                        /* .p2align 28 = 256 MiB */
-#define AS_MAX_RELAX_WORK 400000000u           /* item visits of branch relaxation */
+#define AS_MAX_RELAX_WORK 400000000u           /* item evaluations of branch relaxation */
 #define AS_MAX_EQU_DEPTH 64                    /* chain of .set symbols */
 
 /* Growable array in blocks: elements never move, the block table doubles. Block k

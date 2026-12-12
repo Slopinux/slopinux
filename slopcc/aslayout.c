@@ -135,32 +135,166 @@ static struct as_sym *local_target(struct as *as, uint32_t secidx, struct as_ite
     return r.add;
 }
 
-/* One section: see the comment at the top. prefix[k] is the total size of items
- * 0..k-1, so the address of a label after k items at fixed offset f is f + prefix[k]. */
+/* Fenwick tree over the item sizes: fw_sum(t, i) is the total size of items 0..i-1. */
+static void fw_add(uint64_t *t, size_t n, size_t i, uint64_t d)
+{
+    for (i++; i <= n; i += i & (~i + 1u))
+        t[i] += d;
+}
+
+static uint64_t fw_sum(const uint64_t *t, size_t i)
+{
+    uint64_t sum = 0;
+
+    for (; i > 0; i -= i & (~i + 1u))
+        sum += t[i];
+    return sum;
+}
+
+/* A min-heap of item indices; `stamp` keeps an index from entering twice per pass. */
+struct heap {
+    uint32_t *v;
+    uint32_t *stamp;
+    size_t n;
+};
+
+static void heap_push(struct heap *h, uint32_t i, uint32_t pass)
+{
+    size_t k;
+
+    if (h->stamp[i] == pass)
+        return;
+    h->stamp[i] = pass;
+    for (k = h->n++; k > 0 && h->v[(k - 1u) / 2u] > i; k = (k - 1u) / 2u)
+        h->v[k] = h->v[(k - 1u) / 2u];
+    h->v[k] = i;
+}
+
+static uint32_t heap_pop(struct heap *h)
+{
+    uint32_t top = h->v[0], last = h->v[--h->n];
+    size_t k = 0;
+
+    for (;;) {
+        size_t c = 2u * k + 1u;
+
+        if (c >= h->n)
+            break;
+        if (c + 1u < h->n && h->v[c + 1u] < h->v[c])
+            c++;
+        if (h->v[c] >= last)
+            break;
+        h->v[k] = h->v[c];
+        k = c;
+    }
+    if (h->n > 0)
+        h->v[k] = last;
+    return top;
+}
+
+/* A local jump whose span holds more jumps than this is "wide" (README §11). */
+#define WIDE 64u
+
+struct relax {
+    struct as *as;
+    struct as_sec *sec;
+    size_t n;
+    uint64_t *fw;        /* Fenwick tree of the current sizes */
+    uint64_t *tfix;      /* local jump: fixed offset of the target plus the addend */
+    uint32_t *tvar;      /* local jump: items before the target */
+    uint32_t *nalign;    /* alignments among items 0..i */
+    uint32_t *nextalign; /* the first alignment after item i (n: none) */
+    uint32_t *jrank;     /* local jumps among items 0..i-1 */
+    uint32_t *jumps;     /* the local jumps, in order */
+    uint32_t *wide;      /* the wide local jumps */
+    size_t njumps, nwide;
+    struct heap cur, next;
+    uint32_t pass;
+    uint64_t *work;
+};
+
+static int spans(const struct relax *r, uint32_t i, uint32_t c)
+{
+    uint32_t k = r->tvar[i];
+
+    return k > i ? c > i && c < k : c >= k && c < i;
+}
+
+/* Item c changed size in this pass: the short jumps across it are evaluated again, a
+ * backward one later in this pass, a forward one in the next (it has been evaluated
+ * in this pass already). */
+static void changed(struct relax *r, uint32_t c)
+{
+    size_t lo = r->jrank[c] > WIDE + 1u ? r->jrank[c] - WIDE - 1u : 0, j;
+    size_t hi = r->jrank[c] + WIDE + 1u < r->njumps ? r->jrank[c] + WIDE + 1u : r->njumps;
+
+    for (j = lo; j < hi; j++) {
+        uint32_t i = r->jumps[j];
+
+        if (!((struct as_item *)as_vec_at(&r->sec->items, i))->big && spans(r, i, c))
+            heap_push(i > c ? &r->cur : &r->next, i, i > c ? r->pass : r->pass + 1u);
+    }
+    for (j = 0; j < r->nwide; j++) {
+        uint32_t i = r->wide[j];
+
+        if (!((struct as_item *)as_vec_at(&r->sec->items, i))->big && spans(r, i, c))
+            heap_push(i > c ? &r->cur : &r->next, i, i > c ? r->pass : r->pass + 1u);
+    }
+    *r->work += hi - lo + r->nwide;
+}
+
+/* One section: see the comment at the top. The passes are those described there, but a
+ * pass evaluates only the items whose result can differ from their last one (README
+ * §11): every item in the first pass; then an alignment reached with a non-zero
+ * stretch, a short jump across an item that changed (a backward one in the same pass,
+ * a forward one in the next), and a forward jump left alone or held back by an
+ * alignment in the last pass. prefix[k] is the total size of items 0..k-1, so the
+ * address of a label after k items at fixed offset f is f + prefix[k]. */
 static int relax_section(struct as *as, uint32_t s, struct as_sec *sec, uint64_t *work)
 {
     size_t n = sec->items.count, i;
-    uint64_t *old, *tfix, sum = 0;
-    uint32_t *tvar, *nalign;
+    uint64_t sum = 0;
+    struct relax r;
     int grew;
 
+    memset(&r, 0, sizeof r);
+    r.as = as;
+    r.sec = sec;
+    r.n = n;
+    r.work = work;
     sec->prefix = as_alloc(as, (n + 1u) * sizeof *sec->prefix);
-    old = as_alloc(as, (n + 1u) * sizeof *old);
-    tfix = as_alloc(as, (n + 1u) * sizeof *tfix);
-    tvar = as_alloc(as, (n + 1u) * sizeof *tvar);
-    nalign = as_alloc(as, (n + 1u) * sizeof *nalign);
-    if (sec->prefix == NULL || old == NULL || tfix == NULL || tvar == NULL || nalign == NULL)
+    r.fw = as_zalloc(as, (n + 1u) * sizeof *r.fw);
+    r.tfix = as_alloc(as, (n + 1u) * sizeof *r.tfix);
+    r.tvar = as_alloc(as, (n + 1u) * sizeof *r.tvar);
+    r.nalign = as_alloc(as, (n + 1u) * sizeof *r.nalign);
+    r.nextalign = as_alloc(as, (n + 1u) * sizeof *r.nextalign);
+    r.jrank = as_alloc(as, (n + 1u) * sizeof *r.jrank);
+    r.jumps = as_alloc(as, (n + 1u) * sizeof *r.jumps);
+    r.wide = as_alloc(as, (n + 1u) * sizeof *r.wide);
+    r.cur.v = as_alloc(as, (n + 1u) * sizeof *r.cur.v);
+    r.cur.stamp = as_zalloc(as, (n + 1u) * sizeof *r.cur.stamp);
+    r.next.v = as_alloc(as, (n + 1u) * sizeof *r.next.v);
+    r.next.stamp = as_zalloc(as, (n + 1u) * sizeof *r.next.stamp);
+    if (sec->prefix == NULL || r.fw == NULL || r.tfix == NULL || r.tvar == NULL ||
+        r.nalign == NULL || r.nextalign == NULL || r.jrank == NULL || r.jumps == NULL ||
+        r.wide == NULL || r.cur.v == NULL || r.cur.stamp == NULL || r.next.v == NULL ||
+        r.next.stamp == NULL)
         return -1;
+    if (n >= UINT32_MAX - 2u) {
+        as_error_at(as, as->line, "too many jumps and alignments in section %s", sec->name);
+        return -1;
+    }
     /* first estimate: local jumps short, alignment from the address so far */
     for (i = 0; i < n; i++) {
         struct as_item *it = as_vec_at(&sec->items, i);
 
-        nalign[i] = i ? nalign[i - 1] : 0u;
+        r.nalign[i] = i ? r.nalign[i - 1] : 0u;
+        r.jrank[i] = (uint32_t)r.njumps;
         sec->prefix[i] = sum;
         it->addr = it->fixed + sum;
         if (it->kind == IT_ALIGN) {
             it->size = align_size(it, it->addr);
-            nalign[i]++;
+            r.nalign[i]++;
         } else {
             int64_t addend;
             struct as_sym *t = local_target(as, s, it, &addend);
@@ -171,43 +305,67 @@ static int relax_section(struct as *as, uint32_t s, struct as_sec *sec, uint64_t
             it->big = !it->local;
             it->size = it->big ? (it->kind == IT_JMP ? 5u : 6u) : 2u;
             if (t != NULL) {
-                tvar[i] = t->pos.nvar;
-                tfix[i] = t->pos.fixed + (uint64_t)addend;
+                r.tvar[i] = t->pos.nvar;
+                r.tfix[i] = t->pos.fixed + (uint64_t)addend;
+                r.jumps[r.njumps++] = (uint32_t)i;
             }
         }
+        fw_add(r.fw, n, i, it->size);
         sum += it->size;
     }
+    r.jrank[n] = (uint32_t)r.njumps;
     sec->prefix[n] = sum;
-    /* passes until nothing grows */
+    r.nextalign[n] = (uint32_t)n;
+    for (i = n; i-- > 0;) {
+        struct as_item *next = i + 1u < n ? as_vec_at(&sec->items, i + 1u) : NULL;
+
+        r.nextalign[i] = next != NULL && next->kind == IT_ALIGN ? (uint32_t)(i + 1u)
+                                                                 : r.nextalign[i + 1u];
+    }
+    for (i = 0; i < r.njumps; i++) {
+        uint32_t j = r.jumps[i], k = r.tvar[j];
+        uint32_t inside = k > j ? r.jrank[k] - r.jrank[j + 1u] : r.jrank[j] - r.jrank[k];
+
+        if (inside > WIDE)
+            r.wide[r.nwide++] = j;
+    }
+    /* the first pass evaluates every item */
+    r.pass = 1;
+    for (i = 0; i < n; i++)
+        heap_push(&r.cur, (uint32_t)i, 1u);
+    /* passes until nothing changes */
     do {
         int64_t stretch = 0;
+        struct heap h;
 
         grew = 0;
-        memcpy(old, sec->prefix, (n + 1u) * sizeof *old);
-        for (i = 0; i < n; i++) {
-            struct as_item *it = as_vec_at(&sec->items, i);
-            uint64_t size = it->size, target;
+        while (r.cur.n > 0) {
+            uint32_t c = heap_pop(&r.cur);
+            struct as_item *it = as_vec_at(&sec->items, c);
+            uint64_t size = it->size, addr = it->fixed + fw_sum(r.fw, c), target;
             int64_t disp;
             uint32_t k;
 
-            sec->prefix[i] = old[i] + (uint64_t)stretch;
-            it->addr = it->fixed + sec->prefix[i];
             if (it->kind == IT_ALIGN) {
-                size = align_size(it, it->addr);
+                size = align_size(it, addr);
             } else if (!it->big) {
-                k = tvar[i];
-                if (k <= i) {
-                    target = tfix[i] + sec->prefix[k];
+                k = r.tvar[c];
+                if (k <= c) {
+                    target = r.tfix[c] + fw_sum(r.fw, k);
                 } else {
-                    /* a forward target: its address from the last pass, moved by the
-                     * growth so far if no alignment lies between */
-                    target = tfix[i] + old[k];
-                    if (stretch < 0 || (stretch > 0 && nalign[k - 1] == nalign[i]))
+                    /* a forward target: its address from the last pass (the items from
+                     * c on have not changed yet in this pass), moved by the growth so
+                     * far if no alignment lies between */
+                    target = r.tfix[c] + fw_sum(r.fw, k) - (uint64_t)stretch;
+                    if (stretch < 0 || (stretch > 0 && r.nalign[k - 1u] == r.nalign[c])) {
                         target += (uint64_t)stretch;
-                    else if (stretch > 0 && target < it->addr + 1u)
-                        target = it->addr + 2u; /* left as it is in this pass */
+                    } else if (stretch > 0) {
+                        if (target < addr + 1u)
+                            target = addr + 2u; /* left as it is in this pass */
+                        heap_push(&r.next, c, r.pass + 1u);
+                    }
                 }
-                disp = (int64_t)(target - (it->addr + 2u));
+                disp = (int64_t)(target - (addr + 2u));
                 if (disp < -128 || disp > 127) {
                     it->big = 1;
                     size = it->kind == IT_JMP ? 5u : 6u;
@@ -216,17 +374,32 @@ static int relax_section(struct as *as, uint32_t s, struct as_sec *sec, uint64_t
             if (size != it->size) {
                 grew = 1;
                 stretch += (int64_t)(size - it->size);
+                fw_add(r.fw, n, c, size - it->size);
                 it->size = size;
+                changed(&r, c);
+            }
+            if (stretch != 0 && r.nextalign[c] < n)
+                heap_push(&r.cur, r.nextalign[c], r.pass);
+            if (++*work > AS_MAX_RELAX_WORK) {
+                as_error_at(as, it->line, "branch relaxation of section %s needs too much work "
+                            "(limit of %u item evaluations)", sec->name, AS_MAX_RELAX_WORK);
+                return -1;
             }
         }
-        sec->prefix[n] = old[n] + (uint64_t)stretch;
-        *work += n + 1u;
-        if (*work > AS_MAX_RELAX_WORK) {
-            as_error_at(as, as->line, "branch relaxation of section %s needs too many passes "
-                        "(limit of %u item visits)", sec->name, AS_MAX_RELAX_WORK);
-            return -1;
-        }
+        h = r.cur;
+        r.cur = r.next;
+        r.next = h;
+        r.pass++;
     } while (grew);
+    sum = 0;
+    for (i = 0; i < n; i++) {
+        struct as_item *it = as_vec_at(&sec->items, i);
+
+        sec->prefix[i] = sum;
+        it->addr = it->fixed + sum;
+        sum += it->size;
+    }
+    sec->prefix[n] = sum;
     sec->size = sec->fixed + sec->prefix[n];
     if (sec->size > AS_MAX_SECTION_SIZE) {
         as_error_at(as, as->line, "section %s too large", sec->name);
