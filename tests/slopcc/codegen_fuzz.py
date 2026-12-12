@@ -65,15 +65,15 @@ is exact). How the rest is kept defined or unobservable:
 
 When the outputs differ, the unit is built again by GCC at -O0 with the undefined-
 behaviour sanitizer trapping (-fsanitize=undefined,float-cast-overflow). If that build
-traps, or its output is not exactly slopcc's, the unit fails as before. If it runs and
-agrees with slopcc in every line, the programs on which GCC -O2 differs are printed as
-"GCC -O2 disagreement" and not counted as failures (D-143 choice 12): GCC 16.2.1 -O2
-computes three generated floating programs differently from its own -O0 and -O1, from
-both sanitized builds and from slopcc (seed 7 program 303, which -fno-tree-vrp also
-fixes, and seed 14 programs 629 and 4570, the last only in its unit of 100, which
--fno-thread-jumps fixes; README §13). A sanitizer misses some undefined behaviour
-(unsequenced side effects, which the generator avoids by construction), so every
-disagreement printed is worth a look.
+traps, or its output is not exactly slopcc's, the unit fails. If it agrees with slopcc in
+every line, each program on which GCC -O2 differs is looked up in KNOWN_GCC_O2, a table of
+(seed, program) pairs: a listed one is printed as a known GCC -O2 disagreement and not
+counted, any other fails the unit (D-143 choice 12). The table holds the three programs on
+which GCC 16.2.1 -O2 was seen to differ from slopcc and from its own -O0 (README §13 has
+what is known of each). A sanitizer misses some undefined behaviour (unsequenced side
+effects, uninitialised reads, aliasing), which -O2 can expose while slopcc and -O0 agree,
+so a disagreement that is not listed has to be looked into before it may be added.
+codegen_fuzz_selftest.py checks this decision.
 
 What it does not generate (the run tests, tests/slopcc/run/, cover these by hand):
 switch statements have at most five cases from the fixed values {0, 1, 2, 3, -1, 7,
@@ -114,6 +114,19 @@ AS = os.environ.get("AS", "as")
 # the check build used when GCC -O2 and slopcc disagree (D-143 choice 12)
 CHECK_CFLAGS = [f for f in CFLAGS if not f.startswith("-O")] + [
     "-O0", "-fsanitize=undefined,float-cast-overflow", "-fsanitize-undefined-trap-on-error"]
+# The GCC -O2 disagreements that are known and were looked into (D-143 choice 12, README
+# §13): (seed, program) and what is known. Only these may pass on the check build; any
+# other disagreement fails its unit.
+KNOWN_GCC_O2 = {
+    (7, 303): "GCC bug: reduced to a reproducer (README §13) whose -O2 assembly returns "
+              "-inf on the path that runs for any value that is not a NaN; -fno-tree-vrp, "
+              "-fno-thread-jumps or -fno-inline removes it",
+    (14, 629): "GCC fault with high confidence (the review derived the NaN result by "
+               "hand; slopcc and GCC -O0 give it); -O1 or -O2 -fno-inline removes it, "
+               "-fno-tree-vrp and -fno-thread-jumps do not; seen under Rosetta only",
+    (14, 4570): "undetermined; differs only in its unit of 100 programs; -fno-thread-jumps "
+                "or -fno-inline removes it, -fno-tree-vrp does not; seen under Rosetta only",
+}
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen-fuzz")
 PER_UNIT = 100
 TIMEOUT = 300
@@ -1016,6 +1029,13 @@ def unit(seed, first, count):
     return "\n".join(parts)
 
 
+def known_gcc_o2(seed, name):
+    """What KNOWN_GCC_O2 says of the program printed as name ("p303"), or None."""
+    if name[:1] != "p" or not name[1:].isdigit():
+        return None
+    return KNOWN_GCC_O2.get((seed, int(name[1:])))
+
+
 def build_unit(seed, first, count):
     """Builds and runs one translation unit; (error text or None, lines)."""
     src = os.path.join(SCRATCH, "u%d.c" % first)
@@ -1069,8 +1089,14 @@ def build_unit(seed, first, count):
                              "behaviour in the generated program\n" % rc), lines, []
         if (rc, so) != outs[0]:
             return report + "GCC -O0 -fsanitize=undefined also differs from slopcc\n", lines, []
-        notes = ["%s (GCC -O2 differs from slopcc, GCC -O0 and its sanitized build; %s)" %
-                 (y.split("=")[0], src) for x, y in zip(a, g) if x != y]
+        names = [y.split("=")[0] for x, y in zip(a, g) if x != y]
+        unlisted = [m for m in names if known_gcc_o2(seed, m) is None]
+        if unlisted or len(a) != len(g):
+            return report + ("GCC -O2 differs from slopcc and from the sanitized GCC -O0 "
+                             "build, which agree, on programs not in KNOWN_GCC_O2: %s\n" %
+                             (", ".join(unlisted) or "different numbers of lines")), lines, []
+        notes = ["%s (seed %d, %s): %s" % (m, seed, src, known_gcc_o2(seed, m))
+                 for m in names]
         return None, lines, notes
     for p in (src, base + ".s", base + ".u.s", base + ".o", base + ".g.o", base + "-slopcc",
               base + "-gcc"):
@@ -1104,7 +1130,7 @@ def main():
                 print("    " + err[:3000].replace("\n", "\n    "))
     took = time.time() - start
     for d in disagreements:
-        print("slopcc-codegen-fuzz: GCC -O2 disagreement, not counted as a failure: " + d)
+        print("slopcc-codegen-fuzz: known GCC -O2 disagreement, not counted: " + d)
     if failures:
         print("slopcc-codegen-fuzz: FAIL (%d of %d translation units; seed %d)" %
               (failures, len(units), seed))
@@ -1113,7 +1139,8 @@ def main():
           "in all; slopcc, slopcc-ubsan and GCC agree%s; %d jobs, %.0f s)" %
           (total, seed, len(units), lines,
            "" if not disagreements else
-           " (GCC -O0 where GCC -O2 disagreed: %d programs, above)" % len(disagreements),
+           ", except on %d program(s) of KNOWN_GCC_O2 listed above, where the sanitized GCC "
+           "-O0 build agrees" % len(disagreements),
            jobs, took))
     return 0
 
