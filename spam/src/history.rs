@@ -188,6 +188,11 @@ impl Store {
         ))
     }
 
+    /// Whether the generation directory `id` no longer exists under its name.
+    fn gone(&self, id: &str) -> bool {
+        matches!(fs::lstat(&self.generations, id), Err(Error::Io(ffi::ENOENT)))
+    }
+
     /// Read `name` of the listed generation `id` (opened as `dir`).
     fn read_listed(&self, dir: &Fd, id: &str, name: &str, max: usize) -> Result<Read> {
         let path = format!("{}/{}", id, name);
@@ -196,11 +201,7 @@ impl Store {
             // A lock-free reader: `clean` renames a generation before it touches
             // anything inside it, so a file that vanished or became unreadable
             // in a generation whose name is gone was removed by that clean.
-            Err(Error::Io(ffi::ENOENT | EACCES))
-                if matches!(fs::lstat(&self.generations, id), Err(Error::Io(ffi::ENOENT))) =>
-            {
-                Ok(Read::Gone)
-            }
+            Err(Error::Io(ffi::ENOENT | EACCES)) if self.gone(id) => Ok(Read::Gone),
             Err(Error::Io(ffi::ENOENT)) => Ok(Read::Missing),
             Err(Error::Io(ELOOP | ENXIO)) => {
                 Err(self.damaged(&path, "is a symbolic link, a FIFO or a socket, not a regular file"))
@@ -234,7 +235,9 @@ impl Store {
             }
             let found = match self.generations.managed_dir(&id, false, policy) {
                 Ok(dir) => self.listed(&dir, &id, &out, visit)?,
-                Err(Error::Io(ffi::ENOENT)) if !out.is_empty() => None,
+                // Gone, or opened just before root's `clean` renamed it and made
+                // it 0700 (a lock-free reader of the system scope).
+                Err(_) if !out.is_empty() && self.gone(&id) => None,
                 Err(Error::Io(ELOOP | ENOTDIR)) => {
                     return Err(self.damaged(&id, "(a state listed by spam history) is a symbolic link or not a directory"))
                 }
