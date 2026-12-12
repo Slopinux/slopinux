@@ -244,7 +244,7 @@ impl Plan {
                 // An existing object failed its audit. Objects no profile uses are not
                 // covered by spam check (D-139 known limit), so say what to do.
                 Error::Dirty(path) => fail(format!(
-                    "the store object {}/store/{} of build dependency {}@{} is damaged: {} is modified, missing or unmanaged. \
+                    "the store object {}/store/{} of build dependency {}@{} is damaged; the store audit reports: {}. \
                      If spam check passes, no profile uses it: remove that directory and build again (spam unpacks it again from its archive). \
                      If spam check reports it, a profile uses it too, and removing it would damage that profile",
                     state, record.archive, record.name, record.version, path
