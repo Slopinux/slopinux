@@ -1400,7 +1400,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   its exact message and code, nothing removed, `--no-cache` building past it; the
   swapped entry with the same metadata but other patches pinned as accepted, a
   known limit of D-133 B9); plain messages for refused archives, gzip data and
-  patches; the key file changed while the build is held (refused before signing,
+  patches and for an unreadable recipe directory or `package.toml`; the key file changed while the build is held (refused before signing,
   nothing written); hostile `$DESTDIR` contents planted while the build is
   held at its `build-run` checkpoint (hard link, FIFO, socket, set-group-ID,
   non-UTF-8 and control-character names, unreadable directory and file, `destdir`
@@ -1415,7 +1415,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   read or written (the other cases need an ordinary user). Under Docker Desktop on macOS run it with `BUILD` on the container's own
   storage: the shared folder reports symbolic links as mode 0755, which makes the
   installed package fail `spam check`'s comparison (Linux symbolic links are always
-  0777). 779 checks as an ordinary user and 11 as root, about 5 s each in the
+  0777). 791 checks as an ordinary user and 11 as root, about 5 s each in the
   emulated container. Report in
   `build/reports/spam-build-*.txt`.
 - `make run-test-spam-build` (part of `make run-tests`) boots `spam-build-selftest`

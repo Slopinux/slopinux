@@ -160,6 +160,8 @@ fn open_dir(path: &str, what: &str) -> Result<Fd> {
     Fd(ffi::AT_FDCWD).dir(path).map_err(|e| match e {
         Error::Io(2) => fail(format!("{} {} does not exist", what, path)),
         Error::Io(40 | 20) => fail(format!("{} {} is not a directory (a final symbolic link is not followed)", what, path)),
+        Error::Io(13) => fail(format!("{} {} cannot be opened: permission denied", what, path)),
+        Error::Io(n) => fail(format!("{} {} cannot be opened (errno {})", what, path, n)),
         e => e,
     })
 }
@@ -169,6 +171,8 @@ fn read_in(dir: &Fd, path: &str, max: usize, what: &str) -> Result<Vec<u8>> {
         Error::Io(2) => fail(format!("{} is missing", what)),
         Error::Io(40) => fail(format!("{} is a symbolic link (not followed)", what)),
         Error::Invalid(_) => fail(format!("{} is not a single-link regular file within its size limit", what)),
+        Error::Io(13) => fail(format!("{} cannot be read: permission denied", what)),
+        Error::Io(n) => fail(format!("{} cannot be read (errno {})", what, n)),
         e => e,
     })
 }

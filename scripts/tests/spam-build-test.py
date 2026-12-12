@@ -473,6 +473,8 @@ def refusals():
          sources=[("file", "hello-1.0.tar", good, ["m.patch"], None)], patches={"m.patch": "From: someone\n"})
     case("long-name", "longer than 255 bytes", name="n" * 128, version="1" * 125)
     case("recipe-missing", "does not exist", mutate=lambda r: shutil.rmtree(r))
+    case("recipe-unreadable", "/recipe cannot be opened: permission denied\n", mutate=lambda r: r.chmod(0o000))
+    case("toml-unreadable", "spam: package.toml cannot be read: permission denied\n", mutate=lambda r: (r / "package.toml").chmod(0o000))
     # Key refusals.
     bad = scratch / "badkeys"
     bad.mkdir()
