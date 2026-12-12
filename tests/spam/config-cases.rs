@@ -122,6 +122,24 @@ fn parsing(c: &mut Checks) {
             &format!("config parse refuses {:?} at {}:{} ({:?})", text, line, column, got),
         );
     }
+    // Large files: the line of the first problem in document order (not in the
+    // table's key order), also at the very end of the file.
+    let mut big = vec![
+        (format!("[download]\nidle_timeout_ms = 1\n{}foo = 1\n", "# c\r\n\n".repeat(3000)), 6003, "download.foo"),
+        (format!("[download]\n{}", (0..3000).rev().map(|i| format!("k{:04} = 1\n", i)).collect::<String>()), 2, "download.k2999"),
+        ((0..3000).rev().map(|i| format!("[t{:04}]\n", i)).collect::<String>(), 1, "unknown key t2999"),
+        (format!("download.idle_timeout_ms = 1\n{}", (0..3000).rev().map(|i| format!("a.k{:04}=1\n", i)).collect::<String>()), 2, "unknown key a"),
+        (format!("{}\n[download.foo]\nbar = 1\n", "\n".repeat(2000)), 2002, "unknown key download.foo"),
+        (format!("download.idle_timeout_ms = 1\n# c\ndownload.x = 1\n{}download.y = 1\n", "\n".repeat(500)), 3, "download.x"),
+    ];
+    big.push((format!("{}{}", big[0].0, "[zz]\n"), 6003, "download.foo"));
+    for (text, line, contains) in &big {
+        let got = problem(text);
+        c.check(
+            got.as_ref().is_some_and(|(l, col, m)| l == line && *col == 0 && m.contains(contains)),
+            &format!("config parse refuses a large file at line {} ({:?}): got {:?}", line, contains, got),
+        );
+    }
     c.check(config::parse(b"[download]\nx = 1\xff\n").is_err_and(|p| p.message.contains("UTF-8")), "config parse: not UTF-8");
     let long = format!("{} = 1\n", "k".repeat(200));
     c.check(
