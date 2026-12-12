@@ -264,7 +264,7 @@ fn repository_files(now: u64) -> Result<String> {
     };
     let root_bytes = sign(&root, &[0, 1])?;
     put(&top, &repository::root_path(1), &root_bytes)?;
-    let targets = sign(&Targets { header: header(1, now, 30), packages: entries, unread: Vec::new() }, &[5])?;
+    let targets = sign(&Targets { header: header(1, now, 30), packages: entries, unread: Vec::new(), removed: Vec::new() }, &[5])?;
     let snapshot = sign(&Snapshot { header: header(1, now, 7), targets: MetaRef::describe(1, &targets) }, &[4])?;
     let timestamp = sign(&Timestamp { header: header(1, now, 1), snapshot: MetaRef::describe(1, &snapshot) }, &[3])?;
     put(&top, &repository::targets_path(1), &targets)?;

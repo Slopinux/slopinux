@@ -266,6 +266,7 @@ fn write() -> Result<String, String> {
             header: header(name, num(release, "targets")?, issued, expires[2]),
             packages,
             unread: Vec::new(),
+            removed: Vec::new(),
         };
         let doc = if recipes.is_empty() {
             doc

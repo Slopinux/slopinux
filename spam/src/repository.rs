@@ -16,7 +16,7 @@
 use crate::{
     fs::{self, Fd},
     package::{self, VerifiedPackage},
-    repo_metadata::{Error, Key, Location, Target, Targets},
+    repo_metadata::{Error, Key, Location, Removed, Target, Targets},
     toml,
 };
 use alloc::{
@@ -288,6 +288,11 @@ pub enum Selection<'a> {
     /// The repository at this position is unavailable for `Error`, and the policy
     /// says it may decide this name: no later repository may supply it.
     Unavailable(usize, Error),
+    /// The first repository that has the name has removed every version of it:
+    /// its signed removal records (D-130, review finding P2-2; the agent's
+    /// choice, awaiting the owners) keep the name, so no later repository may
+    /// supply it.
+    Removed(usize, Vec<&'a Removed>),
 }
 
 /// Whether an unavailable repository blocks `name` for the repositories after it
@@ -308,6 +313,10 @@ fn unavailable_blocks(last: Option<&Targets>, name: &str, architecture: &str) ->
 /// across repositories. Only real package names count, not `provides`.
 /// An unavailable repository before the winner ends the selection with
 /// `Unavailable` when `unavailable_blocks` says so, instead of falling through.
+/// A repository whose removal records name `name` (on any architecture) and
+/// that offers no usable version of it ends the selection with `Removed`
+/// (D-130). An unavailable repository's removal records do not block (D-130
+/// open question 3).
 pub fn select<'a>(repositories: &[Source<'a>], name: &str, architecture: &str) -> Selection<'a> {
     for (i, source) in repositories.iter().enumerate() {
         match source {
@@ -318,6 +327,10 @@ pub fn select<'a>(repositories: &[Source<'a>], name: &str, architecture: &str) -
                 }
                 if targets.lists_unread(name) {
                     return Selection::Unsupported(i);
+                }
+                let gone = targets.removed_of(name);
+                if !gone.is_empty() {
+                    return Selection::Removed(i, gone);
                 }
             }
             Source::Unavailable { reason, last } => {

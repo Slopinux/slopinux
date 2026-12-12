@@ -1386,6 +1386,72 @@ never end up in a runtime image, and the ELF audit enforces that.
   removing them with `pending/` makes the rotation work again), a root rotation
   stopped at `root-written` (put in place, renewed, a fresh client accepted) and
   `expired_base_renewal` (running exactly the suggested renewal commits).
+- Stage 8 #9 part 4 (removing packages from a repository, D-130) adds to `spam-unit`
+  `unpublish-cases`: the targets `removed` member (absent when there is no record,
+  read back unchanged, precedence lookups, an empty array, unknown fields, empty or
+  control-character reasons, overlapping records and a package entry beside its own
+  record refused), the removal model (`split_kept`, one version on every
+  architecture, every version, operands covered by another, unknown names and
+  earlier removals, the dependents rule through runtime, build, optional and
+  provided requirements, `--ignore-dependents`), 5 valid and 19 invalid unpublish
+  command lines and 7 invalid `repo clean` lines (each also through
+  `cli::validate_arguments`, the 64-operand bound), flows checked by the client
+  workflow (one version removed, the archive kept, a fresh client reading the
+  record, republishing refused as the same archive, a build-metadata twin and
+  another architecture, dependents refused and overridden, records accumulating,
+  removing again refused with the earlier reason), the threshold-2 waiting flow, an
+  interruption at each of five checkpoints finished by `repo sign`, six forged
+  pending targets files signed by one real targets key (an entry dropped without a
+  record, a record for an entry never there, a record that does not match, a
+  removal and an addition together, an earlier record dropped, an earlier record's
+  reason changed; each refused `repository`, clients unaffected), records kept by
+  a later publish and a targets renewal, and `repo clean` (nothing to delete, the
+  removed archive deleted, a directory in its place left alone, a second run
+  deleting nothing, a wrong fingerprint, refused while pending). `spam-fuzz`: the repository family
+  adds a `removed` member to 40 % of generated targets documents (with invalid
+  reasons sometimes) under an independent oracle (nonempty, the architecture rule
+  among records, no equal-precedence package entry), and the publisher sequence
+  oracle adds unpublish operations (a removed version must then be refused
+  `exists`, a second removal `not-found`). `spam-core` runs
+  `scripts/tests/spam-unpublish-test.py` after the publishing suite: 10 usage
+  errors that change nothing; a client that installed the package before the
+  removal; the JSON record and the kept archive; a reason with U+202E escaped in
+  human output; `update`'s `disappeared` exactly once; `search` empty and `install`
+  `not-found` for a fresh client; `check`'s `unpublished` and warning (plain output
+  escaped); `info`'s `removal` and the not-found message naming the removal;
+  republishing refused three ways; the dependents rule and `--ignore-dependents`;
+  `repo clean` through the binary (usage, wrong fingerprint, the four removed
+  archives deleted and a current one kept, a second run, clients unaffected, refused
+  while pending); `repo remove --forget` and `repo add` of the repository (no
+  `disappeared` warning invented from the forgotten state, `check` reporting the
+  removals from the fresh one); install by name against removed versions (exact
+  versions and series that only removed versions match are `not-found` without the
+  reason, a series and a bare name choose the remaining version); a two-key
+  targets removal finished by `repo sign`; error and
+  self-SIGKILL at each of the six unpublish checkpoints followed by a client update,
+  `repo sign` and a check that no `pending/` remains; and the private-key search
+  over every output. Eight single-change mutants aimed at the new rules are each
+  caught by named cases (STATUS.md).
+  Review round of PR #166 (2026-12-12) adds: `cosigning` (spam-unit: a holder's
+  pending removal completed by a co-signer, a removal planted in a pending targets
+  renewal, an entry added to one; the co-signer's report, also of `repo sign`
+  without keys, names each with its reason), `root_plans` (a renewal with root and
+  a targets key rotation, each turned into a removal and into an addition by one
+  targets holder: refused `repository`, clients unaffected; the honest forms
+  commit), `selection` (removal records keep the name from a later repository,
+  also records on another architecture; remaining versions still chosen; an
+  unavailable repository's records do not block, open question 3),
+  `clean_choice` (an archive a skipped entry mentions, or a current entry has, is
+  kept), a pending record differing only in architecture, the dependents rule
+  for a provider whose relation lists do not parse, and the 4,095-byte reason
+  bound. The selection fuzz oracle follows the new rule (its targets already carry
+  removal records). The host suite adds: the co-signer's JSON and human output
+  for an honest removal and for the reviewer's swapped renewal file (identical
+  plans), the reviewer's two-repository case (install by bare name, exact
+  version, series and as a dependency, info and search, all naming the first
+  repository's reason; another repository's reasons not shown), an installed
+  version left only for another architecture by fixture-made metadata (reported
+  with no reason), and error and self-SIGKILL at both checkpoints of `repo clean`.
 
 ## Continuous integration
 
