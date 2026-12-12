@@ -1500,7 +1500,8 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   With `SLOPAS_TEST_GAS=1`, 971 checks, 0 failures: every hand-written encoding and
   object also agrees with GNU `as`.
 - `slopas-diff` PASS (70 s): 513 inputs (511 `gcc -S` runs, the 2 `.S` files), 513
-  objects the same, 475,640 instructions, 8,062,922 bytes of section contents. With the
+  objects the same, 475,640 instructions, 8,062,922 bytes of section contents (after the
+  merge of the final 14c head: 475,806 instructions, 8,063,626 bytes, 73 s). With the
   14d branch's run-test corpus (`SLOPAS_RUN_DIR`/`SLOPAS_RUN_SLOPCC` pointing at a
   scratch checkout of `origin/stage8-14d-slopcc-codegen` and its `slopcc`): 527 inputs
   (14 code generator programs), all the same, 528,147 instructions, 8,366,652 bytes.

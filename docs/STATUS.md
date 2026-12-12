@@ -562,7 +562,8 @@ sections outside its whitelist). Local evidence, 2026-12-12, in the
 `slopinux-dev:latest` container: `slopas-test` PASS (674 checks on `slopas` and
 `slopas-ubsan`; 971 with every case also checked against GNU `as`); `slopas-diff` PASS
 (513 inputs, 475,640 instructions, 8,062,922 bytes, all the same; 527 with the 14d
-branch's run-test programs); `slopas-fuzz` PASS (10,000 grammar-directed programs the
+branch's run-test programs; after the merge of the final 14c head `037f1b1d`: 513
+inputs, 475,806 instructions, 8,063,626 bytes, all the same); `slopas-fuzz` PASS (10,000 grammar-directed programs the
 same as GNU `as`, every table row and addressing form used; 12,000 UBSan inputs). The
 fuzzing found three differences from GNU `as` (the jump over long NOP padding,
 `xchg %eax,%eax`, `R_X86_64_32` for 32-bit `lea`), fixed with regression cases. 14d's
@@ -573,6 +574,12 @@ identical to the GNU `as` ones; slopld (14h branch) links the same objects, the 
 are identical to its GNU `as` links and pass the ELF audit. Fourteen mutants (REX bits,
 ModRM special cases, imm8 selection, relaxation, addends, binding, alignment fill) all
 fail `slopas-test` after four new cases. `-fanalyzer` is clean on the slopas sources.
+After that merge, one suite at a time on the merged head: `slopas-test` PASS (674
+checks), `slopas-fuzz` PASS (10,000 programs the same as GNU `as`; 12,000 UBSan
+inputs), `slopcc-test` PASS (340 checks, 80 case files), `slopcc-parse` PASS (302 runs
+of 270 sources with the slopas sources, 61,424 declaration types equal to GCC's),
+`slopcc-sema` PASS (302 runs, 6,615 items of the sources and 321 of the cases equal to
+GCC's, 190 wrong and 29 valid programs), `decisions-check` PASS.
 Not run: `make check`, `make analyze`, `repro-check`, `make run-tests`; libc-test does
 not run in the emulated container for any build; CI runs them.
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
