@@ -2831,7 +2831,8 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
        spam-http-run elf-audit-test decisions-check decisions-check-test slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
-       slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz
+       slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
+       slopcc-run-test slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
