@@ -114,6 +114,7 @@
 #define SLOP_SYS_pipe2      293L
 #define SLOP_SYS_finit_module 313L
 #define SLOP_SYS_getrandom  318L
+#define SLOP_SYS_memfd_create 319L
 
 /* The kernel returns results in -4095..-1 on error (ARCHITECTURE.md §5). */
 #define SLOP_SYSCALL_ERR_MAX 4095L
