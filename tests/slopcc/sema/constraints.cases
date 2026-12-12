@@ -986,3 +986,43 @@ FILE:6: error: floating constant out of the range of the integer type in a const
 FILE:7: error: floating constant out of the range of the integer type in a constant expression
 FILE:8: error: floating constant out of the range of the integer type in a constant expression
 FILE:9: error: floating constant out of the range of the integer type in a constant expression
+### for-declaration-declares-tags-in-expressions
+void f(void)
+{
+    for (_Static_assert(sizeof(struct T { int x; }) == 4, ""); ;) { struct T t = { 1 }; (void)t; break; }
+    for (_Static_assert(sizeof(enum { E1 }) == 4, ""); ;) break;
+    for (_Static_assert(sizeof(struct Z2 *) == 8, ""); ;) break;
+    for (_Static_assert(_Alignof(struct R { int a; }) == 4, ""); ;) break;
+    for (int i = sizeof(struct U { int a; }); ;) break;
+    for (int i = sizeof(enum { Q }); ;) break;
+    for (int i = sizeof(struct Z *); ;) break;
+    for (int i = (int)sizeof(int[sizeof(struct H { int a; })]); ;) break;
+    for (int i = 0, j = sizeof(struct K { int a; }); ;) break;
+    for (int i = _Generic(0, struct M { int a; } *: 1, default: 0); ;) break;
+    for (int i = ((struct N { int a; }){1}).a; ;) break;
+    for (struct V { int a; } *p = 0; ;) break;
+    for (enum { A1 } e = sizeof(enum { A2 }); ;) break;
+    for (enum E { B1 } e = B1; ;) break;
+    for (struct S1 { int a; } x = { sizeof(struct S2 { int b; }) }; ;) break;
+    for (typedef struct W { int a; } TW; ;) break;
+}
+>>>
+FILE:3: error: a for statement may only declare objects, not the tag 'struct T' (C17 6.8.5p3)
+FILE:4: error: a for statement may only declare objects, not enumeration constants (C17 6.8.5p3)
+FILE:5: error: a for statement may only declare objects, not the tag 'struct Z2' (C17 6.8.5p3)
+FILE:6: error: a for statement may only declare objects, not the tag 'struct R' (C17 6.8.5p3)
+FILE:7: error: a for statement may only declare objects, not the tag 'struct U' (C17 6.8.5p3)
+FILE:8: error: a for statement may only declare objects, not enumeration constants (C17 6.8.5p3)
+FILE:9: error: a for statement may only declare objects, not the tag 'struct Z' (C17 6.8.5p3)
+FILE:10: error: a for statement may only declare objects, not the tag 'struct H' (C17 6.8.5p3)
+FILE:11: error: a for statement may only declare objects, not the tag 'struct K' (C17 6.8.5p3)
+FILE:12: error: a for statement may only declare objects, not the tag 'struct M' (C17 6.8.5p3)
+FILE:13: error: a for statement may only declare objects, not the tag 'struct N' (C17 6.8.5p3)
+FILE:14: error: a for statement may only declare objects, not the tag 'struct V' (C17 6.8.5p3)
+FILE:15: error: a for statement may only declare objects, not enumeration constants (C17 6.8.5p3)
+FILE:15: error: a for statement may only declare objects, not enumeration constants (C17 6.8.5p3)
+FILE:16: error: a for statement may only declare objects, not the tag 'enum E' (C17 6.8.5p3)
+FILE:17: error: a for statement may only declare objects, not the tag 'struct S1' (C17 6.8.5p3)
+FILE:17: error: a for statement may only declare objects, not the tag 'struct S2' (C17 6.8.5p3)
+FILE:18: error: a for statement may only declare objects with storage class auto or register ('TW', C17 6.8.5p3)
+FILE:18: error: a for statement may only declare objects, not the tag 'struct W' (C17 6.8.5p3)

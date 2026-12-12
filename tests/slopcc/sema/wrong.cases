@@ -635,3 +635,18 @@ static unsigned u = -1.0;
 static int a[2] = { 1,
                     1e300 };
 >>> 2
+### tag-in-static-assertion-of-for
+void f(void) { for (_Static_assert(sizeof(struct T { int x; }) == 4, ""); ;) { struct T t = { 1 }; (void)t; break; } }
+>>> 1
+### enumerator-in-static-assertion-of-for
+void f(void) { for (_Static_assert(sizeof(enum { E1 }) == 4, ""); ;) break; }
+>>> 1
+### tag-in-initializer-of-for-declaration
+void f(void) { for (int i = sizeof(struct U { int a; }); ;) break; }
+>>> 1
+### enumerator-in-initializer-of-for-declaration
+void f(void)
+{
+    for (int i = sizeof(enum { Q }); ;) break;
+}
+>>> 3

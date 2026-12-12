@@ -130,3 +130,16 @@ int h(int c)
         return g(1e300);
     return 1e300 + x;
 }
+### for-clauses-that-may-declare-tags
+struct G { int a; };
+void f(void)
+{
+    for ((void)sizeof(struct W { int a; }); ;) break;
+    for (; sizeof(struct X { int a; }); ) break;
+    for (;; (void)sizeof(enum { Y })) break;
+    for (int i = sizeof(struct { int a; }); ;) break;
+    for (_Static_assert(sizeof(struct { int a; }) == 4, ""); ;) break;
+    for (int i = sizeof(struct G); ;) break;
+    for (register struct G *p = 0; ;) break;
+    for (int (*fp)(struct P { int a; } *) = 0; ;) break;
+}
