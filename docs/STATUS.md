@@ -1532,7 +1532,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Opus 5.5 | 2026-12-12 | Stage 8 item 14, sub-item 14e: slopcc floating point (`float`, `double`, x87 `long double`, conversions, floating constant expressions, the floating builtins sloplibc uses; branch `stage8-14e-slopcc-float`) |
 
 ## Components
 
