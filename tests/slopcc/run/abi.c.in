@@ -39,6 +39,12 @@ int g_apply(int (*f)(int), int x);
 long g_aligned(int a, int b, int c, int d, int e, int f, int g);
 long g_keep(volatile int *src, int n);
 unsigned g_misalign(const void *p);
+/* (%rsp + 8) % 16 at the callee's entry (one assembly function in abi.gcc.c.in) */
+unsigned g_misalign_at0(void);
+unsigned g_misalign_at7(int, int, int, int, int, int, int);
+unsigned g_misalign_at8(int, int, int, int, int, int, int, int);
+unsigned g_misalign_at9(int, int, int, int, int, int, int, int, int);
+unsigned g_misalign_at13(int, int, int, int, int, int, int, int, int, int, int, int, int);
 void g_calls_slopcc(void);
 /* probes (abi.gcc.c.in defines them with unsigned parameters and an int result) */
 unsigned g_probe_sc(signed char x);
@@ -120,6 +126,20 @@ static unsigned local_arrays(void)
            (unsigned)(c + buf[0] + pad + big[0] + ints[0] + small[0] - 21);
 }
 
+/* the stack alignment at calls with 0 to 7 stack arguments, from frames of several
+ * sizes */
+static unsigned call_alignment(int depth)
+{
+    char odd[3] = { 1, 2, 3 };
+    unsigned r = g_misalign_at0() + g_misalign_at7(1, 2, 3, 4, 5, 6, 7) +
+                 g_misalign_at8(1, 2, 3, 4, 5, 6, 7, 8) + g_misalign_at9(1, 2, 3, 4, 5, 6, 7, 8, 9) +
+                 g_misalign_at13(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13);
+
+    if (depth > 0)
+        r += call_alignment(depth - 1) + (unsigned)(odd[depth % 3] - odd[depth % 3]);
+    return r;
+}
+
 int main(void)
 {
     int k = 5;
@@ -167,6 +187,7 @@ int main(void)
     /* alignment and callee-saved registers */
     p_i("g_aligned", g_aligned(1, 2, 3, 4, 5, 6, 7));
     p_i("local arrays misaligned by", local_arrays());
+    p_i("stack misaligned at calls by", call_alignment(3));
     calls = 0;
     p_i("g_keep", g_keep(src, 20));
     p_i("callbacks", calls);

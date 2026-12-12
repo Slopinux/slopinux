@@ -32,6 +32,7 @@ probe c6=0xe
 wide ret=-1
 g_aligned=42
 local arrays misaligned by=0
+stack misaligned at calls by=0
 g_keep=-5511317959517899411
 callbacks=20
 s_args1=-128

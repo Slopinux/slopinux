@@ -98,6 +98,20 @@ int g_apply(int (*f)(int), int x) { return f(x) + 1; }
  * aligned to 16: System V ABI 3.1.2) */
 unsigned g_misalign(const void *p) { return (unsigned)((unsigned long)p & 15); }
 
+/* The stack alignment at a call as the callee sees it: (%rsp + 8) % 16 at the entry,
+ * which the ABI requires to be 0. In assembly, because C code compiled by GCC assumes
+ * the alignment instead of checking it (and under Rosetta a misaligned aligned SSE
+ * store, as in g_aligned below, does not fault); one function under several names, so
+ * that abi.c.in can declare it with 0, 7, 8, 9 and 13 parameters. */
+__asm__(".text\n"
+        ".globl g_misalign_at0\n.globl g_misalign_at7\n.globl g_misalign_at8\n"
+        ".globl g_misalign_at9\n.globl g_misalign_at13\n"
+        "g_misalign_at0:\ng_misalign_at7:\ng_misalign_at8:\ng_misalign_at9:\n"
+        "g_misalign_at13:\n"
+        "\tleaq 8(%rsp), %rax\n"
+        "\tandl $15, %eax\n"
+        "\tret\n");
+
 /* the stack alignment GCC relies on: aligned SSE stores to the frame, and stack
  * arguments read at their offsets */
 long g_aligned(int a, int b, int c, int d, int e, int f, int g)
