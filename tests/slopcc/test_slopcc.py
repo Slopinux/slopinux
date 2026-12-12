@@ -23,6 +23,7 @@ docs/slopcc/README.md, "Memory and limits").
 """
 
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -38,6 +39,8 @@ BINARIES = [os.path.join(BUILD, "bin", "slopcc"), os.path.join(BUILD, "bin", "sl
 CASES = os.path.join("tests", "slopcc", "cases")
 SCRATCH = os.path.join(BUILD, "test", "slopcc")
 TIMEOUT = 300
+CC = os.environ.get("CC", "gcc")
+CFLAGS = os.environ.get("CFLAGS", "-std=c17")
 USAGE = "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
 
 checks = 0
@@ -123,6 +126,83 @@ def read_back(binary, tag, args, source):
     check(rc1 == 0 and rc2 == 0 and err2 == "" and i is None, tag + " (read back)",
           "status %d/%d, stderr %r%r\n%s" % (rc1, rc2, err1, err2, "" if i is None else
                                              pptokens.describe(b, a, i, "again", "first")))
+
+
+# The literal values (prefix, quote and value with escapes decoded) and the #line file
+# name of the trigraph-splice case, in output order (C17 5.1.1.2 phases 1-2).
+TRIGRAPH_CASE = os.path.join(CASES, "trigraph-splice")
+TRIGRAPH_VALUES = [
+    '"??="', '"??("', '"??/"', '"??)"', "\"??'\"", '"??<"', '"??!"', '"??>"', '"??-"',
+    '"a??/n"', '"???="', '"??="', '"\\??="', "'??='", "'??'", 'L"??="', 'u8"??="',
+    "U'??-'", '"??="', '""??=""', '"??="', '"x??=y.c"', '"??="', '"??)"',
+]
+TRIGRAPH_FILE = "x??=y.c"
+_SIMPLE_ESCAPES = {"'": "'", '"': '"', "?": "?", "\\": "\\", "a": "\a", "b": "\b",
+                   "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+_MARKER_NAME = re.compile(r'^#\s*(?:line\s+)?[0-9]+\s+("(?:[^"\\]|\\.)*")')
+
+
+def literal_value(spelling):
+    """A string literal or character constant with its escape sequences decoded (no
+    translation phase 1: the spelling is a token's, as -E output holds it)."""
+    q = spelling.index(spelling[-1])
+    body, out, i = spelling[q + 1:-1], [], 0
+    while i < len(body):
+        if body[i] != "\\":
+            out.append(body[i])
+            i += 1
+        elif body[i + 1] in _SIMPLE_ESCAPES:
+            out.append(_SIMPLE_ESCAPES[body[i + 1]])
+            i += 2
+        elif body[i + 1] in "01234567":
+            j = i + 1
+            while j < len(body) and j < i + 4 and body[j] in "01234567":
+                j += 1
+            out.append(chr(int(body[i + 1:j], 8)))
+            i = j
+        elif body[i + 1] == "x":
+            j = i + 2
+            while j < len(body) and body[j] in "0123456789abcdefABCDEF":
+                j += 1
+            out.append(chr(int(body[i + 2:j], 16)))
+            i = j
+        else:  # not a C17 escape sequence: kept as spelled, so the values differ
+            out.append(body[i:i + 2])
+            i += 2
+    return spelling[:q + 1] + "".join(out) + spelling[-1]
+
+
+def literal_values(text):
+    """The values of the literals of preprocessed text and the file names of its line
+    markers (slopcc's `#line N "F"` and GCC's `# N "F"`)."""
+    values = [literal_value(t) for t, _ in pptokens.tokens(text) if t[-1] in "'\""]
+    names = [literal_value(m.group(1))[1:-1] for m in map(_MARKER_NAME.match, text.split("\n"))
+             if m]
+    return values, names
+
+
+def two_pass_values(binary):
+    """The -E output of the trigraph-splice case, preprocessed again by slopcc and by $(CC)
+    with the build's options, keeps every literal's value and the #line file name."""
+    tag = "%s trigraph-splice two passes" % os.path.basename(binary)
+    d = os.path.join(SCRATCH, os.path.basename(binary), "two-pass")
+    os.makedirs(d, exist_ok=True)
+    first = os.path.join(d, "trigraph-splice.i")
+    args = [w for w in shlex.split(read(TRIGRAPH_CASE + ".args")) if w != "@markers"]
+    rc1, _, err1 = run(binary, ["-E", "-o", first] + args + [TRIGRAPH_CASE + ".c.in"])
+    rc2, out2, err2 = run(binary, ["-E", first])
+    cflags = [f for f in shlex.split(CFLAGS) if f not in ("-MMD", "-MP")]
+    g = subprocess.run([CC] + cflags + ["-E", "-x", "c", first], cwd=ROOT,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
+    passes = [("first", rc1, err1, read(first) if rc1 == 0 else ""), ("slopcc again", rc2, err2, out2),
+              (CC + " -E", g.returncode, g.stderr.decode("utf-8", "replace"),
+               g.stdout.decode("utf-8", "replace"))]
+    for what, rc, err, text in passes:
+        values, names = literal_values(text)
+        check(rc == 0 and err == "" and values == TRIGRAPH_VALUES and TRIGRAPH_FILE in names,
+              "%s (%s)" % (tag, what),
+              "status %d, stderr %r\n  values: %s\n  wanted: %s\n  marker file names: %s" %
+              (rc, err, values, TRIGRAPH_VALUES, names))
 
 
 def generated(binary):
@@ -275,6 +355,7 @@ def main():
     for b in BINARIES:
         ncases = case_files(b)
         generated(b)
+        two_pass_values(b)
     if failures:
         print("slopcc-test: FAIL (%d of %d checks)" % (failures, checks))
         return 1

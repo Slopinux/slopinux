@@ -2669,7 +2669,7 @@ slopsh-fuzz: slopsh-ubsan
 # slopcc and slopcc-ubsan; the token-by-token comparison with $(CC) -E on every C
 # source of sloplibc, slopbox, slopsh and slopcc; generated inputs (docs/slopcc/README.md).
 slopcc-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
-	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/test_slopcc.py
+	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" $(PYTHON) tests/slopcc/test_slopcc.py
 
 slopcc-diff: $(BUILD)/.audit-slopcc
 	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/diff_gcc.py
