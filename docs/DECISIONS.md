@@ -131,6 +131,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-127 | slopgfx G2: bounded P6 PPM images and line/blit primitives | [slopgfx](slopgfx/DECISIONS.md) |
 | D-128 | slopgfx G3: an original 5x7 bitmap font and text rendering | [slopgfx](slopgfx/DECISIONS.md) |
 | D-129 | Source archives and patches for the build system (Stage 8 #11 part 2) | [spam](spam/DECISIONS.md) |
+| D-133 | Recipes, `spam build` and `spam package` (Stage 8 #11 part 3) | [spam](spam/DECISIONS.md) |
 
 ---
 

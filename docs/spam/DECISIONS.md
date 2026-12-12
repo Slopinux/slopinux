@@ -1636,3 +1636,161 @@ writers: Python's `tarfile` (ustar, GNU, pax; gzip from Python's `gzip`) and
   no-newline marker, two hunks at one position, a pax length with a leading zero)
   now each fail one `spam-unit` check, and skipping the link check in the tar
   reader now fails `spam-fuzz` (an entry below a missing parent).
+
+## D-133 — Recipes, `spam build` and `spam package` (Stage 8 #11 part 3)
+
+- **Date:** 2026-12-12 · **Status:** implemented on `stage8-11c-build` (stacked on
+  `stage8-11b-archives`). The owners' answers below are decided; every item marked
+  **agent's choice** is the implementing agent's most conservative reading,
+  **awaiting the owners**. **Unfinished:** build dependencies resolved from
+  repositories (61.a) and `spam install --build NAME` (signed repository recipes)
+  need repositories (#9, #10) and are not implemented: a recipe that declares build
+  dependencies is refused with a message saying so, and the cache key has a fixed,
+  empty build-dependency field where their archive digests will go.
+- **Problem:** turn a recipe directory (specification §7) into a signed `.slpkg`
+  by running its untrusted build script in the sandbox of D-112 over sources and
+  patches handled by D-129, and sign a prepared tree without a script (`spam
+  package`), with a build cache and local installation (§8).
+- **Owners' answers.** 2026-12-06 (D-112 and the agreed assumptions): the script
+  sees the base `/bin` read-only plus declared build dependencies; without
+  unprivileged user namespaces the build fails with a clear error and there is no
+  `--no-sandbox`; `spam build` as root is refused; `--sign-key FILE` is needed for
+  build and package and install needs the matching public key; repositories can
+  carry signed recipes (`install --build NAME`); recipes declare a target and only
+  x86_64 is tested; sources need a SHA-256 and are fetched before the sandbox, with
+  no network inside; fixed timestamps and environment, default time limit 1 hour;
+  each build uses a fresh private area and only declared outputs are copied out;
+  the base system's slopsh runs the script; `https://` is refused until TLS exists.
+  2026-12-07, questions 55–66, relayed by the project member who forwards the
+  owners' decisions:
+  - 55.b: patches are applied in the order `package.toml` lists them.
+  - 56.a: the script installs into `$DESTDIR`; everything in it becomes the package.
+  - 57.a: checksums live only in `package.toml`.
+  - 58.a: several sources, as a list, each with a URL and a SHA-256.
+  - 59.a: files in `sources/` are allowed; a SHA-256 is still required.
+  - 60.a: named options with defaults; `--option NAME=VALUE`; the script sees
+    `SPAM_OPT_NAME`.
+  - 61.a: build dependencies are resolved from repositories into the store and shown
+    read-only (unfinished, see Status).
+  - 62.a: a build cache keyed on recipe, sources, build dependencies and target;
+    `--no-cache` forces a rebuild.
+  - 63.a: the output is `NAME-VERSION-ARCH.slpkg` in the current directory;
+    `--output DIR` changes it.
+  - 64.a: `spam package ./xyz` packs a prepared tree into a signed `.slpkg` without
+    running any script.
+  - 65.a: `--install` installs into the current profile, recorded as built locally.
+  - 66.a: the target is passed as `SPAM_TARGET`; SPAM does nothing else with it.
+- **Where each answer is in the code.** `recipe.rs` parses and checks
+  `package.toml` (58.a, 59.a, 57.a, 60.a, https refused) and computes the cache key
+  (62.a) and the built metadata (65.a); `build.rs` runs the steps listed in
+  README.md (sources before the sandbox, 55.b order, `SPAM_TARGET`, `SPAM_OPT_*`,
+  `SOURCE_DATE_EPOCH`, 3,600 s default, `/bin/slopsh`, base `/bin` read-only, root
+  refused, sandbox errors reported and never bypassed, 56.a `$DESTDIR`, 63.a output,
+  64.a `package_tree`); `build_tree.rs` collects `$DESTDIR` (and `payload/`) and
+  removes the build area; `cli.rs` adds the commands and flags (65.a `--install`
+  through the existing local install with the build's public key).
+- **Shared changes:** the Rust FFI declares C sloplibc's existing `chmod` and
+  `umask` (no C change); `package::metadata` is public; `fs::read_secret` and
+  `fs::wipe` read a secret file under the trusted-path rule and clear buffers;
+  `cli::run_with` takes the sandbox runner so the host suite can pass a stand-in.
+
+**Agent's choices (alternatives; recommendation).** Each is also a question in the
+PR description.
+
+- B1 *Recipe shape:* the specification's example: `[package]`, `[dependencies]`,
+  `[source]` or `[[source]]` (keys `url` or `file`, `sha256`, `patches`), `[build]
+  script`, and `[options]` NAME = "default". Patches are listed per source and
+  applied to that source's tree. Unknown tables and keys are refused. (Patches as a
+  top-level list applied to the first source; a `[[patch]]` table with a `source`
+  key.) Keep.
+- B2 *Target:* the single `architecture` entry is the target; two or more entries,
+  or none, are refused. (A `[build] target` key; a `--target` flag that must be
+  listed.) Keep until cross-compilation is designed.
+- B3 *Options:* names `[A-Z][A-Z0-9_]*`, at most 64 bytes; values printable ASCII,
+  at most 256 bytes; at most 64; every value is a string; undeclared or repeated
+  `--option` names are refused. (Lower-case names mapped to upper case; typed
+  values.) Keep.
+- B4 *Sources:* `.tar` and `.tar.gz` only (D-129), named by the file name (for a URL,
+  its last path segment); each must hold exactly one top-level directory, which
+  becomes `/build/src/NAME`; two sources with the same top-level name are refused;
+  at most 16 sources; the same URL, file or checksum twice is refused. (Unpack each
+  source as stored into `src/N/`; allow archives without a top directory.) Keep.
+- B5 *Patches:* files in `patches/`, at most 64 in all, each at most 4 MiB, no
+  checksum of their own (they are part of the recipe, like the script); the same
+  patch name twice is refused. Keep.
+- B6 *Build area:* `/build` is the working directory and holds `src/`, `destdir/`,
+  `home/` and `tmp/`; the script alone is in `/recipe`, read-only; `sources/`,
+  `patches/` and `package.toml` are not visible inside. (Show the whole recipe
+  directory read-only.) Keep: the script needs nothing else, and less is shown.
+- B7 *Environment and time:* exactly `DESTDIR`, `HOME`, `LANG=C`, `PATH=/bin`,
+  `SOURCE_DATE_EPOCH=0`, `SPAM_OPT_*`, `SPAM_TARGET`, `TMPDIR`, `TZ=UTC`; umask 022;
+  every unpacked and patched file gets time 0. (`SOURCE_DATE_EPOCH` from a recipe
+  key; the archives' own times, D-129 T9.) Keep.
+- B8 *Log:* the script's output goes to a private log file that is shown on
+  standard error after the run, with every byte other than printable ASCII, tab and
+  newline written as `\xNN`; it is not kept. (Live output; keep the log next to the
+  package.) **Recommend live output** once the sandbox can stream to a pipe the
+  caller drains while waiting; the escaping stays.
+- B9 *Cache:* `STATE/build-cache/<key>.slpkg`; the key also covers the signing public
+  key (a package is cached per key); the base `/bin` is not in the key (a changed
+  base system reuses old packages until `--no-cache`); `--no-cache` neither reads
+  nor writes; an entry that does not verify or is not this recipe's package is an
+  error, not silently rebuilt; nothing removes entries (#12). (Key over the base
+  `/bin` too; rebuild over a damaged entry.) **Recommend adding the base `/bin`'s
+  digest to the key** when repositories pin base packages.
+- B10 *Build directories:* `STATE/build/build-RANDOM`, 0700, removed after every
+  run, success or failure (read-only, unreadable and deep trees the script left
+  included); a `spam` killed during a build leaves it behind, and `spam check`
+  ignores it. (Remove leftovers at the next build; a `spam clean` in #12.) Keep for
+  now; #12's `clean` should remove them.
+- B11 *Output files:* created 0600 through a temporary file and a rename; an
+  existing `NAME-VERSION-ARCH.slpkg` is refused before anything runs, never
+  replaced. (0644; `--force`.) Keep.
+- B12 *Built locally:* recorded in the package's own metadata as a `[local-build]`
+  table (target, options), so the signature covers it; recipes and `spam package`
+  input may not contain that table; `spam info` does not show it yet. (A field in
+  the package database; showing it in `info`, which would then have to read the
+  archive.) **Recommend showing it in `info`.**
+- B13 *`spam package`:* `DIR/package.toml` (used unchanged, no `[local-build]`) and
+  `DIR/payload/` (the tree, with the `$DESTDIR` rules); refused as root and with
+  `--root`, `--profile`, `--user` and `--system`; no cache. (Use the recipe
+  directory's `$DESTDIR` from an earlier build; allow root, since nothing runs.)
+  Keep.
+- B14 *`$DESTDIR` rules:* besides D-096: refused are an empty tree, entries not owned
+  by the user, hard links, set-user-ID, set-group-ID and sticky bits, devices, FIFOs,
+  sockets and unreadable entries. (Drop set-ID bits and copy hard links instead of
+  refusing.) Keep: a package with set-ID files needs an owners' decision anyway.
+- B15 *Signing key file:* 32 raw bytes or 64 lowercase hex digits (and an optional
+  newline), a single-link regular file of the user's with no group or other access,
+  in a directory that passes the trusted-path rule; read before the build (public
+  half only) and again to sign, which fails if it changed. (Keep the seed in memory
+  during the build.) Keep: the seed is never in memory while the script runs.
+- B16 *Flags:* `--time-limit SECONDS` (1–604,800) names the limit; `--profile` with
+  `build` requires `--install`. Keep.
+- B17 *Limits:* `package.toml` 64 KiB, script 1 MiB, 16 sources, 64 patches,
+  64 options; downloads at most 4 at once, 320 MiB each. Keep.
+
+**Security.** Recipes, sources, patches and everything the script writes are hostile
+input. Nothing outside SPAM's private build directory is written before the package
+is signed (the cache and the output are written only after signing, each through a
+temporary file and a rename). The signing key is read by SPAM outside the sandbox and
+is never visible inside it (QEMU checks that the script cannot read it, and both
+suites that no log or output contains it). The script's output is shown escaped.
+Every size is bounded (above, and D-096/D-129).
+
+**Testing.** `spam-unit` `recipe` cases (every refusal of `Recipe::parse`, the limits
+at and over each bound, options, metadata, the cache key's inputs); `spam-fuzz`
+families `recipe`, `option` and `file name` (invariants against independent
+oracles); `make spam-build-run` on the host with `spam-build-fixture`, the real
+command with a stand-in for the sandbox that never executes a script (it follows a
+`fake-install` file of the unpacked source and reports what it saw): usage errors,
+every refusal with its message and with nothing written, `http://` sources from a
+loopback server, patch order, the fixed environment, byte-identical builds, the
+cache and every input of its key, hostile `$DESTDIR` contents planted while the
+build is held, removal of hostile build trees, `--install`, `spam package`, and an
+injected error and a kill at every checkpoint (no partial package or cache entry;
+`spam check` passes); `make run-test-spam-build` in QEMU with the real sandbox: a
+build as uid 1000 with a patch and an option, what the script could not reach
+(recipe, `/bin`, `/`, the key, the network, uid 0), byte-identical rebuilds, the
+cache, `--install`, a set-user-ID output, a time limit, root and a system without
+user namespaces refused, and no build directory left.
