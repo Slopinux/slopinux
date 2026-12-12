@@ -199,26 +199,24 @@ pub fn compare(db: &Database, loaded: &Loaded) -> Result<Vec<Row>> {
 /// `available` is never older than the newest installed version (review of
 /// D-134, P3-1). When the version an upgrade would choose (a release
 /// preferred) is older than what is installed (a pre-release is installed and
-/// an older release is listed), it shows the newest listed version instead and,
-/// when that one is newer, says why no upgrade takes it. Display only: `newer`
-/// still decides.
+/// an older release is listed), it shows the newest listed version instead.
+/// When the shown version is newer than the installed one although no upgrade
+/// takes it, the message says why (choice (c)). Display only: `newer` still
+/// decides.
 fn held_back(row: &mut Row, installed: &[Version], offered: &[Version]) {
     let (Some(top), Some(highest)) = (installed.iter().max(), offered.iter().max()) else {
         return;
     };
-    let Some(pick) = row.available.clone() else {
+    let Some(pick) = row.available.as_deref().and_then(|p| Version::parse(p).ok()) else {
         return;
     };
-    if Version::parse(&pick).is_ok_and(|p| p >= *top) {
-        return;
-    }
-    row.available = Some(highest.as_str().to_string());
-    if highest > top {
+    let shown = if pick >= *top { pick } else { highest.clone() };
+    row.available = Some(shown.as_str().to_string());
+    if shown > *top {
+        let id = versions::identity(&row.name, shown.as_str());
         row.message = Some(format!(
-            "{} is a pre-release: while the repository also offers a release ({}), an upgrade does not take a pre-release (D-134 (c)); spam install {} adds it",
-            versions::identity(&row.name, highest.as_str()),
-            pick,
-            versions::identity(&row.name, highest.as_str())
+            "{} is a pre-release: an upgrade replaces a release only by a release, and a pre-release by a newer pre-release only while the repository lists no release at all (D-134 (c)); spam install {} adds it",
+            id, id
         ));
     }
 }
