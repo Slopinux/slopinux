@@ -444,7 +444,7 @@ def refusals():
             assert old in t, (old, t)
             p.write_text(t.replace(old, new))
         return f
-    case("https", "https:// sources are refused", mutate=toml_edit('file = "hello-1.0.tar"', 'url = "https://example.com/hello-1.0.tar"'))
+    case("https", "https:// sources are refused: spam build has no option yet to name the CA certificates that verify them (SPAM ships none, D-094)", mutate=toml_edit('file = "hello-1.0.tar"', 'url = "https://example.com/hello-1.0.tar"'))
     case("build-deps", "this scope has no repository configured", build_deps='"cc"')
     case("two-archs", "exactly one entry", arch='"x86_64", "aarch64"')
     case("local-build", "[local-build] is written by spam build", extra='\n[local-build]\ntarget = "x86_64"\n')
