@@ -24,7 +24,9 @@ How undefined behaviour is avoided (C17 J.2), by construction:
   - expressions have no side effects, so no evaluation order can matter: assignments,
     compound assignments, ++ and -- are statements, and calls of functions that write
     global objects are statements or the whole right operand of an assignment;
-  - compound assignments and ++/-- compute in an unsigned type, or are bitwise;
+  - compound assignments and ++/-- compute in an unsigned type, or are bitwise (a
+    bit-field is only assigned; an unsigned bit-field narrower than int is read as an
+    int, its promoted type);
   - loops run a bounded number of times (counters the body does not assign); the call
     graph is acyclic except one recursive function whose depth argument decreases;
   - conversions to signed types of values out of range are implementation-defined
@@ -244,8 +246,10 @@ class Prog:
         for name, t, size in self.arrays + env["arrays"]:
             out.append(("%s[IDX & %d]" % (name, size - 1), t, False))
         for m, t, w in self.members:
-            out.append(("%sst.%s" % (self.p, m), t, bool(w)))
-            out.append(("%ssp->%s" % (self.p, m), t, bool(w)))
+            # an unsigned bit-field narrower than int promotes to int (C17 6.3.1.1p2)
+            rt = "int" if w and t == "unsigned" and w < 32 else t
+            out.append(("%sst.%s" % (self.p, m), rt, bool(w)))
+            out.append(("%ssp->%s" % (self.p, m), rt, bool(w)))
         for name, t, _ in self.ptrs:
             out.append(("*%s" % name, t, False))
         return out
