@@ -729,10 +729,10 @@ warning: a warning by default, an error with the build's `-Werror` or with
 
 ### Differential test exceptions
 
-None: on 2026-12-12 all 272 preprocessing runs of the build's compile commands (240
-sources, 3,042,843 tokens; the 14b branch after merging the 14a branch with `main` and
-its review fixes; 260 runs of 228 sources on the 14a branch) were identical to `gcc -E`
-(GCC 16.2.1); on 2026-12-06 there were 224 runs. The literals of
+None: on 2026-12-13 all 274 preprocessing runs of the build's compile commands (237
+sources, 3,021,952 tokens; this branch after merging `main` at `4ab90c0`, with the D-121
+allocator, the SPAM sandbox code and sloptls) were identical to `gcc -E` (GCC 16.2.1);
+on 2026-12-12 there were 260 runs and on 2026-12-06 224. The literals of
 §4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
 `gcc -E` on purpose; no Slopinux source has one. An exception would go into `EXCEPTIONS` in
 `tests/slopcc/diff_gcc.py` with its reason and be listed here.

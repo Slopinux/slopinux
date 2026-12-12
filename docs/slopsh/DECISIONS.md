@@ -742,3 +742,10 @@ decision file; the rules and the index of all decisions are in
   Tiny 1/11/12-column terminals are tested too. `make -j4 check` PASS, including
   171 tests in each shell build, analysis, audits, fuzzing and reproducibility.
   Final QEMU and CI evidence is recorded in STATUS.md.
+
+## Recorded in other files
+
+- D-137 (Stage 8 #12 part 6): Slopsh's Tab asks `spam completion` for the
+  arguments of `spam` through a bounded helper run (`slopsh/complete-hook.c`).
+  The record, its bounds and the open questions are in
+  [docs/spam/DECISIONS.md](../spam/DECISIONS.md#d-137--spam-completion-the-slopsh-completion-hook-and-metapackages).

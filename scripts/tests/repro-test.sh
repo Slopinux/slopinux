@@ -38,23 +38,23 @@ fail() {
 
 if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
         malloc-debug libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
-        malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
+        malloc-debug-ubsan malloc-test ubsan-trap libc-test-ubsan-initramfs \
         slopinit-test slopinit-selftest slopinit-test-service journal-fuzz \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
         login-initramfs slopsh-ubsan ubsan-components \
-        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs slopnet-parser-test resolv-test \
+        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs spam-repo-initramfs spam-publish-initramfs spam-http-initramfs spam-https-initramfs slopnet-parser-test resolv-test spam-sandbox-initramfs spam-build-initramfs \
         >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
 if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
         malloc-debug libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
-        malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
+        malloc-debug-ubsan malloc-test ubsan-trap libc-test-ubsan-initramfs \
         slopinit-test slopinit-selftest slopinit-test-service journal-fuzz \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
         login-initramfs slopsh-ubsan ubsan-components \
-        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs slopnet-parser-test resolv-test \
+        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs spam-repo-initramfs spam-publish-initramfs spam-http-initramfs spam-https-initramfs slopnet-parser-test resolv-test spam-sandbox-initramfs spam-build-initramfs \
         >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
@@ -81,6 +81,10 @@ compare_pair "ubsan-trap" "$B1/bin/ubsan-trap" "$B2/bin/ubsan-trap"
 compare_pair "libc-test-ubsan-debug" \
     "$B1/bin/libc-test-ubsan-debug" "$B2/bin/libc-test-ubsan-debug"
 compare_pair "malloc-debug-ubsan" "$B1/bin/malloc-debug-ubsan" "$B2/bin/malloc-debug-ubsan"
+for b in malloc-test malloc-test-debug malloc-test-ubsan malloc-test-ubsan-debug \
+    malloc-scale-rust; do
+    compare_pair "$b" "$B1/bin/$b" "$B2/bin/$b"
+done
 compare_pair "libc-test-ubsan initramfs" \
     "$B1/sloplibc-test-ubsan-initramfs.cpio" "$B2/sloplibc-test-ubsan-initramfs.cpio"
 compare_pair "slophello initramfs" \
@@ -163,9 +167,34 @@ compare_pair "spam-package" "$B1/bin/spam-package" "$B2/bin/spam-package"
 compare_pair "spam" "$B1/bin/spam" "$B2/bin/spam"
 compare_pair "spam-fault" "$B1/bin/spam-fault" "$B2/bin/spam-fault"
 compare_pair "spam-core-fixture" "$B1/bin/spam-core-fixture" "$B2/bin/spam-core-fixture"
+compare_pair "spam-repo-fixture" "$B1/bin/spam-repo-fixture" "$B2/bin/spam-repo-fixture"
 compare_pair "spam-core-selftest" "$B1/bin/spam-core-selftest" "$B2/bin/spam-core-selftest"
+compare_pair "sloptls-test" "$B1/bin/sloptls-test" "$B2/bin/sloptls-test"
+compare_pair "sloptls-test-ubsan" "$B1/bin/sloptls-test-ubsan" "$B2/bin/sloptls-test-ubsan"
+compare_pair "sloptls-fuzz" "$B1/bin/sloptls-fuzz" "$B2/bin/sloptls-fuzz"
+compare_pair "sloptls-trace" "$B1/bin/sloptls-trace" "$B2/bin/sloptls-trace"
+compare_pair "sloptls-trace-ubsan" "$B1/bin/sloptls-trace-ubsan" "$B2/bin/sloptls-trace-ubsan"
+compare_pair "sloptls-loopback" "$B1/bin/sloptls-loopback" "$B2/bin/sloptls-loopback"
 compare_pair "spam-http-test" "$B1/bin/spam-http-test" "$B2/bin/spam-http-test"
+compare_pair "spam-archive" "$B1/bin/spam-archive" "$B2/bin/spam-archive"
+compare_pair "spam-build-fixture" "$B1/bin/spam-build-fixture" "$B2/bin/spam-build-fixture"
+compare_pair "spam-https-test" "$B1/bin/spam-https-test" "$B2/bin/spam-https-test"
+compare_pair "spam-https-test-ubsan" "$B1/bin/spam-https-test-ubsan" "$B2/bin/spam-https-test-ubsan"
 compare_pair "spam-core initramfs" "$B1/spam-core-initramfs.cpio" "$B2/spam-core-initramfs.cpio"
+compare_pair "spam-sandbox-test" "$B1/bin/spam-sandbox-test" "$B2/bin/spam-sandbox-test"
+compare_pair "spam-sandbox-selftest" "$B1/bin/spam-sandbox-selftest" "$B2/bin/spam-sandbox-selftest"
+compare_pair "sandbox-probe" "$B1/bin/sandbox-probe" "$B2/bin/sandbox-probe"
+compare_pair "spam-sandbox initramfs" "$B1/spam-sandbox-initramfs.cpio" "$B2/spam-sandbox-initramfs.cpio"
+compare_pair "spam-build-selftest" "$B1/bin/spam-build-selftest" "$B2/bin/spam-build-selftest"
+compare_pair "spam-build initramfs" "$B1/spam-build-initramfs.cpio" "$B2/spam-build-initramfs.cpio"
+compare_pair "spam-repo-selftest" "$B1/bin/spam-repo-selftest" "$B2/bin/spam-repo-selftest"
+compare_pair "spam-repo initramfs" "$B1/spam-repo-initramfs.cpio" "$B2/spam-repo-initramfs.cpio"
+compare_pair "spam-publish-selftest" "$B1/bin/spam-publish-selftest" "$B2/bin/spam-publish-selftest"
+compare_pair "spam-publish initramfs" "$B1/spam-publish-initramfs.cpio" "$B2/spam-publish-initramfs.cpio"
+compare_pair "spam-http-selftest" "$B1/bin/spam-http-selftest" "$B2/bin/spam-http-selftest"
+compare_pair "spam-http initramfs" "$B1/spam-http-initramfs.cpio" "$B2/spam-http-initramfs.cpio"
+compare_pair "spam-https-selftest" "$B1/bin/spam-https-selftest" "$B2/bin/spam-https-selftest"
+compare_pair "spam-https initramfs" "$B1/spam-https-initramfs.cpio" "$B2/spam-https-initramfs.cpio"
 compare_pair "spam-unit initramfs" \
     "$B1/spam-unit-initramfs.cpio" "$B2/spam-unit-initramfs.cpio"
 compare_pair "rust-test initramfs" \
@@ -181,7 +210,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, ratelimit-test (default/UBSan), journal-fuzz (default/debug/UBSan), the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopinit/slopctl/sloplogd/slopbox/slopuser/login/passwd and the slopuser/passwd test builds with UBSan traps, stage6-disk-test, stage6-journal-record, stage6-crash-writer, slopnet, slopnet-parser-test, resolv-test, the Stage 6 disk and root images (the root image with its ext4 journal), rust-test (Stage 8 #1), spam-unit, spam-fuzz, spam-codec and spam-package (Stage 8 #3/#4), the spam CLI/core test programs, spam-http-test (Stage 8 #10), slopcc, slopcc-ubsan, slopcc-pp-fuzz and slopcc-parse-fuzz (Stage 8 #14) and all thirteen initramfs archives are byte-identical"
+    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, the malloc-test programs (four allocator builds and malloc-scale-rust), ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, ratelimit-test (default/UBSan), journal-fuzz (default/debug/UBSan), the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopinit/slopctl/sloplogd/slopbox/slopuser/login/passwd and the slopuser/passwd test builds with UBSan traps, stage6-disk-test, stage6-journal-record, stage6-crash-writer, slopnet, slopnet-parser-test, resolv-test, the Stage 6 disk and root images (the root image with its ext4 journal), rust-test (Stage 8 #1), spam-unit, spam-fuzz, spam-codec and spam-package (Stage 8 #3/#4), the spam CLI/core test programs, spam-http-test (Stage 8 #10), spam-http-selftest (Stage 8 #10 part 2), spam-https-selftest (Stage 8 #13 part 6), spam-https-test and spam-https-test-ubsan (Stage 8 #13 part 5), sloptls-test, sloptls-test-ubsan and sloptls-fuzz (Stage 8 #13 part 3), sloptls-trace, sloptls-trace-ubsan and sloptls-loopback (part 4), spam-archive (Stage 8 #11 part 2), spam-build-fixture and spam-build-selftest (part 3), slopcc, slopcc-ubsan, slopcc-pp-fuzz and slopcc-parse-fuzz (Stage 8 #14) and all nineteen initramfs archives are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

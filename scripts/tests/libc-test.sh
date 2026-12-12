@@ -41,6 +41,24 @@ fail() {
     failures=$((failures + 1))
 }
 
+# A host run records each check it had to skip as one line in libc-test-skips in its
+# working directory (see note_skip in libc-test-sandbox.c); every distinct reason is
+# reported once as a SKIP line here, in the log and in the report.
+skipped=""
+record_skips() {
+    [ -f "$1" ] || return 0
+    while IFS= read -r reason; do
+        case "$skipped" in
+            *"|$reason|"*) ;;
+            *)
+                skipped="$skipped|$reason|"
+                echo "libc-test: SKIP: $reason"
+                echo "SKIP: $reason" >>"$log"
+                ;;
+        esac
+    done <"$1"
+}
+
 # Each run gets a fresh, empty working directory under build/: the file tests create
 # and remove files relative to it, so nothing is written outside build/.
 fresh_dir() {
@@ -57,6 +75,7 @@ run_one() {
         >"$TMP/$tag-$label.out" 2>"$TMP/$tag-$label.err"
     status=$?
     echo "$tag $label: exit $status" >>"$log"
+    record_skips "$TMP/$tag-$label.d/libc-test-skips"
 
     if [ "$status" -ne 0 ]; then
         fail "$tag $label exited $status, expected 0"
@@ -231,6 +250,7 @@ fi
     echo "binaries: $BIN, $BIN_DEBUG, $BIN_UBSAN, $BIN_UBSAN_DEBUG"
     echo "checks: argc/argv counts 1/2/4, envp/environ, auxv, pid_t, syscall errors, write EBADF, memory functions, malloc/calloc/realloc/free, limited brk, string functions, ctype (EOF and 0..255 against a reference, out-of-range values), file wrappers, printf formatting, stdio streams, stdin/stdout/stderr buffering, flush at exit, fopen ENOMEM (limited run), environment, exit/atexit and abort modes, maths, time and time zones; every check in all four builds (default and debug allocator, each also with UBSan traps)"
     echo "result: $result"
+    grep '^SKIP: ' "$log" | sed 's/^SKIP: /skipped: /'
     echo "log: $log"
 } >"$report"
 
