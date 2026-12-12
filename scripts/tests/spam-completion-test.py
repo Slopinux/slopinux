@@ -42,6 +42,7 @@ def test(c):
     expect(("--profile", ""), ["default", "work"])
     expect(("--profile", "work", "remove", ""), [])
     expect(("profile", "remove", "w"), ["work"])
+    expect(("profile", "remove", ""), ["work"])  # default cannot be removed
     expect(("install", "--with-"), ["--with-optional"])
 
     # The state is neither changed nor locked: with the lock held elsewhere
@@ -59,6 +60,7 @@ def test(c):
     missing = c["scratch"] / "completion-missing"
     expect(("remove", ""), [], root=missing)
     expect(("--profile", ""), ["default"], root=missing)
+    expect(("profile", "remove", ""), [], root=missing)
     expect(("repo", "remove", ""), [], root=missing)
     assert not missing.exists(), f"spam completion created {missing}"
 

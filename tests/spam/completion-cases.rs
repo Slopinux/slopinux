@@ -250,7 +250,9 @@ fn positions(c: &mut Checks) {
     c.check(offered(&["update"], "m") == list(&["main", "mirror"]), "completion: update NAME");
     c.check(offered(&["repo", "update"], "ma") == list(&["main"]), "completion: repo update NAME");
     c.check(offered(&["repo", "add"], "") == list(&[]), "completion: repo add names a new repository");
-    c.check(offered(&["profile", "remove"], "") == list(&["default", "scope-d-none-none", "work"]), "completion: profile remove");
+    // `default` cannot be removed, so `profile remove` never offers it.
+    c.check(offered(&["profile", "remove"], "") == list(&["scope-d-none-none", "work"]), "completion: profile remove");
+    c.check(offered(&["profile", "remove"], "d") == list(&[]), "completion: profile remove never offers default");
     c.check(offered(&["completion"], "") == list(&[]), "completion: nothing after completion");
     c.check(offered(&["frobnicate"], "") == list(&[]), "completion: unknown command");
     c.check(offered(&["repo", "frobnicate"], "") == list(&[]), "completion: unknown subcommand");
