@@ -689,6 +689,15 @@ relocations, 3 skipped: the GNU-linked runs of `bss-only`,
 `archive-common-member-common` and `archive-common-weak-definition`, which only CI
 compares); as root, the generated cases give 535 checks and 2 skipped (537 as uid 1000);
 `slopld-diff` PASS (68 links, 25 runs identical, `slophello` a counted SKIP).
+After the merge of the 14c branch at `edd17e5d` (`c23c8e74`), one suite at a time:
+`slopld-test` PASS (621 checks, 404 relocations, the same 3 skipped); `sloparc-test`
+PASS (133 checks); `slopld-diff` PASS (68 links, slopld 266,082 relocations exact,
+16,850,903 bytes; GNU ld 115,689 exact, 150,393 by content; 25 runs identical,
+`slophello` a counted SKIP); `slopld-fuzz` PASS (10,800 links, 3,094 accepted; 3,726
+archives, 3,004 accepted; 0 failures; 400 saved links, 8,219 relocations exact);
+`slopcc-parse` PASS (306 runs of 274 sources, 62,496 declaration types equal to GCC's);
+`slopcc-sema` PASS (306 runs, 6,615 items of the sources and 446 of the cases equal to
+GCC's); `decisions-check` PASS.
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
 Rust gzip/DEFLATE, whole-archive Ed25519 verification, per-file SHA-256 checksums,
