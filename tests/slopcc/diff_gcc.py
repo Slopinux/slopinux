@@ -71,8 +71,9 @@ def make_env():
     return env
 
 
-def compile_commands():
-    """The compile commands of every audited binary, from a dry run of make."""
+def compile_commands(suffixes=(".c",)):
+    """The compile commands of every audited binary, from a dry run of make: those
+    whose source ends in one of `suffixes`."""
     db = subprocess.run([MAKE, "-pq"], cwd=ROOT, env=make_env(),
                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=TIMEOUT)
     stamp = re.compile(r"^(%s/\.audit-[^:\s$]+):" % re.escape(BUILD), re.M)
@@ -88,7 +89,7 @@ def compile_commands():
     text = dry.stdout.decode("utf-8", "replace").replace("\\\n", " ")
     cmds = []
     for line in text.splitlines():
-        if " -c " not in line or not line.rstrip().endswith(".c"):
+        if " -c " not in line or not line.rstrip().endswith(suffixes):
             continue
         words = shlex.split(line)
         if CC not in words:
