@@ -354,8 +354,11 @@ pub fn remove(home: &Fd, policy: Policy, path: &str, dry: bool, hook: Hook) -> R
 pub fn check_profile(home: &Fd, policy: Policy, profile_dir: &str, repair: bool) -> Result<Vec<String>> {
     let mut removed = Vec::new();
     for name in home.children()? {
-        if repos::leftover(&name) && repos::remove_leftover(home, &name, profile_dir, policy, repair)? {
-            removed.push(format!("{}/{}", profile_dir, name));
+        if repos::leftover(&name) {
+            repos::remove_leftover(home, &name, profile_dir, policy, repair, crate::store::no_fault)?;
+            if repair {
+                removed.push(format!("{}/{}", profile_dir, name));
+            }
         }
     }
     read(home, policy, &shown(profile_dir))?;

@@ -141,6 +141,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-131 | SPAM history, rollback and clean of package states (Stage 8 #12 part 1) | [spam](spam/DECISIONS.md) |
 | D-134 | `spam outdated`, `spam upgrade [NAME]` and recommendations of optional dependencies | [spam](spam/DECISIONS.md) |
 | D-135 | `spam lock`, `spam unlock`, `spam export FILE` and `spam import FILE` | [spam](spam/DECISIONS.md) |
+| D-136 | `spam doctor` and `spam env shell` | [spam](spam/DECISIONS.md) |
 
 ---
 
