@@ -3426,17 +3426,6 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   call. **Not measured yet:** the real `Targets::parse` and the repository commands
   on a 16,384-entry document; the repository fuzz families still keep no
   cross-scenario caches (TESTING.md).
-- HTTPS in the download library (D-119): the owners answered the open questions on
-  2026-12-07 (a refused certificate now fails that mirror only; the rest as built;
-  the wording per alert and three new points in D-119 still to confirm). Before that,
-  each was implemented conservatively (a refused certificate stopped the job; mixed http/https
-  mirror lists refused; https → http redirects refused; no anchors: refused; a TLS
-  failure after a complete response fails; no connection reuse or resumption). Since
-  part 6 (D-120) it serves `https://` repositories (the commands are listed in the
-  D-119 line above). The loopback suite's certificate cases use OpenSSL
-  as the server; OpenSSL will not send a leaf whose own signature uses SHA-1 to this
-  client (it does not list SHA-1 in signature_algorithms_cert), so SHA-1 is tested on
-  an intermediate. Every request is a new connection with a full handshake.
 - SPAM core (D-097, D-090): one default user profile; several versions per name
   with aliases (#7); named/system scopes and ~/.local/bin integration are #8.
   Generic (non-SemVer) versions have only exact aliases. Database formats 1/2
