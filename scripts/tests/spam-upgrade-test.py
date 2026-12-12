@@ -515,6 +515,20 @@ def version_order(s):
     done = s.value(state, "upgrade")
     assert [(u["name"], u["to"]) for u in done["upgrades"]] == [("pren", "2.0.0")], done
     assert s.value(state, "check")["ok"]
+    # A repository that now lists only a newer pre-release of an installed
+    # release: the pre-release rule alone decides (no release to prefer).
+    only = s.state("up-order-only")
+    lone = archive(s, "prer", "1.0.0", path="bin/prer")
+    rc_only = archive(s, "prer", "1.1.0-rc.1", path="bin/prer")
+    d2, r2 = repository(s, "uponly", [lone])
+    add(s, only, "uponly", d2, r2)
+    s.value(only, "install", "prer")
+    release(s, d2, "uponly", [rc_only], 2)
+    s.value(only, "update")
+    row = rows(s, only)["prer"]
+    assert row["status"] == "current" and row["available"] == "1.1.0-rc.1", row
+    assert "pre-release" in (row["message"] or ""), row
+    assert not s.value(only, "upgrade")["changed"] and s.names(only) == {("prer", "1.0.0")}
 
 
 def first_repository(s):
