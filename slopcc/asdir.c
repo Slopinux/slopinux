@@ -515,6 +515,118 @@ static int section_name(struct as *as, const char **pp, const char **name, size_
     return 0;
 }
 
+/*
+ * Section names GNU as 2.47 gives a type or flags of its own (found by experiment:
+ * docs/slopcc/README.md §11). For the classes slopas models, explicit attributes are
+ * accepted only in the forms GNU as keeps as written; the other names are refused, as
+ * are debug sections and .eh_frame (D-142). Matching: N_EXACT the name itself, N_DOT the
+ * name or the name followed by '.', N_ANY every name that starts with it.
+ */
+enum { N_EXACT, N_DOT, N_ANY };
+enum { SC_REFUSE, SC_DEBUG, SC_UNWIND, SC_TEXT, SC_DATA, SC_RODATA, SC_BSS, SC_NOTE };
+
+static const struct {
+    const char *name;
+    unsigned char match, cls;
+} special_sections[] = {
+    { ".text", N_DOT, SC_TEXT }, { ".init", N_EXACT, SC_TEXT }, { ".fini", N_EXACT, SC_TEXT },
+    { ".plt", N_EXACT, SC_TEXT },
+    { ".data", N_DOT, SC_DATA }, { ".data1", N_EXACT, SC_DATA }, { ".got", N_EXACT, SC_DATA },
+    { ".persistent", N_DOT, SC_DATA },
+    { ".rodata", N_DOT, SC_RODATA }, { ".rodata1", N_EXACT, SC_RODATA },
+    { ".bss", N_DOT, SC_BSS }, { ".noinit", N_DOT, SC_BSS }, { ".gnu.linkonce.b", N_DOT, SC_BSS },
+    { ".note", N_ANY, SC_NOTE },
+    { ".debug", N_ANY, SC_DEBUG }, { ".zdebug", N_ANY, SC_DEBUG },
+    { ".eh_frame", N_ANY, SC_UNWIND },
+    { ".init_array", N_DOT, SC_REFUSE }, { ".fini_array", N_DOT, SC_REFUSE },
+    { ".preinit_array", N_DOT, SC_REFUSE }, { ".tdata", N_DOT, SC_REFUSE },
+    { ".tbss", N_DOT, SC_REFUSE }, { ".ldata", N_DOT, SC_REFUSE }, { ".lbss", N_DOT, SC_REFUSE },
+    { ".lrodata", N_DOT, SC_REFUSE }, { ".rel", N_ANY, SC_REFUSE },
+    { ".gnu.lto_", N_ANY, SC_REFUSE }, { ".stab", N_ANY, SC_REFUSE },
+    { ".dynamic", N_EXACT, SC_REFUSE }, { ".dynstr", N_EXACT, SC_REFUSE },
+    { ".dynsym", N_EXACT, SC_REFUSE }, { ".hash", N_EXACT, SC_REFUSE },
+    { ".gnu.hash", N_EXACT, SC_REFUSE }, { ".gnu.liblist", N_EXACT, SC_REFUSE },
+    { ".gnu.conflict", N_EXACT, SC_REFUSE }, { ".gnu.version", N_EXACT, SC_REFUSE },
+    { ".gnu.version_d", N_EXACT, SC_REFUSE }, { ".gnu.version_r", N_EXACT, SC_REFUSE },
+    { ".symtab", N_EXACT, SC_REFUSE }, { ".strtab", N_EXACT, SC_REFUSE },
+    { ".shstrtab", N_EXACT, SC_REFUSE }, { ".gnu_object_only", N_EXACT, SC_REFUSE },
+};
+
+/* The special_sections entry for a name, -1 for none; *suffixed: the name is longer. */
+static int special_section(const char *name, size_t len, int *suffixed)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof special_sections / sizeof special_sections[0]; i++) {
+        const char *b = special_sections[i].name;
+        size_t n = strlen(b);
+
+        if (len < n || memcmp(name, b, n) != 0)
+            continue;
+        *suffixed = len > n;
+        if (len == n || special_sections[i].match == N_ANY ||
+            (special_sections[i].match == N_DOT && name[n] == '.'))
+            return (int)i;
+    }
+    return -1;
+}
+
+/* Refuses a section GNU as would give other attributes than slopas (see above).
+ * `typed`: a type was written. */
+static int check_special_section(struct as *as, const char *name, size_t len, int has_flags,
+                                 int typed, uint32_t type, uint64_t flags)
+{
+    static const char *const forms[] = {
+        [SC_TEXT] = "\"ax\" with @progbits or no type",
+        [SC_DATA] = "\"aw\" with @progbits or no type",
+        [SC_RODATA] = "\"a\" with @progbits or no type",
+        [SC_BSS] = "\"aw\",@nobits",
+        [SC_NOTE] = "\"\", \"a\" or \"x\" with a type",
+    };
+    uint64_t want = 0, base = flags & ~(uint64_t)(SHF_MERGE | SHF_STRINGS);
+    int suffixed = 0, k = special_section(name, len, &suffixed), ok;
+
+    if (k < 0)
+        return 0;
+    switch (special_sections[k].cls) {
+    case SC_REFUSE:
+        as_error(as, "section %.*s is not supported (GNU as gives the name a type or "
+                 "flags of its own)", (int)len, name);
+        return -1;
+    case SC_DEBUG:
+        as_error(as, "section %.*s: debug information is not supported", (int)len, name);
+        return -1;
+    case SC_UNWIND:
+        as_error(as, "section %.*s: unwind tables are not supported", (int)len, name);
+        return -1;
+    default:
+        break;
+    }
+    if (!has_flags)
+        return 0;
+    switch (special_sections[k].cls) {
+    case SC_TEXT: want = SHF_ALLOC | SHF_EXECINSTR; break;
+    case SC_DATA: want = SHF_ALLOC | SHF_WRITE; break;
+    case SC_RODATA: want = SHF_ALLOC; break;
+    case SC_BSS: want = SHF_ALLOC | SHF_WRITE; break;
+    default: break;
+    }
+    if (special_sections[k].cls == SC_NOTE)
+        ok = typed && (flags == 0 || flags == SHF_ALLOC || flags == SHF_EXECINSTR);
+    else if (special_sections[k].cls == SC_BSS)
+        ok = typed && type == SHT_NOBITS && flags == want;
+    else
+        ok = (!typed || type == SHT_PROGBITS) && base == want &&
+             (base == flags || (suffixed && special_sections[k].match == N_DOT));
+    if (!ok) {
+        as_error(as, "section %.*s: these attributes are not supported for this name "
+                 "(GNU as changes or warns about them; use %s)", (int)len, name,
+                 forms[special_sections[k].cls]);
+        return -1;
+    }
+    return 0;
+}
+
 static int section(struct as *as, const char *p)
 {
     const char *name, *q;
@@ -523,12 +635,13 @@ static int section(struct as *as, const char *p)
     uint32_t type = SHT_PROGBITS;
     struct as_bytes fl;
     size_t i;
+    int typed = 0;
 
     if (section_name(as, &p, &name, &len) < 0)
         return -1;
     q = comma(p);
     if (q == NULL) {
-        if (end_of_args(as, p) < 0)
+        if (end_of_args(as, p) < 0 || check_special_section(as, name, len, 0, 0, 0, 0) < 0)
             return -1;
         return as_section(as, name, len, 0, 0, 0, 0);
     }
@@ -572,6 +685,7 @@ static int section(struct as *as, const char *p)
             as_error(as, "section type %.*s is not supported", (int)(e - q), q);
             return -1;
         }
+        typed = 1;
         p = e;
         q = comma(p);
         if (q != NULL) {
@@ -601,6 +715,8 @@ static int section(struct as *as, const char *p)
         as_error(as, "the S flag without M is not supported");
         return -1;
     }
+    if (check_special_section(as, name, len, 1, typed, type, flags) < 0)
+        return -1;
     return as_section(as, name, len, 1, type, flags, entsize);
 }
 
