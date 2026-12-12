@@ -428,6 +428,65 @@ def hostile_leftovers(s, f):
     assert target.read_bytes() == b"not spam's"
 
 
+
+def bare_profile(s, f):
+    """Review of D-135, P3-3: a lockfile in a profile that has no generation
+    yet (`spam profile create`; placed by hand, since `spam lock` refuses a
+    profile without packages) is seen by planning as by the commit step: a dry
+    run is refused `locked`, `check` validates it and removes interrupted
+    writes, and `unlock` removes it under its usual rules."""
+    state = f.state(s, "lk-bare")
+    s.value(state, "install", "tool")
+    mode = file_mode(state)
+    key = s.c["key"]
+    s.value(state, "profile", "create", "work")
+    home = state / "profiles/work"
+    assert not os.path.lexists(home / "current")
+    path = lockfile(state, "work")
+    only_tool = lock_bytes([("tool", "1.0.0", f.tool)])
+    path.write_bytes(only_tool)
+    os.chmod(path, mode)
+    listed = s.base / "lk-bare.txt"
+    listed.write_bytes(b"# spam export 1\nhello@1.0.0\n")
+    os.chmod(listed, 0o600)
+    work = ["--profile", "work"]
+    for args in (["install", "hello", "--dry-run"], ["install", "hello"],
+                 ["install", f.hello1, "--with", f.lib1, "--key", key, "--dry-run"],
+                 ["import", listed, "--dry-run"], ["import", listed]):
+        error = s.error(state, *args, *work)
+        assert error["code"] == "locked" and str(path) in error["message"], (args, error)
+    # What the lock allows is planned as usual.
+    assert s.value(state, "install", "tool", "--dry-run", *work)["would_change"]
+    assert s.names(state, "work") == set() and not os.path.lexists(home / "current")
+    # check validates it and removes an interrupted lockfile write.
+    assert s.value(state, "check", *work)["ok"]
+    stale = home / (".tmp-" + "ef" * 16)
+    stale.write_bytes(b"partial")
+    os.chmod(stale, mode)
+    checked = s.value(state, "check", *work)
+    assert any(r.endswith(stale.name) for r in checked["removed"]) and not stale.exists(), checked
+    path.write_bytes(b"damaged")
+    assert s.error(state, "check", *work)["code"] == "invalid"
+    assert code(s, state, "install", "hello", "--dry-run", *work) == "invalid"
+    # unlock: a damaged plain file of the owner is removed; a link is left alone.
+    dry = s.value(state, "unlock", "--dry-run", *work)
+    assert dry["dry_run"] and path.exists(), dry
+    done = s.value(state, "unlock", *work)
+    assert done["changed"] and not os.path.lexists(path), done
+    assert code(s, state, "unlock", *work) == "not-found"
+    elsewhere = s.base / "lk-bare-elsewhere.json"
+    elsewhere.write_bytes(only_tool)
+    os.chmod(elsewhere, mode)
+    os.symlink(elsewhere, path)
+    assert code(s, state, "unlock", *work) == "invalid" and path.is_symlink()
+    assert code(s, state, "install", "hello", "--dry-run", *work) == "invalid"
+    path.unlink()
+    # Without a lockfile the install goes through.
+    s.value(state, "install", "hello", *work)
+    assert ("hello", "1.0.0") in s.names(state, "work")
+    assert s.value(state, "check", *work)["ok"]
+
+
 def export_import(s):
     """Answer 9: export lists the explicitly installed records; import installs
     them from the repositories, all or nothing, through install's trust path."""
@@ -666,5 +725,6 @@ def test(s):
     hostile(s, f)
     commit_guards(s, f)
     hostile_leftovers(s, f)
+    bare_profile(s, f)
     g, listed = export_import(s)
     s.c["matrix"].extend(matrices(s, g, listed))
