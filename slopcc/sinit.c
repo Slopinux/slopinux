@@ -107,6 +107,11 @@ static struct decl *next_member(struct decl *m)
     return NULL;
 }
 
+/* Pushes a frame. The stack can move when it grows, here or in the initializer of a
+ * compound literal analysed meanwhile (check_initializer is reentered from expr()):
+ * a frame pointer kept across push() or the analysis of an expression must be
+ * fetched again; frames below the top keep their contents, the arena frees nothing,
+ * so a stale pointer reads and writes the old copy, never freed memory. */
 static int push(struct ictx *c, struct type *t, uint64_t offset, int unknown)
 {
     struct sema *s = c->s;
@@ -670,6 +675,9 @@ static int designate(struct ictx *c, size_t base, struct node *d, struct target 
             struct node *i = rexpr(s, d->a);
             struct cint v;
 
+            /* the expression may hold a compound literal, whose initializer pushes
+             * frames above this one and can move the stack (push): fetch f again */
+            f = &s->frames[s->nframes - 1];
             d->a = i;
             if (is_error(i->ety))
                 return -1;
