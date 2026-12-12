@@ -3304,11 +3304,14 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   await them. Before that,
   each was implemented conservatively (a refused certificate stopped the job; mixed http/https
   mirror lists refused; https → http redirects refused; no anchors: refused; a TLS
-  failure after a complete response fails; no connection reuse or resumption). Not
-  used by any command until part 6. The loopback suite's certificate cases use OpenSSL
-  as the server; OpenSSL will not send a leaf whose own signature uses SHA-1 to this
-  client (it does not list SHA-1 in signature_algorithms_cert), so SHA-1 is tested on
-  an intermediate. Every request is a new connection with a full handshake.
+  failure after a complete response fails; no connection reuse or resumption). Since
+  part 6 (D-120) it serves `https://` repositories: `repo add`, `repo update`/`update`,
+  `install NAME`, `upgrade`, `import` and `spam build`'s build dependencies (D-139);
+  `spam build` refuses `https://` sources (D-133). The loopback suite's certificate
+  cases use OpenSSL as the server; OpenSSL will not send a leaf whose own signature
+  uses SHA-1 to this client (it does not list SHA-1 in signature_algorithms_cert), so
+  SHA-1 is tested on an intermediate. Every request is a new connection with a full
+  handshake.
 - Display (D-123, D-124, D-126, D-128): the default images have only the kernel's 80x25
   VGA text console. `gfx-initramfs` additionally loads `bochs.ko`, exposes root-only
   `/dev/fb0` + `/dev/dri/card0` and ships `slopgfx`; the default boot does not. The
@@ -3321,7 +3324,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   `run-test-vga-shell` exercises one Ctrl-Alt-F2/F1 VT switch, and no test covers a
   non-default keyboard layout. Text on an inactive VT blocks in `read()` until that
   VT becomes active.
-- SPAM HTTP repositories (D-118): no HTTPS (#13); an interrupted download restarts
+- SPAM HTTP repositories (D-118): `https://` repositories exist since D-120 (`repo add
+  … --ca FILE`, line below); an interrupted download restarts
   on the next run; while the main URL is down every update of that repository
   fails, whatever its mirrors (owners' answer 170.b); the per-attempt time limits
   are settings in the configuration files since D-132 (`stage8-12d-config`; the
@@ -3381,8 +3385,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   the wording per alert and three new points in D-119 still to confirm). Before that,
   each was implemented conservatively (a refused certificate stopped the job; mixed http/https
   mirror lists refused; https → http redirects refused; no anchors: refused; a TLS
-  failure after a complete response fails; no connection reuse or resumption). Not
-  used by any command until part 6. The loopback suite's certificate cases use OpenSSL
+  failure after a complete response fails; no connection reuse or resumption). Since
+  part 6 (D-120) it serves `https://` repositories (the commands are listed in the
+  D-119 line above). The loopback suite's certificate cases use OpenSSL
   as the server; OpenSSL will not send a leaf whose own signature uses SHA-1 to this
   client (it does not list SHA-1 in signature_algorithms_cert), so SHA-1 is tested on
   an intermediate. Every request is a new connection with a full handshake.
@@ -3682,8 +3687,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    PR #170, stacked on PR #129) is implemented with the independent review's fixes;
    the owners should answer D-136's 25 agent's choices and its six questions; record
    its PR's CI result.
-   Next on this chain: HTTPS on top of it (#13; docs/spam/HANDOFF.md says where TLS plugs
-   in). #12 part 7 (`spam cache clean`, D-138) is on `stage8-12g-cache-clean`, stacked on
+   HTTPS (#13: D-115, D-117, D-119, D-120) is on `main`. #12 part 7 (`spam cache clean`, D-138) is on `stage8-12g-cache-clean`, stacked on
    this branch; the owners should answer D-138's agent's choices, including whether
    `cache clean` should remove build caches. All seven #12 parts are combined on
    `stage8-12-management`, and items 11 and 12 together on `stage8-11-12-spam` (top
