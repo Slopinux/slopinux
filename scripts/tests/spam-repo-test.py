@@ -165,7 +165,7 @@ def basics(s):
     usage(s, state)
     # Read-only commands on a missing state create nothing.
     assert s.value(state, "repo", "list") == [] and not state.exists()
-    assert s.value(state, "search", "hello") == {"results": [], "skipped": []} and not state.exists()
+    assert s.value(state, "search", "hello") == {"results": [], "skipped": [], "removed": []} and not state.exists()
     assert s.value(state, "update") == [] and not state.exists()
     assert s.error(state, "info", "hello")["code"] == "not-found"
     assert s.error(state, "repo", "remove", "main")["code"] == "not-found"

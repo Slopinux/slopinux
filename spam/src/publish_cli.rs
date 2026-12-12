@@ -10,7 +10,15 @@
 //! spam repo sign DIR --root-sha256 HEX [--expires ROLE=DATE …] [--signing-key FILE …]
 //! spam repo rotate-key DIR --root-sha256 HEX --role ROLE --old OLD.pub --new NEW.pub
 //!                      --expires root=DATE [--expires ROLE=DATE …] --signing-key FILE …
+//! spam repo unpublish DIR NAME[@VERSION] … --root-sha256 HEX --reason TEXT
+//!                      [--all-versions] [--ignore-dependents]
+//!                      --expires targets=DATE [--expires snapshot=DATE --expires timestamp=DATE]
+//!                      --signing-key FILE …
+//! spam repo clean DIR --root-sha256 HEX
 //! ```
+//!
+//! `clean` (D-130) deletes the archives of removed entries; `unpublish` (Stage 8 #9 part 4, D-130) removes one version (`NAME@VERSION`)
+//! or, with `--all-versions`, every version (`NAME`) of each package named.
 //!
 //! ROLE is `root`, `timestamp`, `snapshot` or `targets`; DATE is
 //! `YYYY-MM-DDTHH:MM:SSZ` (date.rs); `--json` and `--verbose` as everywhere.
@@ -44,6 +52,8 @@ pub enum Command {
     Publish,
     Sign,
     Rotate,
+    Unpublish,
+    Clean,
 }
 
 /// The parsed command line of a publisher command.
@@ -61,6 +71,12 @@ pub struct Options {
     pub role: Option<Role>,
     pub old: Option<String>,
     pub new: Option<String>,
+    /// `unpublish`: the reason stored with each removal (D-130).
+    pub reason: Option<String>,
+    /// `unpublish`: a bare NAME removes every version.
+    pub all_versions: bool,
+    /// `unpublish`: removing what other entries depend on is allowed.
+    pub dependents: bool,
     pub json: bool,
     pub verbose: bool,
 }
@@ -68,6 +84,8 @@ pub struct Options {
 /// Bounds of one command line.
 pub const MAX_SIGNING_KEYS: usize = 64;
 pub const MAX_ARCHIVES: usize = 64;
+/// The most packages one `unpublish` names (as many as `publish` takes archives).
+pub const MAX_UNPUBLISH: usize = 64;
 
 fn command_of(words: (&[u8], &[u8])) -> Option<Command> {
     match words {
@@ -76,13 +94,15 @@ fn command_of(words: (&[u8], &[u8])) -> Option<Command> {
         (b"repo", b"publish") => Some(Command::Publish),
         (b"repo", b"sign") => Some(Command::Sign),
         (b"repo", b"rotate-key") => Some(Command::Rotate),
+        (b"repo", b"unpublish") => Some(Command::Unpublish),
+        (b"repo", b"clean") => Some(Command::Clean),
         _ => None,
     }
 }
 
 /// Whether `args` (with the program name first) is a publisher command: its first
 /// two words other than `--json` and `--verbose` are `key generate` or `repo
-/// create|publish|sign|rotate-key`, or its first word is `key`.
+/// create|publish|sign|rotate-key|unpublish|clean`, or its first word is `key`.
 pub fn wants(args: &[&[u8]]) -> bool {
     let mut words = args.iter().skip(1).filter(|a| !matches!(**a, b"--json" | b"--verbose"));
     match (words.next(), words.next()) {
@@ -121,6 +141,9 @@ pub fn parse(args: &[&[u8]]) -> core::result::Result<Options, String> {
         role: None,
         old: None,
         new: None,
+        reason: None,
+        all_versions: false,
+        dependents: false,
         json: false,
         verbose: false,
     };
@@ -143,8 +166,18 @@ pub fn parse(args: &[&[u8]]) -> core::result::Result<Options, String> {
         match text {
             "--json" => o.json = true,
             "--verbose" => o.verbose = true,
+            "--all-versions" => {
+                if core::mem::replace(&mut o.all_versions, true) {
+                    return Err("duplicate --all-versions".to_string());
+                }
+            }
+            "--ignore-dependents" => {
+                if core::mem::replace(&mut o.dependents, true) {
+                    return Err("duplicate --ignore-dependents".to_string());
+                }
+            }
             "--name" | "--role-key" | "--threshold" | "--expires" | "--signing-key" | "--root-sha256" | "--publisher-key" | "--role" | "--old"
-            | "--new" => {
+            | "--new" | "--reason" => {
                 let value = it.next().ok_or_else(|| format!("{} requires a value", text))?;
                 if value.len() > 4095 {
                     return Err("argument too long".to_string());
@@ -164,6 +197,7 @@ pub fn parse(args: &[&[u8]]) -> core::result::Result<Options, String> {
                     "--name" => once(&mut o.name)?,
                     "--old" => once(&mut o.old)?,
                     "--new" => once(&mut o.new)?,
+                    "--reason" => once(&mut o.reason)?,
                     "--role" => {
                         let role = publish::role_named(value).ok_or_else(|| format!("--role: unknown role {}", value))?;
                         if o.role.replace(role).is_some() {
@@ -237,9 +271,12 @@ fn check(o: &Options) -> core::result::Result<(), String> {
         Command::Publish => "repo publish DIR FILE.slpkg … --root-sha256 HEX --publisher-key FILE.pub --expires targets=DATE --signing-key FILE …",
         Command::Sign => "repo sign DIR --root-sha256 HEX [--expires ROLE=DATE …] [--signing-key FILE …]",
         Command::Rotate => "repo rotate-key DIR --root-sha256 HEX --role ROLE --old FILE.pub --new FILE.pub --expires root=DATE --signing-key FILE …",
+        Command::Unpublish => "repo unpublish DIR NAME[@VERSION] … --root-sha256 HEX --reason TEXT [--all-versions] [--ignore-dependents] --expires targets=DATE --signing-key FILE …",
+        Command::Clean => "repo clean DIR --root-sha256 HEX",
     };
     let operands_ok = match o.command {
         Command::Publish => (2..=MAX_ARCHIVES + 1).contains(&o.operands.len()),
+        Command::Unpublish => (2..=MAX_UNPUBLISH + 1).contains(&o.operands.len()),
         _ => o.operands.len() == 1,
     };
     if !operands_ok {
@@ -258,7 +295,10 @@ fn check(o: &Options) -> core::result::Result<(), String> {
             || !o.publishers.is_empty()
             || o.role.is_some()
             || o.old.is_some()
-            || o.new.is_some();
+            || o.new.is_some()
+            || o.reason.is_some()
+            || o.all_versions
+            || o.dependents;
         return none(options, "only --json and --verbose apply to key generate; that option");
     }
     let dir = o.operands.first().map(String::as_str).unwrap_or("");
@@ -273,11 +313,17 @@ fn check(o: &Options) -> core::result::Result<(), String> {
     none(!o.thresholds.is_empty() && o.command != Command::Create, "--threshold (create only)")?;
     none(!o.publishers.is_empty() && o.command != Command::Publish, "--publisher-key (publish only)")?;
     none(o.anchor.is_some() && o.command == Command::Create, "--root-sha256 (create makes the repository and prints it)")?;
+    let removal = o.reason.is_some() || o.all_versions || o.dependents;
+    none(removal && o.command != Command::Unpublish, "--reason, --all-versions and --ignore-dependents (unpublish only)")?;
     if o.command != Command::Create && o.anchor.is_none() {
         return Err(format!(
             "--root-sha256 HEX is required: the SHA-256 of a root metadata file of this repository from a trusted place (the fingerprint spam repo create printed); usage: spam {}",
             usage
         ));
+    }
+    if o.command == Command::Clean {
+        none(!o.signing.is_empty(), "--signing-key (clean signs nothing)")?;
+        return none(!o.expires.is_empty(), "--expires (clean signs nothing)");
     }
     if o.command != Command::Sign && o.signing.is_empty() {
         return Err(format!("at least one --signing-key FILE is required; usage: spam {}", usage));
@@ -339,7 +385,37 @@ fn check(o: &Options) -> core::result::Result<(), String> {
                 return Err(format!("--expires {} does not apply: rotating {} changes {}", extra.name(), role.name(), publish_repo::role_list(&roles)));
             }
         }
-        Command::Sign | Command::KeyGenerate => {}
+        Command::Unpublish => {
+            need(Role::Targets)?;
+            none(o.expires.contains_key(&Role::Root), "--expires root (unpublish changes no root metadata)")?;
+            let reason = o.reason.as_deref().ok_or_else(|| {
+                format!("--reason TEXT is required: it is stored with the removal and shown to clients; usage: spam {}", usage)
+            })?;
+            if !crate::repo_metadata::valid_description(reason) {
+                // 4,095: the command line's bound on any argument (the metadata
+                // format allows 4,096; review finding P3-5).
+                return Err("--reason must be 1 to 4,095 bytes of text without control characters".to_string());
+            }
+            let mut seen: Vec<publish::Unpublish> = Vec::new();
+            for word in o.operands.iter().skip(1) {
+                let operand = publish::Unpublish::parse(word)
+                    .ok_or_else(|| format!("{}: not NAME or NAME@VERSION (a package name and an exact version)", word))?;
+                if operand.version.is_none() && !o.all_versions {
+                    return Err(format!(
+                        "{} names every version of the package: removing all versions needs --all-versions (or give NAME@VERSION)",
+                        word
+                    ));
+                }
+                if seen.contains(&operand) {
+                    return Err(format!("{} is given twice", word));
+                }
+                seen.push(operand);
+            }
+            if o.all_versions && seen.iter().all(|u| u.version.is_some()) {
+                return Err("--all-versions applies to a bare NAME, and every package is given as NAME@VERSION".to_string());
+            }
+        }
+        Command::Sign | Command::KeyGenerate | Command::Clean => {}
     }
     Ok(())
 }
@@ -428,6 +504,23 @@ fn report_output(r: &Report) -> (Json, String) {
             ),
         ),
         ("removed", Json::Array(r.removed.iter().map(|n| text(n)).collect())),
+        (
+            "unpublished",
+            Json::Array(
+                r.unpublished
+                    .iter()
+                    .map(|g| {
+                        object(&[
+                            ("name", text(&g.name)),
+                            ("version", text(&g.version)),
+                            ("architecture", Json::Array(g.architecture.iter().map(|a| text(a)).collect())),
+                            ("sha256", text(&hex(&g.sha256))),
+                            ("reason", text(&g.reason)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
     ]);
     let mut lines = alloc::vec![if r.committed {
         format!("repository {} in {}: the release is in place", r.repository, r.directory)
@@ -440,6 +533,16 @@ fn report_output(r: &Report) -> (Json, String) {
     lines.extend(r.status.iter().map(status_line));
     for t in &r.added {
         lines.push(format!("added {} {} ({}) as {}", t.name, t.version, t.architecture.join(", "), t.url));
+    }
+    for g in &r.unpublished {
+        lines.push(format!(
+            "removed {} {} ({}); its archive packages/{}.slpkg stays until spam repo clean; reason: {}",
+            g.name,
+            g.version,
+            g.architecture.join(", "),
+            hex(&g.sha256),
+            g.reason
+        ));
     }
     if !r.removed.is_empty() {
         lines.push(format!("removed leftovers of an interrupted run: {}", r.removed.join(", ")));
@@ -593,6 +696,40 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
             let seeds = seeds(&o.signing, repo.id)?;
             let refs: Vec<&Seed> = seeds.refs();
             publish_repo::rotate(&repo, &anchor, &KeyChange { role, old, new }, &Signing { expires: &o.expires, seeds: &refs, now, hook })?
+        }
+        Command::Unpublish => {
+            let anchor = o.anchor.ok_or(Error::Invalid("--root-sha256"))?;
+            let operands: Vec<publish::Unpublish> = o.operands.iter().skip(1).filter_map(|w| publish::Unpublish::parse(w)).collect();
+            let repo = publish_repo::open(dir, false)?;
+            let seeds = seeds(&o.signing, repo.id)?;
+            let refs: Vec<&Seed> = seeds.refs();
+            let removal = publish_repo::Removal { operands: &operands, reason: o.reason.as_deref().unwrap_or(""), dependents: o.dependents };
+            publish_repo::unpublish(&repo, &anchor, &removal, &Signing { expires: &o.expires, seeds: &refs, now, hook })?
+        }
+        Command::Clean => {
+            let anchor = o.anchor.ok_or(Error::Invalid("--root-sha256"))?;
+            let repo = publish_repo::open(dir, false)?;
+            let done = publish_repo::clean(&repo, &anchor, now, hook)?;
+            let list = |items: &[String]| Json::Array(items.iter().map(|n| text(n)).collect());
+            let value = object(&[
+                ("repository", text(&done.repository)),
+                ("directory", text(&done.directory)),
+                ("deleted", list(&done.deleted)),
+                ("left", list(&done.left)),
+                ("removed", list(&done.removed)),
+            ]);
+            let mut lines = alloc::vec![format!(
+                "repository {} in {}: deleted {} archive(s) of removed packages",
+                done.repository,
+                done.directory,
+                done.deleted.len()
+            )];
+            lines.extend(done.deleted.iter().map(|d| format!("deleted {}", d)));
+            lines.extend(done.left.iter().map(|d| format!("left alone (not a regular file): {}", d)));
+            if !done.removed.is_empty() {
+                lines.push(format!("removed leftovers of an interrupted run: {}", done.removed.join(", ")));
+            }
+            return Ok((value, lines.join("\n"), None));
         }
     };
     let (value, human) = report_output(&report);

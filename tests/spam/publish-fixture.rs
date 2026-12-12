@@ -232,6 +232,27 @@ pub fn sign(dir: &str, anchor: &[u8; 32], roles: &[Role], seeds: &[usize], now: 
     run_with(seeds, |s| publish_repo::sign(&repo, anchor, &Signing { expires: &expires(roles, FAR), seeds: s, now, hook }))
 }
 
+/// `unpublish` (D-130) of the operands (`NAME` or `NAME@VERSION`) with
+/// `(reason, dependents)`, `dependents` being `--ignore-dependents`.
+pub fn unpublish(dir: &str, anchor: &[u8; 32], operands: &[&str], (reason, dependents): (&str, bool), roles: &[Role], seeds: &[usize], now: u64) -> fs::Result<Report> {
+    let repo = publish_repo::open(dir, false)?;
+    let list: Vec<spam::publish::Unpublish> = operands.iter().filter_map(|o| spam::publish::Unpublish::parse(o)).collect();
+    let removal = publish_repo::Removal { operands: &list, reason, dependents };
+    run_with(seeds, |s| publish_repo::unpublish(&repo, anchor, &removal, &Signing { expires: &expires(roles, FAR), seeds: s, now, hook }))
+}
+
+/// `repo clean` (D-130).
+pub fn clean(dir: &str, anchor: &[u8; 32], now: u64) -> fs::Result<publish_repo::Cleaned> {
+    let repo = publish_repo::open(dir, false)?;
+    publish_repo::clean(&repo, anchor, now, hook)
+}
+
+/// The client's current targets (after `client`), with the removal records.
+pub fn targets(dir: &str, anchor: &[u8; 32], now: u64) -> Option<spam::repo_metadata::Targets> {
+    let (state, _) = client(dir, anchor, None, now).ok()?;
+    state.targets(now).ok().cloned()
+}
+
 /// A key change by seed index: in `role`, seed `old`'s key is replaced by seed `new`'s.
 #[derive(Clone, Copy)]
 pub struct Change {

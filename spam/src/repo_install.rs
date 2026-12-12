@@ -58,6 +58,9 @@ pub enum Stop {
     Unavailable(usize, crate::repo_metadata::Error, String),
     /// Repository `.0` lists `.1` only in entries this version does not read.
     Unsupported(usize, String),
+    /// Repository `.0` removed every version of `.1` (D-130): "VERSION (REASON)"
+    /// for each of its removal records.
+    Removed(usize, String, Vec<String>),
     /// More candidates than the resolver accepts.
     Limit,
     /// A requirement string of signed metadata is not valid.
@@ -83,6 +86,7 @@ pub fn requested<'a>(sources: &[Source<'a>], name: &str, architecture: &str) -> 
         Selection::Absent => Ok(Vec::new()),
         Selection::Unavailable(i, reason) => Err(Stop::Unavailable(i, reason, name.to_string())),
         Selection::Unsupported(i) => Err(Stop::Unsupported(i, name.to_string())),
+        Selection::Removed(i, records) => Err(Stop::Removed(i, name.to_string(), repos::removal_list(&records))),
     }
 }
 
@@ -170,6 +174,10 @@ pub fn stopped(stop: Stop, loaded: &Loaded) -> Error {
         },
         Stop::Unsupported(i, name) => match entry(i) {
             Some(e) => repos::unsupported(e, &name),
+            None => Error::Invalid("repository position"),
+        },
+        Stop::Removed(i, name, list) => match entry(i) {
+            Some(e) => repos::removed(e, &name, &list),
             None => Error::Invalid("repository position"),
         },
         Stop::Limit => repos::error(

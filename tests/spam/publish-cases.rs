@@ -784,7 +784,7 @@ fn lost_keys(c: &mut Checks) {
         let header = |v: u64| Header { repository: pf::NAME.to_string(), version: v, issued: now + 4, expires: FAR };
         let signer = |r: Role| if r == role { lost } else { keys.of(r)[0] };
         let tg = cur.targets.doc.header.version + 1;
-        let targets = super::repo_fixture::sign(&Targets { header: header(tg), packages: cur.targets.doc.packages.clone(), unread: Vec::new() }, &[signer(Role::Targets)]);
+        let targets = super::repo_fixture::sign(&Targets { header: header(tg), packages: cur.targets.doc.packages.clone(), unread: Vec::new(), removed: Vec::new() }, &[signer(Role::Targets)]);
         let sn = cur.snapshot.doc.header.version + 1;
         let snapshot = super::repo_fixture::sign(&Snapshot { header: header(sn), targets: MetaRef::describe(tg, &targets) }, &[signer(Role::Snapshot)]);
         let timestamp = super::repo_fixture::sign(&Timestamp { header: header(cur.timestamp.doc.header.version + 1), snapshot: MetaRef::describe(sn, &snapshot) }, &[signer(Role::Timestamp)]);
@@ -1133,7 +1133,7 @@ fn exhausted_versions(c: &mut Checks) {
         let version = |r: Role, normal: u64| if r == exhausted { u64::MAX } else { normal };
         let header = |v: u64| Header { repository: pf::NAME.to_string(), version: v, issued: now + 1, expires: FAR };
         let (tg, sn) = (version(Role::Targets, 2), version(Role::Snapshot, 2));
-        let targets = super::repo_fixture::sign(&Targets { header: header(tg), packages: Vec::new(), unread: Vec::new() }, &[5]);
+        let targets = super::repo_fixture::sign(&Targets { header: header(tg), packages: Vec::new(), unread: Vec::new(), removed: Vec::new() }, &[5]);
         let snapshot = super::repo_fixture::sign(&Snapshot { header: header(sn), targets: MetaRef::describe(tg, &targets) }, &[4]);
         let timestamp = super::repo_fixture::sign(&Timestamp { header: header(version(Role::Timestamp, 2)), snapshot: MetaRef::describe(sn, &snapshot) }, &[3]);
         let repo = top.dir("repo").unwrap();

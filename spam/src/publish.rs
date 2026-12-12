@@ -31,7 +31,7 @@ use crate::{
     fs::{Error, Result},
     json::{self, Json},
     package,
-    repo_metadata::{disjoint_architectures, hex, unhex, valid_name, Document, Header, Key, MetaRef, Role, RoleKeys, Root, Snapshot, Target, Targets, Timestamp},
+    repo_metadata::{disjoint_architectures, hex, unhex, valid_description, valid_name, Document, Header, Key, MetaRef, Removed, Role, RoleKeys, Root, Snapshot, Target, Targets, Timestamp},
     repo_sign::{self, Envelope},
     repo_trust::Verified,
     version::Version,
@@ -683,16 +683,45 @@ pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut d
             }
             Role::Targets => {
                 let doc = Targets::parse(&envelope.document).map_err(|_| bad("its targets metadata is malformed".to_string()))?;
-                let (kept, unread): (&[Target], &[crate::repo_metadata::Unread]) =
-                    base.map_or((&[], &[]), |b| (&b.targets.doc.packages, &b.targets.doc.unread));
-                if doc.packages.get(..kept.len()) != Some(kept) || doc.unread != unread {
-                    return Err(bad("its targets metadata does not keep every entry of the current targets unchanged".to_string()));
+                let (current, unread, gone): (&[Target], &[crate::repo_metadata::Unread], &[Removed]) =
+                    base.map_or((&[], &[], &[]), |b| (&b.targets.doc.packages, &b.targets.doc.unread, &b.targets.doc.removed));
+                if doc.unread != unread || doc.removed.get(..gone.len()) != Some(gone) {
+                    return Err(bad("its targets metadata does not keep the skipped entries and every removal record of the current targets unchanged".to_string()));
                 }
-                let added = doc.packages.get(kept.len()..).unwrap_or_default();
+                // Review finding P2-1 (b), D-130: only `publish` and `unpublish`
+                // change entries or records, and their plans never list root; a
+                // plan with root is `rotate-key`, a renewal that includes root,
+                // or `create`, and keeps the targets content as it is (empty for
+                // `create`). A targets-only plan cannot be told apart this way.
+                if plan.roles.contains(&Role::Root) && (doc.packages != current || doc.removed != gone) {
+                    return Err(bad(
+                        "its plan lists root (a key rotation or a renewal), but its targets metadata adds or removes entries, which only spam repo publish and unpublish do".to_string(),
+                    ));
+                }
+                // The new entries: the current ones in their order, some of them
+                // removed (`spam repo unpublish`, D-130), then the added ones
+                // (`spam repo publish`); a release does one or the other.
+                let (kept, dropped) = split_kept(current, &doc.packages);
+                let added = doc.packages.get(kept..).unwrap_or_default();
+                if !added.is_empty() && !dropped.is_empty() {
+                    return Err(bad("its targets metadata both adds and removes entries, which no publisher command does".to_string()));
+                }
+                let records = doc.removed.get(gone.len()..).unwrap_or_default();
+                let recorded = records.len() == dropped.len()
+                    && records.iter().zip(&dropped).all(|(r, e)| {
+                        r.name == e.name && r.version == e.version && r.architecture == e.architecture && r.sha256 == e.sha256
+                    });
+                if !recorded {
+                    return Err(bad("its targets metadata removes entries without exactly one removal record each".to_string()));
+                }
+                let earlier_kept: Vec<&Target> = doc.packages.iter().take(kept).collect();
                 for (i, entry) in added.iter().enumerate() {
-                    let earlier = kept.iter().chain(added.iter().take(i));
+                    let earlier = earlier_kept.iter().copied().chain(dropped.iter().copied()).chain(added.iter().take(i));
                     if earlier.clone().any(|e| clash(e, entry)) || entry.url != archive_path(&entry.sha256) {
                         return Err(bad(format!("its new entry {} {} clashes or is not at its archive path", entry.name, entry.version)));
+                    }
+                    if doc.removal(&entry.name, &entry.version).is_some() {
+                        return Err(bad(format!("its new entry {} {} was removed from the repository", entry.name, entry.version)));
                     }
                     check_added(entry)?;
                 }
@@ -711,4 +740,195 @@ pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut d
         }
     }
     Ok(())
+}
+
+/// What a release's targets file changes against the current targets (review
+/// finding P2-1, D-130): the entries it adds and the removal records it adds,
+/// read from the file itself, so a holder who signs or completes a pending
+/// release is shown them whichever command made it. Empty without a targets
+/// file in the release (or one that does not parse: `check_pending` refuses it).
+pub fn changes(release: &Release, base: Option<&Base>) -> (Vec<Target>, Vec<Removed>) {
+    let Some(doc) = release
+        .files
+        .get(&Role::Targets)
+        .and_then(|bytes| Envelope::parse(bytes, Role::Targets).ok())
+        .and_then(|e| Targets::parse(&e.document).ok())
+    else {
+        return (Vec::new(), Vec::new());
+    };
+    let (current, gone): (&[Target], &[Removed]) = base.map_or((&[], &[]), |b| (&b.targets.doc.packages, &b.targets.doc.removed));
+    let (kept, _) = split_kept(current, &doc.packages);
+    let added = doc.packages.get(kept..).unwrap_or_default().to_vec();
+    let records = doc.removed.get(gone.len()..).unwrap_or_default().to_vec();
+    (added, records)
+}
+
+/// How many leading entries of `new` are current entries kept in their order
+/// (a subsequence of `current`), and the current entries that are not among
+/// them (removed). The entries after the kept ones are new.
+pub fn split_kept<'a>(current: &'a [Target], new: &[Target]) -> (usize, Vec<&'a Target>) {
+    let mut from = 0;
+    let mut kept = 0;
+    let mut dropped = Vec::new();
+    for entry in new {
+        let Some(at) = current.get(from..).and_then(|rest| rest.iter().position(|c| c == entry)) else {
+            break;
+        };
+        dropped.extend(current.iter().skip(from).take(at));
+        from += at + 1;
+        kept += 1;
+    }
+    dropped.extend(current.iter().skip(from));
+    (kept, dropped)
+}
+
+/// One operand of `spam repo unpublish` (D-130): every version of a name
+/// (`version` None, only with the explicit option), or one version, which
+/// matches every entry of equal precedence (build metadata aside), on every
+/// architecture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unpublish {
+    pub name: String,
+    pub version: Option<String>,
+}
+
+impl Unpublish {
+    /// Parses `NAME` or `NAME@VERSION` (an exact version, no constraint).
+    pub fn parse(text: &str) -> Option<Unpublish> {
+        let (name, version) = match text.split_once('@') {
+            Some((n, v)) => (n, Some(v)),
+            None => (text, None),
+        };
+        if !valid_name(name) || version.is_some_and(|v| Version::parse(v).is_err()) {
+            return None;
+        }
+        Some(Unpublish { name: name.to_string(), version: version.map(ToString::to_string) })
+    }
+
+    pub fn text(&self) -> String {
+        match &self.version {
+            Some(v) => format!("{}@{}", self.name, v),
+            None => self.name.clone(),
+        }
+    }
+
+    fn matches(&self, entry: &Target) -> bool {
+        if entry.name != self.name {
+            return false;
+        }
+        let Some(wanted) = &self.version else {
+            return true;
+        };
+        match (Version::parse(wanted), Version::parse(&entry.version)) {
+            (Ok(a), Ok(b)) => a.precedence(&b).is_eq(),
+            _ => *wanted == entry.version,
+        }
+    }
+}
+
+/// The requirements of `entry` (runtime, build and optional) that a package
+/// among `removed` satisfies by name or by a capability it provides. A removed
+/// entry whose other relation lists do not parse is judged by its name and
+/// provides alone (review finding P3-4); if its provides do not parse either,
+/// by its name and the names of its capabilities. A requirement that does not
+/// parse counts by name. So nothing is missed.
+fn depends_on(entry: &Target, removed: &[&Target]) -> Vec<String> {
+    let none: Vec<String> = Vec::new();
+    let packages: Vec<Option<crate::resolver::Package>> = removed
+        .iter()
+        .map(|r| {
+            let version = Version::parse(&r.version).ok()?;
+            crate::resolver::Package::from_lists(&r.name, version.clone(), [&r.runtime, &r.build, &r.optional, &r.provides, &r.conflicts], false)
+                .or_else(|_| crate::resolver::Package::from_lists(&r.name, version, [&none, &none, &none, &r.provides, &none], false))
+                .ok()
+        })
+        .collect();
+    let capability = |c: &String| c.split_once('@').map_or(c.as_str(), |(n, _)| n).to_string();
+    let mut found = Vec::new();
+    for text in entry.runtime.iter().chain(&entry.build).chain(&entry.optional) {
+        let hit = match crate::resolver::Requirement::parse(text) {
+            Ok(req) => removed.iter().zip(&packages).any(|(r, p)| match p {
+                Some(p) => p.satisfies(&req),
+                None => r.name == req.name || r.provides.iter().any(|c| capability(c) == req.name),
+            }),
+            Err(_) => {
+                let name = text.split_once('@').map_or(text.as_str(), |(n, _)| n);
+                removed.iter().any(|r| r.name == name || r.provides.iter().any(|c| capability(c) == name))
+            }
+        };
+        if hit {
+            found.push(text.clone());
+        }
+    }
+    found
+}
+
+/// The targets document `spam repo unpublish` makes from `current` (D-130):
+/// every entry an operand matches is removed and gets a removal record with
+/// `reason`, appended to the kept records; everything else stays as it is.
+/// Refused: an invalid reason; an operand that matches nothing (`not-found`,
+/// saying when the name or version was removed before) or only entries an
+/// earlier operand matched (`usage`); and, unless `dependents` allows it, a
+/// removal that a remaining entry depends on (`dependency`, naming them).
+/// Returns the new document (header unchanged) and the records added.
+pub fn unpublished(current: &Targets, operands: &[Unpublish], reason: &str, dependents: bool) -> Result<(Targets, Vec<Removed>)> {
+    if !valid_description(reason) {
+        return Err(refuse(
+            "usage",
+            "--reason must be 1 to 4,096 bytes of text without control characters (it is shown to clients)".to_string(),
+        ));
+    }
+    let mut gone = alloc::vec![false; current.packages.len()];
+    for operand in operands {
+        let mut any = false;
+        let mut new = false;
+        for (i, entry) in current.packages.iter().enumerate() {
+            if operand.matches(entry) {
+                any = true;
+                new |= !gone[i];
+                gone[i] = true;
+            }
+        }
+        if any && !new {
+            return Err(refuse("usage", format!("{} names only entries another operand of this command already removes", operand.text())));
+        }
+        if !any {
+            let before: Vec<&Removed> = current
+                .removed
+                .iter()
+                .filter(|r| r.name == operand.name && operand.version.as_deref().is_none_or(|v| r.covers(&operand.name, v)))
+                .collect();
+            let earlier = if before.is_empty() {
+                String::new()
+            } else {
+                let list: Vec<String> = before.iter().map(|r| format!("{} {} ({})", r.name, r.version, r.reason)).collect();
+                format!("; removed earlier: {}", list.join(", "))
+            };
+            return Err(refuse("not-found", format!("the repository has no package entry {}{}", operand.text(), earlier)));
+        }
+    }
+    let removed: Vec<&Target> = current.packages.iter().zip(&gone).filter(|(_, g)| **g).map(|(t, _)| t).collect();
+    if !dependents {
+        let mut needs = Vec::new();
+        for entry in current.packages.iter().zip(&gone).filter(|(_, g)| !**g).map(|(t, _)| t) {
+            let found = depends_on(entry, &removed);
+            if !found.is_empty() {
+                needs.push(format!("{} {} ({})", entry.name, entry.version, found.join(", ")));
+            }
+        }
+        if !needs.is_empty() {
+            return Err(refuse(
+                "dependency",
+                format!(
+                    "other packages of the repository depend on what this command removes: {}; nothing was changed (--ignore-dependents removes it anyway, and clients can then no longer install them from this repository)",
+                    needs.join("; ")
+                ),
+            ));
+        }
+    }
+    let records: Vec<Removed> = removed.iter().map(|t| Removed::of(t, reason)).collect();
+    let mut doc = current.clone();
+    doc.packages = current.packages.iter().zip(&gone).filter(|(_, g)| !**g).map(|(t, _)| t.clone()).collect();
+    doc.removed.extend(records.iter().cloned());
+    Ok((doc, records))
 }

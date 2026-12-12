@@ -190,7 +190,15 @@ struct Model {
     /// Every entry's name, version and architectures (the oracle of the
     /// targets architecture rule, written here independently of the library).
     entries: Vec<(String, String, Vec<String>)>,
+    /// Removed names and versions (`unpublish`, D-130), build metadata stripped.
+    removed: Vec<(String, String)>,
     spare: Vec<usize>,
+}
+
+/// A version without its build metadata (equal precedence is equal text then,
+/// for the versions the sequences use).
+fn core(v: &str) -> String {
+    v.split('+').next().unwrap_or(v).to_string()
 }
 
 enum Op {
@@ -198,12 +206,14 @@ enum Op {
     Renew(Vec<Role>),
     /// The role, the new key, and whether the old key is lost (not given).
     Rotate(Role, usize, bool),
+    /// `unpublish NAME@VERSION` (D-130).
+    Unpublish(String, String),
 }
 
 fn seeds_for(model: &Model, op: &Op) -> Vec<usize> {
     let key = |r: Role| model.keys.of(r)[0];
     match op {
-        Op::Publish(..) => alloc::vec![key(Role::Targets), key(Role::Snapshot), key(Role::Timestamp)],
+        Op::Publish(..) | Op::Unpublish(..) => alloc::vec![key(Role::Targets), key(Role::Snapshot), key(Role::Timestamp)],
         Op::Renew(roles) => publish::closure(roles).into_iter().map(key).collect(),
         Op::Rotate(role, new, lost) => {
             let mut s: Vec<usize> =
@@ -276,7 +286,9 @@ fn verdict(model: &Model, name: &str, version: &str, archs: &[String]) -> Option
     if repeated || (any(archs) && archs.len() > 1) {
         return Some("invalid");
     }
-    let core = |v: &str| v.split('+').next().unwrap_or(v).to_string();
+    if model.removed.iter().any(|(n, v)| n == name && *v == core(version)) {
+        return Some("exists");
+    }
     let overlaps = model.entries.iter().any(|(n, v, a)| {
         n == name && core(v) == core(version) && (any(a) || any(archs) || a.iter().any(|x| archs.contains(x)))
     });
@@ -287,10 +299,12 @@ fn verdict(model: &Model, name: &str, version: &str, archs: &[String]) -> Option
 /// checkpoint (0: none); `count` operations in all, six per sequence. spam-fuzz
 /// passes a quarter of its count: each operation does real file I/O and up to a
 /// dozen signature operations (about 0.04 s under Rosetta), the parsers far less.
-/// `rule` counts publishes the architecture rule refused as the oracle said;
+/// `rule` counts operations refused as the oracle said (the architecture rule,
+/// a removed version published again or removed again);
 /// `variants`, committed publishes of a name that already had an entry.
-/// `tampered` counts pending releases edited after an interruption.
-pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usize, variants: &mut usize, tampered_count: &mut usize) -> Result<(), String> {
+/// `tampered` counts pending releases edited after an interruption;
+/// `removals`, committed `unpublish` operations (D-130).
+pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usize, variants: &mut usize, tampered_count: &mut usize, removals: &mut usize) -> Result<(), String> {
     let Some((top, path)) = pf::scratch("publish-sequences") else {
         return Err("scratch directory".to_string());
     };
@@ -301,7 +315,7 @@ pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usi
         sequence += 1;
         pf::remove_tree(&top, "repo");
         let mut now = T + 60;
-        let mut model = Model { keys: Keys::single(), packages: Vec::new(), entries: Vec::new(), spare: alloc::vec![1, 2, 6, 8, 9, 10, 11, 13, 14, 15] };
+        let mut model = Model { keys: Keys::single(), packages: Vec::new(), entries: Vec::new(), removed: Vec::new(), spare: alloc::vec![1, 2, 6, 8, 9, 10, 11, 13, 14, 15] };
         pf::arm(0);
         let anchor = pf::create(&dir, &model.keys, &[0, 3, 4, 5], now).map_err(|e| format!("create: {:?}", e))?.root_sha256;
         let mut state: Option<TrustedState> = None;
@@ -309,7 +323,16 @@ pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usi
         for step in 0..6 {
             done += 1;
             now += 10;
-            let op = match rng.below(3) {
+            let op = match rng.below(4) {
+                3 if !model.entries.is_empty() && rng.chance(80) => {
+                    let (name, version, _) = rng.pick(&model.entries).clone();
+                    Op::Unpublish(name, version)
+                }
+                3 if !model.removed.is_empty() => {
+                    let (name, version) = rng.pick(&model.removed).clone();
+                    Op::Unpublish(name, version)
+                }
+                3 => Op::Renew(alloc::vec![Role::Timestamp]),
                 0 if model.entries.is_empty() || rng.chance(50) => Op::Publish(format!("p{}-{}", sequence, step), "1.0.0".to_string(), alloc::vec!["x86_64".to_string()]),
                 0 => {
                     // A variant of a published name: another architecture, a build
@@ -337,6 +360,13 @@ pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usi
                 }
                 Op::Renew(_) => {}
                 Op::Rotate(role, new, _) => next.keys.of_mut(*role)[0] = *new,
+                Op::Unpublish(name, version) => {
+                    next.packages.retain(|(n, v)| !(n == name && core(v) == core(version)));
+                    next.entries.retain(|(n, v, _)| !(n == name && core(v) == core(version)));
+                    if !next.removed.contains(&(name.clone(), core(version))) {
+                        next.removed.push((name.clone(), core(version)));
+                    }
+                }
             }
             let fault = if rng.chance(60) { 1 + rng.below(10) } else { 0 };
             pf::arm(fault);
@@ -344,6 +374,8 @@ pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usi
             // The oracle's verdict on a publish under the architecture rule.
             let refusal = match &op {
                 Op::Publish(name, version, archs) => verdict(&model, name, version, archs),
+                // Removing a removed version again: nothing matches.
+                Op::Unpublish(name, version) if !model.entries.iter().any(|(n, v, _)| n == name && core(v) == core(version)) => Some("not-found"),
                 _ => None,
             };
             let result = match &op {
@@ -359,6 +391,10 @@ pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usi
                 Op::Rotate(role, new, _) => {
                     let old = model.keys.of(*role)[0];
                     pf::rotate(&dir, &anchor, pf::Change { role: *role, old, new: *new }, &publish::closure(&[Role::Root, *role]), &seeds, now)
+                }
+                Op::Unpublish(name, version) => {
+                    let operand = format!("{}@{}", name, version);
+                    pf::unpublish(&dir, &anchor, &[operand.as_str()], ("fuzz removal", false), &[Role::Targets, Role::Snapshot, Role::Timestamp], &seeds, now)
                 }
             };
             let injected = fault != 0 && pf::steps() >= fault;
@@ -392,6 +428,7 @@ pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usi
                     if let Op::Publish(name, ..) = &op {
                         *variants += usize::from(model.entries.iter().any(|e| &e.0 == name));
                     }
+                    *removals += usize::from(matches!(op, Op::Unpublish(..)));
                     check_client(&dir, &anchor, &mut state, now, &[&next])?;
                     model = next;
                     fresh_client(&dir, &anchor, now, sequence, step)?;
