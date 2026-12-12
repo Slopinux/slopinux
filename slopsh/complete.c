@@ -90,12 +90,15 @@ static void directory_matches(struct matches *matches, const char *directory, si
 
 /* The words of the simple command before the cursor word, for the completion
  * hook (D-137). `plain` is cleared by an assignment prefix, a redirection or
- * too many words: the hook then does not run. */
+ * too many words; `earlier` is set when the line has a command before this one
+ * (`;`, `&`, `|`, `&&`, `||`, `)` or a newline came first), whose effect on
+ * PATH, functions or the directory Tab cannot know. The hook then does not run. */
 struct command_words {
     const char *text[SH_HOOK_WORDS + 1];
     size_t length[SH_HOOK_WORDS + 1];
     size_t count;
     int plain;
+    int earlier;
 };
 
 static void record(struct command_words *words, const struct sh_word *word)
@@ -117,6 +120,7 @@ static const char *completion_word(const char *text, int *command, struct comman
     *command = 1;
     words->count = 0;
     words->plain = 1;
+    words->earlier = 0;
     while (*cursor != '\0') {
         char c = *cursor;
         if (c == '#')
@@ -128,6 +132,8 @@ static const char *completion_word(const char *text, int *command, struct comman
             redirect = 0;
             words->count = 0;
             words->plain = 1;
+            if (c != '(')
+                words->earlier = 1;
             cursor++;
         } else if (c == '<' || c == '>') {
             cursor++;
@@ -212,7 +218,7 @@ static int hook_matches(struct sh_state *shell, const struct command_words *word
 {
     static char text[SH_INPUT_MAX + SH_HOOK_WORDS + 1];
     char *argv[SH_HOOK_WORDS + 2];
-    if (!words->plain || words->count == 0 ||
+    if (!words->plain || words->earlier || words->count == 0 ||
         !sh_complete_hook_wanted(shell, words->text[0], words->length[0]))
         return 0;
     size_t used = 0, count = 0;
