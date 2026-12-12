@@ -112,11 +112,43 @@ pub fn discover<'a>(
     optional: bool,
     considered: usize,
 ) -> core::result::Result<Found<'a>, Stop> {
+    let mut queue: Vec<Requirement> = root.runtime.clone();
+    if optional || root.with_optional {
+        queue.extend(root.optional.iter().cloned());
+    }
+    let start = Start { root: Some((&root.name, root.version.as_str())), queue, installed, optional, considered };
+    follow(sources, architecture, start)
+}
+
+/// Discovery for a build's declared build dependencies (D-139): the same lookup
+/// and following rules as `discover`, starting from `wants` alone. No installed
+/// package counts (a build shows packages from the repositories only), no
+/// optional dependencies are followed, and no root name is looked up (the
+/// package being built is not taken from a repository).
+pub fn discover_build<'a>(
+    sources: &[Source<'a>],
+    wants: &[Requirement],
+    architecture: &str,
+) -> core::result::Result<Found<'a>, Stop> {
+    let start = Start { root: None, queue: wants.to_vec(), installed: &[], optional: false, considered: 0 };
+    follow(sources, architecture, start)
+}
+
+struct Start<'p> {
+    /// The package being installed (name, version): looked up first and never followed.
+    root: Option<(&'p str, &'p str)>,
+    queue: Vec<Requirement>,
+    installed: &'p [Package],
+    optional: bool,
+    considered: usize,
+}
+
+fn follow<'a>(sources: &[Source<'a>], architecture: &str, start: Start) -> core::result::Result<Found<'a>, Stop> {
+    let Start { root, mut queue, installed, optional, considered } = start;
     let mut claimed: BTreeSet<String> = BTreeSet::new();
     let mut offers: Vec<Offer<'a>> = Vec::new();
     let mut lists: BTreeMap<String, Vec<Offer<'a>>> = BTreeMap::new();
     let mut followed: BTreeSet<(String, String)> = BTreeSet::new();
-    followed.insert((root.name.clone(), root.version.as_str().to_string()));
     let mut lookup = |name: &str, claimed: &mut BTreeSet<String>| -> core::result::Result<Vec<Offer<'a>>, Stop> {
         if let Some(found) = lists.get(name) {
             return Ok(found.clone());
@@ -131,10 +163,9 @@ pub fn discover<'a>(
         lists.insert(name.to_string(), found.clone());
         Ok(found)
     };
-    lookup(&root.name, &mut claimed)?;
-    let mut queue: Vec<Requirement> = root.runtime.clone();
-    if optional || root.with_optional {
-        queue.extend(root.optional.iter().cloned());
+    if let Some((name, version)) = root {
+        followed.insert((name.to_string(), version.to_string()));
+        lookup(name, &mut claimed)?;
     }
     let mut next = 0;
     while let Some(req) = queue.get(next).cloned() {
