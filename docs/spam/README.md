@@ -27,7 +27,8 @@ system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
 #9 part 3 (D-116) adds the publisher commands `repo create|publish|sign|rotate-key` and
 `spam key generate`. #10 adds the HTTP/1.1 download library (part 1, D-092) and
 HTTP repositories in the commands with mirrors and download progress (part 2,
-D-118). HTTPS (#13), recipes (#11) and the rest remain. See
+D-118). #12 part 7 adds `spam cache clean` (D-138). HTTPS (#13), recipes (#11) and
+the rest remain. See
 STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
@@ -954,7 +955,7 @@ STATE/
 │   │                      deleted after a successful update once no list names it
 │   └── .tmp-<32 hex>      an interrupted write (spam check removes it)
 └── cache/
-    └── <SHA-256>.slpkg    a verified archive, kept until spam cache clean (#12)
+    └── <SHA-256>.slpkg    a verified archive, kept until spam cache clean (D-138)
 ```
 
 `list.json`: `{"format":2,"repositories":[{"name":N,"url":URL,"mirrors":[…],"ca":null,
@@ -1146,15 +1147,56 @@ scope's owner is reported (`modified`) and left alone. After an error
 or a kill at any checkpoint the list and the cache are consistent and `check`
 passes (tested at every checkpoint).
 
-**Still missing:** HTTPS
-(#13), `upgrade`, `outdated`, lockfiles and `spam cache clean` (#12: the cache is
-`STATE/cache/`, files `<SHA-256>.slpkg`, owner and mode of the scope; nothing else
-references them, so removing any file is safe while no `spam` holds the scope
-lock), build recipes and `install --build` (#11).
+**`spam cache clean [--dry-run] [--yes]`** (Stage 8 #12 part 7, D-138; owners'
+answer 5: downloaded archives and build caches only) removes the scope's cached
+archives (`cache/<SHA-256>.slpkg`) and interrupted writes (`cache/.tmp-` followed
+by 32 hex digits of either case, as `spam check` matches them), and
+nothing else: not the repository list or trusted states, the store, profiles,
+generations, pending pointers, the lock or the cache directory itself. The cache is
+the scope's, shared by its profiles: `--profile` is a usage error. With anything to
+remove it needs `--yes`, also with `--dry-run` (`confirm`), as `profile remove`;
+an absent or empty cache needs none. Nothing is created, except that a real run in
+an existing state directory without a `.lock` creates it (as `check` and `repo
+update` do); an absent state directory stays absent. A real run takes the
+scope lock (`busy` while an install or another change holds it; every writer of
+the cache holds it); a dry run takes none, so it shows a moment that may already
+have passed: a name that vanishes between its listing and its inspection is left
+out of a dry run, while in a real run it is an error (`io`) and nothing is removed. Every entry is inspected (`lstat`, never
+opened or followed) before anything is removed: another name, a symbolic link, a
+directory, a FIFO, a device or socket, a hard link, another owner, an archive of
+another mode, or a cache directory that is a link, not a directory, of another
+owner or mode refuses the whole command (`modified`, the entry named) and nothing is
+removed. A cache directory with more than 32,768 entries (the most spam reads from
+one directory) is refused (`invalid`, the message names the directory, the limit
+and what to do: move files out by hand) and nothing is removed. Each file goes
+with one `unlinkat` after its device and inode are checked again; checkpoints
+`locked` (not in a dry run), `cache-listed`, `checked`, `cache-file-removed` per
+file, `cache-synced`; after a kill some files are gone and the rest stay, which every
+command accepts. JSON: `changed`, `dry_run`, `would_change`, `plan` (entries
+`{"action":"remove-cached-archive"|"remove-interrupted-write","path":"cache/NAME",
+"size":N}`), `files`, `bytes`, `path`, `scope`. Only root cleans the system scope;
+an ordinary user is refused (`permission`) even a dry run of it, as other dry runs
+of system-scope changes on this version.
+**Unfinished:** build caches; this base has none, and the build branch (#11 part 3)
+is not merged, so `cache clean` does not remove them yet.
+
+```text
+$ spam cache clean --root STATE
+spam: spam cache clean would remove 2 file(s) (7551 bytes) from STATE/cache; an install fetches a removed archive again from its repository, which may no longer serve it; pass --yes to remove them (spam cache clean --dry-run --yes lists them)
+$ spam cache clean --yes --root STATE
+plan: [{"action":"remove-cached-archive","path":"cache/3a6648e0….slpkg","size":3770},{"action":"remove-cached-archive","path":"cache/f13fd1f8….slpkg","size":3781}]
+cache clean complete: removed 2 file(s) (7551 bytes) from STATE/cache
+```
+
+(a test state with `hello` 1.0.0 and `libgreet` installed; digests shortened.)
+
+**Still missing:** HTTPS (#13), `upgrade`, `outdated`, lockfiles, the build-cache part
+of `spam cache clean` (D-138), build recipes and `install --build` (#11).
 
 Tests: `spam-unit` (`repo-config-cases`: list format, codes, URLs, discovery, list,
 state and cache files), `spam-fuzz` (lists, codes, repository command lines),
-`spam-core` (`scripts/tests/spam-repo-test.py` and `spam-repo-rules-test.py`) and
+`spam-core` (`scripts/tests/spam-repo-test.py`, `spam-repo-rules-test.py` and
+`spam-cache-clean-test.py`), `spam-unit` `cache-clean-cases` and
 `run-test-spam-repo`; see
 TESTING.md.
 

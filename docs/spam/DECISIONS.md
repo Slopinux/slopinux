@@ -2352,3 +2352,154 @@ decision file; the rules and the index of all decisions are in
   (decision 19).
 - **Evidence:** STATUS.md (Stage 8 #10 part 2) and TESTING.md list the suites, their
   numbers and the mutants.
+
+## D-138 — `spam cache clean` (Stage 8 #12 part 7)
+
+- **Date:** 2026-12-12. **Status:** implemented on `stage8-12g-cache-clean`, stacked on
+  `stage8-10b-http-repos` (D-118). The rule that the command removes downloaded archives
+  and build caches only is the owners' (answer 5 of 2026-12-06, relayed by the project
+  member who forwards the owners' decisions). Everything else in this entry is **the
+  agent's choice, awaiting the owners**, each taken as the most conservative reading
+  (refuse more, remove less, add no new concept). **Removing build caches is
+  unfinished** (below).
+- **Problem:** an install keeps every archive it fetched in `STATE/cache/` (D-114) and
+  nothing removes them; the cache only grows.
+- **What a scope caches on this base** (found in the code): only `STATE/cache/`, with
+  `<SHA-256>.slpkg` (a verified archive, written atomically by `cache::put` under the
+  scope lock) and `.tmp-<32 hex>` (an interrupted write of one, which `spam check`
+  also removes). There is one cache per scope, shared by its profiles; no profile has
+  its own. Nothing else the repository commands keep is a copy that can be fetched
+  again: `repositories/list.json` and `repositories/s-*.json` are trusted metadata
+  (rollback protection and the floors of every version, D-091/D-114), and the HTTP
+  transport (D-118) keeps no downloaded metadata on disk.
+- **Never touched:** `repositories/` (trusted states, retained states of removed
+  repositories), `store/` (package objects, staged objects), `profiles/` (generations,
+  `current`, a pending `current.next`, the link record and its pending plan), the
+  `.lock` file, keys (`spam key generate` writes only where the user says), and the
+  cache directory itself (it stays, empty).
+- **What is removed (agent's choice):** every entry of `STATE/cache/` that is a file
+  spam writes there: a `<64 lowercase hex>.slpkg` that is a single-link regular file
+  of the scope's owner and file mode, and a `.tmp-` followed by 32 hex digits of
+  either case, as `spam check` matches them (`repos::leftover` on the base branch;
+  spam itself writes lower case), that is a single-link regular file of the scope's
+  owner (any mode, since its mode is set after it is created, as `spam check`
+  accepts). A cached archive whose content does not match
+  its name (`spam check` reports it as `modified`) is removed like any other: it
+  is a copy and its removal is the documented recovery.
+- **Hostile caches (agent's choice: refuse the whole command):** every entry is
+  inspected (`lstat`, never opened) before anything is removed. Another name, a
+  symbolic link (also dangling, also under a valid name), a directory, a FIFO, a
+  device or socket, a hard link, another owner or an archive of another mode refuses
+  the command with `modified`, naming the entry, and nothing is removed. A cache
+  directory that is a symbolic link, not a directory, of another owner or of another
+  mode is refused the same way; it is opened with `O_NOFOLLOW|O_DIRECTORY` and its
+  device and inode compared with the `lstat` result. Names come from `getdents`; a
+  non-UTF-8 name is refused (`invalid`) as everywhere else. More than 32,768 entries
+  (the shared reader's limit, unchanged) is refused with `invalid` and a message
+  naming the cache directory, the limit, that nothing was removed and what to do
+  (move files out by hand; `spam check` cannot read it either), as `clean` does on
+  `stage8-12a-history`. Each file is removed with one `unlinkat` of its name (never follows a link)
+  after its device and inode are checked again; a file that changed is refused and
+  stays. The other choice, skipping what is not ours and removing the rest, was not
+  taken: it would quietly leave a damaged cache in place.
+- **Not in use by a running operation:** every writer of the cache holds the scope
+  lock (an install from its planning to its commit; `spam check` while it removes
+  `.tmp-` files), so `cache clean` takes the same nonblocking scope lock before it
+  looks (`busy` when it is held). A lock-free reader (a dry-run install) that has
+  already opened a cached file keeps reading it; one that finds it gone reads the
+  repository's copy, which is verified as always. The system scope can be cleaned
+  only by root (`permission`), like every change to it. An ordinary user is refused
+  a dry run of it too (`permission`), as other dry runs of system-scope changes on
+  this base; the other choice was a lock-free preview of the system scope's cache,
+  which is readable by everyone (0755 and 0644), as `repo list` and `search` are
+  allowed.
+- **Options and confirmation (agent's choices, consistent with this base):**
+  `spam cache clean [--dry-run] [--yes] [--json] [--user|--system] [--root DIR]`.
+  `--profile` is a usage error (the cache belongs to the scope, as for the
+  repository commands). Whenever at least one file would be removed, `--yes` is
+  required, also with `--dry-run` (error `confirm`, exit 1), as `profile remove` does
+  on this base: a repository may no longer serve an archive, so the cache can hold
+  the only copy. An empty cache, a missing cache directory and a missing state
+  directory need no `--yes` and remove nothing. Nothing is created, except that a
+  real run in an existing state directory without a `.lock` creates it, as `check`
+  and `repo update` do; a missing state directory stays missing. A dry run takes no
+  lock and creates nothing, as every other dry run on this base (`profile remove
+  --dry-run` is the exception: it locks); it is a preview that shows a moment that
+  may already have passed. It may list a `.tmp-` file of an install that is writing
+  at that moment, and a name that vanishes between the listing and its inspection is
+  left out of it. In a real run, which holds the lock every writer of the cache
+  holds, a name that vanishes anyway is an error (`io`) and nothing is removed.
+- **Output:** JSON `{"ok","changed","dry_run","would_change","plan","files","bytes",
+  "path","scope"}`, plan entries `{"action":"remove-cached-archive"|
+  "remove-interrupted-write","path":"cache/NAME","size":N}` in name order. Human:
+  `plan: […]` then `cache clean complete: removed N file(s) (B bytes) from
+  STATE/cache`, `would remove …` or `no change: STATE/cache holds nothing to remove`.
+- **Interruption:** files are removed one by one, then the directory is synced.
+  Checkpoints: `locked` (not in a dry run), `cache-listed` (between the listing
+  and the inspection, whenever the cache directory exists), `checked`, one
+  `cache-file-removed` per file, `cache-synced`. An error or kill at any of them leaves some files removed and the
+  others in place; every command accepts that state (a missing archive is a cache
+  miss), `spam check` passes, and the next `cache clean` removes the rest.
+- **Compared with `spam clean` on `stage8-12a-history` (D-131; not on this base,
+  no code shared), so the owners can align the two:** the same confirmation rule
+  (`--yes` whenever something would be removed, also for `--dry-run`, error
+  `confirm`), the same scope lock and `busy`, the same refusal of anything not
+  SPAM's own (`modified`, nothing removed), links never followed, device and inode
+  checked. Differences: `clean` acts on one profile (`--profile`), `cache clean` on
+  the scope (`--profile` refused); `clean`'s dry run takes the lock and audits the
+  current state like its real run, `cache clean`'s takes no lock (there is nothing
+  to audit; a preview like the other dry runs); `clean` retires each state by a
+  rename before removing it (a state is a tree) while `cache clean` removes single
+  files with one `unlinkat` each; `clean` keeps a number of states (3 before the
+  current), `cache clean` keeps nothing.
+- **Build caches: unfinished.** This base has no build cache. Stage 8 #11 part 3
+  (`stage8-11c-build`, unmerged, being written by another agent) adds one; this
+  command does not remove it until that branch and this one meet. What `cache clean`
+  needs from it: (1) the place and the name form of its entries (on that branch
+  today `STATE/build-cache/KEY.slpkg`, with a `STATE/build/` work area, owner-only
+  modes), and which of them are re-creatable copies; (2) a way to tell an entry is
+  not in use: a build that reads or writes the build cache holding the scope lock
+  for that time (the branch takes no scope lock today), or another lock `cache
+  clean` can take. The build agent proposed the second: a separate
+  `STATE/build/.lock`, held shared by every build and taken exclusive (nonblocking)
+  by `cache clean`, which stops with "a build is running", instead of the scope lock
+  for a whole build. Recorded here for the owners; not implemented.
+- **Testing:** unit cases (`cache-clean-cases.rs`, both policies: accepted names
+  and files, 15 refused names, six file types, hard links, other owners and modes);
+  fuzz tokens `cache` and `clean` in the argument family, with the property that an
+  accepted `cache` command line never has `--profile`; the host suite
+  `scripts/tests/spam-cache-clean-test.py` (run by `spam-repo-test.py`): usage, an
+  absent state, the confirmation rule, dry runs, removal with everything else in the
+  scope byte-identical, a refill by the next install, the user scope shared by two
+  profiles, 19 hostile cache trees (22 as root; one is a cache directory linked to
+  another state's sound cache), the scope lock in both orders, a name that vanishes
+  at `cache-listed` in a dry run and a real run, a cache above 32,768 entries, and
+  error and SIGKILL at each of the 7 checkpoints; the QEMU repository self-test adds
+  the user scope and the system scope (an ordinary user cannot clean it; root's dry
+  run, clean and refill). Two deliberate faults were caught: accepting entries that
+  are not regular files (unit cases and the hostile trees), and a real run without
+  the scope lock (the concurrency case).
+- **Independent review (2026-12-12):** a read-only review found no P1 and no P2, five
+  P3 points and one surviving mutant. (1) The symbolic-link case for the cache
+  directory pointed at a directory that the entry check refused anyway; a mutant
+  that follows the link survived. A case linking to another state's sound cache was
+  added, and the mutant now removes that state's two archives and fails. (2) A dry
+  run failed with `io` when a name vanished between the listing and its
+  inspection: a `cache-listed` checkpoint and a held test showed it; a dry run now
+  leaves the name out, a real run still fails (a mutant that also skips it there
+  fails the test). (3) `.tmp-` names with upper-case hex are removed: that is the
+  base branch's shared rule (`repos::leftover`, used by `spam check`), left
+  unchanged and now stated exactly. (4) "Nothing is created" was not true for
+  `.lock`; corrected. (5) The refused preview of the system scope is listed above
+  with its alternative, and the 32,768-entry refusal now says which directory, the
+  limit, that nothing was removed and what to do (the shared reader is unchanged).
+- **Questions for the owners:** (1) May an ordinary user preview the system scope's
+  cache (`--system cache clean --dry-run`), which is refused `permission` today?
+  (2) Should a dry run tolerate files that vanish while it looks (today), or take
+  the scope lock as `profile remove --dry-run` does? (3) Should `.tmp-` leftovers be
+  matched in lower case only everywhere (`spam check` included), since spam writes
+  only lower case? (4) What should happen to a cache above 32,768 entries, which
+  neither `cache clean` nor `spam check` can read today? (5) Should `cache clean`
+  offer to keep the archives of installed packages, since the cache may hold the
+  only copy of an archive that a repository no longer serves? (6) For build caches:
+  the scope lock for a whole build, or the separate build lock proposed above?

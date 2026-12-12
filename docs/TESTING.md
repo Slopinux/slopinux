@@ -1564,6 +1564,43 @@ never end up in a runtime image, and the ELF audit enforces that.
   `held/N/MS`, its last byte after MS) completes in the same loop pass after the
   deadline, so a file kept for one more pass would end only after that file's
   hash; the check compares the two finish times.
+- Stage 8 #12 part 7 (`spam cache clean`, D-138). `spam-unit` gains
+  `cache-clean-cases` (both policies: an archive and an interrupted write accepted,
+  one with its creation mode; 15 refused names; symbolic links, directories, FIFOs,
+  devices and sockets under both names; hard links, other owners, archives of
+  other modes). `spam-fuzz`'s argument family gains the tokens `cache` and `clean`
+  and the property that an accepted `cache` command line has no `--profile`.
+  `spam-core` runs `scripts/tests/spam-cache-clean-test.py` from
+  `spam-repo-test.py`: usage errors; an absent state (an empty cache, nothing
+  created); `confirm` without `--yes`, also for the dry run; the dry run's plan
+  (two archives and a `.tmp-` file, sizes) with nothing changed; the real run with
+  every entry outside `cache/` unchanged (type, mode, owner, links, content), then
+  `check`, the installed packages, a refill by the next install, and the human
+  output; the user scope with two profiles sharing the cache, and `--system`
+  refused for an ordinary user; 19 hostile cache trees (22 as root: another owner
+  for an archive, a `.tmp-` file and the directory; one links the cache directory
+  to another state's cache holding only sound archives), each refused with `modified`
+  for `--yes`, `--dry-run --yes` and no option, with nothing changed inside the
+  state or in the directory a link points to; the scope lock: an install held at
+  `cache-written` makes `cache clean` busy while its dry run answers, and `cache
+  clean` held at `checked` makes install, `repo update`, `repo remove` and a
+  second `cache clean` busy; a dry run held at `cache-listed` while a name is
+  deleted leaves it out, a real run held there fails (`io`) with nothing removed;
+  a cache of 32,769 entries refused (`invalid`, the message naming the directory,
+  the limit, that nothing was removed and what to do), then cleaned once entries
+  are moved out; error and self-SIGKILL at each of the 7 checkpoints (`locked`,
+  `cache-listed`, `checked`, 3 × `cache-file-removed`, `cache-synced`), each followed by
+  the expected subset of files, `check`, a retry that empties the cache, and the
+  installed packages. `run-test-spam-repo` adds, as uid 1000, `cache clean --yes`
+  (three archives before, none after, read by the root self-test without spam's
+  state-path rule, which refuses the guest's home for root: a check pins that)
+  and `check` after it; in the system scope, the user's `--system cache clean`
+  refused with `/var/lib/spam` unchanged, root's `cache clean` without `--yes`
+  refused, its dry run removing nothing, the real run leaving `cache/` empty
+  (root 0755) and the list in place, `check`, and an install fetching into the
+  cache again. Mutants killed: entries that are not regular files accepted
+  (unit cases and hostile trees), a real run without the scope lock (the
+  concurrency case).
 
 ## Continuous integration
 

@@ -6,7 +6,7 @@ use crate::{
     fs::{self, Error, Result},
     install::{Prepared, Request},
     json::{self, Json},
-    package, profile, query, repo_cli, repo_config,
+    cache_clean, package, profile, query, repo_cli, repo_config,
     scope::{self, Target},
     links::{self, LinkSync},
     store::{self, Access, Hook, Store},
@@ -31,6 +31,7 @@ Repositories (per scope, in the order added; the first that has a name wins):
           repository's entry for a package that is not installed. install NAME
           (without --with) takes NAME and its dependencies from the repositories.
           repo remove --forget NAME also forgets its kept trusted state.
+Cache (per scope): cache clean [--dry-run] --yes removes the downloaded archives in STATE/cache.
 VERSION is exact or a series (1, 1.2); a bare NAME means the default version.
 An install argument containing '/' or ending in .slpkg is a local archive;
 anything else is a package NAME[@VERSION].
@@ -54,7 +55,7 @@ Publishing (a repository directory and key files; no scope, profile or state):
           ROLE: root, timestamp, snapshot, targets; DATE: YYYY-MM-DDTHH:MM:SSZ (UTC).";
 struct Options {
     command: String,
-    /// `profile` subcommand: list, create or remove.
+    /// `profile`, `repo` or `cache` subcommand.
     sub: Option<String>,
     argument: Option<String>,
     root: Option<String>,
@@ -182,7 +183,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
             }
         } else if o.command.is_empty() {
             o.command = text.to_string();
-        } else if matches!(o.command.as_str(), "profile" | "repo") && o.sub.is_none() {
+        } else if matches!(o.command.as_str(), "profile" | "repo" | "cache") && o.sub.is_none() {
             o.sub = Some(text.to_string());
         } else if o.argument.is_none() {
             o.argument = Some(text.to_string());
@@ -211,6 +212,10 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                 )
             }
         },
+        "cache" => match o.sub.as_deref() {
+            Some("clean") => Some(false),
+            _ => return Err("cache needs clean".to_string()),
+        },
         "profile" => match o.sub.as_deref() {
             Some("list") => Some(false),
             Some("create" | "remove") => Some(true),
@@ -232,6 +237,9 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         if o.argument.is_some() && !scope::valid_profile(argument) {
             return Err("invalid profile name".to_string());
         }
+    }
+    if o.command == "cache" && o.profile.is_some() {
+        return Err("the cache belongs to the scope, not a profile: --profile does not apply".to_string());
     }
     repository_arguments(&o)?;
     if o.command == "use" && !argument.contains('@') {
@@ -258,7 +266,10 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
     if o.command != "list" && o.filter.is_some() {
         return Err("list filters require list".to_string());
     }
-    if o.dry && !is_mutation(&o.command) && !matches!(o.sub.as_deref(), Some("create" | "remove")) {
+    if o.dry
+        && !is_mutation(&o.command)
+        && !matches!(o.sub.as_deref(), Some("create" | "remove" | "clean"))
+    {
         return Err("--dry-run requires a mutation".to_string());
     }
     Ok(o)
@@ -376,7 +387,7 @@ fn output(o: &Options, value: Json, human: &str) -> Result<()> {
 fn read_only(o: &Options) -> bool {
     match o.command.as_str() {
         "repo" | "profile" => o.sub.as_deref() == Some("list"),
-        "update" => false,
+        "update" | "cache" => false,
         command => !is_mutation(command),
     }
 }
@@ -554,6 +565,44 @@ fn repositories(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     output(o, answer.0, &answer.1)?;
     failure.map_or(Ok(()), Err)
 }
+/// `spam cache clean` (cache_clean.rs, D-138). With something to remove it
+/// needs `--yes`, also for a dry run, as `profile remove` does on this version.
+fn cache_clean(o: &Options, target: &Target, hook: Hook) -> Result<()> {
+    let cleaning = cache_clean::prepare(target, o.dry, hook)?;
+    let count = cleaning.entries.len();
+    let bytes = cleaning.bytes();
+    if count > 0 && !o.yes {
+        return Err(Error::Confirm(format!(
+            "spam cache clean would remove {} file(s) ({} bytes) from {}; an install fetches a removed archive again from its repository, which may no longer serve it; pass --yes to remove them (spam cache clean --dry-run --yes lists them)",
+            count, bytes, cleaning.path
+        )));
+    }
+    let plan = cleaning.changes();
+    show_plan(o, &plan)?;
+    let changed = count > 0;
+    if changed && !o.dry {
+        cleaning.apply(hook)?;
+    }
+    let value = database::object(&[
+        ("plan", plan),
+        ("ok", Json::Bool(true)),
+        ("changed", Json::Bool(changed && !o.dry)),
+        ("dry_run", Json::Bool(o.dry)),
+        ("would_change", Json::Bool(changed)),
+        ("files", Json::from_u64(count as u64)),
+        ("bytes", Json::from_u64(bytes)),
+        ("path", text(&cleaning.path)),
+        ("scope", text(target.kind.text())),
+    ]);
+    let summary = if !changed {
+        format!("no change: {} holds nothing to remove", cleaning.path)
+    } else if o.dry {
+        format!("would remove {} file(s) ({} bytes) from {}", count, bytes, cleaning.path)
+    } else {
+        format!("cache clean complete: removed {} file(s) ({} bytes) from {}", count, bytes, cleaning.path)
+    };
+    output(o, value, &summary)
+}
 fn execute(o: &Options, hook: Hook) -> Result<()> {
     if o.command == "help" {
         return output(o, text(HELP), HELP);
@@ -567,6 +616,9 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
     }
     if matches!(o.command.as_str(), "repo" | "update" | "search") {
         return repositories(o, &target, hook);
+    }
+    if o.command == "cache" {
+        return cache_clean(o, &target, hook);
     }
     let argument = o.argument.as_deref().unwrap_or("");
     if o.command == "install" {
