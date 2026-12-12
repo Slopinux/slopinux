@@ -1269,6 +1269,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| Claude Opus 5.5 | 2026-12-12 | Stage 8 #14h: static linker `slopld` and archiver `sloparc` (D-141, branch `stage8-14h-slopld`) |
 
 ## Components
 
