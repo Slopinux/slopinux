@@ -457,3 +457,122 @@ agent.*
   member offsets, bit-field positions and flattened initializers. Floating values of
   constant expressions are computed in 14e. `make check` gains `slopcc-sema-test`,
   `slopcc-sema`, `slopcc-sema-diff` and `slopcc-sema-fuzz`.
+
+## D-142 — slopcc's assembler `slopas`: GNU as syntax to ELF64 objects equal to GNU as's (Stage 8 #14g)
+
+*D-140 is 14d's (the code generator) and D-141 14h's (the linker and archiver), both on
+their branches; this entry is D-142, given by the managing agent, and is not renumbered.*
+
+- **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
+  owners' decisions of D-095: `slopas` is a separate command the `slopcc` driver invokes,
+  §1 item 13; sloplibc's two `.S` files are accepted as they are, item 11; original C
+  that slopcc can compile itself, items 3-4 and 24; deterministic output for the
+  self-hosting fixed point, item 25). The numbered list at the end is the agent's
+  choices, awaiting the owners.
+- **Problem:** sub-item 14g needs an assembler for everything slopcc emits and for
+  sloplibc's `.S` files, whose objects GNU `ld` and `slopld` accept, that is byte-exact
+  enough to be checked against GNU `as` and safe on hostile input.
+- **Language (the survey, docs/slopcc/README.md §11):** the GNU `as` AT&T x86-64
+  subset that (1) sloplibc's two `.S` files use after `slopcc -E -P`, (2) GCC 16.2.1
+  emits for every C source of every audited binary with the build's real options (511
+  `gcc -S` runs, 2026-12-12: 475,640 instructions, 242 mnemonic spellings, 22
+  directives) and (3) the 14d code generator emits (its contract "What slopcc emits"
+  and its run-test programs). The instruction table (`slopcc/astab.c`, 421 rows) was
+  written from the Intel SDM Vol. 2 and the AMD APM Vol. 3 for exactly the mnemonics of
+  that survey, plus the forms of the same instructions with other operand sizes and
+  addressing; no table or code of another assembler was copied. Anything else is
+  refused with `FILE:LINE: error:` naming the construct, never assembled differently:
+  other mnemonics and operand combinations, segment registers and overrides, 32-bit
+  addressing, prefixes other than `rep` with `movs`/`stos`, `.cfi_*`, `.loc`, `.file N`,
+  relocation operators (`@PLT`, `@GOTPCREL`, …), section groups (`G`, COMDAT), TLS and
+  other section flags and types, subsections, character constants, comparison and
+  logical operators, adding two symbols, and a `.set` of a difference that is not known
+  when it is read.
+- **Encoding:** byte-identical to GNU `as` 2.47 for every accepted form, including its
+  choices where the manuals allow several encodings: the shortest immediate and
+  displacement, `rbp`/`r13` bases with a zero `disp8`, `rsp`/`r12` bases with a SIB,
+  register-register forms in GNU's direction, `xchg %eax,%eax` as `87 c0` (90 is `nop`
+  in 64-bit mode) and `xchg %rax,%rax` as `90`, `R_X86_64_32` for the displacement of a
+  16- or 32-bit `lea`, `PLT32` for calls and jumps to symbols, `PC32` to sections.
+- **Relaxation:** GNU `as`'s algorithm, so that the sizes agree: every jump to a label of
+  the same section that is local starts short; passes go through the section in address
+  order keeping the growth so far ("stretch"); a backward target uses its address of
+  this pass; a forward target uses its address of the last pass plus the stretch,
+  except across an alignment while growing (then a target the jump does not reach yet is
+  left for the next pass); a displacement outside -128..127 makes the jump near for
+  good; alignment padding is recomputed in each pass; passes repeat until nothing
+  grows. Jumps never shrink, so the passes end (each grows at least one of finitely many
+  jumps), bounded by `AS_MAX_RELAX_WORK` item visits. The result is a fixed point but
+  not always the smallest one (`tests/slopcc/as/obj/relax-order.s` keeps a near jump
+  whose displacement would fit in a byte, as GNU `as` does). Proven on the corpus: all
+  513 `slopas-diff` objects and 10,000 generated programs have GNU's sizes.
+- **Alignment fill:** in code GNU's NOP sequences (the SDM's recommended 1-9 byte NOPs,
+  then 10 and 11 bytes with `66`/`2e` prefixes; the remainder first, then 11-byte ones),
+  one `0x90` first when data came last in the section, and from 88 bytes of padding a
+  `jmp` over the rest (rel8 up to 129 bytes, else rel32); zeros elsewhere; the maximum
+  skip as GNU.
+- **Objects:** ELF64 `ET_REL`, sections in GNU's order (`.text`, `.data`, `.bss`, then
+  in order of creation, each `.rela` after its section, `.note.gnu.property` with the
+  x86 ISA and feature bits GNU writes, then `.symtab`, `.strtab`, `.shstrtab`; no symbol
+  table when there are no symbols), symbols in GNU's order (file, locals by creation,
+  the section symbols that relocations use, the `.L` symbols that must be kept, then
+  globals), local commons at the end of `.bss`, `.ident` in `.comment`. The header
+  definitions are slopld's `slopcc/elf.h` (the same file as on the 14h branch); slopas's
+  own additions are in `slopcc/aself.h`.
+- **Comparison rule (`tests/slopcc/as_elf.py`):** two objects are the same when their
+  ELF headers (except offsets), sections in order (name, type, flags, alignment, entry
+  size, size, link and info by name, contents), symbols in order (name, binding, type,
+  visibility, section by name, value, size) and relocations in order (offset, type,
+  symbol, addend) agree. Not compared: file offsets and the bytes and sizes of the
+  string tables (`.strtab`, `.shstrtab`): slopas stores each name once but does not
+  merge suffixes as GNU does.
+- **Input and limits:** one input file, read whole (at most 64 MiB, lines at most
+  65,536 bytes); every input-controlled size has a limit (README §11 "Limits": 4,000
+  sections, 256 MiB per section, 2,000,000 symbols, expressions 64 deep, `.set` chains
+  64 long, alignment 2^28, 400,000,000 relaxation steps, 1 GiB of memory); reaching one
+  gives a located error. Assembly stops after 20 errors. The object is written only when
+  there was no error.
+- **Program:** C17 freestanding against sloplibc, the source rules of slopcc
+  (README §3), static, audited; one arena for all memory; `slopas`, `slopas-ubsan`
+  (UBSan traps) and the fuzz driver `slopas-fuzz` are built and audited by `make`.
+- **Options considered:** copying GNU's behaviour only where Slopinux's sources need
+  it and differing elsewhere (smaller, but then the differential test could not cover
+  generated inputs, and objects would differ from the GNU-built ones in 14i and 14m);
+  the smallest-fixed-point relaxation (simpler to state, but different sizes from GNU
+  `as` for some inputs); a multi-call binary with `slopcc` (README §3 left it to 14g;
+  a separate small binary keeps slopcc's size and its tests apart).
+- **Why:** byte equality with GNU `as` makes every object of the build and every
+  generated input checkable against the reference without exceptions; refusing instead
+  of guessing keeps a mistake from becoming a wrong program.
+- **The agent's choices, awaiting the owners:**
+  1. `.cfi_*` directives are refused: the build compiles with
+     `-fno-asynchronous-unwind-tables` and no `.S` file uses them, so no `.eh_frame` is
+     written. Alternatives: generate `.eh_frame` as GNU `as` does; accept and ignore
+     them (objects would then differ from GNU's).
+  2. Debug information is refused (`.file N "name"`, `.loc`, `.debug_*` sections); a
+     plain `.file "name"` gives the file symbol. Alternative: DWARF line tables.
+  3. Command line: `slopas [--64] -o out.o file.s`; `-o` is required (GNU writes
+     `a.out`), exactly one input file, standard input is not read (`-` is refused),
+     every other option is an error. GCC's driver also passes `-I DIR` (for
+     `.include`, which slopas does not have) and, for `.S` files, `--debug-prefix-map`
+     (debug information only); `slopcc`'s driver will not, so slopas refuses them.
+     Alternatives: GNU's default output name, reading standard input, accepting and
+     ignoring those and more GNU options.
+  4. Values that do not fit their field (`.byte 300`, `movb $256, %al`, `.long
+     0x100000000`) are errors; GNU `as` warns and truncates.
+  5. A symbol defined twice and a `.L` symbol used but never defined are errors.
+  6. Local labels: numeric labels `0:` to `99:` only.
+  7. `.byte sym` and `.value sym` give `R_X86_64_8` and `R_X86_64_16` as GNU `as` does;
+     `slopld` (14h) accepts only `R_X86_64_64`, `PC32`, `PLT32`, `32` and `32S`.
+     No Slopinux source and nothing slopcc emits uses them.
+  8. Alignments up to 2^28 are accepted (the 14d contract allows `.balign` up to that);
+     `slopld` accepts section alignments and `.comm` alignments only up to 65,536.
+  9. Sections with any name and the flags `a`, `w`, `x`, `M`, `S` and types
+     `@progbits`, `@nobits`, `@note` are accepted, as GNU `as` accepts them; `slopld`
+     accepts only `.text*`, `.rodata*`, `.data*`, `.bss*` and a few named ones with
+     fixed flags. Alternative: refuse in slopas what slopld refuses.
+  10. `.note.gnu.property` is always written, as GNU `as` 2.47 does (slopld drops it).
+  11. The string tables are not suffix-merged (see the comparison rule).
+- **Consequences:** `make check` gains `slopas-test`, `slopas-diff` and `slopas-fuzz`;
+  14i can assemble sloplibc with `slopas`; the code generator must keep to the
+  accepted subset (README §11 handoff).
