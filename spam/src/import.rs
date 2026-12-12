@@ -32,7 +32,7 @@ pub fn plan(target: &Target, wanted: &[Line], dry: bool, downloads: Downloads) -
     let opened = store::open_scope(target, access)?;
     let (store, scope_root, lock) = (opened.store, opened.root, opened.lock);
     let lock_path = lockfile::shown(&target.shown_profile());
-    let mut locked = None;
+    let locked;
     if let Some(s) = &store {
         s.audit()?;
         // Conservative (D-135): import only fills an empty profile; it never
@@ -48,6 +48,9 @@ pub fn plan(target: &Target, wanted: &[Line], dry: bool, downloads: Downloads) -
             ));
         }
         locked = s.lockfile()?;
+    } else {
+        // Also a profile without a generation (review of D-135, P3-3).
+        locked = store::bare_lockfile(target, scope_root.as_ref())?;
     }
     let no_repository = || {
         repos::error(

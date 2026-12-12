@@ -724,27 +724,36 @@ fn lock(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     let locking = o.command == "lock";
     let access = if o.dry { Access::Read } else { Access::Write };
     let path = crate::lockfile::shown(&target.shown_profile());
-    let Some(s) = Store::open(target, access)? else {
+    let nothing = || {
+        crate::repos::error(
+            "not-found",
+            format!("profile {} has no installed package; there is nothing to lock", target.profile),
+        )
+    };
+    // The scope lock is held until the end; a profile without a generation
+    // can hold a lockfile too, which unlock removes (review of D-135, P3-3).
+    let opened = store::open_scope(target, access)?;
+    let bare = match &opened.store {
+        Some(s) => {
+            s.audit()?;
+            None
+        }
+        None if locking => return Err(nothing()),
+        None => store::bare_home(target, opened.root.as_ref())?,
+    };
+    let Some(home) = opened.store.as_ref().map(|s| s.home()).or(bare.as_ref()) else {
         return Err(crate::repos::error(
             "not-found",
-            if locking {
-                format!("profile {} has no installed package; there is nothing to lock", target.profile)
-            } else {
-                format!("the profile is not locked ({} does not exist)", path)
-            },
+            format!("the profile is not locked ({} does not exist)", path),
         ));
     };
-    s.audit()?;
     let policy = target.policy();
-    let lock = crate::lockfile::Lock::of(&s.db);
+    let lock = opened.store.as_ref().map(|s| crate::lockfile::Lock::of(&s.db)).unwrap_or_default();
     if locking {
-        if s.db.packages.is_empty() {
-            return Err(crate::repos::error(
-                "not-found",
-                format!("profile {} has no installed package; there is nothing to lock", target.profile),
-            ));
+        if lock.entries.is_empty() {
+            return Err(nothing());
         }
-        if crate::lockfile::present(s.home())? {
+        if crate::lockfile::present(home)? {
             return Err(crate::repos::error(
                 "exists",
                 format!("the profile is already locked ({} exists); spam unlock removes the lock first", path),
@@ -772,13 +781,13 @@ fn lock(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     let plan = Json::Array(alloc::vec![database::object(&step)]);
     if !locking {
         // Checked before the plan is shown, as `lock` checks the name is free.
-        crate::lockfile::remove(s.home(), policy, &path, true, hook)?;
+        crate::lockfile::remove(home, policy, &path, true, hook)?;
     }
     show_plan(o, &plan)?;
     if locking && !o.dry {
-        crate::lockfile::write(s.home(), policy, &path, &lock, hook)?;
+        crate::lockfile::write(home, policy, &path, &lock, hook)?;
     } else if !locking && !o.dry {
-        crate::lockfile::remove(s.home(), policy, &path, false, hook)?;
+        crate::lockfile::remove(home, policy, &path, false, hook)?;
     }
     let mut fields = alloc::vec![
         ("plan", plan),
@@ -1052,9 +1061,14 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             let mut removed = repo_cli::check(&target, !reader)?;
             // The profile's lockfile must be usable; a writer removes
             // interrupted lockfile writes (D-135).
-            if let Some(s) = &store {
+            // Also a profile without a generation (review of D-135, P3-3).
+            let bare = match &store {
+                Some(_) => None,
+                None => store::bare_home(&target, _held.0.as_ref())?,
+            };
+            if let Some(home) = store.as_ref().map(|s| s.home()).or(bare.as_ref()) {
                 removed.extend(crate::lockfile::check_profile(
-                    s.home(),
+                    home,
                     target.policy(),
                     &target.shown_profile(),
                     !reader,

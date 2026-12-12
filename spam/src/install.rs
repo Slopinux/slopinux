@@ -192,7 +192,8 @@ impl Prepared {
         let lock_path = crate::lockfile::shown(&target.shown_profile());
         let locked = match &store {
             Some(s) => s.lockfile()?,
-            None => None,
+            // Also a profile without a generation (review of D-135, P3-3).
+            None => store::bare_lockfile(target, scope_root.as_ref())?,
         };
         if let Some(s) = &store {
             s.audit()?;
