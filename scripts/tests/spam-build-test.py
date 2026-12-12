@@ -1069,6 +1069,23 @@ def dependency_refusals(repo):
     hit[0].write_bytes(bytes(data))
     res = refused("deps-tampered", client("deps-tampered", [bad]), ["cc"], "is refused")
     check("cc@1.0 from repository bad" in err(res), f"tampered: the message names the archive {err(res)}")
+    # Another archive with the same name, version and length, validly signed by the
+    # same publisher, in place of the listed one: only the signed SHA-256 tells it
+    # apart.
+    original = len(PKGS["cc1"].read_bytes())
+    other = None
+    for c in b"23456789":
+        made = make_package("cc", "1.0", {"bin/cc": b"cc " + bytes([c]) + b".0\n"}, runtime=["libcc"], modes={"bin/cc": 0o755})
+        if len(made.read_bytes()) == original:
+            other = made
+            break
+    check(other is not None, "swapped: an archive of the same length was made")
+    swap = Repo("swap", [PKGS["cc1"], PKGS["lib"]])
+    hit = [p for p in swap.dir.rglob("*") if p.is_file() and p.read_bytes() == PKGS["cc1"].read_bytes()]
+    check(len(hit) == 1, "swapped: the archive is in the repository")
+    hit[0].write_bytes(other.read_bytes())
+    res = refused("deps-swapped", client("deps-swapped", [swap]), ["cc"], "the archive's SHA-256 differs from the signed metadata")
+    check("cc@1.0 from repository swap" in err(res), f"swapped: the message names the archive {err(res)}")
     # A store object changed after it was unpacked is refused, not shown.
     st = client("deps-store", main)
     d, r, out = dep_recipe("deps-store-ok", ["cc@=1.0"])
@@ -1098,11 +1115,14 @@ def hostile_dependency(repo):
     core_pub = scratch / "core.pub"
     core_pub.write_text(subprocess.run([str(core), "key"], capture_output=True, check=True).stdout.hex() + "\n")
     core_pub.chmod(0o644)
-    hostile = Repo("evil")
-    args = ["repo", "publish", hostile.dir, evil, "--root-sha256", hostile.digest, "--publisher-key", core_pub]
-    for role in ("targets", "snapshot", "timestamp"):
-        args += ["--expires", f"{role}={FAR}", "--signing-key", role_key(role)]
-    spam(args, root_state=False)
+    def core_repo(name, archive):
+        made = Repo(name)
+        args = ["repo", "publish", made.dir, archive, "--root-sha256", made.digest, "--publisher-key", core_pub]
+        for role in ("targets", "snapshot", "timestamp"):
+            args += ["--expires", f"{role}={FAR}", "--signing-key", role_key(role)]
+        spam(args, root_state=False)
+        return made
+    hostile = core_repo("evil", evil)
     st = client("deps-evil", [hostile])
     d, r, out = dep_recipe("deps-evil", ["evil"], install=b"file ok 644 x\n")
     res = build_in(st, r, out)
@@ -1114,6 +1134,18 @@ def hostile_dependency(repo):
     res = build_in(st, r, out, status=1)
     check("failed with exit status 70" in err(res) and not any(canary.iterdir()), "hostile: reading through the link fails")
     run(st, "check")
+    # A file its owner cannot read breaks the permission rules an install applies
+    # (D-097): refused before anything is kept or unpacked.
+    made = subprocess.run([str(core), "build", "wonly", "1.0", "bin/w", "", "", "x86_64", "200"], input=b"w\n", capture_output=True, check=True)
+    wonly = fresh("pkg-wonly") / "wonly-1.0-x86_64.slpkg"
+    wonly.write_bytes(made.stdout)
+    st = client("deps-wonly", [core_repo("wonly", wonly)])
+    d, r, out = dep_recipe("deps-wonly", ["wonly"], install=b"file ok 644 x\n")
+    res = build_in(st, r, out, status=1)
+    check(err(res).endswith("user-profile files must be owner-readable for verification\n") and "stand-in:" not in err(res),
+          f"hostile: an unreadable file is refused {err(res)}")
+    check(not (st / "store").exists() or not any((st / "store").iterdir()), "hostile: nothing is unpacked")
+    nothing_left(out, "deps-wonly")
 
 
 def dependency_lock(repo):
