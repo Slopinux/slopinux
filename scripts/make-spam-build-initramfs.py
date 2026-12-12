@@ -3,10 +3,12 @@
 
 /init is spam-build-selftest; /bin holds the real spam, slopsh and slopbox (with
 the command links the recipes' scripts use) and the sandbox-probe helper, and is
-the base /bin the build sandbox shows read-only. /fixtures holds three recipes
+the base /bin the build sandbox shows read-only. /fixtures holds four recipes
 that share one source archive: `hello` (a patch, an option and probes of what the
-script must not reach), `suid` (leaves a set-user-ID file in $DESTDIR) and `slow`
-(sleeps past a short time limit). The self-test copies them after it moves the
+script must not reach), `suid` (leaves a set-user-ID file in $DESTDIR), `slow`
+(sleeps past a short time limit) and `deps` (D-139: declares the build dependency
+`greeter`, which the self-test packages and publishes into a repository of the
+user's, then reads and runs it at /deps/greeter and probes what it must not do). The self-test copies them after it moves the
 root onto a tmpfs; FIXTURES there must list exactly the files written here.
 """
 from pathlib import Path
@@ -32,7 +34,7 @@ for name, destination in [("spam-build-selftest", "init"), ("spam", "bin/spam"),
                           ("slopbox", "bin/slopbox"), ("sandbox-probe", "bin/sandbox-probe")]:
     shutil.copyfile(build / "bin" / name, work / destination)
     (work / destination).chmod(0o755)
-for command in ["cat", "chmod", "cp", "echo", "env", "mkdir", "sleep"]:
+for command in ["cat", "chmod", "cp", "echo", "env", "ls", "mkdir", "sleep"]:
     os.symlink("slopbox", work / "bin" / command)
 
 
@@ -72,6 +74,15 @@ PROBES = [
     ("network", "connect 10.0.2.2 80"),
     ("setuid", "setuid"),
 ]
+# What a script must not do to its dependencies or reach of SPAM's state (D-139).
+DEP_PROBES = [
+    ("deps-create", "write /deps/greeter/planted"),
+    ("deps-overwrite", "write /deps/greeter/share/greeter/data"),
+    ("deps-chmod", "chmod /deps/greeter/bin/greet"),
+    ("deps-unlink", "unlink /deps/greeter/bin/greet"),
+    ("deps-mkdir", "mkdir /deps/planted"),
+    ("state", "read /home/guest/.local/share/spam/repositories/list.json"),
+]
 SCRIPTS = {
     "hello": "\n".join([
         "# slopsh-version: 1",
@@ -90,6 +101,17 @@ SCRIPTS = {
         "# slopsh-version: 1",
         'cp /bin/sandbox-probe "$DESTDIR/su" || exit 3',
         'chmod 4755 "$DESTDIR/su" || exit 4',
+        "",
+    ]),
+    "deps": "\n".join([
+        "# slopsh-version: 1",
+        'mkdir -p "$DESTDIR/share/app" || exit 3',
+        'cat /deps/greeter/share/greeter/data > "$DESTDIR/share/app/data" || exit 4',
+        'slopsh /deps/greeter/bin/greet > "$DESTDIR/share/app/greeting" || exit 5',
+        'ls /deps > "$DESTDIR/share/app/shown" || exit 6',
+        'p="$DESTDIR/share/app/probes"',
+        *[f'sandbox-probe {args} >/dev/null 2>&1 && echo "{name} allowed" >> "$p" || echo "{name} refused" >> "$p"'
+          for name, args in DEP_PROBES],
         "",
     ]),
     "slow": "\n".join([
@@ -115,7 +137,7 @@ architecture = ["x86_64"]
 
 [dependencies]
 runtime = []
-build = []
+build = [{'"greeter"' if name == "deps" else ""}]
 optional = []
 
 [source]

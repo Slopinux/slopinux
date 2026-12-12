@@ -6,7 +6,11 @@
 //! environment), what the script could not reach (recipe, /bin, /, the signing
 //! key, the network, root), byte-identical rebuilds, the build cache, --install,
 //! the refusals of a set-user-ID output, a time limit, root and a system without
-//! user namespaces, and that every build directory is removed.
+//! user namespaces, and that every build directory is removed. Build dependencies
+//! (Stage 8 #11 part 4, D-139): the user packages a dependency, signs a
+//! repository with it using the real publisher commands and adds it; the recipe
+//! `deps`, which declares it, reads and runs it at /deps/greeter, cannot change it or reach
+//! SPAM's state, and the dependency is in the store but in no profile.
 #![no_std]
 #![no_main]
 extern crate alloc;
@@ -33,7 +37,13 @@ const FIXTURES: &[&str] = &[
     "slow/package.toml",
     "slow/build.sh",
     "slow/sources/hello-1.0.tar.gz",
+    "deps/package.toml",
+    "deps/build.sh",
+    "deps/sources/hello-1.0.tar.gz",
 ];
+const ROLES: [&str; 4] = ["root", "timestamp", "snapshot", "targets"];
+const GREETER: &str = "/home/guest/greeter";
+const GREETER_TOML: &str = "[package]\nname = \"greeter\"\nversion = \"1.0\"\ndescription = \"a build dependency\"\nlicense = \"MIT\"\nmaintainer = \"tests\"\narchitecture = [\"x86_64\"]\n\n[dependencies]\nruntime = []\nbuild = []\noptional = []\n";
 
 struct Checks {
     run: usize,
@@ -315,6 +325,85 @@ fn package(dir: &str, name: &str) -> Option<Vec<u8>> {
     read_file(&format!("{}/{}/{}-1.0-x86_64.slpkg", HOME, dir, name))
 }
 
+/// The string value of `"name":"..."` in one line of JSON output.
+fn json_field(json: &str, name: &str) -> Option<String> {
+    let start = json.find(&format!("\"{}\":\"", name))? + name.len() + 4;
+    let end = json[start..].find('"')? + start;
+    Some(json[start..end].into())
+}
+
+/// D-139: a build dependency from a repository the user made and signed.
+fn dependencies(c: &mut Checks, key: &str) -> Result<(), String> {
+    for (d, mode) in [(GREETER, 0o700), ("/home/guest/greeter/payload", 0o755), ("/home/guest/greeter/payload/bin", 0o755),
+                      ("/home/guest/greeter/payload/share", 0o755), ("/home/guest/greeter/payload/share/greeter", 0o755),
+                      ("/home/guest/dep", 0o700), ("/home/guest/keys", 0o700), ("/home/guest/out6", 0o700)] {
+        mkdir(d, mode, USER)?;
+    }
+    write_file("/home/guest/greeter/payload/bin/greet", b"# slopsh-version: 1\necho greeting from a dependency\n", 0o755, USER)?;
+    write_file("/home/guest/greeter/payload/share/greeter/data", b"data of the dependency\n", 0o644, USER)?;
+    write_file("/home/guest/greeter/package.toml", GREETER_TOML.as_bytes(), 0o644, USER)?;
+    let r = spam(Some(USER), &["package", GREETER, "--sign-key", key, "--output", "/home/guest/dep", "--json"]);
+    expect(c, &r, 0, "greeter-1.0-x86_64.slpkg", "deps: the dependency is packaged");
+    let public = json_field(&r.out, "public_key").ok_or("public key")?;
+    write_file("/home/guest/packages.pub", format!("{}\n", public).as_bytes(), 0o644, USER)?;
+    let now = spam::fs::now().map_err(|e| format!("{:?}", e))?;
+    let far = spam::date::format(now + 365 * 86_400);
+    let keyfile = |role: &str| format!("/home/guest/keys/{}", role);
+    let mut create: Vec<String> = ["repo", "create", "/home/guest/repo", "--name", "main", "--json"].iter().map(|s| String::from(*s)).collect();
+    for role in ROLES {
+        let r = spam(Some(USER), &["key", "generate", &keyfile(role)]);
+        c.check(r.status == 0, &format!("deps: key generate {}", role));
+        for arg in [String::from("--role-key"), format!("{}={}.pub", role, keyfile(role)), String::from("--expires"),
+                    format!("{}={}", role, far), String::from("--signing-key"), keyfile(role)] {
+            create.push(arg);
+        }
+    }
+    let args: Vec<&str> = create.iter().map(String::as_str).collect();
+    let r = spam(Some(USER), &args);
+    expect(c, &r, 0, "root_sha256", "deps: the repository is created");
+    let digest = json_field(&r.out, "root_sha256").ok_or("root digest")?;
+    let mut publish: Vec<String> = ["repo", "publish", "/home/guest/repo", "/home/guest/dep/greeter-1.0-x86_64.slpkg", "--root-sha256",
+                                    &digest, "--publisher-key", "/home/guest/packages.pub"].iter().map(|s| String::from(*s)).collect();
+    for role in ["targets", "snapshot", "timestamp"] {
+        for arg in [String::from("--expires"), format!("{}={}", role, far), String::from("--signing-key"), keyfile(role)] {
+            publish.push(arg);
+        }
+    }
+    let args: Vec<&str> = publish.iter().map(String::as_str).collect();
+    expect(c, &spam(Some(USER), &args), 0, "", "deps: the dependency is published and signed");
+    expect(c, &spam(Some(USER), &["repo", "add", "main", "/home/guest/repo", "--root-sha256", &digest]), 0, "", "deps: the repository is added");
+    let r = spam(Some(USER), &["build", "/fixtures/deps", "--sign-key", key, "--output", "/home/guest/out6", "--install"]);
+    expect(c, &r, 0, "build dependency: greeter@1.0 from repository main at /deps/greeter", "deps: a recipe with a build dependency builds");
+    let tree = format!("{}/profiles/default/current/tree/share/app", STATE);
+    c.check(installed(&format!("{}/data", tree)) == "data of the dependency\n", "deps: the script read the dependency's file");
+    c.check(installed(&format!("{}/greeting", tree)) == "greeting from a dependency\n", "deps: the script ran the dependency's script");
+    c.check(installed(&format!("{}/shown", tree)) == "greeter\n", "deps: /deps holds exactly the declared dependency");
+    let probes = installed(&format!("{}/probes", tree));
+    for name in ["deps-create", "deps-overwrite", "deps-chmod", "deps-unlink", "deps-mkdir", "state"] {
+        c.check(probes.contains(&format!("{} refused\n", name)), &format!("deps: inside the sandbox: {} refused", name));
+    }
+    if probes.contains("allowed") || probes.lines().count() != 6 {
+        let _ = errln!("spam-build-selftest: dependency probes {:?}", probes);
+    }
+    let archive = read_file("/home/guest/dep/greeter-1.0-x86_64.slpkg").unwrap_or_default();
+    let object = format!("{}/store/{}", STATE, spam::database::hex(&spam::package::sha256(&archive)));
+    c.check(read_file(&format!("{}/root/share/greeter/data", object)).as_deref() == Some(&b"data of the dependency\n"[..]),
+            "deps: the dependency is unpacked into the store, unchanged");
+    let list = spam(Some(USER), &["list"]);
+    let alone = list.status == 0 && list.out.contains("deps 1.0") && !list.out.contains("greeter");
+    c.check(alone, "deps: the dependency is in no profile");
+    if !alone {
+        report(&list);
+    }
+    for args in [&["check"][..], &["verify", "deps"][..]] {
+        let r = spam(Some(USER), args);
+        expect(c, &r, 0, "", &format!("deps: {} passes", args.join(" ")));
+    }
+    c.check(!r.err.contains(KEY_HEX) && !r.out.contains(KEY_HEX), "deps: no signing key in the output");
+    no_build_left(c, "deps");
+    Ok(())
+}
+
 fn checks(c: &mut Checks) -> Result<(), String> {
     mkdir(HOME, 0o700, USER)?;
     for d in ["out1", "out2", "out3", "out4", "out5", "fail"] {
@@ -389,7 +478,7 @@ fn checks(c: &mut Checks) -> Result<(), String> {
     let r = spam(Some(USER), &["build", "/fixtures/hello", "--sign-key", key, "--output", "/home/guest/out5", "--no-cache"]);
     expect(c, &r, 0, "built", "builds work again afterwards (default option)");
     c.check(package("out5", "hello").is_some_and(|p| p != first), "a different option value gives a different package");
-    Ok(())
+    dependencies(c, key)
 }
 
 fn selftest(_args: sloplibc::args::Args) -> i32 {
