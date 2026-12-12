@@ -737,9 +737,10 @@ sandbox with a fixed environment, packs `$DESTDIR` into a signed `.slpkg` marked
 `NAME-VERSION-ARCH.slpkg` (`--output`) and can install it (`--install`).
 `spam package DIR` signs a prepared `payload/` tree without running anything. The
 owners' answers of 2026-12-06 and 55–66 are recorded in D-133; every other rule is
-an agent's choice awaiting the owners (D-133 B1–B17). **Unfinished:** build
-dependencies from repositories (a recipe that declares any is refused) and `spam
-install --build NAME` need repositories (#9, #10). Local evidence (development
+an agent's choice awaiting the owners (D-133 B1–B18, and six open questions).
+**Unfinished:** build dependencies from repositories (a recipe that declares any is
+refused) and `spam install --build NAME` need repositories (#9, #10); the minimal
+seccomp filter (D-112). Local evidence (development
 container, x86_64 under Rosetta, `rustc`/Clippy 1.100.1): build, ELF audits and
 Clippy of the SPAM library and the touched programs (`spam`, `spam-unit`,
 `spam-fuzz`, `spam-fault`, `spam-build-fixture`, `spam-build-selftest`) clean;
@@ -758,8 +759,23 @@ build directory left); `make decisions-check` PASS. Not run locally: `make check
 `make run-tests`, `make repro-check`, the whole `make analyze`, the other QEMU
 suites, `spam-core-run` and the root branches of the host suite (CI runs them).
 Known gaps: the build log is shown after the run, not live (B8); `spam info` does
-not show that a package was built locally (B12); leftover build directories of a
-killed `spam` and cache entries are never removed (#12).
+not show that a package was built locally (B12); leftover build directories and
+`.spam-build-*` temporary files of a killed `spam`, and cache entries, are never
+removed (#12); a cache hit does not check the script or the patches (B9: an entry
+of another build with the same `package.toml` and options, placed under this key,
+is used; known limit, open question 1); SPAM's version is not in the cache key
+(B9); the output and cache rename can replace a file that appears just before it
+(B11); all sources are held in memory at once (B17); `--time-limit` does not cover
+downloads (B18). Independent review fix round (2026-12-12): no P1, one P2 (the cache
+docs claimed more than the check) and eleven P3; fixed with tests first: plain
+messages that name an unusable cache entry and the reason, plain messages for
+refused archives, gzip data, patches and a symbolically linked key, and group 0
+refused before anything is read; new tests kill the review's surviving mutants M9
+(no metadata comparison) and M12 (no changed-key check). Local evidence of the
+round: Clippy PASS (18 crates); `spam-unit-run` PASS 3,954; `spam-fuzz` PASS at
+2,000 inputs (seed 0x5a3); `spam-build-run` PASS 779 checks as uid 1000 and 11 as
+root (container); QEMU `run-test-spam-build` PASS 30 checks in 13 s under TCG;
+`make decisions-check` PASS.
 
 **Stage 8 #13 part 1 (D-094, 2026-12-06):** the owners fixed the TLS scope (suites
 TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256, X25519 and P-256, RSA/ECDSA/

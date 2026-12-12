@@ -874,7 +874,8 @@ per file, 256 MiB of results.
 every agent's choice (marked as awaiting the owners) are in D-133. **Unfinished:**
 build dependencies from repositories (a recipe that declares any is refused) and
 `spam install --build NAME` (repository recipes) need repositories (#9, #10) and are
-not implemented.
+not implemented; the minimal seccomp filter the owners asked for (D-112) is added in
+a later part.
 
 **Recipe directory.** `package.toml`, the build script, `sources/` (local source
 archives) and `patches/`; nothing else is read. Checksums live only in `package.toml`
@@ -917,18 +918,24 @@ for any file or directory SPAM reads.
 
 **`spam build DIR --sign-key FILE`** `[--option NAME=VALUE]... [--output DIR]
 [--no-cache] [--time-limit SECONDS] [--install [--profile NAME]] [--json]`, as an
-ordinary user only (root is refused, also as a group). In order:
+ordinary user only (user or group ID 0, also as a supplementary group, is refused
+before anything is read). In order:
 
 1. Everything is read and checked before anything is created: the recipe, the options
    (`--option` sets a declared option; undeclared or repeated names are refused), the
    script, the patches, the signing key's public half and every local source's
    SHA-256. An existing output file is refused here.
-2. Unless `--no-cache`: a cached package for the same inputs is verified with the key
-   and copied to the output (`(reused from the build cache)`); nothing runs.
+2. Unless `--no-cache`: a cached package for the same inputs is checked (see *Build
+   cache* below for what that covers) and copied to the output (`(reused from the
+   build cache)`); nothing runs.
 3. A private build directory `STATE/build/build-RANDOM` (0700) is created; `http://`
-   sources are downloaded into it (at most 4 at once, each at most 320 MiB) and
+   sources are downloaded into it (at most 4 at once, each at most 320 MiB; each
+   attempt may take up to an hour, and `--time-limit` does not count this time) and
    checked. Each source must hold exactly one top-level directory, which is unpacked
    to `area/src/NAME` with every time set to 0; its patches are applied in order.
+   Every source is held in memory at once while this happens (measured: 111 MiB for
+   one 40 MiB source, 257 MiB for four; estimated 5–6 GiB at the limit of 16 sources
+   of 320 MiB each).
 4. The script runs in the build sandbox (D-112) as `/bin/slopsh /recipe/SCRIPT`:
    `/bin` is the base system's, read-only; `/recipe` holds only the script, read-only;
    `/build` (`src/`, `destdir/`, `home/`, `tmp/`) is writable and the working
@@ -959,7 +966,12 @@ ordinary user only (root is refused, also as a group). In order:
 7. The build directory is removed (also after any failure; a killed `spam` leaves it
    behind). The package goes to the cache (unless `--no-cache`) and to
    `OUTPUT/NAME-VERSION-ARCH.slpkg` (default: the working directory), each written as
-   a 0600 temporary file and renamed over a name that must still be free.
+   a 0600 temporary file `.spam-build-RANDOM` and renamed to its name after a check
+   that the name is free. The rename itself cannot refuse an existing name (SPAM has
+   no system call for that yet), so a file that appears between the check and the
+   rename (written by another program of the same user, or in a shared directory
+   without the sticky bit) is replaced. A `spam` killed between writing and renaming
+   leaves the temporary file behind; it is never used, and nothing removes it yet.
 8. `--install` installs the new package into the current (or `--profile`) profile with
    the build's public key, as `spam install FILE --key` would.
 
@@ -975,16 +987,27 @@ derives the public key or signs, and wipes it.
 **Build cache.** `STATE/build-cache/KEY.slpkg`, where KEY is the SHA-256 over
 `package.toml`, the script, every patch in order, the resolved options, the target
 and the signing public key (build dependencies join once they exist). Sources are
-covered by their checksums in `package.toml`; the base system's `/bin` is not part of
-the key. A cache entry that does not verify or is not this recipe's package is an
-error (remove it or use `--no-cache`); `--no-cache` neither reads nor writes the
-cache. Nothing removes cache entries yet (cleanup is #12).
+covered by their checksums in `package.toml`. Not in the key: the base system's
+`/bin` and SPAM's own version (a later SPAM that builds differently reuses entries an
+older one made). On a hit SPAM checks exactly three things: the entry is a
+single-link regular file of at most 128 MiB (not a symbolic link or a directory), its
+signature verifies with this signing key, and its metadata equals this recipe's
+`package.toml` plus `[local-build]` (target and options). The script and the patches
+are not in the metadata, so they are not checked: an entry built from the same
+`package.toml` and options with another script or other patches, if placed under
+this build's KEY, is accepted and used. Placing it there needs write access to the
+user's own private state directory, which the build script does not have. An entry
+that fails a check is an error that names it and says why (remove it, or use
+`--no-cache`); nothing is removed. `--no-cache` neither reads nor writes the cache,
+so it also leaves a bad entry in place. Nothing removes cache entries yet (cleanup
+is #12).
 
 **`spam package DIR --sign-key FILE [--output DIR] [--json]`** signs a prepared tree
 without running anything: `DIR/package.toml` (package metadata, exactly one
 architecture, no `[local-build]`) is used unchanged as the metadata and `DIR/payload/`
-becomes the package, with the `$DESTDIR` rules above. Refused as root and with
-`--root`, `--profile`, `--user` or `--system`.
+becomes the package, with the `$DESTDIR` rules above. Refused as root (user ID 0;
+a group ID 0 is not checked, since nothing runs) and with `--root`, `--profile`,
+`--user` or `--system`.
 
 Tests: `make spam-build-run` (host suite with a stand-in for the sandbox that never
 runs a script), the `recipe` cases of `spam-unit`, three `spam-fuzz` families

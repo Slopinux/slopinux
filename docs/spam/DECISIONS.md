@@ -1646,7 +1646,9 @@ writers: Python's `tarfile` (ustar, GNU, pax; gzip from Python's `gzip`) and
   repositories (61.a) and `spam install --build NAME` (signed repository recipes)
   need repositories (#9, #10) and are not implemented: a recipe that declares build
   dependencies is refused with a message saying so, and the cache key has a fixed,
-  empty build-dependency field where their archive digests will go.
+  empty build-dependency field where their archive digests will go. The minimal
+  seccomp filter the owners asked for in D-112 ("added in a later part") is not
+  implemented either.
 - **Problem:** turn a recipe directory (specification §7) into a signed `.slpkg`
   by running its untrusted build script in the sandbox of D-112 over sources and
   patches handled by D-129, and sign a prepared tree without a script (`spam
@@ -1734,18 +1736,52 @@ PR description.
 - B9 *Cache:* `STATE/build-cache/<key>.slpkg`; the key also covers the signing public
   key (a package is cached per key); the base `/bin` is not in the key (a changed
   base system reuses old packages until `--no-cache`); `--no-cache` neither reads
-  nor writes; an entry that does not verify or is not this recipe's package is an
-  error, not silently rebuilt; nothing removes entries (#12). (Key over the base
-  `/bin` too; rebuild over a damaged entry.) **Recommend adding the base `/bin`'s
-  digest to the key** when repositories pin base packages.
+  nor writes, so it also leaves a bad entry in place; nothing removes entries (#12).
+  (Key over the base `/bin` too; rebuild over a bad entry; let `--no-cache` replace
+  a bad entry.) **Recommend adding the base `/bin`'s digest to the key** when
+  repositories pin base packages.
+  - *What a hit checks, exactly:* the entry is a single-link regular file of at most
+    128 MiB (a symbolic link, a hard link or a directory there is an error); its
+    signature verifies with this build's signing key; and its metadata equals this
+    recipe's `package.toml` plus `[local-build]` (target and options). An entry
+    that fails one of these is an error that names `STATE/build-cache/<key>.slpkg`
+    and the reason, and is not removed (agent's choice: the conservative one; today
+    every normal build of that recipe then fails until the user removes the file).
+  - *What a hit does not check (known limit):* the script and the patch bytes are
+    in the key but not in the metadata. A package built from the same `package.toml`
+    and options with another script or other patches, placed under this build's
+    key, is accepted, copied to the output and installed with `--install`. The
+    independent review showed this by renaming one recipe's entry to another's key;
+    the host suite pins it as a known limit, so a change is deliberate. Placing such
+    a file needs write access to the user's own private state directory (mode 0700),
+    which the build script does not have: it takes another program running as the
+    user, or a cache copied from somewhere else. The earlier wording here ("an entry
+    that is not this recipe's package is an error") claimed more than this.
+  - *SPAM's own version is not in the key (known limit):* the only version marker is
+    the fixed text `spam build cache 1` at the start of the key. A later SPAM that
+    unpacks, patches or runs builds differently reuses entries an older SPAM made;
+    one that changes the `[local-build]` format turns every old entry into an error
+    instead of a rebuild, unless that text is changed with it.
 - B10 *Build directories:* `STATE/build/build-RANDOM`, 0700, removed after every
   run, success or failure (read-only, unreadable and deep trees the script left
   included); a `spam` killed during a build leaves it behind, and `spam check`
-  ignores it. (Remove leftovers at the next build; a `spam clean` in #12.) Keep for
-  now; #12's `clean` should remove them.
+  ignores it. A `spam` killed between writing and renaming the cache entry or the
+  output also leaves a temporary file `.spam-build-<random>` in `STATE/build-cache/`
+  or in the output directory; it is never read or used, and nothing removes it.
+  (Remove leftovers at the next build; a `spam clean` in #12.) Keep for now; #12's
+  `clean` should remove both kinds, and who removes temporary files in the user's
+  output directory is part of the same open choice.
 - B11 *Output files:* created 0600 through a temporary file and a rename; an
-  existing `NAME-VERSION-ARCH.slpkg` is refused before anything runs, never
-  replaced. (0644; `--force`.) Keep.
+  existing `NAME-VERSION-ARCH.slpkg` is refused before anything runs. (0644;
+  `--force`.) Keep. *Limit:* the name is checked to be free again just before the
+  rename, but the rename itself replaces a file that appears in between (another
+  program of the same user, or a shared directory without the sticky bit). This is
+  suspected from the code, not reproduced. A rename that refuses an existing name
+  needs `renameat2` with `RENAME_NOREPLACE`, or `linkat` and `unlinkat`. SPAM's Rust
+  FFI has neither: C sloplibc has only a path-based `link`, and SPAM's store and
+  profile code rename only to names that may be replaced. A new sloplibc system-call
+  wrapper is not added in this part. So "never replaced" holds only when nothing
+  races the build for the same name.
 - B12 *Built locally:* recorded in the package's own metadata as a `[local-build]`
   table (target, options), so the signature covers it; recipes and `spam package`
   input may not contain that table; `spam info` does not show it yet. (A field in
@@ -1755,7 +1791,10 @@ PR description.
   `DIR/payload/` (the tree, with the `$DESTDIR` rules); refused as root and with
   `--root`, `--profile`, `--user` and `--system`; no cache. (Use the recipe
   directory's `$DESTDIR` from an earlier build; allow root, since nothing runs.)
-  Keep.
+  Keep. *Group 0:* `spam package` refuses user ID 0 only; a user whose group or a
+  supplementary group is 0 may run it, since it runs nothing (agent's choice;
+  alternative: refuse group 0 as `spam build` does). `spam build` refuses group 0
+  first, before anything is read (D-112: "group 0 is refused").
 - B14 *`$DESTDIR` rules:* besides D-096: refused are an empty tree, entries not owned
   by the user, hard links, set-user-ID, set-group-ID and sticky bits, devices, FIFOs,
   sockets and unreadable entries. (Drop set-ID bits and copy hard links instead of
@@ -1768,7 +1807,19 @@ PR description.
 - B16 *Flags:* `--time-limit SECONDS` (1–604,800) names the limit; `--profile` with
   `build` requires `--install`. Keep.
 - B17 *Limits:* `package.toml` 64 KiB, script 1 MiB, 16 sources, 64 patches,
-  64 options; downloads at most 4 at once, 320 MiB each. Keep.
+  64 options; downloads at most 4 at once, 320 MiB each. Keep. There is no limit on
+  all sources together: every source is held in memory at once while sources are
+  unpacked. The review measured SPAM's peak memory at 111 MiB for one 40 MiB source
+  and 257 MiB for four; at the limits (16 × 320 MiB) that is an estimated 5–6 GiB of
+  memory, plus up to 5 GiB of downloads on disk. The 64 KiB bound on `package.toml`
+  also bounds parsing time: the TOML parser on `main` grows quadratically for some
+  shapes (about 4 s at 64 KiB under emulation; reported to the owners separately).
+- B18 *Downloads and the time limit:* `--time-limit` covers the script only. Each
+  download attempt may take up to an hour (the HTTP client's default total), four at
+  a time, so a recipe with 16 slow sources can spend about 4 hours before the
+  script's own limit starts; unpacking and patching are not limited in time either.
+  (Count downloads and unpacking against `--time-limit`; a separate total time for
+  downloads.) Keep until the owners answer.
 
 **Security.** Recipes, sources, patches and everything the script writes are hostile
 input. Before the package is signed, SPAM writes nothing but its state directory,
@@ -1777,7 +1828,14 @@ directory (the cache entry and the output are written only after signing, each
 through a temporary file and a rename). The signing key is read by SPAM outside the sandbox and
 is never visible inside it (QEMU checks that the script cannot read it, and both
 suites that no log or output contains it). The script's output is shown escaped.
-Every size is bounded (above, and D-096/D-129).
+Every size SPAM itself reads is bounded (above, and D-096/D-129). What the script
+does is not: its disk use in the build area and the length of its build log have no
+limit (the owners' "no other default limits", D-112), so a script can fill the disk,
+and its whole log is copied to standard error. `http://` sources are fetched by
+SPAM as the user, outside the sandbox: a hostile recipe can make SPAM send requests
+to `127.0.0.1` or other private addresses, directly or through a redirect, and
+learn from success or failure whether such a URL serves bytes with a given SHA-256
+(open question 3 below).
 
 **Testing.** `spam-unit` `recipe` cases (every refusal of `Recipe::parse`, the limits
 at and over each bound, options, metadata, the cache key's inputs); `spam-fuzz`
@@ -1794,4 +1852,64 @@ injected error and a kill at every checkpoint (no partial package or cache entry
 build as uid 1000 with a patch and an option, what the script could not reach
 (recipe, `/bin`, `/`, the key, the network, uid 0), byte-identical rebuilds, the
 cache, `--install`, a set-user-ID output, a time limit, root and a system without
-user namespaces refused, and no build directory left.
+user namespaces refused, and no build directory left. Added after the review: a cache
+entry signed with the right key whose metadata differs (it kills mutant M9, which
+deleted the metadata comparison); damaged, symbolic-link, hard-link and directory
+entries, each with its exact message and code, nothing removed, and `--no-cache`
+building past them; the swapped entry pinned as a known limit; the key file changed
+while the build is held (kills mutant M12); plain messages for refused archives, gzip
+data, patches and a symbolically linked key; and, as root, a user with group 0 or a
+supplementary group 0 refused before anything is read or written.
+
+**Independent review (2026-12-12).** A read-only review by another agent found no
+P1, one P2 and eleven P3 points; the sandbox boundary, the key handling, source
+checking and the copy out of `$DESTDIR` held under every probe. P2: the docs claimed a
+cache hit detects "not this recipe's package", but the script and patches are not
+checked, and the metadata check had no test. Fixed in this part: the docs (B9), a
+test for the metadata check, a test pinning the swapped-entry limit, a test for the
+key changed during the build, messages that name the cache entry and the reason, plain
+messages instead of Rust debug text, and group 0 refused first. Documented: SPAM's
+version not in the key (B9), the check-then-rename window (B11), memory (B17), the
+time limit (B18), temporary files (B10), sizes the script controls (Security), and
+`spam package` with group 0 (B13).
+
+**Open questions for the owners (this part).**
+
+1. *Should a cache hit be checked against every input?* Today a reused package is
+   checked against the recipe's `package.toml` and options, but not against its
+   script or patches (B9). Choices:
+   (a) SPAM writes the cache key into the signed `[local-build]` table of every
+   locally built package, and a hit must carry this build's key. Every input is
+   then checked, and the signature protects it. Cost: one more line in the signed
+   metadata of locally built packages, which installed packages then show too; old
+   cache entries no longer match and are rebuilt (if the key's version text changes
+   with it) or become errors.
+   (b) A separate small file next to each cache entry that lists what it was built
+   from. Nothing signed changes, but the file is not signed, so it protects against
+   accidents, not against someone who can write the cache.
+   (c) Rebuild whenever in doubt: an entry that fails a check is rebuilt and
+   replaced instead of being an error. This changes what happens with a damaged
+   entry, but without (a) or (b) it still cannot see a swapped script or patch.
+   (d) Leave it as it is, documented.
+   **Recommendation: (a)**, since it is the only one that makes the docs' original
+   promise true. It changes the contents of signed metadata, which is why it waits
+   for you. Related: should a damaged entry stay an error (today) or be rebuilt,
+   and should `--no-cache` replace it?
+2. *Should SPAM's version be part of the cache key?* Today a newer SPAM reuses
+   packages an older one built (B9). Choices: a build-format number in the key that
+   is raised whenever building changes; SPAM's full version (every release then
+   rebuilds everything); leave it. **Recommendation: the build-format number.**
+3. *Should `http://` sources to private addresses be refused?* SPAM fetches sources
+   as the user, outside the sandbox, so a hostile recipe can make it contact
+   `127.0.0.1` or machines on the local network, directly or by a redirect.
+   Choices: refuse loopback, link-local and private addresses (also after a
+   redirect); refuse them unless a flag allows it; leave it. Refusing them would
+   stop local mirrors (and the host test suite's local server) unless a flag allows
+   them.
+4. *Should `--time-limit` also cover downloads and unpacking?* Today it covers the
+   script only (B18).
+5. *Should there be a total memory and disk budget per build for sources?* Today
+   only each source is limited (B17).
+6. *Group 0:* `spam build` now refuses it before anything is downloaded (D-112
+   already says group 0 is refused). Should `spam package`, which runs nothing,
+   refuse it too (B13)?
