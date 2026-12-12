@@ -264,6 +264,24 @@ fn rewriting(c: &mut Checks) {
         config::set_text(b"[download]\nidle_timeout_ms = 1\n", 3, 2).is_err(),
         "config set_text: an unknown index is refused",
     );
+    // The result must still be a file spam reads: at most MAX_BYTES.
+    let padded = |size: usize| {
+        let body = "[download]\nidle_timeout_ms = 1\n";
+        format!("{}\n{}", "#".repeat(size - body.len() - 1), body)
+    };
+    let full = padded(config::MAX_BYTES);
+    c.check(full.len() == 65_536 && config::parse(full.as_bytes()).is_ok(), "config set_text: a full file is valid");
+    let same = config::set_text(full.as_bytes(), 1, 2).map(|(_, new)| new.len());
+    c.check(same == Ok(65_536), &format!("config set_text: a result of 65,536 bytes is written, got {:?}", same));
+    let grown = config::set_text(padded(config::MAX_BYTES - 1).as_bytes(), 1, 10).map(|(_, new)| new.len());
+    c.check(grown == Ok(65_536), &format!("config set_text: growing to 65,536 bytes is written, got {:?}", grown));
+    match config::set_text(full.as_bytes(), 1, 10) {
+        Err(why) => c.check(
+            why.contains("larger than 65536 bytes"),
+            &format!("config set_text: a result of 65,537 bytes is refused with the limit, got {:?}", why),
+        ),
+        Ok((_, new)) => c.check(false, &format!("config set_text: a result of {} bytes is refused", new.len())),
+    }
 }
 
 static FAIL_AT: AtomicUsize = AtomicUsize::new(0);

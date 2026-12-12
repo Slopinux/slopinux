@@ -165,6 +165,16 @@ def set_values():
         e = error("config", "set", "download.idle_timeout_ms", "5")
         assert e["code"] == "invalid" and what in e["message"], e
         assert user.read_text() == text
+    # A change that would make the file larger than spam reads (64 KiB) is refused
+    # unchanged; one that keeps it at 65,536 bytes is written.
+    body = "[download]\nidle_timeout_ms = 1\n"
+    full = "#" * (65536 - len(body) - 1) + "\n" + body
+    write(user, full)
+    e = error("config", "set", "download.idle_timeout_ms", "86400000")
+    assert e["code"] == "invalid" and "larger than 65536 bytes" in e["message"] and "by hand" in e["message"], e
+    assert user.read_text() == full
+    assert value("config", "set", "download.idle_timeout_ms", "2")["changed"]
+    assert user.stat().st_size == 65536 and settings(value("config"))[1] == (KEYS[1], 2, "user")
     # The system file: root only (the override path, owned by the caller).
     if ROOT:
         done = value("config", "set", "download.connect_timeout_ms", "700", scope="--system")
@@ -176,7 +186,7 @@ def set_values():
         assert e["code"] == "permission", e
         assert not (etc / "spam").exists()
     matrix.append("set: directories 0700, file 0600" + (", system file 0644 in 0755 (as root)" if ROOT else
-                  ", --system refused for an ordinary user") + ", no change, comments kept, unfaithful and invalid files refused")
+                  ", --system refused for an ordinary user") + ", no change, comments kept, unfaithful and invalid files and results over 64 KiB refused")
 
 
 def usage():
