@@ -5,7 +5,7 @@ Last updated: 2026-12-10. Only verified facts go here (see AGENTS.md §5).
 **Stage 8 #12 part 5 (D-136, 2026-12-12, branch `stage8-12e-doctor`, PR #170, stacked
 on PR #129):** `spam doctor [--fix [--yes]]` and `spam env shell NAME`, from the owners'
 answers 10 and 11 of 2026-12-06 (relayed by the project member who forwards the
-owners' decisions); 22 details they leave open are built in the strictest reading
+owners' decisions); 25 details they leave open are built in the strictest reading
 and listed in D-136 as the agent's choices, awaiting the owners. `doctor` runs
 `spam check`'s own checks once per area and reports every problem: the state root,
 `profiles/`, every profile (pending pointer, directories, database, audit), the
@@ -25,7 +25,17 @@ as uid 0, including the `--fix` matrix (9 checkpoints, error and SIGKILL at each
 `run-test-spam-core` PASS 202 checks in 19 s under TCG (`env shell` with the real
 slopsh). Not run locally (CI runs them): the complete `spam-core` suite, `make
 check`, `make run-tests`, `make analyze`, `repro-check`. State of the two commands:
-INTEGRATION-TESTED locally, CI pending.
+INTEGRATION-TESTED locally, CI pending. **Independent review (2026-12-12):** one
+P2 and eight P3 points fixed, each with a test that failed first (D-136 lists
+them): `doctor --fix --yes` no longer repairs `~/.local/bin` beside a pending
+pointer SPAM does not write, and `env shell` refuses such a profile; doctor's human
+output escapes names; a shell that cannot start is named with its source; a
+read-only doctor hedges on `.tmp-` files; doctor's findings name their entry; two
+problems with the same error text are both reported. The two mutants that survived
+the review now fail the suite. D-136 now has 25 choices and six owner questions.
+After the fixes: Clippy of the six targets PASS; `spam-unit` PASS 5,416 checks; the doctor suite
+PASS 222 commands as uid 1000 and 225 as uid 0 (root on the container's own
+storage); `run-test-spam-core` PASS 202 checks in 24 s under TCG (`env shell` with the real slopsh); `decisions-check` PASS.
 
 **`/run` mode (STATUS audit, 2026-12-10).** slopinit mounted `/run` as tmpfs without
 `mode=`, so it was the tmpfs default 1777 (world-writable); it now passes `mode=0755`.
@@ -2452,8 +2462,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    175, 192) and choose the mechanism for 174.b's user settings of the per-attempt
    limits (unfinished until then); record its PR's CI result.
    Item 12 part 5 (D-136, `spam doctor` and `spam env shell`, `stage8-12e-doctor`,
-   PR #170, stacked on PR #129) is implemented; the owners should answer D-136's 22 agent's
-   choices; record its PR's CI result.
+   PR #170, stacked on PR #129) is implemented with the independent review's fixes;
+   the owners should answer D-136's 25 agent's choices and its six questions; record
+   its PR's CI result.
    Next on this chain: HTTPS on top of it (#13; docs/spam/HANDOFF.md says where TLS plugs
    in). Start with
    [docs/spam/HANDOFF.md](spam/HANDOFF.md); docs/spam/README.md/D-089, D-090 and D-093 describe the

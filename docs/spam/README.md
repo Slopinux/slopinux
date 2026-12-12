@@ -1717,7 +1717,9 @@ runs `spam check`'s own checks once per area: the state root; every entry of
 interrupted operation), its directory and `generations/`, its active database and
 the complete audit (records, store objects, `tree/`, `aliases/`); for the default
 profile of the default user state `~/.local/bin` and `links.json` (only when that
-profile is clean, as for `check`); every configured repository's availability
+profile is clean, as for `check`: it passes the audit and its `current.next` is
+absent or a pointer SPAM writes; otherwise a note says `~/.local/bin` was not
+checked); every configured repository's availability
 from its stored state (a failed last update or expired metadata, a damaged state:
 the reasons `repo list` shows); and the `repositories/` and `cache/` directories
 (states, retained states, owners and modes, cached archives against their names,
@@ -1730,7 +1732,9 @@ makes, under the scope lock: it removes a checked pending pointer, brings
 `.tmp-` files in `repositories/` and `cache/` when the rest of that directory
 passes. Anything that is not exactly what SPAM writes (another link text, owner
 or type, a symbolic link out of the state) is reported and left alone. Without
-`--yes`, `--fix` prints the report and fails `confirm` without changing anything.
+`--yes`, `--fix` prints the report and changes nothing; it fails `confirm` when
+something is repairable, and otherwise ends as doctor without `--fix` does
+(`problems` or PASS).
 Other problems are reported with a remedy (`spam repo update NAME`, remove and add
 a damaged repository, restore or move an unmanaged entry by hand).
 
@@ -1741,10 +1745,16 @@ would give, `interrupted`, `links`, or a repository's reason code; `message`;
 `repairable`, `notes`, `profiles` (`name`, `packages`), `repositories`,
 `read_only`, `scope`, `state`. The human output has one `problem:` or `fixed:`
 line per problem with an indented repair or remedy, `note:` lines and `doctor:
-PASS` or the count. Exit status 0 when no problem remains; otherwise the report is
+PASS` or the count; every name and message in it is one escaped line (a line break
+in a state name prints as `\u{a}`), and a finding names the entry it is about. The
+output has one line per damaged entry and is not bounded: with 2,000 entries in
+`profiles/` and 2,000 `.tmp-` files the independent review measured 65 s under
+emulation and 906 KB of output. Exit status 0 when no problem remains; otherwise the report is
 printed and the command fails with code `problems` (exit 1). An ordinary user may
-run `doctor --system` (read-only, without the lock, `read_only: true`); `--fix`
-there is `permission`. The owner's doctor holds the scope lock (`busy` while
+run `doctor --system` (read-only, without the lock, `read_only: true`); a pending
+pointer or `.tmp-` file it sees may be root's running operation, which the message
+says, with the remedy `spam doctor --fix --yes` as root; `--fix` there is
+`permission`. The owner's doctor holds the scope lock (`busy` while
 another `spam` runs). Checkpoints of `--fix --yes`: `locked`, then per profile
 `pointer-removed`, `links-intent`, `links-removed`, `links-added`,
 `links-recorded` as they apply, and `leftover-removed` per file; after an error
@@ -1753,9 +1763,13 @@ or a kill at any of them the next `doctor --fix --yes` finishes the repairs.
 **`spam env shell NAME [--dry-run]`** starts the user's shell with the named
 profile's programs first in PATH; nothing else is isolated (owners' answer 10).
 NAME is a named profile (`default` is refused: its programs are already on PATH)
-with installed packages; it must pass `check`'s audit. The shell is `$SHELL` (an
-absolute path; anything else is refused) or `/bin/slopsh`; its argv is just its
-path. Its environment is the caller's with `PATH=STATE/profiles/NAME/current/tree/bin:`
+with installed packages, and it must not be damaged: it must pass `check`'s audit
+and its `current.next` must be absent or a pointer SPAM writes (a valid pending
+pointer of an interrupted operation does not stop it; the rest of the state is not
+looked at). The shell is `$SHELL` (an absolute path; anything else is refused) or
+`/bin/slopsh`; its argv is just its path. When it cannot be started, the error
+names it and whether it came from `SHELL` or is the default; `--dry-run` checks
+only the text of `SHELL`. Its environment is the caller's with `PATH=STATE/profiles/NAME/current/tree/bin:`
 followed by the caller's PATH (only the profile's directory when PATH is unset or
 empty) and `SPAM_ENV=NAME`; it inherits the working directory and descriptors.
 The entry goes through `current`, so an install into the profile from inside the

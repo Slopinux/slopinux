@@ -2426,8 +2426,9 @@ decision file; the rules and the index of all decisions are in
      `~/.local/bin`, an unusable `~/.local/bin` and `.create-` leftovers are notes
      (`check` passes with them); (b) problems.
   6. *A scope the caller may not write:* (a) as built: an ordinary user may run
-     `doctor --system` read-only and without the lock (a pending pointer there may
-     be root's running operation, and the message says so); `--fix` is refused
+     `doctor --system` read-only and without the lock (a pending pointer or a
+     `.tmp-` file there may belong to root's running operation: the message says
+     so and the remedy is `spam doctor --fix --yes` as root); `--fix` is refused
      `permission` before anything; (b) refuse `doctor --system` for ordinary users.
   7. *Network:* (a) as built: never; a repository is judged by its stored state and
      `spam repo update NAME` is the remedy; (b) an option that refreshes first.
@@ -2437,9 +2438,12 @@ decision file; the rules and the index of all decisions are in
      the run to one profile.
   10. *Repairs next to other problems:* (a) as built: a directory's `.tmp-` files
       are removed only when the rest of it passes, links only in a clean default
-      profile (as `check`); a pending pointer is removed even in a damaged profile
-      (as every writer does before looking at the profile); (b) every repair
-      regardless; (c) no repair in a profile with any other problem.
+      profile (as `check`): one that passes the audit and whose `current.next` is
+      absent or a pointer SPAM writes (a pointer with another text, owner or type
+      leaves `~/.local/bin` unchecked, with the note "~/.local/bin was not
+      checked"); a pending pointer is removed even in a damaged profile (as every
+      writer does before looking at the profile); (b) every repair regardless; (c)
+      no repair in a profile with any other problem.
   11. *Repository availability:* (a) as built: a repository whose last update failed
       or whose metadata expired is a problem (exit 1) with the remedy `spam repo
       update NAME`; (b) a note.
@@ -2448,7 +2452,12 @@ decision file; the rules and the index of all decisions are in
   13. *Which shell:* (a) as built: `$SHELL` when set, an absolute path without
       control characters (anything else is refused, `invalid`), else
       `/bin/slopsh`; (b) the account's shell from the account database; (c)
-      always `/bin/slopsh`.
+      always `/bin/slopsh`. When the shell cannot be started the error names it
+      and where it came from (`SHELL`, or the default as `SHELL` is unset or
+      empty). *`--dry-run` and the shell:* (a) as built: the dry run checks only
+      the text of `SHELL`, not that the program exists or is executable; (b) the
+      dry run also checks that it exists and is executable (a race with the real
+      start remains either way).
   14. *The PATH entry:* (a) as built: `STATE/profiles/NAME/current/tree/bin`,
       through `current` like the `~/.local/bin` links (an install into the profile
       from inside the shell is visible at once), in front of the caller's PATH, or
@@ -2457,6 +2466,10 @@ decision file; the rules and the index of all decisions are in
       profile's aliases.
   15. *Marking the environment:* (a) as built: `SPAM_ENV=NAME` only; (b) more
       variables (scope, state) or a prompt change.
+      *`spam` inside the shell:* (a) as built: `SPAM_ENV` is only a marker, so
+      `spam install X` or `spam list` inside `spam env shell work` still act on the
+      default profile (or the one `--profile` names); (b) `spam` commands without
+      `--profile` act on `SPAM_ENV`'s profile.
   16. *NAME:* (a) as built: a valid profile name (usage error otherwise); a missing
       profile and one with no packages yet are `not-found`; `default` is refused
       (`invalid`: its programs are already on PATH); (b) `default` allowed; (c) an
@@ -2469,14 +2482,70 @@ decision file; the rules and the index of all decisions are in
       `--dry-run` shows the shell, its argv, the PATH entry and the two changed
       variables (JSON only with `--dry-run`, since the shell's own output follows);
       (b) the complete environment in the dry run; (c) no line before the shell.
-  20. *Safety:* (a) as built: the profile must pass `check`'s audit, and a state
-      path containing `:` or a control character is refused (PATH would read it
-      differently); (b) start a damaged profile with a warning.
+  20. *Safety:* (a) as built: a damaged profile is refused, and a state path
+      containing `:` or a control character is refused (PATH would read it
+      differently). "Damaged" covers exactly two things: the profile fails
+      `check`'s audit (its records, store objects, `tree/` or `aliases/`), or its
+      `current.next` is not a pointer SPAM writes (another text, another owner,
+      not a symbolic link; the error `invalid` or `io`). A valid pending pointer of
+      an interrupted operation is not damage (the active generation is unchanged)
+      and the shell starts. Not looked at: the rest of the state (other profiles,
+      `~/.local/bin`, repositories, cache), which `check` would also refuse;
+      (b) refuse a profile `check` refuses for any reason; (c) start a damaged
+      profile with a warning.
   21. *Other `env` subcommands* (§4.3 `create`, `install`, `remove`): (a) as built:
       not added; `spam env` without `shell` names `spam profile create` and
       `--profile`; (b) add them as aliases.
   22. *System scope:* (a) as built: an ordinary user may enter a profile of the
       system scope (read-only, like a query); (b) refused.
+  23. *In-flight entries in a read-only doctor:* (a) as built: a pending pointer or
+      `.tmp-` file an ordinary user sees in the system scope is a problem (exit 1),
+      hedged ("or of root's running operation") with root's remedy; (b) a note
+      (exit 0), as it may be a write in progress.
+  24. *An error in a repair pass:* (a) as built: when a repair fails (a removal, a
+      link change), doctor stops with that error and prints no report (what was
+      repaired before stays repaired; the next run reports the rest); (b) record
+      the error as a finding and print the report.
+  25. *Output size:* (a) as built: one finding or note per entry, unbounded and
+      proportional to the damage (the review measured 65 s under emulation and
+      906 KB of output for 2,000 entries in `profiles/` and 2,000 `.tmp-` files);
+      (b) bound the output or summarise per area beyond a limit.
+- **Questions for the owners** (raised by the independent review of the first
+  version; nothing built for them):
+  1. Inside `spam env shell work`, should `spam` commands act on `work`? (choice 15)
+  2. Should `env shell` refuse a profile `check` refuses for any reason, or only a
+     damaged one as defined in choice 20?
+  3. Root and `env shell`: as root without flags the system scope is used and
+     root's shell gets `/var/lib/spam/profiles/NAME/current/tree/bin` first in
+     PATH (only root can write there); with `--user`, root's state under HOME,
+     whose ancestors must be root's and not group- or world-writable; an ordinary
+     user may enter a system-scope profile, which root can change underneath
+     through `current`. Is this acceptable? (choice 22)
+  4. In a read-only `doctor --system`, are in-flight `.tmp-` files and pointers
+     problems or notes? (choice 23)
+  5. Should `$SHELL` be checked further (exists, executable, listed as a login
+     shell), or is the account's shell preferred? (choice 13)
+  6. Should doctor's output be bounded or summarised for very large states?
+     (choice 25)
+- **Independent review (2026-12-12):** one P2 and eight P3 points, all addressed
+  with a test that failed first: a pending pointer SPAM does not write now leaves
+  `~/.local/bin` alone (it was repaired) and makes `env shell` refuse the profile;
+  doctor's human output escapes every interpolated text, so a line break in a name
+  cannot forge a line; a shell that cannot start is named with its source; a
+  read-only doctor hedges on `.tmp-` files; doctor's own findings name the entry
+  when the error does not (the text of the error itself, from shared helpers, is
+  unchanged: for example `a system call failed (errno 22)` for a `current.next`
+  that is a directory); two problems whose errors read the same are both reported
+  (only a damaged repository state already reported is skipped, by exact match).
+  New tests: a foreign-owned pointer as root, and the shell's open descriptors
+  (none in the state, not the lock); the two mutants that survived the review (no
+  owner check on the pointer, the lock leaked into the shell) now fail the suite.
+- **Points on the base branch, not changed here:** `spam check`'s error line can be
+  split by a line break in a state name, as doctor's could. `Store::audit`'s message
+  "missing or unmanaged active paths in {prefix}" has an empty prefix for *any*
+  mismatch between the expected and actual names at the root of the active
+  `tree/`, a missing entry included, not only an unmanaged one; it names neither
+  the profile nor the entry (doctor's finding adds the profile path).
 - **Stopped on:** nothing needed a new stored record or a repair that could destroy
   state; the deletion of retained data (choice 2 b) is the closest such point and is
   not built.

@@ -1595,6 +1595,21 @@ never end up in a runtime image, and the ELF audit enforces that.
   uid 1000 with the real slopsh reading a script: the profile's program is found
   through PATH, `SPAM_ENV` and PATH are as documented, the shell's exit status is
   spam's, and a nested call is refused (202 checks, 19 s under TCG).
+  After the independent review the doctor suite also covers: a default profile whose
+  `current.next` is not SPAM's (a link with another text, a directory, a file) next
+  to a missing link, where `--fix --yes` leaves `~/.local/bin` as it is; as root, a
+  pointer `lchown`ed to another uid, reported `foreign pending pointer` and kept
+  (printed SKIP when not root); state names with a line break that try to forge
+  `doctor: PASS`, `fixed:` and `note:` lines; as root, an ordinary user's read-only
+  `doctor --system` hedging on a `.tmp-` file with root's remedy (needs the
+  container's own storage: a macOS bind mount shows every file as owned by the
+  caller; SKIP when uid 1000 cannot reach the scratch directory); two problems
+  whose errors read the same (a symlinked profile, a symlinked `cache/`), both
+  reported, each naming its path; and in `env shell`, the three hostile
+  `current.next` forms refused (dry run too) while a valid pending pointer starts
+  the shell, the shell's open descriptors (none in the state, not the lock) and a
+  shell that cannot start (`SHELL` missing or not executable, the default
+  `/bin/slopsh` absent) named with its source.
 
 ## Continuous integration
 
