@@ -145,7 +145,7 @@ int sh_complete_hook(struct sh_state *shell, char **words,
     int pipefd[2];
     if (sh_pipe(pipefd) < 0)
         return 0;
-    struct sh_launch launch = {0, 0, 0, 0};    /* not a job */
+    struct sh_launch launch = {0, 0, 0, 0, 1}; /* not a job; failures are silent */
     pid_t pid = sh_fork(shell, &launch);
     if (pid < 0) {
         (void)close(pipefd[0]);

@@ -365,6 +365,7 @@ struct sh_launch {
     int foreground;                    /* give it the terminal (job control only) */
     int background;                    /* an asynchronous list */
     int job;                           /* part of a job (not a command substitution) */
+    int quiet;                         /* no message on failure (the completion hook) */
 };
 void sh_jobs_init(struct sh_state *shell);
 /* `set -m`/`set +m`: -1 (reported) if job control cannot be turned on. */
