@@ -214,6 +214,114 @@ def option_cases(binary, tag):
                   "%s: options %s writes the object" % (tag, " ".join(args)))
 
 
+def output_cases(binary, tag):
+    """The output file (README §11): -o naming the input (by name, hard link or symbolic
+    link) is refused before anything is written; nothing is written, truncated or removed
+    on an error found before writing starts, so a stale object stays; only a regular file
+    is written; a new file has mode 0666 less the umask, an existing one keeps its mode;
+    on a failed write slopas removes the file only if it created it in this run."""
+    import resource
+    import signal
+    import stat as st
+
+    d = os.path.join(SCRATCH, "output-%s" % tag)
+    if os.path.isdir(d):
+        for f in os.listdir(d):
+            os.unlink(os.path.join(d, f))
+    else:
+        os.makedirs(d)
+    src = os.path.join(d, "in.s")
+    body = "\tnop\n"
+    with open(src, "w") as f:
+        f.write(body)
+    hard = os.path.join(d, "hard.s")
+    soft = os.path.join(d, "soft.s")
+    os.link(src, hard)
+    os.symlink("in.s", soft)
+
+    def go(args, **kw):
+        with open(src, "w") as f:  # in place: the hard link keeps naming it
+            f.write(body)
+        try:
+            p = subprocess.run([binary] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               timeout=20, **kw)
+        except subprocess.TimeoutExpired:
+            return -1, "(no exit within 20 s)"
+        return p.returncode, p.stderr.decode("utf-8", "replace")
+
+    def content(path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    for out in (src, hard, soft):
+        rc, err = go(["-o", out, src])
+        check(rc == 1 and err == "slopas: cannot write %s: it is the input %s\n" % (out, src)
+              and content(src) == body.encode() and os.path.islink(soft),
+              "%s: -o %s naming the input is refused" % (tag, os.path.basename(out)),
+              "status %d, stderr %r" % (rc, err))
+    rc, err = go(["-o", src, soft])
+    check(rc == 1 and err == "slopas: cannot write %s: it is the input %s\n" % (src, soft) and
+          content(src) == body.encode(), "%s: input through a symbolic link to -o" % tag,
+          "status %d, stderr %r" % (rc, err))
+
+    bad = os.path.join(d, "bad.s")
+    with open(bad, "w") as f:
+        f.write("\tnop\n\tbogus\n")
+    stale = os.path.join(d, "stale.o")
+    with open(stale, "w") as f:
+        f.write("stale")
+    rc, err = go(["-o", stale, bad])
+    check(rc == 1 and content(stale) == b"stale", "%s: a failed run leaves a stale object" % tag,
+          "status %d, stderr %r" % (rc, err))
+
+    fifo = os.path.join(d, "fifo")
+    os.mkfifo(fifo)
+    rc, err = go(["-o", fifo, src])
+    check(rc == 1 and err == "slopas: cannot write %s: not a regular file\n" % fifo and
+          st.S_ISFIFO(os.lstat(fifo).st_mode), "%s: -o a FIFO is refused and kept" % tag,
+          "status %d, stderr %r" % (rc, err))
+    sub = os.path.join(d, "dir")
+    os.mkdir(sub)
+    rc, err = go(["-o", sub, src])
+    check(rc == 1 and err == "slopas: cannot write %s: Is a directory\n" % sub and
+          os.path.isdir(sub), "%s: -o a directory is refused and kept" % tag,
+          "status %d, stderr %r" % (rc, err))
+    os.rmdir(sub)
+
+    for mask, mode in ((0o022, 0o644), (0o000, 0o666), (0o077, 0o600)):
+        new = os.path.join(d, "mode.o")
+        if os.path.exists(new):
+            os.unlink(new)
+        rc, err = go(["-o", new, src], preexec_fn=lambda m=mask: os.umask(m))
+        got = st.S_IMODE(os.stat(new).st_mode) if os.path.exists(new) else -1
+        check(rc == 0 and got == mode,
+              "%s: a new object has mode %o under umask %03o" % (tag, mode, mask),
+              "status %d, stderr %r, mode %o" % (rc, err, got))
+    with open(new, "w") as f:
+        f.write("old")
+    os.chmod(new, 0o640)
+    rc, err = go(["-o", new, src])
+    check(rc == 0 and st.S_IMODE(os.stat(new).st_mode) == 0o640 and text_of(new) == b"\x90",
+          "%s: an existing object keeps its mode" % tag, "status %d, stderr %r" % (rc, err))
+
+    def small_files():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (64, 64))
+
+    os.unlink(new)
+    rc, err = go(["-o", new, src], preexec_fn=small_files)
+    check(rc == 1 and err == "slopas: cannot write %s: File too large\n" % new and
+          not os.path.exists(new), "%s: a file created in the run is removed when writing "
+          "fails" % tag, "status %d, stderr %r" % (rc, err))
+    with open(new, "w") as f:
+        f.write("old")
+    rc, err = go(["-o", new, src], preexec_fn=small_files)
+    check(rc == 1 and err == "slopas: cannot write %s: File too large (the partly written "
+          "file is left)\n" % new and os.path.exists(new),
+          "%s: an existing file is not removed when writing fails" % tag,
+          "status %d, stderr %r" % (rc, err))
+
+
 def main():
     os.makedirs(SCRATCH, exist_ok=True)
     for binary in BINARIES:
@@ -223,6 +331,7 @@ def main():
         err_cases(binary, tag)
         generated_cases(binary, tag)
         option_cases(binary, tag)
+        output_cases(binary, tag)
     print("slopas-test: %d checks, %d failures" % (checks, len(failures)))
     if failures:
         print("slopas-test: FAIL")
