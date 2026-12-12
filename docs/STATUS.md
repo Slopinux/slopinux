@@ -1698,7 +1698,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| Claude Opus 5.5 | 2026-12-12 | Stage 8 #12 part 6: `spam completion` with a Slopsh completion hook, and metapackages (D-137), branch `stage8-12f-completion` |
+| — | — | no active claim (Stage 8 #12 part 6, completion and metapackages, PR #173 opened 2026-12-12; CI pending) |
 
 ## Components
 
