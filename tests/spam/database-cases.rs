@@ -1,6 +1,6 @@
 //! Generation database and checked filesystem unit tests, confined by the runner.
 use super::{package_fixture, Checks};
-use alloc::string::ToString;
+use alloc::{format, string::{String, ToString}};
 use spam::{
     database::{self, Database, Reason, Record, Selection},
     fs,
@@ -55,10 +55,72 @@ pub(super) fn run(c: &mut Checks) {
         "database: deterministic encoding",
     );
     // D-090: formats 1 and 2 were development formats; they and any unknown
-    // format give one defined error, checked before the object shape.
+    // format give one defined error, checked before the object shape. D-114:
+    // format 4 (records with their source repository) is written, 3 still read.
     const OLD: &str =
-        "unsupported database format: only format 3 is read; older development formats are not converted";
-    for format in [0u64, 1, 2, 4, u64::MAX] {
+        "unsupported database format: only formats 3 and 4 are read; older development formats are not converted";
+    c.check(
+        json::parse(&encoded).ok().and_then(|v| v.get("format").and_then(Json::as_u64)) == Some(4),
+        "database: format 4 is written",
+    );
+    let mut sourced = db.clone();
+    sourced.packages[0].repository = Some("main".to_string());
+    c.check(
+        Database::parse(&sourced.encode().unwrap()).ok() == Some(sourced.clone()),
+        "database: a record's source repository round trips (format 4)",
+    );
+    // A format 3 database (records without `repository`) is read; its records
+    // have no source repository, and it is written back as format 4.
+    let mut v3 = json::parse(&encoded).unwrap();
+    if let Json::Object(ref mut root) = v3 {
+        root.insert("format".to_string(), Json::from_u64(3));
+        if let Some(Json::Array(list)) = root.get_mut("packages") {
+            for p in list.iter_mut() {
+                if let Json::Object(fields) = p {
+                    fields.remove("repository");
+                }
+            }
+        }
+    }
+    let v3 = json::to_string(&v3).into_bytes();
+    c.check(
+        Database::parse(&v3).ok() == Some(db.clone()),
+        "database: format 3 is read, records without a source repository",
+    );
+    for (what, field) in [
+        ("a format 4 record without repository", None),
+        ("an invalid repository name", Some(Json::String("../x".to_string()))),
+        ("a non-string repository", Some(Json::from_u64(1))),
+        ("an empty repository name", Some(Json::String(String::new()))),
+    ] {
+        let mut value = json::parse(&encoded).unwrap();
+        if let Json::Object(ref mut root) = value {
+            if let Some(Json::Array(list)) = root.get_mut("packages") {
+                if let Some(Json::Object(fields)) = list.first_mut() {
+                    match field.clone() {
+                        Some(f) => {
+                            fields.insert("repository".to_string(), f);
+                        }
+                        None => {
+                            fields.remove("repository");
+                        }
+                    }
+                }
+            }
+        }
+        c.check(
+            Database::parse(json::to_string(&value).as_bytes()).is_err(),
+            &format!("database: {} is refused", what),
+        );
+    }
+    c.check(
+        edited(&sourced, |root| {
+            root.insert("format".to_string(), Json::from_u64(3));
+        })
+        .is_err(),
+        "database: a format 3 record with a repository field is refused",
+    );
+    for format in [0u64, 1, 2, 5, u64::MAX] {
         c.check(
             message(edited(&db, |root| {
                 root.insert("format".to_string(), Json::from_u64(format));

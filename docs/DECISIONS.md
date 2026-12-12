@@ -112,6 +112,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-088 | Run CI from a checkout under the test user's trusted home | project (this file) |
 | D-089 | Resolve signed local candidates as one profile transaction | [spam](spam/DECISIONS.md) |
 | D-090 | Several installed versions, automatic aliases, use and pin | [spam](spam/DECISIONS.md) |
+| D-091 | Signed repository metadata: TUF roles, embedded signatures, caller-supplied trust | [spam](spam/DECISIONS.md) |
 | D-092 | SPAM's HTTP/1.1 client: redirects, mirrors and parallel downloads in one process | [spam](spam/DECISIONS.md) |
 | D-093 | SPAM scopes, named profiles and executable integration | [spam](spam/DECISIONS.md) |
 | D-094 | HTTPS: TLS 1.3 scope, and its primitives in C slopcrypto | [slopcrypto](slopcrypto/DECISIONS.md) |
@@ -123,6 +124,9 @@ one and mark the old one `Superseded by D-NNN`.
 | D-101 | Slopsh prompt configuration: data, not a startup script | [slopsh](slopsh/DECISIONS.md) |
 | D-110 | Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification | [slopcrypto](slopcrypto/DECISIONS.md) |
 | D-112 | SPAM's isolated build sandbox (Stage 8 #11 part 1) | [spam](spam/DECISIONS.md) |
+| D-114 | SPAM repository commands and install by name from signed local repositories | [spam](spam/DECISIONS.md) |
+| D-116 | Repository publishing: `spam repo create|publish|sign|rotate-key` and `spam key generate` | [spam](spam/DECISIONS.md) |
+| D-118 | HTTP repositories in the `spam` commands: transport, mirrors, progress | [spam](spam/DECISIONS.md) |
 | D-122 | Decisions split into project-wide and per-component files | project (this file) |
 | D-123 | VGA text console uses the kernel's virtual terminal, not 0xB8000 | project (this file) |
 | D-124 | `tty` unit key selects a terminal for `console = interactive` | [slopinit](slopinit/DECISIONS.md) |

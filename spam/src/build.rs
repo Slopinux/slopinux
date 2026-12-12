@@ -454,6 +454,7 @@ fn fetch(inputs: &Inputs, work: &Fd) -> Result<BTreeMap<usize, Vec<u8>>> {
             sink: sink.0,
             content: Content::Bounded { max_size: tar::MAX_ARCHIVE as u64 },
             resume: false,
+            limit_ms: None,
         })
         .collect();
     let options = download::Options {
@@ -462,6 +463,7 @@ fn fetch(inputs: &Inputs, work: &Fd) -> Result<BTreeMap<usize, Vec<u8>>> {
         hosts: None,
         resolv: None,
         dns_port: 0,
+        stop_after_failure: false,
     };
     let results = download::run(&jobs, &options, &mut |_| {}).map_err(|e| fail(format!("downloading sources failed: {}", e)))?;
     for ((i, url, sha), result) in wanted.iter().zip(results) {

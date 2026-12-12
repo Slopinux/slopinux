@@ -598,14 +598,15 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (twenty-seven: `run-test`,
+- `make run-tests` — runs every QEMU suite (thirty: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
-  `run-test-spam-sandbox`, `run-test-spam-build` and the three UBSan images); it
-  fails if any suite fails.
+  `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
+  `run-test-spam-http`, `run-test-spam-publish` and the three UBSan images); it fails
+  if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)
@@ -859,6 +860,20 @@ never end up in a runtime image, and the ELF audit enforces that.
     15.82 s on x86_64 (E 7.29 s on the Mac) → 4 x 15.82 = 63.3 → 65, within 70 s. The
     whole run: I 158.6 s → 660 (4 x 158.6 = 634.3, rounded up to 30 s), equal to the
     deadline. Both hold.
+  - 60 s `run-test-spam-repo` (Stage 8 #9 part 2, D-114, one boot): the Mac under TCG
+    in the dev container with other agents' VMs running, 10 s and 11 s (2026-12-07)
+    → 4 x 11 = 44 → 60, the minimum. No x86_64 TCG run yet; a slower one raises it by
+    the rule. (Observed in the same session: `run-test-spam-unit`, whose 180 s comes
+    from `SPAM_UNIT_TIMEOUT`, took 141 s under TCG on the busy Mac; the cases this
+    item adds take under a second of that, see STATUS.md.)
+  - 120 s `run-test-spam-publish` (Stage 8 #9 part 3, D-116, one boot): the Mac under
+    TCG in the dev container, 14, 15 and 23 s (2026-12-07, the last with other agents'
+    VMs running) → 4 x 23 = 92 → 120. No x86_64 TCG run yet; a slower one raises it
+    by the rule.
+  - 60 s `run-test-spam-http` (Stage 8 #10 part 2, D-118, one boot; the repository is
+    made and served by the host before the boot, outside the deadline): the Mac under
+    TCG in the dev container, 11 s (2026-12-07) → 4 x 11 = 44 → 60, the minimum. No
+    x86_64 TCG run yet; a slower one raises it by the rule.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
@@ -1083,7 +1098,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   SYNs to a full accept queue not dropped) prints a SKIP line with the reason. It
   also passes as root (CI's `make check (root)`). A hang of the test program ends
   as a failure line after 60 s. The `spam-unit` and `spam-fuzz` runners allow
-  180 s and 300 s; the scripts give the emulated timings these are derived from.
+  300 s and 2,400 s (with PR #109's repository cases and families); the scripts
+  give the emulated timings these are derived from.
   After the maintainer's review of PR #111: `spam-unit` checks `Content-Range`
   values at the 64-bit edges (`bytes N-18446744073709551615/*` refused, ...614
   accepted); the HTTP response fuzz family puts edge values (0, 1, 2^63-1, 2^63,
@@ -1404,6 +1420,471 @@ never end up in a runtime image, and the ELF audit enforces that.
   file in `$DESTDIR`, a script past `--time-limit 2` (stopped before its 30 s sleep),
   `spam build` as root and a system with `max_user_namespaces` 0; no build directory
   is left. 30 checks, 14 s under TCG on the Mac (2026-12-12); deadline 60 s.
+
+- Stage 8 #9 part 1 (repository metadata library, D-091) adds to `spam-unit` named
+  cases for every role document, envelopes and thresholds, each criterion 9 result,
+  hash bootstrap, persisted partial progress followed by a replay (also after a
+  reload), equal-version timestamps, fast-forward recovery on key removal only, root
+  walks (expired intermediates, the 1,024-root bound), selection and the local
+  transport (FIFO, hard link, symlink, bounds). `spam-fuzz` gains four 12,000-input
+  repository families: role documents, serialised trusted states (including partial
+  progress), a multi-update workflow oracle (generated root chains with key
+  additions/removals and thresholds above 1, duplicate/corrupt/unknown signers,
+  three releases with equal and lower versions, a failure injected after any step,
+  replays and reloads, update times at every expiry and `issued` boundary; the oracle
+  follows TUF's numbered client steps and must match the result and the exact
+  persisted state after every call), a selection oracle of the owner's rules
+  (which also asserts that no selection holds two entries of one version), a
+  targets-architecture family (several entries per version, `any`, overlapping and
+  disjoint sets, build-metadata twins, skipped entries; the reader must accept
+  exactly what a pairwise reading of the rule allows);
+  plus single-bit mutation of every byte of every signed role file, and of snapshot
+  and targets again with the listings above re-signed.
+
+  Runner limits (hang guards, derived from measurements on the documented local
+  setup, arm64 Mac, test VM under QEMU TCG with other agents' VMs sharing Docker's
+  CPUs, same VM job, 2026-12-06): `spam-fuzz 0x5a3 12000` took 992 s with these
+  families and 538 s for the families before the review fixes (the new oracle signs
+  and verifies far more per input; run directly under Rosetta it is the other way
+  round, 95-106 s against 198 s, because the old families' cache dominated there),
+  so `spam-fuzz-test.sh` allows 2,400 s
+  (`SPAM_FUZZ_TIMEOUT` overrides); `spam-unit` took 98 s (71 s before, already above
+  the former 60 s), so `spam-unit-test.sh` allows 300 s (`SPAM_UNIT_HOST_TIMEOUT`
+  overrides). The repository fuzz families now keep no cache across scenarios:
+  sloplibc's first-fit allocator slows down as long-lived blocks accumulate, and a
+  cache over all scenarios made the run superlinear (2,000 inputs: 1,114 s before,
+  19 s after, same results).
+  Child references (PR #109 review, TUF 5.4.3.2/5.5.5) have named cases for an
+  update interrupted after accepting a timestamp or a snapshot (child missing,
+  unreadable, failing its hash, failing its signature threshold), the state saved
+  and reloaded, then a replay naming the older snapshot or targets (refused); a
+  newer reference (accepted); the same reference again (accepted, child fetched
+  again); the same version naming another file (refused); an expired retained
+  parent (still refuses); a root adding a timestamp key (still refuses) or removing
+  it (recovery reset, accepted). The multi-update fuzz oracle models the rule from
+  the specification over the scenario parameters, releases reuse files of any
+  earlier release, and an interruption is injected after the timestamp or snapshot
+  step in one update of three; that oracle failed the unfixed library at scenario
+  1,314.
+  The architecture rule (PR #109 re-review) has named cases for both orders of
+  `any` against a concrete architecture, `any` twice, the first and third of three
+  entries overlapping, `any` with others inside one entry, an architecture twice in
+  one entry, build-metadata twins, disjoint variants that stay accepted, a skipped
+  recipe twin, the writer and `repo_sign::sign` refusing, 256-entry documents and
+  the check itself over 16,384 entries within 1,000 ms (18 ms under Rosetta; a
+  correct but pairwise check took 9,055 ms). A whole 16,384-entry document is not
+  parsed in the unit suite: sloplibc's allocator walks every heap block on each
+  allocation, so building and parsing a targets document is quadratic in its
+  entries (1,024 entries parse in 8.5 s and 2,048 in 38 s under Rosetta), whatever
+  the overlap check does (STATUS.md, *Known issues*).
+
+- Stage 8 #9 part 2 (repository commands, D-114) adds to `spam-unit`
+  `repo-config-cases`: the repository list format (valid, every field malformed,
+  duplicates, 16/17 repositories, the 64 KiB bound, truncation, trailing data), every
+  result code reading back to its error and malformed codes refused, repository URLs
+  (http/https refused as not available yet, relative, dotted, control characters,
+  the 4,095-byte bound), root digests, discovery over several repositories (first
+  wins, architecture, `any`, installed packages satisfying a requirement, an
+  unavailable repository that listed the name or whose names are unknown, one that
+  did not list it, recipe-only names, optional dependencies, capabilities never
+  looked up, invalid requirements, the 512-candidate bound) and the on-disk list,
+  state and cache files (an injected failure before the commit, `.tmp-` removal by
+  `check`, damaged or foreign-mode files, symlinks, a tampered or longer cached
+  archive refused and left in place). `spam-fuzz` gains three 12,000-input families:
+  repository lists (generated, mutated, truncated and edited; an accepted list must
+  keep every invariant and re-encode to the same list), result codes (an accepted
+  code must be canonical) and repository command lines (`--root-sha256` only with
+  `repo add` and valid, a refused URL never accepted, no `--profile`/`--dry-run`).
+  `spam-core` runs `scripts/tests/spam-repo-test.py` (repositories written by the
+  test-only `spam-repo-fixture` from test seeds): every repository command's
+  success, usage-error and failure cases; the user scope with `~/.local/bin` and a
+  named profile; every acceptance criterion 9 case through the commands (tampered
+  package, package signed by an unnamed key, tampered metadata with the accepted
+  timestamp and snapshot persisted and a later replay refused, expired metadata at
+  add, at update and at install without update, a wrong clock, an older snapshot,
+  an unknown key, a key rotation, a revoked key, a root rotation without the old
+  threshold), each with nothing installed or changed when it must fail; selection
+  across repositories (first wins, architecture, `any`, an unavailable repository
+  blocking only its names, unknown names blocking every name, recipes); error and
+  self-SIGKILL at every checkpoint of `repo add` (6), `repo remove` (5), `repo
+  update` (6) and install from a repository (24, with two `cache-written`), each
+  followed by `check` (no `.tmp-` left) and a retry; and the scope lock held at a
+  checkpoint (`SPAM_TEST_HOLD`) in both orders: install against `repo update`,
+  `repo remove` and another install, `repo update` against install, update and
+  remove, `repo remove` against install, and lockless `repo list`/`search` during a
+  held update. `make run-test-spam-repo` (part of `run-tests`) boots a PID 1
+  selftest: root writes a signed repository with `repo_sign`; uid 1000 with no root
+  runs `repo add`, `update`, `search`, `info`, installs `hello@1` with its
+  dependency by name, runs it through `~/.local/bin`, installs 2.0.0 beside it,
+  switches, runs the other version through its alias, removes both and
+  autoremoves, and the whole filesystem outside `/home/guest` (except the console
+  device's timestamps) is unchanged; root then uses the same repository in the
+  system scope (modes checked), uid 1000 runs the program through the system profile,
+  reads `repo list`, `search` and `info` with `--system` and is refused `repo add`,
+  `repo remove`, `repo update` and `install` there with `/var/lib/spam` unchanged.
+  Review round 1 adds to `repo-config-cases` the claimed-name rule (an installed
+  package or a later repository providing a name a repository lists), an installed
+  version counted toward the bound, and missing, symlinked and hash-mismatched state
+  files; and to `spam-core` `scripts/tests/spam-repo-rules-test.py`, every case
+  through the real `spam` binary: the `provides` rule on seven routes (requested
+  name, dependency, a provider in a later repository, in the same repository, an
+  installed provider, a version constraint, a local `--with` archive unchanged);
+  dependency-level selection (`dep_first_wins`, `dep_unavailable`); a package
+  whose own metadata differs from its targets entry in each of nine fields; the
+  cache (a different archive from the same publisher with identical metadata
+  under the cached name refused and left, then a correct one used); damaged states
+  (missing, symlinked, replaced by the repository's own older state, garbage) for
+  `repo list`, `search`, install of an earlier and a later repository's name,
+  `repo update`, `check` and `repo remove`, and `.tmp-` entries (a plain file
+  removed and reported under "removed interrupted writes", a symlink and a
+  directory reported and left); the 512-candidate bound at 513 entries, 512 plus
+  an installed version and 511 plus one; control, format, bidirectional and
+  separator characters in names, descriptions and errors, human and `--json`; the
+  remove-then-add rollback (open question B, current behaviour pinned); and a
+  format 3 database written by the previous release (`tests/spam/data/`) read by
+  `list`, `info` and `check`, then upgraded to format 4 by an install from a
+  repository. Each new rule has a mutant that the case kills (claimed rule off, an
+  installed provider stopping the lookup, the bound ignoring installed versions,
+  the state SHA-256 unchecked, controls-only escaping, no manifest comparison, the
+  cache trusting any archive of the publisher, dependencies taken from the last
+  repository, an unavailable repository skipped for dependencies). After PR #109's
+  architecture rule, `arch_variants` installs `hello 1.0.0` published for three
+  disjoint architectures with a dependency published for two, and checks that only
+  the x86_64 archives are fetched and cached.
+  Round 2 (PR #124, 2026-12-07) adds, each committed before its change and failing
+  on the previous head: `version_discovery` (maintainer finding P2: an unavailable
+  repository holding a dependency only of a version that cannot be chosen, for an
+  exact version, a series, the newest pick and one level down, each with and
+  without `--dry-run`, must not block; the chosen version's own dependency and an
+  admitted dependency version still block; `info` unaffected); the owners'
+  answers of 2026-12-07 through the CLI: `cache_rules` (another archive, a longer
+  and a shorter file in the cache are deleted and fetched again, a dry run changes
+  nothing, the repository's copy failing too is the ordinary refusal with the
+  cached file gone, unsafe entries still refused and left), `readd` (remove keeps
+  the state; a replayed older release is refused at the add; a newer one resumes;
+  another root fingerprint starts fresh and keeps the retained state; a retained
+  state that cannot be used fails `check` and makes the add start fresh with a
+  note), `state_cleanup` (one state file after each successful update, two after
+  a failed update that saved progress, a foreign symbolic link never removed, one
+  kept after remove) and `owner_answers` (local archives never consult
+  repositories, release preferred over pre-release, remove and add again after a
+  damaged state). The repository matrices gain `repo add of a removed repository`
+  (7 checkpoints) and `repo update` becomes 7 (`repo-state-removed`); after every
+  injected error or kill and the retry, the state files are a superset of what the
+  list names, and after one more successful update exactly those. Unit cases cover
+  discovery from a chosen version (another version's dependency, one level down,
+  a later admitting requirement, a cycle back to the requested name), list format
+  2 (`retained`; format 1 still read; every collision refused), retained state
+  loading, `remove_unnamed` and the cache's `Lookup`; the list fuzz family also
+  generates retained states, colliding ones and format 1 files. Rounds 3 and 4
+  (2026-12-11), each failing on the previous head: `exact_selection` and
+  `version_first` (a malformed dependency or `provides` string in the entry of a
+  version that is not chosen refuses nothing, for an exact version, a series and a
+  bare NAME, with and without `--dry-run`; the chosen version's own malformed entry
+  still refuses) and `forget` (`repo remove --forget` of a remembered and of a
+  configured repository, a re-add after a restored old release, `not-found`, usage
+  errors); the matrices gain `repo remove --forget of a removed repository` (6
+  checkpoints), and the command-line fuzz family generates `--forget`. Mutants, each
+  killed: discovery following every version; a stale cached file not deleted;
+  never resuming; a retained state found by name alone; no cleanup; cleanup of
+  named states; cleanup of foreign entries; a damaged state retained; cleanup after
+  a failed update.
+
+- Stage 8 #9 part 3 (repository publishing, D-116) adds to `spam-unit`
+  `publish-cases` (with `publish-fixture.rs`, shared with `spam-fuzz`): the date
+  format (known values both ways, 23 malformed forms, leap years, the year-9999
+  bound), both key file formats (round trips, uppercase, missing LF, wrong header or
+  length, raw bytes refused, public and private never mistaken for each other), the
+  pending plan (round trips, 15 malformed forms), 9 valid and 37 invalid publisher
+  command lines (each also through `cli::validate_arguments`), the release model
+  (rotate-key's one-key change, renewals, threshold or two-role changes refused,
+  shared keys, clashes including `any`), key files on disk (generate's modes and
+  exclusive creation, an existing `FILE.pub`, group-readable, symbolic-link, short,
+  public-as-private, inside a repository, inside a SPAM state directory, a directory
+  others can write, the repository a command writes, and no key byte in any error),
+  flows checked by the client workflow (create, publish two archives, duplicates,
+  keys that sign nothing, a wrong fingerprint, timestamp renewal, an expiry in the
+  past, a targets rotation followed by old and new clients, a root rotation that
+  stays pending with the new key alone and completes with the old key, the first
+  fingerprint after two rotations), thresholds met by holders who sign separately
+  (1 of 2 reported, clients unaffected, other commands refused, snapshot only after
+  targets is complete, a holder signing twice refused, the commit) and hostile
+  directories (tampered targets, an unreferenced newer targets file, a forged next
+  root, a symbolic link for `repository.json`, a pending targets file signed by no
+  targets key). `spam-fuzz` gains four 12,000-input families (dates must read back
+  canonically; accepted key files must be canonical and a public key never reads
+  as private; accepted plans must re-encode and stay closed; accepted publisher
+  command lines must keep every per-command rule) and a sequence oracle: COUNT/4
+  publisher operations (publish of a new name or of an architecture variant of a
+  published one, renewals of random roles, rotations of random roles; a variant the
+  targets architecture rule forbids must be refused with the code an independent
+  oracle predicts, before any checkpoint), six per freshly created repository, each with an injected failure at a
+  random checkpoint in 60 % of the operations; after each, a client that keeps its
+  trusted state across the sequence must accept the repository and see exactly the
+  old or the new release (packages and root keys), `spam repo sign` with no options
+  must finish the release or refuse with `usage`, and no `pending/` may remain. The
+  quarter count keeps the run near its previous length: one operation costs about
+  0.04 s under Rosetta (file I/O and up to a dozen signatures). The fuzz runner now
+  runs the program in `BUILD/test/spam-fuzz`.
+  `spam-core` runs `scripts/tests/spam-publish-test.py` through the real binary:
+  `key generate` (modes, never replacing, relative paths, refusals in a fake
+  repository, a fake state directory, a world-writable directory and through a
+  symbolic link, usage errors); 17 usage errors and 6 operational refusals that
+  change nothing; create, publish of a program and its dependency, a client that
+  adds the repository by fingerprint, installs by name and runs the program
+  (criterion 7's local half with no fixture writing metadata), duplicates,
+  archives not signed by the given key, unsafe signing keys, an upgrade; holders
+  signing separately (`incomplete` with "1 of 2", pending refusals, the status
+  shown by `repo sign`, completion); acceptance criterion 9 built only with the
+  commands and checked by the client commands: a tampered archive (`untrusted`), a
+  tampered targets file (refused by a new client and by the publisher), expired
+  metadata (a timestamp dated 3 s ahead, refused after 4 s, install `unavailable`,
+  repaired by `repo sign`), an older `repository.json` (rollback), metadata signed by
+  unknown keys (another repository's `repository.json`), a targets key rotation
+  (root 2, clients follow, the old key signs nothing) and its revocation (targets
+  signed with the removed key in a copy that still trusts it, copied in: refused),
+  a root rotation that stays pending with the new key alone, whose half-signed root
+  file put in place is refused (`root-rotation`), completed with the old key, and a
+  client added with the first fingerprint walking to root 3; the repository lock
+  held at `pending-written` and `timestamp-written` (`busy`, a client reads
+  meanwhile); error and self-SIGKILL at every checkpoint of `publish` (7),
+  `sign` of three roles (6), `rotate-key` of the snapshot key (6) and `create` (7),
+  each followed by a client update (old or new release accepted), `repo sign`
+  (finishes or `usage`), no `pending/` left, the publish visible after a retry, and
+  a further command that removes every leftover; and finally a search of every
+  publisher command's output for each private key in hex and raw.
+  `make run-test-spam-publish` (part of `run-tests`) boots a PID 1 selftest in which
+  root only prepares two homes and three signed archives; uid 1000 generates keys,
+  creates a repository in its home, publishes a program and its dependency, rotates
+  the targets key and publishes a second version; uid 1001 adds the repository by
+  fingerprint, installs, runs the program, updates through the rotation and upgrades;
+  then expired metadata, an older `repository.json`, a tampered targets file, a
+  tampered archive and unknown keys are each refused, and nothing outside the homes
+  and /srv changes (45 checks). Its deadline is 120 s by D-081's rule (slowest Mac TCG
+  run 23 s, see the deadline list). Eleven single-change mutants
+  aimed at the security properties are each caught by named cases (STATUS.md).
+  Review round 2 (D-116) adds: `tampered_plans` (a pending timestamp, snapshot and
+  targets rotation whose plan is cut to root alone with its other files removed:
+  refused by the plan-shape check, no root 2, a fresh client still adds and an
+  existing client still updates), `pending_changes` (`repository.json` replaced under
+  a pending release; a pending targets file that expires before the last holder
+  signs: refused with code `expired` naming targets, nothing in place),
+  `lost_keys` (for timestamp, snapshot and targets: no root key refused with
+  nothing written; with the root and new keys root 2 commits; an existing client
+  updates across it, a fresh client adds the repository, and metadata signed later
+  with the lost key is refused by both), `answered` (the owners' answers kept as
+  built: one key per role, giving up a release by removing `pending/`, versions +1,
+  and the seed container's fixed capacity) and each of the six group/other bits on
+  a private key file. The sequence oracle adds lost-key rotations (root without its
+  old key must stay pending), edits of a pending release left by an interruption
+  just after `pending-written` (plan roles, base, a removed file, a flipped byte;
+  `repo sign` must commit an acceptable release, refuse, or keep waiting) and a
+  fresh client after every step. The host suite adds a failed `key generate` under
+  a zero file-size limit (no file left, retry works), a targets key replaced
+  without the lost key through the CLI (install afterwards, a fresh client, a
+  release signed in a copy with the lost key refused) and `--signing-key` from
+  `/dev/stdin` or `-` refused.
+  Review round 3 adds two interaction cases. `lost_key_references` (spam-unit, for
+  timestamp, snapshot and targets): before a lost-key rotation one client is
+  interrupted after accepting the new timestamp and another after the new snapshot;
+  the rotation stops at `timestamp-written` (new `repository.json`, no root 2); in
+  that moment the existing, both interrupted and a fresh client are refused with a
+  signature error of the rotated role (never a rollback) and persist what they
+  accepted; after `repo sign` finishes, each continues from its persisted state to
+  root 2 with both releases, and its version floors are reset exactly when a
+  timestamp or snapshot key was removed. `retained` (host suite): a client removes
+  the repository and adds it again, resuming its retained state, across a release,
+  a targets key rotation and a lost timestamp key rotation (each `resumed`, no
+  warning, update ok, the new package seen); the resumed state refuses an older
+  `repository.json` (rollback); during a lost snapshot key rotation held at
+  `timestamp-written` the update and the re-add are refused cleanly, and once the
+  rotation finishes the retained state resumes at root 4.
+  Review round 4 adds `expired_after_publication` (spam-unit: lost-key rotations of
+  timestamp, snapshot and targets stopped at `pending-written`, `timestamp-written`
+  and `root-written`, plus one seamless rotation, then expired and resumed: the
+  untouched release is still given up; a published one is put in place, clients see
+  an expired repository, and after the renewal an existing and a fresh client are
+  accepted), `expired_resume` (host suite: the same stopped at `timestamp-written` by
+  an error and by SIGKILL) and `exhausted_versions` (spam-unit: targets, snapshot or
+  timestamp at version 2^64−1; renewals that do not advance it work, the others and
+  `publish` fail `invalid` with nothing changed). Its follow-up adds stops at
+  `targets-written` and `snapshot-written` (the message names the versioned files;
+  removing them with `pending/` makes the rotation work again), a root rotation
+  stopped at `root-written` (put in place, renewed, a fresh client accepted) and
+  `expired_base_renewal` (running exactly the suggested renewal commits).
+
+- Stage 8 #10 part 2 (D-118, HTTP repositories in the commands). `spam-unit`
+  (`http-repo-cases`): repository URL rules (stored forms, 16 refusals, the 4,095-byte
+  bound), `https://` refused naming the HTTPS item, publisher directories still
+  local-only, mirror rules (order, normalisation, local and `https://` mirrors,
+  duplicates, 8 and 9), list format 1 unchanged for local-only lists and format 2 with
+  `mirrors` and the reserved `"ca":null` (16 refused edits, a CA file refused by name,
+  the 64 KiB bound), every network result code reading back, the classification of
+  failed downloads (404/410 on any server is "missing", the last attempt otherwise)
+  and their messages naming every server, archive sources (URL then mirrors in order,
+  absolute URLs alone, `https://` unsupported), the progress renderer against exact
+  bytes (cut to the width less one column, escaped names, a one-column terminal), an
+  unreachable server, and signature-before-parse (a badly signed, malformed
+  `repository.json` is a signature error). The existing `repo-config-cases` changed in
+  two checks that encoded the old refusal: `http://` is now accepted, and "format 2 is
+  refused" became "format 3 is refused"; their error lists gained the network codes.
+  `spam-fuzz` adds a COUNT/24-scenario family: a forked child serves a repository on
+  127.0.0.1 with a scripted behaviour per file (the file, chunked, close-delimited,
+  404/410/403/500, truncated, a shorter close-delimited body, a flipped byte, extra
+  bytes, a redirect, a loop, `https://`, garbage, no answer, a huge length); a
+  bootstrap or update through the real HTTP transport must give the same trusted
+  state and result (a transfer failure may differ only in detail) as the in-memory
+  local transport given exactly the bytes each behaviour delivers. The list and
+  command-line families now generate `http://` URLs, mirrors, format 2 and
+  `--mirror`. `make spam-http-repo-run` (part of `make check`) runs
+  `scripts/tests/spam-http-repo-test.py`: the real `spam` (and the test-only
+  `spam-fault` for short time limits, `SPAM_TEST_HTTP_LIMITS`) against
+  `RepoServer` in `tests/spam/httpfixture.py`, a standard-library server on
+  127.0.0.1 that serves repository directories and misbehaves on request. Cases:
+  add/list/search/info/install/run/two versions/use/remove over HTTP with the TUF
+  request order checked; read-only commands and a cached install send no request,
+  then work with the server stopped; download failures name the server; the user
+  scope through HOME; progress on a pseudo-terminal of 40 columns (lines cut, both
+  archives shown) and none on a pipe or with `--json` (standard output identical);
+  ten misbehaving answers to `repository.json` (500, 404, 403, a loop, `https://`,
+  truncation, a reset, a long `Content-Length`, gzip, an endless body cut within
+  15 s), 5 redirects followed and 6 refused, close-delimited/chunked/short
+  snapshot answers, a drip and a silent server under 1.5/4 s limits, seven
+  misbehaving archive answers with nothing changed anywhere in the test directory,
+  an archive signed by a key the metadata does not name kept out of an existing
+  cache; mirrors (a dead primary, a wrong archive and a wrong targets file on one
+  mirror, resume with `Range` on the next, a wrong range, an ignored range, every
+  mirror wrong); stale mirrors (never used after a fresh one, a rollback when first,
+  a freeze until expiry); 10 archives with at most 5 and more than 1 at once, one
+  failure failing all; selection across an HTTP and a local repository in both
+  orders; Stage 8 #9's criterion 9, selection and architecture-variant cases with
+  every repository given by URL; error and SIGKILL at each of the 28 checkpoints of
+  an install over HTTP (`download-started`/`download-finished` twice each). The
+  existing `spam-repo-test.py` changed in one place: its usage case no longer expects
+  `http://` to be refused (it would now contact the host); `https://` still is.
+  `make run-test-spam-http` (part of `run-tests`) is criterion 7's HTTP half:
+  `scripts/tests/spam-http-qemu-test.py` makes a repository with the publisher
+  commands, serves it on 127.0.0.1 and boots a PID 1 selftest that loads the virtio
+  network modules, configures eth0 with slopnet and reaches the server as 10.0.2.2
+  over QEMU user networking (as `run-test-slopnet` does: a listener on loopback for
+  the duration of the run, no internet); an ordinary user adds the repository by URL
+  and fingerprint, updates, installs a program with its dependency, runs it, installs
+  a second version, switches, removes both, with nothing outside the home changed;
+  with eth0 down repo list, search, info, check and an install from the cache work
+  and a download fails; then root uses the system scope (39 checks). Its deadline,
+  60 s, is D-081's minimum: the Mac under TCG took 11 s (2026-12-07). Twelve
+  single-change mutants aimed at the security properties are each caught by a named
+  test (STATUS.md).
+
+- Stage 8 #10 part 2, review of PR #129 and the owners' answers of 2026-12-07
+  (D-118). The download library suite (`make spam-http-run`) changed in five checks
+  of PR #111 that encoded the old resume rules, each now pinning D-118's rule: a cut
+  file with a known SHA-256 still continues with `Range` on the next mirror, an
+  unpinned one starts there from zero (and a cut on the last mirror keeps that
+  mirror's own bytes); a continued file that does not match makes that same mirror
+  fetch it again from zero (the wrong-prefix case now succeeds on the second
+  mirror, the 416 case on the first), only once (`wrong-range` fixture kind), and a
+  200 answer to `Range` is not retried. New: `--stop-after-failure` (one and two at
+  a time: no job starts after a failure, the running one finishes, queued sinks
+  untouched; a control without the option) and `--job-limit` (a stalled then a
+  dripping mirror, each within its own limits, end in `job-timeout` at the job's
+  1.5 s, the third mirror never asked); `0x7f.1`, `2130706433` and
+  `127.000.000.001` are looked up in DNS (the silent nameserver receives the query)
+  and nothing connects to 127.0.0.1. `spam-unit` adds the URL forms (escaped
+  unreserved characters and dot segments refused, `%2f` kept upper-cased, RFC 5952
+  IPv6, IPv4-mapped and zone ids refused, number-like names kept as names), the
+  next-server table (15 classes), the per-file limit's arithmetic and the
+  test-only concurrency's clamp; two checks that encoded refused rules changed
+  (archives at a full URL are now refused in both kinds of repository; a download
+  never started is `ECANCELED`). `spam-fuzz`'s HTTP transport family now runs
+  COUNT/16 scenarios (750 by default; the count, how many had 2 to 4 servers and
+  how many were accepted are printed) on 1 to 4 forked servers, each with its own
+  release (stale, fresh, rotated) and its own behaviour per file (adding junk then
+  a closed connection, silence at most once per scenario under 1.5 s limits, and
+  empty servers), honest answers honouring `Range`, through `repo_cli::update_over`
+  and the pinned bootstrap, against an in-memory model that states the rules
+  separately (which server's copy each file comes from, how failures are classed,
+  which failures start a pass on the next server). The host suite adds
+  `scripts/tests/spam-http-repo-servers.py` (loaded by `spam-http-repo-test.py`):
+  a junk prefix and two honest releases of `repository.json` with a cut, and a junk
+  archive prefix continued by the last server; no download after a failed archive
+  for 1, 2 and 5 at a time with the failing archive first, in the middle and last
+  (requests counted exactly by the server, duration bounded; the test-only
+  `SPAM_TEST_CONCURRENCY`); 2 × 70 MiB of signed lengths refused before any
+  request; no stale 404 detail, the 1,024-version probe bound, each server's own
+  reason; each next-server row (rollback, expired, signature, malformed: next
+  server; transport, missing, binding: the update ends) and a rotation with a stale
+  mirror; the next root (main URL's 404 final, 503 asks the mirror) and the freeze
+  bound (503 + 404, 503 + 503, expiry); the pinned root on a later server, after an
+  endless body, and on none; the per-file limit (three servers dripping within every
+  per-attempt limit, with redirects, end at 11 s); full archive URLs (`location`;
+  no request from a local repository); `repo set-mirrors` (validation, state kept,
+  error and SIGKILL at its 5 checkpoints); and the "as built" answers by name
+  (`lock`, `redirects-not-remembered`, `dry-run-downloads`, `proxies-ignored`,
+  `sequential-update`, `redirect-to-private`, `no-metadata-progress`). The
+  existing host-suite cases changed where they encoded answered questions (the
+  mirrors are not asked for the next root; a stale first mirror now moves on; at
+  most 10 archive requests after a failure); the timestamp misbehaviour cases also
+  assert the trusted versions. The libc test of `memfd_create` deliberately has no
+  container skip: Docker's default seccomp profile allows the call, and a failure
+  there would be a real signal (the project's rule: skip only on positive
+  detection). After merging #126 with #124's round 2 (2026-12-07): `spam-unit`'s
+  list cases check format 2 (#124's `retained`) for local-only lists and format 3
+  for lists with an HTTP repository (retained states kept, without mirrors), format
+  1 and 2 with an `http://` URL refused, format 3 without one refused, format 4
+  unknown; the host suite checks that `repo set-mirrors` keeps `retained` and works
+  without touching a state that does not load, that a repository removed and added
+  again resumes its state and takes only the newly given mirrors (this test found a
+  merge bug: `repo add`'s pre-write size check still counted the retained entry,
+  so every resumed add failed as "damaged"; fixed in the merge), and that a stale
+  cached archive is left by a dry run and deleted and fetched again over HTTP by an
+  install (a 503 then fails it with nothing installed). The per-file limit's
+  host-suite test (`root_limits`) also drives the root files asked of one server
+  at a time and a timestamp fetched again in each pass: limits 1/1/6 s, so 10 s
+  over 3 servers; a root file dripped and cut after 5.5 s on each server (at
+  `repo add` and for the next root), and three servers each delivering a stale
+  timestamp in 4.5 s (the `dripall` fixture kind); each must end within 12.5 s.
+
+- Stage 8 #10 part 2, the owners' batch 7 of 2026-12-11 (D-118 decisions 14–19).
+  `make spam-http-run`: `spam-http-test.py`'s `deadline_cases` (from the second
+  and third review rounds: an always-readable socket, a lookup, a lookup after a
+  redirect, bytes in time, one read past the deadline, a silent server and a mixed
+  batch with per-job limits, through the `--repo-batch` and `--limit` options of
+  `spam-http-test`) gained "lookup cut at another file's limit" (192.b): a file
+  with a 1.5 s limit beside another file's lookup at a silent name server ends at
+  1.5 s with `job-timeout`, not when the server closes (5.8 s before the fix), and
+  the other file's lookup fails as unanswered. `spam-unit`: two-server fetches with
+  the main address unreachable name only the main address (170.b); the list
+  format (175.b): every list is format 2 with `mirrors` and `ca`, #124's format 2
+  without them reads as no mirrors and is written back with them, mixed entries and
+  `http://` in old-shape entries refused, format 1 read, format 3 refused as
+  unsupported; `repo-config-cases`' `http://` field case now edits an old-shape
+  list. `spam-fuzz`: the HTTP transport model states 170.b on its own (the main
+  address's failure that is no answer ends the fetch); the list family checks that
+  no accepted list has a format other than 1 or 2. Host suite
+  (`spam-http-repo-servers.py`): `main_down()` (the main URL stopped, 503 for
+  `repository.json` and for a listed file, silent: the update fails, the mirror is
+  not asked; a 404 and a wrong copy ask the mirror; `repo add` with the main URL
+  stopped adds nothing; archives at install still come from the mirror);
+  `root_lookup()`'s freeze case now expects the update to fail; `own_servers()`
+  (171.b: `repo add` and the update succeed, `search`/`info` show the package,
+  install fails `unsupported` with no request). Cases that stopped the main URL only
+  to reach the mirrors now let it answer instead (a 404, a junk `repository.json`,
+  a root file over its bound): `splice()`, `next_server()` with its rotation case,
+  `root_lookup()`, `root_limits()`, `set_mirrors()` and `mirrors()` in
+  `spam-http-repo-test.py`, whose primary-down rollback case now expects the
+  update to fail.
+
+- After merging the base with #124's `repo remove --forget` (2026-12-11):
+  `forget_http()` in `spam-http-repo-servers.py` forgets a configured HTTP
+  repository with a mirror next to a local one (the list keeps only the local
+  entry and its state file, no server is asked, a new `repo add` starts fresh with
+  only its own mirror) and then a remembered one (its retained state and file
+  go). `deadline_cases`' "one read past the deadline" again reaches its scenario
+  under 192.b: another file of 32 MiB with a known SHA-256 (fixture kind
+  `held/N/MS`, its last byte after MS) completes in the same loop pass after the
+  deadline, so a file kept for one more pass would end only after that file's
+  hash; the check compares the two finish times.
 
 ## Continuous integration
 

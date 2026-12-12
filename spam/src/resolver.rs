@@ -9,6 +9,7 @@ use crate::{
     version::{Version, VersionReq},
 };
 use alloc::{
+    collections::BTreeSet,
     format,
     string::{String, ToString},
     vec,
@@ -105,25 +106,56 @@ impl Package {
             .get("dependencies")
             .filter(|v| v.as_table().is_some())
             .ok_or(Error::Invalid("dependencies metadata"))?;
-        let requirements = |key| -> Result<Vec<Requirement>> {
-            if deps.get(key).is_none() {
+        fn list<'a>(table: &'a toml::Value, key: &str) -> Result<Vec<&'a str>> {
+            if table.get(key).is_none() {
                 return Err(Error::Invalid("missing dependency array"));
             }
-            strings(deps, key)?
-                .iter()
-                .map(|s| Requirement::parse(s))
-                .collect()
-        };
-        let runtime = requirements("runtime")?;
-        let build = requirements("build")?;
-        let optional = requirements("optional")?;
-        let conflicts = strings(p, "conflicts")?
+            strings(table, key)
+        }
+        Self::from_lists(
+            name,
+            version,
+            [
+                &list(deps, "runtime")?,
+                &list(deps, "build")?,
+                &list(deps, "optional")?,
+                &strings(p, "provides")?,
+                &strings(p, "conflicts")?,
+            ],
+            with_optional,
+        )
+    }
+    /// A package from its name, version and the string arrays `runtime`,
+    /// `build`, `optional`, `provides` and `conflicts`, as `parse` reads them
+    /// from package metadata. Repository targets entries repeat exactly these
+    /// arrays (D-091), so a repository candidate is resolved from its signed
+    /// entry before its archive is fetched (D-114).
+    pub fn from_lists<S: AsRef<str>>(
+        name: &str,
+        version: Version,
+        [runtime, build, optional, provides_text, conflicts]: [&[S]; 5],
+        with_optional: bool,
+    ) -> Result<Self> {
+        if !database::identifier(name) {
+            return Err(Error::Invalid("package name"));
+        }
+        if [runtime.len(), build.len(), optional.len(), provides_text.len(), conflicts.len()]
             .iter()
-            .map(|s| Requirement::parse(s))
-            .collect::<Result<Vec<_>>>()?;
+            .any(|&n| n > MAX_EDGES)
+        {
+            return Err(Error::Invalid("dependency metadata limit"));
+        }
+        let requirements = |items: &[S]| -> Result<Vec<Requirement>> {
+            items.iter().map(|s| Requirement::parse(s.as_ref())).collect()
+        };
+        let runtime = requirements(runtime)?;
+        let build = requirements(build)?;
+        let optional = requirements(optional)?;
+        let conflicts = requirements(conflicts)?;
         let mut provides: Vec<Capability> = Vec::new();
-        for s in strings(p, "provides")? {
+        for s in provides_text {
             let (name, version) = s
+                .as_ref()
                 .split_once('@')
                 .ok_or(Error::Invalid("provides requires capability@VERSION"))?;
             if !database::identifier(name) || provides.iter().any(|p| p.name == name) {
@@ -364,6 +396,36 @@ fn graph_with_budget(packages: &[Package], steps: &mut usize) -> Result<Graph> {
 /// selected matching version; a missing one adds a second version rather than
 /// replacing an installed one (D-090).
 pub fn solve(packages: &[Package], root: usize, keep: &[usize]) -> Result<Vec<usize>> {
+    solve_claimed(packages, root, keep, &BTreeSet::new())
+}
+/// Which candidates may satisfy a requirement. `claimed` (repository installs,
+/// D-114 after the review of PR #124) holds the names a configured repository
+/// lists as packages: a requirement of a package that is not a retained
+/// installed record on such a name is satisfied only by a package of that very
+/// name, never by a capability (`provides`) of another package (D-091
+/// decision 7: the first repository that has the name wins entirely). Empty for
+/// local installs, which keep the plain rule.
+struct Rule<'a> {
+    claimed: &'a BTreeSet<String>,
+    /// Per candidate index: a retained installed record (`keep`).
+    kept: Vec<bool>,
+}
+impl Rule<'_> {
+    fn satisfies(&self, packages: &[Package], from: usize, by: usize, req: &Requirement) -> bool {
+        if !self.kept[from] && self.claimed.contains(&req.name) {
+            packages[by].name == req.name && req.constraint.matches(&packages[by].version)
+        } else {
+            packages[by].satisfies(req)
+        }
+    }
+}
+/// `solve` with the claimed-name rule of repository installs (see `Rule`).
+pub fn solve_claimed(
+    packages: &[Package],
+    root: usize,
+    keep: &[usize],
+    claimed: &BTreeSet<String>,
+) -> Result<Vec<usize>> {
     bounded(packages)?;
     if root >= packages.len() {
         return Err(Error::Invalid("resolver root"));
@@ -380,9 +442,14 @@ pub fn solve(packages: &[Package], root: usize, keep: &[usize]) -> Result<Vec<us
     if selected.len() > database::MAX_PACKAGES {
         return Err(Error::Invalid("package limit"));
     }
+    let mut kept = vec![false; packages.len()];
+    for &i in keep {
+        kept[i] = true;
+    }
+    let rule = Rule { claimed, kept };
     let mut steps = 0;
     let mut last = String::new();
-    if search(packages, &mut selected, &mut steps, &mut last)? {
+    if search(packages, &rule, &mut selected, &mut steps, &mut last)? {
         Ok(selected)
     } else {
         Err(Error::Dependency(if last.is_empty() {
@@ -397,6 +464,7 @@ fn chosen(packages: &[Package], selected: &[usize], i: usize) -> bool {
 }
 fn search(
     packages: &[Package],
+    rule: &Rule,
     selected: &mut Vec<usize>,
     steps: &mut usize,
     last: &mut String,
@@ -409,7 +477,7 @@ fn search(
     let missing = selected.iter().find_map(|&i| {
         packages[i]
             .requirements()
-            .find(|r| !selected.iter().any(|&j| packages[j].satisfies(r)))
+            .find(|r| !selected.iter().any(|&j| rule.satisfies(packages, i, j, r)))
             .map(|r| (i, r))
     });
     let Some((from, req)) = missing else {
@@ -427,10 +495,10 @@ fn search(
                 if !chosen(packages, selected, i)
                     && selected
                         .iter()
-                        .any(|&j| packages[j].requirements().any(|r| packages[i].satisfies(r)))
+                        .any(|&j| packages[j].requirements().any(|r| rule.satisfies(packages, j, i, r)))
                 {
                     selected.push(i);
-                    if search(packages, selected, steps, last)? {
+                    if search(packages, rule, selected, steps, last)? {
                         return Ok(true);
                     }
                     selected.pop();
@@ -451,9 +519,9 @@ fn search(
     );
     for i in 0..packages.len() {
         tick(steps)?;
-        if packages[i].satisfies(req) && !chosen(packages, selected, i) {
+        if rule.satisfies(packages, from, i, req) && !chosen(packages, selected, i) {
             selected.push(i);
-            if search(packages, selected, steps, last)? {
+            if search(packages, rule, selected, steps, last)? {
                 return Ok(true);
             }
             selected.pop();

@@ -8,9 +8,9 @@
 pub type c_char = i8;
 pub type c_int = i32;
 pub type c_uint = u32;
+pub type c_ulong = u64;
 pub type pid_t = i32;
 pub type size_t = usize;
-pub type c_ulong = u64;
 pub type ssize_t = isize;
 pub use core::ffi::c_void;
 
@@ -30,6 +30,8 @@ pub const O_CLOEXEC: c_int = 0o2000000;
 pub const O_PATH: c_int = 0o10000000;
 pub const AT_FDCWD: c_int = -100;
 pub const AT_SYMLINK_NOFOLLOW: c_int = 0x100;
+/// `unlinkat` flag: remove a directory (fcntl.h).
+pub const AT_REMOVEDIR: c_int = 0x200;
 
 pub const ENOENT: c_int = 2;
 pub const EEXIST: c_int = 17;
@@ -38,6 +40,18 @@ pub const O_RDWR: c_int = 2;
 pub const O_NONBLOCK: c_int = 0o4000;
 pub const O_ACCMODE: c_int = 0o3;
 pub const F_GETFL: c_int = 3;
+/// `sys/mman.h`: memfd_create flag.
+pub const MFD_CLOEXEC: c_uint = 0x0001;
+/// `sys/ioctl.h`: x86_64 Linux tty request and its structure.
+pub const TIOCGWINSZ: c_ulong = 0x5413;
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Winsize {
+    pub ws_row: u16,
+    pub ws_col: u16,
+    pub ws_xpixel: u16,
+    pub ws_ypixel: u16,
+}
 pub const S_IFMT: c_uint = 0o170000;
 pub const S_IFREG: c_uint = 0o100000;
 pub const S_IFDIR: c_uint = 0o040000;
@@ -226,6 +240,8 @@ pub struct Sha256Ctx {
     pub used: size_t,
 }
 
+/// `time.h`: the wall clock.
+pub const CLOCK_REALTIME: c_int = 0;
 /// `sys/reboot.h`
 pub const SLOP_REBOOT_POWER_OFF: c_uint = 0x4321_fedc;
 
@@ -290,6 +306,16 @@ extern "C" {
     pub fn closedir(dir: *mut DIR) -> c_int;
     pub fn slop_getrandom(buffer: *mut c_void, length: size_t) -> c_int;
 
+    // sys/mman.h
+    pub fn memfd_create(name: *const c_char, flags: c_uint) -> c_int;
+
+    // unistd.h and sys/ioctl.h (the third argument is a pointer, sys/ioctl.h)
+    pub fn isatty(fd: c_int) -> c_int;
+    pub fn ioctl(fd: c_int, request: c_ulong, arg: *mut c_void) -> c_int;
+
+    // time.h (`clockid_t` is `int`, sys/types.h)
+    pub fn clock_gettime(clock_id: c_int, tp: *mut Timespec) -> c_int;
+
     // slopcrypto.h (linked only by programs using slopcrypto)
     pub fn slop_sha256(data: *const c_void, length: size_t, out: *mut u8);
     pub fn slop_sha256_init(ctx: *mut Sha256Ctx);
@@ -308,6 +334,7 @@ extern "C" {
         length: size_t,
         signature: *const u8,
     ) -> c_int;
+    pub fn slop_wipe(buffer: *mut c_void, length: size_t);
 
     // sched.h, sys/mount.h, unistd.h: namespaces and root changes (D-112)
     pub fn unshare(flags: c_int) -> c_int;
@@ -332,14 +359,11 @@ extern "C" {
     pub fn poll(fds: *mut Pollfd, nfds: u64, timeout: c_int) -> c_int;
     pub fn dup2(oldfd: c_int, newfd: c_int) -> c_int;
     pub fn setsid() -> pid_t;
-    pub fn isatty(fd: c_int) -> c_int;
     pub fn getresuid(ruid: *mut c_uint, euid: *mut c_uint, suid: *mut c_uint) -> c_int;
     pub fn getresgid(rgid: *mut c_uint, egid: *mut c_uint, sgid: *mut c_uint) -> c_int;
     pub fn getgroups(size: c_int, list: *mut c_uint) -> c_int;
-    pub fn clock_gettime(clock: c_int, tp: *mut Timespec) -> c_int;
     pub fn sigaction(signum: c_int, act: *const SigAction, oldact: *mut SigAction) -> c_int;
     pub fn sigprocmask(how: c_int, set: *const SigSet, oldset: *mut SigSet) -> c_int;
-    pub fn ioctl(fd: c_int, request: core::ffi::c_ulong, arg: *mut c_void) -> c_int;
     pub fn nanosleep(req: *const Timespec, rem: *mut Timespec) -> c_int;
     pub fn setgroups(size: size_t, list: *const c_uint) -> c_int;
     pub fn setresuid(ruid: c_uint, euid: c_uint, suid: c_uint) -> c_int;
