@@ -95,57 +95,116 @@ static size_t ident_len(const char *s)
 
 static int write_all(int fd, const char *data, size_t len);
 
-/* --dump-types output: written as it is produced (tdump.c). */
+/*
+ * The output: standard output, or the file `path`, opened only when the first byte is
+ * written, so that an error found before (every refusal and error of the input) never
+ * creates, truncates or removes anything. After a failed write the output is cleaned
+ * up only where that cannot hurt: a regular file this run created is removed, an
+ * existing regular file it truncated is left empty, anything else (a device, a pipe,
+ * a terminal) keeps what was written (D-140 item 1).
+ */
 struct sink {
-    int fd;
-    int failed;
+    const char *path;      /* NULL: standard output */
+    int fd;                /* -1 until opened */
+    int created;           /* this run created the file */
+    int failed;            /* errno of a failed write */
 };
 
-static int sink_write(void *ctx, const char *data, size_t len)
+static int sink_open(struct sink *k)
 {
-    struct sink *k = ctx;
+    int flags = O_WRONLY | O_CLOEXEC | O_NOCTTY;
 
-    if (write_all(k->fd, data, len) < 0) {
-        k->failed = errno != 0 ? errno : EIO;
+    if (k->fd >= 0)
+        return 0;
+    if (k->path == NULL) {
+        k->fd = 1;
+        return 0;
+    }
+    k->fd = open(k->path, flags | O_CREAT | O_EXCL, 0644);
+    if (k->fd >= 0) {
+        k->created = 1;
+        return 0;
+    }
+    if (errno == EEXIST) {
+        /* an existing file, or a symbolic link (to a missing target too) */
+        k->fd = open(k->path, flags | O_TRUNC);
+        if (k->fd < 0 && errno == ENOENT)
+            k->fd = open(k->path, flags | O_CREAT | O_TRUNC, 0644);
+    }
+    if (k->fd < 0) {
+        (void)fprintf(stderr, "slopcc: cannot create %s: %s\n", k->path, strerror(errno));
         return -1;
     }
     return 0;
 }
 
+static int sink_write(void *ctx, const char *data, size_t len)
+{
+    struct sink *k = ctx;
+
+    if (sink_open(k) < 0)
+        return -1;
+    if (write_all(k->fd, data, len) < 0) {
+        k->failed = errno != 0 ? errno : EIO;
+        (void)fprintf(stderr, "slopcc: cannot write %s: %s\n",
+                      k->path != NULL ? k->path : "standard output", strerror(k->failed));
+        return -1;
+    }
+    return 0;
+}
+
+/* Finishes the output: 0, or 1 when `ok` is 0 or the file cannot be closed (cleaned up
+ * as said above). A successful run that wrote nothing still creates or truncates the
+ * file. */
+static int sink_close(struct sink *k, int ok)
+{
+    struct stat st;
+    int fd;
+
+    if (ok && sink_open(k) < 0)
+        return 1;
+    if (k->path == NULL || k->fd < 0)
+        return ok ? 0 : 1;
+    fd = k->fd;
+    k->fd = -1;
+    if (ok) {
+        if (close(fd) == 0)
+            return 0;
+        (void)fprintf(stderr, "slopcc: cannot write %s: %s\n", k->path, strerror(errno));
+        /* O_EXCL created `path` itself (it follows no link): remove it if it still is
+         * that regular file */
+        if (k->created && lstat(k->path, &st) == 0 && S_ISREG(st.st_mode))
+            (void)unlink(k->path);
+        return 1;
+    }
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+        if (k->created)
+            (void)unlink(k->path);
+        else
+            (void)ftruncate(fd, 0);
+    }
+    (void)close(fd);
+    return 1;
+}
+
 /* Analysis succeeded: writes the --dump-types text, or compiles (-S, --dump-ir), to
- * standard output or `output`. A failure removes the output file. */
+ * standard output or `output`. */
 static int write_result(struct sema *sema, struct cc_buf *out, const char *output, int mode)
 {
     struct sink k;
     int rc;
 
-    k.fd = 1;
+    k.path = output;
+    k.fd = -1;
+    k.created = 0;
     k.failed = 0;
-    if (output != NULL) {
-        k.fd = open(output, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOCTTY, 0644);
-        if (k.fd < 0) {
-            (void)fprintf(stderr, "slopcc: cannot create %s: %s\n", output, strerror(errno));
-            return 1;
-        }
-    }
     if (mode == MODE_DUMP_TYPES)
         rc = cc_dump_types(sema, out, sink_write, &k);
     else
         rc = cc_codegen(sema, mode == MODE_DUMP_IR, out, sink_write, &k);
-    if (rc < 0 || sema_errors(sema) ||
-        (output != NULL && close(k.fd) != 0 && k.failed == 0)) {
-        if (k.failed != 0)
-            (void)fprintf(stderr, "slopcc: cannot write %s: %s\n",
-                          output != NULL ? output : "standard output", strerror(k.failed));
-        if (output != NULL)
-            (void)unlink(output);
-        return 1;
-    }
-    return 0;
+    return sink_close(&k, rc == 0 && !sema_errors(sema));
 }
 
-/* The -S output without -o: the input's base name with its suffix replaced by .s
- * (or .s appended), in the current directory; NULL if it would be the input itself. */
 /* Whether writing `output` would overwrite `input`: the same name, or another name of
  * the same existing file (`-S /dir/x.s` run in /dir, `-o ./x.c x.c`). */
 static int same_file(const char *output, const char *input)
@@ -158,6 +217,9 @@ static int same_file(const char *output, const char *input)
            so.st_ino == si.st_ino;
 }
 
+/* The -S output without -o: the input's base name with its suffix replaced by .s
+ * (or .s appended), in the current directory (same_file() refuses it if that is the
+ * input itself); NULL only when out of memory. */
 static const char *asm_name(struct pp *pp, const char *input)
 {
     const char *base = strrchr(input, '/'), *dot;
@@ -337,28 +399,15 @@ static int run(struct pp *pp, int argc, char **argv)
         return write_result(sema, &out, output, mode);
     }
 
-    if (output == NULL) {
-        if (write_all(1, out.data, out.len) < 0) {
-            (void)fprintf(stderr, "slopcc: cannot write standard output: %s\n",
-                          strerror(errno));
-            return 1;
-        }
-        return 0;
-    }
     {
-        int fd = open(output, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOCTTY, 0644);
+        struct sink k;
 
-        if (fd < 0) {
-            (void)fprintf(stderr, "slopcc: cannot create %s: %s\n", output, strerror(errno));
-            return 1;
-        }
-        if (write_all(fd, out.data, out.len) < 0 || close(fd) != 0) {
-            (void)fprintf(stderr, "slopcc: cannot write %s: %s\n", output, strerror(errno));
-            (void)unlink(output);
-            return 1;
-        }
+        k.path = output;
+        k.fd = -1;
+        k.created = 0;
+        k.failed = 0;
+        return sink_close(&k, out.len == 0 || sink_write(&k, out.data, out.len) == 0);
     }
-    return 0;
 }
 
 int main(int argc, char **argv)
