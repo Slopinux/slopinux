@@ -612,6 +612,15 @@ def malformed_objects(d):
          "supported")
     case("stack-exec", extra(".note.GNU-stack", 1, 4, b""),
          "x.o: section .note.GNU-stack: an executable stack is not supported")
+    case("stack-exec-write", extra(".note.GNU-stack", 1, 5, b""),
+         "x.o: section .note.GNU-stack: an executable stack is not supported")
+    # Other flags do not ask for an executable stack; they are refused as what they are.
+    case("stack-write", extra(".note.GNU-stack", 1, 1, b""),
+         "x.o: section .note.GNU-stack: flags 0x1 are not supported (only none: a "
+         "non-executable stack)")
+    case("stack-merge", extra(".note.GNU-stack", 1, 0x10, b""),
+         "x.o: section .note.GNU-stack: flags 0x10 are not supported (only none: a "
+         "non-executable stack)")
     case("nonalloc", extra(".mine", 1, 0),
          "x.o: section .mine: this non-allocated section is not supported")
     case("nonalloc-comment-nobits", extra(".comment", 8, 0),
