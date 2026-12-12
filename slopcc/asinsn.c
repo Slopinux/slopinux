@@ -670,6 +670,7 @@ struct enc {
     int nfix;
     unsigned rex;
     int need_rex, forbid_rex;
+    int zext_disp; /* lea of 16 or 32 bits: the address is truncated, R_X86_64_32 */
 };
 
 static void put(struct enc *e, unsigned char b)
@@ -709,7 +710,7 @@ static void note_reg8(struct enc *e, const struct reg *r)
 static int modrm_bytes(struct as *as, struct enc *e, const struct opnd *op, unsigned regf)
 {
     unsigned char modrm, sib = 0;
-    int has_sib = 0, disp_size = 0, disp_kind = FK_S32;
+    int has_sib = 0, disp_size = 0, disp_kind = e->zext_disp ? FK_DATA : FK_S32;
     int64_t d = op->v.c;
     int sym = (op->kind == O_MEM && op->has_disp && !as_value_const(&op->v)) ||
               (op->kind == O_EXPR && !as_value_const(&op->v));
@@ -889,6 +890,7 @@ static int encode(struct as *as, const struct crow *c, const struct opnd *ops,
             }
             if (rm < 0)
                 return -1;
+            body.zext_disp = c->nlen == 3 && memcmp(c->name, "lea", 3) == 0 && size != 8;
             if (modrm_bytes(as, &body, &ops[rm], regf) < 0)
                 return -1;
         }
@@ -1012,6 +1014,17 @@ static int try_rows(struct as *as, const char *name, size_t nlen, int want_cc, i
             return jump(as, &ops[0], c->cc ? cc : -1) < 0 ? -1 : 1;
         if (c->x87)
             as->used_x87 = 1;
+        if (c->plus == 'r' && c->opc[0] == 0x90 && ops[0].reg.num == 0 && ops[1].reg.num == 0) {
+            /* xchg of the accumulator with itself: in 64-bit mode 90 is nop, which would
+               not clear the upper half of rax, so the 32-bit form takes 87 /r (SDM, XCHG);
+               the 64-bit form changes nothing and is 90 without REX.W, as GNU as writes */
+            struct crow same = *c;
+
+            if (size == 4)
+                continue;
+            same.def64 = 1;
+            return encode(as, &same, ops, size, cc, rep) < 0 ? -1 : 1;
+        }
         return encode(as, c, ops, size, cc, rep) < 0 ? -1 : 1;
     }
     return 0;

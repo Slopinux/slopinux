@@ -22,6 +22,9 @@ later:
 	movq	$ext, %rax
 	pushq	$ext
 	movl	ext(,%rax,8), %ecx
+	leal	ext(%rax), %eax
+	leaw	ext+2(,%rbx,2), %ax
+	leaq	ext(%rax), %rax
 	movq	ext+16(%rip), %rax
 	leaq	.LC0(%rip), %rdi
 	leaq	.LC1(%rip), %rdi

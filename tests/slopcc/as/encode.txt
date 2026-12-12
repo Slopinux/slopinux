@@ -84,6 +84,10 @@ xchgq %rax, %rcx             | 48 91
 xchgl %ecx, %eax             | 91
 xchgl %ecx, %edx             | 87 ca
 xchgq %rax, (%rdi)           | 48 87 07
+xchgl %eax, %eax             | 87 c0
+xchgq %rax, %rax             | 90
+xchgw %ax, %ax               | 66 90
+xchgl %eax, %r8d             | 41 90
 pushq %rbp                   | 55
 pushq %r12                   | 41 54
 popq %r15                    | 41 5f

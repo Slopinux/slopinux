@@ -51,8 +51,10 @@ static const unsigned char nops[12][11] = {
     { 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00 },
 };
 
-/* Padding of n bytes: after data a single 0x90 first; then the remainder of n
- * modulo 11 as one NOP, then 11-byte NOPs. */
+/* Padding of n bytes: after data a single 0x90 first. Then, for more than seven
+ * 11-byte NOPs (88 bytes or more), a jump over the rest: jmp rel8 if the rest is at
+ * most 127 bytes, else jmp rel32. Then the remainder of the rest modulo 11 as one
+ * NOP, then 11-byte NOPs. All as GNU as writes them. */
 static void nop_fill(unsigned char *out, uint64_t n, int after_data)
 {
     uint64_t rest;
@@ -62,6 +64,18 @@ static void nop_fill(unsigned char *out, uint64_t n, int after_data)
     if (after_data) {
         *out++ = 0x90;
         n--;
+    }
+    if (n >= 88) {
+        if (n - 2 <= 127) {
+            *out++ = 0xeb;
+            *out++ = (unsigned char)(n - 2);
+            n -= 2;
+        } else {
+            *out++ = 0xe9;
+            elf_wr32(out, (uint32_t)(n - 5));
+            out += 4;
+            n -= 5;
+        }
     }
     rest = n % 11u;
     if (rest) {
