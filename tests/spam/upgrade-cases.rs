@@ -101,7 +101,7 @@ pub(super) fn run(c: &mut Checks) {
         ],
     };
     let none = Loaded { entries: Vec::new(), states: Vec::new(), now: 200 };
-    let rows = upgrade::compare(&db, &none).unwrap_or_default();
+    let rows = upgrade::compare(&db, &none, None).unwrap_or_default();
     c.check(rows.len() == 2, "upgrade: one row per installed name");
     c.check(
         rows.iter().all(|r| r.status == Status::Absent && r.available.is_none() && r.repository.is_none()),
@@ -118,7 +118,7 @@ pub(super) fn run(c: &mut Checks) {
         states: vec![Err("damaged".to_string()), Err("damaged".to_string())],
         now: 200,
     };
-    let rows = upgrade::compare(&db, &damaged).unwrap_or_default();
+    let rows = upgrade::compare(&db, &damaged, None).unwrap_or_default();
     c.check(
         rows.len() == 2
             && rows.iter().all(|r| {

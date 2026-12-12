@@ -340,6 +340,18 @@ impl Store {
     fn policy(&self) -> Policy {
         self.target.policy()
     }
+    /// The profile directory (`STATE/profiles/NAME`), for the lockfile.
+    pub fn home(&self) -> &Fd {
+        &self.home
+    }
+    /// The shown path of the profile's lockfile (D-135).
+    pub fn lock_path(&self) -> String {
+        crate::lockfile::shown(&self.target.shown_profile())
+    }
+    /// The profile's lockfile (D-135); None when it has none.
+    pub fn lockfile(&self) -> Result<Option<crate::lockfile::Lock>> {
+        crate::lockfile::read(&self.home, self.policy(), &self.lock_path())
+    }
     /// A new descriptor for the state root (profile create/remove).
     pub fn root_dir(&self) -> Result<Fd> {
         self.root.dir(".")
@@ -515,6 +527,8 @@ impl Store {
         Ok(())
     }
     pub fn publish(&mut self, mut db: Database, hook: Hook) -> Result<()> {
+        // The lock rule (D-135) at the one place every change commits.
+        crate::lockfile::guard(&self.home, self.policy(), &self.lock_path(), &self.db, &db)?;
         db.owners()?;
         db.check_limits()?;
         db.id = fs::random_name("g-")?;

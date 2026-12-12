@@ -26,6 +26,9 @@ Versions: versions NAME, current NAME, use NAME@VERSION, pin NAME[@VERSION], unp
 Updates: outdated (installed packages against the repositories' metadata of the last
           spam update), upgrade [NAME] [--dry-run] (newer versions from the repository
           each package came from; old versions go unless pinned, protected or needed).
+Locking: lock (record the profile's exact versions and archive digests in
+          STATE/profiles/NAME/lock.json; while it exists, install, upgrade and import
+          use only those), unlock (remove it).
 Profiles: profile list, profile create NAME, profile remove NAME [--yes].
 Repositories (per scope, in the order added; the first that has a name wins):
           repo add NAME DIRECTORY|http://URL --root-sha256 HEX [--mirror http://URL ...],
@@ -200,7 +203,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         "install" | "remove" | "info" | "owns" | "files" | "verify" | "mark-explicit"
         | "mark-dependency" | "protect" | "unprotect" | "deps" | "rdeps" | "graph"
         | "versions" | "current" | "use" | "pin" | "unpin" => Some(true),
-        "check" | "autoremove" | "outdated" => Some(false),
+        "check" | "autoremove" | "outdated" | "lock" | "unlock" => Some(false),
         "list" | "update" | "upgrade" => None,
         "search" => Some(true),
         "repo" => match o.sub.as_deref() {
@@ -362,6 +365,8 @@ fn is_mutation(command: &str) -> bool {
             | "pin"
             | "unpin"
             | "upgrade"
+            | "lock"
+            | "unlock"
     )
 }
 fn text(s: &str) -> Json {
@@ -555,7 +560,13 @@ fn upgrade(o: &Options, target: &Target, hook: Hook) -> Result<()> {
         .rows
         .iter()
         .filter(|r| {
-            matches!(r.status, crate::upgrade::Status::Pinned | crate::upgrade::Status::Source | crate::upgrade::Status::Unsupported)
+            matches!(
+                r.status,
+                crate::upgrade::Status::Pinned
+                    | crate::upgrade::Status::Source
+                    | crate::upgrade::Status::Unsupported
+                    | crate::upgrade::Status::Locked
+            )
                 && name.is_none_or(|n| n == r.name)
         })
         .collect();
@@ -612,6 +623,131 @@ fn upgrade(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     let value = with_field(value, "repositories", core::mem::replace(&mut up.repositories.0, Json::Null));
     let (value, human) = with_recommendations(value, human, &recommended);
     output(o, value, &human)
+}
+/// Show and (unless a dry run) commit a planned install or import: the plan
+/// (record changes and `~/.local/bin` changes, a foreign entry refusing it
+/// before anything is staged), the commit, the answer with recommendations.
+fn apply(o: &Options, target: &Target, mut planned: Prepared, hook: Hook, extra: Option<(&str, Json, String)>) -> Result<()> {
+    let changed = planned.changed();
+    let old = planned
+        .store
+        .as_ref()
+        .map(|s| s.db.clone())
+        .unwrap_or_else(Database::empty);
+    // A foreign ~/.local/bin entry refuses the install here, before any
+    // store object is staged.
+    let links = if !changed {
+        None
+    } else if let Some(s) = &planned.store {
+        s.link_plan(&planned.db)?
+    } else if let Some(dir) = &target.bin {
+        // No active generation yet: every name is new.
+        Some(LinkSync::plan(
+            dir,
+            &target.shown_state(),
+            store::peek_record(target, dir)?,
+            &alloc::collections::BTreeSet::new(),
+            &planned.db,
+            false,
+        )?)
+    } else {
+        None
+    };
+    let plan = full_plan(&old, &planned.db, links.as_ref());
+    show_plan(o, &plan)?;
+    let recommended = planned.recommendations();
+    if !o.dry && changed {
+        planned.commit(hook)?;
+    }
+    let (mut value, mut human) = transaction_answer(o, &planned.db, target, changed, plan);
+    if let Some((key, field, line)) = extra {
+        value = with_field(value, key, field);
+        human = format!("{}\n{}", line, human);
+    }
+    let (value, human) = with_recommendations(value, human, &recommended);
+    output(o, value, &human)
+}
+/// `spam lock` and `spam unlock` (D-135).
+fn lock(o: &Options, target: &Target, hook: Hook) -> Result<()> {
+    let locking = o.command == "lock";
+    let access = if o.dry { Access::Read } else { Access::Write };
+    let path = crate::lockfile::shown(&target.shown_profile());
+    let Some(s) = Store::open(target, access)? else {
+        return Err(crate::repos::error(
+            "not-found",
+            if locking {
+                format!("profile {} has no installed package; there is nothing to lock", target.profile)
+            } else {
+                format!("the profile is not locked ({} does not exist)", path)
+            },
+        ));
+    };
+    s.audit()?;
+    let policy = target.policy();
+    let lock = crate::lockfile::Lock::of(&s.db);
+    if locking {
+        if s.db.packages.is_empty() {
+            return Err(crate::repos::error(
+                "not-found",
+                format!("profile {} has no installed package; there is nothing to lock", target.profile),
+            ));
+        }
+        if crate::lockfile::present(s.home())? {
+            return Err(crate::repos::error(
+                "exists",
+                format!("the profile is already locked ({} exists); spam unlock removes the lock first", path),
+            ));
+        }
+    }
+    let entries: Vec<Json> = lock
+        .entries
+        .iter()
+        .map(|e| {
+            database::object(&[
+                ("name", text(&e.name)),
+                ("version", text(&e.version)),
+                ("archive", text(&e.archive)),
+            ])
+        })
+        .collect();
+    let mut step = alloc::vec![
+        ("action", text(&o.command)),
+        ("path", text(&path)),
+    ];
+    if locking {
+        step.push(("packages", Json::Array(entries.clone())));
+    }
+    let plan = Json::Array(alloc::vec![database::object(&step)]);
+    if !locking {
+        // Checked before the plan is shown, as `lock` checks the name is free.
+        crate::lockfile::remove(s.home(), policy, &path, true, hook)?;
+    }
+    show_plan(o, &plan)?;
+    if locking && !o.dry {
+        crate::lockfile::write(s.home(), policy, &path, &lock, hook)?;
+    } else if !locking && !o.dry {
+        crate::lockfile::remove(s.home(), policy, &path, false, hook)?;
+    }
+    let mut fields = alloc::vec![
+        ("plan", plan),
+        ("ok", Json::Bool(true)),
+        ("changed", Json::Bool(!o.dry)),
+        ("dry_run", Json::Bool(o.dry)),
+        ("would_change", Json::Bool(true)),
+        ("lockfile", text(&path)),
+        ("profile", text(&target.profile)),
+        ("scope", text(target.kind.text())),
+    ];
+    if locking {
+        fields.push(("packages", Json::Array(entries)));
+    }
+    let what = if locking {
+        format!("lock profile {}: {} package version(s) in {}", target.profile, lock.entries.len(), path)
+    } else {
+        format!("unlock profile {}: {} removed", target.profile, path)
+    };
+    let human = if o.dry { format!("would {}", what) } else { format!("{} (done)", what) };
+    output(o, database::object(&fields), &human)
 }
 /// `spam profile list|create|remove`.
 fn profiles(o: &Options, target: &Target, hook: Hook) -> Result<()> {
@@ -735,7 +871,7 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
         } else {
             Request::Package(Spec::parse(argument)?)
         };
-        let mut planned =
+        let planned =
             Prepared::prepare(
                 &target,
                 &request,
@@ -748,40 +884,10 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
                     hook,
                 },
             )?;
-        let changed = planned.changed();
-        let old = planned
-            .store
-            .as_ref()
-            .map(|s| s.db.clone())
-            .unwrap_or_else(Database::empty);
-        // A foreign ~/.local/bin entry refuses the install here, before any
-        // store object is staged.
-        let links = if !changed {
-            None
-        } else if let Some(s) = &planned.store {
-            s.link_plan(&planned.db)?
-        } else if let Some(dir) = &target.bin {
-            // No active generation yet: every name is new.
-            Some(LinkSync::plan(
-                dir,
-                &target.shown_state(),
-                store::peek_record(&target, dir)?,
-                &alloc::collections::BTreeSet::new(),
-                &planned.db,
-                false,
-            )?)
-        } else {
-            None
-        };
-        let plan = full_plan(&old, &planned.db, links.as_ref());
-        show_plan(o, &plan)?;
-        let recommended = planned.recommendations();
-        if !o.dry && changed {
-            planned.commit(hook)?;
-        }
-        let (value, human) = transaction_answer(o, &planned.db, &target, changed, plan);
-        let (value, human) = with_recommendations(value, human, &recommended);
-        return output(o, value, &human);
+        return apply(o, &target, planned, hook, None);
+    }
+    if matches!(o.command.as_str(), "lock" | "unlock") {
+        return lock(o, &target, hook);
     }
     if o.command == "upgrade" {
         return upgrade(o, &target, hook);
@@ -885,7 +991,17 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             }
             // The scope's repositories and cache: a writer removes interrupted
             // `.tmp-` writes; damaged entries fail the check (D-114).
-            let removed = repo_cli::check(&target, !reader)?;
+            let mut removed = repo_cli::check(&target, !reader)?;
+            // The profile's lockfile must be usable; a writer removes
+            // interrupted lockfile writes (D-135).
+            if let Some(s) = &store {
+                removed.extend(crate::lockfile::check_profile(
+                    s.home(),
+                    target.policy(),
+                    &target.shown_profile(),
+                    !reader,
+                )?);
+            }
             let mut human = "check: PASS".to_string();
             if !removed.is_empty() {
                 human = format!("{}\nremoved interrupted writes: {}", human, removed.join(", "));
