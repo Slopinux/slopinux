@@ -34,6 +34,8 @@ const MAX_SHELL: usize = 4095;
 pub struct Launch {
     pub profile: String,
     pub shell: String,
+    /// Where `shell` came from, for the error when it cannot be started.
+    pub source: &'static str,
     pub argv: Vec<String>,
     /// The directory put first in PATH: `STATE/profiles/NAME/current/tree/bin`.
     pub bin: String,
@@ -158,11 +160,17 @@ pub fn plan(target: &Target, name: &str, env: &[&[u8]]) -> Result<Launch> {
         // The store (and the scope lock it holds) is released here, before exec.
     }
     let shell = shell(env)?;
+    let source = if variable(env, "SHELL").is_some_and(|v| !v.is_empty()) {
+        "from SHELL"
+    } else {
+        "the default, as SHELL is unset or empty"
+    };
     let (path, env) = environment(env, &bin, name)?;
     Ok(Launch {
         profile: name.to_string(),
         argv: vec![shell.clone()],
         shell,
+        source,
         bin,
         path,
         env,
@@ -196,5 +204,9 @@ pub fn exec(launch: &Launch) -> Error {
     // SAFETY: program, argv and envp are NUL-terminated strings in NULL-terminated
     // arrays that outlive the call; execve returns only on failure.
     unsafe { ffi::execve(program.as_ptr(), argv.as_ptr(), envp.as_ptr()) };
-    Error::Io(ffi::errno())
+    let why = crate::cli::message(&Error::Io(ffi::errno()));
+    Error::Repo(
+        "io",
+        format!("cannot start {} ({}): {}", launch.shell, launch.source, why),
+    )
 }
