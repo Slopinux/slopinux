@@ -86,7 +86,7 @@ impl Error {
             ),
             Self::Target => "package.toml: architecture must list exactly one entry, the build's target".to_string(),
             Self::Source(n, why) => format!("package.toml: source {}: {}", n, why),
-            Self::Https(n) => format!("package.toml: source {}: https:// sources are refused until SPAM's TLS client exists (Stage 8 #13); use http:// (the SHA-256 is what makes a source trusted) or a file in sources/", n),
+            Self::Https(n) => format!("package.toml: source {}: https:// sources are refused: spam build has no option yet to name the CA certificates that verify them (SPAM ships none, D-094); use http:// (the SHA-256 is what makes a source trusted) or a file in sources/", n),
             Self::Patch(n, why) => format!("package.toml: a patch of source {}: {}", n, why),
             Self::Script(why) => format!("package.toml: [build] script: {}", why),
             Self::Option(name, why) => format!("option {}: {}", crate::build_text::shown(name), why),
