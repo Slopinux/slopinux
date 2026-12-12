@@ -45,6 +45,7 @@ def check(ok, what, detail=""):
         print("slopcc-codegen-test: FAIL: %s" % what)
         if detail:
             print("    " + detail.replace("\n", "\n    "))
+    return ok
 
 
 def run(argv, cwd=ROOT):
