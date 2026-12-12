@@ -1181,6 +1181,18 @@ def dependency_refusals(repo):
     shutil.rmtree(obj)
     build_in(st, r, o, "--no-cache")
     check(f.read_bytes() == b"cc 1.0\n", "a removed store object is unpacked again")
+    # An unmanaged name planted there never reaches the terminal: the store audit
+    # names the directory that holds it, and no ESC or BEL byte is written.
+    tree = obj / "root/bin"
+    mode = stat.S_IMODE(tree.stat().st_mode)
+    tree.chmod(0o700)
+    (tree / "x\x1b]0;PWNED\x07y").write_bytes(b"")
+    tree.chmod(mode)
+    o = fresh("deps-store-escape")
+    res = build_in(st, r, o, "--no-cache", status=1)
+    check(b"\x1b" not in res.stderr and b"\x07" not in res.stderr and "is damaged: missing or unmanaged files in store/bin is modified" in err(res),
+          f"refused: an unmanaged store name reaches no terminal {res.stderr!r}")
+    shutil.rmtree(obj)
 
 
 def hostile_dependency(repo):
