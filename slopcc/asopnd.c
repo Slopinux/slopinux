@@ -114,6 +114,11 @@ static int reg_operand(struct as *as, const char **pp, struct reg *r)
         return 0;
     }
     if (find_reg(p, (size_t)(e - p), r) < 0) {
+        /* Name the register as written: registers are lower case only, but the
+         * diagnostic shows upper-case letters and underscores too. */
+        while ((*e >= 'a' && *e <= 'z') || (*e >= 'A' && *e <= 'Z') ||
+               (*e >= '0' && *e <= '9') || *e == '_')
+            e++;
         as_error(as, "unknown or unsupported register %%%.*s", (int)(e - p), p);
         return -1;
     }
