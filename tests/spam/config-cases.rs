@@ -33,6 +33,7 @@ pub(super) fn run(c: &mut Checks) {
     on_disk(c);
     setting(c);
     applying(c);
+    commands(c);
 }
 
 fn strings(parts: &[&str]) -> Vec<String> {
@@ -586,4 +587,84 @@ fn applying(c: &mut Checks) {
     config::set_system_file("/nonexistent/spam/config.toml", fs::uid());
     drop(dir);
     pf::remove_tree(&top, "etc");
+}
+
+/// Which command lines read the configuration files before they run
+/// (`cli::reads_configuration`, the same `downloads()` `execute` uses): every
+/// command spam accepts, each classified here. This proves the classification of
+/// these command lines, and that a command added to `downloads()` or removed from
+/// it is noticed; it does not prove which commands open a transport (that is
+/// read in the code: `repo_cli::transport` and `install::prepare`), nor that the
+/// limits `apply` sets stay in effect until the download starts (the HTTP host
+/// suite's `configured_limits()` measures that against slow servers).
+fn commands(c: &mut Checks) {
+    let root = "0".repeat(64);
+    let downloading: &[&[&str]] = &[
+        &["install", "hello"],
+        &["install", "hello@1.2"],
+        &["install", "hello", "--dry-run", "--json"],
+        &["install", "hello", "--user"],
+        &["update"],
+        &["update", "core"],
+        &["repo", "update"],
+        &["repo", "update", "core"],
+        &["repo", "add", "core", "http://example.org/r", "--root-sha256", &root],
+        &["repo", "add", "core", "/srv/repo", "--root-sha256", &root],
+    ];
+    let other: &[&[&str]] = &[
+        &["install", "./hello.slpkg", "--key", "k"],
+        &["install", "hello.slpkg", "--key", "k"],
+        &["install", "hello", "--with", "./a.slpkg", "--key", "k"],
+        &["remove", "hello"],
+        &["list"],
+        &["list", "hello"],
+        &["info", "hello"],
+        &["owns", "/bin/x"],
+        &["files", "hello"],
+        &["verify", "hello"],
+        &["check"],
+        &["mark-explicit", "hello"],
+        &["mark-dependency", "hello"],
+        &["protect", "hello"],
+        &["unprotect", "hello"],
+        &["versions", "hello"],
+        &["current", "hello"],
+        &["use", "hello@1"],
+        &["pin", "hello"],
+        &["unpin", "hello"],
+        &["deps", "hello"],
+        &["rdeps", "hello"],
+        &["graph", "hello"],
+        &["autoremove"],
+        &["profile", "list"],
+        &["profile", "create", "work"],
+        &["profile", "remove", "work", "--yes"],
+        &["repo", "list"],
+        &["repo", "remove", "core"],
+        &["repo", "remove", "--forget", "core"],
+        &["repo", "set-mirrors", "core"],
+        &["search", "text"],
+        &["config"],
+        &["config", "set", "download.idle_timeout_ms", "5"],
+        &["key", "generate", "/tmp/k"],
+        &["--help"],
+        &["--version"],
+    ];
+    let line = |words: &[&str]| -> Vec<String> {
+        let mut args = vec!["spam".to_string()];
+        args.extend(words.iter().map(|w| w.to_string()));
+        args
+    };
+    for (lines, expected) in [(downloading, true), (other, false)] {
+        for words in lines {
+            let args = line(words);
+            let refs: Vec<&[u8]> = args.iter().map(|a| a.as_bytes()).collect();
+            let got = spam::cli::reads_configuration(&refs);
+            c.check(
+                got == Ok(expected),
+                &format!("config commands: {:?} reads the configuration: {}, got {:?}", words, expected, got),
+            );
+        }
+    }
+    c.check(spam::cli::reads_configuration(&[b"spam", b"install"]).is_err(), "config commands: a bad command line is an error");
 }
