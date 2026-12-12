@@ -1,0 +1,22 @@
+definition 4 f: function(n: int) returning void [external]
+  param 4 n: int
+  block 5
+    implicit 5 __func__: array[2] of const char [none, static, definition]
+      init @0: array[2] of const char
+        string "f": array[2] of char lvalue
+    for 6
+      init:
+        static_assert 6
+          binary ==: int = 1
+            sizeof int: unsigned long = 4
+            convert arith: unsigned long = 4
+              int 4: int = 4
+      cond:
+        binary >: int
+          name n@4: int lvalue
+          int 0: int = 0
+      step:
+        postdec: int
+          name n@4: int lvalue
+      body:
+        null 7

@@ -1,14 +1,18 @@
 /*
  * slopcc: the Slopinux C compiler (Stage 8 #14, D-095, docs/slopcc/README.md).
  *
- * The preprocessor and the parser exist so far:
+ * The preprocessor, the parser and semantic analysis exist so far:
  *
  *   slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c
  *   slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c
+ *   slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c
+ *   slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c
  *
  * -E   preprocess
  * --dump-tree  preprocess and parse, and write the syntax tree as text (dump.c)
- *      (one of the two is required: compiling is not implemented)
+ * -fsyntax-only  preprocess, parse and analyse (types, constraints); no output
+ * --dump-types  the same, and write the analysed tree as text (tdump.c)
+ *      (one of the four is required: compiling is not implemented)
  * -P   no #line markers in the output (-E only)
  * -I   add a directory to the #include search path (in order; no default directories)
  * -D   #define name value (value 1 without '='); name may be name(params)
@@ -29,9 +33,21 @@
 #include "cc.h"
 
 #define USAGE "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n" \
-              "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+              "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n" \
+              "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n" \
+              "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
 
-enum { MODE_NONE, MODE_PREPROCESS, MODE_DUMP_TREE };
+enum { MODE_NONE, MODE_PREPROCESS, MODE_DUMP_TREE, MODE_SYNTAX, MODE_DUMP_TYPES };
+
+static const char *mode_option(int mode)
+{
+    switch (mode) {
+    case MODE_PREPROCESS: return "-E";
+    case MODE_DUMP_TREE: return "--dump-tree";
+    case MODE_SYNTAX: return "-fsyntax-only";
+    default: return "--dump-types";
+    }
+}
 
 static int usage(const char *why, const char *what)
 {
@@ -63,6 +79,51 @@ static size_t ident_len(const char *s)
     while (is_ident_char(s[n]))
         n++;
     return n;
+}
+
+static int write_all(int fd, const char *data, size_t len);
+
+/* --dump-types output: written as it is produced (tdump.c). */
+struct sink {
+    int fd;
+    int failed;
+};
+
+static int sink_write(void *ctx, const char *data, size_t len)
+{
+    struct sink *k = ctx;
+
+    if (write_all(k->fd, data, len) < 0) {
+        k->failed = errno != 0 ? errno : EIO;
+        return -1;
+    }
+    return 0;
+}
+
+/* Analysis succeeded: writes the dump to standard output or `output`. */
+static int dump_types(struct sema *sema, struct cc_buf *out, const char *output)
+{
+    struct sink k;
+
+    k.fd = 1;
+    k.failed = 0;
+    if (output != NULL) {
+        k.fd = open(output, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOCTTY, 0644);
+        if (k.fd < 0) {
+            (void)fprintf(stderr, "slopcc: cannot create %s: %s\n", output, strerror(errno));
+            return 1;
+        }
+    }
+    if (cc_dump_types(sema, out, sink_write, &k) < 0 || sema_errors(sema) ||
+        (output != NULL && close(k.fd) != 0 && k.failed == 0)) {
+        if (k.failed != 0)
+            (void)fprintf(stderr, "slopcc: cannot write %s: %s\n",
+                          output != NULL ? output : "standard output", strerror(k.failed));
+        if (output != NULL)
+            (void)unlink(output);
+        return 1;
+    }
+    return 0;
 }
 
 static int write_all(int fd, const char *data, size_t len)
@@ -137,6 +198,7 @@ static int run(struct pp *pp, int argc, char **argv)
     const char *input = NULL, *output = NULL;
     int mode = MODE_NONE, markers = 1, i, rc;
     struct parser parser;
+    struct sema *sema;
 
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -147,11 +209,18 @@ static int run(struct pp *pp, int argc, char **argv)
             if (input != NULL)
                 return usage("more than one input file", a);
             input = a;
-        } else if (strcmp(a, "-E") == 0 || strcmp(a, "--dump-tree") == 0) {
-            int m = a[1] == 'E' ? MODE_PREPROCESS : MODE_DUMP_TREE;
+        } else if (strcmp(a, "-E") == 0 || strcmp(a, "--dump-tree") == 0 ||
+                   strcmp(a, "-fsyntax-only") == 0 || strcmp(a, "--dump-types") == 0) {
+            int m = a[1] == 'E' ? MODE_PREPROCESS : a[1] == 'f' ? MODE_SYNTAX
+                  : strcmp(a, "--dump-tree") == 0 ? MODE_DUMP_TREE : MODE_DUMP_TYPES;
 
-            if (mode != MODE_NONE && mode != m)
-                return usage("-E and --dump-tree cannot be combined", NULL);
+            if (mode != MODE_NONE && mode != m) {
+                char both[64];
+
+                (void)snprintf(both, sizeof both, "%s and %s cannot be combined",
+                               mode_option(mode), mode_option(m));
+                return usage(both, NULL);
+            }
             mode = m;
         } else if (strcmp(a, "-P") == 0) {
             markers = 0;
@@ -177,10 +246,13 @@ static int run(struct pp *pp, int argc, char **argv)
         }
     }
     if (mode == MODE_NONE)
-        return usage("only -E (preprocess) and --dump-tree (parse) are implemented; "
-                     "compiling is not (docs/slopcc/README.md)", NULL);
-    if (mode == MODE_DUMP_TREE && !markers)
+        return usage("only -E (preprocess), --dump-tree (parse), -fsyntax-only and "
+                     "--dump-types (analyse) are implemented; compiling is not "
+                     "(docs/slopcc/README.md)", NULL);
+    if (mode != MODE_PREPROCESS && !markers)
         return usage("-P is only valid with -E", NULL);
+    if (mode == MODE_SYNTAX && output != NULL)
+        return usage("-o is not valid with -fsyntax-only (it writes no output)", NULL);
     if (input == NULL)
         return usage("no input file", NULL);
 
@@ -193,10 +265,17 @@ static int run(struct pp *pp, int argc, char **argv)
     if (mode == MODE_PREPROCESS) {
         if (pp_write_text(pp, &out, markers) < 0 || pp->errors != 0)
             return 1;
-    } else {
+    } else if (mode == MODE_DUMP_TREE) {
         if (cc_parse(pp, &parser) < 0 || pp->errors != 0 || cc_dump(&parser, &out) < 0 ||
             pp->errors != 0)
             return 1;
+    } else {
+        if (cc_parse(pp, &parser) < 0 || pp->errors != 0 || cc_sema(&parser, &sema) < 0 ||
+            pp->errors != 0)
+            return 1;
+        if (mode == MODE_SYNTAX)
+            return 0;
+        return dump_types(sema, &out, output);
     }
 
     if (output == NULL) {

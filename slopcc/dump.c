@@ -158,7 +158,9 @@ static void type_words(struct dumper *w, const struct type *t)
             if (t->array_static)
                 puts_(w, "static ");
             quals(w, t->array_quals);
-            if (t->size != NULL)
+            if (t->alen_known)
+                putu(w, t->alen); /* computed by semantic analysis */
+            else if (t->size != NULL)
                 expr(w, t->size);
             puts_(w, "] of ");
             break;
@@ -286,6 +288,8 @@ static void expr(struct dumper *w, const struct node *n)
         puts_(w, "<none>");
         return;
     }
+    while (n->kind == N_CONV)
+        n = n->a; /* inserted by semantic analysis: the operand as written */
     switch (n->kind) {
     case N_IDENT:
         ref(w, n->name, n->decl);

@@ -1,0 +1,123 @@
+struct basic@4: size 24, align 8
+  member 4 c: char @0
+  member 4 d: double @8
+  member 4 s: short @16
+declaration 4: struct basic@4
+struct tail@5: size 8, align 4
+  member 5 i: int @0
+  member 5 c: char @4
+declaration 5: struct tail@5
+struct ld@6: size 32, align 16
+  member 6 c: char @0
+  member 6 x: long double @16
+declaration 6: struct ld@6
+struct i128@7: size 48, align 16
+  member 7 c: char @0
+  member 7 x: __int128 @16
+  member 7 y: unsigned __int128 @32
+declaration 7: struct i128@7
+struct bits1@8: size 12, align 4
+  member 8 a: unsigned int @0.0:3
+  member 8 b: unsigned int @4.0:30
+  member 8 c: unsigned int @8.0:31
+declaration 8: struct bits1@8
+struct bits2@9: size 4, align 4
+  member 9 c: char @0
+  member 9 x: unsigned int @1.0:9
+  member 9 d: char @3
+declaration 9: struct bits2@9
+struct bits3@10: size 5, align 1
+  member 10 c: char @0
+  member 10 (anonymous): int @4.0:0
+  member 10 d: char @4
+declaration 10: struct bits3@10
+struct bits4@11: size 3, align 1
+  member 11 c: char @0
+  member 11 (anonymous): unsigned int @1.0:5
+  member 11 d: char @2
+declaration 11: struct bits4@11
+struct bits5@12: size 16, align 8
+  member 12 a: _Bool @0.0:1
+  member 12 b: _Bool @0.1:1
+  member 12 c: int @0.2:7
+  member 12 z: unsigned long long @8
+declaration 12: struct bits5@12
+struct bits6@13: size 8, align 4
+  member 13 a: int @0.0:31
+  member 13 b: int @4.0:2
+declaration 13: struct bits6@13
+struct flex@14: size 8, align 8, flexible
+  member 14 n: long @0
+  member 14 data: array[] of char @8
+declaration 14: struct flex@14
+struct flex2@15: size 16, align 16, flexible
+  member 15 c: char @0
+  member 15 data: array[] of unsigned char @16
+declaration 15: struct flex2@15
+union (anonymous)@16: size 4, align 4
+  member 16 b: int @0
+  member 16 f: float @0
+struct (anonymous)@16: size 2, align 1
+  member 16 c: char @0
+  member 16 d: char @1
+struct anon@16: size 12, align 4
+  member 16 a: int @0
+  member 16 (anonymous): union @16 @4
+  member 16 (anonymous): struct @16 @8
+declaration 16: struct anon@16
+struct al@17: size 16, align 8
+  member 17 c: char @0
+  member 17 d: char @8
+  member 17 e: char @9
+declaration 17: struct al@17
+struct pk@18: size 13, align 1, packed
+  member 18 c: char @0
+  member 18 i: int @1
+  member 18 l: long @5
+declaration 18: struct pk@18
+struct pkbits@19: size 5, align 1, packed
+  member 19 a: unsigned int @0.0:3
+  member 19 b: unsigned int @0.3:30
+declaration 19: struct pkbits@19
+struct pkm@20: size 5, align 1
+  member 20 c: char @0
+  member 20 i: int @1
+declaration 20: struct pkm@20
+struct aligned16@21: size 16, align 16
+  member 21 c: char @0
+declaration 21: struct aligned16@21
+struct aligned32@22: size 32, align 32
+  member 22 i: int @0
+  member 22 c: char @4
+declaration 22: struct aligned32@22
+union u@23: size 16, align 8
+  member 23 c: char @0
+  member 23 d: double @0
+  member 23 a: array[3] of int @0
+declaration 23: union u@23
+union ubits@24: size 8, align 8
+  member 24 a: unsigned int @0.0:3
+  member 24 b: unsigned long long @0
+declaration 24: union ubits@24
+struct nested@25: size 56, align 8
+  member 25 b: struct basic@4 @0
+  member 25 u: union u@23 @24
+  member 25 t: array[2] of struct tail@5 @40
+declaration 25: struct nested@25
+struct va@26: size 24, align 8
+  member 26 ap: __builtin_va_list @0
+declaration 26: struct va@26
+enum small@27: unsigned int
+  enumerator 27 S0 = 0
+  enumerator 27 S1 = 3
+  enumerator 27 S2 = 4
+declaration 27: enum small@27
+enum negative@28: int
+  enumerator 28 NG0 = -5
+  enumerator 28 NG1 = -4
+declaration 28: enum negative@28
+static_assert 29
+  binary ==: int = 1
+    sizeof struct basic@4: unsigned long = 24
+    convert arith: unsigned long = 24
+      int 24: int = 24

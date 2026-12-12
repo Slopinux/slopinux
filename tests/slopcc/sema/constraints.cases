@@ -1,0 +1,1061 @@
+### lvalue-assign
+int f(void) { int a, b; (a) = 1; (a + b) = 2; return a; }
+>>>
+FILE:1: error: lvalue required as the left operand of assignment (C17 6.5.16p2)
+### const-assign
+const int c = 1;
+struct k { const int m; } ks;
+void f(void) { c = 2; ks = ks; ks.m = 1; }
+>>>
+FILE:3: error: the left operand of assignment is not modifiable: it is const-qualified (C17 6.5.16p2)
+FILE:3: error: the left operand of assignment is not modifiable: it has a const-qualified member (C17 6.5.16p2)
+FILE:3: error: the left operand of assignment is not modifiable: it is const-qualified (C17 6.5.16p2)
+### array-assign
+int a[3], b[3];
+void f(void) { a = b; }
+>>>
+FILE:2: error: the left operand of assignment is not modifiable: it has array type (C17 6.5.16p2)
+### incdec-not-lvalue
+void f(int x) { (x + 1)++; --(x + 1); }
+>>>
+FILE:1: error: the operand of '++' is not a modifiable lvalue (C17 6.5.2.4p1)
+FILE:1: error: the operand of '--' is not a modifiable lvalue (C17 6.5.2.4p1)
+### incdec-type
+struct s { int i; } v;
+void f(void) { v++; }
+>>>
+FILE:2: error: the operand of '++' has type 'struct s@1', not a real or pointer-to-object type
+### address-of-register
+void f(void) { register int r; register int ra[2]; int *p = &r; p = ra; }
+>>>
+FILE:1: error: address of register variable requested (C17 6.5.3.2p1)
+FILE:1: error: address of register variable requested (array decay, C17 6.3.2.1p3)
+### address-of-bitfield
+struct b { unsigned x : 3; } bv;
+unsigned *p;
+void f(void) { p = &bv.x; }
+>>>
+FILE:3: error: cannot take the address of bit-field 'x' (C17 6.5.3.2p1)
+### address-not-lvalue
+int *p;
+void f(int x) { p = &(x + 1); }
+>>>
+FILE:2: error: the operand of unary '&' is not an lvalue or function designator (C17 6.5.3.2p1)
+### deref-non-pointer
+void f(int x) { x = *x; }
+>>>
+FILE:1: error: the operand of unary '*' has type 'int', not a pointer (C17 6.5.3.2p2)
+### unary-operand-types
+struct s { int i; } v;
+int *p;
+void f(void) { int x = -v; x = ~1.5; x = !v; x = +p; }
+>>>
+FILE:3: error: wrong type argument to unary '-' ('struct s@1', C17 6.5.3.3p1)
+FILE:3: error: wrong type argument to unary '~' ('double', C17 6.5.3.3p1)
+FILE:3: error: the operand of '!' has type 'struct s@1', which is not a scalar type
+FILE:3: error: wrong type argument to unary '+' ('pointer to int', C17 6.5.3.3p1)
+### binary-operand-types
+struct s { int i; } v;
+int *p;
+double d;
+void f(void) { int x; x = v + 1; x = 5 % d; x = p * 2; x = 1 << d; x = d & 1; x = p + p; }
+>>>
+FILE:4: error: invalid operands to binary + (have 'struct s@1' and 'int')
+FILE:4: error: invalid operands to binary % (have 'int' and 'double')
+FILE:4: error: invalid operands to binary * (have 'pointer to int' and 'int')
+FILE:4: error: invalid operands to binary << (have 'int' and 'double')
+FILE:4: error: invalid operands to binary & (have 'double' and 'int')
+FILE:4: error: invalid operands to binary + (have 'pointer to int' and 'pointer to int')
+### pointer-arithmetic-incomplete
+struct inc *ip;
+void *vp;
+void (*fp)(void);
+void f(void) { ip = ip + 1; vp = vp + 1; fp = fp + 1; }
+>>>
+FILE:4: error: invalid operands to binary + (have 'pointer to struct inc@1' and 'int')
+FILE:4: error: invalid operands to binary + (have 'pointer to void' and 'int')
+FILE:4: error: invalid operands to binary + (have 'pointer to function(void) returning void' and 'int')
+### pointer-subtraction-incompatible
+int *a;
+long *b;
+long d;
+void f(void) { d = a - b; }
+>>>
+FILE:4: error: invalid operands to binary - (have 'pointer to int' and 'pointer to long')
+### pointer-comparison
+int *a;
+long *b;
+void (*fp)(void);
+void *v;
+int f(void) { return (a < b) + (a == b) + (a < 0) + (a == 1) + (fp == v); }
+>>>
+FILE:5: error: invalid operands to binary < (have 'pointer to int' and 'pointer to long')
+FILE:5: error: invalid operands to binary == (have 'pointer to int' and 'pointer to long')
+FILE:5: error: invalid operands to binary < (have 'pointer to int' and 'int')
+FILE:5: error: invalid operands to binary == (have 'pointer to int' and 'int')
+FILE:5: error: invalid operands to binary == (have 'pointer to function(void) returning void' and 'pointer to void')
+### assign-incompatible-pointer
+int *ip;
+long *lp;
+void f(void) { ip = lp; }
+>>>
+FILE:3: error: incompatible pointer types assigning to 'pointer to int' from 'pointer to long' (C17 6.5.16.1p1)
+### assign-discards-qualifiers
+const int *cip;
+int *ip;
+const char *cs;
+void f(void) { ip = cip; char *s = cs; (void)s; }
+>>>
+FILE:4: error: assigning to 'pointer to int' from 'pointer to const int' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:4: error: initializing 'pointer to char' from 'pointer to const char' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+### assign-int-to-pointer
+int *ip;
+void f(int x) { ip = x; ip = 1; x = ip; }
+>>>
+FILE:2: error: incompatible types assigning to 'pointer to int' from 'int' (C17 6.5.16.1p1)
+FILE:2: error: incompatible types assigning to 'pointer to int' from 'int' (C17 6.5.16.1p1)
+FILE:2: error: incompatible types assigning to 'int' from 'pointer to int' (C17 6.5.16.1p1)
+### assign-struct-mismatch
+struct a { int x; } va;
+struct b { int x; } vb;
+void f(void) { va = vb; }
+>>>
+FILE:3: error: incompatible types assigning to 'struct a@1' from 'struct b@2' (C17 6.5.16.1p1)
+### call-not-function
+int x;
+void f(void) { x(); }
+>>>
+FILE:2: error: called object of type 'int' is not a function or function pointer (C17 6.5.2.2p1)
+### call-argument-count
+int g(int, int);
+int v(int, ...);
+void f(void) { g(1); g(1, 2, 3); v(); }
+>>>
+FILE:3: error: too few arguments to function call, expected 2, have 1 (C17 6.5.2.2p2)
+FILE:3: error: too many arguments to function call, expected 2 (C17 6.5.2.2p2)
+FILE:3: error: too few arguments to function call, expected 1, have 0 (C17 6.5.2.2p2)
+### call-argument-type
+struct s { int i; } sv;
+int g(int *);
+void f(void) { g(sv); g(1.5); }
+>>>
+FILE:3: error: incompatible types passing argument 1 of 'pointer to int' from 'struct s@1' (C17 6.5.16.1p1)
+FILE:3: error: incompatible types passing argument 1 of 'pointer to int' from 'double' (C17 6.5.16.1p1)
+### call-incomplete-return
+struct inc g(void);
+void f(void) { g(); }
+>>>
+FILE:2: error: calling a function with incomplete return type 'struct inc@1' (C17 6.5.2.2p1)
+### variadic-argument-void
+void v(int, ...);
+void w(void);
+void f(void) { v(1, w()); }
+>>>
+FILE:3: error: argument 2 has void type 'void'
+### member-errors
+struct s { int i; } sv, *sp;
+int x;
+void f(void) { x = sv.j; x = sp.i; x = sv->i; x = x.i; }
+>>>
+FILE:3: error: 'struct s@1' has no member named 'j'
+FILE:3: error: request for member 'i' in something of type 'pointer to struct s@1', which is not a struct or union (C17 6.5.2.3p1)
+FILE:3: error: the operand of '->' has type 'struct s@1', which is not a pointer to a struct or union (C17 6.5.2.3p2)
+FILE:3: error: request for member 'i' in something of type 'int', which is not a struct or union (C17 6.5.2.3p1)
+### member-incomplete
+struct inc *ip;
+int f(void) { return ip->x; }
+>>>
+FILE:2: error: member access 'x' into incomplete type 'struct inc@1'
+### subscript-errors
+int x;
+int *p;
+struct inc *ip;
+void f(void) { x = x[1]; x = p[p]; x = 1.5[p]; ip[0]; }
+>>>
+FILE:4: error: subscripted value is not an array or pointer, or the subscript is not an integer (have 'int' and 'int', C17 6.5.2.1p1)
+FILE:4: error: subscripted value is not an array or pointer, or the subscript is not an integer (have 'pointer to int' and 'pointer to int', C17 6.5.2.1p1)
+FILE:4: error: subscripted value is not an array or pointer, or the subscript is not an integer (have 'double' and 'pointer to int', C17 6.5.2.1p1)
+FILE:4: error: subscript of a pointer to incomplete type 'struct inc@3' (C17 6.5.2.1p1)
+### cast-errors
+struct s { int i; } sv;
+int *p;
+double d;
+void f(void) { sv = (struct s)sv; p = (int *)d; d = (double)p; (int)sv; }
+>>>
+FILE:4: error: conversion to non-scalar type 'struct s@1' requested (C17 6.5.4p2)
+FILE:4: error: cannot cast between a pointer and a floating type ('double' to 'pointer to int', C17 6.5.4p4)
+FILE:4: error: cannot cast between a pointer and a floating type ('pointer to int' to 'double', C17 6.5.4p4)
+FILE:4: error: cannot cast an operand of type 'struct s@1' to 'int' (C17 6.5.4p2)
+### sizeof-errors
+struct inc;
+struct b { unsigned x : 3; } bv;
+void g(void);
+int a = sizeof(struct inc);
+int c = sizeof(void);
+int d = sizeof g;
+int e = sizeof bv.x;
+int h = _Alignof(int[]);
+>>>
+FILE:4: error: invalid application of 'sizeof' to an incomplete type 'struct inc@1' (C17 6.5.3.4p1)
+FILE:5: error: invalid application of 'sizeof' to an incomplete type 'void' (C17 6.5.3.4p1)
+FILE:6: error: invalid application of 'sizeof' to a function type 'function(void) returning void' (C17 6.5.3.4p1)
+FILE:7: error: 'sizeof' applied to a bit-field (C17 6.5.3.4p1)
+FILE:8: error: invalid application of '_Alignof' to an incomplete type 'array[] of int' (C17 6.5.3.4p1)
+### conditional-mismatch
+struct s { int i; } sv;
+int *p;
+long *q;
+void f(int c) { int x = c ? sv : 1; p = c ? p : q; p = c ? p : 1; c ? sv : sv; }
+>>>
+FILE:4: error: type mismatch in conditional expression ('struct s@1' and 'int', C17 6.5.15p3)
+FILE:4: error: type mismatch in conditional expression ('pointer to int' and 'pointer to long', C17 6.5.15p3)
+FILE:4: error: type mismatch in conditional expression ('pointer to int' and 'int', C17 6.5.15p3)
+### condition-not-scalar
+struct s { int i; } sv;
+void f(void) { if (sv) ; while (sv) ; do ; while (sv); for (; sv;) ; int x = sv ? 1 : 2; x = sv && 1; x = !sv; }
+>>>
+FILE:2: error: the controlling expression of 'if' has type 'struct s@1', which is not a scalar type
+FILE:2: error: the controlling expression of 'while' has type 'struct s@1', which is not a scalar type
+FILE:2: error: the controlling expression of 'do' has type 'struct s@1', which is not a scalar type
+FILE:2: error: the controlling expression of 'for' has type 'struct s@1', which is not a scalar type
+FILE:2: error: the condition of '?:' has type 'struct s@1', which is not a scalar type
+FILE:2: error: the operand of '&&' has type 'struct s@1', which is not a scalar type
+FILE:2: error: the operand of '!' has type 'struct s@1', which is not a scalar type
+### array-size-errors
+int n = 3;
+int a[0];
+int b[-1];
+int c[n];
+int d[1.5];
+void f(int k) { int e[k]; }
+>>>
+FILE:2: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:3: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:4: error: array size is not an integer constant expression (variable length arrays are not supported)
+FILE:5: error: size of array has non-integer type 'double'
+FILE:6: error: array size is not an integer constant expression (variable length arrays are not supported)
+### array-too-large
+int a[1ULL << 62][1ULL << 62];
+char b[0x7fffffffffffffff];
+char c[0x8000000000000000];
+>>>
+FILE:1: error: array is too large (more than 9223372036854775807 bytes)
+FILE:3: error: array is too large (more than 9223372036854775807 bytes)
+### array-of-incomplete
+struct inc;
+struct inc a[3];
+void g(void);
+typedef void fa[2];
+>>>
+FILE:2: error: array type has incomplete element type 'struct inc@1' (C17 6.7.6.2p1)
+FILE:4: error: array type has incomplete element type 'void' (C17 6.7.6.2p1)
+### function-returning-array
+typedef int A[3];
+A f(void);
+int g(void)(void);
+>>>
+FILE:2: error: function returning an array (C17 6.7.6.3p1)
+FILE:3: error: function returning a function (C17 6.7.6.3p1)
+### bitfield-errors
+struct s {
+    int a : 33;
+    int b : -1;
+    int c : 0;
+    long d : 3;
+    char e : 2;
+    double f : 1;
+    _Bool g : 2;
+    int h : 1.5;
+};
+>>>
+FILE:2: error: width of bit-field exceeds the width of its type (32 bits)
+FILE:3: error: negative width of bit-field 'b'
+FILE:4: error: zero width for bit-field 'c' (C17 6.7.2.1p4)
+FILE:5: error: bit-field 'd' has type 'long' (only _Bool, int, signed int and unsigned int, C17 6.7.2.1p5)
+FILE:6: error: bit-field 'e' has type 'char' (only _Bool, int, signed int and unsigned int, C17 6.7.2.1p5)
+FILE:7: error: bit-field 'f' has type 'double' (only _Bool, int, signed int and unsigned int, C17 6.7.2.1p5)
+FILE:8: error: width of bit-field exceeds the width of its type (1 bit)
+FILE:9: error: bit-field width is not an integer constant expression
+### struct-errors
+struct inc;
+struct s1 { struct inc x; };
+struct s2 { int f(void); };
+struct s3 { int a[]; };
+struct s4 { int a; int b[]; int c; };
+union u1 { int a; int b[]; };
+struct s5 { int a; int a; };
+struct s6 { int : 3; };
+struct s7 { int x; struct { int x; }; };
+>>>
+FILE:2: error: member 'x' has incomplete type 'struct inc@1'
+FILE:3: error: member 'f' declared as a function
+FILE:4: error: flexible array member in a struct with no named members (C17 6.7.2.1p18)
+FILE:5: error: flexible array member 'b' is not the last member (C17 6.7.2.1p18)
+FILE:6: error: flexible array member in a union (C17 6.7.2.1p18)
+FILE:7: error: duplicate member 'a'
+FILE:8: error: struct has no named members (C17 6.7.2.1p8)
+FILE:9: error: duplicate member 'x'
+### flexible-member-placement
+struct f { int n; char d[]; };
+struct outer { struct f in; };
+struct f arr[2];
+>>>
+FILE:2: error: a struct with a flexible array member cannot be a member of a struct (C17 6.7.2.1p3)
+FILE:3: error: array of 'struct f@1', which has a flexible array member (C17 6.7.2.1p3)
+### struct-self
+struct self { struct self s; };
+>>>
+FILE:1: error: member 's' has incomplete type 'struct self@1'
+### enum-errors
+enum e1 { A = 2147483648 };
+enum e2 { B = 2147483647, C };
+enum e3 { D = 1.5 };
+int v;
+enum e4 { E = v };
+>>>
+FILE:1: error: enumerator value for 'A' is not representable as int (C17 6.7.2.2p2)
+FILE:2: error: overflow in enumeration value 'C' (not representable as int)
+FILE:3: error: enumerator value for 'D' is not an integer constant expression
+FILE:5: error: enumerator value for 'E' is not an integer constant expression
+### ice-errors
+enum {
+    E1 = 2147483647 + 1,
+    E2 = 1 / 0,
+    E3 = 1 << 32,
+    E4 = -1 << 1,
+    E5 = 1 << 31,
+    E6 = (int)1e10,
+    E7 = (-2147483647 - 1) / -1,
+    E8 = (-2147483647 - 1) % -1,
+    E9 = (int)-1.5,
+    E10 = 9223372036854775807L + 1
+};
+>>>
+FILE:2: error: integer overflow in a constant expression
+FILE:3: error: division by zero in a constant expression
+FILE:4: error: shift count negative or not less than the width of the type in a constant expression
+FILE:5: error: left shift of a negative value in a constant expression
+FILE:6: error: integer overflow in a constant expression
+FILE:7: error: floating constant out of the range of the integer type in a constant expression
+FILE:8: error: integer overflow in a constant expression
+FILE:9: error: integer overflow in a constant expression
+FILE:10: error: enumerator value for 'E9' is not an integer constant expression
+FILE:11: error: integer overflow in a constant expression
+### ice-not-constant
+int v;
+const int cv = 3;
+int f(void);
+enum { A = v, B = cv, C = f(), D = (v = 1), E = (1, 2), G = (int)(double)1 };
+>>>
+FILE:4: error: enumerator value for 'A' is not an integer constant expression
+FILE:4: error: enumerator value for 'B' is not an integer constant expression
+FILE:4: error: enumerator value for 'C' is not an integer constant expression
+FILE:4: error: enumerator value for 'D' is not an integer constant expression
+FILE:4: error: comma operator in a constant expression (C17 6.6p3)
+FILE:4: error: enumerator value for 'G' is not an integer constant expression
+### static-assert
+_Static_assert(0, "false");
+_Static_assert(1 - 1, "zero \"quoted\"");
+int v;
+_Static_assert(v, "not constant");
+_Static_assert(1.0, "not integer");
+>>>
+FILE:1: error: static assertion failed: "false"
+FILE:2: error: static assertion failed: "zero \x22quoted\x22"
+FILE:4: error: expression in static assertion is not an integer constant expression (C17 6.7.10p3)
+FILE:5: error: expression in static assertion is not an integer constant expression (C17 6.7.10p3)
+### static-init-not-constant
+int v;
+int a = v;
+int *p = &v + v;
+long l = (long)&v;
+struct s { int i; } sv, sw = sv;
+void f(void) { static int local = v; static int *q = &v; static int *r = (int[]){1}; (void)q; (void)r; }
+>>>
+FILE:2: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:3: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:4: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:5: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:6: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:6: error: initializer element is not a constant expression (C17 6.7.9p4)
+### init-excess
+int a[2] = { 1, 2, 3 };
+struct s { int x; } sv = { 1, 2 };
+int scalar = { 1, 2 };
+char str[2] = "abc";
+union u { int a; int b; } uv = { 1, 2 };
+>>>
+FILE:1: error: excess elements in the initializer of 'array[2] of int' (C17 6.7.9p2)
+FILE:2: error: excess elements in the initializer of 'struct s@2' (C17 6.7.9p2)
+FILE:3: error: excess elements in a scalar initializer (C17 6.7.9p2)
+FILE:4: error: initializer-string for an array of 2 elements is too long (C17 6.7.9p2)
+FILE:5: error: excess elements in the initializer of 'union u@5' (C17 6.7.9p2)
+### init-designators
+struct s { int x; } sv = { .y = 1 };
+int a[3] = { [3] = 1 };
+int b[3] = { [-1] = 1 };
+int n;
+int c[3] = { [n] = 1 };
+int d = { .x = 1 };
+struct s e = { [0] = 1 };
+>>>
+FILE:1: error: 'struct s@1' has no member named 'y' (C17 6.7.9p7)
+FILE:2: error: array designator index is out of the array's bounds (C17 6.7.9p6)
+FILE:3: error: array designator index is out of the array's bounds (C17 6.7.9p6)
+FILE:5: error: array designator is not an integer constant expression (C17 6.7.9p6)
+FILE:6: error: designator in the initializer of a scalar (C17 6.7.9p6-7)
+FILE:7: error: array designator for an object of type 'struct s@1', not an array (C17 6.7.9p6)
+### init-braces
+int a = { { 1 } };
+int b[2] = 5;
+struct s { int x; } sv = 1;
+>>>
+FILE:1: error: braces around a scalar initializer (C17 6.7.9p11)
+FILE:2: error: array initialized from an expression that is not a string literal or a braced list (C17 6.7.9p16)
+FILE:3: error: incompatible types initializing 'struct s@3' from 'int' (C17 6.5.16.1p1)
+### init-type-errors
+struct inc;
+struct inc i = { 1 };
+void f(void) { int k[]; }
+void g(void) = 0;
+>>>
+FILE:2: error: 'i' has an initializer but incomplete type 'struct inc@1' (C17 6.7.9p3)
+FILE:3: error: storage size of 'k' is not known: incomplete type 'array[] of int' (C17 6.7p7)
+FILE:4: error: function 'g' is initialized like a variable
+### init-string-kind
+int wide[] = "narrow";
+char narrow[] = L"wide";
+>>>
+FILE:1: error: cannot initialize an array of 'int' from a string literal with this prefix (C17 6.7.9p14-15)
+FILE:2: error: cannot initialize an array of 'char' from a string literal with this prefix (C17 6.7.9p14-15)
+### redeclarations
+int a;
+long a;
+int f(int);
+int f(long);
+int g;
+void g(void);
+static int h;
+int h;
+int i;
+static int i;
+void k(void) { int x; int x; }
+void m(int p) { int p; }
+>>>
+FILE:2: error: conflicting types for 'a': 'long' and earlier 'int' (C17 6.2.7p2)
+FILE:4: error: conflicting types for 'f': 'function(long) returning int' and earlier 'function(int) returning int' (C17 6.2.7p2)
+FILE:6: error: 'g' redeclared as a different kind of symbol
+FILE:8: error: non-static declaration of 'h' follows a static declaration (C17 6.2.2p7)
+FILE:10: error: static declaration of 'i' follows a non-static declaration (C17 6.2.2p7)
+FILE:11: error: redeclaration of 'x' with no linkage (C17 6.7p3)
+FILE:12: error: redeclaration of 'p' with no linkage (C17 6.7p3)
+### redefinitions
+int a = 1;
+int a = 2;
+int f(void) { return 0; }
+int f(void) { return 1; }
+>>>
+FILE:2: error: redefinition of 'a'
+FILE:4: error: redefinition of 'f'
+### typedef-redefinition
+typedef int T;
+typedef long T;
+typedef int A[];
+typedef int A[3];
+int T2;
+typedef int T2;
+>>>
+FILE:2: error: conflicting types for typedef 'T': 'long' and earlier 'int' (C17 6.7p3)
+FILE:4: error: conflicting types for typedef 'A': 'array[3] of int' and earlier 'array[] of int' (C17 6.7p3)
+FILE:6: error: 'T2' redeclared as a different kind of symbol
+### storage-errors
+auto int a;
+register int b;
+static void f(void);
+void g(void) { static void h(void); extern int e = 1; _Thread_local int t; }
+typedef _Thread_local int TL;
+_Thread_local void tf(void);
+>>>
+FILE:1: error: 'a' declared 'auto' at file scope (C17 6.9p2)
+FILE:2: error: 'b' declared 'register' at file scope (C17 6.9p2)
+FILE:4: error: invalid storage class for function 'h' (C17 6.7.1p7)
+FILE:4: error: block-scope 'extern' declaration of 'e' has an initializer (C17 6.7.9p5)
+FILE:4: error: _Thread_local 't' at block scope needs 'static' or 'extern' (C17 6.7.1p3)
+FILE:5: error: _Thread_local in a typedef (C17 6.7.1p2)
+FILE:6: error: function 'tf' declared _Thread_local (C17 6.7.1p4)
+### function-specifier-errors
+inline int x;
+_Noreturn int y;
+typedef inline int T;
+>>>
+FILE:1: error: 'x' declared inline, which only a function may be (C17 6.7.4p2)
+FILE:2: error: 'y' declared _Noreturn, which only a function may be (C17 6.7.4p2)
+FILE:3: error: 'T' declared inline, which only a function may be (C17 6.7.4p2)
+### alignas-errors
+_Alignas(3) int a;
+_Alignas(1) int b;
+typedef _Alignas(8) int T;
+void f(_Alignas(8) int p);
+void g(void) { register _Alignas(8) int r; }
+struct s { _Alignas(1) int m; };
+_Alignas(void) int c;
+>>>
+FILE:1: error: requested alignment is not 0 or a power of 2 up to 268435456 (C17 6.7.5p3)
+FILE:2: error: _Alignas cannot reduce the alignment of 'b' (C17 6.7.5p4)
+FILE:3: error: _Alignas in a typedef (C17 6.7.5p2)
+FILE:4: error: _Alignas in a parameter declaration (C17 6.7.5p2)
+FILE:5: error: _Alignas on the register object 'r' (C17 6.7.5p2)
+FILE:6: error: _Alignas cannot reduce the alignment of 'm' (C17 6.7.5p4)
+FILE:7: error: _Alignas of type 'void', which is not a complete object type (C17 6.7.5p3)
+### void-object
+void v;
+extern void w;
+void f(void) { void x; }
+>>>
+FILE:1: error: variable 'v' declared void
+FILE:3: error: variable 'x' declared void
+### linkage-conflict
+static int a;
+void f(void) { int a; { extern int a; } }
+>>>
+FILE:2: error: non-static declaration of 'a' follows a static declaration (C17 6.2.2p7)
+### tentative-incomplete
+static int a[];
+struct later s;
+>>>
+FILE:1: error: tentative definition of 'a' with internal linkage has incomplete type 'array[] of int' (C17 6.9.2p3)
+FILE:2: error: storage size of 's' is not known at the end of the translation unit (C17 6.9.2p2)
+### internal-used-undefined
+static int f(void);
+static int g(void);
+int h(void) { return f() + (int)sizeof(g()); }
+>>>
+FILE:1: error: 'f' has internal linkage and is used but never defined (C17 6.9p3)
+### function-definition-errors
+struct inc;
+struct inc f(void) { }
+void g(struct inc x) { }
+void h(int) { }
+register void k(void) { }
+>>>
+FILE:2: error: return type of 'f' is the incomplete type 'struct inc@1' (C17 6.9.1p3)
+FILE:3: error: parameter 'x' has incomplete type 'struct inc@1' (C17 6.7.6.3p4)
+FILE:4: error: parameter name omitted in the definition of 'h' (C17 6.9.1p5)
+FILE:5: error: invalid storage class in the definition of function 'k' (C17 6.9.1p4)
+### return-errors
+void v(void) { return 1; }
+int i(void) { return; }
+int *p(void) { return 1.5; }
+>>>
+FILE:1: error: 'return' with a value in function 'v' returning void (C17 6.8.6.4p1)
+FILE:2: error: 'return' without a value in function 'i' returning 'int' (C17 6.8.6.4p1)
+FILE:3: error: incompatible types returning 'pointer to int' from 'double' (C17 6.5.16.1p1)
+### switch-errors
+void f(double d, int i) {
+    switch (d) { }
+    switch (i) { case 1: case 1: break; }
+    switch (i) { default: default: break; }
+    switch (i) { case i: break; }
+    switch (i) { case 1.5: break; }
+}
+>>>
+FILE:2: error: switch quantity has type 'double', not an integer type (C17 6.8.4.2p1)
+FILE:3: error: duplicate case value 1 (C17 6.8.4.2p3)
+FILE:4: error: multiple default labels in one switch (C17 6.8.4.2p3)
+FILE:5: error: case label is not an integer constant expression (C17 6.8.4.2p3)
+FILE:6: error: case label is not an integer constant expression (C17 6.8.4.2p3)
+### case-outside-switch
+void f(void) { case 1: ; default: ; }
+>>>
+FILE:1: error: case label not within a switch statement (C17 6.8.1p2)
+FILE:1: error: 'default' label not within a switch statement (C17 6.8.1p2)
+### jump-errors
+void f(void) { continue; break; goto missing; }
+void g(void) { l: l: ; }
+>>>
+FILE:1: error: continue statement not within a loop (C17 6.8.6.2p1)
+FILE:1: error: break statement not within a loop or switch (C17 6.8.6.3p1)
+FILE:1: error: label 'missing' used but not defined (C17 6.8.6.1p1)
+FILE:2: error: duplicate label 'l' (C17 6.8.1p3)
+### for-declaration
+void f(void) { for (static int i = 0; i < 1; i++) ; for (extern int j; ;) ; for (typedef int T; ;) ; }
+>>>
+FILE:1: error: a for statement may only declare objects with storage class auto or register ('i', C17 6.8.5p3)
+FILE:1: error: a for statement may only declare objects with storage class auto or register ('j', C17 6.8.5p3)
+FILE:1: error: a for statement may only declare objects with storage class auto or register ('T', C17 6.8.5p3)
+### generic-errors
+int x;
+int a = _Generic(x, long: 1);
+int b = _Generic(x, int: 1, signed int: 2);
+int c = _Generic(x, default: 1, default: 2);
+int d = _Generic(x, int[]: 1, default: 2);
+>>>
+FILE:2: error: _Generic selector of type 'int' is not compatible with any association (C17 6.5.1.1p2)
+FILE:3: error: _Generic association types 'int' and 'int' are compatible (C17 6.5.1.1p2)
+FILE:4: error: duplicate default association in _Generic (C17 6.5.1.1p2)
+FILE:5: error: _Generic association has type 'array[] of int', which is not a complete object type (C17 6.5.1.1p2)
+### inline-definition
+static int s;
+inline int f(void) { static int counter; return s + counter; }
+>>>
+FILE:2: error: inline definition of a function with external linkage defines the modifiable static object 'counter' (C17 6.7.4p3)
+FILE:2: error: inline definition of a function with external linkage refers to 's', which has internal linkage (C17 6.7.4p3)
+### attribute-placement
+int x __attribute__((noreturn));
+struct s { int a __attribute__((format(printf, 1, 2))); };
+void f(void) __attribute__((packed));
+int y __attribute__((fallthrough));
+typedef int T __attribute__((noinline));
+>>>
+FILE:1: error: the 'noreturn' attribute does not apply to an object
+FILE:2: error: the 'format' attribute does not apply to a member
+FILE:3: error: the 'packed' attribute does not apply to a function
+FILE:4: error: the 'fallthrough' attribute does not apply to an object
+FILE:5: error: the 'noinline' attribute does not apply to a typedef
+### format-attribute
+int a(const char *f, ...) __attribute__((format(foo, 1, 2)));
+int b(const char *f, ...) __attribute__((format(printf, 3, 2)));
+int c(int f, ...) __attribute__((format(printf, 1, 2)));
+int d(const char *f) __attribute__((format(printf, 1, 2)));
+>>>
+FILE:1: error: 'foo' is an unrecognized format function type
+FILE:2: error: format string argument index is out of range
+FILE:3: error: format string argument is not a pointer to a character type
+FILE:4: error: format first-to-check index must be 0 or the position of '...'
+### builtin-errors
+int f(int x, ...) {
+    __builtin_va_list ap;
+    __builtin_va_start(ap, x);
+    char c = __builtin_va_arg(ap, char);
+    float fl = __builtin_va_arg(ap, float);
+    __builtin_va_end(x);
+    return __builtin_isnan(x) + c + (int)fl;
+}
+int g(int x) { __builtin_va_list ap; __builtin_va_start(ap, x); return 0; }
+int h(int x, int y, ...) { __builtin_va_list ap; __builtin_va_start(ap, x); return 0; }
+struct s { int a; unsigned b : 2; };
+unsigned long o1 = __builtin_offsetof(struct s, b);
+unsigned long o2 = __builtin_offsetof(struct s, c);
+unsigned long o3 = __builtin_offsetof(int, a);
+_Bool r1 = __builtin_add_overflow(1, 2, (const int *)0);
+_Bool r2 = __builtin_add_overflow(1, 2, (_Bool *)0);
+>>>
+FILE:4: error: 'va_arg' of type 'char', which the default argument promotions change (C17 7.16.1.1p2)
+FILE:5: error: 'va_arg' of type 'float', which the default argument promotions change (C17 7.16.1.1p2)
+FILE:6: error: argument 1 of '__builtin_va_end' is not a va_list (has 'int')
+FILE:7: error: non-floating-point argument of type 'int' in a call to '__builtin_isnan'
+FILE:9: error: 'va_start' used in a function with fixed arguments (C17 7.16.1.4p1)
+FILE:10: error: the second argument of 'va_start' is not the last named parameter (C17 7.16.1.4p4)
+FILE:12: error: 'offsetof' of bit-field 'b' (C17 7.19p3)
+FILE:13: error: 'struct s@11' has no member named 'c'
+FILE:14: error: the first argument of 'offsetof' has type 'int', not a complete struct or union (C17 7.19p3)
+FILE:15: error: argument 3 of '__builtin_add_overflow' is not a pointer to a non-const integer type other than _Bool and enum (has 'pointer to const int')
+FILE:16: error: argument 3 of '__builtin_add_overflow' is not a pointer to a non-const integer type other than _Bool and enum (has 'pointer to _Bool')
+### asm-errors
+void f(int x) { __asm__("" : "r"(x)); __asm__("" : "=r"(x + 1)); __asm__("" : : "=r"(x)); }
+>>>
+FILE:1: error: output operand constraint lacks '=' or '+'
+FILE:1: error: asm output operand is not a modifiable lvalue
+FILE:1: error: input operand constraint contains '=' or '+'
+### empty-declarations
+int;
+struct { int a; };
+const int;
+>>>
+FILE:1: error: declaration does not declare anything (C17 6.7p2)
+FILE:2: error: declaration does not declare anything (C17 6.7p2)
+FILE:3: error: declaration does not declare anything (C17 6.7p2)
+### block-extern-initializer
+void f(void) { extern int x = 1; }
+>>>
+FILE:1: error: block-scope 'extern' declaration of 'x' has an initializer (C17 6.7.9p5)
+### error-limit
+int a[0]; int b[0]; int c[0]; int d[0]; int e[0];
+int f[0]; int g[0]; int h[0]; int i[0]; int j[0];
+int k[0]; int l[0]; int m[0]; int n[0]; int o[0];
+int p[0]; int q[0]; int r[0]; int s[0]; int t[0];
+int u[0];
+>>>
+FILE:1: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:1: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:1: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:1: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:1: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:2: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:2: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:2: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:2: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:2: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:3: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:3: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:3: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:3: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:3: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:4: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:4: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:4: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:4: error: array size must be greater than zero (C17 6.7.6.2p1)
+FILE:4: error: array size must be greater than zero (C17 6.7.6.2p1)
+slopcc: error: too many errors (20), stopping
+### function-forms-compatibility
+int c1(char); int c1();
+int c2(int, ...); int c2();
+int c3(int); int c3() { return 0; }
+int c4(char); int c4(c) char c; { return c; }
+int c5(a, b) int a, b; { return a + b; } int c5(int);
+int c6(l) long l; { return (int)l; } int c6(long, ...);
+int c7(float); int (*p7)() = c7;
+>>>
+FILE:1: error: conflicting types for 'c1': 'function() returning int' and earlier 'function(char) returning int' (C17 6.2.7p2)
+FILE:2: error: conflicting types for 'c2': 'function() returning int' and earlier 'function(int, ...) returning int' (C17 6.2.7p2)
+FILE:3: error: conflicting types for 'c3': 'function() returning int' and earlier 'function(int) returning int' (C17 6.2.7p2)
+FILE:4: error: conflicting types for 'c4': 'old-style function(c: char) returning int' and earlier 'function(char) returning int' (C17 6.2.7p2)
+FILE:5: error: conflicting types for 'c5': 'function(int) returning int' and earlier 'old-style function(a: int, b: int) returning int' (C17 6.2.7p2)
+FILE:7: error: incompatible pointer types initializing 'pointer to function() returning int' from 'pointer to function(float) returning int' (C17 6.5.16.1p1)
+### calls-without-prototype
+struct inc;
+extern struct inc x;
+int f();
+int g(a, b) int a, b; { return a + b; }
+int h(); int h(int a, int b) { return a + b; }
+void use(void) { f(x); g(1); h(1); f(use()); }
+>>>
+FILE:6: error: argument 1 has incomplete type 'struct inc@1'
+FILE:6: error: too few arguments to function call, expected 2, have 1 (C17 6.5.2.2p2)
+FILE:6: error: argument 1 has void type 'void'
+### array-typedef-qualifiers
+typedef int A[2];
+const A ca = { 1, 2 };
+struct s { int m[2]; };
+int *p = ca;
+int (*q)[2] = &ca;
+void f(const struct s *ps) { int *r = ps->m; ca[0] = 3; (void)r; }
+>>>
+FILE:4: error: initializing 'pointer to int' from 'pointer to const int' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:5: error: incompatible pointer types initializing 'pointer to array[2] of int' from 'pointer to const A@1' (C17 6.5.16.1p1)
+FILE:6: error: initializing 'pointer to int' from 'pointer to const int' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:6: error: the left operand of assignment is not modifiable: it is const-qualified (C17 6.5.16p2)
+### flexible-array-member-designator
+struct S { int n; int a[]; };
+struct S s = { .a = {1} };
+>>>
+FILE:2: error: the flexible array member 'a' takes no initializer (C17 6.7.2.1p18)
+### thread-local-agreement
+_Thread_local int x;
+extern int x;
+extern int y;
+_Thread_local int y;
+>>>
+FILE:2: error: 'x' declared without _Thread_local, unlike its earlier declaration (C17 6.7.1p3)
+FILE:4: error: 'y' declared _Thread_local, unlike its earlier declaration (C17 6.7.1p3)
+### typedef-same-type
+typedef unsigned E;
+typedef enum e { E0 } E;
+typedef int F();
+typedef int F(int);
+>>>
+FILE:2: error: conflicting types for typedef 'E': 'enum e@2' and earlier 'unsigned int' (C17 6.7p3)
+FILE:4: error: conflicting types for typedef 'F': 'function(int) returning int' and earlier 'function() returning int' (C17 6.7p3)
+### for-declares-only-objects
+void f(void)
+{
+    for (struct S { int x; } s = { 0 }; s.x; ) ;
+    for (enum { A } e = A; e; ) ;
+    for (union U *p = 0; p; ) ;
+}
+>>>
+FILE:3: error: a for statement may only declare objects, not the tag 'struct S' (C17 6.8.5p3)
+FILE:4: error: a for statement may only declare objects, not enumeration constants (C17 6.8.5p3)
+FILE:5: error: a for statement may only declare objects, not the tag 'union U' (C17 6.8.5p3)
+### inline-definition-at-the-end
+static int s;
+int g(void);
+inline int f(void) { static int a; return s + (int)sizeof s + a; }
+inline int h(void) { static int b; return b; }
+int h(void);
+>>>
+FILE:3: error: inline definition of a function with external linkage defines the modifiable static object 'a' (C17 6.7.4p3)
+FILE:3: error: inline definition of a function with external linkage refers to 's', which has internal linkage (C17 6.7.4p3)
+FILE:3: error: inline definition of a function with external linkage refers to 's', which has internal linkage (C17 6.7.4p3)
+### main-specifiers
+inline int main(void) { return 0; }
+>>>
+FILE:1: error: 'main' declared inline (C17 6.7.4p4: a hosted implementation)
+### const-member-recursive
+struct A { const int c; };
+struct B { struct A a; } p, q;
+union U { struct A a; int i; } u, v;
+struct C { struct A a[2]; } r, t;
+struct D { struct B b; } x, y;
+void f(void) { p = q; u = v; r = t; x = y; }
+>>>
+FILE:6: error: the left operand of assignment is not modifiable: it has a const-qualified member (C17 6.5.16p2)
+FILE:6: error: the left operand of assignment is not modifiable: it has a const-qualified member (C17 6.5.16p2)
+FILE:6: error: the left operand of assignment is not modifiable: it has a const-qualified member (C17 6.5.16p2)
+FILE:6: error: the left operand of assignment is not modifiable: it has a const-qualified member (C17 6.5.16p2)
+### enum-inside-its-own-list
+enum E { E1 = (enum E)1, E2 = sizeof(enum E *), E3 };
+>>>
+FILE:1: error: 'enum E' used inside its own enumerator list, before the type is complete (C17 6.7.2.3p3)
+FILE:1: error: 'enum E' used inside its own enumerator list, before the type is complete (C17 6.7.2.3p3)
+### const-error-every-constant-class
+int a[2];
+static double x = 1 / 0;
+static double y = 1.0 + 1 / 0;
+static float z = (float)(1 / 0);
+static double u = -(double)(1 / 0);
+static int c = 1.0 < 1 / 0;
+static int t = (int)(1.0 * (2147483647 + 1));
+static double s[3] = { 1.0, 2.0 * (65536 * 65536), 3.0 };
+static double k = 1 ? 1 / 0 : 2.0;
+static double m = 0 ? 2.0 : 1 / 0;
+static double w = (1 / 0) ? 1.0 : 2.0;
+static double n = !(1 / 0) + 1.0;
+static double i = 1.0 + (int)(1.0 + 1 / 0);
+static int e = (1.0 + 1 / 0) == 2.0;
+static int g = _Generic(1, int: 1.0 + 1 / 0);
+static _Bool b = 1.0 + 1 / 0;
+static long double l = 1.0L + (1 << 32);
+struct S { int i; double d; int j; } st = { 1, 1.0 + (1 / 0), 2 };
+double *q = (double[]){ 1.0, 1.0 + 1 / 0 };
+>>>
+FILE:2: error: division by zero in a constant expression
+FILE:3: error: division by zero in a constant expression
+FILE:4: error: division by zero in a constant expression
+FILE:5: error: division by zero in a constant expression
+FILE:6: error: division by zero in a constant expression
+FILE:7: error: integer overflow in a constant expression
+FILE:8: error: integer overflow in a constant expression
+FILE:9: error: division by zero in a constant expression
+FILE:10: error: division by zero in a constant expression
+FILE:11: error: division by zero in a constant expression
+FILE:12: error: division by zero in a constant expression
+FILE:13: error: division by zero in a constant expression
+FILE:14: error: division by zero in a constant expression
+FILE:15: error: division by zero in a constant expression
+FILE:16: error: division by zero in a constant expression
+FILE:17: error: shift count negative or not less than the width of the type in a constant expression
+FILE:18: error: division by zero in a constant expression
+FILE:19: error: division by zero in a constant expression
+### const-error-every-constant-class-contexts
+_Thread_local double tl = 1.0 + 1 / 0;
+static int o = 1 && 1.0 + 1 / 0;
+static int r = 0 || (float)(1 / 0);
+int a[2];
+static int *p = &a[1 / 0];
+void f(void) { static double v = 1.0 + 1 / 0; (void)v; }
+>>>
+FILE:1: error: division by zero in a constant expression
+FILE:2: error: division by zero in a constant expression
+FILE:3: error: division by zero in a constant expression
+FILE:5: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:6: error: division by zero in a constant expression
+### const-error-floating-condition
+static int a = 0.0 && 1 / 0;
+static int b = 1.0 || 1 / 0;
+static double c = 1.0 ? 1.0 : 1 / 0;
+static double d = 0.0 ? 1 / 0 : 1.0;
+static double e = 1.0 ? (2147483647 + 1) : (1 << 32);
+static double f = 1.0 ? 2.0 : (0, 3.0);
+>>>
+FILE:1: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
+FILE:2: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
+FILE:3: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
+FILE:4: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
+FILE:5: error: integer overflow in a constant expression
+FILE:6: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
+### comma-in-evaluated-arithmetic-constant
+static double a = (0, 3.0);
+static double b = 1.0 + (0, 3.0);
+static double c = 1 ? (0, 3.0) : 2.0;
+static int d = 1 && (0, 1.0);
+>>>
+FILE:1: error: comma operator in a constant expression (C17 6.6p3)
+FILE:2: error: comma operator in a constant expression (C17 6.6p3)
+FILE:3: error: comma operator in a constant expression (C17 6.6p3)
+FILE:4: error: comma operator in a constant expression (C17 6.6p3)
+### null-pointer-value-is-no-null-pointer-constant
+int f(void);
+int (*fp)(void);
+void h(int (*)(void));
+int g(int c)
+{
+    fp = (void *)(void *)0;
+    fp = (void *)(char *)0;
+    fp = (char *)0;
+    fp = (const void *)0;
+    h((void *)(void *)0);
+    c = f == (void *)(void *)0;
+    c = (void *)(void *)0 != f;
+    c = f == (const void *)0;
+    fp = c ? (void *)(void *)0 : fp;
+    fp = c ? fp : (char *)0;
+    return sizeof(f == (void *)(void *)0);
+}
+int (*fq)(void) = (void *)(void *)0;
+int (*r(void))(void) { return (void *)(void *)0; }
+>>>
+FILE:6: error: incompatible pointer types assigning to 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
+FILE:7: error: incompatible pointer types assigning to 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
+FILE:8: error: incompatible pointer types assigning to 'pointer to function(void) returning int' from 'pointer to char' (C17 6.5.16.1p1)
+FILE:9: error: incompatible pointer types assigning to 'pointer to function(void) returning int' from 'pointer to const void' (C17 6.5.16.1p1)
+FILE:10: error: incompatible pointer types passing argument 1 of 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
+FILE:11: error: invalid operands to binary == (have 'pointer to function(void) returning int' and 'pointer to void')
+FILE:12: error: invalid operands to binary != (have 'pointer to void' and 'pointer to function(void) returning int')
+FILE:13: error: invalid operands to binary == (have 'pointer to function(void) returning int' and 'pointer to const void')
+FILE:14: error: type mismatch in conditional expression ('pointer to void' and 'pointer to function(void) returning int', C17 6.5.15p3)
+FILE:15: error: type mismatch in conditional expression ('pointer to function(void) returning int' and 'pointer to char', C17 6.5.15p3)
+FILE:16: error: invalid operands to binary == (have 'pointer to function(void) returning int' and 'pointer to void')
+FILE:18: error: incompatible pointer types initializing 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
+FILE:19: error: incompatible pointer types returning 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
+### for-static-assertion
+void f(int v)
+{
+    for (_Static_assert(0, "false"); 0; ) {}
+    for (_Static_assert(0 && 1 / 0, "short"); 0; ) {}
+    for (_Static_assert(1 / 0, "x"); 0; ) {}
+    for (_Static_assert(v, "x"); 0; ) {}
+    for (_Static_assert(1.0, "x"); 0; ) {}
+}
+>>>
+FILE:3: error: static assertion failed: "false"
+FILE:4: error: static assertion failed: "short"
+FILE:5: error: division by zero in a constant expression
+FILE:6: error: expression in static assertion is not an integer constant expression (C17 6.7.10p3)
+FILE:7: error: expression in static assertion is not an integer constant expression (C17 6.7.10p3)
+### float-constant-out-of-range-implicit-conversion
+struct S { int a; long b; };
+static int i1 = 1e300;
+static int i2 = 2147483648.0;
+static int i3 = 0x1p31;
+static long l1 = 9223372036854775807.0;
+static long l2 = 0x1p63;
+static unsigned long u1 = 0x1p64;
+static unsigned long u2 = 18446744073709551615.0;
+static unsigned u3 = 4294967296.0;
+static unsigned char c1 = 256.0;
+static signed char c2 = 128.0;
+static __int128 x1 = 0x1p127;
+static unsigned __int128 x2 = 0x1p128;
+static struct S s = { 1, 1e300 };
+static int a1[2] = { 1, 1e300 };
+static int a2[] = { [1] = 1e300 };
+static int i4 = 1e300f;
+static int i5 = 1e300L;
+void f(void) { static int i = 1e10; (void)i; }
+static __int128 x3 = 0x1.fffffffffffffp126;
+static unsigned __int128 x4 = 0x1.fffffffffffffp127;
+>>>
+FILE:2: error: floating constant out of the range of the integer type in a constant expression
+FILE:3: error: floating constant out of the range of the integer type in a constant expression
+FILE:4: error: floating constant out of the range of the integer type in a constant expression
+FILE:5: error: floating constant out of the range of the integer type in a constant expression
+FILE:6: error: floating constant out of the range of the integer type in a constant expression
+FILE:7: error: floating constant out of the range of the integer type in a constant expression
+FILE:8: error: floating constant out of the range of the integer type in a constant expression
+FILE:9: error: floating constant out of the range of the integer type in a constant expression
+FILE:10: error: floating constant out of the range of the integer type in a constant expression
+FILE:11: error: floating constant out of the range of the integer type in a constant expression
+FILE:12: error: floating constant out of the range of the integer type in a constant expression
+FILE:13: error: floating constant out of the range of the integer type in a constant expression
+FILE:14: error: floating constant out of the range of the integer type in a constant expression
+FILE:15: error: floating constant out of the range of the integer type in a constant expression
+FILE:16: error: floating constant out of the range of the integer type in a constant expression
+FILE:17: error: floating constant out of the range of the integer type in a constant expression
+FILE:18: error: floating constant out of the range of the integer type in a constant expression
+FILE:19: error: floating constant out of the range of the integer type in a constant expression
+### float-constant-signed-out-of-range
+static int i1 = -2147483649.0;
+static long l1 = -0x1.0000000000001p63;
+static unsigned u1 = -1.0;
+static unsigned char c1 = -1.0;
+static int i2 = - -1e300;
+static int i3 = +1e300;
+static int i4 = (int)-1e300;
+static unsigned u2 = (unsigned)-1.0;
+static __int128 x1 = -0x1.0000000000001p127;
+static __int128 x2 = -0x1p127;
+static int i5 = -2147483648.9;
+>>>
+FILE:1: error: floating constant out of the range of the integer type in a constant expression
+FILE:2: error: floating constant out of the range of the integer type in a constant expression
+FILE:3: error: floating constant out of the range of the integer type in a constant expression
+FILE:4: error: floating constant out of the range of the integer type in a constant expression
+FILE:5: error: floating constant out of the range of the integer type in a constant expression
+FILE:6: error: floating constant out of the range of the integer type in a constant expression
+FILE:7: error: floating constant out of the range of the integer type in a constant expression
+FILE:8: error: floating constant out of the range of the integer type in a constant expression
+FILE:9: error: floating constant out of the range of the integer type in a constant expression
+### for-declaration-declares-tags-in-expressions
+void f(void)
+{
+    for (_Static_assert(sizeof(struct T { int x; }) == 4, ""); ;) { struct T t = { 1 }; (void)t; break; }
+    for (_Static_assert(sizeof(enum { E1 }) == 4, ""); ;) break;
+    for (_Static_assert(sizeof(struct Z2 *) == 8, ""); ;) break;
+    for (_Static_assert(_Alignof(struct R { int a; }) == 4, ""); ;) break;
+    for (int i = sizeof(struct U { int a; }); ;) break;
+    for (int i = sizeof(enum { Q }); ;) break;
+    for (int i = sizeof(struct Z *); ;) break;
+    for (int i = (int)sizeof(int[sizeof(struct H { int a; })]); ;) break;
+    for (int i = 0, j = sizeof(struct K { int a; }); ;) break;
+    for (int i = _Generic(0, struct M { int a; } *: 1, default: 0); ;) break;
+    for (int i = ((struct N { int a; }){1}).a; ;) break;
+    for (struct V { int a; } *p = 0; ;) break;
+    for (enum { A1 } e = sizeof(enum { A2 }); ;) break;
+    for (enum E { B1 } e = B1; ;) break;
+    for (struct S1 { int a; } x = { sizeof(struct S2 { int b; }) }; ;) break;
+    for (typedef struct W { int a; } TW; ;) break;
+}
+>>>
+FILE:3: error: a for statement may only declare objects, not the tag 'struct T' (C17 6.8.5p3)
+FILE:4: error: a for statement may only declare objects, not enumeration constants (C17 6.8.5p3)
+FILE:5: error: a for statement may only declare objects, not the tag 'struct Z2' (C17 6.8.5p3)
+FILE:6: error: a for statement may only declare objects, not the tag 'struct R' (C17 6.8.5p3)
+FILE:7: error: a for statement may only declare objects, not the tag 'struct U' (C17 6.8.5p3)
+FILE:8: error: a for statement may only declare objects, not enumeration constants (C17 6.8.5p3)
+FILE:9: error: a for statement may only declare objects, not the tag 'struct Z' (C17 6.8.5p3)
+FILE:10: error: a for statement may only declare objects, not the tag 'struct H' (C17 6.8.5p3)
+FILE:11: error: a for statement may only declare objects, not the tag 'struct K' (C17 6.8.5p3)
+FILE:12: error: a for statement may only declare objects, not the tag 'struct M' (C17 6.8.5p3)
+FILE:13: error: a for statement may only declare objects, not the tag 'struct N' (C17 6.8.5p3)
+FILE:14: error: a for statement may only declare objects, not the tag 'struct V' (C17 6.8.5p3)
+FILE:15: error: a for statement may only declare objects, not enumeration constants (C17 6.8.5p3)
+FILE:15: error: a for statement may only declare objects, not enumeration constants (C17 6.8.5p3)
+FILE:16: error: a for statement may only declare objects, not the tag 'enum E' (C17 6.8.5p3)
+FILE:17: error: a for statement may only declare objects, not the tag 'struct S1' (C17 6.8.5p3)
+FILE:17: error: a for statement may only declare objects, not the tag 'struct S2' (C17 6.8.5p3)
+FILE:18: error: a for statement may only declare objects with storage class auto or register ('TW', C17 6.8.5p3)
+FILE:18: error: a for statement may only declare objects, not the tag 'struct W' (C17 6.8.5p3)
+### float-constant-out-of-bit-field-range
+struct B { int b : 3; };
+static struct { int b : 3; } s1 = { 7.0 };
+static struct { unsigned b : 1; } s2 = { 2.0 };
+static struct { int b : 3; } s3 = { 4.0 };
+static struct { int b : 3; } s4 = { -5.0 };
+static struct { unsigned b : 1; } s5 = { -1.0 };
+static struct { signed int b : 5; } s6 = { 16.0 };
+static struct { signed int b : 5; } s7 = { -17.0 };
+static struct { unsigned b : 32; } s8 = { 4294967296.0 };
+static struct { int a; int b : 3; } s9 = { .b = 7.0 };
+static struct { int a; int b : 3; } s10[2] = { [1].b = 4.0f };
+static struct B *p = &(struct B){ 7.0 };
+static struct { int b : 3; } s11 = { - -4.0 };
+static struct { unsigned b : 3; } s12 = { 0x1p3 };
+static struct { int b : 3; } s13 = { 7.0L };
+void f(void) { static struct { int b : 3; } s = { 7.0 }; (void)s; }
+>>>
+FILE:2: error: floating constant out of the range of the integer type in a constant expression
+FILE:3: error: floating constant out of the range of the integer type in a constant expression
+FILE:4: error: floating constant out of the range of the integer type in a constant expression
+FILE:5: error: floating constant out of the range of the integer type in a constant expression
+FILE:6: error: floating constant out of the range of the integer type in a constant expression
+FILE:7: error: floating constant out of the range of the integer type in a constant expression
+FILE:8: error: floating constant out of the range of the integer type in a constant expression
+FILE:9: error: floating constant out of the range of the integer type in a constant expression
+FILE:10: error: floating constant out of the range of the integer type in a constant expression
+FILE:11: error: floating constant out of the range of the integer type in a constant expression
+FILE:12: error: floating constant out of the range of the integer type in a constant expression
+FILE:13: error: floating constant out of the range of the integer type in a constant expression
+FILE:14: error: floating constant out of the range of the integer type in a constant expression
+FILE:15: error: floating constant out of the range of the integer type in a constant expression
+FILE:16: error: floating constant out of the range of the integer type in a constant expression

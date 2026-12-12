@@ -12,12 +12,11 @@ decision file; the rules and the index of all decisions are in
 purpose and is not renumbered.*
 
 - **Date:** 2026-12-06 · **Status:** the owner decisions below (1–7, and the answers
-  8–19 to the follow-up questions) are **owner-approved** (answered by the owner on
-  2026-12-06; 8–19 relayed by the project member who forwards the owner's decisions).
-  The engineering design is the agents' (within those decisions). ROADMAP.md Stage 8
-  criterion 12 and sub-items 14a–14n follow the answers; the wording the agents added
-  to make them testable is **proposed and awaits the owner's confirmation** (listed
-  in docs/slopcc/README.md §8).
+  8–29 to the follow-up questions) are **owner-approved** (answered by the owner on
+  2026-12-06 and 2026-12-07; 8–29 relayed by the project member who forwards the
+  owner's decisions). The engineering design is the agents' (within those decisions).
+  ROADMAP.md Stage 8 criterion 12 and sub-items 14a–14n follow the answers, including
+  the wording the agents added to make them testable (approved as proposed, 24–29).
 - **Problem:** D-064 put an original compiler into Stage 8 and left its scope and
   criteria to the owners. ROADMAP criterion 12 requires them before the work starts.
 - **Owner decisions (2026-12-06):**
@@ -46,7 +45,7 @@ purpose and is not renumbered.*
       UBSan trap builds are built with slopcc too (new sub-item 14k).
   13. Commands: separate `slopas` (assembler) and `slopld` (static linker) commands
       exist as well as `slopcc`, the compiler that drives them; the archiver is its own
-      command too (its name, `slopar`, is the agents' proposal). Packaging (separate
+      command too (named `sloparc`, item 23). Packaging (separate
       binaries or one multi-call binary) is left to sub-items 14g/14h.
   14. Strictness: where GCC accepts something the C standard does not require (extra
       tokens after `#else`/`#endif`/`#ifdef`, `$` in identifiers, `#pragma once`, a
@@ -65,6 +64,25 @@ purpose and is not renumbered.*
       accepted fully, as C17 defines them; their constraint violations are errors.
   19. A `#pragma` (or `_Pragma`) the Slopinux sources do not use is an error, not
       ignored; accepted are only `GCC diagnostic push`, `pop` and `ignored "STRING"`.
+- **Owner answers to the three questions of the 14c review and to the agents'
+  proposals (2026-12-07, relayed by the project member who forwards the owner's
+  decisions; implemented in D-113 and docs/slopcc/README.md §1, §9):**
+  20. A function defined with an identifier list (or `()`), assigned or compared with a
+      prototype type, follows C17 6.7.6.3p15 as the text reads, not GCC: `int (*p)(double)
+      = f;` with `int f(a) short a; {...}` is rejected.
+  21. A prototype with `...` and an old-style definition with the same named parameters
+      are accepted in both orders, as the C17 text gives.
+  22. What GCC `-pedantic-errors` refuses although C17 makes it no constraint (casting a
+      function pointer to `void *`, a qualified function type through a typedef, `void
+      main`, a `_Noreturn` function that returns) is accepted: C17 is the reference.
+  23. The archiver command is named `sloparc`.
+  24. Criterion 12.4 ("built with slopcc alone"), 25. criterion 12.5 (each self-build
+      stage links the `libsloplibc.a` built by the stage before it, both archives
+      byte-identical), 26. criterion 12.6 (optimisation gain by executed instruction
+      count and `.text` size), 27. criterion 12.1 (the diagnostics allowed without a
+      location, the memory-limit message included), 28. the C17 6.10.8.3 feature
+      macros, 29. the order and acceptance tests of the sub-items: approved as proposed
+      (wording in docs/slopcc/README.md §1 items 24-29 and ROADMAP.md criterion 12).
 - **Engineering design (agent, 2026-12-06; docs/slopcc/README.md §3):**
   - Component `slopcc/`; commands `slopcc` (compiler and driver with `-E`, `-S`, `-c`,
     linking), `slopas`, `slopld` and the archiver (answer 13); `slopcc -c` and linking
@@ -131,12 +149,8 @@ purpose and is not renumbered.*
   **The agent's choice, awaiting the owners:** a `##` result that spells `__VA_ARGS__`
   is an error too (the identifier does not occur in the source text; GCC warns);
   the alternative is to accept it. Table in docs/slopcc/README.md §5.
-- **Open points:** none of the questions asked is open. The archiver's name and the
-  wording the agents added to the criteria (how "slopcc alone" is proven, which
-  `libsloplibc.a` the self-hosting stages link, how the optimisation gain is
-  measured, the diagnostics without a location, the C17 6.10.8.3 feature macros, the
-  order of the sub-items) are proposals awaiting the owner's confirmation, listed with
-  the current state and the alternatives in docs/slopcc/README.md §8.
+- **Open points:** none (2026-12-07): every question asked is answered and every
+  proposal approved (items 20-29).
 - **Consequences:** sloplibc's sources stay as they are (answer 10: slopcc supports
   what they use). `make check` gains `slopcc-test`, `slopcc-diff` and `slopcc-fuzz`;
   `repro-check` and `make analyze` cover slopcc. The 14a differential test uses the
@@ -252,3 +266,194 @@ decision.*
   agent's choice, awaiting the owners: it follows how the parser already represents a
   static assertion). Whether its value is nonzero is checked by 14c, as for every
   other static assertion.
+
+## D-113 — slopcc's semantic analysis: types, conversions, constants and layout (Stage 8 #14c)
+
+*Numbers D-100 to D-112 are allocated to other branches; this entry is D-113 on purpose
+and is not renumbered. The parser's decision is D-111. The block D-110 to D-139 was
+reserved for the Stage 8 branches managed in this effort (D-110 #13 part 2, D-111 the
+parser, D-112 the build sandbox, D-113 this sub-item, D-114 to D-116 SPAM repository
+commands, the TLS library and repository publishing) and is no longer (2026-12-12): the
+rest went to other work. The next compiler sub-item, 14d, takes D-140 from the managing
+agent.*
+
+- **Date:** 2026-12-07 · **Status:** agent decision (engineering design inside the
+  owner's decisions of D-095: the C subset of Slopinux's sources, the GCC constructs they
+  use, strict elsewhere; plain C17 without floating point in slopcc's own code).
+- **Problem:** sub-item 14c must give every expression its type, insert the implicit
+  conversions, evaluate constant expressions, lay out structs, unions and enums as the
+  x86-64 System V ABI (and GCC) do, connect redeclarations and check the constraints of
+  C17 6.5-6.9, on hostile input, without undefined behaviour in slopcc, and in a form the
+  code generator (14d) and the trap-on-undefined-behaviour instrumentation (14k) can use.
+- **Options considered:** a separate typed tree built from the syntax tree (two trees
+  to keep consistent; rejected) against annotating the parser's tree in place (chosen);
+  rewriting operands to their converted types (14k would lose the types before the
+  conversion; rejected) against explicit conversion nodes (chosen); computing constant
+  values with the host's arithmetic (undefined on overflow, and slopcc must compile
+  itself) against a 128-bit integer type with defined results (chosen); converting
+  floating constants with floating point (not allowed in slopcc's code, and not exact)
+  against exact integer arithmetic on the spelling (chosen); reporting overflow in every
+  constant subexpression (GCC warns; the standard requires a diagnostic only where a
+  constant expression is required) against reporting it where a constant is required
+  (chosen).
+- **Choice:**
+  - The tree is annotated in place (`slopcc/sema.h`): every expression node gets its type
+    (`ety`, qualified for an lvalue), an lvalue flag and a constant class; implicit
+    conversions are `N_CONV` nodes above the operand with a reason (decay, function, null,
+    pointer, promote, arith, assign, default-arg); casts stay `N_CAST`. Lvalue conversion
+    is not a node. Compound assignments record their computation type.
+  - Constants: `CK_INT` (integer constant expression, C17 6.6p6) with its value as
+    128-bit two's complement in the type's width (`cint.c`: every operation defined,
+    signed overflow, division by zero and bad shifts returned as codes), `CK_ARITH`
+    (arithmetic constant expression, floating value left to 14e), address constants
+    recognised by form when a static initializer needs one. An evaluation error is kept
+    on the node and reported where a constant expression is required (array sizes,
+    bit-field widths, enumerators, case labels, `_Static_assert`, `_Alignas`, static
+    initializers); elsewhere the expression is evaluated at run time. A floating constant
+    cast to an integer type is converted exactly from its spelling (`sfloat.c`): rounded
+    to the type's significand (24, 53, 64 bits; to nearest, ties to even) by digit
+    comparisons, then truncated.
+  - Layout when the definition completes (the `N_TAGDEF` item): System V rules for
+    alignment and padding, bit-fields placed at the next free bit unless they would
+    cross a boundary of their type's alignment (unnamed ones do not raise the alignment,
+    zero-width ones pad to the next boundary), flexible array members, anonymous members,
+    `packed`, `aligned`, `_Alignas`; enums are `unsigned int` unless a value is negative
+    (GCC's choice). Each tag keeps a sorted index of every member reachable by name.
+  - Declarations: linkage by C17 6.2.2 with the parser's scope information (`prior` in
+    the same scope, `hidden` visible from outside) and, for hidden ones, the identifier's
+    latest declaration with linkage; the first declaration is the entity (definition
+    seen, used, latest declaration with the composite type); tentative definitions are
+    completed at the end of the translation unit. Initializers are flattened into
+    (offset, type, expression) elements with a frame stack for designators and brace
+    elision.
+  - Functions without a prototype (the owner's answer of 2026-12-06: `()` declarations
+    and old-style definitions are accepted fully): a call through a type without a
+    prototype applies the default argument promotions to every argument and does not
+    check their number (6.5.2.2p6); a prototype and a type without one are compatible
+    when the prototype has no `...` and every parameter type is unchanged by the
+    promotions (6.7.6.3p15, second sentence: a `()` declarator that is not part of a
+    definition). The type of a definition without a prototype (an identifier list, or
+    `()`, an empty one; marked `type->fndef`) keeps its parameters for compatibility
+    everywhere, as the text reads (owner, 2026-12-07, D-095 item 20; GCC treats it as
+    `()`): a prototype compared with it, in a redeclaration in either order, a pointer
+    conversion, a comparison or an argument, needs as many parameters, each compatible
+    with the promoted type of the definition's (third sentence). That sentence does not
+    mention `...`, and `...` is no parameter, so `int f(int, ...)` and `int f(a) int a;
+    {...}` are compatible in both orders (D-095 item 21; GCC refuses the prototype after
+    the definition). The composite of a prototype and a type without one is the
+    prototype (6.2.7p3), so later calls are checked; of two types without one, the
+    definition's. The definition keeps its own parameter list (`decl->deftype`) for its
+    body. Over 18,000 generated combinations (`slopcc-sema-diff`'s function-form
+    generator alone, 12 seeds), 263 now differ from GCC by item 20 and 20 by item 21,
+    and no other one; in the suite's own 1,500 cases 20 and 1.
+  - Qualifiers of an array type are its element type's (6.7.3p10): they are moved to
+    the element type when a declared type is checked and whenever an array type is
+    qualified (a member of array type of a const struct has const elements); an array
+    type keeps them only where a typedef name shows them (`const A`, the written form
+    for diagnostics), and compatibility of two array types compares the elements only.
+  - Redeclarations (review of PR #122): every declaration of an entity must be
+    compatible with the composite type of all earlier ones, hidden ones included
+    (6.2.7p2, kept as the entity's `etype`, the type 14d emits); a declaration's own
+    type takes in only what a visible earlier declaration says (6.2.7p4). A tentative
+    definition is completed with the composite type as of the latest file-scope
+    declaration (6.9.2p2; with what hidden earlier declarations said, as GCC does). The
+    6.7.4p3 checks of a possible inline definition are recorded and reported at the end
+    of the translation unit, only if no later declaration made it external (6.7.4p7).
+  - Errors are located (`FILE:LINE`), analysis continues with an error type that
+    suppresses follow-on reports, up to the 20-error limit. Where GCC accepts more than
+    C17 and the sources do not need it, slopcc reports an error (docs/slopcc/README.md §9).
+  - Bounds: recursion follows the parser's limits (statement nesting 512, tree and type
+    depth 1024, 16,384 members or enumerators, 1024 parameters); `else if` chains and
+    runs of labels are walked in loops; aggregate nesting is limited to 1024 levels when
+    a tag is laid out; case values and member names are sorted, labels use an identifier
+    slot, lists are appended at a kept tail, growable arrays double, designators use the
+    member index, enumerators resume where evaluation stopped and a `_Generic` selection
+    has at most 1024 associations (their types are compared pairwise), so no check is
+    quadratic; `--dump-types`
+    streams its text in 1 MiB pieces. Every input-controlled sequence is tested with
+    200,000 items (or the parser's limit where it is lower).
+  - Output: `slopcc -fsyntax-only` (analysis, no output) and `slopcc --dump-types` (the
+    analysed tree as text, `slopcc/tdump.c`), the oracle of the case tests.
+- **The owner's answers (2026-12-07, D-095 items 20-22)** to the questions of the review
+  of PR #122: 1 (b), rejected as the text reads; 2 (b), accepted in both orders; 3 (a),
+  accepted, C17 is the reference. The questions as they were asked:
+  1. **Old-style definitions and compatibility.** `int f(a) short a; { return a; }` then
+     `int (*p)(double) = f;`: (a) accepted, as GCC and slopcc do now (the parameters of an
+     old-style definition are not part of the function's type); (b) rejected, as the
+     rule of 6.7.6.3p15 for "a function definition that contains an identifier list"
+     reads (`double` is not compatible with the promoted `short`, `int`).
+  2. **A prototype with `...` against an old-style definition.** `int f(int, ...);` before
+     `int f(a) int a; { return a; }` is accepted, the same prototype after the definition
+     is refused: (a) GCC's order-dependent answer, as now; (b) accept in both orders, as
+     the text of 6.7.6.3p15 gives (its rule for a definition does not mention `...`);
+     (c) reject in both orders.
+  3. **What GCC `-pedantic-errors` refuses although C17 makes it no constraint:** a cast
+     between a function pointer and `void *` (`(void *)f`, `(void (*)(void))p`), `const F
+     f;` for a function type `F` (`typedef int F(void);`), `void main(void)`, a
+     `_Noreturn` function that can return: (a) accept, as now; (b) reject like GCC.
+- **Second review round (2026-12-12, PR #122):** two findings of the maintainer's review
+  are fixed. (1) The error of a constant evaluation (`cerr`: overflow, division by
+  zero, a bad shift, a floating constant cast out of range, a comma operator) is passed
+  on by every conversion and operator from the operands that are evaluated, whatever the
+  constant class of the result, and checked for arithmetic constant expressions too:
+  `static double x = 1 / 0;` and `static double y = 1.0 + 1 / 0;` are errors. With that,
+  a comma operator with arithmetic constant operands has the class of its right operand
+  and `CE_COMMA`, so `static double d = 1 ? 2.0 : (0, 3.0);` is valid (6.6p3; GCC
+  agrees; it was refused before). (2) A null pointer constant is an integer constant
+  expression with the value 0, cast at most once to `void *` (6.3.2.3p3):
+  `(void *)(void *)0` is a null pointer value only. The agent's readings, which GCC
+  shares: `(void *const)0` is a null pointer constant (6.5.4p5: a cast's type is
+  unqualified), `(const void *)0` is not (its type is not `void *`).
+  **The agent's choice, awaiting the owners:** an operand with an evaluation error that
+  is evaluated or not depending on a floating condition (`static int u = 0.0 && 1 / 0;`,
+  `static double v = 1.0 ? 1.0 : 1 / 0;`) cannot be decided in 14c, which does not
+  compute floating values. slopcc refuses such a required constant expression as "not
+  supported yet" (`CE_UNDECIDED`). Alternatives: (a) accept it, which also accepts the
+  invalid `static int w = 1.0 && 1 / 0;` (the behaviour before this round); (b) report
+  the operand's error, which rejects valid C that GCC accepts; (c) decide the
+  zero-ness of the simplest floating conditions (a floating constant from its digits)
+  now and refuse the rest. 14e, which computes floating values, is to decide all of
+  them.
+- **Second review round, after the merge of the final 14b branch (2026-12-12, PR
+  #122):** (1) A static assertion as a `for` statement's declaration (an
+  `N_STATIC_ASSERT` as the `for`'s `a` operand, new in 14b's review round) is checked
+  like every other static assertion: `for (_Static_assert(0, "false"); 0; ) {}` is an
+  error, as are a non-constant, floating or erroneous condition there; it was accepted
+  unchecked. The rest of 6.8.5p3 was already diagnosed and agrees with GCC: `static`,
+  `extern`, `typedef`, `_Thread_local`, a function declaration, a new struct, union or
+  enum tag (`struct S *p`, `struct S;`, `enum E { A } e`) and enumeration constants are
+  errors; `auto`, `register`, a struct without a tag and a tag declared before are
+  accepted (a tag and an enumeration constant are identifiers, 6.2.1p1, so declaring one
+  violates the paragraph; nothing in it or its footnote changes that). (2) A floating
+  constant converted implicitly to an integer type in a required constant expression is
+  range-checked as a cast of one was (6.3.1.4p1, 6.6p4): `static int i = 1e300;`,
+  `static unsigned u = -1.0;` and `{ 1, 1e300 }` for an `int[2]` are errors, as GCC
+  makes them; `_Bool` has no range (6.3.1.2: `static _Bool b = 1e300;` stays valid).
+  The check takes a floating constant under any unary `+` and `-` (also in a cast, so
+  `(int)-1e300` is now an error too), computed exactly from its digits; the boundaries
+  are exact (`-0x1p63` fits `long`, `0x1p63` does not). Such an implicit conversion stays
+  an arithmetic constant, not an integer constant expression (6.6p6 allows a floating
+  constant only as a cast's immediate operand). In an argument, a `return`, an
+  assignment or an automatic initializer no constant expression is required, so nothing
+  is reported (GCC warns only); the conversion is undefined when evaluated (14k).
+  **The agent's choice, awaiting the owners:** a conversion to an integer type of a
+  floating expression other than such a constant (`static int i = 1e300 + 0;`,
+  `(double)1e300`, `1 ? 1e300 : 0`) needs floating evaluation and is accepted unchecked
+  until 14e (GCC rejects these three). Alternatives: (a) refuse every such required
+  conversion as "not supported yet", which also refuses valid ones such as `static int
+  j = 1.5 * 2;`; (b) evaluate the simplest forms now. **Open owners' questions:** the
+  floating-condition choice above (`CE_UNDECIDED`), and whether a generic selection
+  whose result is a null pointer constant is one itself: slopcc takes `_Generic(1, int:
+  0)` as an integer constant expression of value 0, so as a null pointer constant, but
+  not `_Generic(1, int: (void *)0)` (6.3.2.3p3 names only a cast to `void *`; 6.5.1.1p3
+  gives a generic selection the type and value of its result, not the property), so
+  `f == _Generic(1, int: (void *)0)` with a function `f` is refused; GCC accepts it.
+- **Why:** annotating the existing tree is the smallest design and keeps every node's
+  location; conversion nodes keep the operand types 14k needs; defined 128-bit arithmetic
+  is exact for every integer type including `__int128` and cannot itself misbehave;
+  layout at definition time cannot recurse; GCC is the reference for everything the ABI
+  leaves to the implementation, and the differential tests compare with it.
+- **Consequences:** 14d gets a fully typed tree with conversions, constant values,
+  member offsets, bit-field positions and flattened initializers. Floating values of
+  constant expressions are computed in 14e. `make check` gains `slopcc-sema-test`,
+  `slopcc-sema`, `slopcc-sema-diff` and `slopcc-sema-fuzz`.

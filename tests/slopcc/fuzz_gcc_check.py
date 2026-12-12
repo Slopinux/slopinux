@@ -3,8 +3,9 @@
 
 slopcc-parse-fuzz writes every fourth well-formed standard C program it generated, and
 that slopcc accepted, to DIR. The build compiler must accept each of them too with
-`-std=c17 -pedantic-errors -fsyntax-only` (warnings off: generated code is not tidy),
-so that a program slopcc wrongly accepts is found. At least MIN_PROGRAMS must be there.
+`-std=c17 -pedantic-errors -fsyntax-only`, so that a program slopcc wrongly accepts is
+found. Not with `-w`: GCC 16 then drops the diagnostics -pedantic-errors makes errors
+too (warnings are printed but do not fail the check). At least MIN_PROGRAMS must be there.
 
     fuzz_gcc_check.py DIR
 """
@@ -27,7 +28,7 @@ def main():
     failures = 0
     for n in names:
         path = os.path.join(d, n)
-        p = subprocess.run([CC, "-std=c17", "-pedantic-errors", "-w", "-fsyntax-only", path],
+        p = subprocess.run([CC, "-std=c17", "-pedantic-errors", "-fsyntax-only", path],
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
         if p.returncode != 0:
             failures += 1

@@ -1,0 +1,188 @@
+### hidden-prototype-not-visible
+void f(void) { extern int g(int); }
+int g();
+int h(void) { return g(1, 2, 3); }
+### hidden-array-size-completes-entity
+void f(void) { extern int a[3]; }
+int a[];
+int *p = a;
+### va-start-qualified-parameter-redeclared
+void f(int n, ...);
+void f(const int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); }
+### va-start-const-pointer-parameter-redeclared
+void lg(const char *fmt, ...);
+void lg(const char *const fmt, ...) { __builtin_va_list ap; __builtin_va_start(ap, fmt); __builtin_va_end(ap); }
+### inline-definition-made-external-later
+inline int f(void) { static int x; return x++; }
+int f(void);
+### inline-definition-made-external-by-extern
+static int x;
+inline int f(void) { return x; }
+extern int f(void);
+### extern-inline-later
+inline int f(void) { static int x; return x++; }
+extern inline int f(void);
+### static-assert-after-flexible-array-member
+struct S { int n; int a[]; _Static_assert(1, ""); };
+### address-constant-converted-to-bool
+int x;
+_Bool b = &x;
+_Bool n = (void *)0;
+### comma-in-unevaluated-arm
+int a[1 ? 2 : (3, 4)];
+### extern-void-declaration
+extern void v;
+void g(void) { v; }
+### for-declares-anonymous-struct-object
+void f(void) { for (struct { int x; } s = { 0 }; s.x; ) ; }
+### typedef-redefined-same-type
+typedef const int CI;
+typedef const int CI;
+typedef int F(int);
+typedef int F(const int);
+### noreturn-function-that-returns
+_Noreturn void h(void) { }
+### old-style-definition-to-promoted-prototype-pointer
+int f(a) short a; { return a; }
+int g(b) float b; { return b > 0; }
+int (*p)(int) = f;
+int (*q)(double) = g;
+int (*r)() = f;
+### empty-definition-to-void-prototype-pointer
+int f() { return 0; }
+int (*p)(void) = f;
+### variadic-prototype-before-old-style-definition
+int f(int, ...);
+int f(a) int a; { return a; }
+int g(void) { return f(1, 2.0); }
+### prototype-pointer-before-the-old-style-definition
+int f();
+int (*p)(double) = f;
+int f(a) short a; { return a; }
+### error-not-evaluated-in-arithmetic-constant
+static double v1 = 1 ? 1.0 : 1 / 0;
+static double v2 = 0 ? 1 / 0 : 1.0;
+static int v3 = 0 && 1.0 / (1 / 0);
+static int v4 = 1 || 1.0 + (1 / 0);
+static double v5 = (double)(1 ? 1 : 1 / 0);
+### comma-not-evaluated-in-arithmetic-constant
+static double d = 1 ? 2.0 : (0, 3.0);
+static double e = 0 ? (1, 2.0) : 3.0;
+static int i = 0 && (0, 1.0);
+### null-pointer-constants-for-function-pointers
+int f(void);
+int (*fp)(void) = (void *)0;
+int (*fq)(void) = ((void *)0);
+int (*fr)(void) = (void *)(1 - 1);
+int (*fs)(void) = (void *const)0;
+void h(int (*)(void));
+int (*g(int c))(void)
+{
+    fp = (void *)0;
+    fp = 0L;
+    h((void *)0);
+    h((void *)(1 - 1));
+    if (f == (void *)0 || f != 0L || (1 - 1) == f || ((void *)0) == f ||
+        f == (void *)(1 ? 0 : 1 / 0))
+        return c ? fp : (void *)0;
+    return c ? (void *)(1 - 1) : fp;
+}
+### void-pointer-value-makes-the-conditional-void-pointer
+int *ip;
+_Static_assert(_Generic(1 ? ip : (void *)(void *)0, void *: 1, int *: 2) == 1, "6.5.15p6");
+_Static_assert(_Generic(1 ? ip : (void *)0, void *: 1, int *: 2) == 2, "6.5.15p3");
+_Static_assert(_Generic(1 ? ip : (const void *)0, const void *: 1, int *: 2) == 1, "6.5.15p6");
+### true-static-assertion-in-for
+void f(void)
+{
+    for (_Static_assert(sizeof(int) == 4, "int"); 0; ) {}
+    for (_Static_assert(1, "true"); ; )
+        break;
+}
+### float-constants-converted-within-range
+static int i1 = 2147483647.0;
+static int i2 = 2147483647.9;
+static int i3 = -2147483648.0;
+static int i4 = -2147483648.9;
+static long l1 = 0x1.fffffffffffffp62;
+static long l2 = -0x1p63;
+static unsigned long u1 = 0x1.fffffffffffffp63;
+static unsigned u2 = 4294967295.5;
+static unsigned u3 = -0.9;
+static unsigned u4 = -0.0;
+static unsigned u5 = (unsigned)-0.9;
+static unsigned char c1 = 255.9;
+static unsigned char c2 = -0.5;
+static _Bool b1 = 1e300;
+static _Bool b2 = -1e300;
+static int i5 = 1e-300;
+static int i6 = 0 ? 1e300 : 0;
+static int i7 = 0 && 1e300;
+### float-constant-out-of-range-at-run-time-is-no-constraint
+int g(int);
+int h(int c)
+{
+    int x = 1e300;
+
+    if (c)
+        x = 1e300;
+    if (c > 1)
+        return g(1e300);
+    return 1e300 + x;
+}
+### for-clauses-that-may-declare-tags
+struct G { int a; };
+void f(void)
+{
+    for ((void)sizeof(struct W { int a; }); ;) break;
+    for (; sizeof(struct X { int a; }); ) break;
+    for (;; (void)sizeof(enum { Y })) break;
+    for (int i = sizeof(struct { int a; }); ;) break;
+    for (_Static_assert(sizeof(struct { int a; }) == 4, ""); ;) break;
+    for (int i = sizeof(struct G); ;) break;
+    for (register struct G *p = 0; ;) break;
+    for (int (*fp)(struct P { int a; } *) = 0; ;) break;
+}
+### float-constants-within-bit-field-range
+static struct { int b : 3; } s1 = { 3.9 };
+static struct { int b : 3; } s2 = { -4.9 };
+static struct { unsigned b : 1; } s3 = { 1.9 };
+static struct { unsigned b : 1; } s4 = { -0.9 };
+static struct { signed int b : 5; } s5 = { 15.5 };
+static struct { signed int b : 5; } s6 = { -16.5 };
+static struct { unsigned b : 32; } s7 = { 4294967295.5 };
+static struct { _Bool b : 1; } s8 = { 1e300 };
+static struct { _Bool b : 1; } s9 = { -2.0 };
+static struct { int b : 3; } s10 = { +3.0 };
+static struct { unsigned b : 3; } s11 = { 0x1.cp2 };
+static struct { unsigned b : 1; } s12 = { (unsigned)2.0 };
+static struct { int b : 3; } s13 = { - -3.0 };
+void f(void) { struct { int b : 3; } s = { 7.0 }; (void)s; }
+### bool-casts-of-floating-constants
+_Static_assert((_Bool)1e300, "huge");
+_Static_assert((_Bool)1e300 == 1, "one");
+_Static_assert((_Bool)1e39, "below the old limit");
+_Static_assert((_Bool)1e40, "at the old limit");
+_Static_assert((_Bool)0x1p129, "binary, below the old limit");
+_Static_assert((_Bool)0x1p130, "binary, at the old limit");
+_Static_assert((_Bool)1e300L, "long double");
+_Static_assert((_Bool)1e4000L, "long double, beyond double");
+_Static_assert((_Bool)3.4e38f, "float");
+_Static_assert((_Bool)123456789012345678901234567890123456789012345.5, "45 digits");
+_Static_assert(!(_Bool)0.0, "zero");
+_Static_assert(!(_Bool)0x0p0, "hexadecimal zero");
+_Static_assert(!(_Bool)0e999999, "zero, huge exponent");
+_Static_assert((_Bool)1e-300, "tiny");
+_Static_assert((_Bool)1e-320, "subnormal double");
+_Static_assert((_Bool)0x1p-1074, "smallest subnormal double");
+_Static_assert((_Bool)0x0.0000000000001p-1022, "smallest subnormal double, spelled out");
+_Static_assert((_Bool)1e-40f, "subnormal float");
+_Static_assert((_Bool)0x1p-149f, "smallest subnormal float");
+enum { A = (_Bool)1e300 };
+_Static_assert(A == 1, "enumerator");
+static int a[(_Bool)0x1p200];
+static int i = (_Bool)0x1p200;
+static int j = (_Bool)-1e300;
+static int k = (_Bool)-0x1p200;
+static _Bool b = (_Bool)1e300;
+static int h = (_Bool)0.5;

@@ -124,6 +124,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-101 | Slopsh prompt configuration: data, not a startup script | [slopsh](slopsh/DECISIONS.md) |
 | D-110 | Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification | [slopcrypto](slopcrypto/DECISIONS.md) |
 | D-111 | slopcc's parser and syntax tree (Stage 8 #14b) | [slopcc](slopcc/DECISIONS.md) |
+| D-113 | slopcc's semantic analysis: types, conversions, constants and layout (Stage 8 #14c) | [slopcc](slopcc/DECISIONS.md) |
 | D-122 | Decisions split into project-wide and per-component files | project (this file) |
 | D-123 | VGA text console uses the kernel's virtual terminal, not 0xB8000 | project (this file) |
 | D-124 | `tty` unit key selects a terminal for `console = interactive` | [slopinit](slopinit/DECISIONS.md) |

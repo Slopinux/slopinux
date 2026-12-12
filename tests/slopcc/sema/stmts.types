@@ -1,0 +1,111 @@
+var 3 g: int [external, static, definition]
+definition 4 ret_long: function(c: char) returning long [external]
+  param 4 c: char
+  block 4
+    implicit 4 __func__: array[9] of const char [none, static, definition]
+      init @0: array[9] of const char
+        string "ret_long": array[9] of char lvalue
+    return 4
+      convert assign: long
+        name c@4: char lvalue
+definition 5 ret_double: function(i: int) returning double [external]
+  param 5 i: int
+  block 5
+    implicit 5 __func__: array[11] of const char [none, static, definition]
+      init @0: array[11] of const char
+        string "ret_double": array[11] of char lvalue
+    return 5
+      convert assign: double
+        name i@5: int lvalue
+definition 6 ret_ptr: function(void) returning pointer to void [external]
+  block 6
+    implicit 6 __func__: array[8] of const char [none, static, definition]
+      init @0: array[8] of const char
+        string "ret_ptr": array[8] of char lvalue
+    return 6
+      convert null: pointer to void
+        int 0: int = 0
+definition 7 sw: function(uc: unsigned char, l: long long, p: pointer to int) returning void [external]
+  param 7 uc: unsigned char
+  param 7 l: long long
+  param 7 p: pointer to int
+  block 8
+    implicit 8 __func__: array[3] of const char [none, static, definition]
+      init @0: array[3] of const char
+        string "sw": array[3] of char lvalue
+    switch 9
+      convert promote: int
+        name uc@7: unsigned char lvalue
+      body:
+        block 9
+          case 10
+            int 1: int = 1
+            expr 11
+              assign =: int
+                name g@3: int lvalue
+                int 1: int = 1
+          case 13
+            char: int = 97
+            null 14
+          case 15
+            int 300: int = 300
+            break 16
+          default 17
+            break 18
+    switch 20
+      name l@7: long long lvalue
+      body:
+        block 20
+          case 21
+            convert arith: long long = -1
+              negate: int = -1
+                int 1: int = 1
+          case 22
+            convert arith: long long = 4294967296
+              int 4294967296: long = 4294967296
+            break 23
+    if 25
+      name p@7: pointer to int lvalue
+      then:
+        goto 26 out
+    while 27
+      name g@3: int lvalue
+      body:
+        if 28
+          binary >: int
+            name g@3: int lvalue
+            int 3: int = 3
+          then:
+            break 29
+          else:
+            continue 31
+    do-while 32
+      binary >: int
+        name g@3: int lvalue
+        int 0: int = 0
+      body:
+        expr 32
+          postdec: int
+            name g@3: int lvalue
+    for 33
+      init:
+        var 33 i: int [none, automatic, definition]
+          init @0: int
+            int 0: int = 0
+        var 33 j: int [none, automatic, definition]
+          init @0: int
+            int 1: int = 1
+      cond:
+        binary <: int
+          name i@33: int lvalue
+          name j@33: int lvalue
+      step:
+        postinc: int
+          name i@33: int lvalue
+      body:
+        null 34
+    for 35
+      body:
+        break 36
+    label 37 out
+      return 38

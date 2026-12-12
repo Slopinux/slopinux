@@ -90,12 +90,16 @@ static struct node *for_statement(struct parser *p, struct tok *kw)
 
     if (n == NULL || expect(p, P_LPAREN, "'(' after 'for'") < 0)
         return NULL;
+    n->scope = p->scope; /* its own (keyword_statement): what its declaration declares */
     if (starts_declaration(p)) {
         /* a declaration with its ';', or a static assertion (an N_STATIC_ASSERT: it
-         * is a declaration, 6.7, and declares no identifier, so 6.8.5p3 allows it) */
+         * is a declaration, 6.7, and itself declares no identifier, so 6.8.5p3 allows
+         * it; a tag or enumeration constant inside its expression, as inside any
+         * expression of the declaration, is in for_decl and refused by 14c) */
         n->a = parse_declaration(p, 0, NULL);
         if (n->a == NULL)
             return NULL;
+        n->scope->for_decl = p->scope->bindings;
     } else {
         if (!is_punct(p, P_SEMI)) {
             struct tok *at = peek(p, 0);

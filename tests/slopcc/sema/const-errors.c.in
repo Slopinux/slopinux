@@ -1,0 +1,27 @@
+/* Errors of constant evaluation (C17 6.6p3-4: division by zero, overflow, a shift out
+ * of range, a comma operator) are kept through every conversion and operator, whatever
+ * the constant class of the result, and dropped where the operand is not evaluated
+ * (the unselected operand of ?:, the right operand of && and || decided by the left).
+ * A static initializer needs a constant expression (6.7.9p4): those here are valid
+ * because the erroneous operand is not evaluated. An automatic initializer and an
+ * ordinary expression need none: an undefined evaluation there happens at run time,
+ * and the dump shows it as <undefined>; one whose evaluation depends on a floating
+ * condition, which 14c does not compute, as <maybe undefined>. */
+static double v1 = 1 ? 1.0 : 1 / 0;
+static double v2 = 0 ? 1 / 0 : 1.0;
+static int v3 = 0 && 1.0 / (1 / 0);
+static int v4 = 1 || 1.0 + (1 / 0);
+static double v5 = (double)(1 ? 1 : 1 / 0);
+static float v6 = -(float)(0 && 1 / 0);
+
+void run_time(int k)
+{
+    double x = 1 / 0;
+    double y = 1.0 + 1 / 0;
+    float z = (float)(2147483647 + 1);
+    int c = 1.0 < 1 / 0;
+    double s = 1 ? 1 / 0 : 2.0;
+    int t = (int)(1.0 + (1 << 32));
+    k = 1.0 + (0, 1);
+    int u = 0.0 && 1 / 0;
+}
