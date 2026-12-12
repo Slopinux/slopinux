@@ -118,13 +118,20 @@ purpose and is not renumbered.*
   outside the replacement list of a variadic macro (C17 6.10.3p5) is now an error
   wherever it occurs in processed text: as a macro name, in `#undef`, `#ifdef`,
   `#ifndef`, `defined`, evaluated `#if`/`#elif`, `#include`, `#line`, `#pragma`,
-  `_Pragma`, macro arguments, ordinary text and `-D`/`-U`; skipped groups and `#error`
-  text are not checked (as other text there). An error, not a warning, because slopcc
+  `_Pragma`, macro arguments, ordinary text and `-D`/`-U`; skipped groups are not
+  checked. An error, not a warning, because slopcc
   has none and §1 item 14 puts C17 before GCC (GCC 16.2.1 warns; it errs only with
   `-Werror` or `-pedantic-errors`, and it does not diagnose an evaluated `#elif`).
   **The agent's choice, awaiting the owners:** a `##` result that spells `__VA_ARGS__`
   is an error too (the identifier does not occur in the source text; GCC warns);
-  the alternative is to accept it. Table in docs/slopcc/README.md §5.
+  the alternative is to accept it. **The agent's choice, awaiting the owners:**
+  `__VA_ARGS__` in `#error` text is not diagnosed (it is tolerated like other text in
+  `#error`, and the directive fails anyway; case `va-args-error`). GCC 16.2.1 does
+  diagnose it (a warning, an error with `-Werror` or `-pedantic-errors`), and C17
+  6.10.3p5 can be read as applying there; the alternative is to refuse it. Table in
+  docs/slopcc/README.md §5. An independent review of the round (2026-12-12) added the
+  case `trigraph-file-name` (every trigraph a splice can leave in a `#line` file name);
+  the code is unchanged.
 - **Open points:** none of the questions asked is open. The archiver's name and the
   wording the agents added to the criteria (how "slopcc alone" is proven, which
   `libsloplibc.a` the self-hosting stages link, how the optimisation gain is
