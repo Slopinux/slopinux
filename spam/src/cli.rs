@@ -602,7 +602,8 @@ fn configuration(o: &Options, target: &Target, home: Option<&str>, hook: Hook) -
             ("removed", Json::Array(done.removed.iter().map(|r| text(r)).collect())),
             ("scope", text(target.kind.text())),
         ]);
-        let mut human = if done.changed {
+        // Each line escaped whole (a path may hold a line break, D-132).
+        let mut human = crate::display::line(&if done.changed {
             format!(
                 "{} = {} in {}{}",
                 key,
@@ -615,9 +616,10 @@ fn configuration(o: &Options, target: &Target, home: Option<&str>, hook: Hook) -
             )
         } else {
             format!("no change: {} is already {} in {}", key, value, done.path)
-        };
+        });
         if !done.removed.is_empty() {
-            human = format!("{}\nremoved interrupted writes: {}", human, done.removed.join(", "));
+            let removed = format!("removed interrupted writes: {}", done.removed.join(", "));
+            human = format!("{}\n{}", human, crate::display::line(&removed));
         }
         return output(o, json, &human);
     }
@@ -635,10 +637,11 @@ fn configuration(o: &Options, target: &Target, home: Option<&str>, hook: Hook) -
             ("source", text(source.text())),
             ("default", Json::from_u64(u64::from(setting.default))),
         ]));
-        lines.push(match source {
+        // Each line escaped whole: a path may hold a line break (D-132).
+        lines.push(crate::display::line(&match source {
             config::Source::Default => format!("{} = {} (default; {})", setting.key, value, setting.about),
             s => format!("{} = {} ({} file {}; {})", setting.key, value, s.text(), path_of(s), setting.about),
-        });
+        }));
     }
     let mut files = Vec::new();
     for (place, read) in &report.files {
@@ -653,10 +656,10 @@ fn configuration(o: &Options, target: &Target, home: Option<&str>, hook: Hook) -
             ("status", text(status)),
             ("error", error.map_or(Json::Null, text)),
         ]));
-        lines.push(match error {
+        lines.push(crate::display::line(&match error {
             None => format!("{} file {}: {}", place.source.text(), place.path, status),
             Some(m) => format!("{} file {}: cannot be used: {}", place.source.text(), place.path, m),
-        });
+        }));
     }
     if o.root.is_some() {
         lines.push("with --root DIR no configuration file is read: every setting has its default".to_string());
