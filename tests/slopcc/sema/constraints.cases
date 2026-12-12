@@ -874,3 +874,37 @@ FILE:1: error: comma operator in a constant expression (C17 6.6p3)
 FILE:2: error: comma operator in a constant expression (C17 6.6p3)
 FILE:3: error: comma operator in a constant expression (C17 6.6p3)
 FILE:4: error: comma operator in a constant expression (C17 6.6p3)
+### null-pointer-value-is-no-null-pointer-constant
+int f(void);
+int (*fp)(void);
+void h(int (*)(void));
+int g(int c)
+{
+    fp = (void *)(void *)0;
+    fp = (void *)(char *)0;
+    fp = (char *)0;
+    fp = (const void *)0;
+    h((void *)(void *)0);
+    c = f == (void *)(void *)0;
+    c = (void *)(void *)0 != f;
+    c = f == (const void *)0;
+    fp = c ? (void *)(void *)0 : fp;
+    fp = c ? fp : (char *)0;
+    return sizeof(f == (void *)(void *)0);
+}
+int (*fq)(void) = (void *)(void *)0;
+int (*r(void))(void) { return (void *)(void *)0; }
+>>>
+FILE:6: error: incompatible pointer types assigning to 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
+FILE:7: error: incompatible pointer types assigning to 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
+FILE:8: error: incompatible pointer types assigning to 'pointer to function(void) returning int' from 'pointer to char' (C17 6.5.16.1p1)
+FILE:9: error: incompatible pointer types assigning to 'pointer to function(void) returning int' from 'pointer to const void' (C17 6.5.16.1p1)
+FILE:10: error: incompatible pointer types passing argument 1 of 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
+FILE:11: error: invalid operands to binary == (have 'pointer to function(void) returning int' and 'pointer to void')
+FILE:12: error: invalid operands to binary != (have 'pointer to void' and 'pointer to function(void) returning int')
+FILE:13: error: invalid operands to binary == (have 'pointer to function(void) returning int' and 'pointer to const void')
+FILE:14: error: type mismatch in conditional expression ('pointer to void' and 'pointer to function(void) returning int', C17 6.5.15p3)
+FILE:15: error: type mismatch in conditional expression ('pointer to function(void) returning int' and 'pointer to char', C17 6.5.15p3)
+FILE:16: error: invalid operands to binary == (have 'pointer to function(void) returning int' and 'pointer to void')
+FILE:18: error: incompatible pointer types initializing 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
+FILE:19: error: incompatible pointer types returning 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)

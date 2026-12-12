@@ -589,3 +589,33 @@ static double y = 1.0 + 1 / 0;
 ### overflow-in-floating-member-initializer
 struct S { int i; double d; int j; } st = { 1, 1.0 + (2147483647 + 1), 2 };
 >>> 1
+### function-pointer-compared-with-void-pointer-value
+int f(void);
+int g(void) { return f == (void *)(void *)0; }
+>>> 2
+### void-pointer-value-compared-with-function-pointer
+int f(void);
+int g(void) { return (void *)(void *)0 != f; }
+>>> 2
+### function-pointer-initialized-from-void-pointer-value
+int (*fp)(void) = (void *)(void *)0;
+>>> 1
+### function-pointer-assigned-void-pointer-value
+int (*fp)(void);
+void g(void) { fp = (void *)(void *)0; }
+>>> 2
+### function-pointer-and-void-pointer-value-in-conditional
+int (*fp)(void);
+int (*g(int c))(void) { return c ? (void *)(void *)0 : fp; }
+>>> 2
+### void-pointer-value-passed-for-function-pointer
+void h(int (*)(void));
+void g(void) { h((void *)(void *)0); }
+>>> 2
+### void-pointer-value-returned-as-function-pointer
+int (*g(void))(void) { return (void *)(void *)0; }
+>>> 1
+### function-pointer-compared-with-void-pointer-value-in-sizeof
+int f(void);
+_Static_assert(sizeof(f == (void *)(void *)0) == 4, "int");
+>>> 2
