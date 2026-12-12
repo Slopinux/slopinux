@@ -155,7 +155,7 @@ const struct as_row as_rows[] = {
     { "pop", "wqD", "m", "8f /0" },
     { "call", "qD", "rel", "e8" },
     { "call", "qD", "*rm64", "ff /2" },
-    { "jmp", "qD", "rel", "eb" },
+    { "jmp", "D", "rel", "eb" },     /* no q suffix with a direct target (GNU as) */
     { "jmp", "qD", "*rm64", "ff /4" },
     { "j", "c", "rel", "70+cc" },
     { "ret", "qD", "", "c3" },
