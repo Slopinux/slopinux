@@ -15,7 +15,8 @@
 //! …                         sorted by name and then version order
 //! ```
 //!
-//! At most `database::MAX_PACKAGES` lines and `MAX_EXPORT` bytes; names and
+//! At most `database::MAX_PACKAGES` lines and `MAX_EXPORT` (65,552) bytes, the
+//! largest file `export` can write; names and
 //! versions follow the database rules; no blank lines, comments, spaces, CR or
 //! duplicates; the bytes must be the canonical encoding of what they parse to.
 //! The file is a list of names and versions, never a source of trust: `import`
@@ -45,8 +46,10 @@ use sloplibc::ffi;
 
 /// The first line of every export file (with its LF).
 pub const HEADER: &str = "# spam export 1\n";
-/// The largest export file read.
-pub const MAX_EXPORT: usize = 64 * 1024;
+/// The largest export file read: exactly the largest file `export` writes,
+/// the header and `MAX_PACKAGES` lines of the longest NAME@VERSION and its line
+/// feed (16 + 256 × 256 = 65,552 bytes; review of D-135, P3-1).
+pub const MAX_EXPORT: usize = HEADER.len() + MAX_PACKAGES * (versions::MAX_COMPONENT + 1);
 /// The mode an export file is created with.
 pub const MODE: u32 = 0o600;
 
@@ -92,7 +95,7 @@ pub fn encode(lines: &[Line]) -> Vec<u8> {
 /// Parse an export file strictly (see the module documentation).
 pub fn parse(bytes: &[u8]) -> core::result::Result<Vec<Line>, &'static str> {
     if bytes.len() > MAX_EXPORT {
-        return Err("it is larger than 64 KiB");
+        return Err("it is larger than 65,552 bytes (256 lines of the longest NAME@VERSION)");
     }
     let text = core::str::from_utf8(bytes).map_err(|_| "it is not UTF-8 text")?;
     let body = text.strip_prefix(HEADER).ok_or("its first line is not # spam export 1")?;
@@ -147,7 +150,7 @@ fn reason(e: &Error) -> Option<&'static str> {
             Some("it must be owned by you or root and not writable by group or others")
         }
         Error::Invalid("expected a bounded single-link regular file") => {
-            Some("it must be a single-link regular file of at most 64 KiB")
+            Some("it must be a single-link regular file of at most 65,552 bytes")
         }
         Error::Io(fs::EACCES) => Some("permission denied"),
         _ => None,
@@ -175,7 +178,10 @@ fn locate(path: &str) -> Result<(Fd, String)> {
 }
 
 /// Create the export file at `path` with `bytes` (exclusively, mode 0600).
+/// Only bytes `parse` accepts are written: a file `export` writes can always be
+/// imported (review of D-135, P3-1).
 pub fn write(path: &str, bytes: &[u8]) -> Result<()> {
+    parse(bytes).map_err(|_| Error::Invalid("the export file would not read back"))?;
     let (dir, leaf) = locate(path)?;
     keyfile::create(&dir, &leaf, bytes, MODE).map_err(|e| match e {
         Error::Io(ffi::EEXIST) => repos::error(
@@ -193,7 +199,7 @@ pub fn read(path: &str) -> Result<Vec<Line>> {
     let bytes = dir.read(&leaf, MAX_EXPORT, true).map_err(|e| match (&e, reason(&e)) {
         (Error::Io(ffi::ENOENT), _) => repos::error("not-found", format!("export file {}: it does not exist", path)),
         (Error::Io(fs::ELOOP), _) => refused(path, "it is a symbolic link"),
-        (Error::Io(fs::ENXIO), _) => refused(path, "it must be a single-link regular file of at most 64 KiB"),
+        (Error::Io(fs::ENXIO), _) => refused(path, "it must be a single-link regular file of at most 65,552 bytes"),
         (_, Some(why)) => refused(path, why),
         _ => e,
     })?;
