@@ -1049,3 +1049,38 @@ x:	.long 7
 >>>
 status 0
 exit 7
+
+### archive-later-entry-same-pass
+# x's first index entry (x3.o) is passed over while nothing wants x; a.o, linked next,
+# wants x, and the scan links x5.o, the entry after a.o, in the same pass, not x3.o in
+# a later one (GNU ld does the same: exit 5).
+=== main.s
+	.text
+	.globl _start
+_start:
+	call a
+	mov %eax, %edi
+	mov $60, %eax
+	syscall
+=== x3.s
+	.text
+	.globl x
+x:	mov $3, %eax
+	ret
+=== a.s
+	.text
+	.globl a
+a:	call x
+	ret
+=== x5.s
+	.text
+	.globl x
+x:	mov $5, %eax
+	ret
+=== lib.a: sloparc x3.o a.o x5.o
+--- slopld -o out main.o lib.a
+--- run
+--- brief
+>>>
+status 0
+exit 5
