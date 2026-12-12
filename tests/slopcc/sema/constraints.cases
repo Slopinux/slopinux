@@ -908,3 +908,18 @@ FILE:15: error: type mismatch in conditional expression ('pointer to function(vo
 FILE:16: error: invalid operands to binary == (have 'pointer to function(void) returning int' and 'pointer to void')
 FILE:18: error: incompatible pointer types initializing 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
 FILE:19: error: incompatible pointer types returning 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
+### for-static-assertion
+void f(int v)
+{
+    for (_Static_assert(0, "false"); 0; ) {}
+    for (_Static_assert(0 && 1 / 0, "short"); 0; ) {}
+    for (_Static_assert(1 / 0, "x"); 0; ) {}
+    for (_Static_assert(v, "x"); 0; ) {}
+    for (_Static_assert(1.0, "x"); 0; ) {}
+}
+>>>
+FILE:3: error: static assertion failed: "false"
+FILE:4: error: static assertion failed: "short"
+FILE:5: error: division by zero in a constant expression
+FILE:6: error: expression in static assertion is not an integer constant expression (C17 6.7.10p3)
+FILE:7: error: expression in static assertion is not an integer constant expression (C17 6.7.10p3)

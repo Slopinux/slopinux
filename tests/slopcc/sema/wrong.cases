@@ -619,3 +619,6 @@ int (*g(void))(void) { return (void *)(void *)0; }
 int f(void);
 _Static_assert(sizeof(f == (void *)(void *)0) == 4, "int");
 >>> 2
+### false-static-assertion-in-for
+void f(void) { for (_Static_assert(0, "false"); 0; ) {} }
+>>> 1

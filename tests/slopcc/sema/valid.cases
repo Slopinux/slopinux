@@ -92,3 +92,10 @@ int *ip;
 _Static_assert(_Generic(1 ? ip : (void *)(void *)0, void *: 1, int *: 2) == 1, "6.5.15p6");
 _Static_assert(_Generic(1 ? ip : (void *)0, void *: 1, int *: 2) == 2, "6.5.15p3");
 _Static_assert(_Generic(1 ? ip : (const void *)0, const void *: 1, int *: 2) == 1, "6.5.15p6");
+### true-static-assertion-in-for
+void f(void)
+{
+    for (_Static_assert(sizeof(int) == 4, "int"); 0; ) {}
+    for (_Static_assert(1, "true"); ; )
+        break;
+}
