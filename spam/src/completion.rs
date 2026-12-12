@@ -203,7 +203,14 @@ pub fn candidates(before: &[&str], current: &str, names: &dyn Fn(Names, &Scope) 
                 .filter(|(g, _)| *g == line.positional[0])
                 .map(|(_, sub)| sub.to_string())
                 .collect(),
-            (n, Some((c, words))) if n == words => names(c.operand, &scope),
+            (n, Some((c, words))) if n == words => {
+                let mut offered = names(c.operand, &scope);
+                if c.words == "profile remove" {
+                    // Always refused (profile::remove), so never offered.
+                    offered.retain(|name| name != scope::DEFAULT);
+                }
+                offered
+            }
             _ => Vec::new(),
         },
     };
