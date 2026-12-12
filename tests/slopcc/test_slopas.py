@@ -310,6 +310,44 @@ def bound_cases(binary, tag):
               "as with one" % (tag, switches), "%.2f s against %.2f s" % (many, few))
 
 
+def memory_cases(binary, tag):
+    """Inputs inside the documented limits that must not reach the memory limit (README
+    §11 "Limits"): memory grows with what the input holds, not with the number of
+    strings or sections, and a section of the largest allowed size assembles."""
+    cases = [
+        ("strings", "\t.ascii \"x\"\n" * 20000, {".text": b"x" * 20000}),
+        ("flags", "\t.section .x,\"a\"\n\t.byte 7\n" * 20000, {".x": b"\x07" * 20000}),
+        ("sections", "".join("\t.section .s%d,\"a\"\n\t.byte %d\n\t.quad .s%d\n" %
+                             (i, i % 256, i) for i in range(3990)), None),
+        ("largest", "\t.skip 268435456, 1\n", {".text": 268435456}),
+    ]
+    for name, text, want in cases:
+        src = os.path.join(SCRATCH, "memory-%s.s" % name)
+        with open(src, "w") as f:
+            f.write(text)
+        obj = os.path.join(SCRATCH, "memory-%s-%s.o" % (name, tag))
+        rc, _, err = run([binary, "-o", obj, src])
+        ok = rc == 0 and err == ""
+        detail = "status %d, stderr %r" % (rc, err)
+        if ok:
+            o = read_obj(obj)
+            secs = {s.name: s for s in o.sections}
+            if want is None:
+                ok = all(len(secs[".s%d" % i].data) == 9 and
+                         secs[".s%d" % i].data[0] == i % 256 and
+                         ".rela.s%d" % i in secs for i in range(3990))
+                detail = "sections .s0 to .s3989 not as written"
+            else:
+                for sec, w in want.items():
+                    got = secs[sec].size if isinstance(w, int) else secs[sec].data
+                    if got != w:
+                        ok = False
+                        detail = "%s: %r" % (sec, got if isinstance(w, int) else got[:32])
+        check(ok, "%s: memory %s assembles" % (tag, name), detail)
+        if os.path.exists(obj):
+            os.unlink(obj)
+
+
 def option_cases(binary, tag):
     src = os.path.join(SCRATCH, "options.s")
     with open(src, "w") as f:
@@ -447,6 +485,7 @@ def main():
         err_cases(binary, tag)
         generated_cases(binary, tag)
         bound_cases(binary, tag)
+        memory_cases(binary, tag)
         option_cases(binary, tag)
         output_cases(binary, tag)
     print("slopas-test: %d checks, %d failures" % (checks, len(failures)))
