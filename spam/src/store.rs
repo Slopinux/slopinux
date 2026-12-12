@@ -411,22 +411,7 @@ impl Store {
         resolver::graph(&self.packages(db)?)
     }
     pub fn audit_record(&self, record: &Record) -> Result<()> {
-        let object = self.object(&record.archive)?;
-        let raw = object.read("package.slpkg", package::MAX_PACKAGE, true)?;
-        if database::hex(&package::sha256(&raw)) != record.archive {
-            return Err(Error::Dirty(format!("archive checksum: {}", record.identity())));
-        }
-        let verified = package::verify(&raw, &database::unhex32(&record.key)?)?;
-        let expected = Record::from_package(&verified, &record.archive, &record.key)?;
-        if expected.name != record.name
-            || expected.version != record.version
-            || expected.files != record.files
-        {
-            return Err(Error::Dirty(format!("database manifest: {}", record.identity())));
-        }
-        let root = object.managed_dir("root", false, self.policy())?;
-        audit_directory(&root, &record.files, self.policy().owner())?;
-        Ok(())
+        audit_object(&self.objects, self.policy(), record)
     }
     /// Audit every record, then (with an active generation) validate the expected
     /// alias trees' link graphs and compare `tree/` and `aliases/` exactly.
@@ -488,31 +473,7 @@ impl Store {
         record: &Record,
         hook: Hook,
     ) -> Result<()> {
-        hook("locked")?;
-        match self.object(&record.archive) {
-            Ok(_) => {
-                self.audit_record(record)?;
-                return Ok(());
-            }
-            Err(Error::Io(ffi::ENOENT)) => {}
-            Err(e) => return Err(e),
-        }
-        let name = fs::random_name("stage-")?;
-        let dir = self.objects.mkdir_mode(&name, self.policy().dir_mode())?;
-        hook("store-created")?;
-        p.extract_at(dir.0, "root")
-            .map_err(|e| Error::Dirty(format!("extraction: {:?}", e)))?;
-        // Extraction leaves the package root 0700; a system store object must
-        // be searchable by every user (its entries keep their package modes).
-        dir.dir("root")?.mode(self.policy().dir_mode())?;
-        hook("store-extracted")?;
-        dir.write_new_mode("package.slpkg", raw, self.policy().file_mode())?;
-        hook("archive-written")?;
-        dir.sync()?;
-        self.objects.rename(&name, &self.objects, &record.archive)?;
-        self.objects.sync()?;
-        hook("store-published")?;
-        Ok(())
+        stage_object(&self.objects, self.policy(), raw, p, record, hook)
     }
     pub fn publish(&mut self, mut db: Database, hook: Hook) -> Result<()> {
         db.owners()?;
@@ -604,6 +565,63 @@ impl Store {
         }
         Ok(sync.report())
     }
+}
+/// Check the store object of `record` in `objects` (`STATE/store`): its archive's
+/// digest and signature, its manifest and its unpacked `root/`.
+pub fn audit_object(objects: &Fd, policy: Policy, record: &Record) -> Result<()> {
+    database::unhex32(&record.archive)?;
+    let object = objects.managed_dir(&record.archive, false, policy)?;
+    let raw = object.read("package.slpkg", package::MAX_PACKAGE, true)?;
+    if database::hex(&package::sha256(&raw)) != record.archive {
+        return Err(Error::Dirty(format!("archive checksum: {}", record.identity())));
+    }
+    let verified = package::verify(&raw, &database::unhex32(&record.key)?)?;
+    let expected = Record::from_package(&verified, &record.archive, &record.key)?;
+    if expected.name != record.name
+        || expected.version != record.version
+        || expected.files != record.files
+    {
+        return Err(Error::Dirty(format!("database manifest: {}", record.identity())));
+    }
+    let root = object.managed_dir("root", false, policy)?;
+    audit_directory(&root, &record.files, policy.owner())?;
+    Ok(())
+}
+/// Prepare the store object of `record` in `objects` (`STATE/store`) privately
+/// and publish it under its digest; an existing object is audited instead. The
+/// caller holds the scope lock. A kill leaves an unused staging object, never a
+/// partially valid object at its content-addressed final name.
+pub fn stage_object(
+    objects: &Fd,
+    policy: Policy,
+    raw: &[u8],
+    p: &VerifiedPackage,
+    record: &Record,
+    hook: Hook,
+) -> Result<()> {
+    hook("locked")?;
+    database::unhex32(&record.archive)?;
+    match objects.managed_dir(&record.archive, false, policy) {
+        Ok(_) => return audit_object(objects, policy, record),
+        Err(Error::Io(ffi::ENOENT)) => {}
+        Err(e) => return Err(e),
+    }
+    let name = fs::random_name("stage-")?;
+    let dir = objects.mkdir_mode(&name, policy.dir_mode())?;
+    hook("store-created")?;
+    p.extract_at(dir.0, "root")
+        .map_err(|e| Error::Dirty(format!("extraction: {:?}", e)))?;
+    // Extraction leaves the package root 0700; a system store object must
+    // be searchable by every user (its entries keep their package modes).
+    dir.dir("root")?.mode(policy.dir_mode())?;
+    hook("store-extracted")?;
+    dir.write_new_mode("package.slpkg", raw, policy.file_mode())?;
+    hook("archive-written")?;
+    dir.sync()?;
+    objects.rename(&name, objects, &record.archive)?;
+    objects.sync()?;
+    hook("store-published")?;
+    Ok(())
 }
 fn commit_error(e: Error) -> Error {
     match e {
