@@ -10,6 +10,7 @@ self-SIGKILL at every checkpoint of an upgrade.
 import json
 import shutil
 import subprocess
+import time
 
 
 def archive(s, name, version="1.0.0", dependency="", optional="", path=None, conflicts="", provides=""):
@@ -482,6 +483,140 @@ def stuck_prerelease(s):
     assert s.snapshot(state / "profiles") == before
 
 
+def version_order(s):
+    """Review of D-134, P3-7: versions are compared as versions, not text
+    (1.9.0 -> 1.10.0), and the pre-release rule of choice (c) through the real
+    spam: a release is not replaced by a newer pre-release; a pre-release is
+    replaced by a newer pre-release, then by the release."""
+    v19 = archive(s, "multi9", "1.9.0", path="bin/multi9")
+    v110 = archive(s, "multi9", "1.10.0", path="bin/multi9")
+    r1 = archive(s, "prel", "1.0.0", path="bin/prel")
+    rc = archive(s, "prel", "1.1.0-rc.1", path="bin/prel")
+    p1 = archive(s, "pren", "2.0.0-rc.1", path="bin/pren")
+    p2 = archive(s, "pren", "2.0.0-rc.2", path="bin/pren")
+    p3 = archive(s, "pren", "2.0.0", path="bin/pren")
+    directory, digest = repository(s, "uporder", [v19, r1, p1])
+    state = s.state("up-order")
+    add(s, state, "uporder", directory, digest)
+    for n in ("multi9", "prel", "pren"):
+        s.value(state, "install", n)
+    release(s, directory, "uporder", [v19, v110, r1, rc, p1, p2], 2)
+    s.value(state, "update")
+    found = rows(s, state)
+    assert found["multi9"]["status"] == "outdated" and found["multi9"]["available"] == "1.10.0", found
+    assert found["prel"]["status"] == "current" and found["prel"]["available"] == "1.0.0", found
+    assert found["pren"]["status"] == "outdated" and found["pren"]["available"] == "2.0.0-rc.2", found
+    done = s.value(state, "upgrade")
+    assert {(u["name"], u["from"], u["to"]) for u in done["upgrades"]} == {
+        ("multi9", "1.9.0", "1.10.0"), ("pren", "2.0.0-rc.1", "2.0.0-rc.2")}, done
+    assert s.names(state) == {("multi9", "1.10.0"), ("prel", "1.0.0"), ("pren", "2.0.0-rc.2")}
+    release(s, directory, "uporder", [v19, v110, r1, rc, p1, p2, p3], 3)
+    s.value(state, "update")
+    done = s.value(state, "upgrade")
+    assert [(u["name"], u["to"]) for u in done["upgrades"]] == [("pren", "2.0.0")], done
+    assert s.value(state, "check")["ok"]
+
+
+def first_repository(s):
+    """Review of D-134, P3-7: the first repository that lists a name decides it
+    also when it drops the name (held as `other-source`; the later repository's
+    version is never taken) and when its metadata expires (`unavailable`; the
+    whole upgrade is refused, nothing changes)."""
+    a1 = archive(s, "sh", "1.0.0", path="bin/sh1")
+    b9 = archive(s, "sh", "9.0.0", path="bin/sh1")
+    other = archive(s, "keepme", "1.0.0", path="bin/keepme")
+    first, first_root = repository(s, "upfirst", [a1, other])
+    later, later_root = repository(s, "uplater", [b9])
+    state = s.state("up-first")
+    add(s, state, "upfirst", first, first_root)
+    add(s, state, "uplater", later, later_root)
+    s.value(state, "install", "sh")
+    release(s, first, "upfirst", [other], 2)
+    s.value(state, "update")
+    row = rows(s, state)["sh"]
+    assert row["status"] == "other-source" and row["repository"] == "uplater", row
+    before = s.snapshot(state / "profiles")
+    done = s.value(state, "upgrade")
+    assert not done["changed"] and [h["status"] for h in done["held"]] == ["other-source"], done
+    assert s.snapshot(state / "profiles") == before
+    expiring = s.state("up-first-expired")
+    release(s, first, "upfirst", [a1, other], 3)
+    add(s, expiring, "upfirst", first, first_root)
+    add(s, expiring, "uplater", later, later_root)
+    s.value(expiring, "install", "sh")
+    soon = int(time.time()) + 3
+    release(s, first, "upfirst", [a1, other], 4, expires=[soon, soon, soon])
+    s.value(expiring, "update")
+    time.sleep(5)
+    row = rows(s, expiring)["sh"]
+    assert row["status"] == "unavailable" and "repository upfirst is unavailable" in row["message"], row
+    before = s.snapshot(expiring / "profiles")
+    error = s.error(expiring, "upgrade")
+    assert error["code"] == "unavailable" and "nothing was upgraded" in error["message"], error
+    assert s.snapshot(expiring / "profiles") == before and s.names(expiring) == {("sh", "1.0.0")}
+
+
+def conflicts(s):
+    """Review of D-134, P3-7: a late failure in a two-package upgrade (the
+    second archive swapped on the server) and a new version conflicting with an
+    installed package or with its own old version (choice (o)) refuse the whole
+    upgrade; nothing changes and `check` passes."""
+    l1 = archive(s, "ll", "1.0.0", path="lib/ll")
+    h1 = archive(s, "lh", "1.0.0", path="bin/lh", dependency="ll@>=1.0.0")
+    directory, digest = repository(s, "uplate", [l1, h1])
+    state = s.state("up-late")
+    add(s, state, "uplate", directory, digest)
+    s.value(state, "install", "lh")
+    s.value(state, "install", archive(s, "zz", "1.0.0", path="bin/zz"), "--key", s.c["key"])
+    l2 = archive(s, "ll", "1.1.0", path="lib/ll")
+    h2 = archive(s, "lh", "1.1.0", path="bin/lh", dependency="ll@>=1.1.0")
+    release(s, directory, "uplate", [l1, h1, l2, h2], 2)
+    s.value(state, "update")
+    (directory / f"p/{l2.name}").write_bytes(archive(s, "ll", "1.1.0", path="lib/other").read_bytes())
+    before = s.snapshot(state / "profiles")
+    error = s.error(state, "upgrade")
+    assert error["code"] == "untrusted" and "ll@1.1.0" in error["message"], error
+    assert s.snapshot(state / "profiles") == before and s.value(state, "check")["ok"]
+    h3 = archive(s, "lh", "1.2.0", path="bin/lh", dependency="ll@>=1.0.0", conflicts="zz@*")
+    release(s, directory, "uplate", [l1, h1, h3], 3)
+    s.value(state, "update")
+    error = s.error(state, "upgrade")
+    assert error["code"] == "dependency" and "lh@1.2.0 and zz@1.0.0" in error["message"], error
+    assert s.snapshot(state / "profiles") == before
+    h4 = archive(s, "lh", "1.3.0", path="bin/lh", dependency="ll@>=1.0.0", conflicts="lh@<1.3.0")
+    release(s, directory, "uplate", [l1, h1, h4], 4)
+    s.value(state, "update")
+    error = s.error(state, "upgrade", "lh")
+    assert error["code"] == "dependency" and "lh@1.3.0 and lh@1.0.0" in error["message"], error
+    assert s.snapshot(state / "profiles") == before and s.value(state, "check")["ok"]
+
+
+def pinned_dependency(s):
+    """Review of D-134, P3-3: upgrading `pa` installs `pb` 2.0.0 beside the
+    pinned `pb` 1.0.0 when the new `pa` requires it, as `install pa@2` does; the
+    pin and the default of `pb` stay (choice (g))."""
+    b1 = archive(s, "pb", "1.0.0", path="bin/pb")
+    a1 = archive(s, "pa", "1.0.0", path="bin/pa", dependency="pb@>=1.0.0")
+    directory, digest = repository(s, "uppin", [b1, a1])
+    state = s.state("up-pin-dep")
+    add(s, state, "uppin", directory, digest)
+    s.value(state, "install", "pa")
+    s.value(state, "pin", "pb")
+    b2 = archive(s, "pb", "2.0.0", path="bin/pb")
+    a2 = archive(s, "pa", "2.0.0", path="bin/pa", dependency="pb@>=2.0.0")
+    release(s, directory, "uppin", [b1, a1, b2, a2], 2)
+    s.value(state, "update")
+    found = rows(s, state)
+    assert found["pb"]["status"] == "pinned" and found["pa"]["status"] == "outdated", found
+    done = s.value(state, "upgrade")
+    assert [(u["name"], u["to"]) for u in done["upgrades"]] == [("pa", "2.0.0")], done
+    assert [h["name"] for h in done["held"]] == ["pb"], done
+    assert s.names(state) == {("pa", "2.0.0"), ("pb", "1.0.0"), ("pb", "2.0.0")}, s.names(state)
+    current = s.value(state, "current", "pb")
+    assert current["version"] == "1.0.0" and current["pinned"], current
+    assert s.value(state, "check")["ok"]
+
+
 def matrix(s, directory, digest):
     """Errors and self-SIGKILL at every checkpoint of an upgrade of hello and
     libgreet: afterwards `check` passes, the profile has the old or the new
@@ -543,4 +678,8 @@ def test(s):
     limits(s)
     needed_by_name(s)
     stuck_prerelease(s)
+    version_order(s)
+    first_repository(s)
+    conflicts(s)
+    pinned_dependency(s)
     s.c["matrix"].append(matrix(s, directory, digest))
