@@ -162,7 +162,10 @@ pub fn compare(db: &Database, loaded: &Loaded) -> Result<Vec<Row>> {
                 row.repository = Some(e.name.clone());
                 row.available = versions::newest(&offered, 0..offered.len()).map(|k| offered[k].as_str().to_string());
                 row.status = match newer(&installed, &offered) {
-                    None => Status::Current,
+                    None => {
+                        held_back(&mut row, &installed, &offered);
+                        Status::Current
+                    }
                     Some(_) if selection.pinned => {
                         row.message = Some(format!(
                             "{} is pinned; run spam unpin {} to upgrade it",
@@ -191,6 +194,33 @@ pub fn compare(db: &Database, loaded: &Loaded) -> Result<Vec<Row>> {
         rows.push(row);
     }
     Ok(rows)
+}
+
+/// `available` is never older than the newest installed version (review of
+/// D-134, P3-1). When the version an upgrade would choose (a release
+/// preferred) is older than what is installed (a pre-release is installed and
+/// an older release is listed), it shows the newest listed version instead and,
+/// when that one is newer, says why no upgrade takes it. Display only: `newer`
+/// still decides.
+fn held_back(row: &mut Row, installed: &[Version], offered: &[Version]) {
+    let (Some(top), Some(highest)) = (installed.iter().max(), offered.iter().max()) else {
+        return;
+    };
+    let Some(pick) = row.available.clone() else {
+        return;
+    };
+    if Version::parse(&pick).is_ok_and(|p| p >= *top) {
+        return;
+    }
+    row.available = Some(highest.as_str().to_string());
+    if highest > top {
+        row.message = Some(format!(
+            "{} is a pre-release: while the repository also offers a release ({}), an upgrade does not take a pre-release (D-134 (c)); spam install {} adds it",
+            versions::identity(&row.name, highest.as_str()),
+            pick,
+            versions::identity(&row.name, highest.as_str())
+        ));
+    }
 }
 
 fn text(s: &str) -> Json {
@@ -235,7 +265,10 @@ fn row_text(row: &Row) -> String {
         Status::Unavailable | Status::Unsupported => {
             format!("{} unknown: {}", what, row.message.as_deref().unwrap_or(""))
         }
-        Status::Current => format!("{} current", what),
+        Status::Current => match &row.message {
+            Some(m) => format!("{} current: {}", what, m),
+            None => format!("{} current", what),
+        },
         Status::Absent => format!("{} not offered by any configured repository", what),
     }
 }
@@ -294,6 +327,9 @@ pub fn outdated(target: &Target) -> Result<Answer> {
     for row in rows.iter().filter(|r| r.status != Status::Current && r.status != Status::Absent) {
         lines.push(row_text(row));
         shown += 1;
+    }
+    for row in rows.iter().filter(|r| r.status == Status::Current && r.message.is_some()) {
+        lines.push(row_text(row));
     }
     let count = rows.iter().filter(|r| r.status == Status::Outdated).count();
     if count > 0 && db.packages.len() + count > database::MAX_PACKAGES {
