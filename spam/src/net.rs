@@ -42,6 +42,17 @@ pub fn now_ms() -> Result<u64, i32> {
     Ok(sec.saturating_mul(1000).saturating_add(msec))
 }
 
+/// Seconds since 1970-01-01T00:00:00Z from the real-time clock, for certificate
+/// validity (D-119), or the errno of a failed `clock_gettime`.
+pub fn unix_time() -> Result<i64, i32> {
+    let mut ts = Timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `ts` is a valid, writable `struct timespec`.
+    if unsafe { c::clock_gettime(c::CLOCK_REALTIME, &mut ts) } != 0 {
+        return Err(ffi::errno());
+    }
+    Ok(ts.tv_sec)
+}
+
 /// Why a lookup failed: the `enum slop_resolve_status` value and, for a local
 /// error, its errno. A local error (an unusable hosts file or resolv.conf) is not
 /// the mirror's fault; see [`ResolveFailure::is_local`].
@@ -77,6 +88,9 @@ pub struct Resolver {
     hosts: Option<CString>,
     resolv: Option<CString>,
     port: u16,
+    /// No lookup waits past this time on the monotonic clock (`now_ms`); see
+    /// [`Resolver::cap_at`].
+    cap: Option<u64>,
 }
 
 impl Resolver {
@@ -86,13 +100,29 @@ impl Resolver {
     pub fn new(hosts: Option<CString>, resolv: Option<CString>, port: u16) -> Resolver {
         // SAFETY: an all-zero byte array is a valid `SlopResolveBuffer`.
         let buffer = unsafe { Box::<SlopResolveBuffer>::new_zeroed().assume_init() };
-        Resolver { buffer, hosts, resolv, port }
+        Resolver { buffer, hosts, resolv, port, cap: None }
+    }
+
+    /// Cuts every later lookup short at `deadline` (`None`: no cap): the download
+    /// scheduler sets it to the earliest overall limit of the running downloads,
+    /// so that no file runs over its limit while a lookup blocks them all
+    /// (owners' answer 192.b, D-118). A lookup cut this way fails as unanswered;
+    /// numeric addresses and hosts-file names are found at once regardless.
+    pub fn cap_at(&mut self, deadline: Option<u64>) {
+        self.cap = deadline;
     }
 
     /// Up to [`MAX_ADDRESSES`] addresses of `host` (IPv4 before IPv6 from DNS), in
-    /// at most `timeout_ms` (above 0).
+    /// at most `timeout_ms` (above 0) and never past the cap ([`Resolver::cap_at`]).
     pub fn resolve(&mut self, host: &str, timeout_ms: i32) -> Result<Vec<SlopAddr>, ResolveFailure> {
         let local = |errno| ResolveFailure { status: c::SLOP_RESOLVE_LOCAL_ERROR, errno };
+        let timeout_ms = match self.cap {
+            Some(cap) => {
+                let left = cap.saturating_sub(now_ms().map_err(local)?);
+                timeout_ms.min(i32::try_from(left).unwrap_or(i32::MAX))
+            }
+            None => timeout_ms,
+        };
         let name = CString::new(host).map_err(|_| local(c::EINVAL))?;
         let config = SlopResolveConfig {
             hosts_path: self.hosts.as_ref().map_or(core::ptr::null(), |p| p.as_ptr()),
@@ -198,8 +228,8 @@ pub fn connect_result(fd: &Fd) -> i32 {
     error
 }
 
-/// `send` without blocking or SIGPIPE: bytes sent, `Ok(0)` if it would block, or the
-/// errno.
+/// `send` without blocking or SIGPIPE: bytes sent, `Ok(0)` if it would block (or
+/// `bytes` is empty), or the errno.
 pub fn send(fd: &Fd, bytes: &[u8]) -> Result<usize, i32> {
     // SAFETY: `bytes` is valid for reading for its whole length.
     let n = unsafe { c::send(fd.0, bytes.as_ptr().cast(), bytes.len(), c::MSG_NOSIGNAL | c::MSG_DONTWAIT) };

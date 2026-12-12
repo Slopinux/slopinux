@@ -470,7 +470,11 @@ conversions, lvalues, integer constant expressions and their values (array sizes
 bit-field widths, enumerator values, case labels, `_Static_assert`), `sizeof`,
 `_Alignof`, `offsetof`, layout, compatibility of redeclarations, labels and `goto`
 targets, where an attribute may apply, `case` outside `switch` and the other
-constraints of C17 6.5-6.9.
+constraints of C17 6.5-6.9. Among them is C17 6.8.5p3: the declaration of a `for`
+statement declares only objects with storage class `auto` or `register` (the parser
+accepts `for (static int i = 0; ...)` and `for (typedef int T; ...)`, which GCC
+refuses). A static assertion as that declaration is exempt from 6.8.5p3, because it
+declares no identifier; the parser accepts it (below), and 14c evaluates it.
 
 ### Supported language
 
@@ -556,8 +560,9 @@ constraints of C17 6.5-6.9.
 ### GCC constructs in the sources
 
 The owner decided that slopcc supports the GCC constructs the sources use (§1 item 10).
-The parser reads all of them; this list is every use on 2026-12-06 (all components and
-test programs), re-derived for the 14b review by searching every tracked `*.c` and `*.h`
+The parser reads all of them; this list is every use (all components and test
+programs), first taken on 2026-12-06 and re-derived for the 14b review and again on
+2026-12-13, after `main`'s allocator came in, by searching every tracked `*.c` and `*.h`
 outside `slopcc/` and `tests/slopcc/` for `__attribute__`, `__builtin_`, `__int128`,
 `__asm__`/`asm`, `#pragma`, `_Pragma` and GCC's other keywords (`__typeof__`,
 `__extension__`, `__inline__`, `__restrict__`, `__label__`, …; none used), with the
@@ -573,18 +578,19 @@ sub-item that gives it meaning in code:
 | `__builtin_offsetof` | `sloplibc/include/stddef.h` (`offsetof`) | builtin with a type name and a member designator | 14c (constant) |
 | `__builtin_huge_val`, `huge_vall`, `inff`, `nan`, `nanf`, `nanl` | `sloplibc/include/math.h`, `sloplibc/src/math*.c` | builtin calls | 14e |
 | `__builtin_isnan`, `isinf`, `isfinite`, `isnormal`, `signbit`, `fpclassify` | `sloplibc/include/math.h` macros | type-generic builtin calls | 14e |
-| `__builtin_clzl`, `bswap16`, `bswap32` | `sloplibc/src/math-trig.c`, `math-scale.c`, `inet.c` | builtin calls | 14f |
+| `__builtin_clzl`, `bswap16`, `bswap32` | `sloplibc/src/math-trig.c`, `math-scale.c`, `inet.c`, `malloc.c` | builtin calls | 14f |
+| `__builtin_ctzl`, `__builtin_memcpy` | `sloplibc/src/malloc.c`, `malloc-debug.h` (`memcpy` only) | builtin calls | 14f |
 | `__builtin_add_overflow`, `sub_overflow`, `mul_overflow` | `slopsh/arith.c` | type-generic builtin calls | 14f |
 | `__builtin_unreachable` | `tests/sloplibc/ubsan-trap.c` | builtin call | 14f, 14k (trap) |
 | `__int128`, `unsigned __int128` | `slopcrypto/src/fe25519.c`, `tests/toolchain/audit/static-libgcc.c` | integer types `TY_INT128`, `TY_UINT128` | 14c (rank above `long long`), 14f (arithmetic) |
 | `__asm__("..." : outputs : inputs)` | `sloplibc/src/math.c` (`sqrtsd`, `"=x"`/`"x"`), `sloplibc/src/xpair.h` (`fsqrt`, `"=t"`/`"0"`) | `N_ASM` with template, operands, clobbers | 14f |
 | `__asm__ volatile(...)` | `tests/sloplibc/libc-test-mtrans.c` (`fnstcw`, `"=m"`), `tests/toolchain/probe.c` (`syscall`, register constraints, clobbers) | `N_ASM`, volatile | 14f |
-| `#pragma GCC diagnostic push`, `pop`, `ignored "-W..."` (24 lines) | `slopbox/fs.c`, `slopbox/sort.c`, `slopinit/main.c`, `slopinit/rescue.c`, `slopinit/supervise.c`, `slopsh/functions.c`, `tests/sloplibc/libc-test-process.c` | accepted by the preprocessor (the only pragmas it accepts, §4), dropped by the parser | none |
+| `#pragma GCC diagnostic push`, `pop`, `ignored "-W..."` (28 lines) | `slopbox/fs.c`, `slopbox/sort.c`, `slopinit/main.c`, `slopinit/rescue.c`, `slopinit/supervise.c`, `slopsh/functions.c`, `tests/sloplibc/libc-test-process.c`, `tests/sloplibc/malloc-test-probe.c` | accepted by the preprocessor (the only pragmas it accepts, §4), dropped by the parser | none |
 | `_Pragma("GCC diagnostic ...")` (5 uses, in macros) | `tests/sloplibc/libc-test-file.c` | as `#pragma` | none |
 
 The `__builtin_*` table (`slopcc/builtin.c`) also has the members of these families
 that the sources do not use yet (`huge_valf`, `inf`, `infl`, `clz`, `clzll`,
-`bswap64`), each with its signature for 14c. Other attributes (`packed`, `aligned`)
+`ctz`, `ctzll`, `bswap64`), each with its signature for 14c. Other attributes (`packed`, `aligned`)
 are read and kept because later stages honour them; any other attribute is an error.
 Not supported yet (diagnosed `error: not supported yet: ...`, used by no source):
 `asm goto`, an asm label on a declaration, `__asm__` outside a function.
@@ -789,10 +795,11 @@ warning: a warning by default, an error with the build's `-Werror` or with
 
 ### Differential test exceptions
 
-None: on 2026-12-12 all 272 preprocessing runs of the build's compile commands (240
-sources, 3,042,843 tokens; the 14b branch after merging the 14a branch with `main` and
-its review fixes; 260 runs of 228 sources on the 14a branch) were identical to `gcc -E`
-(GCC 16.2.1); on 2026-12-06 there were 224 runs. The literals of
+None: on 2026-12-13 all 286 preprocessing runs of the build's compile commands (249
+sources, 3,118,027 tokens; this branch after merging `main` at `4ab90c0` through the
+14a branch, with the D-121 allocator, the SPAM sandbox code and sloptls) were identical
+to `gcc -E` (GCC 16.2.1); the 14a branch alone had 274 runs that day, on 2026-12-12
+there were 272 runs here and on 2026-12-06 224. The literals of
 §4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
 `gcc -E` on purpose; no Slopinux source has one. An exception would go into `EXCEPTIONS` in
 `tests/slopcc/diff_gcc.py` with its reason and be listed here.
