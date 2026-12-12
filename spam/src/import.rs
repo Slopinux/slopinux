@@ -19,7 +19,7 @@ use crate::{
     lockfile,
     repo_install::{self, Downloads},
     repos::{self, Loaded, Repos},
-    resolver::{self, MAX_CANDIDATES},
+    resolver::MAX_CANDIDATES,
     scope::Target,
     store::{self, Access},
     versions,
@@ -116,7 +116,7 @@ pub fn plan(target: &Target, wanted: &[Line], dry: bool, downloads: Downloads) -
     }
     let mut claimed: BTreeSet<String> = BTreeSet::new();
     let mut supplied: Vec<Candidate> = Vec::new();
-    let mut filtered = false;
+    let mut withheld = Vec::new();
     for root in &roots {
         let found = repo_install::discover(&sources, &root.metadata, repos::ARCHITECTURE, &[], false, considered)
             .map_err(stop)?;
@@ -131,7 +131,7 @@ pub fn plan(target: &Target, wanted: &[Line], dry: bool, downloads: Downloads) -
                 continue;
             }
             if locked.as_ref().is_some_and(|l| !install::offered(l, offer.target)) {
-                filtered = true;
+                install::withhold(&mut withheld, &loaded, offer.repository, offer.target, false);
                 continue;
             }
             considered += 1;
@@ -149,11 +149,16 @@ pub fn plan(target: &Target, wanted: &[Line], dry: bool, downloads: Downloads) -
     candidates.extend(roots);
     let metadata: Vec<_> = candidates.iter().map(|c| c.metadata.clone()).collect();
     // One root at a time, keeping everything selected so far (as upgrade does).
-    let mut selected: Vec<usize> = Vec::new();
-    for root_index in first..candidates.len() {
-        selected = resolver::solve_claimed(&metadata, root_index, &selected, &claimed)
-            .map_err(|e| install::outside_lock(e, filtered, &lock_path))?;
-    }
+    let order: Vec<usize> = (first..candidates.len()).collect();
+    let selected = install::solve_each(&metadata, &order, &[], &claimed).map_err(|e| {
+        install::outside_lock(
+            e,
+            &metadata,
+            &withheld,
+            |all| install::solve_each(all, &order, &[], &claimed),
+            &lock_path,
+        )
+    })?;
     let cache = Cache::open(root, &target.shown_state(), target.policy(), false)?;
     install::fetch_selected(
         &mut candidates,

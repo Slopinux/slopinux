@@ -531,7 +531,7 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
     let mut steps = Vec::new();
     let installed_metadata: Vec<_> = installed.iter().map(|c| c.metadata.clone()).collect();
     let mut considered = installed.len();
-    let mut filtered = false;
+    let mut withheld = Vec::new();
     for row in &roots {
         let old = installed
             .iter()
@@ -588,7 +588,7 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
                 continue;
             }
             if locked.as_ref().is_some_and(|l| !install::offered(l, offer.target)) {
-                filtered = true;
+                install::withhold(&mut withheld, &loaded, offer.repository, offer.target, false);
                 continue;
             }
             considered += 1;
@@ -619,11 +619,16 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
     let metadata: Vec<_> = candidates.iter().map(|c| c.metadata.clone()).collect();
     // One root at a time: each solve keeps everything selected so far, and the
     // claimed-name rule applies to every package it adds (D-114).
-    let mut selected = keep;
-    for &(root_index, _) in &roots_at {
-        selected = resolver::solve_claimed(&metadata, root_index, &selected, &claimed)
-            .map_err(|e| install::outside_lock(limit(e), filtered, &lock_path))?;
-    }
+    let order: Vec<usize> = roots_at.iter().map(|&(i, _)| i).collect();
+    let mut selected = install::solve_each(&metadata, &order, &keep, &claimed).map_err(|e| {
+        install::outside_lock(
+            limit(e),
+            &metadata,
+            &withheld,
+            |all| install::solve_each(all, &order, &keep, &claimed),
+            &lock_path,
+        )
+    })?;
     let kept = removals(&s.db, &candidates, &mut selected, &roots_at).map_err(limit)?;
     let cache = if roots_at.is_empty() {
         None
