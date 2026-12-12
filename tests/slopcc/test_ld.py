@@ -18,7 +18,12 @@
    slopld-diff), every segment is page-aligned and none is writable and executable,
    readelf reads the output without a warning, and a second link gives the same bytes. With `--- run` the output runs (a program
    that only computes and exits), and so does the same link made by GNU ld, with the
-   same exit status and output. A failed link must leave no output and no map.
+   same exit status and output; the two layouts differ, so a case's result must not
+   depend on an address. Without running, the GNU link must also have linked the same
+   archive members and defined the same global symbols (name, type, binding, size,
+   whether undefined, absolute or in a section). Where the GNU-linked program cannot run (Rosetta refuses GNU ld's
+   writable segment when it holds only .bss), its run is a counted SKIP naming the case,
+   and only CI compares it. A failed link must leave no output and no map.
 2. Generated cases: malformed objects and archives made by tests/slopcc/elfwrite.py,
    one per structural diagnostic of slopld's readers (exact diagnostics), every
    command-line error, input and output file errors, and the limits.
@@ -67,11 +72,18 @@ ONLY = os.environ.get("SLOPLD_TEST_CASES", "").split()
 
 checks = 0
 failures = []
+skipped = []
 
 
 def fail(name, msg):
     failures.append("%s: %s" % (name, msg))
     print("slopld-test: %s: FAIL: %s" % (name, msg.rstrip()[:20000]))
+
+
+def skip(name, reason):
+    """A check that cannot be made here: named and counted, never a silent pass."""
+    skipped.append(name)
+    print("slopld-test: %s: SKIP: %s" % (name, reason))
 
 
 def run(cmd, cwd, timeout=120, **kw):
@@ -260,8 +272,8 @@ def run_program(path, d):
 
 
 def gnu_link(args, d, gnu):
-    """The same link made by GNU ld."""
-    cmd, i = ["ld", "-static", "-o", gnu], 0
+    """The same link made by GNU ld, with its map in `gnu`.map."""
+    cmd, i = ["ld", "-static", "-Map=" + gnu + ".map", "-o", gnu], 0
     while i < len(args):
         a = args[i]
         if a in ("-o", "-Map"):
@@ -271,6 +283,48 @@ def gnu_link(args, d, gnu):
             cmd.append(a)
         i += 1
     return run(cmd, d)
+
+
+def compare_with_gnu(b, smap, gnu):
+    """What a run's outcome rests on, compared from the outputs' bytes without running
+    either: the same archive members linked (the maps' "Archive member included" lists)
+    and the same global symbols (name, type, binding, size, and whether undefined,
+    absolute or defined in a section: GNU ld moves a symbol of an empty section into
+    another one; GNU ld's own __bss_start, _edata and _end apart, and the type and size
+    of a common symbol replaced by an untyped definition of size 0, D-141 #32)."""
+    problems = []
+    gmap, lmap = linkmap.parse(gnu + ".map"), linkmap.parse(smap)
+    gm, sm = sorted({m for m, _, _ in gmap.pulled}), sorted({m for m, _, _ in lmap.pulled})
+    if gm != sm:
+        problems.append("GNU ld linked other archive members: GNU %s, slopld's %s" % (gm, sm))
+    with open(gnu, "rb") as f:
+        gb = elfread.Elf(f.read(), gnu)
+
+    def globals_of(e, is_gnu):
+        res = set()
+        for y in e.symbols[1:]:
+            if y.bind == elfread.STB_LOCAL or (is_gnu and y.name in ld_diff.GNU_DEFINED):
+                continue
+            where = {0: "undefined", elfread.SHN_ABS: "absolute"}.get(y.shndx, "defined")
+            res.add((y.name, y.type, y.bind, y.size, where))
+        return res
+    gg, sg = globals_of(gb, True), globals_of(b, False)
+    # D-141 #32 (the agent's choice): a definition without a type and size that replaces
+    # a common symbol keeps them in slopld's output; GNU ld gives the symbol the common's.
+    commons = set()
+    objects = ld_diff.Objects(os.path.dirname(gnu))
+    for where in sorted({w for _, _, _, _, w in lmap.sections}):
+        commons |= {y.name for y in objects.get(where).symbols[1:]
+                    if y.shndx == elfread.SHN_COMMON}
+    for y in [y for y in sg if y[0] in commons and y[1] == elfread.STT_NOTYPE and y[3] == 0]:
+        g = [x for x in gg if x[0] == y[0] and x[2] == y[2] and x[4] == y[4]]
+        if len(g) == 1 and g[0][1] == elfread.STT_OBJECT:
+            gg.discard(g[0])
+            sg.discard(y)
+    if gg != sg:
+        problems.append("GNU ld's output has other global symbols: GNU only %s, slopld only %s"
+                        % (sorted(gg - sg), sorted(sg - gg)))
+    return problems
 
 
 def absolute_args(args, d, out):
@@ -356,9 +410,13 @@ def run_case(case):
         if gp.returncode != 0:
             problems.append("GNU ld refused the link: " + gp.stderr.decode("utf-8", "replace"))
         else:
+            problems += compare_with_gnu(b, os.path.join(d, mp), g)
             rg = run_program(g, d)
             if rg[2].startswith(ld_diff.EMULATOR_REFUSAL):
-                print("slopld-test: %s: the GNU binary does not run under this emulator" % name)
+                skip(name + " (GNU-linked run)",
+                     "the GNU-linked program cannot run here (%s); its run is compared only "
+                     "where it can run (CI); the members and symbols were compared"
+                     % rg[2].strip().decode("utf-8", "replace"))
             elif rg != r:
                 problems.append("GNU-linked run differs: %r, slopld's %r" % (rg, r))
     got = describe(b, case, exit_line, os.path.join(d, mp))
@@ -1250,8 +1308,10 @@ def main():
     finally:
         shutil.rmtree(SCRATCH, ignore_errors=True)
     if failures:
-        raise SystemExit("slopld-test: FAIL: %d of %d checks" % (len(failures), checks))
-    print("slopld-test: PASS (%d checks on slopld and slopld-ubsan)" % checks)
+        raise SystemExit("slopld-test: FAIL: %d of %d checks (%d skipped)"
+                         % (len(failures), checks, len(skipped)))
+    print("slopld-test: PASS (%d checks on slopld and slopld-ubsan, %d skipped%s)"
+          % (checks, len(skipped), ": " + ", ".join(skipped) if skipped else ""))
 
 
 if __name__ == "__main__":

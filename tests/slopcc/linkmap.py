@@ -7,7 +7,10 @@ and, under each output section, its input sections
      .text          0x0000000000401000       0x8d FILE
                     0x0000000000401000                main
 
-(a section name of 14 characters or more on a line of its own). GNU ld's map also has
+(a section name of 14 characters or more on a line of its own). slopld names each
+archive member on a line of its own and the reference on the next; GNU ld does that only
+for a name of 30 characters or more, and otherwise puts both on one line, the reference
+from column 31. GNU ld's map also has
 linker-script lines (patterns starting with "*", assignments, PROVIDE), which are skipped.
 """
 
@@ -36,6 +39,15 @@ class LinkMap:
                                                               "Memory Configuration",
                                                               "Linker script")):
                 line = lines[i]
+                # GNU ld puts a member name shorter than 30 characters and the
+                # reference on one line, the reference starting in column 31.
+                if len(line) > 30 and line[0] != " " and line[29] == " " and line[30] != " ":
+                    m = re.match(r"^(.*) \(([^()]*)\)$", line[30:].strip())
+                    if not m:
+                        raise ValueError(f"cannot parse map line {line!r}")
+                    self.pulled.append((line[:30].strip(), m.group(1), m.group(2)))
+                    i += 1
+                    continue
                 if line and not line.startswith(" "):
                     member = line.strip()
                     nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
