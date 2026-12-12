@@ -2,11 +2,12 @@
 //! store.rs, scopes in scope.rs, profiles in profile.rs and ~/.local/bin in
 //! links.rs; this module handles byte arguments, plans, output and exit statuses.
 use crate::{
+    build::{self, Runner},
     database::{self, Database, Reason},
     fs::{self, Error, Result},
     install::{Prepared, Request},
     json::{self, Json},
-    package, profile, query,
+    package, profile, query, recipe,
     scope::{self, Target},
     links::{self, LinkSync},
     store::{self, Access, Hook, Store},
@@ -33,7 +34,12 @@ into ~/.local/bin); root uses the system scope (/var/lib/spam, programs in
 Each profile has STATE/profiles/NAME/current/tree/ and current/aliases/NAME@VERSION/;
 --profile NAME selects one (default: default). --root DIR selects another state directory.
 Local candidates: --with FILE.slpkg (repeatable); --with-optional enables optional dependencies.
-Dependency commands: deps NAME[@VERSION], rdeps NAME[@VERSION], graph NAME[@VERSION], autoremove.";
+Dependency commands: deps NAME[@VERSION], rdeps NAME[@VERSION], graph NAME[@VERSION], autoremove.
+Build: build DIR --sign-key FILE [--output DIR] [--option NAME=VALUE]... [--no-cache]
+       [--time-limit SECONDS] [--install [--profile NAME]]; package DIR --sign-key FILE [--output DIR].
+build runs DIR/package.toml's recipe in the build sandbox and writes NAME-VERSION-ARCH.slpkg;
+package signs DIR/payload/ with DIR/package.toml. Neither runs as root. --sign-key FILE is a
+private Ed25519 seed (32 raw bytes or 64 lowercase hex digits, mode 0600).";
 struct Options {
     command: String,
     /// `profile` subcommand: list, create or remove.
@@ -51,6 +57,13 @@ struct Options {
     filter: Option<&'static str>,
     candidates: Vec<String>,
     optional: bool,
+    sign_key: Option<String>,
+    output: Option<String>,
+    /// `--option NAME=VALUE`, checked, in the order given.
+    build_options: Vec<(String, String)>,
+    no_cache: bool,
+    install_after: bool,
+    time_limit: Option<u32>,
 }
 fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<Options, String> {
     let _ = args.next();
@@ -70,6 +83,12 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         filter: None,
         candidates: Vec::new(),
         optional: false,
+        sign_key: None,
+        output: None,
+        build_options: Vec::new(),
+        no_cache: false,
+        install_after: false,
+        time_limit: None,
     };
     let mut positional = false;
     while let Some(raw) = args.next() {
@@ -83,7 +102,8 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         }
         if !positional && text.starts_with('-') {
             match text {
-                "--root" | "--key" | "--profile" | "--with" => {
+                "--root" | "--key" | "--profile" | "--with" | "--sign-key" | "--output" | "--option"
+                | "--time-limit" => {
                     let value = args
                         .next()
                         .ok_or_else(|| format!("{} requires a value", text))?;
@@ -95,8 +115,33 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                     if value.starts_with("--") {
                         return Err(format!("{} requires a value before the next option", text));
                     }
+                    let once = |slot: &mut Option<String>| {
+                        if slot.replace(value.to_string()).is_some() {
+                            Err(format!("duplicate {}", text))
+                        } else {
+                            Ok(())
+                        }
+                    };
                     match text {
                         "--with" => o.candidates.push(value.to_string()),
+                        "--sign-key" => once(&mut o.sign_key)?,
+                        "--output" => once(&mut o.output)?,
+                        "--option" => {
+                            if o.build_options.len() >= recipe::MAX_OPTIONS {
+                                return Err("too many --option settings".to_string());
+                            }
+                            o.build_options.push(recipe::parse_option(value).map_err(|e| e.message())?);
+                        }
+                        "--time-limit" => {
+                            let seconds = (!value.is_empty() && value.len() <= 6 && value.bytes().all(|b| b.is_ascii_digit()))
+                                .then(|| value.parse::<u32>().ok())
+                                .flatten()
+                                .filter(|s| (1..=crate::sandbox_spec::MAX_SECONDS).contains(s))
+                                .ok_or_else(|| "--time-limit takes whole seconds from 1 to 604800".to_string())?;
+                            if o.time_limit.replace(seconds).is_some() {
+                                return Err("duplicate --time-limit".to_string());
+                            }
+                        }
                         "--root" => {
                             if o.root.replace(value.to_string()).is_some() {
                                 return Err("duplicate --root".to_string());
@@ -118,6 +163,8 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                     }
                 }
                 "--with-optional" => o.optional = true,
+                "--no-cache" => o.no_cache = true,
+                "--install" => o.install_after = true,
                 "--json" => o.json = true,
                 "--dry-run" => o.dry = true,
                 "--verbose" => o.verbose = true,
@@ -156,7 +203,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
     let wants = match o.command.as_str() {
         "install" | "remove" | "info" | "owns" | "files" | "verify" | "mark-explicit"
         | "mark-dependency" | "protect" | "unprotect" | "deps" | "rdeps" | "graph"
-        | "versions" | "current" | "use" | "pin" | "unpin" => Some(true),
+        | "versions" | "current" | "use" | "pin" | "unpin" | "build" | "package" => Some(true),
         "check" | "autoremove" => Some(false),
         "list" => None,
         "profile" => match o.sub.as_deref() {
@@ -201,6 +248,22 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         if !archives && o.key.is_some() {
             return Err("--key needs a local archive (FILE.slpkg or --with)".to_string());
         }
+    }
+    let building = o.command == "build";
+    if !building && o.command != "package" && (o.sign_key.is_some() || o.output.is_some()) {
+        return Err("--sign-key and --output require build or package".to_string());
+    }
+    if !building && (!o.build_options.is_empty() || o.no_cache || o.install_after || o.time_limit.is_some()) {
+        return Err("--option, --no-cache, --install and --time-limit require build".to_string());
+    }
+    if (building || o.command == "package") && o.sign_key.is_none() {
+        return Err(format!("{} needs --sign-key FILE (owners' decision, D-112)", o.command));
+    }
+    if building && o.profile.is_some() && !o.install_after {
+        return Err("--profile with build requires --install".to_string());
+    }
+    if o.command == "package" && (o.root.is_some() || o.profile.is_some() || o.user || o.system) {
+        return Err("--root, --profile, --user and --system do not apply to package".to_string());
     }
     if o.command != "list" && o.filter.is_some() {
         return Err("list filters require list".to_string());
@@ -251,7 +314,11 @@ fn output(o: &Options, value: Json, human: &str) -> Result<()> {
 /// operational errors; spam never escalates.
 fn target(o: &Options) -> Result<Target> {
     // Read-only commands may query the system scope as an ordinary user.
-    let read_only = !is_mutation(&o.command) && o.sub.as_deref() != Some("create") && o.sub.as_deref() != Some("remove");
+    // `build` writes the scope's build cache (and installs with --install).
+    let read_only = !is_mutation(&o.command)
+        && o.command != "build"
+        && o.sub.as_deref() != Some("create")
+        && o.sub.as_deref() != Some("remove");
     let kind = scope::select(fs::uid(), o.user, o.system, read_only).map_err(|r| match r {
         scope::Refusal::Usage(m) => Error::Invalid(m),
         scope::Refusal::Refused(m) => Error::Permission(m.to_string()),
@@ -302,6 +369,16 @@ fn transaction_output(
     changed: bool,
     plan: Json,
 ) -> Result<()> {
+    let (value, human) = transaction_answer(o, db, target, changed, plan);
+    output(o, value, &human)
+}
+fn transaction_answer(
+    o: &Options,
+    db: &Database,
+    target: &Target,
+    changed: bool,
+    plan: Json,
+) -> (Json, String) {
     let path = format!("{}/current/tree", target.shown_profile());
     let value = database::object(&[
         ("plan", plan),
@@ -314,7 +391,11 @@ fn transaction_output(
         ("profile", text(&target.profile)),
         ("scope", text(target.kind.text())),
     ]);
-    let operation = format!("{} {}", o.command, o.argument.as_deref().unwrap_or(""));
+    let operation = if o.command == "build" {
+        "install".to_string()
+    } else {
+        format!("{} {}", o.command, o.argument.as_deref().unwrap_or(""))
+    };
     let summary = if o.dry {
         format!("would {}", operation)
     } else if changed {
@@ -322,7 +403,7 @@ fn transaction_output(
     } else {
         "no change".to_string()
     };
-    output(o, value, &format!("{}; active files: {}", summary, path))
+    (value, format!("{}; active files: {}", summary, path))
 }
 /// `spam profile list|create|remove`.
 fn profiles(o: &Options, target: &Target, hook: Hook) -> Result<()> {
@@ -396,12 +477,108 @@ fn profiles(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     };
     output(o, value, &summary)
 }
-fn execute(o: &Options, hook: Hook) -> Result<()> {
+/// What `spam build` and `spam package` print about the package.
+fn built_answer(b: &build::Built, verb: &str) -> (Vec<(&'static str, Json)>, String) {
+    let fields = alloc::vec![
+        ("ok", Json::Bool(true)),
+        ("package", text(&b.path)),
+        ("name", text(&b.name)),
+        ("version", text(&b.version)),
+        ("architecture", text(&b.architecture)),
+        ("sha256", text(&b.sha256)),
+        ("cached", Json::Bool(b.cached)),
+        ("public_key", text(&database::hex(&b.public_key))),
+    ];
+    let human = format!(
+        "{} {}{}\nsha256: {}\nverify with public key: {}",
+        verb,
+        b.path,
+        if b.cached { " (reused from the build cache)" } else { "" },
+        b.sha256,
+        database::hex(&b.public_key)
+    );
+    (fields, human)
+}
+/// `spam build` and `spam package` (D-133).
+fn build_command(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
+    if fs::uid() == 0 {
+        return Err(Error::Permission(format!(
+            "spam {} refuses to run as root (owners' decision, D-112): run it as an ordinary user",
+            o.command
+        )));
+    }
+    let argument = o.argument.as_deref().unwrap_or("");
+    let sign_key = o.sign_key.as_deref().unwrap_or("");
+    let output_dir = o.output.as_deref().unwrap_or(".");
+    if o.command == "package" {
+        let built = build::package_tree(argument, output_dir, sign_key, hook)?;
+        let (fields, human) = built_answer(&built, "packaged");
+        return output(o, database::object(&fields), &human);
+    }
+    let target = target(o)?;
+    let request = build::Request {
+        recipe: argument,
+        state: &target.state,
+        output: output_dir,
+        options: &o.build_options,
+        sign_key,
+        no_cache: o.no_cache,
+        seconds: o.time_limit.unwrap_or(build::DEFAULT_SECONDS),
+    };
+    let built = build::build(&request, runner, hook)?;
+    let (mut fields, mut human) = built_answer(&built, "built");
+    if o.install_after {
+        let request = Request::File(built.path.clone());
+        let (value, text) = install(o, &target, &request, Some(&built.public_key), hook)?;
+        fields.push(("install", value));
+        human = format!("{}\n{}", human, text);
+    }
+    output(o, database::object(&fields), &human)
+}
+/// Plan and commit an install; its answer as JSON and as text.
+fn install(o: &Options, target: &Target, request: &Request, key: Option<&[u8; 32]>, hook: Hook) -> Result<(Json, String)> {
+    let mut planned = Prepared::prepare(target, request, &o.candidates, key, o.optional, o.dry)?;
+    let changed = planned.changed();
+    let old = planned
+        .store
+        .as_ref()
+        .map(|s| s.db.clone())
+        .unwrap_or_else(Database::empty);
+    // A foreign ~/.local/bin entry refuses the install here, before any
+    // store object is staged.
+    let links = if !changed {
+        None
+    } else if let Some(s) = &planned.store {
+        s.link_plan(&planned.db)?
+    } else if let Some(dir) = &target.bin {
+        // No active generation yet: every name is new.
+        Some(LinkSync::plan(
+            dir,
+            &target.shown_state(),
+            store::peek_record(target, dir)?,
+            &alloc::collections::BTreeSet::new(),
+            &planned.db,
+            false,
+        )?)
+    } else {
+        None
+    };
+    let plan = full_plan(&old, &planned.db, links.as_ref());
+    show_plan(o, &plan)?;
+    if !o.dry && changed {
+        planned.commit(hook)?;
+    }
+    Ok(transaction_answer(o, &planned.db, target, changed, plan))
+}
+fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
     if o.command == "help" {
         return output(o, text(HELP), HELP);
     }
     if o.command == "version" {
         return output(o, text("spam 0.1.0"), "spam 0.1.0");
+    }
+    if o.command == "build" || o.command == "package" {
+        return build_command(o, hook, runner);
     }
     let target = target(o)?;
     if o.command == "profile" {
@@ -418,39 +595,8 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
         } else {
             Request::Package(Spec::parse(argument)?)
         };
-        let mut planned =
-            Prepared::prepare(&target, &request, &o.candidates, key.as_ref(), o.optional, o.dry)?;
-        let changed = planned.changed();
-        let old = planned
-            .store
-            .as_ref()
-            .map(|s| s.db.clone())
-            .unwrap_or_else(Database::empty);
-        // A foreign ~/.local/bin entry refuses the install here, before any
-        // store object is staged.
-        let links = if !changed {
-            None
-        } else if let Some(s) = &planned.store {
-            s.link_plan(&planned.db)?
-        } else if let Some(dir) = &target.bin {
-            // No active generation yet: every name is new.
-            Some(LinkSync::plan(
-                dir,
-                &target.shown_state(),
-                store::peek_record(&target, dir)?,
-                &alloc::collections::BTreeSet::new(),
-                &planned.db,
-                false,
-            )?)
-        } else {
-            None
-        };
-        let plan = full_plan(&old, &planned.db, links.as_ref());
-        show_plan(o, &plan)?;
-        if !o.dry && changed {
-            planned.commit(hook)?;
-        }
-        return transaction_output(o, &planned.db, &target, changed, plan);
+        let (value, human) = install(o, &target, &request, key.as_ref(), hook)?;
+        return output(o, value, &human);
     }
     let named = !matches!(o.command.as_str(), "list" | "check" | "autoremove" | "owns");
     let spec = if named {
@@ -610,9 +756,14 @@ fn code(e: &Error) -> &'static str {
         Error::OldLayout(_) => "unsupported-layout",
         Error::LinksIncomplete(_) => "links-incomplete",
         Error::Links(_) | Error::LinkDirectory(_) => "invalid",
+        Error::Build(_) => "build",
     }
 }
 pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
+    run_with(args, hook, build::sandbox_runner)
+}
+/// `run` with another way to run build scripts: test programs only (D-133).
+pub fn run_with(args: sloplibc::args::Args, hook: Hook, runner: Runner) -> i32 {
     // Before any argument or environment variable is looked at.
     if !fs::ids_match() {
         let _ = errln!(
@@ -656,12 +807,13 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
     {
         return 1;
     }
-    match execute(&options, hook) {
+    match execute(&options, hook, runner) {
         Ok(()) => 0,
         Err(e) => {
             let message=match &e {Error::CommitUncertain(n)=>format!("generation switch may already be committed (errno {}); inspect spam check before retrying",n),Error::Invalid(message)=>(*message).to_string(),
                 Error::Missing(name)=>format!("not installed or not owned: {}",name),
-                Error::Dependency(message)|Error::Ambiguous(message)|Error::Pinned(message)|Error::Permission(message)|Error::Confirm(message)|Error::Links(message)|Error::LinkDirectory(message)=>message.clone(),
+                Error::Dependency(message)|Error::Ambiguous(message)|Error::Pinned(message)|Error::Permission(message)|Error::Confirm(message)|Error::Links(message)|Error::LinkDirectory(message)|Error::Build(message)=>message.clone(),
+                Error::Exists(name) if options.command=="build"||options.command=="package"=>format!("{} appeared while the package was written; nothing was replaced",name),
                 Error::Exists(name)=>format!("profile already exists: {}",name),
                 Error::OldLayout(path)=>format!("unsupported state layout: {} is from a SPAM development build before profiles; this version neither reads nor migrates it (move the state directory away and reinstall)",path),
                 Error::LinksIncomplete(n)=>format!("the change is committed, but updating ~/.local/bin failed (errno {}); run spam check to repair the executable links",n),
