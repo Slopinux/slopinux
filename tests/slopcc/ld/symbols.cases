@@ -731,3 +731,20 @@ GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
 .symtab SYMTAB - addr 0x0 offset 0x1010 size 0x30 align 8 link 3 info 1 entsize 24
 .strtab STRTAB - addr 0x0 offset 0x1040 size 0x8 align 1
 .shstrtab STRTAB - addr 0x0 offset 0x1048 size 0x21 align 1
+
+### common-zero-size
+# A common symbol of size 0 with nothing else in .bss is still defined in .bss (it was
+# written as undefined, and the ELF audit refused the output).
+=== a.s
+	.text
+	.globl _start
+_start:
+	lea x(%rip), %rax
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+	.comm x, 0, 4
+--- slopld -o out a.o
+--- symbols
+>>>
+status 0

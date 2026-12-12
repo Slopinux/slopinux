@@ -477,3 +477,31 @@ int main(void)
 status 0
 exit 19
 stdout b'slopld test: hello\n'
+
+### symbols-in-empty-sections
+# An output section without bytes that holds a symbol gets a section header (the symbol
+# is defined in it), and its file offset stays inside the file.
+=== a.s
+	.text
+	.globl _start
+_start:
+	lea r(%rip), %rax
+	lea d(%rip), %rax
+	lea b(%rip), %rax
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+	.section .rodata
+	.globl r
+r:
+	.data
+	.globl d
+d:
+	.bss
+	.globl b
+b:
+--- slopld -o out a.o
+--- symbols
+--- run
+>>>
+status 0

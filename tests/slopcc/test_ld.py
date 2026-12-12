@@ -16,7 +16,7 @@
    adds -Map=OUTPUT.map when the case has no -Map), every relocation of every input
    section holds the psABI value computed from the output's symbols (the model of
    slopld-diff), every segment is page-aligned and none is writable and executable,
-   and a second link gives the same bytes. With `--- run` the output runs (a program
+   readelf reads the output without a warning, and a second link gives the same bytes. With `--- run` the output runs (a program
    that only computes and exits), and so does the same link made by GNU ld, with the
    same exit status and output. A failed link must leave no output and no map.
 2. Generated cases: malformed objects and archives made by tests/slopcc/elfwrite.py,
@@ -60,6 +60,10 @@ CFLAGS = ["-std=c17", "-O2", "-ffreestanding", "-fno-builtin", "-nostdinc",
 SUBST = {"$LIBC_START": os.path.join(BUILD, "obj/sloplibc/arch/x86_64/start.o"),
          "$LIBC": os.path.join(BUILD, "lib/libsloplibc.a")}
 USAGE = "usage: slopld [-static] [--wrap=SYMBOL]... [-Map=FILE] -o OUTPUT INPUT...\n"
+
+# SLOPLD_TEST_CASES="a b": run only these cases from the .cases files (and the
+# generated cases); for working on a case, never in `make check`.
+ONLY = os.environ.get("SLOPLD_TEST_CASES", "").split()
 
 checks = 0
 failures = []
@@ -338,7 +342,11 @@ def run_case(case):
         return
     # The output is the one slopld-ubsan left; it is byte-identical to slopld's.
     binary = os.path.join(d, out)
-    b = elfread.Elf(files[0], out)
+    try:
+        b = elfread.Elf(files[0], out)
+    except ValueError as e:
+        fail(name, "the output is not a readable ELF file: %s" % e)
+        return
     exit_line, problems = [], []
     if case.run:
         r = run_program(binary, d)
@@ -367,6 +375,11 @@ def run_case(case):
     a = ld_diff.audit(os.path.join(d, out + ".again"), os.path.join(d, out + ".again.map"))
     if a:
         problems.append(a)
+    # readelf reads every header and symbol without a warning.
+    r = subprocess.run(["readelf", "-lSsW", binary], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.PIPE)
+    if r.returncode != 0 or r.stderr:
+        problems.append("readelf: " + r.stderr.decode("utf-8", "replace"))
     stats = {"exact": 0, "by_content": 0, "unverifiable": 0, "bytes": 0}
     wraps = [a[7:] for a in args if a.startswith("--wrap=")]
     wraps += [args[i + 1] for i, a in enumerate(args) if a == "--wrap"]
@@ -1067,6 +1080,8 @@ def main():
     ncases = 0
     for f in names:
         for case in parse_cases(os.path.join(CASES, f)):
+            if ONLY and case.name not in ONLY:
+                continue
             run_case(case)
             ncases += 1
     print("slopld-test: %d cases from %d files (%d relocations checked against the model)"
