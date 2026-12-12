@@ -388,6 +388,17 @@ fn downloads(o: &Options) -> bool {
 fn archive_path(argument: &str) -> bool {
     argument.contains('/') || argument.ends_with(".slpkg")
 }
+/// Whether the command line `args` (with the program name) reads the
+/// configuration files and applies their limits before it runs: exactly the
+/// commands that may download ([`downloads`], D-132). A command line that does
+/// not parse is an error; publishing commands never download.
+pub fn reads_configuration(args: &[&[u8]]) -> core::result::Result<bool, String> {
+    validate_arguments(args)?;
+    if crate::publish_cli::wants(args) {
+        return Ok(false);
+    }
+    parse(args.iter().copied()).map(|o| downloads(&o))
+}
 /// Validate command syntax without reading files or changing state.
 pub fn validate_arguments(args: &[&[u8]]) -> core::result::Result<(), String> {
     if args.len() > 128 {
