@@ -20,7 +20,9 @@ Covers the review of PR #129 and the owners' answers of 2026-12-07:
   package unavailable (171.b); a local repository makes no request;
 - `repo set-mirrors`: validation, rollback state kept, error and SIGKILL at each
   checkpoint;
-- the "as built" answers, one named test each.
+- the "as built" answers, one named test each;
+- the per-attempt limits as settings (owners' answer 174.b, D-132): a value in
+  the configuration files changes what a slow server is allowed, both ways.
 """
 import hashlib
 import json
@@ -81,6 +83,7 @@ def run(k):
         set_mirrors(locals())
         forget_http(locals())
         as_built(locals())
+        configured_limits(locals())
     finally:
         for srv in servers:
             srv.stop()
@@ -938,3 +941,110 @@ def as_built(v):
     # as-built:no-further-download: stop_after_failure(); as-built:unpinned-never-
     # resumed: splice(); as-built:progress: progress().
     v["matrix"].append("as built (named): " + ", ".join(names))
+
+
+# ------------------------------------------------------------------ D-132: configured limits
+def configured_limits(v):
+    """Owners' answer 174.b (D-132): the per-attempt limits come from the
+    configuration files. Without --root (the user scope under a test HOME;
+    `--user`, also as root), with spam-fault reading SPAM_TEST_SYSTEM_CONFIG in
+    place of /etc/spam/config.toml and no SPAM_TEST_HTTP_LIMITS. Each pair shows
+    the same slow server refused under a small configured limit and accepted
+    under a larger one: the first request held back 1.5 s (idle limit) or one
+    file sent in 20 pieces over 2 s (attempt limit), for repo add, update and
+    install; the system file applies to a user-scope command, the user file wins,
+    and with --root no file is read."""
+    s, serve, tool, invoke, fault = v["s"], v["serve"], v["tool"], v["invoke"], v["fault"]
+    d = v["fresh_dir"]("configured")
+    anchor = s.publish(d, "cf", roots=[s.root()], packages=tool())["1"]
+    srv = serve(d)
+    base = v["fresh_dir"]("configured-host")
+    home = base / "home"
+    home.mkdir(parents=True, mode=0o700)
+    (base / "etc").mkdir(mode=0o755)
+    system = base / "etc/spam/config.toml"
+    environment = dict(v["env"], HOME=str(home), SPAM_TEST_SYSTEM_CONFIG=str(system))
+    environment.pop("SPAM_TEST_HTTP_LIMITS", None)
+    user_file = home / ".config/spam/config.toml"
+    took = {}
+
+    def run(*args, status=0, root=None):
+        where = ["--root", str(root)] if root else ["--user"]
+        r = invoke([*args, *where, "--json"], executable=fault, environment=environment, status=status, add_root=False)
+        return json.loads(r.stdout) if status == 0 else v["fault_error"](r)
+
+    def write(path, text):
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path.write_text(text)
+        path.chmod(0o600)
+
+    def add(label, status, root=None, keep=False):
+        srv.clear()
+        srv.rule("/", *slow, times=1)
+        started = time.monotonic()
+        result = run("repo", "add", "cf", srv.url, "--root-sha256", anchor, status=status, root=root)
+        took[label] = time.monotonic() - started
+        if status == 0 and not root and not keep:
+            run("repo", "remove", "--forget", "cf")
+        return result
+
+    # The idle limit: the first request waits 1.5 s before its answer.
+    slow = ("delay", 1.5)
+    add("defaults", 0)
+    assert took["defaults"] >= 1.5, took
+    system.parent.mkdir(mode=0o755)
+    system.write_text("[download]\nidle_timeout_ms = 500\n")
+    system.chmod(0o644)
+    error = add("system idle 500 ms", 1)
+    assert "no data received in time" in error["message"] and took["system idle 500 ms"] < 1.45, (error, took)
+    shown = run("config")
+    assert [r["source"] for r in shown["settings"]] == ["default", "system", "default"], shown
+    run("config", "set", "download.idle_timeout_ms", "3000")
+    assert run("config")["settings"][1] == {"key": "download.idle_timeout_ms", "value": 3000, "source": "user", "default": 30000}
+    add("user idle 3000 ms over system 500 ms", 0)
+    # With --root no configuration file is read: the default 30 s applies.
+    write(user_file, "[download]\nidle_timeout_ms = 500\n")
+    add("--root, files say 500 ms", 0, root=base / "state-root")
+    error = add("user idle 500 ms", 1)
+    assert "no data received in time" in error["message"], error
+    # The attempt limit: one file in 20 pieces over 2 s (a byte every 0.1 s).
+    slow = ("dripall", 2.0)
+    write(user_file, "[download]\nattempt_timeout_ms = 800\n")
+    error = add("attempt 800 ms", 1)
+    # With one server the per-file limit derived from these values (D-118) is the
+    # attempt limit itself; whichever ends the file first, it ends at 0.8 s.
+    assert ("download took too long" in error["message"] or "overall limit" in error["message"]) \
+        and took["attempt 800 ms"] < 1.5, (error, took)
+    run("config", "set", "download.attempt_timeout_ms", "6000")
+    add("attempt 6000 ms", 0, keep=True)
+    assert took["attempt 6000 ms"] >= 2.0, took
+    # update and install read the files too.
+    s.publish(d, "cf", packages=tool("1.1.0"), version=2)
+    write(user_file, "[download]\nidle_timeout_ms = 500\n")
+    srv.clear()
+    srv.rule("/repository.json", "delay", 1.5, times=1)
+    run("update", status=1)
+    assert run("repo", "list")[0]["last_update"] == "transport:timestamp:net-timeout", run("repo", "list")
+    run("config", "set", "download.idle_timeout_ms", "3000")
+    srv.clear()
+    srv.rule("/repository.json", "delay", 1.5, times=1)
+    assert run("update")[0]["last_update"] == "ok"
+    write(user_file, "[download]\nidle_timeout_ms = 500\n")
+    srv.clear()
+    srv.rule("/p/", "delay", 1.5, times=1)
+    error = run("install", "tool", status=1)
+    assert error["code"] == "fetch" and "no data received in time" in error["message"], error
+    run("config", "set", "download.idle_timeout_ms", "3000")
+    srv.clear()
+    srv.rule("/p/", "delay", 1.5, times=1)
+    installed = run("install", "tool")
+    assert installed["changed"], installed
+    # A broken file refuses the downloading commands before any request.
+    write(user_file, "[download]\nidle_timeout_ms = 0\n")
+    srv.clear()
+    for args in (["update"], ["install", "tool@1.0.0"], ["repo", "add", "late", srv.url, "--root-sha256", anchor]):
+        error = run(*args, status=1)
+        assert error["code"] == "invalid" and f"{user_file}:2:" in error["message"], (args, error)
+    assert srv.requests() == [], srv.requests()
+    v["matrix"].append("configured per-attempt limits (D-132), both ways: " + ", ".join(f"{k} {t:.1f} s" for k, t in took.items())
+                       + "; update and install too; a broken file refuses before any request")

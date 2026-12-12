@@ -73,6 +73,8 @@ mod env_cases;
 mod completion_cases;
 #[path = "cache-clean-cases.rs"]
 mod cache_clean_cases;
+#[path = "config-cases.rs"]
+mod config_cases;
 
 struct Checks {
     run: u32,
@@ -111,6 +113,7 @@ fn spam_unit(_args: sloplibc::args::Args) -> i32 {
     env_cases::run(&mut c);
     completion_cases::run(&mut c);
     cache_clean_cases::run(&mut c);
+    config_cases::run(&mut c);
     json_cases(&mut c);
     toml_cases(&mut c);
     version_cases(&mut c);

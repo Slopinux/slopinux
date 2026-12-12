@@ -789,6 +789,12 @@ spam-https-repo-run: $(BUILD)/.audit-spam $(BUILD)/.audit-spam-fault $(BUILD)/.a
 spam-http-repo-run: $(BUILD)/.audit-spam $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(SLOPHELLO_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/spam-http-repo-test.py
 
+# Stage 8 #12 part 4 (D-132): the configuration files and spam config
+# (scripts/tests/spam-config-test.py; never reads or writes /etc/spam).
+.PHONY: spam-config-run
+spam-config-run: $(BUILD)/.audit-spam $(BUILD)/.audit-spam-fault
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/spam-config-test.py
+
 .PHONY: spam-core-run
 spam-core-run: $(BUILD)/.audit-spam $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(SLOPHELLO_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/spam-core-test.py
@@ -2853,7 +2859,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo spam-publish-initramfs run-test-spam-publish \
-       spam-http-initramfs spam-https-initramfs spam-http-run spam-http-repo-run spam-https-run spam-https-repo-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test decisions-check decisions-check-test
+       spam-http-initramfs spam-https-initramfs spam-http-run spam-http-repo-run spam-https-run spam-https-repo-run spam-config-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test decisions-check decisions-check-test
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check

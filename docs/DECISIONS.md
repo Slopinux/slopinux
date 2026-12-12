@@ -139,6 +139,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-128 | slopgfx G3: an original 5x7 bitmap font and text rendering | [slopgfx](slopgfx/DECISIONS.md) |
 | D-130 | Removing a package from a repository: `spam repo unpublish` and `spam repo clean` | [spam](spam/DECISIONS.md) |
 | D-131 | SPAM history, rollback and clean of package states (Stage 8 #12 part 1) | [spam](spam/DECISIONS.md) |
+| D-132 | Configuration files and `spam config`: the per-attempt download limits as settings | [spam](spam/DECISIONS.md) |
 | D-134 | `spam outdated`, `spam upgrade [NAME]` and recommendations of optional dependencies | [spam](spam/DECISIONS.md) |
 | D-135 | `spam lock`, `spam unlock`, `spam export FILE` and `spam import FILE` | [spam](spam/DECISIONS.md) |
 | D-136 | `spam doctor` and `spam env shell` | [spam](spam/DECISIONS.md) |

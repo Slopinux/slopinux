@@ -72,3 +72,4 @@ pub mod repo_http;
 pub mod repo_transport;
 pub mod progress;
 pub mod completion;
+pub mod config;

@@ -91,6 +91,33 @@ Branch `stage8-12b-upgrade`, stacked on `stage8-10b-http-repos` (PR #129).
   behaviour an answer changes, with its tests (`tests/spam/upgrade-cases.rs`,
   `scripts/tests/spam-upgrade-test.py`).
 
+## #12 part 4 on top of #10 part 2: configuration files (D-132)
+
+Updated 2026-12-12 on `stage8-12d-config`, stacked on `stage8-10b-http-repos`
+(PR #129). Nothing on the HTTPS chain needs to change for it; what a branch built
+on #129 (such as #130, `stage8-13f-https-repos`) meets when it merges:
+
+- New module `spam/src/config.rs`: reads `/etc/spam/config.toml` and
+  `~/.config/spam/config.toml` (`[download]` `connect_timeout_ms`,
+  `idle_timeout_ms`, `attempt_timeout_ms`), `spam config` and `spam config set`.
+  `config::apply(kind, rooted, home)` runs in `cli::execute` before every command
+  `cli::downloads()` names (`repo add`, `repo update`, `update`, `install NAME`)
+  and calls `repo_http::set_limits` with the configured keys only; `--root` reads
+  no file. A new downloading command (or an HTTPS one that is not in
+  `downloads()`) must be added there, or it keeps the defaults. Also add its
+  command line to the list in `config-cases.rs` (`commands`, over
+  `cli::reads_configuration`): that check catches a listed command whose
+  classification changes, not a new command nobody listed.
+- `toml.rs` gained `parse_located` (the line of every statement) and
+  `Display for ErrorKind`; `toml::parse` and its error text are unchanged.
+- Tests: `tests/spam/config-cases.rs` (unit), `config-fuzz.rs` (two families),
+  `scripts/tests/spam-config-test.py` (`make spam-config-run`, in `make check`),
+  `configured_limits()` in `spam-http-repo-servers.py`. `spam-fault` reads
+  `SPAM_TEST_SYSTEM_CONFIG` (a stand-in for the system file; host suites must
+  never use the real `/etc/spam`).
+- Open: D-132's twenty agent's choices, first the per-file limit that the
+  settings now change although 169.a gives it no option.
+
 ## Earlier: the HTTPS integration on top of #10 part 2 (done in #13 part 6, D-120)
 
 Updated 2026-12-07 on `stage8-10b-http-repos` (Stage 8 #10 part 2, D-118: HTTP
@@ -185,9 +212,10 @@ last refreshed for #8 on `stage8-8-profiles`.
   of the running jobs before each job starts and before each ready socket is
   read, so every lookup ends there (as unanswered). `Resolver::new` is unchanged
   (no cap). A TLS step that could block the loop would need the same treatment.
-  (5) **174.b:** the per-attempt limits are to become user settings, but the
-  mechanism is undecided; nothing changed (constants `http::DEFAULT_*_MS`, read
-  through `repo_http::limits()`).
+  (5) **174.b:** the per-attempt limits are to become user settings; on
+  `stage8-10b-http-repos` nothing changed (constants `http::DEFAULT_*_MS`, read through
+  `repo_http::limits()`). `stage8-12d-config` (D-132, section above) makes them
+  settings of the configuration files.
 - **What my code assumes about the byte stream.** Nothing beyond ordered bytes with
   a clean end-of-stream (close-delimited bodies are accepted) and errors as errno:
   `repo_http` sees only `download::run` outcomes (`Success`/`Failure` with
