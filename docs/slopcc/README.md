@@ -887,8 +887,8 @@ point) and **14f** (variadic functions, structures by value, `__int128`, the bui
 - **For the assembler agent (14g).** §10 "What slopcc emits" is the exact contract,
   kept up to date by every code generation change; the run-test corpus, the IR cases,
   `slopcc-codegen-sources` (83 real sources compiled, 110,094 lines of assembly) and
-  `slopcc-codegen-fuzz` (100 translation units of about 6,800 lines of assembly per
-  100 programs) are ready-made inputs to compare `slopas` with GNU `as` on. Relocations
+  `slopcc-codegen-fuzz` (100 translation units of 100 programs, each about 32,000 lines
+  of C and 670,000 lines of assembly) are ready-made inputs to compare `slopas` with GNU `as` on. Relocations
   GNU `as` makes from slopcc's text: `R_X86_64_PC32` for `%rip` operands (addend
   `N - 4`, against the section symbol for `.L` names and local symbols, else the symbol),
   `R_X86_64_PLT32` for `call` of a global function, none for a call or jump resolved
