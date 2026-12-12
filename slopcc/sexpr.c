@@ -563,11 +563,13 @@ struct node *expr(struct sema *s, struct node *n)
             return efail(s, n);
         n->ety = vtype(s, n->b);
         /* with constant operands the value is known, but a comma may only be in a
-         * part of a constant expression that is not evaluated (6.6p3): CE_COMMA */
-        if (n->a->cst != CK_NONE && n->b->cst == CK_INT && is_integer(n->ety)) {
-            n->cst = CK_INT;
+         * part of a constant expression that is not evaluated (6.6p3): CE_COMMA, in
+         * the constant class of the right operand */
+        if (n->a->cst != CK_NONE && n->b->cst != CK_NONE && is_arith(n->ety)) {
+            n->cst = n->b->cst;
             n->cerr = CE_COMMA;
-            set_value(n, node_value(n->b));
+            if (n->cst == CK_INT)
+                set_value(n, node_value(n->b));
         }
         return n;
     case N_BUILTIN:
