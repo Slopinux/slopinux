@@ -26,6 +26,24 @@ alias, versions, resolver and profiles sub-suites fail the same way in this
 driver on `origin/main`), the foreign-owner cases (they need root), `make
 check`, `make run-tests` and `run-test-spam-core` (QEMU, with the new
 system-scope checks). CI runs them on the PR.
+**Independent review fix round (2026-12-12):** the review found no P1 or P2 and
+seven P3 points, all handled (D-131 "Independent review"). A damaged history
+(symbolic-linked record or generation, a listed state whose database is missing,
+invalid or another state's) now refuses `history`, `rollback` and `clean` alike
+with `invalid` and the path (choices 16 and 18); "removed" is said only when the
+previous generation directory is gone ("no longer exists", no longer "removed by
+spam clean"); a generation renamed away during a lock-free read counts as removed
+(code reading only, the race is not tested); `clean` names the 32,768-entry bound
+of `generations/` when it refuses; a new checkpoint `generation-emptying` inside
+each removal makes the rename-before-removal tested (the review's surviving
+mutant M8 is now killed); the QEMU system test checks that `clean` removed system
+generations. Local results: `spam-unit` PASS 3,689 checks; the history suite PASS
+560 commands (rollback 12 and clean 11 checkpoints, error and SIGKILL at each;
+one entry above the bound); `make run-test-spam-core` (QEMU, TCG, in the
+container) PASS 214 checks; Clippy PASS; three mutants killed (M8, listed
+databases unchecked, a link to a listed generation reported as `io`). Known limit:
+`history`, `clean` and now `rollback` take time growing with the square of the
+number of states, caused by sloplibc's allocator on `main` (D-131 "Limits").
 
 **`/run` mode (STATUS audit, 2026-12-10).** slopinit mounted `/run` as tmpfs without
 `mode=`, so it was the tmpfs default 1777 (world-writable); it now passes `mode=0755`.

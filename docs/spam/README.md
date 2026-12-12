@@ -662,8 +662,9 @@ spam history --profile work        # every command works per profile and scope
 replaced in `generations/g-HEX/previous.json`
 (`{"format":1,"previous":"g-HEX"}`, `null` for a profile's first state), written
 with `database.json` before the pointer rename. The history of a profile is the
-chain of these records from `current`, so it lists only states that were really
-active; a generation an interrupted operation abandoned is never a state. A
+chain of these records from `current`, so (as long as nobody edits a record) it
+lists only states that were really active; a generation an interrupted operation
+abandoned is never a state. A
 generation made by an earlier SPAM build has no record: the list ends there
 (`earlier: "unrecorded"`). A state is named by its generation ID, the same text
 every mutation returns as `generation`.
@@ -671,11 +672,19 @@ every mutation returns as `generation`.
 **`history` / `transaction list`** (read-only; an ordinary user may read the
 system scope's history). JSON: an array, newest first, of `generation`, `current`,
 `packages` (installed versions), `previous` (ID or null), `earlier` (`listed`,
-`none` for the first state, `removed` by `clean`, `unrecorded`) and `changes`:
+`none` for the first state, `removed` when the previous generation directory no
+longer exists, as after `clean`, `unrecorded`) and `changes`:
 the plan entries (`install`, `replace`, `remove`, `default`, `pin`, `unpin`)
 between that state and the one before it, or null when that one is not
 available. Human output: one line per state, e.g.
 `g-… (current) 3 package(s): remove beta@1.0.0`.
+
+**A damaged history** refuses `history`, `transaction list`, `rollback` and
+`clean` alike with `invalid` and a message naming the path (D-131 choices 16 and
+18): a looping, malformed or symbolic-linked `previous.json`, a listed generation
+that is a link or not a directory, or a listed state whose `database.json` is
+missing, unreadable, invalid or names another generation. Nothing is hidden,
+rolled back to across the damage, or removed.
 
 **`rollback [ID]`** publishes a new generation whose database (records, reasons,
 protection, optional selections, default versions and pins) equals the target
@@ -705,9 +714,15 @@ refuses the whole clean (`modified`) with nothing removed. Links are removed wit
 `unlinkat`, never followed. Each state is renamed to `.clean-g-HEX` first (it
 leaves the history with that one rename) and then removed; an interrupted removal
 is finished by the next `clean`. Checkpoints: `locked`, `checked`, then
-`generation-retired` and `generation-removed` per state; a rollback has the
+`generation-retired`, `generation-emptying` (after the first entry inside it is
+removed) and `generation-removed` per state; a rollback has the
 publish checkpoints of every other generation switch (12 for a profile with two
 exact aliases, more with `~/.local/bin`).
+
+**Limits:** `clean` reads at most 32,768 entries of `generations/`; above that it
+refuses (`invalid`, nothing removed) and says so, while `history` and `check`
+still work. `history` and `clean` take time that grows with the square of the
+number of states, from sloplibc's allocator on `main` (measurements in D-131).
 
 **Unfinished:** `spam cache clean` (answer 5) is not built: `main` has no download
 or build cache to clean yet (they come with the repository and build items).

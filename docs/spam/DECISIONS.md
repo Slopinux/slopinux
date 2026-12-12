@@ -986,14 +986,21 @@ decision file; the rules and the index of all decisions are in
   interrupted operation abandoned from one that was active, and a copy, restore or
   clock change reorders it); (c) a profile-level history log updated after the
   commit (a new mutable file with its own interrupted-write recovery). (a) is the
-  only one that lists only states that were really active and adds nothing that
-  can be half-written. It changes nothing for existing commands (no command reads
+  only one that lists only states that were really active (as long as nobody
+  edits a `previous.json`: the record is trusted like `database.json`, owner-only
+  writable, so a hand-edited record can pull an abandoned generation into the
+  history, and `clean` then removes it like any listed state) and adds nothing
+  that can be half-written. It changes nothing for existing commands (no command reads
   generation directories except `database.json`, `tree/` and `aliases/`) and
   nothing in existing state directories: the database format stays 3, and a
   generation made before this change simply has no record (see "unrecorded").
   The file has the scope's file mode (0600 user, 0644 system), is at most 256
-  bytes, read no-follow as a single-link regular file, parsed strictly (exactly
-  the two keys, format 1, a well-formed ID or null) and fuzzed.
+  bytes, read no-follow as a single-link regular file, and fuzzed. Its content is
+  checked strictly, not its bytes: exactly the two keys, format the integer 1, a
+  well-formed ID or null; any JSON spelling of that object is accepted
+  (whitespace, key order, a trailing newline or CRLF, `\u` escapes in keys and in
+  the ID), while a BOM, a duplicate key, trailing bytes such as a NUL, and `1e0`,
+  `1.0e0` or `-0` as the format are refused.
 - **`spam history` / `spam transaction list` (answer 3; agent's choices):** one list,
   newest first, the current state on top. A state is identified by its generation
   ID, the same `g-` + 32 hex text every mutation already returns as `generation`;
@@ -1003,14 +1010,27 @@ decision file; the rules and the index of all decisions are in
   `query::changes` between the state and the one before it (`install`, `replace`,
   `remove`, `default`, `pin`, `unpin`), computed from the two databases, or `null`
   when the one before is not available. `earlier` is `listed` (the next row),
-  `none` (the profile's first state), `removed` (deleted by `clean`) or
-  `unrecorded` (the generation was made by a SPAM build before this record
-  existed; the list ends there, and earlier generations of that build are not
-  states of the history). Human output: one line per state with its changes. A
-  loop or a malformed record refuses the command with `invalid`. Read-only:
-  an ordinary user may read the system scope's history without the lock (D-093
-  answer I); a state that root's `clean` removes during that read ends the list
-  as `removed`.
+  `none` (the profile's first state), `removed` (the recorded previous
+  generation directory no longer exists: `clean` removes earlier states, and
+  nothing else in SPAM does; the human line says "the earlier state ID no longer
+  exists", not who removed it) or `unrecorded` (the generation was made by a SPAM
+  build before this record existed; the list ends there, and earlier generations
+  of that build are not states of the history). Human output: one line per state
+  with its changes. Every listed state is checked on the way, by the same walk for
+  `history`, `rollback` and `clean`: its directory (not a link), its record, and
+  its database (present, valid, naming its generation). A loop, a malformed or
+  symbolic-linked record, a listed generation that is a link or not a directory,
+  or a damaged listed state refuses the command with `invalid` and a message
+  that names the path (choices 16 and 18). Read-only: an ordinary user may read
+  the system scope's history without the lock (D-093 answer I). What happens
+  when root's `clean` removes a state during that read, from the code (not
+  tested: it needs root's `clean` and an ordinary user's read to meet at one
+  moment, and a read-only command has no checkpoint to hold it at): `clean`
+  renames a generation to `.clean-g-HEX` before it changes anything inside it, so
+  when the reader finds a listed generation's directory missing, cannot open it,
+  or finds a file in it missing or unreadable (EACCES after `clean` made it 0700)
+  while the generation's name no longer exists, the list ends there as
+  `removed`. A failure while the name still exists is reported as it is.
 - **`spam rollback [ID]` (answers 1 and 2; agent's choices):** a mutation like every
   other: the scope lock, the audit of the current state first (`modified` when
   dirty), the plan printed before anything is staged, `--dry-run`, and one
@@ -1049,8 +1069,8 @@ decision file; the rules and the index of all decisions are in
   removal order (oldest first) and `{"action":"finish-removal","generation"}`.
 - **Deletion is confined to SPAM's own generation directories:** before anything
   is removed, every entry of `generations/` must be a generation ID or a retired
-  `.clean-g-HEX` directory (anything else refuses with `modified`), every state to
-  be removed must have a valid database naming itself, and every directory to be
+  `.clean-g-HEX` directory (anything else refuses with `modified`), every listed
+  state must be sound (the walk above), and every directory to be
   removed is inspected completely: at its top only the regular single-link files
   `database.json` and `previous.json` and the directories `tree` and `aliases`;
   below those only directories and symbolic links; every entry owned by the
@@ -1068,16 +1088,119 @@ decision file; the rules and the index of all decisions are in
   interruption the history is the current state, the kept states and an unbroken
   newer part of the states being removed. The next `clean` finishes a retired
   directory (`finish-removal`, inspected the same way, possibly partial).
-  Checkpoints: `locked`, `checked`, then `generation-retired` and
-  `generation-removed` per state. The current generation, `current` and the store
-  are never touched, so the previous profile stays usable and the database
-  consistent at every step.
+  Checkpoints: `locked`, `checked`, then per state `generation-retired`,
+  `generation-emptying` (after the first entry inside it is removed; added after
+  the independent review, so an interruption inside one removal is tested) and
+  `generation-removed`. The current generation, `current` and the store are never
+  touched, so the previous profile stays usable and the database consistent at
+  every step. Without the rename (the review's mutant M8, which the fault matrix
+  now kills at `generation-emptying`), an interruption would leave a listed
+  generation with part of its entries: `clean` would then refuse it as incomplete
+  (`modified`) every time, and with its database already gone `history` and
+  `rollback` would refuse the damaged listed state (`invalid`), so the profile
+  could not be cleaned until the directory was repaired by hand.
 - **`spam cache clean` (answer 5):** not built. `main` has no download cache and no
   build cache (`download.rs` writes only to a caller's sink file, and no command
   calls it; the repository and build PRs are unmerged), so the command would have
   nothing to remove (AGENTS.md §5). It is unfinished. The open repository PR
   stack (#124 and the PRs based on it, D-114) adds `STATE/cache/<SHA-256>.slpkg`
   and names `spam cache clean` as #12's; the command belongs after that merges.
+- **Limits:**
+  - `clean` lists `generations/` with the shared directory reader, which reads at
+    most 32,768 entries (`Fd::children`, unchanged). Above that, earlier states and
+    abandoned generations included, `clean` and `clean --dry-run` refuse with
+    `invalid` and a message that names the limit, says nothing was removed, and
+    says that a generation `spam history` does not list and that is not the current
+    one is not used by SPAM and can be moved out of the directory by hand (choice
+    21); `history` and `check` still work.
+  - Time grows with the square of the number of states for `history` and `clean`
+    (and, since every listed state is now checked, presumably for `rollback` too;
+    not measured): measured by
+    the independent review under x86_64 emulation on an arm64 Mac, with
+    one-record databases, `history` 0.09 s for 251 states, 1.73 s for 1,001 and
+    31.75 s for 4,001; `clean --yes` 0.34 s, 3.54 s and 61.53 s; with 200-record
+    databases, 101 states took 287 s for `history`. The cause is on `main`:
+    sloplibc's `free()` walks the whole heap (`coalesce()` in
+    `sloplibc/src/stdlib.c`) and `malloc` is first-fit over the same list, so every
+    free costs time in proportion to the live allocations. The owners are asked
+    about the allocator separately.
+- **Agent's choices, awaiting the owners** (the PR's numbered list; 18–21 added
+  after the independent review of 2026-12-12):
+  1. Where the order comes from: a per-generation `previous.json` (chosen); file
+     times; a profile-level log.
+  2. What names a state: the generation ID (chosen); a sequence number; a date; the
+     ID or a unique prefix.
+  3. List order: newest first (chosen); oldest first.
+  4. Row contents: ID, current, package count, previous, `earlier`, changes
+     (chosen); also a date or the command (both need a new record).
+  5. What rollback restores: the database exactly, pins included (chosen); refuse
+     with `pinned`; keep the current reasons.
+  6. One step: the state before the current one, so two rollbacks toggle (chosen);
+     repeated rollbacks walk further back (needs a new record).
+  7. Rollback to the current state: no change (chosen); always a new state.
+  8. The target's store object missing or modified: refuse (chosen); reinstall it.
+  9. Rollback from the first state to "nothing installed": refused (chosen);
+     allowed.
+  10. Rollback confirmation: none (chosen); `--yes`.
+  11. "Last 3 states": the current state and 3 earlier (chosen); 3 including the
+      current one.
+  12. What `clean` removes: listed states older than the kept ones only (chosen);
+      also unlisted generations, unused store objects, retired or staged profiles.
+  13. Clean confirmation: `--yes` whenever something would be removed, also with
+      `--dry-run` (chosen); none; `--dry-run` without `--yes`.
+  14. Clean meets a damaged or unexpected entry: refuse the whole clean (chosen);
+      skip it and remove the rest.
+  15. Number kept: no option (chosen); `--keep N`.
+  16. A damaged history record (malformed, looping, or a symbolic link): `history`,
+      `rollback` and `clean` fail with `invalid`, the path named (chosen; until the
+      review a symbolic link gave `io` with an errno); show the states up to the
+      damage.
+  17. Generations from before this change: not states, the history ends at them
+      (chosen); order them by file times.
+  18. A damaged listed state (its directory a link or not a directory, its
+      database missing, unreadable, invalid or naming another generation): the
+      same as 16, so `history`, `transaction list`, `rollback` (with or without ID,
+      to states on either side of the damage, also `--dry-run`) and `clean` (also
+      `--dry-run`) fail with `invalid`: nothing is hidden, nothing is rolled back to
+      across it, nothing is removed (chosen). Alternative: show the states up to
+      the damage and let `rollback` and `clean` work around it. Before the review,
+      `history` stopped at a missing database and called the rest "removed by spam
+      clean" while `rollback` and `clean` still used the states past it.
+  19. `clean` on a profile with no state: succeeds with nothing to do and
+      `"generation": ""` (chosen), while `rollback` there is `not-found`.
+      Alternative: `not-found` for `clean` as well.
+  20. `history` reads every listed state's database, with no limit (chosen; the
+      changes column needs two databases per row, and every state is checked).
+      Alternatives: a `--limit N` option or a default of the last K states
+      (question 2 below).
+  21. The message above 32,768 entries says that unlisted generations can be
+      moved away by hand (chosen); alternatives: name only the limit, or let
+      `clean` read such a directory (a change of the shared reader, or a reader
+      that does not keep every name).
+- **Open questions for the owners** (from the independent review; nothing is
+  built for them):
+  1. Is "`clean` keeps the last 3 states" meant to run automatically after each
+     change, or only as the default of a manual command (built: manual only)?
+  2. Should `history` have a bound (`--limit N`, or the last K by default)?
+  3. Should a rollback that removes or unprotects a protected package need
+     confirmation?
+  4. Once this meets the repository stack: may `rollback` restore a version that
+     later repository metadata removed or revoked, or that was signed by a key
+     since rotated out (today only the key recorded in the old database is
+     checked)?
+  5. What should a damaged listed state do (choice 18)?
+  6. Should abandoned generations be counted, capped or removed, given the 32,768
+     bound of `generations/` (choice 21)?
+- **Independent review (2026-12-12, read-only, another agent):** no P1 or P2; seven
+  P3 points, all handled: symbolic links in the history are now `invalid` with the
+  path (P3-1); a damaged listed state follows one rule on all four paths (P3-2,
+  choice 18); the lock-free reader text says what the code does, and a generation
+  renamed away during such a read counts as removed (P3-3); the time cost is
+  recorded under "Limits" (P3-4, cause on `main`); the 32,768 bound is documented
+  and named in the error (P3-5); `generation-emptying` makes the rename before
+  removal testable, and the QEMU system test checks that `clean` removed
+  something (P3-6); the "really active" and "parsed strictly" statements are
+  corrected (P3-7).
 - **Testing:** unit cases for the record (both encodings byte for byte, the round
   trip, 22 malformed records, the bound) and the keep rule; a new fuzz family
   "history records" (12,000 generated inputs: no panic, an accepted record names a
@@ -1090,4 +1213,14 @@ decision file; the rules and the index of all decisions are in
   touching their targets) and fault matrices injecting an error and a SIGKILL at
   every checkpoint of `rollback` and `clean`. The QEMU self-test adds the system
   scope: an ordinary user reads the history and cannot roll back or clean; root
-  rolls back, undoes it and cleans.
+  rolls back, undoes it and cleans, and the number of system generations drops.
+  After the independent review: the symbolic-link cases check `invalid` and the
+  path; a listed generation replaced by a link; a damaged listed state (database
+  missing, garbage, another state's) against `history`, `transaction list`,
+  `rollback` (default, older, newer), `clean` and `clean --dry-run`; the "no
+  longer exists" wording in human output and in the rollback refusal; the clean
+  matrix gains `generation-emptying` (11 checkpoints) and checks after each fault
+  that every listed state is complete; one entry above the 32,768 bound. Mutants
+  killed: the review's M8 (removal without the rename, at `generation-emptying`),
+  listed databases left unchecked, and a link to a listed generation reported as
+  `io`.

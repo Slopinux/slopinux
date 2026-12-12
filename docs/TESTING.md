@@ -1108,6 +1108,20 @@ never end up in a runtime image, and the ELF audit enforces that.
   with an error and a SIGKILL at each of rollback's 12 and clean's 8 checkpoints
   (after every cut `check` passes, the history is a chain of the kept states plus
   an unbroken newer part of the removed ones, and a retry reaches the new state).
+  After the independent review (2026-12-12): the symbolic-link cases check
+  `invalid` and the path; a listed generation replaced by a link to an identical
+  copy; a damaged listed state (database missing, garbage, or another state's)
+  refused by `history`, `transaction list`, `rollback` (default, older, newer,
+  `--dry-run`), `clean` and `clean --dry-run` with nothing changed; "no longer
+  exists" in the human history and in the rollback refusal when the previous
+  generation directory is gone; clean's matrix has 11 checkpoints with
+  `generation-emptying` inside each removal and checks after every cut that every
+  listed state is complete; `oversized()` puts one entry above the 32,768 bound in
+  `generations/` (`clean` and its dry run refused with the limit named, `history`
+  and `check` still work). `run-test-spam-core` checks that root's `clean` reduced
+  the system scope's generations. Mutants killed: removal without the rename (the
+  review's M8), listed databases left unchecked, a link to a listed generation
+  reported as `io`.
   `run-test-spam-core` adds the system scope: uid 1000 reads the history and is
   refused `rollback` and `clean`; root rolls back, undoes it and cleans.
   Local results (2026-12-12, emulated x86_64): `spam-unit` 3,689 checks, `spam-fuzz`
