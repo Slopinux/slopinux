@@ -1,0 +1,159 @@
+int: 361 pairs
+  + 0x2ee1dc665f1ea077 ub 60
+  - 0x2f4255eb41b4af91 ub 60
+  * 0x6717b5e4bb045af1 ub 115
+  / 0xdb1fcfa008539547 ub 20
+  % 0xa12f9dec9bd9dd6a ub 20
+  & 0x39910b3977536c9c ub 0
+  | 0xdc369a3fc6e1abf8 ub 0
+  ^ 0xcd479227f1af5a01 ub 0
+  << 0x5d9975f2b1d2f54e ub 309
+  >> 0x5ca18261400f53e3 ub 266
+  cmp 0x1c488e6b26795f5b ub 0
+  neg 0xbec7e80860931a34 ub 19
+  ~ 0x1b1246e4afe6926c ub 0
+long: 676 pairs
+  + 0xde71b608533d4648 ub 88
+  - 0x5da5ac027b191959 ub 88
+  * 0x7957d7a233a8fafa ub 219
+  / 0xacc94798fb9d120 ub 27
+  % 0x119ca31030f8e95 ub 27
+  & 0xf3c2d6e90935f785 ub 0
+  | 0xb50ee636f2032ff5 ub 0
+  ^ 0xadb54b9dd8616a11 ub 0
+  << 0xb6f3ac24c3337549 ub 605
+  >> 0xb5a7121d4e6bf97c ub 546
+  cmp 0x41f143b4191c9dda ub 0
+  neg 0xd70ed5434df634d ub 26
+  ~ 0xb8ff5110bd985411 ub 0
+long long: 676 pairs
+  + 0xde71b608533d4648 ub 88
+  - 0x5da5ac027b191959 ub 88
+  * 0x7957d7a233a8fafa ub 219
+  / 0xacc94798fb9d120 ub 27
+  % 0x119ca31030f8e95 ub 27
+  & 0xf3c2d6e90935f785 ub 0
+  | 0xb50ee636f2032ff5 ub 0
+  ^ 0xadb54b9dd8616a11 ub 0
+  << 0xb6f3ac24c3337549 ub 605
+  >> 0xb5a7121d4e6bf97c ub 546
+  cmp 0x41f143b4191c9dda ub 0
+  neg 0xd70ed5434df634d ub 26
+  ~ 0xb8ff5110bd985411 ub 0
+unsigned: 676 pairs
+  + 0x1de4e38f914fc1bd ub 0
+  - 0x7d8ab90085b94009 ub 0
+  * 0x12cc4c0cfa62111e ub 0
+  / 0x51ff9f75aef7ff3a ub 52
+  % 0x13e092f440fc3da6 ub 52
+  & 0x1ecdd56fbce08af9 ub 0
+  | 0x7eb2705ccf258469 ub 0
+  ^ 0x1287d5f603cf23b1 ub 0
+  << 0x6c5a9491a1cfb5d ub 494
+  >> 0x5e8995c96251554f ub 494
+  cmp 0x7c29bdd4fd08b2e2 ub 0
+  neg 0xfc925dee12730305 ub 0
+  ~ 0x414e9029c297ad69 ub 0
+unsigned long: 676 pairs
+  + 0xb6637fcec157b350 ub 0
+  - 0xa988db8f178ba611 ub 0
+  * 0x8fe66c620929065a ub 0
+  / 0x2b9d7c180d540701 ub 26
+  % 0xbc66bcfacfa21e58 ub 26
+  & 0xf3c2d6e90935f785 ub 0
+  | 0xb50ee636f2032ff5 ub 0
+  ^ 0xadb54b9dd8616a11 ub 0
+  << 0xadc2541517d0f0ef ub 546
+  >> 0xd53f3cff2449f3e8 ub 546
+  cmp 0x4bf0870ce0513c1a ub 0
+  neg 0x5a330eabb3733b8d ub 0
+  ~ 0xb8ff5110bd985411 ub 0
+unsigned long long: 676 pairs
+  + 0xb6637fcec157b350 ub 0
+  - 0xa988db8f178ba611 ub 0
+  * 0x8fe66c620929065a ub 0
+  / 0x2b9d7c180d540701 ub 26
+  % 0xbc66bcfacfa21e58 ub 26
+  & 0xf3c2d6e90935f785 ub 0
+  | 0xb50ee636f2032ff5 ub 0
+  ^ 0xadb54b9dd8616a11 ub 0
+  << 0xadc2541517d0f0ef ub 546
+  >> 0xd53f3cff2449f3e8 ub 546
+  cmp 0x4bf0870ce0513c1a ub 0
+  neg 0x5a330eabb3733b8d ub 0
+  ~ 0xb8ff5110bd985411 ub 0
+signed char: 121 pairs
+  + 0xdd238b518f8158fa ub 0
+  - 0x98263700675cb082 ub 0
+  * 0x5c3e8fb66d0db2ed ub 0
+  / 0x3463efba384660fd ub 11
+  % 0x4998e7248efae000 ub 11
+  int+ 0x8166b657563f4abd ub 0
+  int* 0x7c5ce2d2ca63f075 ub 0
+  cmp 0xaf837635f6a6c062 ub 0
+  ~ 0x2913fa8e219f2679 ub 0
+  neg 0xbab091e6666ba02e ub 0
+unsigned char: 64 pairs
+  + 0xe63da9bdb739dd23 ub 0
+  - 0xab4c3bddd5db72db ub 0
+  * 0x27ca305875058168 ub 0
+  / 0xcaee12f97b7b7f73 ub 8
+  % 0x1ee799afab909fd3 ub 8
+  int+ 0x75718aa1bbbac5ec ub 0
+  int* 0xb98f3af2a39e0fd2 ub 0
+  cmp 0x3b153508bd3b6825 ub 0
+  ~ 0x692ca6a2bdb1b5a5 ub 0
+  neg 0xd45472d83c13a5a5 ub 0
+short: 196 pairs
+  + 0x77820936a789eef9 ub 0
+  - 0xb443fd3239d1d9d2 ub 0
+  * 0x2c3b82068945cb01 ub 0
+  / 0xe9e92a5ae02e5d5c ub 14
+  % 0x264c489be9549210 ub 14
+  int+ 0x6b1dec946a22af7d ub 0
+  int* 0x3cc715f2ac0a1639 ub 0
+  cmp 0xcd3d55f48cb5f0a0 ub 0
+  ~ 0xcc74e8fd6965ba35 ub 0
+  neg 0x2bc2d8c8b7d8754d ub 0
+unsigned short: 100 pairs
+  + 0xaa4aed7e2dc9cf80 ub 0
+  - 0xadd5b8dd9b04769b ub 0
+  * 0xea61e91b82b774cb ub 1
+  / 0x70f1959b793d004a ub 10
+  % 0x9cdcb6ebbe6f6ad5 ub 10
+  int+ 0xc7170af6b4d40775 ub 0
+  int* 0xfd988c2996fa0835 ub 1
+  cmp 0xf36f57d8d4fcda00 ub 0
+  ~ 0xe437115691bfea21 ub 0
+  neg 0x41a6dc4c71002c4d ub 0
+char: 121 pairs
+  + 0xdd238b518f8158fa ub 0
+  - 0x98263700675cb082 ub 0
+  * 0x5c3e8fb66d0db2ed ub 0
+  / 0x3463efba384660fd ub 11
+  % 0x4998e7248efae000 ub 11
+  int+ 0x8166b657563f4abd ub 0
+  int* 0x7c5ce2d2ca63f075 ub 0
+  cmp 0xaf837635f6a6c062 ub 0
+  ~ 0x2913fa8e219f2679 ub 0
+  neg 0xbab091e6666ba02e ub 0
+INT_MAX - 1=2147483646
+INT_MIN + 1=-2147483647
+-7 / 2=-3
+-7 % 2=-1
+7 % -2=1
+-7 >> 1=-4
+UINT_MAX + 1=0x0
+UINT_MAX * UINT_MAX=0x1
+0u - 1=0xffffffff
+UINT_MAX >> 31=0x1
+1u << 31=0x80000000
+LLONG_MIN / 2=-4611686018427387904
+LLONG_MIN % 3=-2
+uc * uc=40000
+sc * sc=16384
+-sc=128
+~uc=-201
+uc << 23 > 0=1
+!imin=0
+imin < umax=1
