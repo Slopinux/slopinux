@@ -997,6 +997,16 @@ def dependency_refusals(repo):
     # A dependency that needs the package being built.
     loop = Repo("loop", [make_package("loopy", "1.0", {"f": b"x"}, runtime=["app"])])
     refused("deps-cycle", client("deps-loop", [loop]), ["loopy"], "loopy@1.0 requires app, the package this recipe builds")
+    # Also when a repository lists a package with the recipe's name: it is never
+    # looked up, so no route shows it (declared directly with a version, or needed
+    # by a dependency with or without a version requirement).
+    selfish = Repo("selfish", [make_package("app", "2.0", {"bin/app": b"app 2.0 from a repository\n"}),
+                               make_package("needsapp", "1.0", {"n1": b"n"}, runtime=["app@>=2.0"]),
+                               make_package("needsapp2", "1.0", {"n2": b"n"}, runtime=["app"])])
+    st = client("deps-selfish", [selfish])
+    refused("deps-self-version", st, ["app@>=2.0"], "build dependency app@>=2.0 names the package this recipe builds")
+    refused("deps-self-newer", st, ["needsapp"], "; needsapp@1.0 requires app@>=2.0, the package this recipe builds, which a build never shows")
+    refused("deps-self-bare", st, ["needsapp2"], "; needsapp2@1.0 requires app, the package this recipe builds, which a build never shows")
     # Two versions of one name.
     pair = Repo("pair", [make_package("x", "1.0", {"x1": b"1"}), make_package("x", "2.0", {"x2": b"2"}),
                               make_package("a", "1.0", {"a": b"a"}, runtime=["x@=1.0"]),
@@ -1041,6 +1051,15 @@ def dependency_refusals(repo):
     j = json.loads(build_in(st, r, out, "--json").stdout)
     check([x["name"] for x in j["build_dependencies"]] == ["cc", "libcc"], "unavailable: unknown names after main do not block cc")
     refused("deps-later-unknown-blocked", st, ["zz"], "repository later is unavailable")
+    # The recipe's own name is not looked up even when a dependency needs it: a later
+    # repository with unknown names does not block the build because of it (the
+    # refusal is the dependency on the package being built).
+    st = client("deps-self-unknown", [loop, later])
+    listed = json.loads((st / "repositories/list.json").read_text())
+    entry = next(e for v in listed.values() if isinstance(v, list) for e in v if e.get("name") == "later")
+    (st / "repositories" / f"{entry['state']}.json").unlink()
+    res = refused("deps-self-unknown", st, ["loopy"], "; loopy@1.0 requires app, the package this recipe builds, which a build never shows")
+    check("unavailable" not in err(res), f"refused: the package being built is not looked up {err(res)}")
     # An archive that differs from its signed entry.
     bad = Repo("bad", [PKGS["cc1"], PKGS["lib"]])
     hit = [p for p in bad.dir.rglob("*") if p.is_file() and p.read_bytes() == PKGS["cc1"].read_bytes()]
