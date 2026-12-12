@@ -374,8 +374,8 @@ static int term(struct as *as, const char **p, struct as_value *out, int depth)
                 as_error(as, "shift count %llu out of range", (unsigned long long)y);
                 return -1;
             }
-            out->c = op == '<' ? (int64_t)(x << y)
-                               : (int64_t)(out->c < 0 ? ~(~x >> y) : x >> y);
+            /* >> is a logical shift, as in GNU as */
+            out->c = (int64_t)(op == '<' ? x << y : x >> y);
         }
     }
     return 0;
