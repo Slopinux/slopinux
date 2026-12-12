@@ -178,7 +178,10 @@ pub fn compare(db: &Database, loaded: &Loaded, lock: Option<&Lock>) -> Result<Ve
                     }
                 };
                 row.status = match newer(&installed, &offered) {
-                    None => Status::Current,
+                    None => {
+                        held_back(&mut row, &installed, &offered);
+                        Status::Current
+                    }
                     Some(_) if selection.pinned => {
                         row.message = Some(format!(
                             "{} is pinned; run spam unpin {} to upgrade it",
@@ -223,6 +226,31 @@ pub fn compare(db: &Database, loaded: &Loaded, lock: Option<&Lock>) -> Result<Ve
     Ok(rows)
 }
 
+/// `available` is never older than the newest installed version (review of
+/// D-134, P3-1). When the version an upgrade would choose (a release
+/// preferred) is older than what is installed (a pre-release is installed and
+/// an older release is listed), it shows the newest listed version instead.
+/// When the shown version is newer than the installed one although no upgrade
+/// takes it, the message says why (choice (c)). Display only: `newer` still
+/// decides.
+fn held_back(row: &mut Row, installed: &[Version], offered: &[Version]) {
+    let (Some(top), Some(highest)) = (installed.iter().max(), offered.iter().max()) else {
+        return;
+    };
+    let Some(pick) = row.available.as_deref().and_then(|p| Version::parse(p).ok()) else {
+        return;
+    };
+    let shown = if pick >= *top { pick } else { highest.clone() };
+    row.available = Some(shown.as_str().to_string());
+    if shown > *top {
+        let id = versions::identity(&row.name, shown.as_str());
+        row.message = Some(format!(
+            "{} is a pre-release: an upgrade replaces a release only by a release, and a pre-release by a newer pre-release only while the repository lists no release at all (D-134 (c)); spam install {} adds it",
+            id, id
+        ));
+    }
+}
+
 fn text(s: &str) -> Json {
     Json::String(s.to_string())
 }
@@ -265,7 +293,10 @@ fn row_text(row: &Row) -> String {
         Status::Unavailable | Status::Unsupported => {
             format!("{} unknown: {}", what, row.message.as_deref().unwrap_or(""))
         }
-        Status::Current => format!("{} current", what),
+        Status::Current => match &row.message {
+            Some(m) => format!("{} current: {}", what, m),
+            None => format!("{} current", what),
+        },
         Status::Absent => format!("{} not offered by any configured repository", what),
     }
 }
@@ -329,7 +360,18 @@ pub fn outdated(target: &Target) -> Result<Answer> {
         lines.push(row_text(row));
         shown += 1;
     }
+    for row in rows.iter().filter(|r| r.status == Status::Current && r.message.is_some()) {
+        lines.push(row_text(row));
+    }
     let count = rows.iter().filter(|r| r.status == Status::Outdated).count();
+    if count > 0 && db.packages.len() + count > database::MAX_PACKAGES {
+        lines.push(format!(
+            "a full spam upgrade of these {} is refused: with the {} installed package version(s) it would plan more than {} package versions at once; spam upgrade NAME upgrades one name at a time",
+            count,
+            db.packages.len(),
+            database::MAX_PACKAGES
+        ));
+    }
     lines.push(match (count, shown) {
         (0, 0) => "no installed package has a newer version in its repository".to_string(),
         (0, _) => "no package can be upgraded now".to_string(),
@@ -370,6 +412,28 @@ pub struct Upgrade {
     pub steps: Vec<Step>,
     pub kept: Vec<Kept>,
     pub repositories: (Json, Vec<String>),
+}
+
+/// The refusal of an upgrade that would plan more package versions than a
+/// profile may hold (review of D-134, P2-1): the old versions stay in the plan
+/// until every new version is solved (choice (o)), so the installed versions
+/// and the new ones are counted together.
+fn too_many(installed: usize, upgraded: usize, named: bool) -> Error {
+    repos::error(
+        "invalid",
+        format!(
+            "nothing was changed: an upgrade of {} package(s) is refused, because while it is planned the {} installed package version(s) and the new versions are counted together, and that is more than {} (the limit of package versions in a profile){}",
+            upgraded,
+            installed,
+            database::MAX_PACKAGES,
+            if named { "" } else { "; spam upgrade NAME upgrades one name at a time" }
+        ),
+    )
+}
+
+/// Whether `e` is the resolver's or the graph's package limit.
+fn package_limit(e: &Error) -> bool {
+    matches!(e, Error::Invalid("package limit")) || matches!(e, Error::Dependency(m) if m == "package limit")
 }
 
 /// The error `upgrade NAME` gives for a name it does not upgrade.
@@ -445,6 +509,10 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
         }
     };
     let roots: Vec<&Row> = wanted.into_iter().filter(|r| r.status == Status::Outdated).collect();
+    let limit = |e: Error| if package_limit(&e) { too_many(s.db.packages.len(), roots.len(), name.is_some()) } else { e };
+    if s.db.packages.len() + roots.len() > database::MAX_PACKAGES {
+        return Err(too_many(s.db.packages.len(), roots.len(), name.is_some()));
+    }
     let mut installed = Vec::new();
     for record in &s.db.packages {
         installed.push(Candidate {
@@ -471,8 +539,9 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
             .ok_or(Error::Invalid("upgraded record"))?;
         let version = row.available.clone().ok_or(Error::Invalid("upgrade version"))?;
         let offers = repo_install::requested(&sources, &row.name, repos::ARCHITECTURE).map_err(stop)?;
-        considered += offers.len();
-        if considered > MAX_CANDIDATES {
+        // The bound `install NAME` applies to this name (review of D-134,
+        // P2-2): the installed versions and every entry of the name.
+        if installed.len() + offers.len() > MAX_CANDIDATES {
             return Err(stop(repo_install::Stop::Limit));
         }
         let with_optional = installed[old].record.with_optional;
@@ -481,6 +550,11 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
             if offer.target.version == version && locked.as_ref().is_none_or(|l| install::offered(l, offer.target)) {
                 pool.push(install::placeholder(&loaded, offer.repository, offer.target, with_optional)?);
             }
+        }
+        // Only the chosen version's entries become candidates of the plan.
+        considered += pool.len();
+        if considered > MAX_CANDIDATES {
+            return Err(stop(repo_install::Stop::Limit));
         }
         install::sort_candidates(&mut pool);
         let spec = Spec {
@@ -548,9 +622,9 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
     let mut selected = keep;
     for &(root_index, _) in &roots_at {
         selected = resolver::solve_claimed(&metadata, root_index, &selected, &claimed)
-            .map_err(|e| install::outside_lock(e, filtered, &lock_path))?;
+            .map_err(|e| install::outside_lock(limit(e), filtered, &lock_path))?;
     }
-    let kept = removals(&s.db, &candidates, &mut selected, &roots_at)?;
+    let kept = removals(&s.db, &candidates, &mut selected, &roots_at).map_err(limit)?;
     let cache = if roots_at.is_empty() {
         None
     } else {
@@ -598,11 +672,45 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
     })
 }
 
+/// Why the replaced version `old` is still needed under install's claimed-name
+/// rule (review of D-134, P2-3): another selected package requires its name at
+/// a version that no other selected package *of that name* satisfies. A
+/// package that only provides the name does not count: the name of an
+/// upgraded package is listed by its repository, and install never lets a
+/// capability stand in for such a name (D-114).
+fn needed_by_name(candidates: &[Candidate], selected: &[usize], old: usize) -> Option<String> {
+    let o = &candidates[old].metadata;
+    for &i in selected.iter().filter(|&&i| i != old) {
+        let p = &candidates[i].metadata;
+        for r in p.requirements() {
+            if r.name != o.name || !r.constraint.matches(&o.version) {
+                continue;
+            }
+            let other = selected.iter().any(|&j| {
+                j != old && candidates[j].metadata.name == o.name && r.constraint.matches(&candidates[j].metadata.version)
+            });
+            if !other {
+                return Some(format!(
+                    "{}@{} requires {} and only {}@{} of that name satisfies it",
+                    p.name,
+                    p.version.as_str(),
+                    r.text(),
+                    o.name,
+                    o.version.as_str()
+                ));
+            }
+        }
+    }
+    None
+}
+
 /// Remove each replaced version from `selected` unless it is protected or
-/// still needed (owners' answer 6): needed means the dependency graph of the
-/// remaining packages cannot be built without it (another package requires a
-/// version only it satisfies). Repeated until nothing changes, so a version
-/// needed only by another replaced version goes too. Returns the kept ones.
+/// still needed (owners' answer 6): needed means another remaining package
+/// requires its name at a version only it satisfies, counting only packages of
+/// that name (install's claimed-name rule, `needed_by_name`), or the dependency
+/// graph of the remaining packages cannot be built without it. Repeated until
+/// nothing changes, so a version needed only by another replaced version goes
+/// too. Returns the kept ones.
 fn removals(
     db: &Database,
     candidates: &[Candidate],
@@ -633,6 +741,10 @@ fn removals(
         needed.clear();
         for &old in &pending {
             if !selected.contains(&old) {
+                continue;
+            }
+            if let Some(why) = needed_by_name(candidates, selected, old) {
+                needed.push((old, why));
                 continue;
             }
             let rest: Vec<_> = selected

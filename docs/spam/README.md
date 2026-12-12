@@ -1695,7 +1695,8 @@ QEMU); see TESTING.md.
 ### Upgrades, `outdated` and recommendations (Stage 8 #12 part 2, D-134)
 
 The owners' answers 6, 7 and 15 (relayed by the project member who forwards the
-owners' decisions, 2026-12-06) and the agent's choices (a)–(o) awaiting the owners
+owners' decisions, 2026-12-06), the agent's choices (a)–(s) awaiting the owners
+and the owners' questions from the independent review
 are in D-134. Examples:
 
 ```sh
@@ -1717,8 +1718,14 @@ nothing runs in the background (answer 15).
 version against the repository `install NAME` would use (D-091 selection: the first
 available repository that lists it). The candidate is the version `install NAME`
 would choose (newest, a release preferred), and it counts only when it is newer
-than every installed version of the name; a pre-release only replaces a
-pre-release (`upgrade::newer`, the one place an upgrade chooses a version). Status
+than every installed version of the name (`upgrade::newer`, the one place an
+upgrade chooses a version). A release is never replaced by a pre-release, and an
+installed pre-release is replaced by a newer pre-release only while the repository
+lists no release at all (with `1.0.0` listed beside `2.0.0-rc.2`, an installed
+`2.0.0-rc.1` stays). `available` is never older than the installed version, and a
+`current` row with a newer `available` says why it is not taken. Versions of equal
+precedence order by their text, so `1.0.0+a` → `1.0.0+b` is an upgrade (choice
+(p)). Status
 per name: `current`; `outdated` (upgrade takes it); `pinned` (held); `other-source`
 (held: the installed version came from a local archive or another repository, and
 an upgrade takes a version only from the repository it came from); `not-offered`;
@@ -1746,9 +1753,14 @@ accepted only after `repository::check_package`, the permission, file, alias and
 link checks, one generation switch, the scope lock from planning to commit. The new
 record keeps the replaced record's base reason and optional selection, not its
 protection. Then each replaced version is removed **unless** (answer 6) its name is
-pinned (pinned names are not upgraded at all), it is protected (`spam protect`), or
-it is still needed (the dependency graph of the rest cannot be built without it,
-the check `remove` makes). With several installed versions the newest is the one
+pinned (pinned names are not upgraded; but an upgrade of another package can
+install a second version of a pinned name beside it when its new version requires
+one, pin and default unchanged, as `install pa@2` does), it is protected (`spam
+protect`), or it is still needed: another remaining package requires the name at a
+version only it satisfies among the packages *of that name* (a package that
+merely provides the name does not count, install's claimed-name rule; stricter
+than `spam remove`), or the dependency graph of the rest cannot be built without
+it. With several installed versions the newest is the one
 replaced. The default moves to the new version when the replaced version was the
 default. The replaced version's own dependencies stay (run `spam autoremove`); a new
 version that conflicts with an installed one refuses the upgrade.
@@ -1766,11 +1778,22 @@ requested package and of every record they add or replace, unless that record's
 optional dependencies are selected (`--with-optional`): JSON `recommendations`
 (`package` as `name@version`, `requirement` in its normal form, `installed`: a
 package of the resulting state satisfies it); human `recommended by app@1.0.0:
-extra@>=1.0.0 (not installed; spam install app --with-optional installs it)`.
-Nothing is installed for them.
+extra@>=1.0.0 (not installed)` — a statement, no command to follow. Nothing is
+installed for them.
 
-**Network.** `upgrade` downloads archives from HTTP repositories (as `install NAME`);
-`outdated` and recommendations contact nothing.
+**Limits.** The candidate bound (512) counts, for each upgraded name, what `install
+NAME` counts (the installed versions and the name's entries), and towards the plan
+only the chosen version's entries and the dependencies. The replaced versions stay
+in the plan until every new version is solved, and a plan may hold at most 256
+package versions: a full `upgrade` with more installed plus upgraded versions than
+that is refused (`invalid`, with the numbers; nothing changed) and `outdated`
+says so; `spam upgrade NAME` upgrades one name at a time. Planning time grows
+faster than linearly with the number of upgraded names (D-134, known limit).
+`outdated` answers `busy` while an upgrade or install holds the scope lock.
+
+**Network.** `upgrade` downloads archives from HTTP repositories (as `install NAME`),
+also with `--dry-run` (as `install --dry-run`); `outdated` and recommendations
+contact nothing.
 
 **Still missing in #12:** history/rollback/clean, configuration files, `doctor`,
 environments, completion, metapackages (other branches). Lockfiles and
