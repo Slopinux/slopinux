@@ -114,9 +114,11 @@ def basics(p, directory, digest, archives):
         and "repository main removed every version of it" in row["message"] and "broken build" in row["message"], row
     plain = p.c["invoke"](["outdated", "--root", state], add_root=False).stdout
     assert b"app 1.0.0 not offered: repository main removed every version of it" in plain, plain
+    # The package is installed: the refusal says its repository no longer offers it.
     error = p.cerr(state, "upgrade", "app")
-    assert error["code"] == "not-found" and "repository main removed every version of it" in error["message"] \
-        and "broken build" in error["message"], error
+    assert error["code"] == "not-found" and error["message"] == (
+        "app is installed, but repository main removed every version of it: 1.0.0 (broken build \u202e), "
+        "2.0.0 (bidi \u202e text); a later repository's package of that name is not used"), error
     planned = p.cval(state, "upgrade", "--dry-run")
     assert [u["name"] for u in planned["upgrades"]] == ["libgreet"], planned
     # Never published again (owners' answer 154.a), also as a rebuilt twin.
