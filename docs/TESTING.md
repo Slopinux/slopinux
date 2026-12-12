@@ -1586,17 +1586,42 @@ never end up in a runtime image, and the ELF audit enforces that.
   then `autoremove`, explicit and protected dependencies kept, a metapackage of
   metapackages, one without dependencies, two versions with `use`, the user
   scope's `~/.local/bin`, and `repo create|publish` then `install NAME` from that
-  repository). `make slopsh-test` (and `-ubsan`) adds five hook tests with a fake
-  `spam` (`/bin/sh`): arguments and unescaping, its own process group and no
-  terminal, common prefixes, hostile output, output without a final newline, a
-  failing helper, a helper that never ends and one that floods (each killed and
-  reaped, Tab answering within 4 s), and the cases where nothing may run; and one
-  with the real `spam`. `slopsh-test` now also needs `build/bin/spam`.
-  Mutants: a `rdeps` line removed from `COMMANDS` and `offerable()` accepting any
-  name each failed `spam-unit` (2 of 5,748 checks); the installed-name reader
-  taking the state lock failed `spam-completion-test.py` (the lock-held case);
-  the hook accepting control bytes failed the hostile-output test and the hook
-  without its time limit failed the bounded test.
+  repository). `make slopsh-test` (and `-ubsan`) adds twelve hook tests: eleven
+  with a fake `spam` (`/bin/sh`) and one with the real `spam`. The first version
+  had five of them (four fake, one real); the other seven came after the
+  independent review. They cover:
+  - arguments and unescaping, and common prefixes;
+  - a session of the helper's own, without a controlling terminal: a helper
+    writing to `/dev/tty` does not reach the screen, and one that cannot start
+    its session does not run;
+  - hostile output, output without a final newline, and a failing helper;
+  - a helper that never ends and one that floods, each killed and reaped, with
+    Tab answering within 4 s;
+  - the 64 KiB limit at exactly 65,536 and 65,537 bytes;
+  - a child of the helper killed with it;
+  - descriptors: none of the shell's own reaches the helper (executable files
+    that an emulator keeps open are not counted);
+  - a `CHLD` trap that runs once;
+  - a silent `fork` failure;
+  - the cases where nothing may run, including a line with an earlier command.
+
+  The fault-test shell gains `SLOPSH_TEST_SETSID_ERROR` and
+  `SLOPSH_TEST_FORK_ERROR` (`--wrap=setsid,fork`). `slopsh-test` now also needs
+  `build/bin/spam`. `completion-cases` checks that `profile remove` never offers
+  `default`.
+
+  Mutants, first version:
+  - a `rdeps` line removed from `COMMANDS`, and `offerable()` accepting any
+    name: each failed `spam-unit` (2 of 5,748 checks);
+  - the installed-name reader taking the state lock: failed
+    `spam-completion-test.py` (the lock-held case);
+  - the hook accepting control bytes: failed the hostile-output test;
+  - the hook without its time limit: failed the bounded test.
+
+  After the review, its three surviving faults each fail one of the new tests:
+  - no 64 KiB check: the output-limit test;
+  - no kill of the helper's group: the children test;
+  - the pipe without close-on-exec: the descriptor test.
 
 ## Continuous integration
 
