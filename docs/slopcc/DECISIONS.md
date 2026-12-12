@@ -126,6 +126,29 @@ purpose and is not renumbered.*
   check every diagnostic's location, read the output back, compare a sample with
   the binary, reach the expansion limit, and take the differential test's runs from
   the real build's compile commands (docs/slopcc/README.md §4, §5).
+- **Second review round of the 14a pull request (2026-12-12, agent; work resumed after
+  the pause of 2026-12-07):** (1) a line splice can leave `??` before a trigraph
+  character inside a literal after phase 1 (`"?\`+new-line+`?="` is `"??="`); the `-E`
+  writer wrote it verbatim, so the output preprocessed again changed the value (`"#"`).
+  It now writes such a `?` as `\?` inside literals (`"?\?="`, same value; a `#pragma`
+  body outside literals gets a space, file names in markers and `__FILE__` get
+  `\077`). **The agent's choice, awaiting the owners:** GCC 16.2.1 writes these literals
+  unchanged, so for these inputs `slopcc -E` is not spelled like `gcc -E` (criterion
+  12.2); GCC's own output is not re-readable (`"#"`, and the build's `-Werror` rejects
+  the trigraph). No Slopinux source has such a literal (`slopcc-diff` unchanged).
+  Alternatives: write what GCC writes (token-identical, value changes on a second
+  pass); write the line splice again (`?\`+new-line+`?=`: same spelling after phase 2,
+  but an extra physical line that the line markers must account for). (2) `__VA_ARGS__`
+  outside the replacement list of a variadic macro (C17 6.10.3p5) is now an error
+  wherever it occurs in processed text: as a macro name, in `#undef`, `#ifdef`,
+  `#ifndef`, `defined`, evaluated `#if`/`#elif`, `#include`, `#line`, `#pragma`,
+  `_Pragma`, macro arguments, ordinary text and `-D`/`-U`; skipped groups and `#error`
+  text are not checked (as other text there). An error, not a warning, because slopcc
+  has none and §1 item 14 puts C17 before GCC (GCC 16.2.1 warns; it errs only with
+  `-Werror` or `-pedantic-errors`, and it does not diagnose an evaluated `#elif`).
+  **The agent's choice, awaiting the owners:** a `##` result that spells `__VA_ARGS__`
+  is an error too (the identifier does not occur in the source text; GCC warns);
+  the alternative is to accept it. Table in docs/slopcc/README.md §5.
 - **Open points:** none (2026-12-07): every question asked is answered and every
   proposal approved (items 20-29).
 - **Consequences:** sloplibc's sources stay as they are (answer 10: slopcc supports
@@ -232,6 +255,17 @@ decision.*
   several syntax errors reports only the first. Recursion over the tree in later
   stages stays bounded by CC_MAX_NEST plus CC_MAX_TREE_DEPTH levels. `make check` gains
   `slopcc-parse-test`, `slopcc-parse` and `slopcc-parse-fuzz`.
+- **Review round of 2026-12-12** (the maintainer's finding on the 14b pull request):
+  the parser refused a static assertion as the declaration of a `for` statement, but
+  C17 allows it: a `static_assert-declaration` is a declaration (6.7) and declares no
+  identifier, so the storage-class constraint of 6.8.5p3 does not apply to it (GCC
+  16.2.1 with `-std=c17 -pedantic-errors` accepts `for (_Static_assert(1, ""); 0; )
+  {}`). The for-clause now goes through `parse_declaration`, which already parses a
+  static assertion; the tree keeps the same `N_STATIC_ASSERT` node as at file and block
+  scope, as the `for`'s `a` operand, dumped under `init:` like any declaration (the
+  agent's choice, awaiting the owners: it follows how the parser already represents a
+  static assertion). Whether its value is nonzero is checked by 14c, as for every
+  other static assertion.
 
 ## D-113 — slopcc's semantic analysis: types, conversions, constants and layout (Stage 8 #14c)
 

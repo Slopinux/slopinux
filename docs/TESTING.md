@@ -44,7 +44,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   and the group-without-user rule),
   `sloplog-test` (journal daemon/client on the host), `logfwd-test` (partial journal
   record drop count), `slopinit-initramfs-test` (entries, modes, symlinks,
-  `/dev/console`) and `mkcpio-test` (the newc writer). Stage 6 #5b extends
+  `/dev/console`), `mkcpio-test` (the newc writer) and `initramfs-deps-test` (a `make -n`
+  against an empty build directory proves every `$(BIN)` initramfs rule builds each
+  binary `make-slopinit-initramfs.sh` packs; `gfx-initramfs` once missed `getty`,
+  `login` and `passwd`). Stage 6 #5b extends
   `sloplog-test` with a second ingest writer that must not displace PID 1's connection. Stage 4 adds `slopbox-test`
   (host success, usage and I/O-error checks for every command), `slopbox-guard-test`
   (rm path guard, kept as a unit test so a regression cannot delete the host root),
@@ -107,9 +110,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   the validator and the file check; `slopuser-test` covers `slopuser check` and refused
   writes of a damaged database.
 - Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
-  `slopinit-test-run` (137 checks on 2026-12-06) parses `type = notify` and
+  `slopinit-test-run` (162 checks on 2026-12-10) parses `type = notify` and
   `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
-  `console = interactive` on notify, compares definitions field by field and exercises
+  `console = interactive` on notify, parses the display workstream's `tty` key
+  (`tty1`/`tty63`/`ttyS0` valid; `tty0`, `tty64`, `ttyS4`, `ttyS00`, empty, duplicate
+  and `tty` without `console = interactive` rejected; a changed tty is a definition
+  change; two enabled interactive units with the same explicit tty are rejected while
+  a disabled duplicate or two different ttys are allowed, D-124), compares definitions
+  field by field and exercises
   the pure reconciliation plan: new/newly enabled → start, disabled/removed → stop,
   changed running → restart, unchanged → untouched, changed stopped → definition only,
   dependent cascades, and `RELOAD NAME` for unchanged/start/restart/disabled/unknown.
@@ -165,11 +173,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   is skipped where no such device exists, and always as root (`SKIP: … (running as
   root)`), because root's access checks succeed on every device.
 - `make console-image-test` (part of `make check`, no boot) — runs `run-test-login`,
-  `run-test-login-ubsan` and `run-test-slopsh` through their real make targets and
-  harnesses with a fake `qemu-system-x86_64` that records its arguments: QEMU must get
-  each suite's own image as `-initrd` (the UBSan login suite the UBSan image, which
-  must differ from the normal one), and each report must record that image as booted
-  and pass the harness's own booted-image check. Added after the PR #101 review found
+  `run-test-login-ubsan`, `run-test-slopsh`, `run-test-vga` and `run-test-vga-shell`
+  through their real make
+  targets and harnesses with a fake `qemu-system-x86_64` that records its arguments:
+  QEMU must get each suite's own image as `-initrd` (the UBSan login suite the UBSan
+  image, which must differ from the normal one; the VGA suites the dual-console and
+  the VGA shell image),
+  and each report must record that image as booted and pass the harness's own
+  booted-image check. Added after the PR #101 review found
   that `run-test-login-ubsan` had always booted the normal image; it fails against the
   previous wiring (D-081).
 - `make run-test` — boots the image in QEMU and runs the system tests over serial. Every
@@ -207,7 +218,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `passwd`/lock/unlock failures on a scratch `/etc` under `build/`. The test build's
   `SLOPUSER_TEST_FAIL_WRITE=N` hook fails the Nth staged write with `ENOSPC` once,
   so the suite can check that a failed add or delete changes nothing and leaves no
-  file; the production binary must refuse a non-root caller with the exact diagnostic.
+  file; the production binary must refuse a non-root caller with the exact diagnostic,
+  and both test builds must refuse to run without `--root DIR` rather than read the
+  host's `/etc` (the `slopuser-test` and `passwd-test` suites check this).
   Since D-083 it also checks the 10 s lock wait limit (`SLOPUSER_TEST_LOCK_WAIT`),
   that `slopuser passwd` prompts before locking, the removal of stale temporary files
   (exact names, regular files only), SIGTERM deferred until a change is complete, and
@@ -296,7 +309,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopcc-ubsan` against exact expected output (`.out`), the standard's expected
   tokens (`.tok`, the C17 6.10.3.3/6.10.3.4/6.10.3.5/6.10.9 examples) or exact
   diagnostics with exit status 1 (`.err`), reads the output of every accepted case
-  back (its `-E` output preprocessed again must give the same tokens), and adds
+  back (its `-E` output preprocessed again must give the same tokens), checks that the
+  `-E` output of the `trigraph-splice` case preprocessed again by slopcc and by `$(CC) -E`
+  with the build's `CFLAGS` keeps every literal's value and the `#line` file name, and adds
   generated cases: usage errors (status 2), `-o`, phase 1-2 bytes (NUL, lone CR, CR
   LF, backslash-new-line and backslash at end of file), the limits (16 MiB file,
   `#include` depth 64, 4096 `#include`s, `#if` depth 256, 256 macro parameters,
@@ -313,7 +328,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   runs than `MIN_RUNS`. `slopcc-fuzz` runs `slopcc-pp-fuzz` (UBSan traps, preprocessor
   in-process): interface checks (nesting limit of the push functions, the expansion
   limit with a 1 GiB arena), the sources unchanged without error, then 12,000
-  generated inputs (token soup, runaway expansions, deep nesting, mutated sources)
+  generated inputs (token soup, splices that leave a trigraph in a literal, runaway
+  expansions, deep nesting, mutated sources)
   under an 8 MiB arena. For each input it checks that `pp_write_text()` fails exactly
   when errors were reported, that every diagnostic is `FILE:LINE: error: ...` and
   their number equals the error count, a 30 s per-input budget, that the `-E` output
@@ -321,8 +337,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   source), that every 97th input gives the same result again, and for every 40th
   input that the real `slopcc` binary gives the same output, status and
   diagnostics. A crash is a UBSan trap; a hang fails by `timeout 600`. On the arm64 Mac
-  of D-070 the slopcc suites run in the x86-64 dev container (Docker's emulation runs
-  slopcc) or in the test VM, with the same results. C files that
+  of D-070 the slopcc suites run in the x86-64 `slopinux-dev:latest` dev container
+  (Docker's emulation runs slopcc; all of them ran there on 2026-12-12) or in the test
+  VM, with the same results. C files that
   are test data (cases, parser and code-generator inputs) are named `NAME.c.in`, never
   `NAME.c`: `make analyze` compiles every `*.c` as a program source, and `slopcc-test`
   fails on a `*.c` under `tests/slopcc/cases/`.
@@ -588,6 +605,55 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopnet dhcp` gets a lease from QEMU's built-in DHCP server; the guest checks the
   address, the `proto=dhcp` default route, the nameserver and the same gateway, TCP
   and DNS checks, as root and as `sloptest`, and the `resolv.conf` owner checks.
+- `make slopgfx-test-run` (part of `make check`) — host tests for `slopgfx`'s colour
+  parser and packing (XRGB and 16-bit channels), full-surface fill, clipped
+  rectangles, Bresenham lines, P6 PPM decoding (comments, `maxval` scaling, truncation,
+  trailing bytes, pixel/file limits, non-P6), RGB blit clipping, the original 5x7 font
+  (table invariants, descender baseline, `?` fallback, inked metrics, exact pixels,
+  scale, newlines, clipping and no wrap past the unsigned int maximum), the `--hold`
+  wait (deadline, a held signal, and a clock that fails at the start or during the
+  hold, #151) and 10,000 mutated seed buffers in normal and UBSan builds (80 checks). The same run
+  also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and
+  `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
+  libc builds.
+- `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
+  target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
+  (`scripts/tests/gfx-test.py`). The image loads the booting kernel's `bochs.ko` from
+  the D-071 module set; the test checks `/dev/fb0` and `/dev/dri/card0`, runs
+  `slopgfx info` (1280x800, 32 bpp, stride 5120), paints the screen red with
+  `slopgfx clear ff0000 --hold 3` while the VT is in `KD_GRAPHICS`, captures a QMP
+  screendump and requires three sampled pixels to be red; then it loads the centered
+  `/etc/slop/test.ppm` with `slopgfx image --hold 2`, captures a second screenshot and
+  checks its red, green and yellow pixels, runs `slopgfx mode` and requires `mode text`;
+  it requires `slopgfx text --hold 2` to be refused and `slopgfx text -- --x` to draw a
+  17x7 box; then it draws `SLOP GFX` at scale 2 in green with `slopgfx text --hold 2`,
+  captures a third screenshot and checks the centered 94x14 box, its S/G/X glyph
+  pixels and the X's right edge on the box's last column; a
+  final background `clear --hold 30` interrupted by SIGINT must restore text and report
+  exit 130 before powering off. It passes 38 checks; the local KVM/TCG timings are
+  recorded in STATUS.md (D-125–D-128). No window is needed.
+- `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
+  image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
+  started through its real target `make run-vga-login` with `QEMU_DISPLAY=none`, a QMP
+  socket and `console=tty0` in addition to the serial console
+  (`scripts/tests/vga-console-test.py`). It checks the requested and booted image, logs
+  in as root over serial, reads `/dev/vcs1` and finds the `tty1` login prompt, takes a
+  QMP `screendump` PPM and requires non-black pixels, logs in as alice on tty1 with QMP
+  `send-key`, runs `id` (uid 1000) and `slopbox echo vgaok` there, reads the output back
+  through `/dev/vcs1`, powers off on serial and requires QEMU exit 0 with no kernel
+  panic. It needs no window. The first KVM run on 2026-12-10 took 13.37 s and the TCG
+  run 21.81 s against the 240 s deadline, both passing 11 checks (D-123, D-124).
+- `make run-test-vga-shell` (part of `run-tests`) — the `make run-vga` image
+  (`config/slop/services-vga`: Slopsh pinned to `tty1`, no serial shell), started
+  through `make run-vga` with `QEMU_DISPLAY=none` and a QMP socket by the same script
+  (`RUN_TARGET=run-vga`). Commands are typed on `tty1` with QMP `send-key` and redirect
+  their output to `/dev/ttyS0`: a marker typed as `vga\ok`, `readlink /proc/self/fd/0`
+  (must be `/dev/tty1`), then `tty2` is allocated, the foreground VT is switched to it
+  with Ctrl-Alt-F2 (the shell reports `/sys/class/tty/tty0/active` = `tty2`), the
+  shell exits, and after Ctrl-Alt-F1 a second marker must answer from the restarted
+  shell; it powers off from `tty1`. Without `tty = tty1` in the unit (the old
+  `/dev/tty0` behaviour) three of its checks fail. 8 checks, 44.18 s under KVM against
+  the 180 s deadline on 2026-12-10 (D-124).
 - `make run-test-login` — launches `make run-login` and drives the Stage 6 #5b console
   (`scripts/tests/login-console-test.py`): unknown user, wrong password, the two-second
   failure delay, no password echo, a locked account, the successful session's environment
@@ -663,9 +729,10 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (twenty-two: `run-test`,
+- `make run-tests` — runs every QEMU suite (twenty-five: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
-  `run-test-login`, the two slopnet suites, `run-test-stage6-disk`,
+  `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
+  slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core` and the three UBSan
   images); it fails if any suite fails.
@@ -762,8 +829,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   per-boot times, so set B has no PBKDF2 step numbers, and its two-boot totals are split
   by the shares measured in set D.
   `run-test-stage6-crash` was not on those branches. (Two Stage 8 PRs not on `main`
-  took 71-73 s in `run-test-spam-unit`; that suite's 60 s deadline must be re-derived
-  when they land.)
+  took 71-73 s in `run-test-spam-unit`; its deadline is now 180 s,
+  `SPAM_UNIT_TIMEOUT`.)
 - Measurements C, x86_64 **KVM** on GitHub's runners, 2026-12-06: the two CI runs of
   this change, runs 47644461746 (head `6391f76`, tested as the merge `f50dc6f` into `main` `e8c8dc4`) and 47646208347 (head `e7b6584`, the same tree with signed-off commits, tested as the merge `00ee8db`). Both jobs passed in both runs (`make check` printed
   `check: PASS`; `make run-tests` passed all twenty suites) with the deadlines exactly

@@ -11,8 +11,10 @@
  *
  * The output reads back as the same tokens: a stray '\' token at the end of a line is
  * followed by an empty comment, which keeps the new-line from becoming a line splice;
- * tokens that would form a trigraph across their boundary are separated; file names
- * in markers are escaped as do_line() in directive.c accepts them; a '#' produced by
+ * tokens that would form a trigraph across their boundary are separated; inside a
+ * literal, a "??" before a trigraph character (a line splice can make one after
+ * phase 1) is written "?\?", which has the same value (put_text); file names in
+ * markers are escaped as do_line() in directive.c accepts them; a '#' produced by
  * macro replacement at the start of a source line is kept on the current output line.
  * The one case that cannot be written so that it reads back the same is such a '#'
  * when no output line is open (at the very start of the output, or right after a
@@ -74,11 +76,6 @@ static int marker(struct writer *w, const char *file, unsigned line)
     return 0;
 }
 
-static int is_trigraph_char(char c)
-{
-    return c != '\0' && strchr("=(/)'<!>-", c) != NULL;
-}
-
 /* 1 if writing `t` right after the current output line would form a trigraph across
  * the boundary (`?` `?` `=` written as `??=` would read back as `#`). */
 static int forms_trigraph(const struct writer *w, const struct tok *t)
@@ -89,8 +86,43 @@ static int forms_trigraph(const struct writer *w, const struct tok *t)
     char c = t->len >= 1 ? t->text[0] : '\0';
     char d = t->len >= 2 ? t->text[1] : '\0';
 
-    return (a == '?' && b == '?' && is_trigraph_char(c)) ||
-           (b == '?' && c == '?' && is_trigraph_char(d));
+    return (a == '?' && b == '?' && pp_trigraph_char(c)) ||
+           (b == '?' && c == '?' && pp_trigraph_char(d));
+}
+
+/*
+ * Writes `s` (a token's spelling or a pragma body) so that phase 1 does not change it
+ * when the output is read again. A line splice can bring "??" next to a trigraph
+ * character after phase 1 (C17 5.1.1.2), so a token may contain one. Inside a string
+ * literal or character constant the second '?' is written as the escape sequence "\?"
+ * (C17 6.4.4.4), which has the same value; outside a literal (only in a pragma body,
+ * between '?' tokens) a space separates the two. Across the start of `s`,
+ * forms_trigraph() decides.
+ */
+static int put_text(struct writer *w, const char *s, size_t len)
+{
+    size_t i, done = 0;
+    char quote = 0;
+
+    for (i = 0; i < len; i++) {
+        char c = s[i];
+
+        if (quote != 0 && c == '\\') {
+            i++;
+            continue;
+        }
+        if (quote != 0 && c == quote) {
+            quote = 0;
+        } else if (quote == 0 && (c == '"' || c == '\'')) {
+            quote = c;
+        } else if (c == '?' && i > 0 && s[i - 1] == '?' && i + 1 < len &&
+                   pp_trigraph_char(s[i + 1])) {
+            if (put(w, s + done, i - done) < 0 || put(w, quote != 0 ? "\\" : " ", 1) < 0)
+                return -1;
+            done = i;
+        }
+    }
+    return put(w, s + done, len - done);
 }
 
 /* Starts a new output line for a token that starts a source line (TF_BOL) or comes
@@ -150,7 +182,7 @@ int pp_write_text(struct pp *pp, struct cc_buf *out, int line_markers)
         if (t->kind == TK_PRAGMA) {
             if (!w.at_bol && newline(&w) < 0)
                 return -1;
-            if (put(&w, "#pragma ", 8) < 0 || put(&w, t->text, t->len) < 0 ||
+            if (put(&w, "#pragma ", 8) < 0 || put_text(&w, t->text, t->len) < 0 ||
                 newline(&w) < 0)
                 return -1;
             prev = NULL;
@@ -160,7 +192,7 @@ int pp_write_text(struct pp *pp, struct cc_buf *out, int line_markers)
             ((t->flags & TF_SPACE) != 0 || would_paste(pp, prev, t) || forms_trigraph(&w, t)) &&
             put(&w, " ", 1) < 0)
             return -1;
-        if (put(&w, t->text, t->len) < 0)
+        if (put_text(&w, t->text, t->len) < 0)
             return -1;
         w.at_bol = 0;
         w.last_backslash = t->kind == TK_OTHER && t->len == 1 && t->text[0] == '\\';

@@ -300,6 +300,12 @@ int macro_define(struct pp *pp, struct lexer *lx, const struct tok *hash)
         skip_rest(pp, lx, &name);
         return -1;
     }
+    /* The name __VA_ARGS__ was diagnosed by lex_next(); it is not defined. */
+    lx->va_args_ok = 1;
+    if (name.id == pp->id_va_args) {
+        skip_rest(pp, lx, &name);
+        return -1;
+    }
     m = pp_alloc(pp, sizeof *m);
     if (m == NULL)
         return -1;
@@ -566,6 +572,12 @@ static int paste(struct pp *pp, struct tok *left, const struct tok *right,
         if (!pp->fatal)
             pp_error_tok(pp, name, "pasting \"%.*s\" and \"%.*s\" does not give a valid "
                          "preprocessing token", SHOW_TOK(left), SHOW_TOK(right));
+        return -1;
+    }
+    if (t.kind == TK_IDENT && t.id == pp->id_va_args) {
+        pp_error_tok(pp, name, "pasting \"%.*s\" and \"%.*s\" gives __VA_ARGS__, which can "
+                     "only appear in the expansion of a variadic macro", SHOW_TOK(left),
+                     SHOW_TOK(right));
         return -1;
     }
     left->text = text;
