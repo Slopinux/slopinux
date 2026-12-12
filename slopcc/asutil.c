@@ -1,7 +1,8 @@
 /*
  * slopas: diagnostics, memory, and the two container types (block vectors and chunked
- * byte buffers). Every diagnostic is one line `FILE:LINE: error: MESSAGE`; after
- * AS_MAX_ERRORS errors, or when the arena limit is reached, assembly stops.
+ * byte buffers). Every diagnostic is one line `FILE:LINE: error: MESSAGE` (control bytes
+ * written as \xNN, a message over 1023 bytes cut with a note); after AS_MAX_ERRORS
+ * errors, or when the arena limit is reached, assembly stops.
  */
 
 #include <stdarg.h>
@@ -10,14 +11,50 @@
 
 #include "as.h"
 
+/* Writes `s`, control bytes (below 0x20 and 0x7f) as \xNN, as slopld does. */
+static void put_escaped(FILE *f, const char *s)
+{
+    const unsigned char *p;
+
+    for (p = (const unsigned char *)s; *p != 0; p++) {
+        if (*p < 0x20 || *p == 0x7f)
+            (void)fprintf(f, "\\x%02x", (unsigned)*p);
+        else
+            (void)putc(*p, f);
+    }
+}
+
+/* Writes the formatted message escaped; a message longer than the buffer is cut, and
+ * says so. */
+static void put_message(FILE *f, const char *fmt, va_list ap)
+{
+    char msg[1024];
+    int len = vsnprintf(msg, sizeof msg, fmt, ap);
+
+    put_escaped(f, msg);
+    if (len >= (int)sizeof msg)
+        (void)fprintf(f, "... [cut at %u of %d bytes]", (unsigned)sizeof msg - 1u, len);
+}
+
+void as_say(FILE *f, const char *fmt, ...)
+{
+    va_list ap;
+
+    (void)fputs("slopas: ", f);
+    va_start(ap, fmt);
+    put_message(f, fmt, ap);
+    va_end(ap);
+    (void)putc('\n', f);
+}
+
 static void report(struct as *as, unsigned line, const char *fmt, va_list ap)
 {
-    char msg[512];
-
     if (as->stop)
         return;
-    (void)vsnprintf(msg, sizeof msg, fmt, ap);
-    (void)fprintf(as->diag, "%s:%u: error: %s\n", as->file, line, msg);
+    put_escaped(as->diag, as->file);
+    (void)fprintf(as->diag, ":%u: error: ", line);
+    put_message(as->diag, fmt, ap);
+    (void)putc('\n', as->diag);
     as->errors++;
     if (as->errors >= AS_MAX_ERRORS) {
         (void)fprintf(as->diag, "slopas: error: too many errors (%d), stopping\n", as->errors);

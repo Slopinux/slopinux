@@ -26,9 +26,9 @@
 static int usage(const char *why, const char *what)
 {
     if (what != NULL)
-        (void)fprintf(stderr, "slopas: %s: %s\n", why, what);
+        as_say(stderr, "%s: %s", why, what);
     else
-        (void)fprintf(stderr, "slopas: %s\n", why);
+        as_say(stderr, "%s", why);
     (void)fputs(USAGE, stderr);
     return 2;
 }
@@ -58,21 +58,21 @@ static char *read_input(struct as *as, const char *path, size_t *len)
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
 
     if (fd < 0) {
-        (void)fprintf(stderr, "slopas: cannot open %s: %s\n", path, strerror(errno));
+        as_say(stderr, "cannot open %s: %s", path, strerror(errno));
         return NULL;
     }
     if (fstat(fd, &st) != 0) {
-        (void)fprintf(stderr, "slopas: cannot read %s: %s\n", path, strerror(errno));
+        as_say(stderr, "cannot read %s: %s", path, strerror(errno));
         (void)close(fd);
         return NULL;
     }
     if (!S_ISREG(st.st_mode)) {
-        (void)fprintf(stderr, "slopas: %s: not a regular file\n", path);
+        as_say(stderr, "%s: not a regular file", path);
         (void)close(fd);
         return NULL;
     }
     if (st.st_size < 0 || (unsigned long long)st.st_size > AS_MAX_INPUT) {
-        (void)fprintf(stderr, "slopas: %s: larger than %u bytes\n", path, AS_MAX_INPUT);
+        as_say(stderr, "%s: larger than %u bytes", path, AS_MAX_INPUT);
         (void)close(fd);
         return NULL;
     }
@@ -89,7 +89,7 @@ static char *read_input(struct as *as, const char *path, size_t *len)
         if (n < 0) {
             if (errno == EINTR)
                 continue;
-            (void)fprintf(stderr, "slopas: cannot read %s: %s\n", path, strerror(errno));
+            as_say(stderr, "cannot read %s: %s", path, strerror(errno));
             (void)close(fd);
             return NULL;
         }
@@ -97,13 +97,13 @@ static char *read_input(struct as *as, const char *path, size_t *len)
             break;
         got += (size_t)n;
         if (got > size) {
-            (void)fprintf(stderr, "slopas: %s: changed while being read\n", path);
+            as_say(stderr, "%s: changed while being read", path);
             (void)close(fd);
             return NULL;
         }
     }
     if (close(fd) != 0) {
-        (void)fprintf(stderr, "slopas: cannot read %s: %s\n", path, strerror(errno));
+        as_say(stderr, "cannot read %s: %s", path, strerror(errno));
         return NULL;
     }
     *len = got;
@@ -120,7 +120,7 @@ static int same_file(const char *input, const char *output)
         return 0;
     if (in.st_dev != out.st_dev || in.st_ino != out.st_ino)
         return 0;
-    (void)fprintf(stderr, "slopas: cannot write %s: it is the input %s\n", output, input);
+    as_say(stderr, "cannot write %s: it is the input %s", output, input);
     return 1;
 }
 
@@ -140,7 +140,7 @@ static int write_output(const char *path, const unsigned char *data, size_t len)
         created = 0;
         /* a FIFO or device is refused before it is opened (a directory fails to open) */
         if (stat(path, &st) == 0 && !S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) {
-            (void)fprintf(stderr, "slopas: cannot write %s: not a regular file\n", path);
+            as_say(stderr, "cannot write %s: not a regular file", path);
             return -1;
         }
         fd = open(path, O_WRONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
@@ -152,13 +152,13 @@ static int write_output(const char *path, const unsigned char *data, size_t len)
             what = strerror(errno);
         }
         if (what != NULL) {
-            (void)fprintf(stderr, "slopas: cannot write %s: %s\n", path, what);
+            as_say(stderr, "cannot write %s: %s", path, what);
             (void)close(fd);
             return -1;
         }
     }
     if (fd < 0) {
-        (void)fprintf(stderr, "slopas: cannot %s %s: %s\n", created ? "create" : "write", path,
+        as_say(stderr, "cannot %s %s: %s", created ? "create" : "write", path,
                       strerror(errno));
         return -1;
     }
@@ -169,12 +169,12 @@ static int write_output(const char *path, const unsigned char *data, size_t len)
     if (what == NULL)
         return 0;
     if (!created) {
-        (void)fprintf(stderr, "slopas: cannot write %s: %s (the partly written file is left)\n",
+        as_say(stderr, "cannot write %s: %s (the partly written file is left)",
                       path, what);
     } else {
-        (void)fprintf(stderr, "slopas: cannot write %s: %s\n", path, what);
+        as_say(stderr, "cannot write %s: %s", path, what);
         if (unlink(path) != 0)
-            (void)fprintf(stderr, "slopas: cannot remove the partly written %s: %s\n", path,
+            as_say(stderr, "cannot remove the partly written %s: %s", path,
                           strerror(errno));
     }
     return -1;

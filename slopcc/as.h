@@ -206,6 +206,8 @@ struct as {
 };
 
 /* asutil.c */
+/* "slopas: MESSAGE" on f, escaped as diagnostics are (asutil.c). */
+void as_say(FILE *f, const char *fmt, ...);
 void as_error(struct as *as, const char *fmt, ...);
 void as_error_at(struct as *as, unsigned line, const char *fmt, ...);
 void *as_alloc(struct as *as, size_t size);
