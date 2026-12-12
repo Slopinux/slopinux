@@ -32,6 +32,14 @@ How undefined behaviour is avoided (C17 J.2), by construction:
   - conversions to signed types of values out of range are implementation-defined
     (modulo 2^N in both compilers), as are bit-fields of signed type.
 
+What it does not generate (the run tests, tests/slopcc/run/, cover these by hand):
+switch statements have at most five cases from the fixed values {0, 1, 2, 3, -1, 7,
+100, 255, -128, 65535}, so the binary search of more than four cases is rarely reached
+and never with 64-bit or sparse values; there is no goto, no compound literal, no copy
+or value of a structure, no string literal, no pointer arithmetic or pointer
+difference, and the only static address constants are `&object` without an offset.
+Functions have at most nine parameters (so up to three on the stack).
+
 Usage: codegen_fuzz.py [PROGRAMS [SEED]]; environment FUZZ_PROGRAMS, FUZZ_SEED.
 """
 
