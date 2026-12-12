@@ -485,7 +485,8 @@ fn config_arguments(o: &Options) -> core::result::Result<(), String> {
 fn downloads(o: &Options) -> bool {
     match o.command.as_str() {
         "repo" => matches!(o.sub.as_deref(), Some("add" | "update")),
-        "update" => true,
+        // upgrade and import fetch archives from the repositories as install NAME does.
+        "update" | "upgrade" | "import" => true,
         "install" => !archive_path(o.argument.as_deref().unwrap_or("")) && o.candidates.is_empty(),
         _ => false,
     }
