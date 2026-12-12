@@ -125,9 +125,34 @@ void as_vec_init(struct as_vec *v, size_t esize)
     v->esize = esize;
 }
 
+/* Blocks 0 .. steps-1 hold 1 << (shift + k) units, the later ones 1 << (shift + steps).
+ * Returns the block that holds unit `i` and sets `*off` to its place in the block. */
+static size_t locate(uint64_t i, unsigned shift, unsigned steps, uint64_t *off)
+{
+    uint64_t first = (((uint64_t)1 << steps) - 1u) << shift; /* units before the fixed ones */
+    uint64_t q;
+    size_t k = 0;
+
+    if (i >= first) {
+        *off = (i - first) & (((uint64_t)1 << (shift + steps)) - 1u);
+        return steps + (size_t)((i - first) >> (shift + steps));
+    }
+    q = (i >> shift) + 1u;
+    while (q >> (k + 1u))
+        k++;
+    *off = i - ((((uint64_t)1 << k) - 1u) << shift);
+    return k;
+}
+
+static size_t block_units(size_t k, unsigned shift, unsigned steps)
+{
+    return (size_t)1 << (shift + (k < steps ? k : steps));
+}
+
 void *as_vec_push(struct as *as, struct as_vec *v)
 {
-    size_t b = v->count / AS_VEC_BLOCK, i = v->count % AS_VEC_BLOCK;
+    uint64_t i;
+    size_t b = locate(v->count, AS_VEC_FIRST_SHIFT, AS_VEC_STEPS, &i);
     unsigned char *elem;
 
     if (b >= v->nblocks) {
@@ -142,12 +167,13 @@ void *as_vec_push(struct as *as, struct as_vec *v)
             v->blocks = nb;
             v->capblocks = cap;
         }
-        v->blocks[v->nblocks] = as_alloc(as, AS_VEC_BLOCK * v->esize);
+        v->blocks[v->nblocks] =
+            as_alloc(as, block_units(b, AS_VEC_FIRST_SHIFT, AS_VEC_STEPS) * v->esize);
         if (v->blocks[v->nblocks] == NULL)
             return NULL;
         v->nblocks++;
     }
-    elem = v->blocks[b] + i * v->esize;
+    elem = v->blocks[b] + (size_t)i * v->esize;
     memset(elem, 0, v->esize);
     v->count++;
     return elem;
@@ -155,7 +181,10 @@ void *as_vec_push(struct as *as, struct as_vec *v)
 
 void *as_vec_at(const struct as_vec *v, size_t i)
 {
-    return v->blocks[i / AS_VEC_BLOCK] + (i % AS_VEC_BLOCK) * v->esize;
+    uint64_t off;
+    size_t b = locate(i, AS_VEC_FIRST_SHIFT, AS_VEC_STEPS, &off);
+
+    return v->blocks[b] + (size_t)off * v->esize;
 }
 
 int as_bytes_append(struct as *as, struct as_bytes *b, const void *data, size_t len)
@@ -163,21 +192,23 @@ int as_bytes_append(struct as *as, struct as_bytes *b, const void *data, size_t 
     const unsigned char *src = data;
 
     while (len > 0) {
-        size_t off = (size_t)(b->len % AS_CHUNK), n;
+        uint64_t off;
+        size_t k = locate(b->len, AS_CHUNK_FIRST_SHIFT, AS_CHUNK_STEPS, &off), n;
+        size_t size = block_units(k, AS_CHUNK_FIRST_SHIFT, AS_CHUNK_STEPS);
         unsigned char **chunk;
 
-        if (off == 0 && b->len / AS_CHUNK >= b->chunks.count) {
-            if (b->chunks.esize == 0)
-                as_vec_init(&b->chunks, sizeof(unsigned char *));
+        if (b->chunks.esize == 0)
+            as_vec_init(&b->chunks, sizeof(unsigned char *));
+        if (k >= b->chunks.count) {
             chunk = as_vec_push(as, &b->chunks);
             if (chunk == NULL)
                 return -1;
-            *chunk = as_alloc(as, AS_CHUNK);
+            *chunk = as_alloc(as, size);
             if (*chunk == NULL)
                 return -1;
         }
-        chunk = as_vec_at(&b->chunks, (size_t)(b->len / AS_CHUNK));
-        n = AS_CHUNK - off;
+        chunk = as_vec_at(&b->chunks, k);
+        n = size - (size_t)off;
         if (n > len)
             n = len;
         memcpy(*chunk + off, src, n);
@@ -188,18 +219,61 @@ int as_bytes_append(struct as *as, struct as_bytes *b, const void *data, size_t 
     return 0;
 }
 
+/* Chunk `i` of `b` and the number of its bytes in use (0 past the end). */
+const unsigned char *as_bytes_piece(const struct as_bytes *b, size_t i, size_t *len)
+{
+    uint64_t off, start;
+    size_t size;
+
+    if (i >= b->chunks.count) {
+        *len = 0;
+        return NULL;
+    }
+    /* the place of chunk i's first byte: the doubling chunks before it, then the fixed */
+    if (i <= AS_CHUNK_STEPS)
+        start = (((uint64_t)1 << i) - 1u) << AS_CHUNK_FIRST_SHIFT;
+    else
+        start = ((((uint64_t)1 << AS_CHUNK_STEPS) - 1u) << AS_CHUNK_FIRST_SHIFT) +
+                (uint64_t)(i - AS_CHUNK_STEPS) * AS_CHUNK;
+    size = block_units(i, AS_CHUNK_FIRST_SHIFT, AS_CHUNK_STEPS);
+    off = b->len - start;
+    *len = off < size ? (size_t)off : size;
+    return *(unsigned char *const *)as_vec_at(&b->chunks, i);
+}
+
+unsigned char as_bytes_at(const struct as_bytes *b, uint64_t i)
+{
+    uint64_t off;
+    size_t k = locate(i, AS_CHUNK_FIRST_SHIFT, AS_CHUNK_STEPS, &off);
+
+    return (*(unsigned char *const *)as_vec_at(&b->chunks, k))[off];
+}
+
+/* Copies bytes [from, from + n) of `b` to `out`. */
+void as_bytes_read(const struct as_bytes *b, uint64_t from, uint64_t n, unsigned char *out)
+{
+    while (n > 0) {
+        uint64_t off;
+        size_t k = locate(from, AS_CHUNK_FIRST_SHIFT, AS_CHUNK_STEPS, &off);
+        size_t size = block_units(k, AS_CHUNK_FIRST_SHIFT, AS_CHUNK_STEPS);
+        uint64_t m = size - off < n ? size - off : n;
+
+        memcpy(out, *(unsigned char *const *)as_vec_at(&b->chunks, k) + off, (size_t)m);
+        out += m;
+        from += m;
+        n -= m;
+    }
+}
+
 void as_bytes_copy(const struct as_bytes *b, unsigned char *out)
 {
-    uint64_t left = b->len;
-    size_t i = 0;
+    size_t i, n;
 
-    while (left > 0) {
-        unsigned char **chunk = as_vec_at(&b->chunks, i++);
-        size_t n = left > AS_CHUNK ? AS_CHUNK : (size_t)left;
+    for (i = 0; i < b->chunks.count; i++) {
+        const unsigned char *p = as_bytes_piece(b, i, &n);
 
-        memcpy(out, *chunk, n);
+        memcpy(out, p, n);
         out += n;
-        left -= n;
     }
 }
 

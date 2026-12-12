@@ -146,16 +146,13 @@ int as_parse_string(struct as *as, const char **pp, struct as_bytes *out)
 
 static int emit_bytes(struct as *as, const struct as_bytes *b)
 {
-    size_t i = 0;
-    uint64_t left = b->len;
+    size_t i, n;
 
-    while (left > 0) {
-        unsigned char **chunk = as_vec_at(&b->chunks, i++);
-        size_t n = left > AS_CHUNK ? AS_CHUNK : (size_t)left;
+    for (i = 0; i < b->chunks.count; i++) {
+        const unsigned char *p = as_bytes_piece(b, i, &n);
 
-        if (as_emit(as, *chunk, n, 1) < 0)
+        if (as_emit(as, p, n, 1) < 0)
             return -1;
-        left -= n;
     }
     return 0;
 }
@@ -667,7 +664,7 @@ static int section(struct as *as, const char *p)
     if (as_parse_string(as, &p, &fl) < 0)
         return -1;
     for (i = 0; i < fl.len; i++) {
-        unsigned char c = ((unsigned char **)as_vec_at(&fl.chunks, 0))[0][i];
+        unsigned char c = as_bytes_at(&fl, i);
 
         switch (c) {
         case 'a': flags |= SHF_ALLOC; break;

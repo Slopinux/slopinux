@@ -299,7 +299,7 @@ struct shdr {
     uint32_t name, type, link, info;
     uint64_t flags, offset, size, align, entsize;
     const unsigned char *data;
-    const char *sname;
+    size_t sidx; /* the name's entry in the .shstrtab table */
 };
 
 /* Gives section `idx` its file offset (a slot past `nsh` is not written). */
@@ -381,13 +381,13 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
         struct as_sec *sec = as_sec(as, (uint32_t)i);
         struct shdr *h = &sh[sec->index];
 
-        h->sname = sec->name;
         h->type = sec->type;
         h->flags = sec->flags;
         h->size = sec->size;
         h->align = sec->align;
         h->entsize = sec->entsize;
         h->data = as->out[i];
+        h->sidx = shstr.n;
         if (st_add(as, &shstr, sec->name) < 0)
             return -1;
         if (sec->relindex) {
@@ -399,7 +399,6 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
                 return -1;
             memcpy(relnames[i], ".rela", 5);
             memcpy(relnames[i] + 5, sec->name, nl + 1u);
-            r->sname = relnames[i];
             r->type = SHT_RELA;
             r->flags = SHF_INFO_LINK;
             r->size = (uint64_t)sec->relocs.count * ELF_RELA_SIZE;
@@ -407,29 +406,30 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
             r->info = sec->index;
             r->align = 8;
             r->entsize = ELF_RELA_SIZE;
+            r->sidx = shstr.n;
             if (st_add(as, &shstr, relnames[i]) < 0)
                 return -1;
         }
     }
-    sh[note_idx].sname = ".note.gnu.property";
     sh[note_idx].type = SHT_NOTE;
     sh[note_idx].flags = SHF_ALLOC;
     sh[note_idx].size = 48;
     sh[note_idx].align = 8;
     sh[note_idx].data = note;
+    sh[note_idx].sidx = shstr.n;
     if (st_add(as, &shstr, ".note.gnu.property") < 0)
         return -1;
-    sh[symtab_idx].sname = ".symtab";
+    sh[symtab_idx].sidx = 0;
     sh[symtab_idx].type = SHT_SYMTAB;
     sh[symtab_idx].size = (uint64_t)nsym * ELF_SYM_SIZE;
     sh[symtab_idx].link = strtab_idx;
     sh[symtab_idx].info = (uint32_t)nlocal;
     sh[symtab_idx].align = 8;
     sh[symtab_idx].entsize = ELF_SYM_SIZE;
-    sh[strtab_idx].sname = ".strtab";
+    sh[strtab_idx].sidx = 1;
     sh[strtab_idx].type = SHT_STRTAB;
     sh[strtab_idx].align = 1;
-    sh[shstrtab_idx].sname = ".shstrtab";
+    sh[shstrtab_idx].sidx = 2;
     sh[shstrtab_idx].type = SHT_STRTAB;
     sh[shstrtab_idx].align = 1;
     /* symbol names */
@@ -447,18 +447,8 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
     sh[strtab_idx].size = str.size;
     sh[shstrtab_idx].size = shstr.size;
     /* names of the section headers */
-    {
-        size_t k;
-
-        for (ish = 1; ish < nsh; ish++) {
-            for (k = 0; k < shstr.n; k++) {
-                if (strcmp(shstr.names[k], sh[ish].sname) == 0) {
-                    sh[ish].name = shstr.offs[k];
-                    break;
-                }
-            }
-        }
-    }
+    for (ish = 1; ish < nsh; ish++)
+        sh[ish].name = shstr.offs[sh[ish].sidx];
     /* layout */
     off = ELF_EHDR_SIZE;
     for (ish = 1; ish < nsh; ish++) {

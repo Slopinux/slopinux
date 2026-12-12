@@ -198,10 +198,18 @@ static int new_section(struct as *as, const char *name, size_t len, uint32_t typ
 int as_section(struct as *as, const char *name, size_t len, int have_attrs, uint32_t type,
                uint64_t flags, uint64_t entsize)
 {
-    size_t i;
+    size_t h;
 
-    for (i = 0; i < as->secs.count; i++) {
-        struct as_sec *sec = as_sec(as, (uint32_t)i);
+    /* open addressing; AS_MAX_SECTIONS keeps the table less than half full */
+    if (as->sechash == NULL) {
+        as->sechash = as_zalloc(as, AS_SEC_HASH * sizeof *as->sechash);
+        if (as->sechash == NULL)
+            return -1;
+    }
+    for (h = hash(name, len) & (AS_SEC_HASH - 1u); as->sechash[h] != 0;
+         h = (h + 1u) & (AS_SEC_HASH - 1u)) {
+        uint32_t i = as->sechash[h] - 1u;
+        struct as_sec *sec = as_sec(as, i);
 
         if (strlen(sec->name) == len && memcmp(sec->name, name, len) == 0) {
             if (have_attrs && (sec->type != type || sec->flags != flags ||
@@ -209,7 +217,7 @@ int as_section(struct as *as, const char *name, size_t len, int have_attrs, uint
                 as_error(as, "section %s redeclared with different attributes", sec->name);
                 return -1;
             }
-            as->cur = (uint32_t)i;
+            as->cur = i;
             return 0;
         }
     }
@@ -221,7 +229,10 @@ int as_section(struct as *as, const char *name, size_t len, int have_attrs, uint
             return -1;
         }
     }
-    return new_section(as, name, len, type, flags, entsize);
+    if (new_section(as, name, len, type, flags, entsize) < 0)
+        return -1;
+    as->sechash[h] = (uint32_t)as->secs.count;
+    return 0;
 }
 
 void as_here(struct as *as, struct as_pos *pos)

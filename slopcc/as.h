@@ -32,6 +32,7 @@
 #define AS_MAX_INPUT (64u * 1024u * 1024u)     /* input file */
 #define AS_MAX_LINE 65536u                     /* bytes in one line */
 #define AS_MAX_SECTIONS 4000u                  /* sections (ELF needs < 0xff00 with .rela) */
+#define AS_SEC_HASH 8192u                      /* section name hash slots (> 2 x sections) */
 #define AS_MAX_SECTION_SIZE (256u * 1024u * 1024u) /* bytes of one section, and of all */
 #define AS_MAX_SYMBOLS 2000000u                /* symbols, labels included */
 #define AS_MAX_EXPR_DEPTH 64                   /* nesting of expressions */
@@ -40,8 +41,11 @@
 #define AS_MAX_RELAX_WORK 400000000u           /* item visits of branch relaxation */
 #define AS_MAX_EQU_DEPTH 64                    /* chain of .set symbols */
 
-/* Growable array in blocks: elements never move, the block table doubles. */
-#define AS_VEC_BLOCK 1024u
+/* Growable array in blocks: elements never move, the block table doubles. Block k
+ * holds 8 << k elements up to AS_VEC_BLOCK, so a short array takes little memory. */
+#define AS_VEC_FIRST_SHIFT 3u /* 8 elements in the first block */
+#define AS_VEC_STEPS 7u       /* blocks that double before the size is fixed */
+#define AS_VEC_BLOCK (1u << (AS_VEC_FIRST_SHIFT + AS_VEC_STEPS)) /* 1024 */
 struct as_vec {
     unsigned char **blocks;
     size_t nblocks;
@@ -50,10 +54,13 @@ struct as_vec {
     size_t esize;
 };
 
-/* Byte buffer in fixed chunks (section contents, string tables). */
-#define AS_CHUNK 65536u
+/* Byte buffer in chunks (section contents, strings): chunk k holds 64 << k bytes up
+ * to AS_CHUNK, so a short string takes little memory; chunks never move. */
+#define AS_CHUNK_FIRST_SHIFT 6u /* 64 bytes in the first chunk */
+#define AS_CHUNK_STEPS 10u      /* chunks that double before the size is fixed */
+#define AS_CHUNK (1u << (AS_CHUNK_FIRST_SHIFT + AS_CHUNK_STEPS)) /* 65536 */
 struct as_bytes {
-    struct as_vec chunks; /* of unsigned char *, each AS_CHUNK bytes */
+    struct as_vec chunks; /* of unsigned char * */
     uint64_t len;
 };
 
@@ -187,6 +194,7 @@ struct as {
     int used_xmm;
     int used_x87;         /* an instruction GNU as counts as x87 (fcomi, fcmov, ...) */
     struct as_vec secs;   /* struct as_sec * */
+    uint32_t *sechash;    /* AS_SEC_HASH slots: section index + 1, 0 empty */
     uint32_t cur;         /* current section */
     struct as_sym **htab;
     size_t hsize;
@@ -218,6 +226,9 @@ void *as_vec_push(struct as *as, struct as_vec *v);
 void *as_vec_at(const struct as_vec *v, size_t i);
 int as_bytes_append(struct as *as, struct as_bytes *b, const void *data, size_t len);
 void as_bytes_copy(const struct as_bytes *b, unsigned char *out);
+void as_bytes_read(const struct as_bytes *b, uint64_t from, uint64_t n, unsigned char *out);
+const unsigned char *as_bytes_piece(const struct as_bytes *b, size_t i, size_t *len);
+unsigned char as_bytes_at(const struct as_bytes *b, uint64_t i);
 
 /* assym.c */
 struct as_sym *as_sym_get(struct as *as, const char *name, size_t len);

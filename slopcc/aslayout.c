@@ -401,7 +401,7 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
 /* Final contents of one section: fixed bytes with the items in between. */
 static int build(struct as *as, uint32_t s, struct as_sec *sec, unsigned char **outp)
 {
-    unsigned char *out, *fixed;
+    unsigned char *out;
     size_t n = sec->items.count, i;
     uint64_t from = 0;
 
@@ -409,16 +409,13 @@ static int build(struct as *as, uint32_t s, struct as_sec *sec, unsigned char **
     if (sec->type == SHT_NOBITS)
         return 0;
     out = as_zalloc(as, (size_t)sec->size + 1u);
-    fixed = as_alloc(as, (size_t)sec->fixed + 1u);
-    if (out == NULL || fixed == NULL)
+    if (out == NULL)
         return -1;
-    if (sec->data.len)
-        as_bytes_copy(&sec->data, fixed);
     for (i = 0; i < n; i++) {
         struct as_item *it = as_vec_at(&sec->items, i);
         unsigned char *q = out + it->addr;
 
-        memcpy(out + from + sec->prefix[i], fixed + from, (size_t)(it->fixed - from));
+        as_bytes_read(&sec->data, from, it->fixed - from, out + from + sec->prefix[i]);
         from = it->fixed;
         if (it->kind == IT_ALIGN) {
             if (it->fill_nop)
@@ -453,7 +450,7 @@ static int build(struct as *as, uint32_t s, struct as_sec *sec, unsigned char **
             }
         }
     }
-    memcpy(out + from + sec->prefix[n], fixed + from, (size_t)(sec->fixed - from));
+    as_bytes_read(&sec->data, from, sec->fixed - from, out + from + sec->prefix[n]);
     *outp = out;
     return 0;
 }
