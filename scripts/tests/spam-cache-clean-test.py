@@ -166,6 +166,7 @@ def test(s, standard, add):
     # ------------------------------------------------------- hostile trees
     lines.append(hostile(s, add, directory, digest, listing))
     lines.append(concurrency(s, add, directory, digest, cached))
+    lines.append(oversized(s, add, directory, digest, cached))
     c["matrix"].append(matrix(s, add, directory, digest, cached))
     return lines
 
@@ -366,6 +367,39 @@ def concurrency(s, add, directory, digest, cached):
     assert cached(state) == names[1:]
     assert s.value(state, "check")["ok"]
     return "cache clean: the scope lock in both orders; a dry run takes none; a vanished name"
+
+
+def oversized(s, add, directory, digest, cached):
+    """More entries than spam reads from one directory (32,768): the message
+    names the cache directory, the limit, that nothing was removed and what to
+    do (review P3-5); with entries moved out, cache clean empties it."""
+    c = s.c
+    dmode = 0o755 if c["ROOT"] else 0o700
+    state = s.state("cache-oversized")
+    add(s, state, "cache", directory, digest)
+    cache = state / "cache"
+    cache.mkdir(mode=0o700)
+    cache.chmod(dmode)
+    limit = 32768
+    for number in range(limit + 1):
+        fd = os.open(cache / (".tmp-%032x" % number), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.close(fd)
+    for extra in [["--yes"], ["--dry-run", "--yes"], []]:
+        error = s.error(state, "cache", "clean", *extra)
+        assert error["code"] == "invalid", (extra, error)
+        message = error["message"]
+        assert str(cache) in message and "32,768" in message and "nothing was removed" in message, message
+        assert "by hand" in message, message
+        assert len(os.listdir(cache)) == limit + 1
+    # Moved out by hand (removed here, to stay quick under emulation).
+    for number in range(2, limit + 1):
+        (cache / (".tmp-%032x" % number)).unlink()
+    r = json.loads(s.spam(state, "cache", "clean", "--yes").stdout)
+    assert r["files"] == 2 and r["changed"], r
+    assert cached(state) == []
+    assert s.value(state, "check")["ok"]
+    shutil.rmtree(state)
+    return "cache clean: a cache above 32,768 entries is refused with what to do"
 
 
 def matrix(s, add, directory, digest, cached):
