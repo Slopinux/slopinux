@@ -353,6 +353,13 @@ static int defines_strongly(struct ld *ld, const char *path, const struct archiv
     return 0;
 }
 
+/* 1 if `g` is wanted by the archive rule: undefined with a non-weak reference, or
+   common. */
+static int wanted(const struct ld_sym *g)
+{
+    return g != NULL && ((g->state == GS_UNDEF && g->strong_ref) || g->state == GS_COMMON);
+}
+
 /*
  * The archive rule (GNU ld's, as observed with GNU ld 2.47; docs/slopcc/README.md §12):
  * a member is linked when the symbol index says it defines a symbol that, at that
@@ -361,15 +368,17 @@ static int defines_strongly(struct ld *ld, const char *path, const struct archiv
  * common definition does not link it). The index is scanned again as long as a pass
  * links a member, because a member linked late can need one listed earlier; archives
  * before this one are not scanned again (as GNU ld without --start-group), so the order
- * of the command line still matters.
+ * of the command line still matters. ldscan.c gives the entries of these passes that
+ * can link a member, in the same order, so the work does not grow with the passes.
  */
 static int add_archive(struct ld *ld, size_t file_index)
 {
     const struct ld_input_file *f = &ld->opt->inputs[file_index];
     struct archive a;
+    struct ld_scan scan;
     unsigned char *linked;
     struct eobj **parsed;
-    int progress = 1;
+    size_t k;
 
     if (!ar_parse(ld->t, &a, f->path, f->data, f->size))
         return 0;
@@ -380,48 +389,50 @@ static int add_archive(struct ld *ld, size_t file_index)
     }
     linked = tool_zalloc(ld->t, a.nmember == 0 ? 1 : a.nmember);
     parsed = tool_array(ld->t, a.nmember == 0 ? 1 : a.nmember, sizeof *parsed);
-    if (linked == NULL || parsed == NULL)
+    if (linked == NULL || parsed == NULL || !ld_scan_init(ld->t, &scan, &a))
         return 0;
-    while (progress) {
-        size_t k;
+    while (ld_scan_next(&scan, &k)) {
+        size_t m = a.sym[k].member, i;
+        struct ld_sym *g = ld_lookup(ld, a.sym[k].name, 0);
+        struct ld_obj *o, *by;
+        char *where;
 
-        progress = 0;
-        for (k = 0; k < a.nsym; k++) {
-            size_t m = a.sym[k].member;
-            struct ld_sym *g;
-            struct ld_obj *o, *by;
-            char *where;
+        if (!wanted(g)) {
+            ld_scan_keep(&scan);
+            continue;
+        }
+        if (linked[m]) {
+            ld_scan_forget(&scan);
+            continue;
+        }
+        if (g->state == GS_UNDEF) {
+            by = g->ref;
+        } else {
+            int d = defines_strongly(ld, f->path, &a, m, parsed, g->name);
 
-            if (linked[m])
-                continue;
-            g = ld_lookup(ld, a.sym[k].name, 0);
-            if (g == NULL)
-                continue;
-            if (g->state == GS_UNDEF && g->strong_ref) {
-                by = g->ref;
-            } else if (g->state == GS_COMMON) {
-                int d = defines_strongly(ld, f->path, &a, m, parsed, g->name);
-
-                if (d < 0)
-                    return 0;
-                if (d == 0)
-                    continue;
-                by = g->def;
-            } else {
+            if (d < 0)
+                return 0;
+            if (d == 0) {
+                ld_scan_forget(&scan);
                 continue;
             }
-            linked[m] = 1;
-            where = member_where(ld, f->path, a.member[m].name);
-            if (where == NULL)
-                return 0;
-            if (!add_object(ld, file_index, a.member[m].name, where, a.member[m].data,
-                            a.member[m].size, &o))
-                return 0;
-            if (!record_pull(ld, o, by, g->name))
-                return 0;
-            progress = 1;
-            if (ld->t->fatal)
-                return 0;
+            by = g->def;
+        }
+        ld_scan_forget(&scan);
+        linked[m] = 1;
+        where = member_where(ld, f->path, a.member[m].name);
+        if (where == NULL)
+            return 0;
+        if (!add_object(ld, file_index, a.member[m].name, where, a.member[m].data,
+                        a.member[m].size, &o))
+            return 0;
+        if (!record_pull(ld, o, by, g->name))
+            return 0;
+        if (ld->t->fatal)
+            return 0;
+        for (i = o->e.first_global; i < o->e.nsym; i++) {
+            if (wanted(o->gsym[i]))
+                ld_scan_wanted(&scan, o->gsym[i]->name, k);
         }
     }
     return 1;

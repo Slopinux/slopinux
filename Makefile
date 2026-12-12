@@ -415,8 +415,8 @@ SLOPCC_SEMA_FUZZ := $(BIN)/slopcc-sema-fuzz
 SLOPLD_COMMON_OBJS := $(OBJ)/slopcc/arena.o $(OBJ)/slopcc/tool.o $(OBJ)/slopcc/elfobj.o \
                       $(OBJ)/slopcc/arread.o $(OBJ)/slopcc/arwrite.o
 SLOPLD_LIB_OBJS := $(SLOPLD_COMMON_OBJS) $(OBJ)/slopcc/ldlink.o $(OBJ)/slopcc/ldinput.o \
-                   $(OBJ)/slopcc/ldsym.o $(OBJ)/slopcc/ldlayout.o $(OBJ)/slopcc/ldreloc.o \
-                   $(OBJ)/slopcc/ldwrite.o $(OBJ)/slopcc/ldmap.o
+                   $(OBJ)/slopcc/ldscan.o $(OBJ)/slopcc/ldsym.o $(OBJ)/slopcc/ldlayout.o \
+                   $(OBJ)/slopcc/ldreloc.o $(OBJ)/slopcc/ldwrite.o $(OBJ)/slopcc/ldmap.o
 SLOPLD_OBJS := $(OBJ)/slopcc/ldmain.o $(SLOPLD_LIB_OBJS)
 SLOPLD := $(BIN)/slopld
 SLOPLD_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPLD_OBJS))

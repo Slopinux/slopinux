@@ -135,6 +135,40 @@ int ld_link(struct tool *t, const struct ld_options *opt, struct buf *image, str
 int ld_add_file(struct ld *ld, size_t file_index);
 const char *ld_where(const struct ld_obj *o);
 
+/*
+ * ldscan.c: which index entries of an archive the archive rule examines, and in which
+ * order (README §12, "Archives"). After ld_scan_init, ld_scan_next gives the next entry
+ * to examine (0 when none is due any more, which ends the archive); for each the caller
+ * calls ld_scan_keep (its name is not wanted now) or ld_scan_forget (the entry can never
+ * link its member: the member is linked, now or before, or the name is common and the
+ * member does not define it strongly), and after linking a member ld_scan_wanted for
+ * each name of the member's global symbols that is wanted after it.
+ */
+struct ld_scan {
+    const struct archive *a;
+    uint32_t nsym;            /* index entries */
+    uint32_t ngroup;          /* distinct names among them */
+    uint32_t hmask;
+    uint32_t *head;           /* [hmask + 1] hash chains of groups: 1 + group, or 0 */
+    uint32_t *hnext;          /* [nsym] the same for the next group of a chain */
+    uint32_t *start;          /* [ngroup + 1] group g's slots are start[g] .. start[g + 1] */
+    uint32_t *ent;            /* [nsym] slot -> index entry; by name, index order within */
+    uint32_t *live;           /* [nsym + 1] union-find: the first live slot at or after */
+    uint32_t *cur;            /* [ngroup] the slot a due group is at */
+    unsigned char *flag;      /* [ngroup] due in this pass, due in the next pass */
+    uint32_t *heap;           /* [ngroup] groups due in this pass, by their entry */
+    size_t nheap;
+    uint32_t *next;           /* [ngroup] groups due from their start in the next pass */
+    size_t nnext;
+    uint32_t group;           /* the group of the entry ld_scan_next gave last */
+};
+
+int ld_scan_init(struct tool *t, struct ld_scan *s, const struct archive *a);
+int ld_scan_next(struct ld_scan *s, size_t *entry);
+void ld_scan_keep(struct ld_scan *s);
+void ld_scan_forget(struct ld_scan *s);
+void ld_scan_wanted(struct ld_scan *s, const char *name, size_t entry);
+
 /* ldsym.c */
 struct ld_sym *ld_lookup(struct ld *ld, const char *name, int create);
 int ld_add_symbols(struct ld *ld, struct ld_obj *o);
