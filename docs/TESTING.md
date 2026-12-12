@@ -415,7 +415,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   calls and function pointers) and 1,200 static objects of nested struct, union, array
   and bit-field types with initializers that override one another (designators into
   what braced lists, strings or scalars initialized, braced lists and strings over
-  designated members, other union members, brace elision). Each object's bytes,
+  designated members, other union members, brace elision, positional items after
+  array designators whose index expressions analyse compound literals nested up to 100
+  levels). Each object's bytes,
   computed from slopcc's flattened initializer, must equal the bytes GCC puts in its
   object file. GCC must also agree on which lines are rejected
   (except the two named classes the owner decided against GCC, counted: a prototype

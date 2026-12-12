@@ -514,10 +514,11 @@ agent.*
   does not call `f`). The footnote to 6.7.9p23 leaves it unspecified whether it is
   evaluated; GCC does not evaluate it either. (2) An earlier struct or union *value*
   stays when a later designator initializes part of it (`struct out o = { .in = t,
-  .in.y = 9 };` keeps `t.x` and `t.z`), as the agent recalls the committee's answer
-  to DR 413 reading 6.7.9p19: implicit initialization does not override explicit
-  initialization. The DR text was not checked in this session. GCC instead
-  drops the whole value (`o.in` is 0, 9, 0). This predates the round; only automatic
+  .in.y = 9 };` keeps `t.x` and `t.z`). The only justification is the agent's memory
+  of the committee's answer to DR 413, which is unverified: the DR's text was not
+  checked, so nothing is claimed about what it says. GCC instead drops the whole value
+  (`o.in` is 0, 9, 0); `tests/slopcc/sema/init-override` pins slopcc's behaviour
+  (`o1`, `h1`, `h3`, `b1`), and README §9 lists it among the differences from GCC. This predates the round; only automatic
   objects take such values. (3) A braced list or string inside such a value has to zero
   its subobject without zeroing the rest of the value. That is a new kind of element in
   the flattened initializer: an element whose `expr` is NULL zeroes its subobject (`struct b
@@ -529,6 +530,31 @@ agent.*
   `data_object` never sees one, because static objects take no struct or union values.
   The alternative would follow GCC: drop the value, and then no new element is needed.
   It would change behaviour (2) as well.
+- **Fifth review round (2026-12-12, PR #122, a bug found in the fourth):** an array
+  designator whose expression held a compound literal deep enough to grow the
+  initializer frame stack lost its index. `designate()` kept a pointer to the
+  designated frame across the analysis of the expression. That analysis reenters
+  `check_initializer` for the compound literal, and its pushes can move the stack, so
+  the index was written into the old copy, and the next positional item went to the
+  wrong element (`int a[10] = { [sizeof((char[1]…[1]){…}) + 3] = 1, 2 };` with 20
+  levels put the `2` at index 1, GCC at 5; one element further on, a valid initializer
+  was refused as having excess elements). The arena frees nothing, so the old copy stays
+  valid memory: a wrong result, never a write into freed memory. Neither UBSan nor any
+  other tool of the project could catch it: UBSan does not check heap lifetimes, and
+  the project has no sanitizer that does (there is no AddressSanitizer build, and with
+  memory that is never freed it would not report this either). Only the differential
+  tests can. Fixed by fetching the frame again after the expression. Every pointer into
+  a growable buffer kept across a call that can grow the buffer was audited (frames,
+  switch cases and entities in the analysis; the parser's lookahead is a fixed array;
+  include directories, macro bodies, string pieces, splices, the identifier table and
+  output buffers in the preprocessor): the other users of the frame stack fetch it
+  after their last call that can push, and every other buffer is filled before
+  anything points into it, or is only read after the copy. `push()` documents the
+  rule. Tests: `tests/slopcc/sema/init-frames` (the stack grown from 16 to 32, 64 and
+  128 frames inside designators), and `slopcc-sema-diff` now generates array
+  designators whose index expressions analyse compound literals nested up to 100
+  levels, or of struct types with initializers of their own, followed by positional
+  items, all compared with GCC's object bytes. The element interface is unchanged.
 - **Why:** annotating the existing tree is the smallest design and keeps every node's
   location; conversion nodes keep the operand types 14k needs; defined 128-bit arithmetic
   is exact for every integer type including `__int128` and cannot itself misbehave;

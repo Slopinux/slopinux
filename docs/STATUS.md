@@ -581,11 +581,23 @@ initialized objects byte-for-byte equal to GCC's from 3,961 elements);
 rejected by both, 6 only by slopcc's strict rules, 2 refused by GCC only for
 `(char)1e3` not evaluated); `decisions-check` PASS. The preprocessor's diff and fuzz
 suites were not run (nothing they cover changed). Not run: `analyze.sh`, `make check`,
-`make run-tests`; CI runs them. Found and not fixed (older than this round): an array
-designator whose expression holds a compound literal nested deeply enough to grow the
-initializer frame stack writes its index into the old copy of the stack, so the next
-positional element lands at the wrong index (`int a[10] = { [sizeof((char[1]…[1]){…}) +
-3] = 1, 2 };` with 20 levels puts the `2` at index 1, GCC at 5).
+`make run-tests`; CI runs them. An older bug found in this round is fixed in the
+fifth.
+*Fifth review round (2026-12-12, PR #122):* an array designator whose expression held a
+compound literal nested deeply enough to grow the initializer frame stack wrote its index
+into the old copy of the stack (a pointer kept across the expression's analysis), so the
+next positional item went to the wrong element (`int a[10] = { [sizeof((char[1]…[1]){…})
++ 3] = 1, 2 };` with 20 levels put the `2` at index 1, GCC at 5). Wrong results only:
+the arena never frees, so the old copy was valid memory. No tool of the project could
+have caught it (UBSan does not check heap lifetimes); only the differential tests can.
+Fixed in `slopcc/sinit.c` (the frame is fetched again). The audit of every pointer into
+a growable buffer kept across a call that can grow it found no other case (D-113). Tests
+came first: `tests/slopcc/sema/init-frames` (3 objects, the stack grown to 32, 64 and
+128 frames) failed on the old code. The `slopcc-sema-diff` generator now also writes
+array designators whose index expressions analyse compound literals; on the old code it
+failed (`init03.c` `g612`: GCC's bytes differ). D-113 now says plainly that the struct
+value choice of the fourth round rests only on the agent's unverified memory of DR 413.
+The element interface is unchanged.
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
 Rust gzip/DEFLATE, whole-archive Ed25519 verification, per-file SHA-256 checksums,
