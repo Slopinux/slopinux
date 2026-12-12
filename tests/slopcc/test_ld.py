@@ -1110,7 +1110,51 @@ def run_limits():
             n += expect("limits %d objects" % (count + 1), ["-o", "out", "main.o", "chain.a"],
                         d, 1, err("chain.a(m65535.o): more than 65536 objects"), timeout=600)
     os.unlink(os.path.join(d, "chain.a"))
+    n += run_rescan_bound(d)
     print("slopld-test: %d limit cases" % n)
+
+
+def run_rescan_bound(d):
+    """Archive rescans are bounded (README §12): a chain of 30,000 members whose index
+    lists each member before the one that needs it takes one pass per member, and the
+    3,000,000 index entries of a symbol nobody wants must not be visited again in each
+    pass. Visiting every entry in every pass (9e10 visits) takes hours; the bounded
+    rescans take seconds. The limit of 60 seconds per link leaves room for a slow host."""
+    count, junk = 30000, 3000000
+    members, idx = [], []
+    for i in range(count):
+        o = ew.Obj()
+        t = o.sec(".text", ew.SHT_PROGBITS, ew.SHF_ALLOC | ew.SHF_EXECINSTR, b"\xc3")
+        o.sym("s%d" % i, 0, 1, ew.STB_GLOBAL, ew.STT_FUNC, shndx=t)
+        if i > 0:
+            o.sym("s%d" % (i - 1), bind=ew.STB_GLOBAL)
+        members.append(("m%d.o" % i, o.build().bytes()))
+        idx.append(("s%d" % i, i))
+    o = ew.Obj()
+    t = o.sec(".text", ew.SHT_PROGBITS, ew.SHF_ALLOC | ew.SHF_EXECINSTR, b"\xc3")
+    o.sym("unwanted", 0, 1, ew.STB_GLOBAL, ew.STT_FUNC, shndx=t)
+    members.append(("junk.o", o.build().bytes()))
+    idx += [("unwanted", count)] * junk
+    write(d, "rescan.a", ew.archive(members, idx))
+    root = ew.exit_object()
+    root.sym("s%d" % (count - 1), bind=ew.STB_GLOBAL)
+    write(d, "root.o", root.build().bytes())
+    global checks
+    n = 0
+    for tool in (SLOPLD, SLOPLD_UBSAN):
+        checks += 1
+        name = "limits bounded rescans (%s)" % os.path.basename(tool)
+        try:
+            got = slopld(["-o", "out", "root.o", "rescan.a"], d, tool, timeout=60)
+        except subprocess.TimeoutExpired:
+            fail(name, "the link took longer than 60 seconds")
+            continue
+        if got != (0, ""):
+            fail(name, "expected status 0 and no output, got status %d:\n%s" % got)
+            continue
+        n += 1
+    os.unlink(os.path.join(d, "rescan.a"))
+    return int(n == 2)
 
 
 # ----------------------------------------------------------------------------- main
