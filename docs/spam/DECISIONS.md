@@ -1858,7 +1858,8 @@ deleted the metadata comparison); damaged, symbolic-link, hard-link and director
 entries, each with its exact message and code, nothing removed, and `--no-cache`
 building past them; the swapped entry pinned as a known limit; the key file changed
 while the build is held (kills mutant M12); plain messages for refused archives, gzip
-data, patches and a symbolically linked key; and, as root, a user with group 0 or a
+data, patches, a symbolically linked key and an unreadable recipe directory or
+file; and, as root, a user with group 0 or a
 supplementary group 0 refused before anything is read or written.
 
 **Independent review (2026-12-12).** A read-only review by another agent found no

@@ -773,7 +773,7 @@ refused archives, gzip data, patches and a symbolically linked key, and group 0
 refused before anything is read; new tests kill the review's surviving mutants M9
 (no metadata comparison) and M12 (no changed-key check). Local evidence of the
 round: Clippy PASS (18 crates); `spam-unit-run` PASS 3,954; `spam-fuzz` PASS at
-2,000 inputs (seed 0x5a3); `spam-build-run` PASS 779 checks as uid 1000 and 11 as
+2,000 inputs (seed 0x5a3); `spam-build-run` PASS 791 checks as uid 1000 and 11 as
 root (container); QEMU `run-test-spam-build` PASS 30 checks in 13 s under TCG;
 `make decisions-check` PASS.
 
