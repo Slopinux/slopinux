@@ -217,7 +217,17 @@ impl Plan {
         let objects = root.managed_dir("store", true, POLICY)?;
         let mut shown = Vec::with_capacity(records.len());
         for ((archive, _), record) in archives.iter().zip(&records) {
-            store::stage_object(&objects, POLICY, &archive.bytes, &archive.package, record, hook)?;
+            store::stage_object(&objects, POLICY, &archive.bytes, &archive.package, record, hook).map_err(|e| match e {
+                // An existing object failed its audit. Objects no profile uses are not
+                // covered by spam check (D-139 known limit), so say what to do.
+                Error::Dirty(path) => fail(format!(
+                    "the store object {}/store/{} of build dependency {}@{} is damaged: {} is modified, missing or unmanaged. \
+                     If spam check passes, no profile uses it: remove that directory and build again (spam unpacks it again from its archive). \
+                     If spam check reports it, a profile uses it too, and removing it would damage that profile",
+                    state, record.archive, record.name, record.version, path
+                )),
+                e => e,
+            })?;
             shown.push(Shown { name: record.name.clone(), host: format!("{}/store/{}/root", state, record.archive) });
         }
         Ok(shown)
