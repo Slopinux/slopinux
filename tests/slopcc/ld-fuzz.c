@@ -12,13 +12,14 @@
  *  - generated links (format-aware): one to five relocatable objects written here from
  *    the gABI layouts, with .text, .rodata (also mergeable and string sections), .data,
  *    .bss, .comment, the stack note and the property note; local, file and section
- *    symbols, global, weak, hidden, common and absolute ones, undefined references
- *    between the objects (and some to nothing); relocations of the five supported
- *    types against every kind of symbol with small, large and boundary addends, and
- *    sometimes other types, symbol indexes and offsets out of range; some objects are
- *    put into an archive made by ar_build(); some links use --wrap. One in three is
- *    then damaged: fields of the ELF header, section headers, symbols or relocations
- *    set to boundary values, or bytes changed;
+ *    symbols, global, weak, hidden, common (one in eight of size 0) and absolute ones
+ *    (one section in eight empty, so labels also land in empty output sections),
+ *    undefined references between the objects (and some to nothing); relocations of
+ *    the five supported types against every kind of symbol with small, large and
+ *    boundary addends, and sometimes other types, symbol indexes and offsets out of
+ *    range; some objects are put into an archive made by ar_build(); some links use
+ *    --wrap. One in three is then damaged: fields of the ELF header, section headers,
+ *    symbols or relocations set to boundary values, or bytes changed;
  *  - mutated seeds: a SEED with one to eight byte-level mutations (flips, boundary
  *    values at aligned offsets, ranges zeroed, duplicated or cut off), linked after a
  *    generated object that defines _start and refers to symbols the seed defines (for
@@ -315,7 +316,11 @@ static void gen_object(struct gobj *g, unsigned k, int wrap)
 
         if (!one_in(3))
             continue;
-        size = sec_kinds[i].type == SHT_NOBITS ? pick(4096) : 8 + pick(300);
+        /* One in eight is empty, so that labels land in empty output sections. */
+        if (one_in(8))
+            size = 0;
+        else
+            size = sec_kinds[i].type == SHT_NOBITS ? pick(4096) : 8 + pick(300);
         if (sec_kinds[i].entsize == 8)
             size = (size + 7) & ~(uint64_t)7;
         s = add_sec(g, sec_kinds[i].name, sec_kinds[i].type, sec_kinds[i].flags, size,
@@ -374,7 +379,7 @@ static void gen_object(struct gobj *g, unsigned k, int wrap)
             break;
         case 1:
             (void)add_sym(g, buf, STB_GLOBAL, STT_OBJECT, SHN_COMMON, pow2_upto(6),
-                          pick(300));
+                          one_in(8) ? 0 : pick(300));
             break;
         case 2:
             if (!clean && one_in(4))
