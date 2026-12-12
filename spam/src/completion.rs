@@ -59,9 +59,12 @@ pub const PUBLISHER: &[&str] = &["--json", "--verbose"];
 pub const FIRST: &[&str] = &["--help", "--version", "--user", "--system", "--root", "--profile", "--json", "--verbose"];
 /// Options whose value is the next word.
 pub const VALUE_OPTIONS: &[&str] = &[
-    "--root", "--key", "--profile", "--with", "--root-sha256", "--mirror", "--name", "--role-key",
-    "--threshold", "--expires", "--signing-key", "--publisher-key", "--role", "--old", "--new",
+    "--root", "--key", "--profile", "--with", "--root-sha256", "--mirror", "--ca", "--name", "--role-key",
+    "--threshold", "--expires", "--signing-key", "--publisher-key", "--role", "--old", "--new", "--reason",
 ];
+/// The state options without `--root`, for `config set` (a state chosen with
+/// `--root` reads no configuration file, D-132).
+pub const SCOPE: &[&str] = &["--user", "--system", "--json", "--verbose"];
 
 const fn command(words: &'static str, common: &'static [&'static str], options: &'static [&'static str], operand: Names) -> Command {
     Command { words, common, options, operand }
@@ -97,17 +100,41 @@ pub const COMMANDS: &[Command] = &[
     command("profile create", STATE, &["--dry-run"], Nothing),
     command("profile remove", STATE, &["--dry-run", "--yes"], Profiles),
     command("repo list", STATE, &[], Nothing),
-    command("repo add", STATE, &["--root-sha256", "--mirror"], Nothing),
+    command("repo add", STATE, &["--root-sha256", "--mirror", "--ca"], Nothing),
     command("repo remove", STATE, &["--forget"], Repositories),
     command("repo set-mirrors", STATE, &["--mirror"], Repositories),
+    command("repo set-ca", STATE, &[], Repositories),
     command("repo update", STATE, &[], Repositories),
     command("update", STATE, &[], Repositories),
     command("search", STATE, &[], Nothing),
+    // Stage 8 #12 parts 1–5 and 7 (D-131, D-134, D-135, D-132, D-136, D-138).
+    command("history", STATE, P, Nothing),
+    command("transaction list", STATE, P, Nothing),
+    command("rollback", STATE, PD, Nothing),
+    command("clean", STATE, &["--profile", "--dry-run", "--yes"], Nothing),
+    command("outdated", STATE, P, Nothing),
+    command("upgrade", STATE, PD, Installed),
+    command("lock", STATE, PD, Nothing),
+    command("unlock", STATE, PD, Nothing),
+    command("export", STATE, P, Nothing),
+    command("import", STATE, PD, Nothing),
+    command("config", STATE, &[], Nothing),
+    command("config set", SCOPE, &[], Nothing),
+    command("doctor", STATE, &["--fix", "--yes"], Nothing),
+    command("env shell", STATE, &["--dry-run"], Profiles),
+    command("cache clean", STATE, &["--dry-run", "--yes"], Nothing),
     command("key generate", PUBLISHER, &[], Nothing),
     command("repo create", PUBLISHER, &["--name", "--role-key", "--threshold", "--expires", "--signing-key"], Nothing),
     command("repo publish", PUBLISHER, &["--root-sha256", "--publisher-key", "--expires", "--signing-key"], Nothing),
     command("repo sign", PUBLISHER, &["--root-sha256", "--expires", "--signing-key"], Nothing),
     command("repo rotate-key", PUBLISHER, &["--root-sha256", "--role", "--old", "--new", "--expires", "--signing-key"], Nothing),
+    command(
+        "repo unpublish",
+        PUBLISHER,
+        &["--root-sha256", "--reason", "--all-versions", "--ignore-dependents", "--expires", "--signing-key"],
+        Nothing,
+    ),
+    command("repo clean", PUBLISHER, &["--root-sha256"], Nothing),
     command("completion", &[], &[], Nothing),
 ];
 
@@ -149,22 +176,32 @@ fn walk<'a>(words: &[&'a str]) -> Line<'a> {
     line
 }
 
-/// The table entry the positional words name and how many words it has.
+/// The table entry the positional words name and how many words it has. A
+/// subcommand wins over its group word as a command of its own (`config set`
+/// over `config`).
 fn find(positional: &[&str]) -> Option<(&'static Command, usize)> {
     let first = *positional.first()?;
-    if let Some(c) = COMMANDS.iter().find(|c| c.words == first) {
-        return Some((c, 1));
+    if let Some(&second) = positional.get(1) {
+        if let Some(c) = COMMANDS.iter().find(|c| c.words.split_once(' ') == Some((first, second))) {
+            return Some((c, 2));
+        }
     }
-    let second = *positional.get(1)?;
-    COMMANDS
-        .iter()
-        .find(|c| c.words.split_once(' ') == Some((first, second)))
-        .map(|c| (c, 2))
+    COMMANDS.iter().find(|c| c.words == first).map(|c| (c, 1))
 }
 
-/// Whether `first` is a command that needs a subcommand (`repo`, `profile`, `key`).
+/// Whether `first` has subcommands (`repo`, `profile`, `key`, …; `config` is
+/// also a command of its own).
 fn group(first: &str) -> bool {
     COMMANDS.iter().any(|c| c.words.split_once(' ').is_some_and(|(g, _)| g == first))
+}
+
+/// The subcommands of the group word `first`.
+fn subcommands(first: &str) -> impl Iterator<Item = String> + '_ {
+    COMMANDS
+        .iter()
+        .filter_map(|c| c.words.split_once(' '))
+        .filter(move |(g, _)| *g == first)
+        .map(|(_, sub)| sub.to_string())
 }
 
 /// The words offered for `current` after `before`, sorted, without repeats;
@@ -197,17 +234,15 @@ pub fn candidates(before: &[&str], current: &str, names: &dyn Fn(Names, &Scope) 
                 }
                 first
             }
-            (1, None) if group(line.positional[0]) => COMMANDS
-                .iter()
-                .filter_map(|c| c.words.split_once(' '))
-                .filter(|(g, _)| *g == line.positional[0])
-                .map(|(_, sub)| sub.to_string())
-                .collect(),
+            (1, None) if group(line.positional[0]) => subcommands(line.positional[0]).collect(),
             (n, Some((c, words))) if n == words => {
                 let mut offered = names(c.operand, &scope);
-                if c.words == "profile remove" {
-                    // Always refused (profile::remove), so never offered.
+                if matches!(c.words, "profile remove" | "env shell") {
+                    // Always refused (profile::remove, D-136), so never offered.
                     offered.retain(|name| name != scope::DEFAULT);
+                }
+                if words == 1 && group(c.words) {
+                    offered.extend(subcommands(c.words));
                 }
                 offered
             }
