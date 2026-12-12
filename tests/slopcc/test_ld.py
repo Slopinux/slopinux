@@ -1016,6 +1016,11 @@ def run_files():
     if os.geteuid() != 0:
         n += expect("files unreadable", ["-o", "out", "secret.o"], d, 1,
                     err("cannot read secret.o: Permission denied"))
+    # A diagnostic longer than 1023 bytes is cut, and the cut is marked.
+    long_path = "missing/" + "a/" * 550 + "x.o"
+    full = "cannot read %s: No such file or directory" % long_path
+    n += expect("files long diagnostic", ["-o", "out", long_path], d, 1,
+                "slopld: error: %s... [cut at 1023 of %d bytes]\n" % (full[:1023], len(full)))
     n += run_write_limit(d)
     n += expect("files output dir missing", ["-o", "no/out", "a.o"], d, 1,
                 err("cannot write no/out: No such file or directory"))
