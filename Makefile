@@ -1724,7 +1724,7 @@ $(SLOPSH_FAULT_OBJ): tests/slopsh/fd-faults.c
 $(SLOPSH_FAULT_TEST): $(SLOPSH_OBJS) $(SLOPSH_FAULT_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopsh-fault-test.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map,--wrap=close,--wrap=sh_dup,--wrap=setsid -o $@ $^
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map,--wrap=close,--wrap=sh_dup,--wrap=setsid,--wrap=fork -o $@ $^
 
 $(SLOPSH_FAULT_AUDIT): $(SLOPSH_FAULT_TEST) scripts/elf-audit.py
 	@$(BUILD_STEP) $(LOGS)/audit-slopsh-fault-test.log \
@@ -1741,7 +1741,7 @@ $(SLOPSH_UBSAN_FAULT_OBJ): tests/slopsh/fd-faults.c
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopsh-fd-faults.log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -c -o $@ $<
 
-$(SLOPSH_UBSAN_FAULT): wrap_flags := -Wl,--wrap=close,--wrap=sh_dup,--wrap=setsid
+$(SLOPSH_UBSAN_FAULT): wrap_flags := -Wl,--wrap=close,--wrap=sh_dup,--wrap=setsid,--wrap=fork
 $(SLOPSH_UBSAN_FAULT): $(SLOPSH_UBSAN_FAULT_OBJ)
 
 $(SLOPSH_UBSAN) $(SLOPSH_UBSAN_FAULT): $(SLOPSH_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) \

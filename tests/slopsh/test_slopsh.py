@@ -359,6 +359,16 @@ esac
         self.assertIsNone(self.hook_arguments())
         self.assertIn(b"\r\n<install-me>\r\n", result)
 
+    def test_completion_hook_fork_failure_is_silent(self):
+        # No message in the middle of the line being typed: the usual file
+        # completion applies, as for every other failure of the helper.
+        (self.work / "install-me").touch()
+        session = self.hook_terminal(shell=FAULT_SHELL, SLOPSH_TEST_FORK_ERROR="1")
+        session.send(b"spam ins\t")
+        result = session.read_until(b"spam install-me")
+        self.assertNotIn(b"fork", result)
+        self.assertIsNone(self.hook_arguments())
+
     def test_completion_hook_is_bounded_in_time_and_size(self):
         session = self.hook_terminal()
         # A helper that never ends and one that writes without end are killed

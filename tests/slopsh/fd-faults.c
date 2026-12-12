@@ -37,3 +37,14 @@ pid_t __wrap_setsid(void)
     }
     return __real_setsid();
 }
+
+pid_t __real_fork(void);
+
+pid_t __wrap_fork(void)
+{
+    if (getenv("SLOPSH_TEST_FORK_ERROR") != NULL) {
+        errno = EAGAIN;
+        return -1;
+    }
+    return __real_fork();
+}
