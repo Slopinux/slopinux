@@ -195,13 +195,46 @@ def test(c):
         previous.write_bytes(bad)
         for args in [["history"], ["rollback", ids[0]], ["clean", "--yes"]]:
             assert error(*args)["code"] == "invalid", (bad, args)
+    # A refused link in the history is `invalid` and names the path (review P3-1).
+    (scratch / "history-outside-record").write_bytes(good)
     previous.unlink()
     previous.symlink_to(scratch / "history-outside-record")
     for args in [["history"], ["rollback", ids[0]], ["clean", "--yes"]]:
-        error(*args)
+        e = refused(args, "invalid")
+        assert f"profiles/default/generations/{ids[2]}/previous.json" in e["message"], (args, e)
     previous.unlink()
     previous.write_bytes(good)
     previous.chmod(file_mode)
+    # A listed generation replaced by a link to an identical copy elsewhere.
+    listed = prof / "generations" / ids[2]
+    elsewhere = scratch / "history-outside-generation"
+    listed.rename(elsewhere)
+    listed.symlink_to(elsewhere)
+    for args in [["history"], ["rollback", ids[0]], ["rollback", ids[4]], ["clean", "--yes"]]:
+        e = refused(args, "invalid")
+        assert f"profiles/default/generations/{ids[2]} " in e["message"], (args, e)
+    listed.unlink()
+    elsewhere.rename(listed)
+    assert len(history()) == 14
+    # A damaged listed state (its database missing, unreadable or invalid) refuses
+    # history, rollback (also to states on either side of it) and clean, as a
+    # damaged record does: nothing is hidden, rolled back across or removed
+    # (D-131, review P3-2).
+    database = listed / "database.json"
+    good_db = database.read_bytes()
+    for label, damage in [("missing", lambda: database.unlink()),
+                          ("garbage", lambda: database.write_bytes(b"{")),
+                          ("another state's", lambda: database.write_bytes(
+                              (prof / "generations" / ids[3] / "database.json").read_bytes()))]:
+        damage()
+        for args in [["history"], ["transaction", "list"], ["rollback"], ["rollback", "--dry-run", ids[0]],
+                     ["rollback", ids[4]], ["clean", "--yes"], ["clean", "--dry-run", "--yes"]]:
+            e = refused(args, "invalid")
+            assert f"profiles/default/generations/{ids[2]}" in e["message"], (label, args, e)
+        if database.exists():
+            database.unlink()
+        database.write_bytes(good_db)
+        database.chmod(file_mode)
     assert len(history()) == 14
     # A generation made before history was recorded ends the list ("unrecorded").
     head = prof / "generations" / current() / "previous.json"
@@ -247,9 +280,18 @@ def test(c):
     assert generations() == sorted(keep + abandoned), generations()
     assert snapshot(root / "store") == store_before and snapshot(root / "profiles/work") == work_before
     assert val("check")["ok"] and val("verify", "alpha")["ok"]
-    assert "removed by spam clean" in at("history", json_output=False).stdout.decode()
+    # "removed" is said only when the earlier generation directory is gone.
+    human = at("history", json_output=False).stdout.decode()
+    assert f"(the earlier state {remove[0]} no longer exists)" in human and "by spam clean" not in human, human
     assert not val("clean")["changed"] and not val("clean", "--yes")["would_change"]
     refused(["rollback", remove[0]], "not-found")
+    # The current state's previous generation directory is gone.
+    aside = scratch / "history-aside"
+    (prof / "generations" / keep[1]).rename(aside)
+    e = refused(["rollback"], "not-found")
+    assert e["message"] == f"the state before {keep[0]} ({keep[1]}) no longer exists", e
+    assert [r["earlier"] for r in val("history")] == ["removed"]
+    aside.rename(prof / "generations" / keep[1])
     # The last kept state cannot step back further: its previous state is gone.
     for g in keep[1:]:
         assert val("rollback", g)["changed"]
@@ -261,6 +303,7 @@ def test(c):
     links(c, package, key)
     rollback_matrix(c, at, val, history, packages, package, key)
     clean_matrix(c, at, val, history, generations, package, key)
+    oversized(c, val, error, package, key)
     shutil.rmtree(saved)
 
 
@@ -329,12 +372,12 @@ def hostile_trees(c, at, val, error, history, generations, current, package, key
     def to_link(g):
         shutil.rmtree(g / oldest)
         (g / oldest).symlink_to(outside)
-    case("a generation replaced by a link to another directory", to_link)
+    case("a generation replaced by a link to another directory", to_link, check=code("invalid"))
 
     def to_file(g):
         shutil.rmtree(g / oldest)
         (g / oldest).write_bytes(b"x")
-    case("a generation replaced by a file", to_file)
+    case("a generation replaced by a file", to_file, check=code("invalid"))
 
     def hardlink(g):
         (g / oldest / "database.json").unlink()
@@ -487,7 +530,11 @@ def clean_matrix(c, at, val, history, generations, package, key):
 
     calibration = at("clean", "--yes", executable=fault, state=state)
     found = [l.split()[2] for l in calibration.stderr.decode().splitlines() if l.startswith("fault-step:")]
-    assert found == ["locked", "checked"] + ["generation-retired", "generation-removed"] * 3, found
+    # generation-emptying: inside the removal of one generation, after its first
+    # entry is gone (review P3-6a: a removal in place, without the rename, would
+    # leave a listed, incomplete state here).
+    assert found == ["locked", "checked"] + ["generation-retired", "generation-emptying",
+                                             "generation-removed"] * 3, found
     print(f"spam-core: testing clean, {len(found)} checkpoints", flush=True)
     for number in range(1, len(found) + 1):
         for killed in [False, True]:
@@ -498,9 +545,34 @@ def clean_matrix(c, at, val, history, generations, package, key):
             listed = [r["generation"] for r in history(state=state)]
             # Oldest first: what is left is always the newest part of the chain.
             assert listed[:4] == keep and listed[4:] == remove[:len(listed) - 4], (number, killed, listed)
+            gens = state / "profiles/default/generations"
+            for g in listed:
+                assert {"database.json", "previous.json", "tree", "aliases"} <= {p.name for p in (gens / g).iterdir()}, \
+                    (number, killed, g)
             val("clean", "--yes", state=state)
             assert [r["generation"] for r in history(state=state)] == keep
             assert generations(state=state) == sorted(keep), (number, killed)
     restore()
     shutil.rmtree(saved)
     c["matrix"].append(f"clean: {len(found)} checkpoints, error and SIGKILL at each")
+
+
+def oversized(c, val, error, package, key):
+    """clean reads at most 32,768 entries of generations/ (the shared directory
+    reader's bound): one more refuses clean with a message saying so, while
+    history and check still work (review P3-5)."""
+    state = c["scratch"] / "history-oversized"
+    for name in ["oa", "ob"]:
+        val("install", package(name), "--key", key, state=state)
+    gens = state / "profiles/default/generations"
+    have = len(list(gens.iterdir()))
+    # Empty generation-named directories, as interrupted operations leave.
+    for i in range(32_769 - have):
+        os.mkdir(gens / f"g-{i:032x}", 0o700)
+    for args in [["clean", "--yes"], ["clean", "--dry-run", "--yes"]]:
+        e = error(*args, state=state)
+        assert e["code"] == "invalid" and "32,768" in e["message"] and "nothing was removed" in e["message"], e
+    assert len(val("history", state=state)) == 2 and val("check", state=state)["ok"]
+    assert len(list(gens.iterdir())) == 32_769
+    shutil.rmtree(state)
+    c["matrix"].append("clean above 32,768 generation entries: refused with the limit named")
