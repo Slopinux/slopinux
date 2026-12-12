@@ -38,6 +38,7 @@ void g_ret_v(int *p);
 int g_apply(int (*f)(int), int x);
 long g_aligned(int a, int b, int c, int d, int e, int f, int g);
 long g_keep(volatile int *src, int n);
+unsigned g_misalign(const void *p);
 void g_calls_slopcc(void);
 /* probes (abi.gcc.c.in defines them with unsigned parameters and an int result) */
 unsigned g_probe_sc(signed char x);
@@ -105,6 +106,20 @@ int s_callback(int x)
 static int twice(int x) { return x * 2; }
 int (*s_get_fn(void))(int) { return twice; }
 
+/* local arrays of 16 bytes or more after objects that leave the frame unaligned */
+static unsigned local_arrays(void)
+{
+    char c = 1;
+    char buf[16] = { 2 };
+    short pad = 3;
+    unsigned char big[33] = { 4 };
+    int ints[4] = { 5 };
+    char small[15] = { 6 };
+
+    return g_misalign(buf) + g_misalign(big) + g_misalign(ints) + g_misalign((int[4]){ 7 }) +
+           (unsigned)(c + buf[0] + pad + big[0] + ints[0] + small[0] - 21);
+}
+
 int main(void)
 {
     int k = 5;
@@ -151,6 +166,7 @@ int main(void)
 
     /* alignment and callee-saved registers */
     p_i("g_aligned", g_aligned(1, 2, 3, 4, 5, 6, 7));
+    p_i("local arrays misaligned by", local_arrays());
     calls = 0;
     p_i("g_keep", g_keep(src, 20));
     p_i("callbacks", calls);

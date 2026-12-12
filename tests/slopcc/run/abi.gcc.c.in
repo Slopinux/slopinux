@@ -94,6 +94,9 @@ unsigned long long g_ret_ull(int x) { return (unsigned long long)x; }
 int *g_ret_p(int *p) { return p + 1; }
 void g_ret_v(int *p) { *p = -77; }
 int g_apply(int (*f)(int), int x) { return f(x) + 1; }
+/* how far p is from 16-byte alignment (local arrays of 16 bytes or more must be
+ * aligned to 16: System V ABI 3.1.2) */
+unsigned g_misalign(const void *p) { return (unsigned)((unsigned long)p & 15); }
 
 /* the stack alignment GCC relies on: aligned SSE stores to the frame, and stack
  * arguments read at their offsets */

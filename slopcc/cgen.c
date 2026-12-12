@@ -76,13 +76,17 @@ uint64_t cg_size(const struct type *t)
     return t != NULL && type_size(t, &size) == 0 ? size : 0;
 }
 
-/* An object's alignment: its type's, or the stricter one _Alignas or aligned asked. */
+/* An object's alignment: its type's, or the stricter one _Alignas or aligned asked;
+ * at least 16 for an array of 16 bytes or more, automatic or static (System V ABI
+ * 3.1.2 "Aggregates and Unions", which code compiled by GCC may rely on). */
 uint64_t cg_object_align(const struct decl *d, const struct type *t)
 {
     uint64_t a = type_align(t);
 
     if (d != NULL && d->oalign > a)
         a = d->oalign;
+    if (t->kind == TY_ARRAY && cg_size(t) >= 16 && a < 16)
+        a = 16;
     return a;
 }
 

@@ -15,9 +15,8 @@
  * Sections: an object whose type is const-qualified (and not volatile) goes to
  * .rodata, every other initialized one to .data, one without nonzero contents to .bss
  * (.rodata when const). String literals go to .rodata, one object per literal.
- * Alignment: the type's, or the requested one (_Alignas, aligned), and at least 16 for
- * an array of 16 bytes or more (System V ABI 3.1.2 "Aggregates and Unions", which code
- * compiled by GCC relies on).
+ * Alignment: cg_object_align() (the type's, or the requested one, and at least 16 for
+ * an array of 16 bytes or more).
  */
 
 #include <string.h>
@@ -385,8 +384,6 @@ static uint64_t data_align(const struct decl *d, const struct type *t, uint64_t 
 
     if (a < min_align)
         a = min_align;
-    if (t->kind == TY_ARRAY && cg_size(t) >= 16 && a < 16)
-        a = 16;
     return a;
 }
 
