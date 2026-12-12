@@ -117,7 +117,8 @@ def basics(p, directory, digest, archives):
     error = p.cerr(state, "upgrade", "app")
     assert error["code"] == "not-found" and "repository main removed every version of it" in error["message"] \
         and "broken build" in error["message"], error
-    assert not p.cval(state, "upgrade")["changed"]
+    planned = p.cval(state, "upgrade", "--dry-run")
+    assert [u["name"] for u in planned["upgrades"]] == ["libgreet"], planned
     # Never published again (owners' answer 154.a), also as a rebuilt twin.
     for archive in (archives["app1"], p.archive("app", "1.0.0+rebuild", path="bin/app1b"),
                     p.archive("app", "1.0.0", path="bin/app1c", architecture="aarch64")):
