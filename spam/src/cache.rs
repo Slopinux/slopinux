@@ -146,17 +146,17 @@ impl Cache {
     /// `spam check`: every cached file must be named by its own SHA-256, be a
     /// single-link regular file of the scope's owner and mode; `.tmp-` files of
     /// an interrupted write are removed by a writer (`repair`). A bad file is
-    /// reported (`modified`), never removed. Returns what was removed.
-    pub fn check(&self, repair: bool) -> Result<Vec<String>> {
+    /// reported (`modified`), never removed. Returns the interrupted writes
+    /// found (removed when `repair`).
+    pub fn check(&self, repair: bool, hook: Hook) -> Result<Vec<String>> {
         let Some(dir) = &self.dir else {
             return Ok(Vec::new());
         };
         let mut removed = Vec::new();
         for file in dir.children()? {
             if repos::leftover(&file) {
-                if repos::remove_leftover(dir, &file, &self.path, self.policy, repair)? {
-                    removed.push(format!("{}/{}", DIRECTORY, file));
-                }
+                repos::remove_leftover(dir, &file, &self.path, self.policy, repair, hook)?;
+                removed.push(format!("{}/{}", DIRECTORY, file));
                 continue;
             }
             let digest = file

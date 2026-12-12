@@ -719,7 +719,8 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             }
             // The scope's repositories and cache: a writer removes interrupted
             // `.tmp-` writes; damaged entries fail the check (D-114).
-            let removed = repo_cli::check(&target, !reader)?;
+            let found = repo_cli::check(&target, !reader, store::no_fault)?;
+            let removed = if reader { Vec::new() } else { found };
             let mut human = "check: PASS".to_string();
             if !removed.is_empty() {
                 human = format!("{}\nremoved interrupted writes: {}", human, removed.join(", "));
@@ -782,7 +783,8 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
     };
     output(o, value, &human)
 }
-fn code(e: &Error) -> &'static str {
+/// The error code of `e` (`error.code` in JSON).
+pub fn code(e: &Error) -> &'static str {
     match e {
         Error::Io(_) => "io",
         Error::Invalid(_) => "invalid",
@@ -877,34 +879,55 @@ fn usage(json: bool, message: &str) -> i32 {
     }
     2
 }
+/// The message of `e` as `fail` prints it.
+pub fn message(e: &Error) -> String {
+    match e {
+        Error::CommitUncertain(n) => format!(
+            "generation switch may already be committed (errno {}); inspect spam check before retrying",
+            n
+        ),
+        Error::Invalid(message) => (*message).to_string(),
+        Error::Missing(name) => format!("not installed or not owned: {}", name),
+        Error::Dependency(message)
+        | Error::Ambiguous(message)
+        | Error::Repo(_, message)
+        | Error::Pinned(message)
+        | Error::Permission(message)
+        | Error::Confirm(message)
+        | Error::Links(message)
+        | Error::LinkDirectory(message) => message.clone(),
+        Error::Exists(name) => format!("profile already exists: {}", name),
+        Error::OldLayout(path) => format!(
+            "unsupported state layout: {} is from a SPAM development build before profiles; this version neither reads nor migrates it (move the state directory away and reinstall)",
+            path
+        ),
+        Error::LinksIncomplete(n) => format!(
+            "the change is committed, but updating ~/.local/bin failed (errno {}); run spam check to repair the executable links",
+            n
+        ),
+        Error::Conflict(path) => format!("file conflict at {}", path),
+        Error::Dirty(path) => format!("modified, missing or unmanaged files: {}; mutation refused", path),
+        Error::Busy => "another spam process holds the state lock".to_string(),
+        Error::Package(package::Error::Signature) => {
+            "package signature does not match the supplied trusted key".to_string()
+        }
+        Error::Io(n) => format!("{} (errno {})", fs::errno_text(*n), n),
+        Error::Package(p) => p.text().to_string(),
+    }
+}
 /// Prints `e` (code and message; JSON with `--json`) and returns exit status 1.
 fn fail(json_output: bool, e: &Error) -> i32 {
-    {
-        {
-            let message=match e {Error::CommitUncertain(n)=>format!("generation switch may already be committed (errno {}); inspect spam check before retrying",n),Error::Invalid(message)=>(*message).to_string(),
-                Error::Missing(name)=>format!("not installed or not owned: {}",name),
-                Error::Dependency(message)|Error::Ambiguous(message)|Error::Repo(_,message)|Error::Pinned(message)|Error::Permission(message)|Error::Confirm(message)|Error::Links(message)|Error::LinkDirectory(message)=>message.clone(),
-                Error::Exists(name)=>format!("profile already exists: {}",name),
-                Error::OldLayout(path)=>format!("unsupported state layout: {} is from a SPAM development build before profiles; this version neither reads nor migrates it (move the state directory away and reinstall)",path),
-                Error::LinksIncomplete(n)=>format!("the change is committed, but updating ~/.local/bin failed (errno {}); run spam check to repair the executable links",n),
-                Error::Conflict(path)=>format!("file conflict at {}",path),
-                Error::Dirty(path)=>format!("modified, missing or unmanaged files: {}; mutation refused",path),
-                Error::Busy=>"another spam process holds the state lock".to_string(),
-                Error::Package(package::Error::Signature)=>"package signature does not match the supplied trusted key".to_string(),
-                Error::Io(n)=>format!("{} (errno {})",fs::errno_text(*n),n),
-                Error::Package(p)=>p.text().to_string()};
-            if json_output {
-                let _ = errln!(
-                    "{}",
-                    json::to_string_terminal(&database::object(&[(
-                        "error",
-                        database::object(&[("code", text(code(e))), ("message", text(&message))])
-                    )]))
-                );
-            } else {
-                let _ = errln!("spam: {}", crate::display::lines(&message));
-            }
-            1
-        }
+    let message = message(e);
+    if json_output {
+        let _ = errln!(
+            "{}",
+            json::to_string_terminal(&database::object(&[(
+                "error",
+                database::object(&[("code", text(code(e))), ("message", text(&message))])
+            )]))
+        );
+    } else {
+        let _ = errln!("spam: {}", crate::display::lines(&message));
     }
+    1
 }

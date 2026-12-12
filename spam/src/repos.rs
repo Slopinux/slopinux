@@ -212,9 +212,10 @@ impl Repos {
 
     /// `spam check`: the list and every state it names (configured or retained)
     /// must load; the directory may hold only the list, `s-*.json` states and
-    /// interrupted `.tmp-` writes, which a writer (`repair`) removes. Returns
-    /// the removed names.
-    pub fn check(&self, repair: bool) -> Result<Vec<String>> {
+    /// interrupted `.tmp-` writes, which a writer (`repair`) removes
+    /// (checkpoint `leftover-removed` after each). Returns the names of the
+    /// interrupted writes found (removed when `repair`).
+    pub fn check(&self, repair: bool, hook: Hook) -> Result<Vec<String>> {
         let Some(dir) = &self.dir else {
             return Ok(Vec::new());
         };
@@ -234,7 +235,6 @@ impl Repos {
                 ));
             }
         }
-        let tidy = |name: &str| self.tidy(dir, name, repair);
         let mut removed = Vec::new();
         for name in dir.children()? {
             if name == LIST {
@@ -247,20 +247,13 @@ impl Repos {
                 }
             }
             if leftover(&name) {
-                if tidy(&name)? {
-                    removed.push(format!("{}/{}", DIRECTORY, name));
-                }
+                remove_leftover(dir, &name, &self.path, self.policy, repair, hook)?;
+                removed.push(format!("{}/{}", DIRECTORY, name));
                 continue;
             }
             return Err(Error::Dirty(format!("unmanaged entry {}/{}", self.path, name)));
         }
         Ok(removed)
-    }
-}
-
-impl Repos {
-    fn tidy(&self, dir: &Fd, name: &str, repair: bool) -> Result<bool> {
-        remove_leftover(dir, name, &self.path, self.policy, repair)
     }
 }
 
@@ -326,8 +319,8 @@ pub fn read_checked(dir: &Fd, name: &str, max: usize, policy: Policy) -> core::r
 /// A `.tmp-` entry of an interrupted write: a writer (`repair`) removes it when
 /// it is a plain file of the scope's owner; anything else under that name (a
 /// directory, a symbolic link, another owner) is reported and left alone.
-/// Returns whether it was removed.
-pub fn remove_leftover(dir: &Fd, name: &str, shown: &str, policy: Policy, repair: bool) -> Result<bool> {
+/// Checkpoint `leftover-removed` after a removal.
+pub fn remove_leftover(dir: &Fd, name: &str, shown: &str, policy: Policy, repair: bool, hook: Hook) -> Result<()> {
     let st = fs::lstat(dir, name)?;
     if st.st_mode & ffi::S_IFMT != ffi::S_IFREG || st.st_nlink != 1 || st.st_uid != policy.owner() {
         return Err(Error::Dirty(format!(
@@ -338,8 +331,9 @@ pub fn remove_leftover(dir: &Fd, name: &str, shown: &str, policy: Policy, repair
     if repair {
         dir.unlink(name)?;
         dir.sync()?;
+        hook("leftover-removed")?;
     }
-    Ok(repair)
+    Ok(())
 }
 
 /// An interrupted atomic write (`Fd::replace`).
