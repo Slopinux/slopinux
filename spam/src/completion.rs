@@ -61,6 +61,7 @@ pub const FIRST: &[&str] = &["--help", "--version", "--user", "--system", "--roo
 pub const VALUE_OPTIONS: &[&str] = &[
     "--root", "--key", "--profile", "--with", "--root-sha256", "--mirror", "--ca", "--name", "--role-key",
     "--threshold", "--expires", "--signing-key", "--publisher-key", "--role", "--old", "--new", "--reason",
+    "--sign-key", "--output", "--option", "--time-limit",
 ];
 /// The state options without `--root`, for `config set` (a state chosen with
 /// `--root` reads no configuration file, D-132).
@@ -123,6 +124,14 @@ pub const COMMANDS: &[Command] = &[
     command("doctor", STATE, &["--fix", "--yes"], Nothing),
     command("env shell", STATE, &["--dry-run"], Profiles),
     command("cache clean", STATE, &["--dry-run", "--yes"], Nothing),
+    // Stage 8 #11 (D-133): DIR is a directory; `package` takes no state options.
+    command(
+        "build",
+        STATE,
+        &["--sign-key", "--output", "--option", "--no-cache", "--time-limit", "--install", "--profile"],
+        Nothing,
+    ),
+    command("package", PUBLISHER, &["--sign-key", "--output"], Nothing),
     command("key generate", PUBLISHER, &[], Nothing),
     command("repo create", PUBLISHER, &["--name", "--role-key", "--threshold", "--expires", "--signing-key"], Nothing),
     command("repo publish", PUBLISHER, &["--root-sha256", "--publisher-key", "--expires", "--signing-key"], Nothing),
