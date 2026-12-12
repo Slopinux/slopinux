@@ -192,6 +192,8 @@ rep stosb                    | f3 aa
 rep movsl                    | f3 a5
 rep stosq                    | f3 48 ab
 rep movsq                    | f3 48 a5
+rep movsw                    | 66 f3 a5
+rep stosw                    | 66 f3 ab
 movsb                        | a4
 stosw                        | 66 ab
 nop                          | 90

@@ -1,7 +1,8 @@
 section .text PROGBITS AX align=1 entsize=0 size=0
-section .data PROGBITS AW align=1 entsize=0 size=30
+section .data PROGBITS AW align=1 entsize=0 size=44
   0000: 88 77 66 55 00 00 00 00 ff ff ff ff ff ff 80 ff
-  0010: ff ff 00 00 00 80 ff ff ff ff 00 00 00 00
+  0010: ff ff 00 00 00 80 ff ff ff ff 00 fe ff ff ff 00
+  0020: 00 00 00 fd ff ff ff 00 00 00 00 00
 section .bss NOBITS AW align=1 entsize=0 size=0
 section .note.gnu.property NOTE A align=8 entsize=0 size=48
   0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00

@@ -7,5 +7,7 @@
 	.fill	1, 2, 0xffff
 	.fill	1, 4, -0x80000000
 	.fill	1, 5, 0xffffffff
+	.fill	1, 8, -2
+	.fill	1, 6, -3
 	.fill	3, 1, 0
 	.fill	0, 4, 0x12345678
