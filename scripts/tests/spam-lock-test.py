@@ -759,6 +759,40 @@ def export_import(s):
     return f, listed
 
 
+def rollback_locked(s):
+    """Stage 8 #12 part 1 meets part 3: a rollback is a change like any other,
+    so the lock rule (D-135) holds for it. The agent's choice (D-131/D-135,
+    awaiting the owners): a rollback that only removes records or brings back
+    locked ones is allowed; one that would bring back a version outside the
+    lockfile is refused (`locked`), also as --dry-run, and changes nothing;
+    after unlock it is allowed."""
+    f = Fixture(s, "lkroll")
+    state = f.state(s, "lk-rollback")
+    s.value(state, "install", "hello")
+    first = s.value(state, "history")[0]["generation"]
+    f.newer(s)
+    s.value(state, "update")
+    s.value(state, "upgrade")
+    s.value(state, "install", "tool")
+    upgraded = {("hello", "1.2.0"), ("libgreet", "1.1.0")}
+    assert s.names(state) == upgraded | {("tool", "1.0.0")}
+    s.value(state, "lock")
+    # Back one step: tool is removed, nothing is added.
+    assert s.value(state, "rollback")["changed"] and s.names(state) == upgraded
+    # Forward again: tool 1.0.0 is in the lockfile.
+    assert s.value(state, "rollback")["changed"] and s.names(state) == upgraded | {("tool", "1.0.0")}
+    # To the first state: hello 1.0.0 and libgreet 1.0.0 are not in the lockfile.
+    before = s.snapshot(state)
+    for extra in ([], ["--dry-run"]):
+        error = s.error(state, "rollback", first, *extra)
+        assert error["code"] == "locked" and "not in the lockfile" in error["message"], (extra, error)
+        assert s.snapshot(state) == before, extra
+    s.value(state, "unlock")
+    assert s.value(state, "rollback", first)["changed"]
+    assert s.names(state) == {("hello", "1.0.0"), ("libgreet", "1.0.0")}
+    assert s.value(state, "check")["ok"]
+
+
 def matrices(s, f, listed):
     """Errors and self-SIGKILL at every checkpoint of lock, unlock and import:
     afterwards check passes, the state is the old or the new one, and a retry
@@ -862,4 +896,5 @@ def test(s):
     largest_export(s, f)
     import_limits(s, f)
     g, listed = export_import(s)
+    rollback_locked(s)
     s.c["matrix"].extend(matrices(s, g, listed))
