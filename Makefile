@@ -624,7 +624,7 @@ all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
      $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS) $(RUST_TEST_AUDIT) \
-     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam-repo-selftest $(BUILD)/.audit-spam-http-test
+     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam-repo-selftest $(BUILD)/.audit-spam-publish-selftest $(BUILD)/.audit-spam-http-test
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -732,6 +732,7 @@ $(eval $(call RUST_PROGRAM,spam-repo-fixture,tests/spam/spam-repo-fixture.rs,$(S
 $(eval $(call RUST_PROGRAM,spam-fault,tests/spam/spam-fault.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-core-selftest,tests/spam/spam-core-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-repo-selftest,tests/spam/spam-repo-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-publish-selftest,tests/spam/spam-publish-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-http-test,tests/spam/spam-http-test.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 
 # Stage 8 #10 (D-092): the HTTP client against a fixture server on loopback.
@@ -794,6 +795,19 @@ spam-repo-initramfs: $(SPAM_REPO_INITRAMFS)
 run-test-spam-repo: $(SPAM_REPO_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SPAM_REPO_INITRAMFS)" \
 	    TIMEOUT="$(call qemu_timeout,60)" LABEL="QEMU boot (spam-repo)" BANNER="spam-repo-selftest: PASS (" \
+	    scripts/run-qemu.sh test
+
+# Stage 8 #9 part 3 (D-116): an ordinary user publishes a repository with the
+# real commands, another installs from it (criteria 7 and 9). The deadline
+# follows D-081's rule from the measured TCG time (docs/TESTING.md).
+.PHONY: spam-publish-initramfs run-test-spam-publish
+SPAM_PUBLISH_INITRAMFS := $(BUILD)/spam-publish-initramfs.cpio
+$(SPAM_PUBLISH_INITRAMFS): $(BUILD)/.audit-spam-publish-selftest $(BUILD)/.audit-spam $(SLOPHELLO_AUDIT) scripts/make-spam-repo-initramfs.py scripts/mkcpio.py
+	@BUILD="$(BUILD)" $(PYTHON) scripts/make-spam-repo-initramfs.py publish
+spam-publish-initramfs: $(SPAM_PUBLISH_INITRAMFS)
+run-test-spam-publish: $(SPAM_PUBLISH_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SPAM_PUBLISH_INITRAMFS)" \
+	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (spam-publish)" BANNER="spam-publish-selftest: PASS (" \
 	    scripts/run-qemu.sh test
 
 .PHONY: clippy-sloplibc clippy-toolchain-probe-rust clippy
@@ -2525,6 +2539,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-spam-unit
 	@$(MAKE) --no-print-directory run-test-spam-core
 	@$(MAKE) --no-print-directory run-test-spam-repo
+	@$(MAKE) --no-print-directory run-test-spam-publish
 	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
 	@$(MAKE) --no-print-directory run-test-login-ubsan
 	@$(MAKE) --no-print-directory run-test-stage6-system-ubsan
@@ -2674,8 +2689,8 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
-       rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo \
-       spam-http-run elf-audit-test decisions-check decisions-check-test
+       rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo spam-publish-initramfs run-test-spam-publish \
+       elf-audit-test spam-http-run decisions-check decisions-check-test
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check

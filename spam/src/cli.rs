@@ -40,7 +40,21 @@ into ~/.local/bin); root uses the system scope (/var/lib/spam, programs in
 Each profile has STATE/profiles/NAME/current/tree/ and current/aliases/NAME@VERSION/;
 --profile NAME selects one (default: default). --root DIR selects another state directory.
 Local candidates: --with FILE.slpkg (repeatable); --with-optional enables optional dependencies.
-Dependency commands: deps NAME[@VERSION], rdeps NAME[@VERSION], graph NAME[@VERSION], autoremove.";
+Dependency commands: deps NAME[@VERSION], rdeps NAME[@VERSION], graph NAME[@VERSION], autoremove.
+Publishing (a repository directory and key files; no scope, profile or state):
+          key generate FILE (FILE mode 0600 and FILE.pub),
+          repo create DIR --name NAME --role-key ROLE=FILE.pub ... [--threshold ROLE=M]
+            --expires ROLE=DATE ... --signing-key FILE ...,
+          repo publish DIR FILE.slpkg ... --root-sha256 HEX --publisher-key FILE.pub
+            --expires targets=DATE [--expires snapshot=DATE --expires timestamp=DATE] --signing-key FILE ...,
+          repo sign DIR --root-sha256 HEX [--expires ROLE=DATE ...] [--signing-key FILE ...],
+          repo rotate-key DIR --root-sha256 HEX --role ROLE --old FILE.pub --new FILE.pub
+            --expires root=DATE [--expires ROLE=DATE ...] --signing-key FILE ...,
+          repo unpublish DIR NAME[@VERSION] ... --root-sha256 HEX --reason TEXT [--all-versions]
+            [--ignore-dependents] --expires targets=DATE [--expires snapshot=DATE
+            --expires timestamp=DATE] --signing-key FILE ...,
+          repo clean DIR --root-sha256 HEX (deletes the archives of removed packages)
+          ROLE: root, timestamp, snapshot, targets; DATE: YYYY-MM-DDTHH:MM:SSZ (UTC).";
 struct Options {
     command: String,
     /// `profile` subcommand: list, create or remove.
@@ -301,6 +315,9 @@ fn archive_path(argument: &str) -> bool {
 pub fn validate_arguments(args: &[&[u8]]) -> core::result::Result<(), String> {
     if args.len() > 128 {
         return Err("too many arguments".to_string());
+    }
+    if crate::publish_cli::wants(args) {
+        return crate::publish_cli::parse(args).map(|_| ());
     }
     parse(args.iter().copied()).map(|_| ())
 }
@@ -648,6 +665,8 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
                 // D-114: info of a package that is not installed shows the
                 // repository's entry (read without the lock this store holds).
                 Err(Error::Missing(_)) if o.command == "info" => repo_cli::info(&target, named()?)?,
+                // D-130: whether its repository still offers it, and why not.
+                Ok(answer) if o.command == "info" => repo_cli::annotate(&target, answer)?,
                 other => other?,
             }
         }
@@ -665,6 +684,9 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             // The scope's repositories and cache: a writer removes interrupted
             // `.tmp-` writes; damaged entries fail the check (D-114).
             let removed = repo_cli::check(&target, !reader)?;
+            // Owners' answer 155.b of D-130: installed packages their repository
+            // no longer offers are reported (they stay installed; check passes).
+            let gone = repo_cli::gone(&target, &db)?;
             let mut human = "check: PASS".to_string();
             if !removed.is_empty() {
                 human = format!("{}\nremoved interrupted writes: {}", human, removed.join(", "));
@@ -691,6 +713,9 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             for w in &report.warnings {
                 human = format!("{}\nwarning: {}", human, w);
             }
+            for g in &gone {
+                human = format!("{}\nwarning: {}", human, g.text());
+            }
             if reader {
                 human.push_str("\nread-only check of the system scope: nothing was repaired (only root can repair it)");
                 if pending {
@@ -716,7 +741,11 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
                         ),
                     ),
                     ("occupied", Json::Array(report.occupied.iter().map(|p| text(p)).collect())),
-                    ("warnings", Json::Array(report.warnings.iter().map(|w| text(w)).collect())),
+                    (
+                        "warnings",
+                        Json::Array(report.warnings.iter().cloned().chain(gone.iter().map(|g| g.text())).map(|w| text(&w)).collect()),
+                    ),
+                    ("unpublished", Json::Array(gone.iter().map(repo_cli::Gone::json).collect())),
                     ("read_only", Json::Bool(reader)),
                     ("pending_pointer", Json::Bool(pending)),
                 ]),
@@ -760,6 +789,10 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
     }
     let input: Vec<_> = args.take(129).collect();
     let json = input.iter().any(|a| *a == b"--json");
+    // Repository publishing (D-116) has its own options and acts on no state.
+    if crate::publish_cli::wants(&input) {
+        return publish(&input, json, hook);
+    }
     let parsed = if input.len() > 128 {
         Err("too many arguments".to_string())
     } else {
@@ -767,20 +800,7 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
     };
     let options = match parsed {
         Ok(o) => o,
-        Err(message) => {
-            if json {
-                let _ = errln!(
-                    "{}",
-                    crate::json::to_string_terminal(&database::object(&[(
-                        "error",
-                        database::object(&[("code", text("usage")), ("message", text(&message))])
-                    )]))
-                );
-            } else {
-                let _ = errln!("spam: {}\n{}", crate::display::line(&message), HELP);
-            }
-            return 2;
-        }
+        Err(message) => return usage(json, &message),
     };
     if options.verbose
         && !options.json
@@ -795,8 +815,48 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
     }
     match execute(&options, hook) {
         Ok(()) => 0,
-        Err(e) => {
-            let message=match &e {Error::CommitUncertain(n)=>format!("generation switch may already be committed (errno {}); inspect spam check before retrying",n),Error::Invalid(message)=>(*message).to_string(),
+        Err(e) => fail(options.json, &e),
+    }
+}
+/// `spam key generate` and `spam repo create|publish|sign|rotate-key|unpublish`
+/// (D-116, D-130).
+fn publish(input: &[&[u8]], json: bool, hook: Hook) -> i32 {
+    let options = match crate::publish_cli::parse(input) {
+        Ok(o) => o,
+        Err(message) => return usage(json, &message),
+    };
+    if options.verbose && !options.json && errln!("spam: publisher command").is_err() {
+        return 1;
+    }
+    match crate::publish_cli::execute(&options, hook) {
+        Ok((value, human, failure)) => {
+            if let Err(e) = crate::publish_cli::print(options.json, &value, &human) {
+                return fail(options.json, &e);
+            }
+            failure.map_or(0, |e| fail(options.json, &e))
+        }
+        Err(e) => fail(options.json, &e),
+    }
+}
+fn usage(json: bool, message: &str) -> i32 {
+    if json {
+        let _ = errln!(
+            "{}",
+            crate::json::to_string_terminal(&database::object(&[(
+                "error",
+                database::object(&[("code", text("usage")), ("message", text(message))])
+            )]))
+        );
+    } else {
+        let _ = errln!("spam: {}\n{}", crate::display::line(message), HELP);
+    }
+    2
+}
+/// Prints `e` (code and message; JSON with `--json`) and returns exit status 1.
+fn fail(json_output: bool, e: &Error) -> i32 {
+    {
+        {
+            let message=match e {Error::CommitUncertain(n)=>format!("generation switch may already be committed (errno {}); inspect spam check before retrying",n),Error::Invalid(message)=>(*message).to_string(),
                 Error::Missing(name)=>format!("not installed or not owned: {}",name),
                 Error::Dependency(message)|Error::Ambiguous(message)|Error::Repo(_,message)|Error::Pinned(message)|Error::Permission(message)|Error::Confirm(message)|Error::Links(message)|Error::LinkDirectory(message)=>message.clone(),
                 Error::Exists(name)=>format!("profile already exists: {}",name),
@@ -808,12 +868,12 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
                 Error::Package(package::Error::Signature)=>"package signature does not match the supplied trusted key".to_string(),
                 Error::Io(n)=>format!("{} (errno {})",fs::errno_text(*n),n),
                 Error::Package(p)=>p.text().to_string()};
-            if options.json {
+            if json_output {
                 let _ = errln!(
                     "{}",
                     json::to_string_terminal(&database::object(&[(
                         "error",
-                        database::object(&[("code", text(code(&e))), ("message", text(&message))])
+                        database::object(&[("code", text(code(e))), ("message", text(&message))])
                     )]))
                 );
             } else {

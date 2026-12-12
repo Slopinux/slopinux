@@ -266,11 +266,64 @@ pub struct Unread {
     value: Json,
 }
 
+impl Unread {
+    /// Whether the entry's JSON text contains `text` anywhere (`spam repo
+    /// clean` keeps an archive an unread entry may name).
+    pub fn mentions(&self, text: &str) -> bool {
+        json::to_string(&self.value).contains(text)
+    }
+}
+
+/// A package entry removed by `spam repo unpublish` (D-130): its name, version,
+/// architectures and archive SHA-256, and the publisher's reason. The targets
+/// document keeps every record, so the name and version are never published
+/// again and clients can say why the package is gone. Records of one name and
+/// version (equal precedence) come from one run; no package entry has a
+/// removed name and version.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Removed {
+    pub name: String,
+    pub version: String,
+    pub architecture: Vec<String>,
+    pub sha256: [u8; 32],
+    /// 1–4,096 bytes without control characters (the description rule); hostile
+    /// text on a client, printed only through the terminal-safe output.
+    pub reason: String,
+}
+
+impl Removed {
+    /// The record of a removed entry.
+    pub fn of(entry: &Target, reason: &str) -> Removed {
+        Removed {
+            name: entry.name.clone(),
+            version: entry.version.clone(),
+            architecture: entry.architecture.clone(),
+            sha256: entry.sha256,
+            reason: reason.to_string(),
+        }
+    }
+
+    /// Whether the record is for `name` at a version of equal precedence to
+    /// `version` (build metadata aside); an unparsable version compares as text.
+    pub fn covers(&self, name: &str, version: &str) -> bool {
+        if self.name != name {
+            return false;
+        }
+        match (Version::parse(&self.version), Version::parse(version)) {
+            (Ok(a), Ok(b)) => a.precedence(&b).is_eq(),
+            _ => self.version == version,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Targets {
     pub header: Header,
     pub packages: Vec<Target>,
     pub unread: Vec<Unread>,
+    /// The removed entries (D-130), oldest first; the member `removed` is
+    /// written only when there is one, and a document without it has none.
+    pub removed: Vec<Removed>,
 }
 
 impl Targets {
@@ -298,6 +351,16 @@ impl Targets {
     /// Whether an entry for `name` is usable on `architecture`.
     pub fn lists(&self, name: &str, architecture: &str) -> bool {
         self.packages.iter().any(|t| t.name == name && t.usable_on(architecture))
+    }
+
+    /// The removal records of `name` (D-130), oldest first.
+    pub fn removed_of(&self, name: &str) -> Vec<&Removed> {
+        self.removed.iter().filter(|r| r.name == name).collect()
+    }
+
+    /// The removal record covering `name` at `version` (equal precedence), if any.
+    pub fn removal(&self, name: &str, version: &str) -> Option<&Removed> {
+        self.removed.iter().find(|r| r.covers(name, version))
     }
 
     /// Every entry for `name` usable on `architecture`, newest version first.
@@ -810,11 +873,71 @@ fn target_json(t: &Target) -> Json {
     ])
 }
 
+const REMOVED_FIELDS: [&str; 5] = ["name", "version", "architecture", "sha256", "reason"];
+
+fn removed(value: &Json, budget: &mut usize) -> Result<Removed, Error> {
+    let role = Role::Targets;
+    let members = exact(value, &REMOVED_FIELDS, role)?;
+    let name = text(members, "name", role)?;
+    let version = text(members, "version", role)?;
+    let reason = text(members, "reason", role)?;
+    if !valid_name(name) || Version::parse(version).is_err() || !valid_description(reason) {
+        return Err(Error::Malformed(role));
+    }
+    let architecture = strings(members, "architecture", valid_architecture, budget)?;
+    if architecture.is_empty() || architecture.len() > 32 {
+        return Err(Error::Malformed(role));
+    }
+    Ok(Removed {
+        name: name.to_string(),
+        version: version.to_string(),
+        architecture,
+        sha256: digest(members, "sha256", role)?,
+        reason: reason.to_string(),
+    })
+}
+
+fn removed_json(r: &Removed) -> Json {
+    object(alloc::vec![
+        ("name", Json::String(r.name.clone())),
+        ("version", Json::String(r.version.clone())),
+        ("architecture", strings_json(&r.architecture)),
+        ("sha256", Json::String(hex(&r.sha256))),
+        ("reason", Json::String(r.reason.clone())),
+    ])
+}
+
+/// The rules of the removed list (D-130): the records keep the architecture
+/// rule among themselves (records of one version come from one removal of
+/// disjoint entries), and no package entry has the name and version (equal
+/// precedence) of a record. O(n log n).
+fn removed_valid(packages: &[Target], versions: &[Version], removed: &[Removed]) -> Result<(), Error> {
+    let gone: Vec<Version> = removed
+        .iter()
+        .map(|r| Version::parse(&r.version).map_err(|_| Error::Malformed(Role::Targets)))
+        .collect::<Result<_, _>>()?;
+    if !disjoint_architectures(removed.iter().zip(&gone).map(|(r, v)| (r.name.as_str(), v, r.architecture.as_slice()))) {
+        return Err(Error::Malformed(Role::Targets));
+    }
+    let mut keys: Vec<(&str, Precedence, bool)> = removed.iter().zip(&gone).map(|(r, v)| (r.name.as_str(), Precedence(v), true)).collect();
+    keys.extend(packages.iter().zip(versions).map(|(t, v)| (t.name.as_str(), Precedence(v), false)));
+    keys.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    let clash = keys.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1).any(|g| g.iter().any(|k| k.2) && g.iter().any(|k| !k.2));
+    if clash {
+        return Err(Error::Malformed(Role::Targets));
+    }
+    Ok(())
+}
+
 impl Document for Targets {
     const ROLE: Role = Role::Targets;
 
     fn from_json(value: &Json) -> Result<Self, Error> {
-        let members = exact(value, &names_with(&["packages"]), Role::Targets)?;
+        // `removed` (D-130) is present only when nonempty; without it the
+        // document has no removed entries (the format number stays 1).
+        let with_removed = value.as_object().is_some_and(|m| m.contains_key("removed"));
+        let fields: &[&str] = if with_removed { &["packages", "removed"] } else { &["packages"] };
+        let members = exact(value, &names_with(fields), Role::Targets)?;
         let header = header(members, Role::Targets)?;
         let items = array(members, "packages", Role::Targets, MAX_PACKAGES)?;
         let mut budget = MAX_STRINGS;
@@ -834,13 +957,28 @@ impl Document for Targets {
         if !disjoint_architectures(entries) {
             return Err(Error::Malformed(Role::Targets));
         }
-        Ok(Targets { header, packages, unread })
+        let mut gone = Vec::new();
+        if with_removed {
+            let items = array(members, "removed", Role::Targets, MAX_PACKAGES)?;
+            if items.is_empty() {
+                return Err(Error::Malformed(Role::Targets));
+            }
+            gone.reserve(items.len());
+            for item in items {
+                gone.push(removed(item, &mut budget)?);
+            }
+            removed_valid(&packages, &versions, &gone)?;
+        }
+        Ok(Targets { header, packages, unread, removed: gone })
     }
 
     fn to_json(&self) -> Json {
         let mut fields = header_fields(&self.header, Role::Targets);
         let entries = self.packages.iter().map(target_json).chain(self.unread.iter().map(|u| u.value.clone()));
         fields.push(("packages", Json::Array(entries.collect())));
+        if !self.removed.is_empty() {
+            fields.push(("removed", Json::Array(self.removed.iter().map(removed_json).collect())));
+        }
         object(fields)
     }
 

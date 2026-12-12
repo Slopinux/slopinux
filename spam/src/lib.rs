@@ -53,3 +53,9 @@ pub mod repos;
 pub mod cache;
 pub mod repo_install;
 pub mod repo_cli;
+
+pub mod date;
+pub mod keyfile;
+pub mod publish;
+pub mod publish_repo;
+pub mod publish_cli;

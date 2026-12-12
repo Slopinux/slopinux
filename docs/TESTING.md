@@ -598,13 +598,13 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (twenty-six: `run-test`,
+- `make run-tests` — runs every QEMU suite (twenty-seven: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
-  `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`, `run-test-spam-repo`
-  and the three UBSan images); it fails if any suite fails.
+  `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`, `run-test-spam-repo`,
+  `run-test-spam-publish` and the three UBSan images); it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)
@@ -854,6 +854,10 @@ never end up in a runtime image, and the ELF audit enforces that.
     the rule. (Observed in the same session: `run-test-spam-unit`, whose 180 s comes
     from `SPAM_UNIT_TIMEOUT`, took 141 s under TCG on the busy Mac; the cases this
     item adds take under a second of that, see STATUS.md.)
+  - 120 s `run-test-spam-publish` (Stage 8 #9 part 3, D-116, one boot): the Mac under
+    TCG in the dev container, 14, 15 and 23 s (2026-12-07, the last with other agents'
+    VMs running) → 4 x 23 = 92 → 120. No x86_64 TCG run yet; a slower one raises it
+    by the rule.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
@@ -1259,6 +1263,195 @@ never end up in a runtime image, and the ELF audit enforces that.
   never resuming; a retained state found by name alone; no cleanup; cleanup of
   named states; cleanup of foreign entries; a damaged state retained; cleanup after
   a failed update.
+
+- Stage 8 #9 part 3 (repository publishing, D-116) adds to `spam-unit`
+  `publish-cases` (with `publish-fixture.rs`, shared with `spam-fuzz`): the date
+  format (known values both ways, 23 malformed forms, leap years, the year-9999
+  bound), both key file formats (round trips, uppercase, missing LF, wrong header or
+  length, raw bytes refused, public and private never mistaken for each other), the
+  pending plan (round trips, 15 malformed forms), 9 valid and 37 invalid publisher
+  command lines (each also through `cli::validate_arguments`), the release model
+  (rotate-key's one-key change, renewals, threshold or two-role changes refused,
+  shared keys, clashes including `any`), key files on disk (generate's modes and
+  exclusive creation, an existing `FILE.pub`, group-readable, symbolic-link, short,
+  public-as-private, inside a repository, inside a SPAM state directory, a directory
+  others can write, the repository a command writes, and no key byte in any error),
+  flows checked by the client workflow (create, publish two archives, duplicates,
+  keys that sign nothing, a wrong fingerprint, timestamp renewal, an expiry in the
+  past, a targets rotation followed by old and new clients, a root rotation that
+  stays pending with the new key alone and completes with the old key, the first
+  fingerprint after two rotations), thresholds met by holders who sign separately
+  (1 of 2 reported, clients unaffected, other commands refused, snapshot only after
+  targets is complete, a holder signing twice refused, the commit) and hostile
+  directories (tampered targets, an unreferenced newer targets file, a forged next
+  root, a symbolic link for `repository.json`, a pending targets file signed by no
+  targets key). `spam-fuzz` gains four 12,000-input families (dates must read back
+  canonically; accepted key files must be canonical and a public key never reads
+  as private; accepted plans must re-encode and stay closed; accepted publisher
+  command lines must keep every per-command rule) and a sequence oracle: COUNT/4
+  publisher operations (publish of a new name or of an architecture variant of a
+  published one, renewals of random roles, rotations of random roles; a variant the
+  targets architecture rule forbids must be refused with the code an independent
+  oracle predicts, before any checkpoint), six per freshly created repository, each with an injected failure at a
+  random checkpoint in 60 % of the operations; after each, a client that keeps its
+  trusted state across the sequence must accept the repository and see exactly the
+  old or the new release (packages and root keys), `spam repo sign` with no options
+  must finish the release or refuse with `usage`, and no `pending/` may remain. The
+  quarter count keeps the run near its previous length: one operation costs about
+  0.04 s under Rosetta (file I/O and up to a dozen signatures). The fuzz runner now
+  runs the program in `BUILD/test/spam-fuzz`.
+  `spam-core` runs `scripts/tests/spam-publish-test.py` through the real binary:
+  `key generate` (modes, never replacing, relative paths, refusals in a fake
+  repository, a fake state directory, a world-writable directory and through a
+  symbolic link, usage errors); 17 usage errors and 6 operational refusals that
+  change nothing; create, publish of a program and its dependency, a client that
+  adds the repository by fingerprint, installs by name and runs the program
+  (criterion 7's local half with no fixture writing metadata), duplicates,
+  archives not signed by the given key, unsafe signing keys, an upgrade; holders
+  signing separately (`incomplete` with "1 of 2", pending refusals, the status
+  shown by `repo sign`, completion); acceptance criterion 9 built only with the
+  commands and checked by the client commands: a tampered archive (`untrusted`), a
+  tampered targets file (refused by a new client and by the publisher), expired
+  metadata (a timestamp dated 3 s ahead, refused after 4 s, install `unavailable`,
+  repaired by `repo sign`), an older `repository.json` (rollback), metadata signed by
+  unknown keys (another repository's `repository.json`), a targets key rotation
+  (root 2, clients follow, the old key signs nothing) and its revocation (targets
+  signed with the removed key in a copy that still trusts it, copied in: refused),
+  a root rotation that stays pending with the new key alone, whose half-signed root
+  file put in place is refused (`root-rotation`), completed with the old key, and a
+  client added with the first fingerprint walking to root 3; the repository lock
+  held at `pending-written` and `timestamp-written` (`busy`, a client reads
+  meanwhile); error and self-SIGKILL at every checkpoint of `publish` (7),
+  `sign` of three roles (6), `rotate-key` of the snapshot key (6) and `create` (7),
+  each followed by a client update (old or new release accepted), `repo sign`
+  (finishes or `usage`), no `pending/` left, the publish visible after a retry, and
+  a further command that removes every leftover; and finally a search of every
+  publisher command's output for each private key in hex and raw.
+  `make run-test-spam-publish` (part of `run-tests`) boots a PID 1 selftest in which
+  root only prepares two homes and three signed archives; uid 1000 generates keys,
+  creates a repository in its home, publishes a program and its dependency, rotates
+  the targets key and publishes a second version; uid 1001 adds the repository by
+  fingerprint, installs, runs the program, updates through the rotation and upgrades;
+  then expired metadata, an older `repository.json`, a tampered targets file, a
+  tampered archive and unknown keys are each refused, and nothing outside the homes
+  and /srv changes (45 checks). Its deadline is 120 s by D-081's rule (slowest Mac TCG
+  run 23 s, see the deadline list). Eleven single-change mutants
+  aimed at the security properties are each caught by named cases (STATUS.md).
+  Review round 2 (D-116) adds: `tampered_plans` (a pending timestamp, snapshot and
+  targets rotation whose plan is cut to root alone with its other files removed:
+  refused by the plan-shape check, no root 2, a fresh client still adds and an
+  existing client still updates), `pending_changes` (`repository.json` replaced under
+  a pending release; a pending targets file that expires before the last holder
+  signs: refused with code `expired` naming targets, nothing in place),
+  `lost_keys` (for timestamp, snapshot and targets: no root key refused with
+  nothing written; with the root and new keys root 2 commits; an existing client
+  updates across it, a fresh client adds the repository, and metadata signed later
+  with the lost key is refused by both), `answered` (the owners' answers kept as
+  built: one key per role, giving up a release by removing `pending/`, versions +1,
+  and the seed container's fixed capacity) and each of the six group/other bits on
+  a private key file. The sequence oracle adds lost-key rotations (root without its
+  old key must stay pending), edits of a pending release left by an interruption
+  just after `pending-written` (plan roles, base, a removed file, a flipped byte;
+  `repo sign` must commit an acceptable release, refuse, or keep waiting) and a
+  fresh client after every step. The host suite adds a failed `key generate` under
+  a zero file-size limit (no file left, retry works), a targets key replaced
+  without the lost key through the CLI (install afterwards, a fresh client, a
+  release signed in a copy with the lost key refused) and `--signing-key` from
+  `/dev/stdin` or `-` refused.
+  Review round 3 adds two interaction cases. `lost_key_references` (spam-unit, for
+  timestamp, snapshot and targets): before a lost-key rotation one client is
+  interrupted after accepting the new timestamp and another after the new snapshot;
+  the rotation stops at `timestamp-written` (new `repository.json`, no root 2); in
+  that moment the existing, both interrupted and a fresh client are refused with a
+  signature error of the rotated role (never a rollback) and persist what they
+  accepted; after `repo sign` finishes, each continues from its persisted state to
+  root 2 with both releases, and its version floors are reset exactly when a
+  timestamp or snapshot key was removed. `retained` (host suite): a client removes
+  the repository and adds it again, resuming its retained state, across a release,
+  a targets key rotation and a lost timestamp key rotation (each `resumed`, no
+  warning, update ok, the new package seen); the resumed state refuses an older
+  `repository.json` (rollback); during a lost snapshot key rotation held at
+  `timestamp-written` the update and the re-add are refused cleanly, and once the
+  rotation finishes the retained state resumes at root 4.
+  Review round 4 adds `expired_after_publication` (spam-unit: lost-key rotations of
+  timestamp, snapshot and targets stopped at `pending-written`, `timestamp-written`
+  and `root-written`, plus one seamless rotation, then expired and resumed: the
+  untouched release is still given up; a published one is put in place, clients see
+  an expired repository, and after the renewal an existing and a fresh client are
+  accepted), `expired_resume` (host suite: the same stopped at `timestamp-written` by
+  an error and by SIGKILL) and `exhausted_versions` (spam-unit: targets, snapshot or
+  timestamp at version 2^64−1; renewals that do not advance it work, the others and
+  `publish` fail `invalid` with nothing changed). Its follow-up adds stops at
+  `targets-written` and `snapshot-written` (the message names the versioned files;
+  removing them with `pending/` makes the rotation work again), a root rotation
+  stopped at `root-written` (put in place, renewed, a fresh client accepted) and
+  `expired_base_renewal` (running exactly the suggested renewal commits).
+- Stage 8 #9 part 4 (removing packages from a repository, D-130) adds to `spam-unit`
+  `unpublish-cases`: the targets `removed` member (absent when there is no record,
+  read back unchanged, precedence lookups, an empty array, unknown fields, empty or
+  control-character reasons, overlapping records and a package entry beside its own
+  record refused), the removal model (`split_kept`, one version on every
+  architecture, every version, operands covered by another, unknown names and
+  earlier removals, the dependents rule through runtime, build, optional and
+  provided requirements, `--ignore-dependents`), 5 valid and 19 invalid unpublish
+  command lines and 7 invalid `repo clean` lines (each also through
+  `cli::validate_arguments`, the 64-operand bound), flows checked by the client
+  workflow (one version removed, the archive kept, a fresh client reading the
+  record, republishing refused as the same archive, a build-metadata twin and
+  another architecture, dependents refused and overridden, records accumulating,
+  removing again refused with the earlier reason), the threshold-2 waiting flow, an
+  interruption at each of five checkpoints finished by `repo sign`, six forged
+  pending targets files signed by one real targets key (an entry dropped without a
+  record, a record for an entry never there, a record that does not match, a
+  removal and an addition together, an earlier record dropped, an earlier record's
+  reason changed; each refused `repository`, clients unaffected), records kept by
+  a later publish and a targets renewal, and `repo clean` (nothing to delete, the
+  removed archive deleted, a directory in its place left alone, a second run
+  deleting nothing, a wrong fingerprint, refused while pending). `spam-fuzz`: the repository family
+  adds a `removed` member to 40 % of generated targets documents (with invalid
+  reasons sometimes) under an independent oracle (nonempty, the architecture rule
+  among records, no equal-precedence package entry), and the publisher sequence
+  oracle adds unpublish operations (a removed version must then be refused
+  `exists`, a second removal `not-found`). `spam-core` runs
+  `scripts/tests/spam-unpublish-test.py` after the publishing suite: 10 usage
+  errors that change nothing; a client that installed the package before the
+  removal; the JSON record and the kept archive; a reason with U+202E escaped in
+  human output; `update`'s `disappeared` exactly once; `search` empty and `install`
+  `not-found` for a fresh client; `check`'s `unpublished` and warning (plain output
+  escaped); `info`'s `removal` and the not-found message naming the removal;
+  republishing refused three ways; the dependents rule and `--ignore-dependents`;
+  `repo clean` through the binary (usage, wrong fingerprint, the four removed
+  archives deleted and a current one kept, a second run, clients unaffected, refused
+  while pending); `repo remove --forget` and `repo add` of the repository (no
+  `disappeared` warning invented from the forgotten state, `check` reporting the
+  removals from the fresh one); install by name against removed versions (exact
+  versions and series that only removed versions match are `not-found` without the
+  reason, a series and a bare name choose the remaining version); a two-key
+  targets removal finished by `repo sign`; error and
+  self-SIGKILL at each of the six unpublish checkpoints followed by a client update,
+  `repo sign` and a check that no `pending/` remains; and the private-key search
+  over every output. Eight single-change mutants aimed at the new rules are each
+  caught by named cases (STATUS.md).
+  Review round of PR #166 (2026-12-12) adds: `cosigning` (spam-unit: a holder's
+  pending removal completed by a co-signer, a removal planted in a pending targets
+  renewal, an entry added to one; the co-signer's report, also of `repo sign`
+  without keys, names each with its reason), `root_plans` (a renewal with root and
+  a targets key rotation, each turned into a removal and into an addition by one
+  targets holder: refused `repository`, clients unaffected; the honest forms
+  commit), `selection` (removal records keep the name from a later repository,
+  also records on another architecture; remaining versions still chosen; an
+  unavailable repository's records do not block, open question 3),
+  `clean_choice` (an archive a skipped entry mentions, or a current entry has, is
+  kept), a pending record differing only in architecture, the dependents rule
+  for a provider whose relation lists do not parse, and the 4,095-byte reason
+  bound. The selection fuzz oracle follows the new rule (its targets already carry
+  removal records). The host suite adds: the co-signer's JSON and human output
+  for an honest removal and for the reviewer's swapped renewal file (identical
+  plans), the reviewer's two-repository case (install by bare name, exact
+  version, series and as a dependency, info and search, all naming the first
+  repository's reason; another repository's reasons not shown), an installed
+  version left only for another architecture by fixture-made metadata (reported
+  with no reason), and error and self-SIGKILL at both checkpoints of `repo clean`.
 
 ## Continuous integration
 

@@ -486,6 +486,22 @@ pub fn unsupported(entry: &Entry, name: &str) -> Error {
     )
 }
 
+/// "VERSION (REASON)" for each removal record (D-130).
+pub fn removal_list(records: &[&repo_metadata::Removed]) -> Vec<String> {
+    records.iter().map(|r| format!("{} ({})", r.version, r.reason)).collect()
+}
+
+/// The not-found error for a name the first repository that has it removed
+/// entirely (D-130, review finding P2-2): no later repository supplies it.
+pub fn removed(entry: &Entry, name: &str, list: &[String]) -> Error {
+    Error::Missing(format!(
+        "{} (repository {} removed every version of it: {}; a later repository's package of that name is not used)",
+        name,
+        entry.name,
+        list.join(", ")
+    ))
+}
+
 /// Summary fields of a trusted state for `repo list`/`add`/`update`.
 pub fn versions(state: &TrustedState) -> [(&'static str, u64); 4] {
     use repo_metadata::Role;

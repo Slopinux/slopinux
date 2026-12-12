@@ -24,7 +24,8 @@ system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
 #9 adds signed repository metadata (part 1, D-091) and the consumer commands
 (part 2, D-114): `repo add|list|remove|update`, `update`, `search`, `info` and
 `install NAME` from signed repositories in local directories, with a package cache.
-Publisher commands (#9 part 3), HTTP (#10), recipes (#11) and the rest remain. See
+#9 part 3 (D-116) adds the publisher commands `repo create|publish|sign|rotate-key` and
+`spam key generate`; part 4 (D-130) adds `repo unpublish` and `repo clean`. HTTP (#10), recipes (#11) and the rest remain. See
 STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
@@ -741,6 +742,19 @@ errors. Every document has:
   (`TargetKind` / `Selection::Unsupported`), and so the document re-writes whole.
   It is covered by the file's signatures and hash, is never installable and never
   shadows or changes a `package` entry of the same name.
+  **Removal records** (D-130): targets may also have `removed`, the signed list of
+  package entries `spam repo unpublish` removed. It is written only when it has a
+  record (an empty array is refused), so a document without it has none and the
+  format number stays 1. Each record has exactly `name`, `version`, `architecture`,
+  `sha256` (copied from the removed entry, under the entry rules) and `reason`
+  (the description rule: 1–4,096 bytes, no control characters). `removed` holds at
+  most 16,384 records, a bound of its own beside the 16,384 package entries; each
+  record's architecture strings count against the shared budget of 131,072
+  strings, and the whole file stays within 8 MiB. Records keep the architecture
+  rule among themselves, and no `package` entry may have a record's name and an
+  equal-precedence version. A SPAM build from before D-130 refuses a targets file
+  with `removed` as malformed (the format number did not change), so it cannot use
+  a repository after that repository's first removal.
 
 Bounds on whole files: root 64 KiB, timestamp and snapshot 16 KiB, targets 8 MiB.
 
@@ -892,9 +906,8 @@ library never generates, stores or looks for private keys (decision 5).
 
 **Integration:** the consumer commands, per-scope configuration and state files
 and the persisting of `Update::state` after every update are in the next section
-(D-114). Still missing: repository tooling commands and key files (mode 0600,
-outside state and repository directories; #9 part 3, D-116), HTTP (#10) and
-recipes (#11).
+(D-114); the publisher commands and key files in "Publishing a repository"
+(D-116). Still missing: HTTP (#10) and recipes (#11).
 
 Tests: `spam-unit` has named cases for every role's valid and malformed input,
 thresholds, each acceptance criterion 9 result above, hash bootstrap, persisted
@@ -1032,7 +1045,8 @@ scope's profiles and named by the archive's signed SHA-256.
   the scope in order; per repository and name the newest version (a release
   preferred), all `versions`, `repository` and `description`. A repository that is
   unavailable now is skipped and listed under `skipped` with its reason (open
-  question 8). JSON: `{"results":[…],"skipped":[…]}`; no match is not an error.
+  question 8). JSON: `{"results":[…],"skipped":[…],"removed":[…]}` (`removed`: D-130);
+  no match is not an error.
 - `info NAME[@SPEC]`: an installed package as before, now with `installed: true`
   and `repository`; a package that is not installed shows the entry `install`
   would choose from the repository selection would use (open question 6):
@@ -1139,9 +1153,7 @@ scope's owner is reported (`modified`) and left alone. After an error
 or a kill at any checkpoint the list and the cache are consistent and `check`
 passes (tested at every checkpoint).
 
-**Still missing:** publisher commands (`spam repo create|publish|sign|rotate-key`)
-and `spam key generate` (#9 part 3, D-116; tests write repositories with the
-test-only `spam-repo-fixture` over `repo_sign`), HTTP repositories (#10), HTTPS
+**Still missing:** HTTP repositories (#10), HTTPS
 (#13), `upgrade`, `outdated`, lockfiles and `spam cache clean` (#12: the cache is
 `STATE/cache/`, files `<SHA-256>.slpkg`, owner and mode of the scope; nothing else
 references them, so removing any file is safe while no `spam` holds the scope
@@ -1152,6 +1164,291 @@ state and cache files), `spam-fuzz` (lists, codes, repository command lines),
 `spam-core` (`scripts/tests/spam-repo-test.py` and `spam-repo-rules-test.py`) and
 `run-test-spam-repo`; see
 TESTING.md.
+
+### Publishing a repository (Stage 8 #9 part 3, D-116)
+
+The owner's answers of 2026-12-07 are in D-116: the commands live under `spam repo`
+(`create`, `publish`, `sign`, `rotate-key`), `spam key generate FILE` writes a
+private key (0600) and `FILE.pub`, and every expiry date is given explicitly, with no
+defaults. These commands act only on the directory and the key files you name: no
+scope, profile or state is involved, they behave the same for every user (as root
+the files are simply root's), and `--user`, `--system`, `--root`, `--profile` and
+`--dry-run` are refused. Dates are `YYYY-MM-DDTHH:MM:SSZ` (UTC). Slopinux crypto has
+had no independent review; do not treat these repositories as secure.
+
+**A publisher's walk-through** (one key per role, as most repositories need):
+
+```sh
+mkdir -m 700 ~/keys                         # outside any repository or SPAM state
+for r in root timestamp snapshot targets; do spam key generate ~/keys/$r; done
+spam repo create /srv/repo --name main \
+    --role-key root=~/keys/root.pub --role-key timestamp=~/keys/timestamp.pub \
+    --role-key snapshot=~/keys/snapshot.pub --role-key targets=~/keys/targets.pub \
+    --expires root=2028-01-01T00:00:00Z --expires targets=2027-06-01T00:00:00Z \
+    --expires snapshot=2027-01-01T00:00:00Z --expires timestamp=2026-12-31T00:00:00Z \
+    --signing-key ~/keys/root --signing-key ~/keys/timestamp \
+    --signing-key ~/keys/snapshot --signing-key ~/keys/targets
+# prints: clients add the repository with: spam repo add main /srv/repo --root-sha256 HEX
+spam repo publish /srv/repo hello-1.0.0.slpkg libgreet-1.0.0.slpkg --root-sha256 HEX \
+    --publisher-key ~/keys/packages.pub \
+    --expires targets=2027-06-01T00:00:00Z --expires snapshot=2027-01-01T00:00:00Z \
+    --expires timestamp=2026-12-31T00:00:00Z \
+    --signing-key ~/keys/targets --signing-key ~/keys/snapshot --signing-key ~/keys/timestamp
+# before the timestamp expires (clients refuse expired metadata):
+spam repo sign /srv/repo --root-sha256 HEX --expires timestamp=2027-01-31T00:00:00Z \
+    --signing-key ~/keys/timestamp
+# replace a key (here targets; also how a compromised key is revoked):
+spam key generate ~/keys/targets2
+spam repo rotate-key /srv/repo --root-sha256 HEX --role targets \
+    --old ~/keys/targets.pub --new ~/keys/targets2.pub \
+    --expires root=2028-01-01T00:00:00Z --expires targets=2027-06-01T00:00:00Z \
+    --expires snapshot=2027-01-01T00:00:00Z --expires timestamp=2026-12-31T00:00:00Z \
+    --signing-key ~/keys/root --signing-key ~/keys/targets --signing-key ~/keys/targets2 \
+    --signing-key ~/keys/snapshot --signing-key ~/keys/timestamp
+```
+
+Hand out the `spam repo add … --root-sha256 HEX` line through a trusted channel; the
+same HEX (the SHA-256 of `metadata/root/1.json`) stays valid after rotations, and
+every later command prints the newest root's fingerprint too. Packages are signed
+`.slpkg` archives (`spam build` does not exist yet, #11); `--publisher-key` is the
+public key their signature must verify with.
+
+**Commands.**
+
+- `key generate FILE`: 32 bytes from the kernel (`getrandom`), `FILE` created
+  exclusively with mode 0600 (never replaced, never widened), `FILE.pub` (0644).
+  Prints the paths and the public key, never the private key. Refuses a directory on
+  the path that others can write, a symbolic link in the path, and a repository or
+  SPAM state directory on the path (below).
+- `repo create DIR --name NAME --role-key ROLE=FILE.pub … [--threshold ROLE=M …]
+  --expires root=DATE --expires targets=DATE [--expires snapshot=DATE --expires
+  timestamp=DATE] --signing-key FILE …`: a new or empty absolute DIR (created with
+  0755 if missing); root version 1 and an empty release (targets, snapshot,
+  timestamp version 1). Every role needs at least one key; a role with several keys
+  needs `--threshold`; one key may serve only one role (answered 2026-12-07). The whole
+  root threshold must sign in this run (the root file's SHA-256 is the
+  fingerprint).
+- `repo publish DIR FILE.slpkg … --root-sha256 HEX --publisher-key FILE.pub …
+  --expires targets=DATE [--expires snapshot=DATE --expires timestamp=DATE]
+  --signing-key FILE …`: new targets with one entry per archive (at most 64), each
+  derived from the verified archive: name, version, description, architectures and
+  dependency arrays from its own metadata, length and SHA-256 from its bytes, url
+  `packages/<SHA-256>.slpkg` (the archive is copied there), and the one publisher key
+  that signed it. A name and version the repository has for an overlapping
+  architecture is refused before anything is signed (`exists`, answered 2026-12-07: even with identical bytes),
+  by the library's targets rule (`repo_metadata::disjoint_architectures`: versions
+  equal apart from build metadata are one version, `any` overlaps every
+  architecture); an archive listing `any` beside other architectures, or one
+  architecture twice, is `invalid`. Disjoint variants of one version publish, in
+  one run or several. A name and version that `repo unpublish` removed is never
+  published again (`exists`, naming the reason; answer 154.a, D-130). Snapshot and timestamp are signed in the same run when their
+  dates and keys are given (answered 2026-12-07); otherwise the release waits.
+- `repo sign DIR --root-sha256 HEX [--expires ROLE=DATE …] [--signing-key FILE …]`:
+  with a pending release (below), adds the given keys' signatures, creates the
+  documents whose dates are given, and puts the release in place once complete
+  (with no options it only shows what is missing, or finishes an interrupted
+  command). Without one, it renews the roles whose dates are given: new versions,
+  same content; renewing targets also needs snapshot and timestamp dates, renewing
+  snapshot a timestamp date (or they wait for a later `sign`).
+- `repo rotate-key DIR --root-sha256 HEX --role ROLE --old OLD.pub --new NEW.pub
+  --expires root=DATE [--expires ROLE=DATE …] --signing-key FILE …`: root version N+1
+  with OLD replaced by NEW in ROLE, threshold unchanged (answered 2026-12-07). The new
+  root must be signed by the old and the new root threshold (TUF). For timestamp,
+  snapshot or targets, that role's metadata (and what references it) gets a new
+  version signed by the new key; give the old key too when you have it, so that
+  clients that have not yet seen the new root accept the transition seamlessly.
+  **A lost key** (owners' answer, 2026-12-07): leave out the old key; the root keys
+  sign the change, as in TUF, and clients that update follow the new root. A client
+  that updates in the moment between the new `repository.json` and the new root
+  file gets a signature error for that role once and succeeds on its next update.
+  A lost root key can only be replaced with the threshold of the remaining root
+  keys; with a single root key that is lost, the repository cannot be recovered.
+  Revoking a key means rotating away from it (answered): clients that walked to the
+  new root ignore its signatures, and a removed timestamp or snapshot key makes them
+  forget their trusted files (D-091).
+
+**Output** (`--json`): `repository`, `directory`, `committed`, `pending`,
+`root_sha256` and `root_version` (the newest root file in place), `add_command`,
+`roles` (per role: `role`, `version`, `created`, `issued`, `expires`, `complete`,
+`thresholds` with `threshold`, `signatures`, `keys`, `signed`), `added` (per entry:
+`name`, `version`, `architecture`, `url`, `length`, `sha256`, `keys`) and `removed`
+(leftovers of an interrupted run). `key generate`: `private_key`,
+`public_key_file`, `public_key`. Human output says the same in lines.
+
+**Before anything is put in place** a complete release is read with the client's
+own update code twice, as a client of the previous release and as a newly added
+one, at the current time; if either would refuse it the command refuses and changes
+nothing, with one exception below. A pending release's plan must also be the one its
+command made (a key rotation of role R plans exactly root, R and what references R).
+A pending release whose stored metadata expired while it waited cannot be re-dated:
+remove `DIR/pending`, and any versioned files the message names that the release
+already wrote, and run the command again. The exception: once its publication has
+started (`repository.json` or its new root file is in place) it is not given up;
+`repo sign` puts its signed files in place as they are and fails `expired`, naming
+the `repo sign --expires ROLE=DATE …` renewal and the keys it needs (D-116 round 4;
+the owners' answer 194.a, relayed by the project member who forwards the owners' decisions, 2026-12-11).
+
+**Errors** (exit 1 unless stated): `expired` (clients would refuse the result: the
+message names the role, its date and what to do), `incomplete` (the release is kept in
+`DIR/pending`; the report on stdout says which role needs how many more signatures
+or is still to be created), `pending` (another command found a pending release),
+`busy` (another publisher command holds `DIR/.lock`), `repository` (the directory's
+metadata does not verify from `--root-sha256`, a file newer than the entry point
+references, or a pending release that SPAM did not make), `untrusted` (an archive
+not signed by a given publisher key, or invalid), `exists`, `invalid` (unsafe key
+files, expiry not in the future, one key in two roles, a role at the largest version), `clock` (this computer's
+clock is more than 300 s behind the newest metadata), `io`; usage errors exit 2.
+
+**Key files.** Private: `slopinux-ed25519-private-key-v1` LF, the 32-byte Ed25519
+seed as 64 lowercase hex digits, LF (97 bytes). Public: 64 lowercase hex digits and LF
+(what `spam install --key` reads; publisher commands accept only this form). A
+private key is read only if every directory on its path is owned by root or you and
+not writable by others (a root-owned sticky directory such as /tmp is allowed),
+there is no symbolic link on the path, and the file is a single-link regular file of
+97 bytes owned by you with mode 0600 or 0400. A key on a path that runs through a
+repository (`repository.json`, `metadata/root/1.json` or `pending/plan.json`), a
+SPAM state directory (`.lock` beside `profiles`, `repositories`, `store` or `cache`)
+or the directory a command writes is refused; keys copied there later, bind mounts
+and directories that become repositories later are not detected. Key bytes are
+wiped from memory after use (`slop_wipe`) and never printed.
+
+**Thresholds signed separately.** A release whose thresholds are not all met is kept
+in `DIR/pending/` (`plan.json`, `base.json` and the role files; clients never read
+them) and every other command refuses until it is complete. Each holder then runs
+`spam repo sign DIR --root-sha256 HEX --signing-key THEIR-KEY`; the snapshot can only
+be made once the targets file is complete (it covers its signatures), so the holder
+of the snapshot and timestamp keys runs `spam repo sign … --expires snapshot=DATE
+--expires timestamp=DATE` last. `sign` checks the pending release against the
+verified repository before adding anything (versions, kept entries, verified
+archives, key changes, references, and a signature by a holder already present).
+To abandon a pending release, remove `DIR/pending` before its commit has started
+(the report then still says `pending: true` and `repository.json` is unchanged).
+
+**Write order.** Archives; the pending release (the write-ahead record); new
+versioned targets and snapshot files; `repository.json`; the new root file; then
+`pending/` is removed. Each file is written under a temporary name, synced, renamed
+and its directory synced. Clients therefore see the complete old or the complete new
+release at every moment (they find a new root by its existence, so it comes last,
+and the files before it verify under both roots; after a lost-key rotation, which
+has no old key's signature, only under the new one, so a client updating in that
+moment sees one signature error). An interrupted command leaves
+`pending/`; `spam repo sign DIR --root-sha256 HEX` finishes it. The fingerprint of
+an interrupted `create` is the SHA-256 of `DIR/pending/root.json`.
+
+**Layout added to a repository:** `.lock`, `packages/<SHA-256>.slpkg`, and while a
+release is pending `pending/`. Directories 0755, files 0644.
+
+**Limits:** archives as for packages (128 MiB), 64 archives and 64 signing keys per
+command, 32 keys per role, 8 publisher keys; the metadata bounds of D-091 (a targets
+file over 8 MiB or 16,384 entries is refused). Not supported:
+changing thresholds or the number of keys, one key in several roles, HTTP upload
+(#10), building packages (#11). A `repository.json` replaced by an older, validly
+signed one with no newer files left behind is not noticed by the publisher (clients
+refuse it as a rollback; SPAM keeps no publisher state).
+
+Tests: `spam-unit` (`publish-cases`), `spam-fuzz` (dates, key files, plans,
+publisher command lines, failure-injected publisher sequences), `spam-core`
+(`scripts/tests/spam-publish-test.py`) and `run-test-spam-publish`; see
+TESTING.md.
+
+### Removing packages from a repository (Stage 8 #9 part 4, D-130)
+
+The owners' answers 152–161 of 2026-12-11 are in D-130. A removal is a release like a
+publish: the same keys, thresholds, pending flow, checks, write order and errors as
+"Publishing a repository" above (answer 157.a).
+
+```sh
+spam repo unpublish /srv/repo hello@1.0.0 --reason "crashes on start" --root-sha256 HEX \
+    --expires targets=2027-06-01T00:00:00Z --expires snapshot=2027-01-01T00:00:00Z \
+    --expires timestamp=2026-12-31T00:00:00Z \
+    --signing-key ~/keys/targets --signing-key ~/keys/snapshot --signing-key ~/keys/timestamp
+spam repo unpublish /srv/repo oldtool --all-versions --reason "no longer maintained" …
+spam repo clean /srv/repo --root-sha256 HEX     # later: delete the removed archives
+```
+
+- `repo unpublish DIR NAME[@VERSION] … --reason TEXT [--all-versions]
+  [--ignore-dependents] --root-sha256 HEX --expires targets=DATE [--expires
+  snapshot=DATE --expires timestamp=DATE] --signing-key FILE …`: new targets without
+  the named entries and with one removal record per removed entry, carrying the
+  reason. Up to 64 operands (answer 160.a). `NAME@VERSION` is an exact version (no
+  constraint) and removes every entry of equal precedence, on every architecture;
+  a bare `NAME` removes every version and needs `--all-versions` (answer 152.c).
+  `--reason` is required, 1–4,095 bytes (the command line's bound on any argument)
+  without control characters, one for the
+  whole run, and shown to clients (answer 161.b); treat it as public. Refused:
+  an operand that matches no entry (`not-found`, naming earlier removals of it and
+  their reasons); as usage errors (exit 2) an operand that only names entries
+  another operand already removes, duplicate operands, a bare `NAME` without
+  `--all-versions`, `--all-versions` with only `NAME@VERSION` operands, and
+  `--expires root`; and removing what a remaining entry of the repository requires
+  (`dependency`; runtime, build and optional requirements and provided capabilities
+  count, even when another remaining version would satisfy them), unless
+  `--ignore-dependents` is given (answer 156.a). A release never adds and removes
+  packages at once.
+- The archive stays at `packages/<SHA-256>.slpkg` (answer 153.c): a client in the
+  middle of an update, or a mirror that is behind, can still fetch it.
+  `repo clean DIR --root-sha256 HEX` is the separate step that deletes it: after
+  verifying the repository from the fingerprint it deletes, for each removal record,
+  the archive file of that digest when no package entry or skipped entry still names
+  it. It takes no keys, changes no metadata, and is refused while a release is
+  pending; a non-regular file at that path is left alone and reported. Checkpoint
+  `archive-removed` after each deletion (unlink and directory sync).
+- `repo publish` and `repo sign` copy the removal records into every later targets
+  file unchanged; a pending targets file that drops or edits a record, drops an
+  entry without its record, or both adds and drops entries is refused
+  (`repository`), and so is one that changes entries or records at all in a
+  release whose plan lists root (a key rotation, a renewal that includes root, or
+  `create`).
+- **Co-signing.** The pending plan does not say which command made a release: a
+  publish, a removal and a targets renewal all plan targets, snapshot and
+  timestamp, so a holder of one targets key could put a removal (or an addition)
+  into a pending targets renewal. Every publisher command that makes, signs or
+  completes a release therefore reports what its targets file adds (`added`) and
+  removes (`unpublished`, with the reasons) against the current targets, read from
+  the file itself. Before adding your signature to someone else's pending release,
+  run `spam repo sign DIR --root-sha256 HEX` without keys and read those lines.
+
+**Output** (`--json`): every publisher command's report has `added` and
+`unpublished` (per removal record the release adds: `name`, `version`,
+`architecture`, `sha256`, `reason`); the human `removed …` line says the archive
+stays until `spam repo clean`.
+`repo clean`: `repository`, `directory`, `deleted` and `left` (paths under DIR)
+and `removed` (leftovers of interrupted runs).
+
+**Clients** (answers 155.b, 158.b, 161.b). Every reason is repository text and is
+printed escaped like every other repository string.
+
+- `spam update` / `repo update`: each repository row gets `disappeared`: packages
+  installed (in any profile of the scope) from that repository that the targets
+  before the update offered and the new targets do not, with `profile`, `name`,
+  `version`, `repository` and `reason` (`null` when no removal record names it).
+  Human output prints a `warning:` line each. The warning is given in the update in
+  which the package disappears; `check` keeps reporting it afterwards.
+- `spam check` warns (JSON `unpublished` with the same fields, also in `warnings`)
+  about each installed package whose repository, configured and readable, no longer
+  offers its name and version for this machine. The package stays installed and
+  `check` still passes; a repository that cannot be read is skipped.
+- `spam info NAME` of an installed package adds `removal` (`null`, or `repository`
+  and `reason`). For a name that is not installed, `info` adds `removed` (`version`,
+  `architecture`, `reason`) from the chosen repository's records, and its not-found
+  message names removed versions with their reasons, from the repository that
+  holds the name only.
+- A repository whose removal records name a package (on any architecture) keeps
+  the name for selection (D-091 decision 7) when it offers no usable version of
+  it: a later repository's package of that name is not chosen. `install` (also for
+  a dependency, and also when a version is installed) and `info` stop with
+  not-found naming the repository and each removed version with its reason. An
+  unavailable repository blocks only the names its last targets listed as
+  entries, not names it only removed (D-130 open question 3).
+- `spam search TEXT` adds `removed`: the removal records whose name matches, with
+  `name`, `version`, `repository` and `reason` (human `removed:` lines). Other
+  removed versions are simply absent from the results, and `install NAME@VERSION`
+  of one says not-found without the reason while its repository still offers
+  other versions of the name.
+
+Tests: `spam-unit` (`unpublish-cases`), `spam-fuzz` (removal records in targets
+documents; removals in failure-injected publisher sequences), `spam-core`
+(`scripts/tests/spam-unpublish-test.py`); see TESTING.md.
 
 ### Development workflow
 
