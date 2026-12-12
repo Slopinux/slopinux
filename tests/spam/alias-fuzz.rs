@@ -153,6 +153,7 @@ fn record(g: &Gen) -> Record {
                 }
             })
             .collect(),
+        repository: None,
     }
 }
 

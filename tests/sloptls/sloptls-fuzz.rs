@@ -1,6 +1,6 @@
 //! Stage 8 #13 part 3 (D-115, Stage 8 criterion 3): generated-input test of sloptls.
 //!
-//! Usage: sloptls-fuzz SEED COUNT. Four families of COUNT inputs each, from a
+//! Usage: sloptls-fuzz SEED COUNT [tls] ("tls": only the TLS families). Four families of COUNT inputs each, from a
 //! deterministic generator seeded with SEED; a panic aborts (SIGABRT), which the runner
 //! reports. Besides "no panic" each family checks properties:
 //!
@@ -30,6 +30,10 @@
 //!   name; random IPv4/IPv6 addresses written in every text form parse back to the
 //!   same bytes.
 //!
+//! - tls (part 4, D-117): the TLS 1.3 client on mutated, re-framed and re-fragmented
+//!   server flights from a recorded valid handshake, and on mutated post-handshake
+//!   messages (`tls-fuzz.rs` has the oracles); count / 4 and count / 16 inputs.
+//!
 //! Prints `sloptls-fuzz: PASS (...)` or the first failing input in hex; exit 0 or 1.
 
 #![no_std]
@@ -55,11 +59,15 @@ mod anchor_cases;
 #[path = "chain-cases.rs"]
 #[allow(dead_code)]
 mod chain_cases;
+#[path = "tls-server.rs"]
+mod tls_server;
+#[path = "tls-fuzz.rs"]
+mod tls_fuzz;
 
 use support::{cases, cert, hex, issuer_of, tlv};
 
 /// xorshift64*: fast and deterministic.
-struct Rng(u64);
+pub struct Rng(u64);
 
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -68,14 +76,14 @@ impl Rng {
         self.0 ^= self.0 >> 27;
         self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
     }
-    fn below(&mut self, n: usize) -> usize {
+    pub fn below(&mut self, n: usize) -> usize {
         if n == 0 {
             0
         } else {
             (self.next() % n as u64) as usize
         }
     }
-    fn byte(&mut self) -> u8 {
+    pub fn byte(&mut self) -> u8 {
         self.next() as u8
     }
 }
@@ -88,9 +96,9 @@ fn parse_number(arg: &[u8]) -> Option<u64> {
     }
 }
 
-struct Failure(String);
+pub struct Failure(String);
 
-fn fail(what: &str, input: &[u8]) -> Failure {
+pub fn fail(what: &str, input: &[u8]) -> Failure {
     Failure(format!("{}: input {}", what, hex(input)))
 }
 
@@ -870,7 +878,7 @@ fn sloptls_fuzz(args: sloplibc::args::Args) -> i32 {
     let mut args = args;
     let _ = args.next();
     let (Some(seed), Some(count)) = (args.next().and_then(parse_number), args.next().and_then(parse_number)) else {
-        errln!("usage: sloptls-fuzz SEED COUNT").ok();
+        errln!("usage: sloptls-fuzz SEED COUNT [tls]").ok();
         return 2;
     };
     let count = count as usize;
@@ -881,7 +889,13 @@ fn sloptls_fuzz(args: sloplibc::args::Args) -> i32 {
     // The seed as given (before fix round 2 it was `seed | 1`, so each even seed ran the
     // stream of the odd one after it); 0 would stop xorshift, so it maps to a constant.
     let mut rng = Rng(if seed == 0 { 0x9e37_79b9_7f4a_7c15 } else { seed });
+    // "tls" as a third argument runs only the TLS families (count / 4 handshakes).
+    let tls_only = args.next() == Some(&b"tls"[..]);
     let result = (|| -> Result<String, Failure> {
+        if tls_only {
+            let tls = tls_fuzz::run(&mut rng, count / 4)?;
+            return Ok(format!("tls only: {} handshakes, {} post-handshake inputs: {}", count / 4, count / 16, tls.summary()));
+        }
         let (parsed, verified, verified_other) = x509_family(&mut rng, count, &names, &ders, &anchors)?;
         let c = chain_family(&mut rng, count, &ders)?;
         let (loaded, with_skipped) = anchor_family(&mut rng, count, &ders)?;
@@ -890,9 +904,10 @@ fn sloptls_fuzz(args: sloplibc::args::Args) -> i32 {
         if count >= 1000 && (loaded < minimum(count, 10) || with_skipped < minimum(count, 50) || dns < minimum(count, 10)) {
             return Err(Failure(format!("anchor-file oracle exercised {} times ({} with skipped blocks), DNS-name oracle {} times", loaded, with_skipped, dns)));
         }
+        let tls = tls_fuzz::run(&mut rng, count / 4)?;
         Ok(format!(
-            "x509 {} inputs ({} parsed; signature oracle {} times, {} over another generated certificate), chains {} ({} unchanged cases accepted; accepted-chain oracle {} times, {} at an anchor the case did not list, {} at an anchor whose own signature is refused, {} with certificates ignored after the anchor point, {} of them changed bytes, {} at a matching anchor after one that failed), anchor files {} ({} loaded, {} of them with skipped blocks), hosts {} ({} DNS names) + {} IPv4/IPv6 round trips",
-            count, parsed, verified, verified_other, count, c.unchanged, c.mutated, c.other_anchor, c.own_signature, c.ignored, c.ignored_changed, c.later_anchor, count, loaded, with_skipped, count, dns, 2 * count
+            "x509 {} inputs ({} parsed; signature oracle {} times, {} over another generated certificate), chains {} ({} unchanged cases accepted; accepted-chain oracle {} times, {} at an anchor the case did not list, {} at an anchor whose own signature is refused, {} with certificates ignored after the anchor point, {} of them changed bytes, {} at a matching anchor after one that failed), anchor files {} ({} loaded, {} of them with skipped blocks), hosts {} ({} DNS names) + {} IPv4/IPv6 round trips, {} tls handshakes and {} post-handshake inputs: {}",
+            count, parsed, verified, verified_other, count, c.unchanged, c.mutated, c.other_anchor, c.own_signature, c.ignored, c.ignored_changed, c.later_anchor, count, loaded, with_skipped, count, dns, 2 * count, count / 4, count / 16, tls.summary()
         ))
     })();
     match result {

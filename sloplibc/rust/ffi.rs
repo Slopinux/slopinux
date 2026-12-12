@@ -8,6 +8,7 @@
 pub type c_char = i8;
 pub type c_int = i32;
 pub type c_uint = u32;
+pub type c_ulong = u64;
 pub type pid_t = i32;
 pub type size_t = usize;
 pub type ssize_t = isize;
@@ -29,6 +30,8 @@ pub const O_DIRECTORY: c_int = 0o200000;
 pub const O_NOFOLLOW: c_int = 0o400000;
 pub const O_CLOEXEC: c_int = 0o2000000;
 pub const AT_FDCWD: c_int = -100;
+/// `unlinkat` flag: remove a directory (fcntl.h).
+pub const AT_REMOVEDIR: c_int = 0x200;
 
 pub const ENOENT: c_int = 2;
 pub const EEXIST: c_int = 17;
@@ -37,6 +40,18 @@ pub const O_RDWR: c_int = 2;
 pub const O_NONBLOCK: c_int = 0o4000;
 pub const O_ACCMODE: c_int = 0o3;
 pub const F_GETFL: c_int = 3;
+/// `sys/mman.h`: memfd_create flag.
+pub const MFD_CLOEXEC: c_uint = 0x0001;
+/// `sys/ioctl.h`: x86_64 Linux tty request and its structure.
+pub const TIOCGWINSZ: c_ulong = 0x5413;
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Winsize {
+    pub ws_row: u16,
+    pub ws_col: u16,
+    pub ws_xpixel: u16,
+    pub ws_ypixel: u16,
+}
 pub const S_IFMT: c_uint = 0o170000;
 pub const S_IFREG: c_uint = 0o100000;
 pub const S_IFDIR: c_uint = 0o040000;
@@ -90,6 +105,8 @@ pub struct Sha256Ctx {
     pub used: size_t,
 }
 
+/// `time.h`: the wall clock.
+pub const CLOCK_REALTIME: c_int = 0;
 /// `sys/reboot.h`
 pub const SLOP_REBOOT_POWER_OFF: c_uint = 0x4321_fedc;
 
@@ -151,6 +168,16 @@ extern "C" {
     pub fn closedir(dir: *mut DIR) -> c_int;
     pub fn slop_getrandom(buffer: *mut c_void, length: size_t) -> c_int;
 
+    // sys/mman.h
+    pub fn memfd_create(name: *const c_char, flags: c_uint) -> c_int;
+
+    // unistd.h and sys/ioctl.h (the third argument is a pointer, sys/ioctl.h)
+    pub fn isatty(fd: c_int) -> c_int;
+    pub fn ioctl(fd: c_int, request: c_ulong, arg: *mut c_void) -> c_int;
+
+    // time.h (`clockid_t` is `int`, sys/types.h)
+    pub fn clock_gettime(clock_id: c_int, tp: *mut Timespec) -> c_int;
+
     // slopcrypto.h (linked only by programs using slopcrypto)
     pub fn slop_sha256(data: *const c_void, length: size_t, out: *mut u8);
     pub fn slop_sha256_init(ctx: *mut Sha256Ctx);
@@ -204,9 +231,84 @@ extern "C" {
         signature_length: size_t,
     ) -> c_int;
 
+    // slopcrypto.h, for the TLS 1.3 protocol in sloptls (Stage 8 #13 part 4, D-117);
+    // slop_sha256_init/update/final are declared above with the SPAM ones.
+    pub fn slop_hmac_sha256(
+        key: *const c_void,
+        key_length: size_t,
+        data: *const c_void,
+        length: size_t,
+        out: *mut u8,
+    );
+    pub fn slop_hkdf_sha256_extract(
+        salt: *const c_void,
+        salt_length: size_t,
+        ikm: *const c_void,
+        ikm_length: size_t,
+        prk: *mut u8,
+    ) -> c_int;
+    pub fn slop_hkdf_sha256_expand(
+        prk: *const u8,
+        prk_length: size_t,
+        info: *const c_void,
+        info_length: size_t,
+        out: *mut u8,
+        out_length: size_t,
+    ) -> c_int;
+    pub fn slop_chacha20_poly1305_seal(
+        key: *const u8,
+        nonce: *const u8,
+        aad: *const c_void,
+        aad_length: size_t,
+        plaintext: *const c_void,
+        length: size_t,
+        ciphertext: *mut u8,
+        tag: *mut u8,
+    ) -> c_int;
+    pub fn slop_chacha20_poly1305_open(
+        key: *const u8,
+        nonce: *const u8,
+        aad: *const c_void,
+        aad_length: size_t,
+        ciphertext: *const c_void,
+        length: size_t,
+        tag: *const u8,
+        plaintext: *mut u8,
+    ) -> c_int;
+    pub fn slop_aes128_gcm_seal(
+        key: *const u8,
+        nonce: *const u8,
+        aad: *const c_void,
+        aad_length: size_t,
+        plaintext: *const c_void,
+        length: size_t,
+        ciphertext: *mut u8,
+        tag: *mut u8,
+    ) -> c_int;
+    pub fn slop_aes128_gcm_open(
+        key: *const u8,
+        nonce: *const u8,
+        aad: *const c_void,
+        aad_length: size_t,
+        ciphertext: *const c_void,
+        length: size_t,
+        tag: *const u8,
+        plaintext: *mut u8,
+    ) -> c_int;
+    pub fn slop_x25519(out: *mut u8, scalar: *const u8, point: *const u8) -> c_int;
+    pub fn slop_x25519_public_key(public_key: *mut u8, scalar: *const u8) -> c_int;
+    pub fn slop_p256_public_key(public_key: *mut u8, private_key: *const u8) -> c_int;
+    pub fn slop_p256_ecdh(shared: *mut u8, private_key: *const u8, peer_public_key: *const u8) -> c_int;
+    pub fn slop_constant_time_equal(left: *const c_void, right: *const c_void, length: size_t) -> c_int;
+    pub fn slop_wipe(buffer: *mut c_void, length: size_t);
+
     // sys/reboot.h
     pub fn slop_reboot(cmd: c_uint) -> c_int;
 }
+
+const _: () = assert!(core::mem::size_of::<Sha256Ctx>() == 112);
+const _: () = assert!(core::mem::offset_of!(Sha256Ctx, bit_length) == 32);
+const _: () = assert!(core::mem::offset_of!(Sha256Ctx, used) == 104);
 
 /// The current value of `errno`.
 pub fn errno() -> c_int {
