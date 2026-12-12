@@ -139,41 +139,52 @@ static void case_label(struct sema *s, struct node *n)
 
 /* ------------------------------------------------------------- statements */
 
-/* A tag of the for statement's own scope that declares an identifier: a named struct
- * or union, or an enum (its enumerators); one the declaration defines or mentions
- * first (`struct S *p`). */
-static const struct tag *for_tag(const struct node *n, const struct type *t)
+static struct binding *reverse_bindings(struct binding *b)
 {
-    while (t != NULL && (t->kind == TY_POINTER || t->kind == TY_ARRAY || t->kind == TY_FUNC))
-        t = t->base;
-    if (t == NULL || (t->kind != TY_STRUCT && t->kind != TY_UNION && t->kind != TY_ENUM) ||
-        t->tag->scope != n->scope)
-        return NULL;
-    return t->tag->name != NULL || t->kind == TY_ENUM ? t->tag : NULL;
+    struct binding *done = NULL;
+
+    while (b != NULL) {
+        struct binding *next = b->scope_next;
+
+        b->scope_next = done;
+        done = b;
+        b = next;
+    }
+    return done;
 }
 
-/* 6.8.5p3: the declaration of a for statement declares only objects, so no tag and no
- * enumeration constant. */
+/*
+ * 6.8.5p3: the declaration of a for statement declares only objects, so no tag and no
+ * enumeration constant, also not inside one of its expressions or inside a static
+ * assertion there (`int i = sizeof(struct S { int a; })`). What it declared is the
+ * part of the for statement's scope that the parser recorded as for_decl (the other
+ * clauses may declare tags: 6.8.5p3 does not cover them). One error per tag, and per
+ * enum without a tag, in source order; ordinary identifiers other than enumeration
+ * constants are the declaration's own declarators, checked by for_stmt.
+ */
 static void for_tags(struct sema *s, struct node *n)
 {
-    const struct tag *t = n->a->tag != NULL && n->a->tag->scope == n->scope &&
-                          (n->a->tag->name != NULL || n->a->tag->kind == TY_ENUM)
-                          ? n->a->tag : NULL;
-    const struct decl *d;
+    struct binding *list = reverse_bindings(n->scope->for_decl), *b;
+    const struct tag *last = NULL;
 
-    for (d = n->a->decl; t == NULL && d != NULL; d = d->next)
-        t = for_tag(n, d->type);
-    if (t == NULL && n->a->decl == NULL)
-        t = for_tag(n, n->a->type);
-    if (t == NULL)
-        return;
-    if (t->name != NULL)
-        serr(s, n->a, "a for statement may only declare objects, not the tag '%s %s' "
-             "(C17 6.8.5p3)", t->kind == TY_STRUCT ? "struct" : t->kind == TY_UNION
-             ? "union" : "enum", t->name->name);
-    else
-        serr(s, n->a, "a for statement may only declare objects, not enumeration "
-             "constants (C17 6.8.5p3)");
+    for (b = list; b != NULL; b = b->scope_next) {
+        const struct tag *t = b->is_tag ? b->tag
+                              : b->decl != NULL && b->decl->kind == D_ENUMCONST
+                              ? b->decl->deftag : NULL;
+
+        if (t == NULL || t == last || (!b->is_tag && t->name != NULL))
+            continue;
+        last = t;
+        if (t->name != NULL)
+            serr(s, n->a, "a for statement may only declare objects, not the tag '%s %s' "
+                 "(C17 6.8.5p3)", t->kind == TY_STRUCT ? "struct" : t->kind == TY_UNION
+                 ? "union" : "enum", t->name->name);
+        else
+            serr(s, n->a, "a for statement may only declare objects, not enumeration "
+                 "constants (C17 6.8.5p3)");
+    }
+    /* the scope's newer bindings still point at for_decl's binding */
+    (void)reverse_bindings(list);
 }
 
 static void for_stmt(struct sema *s, struct node *n)
@@ -194,6 +205,7 @@ static void for_stmt(struct sema *s, struct node *n)
             for_tags(s, n);
             declaration(s, n->a, 0);
         } else if (n->a->kind == N_STATIC_ASSERT) {
+            for_tags(s, n);
             n->a->a = static_assertion(s, n->a->a, n->a->b, n->a->file, n->a->line);
         } else {
             n->a->a = expr(s, n->a->a);
