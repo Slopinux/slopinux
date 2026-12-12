@@ -856,9 +856,21 @@ static int b = 1.0 || 1 / 0;
 static double c = 1.0 ? 1.0 : 1 / 0;
 static double d = 0.0 ? 1 / 0 : 1.0;
 static double e = 1.0 ? (2147483647 + 1) : (1 << 32);
+static double f = 1.0 ? 2.0 : (0, 3.0);
 >>>
 FILE:1: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
 FILE:2: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
 FILE:3: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
 FILE:4: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
 FILE:5: error: integer overflow in a constant expression
+FILE:6: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
+### comma-in-evaluated-arithmetic-constant
+static double a = (0, 3.0);
+static double b = 1.0 + (0, 3.0);
+static double c = 1 ? (0, 3.0) : 2.0;
+static int d = 1 && (0, 1.0);
+>>>
+FILE:1: error: comma operator in a constant expression (C17 6.6p3)
+FILE:2: error: comma operator in a constant expression (C17 6.6p3)
+FILE:3: error: comma operator in a constant expression (C17 6.6p3)
+FILE:4: error: comma operator in a constant expression (C17 6.6p3)
