@@ -200,6 +200,12 @@ static int compound_lvalue(struct cg *g, struct node *e, struct lval *lv)
         lv->mem.sym = cg_compound_sym(g, d);
         return lv->mem.sym != NULL ? 0 : -1;
     }
+    if (cg_object_align(d, d->type) > 16) {
+        /* the frame is aligned to 16 (D-140), as for declared objects (lstmt.c) */
+        cg_unsupported(g, e->file, e->line, "automatic objects aligned to more than 16 "
+                       "bytes");
+        return -1;
+    }
     slot = ir_slot(g, cg_size(d->type), cg_object_align(d, d->type), "(compound literal)");
     if (slot == 0)
         return -1;
