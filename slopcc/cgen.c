@@ -1,0 +1,434 @@
+/*
+ * The code generator's driver (ir.h, docs/slopcc/README.md §10): the analysed
+ * translation unit in source order, one item at a time: each function definition is
+ * lowered to IR, checked, written (assembly or --dump-ir) together with the static data
+ * found in it (string literals, block-scope statics), and its IR released; each
+ * file-scope object with an initializer is written where it is defined; objects only
+ * tentatively defined are written at the end (C17 6.9.2p2), in the order of their
+ * first declarations.
+ *
+ * Two passes: the first lowers everything and writes nothing, so that every refusal
+ * ("not supported yet") and error is found before any text is written; the second
+ * writes. Both lower the same tree in the same order, so they number labels and
+ * symbols alike and the second cannot meet an error the first did not.
+ *
+ * What 14d refuses (each a FILE:LINE "not supported yet" error naming the sub-item
+ * that adds it; README §10 "The border"): floating types in code or static data
+ * (14e); variadic function definitions, calls to variadic functions, structures and
+ * unions passed or returned by value, __int128 arithmetic, __asm__ and the __builtin_*
+ * calls (14f); _Thread_local objects and automatic objects aligned to more than 16
+ * bytes (no source uses them).
+ */
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "ir.h"
+
+void cg_error(struct cg *g, const char *file, unsigned line, const char *fmt, ...)
+{
+    char msg[400];
+    va_list ap;
+
+    va_start(ap, fmt);
+    (void)vsnprintf(msg, sizeof msg, fmt, ap);
+    va_end(ap);
+    if (!g->failed)
+        pp_error_at(g->pp, file != NULL ? file : g->s->p->main_file, line, "%s", msg);
+    g->failed = 1;
+    g->errors = 1;
+}
+
+void cg_unsupported(struct cg *g, const char *file, unsigned line, const char *what)
+{
+    if (!g->failed)
+        sunsupported(g->s, file, line, what);
+    g->failed = 1;
+    g->errors = 1;
+}
+
+/* The IR type of a scalar type; floating types and __int128 are refused here. */
+int cg_ir_type(struct cg *g, const struct type *t, const char *file, unsigned line)
+{
+    switch (t->kind) {
+    case TY_BOOL: case TY_CHAR: case TY_SCHAR: case TY_UCHAR: case TY_SHORT: case TY_USHORT:
+    case TY_INT: case TY_UINT: case TY_ENUM:
+        return IT_I32;
+    case TY_LONG: case TY_ULONG: case TY_LLONG: case TY_ULLONG: case TY_POINTER:
+        return IT_I64;
+    case TY_INT128: case TY_UINT128:
+        cg_unsupported(g, file, line, "__int128 arithmetic (sub-item 14f)");
+        return IT_NONE;
+    case TY_FLOAT: case TY_DOUBLE: case TY_LDOUBLE:
+        cg_unsupported(g, file, line, "floating-point code (sub-item 14e)");
+        return IT_NONE;
+    default:
+        cg_error(g, file, line, "internal error: no value of this type");
+        return IT_NONE;
+    }
+}
+
+uint64_t cg_size(const struct type *t)
+{
+    uint64_t size;
+
+    return t != NULL && type_size(t, &size) == 0 ? size : 0;
+}
+
+/* An object's alignment: its type's, or the stricter one _Alignas or aligned asked. */
+uint64_t cg_object_align(const struct decl *d, const struct type *t)
+{
+    uint64_t a = type_align(t);
+
+    if (d != NULL && d->oalign > a)
+        a = d->oalign;
+    return a;
+}
+
+/* The symbol of an object or function with linkage (one per entity, named as in C),
+ * or of a block-scope static object (set where it is declared). */
+struct ir_sym *cg_decl_sym(struct cg *g, struct decl *d)
+{
+    if (d->kind == D_FUNC || d->linkage != L_NONE) {
+        struct decl *e = d->entity != NULL ? d->entity : d;
+
+        if (e->cg == NULL)
+            e->cg = ir_sym(g, d->name->name, d->kind == D_FUNC, 1);
+        return e->cg;
+    }
+    if (d->cg_gen == g->gen && d->cg != NULL)
+        return d->cg;
+    cg_error(g, d->file, d->line, "internal error: static object '%s' used before its "
+             "declaration", d->name != NULL ? d->name->name : "?");
+    return NULL;
+}
+
+/* The object of a compound literal at file scope (static), written once per pass
+ * after the item that first refers to it. */
+struct ir_sym *cg_compound_sym(struct cg *g, struct decl *d)
+{
+    struct ir_sym *sym;
+    struct ir_data *data;
+
+    if (d->cg_gen == g->pass_gen && d->cg != NULL)
+        return d->cg;
+    sym = ir_gen_sym(g, "cl", 1);
+    if (sym == NULL)
+        return NULL;
+    d->cg = sym;
+    d->cg_gen = g->pass_gen;
+    data = data_object(g, d, sym, d->type, 0, 1);
+    if (data != NULL)
+        cg_pending(g, data);
+    return sym;
+}
+
+void cg_pending(struct cg *g, struct ir_data *d)
+{
+    if (g->npending == g->cappending) {
+        size_t cap = g->cappending == 0 ? 16 : g->cappending * 2;
+        struct ir_data **n = ir_alloc(g, cap * sizeof *n);
+
+        if (n == NULL)
+            return;
+        if (g->npending != 0)
+            memcpy(n, g->pending, g->npending * sizeof *n);
+        g->pending = n;
+        g->cappending = cap;
+    }
+    g->pending[g->npending++] = d;
+}
+
+/* What 14d cannot do with a function type, for a definition or a call. */
+int cg_check_func_type(struct cg *g, const struct type *ft, const char *file, unsigned line,
+                       int calling)
+{
+    const struct type *r = ft->base;
+    const struct decl *p;
+
+    if (ft->variadic) {
+        cg_unsupported(g, file, line, calling ? "calls to variadic functions (sub-item 14f)"
+                       : "variadic function definitions (sub-item 14f)");
+        return -1;
+    }
+    if (is_struct_union(r)) {
+        cg_unsupported(g, file, line, "structure or union returned by value (sub-item 14f)");
+        return -1;
+    }
+    if (!is_void(r) && cg_ir_type(g, r, file, line) == IT_NONE)
+        return -1;
+    if (calling)
+        return 0;
+    for (p = ft->params; p != NULL; p = p->next) {
+        if (is_struct_union(p->type)) {
+            cg_unsupported(g, p->file, p->line, "structure or union passed by value "
+                           "(sub-item 14f)");
+            return -1;
+        }
+        if (cg_ir_type(g, p->type, p->file, p->line) == IT_NONE)
+            return -1;
+    }
+    return 0;
+}
+
+/* ---------------------------------------------------------------- items */
+
+static void begin_item(struct cg *g)
+{
+    g->gen++;
+    cc_arena_init(&g->arena, IR_MEMORY);
+    g->failed = 0;
+    g->fn = NULL;
+    g->fdecl = NULL;
+    g->pending = NULL;
+    g->npending = g->cappending = 0;
+    g->brk = g->cont = NULL;
+    g->sw = NULL;
+}
+
+static void end_item(struct cg *g)
+{
+    size_t i;
+
+    if (!g->failed && g->emit) {
+        for (i = 0; i < g->npending && !g->write_failed; i++) {
+            if (g->dump_ir)
+                dump_data(g, g->pending[i]);
+            else
+                out_data(g, g->pending[i]);
+        }
+    }
+    if (g->failed)
+        g->errors = 1;
+    cc_arena_release(&g->arena);
+    g->fn = NULL;
+    g->pending = NULL;
+}
+
+/* Points every named label of the function's body at its own N_LABEL node (the
+ * analysis left the last function's labels in the identifiers). */
+static void collect_labels(struct node *n, struct decl *fn)
+{
+    struct node *i;
+
+    for (; n != NULL; n = NULL) {
+        switch (n->kind) {
+        case N_BLOCK:
+            for (i = n->a; i != NULL; i = i->next)
+                collect_labels(i, fn);
+            break;
+        case N_IF:
+            collect_labels(n->b, fn);
+            for (i = n->d; i != NULL; i = i->next)
+                collect_labels(i->b, fn);
+            collect_labels(n->c, fn);
+            break;
+        case N_SWITCH: case N_WHILE: case N_DO:
+            collect_labels(n->b, fn);
+            break;
+        case N_FOR:
+            collect_labels(n->d, fn);
+            break;
+        case N_CASE: case N_DEFAULT: case N_LABEL:
+            for (i = n; i != NULL; i = i->d) {
+                if (i->kind == N_LABEL) {
+                    i->name->label = i;
+                    i->name->label_fn = fn;
+                }
+            }
+            collect_labels(n->b, fn);
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+static int is_main(const struct decl *d, const struct type *ft)
+{
+    return d->linkage == L_EXTERNAL && d->name != NULL && strcmp(d->name->name, "main") == 0 &&
+           ft->base->kind == TY_INT;
+}
+
+static void lower_params(struct cg *g, struct type *ft)
+{
+    struct decl *p;
+    unsigned k = 0, n = 0, *raw;
+
+    for (p = ft->params; p != NULL; p = p->next)
+        n++;
+    g->fn->nparams = n;
+    if (n == 0)
+        return;
+    raw = ir_alloc(g, n * sizeof *raw);
+    if (raw == NULL)
+        return;
+    /* every incoming argument first, before code that could disturb the registers */
+    for (p = ft->params; p != NULL && !g->failed; p = p->next, k++) {
+        struct type *rt = ft->proto == FN_PROTOTYPE ? p->type
+                          : promoted(g->s, unqual(g->s, p->type));
+        int it = cg_ir_type(g, rt, p->file, p->line);
+        struct ir_ins *i;
+
+        if (it == IT_NONE)
+            return;
+        raw[k] = ir_vreg(g, it);
+        i = ir_ins(g, IR_PARAM, it);
+        if (i == NULL)
+            return;
+        i->dst = raw[k];
+        i->imm = k;
+    }
+    for (p = ft->params, k = 0; p != NULL && !g->failed; p = p->next, k++) {
+        struct type *rt = ft->proto == FN_PROTOTYPE ? p->type
+                          : promoted(g->s, unqual(g->s, p->type));
+        unsigned v = lower_canonical(g, raw[k], rt);
+        struct ir_mem m;
+
+        /* a function defined without a prototype receives promoted arguments and
+         * converts them to the parameters' types (C17 6.9.1p10, 6.5.2.2p6) */
+        v = lower_convert(g, v, rt, p->type);
+        p->cg_slot = ir_slot(g, cg_size(p->type), type_align(p->type),
+                             p->name != NULL ? p->name->name : NULL);
+        p->cg_gen = g->gen;
+        m.base = MB_FRAME;
+        m.v = p->cg_slot;
+        m.sym = NULL;
+        m.off = 0;
+        if (p->cg_slot != 0 && v != 0)
+            ir_store(g, &m, v, (int)cg_size(p->type), 0);
+    }
+}
+
+static void lower_function(struct cg *g, struct node *n)
+{
+    struct decl *d = n->decl, *e = d->entity != NULL ? d->entity : d;
+    struct type *ft = d->deftype != NULL ? d->deftype : d->type;
+    struct ir_func *f;
+
+    if (d->body == NULL || inline_definition(e->latest != NULL ? e->latest : d))
+        return; /* an inline definition is no external definition (C17 6.7.4p7) */
+    begin_item(g);
+    f = ir_new_func(g, cg_decl_sym(g, d), d->file, d->line);
+    if (f != NULL) {
+        f->global = d->linkage == L_EXTERNAL;
+        g->fdecl = d;
+        g->ret = ft->base;
+        ir_located(g, d->file, d->line);
+        if (cg_check_func_type(g, ft, d->file, d->line, 0) == 0) {
+            lower_params(g, ft);
+            collect_labels(d->body, d);
+            lower_stmt(g, d->body);
+            if (!g->failed && !ir_terminated(g)) {
+                /* reaching the } of main returns 0 (C17 5.1.2.2.3) */
+                struct ir_ins *i;
+                unsigned v = is_main(d, ft) ? ir_const(g, IT_I32, 0) : 0;
+
+                i = ir_ins(g, IR_RET, v != 0 ? IT_I32 : IT_NONE);
+                if (i != NULL)
+                    i->a = v;
+            }
+            if (!g->failed && ir_check(g, f) == 0 && g->emit) {
+                if (g->dump_ir)
+                    dump_function(g, f);
+                else
+                    x86_function(g, f);
+            }
+        }
+    }
+    end_item(g);
+}
+
+/* A file-scope object, written once (where it is defined with an initializer, or at
+ * the end as a tentative definition with the entity's type). */
+static void lower_object(struct cg *g, struct decl *d, struct decl *e)
+{
+    struct ir_data *data;
+    struct ir_sym *sym;
+    uint64_t align = e->oalign;
+
+    if (e->cg_gen == g->pass_gen)
+        return;
+    e->cg_gen = g->pass_gen;
+    if (e->latest != NULL && e->latest->oalign > align)
+        align = e->latest->oalign;
+    begin_item(g);
+    if (d->duration == SD_THREAD) {
+        cg_unsupported(g, d->file, d->line, "_Thread_local objects (no Slopinux source "
+                       "uses them)");
+    } else if ((sym = cg_decl_sym(g, d)) != NULL) {
+        data = data_object(g, d, sym, e->etype, e->linkage == L_EXTERNAL, align);
+        if (data != NULL && !g->failed && g->emit) {
+            if (g->dump_ir)
+                dump_data(g, data);
+            else
+                out_data(g, data);
+        }
+    }
+    end_item(g);
+}
+
+static void pass(struct cg *g)
+{
+    struct node *n;
+    struct sema *s = g->s;
+    size_t i;
+
+    g->gen++;
+    g->pass_gen = g->gen;
+    g->labels = 0;
+    g->symbols = 0;
+    for (n = s->p->top; n != NULL && !s->pp->fatal; n = n->next) {
+        struct decl *d;
+
+        if (n->kind == N_FUNCDEF) {
+            lower_function(g, n);
+            continue;
+        }
+        if (n->kind != N_DECL)
+            continue;
+        for (d = n->decl; d != NULL && !s->pp->fatal; d = d->next) {
+            if (d->kind == D_VAR && d->init != NULL && d->linkage != L_NONE)
+                lower_object(g, d, d->entity != NULL ? d->entity : d);
+        }
+    }
+    for (i = 0; i < s->nentities && !s->pp->fatal; i++) {
+        struct decl *e = s->entities[i];
+
+        if (e->kind == D_VAR && e->has_def)
+            lower_object(g, e->latest != NULL ? e->latest : e, e);
+    }
+}
+
+/*
+ * Generates the translation unit analysed by cc_sema(): assembly text, or with dump_ir
+ * the IR as text, handed to flush(ctx, data, len) in pieces built in `out`. 0, or -1
+ * after errors (reported, nothing written) or a failed flush.
+ */
+int cc_codegen(struct sema *s, int dump_ir, struct cc_buf *out,
+               int (*flush)(void *ctx, const char *data, size_t len), void *ctx)
+{
+    struct cg *g = salloc(s, sizeof *g);
+
+    if (g == NULL || s->pp->errors != 0)
+        return -1;
+    g->s = s;
+    g->pp = s->pp;
+    g->dump_ir = dump_ir;
+    g->out = out;
+    g->flush = flush;
+    g->ctx = ctx;
+    g->section = -1;
+    pass(g);
+    if (g->errors || s->pp->errors != 0)
+        return -1;
+    g->emit = 1;
+    pass(g);
+    if (g->errors || s->pp->errors != 0)
+        return -1;
+    if (!dump_ir)
+        out_str(g, "\t.section\t.note.GNU-stack,\"\",@progbits\n");
+    out_drain(g);
+    return g->write_failed ? -1 : 0;
+}

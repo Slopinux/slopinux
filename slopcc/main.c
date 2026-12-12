@@ -1,18 +1,24 @@
 /*
  * slopcc: the Slopinux C compiler (Stage 8 #14, D-095, docs/slopcc/README.md).
  *
- * The preprocessor, the parser and semantic analysis exist so far:
+ * The preprocessor, the parser, semantic analysis and the code generator for integer
+ * and pointer code (14d) exist so far:
  *
  *   slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c
  *   slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c
  *   slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c
  *   slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c
+ *   slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c
+ *   slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c
  *
  * -E   preprocess
  * --dump-tree  preprocess and parse, and write the syntax tree as text (dump.c)
  * -fsyntax-only  preprocess, parse and analyse (types, constraints); no output
  * --dump-types  the same, and write the analysed tree as text (tdump.c)
- *      (one of the four is required: compiling is not implemented)
+ * -S   compile to x86-64 assembly text (AT&T syntax); without -o the output is the
+ *      input's base name with .s, in the current directory (as other C compilers do)
+ * --dump-ir  compile and write the code generator's IR as text (irdump.c)
+ *      (one of the six is required: -c and linking need slopas and slopld, 14g/14h)
  * -P   no #line markers in the output (-E only)
  * -I   add a directory to the #include search path (in order; no default directories)
  * -D   #define name value (value 1 without '='); name may be name(params)
@@ -35,9 +41,12 @@
 #define USAGE "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n" \
               "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n" \
               "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n" \
-              "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+              "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n" \
+              "       slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c\n" \
+              "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
 
-enum { MODE_NONE, MODE_PREPROCESS, MODE_DUMP_TREE, MODE_SYNTAX, MODE_DUMP_TYPES };
+enum { MODE_NONE, MODE_PREPROCESS, MODE_DUMP_TREE, MODE_SYNTAX, MODE_DUMP_TYPES, MODE_ASM,
+       MODE_DUMP_IR };
 
 static const char *mode_option(int mode)
 {
@@ -45,6 +54,8 @@ static const char *mode_option(int mode)
     case MODE_PREPROCESS: return "-E";
     case MODE_DUMP_TREE: return "--dump-tree";
     case MODE_SYNTAX: return "-fsyntax-only";
+    case MODE_ASM: return "-S";
+    case MODE_DUMP_IR: return "--dump-ir";
     default: return "--dump-types";
     }
 }
@@ -100,10 +111,12 @@ static int sink_write(void *ctx, const char *data, size_t len)
     return 0;
 }
 
-/* Analysis succeeded: writes the dump to standard output or `output`. */
-static int dump_types(struct sema *sema, struct cc_buf *out, const char *output)
+/* Analysis succeeded: writes the --dump-types text, or compiles (-S, --dump-ir), to
+ * standard output or `output`. A failure removes the output file. */
+static int write_result(struct sema *sema, struct cc_buf *out, const char *output, int mode)
 {
     struct sink k;
+    int rc;
 
     k.fd = 1;
     k.failed = 0;
@@ -114,7 +127,11 @@ static int dump_types(struct sema *sema, struct cc_buf *out, const char *output)
             return 1;
         }
     }
-    if (cc_dump_types(sema, out, sink_write, &k) < 0 || sema_errors(sema) ||
+    if (mode == MODE_DUMP_TYPES)
+        rc = cc_dump_types(sema, out, sink_write, &k);
+    else
+        rc = cc_codegen(sema, mode == MODE_DUMP_IR, out, sink_write, &k);
+    if (rc < 0 || sema_errors(sema) ||
         (output != NULL && close(k.fd) != 0 && k.failed == 0)) {
         if (k.failed != 0)
             (void)fprintf(stderr, "slopcc: cannot write %s: %s\n",
@@ -124,6 +141,25 @@ static int dump_types(struct sema *sema, struct cc_buf *out, const char *output)
         return 1;
     }
     return 0;
+}
+
+/* The -S output without -o: the input's base name with its suffix replaced by .s
+ * (or .s appended), in the current directory; NULL if it would be the input itself. */
+static const char *asm_name(struct pp *pp, const char *input)
+{
+    const char *base = strrchr(input, '/'), *dot;
+    size_t n;
+    char *name;
+
+    base = base != NULL ? base + 1 : input;
+    dot = strrchr(base, '.');
+    n = dot != NULL && dot != base ? (size_t)(dot - base) : strlen(base);
+    name = pp_alloc(pp, n + 3);
+    if (name == NULL)
+        return NULL;
+    memcpy(name, base, n);
+    memcpy(name + n, ".s", 3);
+    return name;
 }
 
 static int write_all(int fd, const char *data, size_t len)
@@ -210,9 +246,11 @@ static int run(struct pp *pp, int argc, char **argv)
                 return usage("more than one input file", a);
             input = a;
         } else if (strcmp(a, "-E") == 0 || strcmp(a, "--dump-tree") == 0 ||
-                   strcmp(a, "-fsyntax-only") == 0 || strcmp(a, "--dump-types") == 0) {
+                   strcmp(a, "-fsyntax-only") == 0 || strcmp(a, "--dump-types") == 0 ||
+                   strcmp(a, "-S") == 0 || strcmp(a, "--dump-ir") == 0) {
             int m = a[1] == 'E' ? MODE_PREPROCESS : a[1] == 'f' ? MODE_SYNTAX
-                  : strcmp(a, "--dump-tree") == 0 ? MODE_DUMP_TREE : MODE_DUMP_TYPES;
+                  : a[1] == 'S' ? MODE_ASM : strcmp(a, "--dump-tree") == 0 ? MODE_DUMP_TREE
+                  : strcmp(a, "--dump-ir") == 0 ? MODE_DUMP_IR : MODE_DUMP_TYPES;
 
             if (mode != MODE_NONE && mode != m) {
                 char both[64];
@@ -241,20 +279,28 @@ static int run(struct pp *pp, int argc, char **argv)
                 if (rc != 0)
                     return rc;
             }
+        } else if (strcmp(a, "-c") == 0) {
+            return usage("-c needs the assembler slopas (sub-item 14g), which does not "
+                         "exist yet: compile with -S and assemble the output", NULL);
         } else {
             return usage("unknown option", a);
         }
     }
     if (mode == MODE_NONE)
-        return usage("only -E (preprocess), --dump-tree (parse), -fsyntax-only and "
-                     "--dump-types (analyse) are implemented; compiling is not "
-                     "(docs/slopcc/README.md)", NULL);
+        return usage("one of -E (preprocess), --dump-tree (parse), -fsyntax-only, "
+                     "--dump-types (analyse), -S (compile to assembly) and --dump-ir is "
+                     "required; assembling (-c) and linking need slopas and slopld, which "
+                     "do not exist yet (docs/slopcc/README.md)", NULL);
     if (mode != MODE_PREPROCESS && !markers)
         return usage("-P is only valid with -E", NULL);
     if (mode == MODE_SYNTAX && output != NULL)
         return usage("-o is not valid with -fsyntax-only (it writes no output)", NULL);
     if (input == NULL)
         return usage("no input file", NULL);
+    if (mode == MODE_ASM && output == NULL && (output = asm_name(pp, input)) == NULL)
+        return 1;
+    if (output != NULL && strcmp(output, input) == 0)
+        return usage("the output file is the input file", output);
 
     if (pp_push_file(pp, input) < 0)
         return 1;
@@ -275,7 +321,7 @@ static int run(struct pp *pp, int argc, char **argv)
             return 1;
         if (mode == MODE_SYNTAX)
             return 0;
-        return dump_types(sema, &out, output);
+        return write_result(sema, &out, output, mode);
     }
 
     if (output == NULL) {

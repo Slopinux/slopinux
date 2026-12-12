@@ -1,0 +1,182 @@
+/*
+ * slopcc --dump-ir: the IR of every function and static object as text (ir.h,
+ * docs/slopcc/README.md §10 "IR dump"), the oracle of tests/slopcc/ir/NAME.ir and the
+ * form in which 14l shows its transformations. One line per instruction:
+ *
+ *   function f [global] params 2 vregs 7
+ *     slot 1 x: size 4, align 4
+ *     B3:
+ *       v1:i32 = param 0
+ *       store.4 [slot1], v1
+ *       v3:i32 = load.4s [slot1+0]
+ *       v4:i32 = add v2, v3
+ *       brcmp lt.i32 v4, v5 ? B4 : B5
+ *       v6:i64 = call f(v1, v2)  (noproto: %al set)
+ *       ret.i32 v6
+ *   data x [global] .data size 8 align 8
+ *     bytes 1 0 0 0
+ *     zero 4
+ *     addr .Lstr0+0
+ *
+ * Block numbers are the labels the assembly uses (.LB3). Memory operands are
+ * [slotN+OFF], [SYMBOL+OFF] or [vN+OFF].
+ */
+
+#include <stdio.h>
+
+#include "ir.h"
+
+static const char *type_name(int t)
+{
+    return t == IT_I32 ? "i32" : t == IT_I64 ? "i64" : "none";
+}
+
+static void mem(struct cg *g, const struct ir_mem *m)
+{
+    switch (m->base) {
+    case MB_FRAME: out_fmt(g, "[slot%u%+lld]", m->v, (long long)m->off); break;
+    case MB_SYMBOL: out_fmt(g, "[%s%+lld]", m->sym->name, (long long)m->off); break;
+    default: out_fmt(g, "[v%u%+lld]", m->v, (long long)m->off); break;
+    }
+}
+
+static void dst(struct cg *g, const struct ir_func *f, unsigned v)
+{
+    out_fmt(g, "v%u:%s = ", v, type_name(f->vtype[v]));
+}
+
+static void instruction(struct cg *g, const struct ir_func *f, const struct ir_ins *i)
+{
+    unsigned k;
+
+    out_str(g, "    ");
+    switch (i->op) {
+    case IR_CONST:
+        dst(g, f, i->dst);
+        out_fmt(g, "const %lld\n", (long long)i->imm);
+        return;
+    case IR_ADDR:
+        dst(g, f, i->dst);
+        out_str(g, "addr ");
+        mem(g, &i->mem);
+        out_str(g, "\n");
+        return;
+    case IR_PARAM:
+        dst(g, f, i->dst);
+        out_fmt(g, "param %lld\n", (long long)i->imm);
+        return;
+    case IR_LOAD:
+        dst(g, f, i->dst);
+        out_fmt(g, "load.%u%s%s ", (unsigned)i->size, i->size < 8 ? (i->sign ? "s" : "z") : "",
+                i->is_volatile ? " volatile" : "");
+        mem(g, &i->mem);
+        out_str(g, "\n");
+        return;
+    case IR_STORE:
+        out_fmt(g, "store.%u%s ", (unsigned)i->size, i->is_volatile ? " volatile" : "");
+        mem(g, &i->mem);
+        out_fmt(g, ", v%u\n", i->a);
+        return;
+    case IR_SETCC:
+        dst(g, f, i->dst);
+        out_fmt(g, "set %s.%s v%u, v%u\n", ir_cc_name(i->cc), type_name(i->type), i->a, i->b);
+        return;
+    case IR_EXT:
+        dst(g, f, i->dst);
+        out_fmt(g, "ext.%u%s v%u\n", (unsigned)i->size, i->sign ? "s" : "z", i->a);
+        return;
+    case IR_CALL:
+        if (i->dst != 0)
+            dst(g, f, i->dst);
+        out_str(g, "call ");
+        if (i->sym != NULL)
+            out_str(g, i->sym->name);
+        else
+            out_fmt(g, "*v%u", i->a);
+        out_str(g, "(");
+        for (k = 0; k < i->nargs; k++)
+            out_fmt(g, "%sv%u", k == 0 ? "" : ", ", i->args[k]);
+        out_str(g, i->sign ? ")  (noproto: %al set)\n" : ")\n");
+        return;
+    case IR_ZERO:
+        out_str(g, "zero ");
+        mem(g, &i->mem);
+        out_fmt(g, ", %lld\n", (long long)i->imm);
+        return;
+    case IR_COPYMEM:
+        out_str(g, "copymem ");
+        mem(g, &i->mem);
+        out_fmt(g, ", [v%u], %lld\n", i->b, (long long)i->imm);
+        return;
+    case IR_JMP:
+        out_fmt(g, "jmp B%u\n", i->t->id);
+        return;
+    case IR_BR:
+        out_fmt(g, "br v%u ? B%u : B%u\n", i->a, i->t->id, i->f->id);
+        return;
+    case IR_BRCMP:
+        out_fmt(g, "brcmp %s.%s v%u, v%u ? B%u : B%u\n", ir_cc_name(i->cc), type_name(i->type),
+                i->a, i->b, i->t->id, i->f->id);
+        return;
+    case IR_RET:
+        if (i->a != 0)
+            out_fmt(g, "ret.%s v%u\n", type_name(i->type), i->a);
+        else
+            out_str(g, "ret\n");
+        return;
+    default:
+        dst(g, f, i->dst);
+        if (i->b != 0)
+            out_fmt(g, "%s v%u, v%u\n", ir_op_name(i->op), i->a, i->b);
+        else
+            out_fmt(g, "%s v%u\n", ir_op_name(i->op), i->a);
+        return;
+    }
+}
+
+void dump_function(struct cg *g, struct ir_func *f)
+{
+    const struct ir_block *b;
+    unsigned k;
+
+    out_fmt(g, "function %s%s params %u vregs %u\n", f->sym->name, f->global ? " [global]" : "",
+            f->nparams, f->nvregs - 1);
+    for (k = 1; k < f->nslots; k++)
+        out_fmt(g, "  slot %u %s: size %llu, align %llu\n", k,
+                f->slots[k].name != NULL ? f->slots[k].name : "(temporary)",
+                (unsigned long long)f->slots[k].size, (unsigned long long)f->slots[k].align);
+    for (b = f->blocks; b != NULL; b = b->next) {
+        const struct ir_ins *i;
+
+        out_fmt(g, "  B%u:\n", b->id);
+        for (i = b->head; i != NULL; i = i->next)
+            instruction(g, f, i);
+    }
+}
+
+void dump_data(struct cg *g, const struct ir_data *d)
+{
+    static const char *const sec[] = { ".text", ".data", ".rodata", ".bss" };
+    const struct ir_item *it;
+
+    out_fmt(g, "data %s%s %s size %llu align %llu\n", d->sym->name, d->global ? " [global]" : "",
+            sec[d->section], (unsigned long long)d->size, (unsigned long long)d->align);
+    for (it = d->items; it != NULL; it = it->next) {
+        uint64_t j;
+
+        switch (it->kind) {
+        case DI_BYTES:
+            out_str(g, "  bytes");
+            for (j = 0; j < it->size; j++)
+                out_fmt(g, " %u", (unsigned)it->bytes[j]);
+            out_str(g, "\n");
+            break;
+        case DI_ZERO:
+            out_fmt(g, "  zero %llu\n", (unsigned long long)it->size);
+            break;
+        default:
+            out_fmt(g, "  addr %s%+lld\n", it->sym->name, (long long)it->addend);
+            break;
+        }
+    }
+}
