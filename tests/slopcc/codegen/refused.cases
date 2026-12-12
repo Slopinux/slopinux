@@ -1,0 +1,124 @@
+### float-local
+int f(void) { double d = 1.0; return 0; }
+>>>
+FILE:1: error: not supported yet: floating-point code (sub-item 14e)
+### float-parameter
+int f(double x) { return 0; }
+>>>
+FILE:1: error: not supported yet: floating-point code (sub-item 14e)
+### float-return
+float g(void);
+int f(void) { g(); return 0; }
+>>>
+FILE:2: error: not supported yet: floating-point code (sub-item 14e)
+### float-arith-on-int
+int f(int i) { return i * 1.5; }
+>>>
+FILE:1: error: not supported yet: floating-point code (sub-item 14e)
+### float-cast
+long f(long i) { return (long)(float)i; }
+>>>
+FILE:1: error: not supported yet: floating-point code (sub-item 14e)
+### float-static-init
+double d = 1.5;
+>>>
+FILE:1: error: not supported yet: floating-point initializers (sub-item 14e)
+### float-member-init
+struct s { int i; float x; } v = { 1, 2.0f };
+>>>
+FILE:1: error: not supported yet: floating-point initializers (sub-item 14e)
+### float-constant-converted-at-run-time
+int f(void) { int x = 1e30; return x; }
+>>>
+FILE:1: error: not supported yet: floating-point code (sub-item 14e)
+### variadic-definition
+int f(int n, ...) { return n; }
+>>>
+FILE:1: error: not supported yet: variadic function definitions (sub-item 14f)
+### variadic-call
+int printf(const char *fmt, ...);
+void f(void) { printf("x"); }
+>>>
+FILE:2: error: not supported yet: calls to variadic functions (sub-item 14f)
+### struct-return-definition
+struct s { int a; };
+struct s f(void) { struct s v = { 1 }; return v; }
+>>>
+FILE:2: error: not supported yet: structure or union returned by value (sub-item 14f)
+### struct-return-call
+struct s { int a; };
+struct s g(void);
+int f(void) { return g().a; }
+>>>
+FILE:3: error: not supported yet: structure or union returned by value (sub-item 14f)
+### struct-parameter-definition
+struct s { int a; };
+int f(struct s v) { return v.a; }
+>>>
+FILE:2: error: not supported yet: structure or union passed by value (sub-item 14f)
+### struct-argument
+union u { int a; };
+int g(union u);
+int f(union u v) { return 0; }
+int h(void) { union u v = { 1 }; return g(v); }
+>>>
+FILE:3: error: not supported yet: structure or union passed by value (sub-item 14f)
+FILE:4: error: not supported yet: structure or union passed by value (sub-item 14f)
+### int128-arithmetic
+__int128 x;
+void f(void) { x = x + 1; }
+>>>
+FILE:2: error: not supported yet: __int128 arithmetic (sub-item 14f)
+### int128-static-init
+__int128 y = 1;
+>>>
+FILE:1: error: not supported yet: __int128 objects (sub-item 14f)
+### builtin-14f
+unsigned f(unsigned x) { return __builtin_clz(x); }
+>>>
+FILE:1: error: not supported yet: __builtin_clz (sub-item 14f)
+### builtin-14e
+int f(void) { return __builtin_huge_val() > 0; }
+>>>
+FILE:1: error: not supported yet: floating-point code (sub-item 14e)
+### builtin-unreachable
+void f(void) { __builtin_unreachable(); }
+>>>
+FILE:1: error: not supported yet: __builtin_unreachable (sub-item 14f)
+### asm-statement
+void f(void) { __asm__("nop"); }
+>>>
+FILE:1: error: not supported yet: __asm__ statements (sub-item 14f)
+### thread-local-file-scope
+_Thread_local int t;
+int f(void) { return t; }
+>>>
+FILE:2: error: not supported yet: _Thread_local objects (no Slopinux source uses them)
+FILE:1: error: not supported yet: _Thread_local objects (no Slopinux source uses them)
+### thread-local-block-scope
+int f(void) { static _Thread_local int t = 1; return t; }
+>>>
+FILE:1: error: not supported yet: _Thread_local objects (no Slopinux source uses them)
+### thread-local-address
+_Thread_local int t;
+int *p = &t;
+>>>
+FILE:2: error: initializer element is not a constant expression (C17 6.7.9p4)
+### automatic-aligned-32
+void f(void) { _Alignas(32) char c = 0; (void)c; }
+>>>
+FILE:1: error: not supported yet: automatic objects aligned to more than 16 bytes
+### union-overwrites-address
+int x;
+union u { int *p; char c[8]; } v = { .p = &x, .c[1] = 2 };
+>>>
+FILE:2: error: not supported yet: an initializer that overwrites part of an address constant
+### one-error-per-function
+int f(double x) { return x > 1.0; }
+int g(int n, ...) { return n; }
+int h(void) { return 1; }
+long k(void) { return (long)2.5f + (long)(float)k(); }
+>>>
+FILE:1: error: not supported yet: floating-point code (sub-item 14e)
+FILE:2: error: not supported yet: variadic function definitions (sub-item 14f)
+FILE:4: error: not supported yet: floating-point code (sub-item 14e)

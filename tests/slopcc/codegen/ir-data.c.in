@@ -1,0 +1,20 @@
+/* IR of static data: .bss, .data with bytes and an address constant with an offset,
+ * .rodata for const objects and string literals, a block-scope static, __func__ written
+ * only where it is used, and an unused function that has none. */
+int zeros[4];
+short vals[3] = { 1, -2 };
+int *ptr = &zeros[2];
+const char msg[] = "hi";
+
+int unused(void)
+{
+    return sizeof __func__;
+}
+
+const char *name(void)
+{
+    static int calls = 7;
+
+    calls++;
+    return __func__;
+}
