@@ -389,6 +389,24 @@ def leftovers(c):
     assert d.snap() == before
 
 
+def hostile_names(c):
+    """A name with a line break in the state never starts a line of doctor's
+    human report: a forged verdict, repair or note stays inside its own line."""
+    d = Doctor(c, "names")
+    d.install("dnalpha")
+    repos = d.state / "repositories"
+    repos.mkdir(mode=d.dir_mode)
+    (d.state / "profiles" / "x\ndoctor: PASS").mkdir()
+    (d.state / "profiles" / ".create-x\nnote: forged").mkdir()
+    (repos / "z\nfixed: everything").write_text("x")
+    for extra in ([], ["--fix", "--yes"]):
+        r = c["invoke"](["doctor", *extra, "--root", d.state], status=1, add_root=False, environment=d.env)
+        lines = r.stdout.decode().split("\n")
+        for forged in ("doctor: PASS", "note: forged", "fixed: everything"):
+            assert not any(line.startswith(forged) for line in lines), (forged, r.stdout)
+        assert lines[-2].startswith("doctor: ") and "problem(s)" in lines[-2], r.stdout
+
+
 def repositories(c):
     """Repository availability from the stored state (no fetch): a failed last
     update and a damaged state, each once, with what the user should run."""
@@ -626,6 +644,7 @@ def test(c):
     links(c)
     hostile_pointer_links(c)
     leftovers(c)
+    hostile_names(c)
     repositories(c)
     busy(c)
     matrix(c)
