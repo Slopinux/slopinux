@@ -137,7 +137,21 @@ def show():
     text = run("config", "--root", scratch / "state", executable=cli, scope=None).stdout.decode()
     assert "no configuration file is read" in text, text
     assert not (scratch / "state").exists(), "spam config created the state directory"
-    matrix.append("show: defaults, both files (user wins), --system, --root (no file read)")
+    # A HOME with a line break and control characters: every path is escaped, so
+    # each line of human output stays one line (--json keeps the path exact).
+    odd = scratch / "odd\nfake line\x1b[31m"
+    odd.mkdir(mode=0o700)
+    odd_env = dict(env, HOME=str(odd))
+    for args in [("config", "set", "download.idle_timeout_ms", "5"), ("config",)]:
+        text = run(*args, environment=odd_env).stdout.decode()
+        assert not any(l.startswith("fake line") for l in text.splitlines()) and "\x1b" not in text, text
+        assert "odd\\u{a}fake line\\u{1b}[31m/.config/spam/config.toml" in text, text
+    write(odd / ".config/spam/config.toml", "[download]\nfoo = 1\n")
+    text = run("config", environment=odd_env, status=1).stdout.decode()
+    assert not any(l.startswith("fake line") for l in text.splitlines()) and "cannot be used" in text, text
+    assert json.loads(run("config", "--json", environment=odd_env, status=1).stdout)["files"][1]["path"] == \
+        str(odd / ".config/spam/config.toml")
+    matrix.append("show: defaults, both files (user wins), --system, --root (no file read), a HOME with a line break")
 
 
 def set_values():
