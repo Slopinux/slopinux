@@ -433,8 +433,9 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
             .ok_or(Error::Invalid("upgraded record"))?;
         let version = row.available.clone().ok_or(Error::Invalid("upgrade version"))?;
         let offers = repo_install::requested(&sources, &row.name, repos::ARCHITECTURE).map_err(stop)?;
-        considered += offers.len();
-        if considered > MAX_CANDIDATES {
+        // The bound `install NAME` applies to this name (review of D-134,
+        // P2-2): the installed versions and every entry of the name.
+        if installed.len() + offers.len() > MAX_CANDIDATES {
             return Err(stop(repo_install::Stop::Limit));
         }
         let with_optional = installed[old].record.with_optional;
@@ -443,6 +444,11 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
             if offer.target.version == version {
                 pool.push(install::placeholder(&loaded, offer.repository, offer.target, with_optional)?);
             }
+        }
+        // Only the chosen version's entries become candidates of the plan.
+        considered += pool.len();
+        if considered > MAX_CANDIDATES {
+            return Err(stop(repo_install::Stop::Limit));
         }
         install::sort_candidates(&mut pool);
         let spec = Spec {
