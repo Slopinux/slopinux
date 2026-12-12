@@ -4,7 +4,8 @@
 //! through the real build sandbox, with the real slopsh and Slopbox of the image's
 //! /bin as the base /bin. Checked: the package's content (patch, option, fixed
 //! environment), what the script could not reach (recipe, /bin, /, the signing
-//! key, the network, root), byte-identical rebuilds, the build cache, --install,
+//! key, the network: a loopback connection that outside gets ECONNREFUSED is
+//! ENETUNREACH inside, root), byte-identical rebuilds, the build cache, --install,
 //! the refusals of a set-user-ID output, a time limit, root and a system without
 //! user namespaces, and that every build directory is removed.
 #![no_std]
@@ -22,6 +23,8 @@ const HOME: &str = "/home/guest";
 const STATE: &str = "/home/guest/.local/share/spam";
 const KEY_HEX: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 const USERNS: &str = "/proc/sys/user/max_user_namespaces";
+const ENETUNREACH: i32 = 101;
+const ECONNREFUSED: i32 = 111;
 const FIXTURES: &[&str] = &[
     "hello/package.toml",
     "hello/build.sh",
@@ -287,6 +290,26 @@ fn spam(uid: Option<u32>, args: &[&str]) -> Run {
     Run { status, out: text(&out), err: text(&err) }
 }
 
+/// Runs `args` as root (PID 1's child) with an empty environment; its exit status.
+fn root_status(args: &[&str]) -> i32 {
+    let strings = vec_of(args);
+    let mut argv: Vec<*const ffi::c_char> = strings.iter().map(|s| s.as_ptr()).collect();
+    argv.push(core::ptr::null());
+    let envp: [*const ffi::c_char; 1] = [core::ptr::null()];
+    // SAFETY: single-threaded PID 1; every pointer stays alive in both processes.
+    let pid = unsafe { ffi::fork() };
+    if pid == 0 {
+        // SAFETY: argv and envp are NULL-terminated arrays of terminated strings.
+        unsafe { ffi::execve(argv[0], argv.as_ptr(), envp.as_ptr()) };
+        // SAFETY: exec failed; ends this child.
+        unsafe { ffi::_exit(127) };
+    }
+    let mut status = 0;
+    // SAFETY: waits for our own child.
+    while unsafe { ffi::waitpid(pid, &mut status, 0) } < 0 && ffi::errno() == ffi::EINTR {}
+    if status & 0x7f == 0 { (status >> 8) & 0xff } else { 128 + (status & 0x7f) }
+}
+
 fn vec_of(items: &[&str]) -> Vec<CString> {
     items.iter().map(|s| cs(s)).collect()
 }
@@ -323,6 +346,13 @@ fn checks(c: &mut Checks) -> Result<(), String> {
     write_file(&format!("{}/key", HOME), format!("{}\n", KEY_HEX).as_bytes(), 0o600, USER)?;
     let key = "/home/guest/key";
 
+    // The network check must be able to fail: the host's loopback is brought up,
+    // and outside the sandbox a connection to its closed port 9 is refused by the
+    // port (ECONNREFUSED), not unreachable.
+    c.check(root_status(&["/bin/sandbox-probe", "lo-up"]) == 0, "the host's loopback is brought up");
+    c.check(root_status(&["/bin/sandbox-probe", "connect", "127.0.0.1", "9"]) == ECONNREFUSED,
+            "outside the sandbox a loopback connection gets ECONNREFUSED");
+
     // A real build through the sandbox, installed into the user's profile.
     let r = spam(Some(USER), &["build", "/fixtures/hello", "--sign-key", key, "--output", "/home/guest/out1",
                                "--option", "GREETING=hi", "--no-cache", "--install"]);
@@ -337,9 +367,13 @@ fn checks(c: &mut Checks) -> Result<(), String> {
         let _ = errln!("spam-build-selftest: info {:?}", info);
     }
     let probes = installed(&format!("{}/share/hello/probes", tree));
-    for name in ["recipe", "bin", "root", "key", "network", "setuid"] {
+    for name in ["recipe", "bin", "root", "key", "setuid"] {
         c.check(probes.contains(&format!("{} refused\n", name)), &format!("inside the sandbox: {} refused", name));
     }
+    // The host's loopback is up (brought up before the build, where the same probe
+    // got ECONNREFUSED), so only the sandbox's own network namespace explains this.
+    c.check(probes.contains(&format!("network {}\n", ENETUNREACH)),
+            "inside the sandbox: a loopback connection fails with ENETUNREACH (own network namespace)");
     if probes.contains("allowed") || probes.lines().count() != 6 {
         let _ = errln!("spam-build-selftest: probes {:?}", probes);
     }
