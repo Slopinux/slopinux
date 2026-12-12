@@ -18,3 +18,4 @@
 	.section .debug_info,"",@progbits
 	.section .zdebug_line,"",@progbits
 	.section .eh_frame,"a",@progbits
+	.section .gnu.linkonce.lt.f,"ax",@progbits

@@ -16,3 +16,4 @@ FILE:17: error: section .gnu.version is not supported (GNU as gives the name a t
 FILE:18: error: section .debug_info: debug information is not supported
 FILE:19: error: section .zdebug_line: debug information is not supported
 FILE:20: error: section .eh_frame: unwind tables are not supported
+FILE:21: error: section .gnu.linkonce.lt.f is not supported (GNU as gives the name a type or flags of its own)

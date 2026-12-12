@@ -17,3 +17,5 @@
 	.section .notes,"aMS",@progbits,1
 	.section .text,"axM",@progbits,1
 	.section .persistent,"a"
+	.section .gnu.linkonce.n.x,"aw"
+	.section .gnu.linkonce.p.x,"a",@progbits

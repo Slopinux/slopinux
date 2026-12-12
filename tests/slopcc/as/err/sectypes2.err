@@ -15,3 +15,5 @@ FILE:16: error: section .note.bar: these attributes are not supported for this n
 FILE:17: error: section .notes: these attributes are not supported for this name (GNU as changes or warns about them; use "", "a" or "x" with a type)
 FILE:18: error: section .text: these attributes are not supported for this name (GNU as changes or warns about them; use "ax" with @progbits or no type)
 FILE:19: error: section .persistent: these attributes are not supported for this name (GNU as changes or warns about them; use "aw" with @progbits or no type)
+FILE:20: error: section .gnu.linkonce.n.x: these attributes are not supported for this name (GNU as changes or warns about them; use "aw",@nobits)
+FILE:21: error: section .gnu.linkonce.p.x: these attributes are not supported for this name (GNU as changes or warns about them; use "aw" with @progbits or no type)
