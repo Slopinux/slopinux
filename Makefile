@@ -2758,8 +2758,10 @@ slopcc-codegen-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/test_codegen.py
 
 # Generated programs without undefined behaviour, built by slopcc and by GCC, the
-# results compared; slopcc-ubsan must give the same assembly.
+# results compared; slopcc-ubsan must give the same assembly. The self-test first checks
+# that a GCC -O2 disagreement outside the fuzzer's table of known ones fails.
 slopcc-codegen-fuzz: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/codegen_fuzz_selftest.py
 	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)" \
 	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
 	    $(PYTHON) tests/slopcc/codegen_fuzz.py
