@@ -11,7 +11,8 @@
 #include "elf.h"
 #include "ld.h"
 
-/* The entry point: the symbol _start, which must be defined in .text. */
+/* The entry point: the symbol _start, which must be defined in a section that goes
+   into .text. */
 #define LD_ENTRY "_start"
 
 static int prepare_wraps(struct ld *ld)
@@ -54,13 +55,14 @@ static int prepare_wraps(struct ld *ld)
 static int find_entry(struct ld *ld)
 {
     struct ld_sym *g = ld_lookup(ld, LD_ENTRY, 0);
-    const struct ld_outsec *text = &ld->out[OUT_TEXT];
+    const struct eobj_sym *s;
 
-    if (g == NULL || g->state != GS_DEFINED) {
+    if (g == NULL || g->state == GS_UNDEF) {
         tool_error(ld->t, "the entry point %s is not defined", LD_ENTRY);
         return 0;
     }
-    if (g->addr < text->addr || g->addr >= text->addr + text->size) {
+    s = g->state == GS_DEFINED ? &g->def->e.sym[g->def_index] : NULL;
+    if (s == NULL || s->shndx == SHN_ABS || g->def->sec[s->shndx].out != OUT_TEXT) {
         tool_error(ld->t, "the entry point %s is not in .text", LD_ENTRY);
         return 0;
     }
