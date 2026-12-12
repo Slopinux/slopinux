@@ -1248,6 +1248,11 @@ fn history(o: &Options, target: &Target, hook: Hook) -> Result<()> {
             })?;
             let (planned, restored) = s.plan_rollback(o.argument.as_deref())?;
             let changed = planned.packages != s.db.packages || planned.selections != s.db.selections;
+            if changed {
+                // The lock rule (D-135) that publish applies, also for
+                // --dry-run, so the dry run refuses what the rollback would.
+                crate::lockfile::guard(s.home(), target.policy(), &s.lock_path(), &s.db, &planned)?;
+            }
             let links = if changed { s.link_plan(&planned)? } else { None };
             let plan = full_plan(&s.db, &planned, links.as_ref());
             show_plan(o, &plan)?;
