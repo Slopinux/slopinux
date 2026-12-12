@@ -3168,6 +3168,26 @@ never end up in a runtime image, and the ELF audit enforces that.
   `unlock` it is done. `spam-doctor-test.py` `other_parts()`: history records
   after a rollback and a clean, a lockfile, an exported file and a user
   configuration file give no finding, and `--fix --yes` changes nothing.
+- Stage 8 #11 and #12 joined (`stage8-11-12-spam`, 2026-12-12), each case committed
+  before its fix where there was one. `spam-unit`: completion samples `build` and
+  `package` for the guard and checks their options (`--sign-key`, `--output`,
+  `--option`, `--time-limit` take a value; `package` offers no scope option);
+  `config commands` classifies `build` as reading the configuration and `package`
+  as not. `make spam-build-run`: `configured_limits()` runs the build fixture in
+  the user scope of a test `HOME` against a server that holds every answer back
+  1.5 s: a source and a build dependency's archive stop at `idle_timeout_ms =
+  500` (nothing written, no build directory left) and download under 3000;
+  `--time-limit 1` still reaches the runner and the download does not count
+  against it; `--root` reads no file; a broken file refuses the build before any
+  request. `management()`: a package from `build --install` is `not-offered` in
+  `outdated`, refused by `upgrade NAME` and by `import` (`not-found`), listed by
+  `export`, kept by history and rollback, and a lockfile refuses `build
+  --install` of a new version (`locked`); with build-dependency store objects,
+  cached archives, a build-cache entry, a leftover build directory and a
+  `.spam-build-` temporary file, `doctor` (also `--fix --yes`) reports and changes
+  nothing, `clean` leaves them, `cache clean` empties `STATE/cache/` only, and
+  `clean` and `cache clean` during a held build leave its objects and the build
+  finishes.
 
 ## Continuous integration
 

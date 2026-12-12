@@ -18,6 +18,15 @@ two items meet (completion of the build commands, `cli::downloads()` for source
 downloads, `doctor`/`clean`/`cache clean` against the build cache and build
 directories).
 
+**Since:** item 11 (`stage8-11-build`, `f814bab7`) is merged on
+`stage8-11-12-spam` (one PR for items 11 and 12). Where the items meet: completion
+of `build`/`package` (D-137), the configured download limits for `build`'s sources
+and build dependencies (D-132, the agent's choice), and the item-12 commands
+against built packages and the build's files (D-139, D-133, D-136, D-138), each
+pinned in `spam-build-test.py`. Still open for the owners: removing build caches
+(D-138 question 6), a killed build's leftovers (D-133 B10), the store cleanup
+(D-139 C5).
+
 ## Next session: after `https://` repositories (#13 part 6, D-120)
 
 Updated 2026-12-11 on `stage8-13f-https-repos` (base: PR #129's `stage8-10b-http-repos`,

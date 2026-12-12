@@ -968,7 +968,9 @@ before anything is read). In order:
    unpacked into the store; then the scope lock is released.
 5. A private build directory `STATE/build/build-RANDOM` (0700) is created; `http://`
    sources are downloaded into it (at most 4 at once, each at most 320 MiB; each
-   attempt may take up to an hour, and `--time-limit` does not count this time) and
+   attempt has the per-attempt download limits in effect, by default up to an hour
+   and configurable with `spam config`, D-132; `--time-limit` does not count this
+   time) and
    checked. Each source must hold exactly one top-level directory, which is unpacked
    to `area/src/NAME` with every time set to 0; its patches are applied in order.
    Every source is held in memory at once while this happens (measured: 111 MiB for
@@ -1102,7 +1104,10 @@ choice awaiting the owners (D-139 lists the alternatives).
   the field D-133 reserved; a recipe without dependencies keeps its D-133 key.
   Computed from the signed metadata, so a cache hit fetches nothing.
 - **What is left behind.** Store objects and cached archives of build dependencies are
-  in no profile and are kept, like the objects `remove` leaves (cleanup is #12). No
+  in no profile and are kept, like the objects `remove` leaves. `spam clean` (D-131)
+  removes no store object, so a running build's objects stay; `spam cache clean`
+  (D-138) removes the cached archives (fetched again by the next build) but not the
+  build cache; `spam doctor` reports none of them. No
   command walks `STATE/store/`; `install`, `verify`, `autoremove` and `check` meet
   such objects only when an install of the same archive reuses one (and audits it).
   So a damaged object no profile uses is not reported by `spam check` and nothing
@@ -3014,7 +3019,7 @@ It offers commands, subcommands and each command's options, and from the local
 state installed package names, profile names and repository names of the scope the
 earlier words select (`--user`, `--system`, `--root DIR`, `--profile NAME`). It
 reads without the state lock, creates and downloads nothing, and an unreadable
-state gives no names. It knows every command and option of Stage 8 #12 and of the
+state gives no names. It knows every command and option of Stage 8 #11 (`build`, `package`) and #12 and of the
 repository commands (`repo set-ca`, `repo unpublish`, `repo clean`); it does not
 complete a generation ID after `rollback` or a setting name after `config set`
 (D-137, the agent's choices awaiting the owners). An empty answer means SPAM has nothing to offer there (a
@@ -3083,7 +3088,7 @@ all servers ("Time limits" in "HTTP repositories") is derived from them, so it
 changes with them.
 
 **Which commands use them.** `repo add`, `repo update`, `update`, `install NAME`,
-`upgrade` and `import` read the files before they open or lock anything and use the values they set;
+`upgrade`, `import` and `build` (its sources and build dependencies) read the files before they open or lock anything and use the values they set;
 `spam config` shows them. No other command reads the files.
 
 **A file that cannot be used** refuses those four commands (error `invalid`, exit 1,

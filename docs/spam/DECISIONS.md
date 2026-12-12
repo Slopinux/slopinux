@@ -2187,6 +2187,16 @@ download code is ready for either: `download::Options.anchors` is `None` today.
    already says group 0 is refused). Should `spam package`, which runs nothing,
    refuse it too (B13)?
 
+**Combined with item 12 (`stage8-11-12-spam`, 2026-12-12).** B18: the source
+downloads take the configured per-attempt limits (D-132's note, the agent's choice
+awaiting the owners); `--time-limit` still covers the script only. B9 and B10: item
+12 removes none of the build's files: `clean` (D-131) removes old listed states only,
+`cache clean` (D-138) only `STATE/cache/`, `doctor` (D-136) does not look at
+`STATE/build/` or `STATE/build-cache/`; a build directory or a `.spam-build-`
+temporary file a killed build leaves stays, and no command reports it. B10's
+"#12's `clean` should remove both kinds" is listed with its alternatives, not decided,
+so it is not built. Host case `management()` in `spam-build-test.py`.
+
 ## D-114 — SPAM repository commands and install by name from signed local repositories
 
 - **Date:** 2026-12-07. **Status:** the owner answered the questions of Stage 8 #9
@@ -3626,6 +3636,23 @@ kind `recipe` is reserved for this), and refuse the whole targets file if a
   DIR`); `install --build NAME` and `--binary` are dropped from the specification.
   Cost: none; repositories and clients unchanged.
 
+**Combined with item 12 (`stage8-11-12-spam`, 2026-12-12).** C5: `clean` (D-131)
+removes no store object at all, so a running build's objects are never removed,
+also while its script runs without the lock (pinned: `clean` and `cache clean`
+during a held build, which then finishes). The store cleanup C5 recommends is not
+built. `cache clean` (D-138) removes the build dependencies' archives in
+`STATE/cache/` like any cached archive; the next build without a cache hit fetches
+them again. A package installed by `build --install` is a local archive from no
+repository, and the item-12 commands treat it as D-134 and D-135 say: `outdated`
+shows it `not-offered` (by D-134's rule `other-source`, held, when a repository
+offers a newer version of the name; that case is not pinned here), `upgrade
+NAME` refuses it `not-found`, `export` lists it, `import` refuses the list
+`not-found` (it takes names from the repositories only), a lockfile refuses `build
+--install` of a version outside it (`locked`), and `history`/`rollback` treat its
+install as any other state. The nested `install` member of `build --install --json`
+now also carries `recommendations` (D-134), as every install does. Host case
+`management()` in `spam-build-test.py`.
+
 ## D-119 — HTTPS in SPAM's HTTP client and download library (Stage 8 #13 part 5)
 
 - **Date:** 2026-12-07 · **Status:** implemented as a library (branch
@@ -4983,6 +5010,22 @@ kind `recipe` is reserved for this), and refuse the whole targets file if a
   `lock`, `unlock`, `export`, `doctor` (stored state only), `env shell`,
   `completion`, `repo set-ca` (no connection, D-120) and `repo clean` (a local
   repository directory); the unit case lists each as reading no file.
+- **Combined with item 11 (`stage8-11-12-spam`, 2026-12-12):** `spam build`
+  downloads its `http://` sources and its build dependencies' archives (D-133,
+  D-139), so `cli::downloads()` lists it: it reads the files before anything is
+  opened, and a file that cannot be used refuses it before any request (before,
+  `build` read no file). Its build dependencies already went through
+  `repo_install::fetch_all` and so take the limits in effect; its source
+  downloads used the fixed defaults (`http::Limits::DEFAULT`) and now use the
+  limits in effect too (`repo_http::limits()`, equal to those defaults when no
+  file sets a value). **The agent's choice, awaiting the owners:** answer 174.b
+  names the per-attempt limits as settings and this decision applies them to
+  every downloading command, while D-133 B18 described a source attempt with the
+  HTTP client's default limits; the settings now apply to sources as well.
+  `--time-limit` keeps its meaning, the script's time alone (D-133 B18, question
+  4): no setting changes it and a download is not counted against it. `spam
+  package` downloads nothing and reads no file. Host case `configured_limits()`
+  in `spam-build-test.py`; unit case `config commands`.
 - **Known message inaccuracy on the base (`stage8-10b-http-repos`, D-118), not
   changed here:** with one server, a metadata download cut by the per-attempt
   limit is reported as "the file took longer than its overall limit over all
@@ -5689,6 +5732,11 @@ kind `recipe` is reserved for this), and refuse the whole targets file if a
   (seen 2026-12-12 with a scratch probe, not a committed test). Doctor does not
   read the configuration files either. Whether doctor should run those checks is
   a question for the owners; the merge of the parts added no check.
+  With item 11 (`stage8-11-12-spam`): doctor reports nothing for the build cache,
+  the build directory, a killed build's leftover directory or temporary cache file
+  (D-133 B10), or the store objects and cached archives of build dependencies
+  (D-139 C5), and `--fix --yes` changes none of them (host case `management()` in
+  `spam-build-test.py`). Reporting the leftovers is not built (B10 is open).
 - **Evidence:** STATUS.md (Stage 8 #12 part 5) and TESTING.md.
 
 ## D-137 — `spam completion`, the Slopsh completion hook, and metapackages
@@ -5940,6 +5988,11 @@ kind `recipe` is reserved for this), and refuse the whole targets file if a
   (a command and a group) its options and `set` are offered; `rollback ID` (a
   generation ID) and `config set KEY` (a setting name) are not completed, since no
   rule of this decision reads generation IDs or setting names.
+  With item 11 (`stage8-11-12-spam`): `build` (the state options, `--sign-key`,
+  `--output`, `--option`, `--no-cache`, `--time-limit`, `--install`, `--profile`)
+  and `package` (`--sign-key`, `--output`, `--json`, `--verbose`: no scope, root or
+  profile, which it refuses); the first four take a value; DIR is completed by the
+  shell as a file name. `--dry-run` is not offered (neither command takes it).
 - **Evidence:** STATUS.md and TESTING.md (Stage 8 #12 part 6).
 
 ## D-138 — `spam cache clean` (Stage 8 #12 part 7)
@@ -6082,6 +6135,12 @@ kind `recipe` is reserved for this), and refuse the whole targets file if a
   `.lock`; corrected. (5) The refused preview of the system scope is listed above
   with its alternative, and the 32,768-entry refusal now says which directory, the
   limit, that nothing was removed and what to do (the shared reader is unchanged).
+- **Combined with item 11 (`stage8-11-12-spam`, 2026-12-12):** the build cache
+  (`STATE/build-cache/`) and the build area (`STATE/build/`) now exist; `cache
+  clean` still leaves them (question 6 below, the lock, is open, so removing build
+  caches stays unfinished) and removes the build dependencies' archives in
+  `STATE/cache/` like any cached archive. Host case `management()` in
+  `spam-build-test.py`.
 - **Questions for the owners:** (1) May an ordinary user preview the system scope's
   cache (`--system cache clean --dry-run`), which is refused `permission` today?
   (2) Should a dry run tolerate files that vanish while it looks (today), or take

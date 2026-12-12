@@ -3294,11 +3294,12 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   per-file limit follows them, a question for the owners); progress draws one
   updating line, not one per download (no multi-line cursor movement in Slopinux yet); an install's archives
   briefly exist twice in memory (bounded by 128 MiB per install).
-- SPAM repositories (D-114): `https://` refused until #13; superseded trusted-state files and cached
-  archives stay until cleanup/`cache clean` (#12); a repository whose last update
+- SPAM repositories (D-114): `https://` repositories need `repo add … --ca FILE`
+  (D-120); superseded trusted-state files stay (no cleanup is built); cached
+  archives stay until `spam cache clean` (D-138); a repository whose last update
   failed is unavailable until an update succeeds, and a bad cached archive is
-  refused and must be removed by hand until `cache clean` exists (both open
-  questions of D-114); at most 16 repositories per scope, 512 candidates and
+  refused until it is removed (`spam cache clean` removes the cached archives; both
+  open questions of D-114); at most 16 repositories per scope, 512 candidates and
   128 MiB of archives per install. `run-test-spam-unit` took 141 s under TCG on the
   busy Mac (2026-12-07) against its 180 s `SPAM_UNIT_TIMEOUT`; by D-081's rule that
   run would ask for 570 s. The cases #9 part 2 adds take under a second of it
