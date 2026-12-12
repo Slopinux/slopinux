@@ -59,3 +59,9 @@ int g(void) { return f(1, 2.0); }
 int f();
 int (*p)(double) = f;
 int f(a) short a; { return a; }
+### error-not-evaluated-in-arithmetic-constant
+static double v1 = 1 ? 1.0 : 1 / 0;
+static double v2 = 0 ? 1 / 0 : 1.0;
+static int v3 = 0 && 1.0 / (1 / 0);
+static int v4 = 1 || 1.0 + (1 / 0);
+static double v5 = (double)(1 ? 1 : 1 / 0);

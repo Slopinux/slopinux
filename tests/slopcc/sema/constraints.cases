@@ -798,3 +798,67 @@ enum E { E1 = (enum E)1, E2 = sizeof(enum E *), E3 };
 >>>
 FILE:1: error: 'enum E' used inside its own enumerator list, before the type is complete (C17 6.7.2.3p3)
 FILE:1: error: 'enum E' used inside its own enumerator list, before the type is complete (C17 6.7.2.3p3)
+### const-error-every-constant-class
+int a[2];
+static double x = 1 / 0;
+static double y = 1.0 + 1 / 0;
+static float z = (float)(1 / 0);
+static double u = -(double)(1 / 0);
+static int c = 1.0 < 1 / 0;
+static int t = (int)(1.0 * (2147483647 + 1));
+static double s[3] = { 1.0, 2.0 * (65536 * 65536), 3.0 };
+static double k = 1 ? 1 / 0 : 2.0;
+static double m = 0 ? 2.0 : 1 / 0;
+static double w = (1 / 0) ? 1.0 : 2.0;
+static double n = !(1 / 0) + 1.0;
+static double i = 1.0 + (int)(1.0 + 1 / 0);
+static int e = (1.0 + 1 / 0) == 2.0;
+static int g = _Generic(1, int: 1.0 + 1 / 0);
+static _Bool b = 1.0 + 1 / 0;
+static long double l = 1.0L + (1 << 32);
+struct S { int i; double d; int j; } st = { 1, 1.0 + (1 / 0), 2 };
+double *q = (double[]){ 1.0, 1.0 + 1 / 0 };
+>>>
+FILE:2: error: division by zero in a constant expression
+FILE:3: error: division by zero in a constant expression
+FILE:4: error: division by zero in a constant expression
+FILE:5: error: division by zero in a constant expression
+FILE:6: error: division by zero in a constant expression
+FILE:7: error: integer overflow in a constant expression
+FILE:8: error: integer overflow in a constant expression
+FILE:9: error: division by zero in a constant expression
+FILE:10: error: division by zero in a constant expression
+FILE:11: error: division by zero in a constant expression
+FILE:12: error: division by zero in a constant expression
+FILE:13: error: division by zero in a constant expression
+FILE:14: error: division by zero in a constant expression
+FILE:15: error: division by zero in a constant expression
+FILE:16: error: division by zero in a constant expression
+FILE:17: error: shift count negative or not less than the width of the type in a constant expression
+FILE:18: error: division by zero in a constant expression
+FILE:19: error: division by zero in a constant expression
+### const-error-every-constant-class-contexts
+_Thread_local double tl = 1.0 + 1 / 0;
+static int o = 1 && 1.0 + 1 / 0;
+static int r = 0 || (float)(1 / 0);
+int a[2];
+static int *p = &a[1 / 0];
+void f(void) { static double v = 1.0 + 1 / 0; (void)v; }
+>>>
+FILE:1: error: division by zero in a constant expression
+FILE:2: error: division by zero in a constant expression
+FILE:3: error: division by zero in a constant expression
+FILE:5: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:6: error: division by zero in a constant expression
+### const-error-floating-condition
+static int a = 0.0 && 1 / 0;
+static int b = 1.0 || 1 / 0;
+static double c = 1.0 ? 1.0 : 1 / 0;
+static double d = 0.0 ? 1 / 0 : 1.0;
+static double e = 1.0 ? (2147483647 + 1) : (1 << 32);
+>>>
+FILE:1: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
+FILE:2: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
+FILE:3: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
+FILE:4: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
+FILE:5: error: integer overflow in a constant expression

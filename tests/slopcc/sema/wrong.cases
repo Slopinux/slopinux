@@ -580,3 +580,12 @@ int (*p)(float) = f;
 int f();
 int (*p)(int, ...) = f;
 >>> 2
+### division-by-zero-converted-to-double
+static double x = 1 / 0;
+>>> 1
+### division-by-zero-in-floating-addition
+static double y = 1.0 + 1 / 0;
+>>> 1
+### overflow-in-floating-member-initializer
+struct S { int i; double d; int j; } st = { 1, 1.0 + (2147483647 + 1), 2 };
+>>> 1
