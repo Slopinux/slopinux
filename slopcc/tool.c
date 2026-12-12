@@ -34,8 +34,20 @@ void tool_verror(struct tool *t, const char *fmt, va_list ap)
     if (t->fatal)
         return;
     (void)vsnprintf(msg, sizeof msg, fmt, ap);
-    if (t->diag != NULL)
-        (void)fprintf(t->diag, "%s: error: %s\n", t->name, msg);
+    if (t->diag != NULL) {
+        const unsigned char *p;
+
+        /* Names come from the input files: control bytes are written as \xNN so that
+           a name can neither end the line nor drive the terminal. */
+        (void)fprintf(t->diag, "%s: error: ", t->name);
+        for (p = (const unsigned char *)msg; *p != 0; p++) {
+            if (*p < 0x20 || *p == 0x7f)
+                (void)fprintf(t->diag, "\\x%02x", (unsigned)*p);
+            else
+                (void)putc(*p, t->diag);
+        }
+        (void)putc('\n', t->diag);
+    }
     if (t->errors >= TOOL_MAX_ERRORS) {
         if (t->diag != NULL)
             (void)fprintf(t->diag, "%s: error: too many errors (%u), stopping\n", t->name,

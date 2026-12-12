@@ -508,6 +508,10 @@ def malformed_objects(d):
          "x.o: symbol _start: invalid section index 65535")
     case("local-in-global", good().sym(1, "info", 0x02),
          "x.o: symbol _start: a local symbol in the global part of the symbol table")
+    # Control bytes of a name are escaped (the fuzz driver found a raw newline).
+    case("control-bytes", ew.exit_object(name="r\n\x1b[1m\x7f\\x").build().sym(1, "info", 0x02),
+         "x.o: symbol r\\x0a\\x1b[1m\\x7f\\x: a local symbol in the global part of the "
+         "symbol table")
     o = ew.exit_object()
     o.sym("loc", 0, 0, ew.STB_LOCAL, ew.STT_NOTYPE, shndx=1)
     o.symbols = [o.symbols[0], o.symbols[2], o.symbols[1]]

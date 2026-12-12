@@ -33,7 +33,7 @@ struct tool {
 void tool_init(struct tool *t, const char *name, FILE *diag, size_t arena_limit);
 void tool_release(struct tool *t);
 
-/* `NAME: error: MESSAGE`. After TOOL_MAX_ERRORS errors a last line says so and
+/* `NAME: error: MESSAGE`, with control bytes of MESSAGE written as \xNN. After TOOL_MAX_ERRORS errors a last line says so and
    t->fatal is set; later errors are counted but not printed. */
 void tool_error(struct tool *t, const char *fmt, ...);
 void tool_verror(struct tool *t, const char *fmt, va_list ap);
