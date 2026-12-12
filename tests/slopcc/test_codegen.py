@@ -206,6 +206,23 @@ def generated(binary, d):
     expect("frames larger than 2^30 bytes", ["-S", "-o", os.path.join(d, "bigframe.s"), big], 1,
            err="%s:2: error: function frame too large: more than 1073741824 bytes\n"
                "%s:7: error: function frame too large: more than 1073741824 bytes\n" % (big, big))
+    expect("frames larger than 2^30 bytes in --dump-ir", ["--dump-ir", big], 1, out="",
+           err="%s:2: error: function frame too large: more than 1073741824 bytes\n"
+               "%s:7: error: function frame too large: more than 1073741824 bytes\n" % (big, big))
+
+    # every error is found before anything is written: a frame error after more than
+    # 1 MiB of assembly (written in chunks of 1 MiB) sends nothing to a pipe, and comes
+    # with the refusals after it
+    late = os.path.join(d, "lateframe.c")
+    fns = "".join("int f%d(int a) { int b = a * 3 + %d; return b / 7 - a; }\n" % (k, k)
+                  for k in range(3000))
+    write(late, "int sink(char *);\n" + fns +
+          "int big(void) { char a[1100000000]; return sink(a); }\n"
+          "double later(double x) { return x; }\n")
+    expect("a late frame error writes nothing to a pipe", ["-S", "-o", "/dev/stdout", late], 1,
+           out="", err="%s:3002: error: function frame too large: more than 1073741824 bytes\n"
+                       "%s:3003: error: not supported yet: floating-point code (sub-item 14e)\n"
+                       % (late, late))
 
 
 def main():
