@@ -377,6 +377,27 @@ static void builtins(void)
     p_d("nan", __builtin_nan(""));
 }
 
+/* frame homes are 16 bytes in a function with a long double vreg: here the only one,
+ * and the last one after integer vregs (a 10-byte fstpt into an 8-byte home at -8(%rbp)
+ * would overwrite the saved %rbp) */
+static long double l_only(void)
+{
+    static long double s = -1.25L;
+
+    return s;
+}
+
+static long double l_last(int n)
+{
+    return vl[(n * 3 + 1) & 3];
+}
+
+static void homes(void)
+{
+    p_ld("lonly", l_only());
+    p_ld("llast", l_last(vi[0]));
+}
+
 int main(void)
 {
     arithmetic();
@@ -385,5 +406,6 @@ int main(void)
     assignments();
     memory();
     builtins();
+    homes();
     return 0;
 }
