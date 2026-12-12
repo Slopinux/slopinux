@@ -3,9 +3,10 @@
 //! every source's SHA-256 (downloading `http://` ones) and unpacks and patches
 //! them into a fresh private build area, all before the build script starts; the
 //! script then runs in the isolated sandbox (D-112) with a fixed environment, and
-//! only what it installed into `$DESTDIR` becomes the signed package. Nothing
-//! outside SPAM's private build directory is written before the package is
-//! signed; the build area is removed afterwards, whatever happened.
+//! only what it installed into `$DESTDIR` becomes the signed package. Before the
+//! package is signed SPAM writes nothing but its state directory, the empty
+//! `build/` and `build-cache/` directories in it and the private build directory;
+//! the build area is removed afterwards, whatever happened.
 use crate::build_tree::{self, Refusal};
 use crate::database::hex;
 use crate::download::{self, Content, Job as Download};

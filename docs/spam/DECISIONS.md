@@ -1771,9 +1771,10 @@ PR description.
   64 options; downloads at most 4 at once, 320 MiB each. Keep.
 
 **Security.** Recipes, sources, patches and everything the script writes are hostile
-input. Nothing outside SPAM's private build directory is written before the package
-is signed (the cache and the output are written only after signing, each through a
-temporary file and a rename). The signing key is read by SPAM outside the sandbox and
+input. Before the package is signed, SPAM writes nothing but its state directory,
+the empty `build/` and `build-cache/` directories in it and the private build
+directory (the cache entry and the output are written only after signing, each
+through a temporary file and a rename). The signing key is read by SPAM outside the sandbox and
 is never visible inside it (QEMU checks that the script cannot read it, and both
 suites that no log or output contains it). The script's output is shown escaped.
 Every size is bounded (above, and D-096/D-129).
