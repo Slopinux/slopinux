@@ -34,6 +34,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "cc.h"
@@ -145,6 +146,18 @@ static int write_result(struct sema *sema, struct cc_buf *out, const char *outpu
 
 /* The -S output without -o: the input's base name with its suffix replaced by .s
  * (or .s appended), in the current directory; NULL if it would be the input itself. */
+/* Whether writing `output` would overwrite `input`: the same name, or another name of
+ * the same existing file (`-S /dir/x.s` run in /dir, `-o ./x.c x.c`). */
+static int same_file(const char *output, const char *input)
+{
+    struct stat so, si;
+
+    if (strcmp(output, input) == 0)
+        return 1;
+    return stat(output, &so) == 0 && stat(input, &si) == 0 && so.st_dev == si.st_dev &&
+           so.st_ino == si.st_ino;
+}
+
 static const char *asm_name(struct pp *pp, const char *input)
 {
     const char *base = strrchr(input, '/'), *dot;
@@ -299,7 +312,7 @@ static int run(struct pp *pp, int argc, char **argv)
         return usage("no input file", NULL);
     if (mode == MODE_ASM && output == NULL && (output = asm_name(pp, input)) == NULL)
         return 1;
-    if (output != NULL && strcmp(output, input) == 0)
+    if (output != NULL && same_file(output, input))
         return usage("the output file is the input file", output);
 
     if (pp_push_file(pp, input) < 0)
