@@ -295,6 +295,14 @@ static void gen_declarator(unsigned depth)
         emit(buf);
 }
 
+/* a static assertion with its ';' (C17 6.7.10) */
+static void gen_static_assert(unsigned depth)
+{
+    emit("_Static_assert(");
+    gen_expr(depth);
+    emit(", \"msg\");");
+}
+
 static void gen_declaration(unsigned depth, int file_scope)
 {
     switch (below(9)) {
@@ -313,9 +321,8 @@ static void gen_declaration(unsigned depth, int file_scope)
         emit("enum { C, D = 2, F = C + D, };\n");
         return;
     case 3:
-        emit("_Static_assert(");
-        gen_expr(depth + 3);
-        emit(", \"msg\");\n");
+        gen_static_assert(depth + 3);
+        emit("\n");
         return;
     case 4:
         if (file_scope) {
@@ -388,7 +395,14 @@ static void gen_stmt(unsigned depth)
         emit(" while (x);\n");
         break;
     case 4:
-        emit(below(2) ? "for (int i = 0; i < 3; i++) " : "for (;;) ");
+        if (below(3) == 0) {
+            /* a static assertion as the for statement's declaration (6.8.5p3) */
+            emit("for (");
+            gen_static_assert(depth + 3);
+            emit(below(2) ? " x; x--) " : ";) ");
+        } else {
+            emit(below(2) ? "for (int i = 0; i < 3; i++) " : "for (;;) ");
+        }
         gen_stmt(depth + 1);
         break;
     case 5:
