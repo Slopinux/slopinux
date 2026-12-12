@@ -1809,21 +1809,8 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
         } else {
             Request::Package(Spec::parse(argument)?)
         };
-        let planned =
-            Prepared::prepare(
-                &target,
-                &request,
-                &o.candidates,
-                key.as_ref(),
-                o.optional,
-                o.dry,
-                crate::repo_install::Downloads {
-                    progress: if o.json { None } else { crate::progress::stderr_terminal() },
-                    warnings: !o.json,
-                    hook,
-                },
-            )?;
-        return apply(o, &target, planned, hook, None);
+        let (value, human) = install(o, &target, &request, key.as_ref(), hook)?;
+        return output(o, value, &human);
     }
     if o.command == "import" {
         return import(o, &target, hook);
