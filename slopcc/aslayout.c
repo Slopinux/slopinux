@@ -104,10 +104,19 @@ uint64_t as_pos_addr(struct as *as, const struct as_pos *pos)
     return pos->fixed + sec->prefix[pos->nvar];
 }
 
-/* The label a jump targets if it is resolved in its own section, else NULL. */
+static int is_local(const struct as_sym *s)
+{
+    return s->bind == BIND_NONE || s->bind == BIND_LOCAL;
+}
+
+/* The label a jump targets if it is resolved in its own section, else NULL. As GNU as
+ * does: a jump through a local .set alias is local whatever the label's binding; a jump
+ * to a weak symbol, or through a weak alias, is relocated; a jump to a global label (or
+ * through a global alias) in its own section is resolved there. */
 static struct as_sym *local_target(struct as *as, uint32_t secidx, struct as_item *it,
                                    int64_t *addend)
 {
+    struct as_sym *w = it->target.add;
     struct as_value r;
 
     if (as_resolve_sym(as, it->target.add, &r, it->line) < 0)
@@ -117,7 +126,11 @@ static struct as_sym *local_target(struct as *as, uint32_t secidx, struct as_ite
         as_error_at(as, it->line, "jump to an absolute address is not supported");
         return NULL;
     }
-    if (r.add->kind != SK_LABEL || r.add->pos.sec != secidx || r.add->bind == BIND_WEAK)
+    if (r.add->kind != SK_LABEL || r.add->pos.sec != secidx)
+        return NULL;
+    if (w->kind == SK_EQU && is_local(w))
+        return r.add;
+    if (w->bind == BIND_WEAK || r.add->bind == BIND_WEAK)
         return NULL;
     return r.add;
 }
@@ -234,11 +247,6 @@ static int relax(struct as *as)
     return 0;
 }
 
-static int is_local(const struct as_sym *s)
-{
-    return s->bind == BIND_NONE || s->bind == BIND_LOCAL;
-}
-
 static void put_le(unsigned char *p, uint64_t v, int size)
 {
     int i;
@@ -270,12 +278,14 @@ static int add_reloc(struct as *as, struct as_sec *sec, uint64_t offset, uint32_
     return 0;
 }
 
-static uint32_t reloc_type(int kind, int size, int named)
+/* `plt`: a call or jump names a symbol without an addend, the only case in which GNU as
+ * gives R_X86_64_PLT32 (with an addend it gives R_X86_64_PC32). */
+static uint32_t reloc_type(int kind, int size, int plt)
 {
     switch (kind) {
     case FK_S32: return R_X86_64_32S;
     case FK_PC32: return R_X86_64_PC32;
-    case FK_BRANCH: return named ? R_X86_64_PLT32 : R_X86_64_PC32;
+    case FK_BRANCH: return plt ? R_X86_64_PLT32 : R_X86_64_PC32;
     default:
         return size == 8 ? R_X86_64_64 : size == 4 ? R_X86_64_32 : size == 2 ? R_X86_64_16
                                                                            : R_X86_64_8;
@@ -288,6 +298,8 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
     uint64_t p = as_pos_addr(as, &f->pos);
     int pcrel = f->kind == FK_PC32 || f->kind == FK_BRANCH;
     struct as_value a, b;
+    struct as_sym *w, *named = NULL;
+    int local = 0;
     int64_t v;
 
     if (f->val.add != NULL && as_resolve_sym(as, f->val.add, &a, f->line) < 0)
@@ -332,9 +344,19 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
         as_error_at(as, f->line, "symbol %s is declared .local but not defined", a.add->name);
         return -1;
     }
+    /* A symbol set by .set: a local one stands for the label it reaches, which is then
+     * treated as a local label; a global or weak one is named by the relocation itself
+     * (as GNU as does). */
+    w = f->val.add;
+    if (w->kind == SK_EQU && is_local(w) && a.add->kind == SK_LABEL)
+        local = 1;
+    else if (w->kind == SK_EQU)
+        named = w;
+    else
+        local = a.add->kind == SK_LABEL && is_local(a.add);
     if (pcrel) {
         v = (int64_t)((uint64_t)v - (uint64_t)f->pcadj);
-        if (a.add->kind == SK_LABEL && a.add->pos.sec == f->pos.sec && is_local(a.add)) {
+        if (local && a.add->pos.sec == f->pos.sec) {
             int64_t d = (int64_t)(as_pos_addr(as, &a.add->pos) + (uint64_t)v - p);
 
             if (!field_fits(d, f->size, f->kind, 1)) {
@@ -345,7 +367,7 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
             return 0;
         }
     }
-    if (a.add->kind == SK_LABEL && is_local(a.add)) {
+    if (local) {
         struct as_sec *ts = as_sec(as, a.add->pos.sec);
 
         if ((ts->flags & SHF_MERGE) && v != 0) {
@@ -370,7 +392,10 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
         return add_reloc(as, sec, p, reloc_type(f->kind, f->size, 0), ts->sym,
                          (int64_t)(as_pos_addr(as, &a.add->pos) + (uint64_t)v));
     }
-    return add_reloc(as, sec, p, reloc_type(f->kind, f->size, 1), a.add, v);
+    if (named != NULL)
+        return add_reloc(as, sec, p, reloc_type(f->kind, f->size, f->val.c == 0), named,
+                         (int64_t)((uint64_t)v - (uint64_t)a.c));
+    return add_reloc(as, sec, p, reloc_type(f->kind, f->size, f->val.c == 0), a.add, v);
 }
 
 /* Final contents of one section: fixed bytes with the items in between. */
@@ -422,6 +447,8 @@ static int build(struct as *as, uint32_t s, struct as_sec *sec, unsigned char **
                 int64_t d = (int64_t)(as_pos_addr(as, &t->pos) + (uint64_t)addend -
                                       (it->addr + it->size));
 
+                if (d < INT32_MIN || d > INT32_MAX)
+                    as_error_at(as, it->line, "jump displacement out of range");
                 put_le(q + len, (uint64_t)d, 4);
             }
         }
