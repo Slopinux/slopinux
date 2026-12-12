@@ -160,6 +160,7 @@ static int new_section(struct as *as, const char *name, size_t len, uint32_t typ
 
     if (as->secs.count >= AS_MAX_SECTIONS) {
         as_error(as, "too many sections (more than %u)", AS_MAX_SECTIONS);
+        as->stop = 1;
         return -1;
     }
     sec = as_zalloc(as, sizeof *sec);
@@ -265,16 +266,16 @@ int as_emit(struct as *as, const void *bytes, size_t len, int is_data)
     if (sec->type == ELF_SHT_NOBITS) {
         size_t i;
 
+        if (!is_data && len > 0) {
+            as_error(as, "instruction in section %s, which has no contents", sec->name);
+            return -1;
+        }
         for (i = 0; i < len; i++) {
             if (((const unsigned char *)bytes)[i] != 0) {
                 as_error(as, "non-zero data in section %s, which has no contents",
                          sec->name);
                 return -1;
             }
-        }
-        if (!is_data && len > 0) {
-            as_error(as, "instruction in section %s, which has no contents", sec->name);
-            return -1;
         }
     } else if (as_bytes_append(as, &sec->data, bytes, len) < 0) {
         return -1;

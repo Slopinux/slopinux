@@ -348,7 +348,11 @@ static int reg_operand(struct as *as, const char **pp, struct reg *r)
         if (*p == '(') {
             p = as_skip_space(p + 1);
             if (*p < '0' || *p > '7' || *as_skip_space(p + 1) != ')') {
-                as_error(as, "invalid register %%st(...)");
+                const char *q = p;
+
+                while (*q && *q != ')' && *q != ',' && q - p < 16)
+                    q++;
+                as_error(as, "invalid register %%st(%.*s)", (int)(q - p), p);
                 return -1;
             }
             r->num = (unsigned char)(*p - '0');
