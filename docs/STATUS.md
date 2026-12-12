@@ -525,7 +525,11 @@ lines; 1,035 s) PASS after the generator fix; `slopcc-codegen-sources` PASS (300
 §10, 186 of them for calls of variadic functions; 0 failed; 44 s); `slopcc-test` 330,
 `slopcc-parse-test` 398 and `slopcc-sema-test` 618 checks PASS (shared files changed);
 `analyze.sh` over `slopcc` and `tests/slopcc` PASS (48 C files); `decisions-check` PASS.
-Times were measured while other agents' containers shared the CPUs.
+Times were measured while other agents' containers shared the CPUs. After merging the 14c branch at
+`dbf424a8` (its later review round; no conflict, `f4d86e8a`): `slopcc-sema-test` 650,
+`slopcc-codegen-test` 228, `slopcc-run-test` 202, `slopcc-parse-test` 398 and
+`slopcc-test` 330 checks, `slopcc-codegen-sources` (the same 83/217/0) and
+`slopcc-codegen-fuzz` (10,000 programs, 165 s) PASS.
 Rosetta 2 does not fault on a misaligned `movaps`, so the alignment check reads `%rsp`
 directly. Eight mutants in isolated copies (never committed) are each caught (README §6).
 Not run locally: `make check`, `make run-tests`, `repro-check`, full `make analyze`; CI
