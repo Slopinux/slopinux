@@ -903,3 +903,34 @@ GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
 .shstrtab STRTAB - addr 0x0 offset 0x1062 size 0x26 align 1
 symbol GLOBAL NOTYPE _start .text 0x401000 size 0
 symbol GLOBAL OBJECT x .bss 0x402000 size 0
+
+### common-after-odd-bss
+# The common block starts after 1 byte of .bss: an 8-aligned common symbol is placed at
+# the next multiple of 8, not right after the byte.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+	.bss
+one:	.zero 1
+	.comm c, 8, 8
+--- slopld -o out a.o
+--- symbols
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x120 memsz 0x120 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x9 memsz 0x9 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x0 memsz 0x10 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x9 align 1
+.bss NOBITS AW addr 0x402000 offset 0x2000 size 0x10 align 8
+.symtab SYMTAB - addr 0x0 offset 0x1010 size 0x60 align 8 link 4 info 2 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x1070 size 0xe align 1
+.shstrtab STRTAB - addr 0x0 offset 0x107e size 0x26 align 1
+symbol LOCAL NOTYPE one .bss 0x402000 size 0
+symbol GLOBAL NOTYPE _start .text 0x401000 size 0
+symbol GLOBAL OBJECT c .bss 0x402008 size 8

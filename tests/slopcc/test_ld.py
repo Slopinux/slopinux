@@ -491,6 +491,10 @@ def malformed_objects(d):
          "x.o: the section name table does not end in a NUL byte")
     case("secname", good().shdr(".text", "name", 10000),
          "x.o: section 1: name outside the section name table")
+    b = good()
+    size = struct_unpack_q(b.data, b.shoff + 64 * b.index[".shstrtab"] + 32)
+    case("secname-at-end", b.shdr(".text", "name", size),
+         "x.o: section 1: name outside the section name table")
     # Symbol table (read_symbols)
     b = good()
     b.shdr(".strtab", "type", 2)
@@ -513,6 +517,10 @@ def malformed_objects(d):
          "x.o: the symbol string table does not end in a NUL byte")
     case("null-symbol", good().sym(0, "value", 1), "x.o: symbol 0 is not the null symbol")
     case("symname", good().sym(1, "name", 1000), "x.o: symbol 1: name outside the string table")
+    b = good()
+    size = struct_unpack_q(b.data, b.shoff + 64 * b.index[".strtab"] + 32)
+    case("symname-at-end", b.sym(1, "name", size),
+         "x.o: symbol 1: name outside the string table")
     case("st-other", good().sym(1, "other", 4), "x.o: symbol _start: unknown st_other bits 0x4")
     case("shndx-big", good().sym(1, "shndx", 99), "x.o: symbol _start: invalid section index 99")
     case("shndx-reserved", good().sym(1, "shndx", 0xFF00),
@@ -525,6 +533,10 @@ def malformed_objects(d):
     case("control-bytes", ew.exit_object(name="r\n\x1b[1m\x7f\\x").build().sym(1, "info", 0x02),
          "x.o: symbol r\\x0a\\x1b[1m\\x7f\\x: a local symbol in the global part of the "
          "symbol table")
+    # The last control byte is escaped, the first printable one (space) is not.
+    case("control-bytes-boundary",
+         ew.exit_object(name="a\x1fb c").build().sym(1, "info", 0x02),
+         "x.o: symbol a\\x1fb c: a local symbol in the global part of the symbol table")
     o = ew.exit_object()
     o.sym("loc", 0, 0, ew.STB_LOCAL, ew.STT_NOTYPE, shndx=1)
     o.symbols = [o.symbols[0], o.symbols[2], o.symbols[1]]
@@ -845,6 +857,12 @@ def run_archives():
     b[8 + 60 + 4:8 + 60 + 8] = (hdr0 + 2).to_bytes(4, "big")
     case("index-offset", bytes(b), at(8, "symbol index entry f names offset %d, which is no "
                                          "member" % (hdr0 + 2)))
+    # An offset inside the first of two members names no member either.
+    two = ew.archive([("f.o", member), ("g.o", member)], idx)
+    b = bytearray(two)
+    b[8 + 60 + 4:8 + 60 + 8] = (hdr0 + 2).to_bytes(4, "big")
+    case("index-offset-inside", bytes(b), at(8, "symbol index entry f names offset %d, "
+                                                "which is no member" % (hdr0 + 2)))
     case("member-not-elf", ew.archive([("f.o", b"text\n")], idx), "lib.a(f.o): not an ELF file")
     case("member-bad", ew.archive([("f.o", f_object().build().ehdr("machine", 3).bytes())],
                                   idx), "lib.a(f.o): machine 3 is not x86-64")
@@ -938,6 +956,34 @@ def run_options():
     print("slopld-test: %d command-line cases" % n)
 
 
+def run_write_limit(d):
+    """A write that fails part-way (here the file-size limit, as a full disk would):
+    a diagnostic, status 1, and the partly written output removed. SIGXFSZ is ignored,
+    as a shell's ulimit -f with the signal ignored leaves it, so write() returns EFBIG."""
+    import resource
+    import signal
+
+    def limit():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (2048, 2048))
+
+    n = 0
+    for tool in (SLOPLD, SLOPLD_UBSAN):
+        global checks
+        checks += 1
+        name = "files write limit (%s)" % os.path.basename(tool)
+        p = subprocess.run([tool, "-o", "out", "a.o"], cwd=d, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=120, preexec_fn=limit)
+        got = (p.returncode, (p.stdout + p.stderr).decode("utf-8", "replace"))
+        if got != (1, err("cannot write out: File too large")):
+            fail(name, "expected status 1 and the EFBIG diagnostic, got status %d:\n%s" % got)
+        elif os.path.lexists(os.path.join(d, "out")):
+            fail(name, "the partly written output was left")
+        else:
+            n += 1
+    return int(n == 2)
+
+
 def run_files():
     """Input and output files: unreadable inputs, outputs that cannot be written, an
     existing output replaced (not followed when it is a symbolic link)."""
@@ -967,6 +1013,7 @@ def run_files():
     if os.geteuid() != 0:
         n += expect("files unreadable", ["-o", "out", "secret.o"], d, 1,
                     err("cannot read secret.o: Permission denied"))
+    n += run_write_limit(d)
     n += expect("files output dir missing", ["-o", "no/out", "a.o"], d, 1,
                 err("cannot write no/out: No such file or directory"))
     n += expect("files output is a directory", ["-o", "dir", "a.o"], d, 1,

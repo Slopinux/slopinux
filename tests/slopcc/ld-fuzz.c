@@ -5,7 +5,9 @@
  *
  *   slopld-fuzz COUNT -wWORKDIR SEED...
  *
- * SEEDs are real objects and archives of the build. COUNT inputs are run, in turn:
+ * SEEDs are real objects and archives of the build. First an interface check: ar_parse
+ * must not read the byte after the size it is given (check_parse_bounds). Then COUNT
+ * inputs are run, in turn:
  *
  *  - generated links (format-aware): one to five relocatable objects written here from
  *    the gABI layouts, with .text, .rodata (also mergeable and string sections), .data,
@@ -988,6 +990,38 @@ static int do_link(unsigned long long input, int nwrap, int save)
 
 /* -------------------------------------------------------------- archive checks */
 
+/*
+ * ar_parse reads nothing past the size it is given. A slopld input always has a byte
+ * after its end that is not part of it (tool_read_file reads one byte more), so this is
+ * checked here, with that byte placed deliberately: an archive whose odd-sized member
+ * lacks its padding byte, followed in memory by the new-line the padding would be.
+ */
+static void check_parse_bounds(void)
+{
+    unsigned char a[8 + AR_HDR_SIZE + 2];
+    char hdr[AR_HDR_SIZE + 1];
+    struct tool t;
+    struct archive ar;
+    int ok;
+
+    memcpy(a, "!<arch>\n", 8);
+    (void)snprintf(hdr, sizeof hdr, "%-16s%-12s%-6s%-6s%-8s%-10u`\n", "a.o/", "0", "0", "0",
+                   "644", 1u);
+    memcpy(a + 8, hdr, AR_HDR_SIZE);
+    a[8 + AR_HDR_SIZE] = 'x';
+    a[8 + AR_HDR_SIZE + 1] = '\n';
+    tool_init(&t, "slopld", NULL, FUZZ_MEMORY);
+    ok = ar_parse(&t, &ar, "x.a", a, 8 + AR_HDR_SIZE + 2);
+    tool_release(&t);
+    if (!ok)
+        failf("ar_parse refuses a well-formed archive (bounds check)", 0);
+    tool_init(&t, "slopld", NULL, FUZZ_MEMORY);
+    ok = ar_parse(&t, &ar, "x.a", a, 8 + AR_HDR_SIZE + 1);
+    tool_release(&t);
+    if (ok)
+        failf("ar_parse read the byte after the archive's end", 0);
+}
+
 /* ar_build on objs[0..n): if accepted, ar_parse must read it back with the same
    members and the defined global symbols as index, and a second build must agree. */
 static void check_archive(unsigned long long input, const struct gobj *list, unsigned n,
@@ -1360,6 +1394,7 @@ int main(int argc, char **argv)
         (void)fprintf(stderr, "%s: need -wWORKDIR and at least one seed\n", NAME);
         return 2;
     }
+    check_parse_bounds();
     (void)snprintf(diag_path, sizeof diag_path, "%s/diag.txt", work);
     (void)snprintf(dir, sizeof dir, "%s/accepted", work);
     if (mkdir(dir, 0755) != 0) {

@@ -521,3 +521,37 @@ symbol GLOBAL NOTYPE _start .text 0x401000 size 0
 symbol GLOBAL NOTYPE r .rodata 0x4000e8 size 0
 symbol GLOBAL NOTYPE d .data 0x402000 size 0
 symbol GLOBAL NOTYPE b .bss 0x402000 size 0
+
+### data-align-2
+# A 2-aligned .data section after 1 byte of .data from another object starts at the
+# next even address.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+	.data
+	.byte 1
+=== b.s
+	.data
+	.balign 2
+	.globl two
+two:	.byte 2
+--- slopld -o out a.o b.o
+--- symbols
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x120 memsz 0x120 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x9 memsz 0x9 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x3 memsz 0x3 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x9 align 1
+.data PROGBITS AW addr 0x402000 offset 0x2000 size 0x3 align 2
+.symtab SYMTAB - addr 0x0 offset 0x2008 size 0x48 align 8 link 4 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2050 size 0xc align 1
+.shstrtab STRTAB - addr 0x0 offset 0x205c size 0x27 align 1
+symbol GLOBAL NOTYPE _start .text 0x401000 size 0
+symbol GLOBAL NOTYPE two .data 0x402002 size 0
