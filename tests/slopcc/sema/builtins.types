@@ -23,14 +23,14 @@ var 7 off: unsigned long [external, static, definition]
       builtin __builtin_offsetof (struct st@3, in.s): unsigned long = 8
 var 8 hv: double [external, static, definition]
   init @0: double
-    builtin __builtin_huge_val: double constant
+    builtin __builtin_huge_val: double constant = inf
 var 9 nf: float [external, static, definition]
   init @0: float
-    builtin __builtin_nanf: float constant
+    builtin __builtin_nanf: float constant = nan
       string "": array[1] of char lvalue
 var 10 il: long double [external, static, definition]
   init @0: long double
-    builtin __builtin_infl: long double constant
+    builtin __builtin_infl: long double constant = inf
 definition 12 vsum: function(n: int, ...) returning int [external]
   param 12 n: int
   block 13

@@ -382,6 +382,9 @@ struct node {
     unsigned char cst;        /* enum const_kind */
     unsigned char cerr;       /* why a constant could not be evaluated (sema.h CE_*) */
     unsigned char analysed;
+    unsigned char known;      /* CK_ARITH: its value was computed (14e, sconst.c): the
+                                 floating value's bits (sfval.c fv_encode) or the integer
+                                 value in ival/ihi */
     /* code generation (14d, ir.h) */
     void *cg;                 /* N_LABEL: its block in the function being lowered */
     unsigned cg_gen;          /* the function lowering cg was set in */

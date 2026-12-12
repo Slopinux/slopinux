@@ -84,7 +84,7 @@ definition 13 calls: function(c: char, s: short, f: float, b: _Bool, v: enum e@3
           name b@13: _Bool lvalue
         convert default-arg: unsigned int
           name v@13: enum e@3 lvalue
-        float 1.0L: long double constant
+        float 1.0L: long double constant = 0x1p+0
         convert decay: pointer to char
           string "x": array[2] of char lvalue
     expr 16

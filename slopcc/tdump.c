@@ -194,6 +194,17 @@ static void value_suffix(struct tdumper *w, const struct node *n)
         }
     } else if (n->cst != CK_NONE) {
         puts_(w, " constant");
+        if (n->known && (n->cerr == CE_NONE || n->cerr == CE_COMMA)) {
+            char text[64];
+
+            if (is_floating(n->ety))
+                fv_text(fv_decode(n->ety->kind, n->ival, n->ihi), text, sizeof text);
+            else if (ci_to_text(node_value(n), is_signed_kind(int_kind(n->ety)), text,
+                                sizeof text) != 0)
+                text[0] = '\0';
+            puts_(w, " = ");
+            puts_(w, text);
+        }
         if (n->cerr == CE_COMMA)
             puts_(w, " (comma: not a constant expression where evaluated)");
         else if (n->cerr == CE_UNDECIDED)

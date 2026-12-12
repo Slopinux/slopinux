@@ -336,7 +336,7 @@ FILE:3: error: division by zero in a constant expression
 FILE:4: error: shift count negative or not less than the width of the type in a constant expression
 FILE:5: error: left shift of a negative value in a constant expression
 FILE:6: error: integer overflow in a constant expression
-FILE:7: error: floating constant out of the range of the integer type in a constant expression
+FILE:7: error: floating value out of the range of the integer type in a constant expression
 FILE:8: error: integer overflow in a constant expression
 FILE:9: error: integer overflow in a constant expression
 FILE:10: error: enumerator value for 'E9' is not an integer constant expression
@@ -851,19 +851,59 @@ FILE:3: error: division by zero in a constant expression
 FILE:5: error: initializer element is not a constant expression (C17 6.7.9p4)
 FILE:6: error: division by zero in a constant expression
 ### const-error-floating-condition
-static int a = 0.0 && 1 / 0;
-static int b = 1.0 || 1 / 0;
-static double c = 1.0 ? 1.0 : 1 / 0;
-static double d = 0.0 ? 1 / 0 : 1.0;
+static int a = 1.0 && 1 / 0;
+static int b = 0.0 || 1 / 0;
+static double c = 0.0 ? 1.0 : 1 / 0;
+static double d = 1.0 ? 1 / 0 : 1.0;
 static double e = 1.0 ? (2147483647 + 1) : (1 << 32);
-static double f = 1.0 ? 2.0 : (0, 3.0);
+static double f = (0.0 / 0.0) ? 1 / 0 : 1.0;
+static int g = -0.0 || 1 / 0;
+static int h = 0x1p-1074 && 1 / 0;
+static int i = (1e-320 * 1e-10) || 1 / 0;
 >>>
-FILE:1: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
-FILE:2: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
-FILE:3: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
-FILE:4: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
+FILE:1: error: division by zero in a constant expression
+FILE:2: error: division by zero in a constant expression
+FILE:3: error: division by zero in a constant expression
+FILE:4: error: division by zero in a constant expression
 FILE:5: error: integer overflow in a constant expression
-FILE:6: error: not supported yet: a constant expression whose invalid operand is evaluated or not depending on a floating value
+FILE:6: error: division by zero in a constant expression
+FILE:7: error: division by zero in a constant expression
+FILE:8: error: division by zero in a constant expression
+FILE:9: error: division by zero in a constant expression
+### floating-value-out-of-range
+static int a = 1e300 + 0;
+static int b = (double)1e300;
+static int c = 1 ? 1e300 : 0;
+static unsigned d = -1.5 + 0;
+static int e = (int)(0.0 / 0.0);
+static int f = 2147483648.0 * 1;
+static int g = -2147483649.0 * 1;
+static char h = (char)(300.0 + 0);
+static long i = __builtin_huge_val();
+static long j = -__builtin_nanf("");
+static unsigned long k = 0x1p64 * 1.0L;
+static struct { int b : 3; } l = { 4.0 * 1 };
+static struct { unsigned b : 2; } m = { 2.0 + 2 };
+static int n = 0x1p31f;
+enum { O = 1 ? 1 : (int)(1e300 * 10) };
+static int p = 1e300 < 0 ? 1 : (int)(1e300 * 10);
+>>>
+FILE:1: error: floating value out of the range of the integer type in a constant expression
+FILE:2: error: floating value out of the range of the integer type in a constant expression
+FILE:3: error: floating value out of the range of the integer type in a constant expression
+FILE:4: error: floating value out of the range of the integer type in a constant expression
+FILE:5: error: floating value out of the range of the integer type in a constant expression
+FILE:6: error: floating value out of the range of the integer type in a constant expression
+FILE:7: error: floating value out of the range of the integer type in a constant expression
+FILE:8: error: floating value out of the range of the integer type in a constant expression
+FILE:9: error: floating value out of the range of the integer type in a constant expression
+FILE:10: error: floating value out of the range of the integer type in a constant expression
+FILE:11: error: floating value out of the range of the integer type in a constant expression
+FILE:12: error: floating value out of the range of the integer type in a constant expression
+FILE:13: error: floating value out of the range of the integer type in a constant expression
+FILE:14: error: floating value out of the range of the integer type in a constant expression
+FILE:15: error: enumerator value for 'O' is not an integer constant expression
+FILE:16: error: floating value out of the range of the integer type in a constant expression
 ### comma-in-evaluated-arithmetic-constant
 static double a = (0, 3.0);
 static double b = 1.0 + (0, 3.0);
@@ -946,24 +986,24 @@ void f(void) { static int i = 1e10; (void)i; }
 static __int128 x3 = 0x1.fffffffffffffp126;
 static unsigned __int128 x4 = 0x1.fffffffffffffp127;
 >>>
-FILE:2: error: floating constant out of the range of the integer type in a constant expression
-FILE:3: error: floating constant out of the range of the integer type in a constant expression
-FILE:4: error: floating constant out of the range of the integer type in a constant expression
-FILE:5: error: floating constant out of the range of the integer type in a constant expression
-FILE:6: error: floating constant out of the range of the integer type in a constant expression
-FILE:7: error: floating constant out of the range of the integer type in a constant expression
-FILE:8: error: floating constant out of the range of the integer type in a constant expression
-FILE:9: error: floating constant out of the range of the integer type in a constant expression
-FILE:10: error: floating constant out of the range of the integer type in a constant expression
-FILE:11: error: floating constant out of the range of the integer type in a constant expression
-FILE:12: error: floating constant out of the range of the integer type in a constant expression
-FILE:13: error: floating constant out of the range of the integer type in a constant expression
-FILE:14: error: floating constant out of the range of the integer type in a constant expression
-FILE:15: error: floating constant out of the range of the integer type in a constant expression
-FILE:16: error: floating constant out of the range of the integer type in a constant expression
-FILE:17: error: floating constant out of the range of the integer type in a constant expression
-FILE:18: error: floating constant out of the range of the integer type in a constant expression
-FILE:19: error: floating constant out of the range of the integer type in a constant expression
+FILE:2: error: floating value out of the range of the integer type in a constant expression
+FILE:3: error: floating value out of the range of the integer type in a constant expression
+FILE:4: error: floating value out of the range of the integer type in a constant expression
+FILE:5: error: floating value out of the range of the integer type in a constant expression
+FILE:6: error: floating value out of the range of the integer type in a constant expression
+FILE:7: error: floating value out of the range of the integer type in a constant expression
+FILE:8: error: floating value out of the range of the integer type in a constant expression
+FILE:9: error: floating value out of the range of the integer type in a constant expression
+FILE:10: error: floating value out of the range of the integer type in a constant expression
+FILE:11: error: floating value out of the range of the integer type in a constant expression
+FILE:12: error: floating value out of the range of the integer type in a constant expression
+FILE:13: error: floating value out of the range of the integer type in a constant expression
+FILE:14: error: floating value out of the range of the integer type in a constant expression
+FILE:15: error: floating value out of the range of the integer type in a constant expression
+FILE:16: error: floating value out of the range of the integer type in a constant expression
+FILE:17: error: floating value out of the range of the integer type in a constant expression
+FILE:18: error: floating value out of the range of the integer type in a constant expression
+FILE:19: error: floating value out of the range of the integer type in a constant expression
 ### float-constant-signed-out-of-range
 static int i1 = -2147483649.0;
 static long l1 = -0x1.0000000000001p63;
@@ -977,15 +1017,15 @@ static __int128 x1 = -0x1.0000000000001p127;
 static __int128 x2 = -0x1p127;
 static int i5 = -2147483648.9;
 >>>
-FILE:1: error: floating constant out of the range of the integer type in a constant expression
-FILE:2: error: floating constant out of the range of the integer type in a constant expression
-FILE:3: error: floating constant out of the range of the integer type in a constant expression
-FILE:4: error: floating constant out of the range of the integer type in a constant expression
-FILE:5: error: floating constant out of the range of the integer type in a constant expression
-FILE:6: error: floating constant out of the range of the integer type in a constant expression
-FILE:7: error: floating constant out of the range of the integer type in a constant expression
-FILE:8: error: floating constant out of the range of the integer type in a constant expression
-FILE:9: error: floating constant out of the range of the integer type in a constant expression
+FILE:1: error: floating value out of the range of the integer type in a constant expression
+FILE:2: error: floating value out of the range of the integer type in a constant expression
+FILE:3: error: floating value out of the range of the integer type in a constant expression
+FILE:4: error: floating value out of the range of the integer type in a constant expression
+FILE:5: error: floating value out of the range of the integer type in a constant expression
+FILE:6: error: floating value out of the range of the integer type in a constant expression
+FILE:7: error: floating value out of the range of the integer type in a constant expression
+FILE:8: error: floating value out of the range of the integer type in a constant expression
+FILE:9: error: floating value out of the range of the integer type in a constant expression
 ### for-declaration-declares-tags-in-expressions
 void f(void)
 {
@@ -1044,21 +1084,21 @@ static struct { unsigned b : 3; } s12 = { 0x1p3 };
 static struct { int b : 3; } s13 = { 7.0L };
 void f(void) { static struct { int b : 3; } s = { 7.0 }; (void)s; }
 >>>
-FILE:2: error: floating constant out of the range of the integer type in a constant expression
-FILE:3: error: floating constant out of the range of the integer type in a constant expression
-FILE:4: error: floating constant out of the range of the integer type in a constant expression
-FILE:5: error: floating constant out of the range of the integer type in a constant expression
-FILE:6: error: floating constant out of the range of the integer type in a constant expression
-FILE:7: error: floating constant out of the range of the integer type in a constant expression
-FILE:8: error: floating constant out of the range of the integer type in a constant expression
-FILE:9: error: floating constant out of the range of the integer type in a constant expression
-FILE:10: error: floating constant out of the range of the integer type in a constant expression
-FILE:11: error: floating constant out of the range of the integer type in a constant expression
-FILE:12: error: floating constant out of the range of the integer type in a constant expression
-FILE:13: error: floating constant out of the range of the integer type in a constant expression
-FILE:14: error: floating constant out of the range of the integer type in a constant expression
-FILE:15: error: floating constant out of the range of the integer type in a constant expression
-FILE:16: error: floating constant out of the range of the integer type in a constant expression
+FILE:2: error: floating value out of the range of the integer type in a constant expression
+FILE:3: error: floating value out of the range of the integer type in a constant expression
+FILE:4: error: floating value out of the range of the integer type in a constant expression
+FILE:5: error: floating value out of the range of the integer type in a constant expression
+FILE:6: error: floating value out of the range of the integer type in a constant expression
+FILE:7: error: floating value out of the range of the integer type in a constant expression
+FILE:8: error: floating value out of the range of the integer type in a constant expression
+FILE:9: error: floating value out of the range of the integer type in a constant expression
+FILE:10: error: floating value out of the range of the integer type in a constant expression
+FILE:11: error: floating value out of the range of the integer type in a constant expression
+FILE:12: error: floating value out of the range of the integer type in a constant expression
+FILE:13: error: floating value out of the range of the integer type in a constant expression
+FILE:14: error: floating value out of the range of the integer type in a constant expression
+FILE:15: error: floating value out of the range of the integer type in a constant expression
+FILE:16: error: floating value out of the range of the integer type in a constant expression
 ### float-constant-under-unary-chains-out-of-range
 static int i1 = - -2147483648.0;
 static unsigned u1 = +-1.0;
@@ -1066,11 +1106,11 @@ static unsigned u2 = - - -1.0;
 static int i2 = -+-2147483648.0;
 static unsigned u3 = -+ +1.0;
 >>>
-FILE:1: error: floating constant out of the range of the integer type in a constant expression
-FILE:2: error: floating constant out of the range of the integer type in a constant expression
-FILE:3: error: floating constant out of the range of the integer type in a constant expression
-FILE:4: error: floating constant out of the range of the integer type in a constant expression
-FILE:5: error: floating constant out of the range of the integer type in a constant expression
+FILE:1: error: floating value out of the range of the integer type in a constant expression
+FILE:2: error: floating value out of the range of the integer type in a constant expression
+FILE:3: error: floating value out of the range of the integer type in a constant expression
+FILE:4: error: floating value out of the range of the integer type in a constant expression
+FILE:5: error: floating value out of the range of the integer type in a constant expression
 ### conditional-of-address-constants-in-static-initializer
 int a[2], x, y;
 static int *p1 = 1 ? a : 0;

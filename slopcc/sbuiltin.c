@@ -244,11 +244,17 @@ struct node *builtin_call(struct sema *s, struct node *n)
     case B_HUGE_VAL: case B_HUGE_VALF: case B_HUGE_VALL: case B_INF: case B_INFF:
     case B_INFL:
         n->cst = CK_ARITH;
+        fold_float_builtin(s, n, 0);
         return n;
     case B_NAN: case B_NANF: case B_NANL:
         if (a->kind == N_STRING && a->str->prefix == SP_NONE) {
             n->a = expr(s, a);
             n->cst = CK_ARITH;
+            if (a->str->count == 0)
+                fold_float_builtin(s, n, 1);
+            else
+                sunsupported(s, n->file, n->line, "a NaN with a payload (__builtin_nan with "
+                             "a nonempty string; no Slopinux source uses one)");
             return n;
         }
         n->a = assign_conv(s, expr(s, a),
