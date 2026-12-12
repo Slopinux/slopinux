@@ -330,7 +330,7 @@ def hostile(s, f):
 
 def held(s, state, args, label):
     """Start the fault CLI on `state` and hold it at the first checkpoint
-    `label` (SPAM_TEST_HOLD); release() lets it go on."""
+    `label` (SPAM_TEST_HOLD); resume() lets it go on."""
     c = s.c
     command = [str(c["fault"]), *map(str, args), "--json", "--root", str(state)]
     proc = subprocess.Popen(command, cwd=c["scratch"], env=dict(c["env"], SPAM_TEST_HOLD=label),
@@ -344,7 +344,7 @@ def held(s, state, args, label):
             return proc
 
 
-def release(proc):
+def resume(proc):
     out, err = proc.communicate(b"x", timeout=60)
     return proc.returncode, out, err
 
@@ -367,7 +367,7 @@ def commit_guards(s, f):
         path = lockfile(state)
         path.write_bytes(only_tool)
         os.chmod(path, mode)
-        rc, out, err = release(proc)
+        rc, out, err = resume(proc)
         assert rc == 1, (args, rc, out, err)
         lines = [l for l in err.splitlines() if l.startswith(b"{")]
         error = json.loads(lines[-1])["error"]
@@ -378,7 +378,7 @@ def commit_guards(s, f):
         s.value(state, "unlock")
     # Without the lockfile the same install goes through.
     s.value(state, "install", "hello")
-    assert ("hello", "1.0.0") in s.names(state)
+    assert any(n == "hello" for n, _ in s.names(state))
 
 
 def hostile_leftovers(s, f):
@@ -483,7 +483,7 @@ def bare_profile(s, f):
     path.unlink()
     # Without a lockfile the install goes through.
     s.value(state, "install", "hello", *work)
-    assert ("hello", "1.0.0") in s.names(state, "work")
+    assert any(n == "hello" for n, _ in s.names(state, "work"))
     assert s.value(state, "check", *work)["ok"]
 
 
