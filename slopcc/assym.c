@@ -133,7 +133,7 @@ static int name_prefix(const char *name, size_t len, const char *base)
 }
 
 /* The attributes GNU as gives a section that is named without them. Only the names
- * the survey met (README §10); 0 if the name has no default. */
+ * the survey met (README §11); 0 if the name has no default. */
 static int default_attrs(const char *name, size_t len, uint32_t *type, uint64_t *flags)
 {
     *type = SHT_PROGBITS;

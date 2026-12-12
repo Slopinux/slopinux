@@ -15,7 +15,7 @@
  *
  * String tables: each distinct name once, in order of first use. GNU as also lets a
  * name that ends another name point into it; the differential test ignores string
- * table layout (README §10 "Comparison").
+ * table layout (README §11 "Comparison").
  *
  * .note.gnu.property: GNU as on the build hosts (Arch Linux binutils) writes the x86
  * ISA level and the features used; slopas writes the same: ISA_1_USED is the

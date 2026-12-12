@@ -1,5 +1,5 @@
 /*
- * slopas: directives. The supported set is the survey's (docs/slopcc/README.md §10):
+ * slopas: directives. The supported set is the survey's (docs/slopcc/README.md §11):
  * sections (.text .data .bss .section), symbols (.globl .global .weak .local .hidden
  * .protected .internal .type .size .comm .set .equ), data (.byte .value .short .word
  * .long .int .quad .zero .skip .space .fill .string .asciz .ascii .base64 .uleb128

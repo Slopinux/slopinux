@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Differential test of slopas against GNU as (make slopas-diff; docs/slopcc/README.md §10).
+"""Differential test of slopas against GNU as (make slopas-diff; docs/slopcc/README.md §11).
 
 Inputs, all taken from the real build rather than a hand-kept list:
 

@@ -1,4 +1,4 @@
-# slopas instruction encodings (make slopas-test; docs/slopcc/README.md §10).
+# slopas instruction encodings (make slopas-test; docs/slopcc/README.md §11).
 #
 # Each line: the instruction | the bytes slopas must write, in hex. The bytes were
 # worked out by hand from the Intel SDM Vol. 2 (opcode tables, 2.1 instruction format,

@@ -2794,12 +2794,12 @@ slopas-test: $(SLOPAS_AUDITS)
 
 # slopas: objects of slopas and GNU as compared for the assembly of every
 # C source of every audited binary ($(CC) -S with its real options), sloplibc's .S files
-# and the code generator's run-test programs (docs/slopcc/README.md §10).
+# and the code generator's run-test programs (docs/slopcc/README.md §11).
 slopas-diff: $(SLOPAS_AUDITS) $(BUILD)/.audit-slopcc
 	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/slopas_diff.py
 
 # slopas: grammar-directed programs from the instruction table compared with GNU as, then
-# generated, mutated and garbage inputs through the UBSan build (docs/slopcc/README.md §10).
+# generated, mutated and garbage inputs through the UBSan build (docs/slopcc/README.md §11).
 slopas-fuzz: $(SLOPAS_AUDITS)
 	@timeout 1200 env BUILD="$(BUILD)" $(PYTHON) tests/slopcc/slopas_fuzz_gas.py \
 	    $(SLOPAS_FUZZ_GAS_CASES)

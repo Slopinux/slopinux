@@ -1,5 +1,5 @@
 /*
- * slopas: the Slopinux assembler (Stage 8 #14g, D-142, docs/slopcc/README.md §10).
+ * slopas: the Slopinux assembler (Stage 8 #14g, D-142, docs/slopcc/README.md §11).
  *
  *   slopas [--64] -o out.o file.s
  *

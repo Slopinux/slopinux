@@ -6,7 +6,7 @@
  * first whose operands match is used, so the order states which encoding GNU as
  * chooses when several fit (the short sign-extended immediate before the accumulator
  * form before the general one; the register-to-r/m form of the integer moves and ALU
- * operations; the load form of the SSE moves). docs/slopcc/README.md §10 lists the
+ * operations; the load form of the SSE moves). docs/slopcc/README.md §11 lists the
  * table's scope (the survey of GCC's output) and how tests reach every row.
  *
  * Columns:

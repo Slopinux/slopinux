@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Grammar-directed programs for slopas, compared with GNU as (make slopas-fuzz;
-docs/slopcc/README.md §10).
+docs/slopcc/README.md §11).
 
   slopas_fuzz_gas.py COUNT
 

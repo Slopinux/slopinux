@@ -16,7 +16,7 @@
  *     jump and target; if the stretch is positive, an alignment lies between and that
  *     address is below the jump's displacement field, the jump is left alone in
  *     this pass. A displacement outside -128..127 makes the jump near for good.
- * Jumps never shrink. This is the behaviour GNU as shows (README §10 describes how it
+ * Jumps never shrink. This is the behaviour GNU as shows (README §11 describes how it
  * was established); it is not always the smallest layout -- a jump grown in an early
  * pass stays near when alignment padding later shrinks -- and slopas follows it so
  * that the bytes are the same. slopas-diff and slopas-fuzz compare them.

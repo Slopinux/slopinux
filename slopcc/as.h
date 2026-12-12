@@ -2,7 +2,7 @@
 #define SLOPCC_AS_H
 
 /*
- * slopas, the Slopinux assembler (Stage 8 #14g, D-142, docs/slopcc/README.md §10).
+ * slopas, the Slopinux assembler (Stage 8 #14g, D-142, docs/slopcc/README.md §11).
  *
  * It reads GNU `as` AT&T syntax for x86-64 -- the subset that GCC emits for
  * Slopinux's C sources and that sloplibc's two .S files use (the survey in the README)
@@ -27,7 +27,7 @@
 
 #include "arena.h"
 
-/* Limits (each reached by an input gives a located error; README §10 "Limits"). */
+/* Limits (each reached by an input gives a located error; README §11 "Limits"). */
 #define AS_ARENA_LIMIT (1024u * 1024u * 1024u) /* all memory of one run */
 #define AS_MAX_INPUT (64u * 1024u * 1024u)     /* input file */
 #define AS_MAX_LINE 65536u                     /* bytes in one line */

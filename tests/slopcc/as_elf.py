@@ -1,5 +1,5 @@
 """ELF64 relocatable objects for the slopas tests: a reader and the normalising
-comparison of docs/slopcc/README.md §10 ("Comparison with GNU as").
+comparison of docs/slopcc/README.md §11 ("Comparison with GNU as").
 
 Two objects match when they have
   - the same ELF header fields (class, data, version, OS/ABI, type, machine, flags),

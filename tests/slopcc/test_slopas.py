@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""slopas hand-written cases (make slopas-test; docs/slopcc/README.md §10).
+"""slopas hand-written cases (make slopas-test; docs/slopcc/README.md §11).
 
 Run on slopas and on slopas-ubsan (the UBSan trap build); both must give the same
 result.
