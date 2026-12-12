@@ -130,21 +130,20 @@ pub fn resolve(root: &Fd, state: &str, recipe: &Recipe, wants: &[Requirement]) -
         for offer in &found.offers {
             packages.push(repo_install::package(offer.target, false)?);
         }
+        // An entry that needs the package being built would be satisfied by the
+        // root and closes a cycle, which the resolver refuses; the message names it.
+        let own = packages[1..]
+            .iter()
+            .find(|p| p.requirements().any(|r| r.name == recipe.name))
+            .map(|p| format!("; {}@{} requires {}, the package this recipe builds", p.name, p.version, recipe.name))
+            .unwrap_or_default();
         let selected = resolver::solve_claimed(&packages, 0, &[], &found.claimed).map_err(|e| match e {
-            Error::Dependency(m) => fail(format!("the build dependencies cannot be resolved: {}", m)),
+            Error::Dependency(m) => fail(format!("the build dependencies cannot be resolved: {}{}", m, own)),
             other => other,
         })?;
         let mut chosen: Vec<Chosen> = Vec::new();
         for &i in selected.iter().filter(|&&i| i != 0) {
             let offer = &found.offers[i - 1];
-            if let Some(r) = packages[i].requirements().find(|r| packages[0].satisfies(r)) {
-                return Err(fail(format!(
-                    "build dependency {}@{} requires {}, which only the package being built provides; a build cannot depend on its own output",
-                    offer.target.name,
-                    offer.target.version,
-                    r.text()
-                )));
-            }
             let entry = loaded.entries.get(offer.repository).ok_or(Error::Invalid("repository position"))?;
             chosen.push(Chosen {
                 name: offer.target.name.clone(),
