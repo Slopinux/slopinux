@@ -548,8 +548,9 @@ fn config_arguments(o: &Options) -> core::result::Result<(), String> {
 fn downloads(o: &Options) -> bool {
     match o.command.as_str() {
         "repo" => matches!(o.sub.as_deref(), Some("add" | "update")),
-        // upgrade and import fetch archives from the repositories as install NAME does.
-        "update" | "upgrade" | "import" => true,
+        // upgrade and import fetch archives from the repositories as install NAME
+        // does; build fetches its sources and its build dependencies (D-133, D-139).
+        "update" | "upgrade" | "import" | "build" => true,
         "install" => !archive_path(o.argument.as_deref().unwrap_or("")) && o.candidates.is_empty(),
         _ => false,
     }
@@ -1338,6 +1339,10 @@ fn build_command(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
         return output(o, database::object(&fields), &human);
     }
     let target = target(o)?;
+    // As in `execute`: the configuration files before anything is opened.
+    if downloads(o) {
+        config::apply(target.kind, o.root.is_some(), fs::environment("HOME").as_deref())?;
+    }
     let request = build::Request {
         recipe: argument,
         state: &target.state,

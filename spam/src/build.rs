@@ -497,7 +497,9 @@ fn fetch(inputs: &Inputs, work: &Fd) -> Result<BTreeMap<usize, Vec<u8>>> {
         .collect();
     let options = download::Options {
         concurrency: CONCURRENCY,
-        limits: crate::http::Limits::DEFAULT,
+        // The per-attempt limits in effect: the defaults, or the configured
+        // ones (D-132). `--time-limit` is the script's alone (B18).
+        limits: crate::repo_http::limits(),
         hosts: None,
         resolv: None,
         dns_port: 0,
