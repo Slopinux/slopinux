@@ -18,7 +18,7 @@ Branch `stage8-12b-upgrade`, stacked on `stage8-10b-http-repos` (PR #129).
 - **Downloads.** `upgrade` fetches archives (HTTP repositories too) through
   `repo_install::fetch_all`, as `install NAME`; `outdated` contacts nothing. A
   configuration branch's list of downloading commands must include `upgrade`.
-- **Open.** D-134's agent's choices (a)–(o) await the owners; change only the
+- **Open.** D-134's agent's choices (a)–(s) and the seven questions from the independent review await the owners; change only the
   behaviour an answer changes, with its tests (`tests/spam/upgrade-cases.rs`,
   `scripts/tests/spam-upgrade-test.py`).
 
