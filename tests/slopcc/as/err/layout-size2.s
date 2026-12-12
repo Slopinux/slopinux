@@ -10,3 +10,4 @@
 	.byte	1
 	.p2align 27
 	.byte	1
+	.p2align 4

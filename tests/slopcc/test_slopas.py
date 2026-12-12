@@ -326,6 +326,21 @@ def bound_cases(binary, tag):
               all(text[k * 103] == 0xe9 for k in range(100000)),
               "%s: every jump of the chain is near" % tag)
 
+    def spans(n):
+        """n jumps, each spanning the next two: they grow one per pass, from the last to
+        the first, and a growing jump is spanned by jumps that are not its neighbours."""
+        out = []
+        for k in range(n):
+            out.append(".LS%d: jmp .LS%d\n\t.skip 40, 0x90\n" % (k, min(k + 3, n + 1)))
+        out.append(".LS%d:\n\t.skip 200, 0x90\n.LS%d:\n\tret\n" % (n, n + 1))
+        return "".join(out)
+
+    if timed("spans-20000", spans(20000)) is not None:
+        text = text_of(os.path.join(SCRATCH, "bound-spans-20000-%s.o" % tag))
+        check(len(text) == 20000 * 45 + 201 and
+              all(text[k * 45] == 0xe9 for k in range(20000)),
+              "%s: every jump of the spanning chain is near" % tag)
+
     few = timed("sections-few", "\t.section .s0,\"a\"\n" + "\t.section .s0\n" * switches)
     many = timed("sections-many", "".join("\t.section .s%d,\"a\"\n" % i for i in range(3990)) +
                  "\t.section .s3989\n" * switches)
