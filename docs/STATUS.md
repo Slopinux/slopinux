@@ -1492,7 +1492,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim (display phases T, G0/G1a, G2a and G3 finished 2026-12-10) |
+| Claude Opus 5.5 | 2026-12-12 | slopcc sub-item 14d: code generation for integer and pointer code (branch `stage8-14d-slopcc-codegen`, docs/slopcc/README.md §10) |
 
 ## Components
 
