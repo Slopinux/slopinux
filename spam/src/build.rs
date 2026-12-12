@@ -382,6 +382,19 @@ struct Inputs {
     file: String,
 }
 
+/// `n` with a comma between groups of three digits (65,537).
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 fn read_inputs(dir: &Fd, given: &[(String, String)]) -> Result<Inputs> {
     let bytes = read_in(dir, "package.toml", recipe::MAX_RECIPE, "package.toml")?;
     let recipe = Recipe::parse(&bytes).map_err(|e| fail(e.message()))?;
@@ -410,6 +423,13 @@ fn read_inputs(dir: &Fd, given: &[(String, String)]) -> Result<Inputs> {
     let file = recipe::package_file_name(&recipe.name, &recipe.version, &recipe.target)
         .ok_or_else(|| fail("NAME-VERSION-ARCH.slpkg would be longer than 255 bytes".to_string()))?;
     let text = String::from_utf8(bytes).map_err(|_| Error::Invalid("package.toml is not UTF-8"))?;
+    let metadata = recipe::built_metadata(&text, &recipe.target, &options).len();
+    if metadata > recipe::MAX_RECIPE {
+        return Err(fail(format!(
+            "package.toml and the [local-build] table spam build adds come to {} bytes; package metadata is at most 65,536 bytes (D-096)",
+            thousands(metadata)
+        )));
+    }
     Ok(Inputs { text, recipe, options, script, patches, file })
 }
 
