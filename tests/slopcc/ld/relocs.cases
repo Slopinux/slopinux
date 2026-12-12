@@ -1,0 +1,523 @@
+# slopld relocation cases (tests/slopcc/test_ld.py; docs/slopcc/README.md §10).
+# Each of the five relocation types slopld supports, at the edges of its range, and
+# one program that uses all five and runs. abs.s defines absolute symbols, so that a
+# value reaches its boundary exactly, whatever the layout.
+
+### reloc-64
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+local_fn:
+	ret
+	.data
+	.balign 8
+q_global:	.quad target + 5
+q_negative:	.quad target - 0x401000
+q_local:	.quad local_fn + 3
+q_wrap:		.quad top64 + 0x20
+q_below:	.quad zero - 1
+q_section:	.quad .data
+=== b.s
+	.text
+	.globl target
+	nop
+target:
+	ret
+	.globl top64, zero
+	.set top64, 0xfffffffffffffff0
+	.set zero, 0
+--- slopld -o out a.o b.o
+--- show q_global 8
+--- show q_negative 8
+--- show q_local 8
+--- show q_wrap 8
+--- show q_below 8
+--- show q_section 8
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x120 memsz 0x120 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0xc memsz 0xc align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x30 memsz 0x30 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0xc align 1
+.data PROGBITS AW addr 0x402000 offset 0x2000 size 0x30 align 8
+.symtab SYMTAB - addr 0x0 offset 0x2030 size 0x120 align 8 link 4 info 8 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2150 size 0x58 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x21a8 size 0x27 align 1
+show q_global 0x401010
+show q_negative 0xb
+show q_local 0x40100c
+show q_wrap 0x10
+show q_below 0xffffffffffffffff
+show q_section 0x402000
+
+### reloc-32
+=== a.s
+	.text
+	.globl _start
+_start:
+	movl $target, %eax
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+	.data
+l_global:	.long target + 1
+l_top:		.long top32
+l_zero:		.long zero
+l_addend:	.long zero + 0xffffffff
+l_from_top:	.long top32 - 0xffffffff
+=== b.s
+	.text
+	.globl target
+target:
+	ret
+	.globl top32, zero
+	.set top32, 0xffffffff
+	.set zero, 0
+--- slopld -o out a.o b.o
+--- show l_global 4
+--- show l_top 4
+--- show l_zero 4
+--- show l_addend 4
+--- show l_from_top 4
+--- show _start 4
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x120 memsz 0x120 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0xf memsz 0xf align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x14 memsz 0x14 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0xf align 1
+.data PROGBITS AW addr 0x402000 offset 0x2000 size 0x14 align 1
+.symtab SYMTAB - addr 0x0 offset 0x2018 size 0xf0 align 8 link 4 info 6 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2108 size 0x44 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x214c size 0x27 align 1
+show l_global 0x40100f
+show l_top 0xffffffff
+show l_zero 0x0
+show l_addend 0xffffffff
+show l_from_top 0x0
+show _start 0x40100eb8
+
+### reloc-32-too-large
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.data
+	.long 0
+	.long top32 + 1
+=== b.s
+	.globl top32
+	.set top32, 0xffffffff
+--- slopld -o out a.o b.o
+>>>
+status 1
+slopld: error: a.o: section .data, offset 0x4: R_X86_64_32 against top32: value does not fit in 32 bits (unsigned)
+
+### reloc-32-negative
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.data
+	.long zero - 1
+	.long target - 0x401002
+=== b.s
+	.text
+	.globl target
+target:
+	ret
+	.globl zero
+	.set zero, 0
+--- slopld -o out a.o b.o
+>>>
+status 1
+slopld: error: a.o: section .data, offset 0x0: R_X86_64_32 against zero: value does not fit in 32 bits (unsigned)
+slopld: error: a.o: section .data, offset 0x4: R_X86_64_32 against target: value does not fit in 32 bits (unsigned)
+
+### reloc-32s
+=== a.s
+	.text
+	.globl _start
+_start:
+	movq $target, %rax
+	mov table(,%rcx,8), %rdx
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+	.data
+table:
+s_global:	.reloc ., R_X86_64_32S, target - 1
+		.long 0
+s_max:		.reloc ., R_X86_64_32S, max31
+		.long 0
+s_min:		.reloc ., R_X86_64_32S, min31
+		.long 0
+s_minus1:	.reloc ., R_X86_64_32S, zero - 1
+		.long 0
+s_from_max:	.reloc ., R_X86_64_32S, max31 - 0xffffffff
+		.long 0
+=== b.s
+	.text
+	.globl target
+target:
+	ret
+	.globl max31, min31, zero
+	.set max31, 0x7fffffff
+	.set min31, 0xffffffff80000000
+	.set zero, 0
+--- slopld -o out a.o b.o
+--- show s_global 4
+--- show s_max 4
+--- show s_min 4
+--- show s_minus1 4
+--- show s_from_max 4
+--- show _start 8
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x120 memsz 0x120 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x19 memsz 0x19 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x14 memsz 0x14 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x19 align 1
+.data PROGBITS AW addr 0x402000 offset 0x2000 size 0x14 align 1
+.symtab SYMTAB - addr 0x0 offset 0x2018 size 0x120 align 8 link 4 info 7 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2138 size 0x4f align 1
+.shstrtab STRTAB - addr 0x0 offset 0x2187 size 0x27 align 1
+show s_global 0x401017
+show s_max 0x7fffffff
+show s_min 0x80000000
+show s_minus1 0xffffffff
+show s_from_max 0x80000000
+show _start 0x4800401018c0c748
+
+### reloc-32s-too-large
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.data
+	.reloc ., R_X86_64_32S, max31 + 1
+	.long 0
+	.reloc ., R_X86_64_32S, zero + 0x80000000
+	.long 0
+=== b.s
+	.globl max31, zero
+	.set max31, 0x7fffffff
+	.set zero, 0
+--- slopld -o out a.o b.o
+>>>
+status 1
+slopld: error: a.o: section .data, offset 0x0: R_X86_64_32S against max31: value does not fit in 32 bits (signed)
+slopld: error: a.o: section .data, offset 0x4: R_X86_64_32S against zero: value does not fit in 32 bits (signed)
+
+### reloc-32s-too-small
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.data
+	.reloc ., R_X86_64_32S, min31 - 1
+	.long 0
+	.reloc ., R_X86_64_32S, zero - 0x80000001
+	.long 0
+=== b.s
+	.globl min31, zero
+	.set min31, 0xffffffff80000000
+	.set zero, 0
+--- slopld -o out a.o b.o
+>>>
+status 1
+slopld: error: a.o: section .data, offset 0x0: R_X86_64_32S against min31: value does not fit in 32 bits (signed)
+slopld: error: a.o: section .data, offset 0x4: R_X86_64_32S against zero: value does not fit in 32 bits (signed)
+
+### reloc-pc32
+# The fields are at 0x401010 (p_hi) and 0x401014 (p_lo): edge_hi - 0x401010 is
+# 2^31 - 1 and zero - 0x7fbfeff0 - 0x401014 is -2^31.
+=== a.s
+	.text
+	.globl _start
+_start:
+	lea target(%rip), %rax
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+p_hi:	.reloc ., R_X86_64_PC32, edge_hi
+	.long 0
+p_lo:	.reloc ., R_X86_64_PC32, zero - 0x7fbfeff0 + 4
+	.long 0
+	.data
+p_data:	.long target - .
+p_back:	.long _start - . + 0x100
+=== b.s
+	.text
+	.globl target
+target:
+	ret
+	.globl edge_hi, zero
+	.set edge_hi, 0x8040100f
+	.set zero, 0
+--- slopld -o out a.o b.o
+--- show _start 8
+--- show p_hi 4
+--- show p_lo 4
+--- show p_data 4
+--- show p_back 4
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x120 memsz 0x120 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x19 memsz 0x19 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x8 memsz 0x8 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x19 align 1
+.data PROGBITS AW addr 0x402000 offset 0x2000 size 0x8 align 1
+.symtab SYMTAB - addr 0x0 offset 0x2008 size 0xd8 align 8 link 4 info 5 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x20e0 size 0x34 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x2114 size 0x27 align 1
+show _start 0xb800000011058d48
+show p_hi 0x7fffffff
+show p_lo 0x80000000
+show p_data 0xfffff018
+show p_back 0xfffff0fc
+
+### reloc-pc32-out-of-range
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.p2align 4
+	.reloc ., R_X86_64_PC32, edge_hi + 1
+	.long 0
+	.reloc ., R_X86_64_PC32, zero - 0x7fbfeff0 + 3
+	.long 0
+=== b.s
+	.globl edge_hi, zero
+	.set edge_hi, 0x8040100f
+	.set zero, 0
+--- slopld -o out a.o b.o
+>>>
+status 1
+slopld: error: a.o: section .text, offset 0x10: R_X86_64_PC32 against edge_hi: PC-relative value does not fit in 32 bits
+slopld: error: a.o: section .text, offset 0x14: R_X86_64_PC32 against zero: PC-relative value does not fit in 32 bits
+
+### reloc-plt32
+# Calls into another object and into an archive member; the boundaries as for PC32,
+# with the fields at 0x401010 and 0x401014.
+=== a.s
+	.text
+	.globl _start
+_start:
+	call f
+	jmp g
+	nop
+	nop
+	nop
+	nop
+	nop
+	nop
+p_hi:	.reloc ., R_X86_64_PLT32, edge_hi
+	.long 0
+p_lo:	.reloc ., R_X86_64_PLT32, zero - 0x7fbfeff0 + 4
+	.long 0
+=== f.s
+	.text
+	.globl f
+f:
+	ret
+	.globl edge_hi, zero
+	.set edge_hi, 0x8040100f
+	.set zero, 0
+=== g.s
+	.text
+	.globl g
+g:
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+=== lib.a: sloparc g.o
+--- slopld -o out a.o f.o lib.a
+--- show _start 8
+--- show p_hi 4
+--- show p_lo 4
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0xe8 memsz 0xe8 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x22 memsz 0x22 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x22 align 1
+.symtab SYMTAB - addr 0x0 offset 0x1028 size 0xc0 align 8 link 3 info 3 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x10e8 size 0x23 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x110b size 0x21 align 1
+show _start 0xfe900000013e8
+show p_hi 0x7fffffff
+show p_lo 0x80000000
+
+### reloc-plt32-out-of-range
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.p2align 4
+	.reloc ., R_X86_64_PLT32, edge_hi + 1
+	.long 0
+	.reloc ., R_X86_64_PLT32, zero - 0x7fbfeff0 + 3
+	.long 0
+=== b.s
+	.globl edge_hi, zero
+	.set edge_hi, 0x8040100f
+	.set zero, 0
+--- slopld -o out a.o b.o
+>>>
+status 1
+slopld: error: a.o: section .text, offset 0x10: R_X86_64_PLT32 against edge_hi: PC-relative value does not fit in 32 bits
+slopld: error: a.o: section .text, offset 0x14: R_X86_64_PLT32 against zero: PC-relative value does not fit in 32 bits
+
+### reloc-run
+# A program that reaches data through each relocation type and exits with the sum:
+# 1 (PC32 load) + 2 (32S absolute load) + 4 (via a 64-bit pointer) + 8 (32-bit
+# immediate address) + 16 (returned by a PLT32 call) + 32 (32S index into a table of
+# 64-bit pointers) = 63.
+=== a.s
+	.text
+	.globl _start
+_start:
+	xor %edi, %edi
+	add one(%rip), %edi
+	add two, %edi
+	mov ptr_four(%rip), %rax
+	add (%rax), %edi
+	movl $eight, %eax
+	add (%rax), %edi
+	call sixteen
+	add %eax, %edi
+	mov $1, %ecx
+	mov table(,%rcx,8), %rax
+	add (%rax), %edi
+	mov $60, %eax
+	syscall
+=== b.s
+	.text
+	.globl sixteen
+sixteen:
+	mov $16, %eax
+	ret
+	.section .rodata
+	.globl one, two, eight
+one:	.long 1
+two:	.long 2
+eight:	.long 8
+	.data
+	.globl ptr_four, table
+	.balign 8
+ptr_four:	.quad four
+table:		.quad 0, thirty_two
+four:		.long 4
+thirty_two:	.long 32
+--- slopld -o out a.o b.o
+--- run
+>>>
+status 0
+exit 63
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x12c memsz 0x12c align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x42 memsz 0x42 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x20 memsz 0x20 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.rodata PROGBITS A addr 0x400120 offset 0x120 size 0xc align 1
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x42 align 1
+.data PROGBITS AW addr 0x402000 offset 0x2000 size 0x20 align 8
+.symtab SYMTAB - addr 0x0 offset 0x2020 size 0xf0 align 8 link 5 info 3 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2110 size 0x3d align 1
+.shstrtab STRTAB - addr 0x0 offset 0x214d size 0x2f align 1
+
+### reloc-unsupported
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.reloc ., R_X86_64_GOTPCREL, x
+	.long 0
+	.reloc ., R_X86_64_16, x
+	.long 0
+	.reloc ., R_X86_64_PC8, x
+	.long 0
+	.reloc ., R_X86_64_PC64, x
+	.quad 0
+	.reloc ., R_X86_64_TPOFF32, x
+	.long 0
+	.reloc ., R_X86_64_SIZE32, x
+	.long 0
+	.reloc ., R_X86_64_GOTPCRELX, x
+	.long 0
+	.reloc ., R_X86_64_REX_GOTPCRELX, x
+	.long 0
+	.reloc ., R_X86_64_NONE, x
+	.long 0
+=== b.s
+	.data
+	.globl x
+x:	.long 0
+--- slopld -o out a.o b.o
+>>>
+status 1
+slopld: error: a.o: section .text, offset 0x1: R_X86_64_GOTPCREL against x: relocation type not supported
+slopld: error: a.o: section .text, offset 0x5: R_X86_64_16 against x: relocation type not supported
+slopld: error: a.o: section .text, offset 0x9: R_X86_64_PC8 against x: relocation type not supported
+slopld: error: a.o: section .text, offset 0xd: R_X86_64_PC64 against x: relocation type not supported
+slopld: error: a.o: section .text, offset 0x15: R_X86_64_TPOFF32 against x: relocation type not supported
+slopld: error: a.o: section .text, offset 0x19: R_X86_64_SIZE32 against x: relocation type not supported
+slopld: error: a.o: section .text, offset 0x1d: R_X86_64_GOTPCRELX against x: relocation type not supported
+slopld: error: a.o: section .text, offset 0x21: R_X86_64_REX_GOTPCRELX against x: relocation type not supported
+slopld: error: a.o: section .text, offset 0x25: R_X86_64_NONE against x: relocation type not supported
+
+### reloc-dropped-section
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.quad .comment
+	.quad mark
+	.section .comment,"MS",@progbits,1
+	.asciz "x"
+	.section .note.GNU-stack,"",@progbits
+mark:
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: a.o: symbol .comment refers to section .comment, which slopld does not keep
+slopld: error: a.o: symbol .note.GNU-stack refers to section .note.GNU-stack, which slopld does not keep
+
+### reloc-field-outside
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.data
+	.byte 1, 2, 3, 4, 5, 6
+	.reloc 3, R_X86_64_32, _start
+	.reloc 2, R_X86_64_32, _start
+	.reloc 0, R_X86_64_64, _start
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: a.o: section .data, offset 0x3: R_X86_64_32 against _start: field outside the section
+slopld: error: a.o: section .data, offset 0x0: R_X86_64_64 against _start: field outside the section
