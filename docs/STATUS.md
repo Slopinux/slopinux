@@ -26,7 +26,22 @@ state-path rule refuses `/home/guest` (owned by uid 1000) for root, so
 FAIL; `cache clean` itself had exited 0); it now opens the directory directly, counts
 three archives before and none after, and a new check pins the refusal. Not run
 locally: `make check`, the root variant of the host suite, the rest of `spam-core`
-and `repro-check` (CI runs them).
+and `repro-check` (CI runs them). CI passed on `981233c`, root job included.
+**Independent review fix round (2026-12-12):** no P1 or P2, five P3 points and one
+surviving mutant (D-138 "Independent review"). A hostile case links the cache
+directory to another state's sound cache (the link-following mutant survived the old
+suite and now fails it); a dry run leaves out a name that vanished between the
+listing and its inspection, held at a new `cache-listed` checkpoint, while a real
+run still fails (`io`, nothing removed); a cache above 32,768 entries is refused with
+a message naming the directory, the limit, that nothing was removed and what to do;
+D-138 and the README now state the `.tmp-` rule exactly (either case, as `spam
+check`), that a real run may create `.lock`, the refused system-scope preview, six
+questions for the owners and the build agent's separate build-lock proposal. Local
+results (container, 2026-12-12): the host suite through the scratch driver PASS as
+uid 1000 (275 commands, 19 hostile trees, 7 checkpoints) and as root (295 commands,
+22 hostile trees); `spam-unit` PASS 5,454 checks; Clippy (image's 1.100.1) PASS for
+`spam-library`, `spam`, `spam-unit`, `spam-fuzz`, `spam-fault`; `decisions-check`
+PASS. The QEMU self-test is unchanged and was not rerun.
 
 **`/run` mode (STATUS audit, 2026-12-10).** slopinit mounted `/run` as tmpfs without
 `mode=`, so it was the tmpfs default 1777 (world-writable); it now passes `mode=0755`.

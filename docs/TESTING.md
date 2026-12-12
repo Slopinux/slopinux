@@ -1577,14 +1577,19 @@ never end up in a runtime image, and the ELF audit enforces that.
   every entry outside `cache/` unchanged (type, mode, owner, links, content), then
   `check`, the installed packages, a refill by the next install, and the human
   output; the user scope with two profiles sharing the cache, and `--system`
-  refused for an ordinary user; 18 hostile cache trees (21 as root: another owner
-  for an archive, a `.tmp-` file and the directory), each refused with `modified`
+  refused for an ordinary user; 19 hostile cache trees (22 as root: another owner
+  for an archive, a `.tmp-` file and the directory; one links the cache directory
+  to another state's cache holding only sound archives), each refused with `modified`
   for `--yes`, `--dry-run --yes` and no option, with nothing changed inside the
   state or in the directory a link points to; the scope lock: an install held at
   `cache-written` makes `cache clean` busy while its dry run answers, and `cache
   clean` held at `checked` makes install, `repo update`, `repo remove` and a
-  second `cache clean` busy; error and self-SIGKILL at each of the 6 checkpoints
-  (`locked`, `checked`, 3 × `cache-file-removed`, `cache-synced`), each followed by
+  second `cache clean` busy; a dry run held at `cache-listed` while a name is
+  deleted leaves it out, a real run held there fails (`io`) with nothing removed;
+  a cache of 32,769 entries refused (`invalid`, the message naming the directory,
+  the limit, that nothing was removed and what to do), then cleaned once entries
+  are moved out; error and self-SIGKILL at each of the 7 checkpoints (`locked`,
+  `cache-listed`, `checked`, 3 × `cache-file-removed`, `cache-synced`), each followed by
   the expected subset of files, `check`, a retry that empties the cache, and the
   installed packages. `run-test-spam-repo` adds, as uid 1000, `cache clean --yes`
   (three archives before, none after, read by the root self-test without spam's

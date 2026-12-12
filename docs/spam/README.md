@@ -1149,24 +1149,34 @@ passes (tested at every checkpoint).
 
 **`spam cache clean [--dry-run] [--yes]`** (Stage 8 #12 part 7, D-138; owners'
 answer 5: downloaded archives and build caches only) removes the scope's cached
-archives (`cache/<SHA-256>.slpkg`) and interrupted writes (`cache/.tmp-…`), and
+archives (`cache/<SHA-256>.slpkg`) and interrupted writes (`cache/.tmp-` followed
+by 32 hex digits of either case, as `spam check` matches them), and
 nothing else: not the repository list or trusted states, the store, profiles,
 generations, pending pointers, the lock or the cache directory itself. The cache is
 the scope's, shared by its profiles: `--profile` is a usage error. With anything to
 remove it needs `--yes`, also with `--dry-run` (`confirm`), as `profile remove`;
-an absent or empty cache needs none and nothing is created. A real run takes the
+an absent or empty cache needs none. Nothing is created, except that a real run in
+an existing state directory without a `.lock` creates it (as `check` and `repo
+update` do); an absent state directory stays absent. A real run takes the
 scope lock (`busy` while an install or another change holds it; every writer of
-the cache holds it); a dry run takes none. Every entry is inspected (`lstat`, never
+the cache holds it); a dry run takes none, so it shows a moment that may already
+have passed: a name that vanishes between its listing and its inspection is left
+out of a dry run, while in a real run it is an error (`io`) and nothing is removed. Every entry is inspected (`lstat`, never
 opened or followed) before anything is removed: another name, a symbolic link, a
 directory, a FIFO, a device or socket, a hard link, another owner, an archive of
 another mode, or a cache directory that is a link, not a directory, of another
 owner or mode refuses the whole command (`modified`, the entry named) and nothing is
-removed. Each file goes with one `unlinkat` after its device and inode are checked
-again; checkpoints `locked`, `checked`, `cache-file-removed` per file,
-`cache-synced`; after a kill some files are gone and the rest stay, which every
+removed. A cache directory with more than 32,768 entries (the most spam reads from
+one directory) is refused (`invalid`, the message names the directory, the limit
+and what to do: move files out by hand) and nothing is removed. Each file goes
+with one `unlinkat` after its device and inode are checked again; checkpoints
+`locked` (not in a dry run), `cache-listed`, `checked`, `cache-file-removed` per
+file, `cache-synced`; after a kill some files are gone and the rest stay, which every
 command accepts. JSON: `changed`, `dry_run`, `would_change`, `plan` (entries
 `{"action":"remove-cached-archive"|"remove-interrupted-write","path":"cache/NAME",
-"size":N}`), `files`, `bytes`, `path`, `scope`. Only root cleans the system scope.
+"size":N}`), `files`, `bytes`, `path`, `scope`. Only root cleans the system scope;
+an ordinary user is refused (`permission`) even a dry run of it, as other dry runs
+of system-scope changes on this version.
 **Unfinished:** build caches; this base has none, and the build branch (#11 part 3)
 is not merged, so `cache clean` does not remove them yet.
 
