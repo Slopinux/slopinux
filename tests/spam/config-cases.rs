@@ -611,6 +611,12 @@ fn commands(c: &mut Checks) {
         &["repo", "update", "core"],
         &["repo", "add", "core", "http://example.org/r", "--root-sha256", &root],
         &["repo", "add", "core", "/srv/repo", "--root-sha256", &root],
+        // Stage 8 #12 parts 2 and 3: they fetch archives as `install NAME` does.
+        &["upgrade"],
+        &["upgrade", "hello"],
+        &["upgrade", "hello", "--dry-run"],
+        &["import", "/tmp/list"],
+        &["import", "/tmp/list", "--dry-run", "--profile", "work"],
     ];
     let other: &[&[&str]] = &[
         &["install", "./hello.slpkg", "--key", "k"],
@@ -648,6 +654,22 @@ fn commands(c: &mut Checks) {
         &["config"],
         &["config", "set", "download.idle_timeout_ms", "5"],
         &["key", "generate", "/tmp/k"],
+        // Stage 8 #12 parts 1–3 and 5–7 (and main's D-120/D-130 commands):
+        // nothing here contacts a server.
+        &["outdated"],
+        &["lock"],
+        &["unlock"],
+        &["export", "/tmp/list"],
+        &["history"],
+        &["transaction", "list"],
+        &["rollback"],
+        &["clean", "--yes"],
+        &["cache", "clean", "--yes"],
+        &["doctor"],
+        &["doctor", "--fix", "--yes"],
+        &["env", "shell", "work"],
+        &["repo", "set-ca", "core", "/tmp/ca.pem"],
+        &["repo", "clean", "/srv/repo", "--root-sha256", &root],
         &["--help"],
         &["--version"],
     ];

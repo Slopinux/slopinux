@@ -1039,12 +1039,41 @@ def configured_limits(v):
     srv.rule("/p/", "delay", 1.5, times=1)
     installed = run("install", "tool")
     assert installed["changed"], installed
+    # upgrade and import (Stage 8 #12 parts 2 and 3) fetch archives as install
+    # does, so the configured limits apply to them too.
+    s.publish(d, "cf", packages=tool("1.2.0"), version=3)
+    assert run("update")[0]["last_update"] == "ok"
+    write(user_file, "[download]\nidle_timeout_ms = 500\n")
+    srv.clear()
+    srv.rule("/p/", "delay", 1.5, times=1)
+    error = run("upgrade", "tool", status=1)
+    assert error["code"] == "fetch" and "no data received in time" in error["message"], error
+    run("config", "set", "download.idle_timeout_ms", "3000")
+    srv.clear()
+    srv.rule("/p/", "delay", 1.5, times=1)
+    upgraded = run("upgrade", "tool")
+    assert upgraded["changed"] and [u["to"] for u in upgraded["upgrades"]] == ["1.2.0"], upgraded
+    listing = base / "exported"
+    run("export", str(listing))
+    run("profile", "create", "imported")
+    # The upgrade left the archive in the cache; import must fetch it.
+    run("cache", "clean", "--yes")
+    write(user_file, "[download]\nidle_timeout_ms = 500\n")
+    srv.clear()
+    srv.rule("/p/", "delay", 1.5, times=1)
+    error = run("import", str(listing), "--profile", "imported", status=1)
+    assert error["code"] == "fetch" and "no data received in time" in error["message"], error
+    run("config", "set", "download.idle_timeout_ms", "3000")
+    srv.clear()
+    srv.rule("/p/", "delay", 1.5, times=1)
+    assert run("import", str(listing), "--profile", "imported")["changed"]
     # A broken file refuses the downloading commands before any request.
     write(user_file, "[download]\nidle_timeout_ms = 0\n")
     srv.clear()
-    for args in (["update"], ["install", "tool@1.0.0"], ["repo", "add", "late", srv.url, "--root-sha256", anchor]):
+    for args in (["update"], ["install", "tool@1.0.0"], ["repo", "add", "late", srv.url, "--root-sha256", anchor],
+                 ["upgrade"], ["import", str(listing), "--profile", "imported"]):
         error = run(*args, status=1)
         assert error["code"] == "invalid" and f"{user_file}:2:" in error["message"], (args, error)
     assert srv.requests() == [], srv.requests()
     v["matrix"].append("configured per-attempt limits (D-132), both ways: " + ", ".join(f"{k} {t:.1f} s" for k, t in took.items())
-                       + "; update and install too; a broken file refuses before any request")
+                       + "; update, install, upgrade and import too; a broken file refuses before any request")
