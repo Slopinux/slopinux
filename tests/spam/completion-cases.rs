@@ -402,10 +402,18 @@ fn building(c: &mut Checks) {
     c.check(
         offered(&["build", "/r"], "--")
             == list(&[
-                "--install", "--json", "--no-cache", "--option", "--output", "--profile", "--root", "--sign-key",
-                "--system", "--time-limit", "--user", "--verbose",
+                "--install", "--json", "--no-cache", "--option", "--output", "--root", "--sign-key", "--system",
+                "--time-limit", "--user", "--verbose",
             ]),
-        "completion: build options (no --dry-run)",
+        "completion: build options (no --dry-run; --profile only with --install, which the parser requires)",
+    );
+    c.check(
+        offered(&["build", "/r", "--install"], "--p") == list(&["--profile"]),
+        "completion: build --install offers --profile",
+    );
+    c.check(
+        offered(&["build", "/r", "--output", "--install"], "--p") == list(&[]),
+        "completion: --install as --output's value does not offer --profile",
     );
     c.check(
         offered(&["package", "/r"], "--") == list(&["--json", "--output", "--sign-key", "--verbose"]),
