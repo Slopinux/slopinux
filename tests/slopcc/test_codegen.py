@@ -186,6 +186,17 @@ def generated(binary, d):
     expect("output in a missing directory", ["-S", "-o", os.path.join(d, "no", "x.s"), src], 1,
            err_contains="slopcc: cannot create ")
 
+    # an address constant converted to _Bool is 1 (6.3.1.2), also where GCC cannot fold
+    # it ("not computable at load time"); run/initializers.c.in has the forms GCC takes
+    bsrc = os.path.join(d, "boolptr.c")
+    bout = os.path.join(d, "boolptr.s")
+    write(bsrc, "int w[4];\n_Bool b = &w[2];\n_Bool c = (char *)w + 3;\n")
+    expect("address constants converted to _Bool", ["-S", "-o", bout, bsrc], 0, err="", out="")
+    btext = read(bout) if os.path.exists(os.path.join(ROOT, bout)) else ""
+    check(re.search(r"^b:\n\t\.size\tb, 1\n\t\.byte\t1\n", btext, re.M) is not None and
+          re.search(r"^c:\n\t\.size\tc, 1\n\t\.byte\t1\n", btext, re.M) is not None,
+          "%s address constants converted to _Bool are 1" % b, btext[:600])
+
     # a frame larger than the limit (IR_MAX_FRAME, 2^30 bytes) is an error at the function
     big = os.path.join(d, "bigframe.c")
     write(big, "void use(char *);\n"
