@@ -416,9 +416,16 @@ fn leftovers(
             area,
             name: String::new(),
             code: "interrupted".to_string(),
-            message: format!("{}/{}: left by an interrupted write", state, file),
+            // Without the lock a reader cannot tell a leftover from a file
+            // root is writing right now.
+            message: format!(
+                "{}/{}: left by an interrupted write{}",
+                state,
+                file,
+                if r.read_only { " or being written by root's running operation" } else { "" }
+            ),
             fix: Some(format!("remove {} (spam check does the same)", file)),
-            remedy: None,
+            remedy: r.read_only.then(|| "run spam doctor --fix --yes as root".to_string()),
             fixed,
         });
     }
