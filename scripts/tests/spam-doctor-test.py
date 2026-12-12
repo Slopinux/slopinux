@@ -449,6 +449,29 @@ def distinct_errors(c):
     assert report["remaining"] == 2, report
 
 
+def paths(c):
+    """A finding of doctor's own names the entry it is about, even when the
+    error underneath (a readlink, an open) carries no path."""
+    d = Doctor(c, "paths")
+    d.install("dxalpha")
+    d.val("profile", "create", "work")
+    d.install("dxbeta", profile="work")
+    work = d.profile("work")
+    (work / "current.next").mkdir()
+    (d.state / "profiles/alias").symlink_to("work")
+    outside = d.base / "elsewhere"
+    outside.mkdir(mode=d.dir_mode)
+    (d.state / "cache").symlink_to(outside)
+    before = d.snap()
+    report, _ = d.doctor("--fix", "--yes", status=1)
+    for match, path in [({"name": "work"}, work / "current.next"),
+                        ({"name": "alias"}, d.state / "profiles/alias"),
+                        ({"area": "cache"}, d.state / "cache")]:
+        p = one(report, **match)
+        assert str(path) in p["message"] and p["fix"] is None, (path, p)
+    assert d.snap() == before
+
+
 def hostile_names(c):
     """A name with a line break in the state never starts a line of doctor's
     human report: a forged verdict, repair or note stays inside its own line."""
@@ -721,6 +744,7 @@ def test(c):
     reader_leftovers(c)
     hostile_names(c)
     distinct_errors(c)
+    paths(c)
     repositories(c)
     busy(c)
     matrix(c)
