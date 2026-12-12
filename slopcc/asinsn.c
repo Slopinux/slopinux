@@ -375,19 +375,23 @@ static int reg_operand(struct as *as, const char **pp, struct reg *r)
     return 0;
 }
 
-/* Expression from text [s, e). */
+/* Expression from text [s, e), a part of one line (so at most AS_MAX_LINE bytes). */
 static int sub_expr(struct as *as, const char *s, const char *e, struct as_value *v)
 {
-    char buf[512];
-    const char *p = buf;
+    const char *p;
     size_t len = (size_t)(e - s);
 
-    if (len >= sizeof buf) {
-        as_error(as, "operand expression too long");
+    if (as->exprbuf == NULL)
+        as->exprbuf = as_alloc(as, AS_MAX_LINE + 1u);
+    if (as->exprbuf == NULL)
+        return -1;
+    if (len > AS_MAX_LINE) {
+        as_error(as, "operand longer than a line");
         return -1;
     }
-    memcpy(buf, s, len);
-    buf[len] = '\0';
+    memcpy(as->exprbuf, s, len);
+    as->exprbuf[len] = '\0';
+    p = as->exprbuf;
     if (as_parse_expr(as, &p, v) < 0)
         return -1;
     p = as_skip_space(p);

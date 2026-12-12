@@ -195,6 +195,7 @@ struct as {
     int used_x87;         /* an instruction GNU as counts as x87 (fcomi, fcmov, ...) */
     struct as_vec secs;   /* struct as_sec * */
     uint32_t *sechash;    /* AS_SEC_HASH slots: section index + 1, 0 empty */
+    char *exprbuf;        /* AS_MAX_LINE + 1 bytes: one operand's text (asinsn.c) */
     uint32_t cur;         /* current section */
     struct as_sym **htab;
     size_t hsize;
