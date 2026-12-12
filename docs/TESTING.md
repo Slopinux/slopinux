@@ -1587,6 +1587,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   (`locked`, `checked`, 3 × `cache-file-removed`, `cache-synced`), each followed by
   the expected subset of files, `check`, a retry that empties the cache, and the
   installed packages. `run-test-spam-repo` adds, as uid 1000, `cache clean --yes`
+  (three archives before, none after, read by the root self-test without spam's
+  state-path rule, which refuses the guest's home for root: a check pins that)
   and `check` after it; in the system scope, the user's `--system cache clean`
   refused with `/var/lib/spam` unchanged, root's `cache clean` without `--yes`
   refused, its dry run removing nothing, the real run leaving `cache/` empty

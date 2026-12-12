@@ -18,9 +18,15 @@ container, 2026-12-12, as uid 1000): `spam-unit` PASS 5,454 checks; `spam-fuzz` 
 the new host suite `spam-cache-clean-test.py` run alone through a scratch driver
 PASS, 241 commands (18 hostile trees, 6 checkpoints with error and SIGKILL each);
 `decisions-check` PASS; two deliberate faults caught (non-regular entries accepted;
-a real run without the lock). Not run locally: `make check`, the root variant of the
-host suite, the rest of `spam-core`, `run-test-spam-repo` (QEMU) and `repro-check`
-(CI runs them).
+a real run without the lock). `make run-test-spam-repo` (QEMU, TCG, in the container)
+PASS, 61 checks, after a fix to the self-test: CI's first run on the PR failed there
+because the root self-test read the guest's cache through `fs::absolute`, whose
+state-path rule refuses `/home/guest` (owned by uid 1000) for root, so
+"user: the cache is empty" failed whatever the cache held (59 checks, that one
+FAIL; `cache clean` itself had exited 0); it now opens the directory directly, counts
+three archives before and none after, and a new check pins the refusal. Not run
+locally: `make check`, the root variant of the host suite, the rest of `spam-core`
+and `repro-check` (CI runs them).
 
 **`/run` mode (STATUS audit, 2026-12-10).** slopinit mounted `/run` as tmpfs without
 `mode=`, so it was the tmpfs default 1777 (world-writable); it now passes `mode=0755`.
