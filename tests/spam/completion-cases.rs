@@ -101,7 +101,7 @@ fn value(option: &str) -> &'static str {
         "--expires" => "snapshot=2030-01-01T00:00:00Z",
         "--role" => "root",
         "--reason" => "r",
-        "--option" => "o=1",
+        "--option" => "OPT=1",
         "--time-limit" => "60",
         _ => "/v",
     }
