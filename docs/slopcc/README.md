@@ -905,10 +905,14 @@ huge floating constants; §9) are merged into this branch.
   `slopcc-codegen-sources` (83 real sources compiled, 110,094 lines of assembly) and
   `slopcc-codegen-fuzz` (100 translation units of 100 programs, each about 32,000 lines
   of C and 670,000 lines of assembly) are ready-made inputs to compare `slopas` with GNU `as` on. Relocations
-  GNU `as` makes from slopcc's text: `R_X86_64_PC32` for `%rip` operands (addend
-  `N - 4`, against the section symbol for `.L` names and local symbols, else the symbol),
-  `R_X86_64_PLT32` for `call` of a global function, none for a call or jump resolved
-  inside the section, `R_X86_64_64` for `.quad`. Branches are relaxed by GNU `as`
+  GNU `as` makes from slopcc's text (§10 "What slopcc emits" has the exact rules):
+  none for a `%rip` operand or a `call` naming a local symbol of the same section (a
+  `static` function referenced from `.text`) and none for a jump; otherwise
+  `R_X86_64_PC32` for a `%rip` operand (addend `±N - 4`; against the symbol when it is
+  global or undefined, against its section symbol with its offset added when it is
+  local), `R_X86_64_PLT32` for `call` of a global or undefined function, and
+  `R_X86_64_64` for `.quad` (against the symbol, or the section symbol plus offset for a
+  local one). Branches are relaxed by GNU `as`
   (§10 "Branches").
 - **For 14k, 14l and 14m.** 14k: the IR has no trap instruction yet; the conversions
   of the tree (`N_CONV`) are lowered in `lower_convert()` (`lexpr.c`), the arithmetic in
@@ -1600,7 +1604,7 @@ or `.loc`, no `.ident`, no string directives and no expressions other than
 | `.balign` | `.balign\tN`, `N` a power of two from 2 to 2^28 | before the label of an object whose alignment is more than 1 |
 | `.byte` | `.byte\tB,B,…`, 1 to 16 values 0-255, separated by `,` without a space | object bytes |
 | `.zero` | `.zero\tN`, `N` ≥ 1 | `N` zero bytes; the only content of a `.bss` object |
-| `.quad` | `.quad\tNAME`, `.quad\tNAME+N`, `.quad\tNAME-N` | an 8-byte address constant (`R_X86_64_64`) |
+| `.quad` | `.quad\tNAME`, `.quad\tNAME+N`, `.quad\tNAME-N` | an 8-byte address constant: `R_X86_64_64` with addend `±N` against `NAME` when it is global or undefined, against its section symbol with `NAME`'s offset added when it is local (`.quad sf` for a `static` function at offset 20 of `.text` gives `.text + 20`) |
 
 A section directive is written only when the section changes. Functions are never
 aligned by a directive (the assembler would have to fill with NOPs) and objects in
@@ -1614,9 +1618,16 @@ lines whose sizes add up to the object's size; an object of size 0 has only its 
 
 - `D(%rbp)`: `D` a signed decimal in 32 bits (it may be 0 or positive).
 - `(%rcx)`, `(%rdi)`, `D(%rcx)`, `D(%rdi)`: `D` a nonzero signed decimal in 32 bits.
-- `NAME(%rip)`, `NAME+N(%rip)`, `NAME-N(%rip)`: `N` from 1 to 2^24 - 1;
-  `R_X86_64_PC32` with addend `±N - 4` (the operand is the last part of every instruction
-  that uses it: no immediate follows a `%rip` operand).
+- `NAME(%rip)`, `NAME+N(%rip)`, `NAME-N(%rip)`: `N` from 1 to 2^24 - 1. The operand is
+  the last part of every instruction that uses it (no immediate follows a `%rip`
+  operand), so the displacement field ends the instruction. Relocations, as GNU `as`
+  makes them: none when `NAME` is a local symbol (a `static` function or object, or a
+  `.L` name) defined in the same section as the instruction, which GNU `as` resolves
+  itself (in slopcc's output that is a `static` function referenced from `.text`:
+  `leaq sf(%rip), %rax`); otherwise `R_X86_64_PC32` with addend `±N - 4`, against
+  `NAME` when it is global or undefined, and against the section symbol of `NAME`'s
+  section, with `NAME`'s offset in it added to the addend, when it is local (`sv(%rip)`
+  for a `static int sv[4]` at offset 12 of `.bss` gives `.bss + 8`).
 - `N(%rsp)`: `N` a non-negative multiple of 8 (written also when 0, as `0(%rsp)`), only
   as `movq %rax, N(%rsp)`.
 
@@ -1629,9 +1640,9 @@ size is fixed (`cltd`, `cqto`, `leave`, `ret`, `call`, jumps, `setCC`, `rep movs
 | Mnemonic | Operand forms |
 |---|---|
 | `pushq` | `%rbp` |
-| `movq` | `%rsp, %rbp`; `M, R64` with `R64` one of `%rax %rcx %rdx %rsi %rdi %r8 %r9 %r11`; `R64, M` with `R64` one of `%rax %rcx %rdx %rsi %rdi %r8 %r9`; `I, M` and `I, %rax`, `I, %rcx` with `I` in signed 32 bits (sign-extended); `%rax, N(%rsp)` |
+| `movq` | `%rsp, %rbp`; `M, R64` with `R64` one of `%rax %rcx %rdx %rsi %rdi %r8 %r9 %r11`; `R64, M` with `R64` one of `%rax %rcx %rdx %rsi %rdi %r8 %r9`; `I, D(%rbp)` (never another memory operand) and `I, %rax`, `I, %rcx` with `I` in signed 32 bits (sign-extended); `%rax, N(%rsp)` |
 | `movabsq` | `I, %rax` and `I, %rcx` with `I` a signed 64-bit value outside the 32-bit range |
-| `movl` | `M, R32` and `R32, M` with `R32` one of `%eax %ecx %edx %esi %edi %r8d %r9d`; `I, M` with `I` in signed 32 bits; `$0, %eax`; `%eax, %eax` (zero-extends) |
+| `movl` | `M, R32` and `R32, M` with `R32` one of `%eax %ecx %edx %esi %edi %r8d %r9d`; `I, D(%rbp)` (never another memory operand) with `I` in signed 32 bits; `$0, %eax`; `%eax, %eax` (zero-extends) |
 | `movw` | `%ax, M` |
 | `movb` | `%al, M` |
 | `movsbl`, `movzbl` | `M, %eax`; `%al, %eax` |
@@ -1655,7 +1666,7 @@ size is fixed (`cltd`, `cqto`, `leave`, `ret`, `call`, jumps, `setCC`, `rep movs
 | `sete setne setl setle setg setge setb setbe seta setae` | `%al` |
 | `je jne jl jle jg jge jb jbe ja jae` | `.LB<n>` |
 | `jmp` | `.LB<n>` |
-| `call` | `NAME` (a function: `R_X86_64_PLT32` for a global symbol, as GNU `as` does); `*%r11` |
+| `call` | `NAME` (a function: `R_X86_64_PLT32` with addend -4 for a global or undefined symbol, as GNU `as` does; none for a `static` function, which is in `.text` like the call and which GNU `as` resolves itself); `*%r11` |
 | `subq`, `addq` | `I, %rsp` with `I` a positive multiple of 16 below 2^31 |
 | `leave`, `ret` | none |
 | `rep movsb`, `rep stosb` | none (the mnemonic is written as `rep movsb`, with one space) |
