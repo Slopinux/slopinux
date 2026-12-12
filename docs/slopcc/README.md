@@ -971,7 +971,8 @@ most conservative reading and recorded with its alternatives; none blocks 14d:
 
 - 14a (D-095): the `-E` spelling `\?` of a `?` that a line splice leaves before a
   trigraph character in a literal (GCC writes it unchanged); a `##` result spelling
-  `__VA_ARGS__` is an error.
+  `__VA_ARGS__` is an error; `__VA_ARGS__` in `#error` text is not diagnosed (GCC
+  does).
 - 14b (D-111): a static assertion as a `for` statement's declaration is kept as the
   `for`'s `N_STATIC_ASSERT` operand.
 - 14c (D-113): a required constant expression whose operand with an evaluation error is
