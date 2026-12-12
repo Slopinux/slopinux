@@ -99,3 +99,34 @@ void f(void)
     for (_Static_assert(1, "true"); ; )
         break;
 }
+### float-constants-converted-within-range
+static int i1 = 2147483647.0;
+static int i2 = 2147483647.9;
+static int i3 = -2147483648.0;
+static int i4 = -2147483648.9;
+static long l1 = 0x1.fffffffffffffp62;
+static long l2 = -0x1p63;
+static unsigned long u1 = 0x1.fffffffffffffp63;
+static unsigned u2 = 4294967295.5;
+static unsigned u3 = -0.9;
+static unsigned u4 = -0.0;
+static unsigned u5 = (unsigned)-0.9;
+static unsigned char c1 = 255.9;
+static unsigned char c2 = -0.5;
+static _Bool b1 = 1e300;
+static _Bool b2 = -1e300;
+static int i5 = 1e-300;
+static int i6 = 0 ? 1e300 : 0;
+static int i7 = 0 && 1e300;
+### float-constant-out-of-range-at-run-time-is-no-constraint
+int g(int);
+int h(int c)
+{
+    int x = 1e300;
+
+    if (c)
+        x = 1e300;
+    if (c > 1)
+        return g(1e300);
+    return 1e300 + x;
+}

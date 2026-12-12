@@ -622,3 +622,16 @@ _Static_assert(sizeof(f == (void *)(void *)0) == 4, "int");
 ### false-static-assertion-in-for
 void f(void) { for (_Static_assert(0, "false"); 0; ) {} }
 >>> 1
+### float-constant-out-of-int-range
+static int i = 1e300;
+>>> 1
+### float-constant-at-long-range-end
+static long l = 0x1p63;
+>>> 1
+### negative-float-constant-to-unsigned
+static unsigned u = -1.0;
+>>> 1
+### float-constant-out-of-range-in-initializer-list
+static int a[2] = { 1,
+                    1e300 };
+>>> 2

@@ -923,3 +923,66 @@ FILE:4: error: static assertion failed: "short"
 FILE:5: error: division by zero in a constant expression
 FILE:6: error: expression in static assertion is not an integer constant expression (C17 6.7.10p3)
 FILE:7: error: expression in static assertion is not an integer constant expression (C17 6.7.10p3)
+### float-constant-out-of-range-implicit-conversion
+struct S { int a; long b; };
+static int i1 = 1e300;
+static int i2 = 2147483648.0;
+static int i3 = 0x1p31;
+static long l1 = 9223372036854775807.0;
+static long l2 = 0x1p63;
+static unsigned long u1 = 0x1p64;
+static unsigned long u2 = 18446744073709551615.0;
+static unsigned u3 = 4294967296.0;
+static unsigned char c1 = 256.0;
+static signed char c2 = 128.0;
+static __int128 x1 = 0x1p127;
+static unsigned __int128 x2 = 0x1p128;
+static struct S s = { 1, 1e300 };
+static int a1[2] = { 1, 1e300 };
+static int a2[] = { [1] = 1e300 };
+static int i4 = 1e300f;
+static int i5 = 1e300L;
+void f(void) { static int i = 1e10; (void)i; }
+static __int128 x3 = 0x1.fffffffffffffp126;
+static unsigned __int128 x4 = 0x1.fffffffffffffp127;
+>>>
+FILE:2: error: floating constant out of the range of the integer type in a constant expression
+FILE:3: error: floating constant out of the range of the integer type in a constant expression
+FILE:4: error: floating constant out of the range of the integer type in a constant expression
+FILE:5: error: floating constant out of the range of the integer type in a constant expression
+FILE:6: error: floating constant out of the range of the integer type in a constant expression
+FILE:7: error: floating constant out of the range of the integer type in a constant expression
+FILE:8: error: floating constant out of the range of the integer type in a constant expression
+FILE:9: error: floating constant out of the range of the integer type in a constant expression
+FILE:10: error: floating constant out of the range of the integer type in a constant expression
+FILE:11: error: floating constant out of the range of the integer type in a constant expression
+FILE:12: error: floating constant out of the range of the integer type in a constant expression
+FILE:13: error: floating constant out of the range of the integer type in a constant expression
+FILE:14: error: floating constant out of the range of the integer type in a constant expression
+FILE:15: error: floating constant out of the range of the integer type in a constant expression
+FILE:16: error: floating constant out of the range of the integer type in a constant expression
+FILE:17: error: floating constant out of the range of the integer type in a constant expression
+FILE:18: error: floating constant out of the range of the integer type in a constant expression
+FILE:19: error: floating constant out of the range of the integer type in a constant expression
+### float-constant-signed-out-of-range
+static int i1 = -2147483649.0;
+static long l1 = -0x1.0000000000001p63;
+static unsigned u1 = -1.0;
+static unsigned char c1 = -1.0;
+static int i2 = - -1e300;
+static int i3 = +1e300;
+static int i4 = (int)-1e300;
+static unsigned u2 = (unsigned)-1.0;
+static __int128 x1 = -0x1.0000000000001p127;
+static __int128 x2 = -0x1p127;
+static int i5 = -2147483648.9;
+>>>
+FILE:1: error: floating constant out of the range of the integer type in a constant expression
+FILE:2: error: floating constant out of the range of the integer type in a constant expression
+FILE:3: error: floating constant out of the range of the integer type in a constant expression
+FILE:4: error: floating constant out of the range of the integer type in a constant expression
+FILE:5: error: floating constant out of the range of the integer type in a constant expression
+FILE:6: error: floating constant out of the range of the integer type in a constant expression
+FILE:7: error: floating constant out of the range of the integer type in a constant expression
+FILE:8: error: floating constant out of the range of the integer type in a constant expression
+FILE:9: error: floating constant out of the range of the integer type in a constant expression
