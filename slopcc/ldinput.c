@@ -303,18 +303,72 @@ static int record_pull(struct ld *ld, struct ld_obj *member, struct ld_obj *by,
     return 1;
 }
 
+/* "ARCHIVE(MEMBER)", the name of a member in diagnostics and in the map. */
+static char *member_where(struct ld *ld, const char *path, const char *member)
+{
+    size_t n1 = strlen(path), n2 = strlen(member), len;
+    char *where;
+
+    if (!size_add(n1, n2, &len) || !size_add(len, 3, &len))
+        return NULL;
+    where = tool_alloc(ld->t, len);
+    if (where == NULL)
+        return NULL;
+    memcpy(where, path, n1);
+    where[n1] = '(';
+    memcpy(where + n1 + 1, member, n2);
+    where[n1 + 1 + n2] = ')';
+    where[n1 + 2 + n2] = '\0';
+    return where;
+}
+
 /*
- * The archive rule: a member is linked when the symbol index says it defines a symbol
- * that is undefined at that moment and referenced by a non-weak reference. The index is
- * scanned again as long as a pass links a member, because a member linked late can
- * need one listed earlier; archives before this one are not scanned again (as GNU ld
- * without --start-group), so the order of the command line still matters.
+ * 1 if member `m` defines `name` with a definition that replaces a common symbol: a
+ * global (not weak) symbol defined in a section or absolute. The member's symbol table
+ * is read once (parsed[m]); a member that is not a valid object is an error here, as it
+ * would be if it were linked. -1 after an error.
+ */
+static int defines_strongly(struct ld *ld, const char *path, const struct archive *a,
+                            size_t m, struct eobj **parsed, const char *name)
+{
+    struct eobj *e = parsed[m];
+    size_t i;
+
+    if (e == NULL) {
+        char *where = member_where(ld, path, a->member[m].name);
+
+        e = tool_zalloc(ld->t, sizeof *e);
+        if (where == NULL || e == NULL ||
+            !eobj_parse(ld->t, e, where, a->member[m].data, a->member[m].size))
+            return -1;
+        parsed[m] = e;
+    }
+    for (i = e->first_global; i < e->nsym; i++) {
+        const struct eobj_sym *s = &e->sym[i];
+
+        if (s->bind == STB_GLOBAL && s->shndx != SHN_UNDEF && s->shndx != SHN_COMMON &&
+            strcmp(s->name, name) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+/*
+ * The archive rule (GNU ld's, as observed with GNU ld 2.47; docs/slopcc/README.md §12):
+ * a member is linked when the symbol index says it defines a symbol that, at that
+ * moment, is either undefined and referenced by a non-weak reference, or common while
+ * the member defines it with a strong definition (in a section or absolute; a weak or
+ * common definition does not link it). The index is scanned again as long as a pass
+ * links a member, because a member linked late can need one listed earlier; archives
+ * before this one are not scanned again (as GNU ld without --start-group), so the order
+ * of the command line still matters.
  */
 static int add_archive(struct ld *ld, size_t file_index)
 {
     const struct ld_input_file *f = &ld->opt->inputs[file_index];
     struct archive a;
     unsigned char *linked;
+    struct eobj **parsed;
     int progress = 1;
 
     if (!ar_parse(ld->t, &a, f->path, f->data, f->size))
@@ -325,39 +379,43 @@ static int add_archive(struct ld *ld, size_t file_index)
         return 0;
     }
     linked = tool_zalloc(ld->t, a.nmember == 0 ? 1 : a.nmember);
-    if (linked == NULL)
+    parsed = tool_array(ld->t, a.nmember == 0 ? 1 : a.nmember, sizeof *parsed);
+    if (linked == NULL || parsed == NULL)
         return 0;
     while (progress) {
         size_t k;
 
         progress = 0;
         for (k = 0; k < a.nsym; k++) {
-            const struct ar_member *m = &a.member[a.sym[k].member];
+            size_t m = a.sym[k].member;
             struct ld_sym *g;
             struct ld_obj *o, *by;
-            size_t n1, n2, len;
             char *where;
 
-            if (linked[a.sym[k].member])
+            if (linked[m])
                 continue;
             g = ld_lookup(ld, a.sym[k].name, 0);
-            if (g == NULL || g->state != GS_UNDEF || !g->strong_ref)
+            if (g == NULL)
                 continue;
-            linked[a.sym[k].member] = 1;
-            n1 = strlen(f->path);
-            n2 = strlen(m->name);
-            if (!size_add(n1, n2, &len) || !size_add(len, 3, &len))
-                return 0;
-            where = tool_alloc(ld->t, len);
+            if (g->state == GS_UNDEF && g->strong_ref) {
+                by = g->ref;
+            } else if (g->state == GS_COMMON) {
+                int d = defines_strongly(ld, f->path, &a, m, parsed, g->name);
+
+                if (d < 0)
+                    return 0;
+                if (d == 0)
+                    continue;
+                by = g->def;
+            } else {
+                continue;
+            }
+            linked[m] = 1;
+            where = member_where(ld, f->path, a.member[m].name);
             if (where == NULL)
                 return 0;
-            memcpy(where, f->path, n1);
-            where[n1] = '(';
-            memcpy(where + n1 + 1, m->name, n2);
-            where[n1 + 1 + n2] = ')';
-            where[n1 + 2 + n2] = '\0';
-            by = g->ref;
-            if (!add_object(ld, file_index, m->name, where, m->data, m->size, &o))
+            if (!add_object(ld, file_index, a.member[m].name, where, a.member[m].data,
+                            a.member[m].size, &o))
                 return 0;
             if (!record_pull(ld, o, by, g->name))
                 return 0;
