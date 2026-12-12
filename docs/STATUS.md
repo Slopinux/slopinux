@@ -1704,7 +1704,21 @@ mutant that resets the limits for `install` after `apply` passes `spam-unit` and
 `spam-config-run` and fails `configured_limits()`. CI on the new head not yet
 seen (the CI package mirror was failing). Base-branch message inaccuracy (one
 server: an attempt cut reported as the overall per-file limit) recorded in D-132,
-not changed here.
+not changed here. **Maintainer's review (P2, 2026-12-12):** a directory on the path that spam
+does not trust (a symlinked or group-writable `~/.config`, a dangling link, the
+same for the system file's parent) refused every downloading command although no
+configuration file existed. Now it sets nothing when nothing exists where the
+`spam` directory would be below it (an `lstat` through it; only `ENOENT` counts)
+and still refuses, with the ancestor reason, when anything is there; `config
+set` unchanged (never writes below it); recorded under D-132 question 8. Local
+(Docker, x86_64 emulation, uid 1000): the eleven new `spam-config-run` cases
+failed 5 of 11 before the fix (`install hello` refused with the ancestor error
+in each "nothing set" case) and pass after it (`spam-config-run` PASS, 186
+commands); mutants: the fix reverted fails the five "nothing set" cases, every
+untrusted ancestor treated as missing fails the six "refused" cases (and the
+older "symbolic link in the path" case); `spam-unit` 5,639 checks PASS; Clippy
+for `spam-library`, `spam`, `spam-fault` and `spam-unit` clean; `make
+decisions-check`. No CI: the PR conflicts with its base.
 
 ## In progress
 

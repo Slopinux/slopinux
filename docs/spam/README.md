@@ -1710,7 +1710,11 @@ spam config set --system download.connect_timeout_ms 30000   # the system file, 
 in the TOML subset below. A user-scope command reads the system file, then the user
 file, which wins for every key it sets; a system-scope command reads the system file
 only; with `--root DIR` no file is read (every setting has its default). A missing
-file or directory sets nothing. The only settings:
+file or directory sets nothing. So does a directory on the path that spam does not
+trust (a symbolic link such as a dotfile manager's `~/.config`, a dangling link, or
+one writable by group or others such as a 0775 `~/.config`) when nothing exists
+where `~/.config/spam` (or `/etc/spam`) would be below it; if anything is there,
+the file is not trusted and is refused for that reason (below). The only settings:
 
 | Key | Default | Limits, per attempt on one server |
 |---|---|---|
@@ -1737,7 +1741,7 @@ also when only local repositories are involved) with `FILE:LINE` and the reason,
 `FILE` and the reason: a syntax error (`FILE:LINE:COLUMN`), an unknown table or key,
 a value that is not an integer or is outside 1 to 86400000, a file or directory not
 owned by root (system file) or the caller (user file) or writable by group or others,
-a symbolic link anywhere in the path, a file that is not a single-link regular file
+a symbolic link anywhere in the path (with a `spam` directory below it), a file that is not a single-link regular file
 or is larger than 64 KiB, a file or directory the caller cannot read (for example a
 system file root made 0600, or `/etc/spam` 0700: every ordinary user's downloading
 commands then stop with "permission denied"). Other commands are not affected. `spam config` still shows

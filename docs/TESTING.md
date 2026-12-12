@@ -1628,6 +1628,22 @@ never end up in a runtime image, and the ELF audit enforces that.
   and an escape character (each human output line stays one line; `--json` keeps
   the exact path): 105 commands as uid 1000 and 106 as root with the state on the
   container's own storage (where the unreadable-file case runs as uid 1000).
+  After the maintainer's review (P2, D-132 question 8), `make spam-config-run`
+  adds eleven cases of a directory on the path that spam does not trust: a
+  symbolic link `~/.config`, a group-writable (0775) `~/.config`, a dangling
+  link `~/.config`, and a group-writable or symlinked parent of the system file,
+  each with no `spam` directory below it, set nothing (`spam config` shows both
+  files `missing` and exits 0; `install NAME`, `update`, `repo update` and `repo
+  add` are not refused, `repo update` exits 0); a symlinked `~/.config` with
+  `spam/config.toml` or an empty `spam` directory behind it, a group-writable
+  `~/.config` with `spam/config.toml` or a dangling link named `spam`, and the
+  system file's group-writable or symlinked parent with `spam/config.toml` are
+  still refused by `spam config` and the four commands, with the ancestor reason
+  and no "no such file", before any state is created. In every case `config set`
+  is refused with the ancestor reason (`permission` for an ordinary user's
+  `--system`) and writes nothing anywhere under the scratch directory, and
+  `config get` is a usage error. 186 commands as uid 1000 with the scratch
+  directory on the macOS bind mount.
 
 ## Continuous integration
 

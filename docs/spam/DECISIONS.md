@@ -2460,6 +2460,36 @@ decision file; the rules and the index of all decisions are in
      accepted; a missing file or directory sets nothing; a file or directory the
      caller cannot read is a file that cannot be used (choice 7), not a missing
      one; (b) the user file must also be private (0600); (c) another size limit.
+     **An ancestor spam does not trust (maintainer's review of PR #168, P2,
+     2026-12-12).** A directory on the path that fails the rule above because it
+     is a symbolic link (or not a directory) or is not owned by root or the caller
+     or is writable by group or others (a symlinked `~/.config` from a dotfile
+     manager, a 0775 `~/.config` under umask 002, a dangling link) used to make
+     every downloading command refuse, although no file exists. Built as the
+     maintainer asked (their first option): such an ancestor sets nothing when no
+     `spam` directory exists below it, and still refuses (with the ancestor
+     reason, not a missing file) when one does. The agent's choices in that
+     sentence, awaiting the owners: (i) how "does not exist" is established: an
+     `lstat` of the configuration directory's own path (`~/.config/spam`,
+     `/etc/spam`) that goes through the untrusted ancestor (following its link,
+     not following a link at `spam` itself); only "no such file or directory"
+     (`ENOENT`) counts as missing, anything there (a directory, an empty one, a
+     file, a dangling link named `spam`) and any other answer (`ENOTDIR`, a
+     permission error, a loop) keeps the refusal; nothing is read through the
+     ancestor and the only answer taken from it is "nothing configured"; (ii) the
+     same rule for the system file (`/etc/spam/config.toml` goes through the same
+     code); (iii) only those two reasons qualify: an ancestor the caller cannot
+     search is a file that cannot be used, as before (question 17); (iv) `spam
+     config set` is unchanged: it never creates or writes anything below such an
+     ancestor and refuses with the ancestor reason, whether or not `spam` exists
+     there. What this gives up: someone who can change the untrusted ancestor (a
+     group member, or whoever controls the link's target) can now make a user's
+     file disappear and so make spam use the defaults silently, where before it
+     refused; they could already make spam refuse every download, and the
+     settings are only the three time limits, whose defaults are the documented
+     ones. (a) As built; (b) an untrusted ancestor always refuses (before this
+     change); (c) an untrusted ancestor is ignored with a warning when no `spam`
+     directory is below it.
   9. What `spam config set` does to the file. (a) It changes only a file it can
      rewrite faithfully: the value's text on the key's line (`KEY = V` under a bare
      `[download]` header, or `download.KEY = V` at the top) is replaced, a missing
@@ -2530,8 +2560,9 @@ decision file; the rules and the index of all decisions are in
   each checkpoint, the lock and refusals, `apply`), `spam-fuzz` (`config-fuzz.rs`:
   generated files against a model, mutated bytes, the rewrite's completeness and
   comment preservation, command lines), `make spam-config-run` (the commands,
-  files that cannot be used, error and SIGKILL at every checkpoint, two `set` at
-  once), and `configured_limits()` in `spam-http-repo-servers.py` (a slow server
+  files that cannot be used, an untrusted ancestor with and without a `spam`
+  directory below it (question 8), error and SIGKILL at every checkpoint, two
+  `set` at once), and `configured_limits()` in `spam-http-repo-servers.py` (a slow server
   refused under a small configured limit and accepted under a larger one, for the
   idle and the attempt limit, `repo add`, `update` and `install`). Mutants tried
   locally: the last instead of the first problem reported, and no rewrite of a
