@@ -2061,8 +2061,10 @@ exact aliases, more with `~/.local/bin`).
 
 **Limits:** `clean` reads at most 32,768 entries of `generations/`; above that it
 refuses (`invalid`, nothing removed) and says so, while `history` and `check`
-still work. `history` and `clean` take time that grows with the square of the
-number of states, from sloplibc's allocator on `main` (measurements in D-131).
+still work. Measured before D-121, `history` and `clean` took time that grew with
+the square of the number of states, from sloplibc's old first-fit allocator
+(measurements in D-131); D-121 bounds every allocator call, and they have not been
+re-measured since.
 
 **Unfinished:** `spam cache clean` (answer 5) is built by #12 part 7 (D-138) except
 its build-cache part (build caches come with item 11). Removing store objects no generation uses, abandoned generations and retired

@@ -264,9 +264,10 @@ last refreshed for #8 on `stage8-8-profiles`.
   `run-test-spam-http` (`tests/spam/spam-http-selftest.rs`,
   `scripts/tests/spam-http-qemu-test.py`: host repository via the publisher
   commands, guest at 10.0.2.2).
-- **Known limits.** Metadata parsing is quadratic in targets entries until the
-  sloplibc allocator fix lands (keep test repositories small); HTTP adds no extra
-  parsing. While an install's archives are read from their in-memory files, all of
+- **Known limits.** Metadata parsing was quadratic in targets entries through
+  sloplibc's old first-fit allocator; D-121 now bounds every allocator call, and the
+  real parse of a 16,384-entry document has not been measured since (STATUS.md,
+  *Known issues*); HTTP adds no extra parsing. While an install's archives are read from their in-memory files, all of
   them exist once and the one being read twice (at most 256 MiB at the 128 MiB
   bound). Intermediate commits `06a04bb`–`c2ac349` of the review round do not build
   alone (the library's new `Options` fields reach their callers in `3fbaea8`).
@@ -324,12 +325,14 @@ last refreshed for #8 on `stage8-8-profiles`.
   the owner that no committed list names). Lockless readers (`repo list`,
   `search`, `info`) re-read the list up to three times when a named state is gone.
   Item 12's `cache clean` must keep the same discipline for the cache.
-- **sloplibc allocator cost (found in review round 1, not fixed here):** `Loaded::load`
-  over one repository with 500 / 1,000 / 2,000 entries takes 1.3 / 5 / 19 s under
-  Rosetta, quadratic because sloplibc's first-fit `malloc`/`free` walk every block
-  (`sloplibc/stdlib.c`); 16,384 entries (the targets bound) would take about 20
-  minutes. A faster allocator is a `sloplibc:` task of its own (D-114 round 1
-  point 8); SPAM's parsing is linear.
+- **sloplibc allocator cost (found in review round 1; measured before D-121):**
+  `Loaded::load` over one repository with 500 / 1,000 / 2,000 entries took 1.3 / 5 /
+  19 s under Rosetta, quadratic because the old first-fit `malloc`/`free` in
+  `sloplibc/src/stdlib.c` walked every block; 16,384 entries (the targets bound) would
+  have taken about 20 minutes. D-121 (PR #128) replaced that allocator with
+  segregated free lists and boundary tags in `sloplibc/src/malloc.c`, a bounded
+  number of headers per call; these figures have not been re-measured on it.
+  SPAM's parsing is linear (D-114 round 1 point 8).
 - **Measurement note:** `run-test-spam-unit` took 141 s under TCG on the busy Mac on
   2026-12-07 against its 180 s `SPAM_UNIT_TIMEOUT` (the cases #9 part 2 adds cost
   under a second); by D-081's rule that run alone would ask for 570 s. Not changed

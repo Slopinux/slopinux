@@ -334,8 +334,8 @@ decision file; the rules and the index of all decisions are in
       15 dependents (about 62,000 entries) was not measurable here: its first
       install alone took 717 s under contention (no baseline run).
     - Link validation borrows paths instead of copying them (`package::View`):
-      sloplibc's first-fit `malloc` walks every block, so copying each path of a
-      65,536-entry layout made planning and the unit cases quadratic.
+      sloplibc's first-fit `malloc` walked every block (before D-121), so copying
+      each path of a 65,536-entry layout made planning and the unit cases quadratic.
   - *Confirmed by the owner on 2026-12-06* (asked after the implementation; each
     answer keeps the behaviour as implemented):
     1. Two members of one version's dependency closure that provide the same path
@@ -1831,9 +1831,9 @@ writers: Python's `tarfile` (ustar, GNU, pax; gzip from Python's `gzip`) and
   before the fix (the review's series 100/200/400/800 links: 4.4/12.2/49.0/241 s
   before, 0.04/0.06/0.08/0.21 s after; the full archive more than 56 minutes before,
   6.9 s after; the control with links to a short target 26.9 s before, 6.9 s after).
-  Most of the remaining 7 s is spent in sloplibc's allocator, which walks every heap
-  block on each allocation and free: parsing 4,000 entries costs about 4 times as
-  much as 2,000 whatever the entries are (reported separately, not changed here).
+  Most of the remaining 7 s was spent in sloplibc's allocator, which walked every heap
+  block on each allocation and free: parsing 4,000 entries cost about 4 times as
+  much as 2,000 whatever the entries are (reported separately, not changed here) (measured before D-121, which replaced that allocator; not re-measured).
   Archives
   from `tarfile` in GNU, pax (also with a global header) and ustar formats, plain and
   gzip: trees equal the archive (types, bits, bytes, link targets) with the fixed time
@@ -2045,7 +2045,8 @@ PR description.
   and 257 MiB for four; at the limits (16 × 320 MiB) that is an estimated 5–6 GiB of
   memory, plus up to 5 GiB of downloads on disk. The 64 KiB bound on `package.toml`
   also bounds parsing time: the TOML parser on `main` grows quadratically for some
-  shapes (about 4 s at 64 KiB under emulation; reported to the owners separately).
+  shapes (about 4 s at 64 KiB under emulation, measured before D-121 replaced
+  sloplibc's allocator; reported to the owners separately).
 - B18 *Downloads and the time limit:* `--time-limit` covers the script only. Each
   download attempt may take up to an hour (the HTTP client's default total), four at
   a time, so a recipe with 16 slow sources can spend about 4 hours before the
@@ -2454,7 +2455,8 @@ so it is not built. Host case `management()` in `spam-build-test.py`.
      1,000 and 19 s with 2,000, so the format's bound of 16,384 entries would take
      about 20 minutes. Not changed here (the allocator is another component; SPAM
      cannot avoid one allocation per entry field); recorded as a known issue and a
-     task. `spam check` hashes every cached archive: 20.5 MB in 0.1 s, linear.
+     task. D-121 has since replaced that allocator; these figures were measured
+     before it and not re-measured. `spam check` hashes every cached archive: 20.5 MB in 0.1 s, linear.
   9. *Smaller fixes:* `check` reports removed interrupted writes in its own JSON
      field `removed` and human line; comments cite the right open questions; the
      test fixture lost a needless borrow inside `format!`.
@@ -4347,10 +4349,10 @@ raised, its exit status and its class are unchanged. Host case
     (review P3-6, as the code enforces them): `removed` holds at most 16,384
     records, a bound of its own beside the 16,384 package entries; each record's
     architecture strings count against the document's shared budget of 131,072
-    strings; the whole file stays within the 8 MiB targets bound. Reading is
+    strings; the whole file stays within the 8 MiB targets bound. Reading was
     quadratic in the number of entries (sloplibc's first-fit allocator, D-114
     round 1 point 8): under Rosetta, parsing 1,000 / 2,000 / 4,000 records took
-    1.6 / 6.5 / 23 s, against 5.0 / 17.6 / 66 s for as many package entries.
+    1.6 / 6.5 / 23 s, against 5.0 / 17.6 / 66 s for as many package entries (measured before D-121, which replaced that allocator; not re-measured).
   - Older clients (review P3-8): because the format number stays 1, a SPAM build
     from before D-130 refuses the first targets file that has `removed` as
     malformed (an unknown member), so after a repository's first removal an
@@ -4643,7 +4645,7 @@ raised, its exit status and its class are unchanged. Host case
     says that a generation `spam history` does not list and that is not the current
     one is not used by SPAM and can be moved out of the directory by hand (choice
     21); `history` and `check` still work.
-  - Time grows with the square of the number of states for `history` and `clean`
+  - Before D-121, time grew with the square of the number of states for `history` and `clean`
     (and, since every listed state is now checked, presumably for `rollback` too;
     not measured): measured by
     the independent review under x86_64 emulation on an arm64 Mac, with
@@ -4653,7 +4655,8 @@ raised, its exit status and its class are unchanged. Host case
     sloplibc's `free()` walks the whole heap (`coalesce()` in
     `sloplibc/src/stdlib.c`) and `malloc` is first-fit over the same list, so every
     free costs time in proportion to the live allocations. The owners are asked
-    about the allocator separately.
+    about the allocator separately. (These figures were measured before D-121, whose
+    allocator bounds every call; not re-measured.)
 - **Agent's choices, awaiting the owners** (the PR's numbered list; 18–21 added
   after the independent review of 2026-12-12):
   1. Where the order comes from: a per-generation `previous.json` (chosen); file
@@ -4987,7 +4990,8 @@ raised, its exit status and its class are unchanged. Host case
      and dotted keys). Minimum of three runs of `spam-fault config` under x86_64
      emulation, before → after: ~8,700 unknown keys under `[download]` 11.71 s →
      5.82 s; ~8,700 `[tN]` headers 7.05 s → 2.99 s; ~8,100 dotted keys `a.kN=1`
-     3.72 s → 3.62 s; the first problem on the last line 0.01 s both. The rest
+     3.72 s → 3.62 s; the first problem on the last line 0.01 s both (all measured
+     before D-121 replaced sloplibc's allocator; not re-measured). The rest
      is the TOML parser itself and building the recorded statement paths (a few
      allocations per statement); only the file's owner can cause it.
   3. Every line of `spam config` and `spam config set` human output is escaped
