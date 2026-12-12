@@ -432,7 +432,7 @@ fn too_many(installed: usize, upgraded: usize, named: bool) -> Error {
 }
 
 /// Whether `e` is the resolver's or the graph's package limit.
-fn package_limit(e: &Error) -> bool {
+pub(crate) fn package_limit(e: &Error) -> bool {
     matches!(e, Error::Invalid("package limit")) || matches!(e, Error::Dependency(m) if m == "package limit")
 }
 

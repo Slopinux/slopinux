@@ -38,6 +38,19 @@ pub fn occupied(target: &Target, installed: usize) -> Error {
     )
 }
 
+/// The refusal of an import whose `listed` packages and their dependencies are
+/// more than a profile holds (`database::MAX_PACKAGES`).
+fn too_many(listed: usize) -> Error {
+    repos::error(
+        "invalid",
+        format!(
+            "nothing was changed: an import of {} listed package(s) is refused, because with their dependencies they are more than {} package versions (the limit of package versions in a profile)",
+            listed,
+            database::MAX_PACKAGES
+        ),
+    )
+}
+
 /// Plan the import of `wanted` (non-empty, as `export::parse` returns it).
 pub fn plan(target: &Target, wanted: &[Line], dry: bool, downloads: Downloads) -> Result<Prepared> {
     let access = if dry { Access::Read } else { Access::Write };
@@ -79,8 +92,9 @@ pub fn plan(target: &Target, wanted: &[Line], dry: bool, downloads: Downloads) -
     let mut roots: Vec<Candidate> = Vec::new();
     for line in wanted {
         let offers = repo_install::requested(&sources, &line.name, repos::ARCHITECTURE).map_err(stop)?;
-        considered += offers.len();
-        if considered > MAX_CANDIDATES {
+        // The bound `install NAME` applies to this name (as for upgrade, review
+        // of D-134, P2-2): every entry of the name; the profile has no package.
+        if offers.len() > MAX_CANDIDATES {
             return Err(stop(repo_install::Stop::Limit));
         }
         let exact: Vec<_> = offers.iter().filter(|o| o.target.version == line.version).collect();
@@ -98,6 +112,11 @@ pub fn plan(target: &Target, wanted: &[Line], dry: bool, downloads: Downloads) -
             if let Some(l) = &locked {
                 return Err(lockfile::refused(&line.name, &line.version, None, l, &lock_path));
             }
+        }
+        // Only the chosen version's entries become candidates of the plan.
+        considered += pool.len();
+        if considered > MAX_CANDIDATES {
+            return Err(stop(repo_install::Stop::Limit));
         }
         install::sort_candidates(&mut pool);
         let mut root = pool.remove(0);
@@ -150,9 +169,11 @@ pub fn plan(target: &Target, wanted: &[Line], dry: bool, downloads: Downloads) -
     let metadata: Vec<_> = candidates.iter().map(|c| c.metadata.clone()).collect();
     // One root at a time, keeping everything selected so far (as upgrade does).
     let order: Vec<usize> = (first..candidates.len()).collect();
+    // More than a profile holds (the resolver's bound): said with the numbers.
+    let limit = |e: Error| if crate::upgrade::package_limit(&e) { too_many(wanted.len()) } else { e };
     let selected = install::solve_each(&metadata, &order, &[], &claimed).map_err(|e| {
         install::outside_lock(
-            e,
+            limit(e),
             &metadata,
             &withheld,
             |all| install::solve_each(all, &order, &[], &claimed),
