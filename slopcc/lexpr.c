@@ -17,14 +17,29 @@
 
 #include "ir.h"
 
+/* Whether e is a constant whose value the analysis computed without error: an integer
+ * constant expression, or an arithmetic constant expression with its value (an integer
+ * or a floating value's bits, sconst.c). Such an expression is emitted as its value. */
 int is_folded(const struct node *e)
 {
-    return e->cst == CK_INT && e->cerr == CE_NONE && e->ety != NULL && is_integer(e->ety);
+    if (e->cerr != CE_NONE || e->ety == NULL)
+        return 0;
+    if (e->cst == CK_INT)
+        return is_integer(e->ety);
+    return e->cst == CK_ARITH && e->known && is_arith(e->ety);
 }
 
 int64_t const_i64(const struct node *e)
 {
     return (int64_t)node_value(e).lo;
+}
+
+/* Whether the folded constant e (is_folded) is not zero; a NaN is not zero. */
+static int folded_true(const struct node *e)
+{
+    if (is_floating(e->ety))
+        return !fv_is_zero(fv_decode(e->ety->kind, e->ival, e->ihi));
+    return node_value(e).lo != 0 || node_value(e).hi != 0;
 }
 
 static int signed_type(const struct type *t)
@@ -235,7 +250,7 @@ void lower_cond(struct cg *g, struct node *e, struct ir_block *t, struct ir_bloc
         return;
     ir_located(g, e->file, e->line);
     if (is_folded(e)) {
-        ir_jmp(g, node_value(e).lo != 0 || node_value(e).hi != 0 ? t : f);
+        ir_jmp(g, folded_true(e) ? t : f);
         return;
     }
     if (e->kind == N_BINARY && (e->op == P_ANDAND || e->op == P_OROR)) {
