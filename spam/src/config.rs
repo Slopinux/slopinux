@@ -16,7 +16,10 @@
 //! and then the user file (the user file wins for a key both set); a system-scope
 //! command the system file only; with `--root DIR` none (an independent state is
 //! never configured from the host's files, as it never touches `~/.local/bin`).
-//! A missing file (or directory) means "nothing set". A file is trusted only when
+//! A missing file (or directory) means "nothing set", and so does a directory on
+//! the path that spam does not trust (a symbolic link, writable by group or
+//! others) when nothing exists where the configuration directory (`spam`) would
+//! be below it; anything there keeps the refusal. A file is trusted only when
 //! it and its directory belong to the expected owner (root for the system file,
 //! the caller for the user file) and are not writable by group or others, the
 //! file is a single-link regular file of at most [`MAX_BYTES`] and no component of
