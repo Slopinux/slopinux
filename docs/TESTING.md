@@ -1634,7 +1634,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   the locked versions and the file); the export file's lines (explicit records
   only, version order), canonical bytes and strict parser (no header, another
   format, blank lines, comments, CR, spaces, invalid names and versions, two `@`,
-  duplicates, unsorted, more than 256 lines, larger than 64 KiB). `spam-fuzz` has
+  duplicates, unsorted, more than 256 lines, larger than its bound). `spam-fuzz` has
   two new families (lockfiles and export files: generated from random profiles,
   hand-built with hostile fields, mutated; an accepted input must be canonical,
   within every bound, sorted, unique and valid) and command lines with the four
@@ -1664,6 +1664,29 @@ never end up in a runtime image, and the ELF audit enforces that.
   FIFO, a group-writable directory) and import into a locked profile; error and
   self-SIGKILL at every checkpoint of `lock`, `unlock` and `import`, each followed by
   a passing `check`, the old or the new state, and a successful retry.
+  After the independent review (`spam-unit` 71 checks in `lock-cases.rs`; the host
+  suite 756 commands): the largest export file (256 lines of the longest
+  `NAME@VERSION`, 65,552 bytes) reads back and one byte more is refused, in the
+  unit cases and through `import`, and the largest lockfile (91,162 bytes) reads
+  back; a lockfile placed while `spam-fault` is held after the commit step's check
+  (`SPAM_TEST_HOLD` at `cache-written` for an install by name, at `locked` for a
+  local archive) is still refused `locked` by `Store::publish`, with nothing
+  installed; hostile `.tmp-` entries in the profile directory (a symbolic link, a
+  hard link, a directory, a FIFO, another owner as root) are reported by `check`
+  and left alone; a lockfile in a profile without a generation refuses a dry run,
+  a local archive and `import`, is validated by `check` (its interrupted writes
+  removed) and removed by `unlock` (a link left alone); a header-only import into a
+  profile with packages is refused `exists`; a dependency no repository offers
+  gives the same `dependency` error as a twin that was never locked (install, dry
+  run, import, `upgrade NAME`, `upgrade`) while one only an unlocked version
+  satisfies stays `locked`; two names with 257 listed versions each are imported
+  together, and 129 listed packages with 129 dependencies are refused with the
+  package limit and the numbers, nothing changed. The review's surviving mutants
+  (no check in `Store::publish`; no check there or at the commit step; `check`
+  removing any `.tmp-` entry) fail the host suite; `spam-unit` does not notice
+  them. Removing only the commit step's check is not caught: no checkpoint lies
+  between planning and that check for a local repository, and `Store::publish`
+  refuses everything it would.
 
 ## Continuous integration
 

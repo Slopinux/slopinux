@@ -2626,8 +2626,10 @@ decision file; the rules and the index of all decisions are in
 - **Question 2 for the owners: the export file format.** Built: a text file,
   exactly `# spam export 1` LF and then `NAME@VERSION` LF per explicitly
   installed record, sorted by name and version order; at most 256 lines and
-  64 KiB; no comments, blank lines, spaces, CR or duplicates; canonical bytes
-  only. Versions are recorded and `import` installs exactly those versions.
+  65,552 bytes, the largest file `export` writes (256 lines of the longest
+  `NAME@VERSION`, 255 bytes, review P3-1; `export` writes only bytes `import`
+  reads back); no comments, blank lines, spaces, CR or duplicates; canonical
+  bytes only. Versions are recorded and `import` installs exactly those versions.
   Alternatives: 2. names only (`import` takes each name's newest version); 3.
   JSON; 4. also record the repository of each package, pins, defaults,
   protection or `--with-optional`. Cost of changing later: the header carries the
@@ -2655,7 +2657,10 @@ decision file; the rules and the index of all decisions are in
     plan, at the commit of an install or import before anything is cached or
     staged, and finally in `Store::publish`, the one place every change of a
     profile commits. A resolver failure after entries outside the lock were left
-    out is reported as `locked`.
+    out is reported as `locked` only when the lock is what forbids the request
+    (choice (o)). The lockfile is read whether or not the profile has a
+    generation yet (a lockfile placed in a profile made by `spam profile create`
+    is seen by planning, `check` and `unlock` as by the commit; review P3-3).
   - `spam export FILE` writes the export file of the profile's explicit records
     (a query: no state is changed, no `--dry-run`, an ordinary user may export the
     system scope).
@@ -2666,9 +2671,12 @@ decision file; the rules and the index of all decisions are in
     `install::fetch_selected` with every archive check, `install::finish`);
     listed packages are explicit, the rest dependencies; recommendations as at
     install.
-  - `spam check` reads the lockfile (one that cannot be used fails the check) and
-    a writer removes interrupted lockfile writes (`.tmp-` files of the scope's
-    owner in the profile directory).
+  - `spam check` reads the lockfile of the selected profile only (`--profile`,
+    `default` without it), whether or not that profile has a generation; one
+    that cannot be used fails the check, and a writer removes interrupted
+    lockfile writes (single-link regular `.tmp-` files of the scope's owner in
+    that profile directory; any other entry of that name is reported and left
+    alone). Other profiles' lockfiles are not read (choice (r)).
 - **Network:** `spam import` downloads archives from HTTP repositories as
   `install NAME` does (`repo_install::fetch_all`), never metadata; `lock`,
   `unlock` and `export` contact nothing. When this branch meets
@@ -2698,12 +2706,15 @@ decision file; the rules and the index of all decisions are in
   - (g) **A lockfile that cannot be used** (a symbolic link, a hard link, not a
     regular file, another owner or mode, too large, not exactly the format):
     every operation that would add a record, `upgrade`, `outdated` and `check`
-    fail with `invalid` naming it; removals still work. `unlock` removes it when it
+    fail with `invalid` naming it, also in a profile without a generation;
+    removals still work. `unlock` removes it when it
     is a single-link regular file of the scope's owner (its content is not
     read); anything else is left alone and reported. Options: 1. as built; 2.
     ignore a damaged lockfile.
   - (h) **Import into a profile with packages.** Refused (`exists`); import only
-    fills an empty profile. Options: 1. as built; 2. add the missing packages; 3.
+    fills an empty profile. A header-only file follows the same rule (refused
+    for a profile with packages, review P3-4; a no-op for one without, which
+    creates nothing). Options: 1. as built; 2. add the missing packages; 3.
     make the profile match the file (removing the rest).
   - (i) **A name missing everywhere.** All or nothing: every listed
     `NAME@VERSION` the deciding repository does not offer is named, nothing is
@@ -2734,6 +2745,56 @@ decision file; the rules and the index of all decisions are in
     outside the lock as `locked` (held, message naming the locked versions);
     `upgrade` takes a newer *locked* version when the lock has one (possible
     after `remove` of the newer one). Options: 1. as built; 2. hide such names.
+  - (o) **`locked` or the resolver's error** (review P3-2). When discovery found
+    repository entries the lock left out and the resolver fails, the same solve
+    is run once more with those entries added: if it succeeds, the lock is what
+    forbids the request and the error is `locked` (naming the lockfile and `spam
+    unlock`); if it fails too, that solve's own error is returned (what fails
+    also without the lock, e.g. `dependency` for a dependency no repository
+    offers). The second solve runs only after a failure, so a successful
+    operation is unchanged. Options: 1. as built; 2. the resolver's error with
+    a note that a lock is in force (no second solve); 3. always `locked` (the
+    earlier behaviour).
+  - (p) **What import restores.** Only the listed versions (explicit) and their
+    dependencies: pins, default versions (`use`), protection and
+    `--with-optional` of the exported profile are not in the export file and are
+    lost (with two versions of a name, the newest becomes the default). Options:
+    1. as built; 2. record and restore them (a format 2 export file, question 2's
+    alternative 4).
+  - (q) **`unlock` and the audit.** `unlock` of a profile with a generation runs
+    the store audit first, like every other change, so a profile whose files fail
+    the modification audit cannot be unlocked until they pass it again.
+    Options: 1. as built; 2. unlock without the audit (it touches only the
+    lockfile).
+  - (r) **Which lockfiles `check` reads.** The selected profile's only. Options:
+    1. as built; 2. every profile of the scope.
+  - (s) **Import limits.** The 512-candidate bound counts what `install NAME`
+    counts for each listed name (that name's entries) and the chosen version's
+    entries towards the plan's total, so two names with 257 listed versions each
+    are imported together (from the review of D-134, P2-2). The listed packages
+    and their dependencies together can be at most 256 package versions (the
+    limit of a profile): the largest importable list is 256 packages without
+    dependencies; above that the import is refused (`invalid`, "nothing was
+    changed: an import of N listed package(s) is refused, because with their
+    dependencies they are more than 256 package versions"). A file exported
+    from a profile fits, except when the repositories now resolve its
+    dependencies to more versions. Options: 1. as built; 2. import as much as
+    fits.
+- **Known limit:** times measured by the review under x86_64 emulation with
+  256 packages of the longest `NAME@VERSION`: `import` of 255 packages 68 s,
+  `lock` 7.2 s (a 91,162-byte lockfile, within its 128 KiB bound), `check` with
+  that lock 7.7 s, `export` 2.3 s. Most of it is the store audit and the install
+  path, not the lock rule.
+- **Open questions for the owners** (from the independent review of PR #174;
+  questions only, nothing built):
+  1. Should a lockfile be importable elsewhere (another profile or machine) to
+     reproduce exact archives? Today it constrains only its own profile, and the
+     export file carries no digests.
+  2. Should `import` restore pins, default versions, protection and
+     `--with-optional`?
+  3. Should `spam check` validate the lockfiles of every profile of the scope?
+  4. When a lock blocks a dependency, should an `upgrade` of everything hold just
+     that name (as for pins) instead of failing as a whole?
 - **Security** (AGENTS.md §8a): both files are hostile input. The lockfile is
   opened without following links and accepted only as a single-link regular file
   of the scope's owner with the scope's mode, bounded and canonical; the export
@@ -2743,4 +2804,14 @@ decision file; the rules and the index of all decisions are in
   archive; a later repository never provides a name the first one decides. Both
   parsers have a fuzz family (accepted input is canonical, bounded, sorted,
   unique, valid). Each refusal has a host case.
+- **Independent review** (2026-12-12, read-only, of head `f44838d`): no P1, no
+  P2, five P3 and three surviving mutants. Fixed, each behind a test that failed
+  first: P3-1 (the export bound), P3-2 (choice (o)), P3-3 (a lockfile in a
+  profile without a generation), P3-4 (a header-only import, choice (h)); P3-5
+  corrected above with choices (p)–(r) and the known limit. The survivors (the
+  check in `Store::publish` removed; it and the commit step's check removed;
+  `check` removing any `.tmp-` entry) now fail the host suite: a lockfile placed
+  while the process is held after the commit step's check, and hostile `.tmp-`
+  entries. From the D-134 review round: import's candidate count and its
+  package-limit message (choice (s)).
 - **Evidence:** STATUS.md (Stage 8 #12 part 3) and TESTING.md.

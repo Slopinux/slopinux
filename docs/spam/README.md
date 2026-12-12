@@ -1807,7 +1807,8 @@ Tests: `spam-unit` (`upgrade-cases.rs`), `spam-fuzz` (command lines), `spam-core
 
 The owners' answers 8 and 9 (relayed by the project member who forwards the
 owners' decisions, 2026-12-06), the two file formats (the first two questions for
-the owners) and the agent's choices (a)–(n) awaiting the owners are in D-135.
+the owners), the agent's choices (a)–(s) and four questions from the
+independent review, all awaiting the owners, are in D-135.
 Examples:
 
 ```sh
@@ -1850,12 +1851,20 @@ archive (`FILE.slpkg`, `--with`) must be locked by name, version and digest,
 `upgrade` holds a newer version outside the lock (status `locked` in `outdated`
 and `held`; `upgrade NAME` is error `locked`), and `import` sees only locked
 entries. The rule is checked again on every plan, before an install or import
-stages anything, and in `Store::publish`, where every change commits. `remove`,
+stages anything, and in `Store::publish`, where every change commits. A resolver
+failure is `locked` only when the lock is what forbids the request (the same
+solve with the entries the lock left out succeeds); otherwise it is that solve's
+own error, e.g. `dependency` for a dependency no repository offers (D-135 (o)).
+The lockfile counts also in a profile without a generation yet (made by `spam
+profile create`): planning, `check` and `unlock` see it as the commit does. `remove`,
 `autoremove`, marks, protection, `use` and `pin` add nothing and are not affected.
 A lockfile that cannot be used refuses everything that would add a record, plus
 `upgrade`, `outdated` and `check`, with `invalid`; removals still work. `spam
-check` also removes interrupted lockfile writes (`.tmp-` files of the scope's owner
-in the profile directory). After `unlock` everything behaves exactly as before
+check` reads the lockfile of the selected profile only (`--profile`, `default`
+without it; other profiles' lockfiles are not read) and removes interrupted
+lockfile writes there (single-link regular `.tmp-` files of the scope's owner; a
+link, directory, FIFO or another owner's file of that name is reported and left
+alone). `unlock` runs the store audit first, like every change. After `unlock` everything behaves exactly as before
 `lock` (tested against a profile that was never locked).
 
 **The export file**, exactly:
@@ -1867,8 +1876,10 @@ tool@1.0.0
 ```
 
 one `NAME@VERSION` LF per explicitly installed record, sorted by name and version
-order; at most 256 lines and 64 KiB; no comments, blank lines, spaces, CR or
-duplicates; canonical bytes only. **`spam export FILE`** creates it exclusively
+order; at most 256 lines and 65,552 bytes (the largest file `export` writes: 256
+lines of the longest `NAME@VERSION`, 255 bytes; `export` writes only what `import`
+reads back); no comments, blank lines, spaces, CR or duplicates; canonical bytes
+only. **`spam export FILE`** creates it exclusively
 with mode 0600 (never replacing anything, never through a symbolic link) in a
 directory reached without symbolic links whose components are owned by root or
 the caller and not writable by group or others (a root-owned sticky directory
@@ -1879,15 +1890,27 @@ ordinary user may export the system scope). JSON: `ok`, `path`, `packages`,
 **`spam import FILE [--dry-run]`** reads the file under the same rule (a
 single-link regular file owned by root or the caller, not writable by group or
 others) and installs exactly the listed versions from the configured repositories
-in one generation switch, into a profile without packages (`exists` otherwise).
+in one generation switch, into a profile without packages (`exists` otherwise,
+also for a file that lists nothing; into a profile without packages such a file
+changes nothing).
 Every name takes the path of `install NAME`: the first available repository that
 lists it decides it (a later repository's version is never used), signed
 metadata, dependency discovery with claimed names, the resolver once per listed
 package, archive fetching and every check. Listed packages are explicit, the rest
 dependencies. All or nothing: every listed version its deciding repository does
 not offer is named and nothing is installed (`not-found`). The file adds no
-repository, key or archive. Output as `install` plus `imported`; checkpoints those
-of `install NAME`.
+repository, key or archive. Pins, default versions, protection and
+`--with-optional` are not in the file and are not restored (D-135 (p)). Output as
+`install` plus `imported`; checkpoints those of `install NAME`.
+
+**Limits.** The 512-candidate bound counts, for each listed name, what `install
+NAME` counts (that name's entries), and the chosen version's entries towards the
+plan's total. The listed packages and their dependencies together can be at most
+256 package versions, the limit of a profile; above that the import is refused
+(`invalid`, naming the limit and the number listed) and nothing changes. Measured
+under x86_64 emulation with 256 packages of the longest names: `import` of 255
+packages 68 s, `lock` 7.2 s (a 91,162-byte lockfile), `check` with it 7.7 s,
+`export` 2.3 s.
 
 **Network.** `import` downloads archives from HTTP repositories (as `install
 NAME`); `lock`, `unlock` and `export` contact nothing.

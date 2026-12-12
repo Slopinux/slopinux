@@ -24,8 +24,8 @@ Branch `stage8-12c-lock`, stacked on `stage8-12b-upgrade` (part 2 below).
 - **Downloads.** `import` fetches archives like `install NAME`; `lock`, `unlock`
   and `export` contact nothing. When this branch meets `stage8-12d-config`, add
   `import` to `cli::downloads()` together with `upgrade`.
-- **Open.** D-135's first two questions (the two file formats) and its agent's
-  choices (a)–(n) await the owners; change only what an answer changes, with its
+- **Open.** D-135's first two questions (the two file formats), its agent's
+  choices (a)–(s) and the independent review's four questions await the owners; change only what an answer changes, with its
   tests (`tests/spam/lock-cases.rs`, `tests/spam/lock-fuzz.rs`,
   `scripts/tests/spam-lock-test.py`).
 
