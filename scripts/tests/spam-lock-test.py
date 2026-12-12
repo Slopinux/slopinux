@@ -558,6 +558,27 @@ def lock_errors(s, f):
     assert s.names(locked) == {("leup", "1.0.0")} and s.names(locked, "work") == set()
 
 
+
+def largest_export(s, f):
+    """Review of D-135, P3-1: import reads the largest file export can write
+    (256 lines, each NAME@VERSION of 255 bytes: 65,552 bytes); one byte more is
+    refused by its size. The names are offered by no repository, so the import
+    then stops at `not-found` with nothing changed."""
+    lines = [f"p{i:03}{'x' * 124}@1.0.0+{'b' * 120}" for i in range(256)]
+    data = ("# spam export 1\n" + "".join(line + "\n" for line in lines)).encode()
+    assert len(data) == 65552
+    path = s.base / "lk-largest.txt"
+    for content, expected in ((data, "not-found"), (data + b"\n", "invalid")):
+        if path.exists():
+            path.unlink()
+        path.write_bytes(content)
+        os.chmod(path, 0o600)
+        state = f.state(s, "lk-largest")
+        error = s.error(state, "import", path)
+        assert error["code"] == expected, (len(content), error)
+        assert s.names(state) == set()
+
+
 def export_import(s):
     """Answer 9: export lists the explicitly installed records; import installs
     them from the repositories, all or nothing, through install's trust path."""
@@ -799,5 +820,6 @@ def test(s):
     bare_profile(s, f)
     empty_import(s, f)
     lock_errors(s, f)
+    largest_export(s, f)
     g, listed = export_import(s)
     s.c["matrix"].extend(matrices(s, g, listed))

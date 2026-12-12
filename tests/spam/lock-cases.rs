@@ -211,6 +211,31 @@ fn export_cases(c: &mut Checks) {
         export::parse(&export::encode(&[Line { name: "a".to_string(), version: "1.0.0-rc.1".to_string() }])).is_ok(),
         "export: a pre-release version reads back",
     );
+    // Review of D-135, P3-1: the largest file export writes (256 lines, each
+    // NAME@VERSION of 255 bytes) reads back; one byte more is refused.
+    let largest: Vec<Line> = (0..256)
+        .map(|i| Line {
+            name: alloc::format!("p{:03}{}", i, "x".repeat(124)),
+            version: alloc::format!("1.0.0+{}", "b".repeat(120)),
+        })
+        .collect();
+    let bytes = export::encode(&largest);
+    c.check(bytes.len() == 16 + 256 * 256, "export: the largest export is 65,552 bytes");
+    c.check(export::parse(&bytes).as_ref() == Ok(&largest), "export: the largest export reads back");
+    let mut over = bytes.clone();
+    over.push(b'\n');
+    c.check(export::parse(&over).is_err(), "export: one byte more than the largest export refused");
+    // The largest lockfile (256 entries of the longest name@version) reads back.
+    let mut records = Vec::new();
+    for (i, l) in largest.iter().enumerate() {
+        let mut r = record(&l.name, &l.version, 'a', Reason::Explicit);
+        r.archive = alloc::format!("{:064x}", i);
+        records.push(r);
+    }
+    let lock = Lock::of(&db(records));
+    let bytes = lock.encode();
+    c.check(bytes.len() == 91_162, "lock: the largest lockfile is 91,162 bytes");
+    c.check(Lock::parse(&bytes).as_ref() == Ok(&lock), "lock: the largest lockfile reads back");
 }
 
 pub(super) fn run(c: &mut Checks) {
