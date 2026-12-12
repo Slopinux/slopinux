@@ -24,6 +24,9 @@ commands: install FILE.slpkg|NAME[@VERSION], remove NAME[@VERSION], list [NAME],
           check, mark-explicit, mark-dependency, protect, unprotect NAME[@VERSION]
 Versions: versions NAME, current NAME, use NAME@VERSION, pin NAME[@VERSION], unpin NAME.
 Profiles: profile list, profile create NAME, profile remove NAME [--yes].
+History: history (also: transaction list), rollback [ID], clean [--yes].
+rollback publishes a new state equal to the state before the current one, or to state ID
+from spam history; clean removes the states older than the current one and the 3 before it.
 VERSION is exact or a series (1, 1.2); a bare NAME means the default version.
 An install argument containing '/' or ending in .slpkg is a local archive.
 Local archives require --key FILE (raw 32-byte or lowercase hex Ed25519 public key).
@@ -146,7 +149,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
             }
         } else if o.command.is_empty() {
             o.command = text.to_string();
-        } else if o.command == "profile" && o.sub.is_none() {
+        } else if matches!(o.command.as_str(), "profile" | "transaction") && o.sub.is_none() {
             o.sub = Some(text.to_string());
         } else if o.argument.replace(text.to_string()).is_some() {
             return Err("too many arguments".to_string());
@@ -157,8 +160,12 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         "install" | "remove" | "info" | "owns" | "files" | "verify" | "mark-explicit"
         | "mark-dependency" | "protect" | "unprotect" | "deps" | "rdeps" | "graph"
         | "versions" | "current" | "use" | "pin" | "unpin" => Some(true),
-        "check" | "autoremove" => Some(false),
-        "list" => None,
+        "check" | "autoremove" | "history" | "clean" => Some(false),
+        "list" | "rollback" => None,
+        "transaction" => match o.sub.as_deref() {
+            Some("list") => Some(false),
+            _ => return Err("transaction needs list".to_string()),
+        },
         "profile" => match o.sub.as_deref() {
             Some("list") => Some(false),
             Some("create" | "remove") => Some(true),
@@ -180,6 +187,9 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         if o.argument.is_some() && !scope::valid_profile(argument) {
             return Err("invalid profile name".to_string());
         }
+    }
+    if o.command == "rollback" && o.argument.is_some() && !database::generation(argument) {
+        return Err("rollback takes a state ID from spam history (g- and 32 lowercase hex digits)".to_string());
     }
     if o.command == "use" && !argument.contains('@') {
         return Err("use requires NAME@VERSION".to_string());
@@ -234,6 +244,8 @@ fn is_mutation(command: &str) -> bool {
             | "use"
             | "pin"
             | "unpin"
+            | "rollback"
+            | "clean"
     )
 }
 fn text(s: &str) -> Json {
@@ -302,8 +314,20 @@ fn transaction_output(
     changed: bool,
     plan: Json,
 ) -> Result<()> {
+    transaction_output_with(o, db, target, changed, plan, &[], None)
+}
+/// `transaction_output` with extra fields and, optionally, the operation text.
+fn transaction_output_with(
+    o: &Options,
+    db: &Database,
+    target: &Target,
+    changed: bool,
+    plan: Json,
+    extra: &[(&str, Json)],
+    operation: Option<String>,
+) -> Result<()> {
     let path = format!("{}/current/tree", target.shown_profile());
-    let value = database::object(&[
+    let mut fields = alloc::vec![
         ("plan", plan),
         ("ok", Json::Bool(true)),
         ("changed", Json::Bool(changed && !o.dry)),
@@ -313,8 +337,11 @@ fn transaction_output(
         ("path", text(&path)),
         ("profile", text(&target.profile)),
         ("scope", text(target.kind.text())),
-    ]);
-    let operation = format!("{} {}", o.command, o.argument.as_deref().unwrap_or(""));
+    ];
+    fields.extend(extra.iter().cloned());
+    let value = database::object(&fields);
+    let operation =
+        operation.unwrap_or_else(|| format!("{} {}", o.command, o.argument.as_deref().unwrap_or("")));
     let summary = if o.dry {
         format!("would {}", operation)
     } else if changed {
@@ -396,6 +423,169 @@ fn profiles(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     };
     output(o, value, &summary)
 }
+/// One human line for a plan entry of `query::changes`.
+fn change_text(change: &Json) -> String {
+    let field = |k: &str| change.get(k).and_then(Json::as_str).unwrap_or("");
+    let identity = |v: &str| crate::versions::identity(field("name"), v);
+    match field("action") {
+        "default" => format!("default {} {} -> {}", field("name"), field("from"), field("to")),
+        action @ ("pin" | "unpin" | "install" | "replace" | "remove") => {
+            format!("{} {}", action, identity(field("version")))
+        }
+        other => other.to_string(),
+    }
+}
+/// `spam history`, `spam transaction list` (the same list, owners' answer 3),
+/// `spam rollback [ID]` and `spam clean` (Stage 8 #12 part 1, D-131).
+fn history(o: &Options, target: &Target, hook: Hook) -> Result<()> {
+    let access = if is_mutation(&o.command) && !o.dry {
+        Access::Write
+    } else {
+        Access::Read
+    };
+    let mut store = Store::open(target, access)?;
+    match o.command.as_str() {
+        "rollback" => {
+            let s = store.as_mut().ok_or_else(|| {
+                Error::NoState(format!("profile {} has no package state to roll back", target.profile))
+            })?;
+            let (planned, restored) = s.plan_rollback(o.argument.as_deref())?;
+            let changed = planned.packages != s.db.packages || planned.selections != s.db.selections;
+            let links = if changed { s.link_plan(&planned)? } else { None };
+            let plan = full_plan(&s.db, &planned, links.as_ref());
+            show_plan(o, &plan)?;
+            if changed && !o.dry {
+                s.publish(planned.clone(), hook)?;
+            }
+            transaction_output_with(
+                o,
+                if o.dry { &planned } else { &s.db },
+                target,
+                changed,
+                plan,
+                &[("restored", text(&restored))],
+                Some(format!("rollback to {}", restored)),
+            )
+        }
+        "clean" => {
+            let current = store.as_ref().map(|s| s.db.id.clone()).unwrap_or_default();
+            let cleanup = match &store {
+                Some(s) => {
+                    if !o.dry {
+                        hook("locked")?;
+                    }
+                    s.plan_clean()?
+                }
+                None => crate::history::Cleanup {
+                    kept: Vec::new(),
+                    remove: Vec::new(),
+                    retired: Vec::new(),
+                    unlisted: Vec::new(),
+                },
+            };
+            let changed = cleanup.changes();
+            if changed && !o.yes {
+                return Err(Error::Confirm(format!(
+                    "spam clean would remove {} earlier state(s) of profile {} ({} kept); pass --yes to remove them (spam clean --dry-run --yes lists them)",
+                    cleanup.remove.len() + cleanup.retired.len(),
+                    target.profile,
+                    cleanup.kept.len()
+                )));
+            }
+            let plan = cleanup.plan();
+            show_plan(o, &plan)?;
+            if let (Some(s), true, false) = (&store, changed, o.dry) {
+                s.apply_clean(&cleanup, hook)?;
+            }
+            let ids = |list: &[String]| Json::Array(list.iter().map(|i| text(i)).collect());
+            let path = format!("{}/current/tree", target.shown_profile());
+            let value = database::object(&[
+                ("plan", plan),
+                ("ok", Json::Bool(true)),
+                ("changed", Json::Bool(changed && !o.dry)),
+                ("dry_run", Json::Bool(o.dry)),
+                ("would_change", Json::Bool(changed)),
+                ("generation", text(&current)),
+                ("kept", ids(&cleanup.kept)),
+                ("unlisted", ids(&cleanup.unlisted)),
+                ("path", text(&path)),
+                ("profile", text(&target.profile)),
+                ("scope", text(target.kind.text())),
+            ]);
+            let mut human = if o.dry {
+                format!("would remove {} earlier state(s)", cleanup.remove.len() + cleanup.retired.len())
+            } else if changed {
+                format!("clean complete: removed {} earlier state(s)", cleanup.remove.len() + cleanup.retired.len())
+            } else {
+                "no change".to_string()
+            };
+            human = format!("{}; kept {} state(s)", human, cleanup.kept.len());
+            if !cleanup.unlisted.is_empty() {
+                human = format!(
+                    "{}\nnot removed (not states listed by spam history): {}",
+                    human,
+                    cleanup.unlisted.join(", ")
+                );
+            }
+            output(o, value, &human)
+        }
+        _ => {
+            let rows = match &store {
+                Some(s) => s.history()?,
+                None => Vec::new(),
+            };
+            let current = store.as_ref().map(|s| s.db.id.clone()).unwrap_or_default();
+            let value = Json::Array(
+                rows.iter()
+                    .map(|(state, packages, changes)| {
+                        database::object(&[
+                            ("generation", text(&state.id)),
+                            ("current", Json::Bool(state.id == current)),
+                            ("packages", Json::from_u64(*packages as u64)),
+                            (
+                                "previous",
+                                state.previous.as_deref().map_or(Json::Null, text),
+                            ),
+                            ("earlier", text(state.earlier.text())),
+                            ("changes", changes.clone().unwrap_or(Json::Null)),
+                        ])
+                    })
+                    .collect(),
+            );
+            let mut lines = Vec::new();
+            for (state, packages, changes) in &rows {
+                let listed = match changes {
+                    Some(Json::Array(list)) if !list.is_empty() => {
+                        list.iter().map(change_text).collect::<Vec<_>>().join(", ")
+                    }
+                    Some(_) => "no package change".to_string(),
+                    None => "changes unknown".to_string(),
+                };
+                let note = match state.earlier {
+                    crate::history::Earlier::Listed => String::new(),
+                    crate::history::Earlier::None => " (first state)".to_string(),
+                    crate::history::Earlier::Removed => format!(
+                        " (the earlier state {} no longer exists)",
+                        state.previous.as_deref().unwrap_or("")
+                    ),
+                    crate::history::Earlier::Unrecorded => " (earlier states were not recorded)".to_string(),
+                };
+                lines.push(format!(
+                    "{}{} {} package(s): {}{}",
+                    state.id,
+                    if state.id == current { " (current)" } else { "" },
+                    packages,
+                    listed,
+                    note
+                ));
+            }
+            if lines.is_empty() {
+                lines.push(format!("no package states in profile {}", target.profile));
+            }
+            output(o, value, &lines.join("\n"))
+        }
+    }
+}
 fn execute(o: &Options, hook: Hook) -> Result<()> {
     if o.command == "help" {
         return output(o, text(HELP), HELP);
@@ -406,6 +596,9 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
     let target = target(o)?;
     if o.command == "profile" {
         return profiles(o, &target, hook);
+    }
+    if matches!(o.command.as_str(), "history" | "transaction" | "rollback" | "clean") {
+        return history(o, &target, hook);
     }
     let argument = o.argument.as_deref().unwrap_or("");
     if o.command == "install" {
@@ -609,6 +802,8 @@ fn code(e: &Error) -> &'static str {
         Error::Confirm(_) => "confirm",
         Error::OldLayout(_) => "unsupported-layout",
         Error::LinksIncomplete(_) => "links-incomplete",
+        Error::NoState(_) => "not-found",
+        Error::History(_) => "invalid",
         Error::Links(_) | Error::LinkDirectory(_) => "invalid",
     }
 }
@@ -661,7 +856,7 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
         Err(e) => {
             let message=match &e {Error::CommitUncertain(n)=>format!("generation switch may already be committed (errno {}); inspect spam check before retrying",n),Error::Invalid(message)=>(*message).to_string(),
                 Error::Missing(name)=>format!("not installed or not owned: {}",name),
-                Error::Dependency(message)|Error::Ambiguous(message)|Error::Pinned(message)|Error::Permission(message)|Error::Confirm(message)|Error::Links(message)|Error::LinkDirectory(message)=>message.clone(),
+                Error::Dependency(message)|Error::NoState(message)|Error::History(message)|Error::Ambiguous(message)|Error::Pinned(message)|Error::Permission(message)|Error::Confirm(message)|Error::Links(message)|Error::LinkDirectory(message)=>message.clone(),
                 Error::Exists(name)=>format!("profile already exists: {}",name),
                 Error::OldLayout(path)=>format!("unsupported state layout: {} is from a SPAM development build before profiles; this version neither reads nor migrates it (move the state directory away and reinstall)",path),
                 Error::LinksIncomplete(n)=>format!("the change is committed, but updating ~/.local/bin failed (errno {}); run spam check to repair the executable links",n),

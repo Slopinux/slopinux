@@ -1083,6 +1083,50 @@ never end up in a runtime image, and the ELF audit enforces that.
   downloader (which must end the attempt with an error, not abort), and refuses
   two jobs writing one file through one path opened twice, a hard link, a `dup`,
   and a first and third job, leaving every file's old content untouched.
+- Stage 8 #12 part 1 (D-131, history, rollback and clean). `spam-unit` adds
+  `history-cases` (both `previous.json` encodings byte for byte, the round trip, 22
+  malformed records refused, the 256-byte bound, the keep rule). `spam-fuzz` adds a
+  nineteenth 12,000-input family, "history records" (no panic; an accepted record
+  names a well-formed generation or none, fits the bound and survives SPAM's own
+  encoding); the arguments family includes the new commands. `spam-core-run` runs
+  `scripts/tests/spam-history-test.py`: the record in every new generation, the
+  history newest first with its changes, `transaction list` equal to it (JSON and
+  human), usage errors, one-step and ID rollbacks (pins, reasons and defaults
+  restored exactly; a second rollback undoes the first; rollback to the current
+  state publishes nothing), every refusal with the state byte for byte unchanged
+  (unknown ID, a generation an interrupted install abandoned, a dirty tree, a
+  missing or modified store object of the target, the held lock, malformed,
+  looping and symlinked records, an unrecorded previous state, a first state,
+  `--system` as an ordinary user), independent profiles, `~/.local/bin` following a
+  rollback and a foreign entry refusing it, `clean` (`--yes` required, dry run,
+  4 states kept, `unlisted` generations and the store untouched, the list ending in
+  `removed`), hostile trees for `clean` (a regular file, a FIFO, a hard-linked
+  database, unexpected entries at both levels, a generation or `tree/` replaced by
+  a link or a file, foreign owners as root: all refused with nothing removed;
+  links to other directories and read-only package directories removed without
+  touching what they point to; an interrupted removal finished) and fault matrices
+  with an error and a SIGKILL at each of rollback's 12 and clean's 8 checkpoints
+  (after every cut `check` passes, the history is a chain of the kept states plus
+  an unbroken newer part of the removed ones, and a retry reaches the new state).
+  After the independent review (2026-12-12): the symbolic-link cases check
+  `invalid` and the path; a listed generation replaced by a link to an identical
+  copy; a damaged listed state (database missing, garbage, or another state's)
+  refused by `history`, `transaction list`, `rollback` (default, older, newer,
+  `--dry-run`), `clean` and `clean --dry-run` with nothing changed; "no longer
+  exists" in the human history and in the rollback refusal when the previous
+  generation directory is gone; clean's matrix has 11 checkpoints with
+  `generation-emptying` inside each removal and checks after every cut that every
+  listed state is complete; `oversized()` puts one entry above the 32,768 bound in
+  `generations/` (`clean` and its dry run refused with the limit named, `history`
+  and `check` still work). `run-test-spam-core` checks that root's `clean` reduced
+  the system scope's generations. Mutants killed: removal without the rename (the
+  review's M8), listed databases left unchecked, a link to a listed generation
+  reported as `io`.
+  `run-test-spam-core` adds the system scope: uid 1000 reads the history and is
+  refused `rollback` and `clean`; root rolls back, undoes it and cleans.
+  Local results (2026-12-12, emulated x86_64): `spam-unit` 3,689 checks, `spam-fuzz`
+  19 families × 12,000, the history suite 494 commands; the full `spam-core` and
+  `run-test-spam-core` run on CI.
 
 ## Continuous integration
 

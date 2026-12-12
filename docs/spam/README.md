@@ -21,7 +21,8 @@ signed `.slpkg` packages, the local CLI with atomic generations, dependency
 resolution/graph queries/autoremove (D-089), several installed versions with
 automatic aliases, `use`/`current`/`versions` and pinning (D-090), and user and
 system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
-Candidates are signed local archives; repositories remain #9–#10. See STATUS.md
+Item #12 part 1 adds `history`/`transaction list`, `rollback` and `clean` (D-131);
+`cache clean` and the rest of #12 are unfinished. Candidates are signed local archives; repositories remain #9–#10. See STATUS.md
 for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
@@ -147,6 +148,7 @@ STATE/
     ├── current -> generations/g-<32 hex digits>
     └── generations/g-<32 hex digits>/
         ├── database.json
+        ├── previous.json         the state it replaced (#12, D-131)
         ├── tree/                 merged directories and file/symlink entries
         └── aliases/              (#7)
 ```
@@ -186,7 +188,8 @@ A failure after the rename has an explicit `commit-uncertain` result: inspect
 `spam check` before retrying. Retry validates the actual pointer, removes a checked
 stale pending pointer under the lock and can adopt a fully prepared store object.
 Incomplete staging directories and historical data are retained and never activated.
-Rollback/history/cleanup UI is #12, not part of this core command set.
+History, rollback and the removal of old generations are #12 part 1 (D-131, "History,
+rollback and clean" below).
 
 `verify NAME` checks the original archive signature, database manifest, stored
 bytes/types/modes/links and that package's active paths. `check` additionally
@@ -288,7 +291,8 @@ virtual dependency to another already active provider. It does not recursively
 remove unrelated packages. `autoremove` computes reachability from every explicit
 or protected package in the selected profile, retaining their full dependency
 closures and removing only unreachable dependency records together. It deactivates
-files without deleting retained store objects or old generations; cleanup is #12.
+files without deleting retained store objects or old generations; `spam clean`
+(#12 part 1, D-131) removes old generations, never store objects.
 
 ### Versions and aliases (Stage 8 #7, D-090)
 
@@ -418,7 +422,7 @@ any link validation and before staging; exceeding them gives error code
 `invalid` with the messages `an alias tree exceeds 4,096 entries` and `alias
 trees exceed 65,536 entries in one generation`. The measurement behind the
 generation bound is in D-090. Every retained generation keeps its alias trees
-(old generations are kept until cleanup, #12).
+(old generations are kept until `spam clean` removes them, D-131).
 Generic versions have no series aliases. Repository versions in `versions` are
 a later item (#9). Since #8 every path above is per profile
 (`STATE/profiles/NAME/current/aliases/`, D-093) and the limits apply per profile.
@@ -466,8 +470,9 @@ state's links unchanged until the next ordinary mutation or `check`.
 list` with `--system` work for an ordinary user. Such a query never writes or
 creates anything and does not take the scope lock (`.lock` is root's, 0600): it
 reads the profile's `current` pointer once and answers from that generation,
-whose files are never changed after publication (generations are only added, and
-nothing is deleted before cleanup #12). So a query while root mutates gives the
+whose files are never changed after publication (generations are only added;
+`spam clean`, D-131, removes only states older than the current one and the 3
+before it). So a query while root mutates gives the
 state before or after root's commit, never a mixture, and is never `busy`. State
 must still be root-owned with the system modes. `check` by an ordinary user
 audits that generation but repairs nothing: its JSON has `"read_only": true` and
@@ -484,11 +489,11 @@ STATE/
 └── profiles/
     ├── default/                     always exists (created on first install)
     │   ├── current -> generations/g-HEX
-    │   ├── generations/g-HEX/{database.json,tree/,aliases/}  aliases/NAME@VERSION/ is a link tree
+    │   ├── generations/g-HEX/{database.json,previous.json,tree/,aliases/}  aliases/NAME@VERSION/ is a link tree
     │   └── links.json               user scope only: ~/.local/bin record
     ├── NAME/                        spam profile create NAME
     ├── .create-HEX/                 an interrupted profile create (ignored)
-    └── .removed-NAME-HEX/           a removed profile, retained until cleanup (#12)
+    └── .removed-NAME-HEX/           a removed profile, retained (spam clean does not remove it)
 ```
 
 A state directory with `current`, `current.next` or `generations` at its top is
@@ -635,6 +640,94 @@ aliases, 18 with four). `profile create`: `locked`,
 looks at the profile and decides everything under it (exists, database, audit,
 package count, `--yes`), so a concurrent install into a profile that looked empty
 either gets `busy` or makes the removal need `--yes` (PR #110 review).
+
+### History, rollback and clean (Stage 8 #12 part 1, D-131)
+
+The owners' answers of 2026-12-06 and every agent's choice awaiting the owners are
+recorded in D-131. Examples:
+
+```sh
+spam history                       # newest first; the current state on top
+spam transaction list --json       # the same list (answer 3)
+spam rollback --dry-run            # preview: back to the state before the current one
+spam rollback                      # a NEW state equal to the previous one (answer 1)
+spam rollback                      # ... and again: undoes the first rollback
+spam rollback g-0123456789abcdef0123456789abcdef   # any state spam history lists
+spam clean --dry-run --yes         # what clean would remove
+spam clean --yes                   # keep the current state and the 3 before it
+spam history --profile work        # every command works per profile and scope
+```
+
+**States.** Each generation published since #12 records the generation it
+replaced in `generations/g-HEX/previous.json`
+(`{"format":1,"previous":"g-HEX"}`, `null` for a profile's first state), written
+with `database.json` before the pointer rename. The history of a profile is the
+chain of these records from `current`, so (as long as nobody edits a record) it
+lists only states that were really active; a generation an interrupted operation
+abandoned is never a state. A
+generation made by an earlier SPAM build has no record: the list ends there
+(`earlier: "unrecorded"`). A state is named by its generation ID, the same text
+every mutation returns as `generation`.
+
+**`history` / `transaction list`** (read-only; an ordinary user may read the
+system scope's history). JSON: an array, newest first, of `generation`, `current`,
+`packages` (installed versions), `previous` (ID or null), `earlier` (`listed`,
+`none` for the first state, `removed` when the previous generation directory no
+longer exists, as after `clean`, `unrecorded`) and `changes`:
+the plan entries (`install`, `replace`, `remove`, `default`, `pin`, `unpin`)
+between that state and the one before it, or null when that one is not
+available. Human output: one line per state, e.g.
+`g-… (current) 3 package(s): remove beta@1.0.0`.
+
+**A damaged history** refuses `history`, `transaction list`, `rollback` and
+`clean` alike with `invalid` and a message naming the path (D-131 choices 16 and
+18): a looping, malformed or symbolic-linked `previous.json`, a listed generation
+that is a link or not a directory, or a listed state whose `database.json` is
+missing, unreadable, invalid or names another generation. Nothing is hidden,
+rolled back to across the damage, or removed.
+
+**`rollback [ID]`** publishes a new generation whose database (records, reasons,
+protection, optional selections, default versions and pins) equals the target
+state's; without ID the target is the state before the current one, so a second
+`rollback` undoes the first. It is an ordinary mutation: scope lock, audit of the
+current state (`modified`), plan before staging, `--dry-run`, the publish
+checkpoints, `~/.local/bin` by D-093's rules (a foreign entry at a name the
+rollback newly provides: `conflict`). Every store object of the target state must
+be present and unmodified (`not-found` / `modified`); nothing is reinstalled or
+downloaded. `not-found`: an ID the history does not list (an abandoned or
+removed generation), no state before the first one, a removed or unrecorded
+previous state. A malformed ID is a usage error. Rolling back to the current
+state changes nothing. JSON adds `"restored": ID`.
+
+**`clean [--yes]`** (per profile) keeps the current state and the 3 listed states
+before it and removes the older listed states. It never removes store objects,
+generations the history does not list (reported as `unlisted`), or retired and
+staged profiles. It needs `--yes` whenever it would remove something, also with
+`--dry-run` (error `confirm`). JSON adds `kept` and `unlisted`; plan entries
+`remove-state` (oldest first) and `finish-removal`. Before anything is removed,
+every entry of `generations/` and every directory to be removed is inspected:
+only generation IDs and `.clean-g-HEX` directories in `generations/`; only
+`database.json`, `previous.json` (single-link regular files), `tree/` and
+`aliases/` at a generation's top; only directories and symbolic links below;
+every entry owned by the scope's owner and on the same file system. Anything else
+refuses the whole clean (`modified`) with nothing removed. Links are removed with
+`unlinkat`, never followed. Each state is renamed to `.clean-g-HEX` first (it
+leaves the history with that one rename) and then removed; an interrupted removal
+is finished by the next `clean`. Checkpoints: `locked`, `checked`, then
+`generation-retired`, `generation-emptying` (after the first entry inside it is
+removed) and `generation-removed` per state; a rollback has the
+publish checkpoints of every other generation switch (12 for a profile with two
+exact aliases, more with `~/.local/bin`).
+
+**Limits:** `clean` reads at most 32,768 entries of `generations/`; above that it
+refuses (`invalid`, nothing removed) and says so, while `history` and `check`
+still work. `history` and `clean` take time that grows with the square of the
+number of states, from sloplibc's allocator on `main` (measurements in D-131).
+
+**Unfinished:** `spam cache clean` (answer 5) is not built: `main` has no download
+or build cache to clean yet (they come with the repository and build items).
+Removing store objects no generation uses, abandoned generations and retired
+profiles is left to the owners' answers on D-131's questions.
 
 ### Development workflow
 

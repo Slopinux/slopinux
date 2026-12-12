@@ -39,8 +39,15 @@ pub enum Error {
     Links(String),
     /// ~/.local/bin cannot hold SPAM's links (the reason, or the full refusal).
     LinkDirectory(String),
+    /// A state `spam history` does not list or cannot reach (Stage 8 #12, D-131).
+    NoState(String),
+    /// A damaged history: a listed state or its record cannot be used (code
+    /// `invalid`; the message names the path, D-131).
+    History(String),
 }
 pub type Result<T> = core::result::Result<T, Error>;
+/// unlinkat(2) flag: remove a directory instead of a file (Linux value).
+const AT_REMOVEDIR: i32 = 0x200;
 impl From<crate::package::Error> for Error {
     fn from(e: crate::package::Error) -> Self {
         Self::Package(e)
@@ -302,6 +309,12 @@ impl Fd {
         let path = cstr(path)?;
         // SAFETY: path is terminated, only a leaf is removed, never a directory tree.
         cvt(unsafe { ffi::unlinkat(self.0, path.as_ptr(), 0) }).map(|_| ())
+    }
+    /// Remove the empty directory `path` (one leaf, never followed).
+    pub fn remove_dir(&self, path: &str) -> Result<()> {
+        let path = cstr(path)?;
+        // SAFETY: path is terminated; AT_REMOVEDIR removes only an empty directory.
+        cvt(unsafe { ffi::unlinkat(self.0, path.as_ptr(), AT_REMOVEDIR) }).map(|_| ())
     }
     pub fn children(&self) -> Result<Vec<String>> {
         let copy = self.dir(".")?;
