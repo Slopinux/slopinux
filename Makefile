@@ -2747,17 +2747,18 @@ slopcc-sema-fuzz: $(BUILD)/.audit-slopcc-sema-fuzz
 	    -Islopinit -Isloplog $(SLOPCC_FUZZ_SOURCES)
 	@CC="$(CC)" $(PYTHON) tests/slopcc/sema_fuzz_gcc_check.py $(BUILD)/test/slopcc/sema-fuzz/gcc
 
-# slopcc code generation (14d, D-140): the run-test corpus tests/slopcc/run/, each
-# program built by slopcc (assembled and linked by the GNU tools against sloplibc) and
-# by GCC, both ELF-audited and run, their output and status compared with the expected
-# ones; slopcc-ubsan must give the same assembly.
+# slopcc code generation (14d, D-140; docs/slopcc/README.md §10 "Tests").
 # slopcc -S over every real C source: compiled and assembled, or refused by reason.
 slopcc-codegen-sources: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/codegen_sources.py
 
+# The IR dumps, every refusal of the border, the driver's output handling and the
+# limits, on slopcc and slopcc-ubsan.
 slopcc-codegen-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/test_codegen.py
 
+# Generated programs without undefined behaviour, built by slopcc and by GCC, the
+# results compared; slopcc-ubsan must give the same assembly.
 slopcc-codegen-fuzz: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)" \
 	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
@@ -2768,6 +2769,10 @@ slopcc-codegen-fuzz: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPL
 slopcc-float-consts: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 	@BUILD="$(BUILD)" CC="$(CC)" $(PYTHON) tests/slopcc/float_consts.py
 
+# The run-test corpus tests/slopcc/run/: each program built by slopcc (assembled and
+# linked by the GNU tools against sloplibc) and by GCC, both ELF-audited and run, their
+# output and status compared with the expected ones; slopcc-ubsan must give the same
+# assembly.
 slopcc-run-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)" \
 	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \

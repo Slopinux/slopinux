@@ -23,9 +23,10 @@ recursion or quadratic time: aggregate nesting (the 1024-level limit, and brace 
 through 1023 levels), array sizes that overflow, every input-controlled sequence with
 200,000 items (cases, case and label runs, else-if arms, labels and gotos, typedef
 chains, redeclarations, statements, tentative definitions, initializer elements, an
-initializer frame oscillating at depth 16), 150,000 designated elements, and at the
-parser's lower limits 16,384 enumerators and members (accessed, initialized, designated
-100,000 times, enumerators sized by struct definitions) and 1024 parameters; _Generic
+initializer frame oscillating at depth 16), 150,000 designated elements, 50,000
+overriding initializers in scattered order, and at the parser's lower limits 16,384
+enumerators and members (accessed, initialized, designated 100,000 times, enumerators
+sized by struct definitions) and 1024 parameters; _Generic
 at its 1024-association limit.
 
 Case inputs are NAME.c.in, never NAME.c: `make analyze` compiles every *.c in the tree.
@@ -343,6 +344,14 @@ def generated(binary):
                "} v = {\n" + "".join(".m%d = 1,\n" % ((i * 7919) % m) for i in range(100000)) +
                "};\n")
     expect("100000 designators into 16384 members", ["-fsyntax-only", p], 0, out="", err="")
+    # overriding initializers in scattered order: each override is a search in the
+    # element index, not a walk over the elements before it (sinit.c)
+    forms = ["[%d].s.y = 1", "[%d] = { .l = 2 }", "[%d].s = { 3 }", "[%d].s.x = 4"]
+    p = source("overrides", "struct pt { int x, y; };\nunion pu { struct pt s; long l; };\n"
+               "union pu a[%d] = {\n" % m + "".join(
+                   forms[i % 4] % ((i * 7919) % m) + ",\n" for i in range(50000)) + "};\n")
+    expect("50000 overriding initializers into 16384 unions", ["-fsyntax-only", p], 0, out="",
+           err="")
     # enumerators asked for one by one (struct sizes using the previous one) resume
     # where evaluation stopped instead of walking from the first
     p = source("enumerator-structs", "enum E { A0 = 0,\n" + "".join(

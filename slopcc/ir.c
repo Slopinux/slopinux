@@ -98,6 +98,12 @@ unsigned ir_slot(struct cg *g, uint64_t size, uint64_t align, const char *name)
 
     if (f == NULL || g->failed)
         return 0;
+    if (align > 16) {
+        /* every caller refuses such objects first: the frame is aligned to 16 */
+        cg_error(g, g->lfile, g->lline, "internal error: frame object aligned to %llu bytes",
+                 (unsigned long long)align);
+        return 0;
+    }
     if (f->nslots + 1 >= f->capslots) {
         unsigned cap = f->capslots == 0 ? 16 : f->capslots * 2;
         struct ir_slot *n = ir_alloc(g, (size_t)cap * sizeof *n);
@@ -384,6 +390,8 @@ struct ir_sym *ir_sym(struct cg *g, const char *name, int is_func, int persisten
     }
     s->name = name;
     s->is_func = (unsigned char)is_func;
+    if (strlen(name) > g->max_name)
+        g->max_name = strlen(name);
     return s;
 }
 

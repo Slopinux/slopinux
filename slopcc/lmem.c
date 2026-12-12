@@ -200,6 +200,8 @@ static int compound_lvalue(struct cg *g, struct node *e, struct lval *lv)
         lv->mem.sym = cg_compound_sym(g, d);
         return lv->mem.sym != NULL ? 0 : -1;
     }
+    if (cg_auto_object(g, d, d->type, e->file, e->line) < 0)
+        return -1;
     slot = ir_slot(g, cg_size(d->type), cg_object_align(d, d->type), "(compound literal)");
     if (slot == 0)
         return -1;

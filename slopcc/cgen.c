@@ -8,16 +8,18 @@
  * first declarations.
  *
  * Two passes: the first lowers everything and writes nothing, so that every refusal
- * ("not supported yet") and error is found before any text is written; the second
+ * ("not supported yet"), error and limit (the frame size, x86_frame(); the memory the
+ * second pass needs, cc_codegen()) is found before any text is written; the second
  * writes. Both lower the same tree in the same order, so they number labels and
- * symbols alike and the second cannot meet an error the first did not.
+ * symbols alike and the second cannot meet an error the first did not; only a failed
+ * write of the output can stop it.
  *
  * What is refused (each a FILE:LINE "not supported yet" error naming the sub-item that
  * adds it; README §10 "The border", §13): variadic function definitions, calls to
  * variadic functions, structures and unions passed or returned by value, __int128
- * arithmetic, __asm__ and the __builtin_* calls other than the floating ones (14f);
- * _Thread_local objects and automatic objects aligned to more than 16 bytes (no
- * source uses them).
+ * values, automatic objects holding one and __int128 static initializers, __asm__ and
+ * the __builtin_* calls other than the floating ones (14f); _Thread_local objects and
+ * automatic objects aligned to more than 16 bytes (no source uses them).
  */
 
 #include <stdarg.h>
@@ -28,12 +30,24 @@
 
 void cg_error(struct cg *g, const char *file, unsigned line, const char *fmt, ...)
 {
-    char msg[400];
+    char text[400], *msg = text;
     va_list ap;
+    int n;
 
     va_start(ap, fmt);
-    (void)vsnprintf(msg, sizeof msg, fmt, ap);
+    n = vsnprintf(text, sizeof text, fmt, ap);
     va_end(ap);
+    if (n > 0 && (size_t)n >= sizeof text) {
+        /* a message with a long name: formatted again at its full length */
+        msg = pp_alloc(g->pp, (size_t)n + 1);
+        if (msg != NULL) {
+            va_start(ap, fmt);
+            (void)vsnprintf(msg, (size_t)n + 1, fmt, ap);
+            va_end(ap);
+        } else {
+            msg = text;
+        }
+    }
     if (!g->failed)
         pp_error_at(g->pp, file != NULL ? file : g->s->p->main_file, line, "%s", msg);
     g->failed = 1;
@@ -98,6 +112,52 @@ uint64_t cg_object_align(const struct decl *d, const struct type *t)
     if (t->kind == TY_ARRAY && cg_size(t) >= 16 && a < 16)
         a = 16;
     return a;
+}
+
+/* Whether an object of type t holds an __int128 value, which the code generator cannot
+ * lower yet (itself, an element or a member at any depth): 2 if it does, else 1. Each
+ * tag is walked once (tag->cg_holds keeps the answer), so the work is
+ * linear in the number of tags; the depth is bounded by the layout's nesting limit. */
+static unsigned char holds(const struct type *t)
+{
+    struct decl *m;
+    unsigned char k = 1;
+
+    while (t->kind == TY_ARRAY)
+        t = t->base;
+    switch (t->kind) {
+    case TY_INT128: case TY_UINT128:
+        return 2;
+    case TY_STRUCT: case TY_UNION:
+        break;
+    default:
+        return 1;
+    }
+    if (t->tag->cg_holds != 0)
+        return t->tag->cg_holds;
+    for (m = t->tag->members; m != NULL && k == 1; m = m->next)
+        if (m->kind == D_MEMBER)
+            k = holds(m->type);
+    t->tag->cg_holds = k;
+    return k;
+}
+
+/* An automatic object (declared, or a compound literal) of type t that cannot have a
+ * frame slot yet: one that holds an __int128 value at any depth (the values of that
+ * type are refused, and their frame slots are 14f's to lay out) or one aligned to more than 16 bytes (the frame is aligned to 16, D-140). 0 if it
+ * can have one, else -1 after the refusal. */
+int cg_auto_object(struct cg *g, const struct decl *d, const struct type *t,
+                   const char *file, unsigned line)
+{
+    if (holds(t) == 2) {
+        cg_unsupported(g, file, line, "__int128 arithmetic (sub-item 14f)");
+        return -1;
+    }
+    if (cg_object_align(d, t) > 16) {
+        cg_unsupported(g, file, line, "automatic objects aligned to more than 16 bytes");
+        return -1;
+    }
+    return 0;
 }
 
 /* A block-scope static object of the function being lowered: a `.Ls` symbol, and its
@@ -375,7 +435,7 @@ static void lower_function(struct cg *g, struct node *n)
                 if (i != NULL)
                     i->a = v;
             }
-            if (!g->failed && ir_check(g, f) == 0 && g->emit) {
+            if (!g->failed && ir_check(g, f) == 0 && x86_frame(g, f) == 0 && g->emit) {
                 if (g->dump_ir)
                     dump_function(g, f);
                 else
@@ -456,9 +516,12 @@ int cc_codegen(struct sema *s, int dump_ir, struct cc_buf *out,
                int (*flush)(void *ctx, const char *data, size_t len), void *ctx)
 {
     struct cg *g = salloc(s, sizeof *g);
+    struct cc_arena *a = &s->pp->arena;
+    size_t before;
 
     if (g == NULL || s->pp->errors != 0)
         return -1;
+    before = a->used;
     g->s = s;
     g->pp = s->pp;
     g->dump_ir = dump_ir;
@@ -469,6 +532,17 @@ int cc_codegen(struct sema *s, int dump_ir, struct cc_buf *out,
     pass(g);
     if (g->errors || s->pp->errors != 0)
         return -1;
+    /* pass 2 lowers the same tree again and takes at most what pass 1 took from the
+     * translation unit's arena (symbols of block-scope statics and file-scope compound
+     * literals; the rest is cached or in the per-function arena), so the memory limit
+     * too is found before anything is written */
+    if (a->used - before > a->limit - a->used || out_prepare(g) < 0 ||
+        a->used - before > a->limit - a->used) {
+        if (!s->pp->fatal)
+            pp_fatal_here(s->pp, "memory limit of %lu bytes exceeded",
+                          (unsigned long)a->limit);
+        return -1;
+    }
     g->emit = 1;
     pass(g);
     if (g->errors || s->pp->errors != 0)

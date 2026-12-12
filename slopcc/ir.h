@@ -47,6 +47,8 @@
  * translation unit.
  */
 
+#include <stdarg.h>
+
 #include "sema.h"
 #include "arena.h"
 
@@ -214,6 +216,8 @@ struct cg {
     void *ctx;
     int write_failed;
     int section;             /* the current section, -1 before the first */
+    size_t max_name;         /* the longest symbol name (pass 1 finds it) */
+    struct cc_buf scratch;   /* a memory operand too long for its caller's buffer */
 };
 
 /* ir.c */
@@ -258,6 +262,8 @@ int cg_ir_type(struct cg *g, const struct type *t, const char *file, unsigned li
 uint64_t cg_size(const struct type *t);
 int cg_value_size(const struct type *t);
 uint64_t cg_object_align(const struct decl *d, const struct type *t);
+int cg_auto_object(struct cg *g, const struct decl *d, const struct type *t,
+                   const char *file, unsigned line);
 struct ir_sym *cg_block_static(struct cg *g, struct decl *d);
 struct ir_sym *cg_decl_sym(struct cg *g, struct decl *d);
 struct ir_sym *cg_compound_sym(struct cg *g, struct decl *d);
@@ -311,6 +317,7 @@ struct ir_sym *data_string(struct cg *g, const struct node *str, uint64_t size);
 int string_unit_size(const struct strlit *str);
 
 /* x86.c */
+int x86_frame(struct cg *g, struct ir_func *f);
 void x86_function(struct cg *g, struct ir_func *f);
 
 /* irdump.c */
@@ -321,6 +328,9 @@ void dump_data(struct cg *g, const struct ir_data *d);
 void out_put(struct cg *g, const char *s, size_t n);
 void out_str(struct cg *g, const char *s);
 void out_fmt(struct cg *g, const char *fmt, ...);
+void out_vfmt(struct cg *g, const char *fmt, va_list ap);
+int out_room(struct cg *g, struct cc_buf *b, size_t n);
+int out_prepare(struct cg *g);
 void out_section(struct cg *g, int section);
 void out_data(struct cg *g, const struct ir_data *d);
 void out_symbol_head(struct cg *g, const struct ir_sym *sym, int global, int is_func);

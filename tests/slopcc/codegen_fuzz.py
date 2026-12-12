@@ -75,6 +75,15 @@ fixes, and seed 14 programs 629 and 4570, the last only in its unit of 100, whic
 (unsequenced side effects, which the generator avoids by construction), so every
 disagreement printed is worth a look.
 
+What it does not generate (the run tests, tests/slopcc/run/, cover these by hand):
+switch statements have at most five cases from the fixed values {0, 1, 2, 3, -1, 7,
+100, 255, -128, 65535}, so the binary search of more than four cases is rarely reached
+and never with 64-bit or sparse values; there is no goto, no compound literal, no copy
+or value of a structure, no string literal, no pointer arithmetic or pointer
+difference, and the only static address constants are `&object` without an offset.
+The integer functions have at most nine parameters (so up to three on the stack), the
+floating ones up to twelve.
+
 Usage: codegen_fuzz.py [PROGRAMS [SEED]]; environment FUZZ_PROGRAMS, FUZZ_SEED.
 """
 

@@ -432,6 +432,12 @@ struct ir_data *data_object(struct cg *g, struct decl *d, struct ir_sym *sym,
         if (pieces == NULL || order == NULL || tmp == NULL)
             return NULL;
         for (e = d->elems, k = 0; e != NULL; e = e->next, k++) {
+            if (e->expr == NULL) {
+                /* a zero-fill element occurs only in automatic objects (README §7) */
+                cg_error(g, d->file, d->line, "internal error: zero-fill element in a "
+                         "static object");
+                return NULL;
+            }
             if (make_piece(g, e, &pieces[k]) < 0)
                 return NULL;
             pieces[k].order = (unsigned)k;

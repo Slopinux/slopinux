@@ -36,6 +36,15 @@ __int128 x;
 void f(void) { x = x + 1; }
 >>>
 FILE:2: error: not supported yet: __int128 arithmetic (sub-item 14f)
+### int128-automatic-object-unused
+void n(void) { __int128 x; }
+>>>
+FILE:1: error: not supported yet: __int128 arithmetic (sub-item 14f)
+### int128-automatic-union-member
+union U { int i; unsigned __int128 w; };
+int g(void) { return (union U){ 1 }.i; }
+>>>
+FILE:2: error: not supported yet: __int128 arithmetic (sub-item 14f)
 ### int128-static-init
 __int128 y = 1;
 >>>
@@ -79,11 +88,11 @@ FILE:2: error: initializer element is not a constant expression (C17 6.7.9p4)
 void f(void) { _Alignas(32) char c = 0; (void)c; }
 >>>
 FILE:1: error: not supported yet: automatic objects aligned to more than 16 bytes
-### union-overwrites-address
-int x;
-union u { int *p; char c[8]; } v = { .p = &x, .c[1] = 2 };
+### automatic-compound-literal-aligned-32
+struct A32 { _Alignas(32) char c; };
+int f(void) { return (&(struct A32){ 1 })->c; }
 >>>
-FILE:2: error: not supported yet: an initializer that overwrites part of an address constant
+FILE:2: error: not supported yet: automatic objects aligned to more than 16 bytes
 ### one-error-per-function
 int f(unsigned x) { return __builtin_clz(x); }
 int g(int n, ...) { return n; }

@@ -23,6 +23,10 @@ into slopcc code: a line `/* callee-saved: FUNCTION */` in NAME.gcc.c.in names a
 function whose GCC code must save every callee-saved register (%rbx, %rbp, %r12-%r15),
 which is checked on GCC's assembly (so the test really exercises them).
 
+slopcc compiles with RUNTEST_SLOPCC defined, GCC without: a program checks a result
+where slopcc's documented behaviour differs from GCC's (an agent's choice awaiting the
+owners) against each compiler's own rule, so both builds still print the same line.
+
 Inputs are NAME.c.in, never NAME.c: `make analyze` compiles every *.c in the tree.
 """
 
@@ -93,12 +97,12 @@ def programs():
 
 
 def slopcc_compile(src, out, tag):
-    rc, so, se = run([SLOPCC, "-S"] + INCLUDES + [src, "-o", out])
+    rc, so, se = run([SLOPCC, "-S", "-DRUNTEST_SLOPCC"] + INCLUDES + [src, "-o", out])
     if not check(rc == 0 and se == b"", "%s: slopcc -S %s" % (tag, src),
                  "status %d\n%s" % (rc, se.decode("utf-8", "replace"))):
         return False
     alt = out + ".ubsan.s"
-    rc, so, se = run([SLOPCC_UBSAN, "-S"] + INCLUDES + [src, "-o", alt])
+    rc, so, se = run([SLOPCC_UBSAN, "-S", "-DRUNTEST_SLOPCC"] + INCLUDES + [src, "-o", alt])
     same = rc == 0 and se == b"" and read(out) == read(alt)
     check(same, "%s: slopcc-ubsan -S %s gives the same assembly" % (tag, src),
           "status %d\n%s" % (rc, se.decode("utf-8", "replace")))

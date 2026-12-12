@@ -27,7 +27,8 @@
  * <maybe undefined>` when such an operand is evaluated or not depending on a floating
  * condition (sconst.c). Implicit conversions are `convert REASON` lines above
  * their operand: decay, function, null, pointer, promote, arith, assign, default-arg.
- * Initializers are listed flattened (sinit.c): `init @OFFSET[.BIT:WIDTH]: TYPE`.
+ * Initializers are listed flattened (sinit.c): `init @OFFSET[.BIT:WIDTH]: TYPE`, or
+ * `init @OFFSET: TYPE zero-fill` for an element that zeroes the subobject.
  *
  * Recursion is bounded like the analysis: expressions by CC_MAX_TREE_DEPTH (plus the
  * inserted conversions), statements by CC_MAX_NEST.
@@ -358,6 +359,10 @@ static void elems(struct tdumper *w, unsigned level, const struct init_elem *e)
         }
         puts_(w, ": ");
         type(w, e->type);
+        if (e->expr == NULL) {
+            puts_(w, " zero-fill\n");
+            continue;
+        }
         put(w, "\n", 1);
         texpr(w, level + 1, e->expr);
     }

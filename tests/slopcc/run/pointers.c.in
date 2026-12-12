@@ -38,6 +38,48 @@ static long sum_matrix(int m[][4], int rows)
     return s;
 }
 
+struct odd3 { unsigned char b[3]; };
+struct odd5 { unsigned char b[5]; };
+struct odd7 { char c[7]; };
+struct six { short s[3]; };
+static struct odd3 o3[10];
+static struct odd5 o5[10];
+static struct odd7 o7[10];
+static struct six s6[10];
+
+/* Pointer arithmetic with an index known only at run time on elements of odd and
+ * non-power-of-two sizes (each element's first byte holds its number). */
+static void odd_sizes(int i, long j)
+{
+    struct odd3 *p3 = o3;
+    struct odd5 *p5 = o5;
+    struct odd7 *p7 = o7;
+    struct six *p6 = s6;
+    int k;
+
+    for (k = 0; k < 10; k++) {
+        o3[k].b[0] = (unsigned char)(30 + k);
+        o5[k].b[0] = (unsigned char)(50 + k);
+        o7[k].c[0] = (char)(70 + k);
+        s6[k].s[0] = (short)(60 + k);
+    }
+    p_i("o3 p+i", (p3 + i)->b[0]);
+    p_i("o5 i+p", (i + p5)->b[0]);
+    p_i("o7 p+j", (p7 + j)->c[0]);
+    p_i("s6 p+i", (p6 + i)->s[0]);
+    p3 += i;
+    p_i("o3 add-assign", p3->b[0]);
+    p3 -= j - 3;
+    p_i("o3 sub-assign", p3->b[0]);
+    p5 = &o5[9];
+    p_i("o5 p-i", (p5 - i)->b[0]);
+    p_i("o7 p[-i]", (&o7[8])[-i].c[0]);
+    p_i("o5 bytes", (char *)(o5 + i) - (char *)o5);
+    p_i("o7 bytes", (char *)(p7 + j) - (char *)p7);
+    p_i("o3 diff", (o3 + j) - (o3 + i));
+    p_i("o7 diff", &o7[j] - &o7[i]);
+}
+
 static void swap(int **a, int **b)
 {
     int *t = *a;
@@ -132,5 +174,11 @@ int main(void)
     p_i("(char*)q-(char*)a", (char *)q - (char *)a);
     p_i("ptr cond", (x > 6 ? px : py) == px);
     p_i("long ptr diff", &ll[2] - &ll[0]);
+    {
+        volatile int vi = 5;
+        volatile long vj = 7;
+
+        odd_sizes(vi, vj);
+    }
     return 0;
 }

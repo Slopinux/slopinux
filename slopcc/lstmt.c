@@ -351,8 +351,9 @@ void lower_stmt(struct cg *g, struct node *n)
 
 /* The elements of an automatic object's analysed initializer, stored into the object
  * at obj (zeroed first unless it is a scalar: C17 6.7.9p21 zeroes what the list does
- * not name, and a later element for the same subobject overrides an earlier one,
- * 6.7.9p19, which applying them in order gives). */
+ * not name; the analysis leaves no overridden element, 6.7.9p19, and a later element
+ * may only overwrite part of an earlier struct or union value or zero-fill element, so
+ * applying them in order gives the object). */
 void lower_auto_init(struct cg *g, const struct ir_mem *obj, struct decl *d,
                      const struct type *t)
 {
@@ -371,6 +372,16 @@ void lower_auto_init(struct cg *g, const struct ir_mem *obj, struct decl *d,
             return;
         }
         lower_mem_offset(g, &m, (int64_t)e->offset);
+        if (x == NULL) {
+            /* a zero-fill element: its subobject, part of an earlier struct or union
+             * value, is zeroed before the elements inside it (README §7, D-113) */
+            if (e->width != 0) {
+                cg_error(g, d->file, d->line, "internal error: zero-fill bit-field");
+                return;
+            }
+            lower_zero(g, &m, cg_size(e->type));
+            continue;
+        }
         ir_located(g, x->file, x->line);
         if (e->width != 0) {
             int sign = e->type->kind != TY_BOOL && is_signed_kind(int_kind(e->type));
@@ -432,12 +443,9 @@ void lower_local_decl(struct cg *g, struct decl *d)
             (void)cg_block_static(g, d);
         return;
     }
-    align = cg_object_align(d, t);
-    if (align > 16) {
-        cg_unsupported(g, d->file, d->line, "automatic objects aligned to more than 16 "
-                       "bytes");
+    if (cg_auto_object(g, d, t, d->file, d->line) < 0)
         return;
-    }
+    align = cg_object_align(d, t);
     d->cg_slot = ir_slot(g, cg_size(t), align, d->name != NULL ? d->name->name : NULL);
     d->cg_gen = g->gen;
     if (d->cg_slot == 0)
