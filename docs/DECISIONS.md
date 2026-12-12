@@ -131,6 +131,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-118 | HTTP repositories in the `spam` commands: transport, mirrors, progress | [spam](spam/DECISIONS.md) |
 | D-119 | HTTPS in SPAM's HTTP client and download library (Stage 8 #13 part 5) | [spam](spam/DECISIONS.md) |
 | D-120 | `https://` repositories in the `spam` commands (Stage 8 #13 part 6) | [spam](spam/DECISIONS.md) |
+| D-121 | The heap allocator scales with the number of blocks (supersedes part of D-013) | [sloplibc](sloplibc/DECISIONS.md) |
 | D-122 | Decisions split into project-wide and per-component files | project (this file) |
 | D-123 | VGA text console uses the kernel's virtual terminal, not 0xB8000 | project (this file) |
 | D-124 | `tty` unit key selects a terminal for `console = interactive` | [slopinit](slopinit/DECISIONS.md) |
