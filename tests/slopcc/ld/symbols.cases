@@ -652,16 +652,21 @@ status 0
 exit 11
 
 ### archive-common-member-common
-# A member whose definition is itself common (and larger) is not
-# linked: foo stays main.o's common at the start of the .bss-only segment
-# (0x402000, exit 0); linked, its .data would move foo to 0x402008.
+# A member whose definition is itself common (and larger) is not linked:
+# foo stays main.o's 4-byte common, 4 bytes after b (exit 4); linked, the
+# 8-byte common aligned to 8 would put it 8 bytes after b. The exit status is
+# that distance, not an address: GNU ld's layout differs from slopld's.
 === main.s
 	.text
 	.globl _start
 _start:
-	mov $foo, %edi
+	lea foo(%rip), %rdi
+	lea b(%rip), %rax
+	sub %rax, %rdi
 	mov $60, %eax
 	syscall
+	.bss
+b:	.zero 1
 	.comm foo, 4, 4
 === def.s
 	.comm foo, 8, 8
@@ -674,7 +679,7 @@ other:	.long 1
 --- brief
 >>>
 status 0
-exit 0
+exit 4
 
 ### archive-common-weak-definition
 # A weak definition does not link its member: foo stays a zero common.
