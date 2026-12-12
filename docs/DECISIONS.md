@@ -123,6 +123,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-100 | Bind network images to the selected kernel and support built-in drivers | project (this file) |
 | D-101 | Slopsh prompt configuration: data, not a startup script | [slopsh](slopsh/DECISIONS.md) |
 | D-110 | Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification | [slopcrypto](slopcrypto/DECISIONS.md) |
+| D-112 | SPAM's isolated build sandbox (Stage 8 #11 part 1) | [spam](spam/DECISIONS.md) |
 | D-114 | SPAM repository commands and install by name from signed local repositories | [spam](spam/DECISIONS.md) |
 | D-115 | sloptls part 3: X.509 parsing, chain validation and host names | [sloptls](sloptls/DECISIONS.md) |
 | D-116 | Repository publishing: `spam repo create|publish|sign|rotate-key` and `spam key generate` | [spam](spam/DECISIONS.md) |
@@ -138,7 +139,17 @@ one and mark the old one `Superseded by D-NNN`.
 | D-126 | slopgfx starts on fbdev, 32 bpp, with KD_GRAPHICS | [slopgfx](slopgfx/DECISIONS.md) |
 | D-127 | slopgfx G2: bounded P6 PPM images and line/blit primitives | [slopgfx](slopgfx/DECISIONS.md) |
 | D-128 | slopgfx G3: an original 5x7 bitmap font and text rendering | [slopgfx](slopgfx/DECISIONS.md) |
+| D-129 | Source archives and patches for the build system (Stage 8 #11 part 2) | [spam](spam/DECISIONS.md) |
 | D-130 | Removing a package from a repository: `spam repo unpublish` and `spam repo clean` | [spam](spam/DECISIONS.md) |
+| D-131 | SPAM history, rollback and clean of package states (Stage 8 #12 part 1) | [spam](spam/DECISIONS.md) |
+| D-132 | Configuration files and `spam config`: the per-attempt download limits as settings | [spam](spam/DECISIONS.md) |
+| D-133 | Recipes, `spam build` and `spam package` (Stage 8 #11 part 3) | [spam](spam/DECISIONS.md) |
+| D-134 | `spam outdated`, `spam upgrade [NAME]` and recommendations of optional dependencies | [spam](spam/DECISIONS.md) |
+| D-135 | `spam lock`, `spam unlock`, `spam export FILE` and `spam import FILE` | [spam](spam/DECISIONS.md) |
+| D-136 | `spam doctor` and `spam env shell` | [spam](spam/DECISIONS.md) |
+| D-137 | `spam completion`, the Slopsh completion hook, and metapackages | [spam](spam/DECISIONS.md) |
+| D-138 | `spam cache clean` (Stage 8 #12 part 7) | [spam](spam/DECISIONS.md) |
+| D-139 | Build dependencies from repositories (Stage 8 #11 part 4) | [spam](spam/DECISIONS.md) |
 
 ---
 

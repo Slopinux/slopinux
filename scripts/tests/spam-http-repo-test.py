@@ -16,7 +16,8 @@ failure fails all); no network for repo list, search, info, check and a cached
 install (no request reaches the server, then the server is stopped); progress on a
 pseudo-terminal and none otherwise; error and SIGKILL at every checkpoint of an
 install over HTTP. Slow-server cases use the test-only spam-fault with short time
-limits (SPAM_TEST_HTTP_LIMITS); spam itself always uses its defaults.
+limits (SPAM_TEST_HTTP_LIMITS); spam itself uses its defaults unless the
+configuration files set them (D-132, `configured_limits` in spam-http-repo-servers.py).
 
 Every write is under BUILD/test/spam-http-repo; HOME points there. As uid 0 every
 command names its own --root or uses --user, never /var/lib/spam.

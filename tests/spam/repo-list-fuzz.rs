@@ -362,6 +362,10 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         // D-118: mirrors.
         b"--mirror", b"http://m/r", b"http://h/p/",
         b"--forget",
+        // D-134: outdated and upgrade [NAME].
+        b"upgrade", b"outdated", b"--with-optional", b"--yes",
+        // D-135: lock, unlock, export FILE, import FILE.
+        b"lock", b"unlock", b"export", b"import", b"list.txt",
     ];
     for i in 0..count {
         let mut args: Vec<Vec<u8>> = alloc::vec![b"spam".to_vec()];
@@ -441,6 +445,36 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         }
         if matches!(command, b"repo" | b"update" | b"search") && (has(b"--profile") || has(b"--dry-run")) {
             return Err(format!("--profile or --dry-run accepted for a repository command {}", i));
+        }
+        // D-134: outdated takes no operand and changes nothing; upgrade takes at
+        // most one NAME without @VERSION and none of install's options.
+        if command == b"outdated" && (words.len() != 1 || has(b"--dry-run")) {
+            return Err(format!("outdated accepted with an operand or --dry-run {}", i));
+        }
+        if command == b"upgrade" {
+            if words.len() > 2 || words.get(1).is_some_and(|w| w.contains(&b'@')) {
+                return Err(format!("upgrade accepted with more than one NAME or NAME@VERSION {}", i));
+            }
+            if has(b"--with") || has(b"--key") || has(b"--with-optional") || has(b"--forget") {
+                return Err(format!("upgrade accepted an install or repository option {}", i));
+            }
+        }
+        // D-135: lock and unlock take no operand; export and import exactly one
+        // FILE; export changes no state (no --dry-run); none takes install's
+        // or the repository commands' options.
+        if matches!(command, b"lock" | b"unlock") && words.len() != 1 {
+            return Err(format!("{} accepted with an operand {}", String::from_utf8_lossy(command), i));
+        }
+        if matches!(command, b"export" | b"import") && words.len() != 2 {
+            return Err(format!("{} accepted without exactly one FILE {}", String::from_utf8_lossy(command), i));
+        }
+        if command == b"export" && has(b"--dry-run") {
+            return Err(format!("export accepted --dry-run {}", i));
+        }
+        if matches!(command, b"lock" | b"unlock" | b"export" | b"import")
+            && (has(b"--with") || has(b"--key") || has(b"--with-optional") || has(b"--forget") || has(b"--mirror"))
+        {
+            return Err(format!("{} accepted an install or repository option {}", String::from_utf8_lossy(command), i));
         }
     }
     Ok(())

@@ -1,5 +1,32 @@
 # SPAM handoff — Stage 8 #9 parts 2 to 4, #10 part 2, #13 part 6
 
+## Item 12 combined (`stage8-12-management`, 2026-12-12)
+
+The seven item-12 parts are merged onto `main` (5dd0e033) on `stage8-12-management`,
+one merge commit each, in this order: `stage8-12a-history` (part 1, D-131),
+`stage8-12c-lock` (part 3, D-135, bringing part 2, D-134), `stage8-12e-doctor`
+(part 5, D-136), `stage8-12f-completion` (part 6, D-137), `stage8-12g-cache-clean`
+(part 7, D-138), `stage8-12d-config` at `60e9118b` (part 4, D-132). The points where
+the parts meet were fixed after the merges, each test first, and recorded in the
+nearer decision: completion of every command (D-137), `upgrade` and `import` reading
+the configured download limits (D-132), a package its repository removed in
+`outdated`/`upgrade` (D-134), `rollback --dry-run` under a lockfile (D-135), doctor
+and the other parts' files (D-136). Open for the owners: the agent's choices those
+notes list, `tls_warnings` in `upgrade`/`import --json` (D-134), doctor and the
+lockfile check (D-136). Next: merge item 11 (`stage8-11-build`) and check where the
+two items meet (completion of the build commands, `cli::downloads()` for source
+downloads, `doctor`/`clean`/`cache clean` against the build cache and build
+directories).
+
+**Since:** item 11 (`stage8-11-build`, `f814bab7`) is merged on
+`stage8-11-12-spam` (one PR for items 11 and 12). Where the items meet: completion
+of `build`/`package` (D-137), the configured download limits for `build`'s sources
+and build dependencies (D-132, the agent's choice), and the item-12 commands
+against built packages and the build's files (D-139, D-133, D-136, D-138), each
+pinned in `spam-build-test.py`. Still open for the owners: removing build caches
+(D-138 question 6), a killed build's leftovers (D-133 B10), the store cleanup
+(D-139 C5).
+
 ## Next session: after `https://` repositories (#13 part 6, D-120)
 
 Updated 2026-12-11 on `stage8-13f-https-repos` (base: PR #129's `stage8-10b-http-repos`,
@@ -48,9 +75,75 @@ for a new TLS error, `repo_http::tls_class`, `down` and `ranked`.
   close_notify answers being re-confirmed); D-118's readings awaiting confirmation (#129); D-115
   and D-117's points under re-confirmation (#123, #125). Change only the behaviour an
   answer names, with its test.
-- **Not started:** item 11 (build system: recipes, isolated builds) and item 12
-  (transactions history, rollback, lockfiles, cleanup of retained objects); ROADMAP
-  Stage 8 has their criteria.
+- **Since (2026-12-12):** item 12's seven parts are combined on
+  `stage8-12-management` (section "Item 12 combined" above); item 11 is on
+  `stage8-11-build`.
+
+## Stage 8 #12 part 3 (D-135): `lock`, `unlock`, `export`, `import`
+
+Branch `stage8-12c-lock`, stacked on `stage8-12b-upgrade` (part 2 below).
+- **Code.** `spam/src/lockfile.rs`: the lockfile format (`Lock::of`, `encode`,
+  `parse`, `allows`), `read` (owner, mode, single link, bound), the lock rule
+  (`added`, `check`, `guard`, `refused`), `write`/`remove` (the commit points of
+  `lock`/`unlock`) and `check_profile` (`spam check`). The rule is applied in
+  `install::Prepared::prepare` (repository offers and discovered entries filtered
+  by `install::offered`, local archives by `locked_archive`, `outside_lock` for a
+  resolver failure after filtering), in `upgrade::compare`/`plan` (status
+  `Locked`), in `import::plan`, on each finished plan, in `Prepared::commit` and in
+  `Store::publish`. `spam/src/export.rs`: the export format and the file's path
+  rules (`keyfile::split`, `fs::absolute`, `keyfile::create`); `spam/src/import.rs`:
+  the multi-root planner (the per-name path of `install NAME`). CLI: `cli::lock`,
+  `export`, `import`, and `apply` (shared by install and import).
+- **Downloads.** `import` fetches archives like `install NAME`; `lock`, `unlock`
+  and `export` contact nothing. When this branch meets `stage8-12d-config`, add
+  `import` to `cli::downloads()` together with `upgrade`.
+- **Open.** D-135's first two questions (the two file formats), its agent's
+  choices (a)–(s) and the independent review's four questions await the owners; change only what an answer changes, with its
+  tests (`tests/spam/lock-cases.rs`, `tests/spam/lock-fuzz.rs`,
+  `scripts/tests/spam-lock-test.py`).
+
+## Stage 8 #12 part 2 (D-134): `outdated`, `upgrade`, recommendations
+
+Branch `stage8-12b-upgrade`, stacked on `stage8-10b-http-repos` (PR #129).
+- **Code.** `spam/src/upgrade.rs`: `newer` (the only place an upgrade chooses a
+  version; under a lockfile `compare` gives it only locked offers, D-135), `compare` (statuses per installed
+  name), `outdated`, `plan` (the upgrade under the scope lock, building an
+  `install::Prepared` that `commit` publishes) and `removals` (answer 6). Shared with
+  install: `install::fetch_selected` and `install::finish`; recommendations:
+  `Prepared::recommendations`. CLI: `cli::upgrade`, `with_recommendations`.
+- **Downloads.** `upgrade` fetches archives (HTTP repositories too) through
+  `repo_install::fetch_all`, as `install NAME`; `outdated` contacts nothing. A
+  configuration branch's list of downloading commands must include `upgrade`.
+- **Open.** D-134's agent's choices (a)–(s) and the seven questions from the independent review await the owners; change only the
+  behaviour an answer changes, with its tests (`tests/spam/upgrade-cases.rs`,
+  `scripts/tests/spam-upgrade-test.py`).
+
+## #12 part 4 on top of #10 part 2: configuration files (D-132)
+
+Updated 2026-12-12 on `stage8-12d-config`, stacked on `stage8-10b-http-repos`
+(PR #129). Nothing on the HTTPS chain needs to change for it; what a branch built
+on #129 (such as #130, `stage8-13f-https-repos`) meets when it merges:
+
+- New module `spam/src/config.rs`: reads `/etc/spam/config.toml` and
+  `~/.config/spam/config.toml` (`[download]` `connect_timeout_ms`,
+  `idle_timeout_ms`, `attempt_timeout_ms`), `spam config` and `spam config set`.
+  `config::apply(kind, rooted, home)` runs in `cli::execute` before every command
+  `cli::downloads()` names (`repo add`, `repo update`, `update`, `install NAME`)
+  and calls `repo_http::set_limits` with the configured keys only; `--root` reads
+  no file. A new downloading command (or an HTTPS one that is not in
+  `downloads()`) must be added there, or it keeps the defaults. Also add its
+  command line to the list in `config-cases.rs` (`commands`, over
+  `cli::reads_configuration`): that check catches a listed command whose
+  classification changes, not a new command nobody listed.
+- `toml.rs` gained `parse_located` (the line of every statement) and
+  `Display for ErrorKind`; `toml::parse` and its error text are unchanged.
+- Tests: `tests/spam/config-cases.rs` (unit), `config-fuzz.rs` (two families),
+  `scripts/tests/spam-config-test.py` (`make spam-config-run`, in `make check`),
+  `configured_limits()` in `spam-http-repo-servers.py`. `spam-fault` reads
+  `SPAM_TEST_SYSTEM_CONFIG` (a stand-in for the system file; host suites must
+  never use the real `/etc/spam`).
+- Open: D-132's twenty agent's choices, first the per-file limit that the
+  settings now change although 169.a gives it no option.
 
 ## Earlier: the HTTPS integration on top of #10 part 2 (done in #13 part 6, D-120)
 
@@ -146,9 +239,10 @@ last refreshed for #8 on `stage8-8-profiles`.
   of the running jobs before each job starts and before each ready socket is
   read, so every lookup ends there (as unanswered). `Resolver::new` is unchanged
   (no cap). A TLS step that could block the loop would need the same treatment.
-  (5) **174.b:** the per-attempt limits are to become user settings, but the
-  mechanism is undecided; nothing changed (constants `http::DEFAULT_*_MS`, read
-  through `repo_http::limits()`).
+  (5) **174.b:** the per-attempt limits are to become user settings; on
+  `stage8-10b-http-repos` nothing changed (constants `http::DEFAULT_*_MS`, read through
+  `repo_http::limits()`). `stage8-12d-config` (D-132, section above) makes them
+  settings of the configuration files.
 - **What my code assumes about the byte stream.** Nothing beyond ordered bytes with
   a clean end-of-stream (close-delimited bodies are accepted) and errors as errno:
   `repo_http` sees only `download::run` outcomes (`Success`/`Failure` with
@@ -170,9 +264,10 @@ last refreshed for #8 on `stage8-8-profiles`.
   `run-test-spam-http` (`tests/spam/spam-http-selftest.rs`,
   `scripts/tests/spam-http-qemu-test.py`: host repository via the publisher
   commands, guest at 10.0.2.2).
-- **Known limits.** Metadata parsing is quadratic in targets entries until the
-  sloplibc allocator fix lands (keep test repositories small); HTTP adds no extra
-  parsing. While an install's archives are read from their in-memory files, all of
+- **Known limits.** Metadata parsing was quadratic in targets entries through
+  sloplibc's old first-fit allocator; D-121 now bounds every allocator call, and the
+  real parse of a 16,384-entry document has not been measured since (STATUS.md,
+  *Known issues*); HTTP adds no extra parsing. While an install's archives are read from their in-memory files, all of
   them exist once and the one being read twice (at most 256 MiB at the 128 MiB
   bound). Intermediate commits `06a04bb`–`c2ac349` of the review round do not build
   alone (the library's new `Options` fields reach their callers in `3fbaea8`).
@@ -230,12 +325,14 @@ last refreshed for #8 on `stage8-8-profiles`.
   the owner that no committed list names). Lockless readers (`repo list`,
   `search`, `info`) re-read the list up to three times when a named state is gone.
   Item 12's `cache clean` must keep the same discipline for the cache.
-- **sloplibc allocator cost (found in review round 1, not fixed here):** `Loaded::load`
-  over one repository with 500 / 1,000 / 2,000 entries takes 1.3 / 5 / 19 s under
-  Rosetta, quadratic because sloplibc's first-fit `malloc`/`free` walk every block
-  (`sloplibc/stdlib.c`); 16,384 entries (the targets bound) would take about 20
-  minutes. A faster allocator is a `sloplibc:` task of its own (D-114 round 1
-  point 8); SPAM's parsing is linear.
+- **sloplibc allocator cost (found in review round 1; measured before D-121):**
+  `Loaded::load` over one repository with 500 / 1,000 / 2,000 entries took 1.3 / 5 /
+  19 s under Rosetta, quadratic because the old first-fit `malloc`/`free` in
+  `sloplibc/src/stdlib.c` walked every block; 16,384 entries (the targets bound) would
+  have taken about 20 minutes. D-121 (PR #128) replaced that allocator with
+  segregated free lists and boundary tags in `sloplibc/src/malloc.c`, a bounded
+  number of headers per call; these figures have not been re-measured on it.
+  SPAM's parsing is linear (D-114 round 1 point 8).
 - **Measurement note:** `run-test-spam-unit` took 141 s under TCG on the busy Mac on
   2026-12-07 against its 180 s `SPAM_UNIT_TIMEOUT` (the cases #9 part 2 adds cost
   under a second); by D-081's rule that run alone would ask for 570 s. Not changed
@@ -313,9 +410,23 @@ sources of truth. Refresh this handoff when the next milestone changes its facts
 - Items #6 (PR #102) and #7 (PR #106) are merged into `main`.
 - Item #8 is [PR #110](https://github.com/Slopinux/slopinux/pull/110), branch
   `stage8-8-profiles`, based on `main`. PR #121 (the build sandbox) is stacked on it.
+- Item #11 continues the stack: PR #165 (part 2, source archives and patches,
+  `stage8-11b-archives`, D-129) on PR #121, and part 3 (recipes, `spam build`,
+  `spam package`, D-133) on `stage8-11c-build`, stacked on PR #165, and part 4
+  (build dependencies from repositories, D-139) on `stage8-11d-build-deps`, stacked
+  on part 3 with `stage8-10b-http-repos` merged in.
 - Parallel branches add new modules only: repository metadata (`spam/src/repo*`,
   D-091), the HTTP client (`spam/src/http*`, `url.rs`, `download.rs`, D-092), TLS
   primitives in `slopcrypto/` (D-094) and a compiler in `slopcc/` (D-095).
+- Item #12 part 5 (`spam doctor`, `spam env shell`, D-136) is
+  [PR #170](https://github.com/Slopinux/slopinux/pull/170), branch
+  `stage8-12e-doctor`, stacked on PR #129 (`stage8-10b-http-repos`). Code:
+  `spam/src/doctor.rs` (reuses `check`'s functions: `store::pending`,
+  `Store::link_check`/`apply_link_repair`, `repo_cli::check_repositories`,
+  `check_cache`, `health`), `spam/src/env_shell.rs`; tests
+  `scripts/tests/spam-doctor-test.py`, `tests/spam/env-cases.rs` and the
+  `env_shell` section of `spam-core-selftest`. D-136 lists 22 agent's choices for
+  the owners.
 - Check the current head rather than assuming these recorded SHAs remain the tips.
 
 ## PR #100 CI workspace fix (D-088)

@@ -27,8 +27,24 @@ system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
 #9 part 3 (D-116) adds the publisher commands `repo create|publish|sign|rotate-key` and
 `spam key generate`; part 4 (D-130) adds `repo unpublish` and `repo clean`. #10 adds
 the HTTP/1.1 download library (part 1, D-092) and HTTP repositories in the
-commands with mirrors and download progress (part 2, D-118). HTTPS (#13),
-recipes (#11) and the rest remain. See
+commands with mirrors and download progress (part 2, D-118). #13 adds HTTPS to the
+download library (part 5, D-119) and `https://` repositories (part 6, D-120). Item
+#11 part 1 adds the isolated build sandbox as a library (D-112); part 2 adds the
+source-archive reader and the patch applier, also as libraries (D-129); part 3 adds
+recipes, `spam build` and `spam package` (D-133); part 4 resolves a recipe's build
+dependencies from the scope's repositories into the store and shows them read-only
+in the sandbox (D-139). Item #12 part 1 adds `history`/`transaction list`,
+`rollback` and `clean` (D-131); #12 part 2 (D-134) adds `spam outdated`, `spam
+upgrade [NAME]` and optional dependencies shown as recommendations; #12 part 3
+(D-135) adds `spam lock`, `spam unlock`, `spam export FILE` and `spam import FILE`;
+#12 part 4 (D-132) adds the configuration files and `spam config` with the
+per-attempt download limits as the only settings; #12 part 5 adds `spam doctor` and
+`spam env shell` (D-136); #12 part 6 adds `spam completion` with a Slopsh completion
+hook and supported metapackages (D-137); #12 part 7 adds `spam cache clean`
+(D-138). `spam install --build NAME` and `install NAME --build`/`--binary` are
+unfinished (how a repository carries a recipe is an owners' question in D-139), and
+so are `https://` recipe sources (D-133); named groups are postponed (D-137). The
+rest remains. See
 STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
@@ -155,6 +171,7 @@ STATE/
     ├── current -> generations/g-<32 hex digits>
     └── generations/g-<32 hex digits>/
         ├── database.json
+        ├── previous.json         the state it replaced (#12, D-131)
         ├── tree/                 merged directories and file/symlink entries
         └── aliases/              (#7)
 ```
@@ -197,7 +214,8 @@ A failure after the rename has an explicit `commit-uncertain` result: inspect
 `spam check` before retrying. Retry validates the actual pointer, removes a checked
 stale pending pointer under the lock and can adopt a fully prepared store object.
 Incomplete staging directories and historical data are retained and never activated.
-Rollback/history/cleanup UI is #12, not part of this core command set.
+History, rollback and the removal of old generations are #12 part 1 (D-131, "History,
+rollback and clean" below).
 
 `verify NAME` checks the original archive signature, database manifest, stored
 bytes/types/modes/links and that package's active paths. `check` additionally
@@ -257,7 +275,9 @@ are recursive requirements. Optional arrays become requirements only for records
 selected with `--with-optional`; this option enables optional dependencies for the
 explicit archive and newly selected local candidates. Existing optional selection
 is preserved on replacement/reinstall. Build requirements are parsed/validated but
-never installed as runtime dependencies; their build-environment integration is #11.
+never installed as runtime dependencies; `spam build` resolves them from the configured
+repositories and shows them read-only at `/deps/NAME` (D-139, "Build dependencies from
+repositories").
 Optional arrays do not change automatically just because a matching package exists.
 
 Optional `[package] provides = ['capability@VERSION']` lists capabilities with
@@ -299,7 +319,8 @@ virtual dependency to another already active provider. It does not recursively
 remove unrelated packages. `autoremove` computes reachability from every explicit
 or protected package in the selected profile, retaining their full dependency
 closures and removing only unreachable dependency records together. It deactivates
-files without deleting retained store objects or old generations; cleanup is #12.
+files without deleting retained store objects or old generations; `spam clean`
+(#12 part 1, D-131) removes old generations, never store objects.
 
 ### Versions and aliases (Stage 8 #7, D-090)
 
@@ -431,7 +452,7 @@ any link validation and before staging; exceeding them gives error code
 `invalid` with the messages `an alias tree exceeds 4,096 entries` and `alias
 trees exceed 65,536 entries in one generation`. The measurement behind the
 generation bound is in D-090. Every retained generation keeps its alias trees
-(old generations are kept until cleanup, #12).
+(old generations are kept until `spam clean` removes them, D-131).
 Generic versions have no series aliases. `versions` lists installed versions
 only; `info NAME` of a name that is not installed lists a repository's versions
 (D-114). Since #8 every path above is per profile
@@ -480,8 +501,9 @@ state's links unchanged until the next ordinary mutation or `check`.
 list` with `--system` work for an ordinary user. Such a query never writes or
 creates anything and does not take the scope lock (`.lock` is root's, 0600): it
 reads the profile's `current` pointer once and answers from that generation,
-whose files are never changed after publication (generations are only added, and
-nothing is deleted before cleanup #12). So a query while root mutates gives the
+whose files are never changed after publication (generations are only added;
+`spam clean`, D-131, removes only states older than the current one and the 3
+before it). So a query while root mutates gives the
 state before or after root's commit, never a mixture, and is never `busy`. State
 must still be root-owned with the system modes. `check` by an ordinary user
 audits that generation but repairs nothing: its JSON has `"read_only": true` and
@@ -498,11 +520,11 @@ STATE/
 └── profiles/
     ├── default/                     always exists (created on first install)
     │   ├── current -> generations/g-HEX
-    │   ├── generations/g-HEX/{database.json,tree/,aliases/}  aliases/NAME@VERSION/ is a link tree
+    │   ├── generations/g-HEX/{database.json,previous.json,tree/,aliases/}  aliases/NAME@VERSION/ is a link tree
     │   └── links.json               user scope only: ~/.local/bin record
     ├── NAME/                        spam profile create NAME
     ├── .create-HEX/                 an interrupted profile create (ignored)
-    └── .removed-NAME-HEX/           a removed profile, retained until cleanup (#12)
+    └── .removed-NAME-HEX/           a removed profile, retained (spam clean does not remove it)
 ```
 
 A state directory with `current`, `current.next` or `generations` at its top is
@@ -535,7 +557,7 @@ A named profile must be created first (otherwise `not-found`, nothing created).
 
 `default` is always the active profile; there is no command to switch it. Only
 `default` is integrated: in the user scope through `~/.local/bin`, in the system
-scope through `PATH`. `spam env` (#12) will build on named profiles.
+scope through `PATH`. `spam env shell NAME` (#12, D-136) starts a shell with a named profile first in PATH.
 
 **Executables.** User scope, default profile, default state only: for every NAME
 for which a lookup of `current/tree/bin/NAME` ends at a regular file of the merged
@@ -650,6 +672,459 @@ looks at the profile and decides everything under it (exists, database, audit,
 package count, `--yes`), so a concurrent install into a profile that looked empty
 either gets `busy` or makes the removal need `--yes` (PR #110 review).
 
+### Build sandbox (Stage 8 #11 part 1, D-112)
+
+A library only: `spam::sandbox::run(&Spec) -> Result<Outcome, Error>` runs one untrusted
+build script; there is no `spam build` yet. The owner's answers and the full design are
+in D-112; this section is the reference for the parts that build on it.
+
+**What the script sees.** A fresh root (a tmpfs, read-only) containing exactly:
+
+| Path | What |
+|---|---|
+| each input's `inside` path | the host directory, read-only, `nosuid,nodev` (the caller passes the base system's `/bin`, build dependencies and sources) |
+| the build area's `inside` path | the one writable host directory, `nosuid,nodev`; also the working directory |
+| `/dev` | read-only tmpfs: `null`, `zero`, `full`, `random`, `urandom` (the host's nodes, read-only, `nosuid,noexec`) and the links `fd -> /proc/self/fd`, `stdin`, `stdout`, `stderr` |
+| `/proc` | a new proc instance that shows only the sandbox's own processes; `/proc/sys` read-only |
+
+Not provided: `/sys`, `/tmp` (use a directory in the build area), `/etc`, any other host
+path, a terminal, a network (only a down loopback in its own network namespace).
+The host name is `spam-build`. Stdin is the sandbox's `/dev/null`; stdout and stderr
+are a pipe of the sandbox, which its init copies into the caller's output descriptor
+(a regular file or a pipe, open with `O_WRONLY` or `O_RDWR`; anything else is refused),
+so the script never holds a descriptor of the caller and cannot read back, truncate or
+change the caller's output through `/proc/self/fd`, nor reach the init's descriptors
+through `/proc/1/fd`. Output is never dropped: a non-blocking output is waited on
+(`poll` for `POLLOUT`; its flags are not changed), and any write error on it (EFBIG
+from the caller's own file-size limit, ENOSPC, EPIPE when a pipe's reader is gone, ...)
+ends the run at once with `Error::Output(errno)`, the script killed with the whole
+sandbox and the output incomplete. The environment is exactly the
+specification's list; every signal starts at its default action with an empty mask.
+The script runs as the fixed build ID, uid and gid 7000 (`sandbox::BUILD_UID`,
+`BUILD_GID`; owner's answer, D-112), the same on every machine: the only IDs mapped,
+each to the caller's real uid or gid. Inside, files the script creates and the
+caller's own files show as 7000, root's and other users' as 65534 (the overflow ID),
+supplementary groups as 65534; on the host the script's files belong to the caller.
+`/proc/self/uid_map` and `gid_map` still show which real IDs 7000 stands for (by
+design). The script has no
+capabilities, an empty bounding set, `no_new_privs`, locked securebits and no way to
+create a nested user namespace; inside, set-ID files have no effect (outside, see
+"The build area" below).
+
+**Specification (`sandbox_spec.rs`, checked before anything is opened).** `program`
+(absolute, inside a bind), `args`, `env` (`NAME=value`, unique valid names), `inputs`
+(at most 64 binds), `build` (one bind), `output` (descriptor), `limits` (`seconds`
+1–604,800 always; optional `cpu_seconds`, `file_size`, `processes`, `open_files` (at
+least 4: 0-2 and one more), `address_space`, never 0 or infinite; they are set in the
+script's process just before its exec and bind everything it starts, not the init that
+writes the output, so `file_size` never cuts the log; `processes` counts the init too). Paths are normalised absolute paths
+(no empty, `.` or `..` component, at most 4,095 bytes, components at most 255). A host
+source may not be `/` or lie in `/proc`, `/sys` or `/dev`; an inside path may not be
+`/` or cover or lie in `/proc` or `/dev`; bind targets may not be equal or nested; the
+build directory may not contain or lie in an input. At most 1,024 arguments, 1,024
+environment entries and 128 KiB of strings.
+
+**Host paths and descriptors (checked by `run`, error `Unsafe`).** Every component of
+every host path (inputs and build area) must be a real directory (no symbolic link),
+owned by root or the caller, and not writable by group or others unless it is a
+root-owned sticky directory such as `/tmp` (SPAM's state-path rule). The build area
+must be the caller's own directory with mode 0700 exactly. The build area may not be
+an input or lie inside or contain one under any path (step `overlap`, EEXIST): device
+and inode are compared along the ancestors of the opened directories, and each
+directory's path inside its filesystem (its mount's root from `/proc/self/mountinfo`,
+found by the mount id in fdinfo, plus its path below the mount point) is compared on
+the same device, which also catches a bind mount of a subdirectory. A directory on
+overlayfs is refused (`overlap` EOPNOTSUPP); malformed, oversized or ambiguous
+mountinfo, or a deleted directory, refuses the build (`overlap` EINVAL). The output
+descriptor must be a regular file or a pipe open with `O_WRONLY` or `O_RDWR` (not
+access mode 3), not an `O_PATH` descriptor. The
+caller must not ignore SIGCHLD (`Unverifiable`).
+
+**The build area after a run is hostile data.** The script can leave set-user-ID and
+set-group-ID files of the caller, symbolic links to anywhere, FIFOs, Unix sockets, hard
+links between its own files, huge or sparse files, deep trees and arbitrary names; it
+cannot create device nodes or files owned by anyone else. Mode 0700 keeps other users
+out; the later `spam build` parts must collect outputs without following links,
+executing anything or trusting modes. Owner's answer (D-112): `spam build` always
+uses a fresh private area and copies out only the declared outputs; `run` sweeps
+nothing.
+
+**The base system's `/bin` (`Spec::base_bin`, error `BaseBin { entry, problem }`).**
+The caller names which input is the base system's `/bin`. It is bound read-only as it
+is, but the run is refused unless the directory and every entry in it are owned by
+root and not writable by group or others (owner's answer, D-112). Checked by `run`
+before anything is created, with the caller's real IDs, through the opened directory,
+without following symbolic links: a regular file must be root's without group/other
+write (set-ID bits are allowed; a hard link counts as its inode); a symbolic link must
+be root's and point to the bare name of another entry of the same directory (no "/",
+".", ".."; dangling and absolute links are refused); a subdirectory, device, FIFO or
+socket is refused. At most 4,096 entries, UTF-8 names. The error names the first
+offending entry in byte order ("." for the directory itself). The sandbox then binds
+only the directory with the checked device and inode (step `base-bin`, ESTALE
+otherwise). Cost: about 0.5 ms per run for a `/bin` like the real image's (43
+entries) under TCG emulation. `sandbox::check_base_bin(path)` runs the same rule on its
+own.
+
+**Setup order** (`sandbox.rs` parent side, `sandbox_child.rs` child side; each step has
+the stable name shown, used in `Error::Setup { step, errno }`):
+`output` (the descriptor is open and not a terminal), `pipe`, `clone` (new user and PID
+namespace; the child is the namespace's PID 1), `parent` (die with the caller),
+`setgroups`, `uid-map`, `gid-map`, `nested-user-namespaces`, `unshare` (mount,
+network, UTS, IPC), `private-mounts`, `open-input`, `open-build` (owned by the caller,
+not read-only), `open-device` (all opened without following any symlink), `stage-root`
+(tmpfs over `/tmp` in the private namespace), `mount-point`, `bind`, `remount`, `dev`,
+`proc`, `pivot-root`, `detach-old-root`, `read-only-root`, `hostname`, `workdir`,
+`session`, `resource-limits` (core dumps 0 for the init; the specification's limits in
+the script's process before its exec), `close-descriptors`, `no-new-privs`,
+`bounding-set`, `ambient`, `securebits`, `capabilities`, `dumpable`, `fork`, `stdio`,
+`exec`, `wait`, and (added by the PR #121 review) `signals` (every signal to its
+default, empty mask), `init-stdio` (the init's own 0-2 become `/dev/null`), `relay`
+(the script's output pipe), `overlap` and, for the owner's base `/bin` rule,
+`base-bin` (the opened `/bin` is the checked one). A `Setup` error is only ever sent before
+the script is started (the init's last one is the relay pipe's `O_NONBLOCK`, set
+before the fork; the script's own process reports `stdio`, `close-descriptors`,
+`resource-limits` and `exec` before its exec). Before the clone the parent also refuses: an invalid
+specification (`Invalid`), any uid/gid 0 (`Root`, owner decision 3), differing
+real/effective/saved IDs, a non-dumpable caller, a `/proc` that is not procfs or an
+ignored SIGCHLD (`Unverifiable`), an unsafe output or host path (`Unsafe`), a base
+`/bin` that breaks the owner's rule (`BaseBin`). A refused
+user namespace is `UserNamespaces(errno)` (owner decision 2), also when a security
+module lets the namespace be created but refuses its ID maps (EPERM/EACCES on
+`setgroups`, `uid-map` or `gid-map`). `Lost(n)` means the sandbox ended without
+reporting the script's end (a wait status, or a negative errno when waiting failed):
+the script may have run.
+
+**End of a run.** The script's exit or signal is `Outcome::Exited`/`Signaled`. When the
+script ends, the sandbox's PID 1 exits and the kernel kills everything left (background
+jobs, double forks, processes ignoring signals). At the time limit the caller kills the
+sandbox's PID 1 (`Outcome::TimedOut`). A write error on the output ends the sandbox the
+same way (`Error::Output(errno)`). `run` returns only after that, so nothing of the
+sandbox survives the call. The init reaps every process of the namespace on each round
+of one `poll` loop (at most 100 ms), also while the output is stalled, and writes at
+most 4,096 bytes at a time only after `POLLOUT`. The result comes from the init's
+reports (`sandbox::conclude`): a setup failure wins, then an output failure, then the
+time limit, then the script's reported status, which counts even if waiting for the
+init failed. The caller must not reap children it did not create (`waitpid(-1)` from
+elsewhere) while `run` runs; sloplibc cannot install a SIGCHLD handler that would.
+
+**Host requirements.** Unprivileged user namespaces; `/proc` mounted; a `/tmp`
+directory (only the private namespace mounts over it); a root that `pivot_root` can
+leave (any installed system; an initramfs root works on kernels from about 6.18).
+
+**Limits and residuals** (D-112): supplementary groups stay (they cannot be dropped
+without privilege; group 0 is refused); no total memory bound without cgroups
+(`RLIMIT_AS` is per process; `RLIMIT_NPROC` counts the sandbox's own processes, per user
+namespace since Linux 5.14); no disk quota (the build area and the output file can
+fill the caller's filesystem); a Unix socket file inside a declared input can be
+connected to (a read-only mount does not stop `connect()`), so `spam build` must not
+put socket files into the inputs it assembles, while the host's abstract Unix sockets
+are unreachable; an input with anything mounted beneath it is refused at `bind`;
+`/proc/1/cmdline` shows the caller's command line, `/proc/self/cgroup` the host's
+cgroup path (no cgroup namespace), and the caller's session keyring is inherited;
+same-user concurrent changes to the declared directories (renames during the overlap
+check included) are outside the model; the overlap check is untested on btrfs
+subvolumes and cannot see the same tree reached through two separate FUSE or network
+mounts (different devices); overlayfs is refused.
+
+**The build command (decided by the owner, D-112).** Part 3 (D-133) implements
+recipes and their build sections; source download and checksums before the sandbox
+starts; the `.tar`/`.tar.gz` unpacker and the exact-match unified-diff applier (owner
+decisions 4–5, D-129); `spam build`/`spam package` with `--sign-key FILE` (decision
+6); the build cache; targets, only x86_64 tested (decision 8); `spam build` as root
+refused (decision 3) and no `--no-sandbox` (decision 2); from the owner's answers of
+2026-12-07: the default limit of 1 hour wall clock with a flag to change it and no
+other default limits, the fixed environment (`PATH`, `HOME` and `TMPDIR` inside the
+build area, `SOURCE_DATE_EPOCH`, `LANG=C`, `TZ=UTC`, plus `DESTDIR`, `SPAM_TARGET` and
+`SPAM_OPT_*`, no user variables), the base system's `/bin` as `Spec::base_bin`, a fresh
+private build area per build of which only `$DESTDIR` is copied out, and
+byte-identical builds. Build dependencies resolved from repositories are done (part
+4, D-139). **Still to do:** signed recipes in repositories (`install --build NAME`,
+decision 7; how a repository carries them is an owners' question in D-139) and a
+minimal seccomp filter.
+
+### Source archives and patches (Stage 8 #11 part 2, D-129)
+
+A library only (`spam/src/{tar,tar_pax,patch,patch_apply}.rs`); no command or flag yet.
+The owners' answers and every agent's choice (marked as awaiting the owners) are in
+D-129; this is the reference for the build command that will use them.
+
+**Archives.** `tar::unpack(bytes, Compression::None | Gzip, parent_fd, leaf, time)`, or
+`tar::decompress` + `tar::Archive::parse` (no filesystem access; `entries()` sorted)
++ `Archive::unpack_at(parent_fd, leaf, time)`. The caller names the compression from
+the source's file name. `leaf` is one new name below `parent_fd`; it is created 0700 and
+never merged into or followed; every entry and the root get `time` (seconds since the
+epoch). A refused archive creates nothing; an I/O error while unpacking can leave a
+partial `leaf`, which the caller discards (as for packages, D-096).
+
+| Accepted | Refused |
+|---|---|
+| ustar (`ustar\0` `00`) and GNU (`ustar  \0`) headers, unsigned checksum | v7 headers, signed checksums, base-256 or signed numbers in mode/size |
+| regular files, directories, symbolic links, hard links | devices, FIFOs, contiguous files, GNU sparse/volume/multi-volume/incremental and unknown types |
+| pax `x` records `path`, `linkpath`, `size`; ignored: times, owners, `comment`, `charset`, `SCHILY.xattr.*`, `LIBARCHIVE.xattr.*`, `hdrcharset` = UTF-8 | any other pax key, duplicate keys, empty values, more than 64 KiB |
+| pax `g` headers with ignored keys only (`git archive`'s `comment`) | `path`, `linkpath`, `size` in a global header |
+| GNU `L`/`K` long names (name + one NUL, at most 4,096 bytes) | repeated or dangling meta headers; a pax name and a long name for one entry |
+| canonical relative UTF-8 paths (D-096), one trailing `/` on directories | absolute names, `..`, `.`, `./` prefixes, empty components, control characters, non-UTF-8 |
+| permission bits 0–0o777, restored exactly | set-ID, sticky or type bits; owners are never restored |
+| symbolic links resolving inside the tree (may dangle) | absolute links, escapes (also through other links), more than 40 hops |
+| hard links to an earlier regular file, unpacked as a copy | hard links to anything else |
+| explicit parent directories, in any order | missing parents, parents that are files or links, duplicate paths |
+| two zero blocks, then only zero padding | truncation, a single zero block, trailing data |
+
+Limits: 320 MiB compressed and as a tar stream, 4,096 entries and 256 MiB unpacked
+(D-096; hard-link copies count), 16,384 headers, paths 4,095 bytes, 128 components,
+255 bytes each.
+
+**Patches.** `patch_apply::apply(tree_fd, patch_bytes, time)` applies one patch below
+`tree_fd` (the caller applies a recipe's patches one at a time, in its order);
+`patch::parse` alone checks a patch; `patch_apply::apply_file(old, &file)` applies one
+file's hunks in memory. Unified diffs from `diff -u` and git: one leading path
+component is stripped (`a/`, `b/`); a hunk applies only at its stated lines with every
+context line equal (also the new line numbers); `/dev/null` creates (mode 0644, or git's
+`new file mode` 100644/100755; the directory must exist) and deletes (the whole content
+must match); `\ No newline at end of file` is honoured. Refused: renames and copies, mode
+changes, binary patches, other git modes, git sections without `---`/`+++`, text outside
+file sections (e-mail headers, descriptions, trailers, and the `diff -ruN a/f b/f` line
+that `diff -r` writes before each file), quoted names, non-UTF-8 or NUL in the patch or
+a target, CR LF differences, the same file twice, targets that are not a single-link
+regular file reached without symbolic links. Changed files keep their mode and get
+`time`, as do the directories whose entries changed.
+
+All or nothing, with one stated gap (D-129 P13). A refused patch changes no file's
+content, permissions or modification time; reading a target may update its access
+time. Every change is staged first: new contents in temporary files, and files to
+delete moved aside to temporary names. A staging failure removes or moves back what
+was staged; only the directories it wrote in get a new modification time. Only then
+are the targets replaced. That last step can still leave part of the patch applied on
+an I/O error, or on a target this user may not replace although its directory is
+writable (another user's file in a sticky directory, an immutable file, a mount
+point; trees unpacked by `tar` contain none of these). The caller discards the tree on
+any error. Limits: 4 MiB per patch, 64 KiB per line, 1,024 files, 65,536 hunks, 64 MiB
+per file, 256 MiB of results.
+
+### Recipes, `spam build` and `spam package` (Stage 8 #11 part 3, D-133)
+
+`spam/src/{recipe,build,build_tree}.rs` and the two commands. The owners' answers and
+every agent's choice (marked as awaiting the owners) are in D-133; build
+dependencies (part 4) are in D-139 and the section after this one. **Unfinished:**
+`spam install --build NAME` and `spam install NAME --build`/`--binary` (repository
+recipes; the owners' question in D-139) and seccomp (D-112).
+
+**Recipe directory.** `package.toml`, the build script, `sources/` (local source
+archives) and `patches/`; nothing else is read. Checksums live only in `package.toml`
+(there is no `checksums` file).
+
+```toml
+[package]                 # the package metadata rules of D-096
+name = "xyz"
+version = "1.2.3"
+description = "Example package"
+license = "MIT"
+maintainer = "Someone"
+architecture = ["x86_64"] # exactly one entry: the build's target
+
+[dependencies]
+runtime = []
+build = ["cc", "libz@>=1.2"]  # NAME or NAME@CONSTRAINT, from the scope's repositories
+optional = []
+
+[[source]]                # or one [source] table; 1 to 16 sources
+url = "http://example.com/xyz-1.2.3.tar.gz"  # or: file = "xyz-1.2.3.tar.gz" in sources/
+sha256 = "64 lowercase hex digits"
+patches = ["fix-build.patch"]  # file names in patches/, applied in this order
+
+[build]
+script = "./build.sh"     # one file name in the recipe directory
+
+[options]                 # optional: NAME = "default"
+GREETING = "hello"
+```
+
+Refused: any other top-level table or key (also `[local-build]`, which SPAM writes);
+unknown keys in a source or in `[build]`; `https://` sources (no option names their CA
+certificates yet; D-133) and other schemes; source file names other than `*.tar` and `*.tar.gz` (letters, digits,
+`. _ + -`); a source without `sha256`; the same URL, file, checksum or patch twice;
+more than 64 patches; option names other than `[A-Z][A-Z0-9_]*` (at most 64 bytes)
+and values other than printable ASCII (at most 256 bytes); more than 64 options;
+`package.toml` over 64 KiB, a script over 1 MiB, a patch over 4 MiB; symbolic links
+for any file or directory SPAM reads.
+
+**`spam build DIR --sign-key FILE`** `[--option NAME=VALUE]... [--output DIR]
+[--no-cache] [--time-limit SECONDS] [--install [--profile NAME]] [--json]`, as an
+ordinary user only (user or group ID 0, also as a supplementary group, is refused
+before anything is read). In order:
+
+1. Everything is read and checked before anything is created: the recipe, the options
+   (`--option` sets a declared option; undeclared or repeated names are refused), the
+   script, the patches, the signing key's public half and every local source's
+   SHA-256. An existing output file is refused here, and so is a `package.toml`
+   whose metadata with the `[local-build]` table (step 8) would exceed D-096's
+   65,536 bytes.
+2. Build dependencies, if the recipe declares any, are resolved from the scope's
+   repositories under the scope lock, from signed metadata alone (D-139, next
+   section); nothing is fetched yet.
+3. Unless `--no-cache`: a cached package for the same inputs is checked (see *Build
+   cache* below for what that covers) and copied to the output (`(reused from the
+   build cache)`); nothing runs.
+4. The chosen dependency archives are fetched (package cache, local repository or
+   HTTP), checked against their signed entries, kept in the package cache and
+   unpacked into the store; then the scope lock is released.
+5. A private build directory `STATE/build/build-RANDOM` (0700) is created; `http://`
+   sources are downloaded into it (at most 4 at once, each at most 320 MiB; each
+   attempt has the per-attempt download limits in effect, by default up to an hour
+   and configurable with `spam config`, D-132; `--time-limit` does not count this
+   time) and
+   checked. Each source must hold exactly one top-level directory, which is unpacked
+   to `area/src/NAME` with every time set to 0; its patches are applied in order.
+   Every source is held in memory at once while this happens (measured: 111 MiB for
+   one 40 MiB source, 257 MiB for four; estimated 5–6 GiB at the limit of 16 sources
+   of 320 MiB each).
+6. The script runs in the build sandbox (D-112) as `/bin/slopsh /recipe/SCRIPT`:
+   `/bin` is the base system's, read-only; `/recipe` holds only the script, read-only;
+   each build dependency is at `/deps/NAME`, read-only;
+   `/build` (`src/`, `destdir/`, `home/`, `tmp/`) is writable and the working
+   directory; no network; umask 022; time limit `--time-limit` (default 3,600 s). Its
+   only environment is `DESTDIR=/build/destdir`, `HOME=/build/home`, `LANG=C`,
+   `PATH=/bin`, `SOURCE_DATE_EPOCH=0`, `SPAM_OPT_NAME=VALUE` per option,
+   `SPAM_TARGET=<architecture>`, `TMPDIR=/build/tmp`, `TZ=UTC`. Its output goes to a
+   log file that is shown on standard error afterwards, every byte other than
+   printable ASCII, tab and newline as `\xNN`. The signing key is never inside.
+7. A nonzero exit, a signal or the time limit fails the build. Otherwise everything in
+   `$DESTDIR` becomes the package, checked like any package (D-096) and more: refused
+   are an empty `$DESTDIR`, files not owned by the user, hard links, set-user-ID,
+   set-group-ID and sticky bits, devices, FIFOs and sockets, unreadable entries,
+   absolute or escaping symbolic links, invalid names, more than 4,096 entries or
+   256 MiB. A refusal names the entry with every byte other than printable ASCII
+   as `\xNN` (so are names from archives, patches and `package.toml` keys in
+   other messages), so a name cannot send control sequences to the terminal.
+8. The key file is read again and must still hold the same key; the package is
+   signed. Its metadata is `package.toml` unchanged plus a table that marks it as
+   built locally:
+
+   ```toml
+   [local-build]
+   target = "x86_64"
+
+   [local-build.options]   # only if the recipe declares options
+   GREETING = "hi"
+   ```
+
+9. The build directory is removed (also after any failure; a killed `spam` leaves it
+   behind). The package goes to the cache (unless `--no-cache`) and to
+   `OUTPUT/NAME-VERSION-ARCH.slpkg` (default: the working directory), each written as
+   a 0600 temporary file `.spam-build-RANDOM` and renamed to its name after a check
+   that the name is free. The rename itself cannot refuse an existing name (SPAM has
+   no system call for that yet), so a file that appears between the check and the
+   rename (written by another program of the same user, or in a shared directory
+   without the sticky bit) is replaced. A `spam` killed between writing and renaming
+   leaves the temporary file behind; it is never used, and nothing removes it yet.
+10. `--install` installs the new package into the current (or `--profile`) profile with
+   the build's public key, as `spam install FILE --key` would.
+
+The output names the file, its SHA-256 and the public key that verifies it
+(`--json`: `ok`, `package`, `name`, `version`, `architecture`, `sha256`, `cached`,
+`public_key`, `build_dependencies` (each `name`, `version`, `repository`, `sha256`)
+and, with `--install`, `install`); the text answer adds one line per dependency,
+`build dependency: NAME@VERSION from repository REPO at /deps/NAME`.
+
+**Signing key.** A file of the user's own (single link, no group or other access) with
+the 32-byte Ed25519 seed: 32 raw bytes or 64 lowercase hex digits and an optional
+newline. SPAM reads it outside the sandbox, keeps the seed in memory only while it
+derives the public key or signs, and wipes it.
+
+**Build cache.** `STATE/build-cache/KEY.slpkg`, where KEY is the SHA-256 over
+`package.toml`, the script, every patch in order, the resolved options, the target
+the archive SHA-256 of every build dependency shown (sorted, D-139) and the signing
+public key. Sources are covered by their checksums in `package.toml`. Not in the key:
+the base system's `/bin` and SPAM's own version (a later SPAM that builds differently
+reuses entries an older one made). On a hit SPAM checks exactly three things: the
+entry is a single-link regular file of at most 128 MiB (not a symbolic link or a
+directory), its signature verifies with this signing key, and its metadata equals
+this recipe's `package.toml` plus `[local-build]` (target and options). The script,
+the patches and the build dependencies are not in the metadata, so they are not
+checked: an entry built from the same `package.toml` and options with another
+script, other patches or other build dependencies, if placed under this build's KEY,
+is accepted and used. Placing it there needs write access to the user's own private
+state directory, which the build script does not have. An entry that fails a check
+is an error that names it and says why (remove it, or use `--no-cache`); nothing is
+removed. `--no-cache` neither reads nor writes the cache, so it also leaves a bad
+entry in place. Nothing removes build-cache entries: `spam cache clean` (D-138) leaves
+`STATE/build-cache/` while its question 6 (the lock) is open.
+
+**`spam package DIR --sign-key FILE [--output DIR] [--json]`** signs a prepared tree
+without running anything: `DIR/package.toml` (package metadata, exactly one
+architecture, no `[local-build]`) is used unchanged as the metadata and `DIR/payload/`
+becomes the package, with the `$DESTDIR` rules above. Refused as root (user ID 0;
+a group ID 0 is not checked, since nothing runs) and with `--root`, `--profile`,
+`--user` or `--system`.
+
+Tests: `make spam-build-run` (host suite with a stand-in for the sandbox that never
+runs a script), the `recipe` cases of `spam-unit`, three `spam-fuzz` families
+(recipes, `--option` arguments, file names) and `make run-test-spam-build` (QEMU: the
+real sandbox). See TESTING.md.
+
+### Build dependencies from repositories (Stage 8 #11 part 4, D-139)
+
+`spam/src/build_deps.rs`. Owners' answer 61.a: build dependencies are "resolved from
+repositories into the store and shown read-only inside the sandbox; they are not
+installed into any profile"; 62.a: the cache reuses a package "when recipe, sources,
+build dependencies and target are unchanged". Everything else below is an agent's
+choice awaiting the owners (D-139 lists the alternatives).
+
+- **Declaring.** `[dependencies] build` entries are `NAME` or `NAME@CONSTRAINT`, the
+  syntax of runtime dependencies (`cc`, `cc@=1.0`, `libz@>=1.2`). A recipe may not
+  name the package it builds.
+- **Resolving.** Under the scope lock, from the scope's configured repositories only,
+  through the path of `spam install NAME` (D-091, D-114, D-118): the first repository
+  that lists a name wins entirely; a repository that is unavailable and may list the
+  name stops the build (also when a cached package exists; there is no offline
+  mode); only entries for x86_64 or `any`; the resolver with the claimed-name rule
+  chooses versions, newest first, with the rule for runtime dependencies: a plain
+  `NAME` never takes a pre-release, also when a repository lists only pre-releases
+  (unlike `spam install NAME`, which then installs the newest pre-release; the
+  refusal says so, and `NAME@>=2.0~rc1` takes one). The runtime dependencies of
+  every chosen package are resolved and shown too; optional ones are not. Installed
+  packages never count: a profile's version is neither used nor changed. A build
+  never shows a package with the name it builds: that name is never looked up in the
+  repositories, also when a dependency needs it, and a dependency that needs it is
+  refused (with or without a version requirement), naming that dependency. Refused
+  as well: two versions of one name, and more than 62 packages.
+- **Fetching and unpacking.** Only on a cache miss: each archive comes from the
+  package cache (re-verified), a local repository directory or HTTP, is checked
+  against its signed length, SHA-256, publisher key and architecture and against the
+  install permission rules, is kept in `STATE/cache/`, and is unpacked into
+  `STATE/store/SHA-256/` exactly as an install stages it (an existing object is
+  audited, and a modified one refuses the build with a message that names the object
+  and the package: if `spam check` passes, no profile uses it, and removing that
+  directory lets the next build unpack it again). At most 128 MiB of archives per
+  build. No profile, database or generation is written. The lock is released before
+  the build directory is created.
+- **What the script sees.** Each package's tree read-only (and `nosuid`, `nodev`) at
+  `/deps/NAME`, e.g. `/deps/cc/bin/cc`. `PATH` stays `/bin`; there is no new
+  environment variable. SPAM never runs, reads or follows anything of a
+  dependency's content outside the sandbox: it verifies and unpacks the archive
+  (no link is followed while unpacking) and the sandbox binds the tree.
+- **Cache key.** The archive SHA-256 of every shown package, sorted, 32 bytes each, in
+  the field D-133 reserved; a recipe without dependencies keeps its D-133 key.
+  Computed from the signed metadata, so a cache hit fetches nothing.
+- **What is left behind.** Store objects and cached archives of build dependencies are
+  in no profile and are kept, like the objects `remove` leaves. `spam clean` (D-131)
+  removes no store object, so a running build's objects stay; `spam cache clean`
+  (D-138) removes the cached archives (fetched again by the next build) but not the
+  build cache; `spam doctor` reports none of them. No
+  command walks `STATE/store/`; `install`, `verify`, `autoremove` and `check` meet
+  such objects only when an install of the same archive reuses one (and audits it).
+  So a damaged object no profile uses is not reported by `spam check` and nothing
+  repairs it (D-139 C5, an open question).
+- **Scope.** The scope the build runs in, which is always the user's (or `--root`'s):
+  `spam build` refuses root and `--system` needs root. A user's build never uses the
+  system scope's repositories.
+- **Checkpoints.** A build with dependencies passes install's checkpoints:
+  `download-started`, `download-finished`, `cache-written`, `locked`,
+  `store-created`, `store-extracted`, `archive-written`, `store-published`.
+
+**Not built:** `spam install --build NAME` and `spam install NAME --build`/`--binary`
+need a way for repositories to carry recipes; D-139 asks the owners to choose one.
+
 ### Repository metadata (Stage 8 #9 part 1, D-091)
 
 The library (`spam/src/{repo_metadata,repo_sign,repo_trust,repository}.rs`); the
@@ -662,9 +1137,11 @@ signing keys are caller-chosen files never read by the library, expired metadata
 an obviously wrong clock always fails (300-second tolerance), no maximum validity
 period, and the first configured repository that lists a package name for the
 architecture wins entirely. Targets entries carry an explicit kind; `recipe` is
-reserved for #11 and, like any kind this version does not read, is skipped.
+reserved for recipes in repositories (`install --build NAME`, not built: the owners'
+question in D-139) and, like any kind this version does not read, is skipped.
 
-**Layout.** Below a repository root (a local directory, or an `http://` base URL since D-118):
+**Layout.** Below a repository root (a local directory, or an `http://` base URL since D-118,
+or an `https://` one since D-120):
 
 | File | Role | Specification §11 name |
 |---|---|---|
@@ -738,7 +1215,8 @@ errors. Every document has:
   package entry. The reader and the writer (`Document::document`, used by
   `repo_sign::sign`) apply the same rule, and the check is O(n log n) in the
   architectures listed. The architecture `any` fits every architecture. Kind `recipe` is
-  reserved for signed build recipes (#11). An entry of any other kind than
+  reserved for signed build recipes in repositories (`install --build NAME`, not built:
+  the owners' question in D-139). An entry of any other kind than
   `package` (recipe or unknown; the kind must be a string under the package-name
   rule) is skipped: it is kept only as `Targets::unread` (its kind, and its `name`
   if that is a valid package name) so that requesting that name is a defined error
@@ -910,8 +1388,9 @@ library never generates, stores or looks for private keys (decision 5).
 **Integration:** the consumer commands, per-scope configuration and state files
 and the persisting of `Update::state` after every update are in the next section
 (D-114); the publisher commands and key files in "Publishing a repository"
-(D-116); HTTP repositories in "HTTP repositories" (D-118). Still missing: HTTPS
-(#13) and recipes (#11).
+(D-116); HTTP repositories in "HTTP repositories" (D-118); HTTPS repositories in
+"HTTPS repositories" (D-120). Not built: recipes in repositories (`install --build
+NAME`, the owners' question in D-139).
 
 Tests: `spam-unit` has named cases for every role's valid and malformed input,
 thresholds, each acceptance criterion 9 result above, hash bootstrap, persisted
@@ -969,7 +1448,7 @@ STATE/
 │   │                      deleted after a successful update once no list names it
 │   └── .tmp-<32 hex>      an interrupted write (spam check removes it)
 └── cache/
-    └── <SHA-256>.slpkg    a verified archive, kept until spam cache clean (#12)
+    └── <SHA-256>.slpkg    a verified archive, kept until spam cache clean (D-138)
 ```
 
 `list.json`: `{"format":2,"repositories":[{"name":N,"url":URL,"mirrors":[…],"ca":null,
@@ -1162,15 +1641,57 @@ scope's owner is reported (`modified`) and left alone. After an error
 or a kill at any checkpoint the list and the cache are consistent and `check`
 passes (tested at every checkpoint).
 
-**Still missing:** HTTPS
-(#13), `upgrade`, `outdated`, lockfiles and `spam cache clean` (#12: the cache is
-`STATE/cache/`, files `<SHA-256>.slpkg`, owner and mode of the scope; nothing else
-references them, so removing any file is safe while no `spam` holds the scope
-lock), build recipes and `install --build` (#11).
+**`spam cache clean [--dry-run] [--yes]`** (Stage 8 #12 part 7, D-138; owners'
+answer 5: downloaded archives and build caches only) removes the scope's cached
+archives (`cache/<SHA-256>.slpkg`) and interrupted writes (`cache/.tmp-` followed
+by 32 hex digits of either case, as `spam check` matches them), and
+nothing else: not the repository list or trusted states, the store, profiles,
+generations, pending pointers, the lock or the cache directory itself. The cache is
+the scope's, shared by its profiles: `--profile` is a usage error. With anything to
+remove it needs `--yes`, also with `--dry-run` (`confirm`), as `profile remove`;
+an absent or empty cache needs none. Nothing is created, except that a real run in
+an existing state directory without a `.lock` creates it (as `check` and `repo
+update` do); an absent state directory stays absent. A real run takes the
+scope lock (`busy` while an install or another change holds it; every writer of
+the cache holds it); a dry run takes none, so it shows a moment that may already
+have passed: a name that vanishes between its listing and its inspection is left
+out of a dry run, while in a real run it is an error (`io`) and nothing is removed. Every entry is inspected (`lstat`, never
+opened or followed) before anything is removed: another name, a symbolic link, a
+directory, a FIFO, a device or socket, a hard link, another owner, an archive of
+another mode, or a cache directory that is a link, not a directory, of another
+owner or mode refuses the whole command (`modified`, the entry named) and nothing is
+removed. A cache directory with more than 32,768 entries (the most spam reads from
+one directory) is refused (`invalid`, the message names the directory, the limit
+and what to do: move files out by hand) and nothing is removed. Each file goes
+with one `unlinkat` after its device and inode are checked again; checkpoints
+`locked` (not in a dry run), `cache-listed`, `checked`, `cache-file-removed` per
+file, `cache-synced`; after a kill some files are gone and the rest stay, which every
+command accepts. JSON: `changed`, `dry_run`, `would_change`, `plan` (entries
+`{"action":"remove-cached-archive"|"remove-interrupted-write","path":"cache/NAME",
+"size":N}`), `files`, `bytes`, `path`, `scope`. Only root cleans the system scope;
+an ordinary user is refused (`permission`) even a dry run of it, as other dry runs
+of system-scope changes on this version.
+**Unfinished:** build caches. `cache clean` leaves `STATE/build-cache/` and the build
+area `STATE/build/` alone while question 6 (the lock) is open; build dependencies'
+archives in `STATE/cache/` are removed like any cached archive (D-138).
+
+```text
+$ spam cache clean --root STATE
+spam: spam cache clean would remove 2 file(s) (7551 bytes) from STATE/cache; an install fetches a removed archive again from its repository, which may no longer serve it; pass --yes to remove them (spam cache clean --dry-run --yes lists them)
+$ spam cache clean --yes --root STATE
+plan: [{"action":"remove-cached-archive","path":"cache/3a6648e0….slpkg","size":3770},{"action":"remove-cached-archive","path":"cache/f13fd1f8….slpkg","size":3781}]
+cache clean complete: removed 2 file(s) (7551 bytes) from STATE/cache
+```
+
+(a test state with `hello` 1.0.0 and `libgreet` installed; digests shortened.)
+
+**Not built:** removing build caches with `spam cache clean` (D-138, question 6) and
+`install --build NAME` (the owners' question in D-139).
 
 Tests: `spam-unit` (`repo-config-cases`: list format, codes, URLs, discovery, list,
 state and cache files), `spam-fuzz` (lists, codes, repository command lines),
-`spam-core` (`scripts/tests/spam-repo-test.py` and `spam-repo-rules-test.py`) and
+`spam-core` (`scripts/tests/spam-repo-test.py`, `spam-repo-rules-test.py` and
+`spam-cache-clean-test.py`), `spam-unit` `cache-clean-cases` and
 `run-test-spam-repo`; see
 TESTING.md.
 
@@ -1219,7 +1740,7 @@ spam repo rotate-key /srv/repo --root-sha256 HEX --role targets \
 Hand out the `spam repo add … --root-sha256 HEX` line through a trusted channel; the
 same HEX (the SHA-256 of `metadata/root/1.json`) stays valid after rotations, and
 every later command prints the newest root's fingerprint too. Packages are signed
-`.slpkg` archives (`spam build` does not exist yet, #11); `--publisher-key` is the
+`.slpkg` archives (made with `spam build` or `spam package`, D-133); `--publisher-key` is the
 public key their signature must verify with.
 
 **Commands.**
@@ -1351,7 +1872,8 @@ release is pending `pending/`. Directories 0755, files 0644.
 command, 32 keys per role, 8 publisher keys; the metadata bounds of D-091 (a targets
 file over 8 MiB or 16,384 entries is refused). Not supported:
 changing thresholds or the number of keys, one key in several roles, HTTP upload
-(#10), building packages (#11). A `repository.json` replaced by an older, validly
+(#10); packages are built by `spam build` and `spam package` (D-133), not by the
+publisher commands. A `repository.json` replaced by an older, validly
 signed one with no newer files left behind is not noticed by the publisher (clients
 refuse it as a rollback; SPAM keeps no publisher state).
 
@@ -1458,6 +1980,95 @@ printed escaped like every other repository string.
 Tests: `spam-unit` (`unpublish-cases`), `spam-fuzz` (removal records in targets
 documents; removals in failure-injected publisher sequences), `spam-core`
 (`scripts/tests/spam-unpublish-test.py`); see TESTING.md.
+
+### History, rollback and clean (Stage 8 #12 part 1, D-131)
+
+The owners' answers of 2026-12-06 and every agent's choice awaiting the owners are
+recorded in D-131. Examples:
+
+```sh
+spam history                       # newest first; the current state on top
+spam transaction list --json       # the same list (answer 3)
+spam rollback --dry-run            # preview: back to the state before the current one
+spam rollback                      # a NEW state equal to the previous one (answer 1)
+spam rollback                      # ... and again: undoes the first rollback
+spam rollback g-0123456789abcdef0123456789abcdef   # any state spam history lists
+spam clean --dry-run --yes         # what clean would remove
+spam clean --yes                   # keep the current state and the 3 before it
+spam history --profile work        # every command works per profile and scope
+```
+
+**States.** Each generation published since #12 records the generation it
+replaced in `generations/g-HEX/previous.json`
+(`{"format":1,"previous":"g-HEX"}`, `null` for a profile's first state), written
+with `database.json` before the pointer rename. The history of a profile is the
+chain of these records from `current`, so (as long as nobody edits a record) it
+lists only states that were really active; a generation an interrupted operation
+abandoned is never a state. A
+generation made by an earlier SPAM build has no record: the list ends there
+(`earlier: "unrecorded"`). A state is named by its generation ID, the same text
+every mutation returns as `generation`.
+
+**`history` / `transaction list`** (read-only; an ordinary user may read the
+system scope's history). JSON: an array, newest first, of `generation`, `current`,
+`packages` (installed versions), `previous` (ID or null), `earlier` (`listed`,
+`none` for the first state, `removed` when the previous generation directory no
+longer exists, as after `clean`, `unrecorded`) and `changes`:
+the plan entries (`install`, `replace`, `remove`, `default`, `pin`, `unpin`)
+between that state and the one before it, or null when that one is not
+available. Human output: one line per state, e.g.
+`g-… (current) 3 package(s): remove beta@1.0.0`.
+
+**A damaged history** refuses `history`, `transaction list`, `rollback` and
+`clean` alike with `invalid` and a message naming the path (D-131 choices 16 and
+18): a looping, malformed or symbolic-linked `previous.json`, a listed generation
+that is a link or not a directory, or a listed state whose `database.json` is
+missing, unreadable, invalid or names another generation. Nothing is hidden,
+rolled back to across the damage, or removed.
+
+**`rollback [ID]`** publishes a new generation whose database (records, reasons,
+protection, optional selections, default versions and pins) equals the target
+state's; without ID the target is the state before the current one, so a second
+`rollback` undoes the first. It is an ordinary mutation: scope lock, audit of the
+current state (`modified`), plan before staging, `--dry-run`, the publish
+checkpoints, `~/.local/bin` by D-093's rules (a foreign entry at a name the
+rollback newly provides: `conflict`). Every store object of the target state must
+be present and unmodified (`not-found` / `modified`); nothing is reinstalled or
+downloaded. `not-found`: an ID the history does not list (an abandoned or
+removed generation), no state before the first one, a removed or unrecorded
+previous state. A malformed ID is a usage error. Rolling back to the current
+state changes nothing. JSON adds `"restored": ID`.
+
+**`clean [--yes]`** (per profile) keeps the current state and the 3 listed states
+before it and removes the older listed states. It never removes store objects,
+generations the history does not list (reported as `unlisted`), or retired and
+staged profiles. It needs `--yes` whenever it would remove something, also with
+`--dry-run` (error `confirm`). JSON adds `kept` and `unlisted`; plan entries
+`remove-state` (oldest first) and `finish-removal`. Before anything is removed,
+every entry of `generations/` and every directory to be removed is inspected:
+only generation IDs and `.clean-g-HEX` directories in `generations/`; only
+`database.json`, `previous.json` (single-link regular files), `tree/` and
+`aliases/` at a generation's top; only directories and symbolic links below;
+every entry owned by the scope's owner and on the same file system. Anything else
+refuses the whole clean (`modified`) with nothing removed. Links are removed with
+`unlinkat`, never followed. Each state is renamed to `.clean-g-HEX` first (it
+leaves the history with that one rename) and then removed; an interrupted removal
+is finished by the next `clean`. Checkpoints: `locked`, `checked`, then
+`generation-retired`, `generation-emptying` (after the first entry inside it is
+removed) and `generation-removed` per state; a rollback has the
+publish checkpoints of every other generation switch (12 for a profile with two
+exact aliases, more with `~/.local/bin`).
+
+**Limits:** `clean` reads at most 32,768 entries of `generations/`; above that it
+refuses (`invalid`, nothing removed) and says so, while `history` and `check`
+still work. Measured before D-121, `history` and `clean` took time that grew with
+the square of the number of states, from sloplibc's old first-fit allocator
+(measurements in D-131); D-121 bounds every allocator call, and they have not been
+re-measured since.
+
+**Unfinished:** `spam cache clean` (answer 5) is built by #12 part 7 (D-138) except
+its build-cache part (build caches come with item 11). Removing store objects no generation uses, abandoned generations and retired
+profiles is left to the owners' answers on D-131's questions.
 
 ### Development workflow
 
@@ -1760,8 +2371,9 @@ each root version is its own file (answered: 169.a, 188.a; the SHA-256 computed
 after the last byte is not counted: 191.a). A name lookup is cut short at the
 earliest limit of the files still downloading (answered: 192.b). A server that
 drips data, accepts and never answers, or sends forever is cut by these and by the
-file's size bound. No option yet: the owners want the per-attempt limits to become
-user settings (174.b), but the mechanism is not decided, so that is not built.
+file's size bound. The three per-attempt limits are settings (174.b): see
+"Configuration files" (D-132); the per-file limit follows them through the formula
+above (a question for the owners).
 
 **No network when none is needed.** `repo list`, `search`, `info` and `check` read
 only local state; an `install` whose archives are all cached contacts no server;
@@ -2061,6 +2673,482 @@ client certificates, proxies, connection reuse or session resumption.
 **Tests.** `make spam-https-repo-run` (the real `spam` against TLS servers on
 127.0.0.1) and `run-test-spam-https` (QEMU, criterion 11); `spam-unit`'s
 `https-repo-cases.rs` and the list fuzz family's `ca` values; TESTING.md.
+
+### Upgrades, `outdated` and recommendations (Stage 8 #12 part 2, D-134)
+
+The owners' answers 6, 7 and 15 (relayed by the project member who forwards the
+owners' decisions, 2026-12-06), the agent's choices (a)–(s) awaiting the owners
+and the owners' questions from the independent review
+are in D-134. Examples:
+
+```sh
+spam update                      # refresh metadata (= spam repo update, answer 7)
+spam outdated                    # installed packages against that metadata
+spam upgrade --dry-run           # the plan: installs, removals, kept versions
+spam upgrade                     # every outdated package of the profile
+spam upgrade hello --profile work
+spam install app                 # prints app's optional dependencies as recommendations
+```
+
+**No refresh, no background.** `outdated` and `upgrade` use the metadata the last
+`spam update` (or `repo update`, `repo add`) fetched and say when that was (JSON
+`repositories`: `name`, `checked`, `last_update`, `status`; human "metadata from the
+last spam update at TIME (N hours ago)"). `outdated` is the only update notice;
+nothing runs in the background (answer 15).
+
+**What is compared.** Per installed name of the profile: its newest installed
+version against the repository `install NAME` would use (D-091 selection: the first
+available repository that lists it). The candidate is the version `install NAME`
+would choose (newest, a release preferred), and it counts only when it is newer
+than every installed version of the name (`upgrade::newer`, the one place an
+upgrade chooses a version). A release is never replaced by a pre-release, and an
+installed pre-release is replaced by a newer pre-release only while the repository
+lists no release at all (with `1.0.0` listed beside `2.0.0-rc.2`, an installed
+`2.0.0-rc.1` stays). `available` is never older than the installed version, and a
+`current` row with a newer `available` says why it is not taken. Versions of equal
+precedence order by their text, so `1.0.0+a` → `1.0.0+b` is an upgrade (choice
+(p)). Status
+per name: `current`; `outdated` (upgrade takes it); `pinned` (held); `other-source`
+(held: the installed version came from a local archive or another repository, and
+an upgrade takes a version only from the repository it came from); `not-offered`;
+`unavailable` (the deciding repository's last update failed, its metadata expired
+or its state is damaged; never skipped to a later repository); `unsupported`
+(listed only as a recipe).
+
+**`spam outdated`** (read-only; no operand, no `--dry-run`; an ordinary user may run
+it on the system scope): JSON `packages` (every installed name: `name`, `installed`,
+`default`, `pinned`, `from`, `repository`, `available`, `status`, `message`),
+`repositories`, `profile`, `scope`; exit 0 also with unavailable repositories. Human
+output: the ages, one line per name that is not `current`/`not-offered`
+(`hello 1.0.0 -> 1.1.0 (repository main)`, `… held (…)`, `… unknown: …`), a line for
+a `not-offered` name whose repository removed every version of it (`app 1.0.0 not
+offered: repository main removed every version of it: …`; `upgrade app` then
+refuses `not-found`: `app is installed, but repository main removed every version of
+it: …`; D-134, with D-130) and a count.
+
+**`spam upgrade [NAME]`** (a mutation: `--dry-run`, `--json`, scopes and profiles as
+every mutation; `NAME@VERSION` and install's options are usage errors). Without NAME
+every `outdated` name, with NAME that one (`not-found` when it is not installed or
+no repository lists it, `pinned`, `unsupported` for another source or a recipe,
+`unavailable`; `current` is no change). An unavailable repository that decides any
+installed name refuses `upgrade` entirely (`unavailable`, nothing changed). Each new
+version is installed like `install NAME` installs it: its dependencies from the
+repositories (claimed names, D-114), the resolver (once per upgraded name, keeping
+everything selected so far), the archives from the cache or the repository, each
+accepted only after `repository::check_package`, the permission, file, alias and
+link checks, one generation switch, the scope lock from planning to commit. The new
+record keeps the replaced record's base reason and optional selection, not its
+protection. Then each replaced version is removed **unless** (answer 6) its name is
+pinned (pinned names are not upgraded; but an upgrade of another package can
+install a second version of a pinned name beside it when its new version requires
+one, pin and default unchanged, as `install pa@2` does), it is protected (`spam
+protect`), or it is still needed: another remaining package requires the name at a
+version only it satisfies among the packages *of that name* (a package that
+merely provides the name does not count, install's claimed-name rule; stricter
+than `spam remove`), or the dependency graph of the rest cannot be built without
+it. With several installed versions the newest is the one
+replaced. The default moves to the new version when the replaced version was the
+default. The replaced version's own dependencies stay (run `spam autoremove`); a new
+version that conflicts with an installed one refuses the upgrade.
+Output: the plan (printed before anything is staged; `install`, `remove`, `default`,
+link entries and `{"action":"keep","name","version","reason"}` for every replaced
+version that stays), the usual transaction fields, `upgrades` (`name`, `from`, `to`,
+`repository`), `kept` (`reason` `protected` or `needed`, `message`), `held` (rows
+as in `outdated`), `repositories`, `recommendations`. Human: the ages, `upgrade NAME
+FROM -> TO (repository R)`, `keep …`, `held …`, the summary line. Checkpoints: those
+of `install NAME` (24 for hello and libgreet, two `cache-written`).
+
+**Recommendations** (answer 15). `install` (by name or archive, dry runs and
+installs that change nothing) and `upgrade` list the optional dependencies of the
+requested package and of every record they add or replace, unless that record's
+optional dependencies are selected (`--with-optional`): JSON `recommendations`
+(`package` as `name@version`, `requirement` in its normal form, `installed`: a
+package of the resulting state satisfies it); human `recommended by app@1.0.0:
+extra@>=1.0.0 (not installed)` — a statement, no command to follow. Nothing is
+installed for them.
+
+**Limits.** The candidate bound (512) counts, for each upgraded name, what `install
+NAME` counts (the installed versions and the name's entries), and towards the plan
+only the chosen version's entries and the dependencies. The replaced versions stay
+in the plan until every new version is solved, and a plan may hold at most 256
+package versions: a full `upgrade` with more installed plus upgraded versions than
+that is refused (`invalid`, with the numbers; nothing changed) and `outdated`
+says so; `spam upgrade NAME` upgrades one name at a time. Planning time grows
+faster than linearly with the number of upgraded names (D-134, known limit).
+`outdated` answers `busy` while an upgrade or install holds the scope lock.
+
+**Network.** `upgrade` downloads archives from HTTP and HTTPS repositories (as `install NAME`),
+also with `--dry-run` (as `install --dry-run`); `outdated` and recommendations
+contact nothing.
+
+Under a lockfile (D-135, next section) `upgrade` takes only locked versions.
+
+Tests: `spam-unit` (`upgrade-cases.rs`), `spam-fuzz` (command lines), `spam-core`
+(`scripts/tests/spam-upgrade-test.py`, run by `spam-repo-test.py`).
+
+### Lockfiles, export and import (Stage 8 #12 part 3, D-135)
+
+The owners' answers 8 and 9 (relayed by the project member who forwards the
+owners' decisions, 2026-12-06), the two file formats (the first two questions for
+the owners), the agent's choices (a)–(s) and four questions from the
+independent review, all awaiting the owners, are in D-135.
+Examples:
+
+```sh
+spam lock                        # record the profile's exact versions and archives
+spam install hello@2.0           # refused while locked (error code locked)
+spam unlock                      # remove the lockfile
+spam export ~/packages.txt       # the explicitly installed NAME@VERSION list
+spam import ~/packages.txt --profile work   # install that list from the repositories
+```
+
+The lock also holds for `spam rollback` (#12 part 1): a rollback that would bring
+back a version outside the lockfile is refused `locked`, also as `--dry-run`, and
+changes nothing; one that only removes records or brings back locked versions is
+done (the agent's choice, awaiting the owners; D-135). `clean` and `cache clean`
+leave the lockfile alone.
+
+**The lockfile** is `STATE/profiles/NAME/lock.json` (per profile and scope; owner
+and mode of the scope's files), exactly:
+
+```text
+{"format":1,"packages":[{"archive":"<SHA-256 of the archive>","name":"hello","version":"1.0.0"},…]}
+```
+
+and a final LF: every installed record of the profile (explicit and dependency,
+every installed version), sorted by name and version order, at most 256. Read
+without following links, only as a single-link regular file of the scope's owner
+with the scope's mode, at most 128 KiB, strictly (exact keys, format 1, valid
+names and versions, lowercase digests, no duplicates) and only in the canonical
+form `spam lock` writes, so the same profile always gives the same bytes.
+
+**`spam lock [--dry-run]`** writes it (a new `.tmp-` file, synced, renamed into
+place); refused (`exists`) when anything is at its name and (`not-found`) for a
+profile without packages. **`spam unlock [--dry-run]`** removes it (`not-found` when
+there is none); it removes a damaged lockfile too, but only a single-link regular
+file of the scope's owner (anything else is left alone, `invalid`). Output: the
+plan, the transaction fields, `lockfile` and, for `lock`, `packages` (`name`,
+`version`, `archive`). Checkpoints: `lock-written`, `before-commit`, `committed`,
+`commit-synced` (lock); `before-commit`, `committed`, `commit-synced` (unlock).
+
+**While locked**, every record an operation would add (one not installed with the
+same name, version and archive) must be a lock entry, or the whole operation is
+refused with the code `locked` and nothing changes: `install NAME` takes the newest
+locked version of the name (so after `remove` the locked version comes back),
+`NAME@SPEC` and dependency discovery see only locked repository entries, a local
+archive (`FILE.slpkg`, `--with`) must be locked by name, version and digest,
+`upgrade` holds a newer version outside the lock (status `locked` in `outdated`
+and `held`; `upgrade NAME` is error `locked`), and `import` sees only locked
+entries. The rule is checked again on every plan, before an install or import
+stages anything, and in `Store::publish`, where every change commits. A resolver
+failure is `locked` only when the lock is what forbids the request (the same
+solve with the entries the lock left out succeeds); otherwise it is that solve's
+own error, e.g. `dependency` for a dependency no repository offers (D-135 (o)).
+The lockfile counts also in a profile without a generation yet (made by `spam
+profile create`): planning, `check` and `unlock` see it as the commit does. `remove`,
+`autoremove`, marks, protection, `use` and `pin` add nothing and are not affected.
+A lockfile that cannot be used refuses everything that would add a record, plus
+`upgrade`, `outdated` and `check`, with `invalid`; removals still work. `spam
+check` reads the lockfile of the selected profile only (`--profile`, `default`
+without it; other profiles' lockfiles are not read) and removes interrupted
+lockfile writes there (single-link regular `.tmp-` files of the scope's owner; a
+link, directory, FIFO or another owner's file of that name is reported and left
+alone). `unlock` runs the store audit first, like every change. After `unlock` everything behaves exactly as before
+`lock` (tested against a profile that was never locked).
+
+**The export file**, exactly:
+
+```text
+# spam export 1
+hello@1.0.0
+tool@1.0.0
+```
+
+one `NAME@VERSION` LF per explicitly installed record, sorted by name and version
+order; at most 256 lines and 65,552 bytes (the largest file `export` writes: 256
+lines of the longest `NAME@VERSION`, 255 bytes; `export` writes only what `import`
+reads back); no comments, blank lines, spaces, CR or duplicates; canonical bytes
+only. **`spam export FILE`** creates it exclusively
+with mode 0600 (never replacing anything, never through a symbolic link) in a
+directory reached without symbolic links whose components are owned by root or
+the caller and not writable by group or others (a root-owned sticky directory
+such as /tmp allowed): the `--key` rule. It changes no state (no `--dry-run`; an
+ordinary user may export the system scope). JSON: `ok`, `path`, `packages`,
+`profile`, `scope`.
+
+**`spam import FILE [--dry-run]`** reads the file under the same rule (a
+single-link regular file owned by root or the caller, not writable by group or
+others) and installs exactly the listed versions from the configured repositories
+in one generation switch, into a profile without packages (`exists` otherwise,
+also for a file that lists nothing; into a profile without packages such a file
+changes nothing).
+Every name takes the path of `install NAME`: the first available repository that
+lists it decides it (a later repository's version is never used), signed
+metadata, dependency discovery with claimed names, the resolver once per listed
+package, archive fetching and every check. Listed packages are explicit, the rest
+dependencies. All or nothing: every listed version its deciding repository does
+not offer is named and nothing is installed (`not-found`). The file adds no
+repository, key or archive. Pins, default versions, protection and
+`--with-optional` are not in the file and are not restored (D-135 (p)). Output as
+`install` plus `imported`; checkpoints those of `install NAME`.
+
+**Limits.** The 512-candidate bound counts, for each listed name, what `install
+NAME` counts (that name's entries), and the chosen version's entries towards the
+plan's total. The listed packages and their dependencies together can be at most
+256 package versions, the limit of a profile; above that the import is refused
+(`invalid`, naming the limit and the number listed) and nothing changes. Measured
+under x86_64 emulation with 256 packages of the longest names: `import` of 255
+packages 68 s, `lock` 7.2 s (a 91,162-byte lockfile), `check` with it 7.7 s,
+`export` 2.3 s.
+
+**Network.** `import` downloads archives from HTTP repositories (as `install
+NAME`); `lock`, `unlock` and `export` contact nothing.
+
+Tests: `spam-unit` (`lock-cases.rs`), `spam-fuzz` (lockfiles, export files, command
+lines), `spam-core` (`scripts/tests/spam-lock-test.py`, run by `spam-repo-test.py`).
+
+### Doctor and environments (Stage 8 #12 part 5, D-136)
+
+The owners' answers 10 and 11 of 2026-12-06 are recorded in D-136; the details
+below that they leave open are the agent's choices, awaiting the owners (D-136
+lists each with its options). Examples:
+
+```sh
+spam doctor                       # check every profile, ~/.local/bin, repositories, cache
+spam doctor --json
+spam doctor --fix                 # shows what it would repair; refused without --yes
+spam doctor --fix --yes           # repairs what spam check would repair
+spam --system doctor              # an ordinary user: read-only report of the system scope
+spam profile create work
+spam install ./tool.slpkg --key ./publisher.pub --profile work
+spam env shell work               # $SHELL (or /bin/slopsh) with work's programs first in PATH
+spam env shell work --dry-run --json
+```
+
+**`spam doctor [--fix [--yes]]`** checks the whole scope (user, system or a
+`--root` state) and reports every problem instead of stopping at the first. It
+runs `spam check`'s own checks once per area: the state root; every entry of
+`profiles/` (an invalid name or an unknown `.` entry is a problem, an interrupted
+`profile create` a note); per profile a pending pointer `current.next` (an
+interrupted operation), its directory and `generations/`, its active database and
+the complete audit (records, store objects, `tree/`, `aliases/`); for the default
+profile of the default user state `~/.local/bin` and `links.json` (only when that
+profile is clean, as for `check`: it passes the audit and its `current.next` is
+absent or a pointer SPAM writes; otherwise a note says `~/.local/bin` was not
+checked); every configured repository's availability
+from its stored state (a failed last update or expired metadata, a damaged state:
+the reasons `repo list` shows); and the `repositories/` and `cache/` directories
+(states, retained states, owners and modes, cached archives against their names,
+`.tmp-` files of interrupted writes). It never contacts a repository. `--profile`
+and `--dry-run` are usage errors (doctor without `--fix` changes nothing).
+
+`--fix --yes` makes only the repairs `check` or every change of a profile already
+makes, under the scope lock: it removes a checked pending pointer, brings
+`~/.local/bin` to the active generation of a clean default profile, and removes
+`.tmp-` files in `repositories/` and `cache/` when the rest of that directory
+passes. Anything that is not exactly what SPAM writes (another link text, owner
+or type, a symbolic link out of the state) is reported and left alone. Without
+`--yes`, `--fix` prints the report and changes nothing; it fails `confirm` when
+something is repairable, and otherwise ends as doctor without `--fix` does
+(`problems` or PASS).
+Other problems are reported with a remedy (`spam repo update NAME`, remove and add
+a damaged repository, restore or move an unmanaged entry by hand).
+
+Output: JSON `ok`, `fix`, `problems` (each `area`: `state`, `profile`, `links`,
+`repository`, `repositories` or `cache`; `name`; `code`: the error code `check`
+would give, `interrupted`, `links`, or a repository's reason code; `message`;
+`fix`: the repair `--fix` makes or null; `remedy` or null; `fixed`), `remaining`,
+`repairable`, `notes`, `profiles` (`name`, `packages`), `repositories`,
+`read_only`, `scope`, `state`. The human output has one `problem:` or `fixed:`
+line per problem with an indented repair or remedy, `note:` lines and `doctor:
+PASS` or the count; every name and message in it is one escaped line (a line break
+in a state name prints as `\u{a}`), and a finding names the entry it is about. The
+output has one line per damaged entry and is not bounded: with 2,000 entries in
+`profiles/` and 2,000 `.tmp-` files the independent review measured 65 s under
+emulation and 906 KB of output. Exit status 0 when no problem remains; otherwise the report is
+printed and the command fails with code `problems` (exit 1). An ordinary user may
+run `doctor --system` (read-only, without the lock, `read_only: true`); a pending
+pointer or `.tmp-` file it sees may be root's running operation, which the message
+says, with the remedy `spam doctor --fix --yes` as root; `--fix` there is
+`permission`. The owner's doctor holds the scope lock (`busy` while
+another `spam` runs). Checkpoints of `--fix --yes`: `locked`, then per profile
+`pointer-removed`, `links-intent`, `links-removed`, `links-added`,
+`links-recorded` as they apply, and `leftover-removed` per file; after an error
+or a kill at any of them the next `doctor --fix --yes` finishes the repairs.
+
+**`spam env shell NAME [--dry-run]`** starts the user's shell with the named
+profile's programs first in PATH; nothing else is isolated (owners' answer 10).
+NAME is a named profile (`default` is refused: its programs are already on PATH)
+with installed packages, and it must not be damaged: it must pass `check`'s audit
+and its `current.next` must be absent or a pointer SPAM writes (a valid pending
+pointer of an interrupted operation does not stop it; the rest of the state is not
+looked at). The shell is `$SHELL` (an absolute path; anything else is refused) or
+`/bin/slopsh`; its argv is just its path. When it cannot be started, the error
+names it and whether it came from `SHELL` or is the default; `--dry-run` checks
+only the text of `SHELL`. Its environment is the caller's with `PATH=STATE/profiles/NAME/current/tree/bin:`
+followed by the caller's PATH (only the profile's directory when PATH is unset or
+empty) and `SPAM_ENV=NAME`; it inherits the working directory and descriptors.
+The entry goes through `current`, so an install into the profile from inside the
+shell is visible at once. `spam` replaces itself with the shell, so the shell's
+exit status is the command's. Refused: running it inside another `env shell`
+(`SPAM_ENV` set), a state path containing `:` or a control character, a `--json`
+without `--dry-run`, `--profile`. `--dry-run` prints the shell, argv, the PATH
+entry and the two changed variables (JSON `ok`, `dry_run`, `profile`, `scope`,
+`shell`, `argv`, `path`, `environment`). An ordinary user may enter a profile of the
+system scope. `spam env` has no other subcommands: an environment is a named
+profile (`spam profile create`, `--profile`).
+
+Tests: `spam-unit` (`env-cases`: the environment, the shell, the command lines),
+`spam-core` (`scripts/tests/spam-doctor-test.py`: every check against a damaged
+state, every repair, hostile trees, the lock, the `--fix` fault matrix, `env
+shell` through a real exec of a test shell) and `run-test-spam-core` (`env shell`
+with the real slopsh as uid 1000); see TESTING.md.
+
+### Completion and metapackages (Stage 8 #12 part 6, D-137)
+
+Owner answers 13 and 14 (relayed by the project member who forwards the owners'
+decisions, 2026-12-06): `spam completion` with a completion hook in Slopsh, and
+metapackages only; named groups are postponed (D-137 says what they would need).
+
+**`spam completion WORD...`** prints the completions of the last WORD of the
+command line `spam WORD...`, one per line. The last WORD is the prefix being
+completed (it may be empty); the earlier words are taken verbatim.
+
+```sh
+spam completion in              # info, install
+spam completion repo ''         # add create list publish remove rotate-key ...
+spam completion remove al       # installed packages starting with "al"
+spam completion --profile ''    # default and the other profiles
+spam completion profile remove ''  # the other profiles (default cannot be removed)
+spam completion repo remove ''  # configured repositories
+spam completion install --w     # --with --with-optional
+```
+
+It offers commands, subcommands and each command's options, and from the local
+state installed package names, profile names and repository names of the scope the
+earlier words select (`--user`, `--system`, `--root DIR`, `--profile NAME`). It
+reads without the state lock, creates and downloads nothing, and an unreadable
+state gives no names. It knows every command and option of Stage 8 #11 (`build`, `package`) and #12 and of the
+repository commands (`repo set-ca`, `repo unpublish`, `repo clean`); it does not
+complete a generation ID after `rollback` or a setting name after `config set`
+(D-137, the agent's choices awaiting the owners). An empty answer means SPAM has nothing to offer there (a
+file, directory, URL or new name); the shell then completes file names. In Slopsh,
+Tab on an argument of `spam` asks it when `spam` is the first command on the line
+(see [the Slopsh reference](../slopsh/README.md#interactive-editing-and-history)).
+
+To add a command to completion, add its line to `COMMANDS` in
+`spam/src/completion.rs` (and an option with a value to `VALUE_OPTIONS`) and a
+valid sample command line to `sample()` in `tests/spam/completion-cases.rs`; the
+unit test fails while the parser knows a command the table lacks.
+
+**Metapackages** are ordinary signed packages with an empty file list that depend
+on others: `[dependencies] runtime = ['editor', 'compiler@>=2.0.0']` and no files.
+`spam install kit` makes `kit` explicit and what it depends on dependencies;
+`spam remove kit` leaves them, and `spam autoremove` removes those nothing else
+needs (an explicit or protected one stays, D-089). Every command already handled
+them; there is no new package field. `spam files kit --json` prints `[]`; the
+plain `spam files kit` prints one empty line (the base branch's output for an
+empty list, unchanged here).
+
+Tests: `spam-unit` (`completion-cases`: the table against the parser, every
+position, hostile names), `make spam-core-run` (`spam-completion-test.py`: names
+from a real state with the lock held elsewhere, nothing created or changed;
+`spam-meta-test.py`: metapackages locally, in the user scope, with versions and
+from a repository made with the real publisher commands) and `make slopsh-test`
+(the hook); see TESTING.md.
+
+### Configuration files (Stage 8 #12 part 4, D-132)
+
+Owners' answers: item 12's answer 12 (the two files, `spam config` and `spam config
+set KEY VALUE`) and 174.b (the per-attempt download limits are settings). Every
+other rule here is the agent's choice, awaiting the owners (D-132's list).
+
+```sh
+spam config                                         # the settings in effect, and where each comes from
+spam config --json
+spam config set download.idle_timeout_ms 5000       # the user file (root: --user)
+spam config set --system download.connect_timeout_ms 30000   # the system file, as root
+```
+
+**Files.** `/etc/spam/config.toml` (system) and `~/.config/spam/config.toml` (user),
+in the TOML subset below. A user-scope command reads the system file, then the user
+file, which wins for every key it sets; a system-scope command reads the system file
+only; with `--root DIR` no file is read (every setting has its default). A missing
+file or directory sets nothing. So does a directory on the path that spam does not
+trust (a symbolic link such as a dotfile manager's `~/.config`, a dangling link, or
+one writable by group or others such as a 0775 `~/.config`) when nothing exists
+where `~/.config/spam` (or `/etc/spam`) would be below it; if anything is there,
+the file is not trusted and is refused for that reason (below). The only settings:
+
+| Key | Default | Limits, per attempt on one server |
+|---|---|---|
+| `download.connect_timeout_ms` | 15000 | name lookup and connect |
+| `download.idle_timeout_ms` | 30000 | time without any byte sent or received |
+| `download.attempt_timeout_ms` | 3600000 | the whole attempt |
+
+```toml
+# /etc/spam/config.toml or ~/.config/spam/config.toml
+[download]
+idle_timeout_ms = 5000   # any TOML integer of the subset: 5_000 works too
+```
+
+Values are whole milliseconds from 1 to 86400000 (24 hours). The per-file limit over
+all servers ("Time limits" in "HTTP repositories") is derived from them, so it
+changes with them.
+
+**Which commands use them.** `repo add`, `repo update`, `update`, `install NAME`,
+`upgrade`, `import` and `build` (its sources and build dependencies) read the files before they open or lock anything and use the values they set;
+`spam config` shows them. No other command reads the files.
+
+**A file that cannot be used** refuses those four commands (error `invalid`, exit 1,
+also when only local repositories are involved) with `FILE:LINE` and the reason, or
+`FILE` and the reason: a syntax error (`FILE:LINE:COLUMN`), an unknown table or key,
+a value that is not an integer or is outside 1 to 86400000, a file or directory not
+owned by root (system file) or the caller (user file) or writable by group or others,
+a symbolic link anywhere in the path (with a `spam` directory below it), a file that is not a single-link regular file
+or is larger than 64 KiB, a file or directory the caller cannot read (for example a
+system file root made 0600, or `/etc/spam` 0700: every ordinary user's downloading
+commands then stop with "permission denied"). Other commands are not affected. `spam config` still shows
+its report (the file's status `invalid` with the reason) and then exits 1 with the
+same error.
+
+**`spam config`** prints one line per setting (`download.idle_timeout_ms = 5000 (user
+file /home/u/.config/spam/config.toml; …)` or `(default; …)`) and one per file read
+(`missing`, `read`, `cannot be used: …`); with `--json`: `ok`, `files` (`path`,
+`source` `system`/`user`, `status` `missing`/`read`/`invalid`, `error`), `settings`
+(`key`, `value`, `source` `default`/`system`/`user`, `default`) and `scope`. It is a
+read-only query: an ordinary user may run `spam config --system`.
+
+**`spam config set KEY VALUE`** changes the file of the scope (`--user`, or `--system`
+as root; an ordinary user's `--system` is error `permission`). KEY is one of the three
+names; VALUE is digits only (no sign, leading zero, `_` or unit); anything else is a
+usage error (exit 2), as are `--root`, `--profile` and `--dry-run`. It creates missing
+`~/.config` and `~/.config/spam` with mode 0700 (a missing `/etc/spam` 0755; `$HOME`
+and `/etc` must exist), and writes the file with the scope's mode (user 0600, system
+0644; an existing file of another mode keeps it until a `set` changes a value, since
+the same value writes nothing) through a synced temporary file and a rename, under a lock on the directory
+(another `config set` at the same time is `busy`). It changes only a file it can
+rewrite faithfully: it replaces the value on the key's line (`KEY = V` under a bare
+`[download]` header, or `download.KEY = V`), inserts a missing key right after
+`[download]`, or appends a `[download]` table; every other byte stays, and the result
+must read back as the old settings with that one value changed. A file in another
+spelling (an inline table, quoted keys or headers) or an invalid file is refused and
+left unchanged ("edit the file by hand"), and so is a change that would make the
+file larger than 64 KiB (a file spam would then refuse to read). A key it inserts or
+a table it appends gets CRLF line endings when the file has any CRLF (also in a file
+that mixes line endings), else LF. The same value again writes nothing
+(`changed: false`). A temporary file (`.tmp-<32 hex>`) that a `set` killed or failed
+after writing it left is removed by the next `set`. Every path in the human output
+is escaped (a line break in `HOME` stays on its line). Output: `download.idle_timeout_ms = 5000 in PATH (was 30000)`;
+with `--json`: `ok`, `changed`, `file`, `key`, `value`, `previous` (the file's value
+before, or null), `removed`, `scope`. Checkpoints (test program): `locked`,
+`config-written`, `committed`, `commit-synced`; a failure after the rename is
+`commit-uncertain`.
+
+Tests: `spam-unit` (`config-cases`), `spam-fuzz` (configuration files and `config`
+command lines against a model), `make spam-config-run` and `configured_limits()` in
+`make spam-http-repo-run`; see TESTING.md. Host suites never touch `/etc/spam`: the
+test program `spam-fault` reads `SPAM_TEST_SYSTEM_CONFIG` in its place.
 
 ### Package format version 1 (Stage 8 #4, D-096)
 

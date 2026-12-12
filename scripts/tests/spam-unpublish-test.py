@@ -106,6 +106,21 @@ def basics(p, directory, digest, archives):
     error = p.cerr(state, "info", "app@2.0.0")
     assert error["code"] == "not-found" and "repository main removed every version of it" in error["message"] and \
         "1.0.0 (broken build \u202e)" in error["message"], error
+    # Stage 8 #12 part 2 meets D-130: outdated and upgrade NAME name the removal
+    # as install and info do; the agent's choice (D-134): the status stays
+    # not-offered, and nothing is upgraded.
+    row = {r["name"]: r for r in p.cval(state, "outdated")["packages"]}["app"]
+    assert row["status"] == "not-offered" and row["repository"] == "main" and row["available"] is None \
+        and "repository main removed every version of it" in row["message"] and "broken build" in row["message"], row
+    plain = p.c["invoke"](["outdated", "--root", state], add_root=False).stdout
+    assert b"app 1.0.0 not offered: repository main removed every version of it" in plain, plain
+    # The package is installed: the refusal says its repository no longer offers it.
+    error = p.cerr(state, "upgrade", "app")
+    assert error["code"] == "not-found" and error["message"] == (
+        "app is installed, but repository main removed every version of it: 1.0.0 (broken build \u202e), "
+        "2.0.0 (bidi \u202e text); a later repository's package of that name is not used"), error
+    planned = p.cval(state, "upgrade", "--dry-run")
+    assert [u["name"] for u in planned["upgrades"]] == ["libgreet"], planned
     # Never published again (owners' answer 154.a), also as a rebuilt twin.
     for archive in (archives["app1"], p.archive("app", "1.0.0+rebuild", path="bin/app1b"),
                     p.archive("app", "1.0.0", path="bin/app1c", architecture="aarch64")):

@@ -39,13 +39,23 @@ pub enum Error {
     Links(String),
     /// ~/.local/bin cannot hold SPAM's links (the reason, or the full refusal).
     LinkDirectory(String),
+    /// `spam build` or `spam package` refused a recipe, a source, the build's
+    /// result or its environment (the complete message, D-133).
+    Build(String),
     /// A repository operation failed (Stage 8 #9 part 2, D-114): the CLI error
     /// code (`repository`, `unavailable`, `untrusted`, `fetch`, `unsupported`,
     /// `exists`, `not-found`, `invalid`; `ca` for a `--ca` file that cannot be
     /// used, D-120) and the message.
     Repo(&'static str, String),
+    /// A state `spam history` does not list or cannot reach (Stage 8 #12, D-131).
+    NoState(String),
+    /// A damaged history: a listed state or its record cannot be used (code
+    /// `invalid`; the message names the path, D-131).
+    History(String),
 }
 pub type Result<T> = core::result::Result<T, Error>;
+/// unlinkat(2) flag: remove a directory instead of a file (Linux value).
+const AT_REMOVEDIR: i32 = 0x200;
 impl From<crate::package::Error> for Error {
     fn from(e: crate::package::Error) -> Self {
         Self::Package(e)
@@ -352,6 +362,12 @@ impl Fd {
         // SAFETY: path is terminated, only a leaf is removed, never a directory tree.
         cvt(unsafe { ffi::unlinkat(self.0, path.as_ptr(), 0) }).map(|_| ())
     }
+    /// Remove the empty directory `path` (one leaf, never followed).
+    pub fn remove_dir(&self, path: &str) -> Result<()> {
+        let path = cstr(path)?;
+        // SAFETY: path is terminated; AT_REMOVEDIR removes only an empty directory.
+        cvt(unsafe { ffi::unlinkat(self.0, path.as_ptr(), AT_REMOVEDIR) }).map(|_| ())
+    }
     pub fn children(&self) -> Result<Vec<String>> {
         let copy = self.dir(".")?;
         // SAFETY: copy owns a readable directory fd. fdopendir takes ownership on success.
@@ -467,38 +483,99 @@ pub fn absolute_with(path: &str, create: bool, policy: Policy, public: bool) -> 
     }
     Ok(fd)
 }
+/// The directory holding a key file named on the command line, opened along the
+/// state-path rule, and the file's name in it.
+fn trusted_location(path: &str) -> Result<(Fd, String)> {
+    if path.is_empty() || path.ends_with('/') {
+        return Err(Error::Invalid("expected a trusted key file"));
+    }
+    let absolute_path = if path.starts_with('/') {
+        path.to_string()
+    } else {
+        let mut buffer = [0u8; 4096];
+        // SAFETY: buffer is writable for exactly its length; getcwd returns
+        // a terminated string on success or NULL on error.
+        if unsafe { ffi::getcwd(buffer.as_mut_ptr().cast(), buffer.len()) }.is_null() {
+            return Err(Error::Io(ffi::errno()));
+        }
+        let cwd = CStr::from_bytes_until_nul(&buffer)
+            .map_err(|_| Error::Invalid("unterminated working directory"))?
+            .to_str()
+            .map_err(|_| Error::Invalid("working directory is not UTF-8"))?;
+        format!("{}/{}", cwd, path)
+    };
+    let mut components: Vec<&str> = absolute_path
+        .split('/')
+        .filter(|p| !p.is_empty() && *p != ".")
+        .collect();
+    if components.contains(&"..") {
+        return Err(Error::Invalid("parent components in trusted key path"));
+    }
+    let leaf = components
+        .pop()
+        .ok_or(Error::Invalid("expected key file"))?;
+    let directory = absolute(&format!("/{}", components.join("/")), false)?;
+    Ok((directory, leaf.to_string()))
+}
+/// Read a signing key file: its directories follow the state-path rule (as for
+/// trusted public keys) and the file must be this user's own single-link regular
+/// file that neither group nor others may read or write (D-133).
+pub fn read_secret(path: &str, max: usize) -> Result<Vec<u8>> {
+    let (directory, leaf) = trusted_location(path)?;
+    let fd = directory.open(&leaf, 0)?;
+    let st = fd.stat()?;
+    if st.st_mode & ffi::S_IFMT != ffi::S_IFREG || st.st_nlink != 1 {
+        return Err(Error::Invalid("the signing key must be a single-link regular file"));
+    }
+    if st.st_uid != uid() || st.st_mode & 0o077 != 0 {
+        return Err(Error::Invalid(
+            "the signing key file must belong to you and be readable by nobody else (chmod 600)",
+        ));
+    }
+    if st.st_size < 0 || st.st_size as u64 > max as u64 {
+        return Err(Error::Invalid("the signing key file is too large"));
+    }
+    // One buffer, never grown, so no copy of the key is left in freed memory; the
+    // caller wipes all of it (`wipe`).
+    let mut data = alloc::vec![0u8; max + 1];
+    let mut len = 0;
+    while len < data.len() {
+        // SAFETY: the pointer and length lie inside `data`.
+        let n = unsafe { ffi::read(fd.0, data[len..].as_mut_ptr().cast(), data.len() - len) };
+        if n < 0 {
+            if ffi::errno() == ffi::EINTR {
+                continue;
+            }
+            let e = ffi::errno();
+            wipe(&mut data);
+            return Err(Error::Io(e));
+        }
+        if n == 0 {
+            break;
+        }
+        len += n as usize;
+    }
+    if len > max {
+        wipe(&mut data);
+        return Err(Error::Invalid("the signing key file is too large"));
+    }
+    data.truncate(len);
+    Ok(data)
+}
+/// Overwrite all of a secret buffer, its unused capacity included, then empty it.
+pub fn wipe(data: &mut Vec<u8>) {
+    data.resize(data.capacity(), 0);
+    for b in data.iter_mut() {
+        // SAFETY: b is a valid, aligned byte of the buffer; volatile so the
+        // compiler keeps the store although the buffer is dropped afterwards.
+        unsafe { core::ptr::write_volatile(b, 0) };
+    }
+    data.clear();
+}
 pub fn read_external(path: &str, max: usize, trusted: bool) -> Result<Vec<u8>> {
     if trusted {
-        if path.is_empty() || path.ends_with('/') {
-            return Err(Error::Invalid("expected a trusted key file"));
-        }
-        let absolute_path = if path.starts_with('/') {
-            path.to_string()
-        } else {
-            let mut buffer = [0u8; 4096];
-            // SAFETY: buffer is writable for exactly its length; getcwd returns
-            // a terminated string on success or NULL on error.
-            if unsafe { ffi::getcwd(buffer.as_mut_ptr().cast(), buffer.len()) }.is_null() {
-                return Err(Error::Io(ffi::errno()));
-            }
-            let cwd = CStr::from_bytes_until_nul(&buffer)
-                .map_err(|_| Error::Invalid("unterminated working directory"))?
-                .to_str()
-                .map_err(|_| Error::Invalid("working directory is not UTF-8"))?;
-            format!("{}/{}", cwd, path)
-        };
-        let mut components: Vec<&str> = absolute_path
-            .split('/')
-            .filter(|p| !p.is_empty() && *p != ".")
-            .collect();
-        if components.contains(&"..") {
-            return Err(Error::Invalid("parent components in trusted key path"));
-        }
-        let leaf = components
-            .pop()
-            .ok_or(Error::Invalid("expected key file"))?;
-        let directory = absolute(&format!("/{}", components.join("/")), false)?;
-        return directory.read(leaf, max, true);
+        let (directory, leaf) = trusted_location(path)?;
+        return directory.read(&leaf, max, true);
     }
     let dot = cstr(".")?;
     // SAFETY: fixed current-directory path. Archives are untrusted bytes; final

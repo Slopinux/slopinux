@@ -23,9 +23,12 @@ fn fixture_main(args: sloplibc::args::Args) -> i32 {
         return 2;
     };
     let (name, version, path) = (values[1], values[2], values[3]);
+    // Stage 8 #12 part 6 (D-137): the path `-` builds a metapackage, a package
+    // with no files (stdin is not read).
+    let meta = path == "-";
     if !database::identifier(name)
         || spam::version::Version::parse(version).is_err()
-        || !package::valid_path(path)
+        || !(meta || package::valid_path(path))
     {
         return 2;
     }
@@ -41,7 +44,8 @@ fn fixture_main(args: sloplibc::args::Args) -> i32 {
     }
     let mut entries = Vec::new();
     let mut offset = 0;
-    for component in path.split('/').take(path.split('/').count() - 1) {
+    let components = if meta { 0 } else { path.split('/').count() - 1 };
+    for component in path.split('/').take(components) {
         offset += component.len();
         entries.push(Entry {
             path: path[..offset].to_string(),
@@ -50,34 +54,25 @@ fn fixture_main(args: sloplibc::args::Args) -> i32 {
         });
         offset += 1;
     }
-    let mut data = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        // SAFETY: writable buffer, exact bound.
-        let n = unsafe { ffi::read(0, buf.as_mut_ptr().cast(), buf.len()) };
-        if n < 0 {
-            if ffi::errno() == ffi::EINTR {
-                continue;
-            }
-            return 1;
+    let data = if meta {
+        Vec::new()
+    } else {
+        match read_input() {
+            Some(data) => data,
+            None => return 1,
         }
-        if n == 0 {
-            break;
-        }
-        if data.len() + n as usize > 1024 * 1024 {
-            return 1;
-        }
-        data.extend_from_slice(&buf[..n as usize]);
+    };
+    if !meta {
+        entries.push(Entry {
+            path: path.to_string(),
+            mode: if target.is_empty() { mode } else { 0o777 },
+            content: if target.is_empty() {
+                Content::File(data)
+            } else {
+                Content::Symlink(target.to_string())
+            },
+        });
     }
-    entries.push(Entry {
-        path: path.to_string(),
-        mode: if target.is_empty() { mode } else { 0o777 },
-        content: if target.is_empty() {
-            Content::File(data)
-        } else {
-            Content::Symlink(target.to_string())
-        },
-    });
     let array = |text: &str| {
         spam::json::to_string(&spam::json::Json::Array(
             text.split(';')
@@ -99,5 +94,28 @@ fn fixture_main(args: sloplibc::args::Args) -> i32 {
     match package::build(&metadata, &entries, &SEED) {
         Ok(bytes) => i32::from(write_all(1, &bytes).is_err()),
         Err(_) => 1,
+    }
+}
+
+/// Standard input, at most 1 MiB; None on a read error or a larger input.
+fn read_input() -> Option<Vec<u8>> {
+    let mut data = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        // SAFETY: writable buffer, exact bound.
+        let n = unsafe { ffi::read(0, buf.as_mut_ptr().cast(), buf.len()) };
+        if n < 0 {
+            if ffi::errno() == ffi::EINTR {
+                continue;
+            }
+            return None;
+        }
+        if n == 0 {
+            return Some(data);
+        }
+        if data.len() + n as usize > 1024 * 1024 {
+            return None;
+        }
+        data.extend_from_slice(&buf[..n as usize]);
     }
 }
