@@ -35,6 +35,7 @@
  * were accepted and rejected and the largest arena use.
  */
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -655,6 +656,8 @@ static void check(const struct result *r, long num, double t)
         fail("the input took too long", num);
 }
 
+/* Runs the slopas binary on the input: its exit status, -1 if it did not exit (a
+ * signal), -2 if it could not be started or waited for. */
 static int run_binary(void)
 {
     char *argv[] = { (char *)slopas_path, (char *)"-o", obj_path, in_path, NULL };
@@ -666,7 +669,7 @@ static int run_binary(void)
     (void)fflush(stdout);
     pid = fork();
     if (pid < 0)
-        return -1;
+        return -2;
     if (pid == 0) {
         int e = open(err_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644), err;
 
@@ -681,6 +684,8 @@ static int run_binary(void)
         _exit(127);
     }
     while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR)
+            return -2; /* only an interrupted wait is tried again */
     }
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
@@ -694,6 +699,10 @@ static void compare_binary(const struct result *r, long num)
     if (r->stopped_by_memory)
         return;
     st = run_binary();
+    if (st == -2) {
+        fail("cannot start or wait for the slopas binary", num);
+        return;
+    }
     if (read_all(err_path, err, MAX_DIAG, &elen) < 0) {
         fail("cannot read the binary's diagnostics", num);
         return;
