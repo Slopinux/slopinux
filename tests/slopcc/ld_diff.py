@@ -175,7 +175,8 @@ def audit(binary, mapfile):
 class Objects:
     """Input objects by the name a map gives them: FILE or ARCHIVE(MEMBER)."""
 
-    def __init__(self):
+    def __init__(self, base=ROOT):
+        self.base = base
         self.cache = {}
         self.archives = {}
 
@@ -186,12 +187,12 @@ class Objects:
         if m:
             arch = m.group(1)
             if arch not in self.archives:
-                with open(os.path.join(ROOT, arch), "rb") as f:
+                with open(os.path.join(self.base, arch), "rb") as f:
                     members, _ = elfread.read_archive(f.read(), arch)
                 self.archives[arch] = dict(members)
             data = self.archives[arch][m.group(2)]
         else:
-            with open(os.path.join(ROOT, where), "rb") as f:
+            with open(os.path.join(self.base, where), "rb") as f:
                 data = f.read()
         obj = elfread.Elf(data, where)
         self.cache[where] = obj

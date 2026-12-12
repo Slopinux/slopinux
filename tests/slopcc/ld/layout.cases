@@ -1,0 +1,479 @@
+# slopld output layout and link map (tests/slopcc/test_ld.py; docs/slopcc/README.md
+# §10): segments, section placement and alignment, the symbol table, the map.
+
+### minimal
+=== a.s
+	.text
+	.globl _start
+	.type _start, @function
+_start:
+	mov $60, %eax
+	mov $7, %edi
+	syscall
+	.size _start, . - _start
+--- slopld -o out -Map=out.map a.o
+--- run
+--- symbols
+--- map
+>>>
+status 0
+exit 7
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0xe8 memsz 0xe8 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0xc memsz 0xc align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0xc align 1
+.symtab SYMTAB - addr 0x0 offset 0x1010 size 0x30 align 8 link 3 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x1040 size 0x8 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x1048 size 0x21 align 1
+symbol GLOBAL FUNC _start .text 0x401000 size 12
+map:
+Archive member included to satisfy reference by file (symbol)
+
+
+Discarded input sections
+
+ .note.gnu.property
+                0x0000000000000000       0x30 a.o
+
+Linker script and memory map
+
+LOAD a.o
+
+.text           0x0000000000401000        0xc
+ .text          0x0000000000401000        0xc a.o
+                0x0000000000401000                _start
+
+.data           0x0000000000402000        0x0
+ .data          0x0000000000402000        0x0 a.o
+
+.bss            0x0000000000402000        0x0
+ .bss           0x0000000000402000        0x0 a.o
+
+### layout
+# Two objects with every output section: input sections in link order, each at its
+# own alignment; .text.* into .text, .rodata.* (also merge and string sections) into
+# .rodata, .data.* into .data, .bss.* and common symbols into .bss.
+=== a.s
+	.file "a.c"
+	.text
+	.globl _start
+	.type _start, @function
+_start:
+	mov $60, %eax
+	mov b_word(%rip), %edi
+	syscall
+	.size _start, . - _start
+	.section .text.unlikely,"ax",@progbits
+	.p2align 4
+cold:	ret
+	.section .rodata
+	.p2align 3
+	.globl a_ro
+	.type a_ro, @object
+a_ro:	.quad 1
+	.size a_ro, 8
+	.section .rodata.str1.1,"aMS",@progbits,1
+str:	.asciz "abc"
+	.data
+	.globl a_data
+	.type a_data, @object
+a_data:	.byte 1
+	.size a_data, 1
+	.bss
+	.p2align 6
+	.globl a_bss
+	.type a_bss, @object
+a_bss:	.zero 3
+	.size a_bss, 3
+	.comm a_common, 12, 4
+=== b.s
+	.file "b.c"
+	.text
+	.p2align 5
+	.globl b_fn
+	.type b_fn, @function
+b_fn:	ret
+	.size b_fn, 1
+	.section .rodata.cst16,"aM",@progbits,16
+	.p2align 4
+	.quad 2, 3
+	.data
+	.p2align 5
+	.globl b_word
+	.type b_word, @object
+b_word:	.long 42
+	.size b_word, 4
+	.section .data.rel.local,"aw"
+	.p2align 3
+local_ptr:
+	.quad a_ro
+	.section .bss.b,"aw",@nobits
+	.p2align 3
+	.globl b_bss
+	.type b_bss, @object
+b_bss:	.zero 16
+	.size b_bss, 16
+--- slopld -o out -Map=out.map a.o b.o
+--- run
+--- symbols
+--- map
+>>>
+status 0
+exit 42
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x140 memsz 0x140 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x21 memsz 0x21 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x30 memsz 0x64 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.rodata PROGBITS A addr 0x400120 offset 0x120 size 0x20 align 16
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x21 align 32
+.data PROGBITS AW addr 0x402000 offset 0x2000 size 0x30 align 32
+.bss NOBITS AW addr 0x402040 offset 0x2040 size 0x24 align 64
+.symtab SYMTAB - addr 0x0 offset 0x2030 size 0x150 align 8 link 6 info 6 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2180 size 0x50 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x21d0 size 0x34 align 1
+symbol LOCAL FILE a.c ABS 0x0 size 0
+symbol LOCAL NOTYPE cold .text 0x401010 size 0
+symbol LOCAL NOTYPE str .rodata 0x400128 size 0
+symbol LOCAL FILE b.c ABS 0x0 size 0
+symbol LOCAL NOTYPE local_ptr .data 0x402028 size 0
+symbol GLOBAL FUNC _start .text 0x401000 size 13
+symbol GLOBAL OBJECT b_word .data 0x402020 size 4
+symbol GLOBAL OBJECT a_ro .rodata 0x400120 size 8
+symbol GLOBAL OBJECT a_data .data 0x402000 size 1
+symbol GLOBAL OBJECT a_bss .bss 0x402040 size 3
+symbol GLOBAL OBJECT a_common .bss 0x402058 size 12
+symbol GLOBAL FUNC b_fn .text 0x401020 size 1
+symbol GLOBAL OBJECT b_bss .bss 0x402048 size 16
+map:
+Archive member included to satisfy reference by file (symbol)
+
+
+Discarded input sections
+
+ .note.gnu.property
+                0x0000000000000000       0x30 a.o
+ .note.gnu.property
+                0x0000000000000000       0x30 b.o
+
+Linker script and memory map
+
+LOAD a.o
+LOAD b.o
+
+.rodata         0x0000000000400120       0x20
+ .rodata        0x0000000000400120        0x8 a.o
+                0x0000000000400120                a_ro
+ .rodata.str1.1
+                0x0000000000400128        0x4 a.o
+ .rodata.cst16  0x0000000000400130       0x10 b.o
+
+.text           0x0000000000401000       0x21
+ .text          0x0000000000401000        0xd a.o
+                0x0000000000401000                _start
+ .text.unlikely
+                0x0000000000401010        0x1 a.o
+ .text          0x0000000000401020        0x1 b.o
+                0x0000000000401020                b_fn
+
+.data           0x0000000000402000       0x30
+ .data          0x0000000000402000        0x1 a.o
+                0x0000000000402000                a_data
+ .data          0x0000000000402020        0x4 b.o
+                0x0000000000402020                b_word
+ .data.rel.local
+                0x0000000000402028        0x8 b.o
+
+.bss            0x0000000000402040       0x24
+ .bss           0x0000000000402040        0x3 a.o
+                0x0000000000402040                a_bss
+ .bss           0x0000000000402043        0x0 b.o
+ .bss.b         0x0000000000402048       0x10 b.o
+                0x0000000000402048                b_bss
+ COMMON         0x0000000000402058        0xc a.o
+                0x0000000000402058                a_common
+
+### bss-only
+# Without .data the writable segment starts on its own page and has no file part.
+=== a.s
+	.text
+	.globl _start
+_start:
+	movl $5, counter(%rip)
+	mov counter(%rip), %edi
+	add zeroed(%rip), %edi
+	mov $60, %eax
+	syscall
+	.bss
+	.p2align 2
+counter:	.zero 4
+zeroed:	.zero 4
+--- slopld -o out a.o
+--- run
+>>>
+status 0
+exit 5
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x120 memsz 0x120 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x1d memsz 0x1d align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x0 memsz 0x8 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x1d align 1
+.bss NOBITS AW addr 0x402000 offset 0x2000 size 0x8 align 4
+.symtab SYMTAB - addr 0x0 offset 0x1020 size 0x60 align 8 link 4 info 3 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x1080 size 0x17 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x1097 size 0x26 align 1
+
+### rodata-only-headers
+# No .rodata: the read-only segment holds just the headers.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+	.data
+	.long 1
+--- slopld -o out a.o
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x120 memsz 0x120 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x9 memsz 0x9 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x4 memsz 0x4 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x9 align 1
+.data PROGBITS AW addr 0x402000 offset 0x2000 size 0x4 align 1
+.symtab SYMTAB - addr 0x0 offset 0x2008 size 0x30 align 8 link 4 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2038 size 0x8 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x2040 size 0x27 align 1
+
+### align-64k
+# The largest section alignment slopld accepts; the segment's alignment follows it.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+	.data
+	.byte 1
+	.p2align 16
+	.globl big_aligned
+big_aligned:
+	.byte 2
+--- slopld -o out a.o
+--- show big_aligned 1
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x120 memsz 0x120 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x9 memsz 0x9 align 0x1000
+LOAD RW- offset 0x10000 vaddr 0x410000 filesz 0x10001 memsz 0x10001 align 0x10000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x9 align 1
+.data PROGBITS AW addr 0x410000 offset 0x10000 size 0x10001 align 65536
+.symtab SYMTAB - addr 0x0 offset 0x20008 size 0x48 align 8 link 4 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x20050 size 0x14 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x20064 size 0x27 align 1
+show big_aligned 0x2
+
+### align-too-large
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.data
+	.p2align 17
+	.byte 1
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: a.o: section .data: alignment 131072 is larger than 65536
+
+### no-code
+=== a.s
+	.data
+	.globl _start
+_start:	.long 0
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: no code: the output's .text section would be empty
+
+### entry-missing
+=== a.s
+	.text
+	.globl main
+main:	ret
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: the entry point _start is not defined
+
+### entry-not-in-text
+=== a.s
+	.text
+	ret
+	.data
+	.globl _start
+_start:	.long 0
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: the entry point _start is not in .text
+
+### entry-common
+=== a.s
+	.text
+	ret
+	.comm _start, 8, 8
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: the entry point _start is not in .text
+
+### entry-absolute
+=== a.s
+	.text
+	ret
+	.globl _start
+	.set _start, 0x401000
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: the entry point _start is not in .text
+
+### too-large-bss
+=== a.s
+	.text
+	.globl _start
+_start:	ret
+	.bss
+	.skip 0x7fbfe000
+	.skip 0x1000
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: the output does not fit below address 0x80000000
+
+### largest-bss
+# The largest .bss that fits below 0x80000000 after the text page.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+	.bss
+	.skip 0x7fbfe000
+--- slopld -o out a.o
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x120 memsz 0x120 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x9 memsz 0x9 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x0 memsz 0x7fbfe000 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x9 align 1
+.bss NOBITS AW addr 0x402000 offset 0x2000 size 0x7fbfe000 align 1
+.symtab SYMTAB - addr 0x0 offset 0x1010 size 0x30 align 8 link 4 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x1040 size 0x8 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x1048 size 0x26 align 1
+
+### discarded-sections
+# .comment and .note.gnu.property are dropped and listed in the map.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+	.section .comment,"MS",@progbits,1
+	.asciz "GCC: test"
+--- slopld -o out -Map=out.map a.o
+--- map
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0xe8 memsz 0xe8 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x9 memsz 0x9 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x9 align 1
+.symtab SYMTAB - addr 0x0 offset 0x1010 size 0x30 align 8 link 3 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x1040 size 0x8 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x1048 size 0x21 align 1
+map:
+Archive member included to satisfy reference by file (symbol)
+
+
+Discarded input sections
+
+ .comment       0x0000000000000000        0xa a.o
+ .note.gnu.property
+                0x0000000000000000       0x30 a.o
+
+Linker script and memory map
+
+LOAD a.o
+
+.text           0x0000000000401000        0x9
+ .text          0x0000000000401000        0x9 a.o
+                0x0000000000401000                _start
+
+.data           0x0000000000402000        0x0
+ .data          0x0000000000402000        0x0 a.o
+
+.bss            0x0000000000402000        0x0
+ .bss           0x0000000000402000        0x0 a.o
+
+### stack-note-missing
+# An object without .note.GNU-stack is accepted; the output's stack is never
+# executable.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+--- slopld -o out a.o
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0xe8 memsz 0xe8 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x9 memsz 0x9 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x9 align 1
+.symtab SYMTAB - addr 0x0 offset 0x1010 size 0x30 align 8 link 3 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x1040 size 0x8 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x1048 size 0x21 align 1
+
+### c-program-with-sloplibc
+# A C program linked against sloplibc's start file and library, like the build's
+# programs: it prints and exits with the length of what it printed.
+=== hello.c.in
+#include <stdio.h>
+#include <string.h>
+
+int main(void)
+{
+    static const char msg[] = "slopld test: hello\n";
+
+    if (fputs(msg, stdout) < 0 || fflush(stdout) != 0)
+        return 1;
+    return (int)strlen(msg);
+}
+--- slopld -static -o out $LIBC_START hello.o $LIBC
+--- run
+--- brief
+>>>
+status 0
+exit 19
+stdout b'slopld test: hello\n'

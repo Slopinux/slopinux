@@ -636,7 +636,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         spam-unit-run spam-fuzz-run spam-unit-initramfs run-test-spam-unit \
         slopcc slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
         slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
-        slopld-diff
+        slopld-diff slopld-test
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -2549,6 +2549,13 @@ slopcc-sema-fuzz: $(BUILD)/.audit-slopcc-sema-fuzz
 slopld-diff: all $(PROBE)
 	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/ld_diff.py
 
+# slopld (14h, D-141): the cases of tests/slopcc/ld/ with exact results (each relocation
+# type at its limits, layout, map, symbol rules, archives, what is refused), malformed
+# objects and archives, the command line, files and limits; on slopld and slopld-ubsan.
+slopld-test: $(BUILD)/.audit-slopld $(BUILD)/.audit-slopld-ubsan $(BUILD)/.audit-sloparc \
+             $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@BUILD="$(BUILD)" CC="$(CC)" $(PYTHON) tests/slopcc/test_ld.py
+
 slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
 	@rm -rf $(BUILD)/test/slopcc/parse-fuzz
 	@mkdir -p $(BUILD)/test/slopcc/parse-fuzz/gcc
@@ -2612,7 +2619,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
        spam-http-run elf-audit-test decisions-check decisions-check-test slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
        slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
-       slopld-diff
+       slopld-diff slopld-test
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
