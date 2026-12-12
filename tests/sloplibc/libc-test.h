@@ -30,6 +30,7 @@ void test_std_streams(void);
 void test_userdb(void);
 void test_identity(void);
 void test_config(void);
+void test_mman(void);
 
 /* Host-only fuzz harness for build/bin/libc-test: parse every file in DIR. */
 int libc_test_config_fuzz(const char *directory);

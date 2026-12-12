@@ -633,6 +633,48 @@ Acceptance criteria:
 8. `make check` and `make run-tests` pass, including every earlier suite; the
    evidence is recorded in STATUS.md.
 
+## Display workstream (owner request 2026-12-10; D-123–D-128)
+
+This is not a numbered stage and does not change the order of Stages 7–11. It starts
+with text and grows into framebuffer graphics.
+
+Phase T (text, **implemented 2026-12-10**):
+
+1. `slopinit` accepts `tty = ttyN|ttySN` on `console = interactive` units.
+2. `make run-vga` boots a dedicated `vga-initramfs` (logger plus Slopsh on an explicit
+   `tty1`, no network) and shows the kernel's VGA text console in a QEMU GTK/SDL
+   window; the serial console keeps the kernel log. An empty display is rejected;
+   `none` is accepted only for the headless `run-test-vga-shell`.
+3. `make run-vga-login` runs one getty on `ttyS0` and one on `tty1`.
+4. `make run-test-vga` proves the VGA prompt, a real login on `tty1`, a command's output
+   in `/dev/vcs1`, a screenshot and a clean poweroff without a window;
+   `make run-test-vga-shell` proves the `run-vga` shell stays on `tty1` after a VT
+   switch and a restart.
+5. Acceptance evidence is in STATUS.md; `0xB8000` is not written from userspace.
+
+Phase G (framebuffer graphics; **G0/G1a, G2a and G3 implemented 2026-12-10**):
+
+1. **G0 spike (done):** `gfx-initramfs` stages QEMU's `bochs` DRM module with the D-071
+   machinery, loads it and exposes `/dev/fb0` and `/dev/dri/card0`. A QMP `screendump`
+   of a red fill is checked by `run-test-gfx`.
+2. **G1 foundation (done as G1a):** `sloplibc` `mmap`/`munmap` and `ioctl_int` for the
+   VT requests (D-125); `slopgfx` with 32 bpp XRGB packing, `info`, `clear`, `demo`,
+   fills and clipped rectangles, and `KD_GRAPHICS`/`KD_TEXT` on the active VT (D-126).
+3. **G2 images and drawing (G2a done, D-127):** bounded P6 PPM parsing, centered RGB
+   blits, Bresenham lines, a 10,000-input host corpus and a QMP fixture screenshot.
+   Scaling/alpha, a key-driven viewer and BMP are later; PNG needs an original inflate
+   and a separate decision (likely Rust).
+4. **G3 text (done, D-128):** an original 5x7 bitmap font with 6x8 cells,
+   `slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold N]`, centered
+   white-on-black text, host tests and a QMP glyph-pixel screenshot. A framebuffer
+   terminal is optional and later.
+5. **G4 input/GUI:** keyboard raw mode, mouse/evdev, a compositor or desktop. Next
+   after G3; needs a separate owner decision.
+
+Rules: the kernel provides drivers and framebuffer memory, not drawing. No third-party
+graphics library, no copied fonts, no direct VGA register or `0xB8000` access. Every
+phase has host and QEMU tests, an ELF audit and a decision entry.
+
 ## Stage 10 — Complete distribution
 
 Disk image and ISO via `make image` / `make iso` (existing bootloader allowed), installer,
