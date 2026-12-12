@@ -221,6 +221,16 @@ static int make_piece(struct cg *g, struct init_elem *e, struct piece *p)
     }
     if (addr_const(g, x, &p->sym, &p->addend) < 0)
         return -1;
+    if (t->kind == TY_BOOL) {
+        /* an address constant converted to _Bool (6.3.1.2): the address of an object
+         * or a function is never a null pointer, an integer cast to a pointer is one
+         * only when it is 0 */
+        p->kind = PK_INT;
+        p->value = p->sym != NULL || p->addend != 0;
+        p->sym = NULL;
+        p->addend = 0;
+        return 0;
+    }
     if (p->sym == NULL) {
         p->kind = PK_INT;
         p->value = (uint64_t)p->addend;
