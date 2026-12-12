@@ -45,13 +45,14 @@ static const struct {
  * code preprocesses the same with both compilers. __DATE__ and __TIME__ are fixed
  * (C17 6.10.8.1 allows that when the date is "not available") so that output stays
  * reproducible. The conditional feature macros of C17 6.10.8.3 say what slopcc does
- * not support: variable length arrays, _Atomic and <threads.h> (from 14c; GCC does
- * not define them). */
+ * not support: variable length arrays, _Atomic and <threads.h> (from 14c), complex
+ * types (from 14e); GCC does not define them. */
 static const char predefined[] =
     "#define __STDC__ 1\n"
     "#define __STDC_VERSION__ 201710L\n"
     "#define __STDC_HOSTED__ 0\n"
     "#define __STDC_NO_ATOMICS__ 1\n"
+    "#define __STDC_NO_COMPLEX__ 1\n"
     "#define __STDC_NO_THREADS__ 1\n"
     "#define __STDC_NO_VLA__ 1\n"
     "#define __DATE__ \"Jan  1 1970\"\n"
