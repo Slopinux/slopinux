@@ -266,6 +266,126 @@ def generated(binary, d):
                        % (late, late))
 
 
+CHOICES_SRC = """int a(void); int b(void); int *p(void); int q(void); int call2(int, int);
+int ord1(void) { return call2(a(), b()); }
+void ord2(void) { *p() = q(); }
+void ord3(void) { *p() += q(); }
+int tent;
+static int stent;
+static inline int unused_helper(void) { return 1; }
+struct B { unsigned a : 4, b : 20; };
+volatile struct B vb;
+unsigned bf(void) { return vb.b; }
+const int cz[4];
+const int cz2 = 0;
+const volatile int cv0 = 0;
+const volatile int cv1 = 1;
+int ez = 0;
+struct CV { int i; volatile int j; };
+const struct CV cs = { 1, 2 };
+int bs(void) { static int s = 5; return s++; }
+struct P2 { int x, y; };
+int zi(void) { struct P2 l = { 1, 2 }; return l.x + l.y; }
+int nofunc(void) { return 0; }
+struct S { int a, b, c; };
+volatile struct S vs, vt;
+volatile int v;
+int r1(void) { return v = 3; }
+void e1(void) { v; }
+void e2(void) { vs; }
+void c1(void) { vs = vt; }
+int c2(void) { return (vs = vt).b; }
+void g6(void) { extern int f6(void); f6(); }
+inline int f6(void) { return 1; }
+void h6(void) { extern int f6(void); f6(); }
+"""
+
+
+def asm_body(text, name):
+    """The lines of function or object NAME, up to the next directive that starts
+    another item or section."""
+    m = re.search(r"^%s:\n((?:(?!\t\.(?:globl|type|text|data|bss|section)\b).*\n)*)"
+                  % re.escape(name), text, re.M)
+    return m.group(1) if m else ""
+
+
+def section_of(text, name):
+    sec = None
+    for line in text.split("\n"):
+        if line in ("\t.text", "\t.data", "\t.bss"):
+            sec = line[2:]
+        elif line.startswith("\t.section\t"):
+            sec = line[len("\t.section\t"):].split(",")[0].lstrip(".")
+        elif line == name + ":":
+            return sec
+    return None
+
+
+def choices(binary, d):
+    """The agent's choices awaiting the owners (D-140) that a program can observe, pinned
+    so that a change to any of them is seen (README §10 "What slopcc emits")."""
+    b = os.path.basename(binary)
+    src = os.path.join(d, "choices.c")
+    out = os.path.join(d, "choices.s")
+    write(src, CHOICES_SRC)
+    rc, o, e = run([binary, "-S", "-o", out, src])
+    if not check(rc == 0 and o == "" and e == "", "%s choices: compiled" % b, e):
+        return
+    t = read(out)
+
+    def order(name, first, second):
+        body = asm_body(t, name)
+        i, j = body.find("\tcall\t%s\n" % first), body.find("\tcall\t%s\n" % second)
+        check(0 <= i < j, "%s choices: %s calls %s before %s" % (b, name, first, second), body)
+
+    order("ord1", "a", "b")        # arguments left to right
+    order("ord1", "b", "call2")
+    order("ord2", "q", "p")        # simple assignment: right operand first
+    order("ord3", "p", "q")        # compound assignment: left operand (loaded) first
+    check(".comm" not in t and section_of(t, "tent") == "bss" and
+          section_of(t, "stent") == "bss",
+          "%s choices: tentative definitions are .bss definitions, no COMMON" % b)
+    check("unused_helper:\n" in t, "%s choices: an unused static inline function is emitted" % b)
+    body = asm_body(t, "bf")
+    check("\tmovzwl\tvb(%rip), %eax\n" in body and "\tmovzbl\tvb+2(%rip), %eax\n" in body,
+          "%s choices: a bit-field in 3 bytes is read as 2 + 1 bytes, also volatile" % b, body)
+    want = {"cz": "rodata", "cz2": "rodata", "cv0": "bss", "cv1": "data", "ez": "bss",
+            "cs": "rodata"}
+    got = {n: section_of(t, n) for n in want}
+    check(got == want, "%s choices: sections of const, volatile and zero objects" % b,
+          repr(got))
+    check(".Ls0:\n" in t and "\ns:\n" not in t,
+          "%s choices: a block-scope static is a .L name" % b)
+    body = asm_body(t, "zi")
+    check(body.find("\trep stosb\n") >= 0 and
+          body.find("\trep stosb\n") < body.find("%eax, -8(%rbp)"),
+          "%s choices: an automatic aggregate is zeroed before its initializer" % b, body)
+    check(len(re.findall(r"^\.Ls[0-9]+:$", t, re.M)) == 1,
+          "%s choices: no __func__ object for functions that do not use it" % b)
+    check("\tmovl\tv(%rip)" not in asm_body(t, "r1"),
+          "%s choices: an assignment to a volatile scalar does not read it again" % b,
+          asm_body(t, "r1"))
+    check("\tmovl\tv(%rip), %eax\n" in asm_body(t, "e1"),
+          "%s choices: a volatile scalar as an expression statement is read" % b)
+    check("vs" not in asm_body(t, "e2"),
+          "%s choices: a volatile structure as an expression statement is not read" % b,
+          asm_body(t, "e2"))
+    check("\trep movsb\n" in asm_body(t, "c1"),
+          "%s choices: a volatile structure is copied with rep movsb" % b)
+    body = asm_body(t, "c2")
+    check(body.find("\trep movsb\n") >= 0 and
+          body.find("leaq\tvs(%rip)", body.find("\trep movsb\n")) >= 0,
+          "%s choices: the value of a volatile structure assignment is read again" % b, body)
+    check("\nf6:\n" not in t,
+          "%s choices: block-scope declarations do not make an inline definition external "
+          "(C17 6.7.4p7)" % b)
+    # -o - names a file called "-", not standard output
+    dash = os.path.join(d, "-")
+    rc, o, e = run([binary, "-S", "-o", "-", "choices.c"], cwd=os.path.join(ROOT, d))
+    check(rc == 0 and o == "" and os.path.exists(os.path.join(ROOT, dash)) and
+          read(dash) == t, "%s choices: -o - writes a file named -" % b, e)
+
+
 def main():
     for b in BINARIES:
         if not os.access(b, os.X_OK):
@@ -284,6 +404,7 @@ def main():
         nir = ir_cases(b, d)
         refused(b, d, cases)
         generated(b, d)
+        choices(b, d)
     if failures:
         print("slopcc-codegen-test: FAIL (%d of %d checks)" % (failures, checks))
         return 1
