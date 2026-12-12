@@ -388,7 +388,7 @@ fn discover<'a>(
         return Err(Stop::Limit);
     }
     let Some(root) = offers.first().cloned() else {
-        return Ok(repo_install::Found { offers: Vec::new(), claimed: Default::default() });
+        return Ok(repo_install::Found { offers: Vec::new(), claimed: Default::default(), prereleases: Default::default() });
     };
     let package = repo_install::package(root.target, optional).map_err(|_| Stop::Requirement(name.to_string()))?;
     let mut found = repo_install::discover(sources, &package, architecture, installed, optional, considered)?;

@@ -78,6 +78,9 @@ pub enum Stop {
 pub struct Found<'a> {
     pub offers: Vec<Offer<'a>>,
     pub claimed: BTreeSet<String>,
+    /// Names whose entries are all pre-releases, none of which a requirement
+    /// allowed: their versions as listed (for a build's refusal message).
+    pub prereleases: BTreeMap<String, Vec<String>>,
 }
 
 /// The entries of the requested `name` that the install may choose from (D-091
@@ -198,7 +201,15 @@ fn follow<'a>(sources: &[Source<'a>], architecture: &str, start: Start) -> core:
             offers.push(offer);
         }
     }
-    Ok(Found { offers, claimed })
+    let mut prereleases = BTreeMap::new();
+    for (name, list) in &lists {
+        let all_pre = !list.is_empty()
+            && list.iter().all(|o| Version::parse(&o.target.version).is_ok_and(|v| v.is_prerelease()));
+        if all_pre && !offers.iter().any(|o| &o.target.name == name) {
+            prereleases.insert(name.clone(), list.iter().map(|o| o.target.version.clone()).collect());
+        }
+    }
+    Ok(Found { offers, claimed, prereleases })
 }
 
 /// The CLI error for a discovery stop.

@@ -144,6 +144,19 @@ pub fn resolve(root: &Fd, state: &str, recipe: &Recipe, wants: &[Requirement]) -
                 ));
             }
         }
+        // A plain requirement never takes a pre-release (the rule for runtime
+        // dependencies), unlike spam install NAME: say so when only pre-releases
+        // are listed.
+        for (name, versions) in &found.prereleases {
+            let newest = versions.iter().filter_map(|v| Version::parse(v).ok()).max();
+            own.push_str(&format!(
+                "; only pre-releases of {} are listed ({}): like a runtime dependency, a build dependency takes a pre-release only when its constraint allows one, for example {}@>={}",
+                name,
+                versions.join(", "),
+                name,
+                newest.as_ref().map(Version::as_str).unwrap_or("VERSION")
+            ));
+        }
         let selected = resolver::solve_claimed(&packages, 0, &[], &found.claimed).map_err(|e| match e {
             Error::Dependency(m) => fail(format!("the build dependencies cannot be resolved: {}{}", m, own)),
             other => other,
