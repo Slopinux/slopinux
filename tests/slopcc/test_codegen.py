@@ -8,7 +8,7 @@ On both builds (slopcc and slopcc-ubsan):
       assembly that GNU as accepts;
   tests/slopcc/codegen/refused.cases
       `### NAME`, a program, `>>>`, and the exact diagnostics: what 14d does not do
-      yet (README §10 "What slopcc refuses") gives `FILE:LINE: error: not supported
+      yet (README §10 "The border") gives `FILE:LINE: error: not supported
       yet: ...` with status 1, with -S and with --dump-ir, and leaves no output file;
 
 and generated cases: the driver (-S writes BASE.s in the current directory, -o, -c

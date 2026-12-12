@@ -457,3 +457,112 @@ agent.*
   member offsets, bit-field positions and flattened initializers. Floating values of
   constant expressions are computed in 14e. `make check` gains `slopcc-sema-test`,
   `slopcc-sema`, `slopcc-sema-diff` and `slopcc-sema-fuzz`.
+
+## D-140 — slopcc's code generation for integer and pointer code (Stage 8 #14d)
+
+*The number was given by the managing agent (the block D-110 to D-139 is no longer
+reserved for the compiler; D-113 explains).*
+
+- **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
+  owner's decisions of D-095: x86-64 AT&T assembly text, the System V ABI, a static
+  non-PIE `ET_EXEC` link, plain C17 without floating point in slopcc's own code); the
+  numbered choices below await the owners.
+- **Problem:** sub-item 14d must turn the analysed tree of 14c into assembly that GNU
+  `as` assembles and that links and runs with GCC-compiled code and sloplibc, for all
+  of C17's integer and pointer code, correctly at any nesting depth and frame size,
+  without crashing on any program the analysis accepts (undefined behaviour included),
+  in bounded memory, and leave room for floating point (14e), the rest of the ABI
+  (14f), an assembler of its own (14g), trap instrumentation (14k), optimisation (14l)
+  and self-hosting (14m).
+- **Options considered:** generating assembly straight from the tree (no place for
+  14k's checks or 14l's transformations; rejected) against an IR (chosen); an SSA IR
+  (phi nodes and their removal before any optimisation exists; rejected for now)
+  against a three-address IR on virtual registers that may be assigned more than once
+  (chosen; 14l can build SSA from it); a register allocator now (correctness first;
+  rejected, 14l) against a home in the frame for every virtual register (chosen); one
+  pass that writes as it goes (a refusal late in the file leaves partial output) against
+  two passes, the first only collecting errors (chosen).
+- **Choice:**
+  - Pipeline: analysed tree → IR, one function at a time, in its own capped arena,
+    checked by `ir_check` → x86-64 AT&T text → the output file; static data from
+    initializer pieces in `.byte`/`.zero`/`.quad`. Details: README §10.
+  - IR: `i32` and `i64` virtual registers holding canonical values (narrow types
+    extended by their signedness, `_Bool` 0 or 1); explicit extension and truncation;
+    memory through frame slots, symbols or an address register plus an offset; branches
+    for `&&`, `||` and conditions; a `switch` by binary search over sorted cases.
+  - Back end: every IR instruction loads its operands into scratch registers and stores
+    its result to the vreg's home; `%rbp` frames aligned to 16; no other callee-saved
+    register used; `%rip`-relative symbols, `call sym`, `call *%r11`.
+  - Calling convention: System V for scalars, more than six arguments on the stack,
+    `%rsp` aligned to 16 at every call; small integers and `_Bool` extended to 32 bits
+    when passed and extended again from their declared width when received or
+    returned.
+  - The contract with the assembler is README §10 "What slopcc emits": one spelling per
+    instruction, explicit size suffixes, no macros, no conditionals, no CFI, no symbol
+    arithmetic beyond `symbol±N`, `.note.GNU-stack` at the end.
+  - Refused with "not supported yet" and the sub-item: README §10 "The border".
+  - Tests: README §10 "Tests"; `make check` runs `slopcc-run-test`,
+    `slopcc-codegen-test`, `slopcc-codegen-fuzz` (10,000 programs) and
+    `slopcc-codegen-sources`.
+- **The agent's choices, awaiting the owners** (each built in its most conservative
+  reading, with its alternatives; none blocks 14e or 14f):
+  1. **The driver.** `-S` writes `BASE.s` in the current directory (GCC's convention);
+     `-c` and linking are refused with a usage error naming `slopas`/`slopld` (14g,
+     14h); an output file left by a failure is removed. Alternatives: (a) as now;
+     (b) let `-c` run the host's GNU `as` until `slopas` exists (an external tool that
+     a Slopinux system would not have; it would also blur criterion 12's "slopcc's
+     tools only"); (c) `-S` without `-o` writes to standard output.
+  2. **An output file that is the input file** (by name or as another name of the same
+     file) is refused in every mode, `-E`, `--dump-tree` and `--dump-types` included
+     (before 14d, `slopcc -E -o x.c x.c` overwrote the source). Alternatives: (a) as
+     now; (b) refuse only the same name; (c) allow it, as GCC does.
+  3. **Structure copies never call `memcpy`.** Whole-structure assignment and
+     initialization from a structure value use `rep movsb`, zeroing uses `rep stosb`,
+     so slopcc's output calls no function the source does not call. Alternatives:
+     (a) as now; (b) call `memcpy`/`memset` above some size, as GCC does (sloplibc
+     provides them, AGENTS.md §3); (c) unrolled moves for small sizes and `rep` above.
+  4. **`%al` is set to 0 for calls through a function type without a prototype**
+     (`movl $0, %eax`), the number of vector registers a variadic callee would read.
+     Calling a variadic function that way is undefined (C17 6.5.2.2p6), so this is
+     only defensive. Alternatives: (a) as now; (b) set it for no call (GCC sets it for
+     unprototyped calls too); (c) set it for every call.
+  5. **Narrow arguments are extended to 32 bits on both sides**: slopcc extends
+     `char`, `short` and `_Bool` arguments it passes (the de-facto convention GCC
+     follows and Clang relies on) and does not rely on it when receiving. Alternatives:
+     (a) as now; (b) the ABI's minimum (pass the low bits, trust nothing).
+  6. **C99 inline definitions are not emitted** (external linkage, all file-scope
+     declarations `inline`, none `extern`; C17 6.7.4p7): another translation unit must
+     provide the external definition, as with GCC `-std=c17`. Alternatives: (a) as now;
+     (b) emit them as local functions.
+  7. **Automatic objects aligned to more than 16 bytes are refused** (the frame is
+     aligned to 16; no source asks for more). Alternatives: (a) as now; (b) realign the
+     frame in such functions (`andq $-N, %rsp` after the frame pointer).
+  8. **`_Thread_local` objects are refused** (no Slopinux source uses them; sloplibc has
+     no thread-local storage). Alternatives: (a) as now; (b) implement `%fs`-relative
+     access together with TLS set-up in sloplibc's start-up code.
+  9. **Functions get no `.size` and no alignment directive**: `.size f, .-f` needs
+     symbol arithmetic and `.p2align` needs NOP fill in the assembler (14g), and
+     neither changes what a program does (symbol sizes matter to debuggers and
+     `nm -S` only). Alternatives: (a) as now; (b) emit both and require them of
+     `slopas`.
+  10. **String literals are not merged**: each is its own `.Lstr` object in `.rodata`
+      (C17 6.4.5p7 allows either). Alternatives: (a) as now; (b) merge identical
+      literals within a translation unit; (c) GCC's mergeable string sections, which
+      the assembler and linker would have to support.
+  11. **Limits** (README §10 "Limits"): 256 MiB of IR per function, 2^24 virtual
+      registers and a 2^30-byte frame per function, 2^31 bytes per initializer run or
+      string literal; each a located error. Alternatives: (a) as now; (b) larger limits
+      with 64-bit displacements (`movabsq` address arithmetic) for frames above 2^31.
+  12. **A static initializer that overwrites part of an address constant is refused**
+      (`union { int *p; char c[8]; } v = { .p = &x, .c[1] = 2 };`: ELF has no relocation
+      for part of an address). Alternatives: (a) as now; (b) accept it when the result
+      can be computed (never, in general).
+- **Why:** an IR with canonical values makes every C conversion explicit and gives 14k
+  and 14l a place to work; homes for every value make the code correct at any depth
+  without a register allocator; two passes guarantee no partial output; GCC is the oracle
+  for everything the ABI leaves open, and the tests compare with it in both directions.
+- **Consequences:** slopcc compiles 83 of the 300 real-source runs as they are; the
+  others wait for 14e and 14f (README §10 "Real sources"). The generated code is large
+  and slow (a load and a store around every IR operation, every value through memory), which
+  14l is to improve and measure. The assembler (14g) must accept exactly README §10
+  "What slopcc emits".
