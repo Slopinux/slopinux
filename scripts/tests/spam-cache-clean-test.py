@@ -335,7 +335,37 @@ def concurrency(s, add, directory, digest, cached):
     assert json.loads(out)["files"] == 2 and cached(state) == []
     s.value(state, "install", "hello@2")
     assert s.value(state, "check")["ok"]
-    return "cache clean: the scope lock in both orders; a dry run takes none"
+    # A name that vanishes between the listing and its inspection (review P3-2).
+    # A dry run holds no lock: it shows the cache without that name.
+    planted = state / "cache" / (".tmp-" + "cd" * 16)
+    planted.write_bytes(b"partial")
+    planted.chmod(0o600)
+    names = cached(state)
+    assert len(names) == 2, names
+    proc = held(c, ["cache", "clean", "--dry-run", "--yes", "--json", "--root", state], "cache-listed")
+    try:
+        (state / "cache" / names[0]).unlink()
+    finally:
+        status, out, err = release(proc)
+    assert status == 0, err
+    r = json.loads(out)
+    assert r["files"] == 1 and [e["path"] for e in r["plan"]] == ["cache/" + names[1]], r
+    assert cached(state) == names[1:]
+    # A real run holds the lock, which every writer of the cache holds: a name
+    # that vanishes anyway is an error and nothing is removed.
+    leftover = state / "cache" / (".tmp-" + "ab" * 16)
+    leftover.write_bytes(b"partial")
+    leftover.chmod(0o600)
+    proc = held(c, ["cache", "clean", "--yes", "--json", "--root", state], "cache-listed")
+    try:
+        leftover.unlink()
+    finally:
+        status, out, err = release(proc)
+    assert status == 1 and out == b"", (status, out, err)
+    assert json.loads(err)["error"]["code"] == "io", err
+    assert cached(state) == names[1:]
+    assert s.value(state, "check")["ok"]
+    return "cache clean: the scope lock in both orders; a dry run takes none; a vanished name"
 
 
 def matrix(s, add, directory, digest, cached):
