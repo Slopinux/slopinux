@@ -1,6 +1,7 @@
 /* Linked only into the audited host test shell via ld --wrap. */
 #include <errno.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 int __real_close(int fd);
 int __real_sh_dup(int from, int to);
@@ -23,4 +24,27 @@ int __wrap_sh_dup(int from, int to)
         return -1;
     }
     return __real_sh_dup(from, to);
+}
+
+pid_t __real_setsid(void);
+
+/* The completion hook's helper cannot leave the shell's session (D-137). */
+pid_t __wrap_setsid(void)
+{
+    if (getenv("SLOPSH_TEST_SETSID_ERROR") != NULL) {
+        errno = EPERM;
+        return -1;
+    }
+    return __real_setsid();
+}
+
+pid_t __real_fork(void);
+
+pid_t __wrap_fork(void)
+{
+    if (getenv("SLOPSH_TEST_FORK_ERROR") != NULL) {
+        errno = EAGAIN;
+        return -1;
+    }
+    return __real_fork();
 }

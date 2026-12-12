@@ -10,6 +10,7 @@ import re
 import resource
 import select
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -30,6 +31,21 @@ NO_JOB_CONTROL = b"slopsh: no job control: not the terminal's foreground process
 ANSI_SEQUENCE = re.compile(rb"\x1b\[[0-9;]*[A-Za-z]")
 
 
+def process_alive(pid):
+    """Whether `pid` exists and is not a zombie."""
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text()
+    except FileNotFoundError:
+        return False
+    return fields.rsplit(")", 1)[1].split()[0] not in ("Z", "X")
+
+
+def executable_file(path):
+    """Whether `path` (followed, also across mount namespaces) is an executable file."""
+    status = os.stat(path)
+    return stat.S_ISREG(status.st_mode) and status.st_mode & 0o111 != 0
+
+
 def visible(data):
     """Drop ANSI cursor and colour sequences so a prompt can be compared."""
     return ANSI_SEQUENCE.sub(b"", data)
@@ -38,7 +54,7 @@ def visible(data):
 class Terminal:
     """Slopsh on a pseudo-terminal, as its controlling terminal (a session leader)."""
 
-    def __init__(self, test, env, cwd, columns=0):
+    def __init__(self, test, env, cwd, columns=0, shell=SHELL):
         self.test = test
         self.primary, secondary = os.openpty()
         if columns:
@@ -47,7 +63,7 @@ class Terminal:
         def controlling_terminal():
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
-        self.child = subprocess.Popen([SHELL], stdin=secondary, stdout=secondary,
+        self.child = subprocess.Popen([shell], stdin=secondary, stdout=secondary,
                                       stderr=secondary, env=env, cwd=cwd,
                                       start_new_session=True,
                                       preexec_fn=controlling_terminal)
@@ -130,8 +146,9 @@ class SlopshTests(unittest.TestCase):
             self.assertEqual(result.stderr, b"")
         return result
 
-    def editor_terminal(self, columns=0, **variables):
-        terminal = Terminal(self, dict(self.env, TERM="xterm", **variables), self.work, columns)
+    def editor_terminal(self, columns=0, shell=SHELL, **variables):
+        terminal = Terminal(self, dict(self.env, TERM="xterm", **variables), self.work, columns,
+                            shell)
         self.addCleanup(terminal.close)
         terminal.read_until(b"slopsh$ ")
         return terminal
@@ -257,6 +274,238 @@ class SlopshTests(unittest.TestCase):
         result = session.run(b"printf '<%s>\\n' nomatch\t")
         self.assertIn(b"\a", result)
         self.assertIn(b"\r\n<nomatch>\r\n", result)
+
+    # The completion hook (D-137): a fake `spam` that answers `spam completion`
+    # by its first word after `completion` and otherwise prints its arguments.
+    HOOK_HELPER = r"""#!/bin/sh
+w=%s
+[ "$1" = completion ] || { for a; do printf '<%%s>\n' "$a"; done; exit 0; }
+shift
+for a; do printf '%%s\0' "$a"; done > "$w/hook-args"
+mode=$1
+echo $$ > "$w/hook-pid"
+{ [ -t 0 ] || [ -t 1 ] || [ -t 2 ]; } && echo tty > "$w/hook-tty"
+read -r stat < /proc/$$/stat
+set -- $stat
+g=; [ "$5" = $$ ] && g=group; [ "$6" = $$ ] && [ "$7" = 0 ] && g="$g session"
+echo "$g" > "$w/hook-group"
+case $mode in
+tty) printf '\033]0;TTYWRITE\007TTYTEXT' 2>/dev/null >/dev/tty && echo wrote > "$w/hook-ttywrite"
+     printf 'install\n' ;;
+sleep) while :; do :; done ;;
+fds) exec "$w/cat" "$w/fifo" ;;
+grand) "$w/cat" "$w/fifo" & echo $! > "$w/hook-grand"; printf 'install\n' ;;
+flood) while :; do printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n'; done ;;
+partial) printf 'install' ;;
+fail) printf 'install\n'; exit 1 ;;
+hostile) exec "$w/cat" "$w/hostile-output" ;;
+remove) printf 'alpha\nalpine\nzeta\n' ;;
+*) printf 'install\ninfo\n' ;;
+esac
+"""
+
+    def hook_terminal(self, shell=SHELL, **variables):
+        helper = self.work / "spam"
+        helper.write_text(self.HOOK_HELPER % self.work)
+        helper.chmod(0o755)
+        return self.editor_terminal(shell=shell, **variables)
+
+    def hook_arguments(self):
+        path = self.work / "hook-args"
+        if not path.exists():
+            return None
+        arguments = path.read_bytes().split(b"\0")[:-1]
+        path.unlink()
+        return arguments
+
+    def test_completion_hook_runs_the_command(self):
+        session = self.hook_terminal()
+        self.assertIn(b"\r\n<install>\r\n", session.run(b"spam ins\t"))
+        self.assertEqual(self.hook_arguments(), [b"ins"])
+        # The helper's standard streams are not the terminal, and it leads its
+        # own session without a controlling terminal.
+        self.assertFalse((self.work / "hook-tty").exists())
+        self.assertEqual((self.work / "hook-group").read_text(), "group session\n")
+        # Earlier words, unescaped; candidates the prefix does not start are
+        # dropped; ambiguous ones extend to their common prefix only.
+        result = session.run(b"spam remove --root my\\ dir al\t")
+        self.assertEqual(self.hook_arguments(), [b"remove", b"--root", b"my dir", b"al"])
+        self.assertIn(b"\r\n<remove>\r\n<--root>\r\n<my dir>\r\n<alp>\r\n", result)
+        # An empty word after a space is passed as an empty argument.
+        self.assertIn(b"\r\n<in>\r\n", session.run(b"spam \t"))
+        self.assertEqual(self.hook_arguments(), [b""])
+        # A subshell's only command counts.
+        self.assertIn(b"\r\n<info>\r\n", session.run(b"(spam inf\t)"))
+        self.assertEqual(self.hook_arguments(), [b"inf"])
+
+    def test_completion_hook_treats_output_as_hostile(self):
+        # A terminal title escape, a space, 300 bytes, a control byte, an empty
+        # line, a NUL and one valid name.
+        (self.work / "hostile-output").write_bytes(
+            b"\x1b]0;pwned\x07\nhas space\n" + b"0" * 300 + b"\nbad\x01x\n\nnul\x00x\ngood\n")
+        session = self.hook_terminal()
+        result = session.run(b"spam hostile \t")
+        self.assertEqual(self.hook_arguments(), [b"hostile", b""])
+        self.assertIn(b"\r\n<hostile>\r\n<good>\r\n", result)
+        self.assertNotIn(b"pwned", result)
+        self.assertNotIn(b"has space", result)
+        # Output without a final newline or from a failed helper is ignored, and
+        # the usual file completion applies.
+        (self.work / "install-me").touch()
+        for mode in (b"partial", b"fail"):
+            result = session.run(b"spam " + mode + b" ins\t")
+            self.assertEqual(self.hook_arguments(), [mode, b"ins"])
+            self.assertIn(b"\r\n<" + mode + b">\r\n<install-me>\r\n", result)
+
+    def test_completion_hook_cannot_reach_the_terminal(self):
+        # The helper has no controlling terminal: opening /dev/tty fails, so a
+        # title escape and text written there never reach the screen.
+        session = self.hook_terminal()
+        result = session.run(b"spam tty \t")
+        self.assertEqual(self.hook_arguments(), [b"tty", b""])
+        self.assertNotIn(b"TTYWRITE", result)
+        self.assertNotIn(b"TTYTEXT", result)
+        self.assertFalse((self.work / "hook-ttywrite").exists())
+        self.assertIn(b"\r\n<tty>\r\n<install>\r\n", result)
+
+    def test_completion_hook_does_not_run_an_undetached_helper(self):
+        # If the helper cannot leave the shell's session it does not run; the
+        # usual file completion applies.
+        (self.work / "install-me").touch()
+        session = self.hook_terminal(shell=FAULT_SHELL, SLOPSH_TEST_SETSID_ERROR="1")
+        result = session.run(b"spam ins\t")
+        self.assertIsNone(self.hook_arguments())
+        self.assertIn(b"\r\n<install-me>\r\n", result)
+
+    def test_completion_hook_fork_failure_is_silent(self):
+        # No message in the middle of the line being typed: the usual file
+        # completion applies, as for every other failure of the helper.
+        (self.work / "install-me").touch()
+        session = self.hook_terminal(shell=FAULT_SHELL, SLOPSH_TEST_FORK_ERROR="1")
+        session.send(b"spam ins\t")
+        result = session.read_until(b"spam install-me")
+        self.assertNotIn(b"fork", result)
+        self.assertIsNone(self.hook_arguments())
+
+    def test_completion_hook_is_bounded_in_time_and_size(self):
+        session = self.hook_terminal()
+        # A helper that never ends and one that writes without end are killed
+        # after a second or 64 KiB; then the usual file completion applies.
+        for mode in (b"sleep", b"flood"):
+            target = mode + b"-target"
+            (self.work / target.decode()).touch()
+            started = time.monotonic()
+            session.send(b"spam " + mode + b" " + mode + b"-t\t")
+            session.read_until(target)
+            self.assertLess(time.monotonic() - started, 4, mode)
+            self.assertEqual(self.hook_arguments(), [mode, mode + b"-t"])
+            pid = int((self.work / "hook-pid").read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)                # killed and reaped
+            result = session.run(b"")
+            self.assertIn(b"\r\n<" + mode + b">\r\n<" + target + b">\r\n", result)
+
+    def test_completion_hook_output_limit_is_64_kib(self):
+        # Valid names filling exactly 65,536 bytes are offered; one byte more
+        # and nothing is, even though the helper exits 0 after a newline.
+        (self.work / "big-target").touch()
+        names = b"big-hook-name\n" * 4680
+        session = self.hook_terminal()
+        for size, offered in ((65536, b"big-hook-"), (65537, b"big-target")):
+            output = names + b"big-hook-" + b"x" * (size - len(names) - 10) + b"\n"
+            self.assertEqual(len(output), size)
+            (self.work / "hostile-output").write_bytes(output)
+            result = session.run(b"spam hostile big-\t")
+            self.assertEqual(self.hook_arguments(), [b"hostile", b"big-"])
+            self.assertIn(b"\r\n<hostile>\r\n<" + offered + b">\r\n", result, size)
+
+    def test_completion_hook_kills_the_helpers_children(self):
+        # A child of the helper keeps the output pipe open; at the time limit
+        # the helper's whole process group is killed, the child included.
+        os.mkfifo(self.work / "fifo")
+        (self.work / "grand-target").touch()
+        session = self.hook_terminal()
+        session.run(b"spam grand grand-t\t")
+        self.assertEqual(self.hook_arguments(), [b"grand", b"grand-t"])
+        child = int((self.work / "hook-grand").read_text())
+        self.addCleanup(lambda: os.kill(child, signal.SIGKILL) if process_alive(child) else None)
+        deadline = time.monotonic() + 3
+        while process_alive(child) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(process_alive(child), "the helper's child survived")
+
+    def test_completion_hook_gives_the_helper_only_the_standard_descriptors(self):
+        # The helper blocks opening a FIFO after exec: every descriptor it has
+        # then came from the shell without close-on-exec. On x86_64 there is none
+        # above 2; an emulator (Rosetta) keeps the programs it runs open, so
+        # executable files are not counted. A pipe, the terminal, a signalfd or
+        # a data file is a leak.
+        os.mkfifo(self.work / "fifo")
+        command = [os.fsencode(self.work / "cat"), os.fsencode(self.work / "fifo")]
+        session = self.hook_terminal()
+        session.send(b"spam fds \t")
+        leaked = None
+        deadline = time.monotonic() + 3
+        while leaked is None and time.monotonic() < deadline:
+            try:
+                pid = int((self.work / "hook-pid").read_text())
+                if Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[:2] == command:
+                    fds = [f"/proc/{pid}/fd/{fd}"
+                           for fd in os.listdir(f"/proc/{pid}/fd") if int(fd) > 2]
+                    leaked = [os.readlink(fd) for fd in fds if not executable_file(fd)]
+            except (FileNotFoundError, ProcessLookupError, ValueError):
+                pass
+            time.sleep(0.01)
+        self.assertEqual(leaked, [])
+        session.run(b"\x15")
+
+    def test_completion_hook_child_runs_a_chld_trap_once(self):
+        # The shell's rule (docs/slopsh/README.md): a CHLD action runs once for
+        # each child of the shell, as for a command substitution's.
+        session = self.hook_terminal()
+        session.run(b"trap 'printf \"<chld>\\n\"' CHLD")
+        session.send(b"spam ins\t")
+        result = session.read_until(b"<chld>") + session.read_for(0.5)
+        self.assertEqual(result.count(b"<chld>"), 1, result)
+        self.assertIn(b"spam install", result)
+        session.run(b"\x15")
+
+    def test_completion_hook_runs_only_for_plain_literal_words(self):
+        (self.work / "install-me").touch()
+        session = self.hook_terminal()
+        # Quotes, expansions, here-documents, redirections, an assignment prefix
+        # and the command word itself: no helper runs.
+        for line in (b"spam 'ins\t'", b"spam \"ins\t\"", b"spam $HOME\t", b"spam `x\t`",
+                     b"spam 'a b' ins\t", b"spam $X ins\t", b"spam x* ins\t",
+                     b"spam <<E ins\t\nE", b"spam >/dev/null ins\t", b"X=1 spam ins\t",
+                     b"spa\t", b"echo spam ins\t"):
+            session.run(line)
+            self.assertIsNone(self.hook_arguments(), line)
+        # A line with an earlier command: Tab cannot know what that command
+        # changes (PATH, functions, the directory), so no helper runs. The
+        # function definition comes last, as it stays defined.
+        for line in (b"printf x; spam ins\t", b"printf x && spam ins\t",
+                     b"printf x || spam ins\t", b"printf x | spam ins\t",
+                     b"printf x & spam ins\t", b"PATH=$PATH; spam ins\t",
+                     b"unset -f spam; spam() { printf '<fn>\\n'; }; spam ins\t"):
+            session.run(line)
+            self.assertIsNone(self.hook_arguments(), line)
+        session.run(b"unset -f spam")
+        session.send(b"(printf x\n")
+        session.read_until(b"> ")
+        session.run(b"spam ins\t)")
+        self.assertIsNone(self.hook_arguments(), b"newline")
+        # A shell function named spam is what the line would run: no helper.
+        session.run(b"spam() { printf '<fn>\\n'; }")
+        self.assertIn(b"\r\n<fn>\r\n", session.run(b"spam ins\t"))
+        self.assertIsNone(self.hook_arguments())
+
+    def test_completion_hook_with_the_real_spam(self):
+        (self.work / "spam").symlink_to(BUILD / "bin" / "spam")
+        session = self.editor_terminal(HOME=str(self.work))
+        self.assertIn(b"\r\nspam 0.1.0\r\n", session.run(b"spam --vers\t"))
+        # --user: as root a bare `spam repo list` would read the host's /var/lib/spam.
+        self.assertIn(b"no repositories configured", session.run(b"spam --user repo li\t"))
 
     def test_editor_highlights_quotes_operators_and_comments(self):
         session = self.editor_terminal()

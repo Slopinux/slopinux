@@ -88,13 +88,39 @@ static void directory_matches(struct matches *matches, const char *directory, si
         *matches = found;
 }
 
+/* The words of the simple command before the cursor word, for the completion
+ * hook (D-137). `plain` is cleared by an assignment prefix, a redirection or
+ * too many words; `earlier` is set when the line has a command before this one
+ * (`;`, `&`, `|`, `&&`, `||`, `)` or a newline came first), whose effect on
+ * PATH, functions or the directory Tab cannot know. The hook then does not run. */
+struct command_words {
+    const char *text[SH_HOOK_WORDS + 1];
+    size_t length[SH_HOOK_WORDS + 1];
+    size_t count;
+    int plain;
+    int earlier;
+};
+
+static void record(struct command_words *words, const struct sh_word *word)
+{
+    if (words->count == SH_HOOK_WORDS + 1) {
+        words->plain = 0;
+        return;
+    }
+    words->text[words->count] = word->text;
+    words->length[words->count++] = word->length;
+}
+
 /* Find a literal word at the cursor. The real word scanner walks preceding
  * quotes and substitutions without expanding or executing them. */
-static const char *completion_word(const char *text, int *command)
+static const char *completion_word(const char *text, int *command, struct command_words *words)
 {
     const char *cursor = text;
     int redirect = 0;
     *command = 1;
+    words->count = 0;
+    words->plain = 1;
+    words->earlier = 0;
     while (*cursor != '\0') {
         char c = *cursor;
         if (c == '#')
@@ -104,10 +130,15 @@ static const char *completion_word(const char *text, int *command)
         } else if (strchr("\n;|&()", c) != NULL) {
             *command = 1;
             redirect = 0;
+            words->count = 0;
+            words->plain = 1;
+            if (c != '(')
+                words->earlier = 1;
             cursor++;
         } else if (c == '<' || c == '>') {
             cursor++;
             redirect = 1;
+            words->plain = 0;
             if (*cursor == c || *cursor == '&' || (c == '>' && *cursor == '|')) {
                 if (c == '<' && *cursor == '<')
                     return NULL;      /* here-document delimiter or body */
@@ -128,10 +159,14 @@ static const char *completion_word(const char *text, int *command)
             if ((*cursor == '<' || *cursor == '>') &&
                 sh_fd_number(word.text, word.length) >= 0)
                 continue;
-            if (redirect)
+            if (redirect) {
                 redirect = 0;
-            else if (word.name_length == 0)
+            } else if (word.name_length == 0 || !*command) {
                 *command = 0;
+                record(words, &word);
+            } else {
+                words->plain = 0;              /* an assignment prefix */
+            }
         }
     }
     if (redirect)
@@ -139,14 +174,18 @@ static const char *completion_word(const char *text, int *command)
     return cursor;
 }
 
-static int literal_prefix(const char *word, char path[COMPLETE_PATH])
+/* The literal text of `word` (`size` bytes) without its backslashes, as a
+ * string in `out`; -1 for quotes, expansions, patterns or control bytes. */
+static long literal_text(const char *word, size_t size, char *out, size_t capacity)
 {
+    const char *end = word + size;
     size_t length = 0;
-    while (*word != '\0') {
-        if (length == COMPLETE_PATH - 1)
+    while (word < end) {
+        if (length + 1 >= capacity)
             return -1;
         if (*word == '\\') {
-            word++;
+            if (++word == end)
+                return -1;
             if (*word == '\n') {
                 word++;
                 continue;
@@ -156,10 +195,44 @@ static int literal_prefix(const char *word, char path[COMPLETE_PATH])
         }
         if (!literal_byte((unsigned char)*word))
             return -1;
-        path[length++] = *word++;
+        out[length++] = *word++;
     }
-    path[length] = '\0';
-    return 0;
+    out[length] = '\0';
+    return (long)length;
+}
+
+static int literal_prefix(const char *word, char path[COMPLETE_PATH])
+{
+    return literal_text(word, strlen(word), path, COMPLETE_PATH) < 0 ? -1 : 0;
+}
+
+static void hook_found(void *context, const char *name)
+{
+    match(context, name, 0);
+}
+
+/* Candidates from the command's completion helper (complete-hook.c) for the
+ * literal word `typed`; 0 when the hook does not apply or offers nothing. */
+static int hook_matches(struct sh_state *shell, const struct command_words *words,
+                        char *typed, struct matches *matches)
+{
+    static char text[SH_INPUT_MAX + SH_HOOK_WORDS + 1];
+    char *argv[SH_HOOK_WORDS + 2];
+    if (!words->plain || words->earlier || words->count == 0 ||
+        !sh_complete_hook_wanted(shell, words->text[0], words->length[0]))
+        return 0;
+    size_t used = 0, count = 0;
+    for (size_t i = 1; i < words->count; i++) {
+        long length = literal_text(words->text[i], words->length[i], text + used,
+                                   sizeof text - used);
+        if (length < 0)
+            return 0;
+        argv[count++] = text + used;
+        used += (size_t)length + 1;
+    }
+    argv[count++] = typed;
+    argv[count] = NULL;
+    return sh_complete_hook(shell, argv, hook_found, matches) > 0 && matches->found;
 }
 
 static void path_matches(const struct sh_state *shell, struct matches *matches, const char *prefix)
@@ -177,18 +250,21 @@ static void path_matches(const struct sh_state *shell, struct matches *matches, 
     }
 }
 
-size_t sh_complete(const struct sh_state *shell, const char *text, char *out,
+size_t sh_complete(struct sh_state *shell, const char *text, char *out,
                    size_t capacity, int add_space)
 {
     int command;
-    const char *word = completion_word(text, &command);
+    struct command_words words;
+    const char *word = completion_word(text, &command, &words);
     char path[COMPLETE_PATH];
     if (word == NULL || literal_prefix(word, path) < 0)
         return 0;
     struct matches matches = {0};
     char *slash = strrchr(path, '/');
     const char *prefix = slash == NULL ? path : slash + 1;
-    if (command && slash == NULL)
+    if (!command && hook_matches(shell, &words, path, &matches))
+        prefix = path;                 /* the helper completes the whole word */
+    else if (command && slash == NULL)
         path_matches(shell, &matches, prefix);
     else
         directory_matches(&matches, path, (size_t)(prefix - path), prefix, command, 0);

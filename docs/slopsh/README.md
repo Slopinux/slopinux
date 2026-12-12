@@ -69,6 +69,31 @@ there is no completion inside quotes, expansions or here-documents. Hidden
 names are offered only after a leading dot. Inserted shell metacharacters are
 escaped so a completion stays one word.
 
+For an argument of `spam`, Tab first asks the program (D-137). This happens when
+all of these hold:
+- the command word is literally `spam`;
+- it is the first command on the line: no `;`, `&`, `|`, `&&`, `||`, `)` or
+  newline comes before it;
+- no shell function named `spam` exists;
+- every word before the cursor is a plain literal word: no quotes, expansions,
+  patterns, `~`, redirections or assignment prefix, and at most 64 words after
+  `spam`, the word being completed included.
+
+Slopsh then runs the `spam` that the shell's current `PATH` gives, as
+`spam completion WORD... PREFIX`, and completes from the names it prints, one
+per line. Tab does not evaluate the line, which is why an earlier command on it
+turns the hook off.
+
+The helper gets `/dev/null` as input and error output and leads its own session
+without a controlling terminal, so it cannot write to the screen; if it cannot
+start that session, it does not run. It is killed, with its own children, if it
+runs longer than 1 second or writes more than 64 KiB. Names that are empty, longer
+than 255 bytes, contain a space or a byte outside printable ASCII, or do not
+start with the prefix are ignored. Output without a final newline, or a nonzero
+exit status, discards the whole answer. Every failure is silent, a failed `fork`
+included. When the helper offers nothing, file names are completed as usual. A
+`CHLD` trap runs once for the helper, as for any other child of the shell.
+
 On the editing row, quoted text is yellow, operators are cyan, and comments
 are dim. This is lightweight lexical highlighting of the draft; for example,
 it treats the contents of double quotes as quoted text and does not parse
@@ -1307,6 +1332,49 @@ runs a command with Up, alongside the existing multiline and job-control cases.
 The 2026-12-04 host benchmark (warm median of 60): 162,072-byte ELF, 0.206 ms
 startup, 0.416 ms for one Slopbox command, 2.417 ms for the 1,000-line script,
 12.757 ms for the 4.25 MB `cat | wc` pipeline, and 204 KiB RSS.
+
+### Completion hook for `spam` (Stage 8 #12 part 6, D-137)
+
+`slopsh/complete-hook.c` runs `spam completion` for Tab on an argument of `spam`,
+bounded in time (1 s) and output (64 KiB), with its output treated as hostile;
+`slopsh/complete.c` now records the words of the simple command before the
+cursor. The [editing reference](#interactive-editing-and-history) gives the rules.
+
+The first version added five host tests: four with a fake `spam` that answers by
+mode, and one with the real `spam` (`spam --vers` Tab runs `spam --version`).
+The fake-`spam` tests cover:
+- arguments passed and unescaped, and common prefixes;
+- hostile output: a title escape, spaces, a 300-byte name, control bytes and a
+  NUL;
+- output without a final newline, and a failing helper;
+- a helper that never ends and one that writes without end, each killed and
+  reaped within the bound;
+- where the hook does not run: in quotes, expansions and here-documents, after a
+  redirection or an assignment prefix, for the command word itself, and when
+  `spam` is a shell function.
+
+The independent review (2026-12-12) led to these changes:
+- **Own session.** The helper now leads its own session, because it could write
+  to `/dev/tty`. This uses `setsid()`, which sloplibc already had.
+- **One command per line.** The hook runs only when `spam` is the first command
+  on the line.
+- **Silent `fork` failure.** A failed `fork` is silent: `struct sh_launch` gained
+  a `quiet` field, which only the hook sets.
+- **Checked results.** The results of `close`, `kill` and the pause are checked.
+
+Seven new tests (176 to 183 in the suite) cover:
+- a helper that writes to `/dev/tty`;
+- a helper that cannot leave the session, and a failed `fork`. Both use the
+  fault-test shell's new `SLOPSH_TEST_SETSID_ERROR` and `SLOPSH_TEST_FORK_ERROR`
+  switches;
+- the 64 KiB limit at exactly 65,536 and 65,537 bytes;
+- a child of the helper killed with it;
+- the helper's descriptors;
+- a `CHLD` trap that runs once.
+
+The pipe case of the first test now expects no helper, and new cases cover
+`;`, `&&`, `||`, `|`, `&`, `PATH=...;`, a function defined earlier on the line,
+and a newline.
 
 ### UBSan build and generated lexer/parser inputs (Stage 5 #10, D-041)
 

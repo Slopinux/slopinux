@@ -407,6 +407,8 @@ try:
     alias_suite = runpy.run_path(str(root / "scripts/tests/spam-alias-test.py"))["test"]
     alias_suite(globals())
     alias_suite(globals(), "work")  # the same trees in a named profile (D-093)
+    runpy.run_path(str(root / "scripts/tests/spam-meta-test.py"))["test"](globals())
+    runpy.run_path(str(root / "scripts/tests/spam-completion-test.py"))["test"](globals())
     # No host suite may create or change the system scope's state.
     assert metadata(system_state) == system_before, "a host suite changed /var/lib/spam"
     note = f"; skipped as uid 0: {', '.join(skipped)}" if skipped else ""

@@ -368,6 +368,7 @@ SLOPSH_OBJS := $(OBJ)/slopsh/main.o $(OBJ)/slopsh/word.o \
                $(OBJ)/slopsh/options.o $(OBJ)/slopsh/param.o $(OBJ)/slopsh/tilde.o \
                $(OBJ)/slopsh/trace.o $(OBJ)/slopsh/arith.o $(OBJ)/slopsh/utilities.o \
                $(OBJ)/slopsh/editor.o $(OBJ)/slopsh/history.o $(OBJ)/slopsh/complete.o \
+               $(OBJ)/slopsh/complete-hook.o \
                $(OBJ)/slopsh/editor-config.o $(OBJ)/slopsh/highlight.o \
                $(OBJ)/slopsh/display.o $(OBJ)/slopsh/prompt.o
 SLOPSH       := $(BIN)/slopsh
@@ -1723,7 +1724,7 @@ $(SLOPSH_FAULT_OBJ): tests/slopsh/fd-faults.c
 $(SLOPSH_FAULT_TEST): $(SLOPSH_OBJS) $(SLOPSH_FAULT_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopsh-fault-test.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map,--wrap=close,--wrap=sh_dup -o $@ $^
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map,--wrap=close,--wrap=sh_dup,--wrap=setsid,--wrap=fork -o $@ $^
 
 $(SLOPSH_FAULT_AUDIT): $(SLOPSH_FAULT_TEST) scripts/elf-audit.py
 	@$(BUILD_STEP) $(LOGS)/audit-slopsh-fault-test.log \
@@ -1740,7 +1741,7 @@ $(SLOPSH_UBSAN_FAULT_OBJ): tests/slopsh/fd-faults.c
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopsh-fd-faults.log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -c -o $@ $<
 
-$(SLOPSH_UBSAN_FAULT): wrap_flags := -Wl,--wrap=close,--wrap=sh_dup
+$(SLOPSH_UBSAN_FAULT): wrap_flags := -Wl,--wrap=close,--wrap=sh_dup,--wrap=setsid,--wrap=fork
 $(SLOPSH_UBSAN_FAULT): $(SLOPSH_UBSAN_FAULT_OBJ)
 
 $(SLOPSH_UBSAN) $(SLOPSH_UBSAN_FAULT): $(SLOPSH_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) \
@@ -2649,10 +2650,11 @@ logfwd-test-run: $(LOGFWD_TEST_AUDIT)
 slopbox-test: $(SLOPBOX_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) $(SLOPBOX_PS_RACE_TEST_AUDIT)
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/slopbox-test.sh
 
-slopsh-test: $(SLOPSH_AUDIT) $(SLOPSH_FAULT_AUDIT) $(SLOPBOX_AUDIT)
+# The completion hook tests (D-137) also run the real spam.
+slopsh-test: $(SLOPSH_AUDIT) $(SLOPSH_FAULT_AUDIT) $(SLOPBOX_AUDIT) $(BUILD)/.audit-spam
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/test_slopsh.py
 
-slopsh-test-ubsan: slopsh-ubsan $(SLOPBOX_AUDIT)
+slopsh-test-ubsan: slopsh-ubsan $(SLOPBOX_AUDIT) $(BUILD)/.audit-spam
 	@BUILD="$(BUILD)" SLOPSH_UBSAN=1 $(PYTHON) tests/slopsh/test_slopsh.py
 
 slopsh-fuzz: slopsh-ubsan
