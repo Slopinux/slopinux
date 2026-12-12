@@ -139,6 +139,19 @@ fn lstat(path: &str) -> Option<ffi::Stat> {
     Some(unsafe { st.assume_init() })
 }
 
+/// The names in the directory `path`, opened by this root selftest without
+/// spam's state-path rule: `fs::absolute` refuses an ancestor owned by another
+/// user than the caller, such as the guest's home for root.
+fn names(path: &str) -> Result<Vec<String>> {
+    let path = fs::cstr(path)?;
+    // SAFETY: terminated path; read-only directory flags; the last component is
+    // not followed.
+    let fd = Fd(fs::cvt(unsafe {
+        ffi::openat(ffi::AT_FDCWD, path.as_ptr(), ffi::O_DIRECTORY | ffi::O_CLOEXEC | ffi::O_NOFOLLOW)
+    })?);
+    fd.children()
+}
+
 fn kind(path: &str) -> Option<u32> {
     lstat(path).map(|st| st.st_mode & ffi::S_IFMT)
 }
@@ -301,11 +314,22 @@ fn user(c: &mut Checks, digest: &str) -> Result<()> {
     );
     c.check(exited(&spawn(g, "/home/guest/.local/bin/hello", &[], &GUEST_ENV, None), 0), "user: the switched default runs");
     spam(c, g, &["check"], 0, "user: check");
-    spam(c, g, &["cache", "clean", "--yes"], 0, "user: cache clean");
+    let cache = format!("{}/cache", state);
     c.check(
-        fs::absolute(&format!("{}/cache", state), false).and_then(|d| d.children()).is_ok_and(|f| f.is_empty()),
-        "user: the cache is empty",
+        matches!(fs::absolute(&cache, false), Err(Error::Invalid("unsafe state path ancestor"))),
+        "user: spam's state-path rule refuses the guest's home for root",
     );
+    let cached = names(&cache);
+    c.check(
+        cached.as_ref().is_ok_and(|f| f.len() == 3),
+        "user: three cached archives (hello 1 and 2, libgreet) before cache clean",
+    );
+    spam(c, g, &["cache", "clean", "--yes"], 0, "user: cache clean");
+    let left = names(&cache);
+    c.check(left.as_ref().is_ok_and(Vec::is_empty), "user: the cache is empty");
+    if !left.as_ref().is_ok_and(Vec::is_empty) {
+        let _ = errln!("spam-repo-selftest: cache before {:?}, after {:?}", cached, left);
+    }
     spam(c, g, &["check"], 0, "user: check after cache clean");
     spam(c, g, &["remove", "hello@2.0.0"], 0, "user: remove 2.0.0");
     spam(c, g, &["remove", "hello"], 0, "user: remove 1.0.0");
