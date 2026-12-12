@@ -7,8 +7,8 @@ them with GNU MPFR. This test generates translation units of static objects whos
 initializers are floating constants and constant expressions of the three types and
 compares the bytes of every object, slopcc's (`slopcc -S`, GNU as) against GCC's
 (`gcc -c`), read from the symbol tables of the two object files. Bit-exact, NaNs
-included (slopcc follows GCC's folding: the first NaN operand, or the positive quiet
-NaN for an invalid operation).
+included (slopcc follows GCC's folding: the first NaN operand, or for an invalid
+operation the quiet NaN with the sign of the exact result's sign rule).
 
 What is generated (seeded, deterministic):
   - halfway points between two adjacent values of each type, written exactly in
