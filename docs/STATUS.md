@@ -822,7 +822,14 @@ refused before anything is read; new tests kill the review's surviving mutants M
 round: Clippy PASS (18 crates); `spam-unit-run` PASS 3,954; `spam-fuzz` PASS at
 2,000 inputs (seed 0x5a3); `spam-build-run` PASS 791 checks as uid 1000 and 11 as
 root (container); QEMU `run-test-spam-build` PASS 30 checks in 13 s under TCG;
-`make decisions-check` PASS.
+`make decisions-check` PASS. Maintainer review of PR #171 (2026-12-12): one P2 and two
+P3, fixed with tests first (D-133): names from `$DESTDIR`, `payload/`, archives,
+patches and recipe keys are shown escaped in messages; metadata over 65,536 bytes
+with `[local-build]` is refused before anything runs; the QEMU network probe now
+expects ENETUNREACH with the host's loopback up. Evidence: `spam-build-run` PASS
+865 checks as uid 1000 (container; the root branch was not rerun); Clippy of the
+spam library PASS; `spam-build-initramfs` builds; the QEMU suite (32 checks) was
+not booted locally, CI runs it.
 
 **Stage 8 #9 part 1 (D-091, 2026-12-06, PR #109, branch `stage8-9a-repo-metadata`,
 now targeting `main`):** library only, no `spam` command and no QEMU path of its own

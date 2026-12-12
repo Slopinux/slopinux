@@ -72,7 +72,6 @@ PROBES = [
     ("bin", "write /bin/planted"),
     ("root", "write /planted"),
     ("key", "read /home/guest/key"),
-    ("network", "connect 10.0.2.2 80"),
     ("setuid", "setuid"),
 ]
 # What a script must not do to its dependencies or reach of SPAM's state (D-139).
@@ -86,6 +85,11 @@ DEP_PROBES = [
     ("deps-lib-overwrite", "write /deps/greetlib/share/greetlib/data"),
     ("state", "read /home/guest/.local/share/spam/repositories/list.json"),
 ]
+# The network probe records the errno (the probe's exit status): the self-test
+# brings the host's loopback up first, where this connection is refused by the
+# closed port (ECONNREFUSED); only the sandbox's own network namespace, whose
+# loopback is down, makes it ENETUNREACH (as in the sandbox suite, D-112).
+NETWORK = 'sandbox-probe connect 127.0.0.1 9 >/dev/null 2>&1; echo "network $?" >> "$p"'
 SCRIPTS = {
     "hello": "\n".join([
         "# slopsh-version: 1",
@@ -97,6 +101,7 @@ SCRIPTS = {
         'p="$DESTDIR/share/hello/probes"',
         *[f'sandbox-probe {args} >/dev/null 2>&1 && echo "{name} allowed" >> "$p" || echo "{name} refused" >> "$p"'
           for name, args in PROBES],
+        NETWORK,
         "env",
         "",
     ]),

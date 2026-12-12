@@ -433,6 +433,7 @@ def refusals():
         check(text_in_error in err(res), f"refused {label}: {err(res)}")
         check("stand-in:" not in err(res), f"refused {label}: nothing ran")
         check("Io(" not in err(res) and "{ " not in err(res), f"refused {label}: no internal error text {err(res)}")
+        check(b"\x1b" not in res.stderr and b"\x07" not in res.stderr, f"refused {label}: no control byte on standard error {res.stderr!r}")
         nothing_left(out, label)
     def toml_edit(old, new):
         def f(r):
@@ -446,6 +447,10 @@ def refusals():
     case("two-archs", "exactly one entry", arch='"x86_64", "aarch64"')
     case("local-build", "[local-build] is written by spam build", extra='\n[local-build]\ntarget = "x86_64"\n')
     case("unknown-table", "unknown top-level key or table 'install'", extra="\n[install]\nx = 1\n")
+    # Keys are recipe text too: one holding an escape sequence is shown escaped.
+    case("escape-table", "spam: package.toml: unknown top-level key or table '\\x1b]0;PWNED\\x07' (",
+         extra='\n["\\u001b]0;PWNED\\u0007"]\nx = 1\n')
+    case("escape-option", "spam: option \\x1b[2J: names are", options='"\\u001b[2J" = "x"\n')
     case("not-toml", "package.toml: line", mutate=lambda r: (r / "package.toml").write_text("[package\n"))
     case("no-toml", "package.toml is missing", mutate=lambda r: (r / "package.toml").unlink())
     case("toml-link", "package.toml is a symbolic link", mutate=lambda r: ((r / "package.toml").rename(r / "real.toml"), (r / "package.toml").symlink_to("real.toml")))
@@ -472,6 +477,26 @@ def refusals():
     case("patch-garbage", "spam: source 1: patch m.patch is refused at line 1: a line that is not part of a diff\n",
          sources=[("file", "hello-1.0.tar", good, ["m.patch"], None)], patches={"m.patch": "From: someone\n"})
     case("long-name", "longer than 255 bytes", name="n" * 128, version="1" * 125)
+    # The package's metadata is package.toml plus the [local-build] table a build
+    # adds; over D-096's 65,536 bytes it is refused before any source is read or
+    # anything runs, with that reason. Exactly 65,536 bytes builds.
+    def padded(total, options=None):
+        def f(r):
+            p = r / "package.toml"
+            t = p.read_text()
+            added = len('\n[local-build]\ntarget = "x86_64"\n')
+            if options:
+                added += len("\n[local-build.options]\n") + sum(len(f'{k} = "{v}"\n') for k, v in options.items())
+            p.write_text(t + "#" * (total - added - len(t) - 1) + "\n")
+        return f
+    case("metadata-size", "spam: package.toml and the [local-build] table spam build adds come to 65,537 bytes; package metadata is at most 65,536 bytes (D-096)\n",
+         mutate=padded(65537))
+    case("metadata-size-option", "come to 65,537 bytes", mutate=padded(65537, {"LEVEL": "12"}), args=["--option", "LEVEL=12"], options='LEVEL = "1"\n')
+    d, r, out = recipe("metadata-limit", [("file", "hello-1.0.tar", good, [], None)])
+    padded(65536)(r)
+    spam(["build", r, "--sign-key", key, "--output", out, "--no-cache"])
+    meta, _ = read_slpkg(out / "hello-1.0-x86_64.slpkg")
+    check(len(meta.encode()) == 65536, f"metadata-limit: exactly 65,536 bytes build {len(meta.encode())}")
     case("recipe-missing", "does not exist", mutate=lambda r: shutil.rmtree(r))
     case("recipe-unreadable", "/recipe cannot be opened: permission denied\n", mutate=lambda r: r.chmod(0o000))
     case("toml-unreadable", "spam: package.toml cannot be read: permission denied\n", mutate=lambda r: (r / "package.toml").chmod(0o000))
@@ -584,6 +609,16 @@ def hostile_destdir():
     held("setgid", lambda dd, a: ((dd / "g").write_text("g"), os.chmod(dd / "g", 0o2755)), "set-group-ID")
     held("non-utf8", lambda dd, a: open(os.path.join(bytes(dd), b"\xff"), "wb").close(), "not UTF-8")
     held("control-name", lambda dd, a: (dd / "a\nb").write_text("x"), "not a valid package path")
+    # A name with a terminal escape sequence is shown escaped as the log is
+    # (D-133): standard error holds no ESC or BEL byte.
+    d, r, out = recipe("escape-name", [("file", "h-1.tar", tar_bytes("h-1", {"fake-install": b"file ok 644 x\n"}), [], None)])
+    status, rest = hold_build("escape-name", r, out, key, lambda w: (w / "area/destdir" / "x\x1b]0;PWNED\x07y").write_text("x"))
+    check(status == 1 and "\x1b" not in rest and "\x07" not in rest
+          and "spam: $DESTDIR/x\\x1b]0;PWNED\\x07y is not a valid package path" in rest, f"escape-name: {rest!r}")
+    nothing_left(out, "escape-name")
+    status, rest = hold_build("escape-utf8", r, out, key, lambda w: (w / "area/destdir" / "u\u202e" / "a\x01").mkdir(parents=True))
+    check(status == 1 and "\u202e" not in rest and "$DESTDIR/u\\xe2\\x80\\xae/a\\x01 is not a valid package path" in rest,
+          f"escape-utf8: {rest!r}")
     held("unreadable-dir", lambda dd, a: (dd / "d").mkdir(mode=0o000), "permission denied")
     held("unreadable-file", lambda dd, a: ((dd / "f").write_text("x"), os.chmod(dd / "f", 0o200)), "permission denied")
     held("destdir-link", lambda dd, a: (os.rmdir(dd), os.symlink("/", dd)), "is a symbolic link or not a directory", install=b"")
@@ -702,6 +737,7 @@ def package_cmd():
         ("fifo", lambda: os.mkfifo(p / "payload/p"), "device, FIFO or socket"),
         ("local-build", lambda: (p / "package.toml").write_text((p / "package.toml").read_text() + '\n[local-build]\ntarget = "x"\n'), "[local-build] is written by spam build"),
         ("payload-link", lambda: (shutil.rmtree(p / "payload"), (p / "payload").symlink_to("/bin")), "symbolic link or not a directory"),
+        ("escape-name", lambda: (p / "payload/x\x1b]0;PWNED\x07y").write_text("x"), "spam: payload/x\\x1b]0;PWNED\\x07y is not a valid package path"),
     ]:
         saved = (p / "package.toml").read_text()
         shutil.rmtree(p / "payload", ignore_errors=True)
@@ -714,6 +750,7 @@ def package_cmd():
         o = fresh("package-" + label)
         res = spam(["package", p, "--sign-key", key, "--output", o], root_state=False, status=1)
         check(text in err(res) and not any(o.iterdir()), f"package {label}: {err(res)}")
+        check(b"\x1b" not in res.stderr and b"\x07" not in res.stderr, f"package {label}: no control byte on standard error {res.stderr!r}")
         (p / "package.toml").write_text(saved)
         if (p / "payload").is_symlink():
             (p / "payload").unlink()

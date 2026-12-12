@@ -939,7 +939,9 @@ before anything is read). In order:
 1. Everything is read and checked before anything is created: the recipe, the options
    (`--option` sets a declared option; undeclared or repeated names are refused), the
    script, the patches, the signing key's public half and every local source's
-   SHA-256. An existing output file is refused here.
+   SHA-256. An existing output file is refused here, and so is a `package.toml`
+   whose metadata with the `[local-build]` table (step 8) would exceed D-096's
+   65,536 bytes.
 2. Build dependencies, if the recipe declares any, are resolved from the scope's
    repositories under the scope lock, from signed metadata alone (D-139, next
    section); nothing is fetched yet.
@@ -972,7 +974,9 @@ before anything is read). In order:
    are an empty `$DESTDIR`, files not owned by the user, hard links, set-user-ID,
    set-group-ID and sticky bits, devices, FIFOs and sockets, unreadable entries,
    absolute or escaping symbolic links, invalid names, more than 4,096 entries or
-   256 MiB.
+   256 MiB. A refusal names the entry with every byte other than printable ASCII
+   as `\xNN` (so are names from archives, patches and `package.toml` keys in
+   other messages), so a name cannot send control sequences to the terminal.
 8. The key file is read again and must still hold the same key; the package is
    signed. Its metadata is `package.toml` unchanged plus a table that marks it as
    built locally:

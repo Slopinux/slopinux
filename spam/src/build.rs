@@ -268,11 +268,12 @@ fn publish(dir: &Fd, file: &str, bytes: &[u8], hook: Hook, step: &str) -> Result
     placed
 }
 
+/// The tree's path is the build script's (or the payload's) choice: shown escaped.
 fn refusal(where_: &str, r: Refusal) -> Error {
     if r.path == "." {
         fail(format!("{} {}", where_, r.problem))
     } else {
-        fail(format!("{}/{} {}", where_, r.path, r.problem))
+        fail(format!("{}/{} {}", where_, build_text::shown(&r.path), r.problem))
     }
 }
 
@@ -297,7 +298,7 @@ fn unpack_source(src: &Fd, n: usize, bytes: &[u8], compression: tar::Compression
     }
     match fs::lstat(src, &top) {
         Err(Error::Io(2)) => {}
-        Ok(_) => return Err(fail(format!("source {}: an earlier source already unpacked src/{}", n, top))),
+        Ok(_) => return Err(fail(format!("source {}: an earlier source already unpacked src/{}", n, build_text::shown(&top)))),
         Err(e) => return Err(e),
     }
     let leaf = format!(".unpack-{}", n);
@@ -355,14 +356,7 @@ fn show_log(log: &Fd) -> Result<()> {
         if n == 0 {
             return Ok(());
         }
-        let mut text = String::new();
-        for &b in &buffer[..n as usize] {
-            if b == b'\n' || b == b'\t' || (0x20..0x7f).contains(&b) {
-                text.push(char::from(b));
-            } else {
-                text.push_str(&format!("\\x{:02x}", b));
-            }
-        }
+        let text = build_text::log_text(&buffer[..n as usize]);
         sloplibc::io::write_all(2, text.as_bytes()).map_err(|e| Error::Io(e.0))?;
     }
 }
@@ -408,6 +402,19 @@ struct Inputs {
     wants: Vec<crate::resolver::Requirement>,
 }
 
+/// `n` with a comma between groups of three digits (65,537).
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 fn read_inputs(dir: &Fd, given: &[(String, String)]) -> Result<Inputs> {
     let bytes = read_in(dir, "package.toml", recipe::MAX_RECIPE, "package.toml")?;
     let recipe = Recipe::parse(&bytes).map_err(|e| fail(e.message()))?;
@@ -431,6 +438,13 @@ fn read_inputs(dir: &Fd, given: &[(String, String)]) -> Result<Inputs> {
     let file = recipe::package_file_name(&recipe.name, &recipe.version, &recipe.target)
         .ok_or_else(|| fail("NAME-VERSION-ARCH.slpkg would be longer than 255 bytes".to_string()))?;
     let text = String::from_utf8(bytes).map_err(|_| Error::Invalid("package.toml is not UTF-8"))?;
+    let metadata = recipe::built_metadata(&text, &recipe.target, &options).len();
+    if metadata > recipe::MAX_RECIPE {
+        return Err(fail(format!(
+            "package.toml and the [local-build] table spam build adds come to {} bytes; package metadata is at most 65,536 bytes (D-096)",
+            thousands(metadata)
+        )));
+    }
     Ok(Inputs { text, recipe, options, script, patches, file, wants })
 }
 

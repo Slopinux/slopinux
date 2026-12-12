@@ -1,5 +1,8 @@
 //! Plain messages for the refusals `spam build` reports about a source archive
-//! or a patch (D-133): what is wrong, in words, never a Rust type's debug form.
+//! or a patch (D-133): what is wrong, in words, never a Rust type's debug form;
+//! and the one rule that keeps hostile text (the build log, names from the build
+//! tree, `payload/`, an archive, a patch or a recipe) from sending control
+//! sequences to the user's terminal.
 use crate::gzip;
 use crate::patch::{self, ErrorKind};
 use crate::patch_apply::{self, Problem};
@@ -7,6 +10,31 @@ use crate::tar;
 use crate::tar_pax;
 use alloc::format;
 use alloc::string::{String, ToString};
+
+fn escaped(bytes: &[u8], lines: bool) -> String {
+    let mut text = String::with_capacity(bytes.len());
+    for &b in bytes {
+        if (0x20..0x7f).contains(&b) || (lines && (b == b'\n' || b == b'\t')) {
+            text.push(char::from(b));
+        } else {
+            text.push_str(&format!("\\x{:02x}", b));
+        }
+    }
+    text
+}
+
+/// A name as an error message shows it: every byte that is not printable ASCII
+/// (also a tab or a line feed, and every byte of a non-ASCII character) as
+/// `\xNN`, the build log's rule.
+pub fn shown(name: &str) -> String {
+    escaped(name.as_bytes(), false)
+}
+
+/// Build log text as standard error shows it: as `shown`, but tabs and line
+/// feeds are kept.
+pub fn log_text(bytes: &[u8]) -> String {
+    escaped(bytes, true)
+}
 
 fn gzip_text(e: gzip::Error) -> &'static str {
     match e {
@@ -117,7 +145,7 @@ pub fn patch(name: &str, e: patch_apply::Error) -> String {
             format!("patch {} is refused at line {}: {}", name, line, patch_kind(kind))
         }
         patch_apply::Error::File { path, problem } => {
-            format!("patch {} does not apply: {}: {}", name, path, problem_text(problem))
+            format!("patch {} does not apply: {}: {}", name, shown(&path), problem_text(problem))
         }
         patch_apply::Error::Limit => format!("patch {} does not apply: the new contents together exceed the size limit", name),
         patch_apply::Error::Time => format!("patch {} does not apply: the time does not fit a timestamp", name),
