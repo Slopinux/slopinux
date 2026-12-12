@@ -607,3 +607,135 @@ reserved for the compiler; D-113 explains).*
   and slow (a load and a store around every IR operation, every value through memory), which
   14l is to improve and measure. The assembler (14g) must accept exactly README §10
   "What slopcc emits".
+
+## D-143 — slopcc's floating point: constant expressions and code generation (Stage 8 #14e)
+
+*The number was given by the managing agent.*
+
+- **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
+  owner's decisions of D-095, D-113 and D-140: no floating point in slopcc's own code,
+  the System V ABI, the contract with the assembler of README §10); the numbered choices
+  below await the owners.
+- **Problem:** sub-item 14e must compile C17's real floating types — `float`, `double`
+  and `long double` (the x87 80-bit format) — in every place the integer types already
+  work: arithmetic, comparisons with unordered NaNs, every conversion to and from every
+  integer type and `_Bool`, unary operators and compound assignment, parameters, results
+  and calls in both directions with GCC-compiled code, structure members and static
+  initializers, and the floating builtins sloplibc uses. Floating constant expressions
+  must get the values GCC gives them, without floating point in slopcc (D-095), and the
+  required ones must be checked where 14c could not (D-113).
+- **Options considered:** for constant values, the host's floating point (forbidden by
+  D-095, and the host may lack an 80-bit type) or a software floating-point emulation
+  with its own rounding at each step (every step must then be proved right) against
+  exact rational arithmetic on big integers rounded once (chosen: correct by
+  construction, and GCC is the oracle for the result). For `float` and `double` code,
+  the x87 for everything (one code path, but excess precision unlike GCC and the ABI's
+  SSE registers) against SSE2 scalar instructions (chosen; the System V ABI's
+  `FLT_EVAL_METHOD` 0), with the x87 for `long double` only.
+- **Choice:**
+  - Constants: `slopcc/sbig.c` (unsigned big integers) and `slopcc/sfval.c` (finite
+    values as an exact `sig * 2^exp`, infinities, NaNs): decimal and hexadecimal
+    constants, `+ - * /`, comparisons, negation and every conversion are computed exactly
+    and rounded once, to nearest with ties to even (C17 F.8.4). A floating constant
+    expression carries its value; a conversion of one to an integer type is range-checked
+    exactly wherever it is evaluated in a required constant expression (6.3.1.4p1, 6.6p4),
+    which removes three limits 14c left to 14e (D-113): `static int i = 1e300 + 0;` is now
+    an error, `static int u = 0.0 && 1 / 0;` is valid, and `(_Bool)` of a tiny constant
+    has its exact value.
+  - IR: types `f32`, `f64` and `f80`; `itof` (from a signed 64-bit integer), `ftoi` (to
+    a signed 64-bit integer, truncating), `fconv`, `fdiv`; every other conversion is
+    built from these in `lexpr.c` (README §13). Floating vregs in a function with a
+    `long double` get 16-byte homes.
+  - Back end: `float` and `double` in SSE2 registers through memory homes; `long double`
+    on the x87 stack, loaded and stored with `fldt`/`fstpt`, never kept there between
+    two IR instructions. Calling convention: the System V classification for scalars
+    (`%xmm0-7` for `float` and `double`, the stack for `long double`, 16 bytes aligned;
+    results in `%xmm0` and `%st(0)`).
+  - The contract with the assembler (README §10 "What slopcc emits") gains exactly the
+    instructions listed in README §13; static data stays `.byte`/`.zero`/`.quad`.
+  - `__STDC_NO_COMPLEX__` is defined; `_Complex` stays refused (no source uses it).
+  - Tests: README §13 "Tests"; `make check` gains `slopcc-float-consts`, and
+    `slopcc-codegen-fuzz` generates floating code.
+- **The agent's choices, awaiting the owners** (each built in its most conservative
+  reading that agrees with GCC, with its alternatives):
+  1. **Floating constants outside their type's range are accepted** (`1e400` is a
+     `double` infinity, `1e39f` a `float` one, `0x1p16384L` a `long double` one), with
+     GCC's value, and so is a constant expression that overflows (`1e308 * 10`). C17
+     6.4.4p2 requires a constant's value to be representable; GCC only warns. This is the
+     owners' open point. Alternatives: (a) as now; (b) an error for a constant out of its
+     type's range (6.4.4p2), keeping overflow of an operation an infinity (Annex F);
+     (c) an error for both.
+  2. **NaNs in constant expressions follow GCC's folding**, so that static data is
+     byte-identical to GCC's: the default quiet payload, an operation with a NaN operand
+     gives its first NaN operand, an invalid operation (`inf - inf`, `0 * inf`, `0 / 0`)
+     gives a NaN whose sign follows the exact result's sign rule. The processor gives
+     the negative "default NaN" at run time, so `0.0 / 0.0` folded and the same division
+     at run time differ in the sign of the NaN (as with GCC). Alternatives: (a) as now;
+     (b) fold invalid operations to the processor's default NaN; (c) not fold invalid
+     operations.
+  3. **A NaN with a payload is refused** (`__builtin_nan` with a nonempty string: "not
+     supported yet", no source uses one). Alternatives: (a) as now; (b) parse the payload
+     as `strtoull` does, as GCC does.
+  4. **Every comparison is quiet** (`ucomiss`, `ucomisd`, `fucomip`): `<`, `<=`, `>`,
+     `>=` with a NaN operand give 0 without raising the invalid exception that IEEE 754
+     and C17 F.9.3 ask of them. No flag is observable without `<fenv.h>`, which sloplibc
+     does not have. Alternatives: (a) as now; (b) signalling compares (`comiss`, `comisd`,
+     `fcomip`) for the relational operators, as GCC does, three more mnemonics.
+  5. **`__builtin_signbit` gives 0 or 1** (C17 7.12.3.6 asks only for a nonzero value
+     for a negative sign; GCC 16.2.1 `-O2` gives 1 for a `double`, the sign bit in place
+     for a `float`, -2147483648, and 512 for a `long double`). Alternatives: (a) as now;
+     (b) GCC's values, which differ by type and optimisation level.
+  6. **`long double` to an integer switches the x87 rounding mode** (`fnstcw`, `fldcw`
+     with rounding toward zero, `fistpq`, `fldcw` back), as GCC does for the x86-64
+     baseline. Alternatives: (a) as now; (b) `fisttpq`, one instruction but SSE3, which
+     the x86-64 baseline does not guarantee.
+  7. **Only the 64-bit forms of the integer conversions** (`cvtsi2sdq`, `cvttsd2siq`,
+     ...): a 32-bit operand is extended to 64 bits first, an `unsigned long` is handled by
+     halving or by comparison with 2^63. Fewer instruction forms for the assembler, at
+     the cost of an extension. Alternatives: (a) as now; (b) the 32-bit forms as well, as
+     GCC uses.
+  8. **`%al` holds the number of SSE registers used** for a call through a function
+     type without a prototype (extending D-140 choice 4, where it was always 0).
+     Alternatives: (a) as now; (b) always 8, the upper bound; (c) set it for no call.
+  9. **Floating constants in code are immediates**: a known value is written into its
+     home with integer moves of its bit pattern (`movl`, `movq`, `movabsq`; `movw` for
+     the sign and exponent of a `long double`), not loaded from a `.rodata` constant as
+     GCC does. No new directive or data label. Alternatives: (a) as now; (b) a `.rodata`
+     constant pool.
+  10. **`long double` copies go through the x87** (`fldt M` then `fstpt M`), not through
+      two integer moves of 8 and 2 bytes: one load and one store form for the assembler,
+      the same bytes for every value (an 80-bit load converts nothing). Alternatives:
+      (a) as now; (b) integer moves.
+  11. **An evaluated floating conversion out of range is an error in every required
+      constant expression** ("floating value out of the range of the integer type in a
+      constant expression"), now also for a floating expression that is not a constant
+      (`(char)1e3` evaluated, `1 ? 1e300 : 0` converted to `int`). GCC rejects most of
+      these and only warns in some places; the GCC check of `slopcc-sema-fuzz` counts the
+      rest in the strict class of D-113. Alternatives: (a) as now; (b) accept with GCC
+      where it only warns.
+  12. **A GCC `-O2` disagreement in the code generation fuzzer is checked, then
+      reported, not failed.** When slopcc's and GCC `-O2`'s outputs differ, the unit is
+      built again by GCC at `-O0` with the undefined-behaviour sanitizer trapping; if
+      that build runs and gives exactly slopcc's output, the differing programs are
+      printed as "GCC -O2 disagreement" and the unit does not fail; otherwise it fails as
+      before. GCC 16.2.1 `-O2` computes three generated floating programs unlike its own
+      `-O0` and `-O1`, both sanitized builds and slopcc (seed 7 program 303, removed by
+      `-fno-tree-vrp`; seed 14 programs 629 and 4570, the latter only inside its unit,
+      removed by `-fno-thread-jumps`; the passes that track floating-point value
+      ranges), with no undefined behaviour found by the sanitizer, the `-Wuninitialized`
+      and `-Wreturn-type` checks, or a review of the generator's sequencing. Without
+      this, CI's run (seed 14) fails on GCC. A slopcc bug still fails the run, because
+      slopcc must then also differ from GCC `-O0`. Alternatives: (a) as now; (b) GCC
+      `-O2 -fno-tree-vrp -fno-thread-jumps` for the oracle (hides only the known passes,
+      but also future ones of theirs); (c) GCC `-O0` or `-O1` as the oracle (loses
+      `-O2`'s sensitivity to undefined behaviour in the generator, which found a
+      generator bug in 14d); (d) leave the run failing until GCC is fixed.
+- **Why:** exact arithmetic is the only way to match GCC's constants bit for bit without
+  floating point in slopcc; SSE2 for `float` and `double` is what the ABI and GCC use, so
+  calls cross between the compilers unchanged; one spelling per instruction keeps the
+  assembler small.
+- **Consequences:** no real source is refused for floating point any more (README §10
+  "Real sources"); the code is as slow as the integer code of D-140 (every value through
+  memory), which 14l is to improve. One GCC deviation from C17 was found and is avoided
+  by the fuzzer, not imitated: GCC 16.2.1 turns `0.0 - x` into `-x` even at `-O0`, which
+  gives `-0.0` for `x == 0` where C17 F.9.2 requires `+0.0` (README §13 "Tests").

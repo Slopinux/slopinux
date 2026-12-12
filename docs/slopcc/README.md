@@ -10,10 +10,10 @@ assembler or linker is pasted, ported or transliterated (AGENTS.md §3).
 14b — the parser and syntax tree (`slopcc --dump-tree`, §5) —, 14c — semantic
 analysis, types and layout (`slopcc -fsyntax-only`, `slopcc --dump-types`, §9) — and
 14d — code generation for integer and pointer code (`slopcc -S`, `slopcc --dump-ir`,
-§10): integer and pointer programs compile to x86-64 assembly for GNU `as`; floating
-point, variadic functions, structures by value, `__int128`, the builtins and `__asm__`
-are refused as "not supported yet" until 14e and 14f; `-c` and linking wait for
-`slopas` and `slopld` (14g, 14h). The owner
+§10) and 14e — floating point (§13): integer, pointer and floating programs compile to
+x86-64 assembly for GNU `as`; variadic functions, structures by value, `__int128`, the
+builtins other than the floating ones and `__asm__` are refused as "not supported yet"
+until 14f; `-c` and linking wait for `slopas` and `slopld` (14g, 14h). The owner
 answered the compiler questions on 2026-12-06 and 2026-12-07 (§1). ROADMAP.md Stage 8
 criterion 12 and the plan below follow those answers; the wording the agents added to
 make the criteria testable was approved as proposed on 2026-12-07 (§1 items 24-29).
@@ -21,7 +21,7 @@ make the criteria testable was approved as proposed on 2026-12-07 (§1 items 24-
 on 2026-12-12** with the second review rounds of 14a (the `-E` spelling of literals in
 which a line splice leaves a trigraph, and the reserved uses of `__VA_ARGS__`; §4, §6,
 D-095), 14b (a static assertion as a `for` statement's declaration; §5, D-111) and 14c
-(§9, D-113); 14d followed (§10, D-140); **14e and 14f are next (§7).**
+(§9, D-113); 14d followed (§10, D-140), then 14e (§13, D-143); **14f is next (§7).**
 
 ## 1. Owner decisions (2026-12-06, D-095)
 
@@ -118,7 +118,7 @@ items 20-29):
     errors" line (§4) and the memory-limit message
     (`slopcc: error: memory limit of N bytes exceeded`).
 28. **The C17 6.10.8.3 feature macros:** `__STDC_NO_VLA__`, `__STDC_NO_ATOMICS__` and
-    `__STDC_NO_THREADS__` are defined (done in 14c), `__STDC_NO_COMPLEX__` from 14e;
+    `__STDC_NO_THREADS__` are defined (done in 14c), `__STDC_NO_COMPLEX__` since 14e;
     those features are not supported and no Slopinux source uses them.
 29. **The order and the acceptance tests of the sub-items** are as in §2, with 14k
     (trap-on-undefined-behaviour instrumentation) after the component builds.
@@ -156,7 +156,13 @@ self-hosting so that the fixed point of 14m includes the optimiser.
 stack); 14d is done on its branch (`stage8-14d-slopcc-codegen`, §10), its acceptance
 test passing locally: the run-test corpus (13 programs) gives the GCC build's output
 and status, and calls cross between slopcc- and GCC-compiled code in both directions
-(`tests/slopcc/run/abi.c.in`). 14e to 14n have not started.
+(`tests/slopcc/run/abi.c.in`). 14e is done on its branch (`stage8-14e-slopcc-float`,
+§13) for its first acceptance test: the run-test corpus with floating point (`float`,
+`floatabi`) gives the GCC build's output, with calls in both directions. Its second test,
+libc-test's float, math and printf-float parts with sloplibc's maths compiled by slopcc,
+cannot run before 14f: every `sloplibc/src/math*.c` file is still refused for an
+`__asm__` statement or structures returned by value, and the libc-test programs call
+`printf` (§13 "The border after 14e"). 14f to 14n have not started.
 
 ## 3. Design
 
@@ -352,7 +358,7 @@ of every generated input is located and that their number equals the error count
   of the conditional feature macros of 6.10.8.3 only those of the features slopcc
   refuses are defined, by the sub-item that decides the feature (owner, §1 item 28):
   `__STDC_NO_VLA__`, `__STDC_NO_ATOMICS__` and `__STDC_NO_THREADS__` are 1 since 14c,
-  `__STDC_NO_COMPLEX__` follows in 14e; `__STDC_IEC_559__` stays undefined, as with GCC
+  `__STDC_NO_COMPLEX__` is 1 since 14e; `__STDC_IEC_559__` stays undefined, as with GCC
   for this target (GCC defines none of the `__STDC_NO_*` macros; no source uses them). `__DATE__`
   and `__TIME__` stay fixed (owner, §1 item 15). Only the
   standard macros (`defined`, `__FILE__`, `__LINE__`, `__DATE__`, `__TIME__`,
@@ -537,7 +543,7 @@ constraints of C17 6.5-6.9.
 - **Constants:** integer constants get their type from the C17 6.4.4.1 table (no
   extended integer types: a constant that fits no listed type is an error); floating
   constants are checked (decimal and hexadecimal, suffixes) and keep their spelling
-  for 14e; character constants (plain one char, signed; `L`, `u`, `U`); string
+  (14e computes their values, §13); character constants (plain one char, signed; `L`, `u`, `U`); string
   literals with every prefix, concatenated (u8 with plain is u8; different wide
   prefixes, or u8 with a wide one, are an error), escapes and universal character
   names decoded, UTF-8 for wide literals.
@@ -848,73 +854,68 @@ that `slopcc-codegen-test` skipped its IR dump cases (its `check` returned nothi
 every case looked missing); with that fixed it catches the bit-field mutant through
 `ir-memory.ir`.
 
-## 7. Handoff (for 14e, 14f and the assembler agent)
+## 7. Handoff (for 14f and the assembler agent)
 
-**14d is done** (2026-12-12, branch `stage8-14d-slopcc-codegen`, stacked on 14c; §10,
-D-140): `slopcc -S` compiles integer and pointer code to x86-64 assembly text that GNU
-`as` assembles, links with GCC-compiled code and sloplibc, and runs like the GCC build;
-`--dump-ir` shows the IR. What is refused, and by which later sub-item it is to be
-added, is the table "The border" in §10. The next sub-items are **14e** (floating
-point) and **14f** (variadic functions, structures by value, `__int128`, the builtins,
-`__asm__`); **14g** (the assembler) can start from §10 "What slopcc emits". 14c's
-second and third review rounds (constant-expression errors in every constant class,
-null pointer constants, a static assertion in a `for` statement, floating ranges; tags
-and enumeration constants inside a `for` declaration, bit-field ranges, `_Bool` casts of
-huge floating constants; §9) are merged into this branch.
+**14e is done** (2026-12-12, branch `stage8-14e-slopcc-float`, stacked on 14d; §13,
+D-143): `float`, `double` and `long double` compile everywhere integers do, floating
+constant expressions have GCC's exact values, and floating code links and runs with
+GCC-compiled code in both directions. **14d** (integer and pointer code, §10, D-140) is
+the layer below. What is still refused, and by which sub-item it is to be added, is §10
+"The border" with §13 "The border after 14e". The next sub-item is **14f** (variadic
+functions, structures by value, `__int128`, the remaining builtins, `__asm__`); **14g**
+(the assembler) can work from §10 "What slopcc emits" plus §13's additions. 14e's second
+acceptance test (libc-test's float, math and printf-float parts with sloplibc's maths
+compiled by slopcc, §2) waits for 14f.
 
-- **For 14e (floating point).** The refusals are in four places, each naming "14e":
-  `cg_ir_type()` (`cgen.c`; every value, object, parameter and result type goes
-  through it), `make_piece()` (`ldata.c`, static initializers), the conversions in
-  `lexpr.c` (`lower_convert` and the casts; floating constants converted at run time,
-  `CE_FLOAT_RANGE` included) and `builtin()` (`lexpr.c`; the floating builtins, which
-  are now refused earlier through their floating result type). The IR has `i32` and
-  `i64` only: add floating IR types, `ext`/`trunc`-like conversions (the 6.3.1.4 rules:
-  truncation toward zero, out of range undefined, so 14k traps), and comparisons that
-  respect unordered operands. The back end gives every vreg an 8-byte home: `long
-  double` (x87, 80 bits in 16 bytes) needs a 16-byte home, so the frame layout
-  (`layout()` in `x86.c`) must size homes by type. Calling convention to add: `float`
-  and `double` in `%xmm0-7` and returned in `%xmm0`, `long double` in memory (stack
-  slots of 16 bytes, aligned) and returned in `%st(0)`; a call through a type without a
-  prototype must then set `%al` to the number of vector registers used (it is always 0
-  now, `call()` in `x86.c`); an old-style definition with a `float` parameter receives a
-  `double` (`lower_params()` in `cgen.c` already converts promoted to declared types,
-  through `lower_convert`). New mnemonics must be added to §10 "What slopcc emits" for
-  the assembler agent. `tests/slopcc/codegen_fuzz.py` should gain floating types (its
-  undefined-behaviour rules must then cover out-of-range conversions), and the corpus
-  floating programs; the refusal cases of 14e in `refused.cases` become run tests.
 - **For 14f.** Refusals: `cg_check_func_type()` (`cgen.c`: variadic definitions,
   structures returned or passed by value in a definition), `call()` (`lexpr.c`: calls
   to variadic functions, structure arguments), `lower_struct_value()` (`lmem.c`: a call
-  returning a structure), `builtin()` (`lexpr.c`), the `N_ASM` case of `lower_stmt()`
-  (`lstmt.c`), `cg_ir_type()` and `make_piece()` (`__int128`). What the sources use
-  (`slopcc-codegen-sources`, §10 "Real sources"): calls to variadic functions in 186 of
-  300 runs (`printf` and the like; the largest group by far), variadic definitions in 21,
-  structures returned by value in 22 and passed by value in 9, `__int128` in 4,
-  `__asm__` in 3 (`sloplibc/src/math.c`, `sloplibc/src/xpair.h`,
-  `tests/sloplibc/libc-test-mtrans.c`), and the builtins `__builtin_bswap16`,
-  `__builtin_bswap32`, `__builtin_clzl`, `__builtin_add_overflow`,
-  `__builtin_sub_overflow`, `__builtin_mul_overflow`, `__builtin_unreachable` and the
-  `__builtin_va_*` family. A variadic definition needs a register save area in the
-  prologue (`%rdi`-`%r9`, and `%xmm0-7` when `%al` is not 0); structures by value need
-  the ABI's classification (INTEGER, SSE, MEMORY; a MEMORY result is returned through a
-  hidden pointer in `%rdi`, returned again in `%rax`). The IR's `call` carries vregs
-  only: structures by value need a memory-argument form. Keep the rule that slopcc never
-  calls `memcpy` by itself (D-140 choice 3) or record a new decision.
-- **For the assembler agent (14g).** §10 "What slopcc emits" is the exact contract,
-  kept up to date by every code generation change; the run-test corpus, the IR cases,
-  `slopcc-codegen-sources` (83 real sources compiled, 110,094 lines of assembly) and
-  `slopcc-codegen-fuzz` (100 translation units of 100 programs, each about 32,000 lines
-  of C and 670,000 lines of assembly) are ready-made inputs to compare `slopas` with GNU `as` on. Relocations
-  GNU `as` makes from slopcc's text: `R_X86_64_PC32` for `%rip` operands (addend
-  `N - 4`, against the section symbol for `.L` names and local symbols, else the symbol),
-  `R_X86_64_PLT32` for `call` of a global function, none for a call or jump resolved
-  inside the section, `R_X86_64_64` for `.quad`. Branches are relaxed by GNU `as`
-  (§10 "Branches").
+  returning a structure), `builtin()` (`lexpr.c`; the floating builtins are 14e's and
+  done), the `N_ASM` case of `lower_stmt()` (`lstmt.c`), `cg_ir_type()` and
+  `make_piece()` (`__int128`). What the sources use (`slopcc-codegen-sources`, §10 "Real
+  sources", 302 runs): calls to variadic functions in 188 runs (`printf` and the like;
+  the largest group by far), structures returned by value in 23 and passed by value in
+  13 (sloplibc's maths returns and passes `double` pairs, `sloplibc/src/xpair.h`),
+  variadic definitions in 21, `__asm__` in 12 (`sloplibc/src/math.c` and every maths
+  file through `xpair.h`'s `fsqrt`; `tests/sloplibc/libc-test-mtrans.c`), `__int128` in
+  4, and the builtins `__builtin_bswap16`, `__builtin_bswap32`, `__builtin_clzl`,
+  `__builtin_add_overflow`, `__builtin_sub_overflow`, `__builtin_mul_overflow`,
+  `__builtin_unreachable` and the `__builtin_va_*` family. The floating parts of 14f:
+  - Variadic calls: `%al` already holds the number of vector registers used for a call
+    without a prototype (`call()` in `x86.c`; `classify()` counts them); set it the same
+    way for a call to a variadic function. Arguments after `...` are already promoted
+    (`float` to `double`); a `long double` variadic argument goes on the stack like a
+    named one.
+  - Variadic definitions: the register save area needs `%xmm0-7` stored besides
+    `%rdi`-`%r9` (guarded by `testb %al, %al` as GCC does, or always); `va_arg` of
+    `double` reads `fp_offset` (48 to 176), of `long double` the overflow area aligned
+    to 16. Every new instruction goes into the contract (§10, §13).
+  - Structures by value: the System V classification per eightbyte (INTEGER, SSE,
+    X87/X87UP, MEMORY); a structure of two `double`s is SSE+SSE (`%xmm0`, `%xmm1`), one
+    with a `long double` is MEMORY. `classify()` in `x86.c` does the scalar part; the IR's
+    `call` carries vregs only, so structures by value need a memory-argument form. Keep
+    the rule that slopcc never calls `memcpy` by itself (D-140 choice 3) or record a new
+    decision.
+  - `__asm__` with `"=x"`/`"x"` (an SSE register: `sloplibc/src/math.c`'s `sqrtsd`) and
+    `"=t"`/`"0"` (the top of the x87 stack: `xpair.h`'s `fsqrt`) constraints, and the
+    `"=m"` of `libc-test-mtrans.c`'s `fnstcw`.
+- **For the assembler agent (14g).** §10 "What slopcc emits" and §13 "What slopcc emits:
+  the additions of 14e" are together the exact contract, kept up to date by every code
+  generation change (§13 gives the encodings of the x87 register forms, whose AT&T
+  operand order is a trap). The run-test corpus (15 programs, `float` and `floatabi`
+  among them), the IR cases, `slopcc-codegen-sources` (86 real sources compiled, 117,233
+  lines of assembly), `slopcc-codegen-fuzz` (with floating code since 14e) and
+  `slopcc-float-consts` (static floating data) are ready-made inputs to compare `slopas`
+  with GNU `as` on. Relocations GNU `as` makes from slopcc's text: `R_X86_64_PC32` for
+  `%rip` operands (addend `N - 4`, against the section symbol for `.L` names and local
+  symbols, else the symbol), `R_X86_64_PLT32` for `call` of a global function, none for
+  a call or jump resolved inside the section, `R_X86_64_64` for `.quad`. Branches are
+  relaxed by GNU `as` (§10 "Branches"). 14e added no directive and no relocation.
 - **For 14k, 14l and 14m.** 14k: the IR has no trap instruction yet; the conversions
   of the tree (`N_CONV`) are lowered in `lower_convert()` (`lexpr.c`), the arithmetic in
   `arith()`, so the checks belong there. 14l: the IR is not SSA (vregs are assigned in
   two blocks by `&&`, `||` and `?:`), every vreg has a frame home (`x86.c`), and
-  `--dump-ir` is the form to show a transformation on; the four `ir-*.ir` cases change
+  `--dump-ir` is the form to show a transformation on; the five `ir-*.ir` cases change
   when the IR does. 14m: the output depends only on the input (no addresses, times or
   hash order; labels are numbered in source order), and slopcc and slopcc-ubsan give
   byte-identical text in every suite.
@@ -922,6 +923,22 @@ huge floating constants; §9) are merged into this branch.
   analysis. Two behaviours of earlier sub-items met here are by decision, not bugs:
   bit-fields only of `_Bool`, `int`, `signed int` and `unsigned int` (§9), and
   multi-character constants refused (§4).
+- **Gaps of earlier sub-items closed in 14e:** 14c gave a cast of a negated floating
+  constant to `_Bool` (`static int i = (_Bool)-1e40;`) no value, as it left floating
+  values to 14e, so 14d stopped with "internal error: initializer is not a constant the
+  code generator knows"; 14e computes it (1; `tests/slopcc/run/float.c.in`, `si`). The
+  three limits of §9 "Not done in 14c" that waited for floating values are gone (§13).
+- **GCC faults found in 14e** (not slopcc's bugs; §13 "Tests"): GCC 16.2.1 rewrites
+  `0.0 - x` into `-x` even at `-O0`, giving `-0.0` for `x == +0.0` against C17 F.9.2
+  (the fuzzer makes a zero's sign unobservable); and its `-O2` computes three generated
+  floating programs unlike its own `-O0` and `-O1` (the fuzzer checks such a
+  disagreement with GCC `-O0` and the sanitizer, D-143 choice 12).
+- **A bug of 14e found and fixed in 14e:** a hexadecimal `long double` constant at the
+  top of the range whose first hex digit has fewer than four significant bits
+  (`0x1.fffffffffffffffep16383L`, the largest value, or `0x1p16383L`) was taken as
+  infinite before it was rounded; found by the class-boundary checks added to
+  `run/float.c.in` after the mutation check, and covered by `slopcc-float-consts`'s
+  extremes since.
 
 - **Where things are:** sections 3-5, 9 and 10; `slopcc/pp.h` (preprocessor),
   `slopcc/cc.h` (parser: types, declarations, tree nodes, builtins, scopes),
@@ -997,7 +1014,9 @@ huge floating constants; §9) are merged into this branch.
   function body's `N_BLOCK` has `decl` = `static const char __func__[N]` with its string
   initializer. Struct sizes, alignments and member offsets are `tag->size`,
   `tag->align`, `decl->offset`. Floating constants keep their spelling (`node->text`);
-  the value of a floating constant expression is 14e's job.
+  since 14e a floating constant expression carries its exact value and a `CK_ARITH`
+  conversion of one to an integer type its integer value (`node->known`, `slopcc/cc.h`;
+  `struct fval`, `slopcc/sema.h`; §13).
 - **The three function forms** (`type->proto`: `FN_PROTOTYPE`, `FN_EMPTY` for `()`,
   `FN_OLDSTYLE` for an identifier list; §5, §9): a call through a type without a
   prototype has its arguments already promoted (`convert default-arg`), their number not
@@ -1006,8 +1025,8 @@ huge floating constants; §9) are merged into this branch.
   parameters in `decl->deftype->params` with their declared types (adjusted: arrays and
   functions to pointers), and its type is marked `type->fndef` (also for `int f()
   {...}`, no parameters); callers pass the promoted types, so the callee converts on
-  entry (a `char` parameter arrives as `int`, a `float` one as `double`; 14d can refuse
-  floating ones until 14e, and does). `decl->type` of a definition is the composite type (a
+  entry (a `char` parameter arrives as `int`, a `float` one as `double`; `lower_params()` in
+  `cgen.c` converts them). `decl->type` of a definition is the composite type (a
   prototype if one was declared, which then checks later calls); use `deftype` for the
   parameters. Compatibility follows C17 6.7.6.3p15 as the text reads (owner): a
   prototype must fit a definition without one (as many parameters, each compatible with
@@ -1029,8 +1048,8 @@ huge floating constants; §9) are merged into this branch.
 - **Locations are lines only.** Every diagnostic and every node has a file and a line, no
   column; the trap messages of 14k will therefore name lines only unless columns are
   added to the token (a change to the lexer and `struct tok`, then to every node).
-- **Open questions and known limits:** the choices awaiting the owners are in §8 and
-  D-140 (14d's), none blocks 14e or 14f; the answers of
+- **Open questions and known limits:** the choices awaiting the owners are in §8,
+  D-140 (14d's) and D-143 (14e's), none blocks 14f; the answers of
   2026-12-07 are in §1 items 20-29 (C17 6.7.6.3p15 as the text reads for functions
   defined without a prototype, C17 rather than GCC where GCC refuses more, the archiver
   `sloparc`, the approved criteria wording). Limits: §5 and §9 (the parser's nesting and
@@ -1038,7 +1057,7 @@ huge floating constants; §9) are merged into this branch.
   arena). Decision numbers: the block D-110 to D-139 is no longer reserved for this
   effort; the compiler has D-095, D-111 (the parser) and D-113 (this analysis), and the
   rest went to other work (among them D-122 to D-128 on `main` and D-129 to D-139 for
-  SPAM). 14d has D-140; later sub-items take their numbers from the managing agent.
+  SPAM). 14d has D-140, 14e D-143; later sub-items take their numbers from the managing agent.
 - **Test inputs:** name C test data `NAME.c.in` (section 6, naming rule); only real
   test programs are `*.c`. Parser cases are in `tests/slopcc/parse/`, analysis cases in
   `tests/slopcc/sema/`; their expected trees were produced by slopcc and then checked by
@@ -1051,8 +1070,10 @@ huge floating constants; §9) are merged into this branch.
   sh -c 'make -j6 slopcc && make slopcc-sema-test'` (a worktree also needs the main
   repository's `.git` mounted at its own path; name a single file target by its absolute
   path, as the Makefile's `BUILD` is absolute). Run the slopcc suites there one at a
-  time (14d's: `slopcc-run-test`, `slopcc-codegen-test`, `slopcc-codegen-fuzz`,
-  `slopcc-codegen-sources`; the run tests' programs are ordinary x86-64 programs that
+  time (14d's and 14e's: `slopcc-run-test`, `slopcc-codegen-test`, `slopcc-codegen-fuzz`,
+  `slopcc-codegen-sources`, `slopcc-float-consts`; after any change to the analysis also
+  `slopcc-sema-test`, `slopcc-sema-diff` and `slopcc-sema-fuzz`, whose GCC check matches
+  diagnostics by their text; the run tests' programs are ordinary x86-64 programs that
   print and exit, which the container runs; Rosetta refuses to load one whose writable
   segment has no bytes in the file, "bss_size overflow", so `tests/slopcc/run/runtest.h`
   keeps an initialized `volatile` object that every program uses): the container's x86-64 emulation runs `slopcc`, `slopcc-ubsan` and the fuzz
@@ -1070,7 +1091,7 @@ huge floating constants; §9) are merged into this branch.
 ## 8. Open questions
 
 **Choices awaiting the owners (review rounds of 2026-12-12).** Each is implemented in its
-most conservative reading and recorded with its alternatives; none blocks 14e:
+most conservative reading and recorded with its alternatives; none blocks 14f:
 
 - 14a (D-095): the `-E` spelling `\?` of a `?` that a line splice leaves before a
   trigraph character in a literal (GCC writes it unchanged); a `##` result spelling
@@ -1078,11 +1099,11 @@ most conservative reading and recorded with its alternatives; none blocks 14e:
   does).
 - 14b (D-111): a static assertion as a `for` statement's declaration is kept as the
   `for`'s `N_STATIC_ASSERT` operand.
-- 14c (D-113): a required constant expression whose operand with an evaluation error is
-  evaluated or not depending on a floating condition is refused as not supported yet
-  (`static int u = 0.0 && 1 / 0;`); a floating expression other than a floating
-  constant under unary `+` and `-` converted to an integer type is not range-checked
-  before 14e (`static int i = 1e300 + 0;` is accepted, GCC rejects it); a conditional
+- 14c (D-113): two of its choices were overtaken by 14e, which computes floating values
+  (§13): a required constant expression whose erroneous operand a floating condition
+  may skip is decided by the condition (`static int u = 0.0 && 1 / 0;` is valid, as in
+  GCC), and a floating expression converted to an integer type is range-checked (`static
+  int i = 1e300 + 0;` is an error, as in GCC). Still open: a conditional
   operator in an address constant is refused (`static int *p = 1 ? a : 0;`, 6.6p9 does
   not list `?:`; GCC accepts it); and the question whether a generic selection whose
   result is a null pointer constant is one (`f == _Generic(1, int: (void *)0)` with a
@@ -1094,6 +1115,16 @@ most conservative reading and recorded with its alternatives; none blocks 14e:
   `.size` and no alignment directive for functions, string literals not merged, the limits, and a
   partial overwrite of an address constant refused. D-140 lists each with its
   alternatives.
+- 14e (D-143): twelve choices — floating constants and constant expressions out of range
+  accepted as infinities (`1e400`, `1e39f`; the owners' open point: C17 6.4.4p2 asks
+  for a representable value, GCC only warns), NaNs folded as GCC folds them, a NaN
+  payload refused, quiet comparisons, `signbit` giving 0 or 1, the x87 rounding mode
+  switched around a `long double` to integer conversion, only the 64-bit conversion
+  forms, `%al` = the number of SSE registers for calls without a prototype, floating
+  constants as immediates, `long double` copies through the x87, an evaluated
+  out-of-range floating conversion an error in every required constant expression, and
+  the code generation fuzzer reporting a GCC `-O2` disagreement instead of failing when
+  GCC `-O0` with the undefined-behaviour sanitizer agrees with slopcc.
 
 **No other question is open.** The owner's answers of 2026-12-07 settled the three questions of the 14c
 review (§1 items 20-22) and approved every proposal the agents had made to make the
@@ -1180,10 +1211,9 @@ stops before analysis. Design: D-113.
   An operand that is not evaluated passes on nothing: the unselected operand of `?:`
   and the right operand of `&&` and `||` when the left one decides (6.5.15p4, 6.5.13p4,
   6.5.14p4; `int a[1 ? 2 : (3, 4)];`, `static double d = 1 ? 1.0 : 1 / 0;` and `static
-  double e = 1 ? 2.0 : (0, 3.0);` are valid, `int b[(3, 4)];` is not). When the deciding
-  condition is a floating value, which 14c does not compute, and the operand it may skip
-  has such an error, the required constant expression is refused as not supported yet
-  (`static int u = 0.0 && 1 / 0;`; 14e). Where no constant expression is required (an
+  double e = 1 ? 2.0 : (0, 3.0);` are valid, `int b[(3, 4)];` is not). A floating deciding
+  condition decides the same way since 14e computes it (§13: `static int u = 0.0 && 1 /
+  0;` is valid; 14c refused it as not supported yet). Where no constant expression is required (an
   automatic initializer, every other expression) none of this is an error: the
   expression is evaluated at run time (an undefined evaluation traps under 14k), and
   `--dump-types` shows it as `= <undefined>`, `constant <undefined>`, `constant (comma:
@@ -1198,11 +1228,11 @@ stops before analysis. Design: D-113.
   has no range (6.3.1.2): implicitly it is an arithmetic constant (`static _Bool b =
   1e300;` and a `_Bool` bit-field initialized with `1e300` are valid), and a cast of a
   floating constant to `_Bool` is the integer constant 0 for zero and 1 for any other
-  value, however large (`(_Bool)1e300`, `(_Bool)0x1p200`) or small down to the
-  subnormal range (`(_Bool)0x1p-1074`; smaller ones are not supported yet, below). Any other floating expression
-  converted to an integer type (`1e300 + 0`, `(double)1e300`, `1 ? 1e300 : 0`) needs
-  floating evaluation and is not checked until 14e (accepted; GCC rejects them; the
-  agent's choice, awaiting the owners, D-113). An address
+  value, however large (`(_Bool)1e300`, `(_Bool)0x1p200`) or small (`(_Bool)0x1p-1074`
+  is 1; `(_Bool)1e-400`, a constant that rounds to zero in its type, is 0 since 14e). Any
+  other floating expression converted to an integer type (`1e300 + 0`, `(double)1e300`,
+  `1 ? 1e300 : 0`) is range-checked the same way since 14e computes its value (§13; 14c
+  accepted them unchecked, D-113; GCC rejects them too). An address
   constant converted as if by assignment to `_Bool` (`_Bool b = &x;`) is a valid static
   initializer; a cast of one (`(_Bool)&x`) is not a constant expression (6.6p8).
 - **Layout (x86-64 System V ABI 3.1.2, GCC for what the ABI leaves open):** sizes and
@@ -1366,16 +1396,13 @@ them.
 
 - Format-string checking at call sites (`format` attributes are only checked where they
   are written; §5 lists it as optional).
-- Values of floating constant expressions (14e), and so a required constant expression
-  whose operand with an evaluation error is skipped or not by a floating condition
-  (`static int u = 0.0 && 1 / 0;`, which GCC accepts; refused as not supported yet); a cast to `_Bool` of a floating constant
-  that may round to zero in its type, a decimal one below 10^-45 (`float`), 10^-323
-  (`double`) or 10^-4950 (`long double`), a hexadecimal one below 2^-149, 2^-1074 or
-  2^-16445 (refused as not supported yet: the value depends on the subnormal range and
-  rounding; `(_Bool)1e-320` and `(_Bool)0x1p-1074` are 1). The range of a floating expression other
-  than a floating constant under unary `+` and `-` converted to an integer type
-  (`static int i = 1e300 + 0;`, `(double)1e300`, `1 ? 1e300 : 0`: accepted, GCC
-  rejects them; D-113).
+- Values of floating constant expressions, and with them three limits: a required
+  constant expression whose operand with an evaluation error a floating condition skips
+  (`static int u = 0.0 && 1 / 0;`), a cast to `_Bool` of a floating constant that may
+  round to zero in its type (`(_Bool)1e-400`), and the range of a floating expression
+  other than a floating constant converted to an integer type (`static int i = 1e300 +
+  0;`). 14c refused the first two as not supported yet and accepted the third
+  unchecked; **14e does all three** (§13).
 - A clearer message for an address constant whose index has an evaluation error:
   `static int *p = &a[1 / 0];` is rejected with the generic "initializer element is not
   a constant expression (C17 6.7.9p4)", not with "division by zero"; the same for `(int
@@ -1450,8 +1477,8 @@ The driver (`main.c`):
 
 Defined in `slopcc/ir.h`. Three-address code on virtual registers (vregs, numbered
 from 1), one IR function per C function, basic blocks in layout order each ending in one
-terminator. A vreg has one IR type for its whole life, `i32` or `i64` (14e adds
-floating types, 14f a 128-bit one), and may be assigned more than once (the IR is not
+terminator. A vreg has one IR type for its whole life, `i32` or `i64` (14e added
+the floating types `f32`, `f64` and `f80`, §13; 14f is to add a 128-bit one), and may be assigned more than once (the IR is not
 SSA: `&&`, `||` and `?:` assign their result in two blocks). Memory operands are a
 frame slot (an automatic object), a symbol (static storage) or a vreg holding an
 address, each plus a constant offset.
@@ -1671,12 +1698,11 @@ same way or always use rel32; acceptance (14g) then compares section contents wi
 Each is a `FILE:LINE: error: not supported yet: WHAT` (status 1) at the construct, one
 per function or object (the first in it; the other functions and objects are still
 checked, so one run lists every function that needs a later sub-item). The cases are
-in `tests/slopcc/codegen/refused.cases`.
+in `tests/slopcc/codegen/refused.cases`. 14d also refused floating-point code and
+floating initializers; 14e compiles them (§13, which lists its one new refusal).
 
 | WHAT | Refused where | Sub-item |
 |---|---|---|
-| `floating-point code` | any value, object, parameter, result or conversion of type `float`, `double` or `long double` in a function, including floating constants converted at run time and the floating builtins (`__builtin_huge_val`, `__builtin_inf`, `__builtin_nan`, `__builtin_isnan`, ...) | 14e |
-| `floating-point initializers` | a static object, or a member of one, initialized with a floating value (a zero-initialized floating object is emitted: it needs no floating code) | 14e |
 | `variadic function definitions` | a definition with `...` | 14f |
 | `calls to variadic functions` | any call through a type with `...` (`printf` and the like) | 14f |
 | `structure or union passed by value` | a parameter (in a definition) or an argument of structure or union type | 14f |
@@ -1741,26 +1767,276 @@ Each is a located error, never a crash; the frame limit has a test
 
 ### Real sources
 
-`make slopcc-codegen-sources` (2026-12-12, x86-64 container, 44 s): of the 300
-runs of the `slopcc-diff` set, 83 compile and assemble (110,094 lines of assembly), 217
-are refused, none fails. A refused run reports every construct it meets; the reasons
-(runs, then constructs):
+`make slopcc-codegen-sources` (2026-12-12, after 14e, x86-64 container, 42 s): of the
+302 runs of the `slopcc-diff` set, 86 compile and assemble (117,233 lines of assembly),
+216 are refused, none fails, and none is refused for floating point any more (before 14e:
+83 of 300 compiled, 25 runs refused for floating-point code and 2 for floating
+initializers). A refused run reports every construct it meets, one per function; the
+reasons (runs, then constructs):
 
 | Runs | Constructs | Reason (sub-item) |
 |---|---|---|
-| 186 | 867 | call of a variadic function (14f) |
-| 25 | 184 | floating-point code (14e) |
-| 22 | 178 | structure or union returned by value (14f) |
-| 21 | 36 | definition of a variadic function (14f) |
-| 9 | 28 | structure or union passed by value (14f) |
-| 3 | 3 | `__asm__` (14f) |
+| 188 | 881 | call of a variadic function (14f) |
+| 23 | 224 | structure or union returned by value (14f) |
+| 21 | 37 | definition of a variadic function (14f) |
+| 13 | 54 | structure or union passed by value (14f) |
+| 12 | 14 | `__asm__` (14f) |
 | 3 | 6 | `__int128` arithmetic (14f) |
-| 2 | 18 | floating initializer (14e) |
 | 1 | 2 | `__int128` object (14f) |
 | 1 | 2 | `__builtin_bswap16` (14f) |
 | 1 | 2 | `__builtin_bswap32` (14f) |
+| 1 | 1 | `__builtin_clzl` (14f) |
 | 1 | 1 | `__builtin_mul_overflow` (14f) |
+| 1 | 1 | `__builtin_unreachable` (14f) |
 | 1 | 1 | `__builtin_va_arg` (14f) |
 
+The floating functions that 14d refused now reach their other constructs, which is why
+the `__asm__` and structure counts grew: sloplibc's maths (`sloplibc/src/math*.c`) uses
+`__asm__` (`math.c`, `xpair.h`) and returns pair structures by value.
 So `printf`-style calls alone keep most programs out until 14f.
 
+
+*§11 (the assembler `slopas`, 14g) and §12 (the linker, 14h) arrive with their
+branches.*
+
+## 13. Floating point (14e)
+
+`float`, `double` and `long double` are compiled everywhere the integer types are:
+objects of every storage duration, structure and union members, arrays, pointers to
+them, every arithmetic, comparison, logical, conditional, assignment and compound
+assignment operator, `++` and `--`, every conversion to and from every integer type and
+`_Bool`, parameters and results (also of old-style definitions and of calls without a
+prototype), static initializers, and the floating builtins of §5's table. Floating
+constant expressions have their exact values. Design decision: D-143
+(docs/slopcc/DECISIONS.md), with the agent's choices awaiting the owners.
+
+### Formats and evaluation
+
+`float` is IEEE 754 binary32, `double` binary64, `long double` the x87 80-bit extended
+format (64-bit significand with an explicit integer bit, 10 bytes of value in 16 bytes
+of storage, alignment 16). `float` and `double` are computed in SSE2 registers in their
+own type (`FLT_EVAL_METHOD` 0, as GCC on x86-64); `long double` on the x87. The
+x87 control word is left as the System V ABI sets it (64-bit precision, round to
+nearest) except around a conversion to an integer (below).
+
+### Constant expressions (`slopcc/sbig.c`, `slopcc/sfval.c`)
+
+slopcc's own code uses no floating point (D-095), so floating values are computed with
+integer arithmetic: a finite value is an exact `sig * 2^exp`, and each operation forms
+its exact result as a ratio of big integers and rounds it once, to nearest with ties to
+even (C17 F.8.4, as GCC folds). Decimal constants are converted exactly (long digit
+strings included: at most 12,000 significant digits are kept, with a sticky digit for
+the rest, which cannot change the rounding), and so are hexadecimal ones; `+ - * /`,
+unary `-`, comparisons, `!`, `&&`, `||`, `?:`, casts and implicit conversions between
+the floating types and from and to every integer type are folded. Subnormal results,
+infinities and NaNs follow IEEE 754; NaNs follow GCC's folding (D-143 choice 2), so
+static data is byte-identical to GCC's (`slopcc-float-consts`).
+
+- A floating constant outside its type's range is an infinity (`1e400`, `1e39f`), and
+  so is a constant expression that overflows; both are accepted as GCC accepts them
+  (D-143 choice 1, the owners' open point).
+- A conversion of a floating value to an integer type in a required constant expression
+  is checked exactly against the type's range (6.3.1.4p1, 6.6p4): "floating value out of
+  the range of the integer type in a constant expression" (`static int i = 1e300 + 0;`,
+  `static char c = (char)1e3;`, `static int j = 1 ? 1e300 : 0;`). `2147483647.9` and
+  `-2147483648.9` still fit `int`; a conversion to `_Bool` has no range
+  (`(_Bool)-1e40` is 1, `(_Bool)1e-400` is 0).
+- A floating condition decides which operand of `?:`, `&&` and `||` is evaluated, as an
+  integer one does (`static int u = 0.0 && 1 / 0;` is valid, 0).
+- The value is shown by `--dump-types` as `= 0x1.8p+1` (exact, hexadecimal), `inf`,
+  `nan`, with a sign.
+- `__builtin_huge_val`, `huge_valf`, `huge_vall`, `inf`, `inff`, `infl` are constant
+  infinities, `__builtin_nan("")`, `nanf`, `nanl` constant quiet NaNs; a nonempty
+  string (a payload) is refused as not supported yet (D-143 choice 3).
+
+These remove three limits 14c left to 14e (§9 "Not done in 14c"; D-113).
+
+### IR
+
+The IR types `f32`, `f64` and `f80` join `i32` and `i64`; a floating vreg holds a value
+of its type, `long double` in a 16-byte home. New instructions: `fdiv` (division; `add`,
+`sub`, `mul`, `neg` take floating types too), `itof` (a signed `i64` to a floating type,
+rounded to nearest), `ftoi` (a floating value to a signed `i64`, truncated toward zero),
+`fconv` (between the floating types). A floating constant is `const` with its exact value
+in hexadecimal, as `--dump-types` writes it (`v20:f80 = const 0x1p+1`). Comparisons on floating operands use `eq ne lt le gt ge` and
+are false for unordered operands, except `ne`, which is true. Every other conversion is
+built from these (`lexpr.c`):
+
+- integer → floating: a narrower or 32-bit value is extended to 64 bits (signed or not by
+  its type) and converted with `itof`; an `unsigned long` with the top bit set is
+  converted as half its value with the lowest bit kept (so that the rounding of the half
+  rounds the value) and doubled, or, for `long double`, converted as a negative value
+  and 2^64 added (exact).
+- floating → integer: `ftoi`, then `trunc` and `ext` to a narrower type; to `unsigned
+  long`, a value from 2^63 on is reduced by 2^63 first and the top bit set again. A value
+  out of the type's range is undefined (6.3.1.4p1); the processor's result follows (14k
+  is to trap).
+- floating → `_Bool`: `set ne` against 0.0 (a NaN is 1).
+- A floating condition (`if (x)`, `!x`, `x && y`) is a `brcmp ne` against 0.0.
+- `__builtin_isnan(x)` is `x != x`; `isinf`, `isfinite` and `isnormal` compare with the
+  type's infinity, largest finite and smallest normal value; `signbit` stores the value
+  in a frame slot and loads its top bit; each gives 0 or 1 (D-143 choice 5).
+  `__builtin_fpclassify` evaluates its six arguments in order and picks one by a chain
+  of these tests.
+
+The hand-checked case is `tests/slopcc/codegen/ir-float.c.in` with its `.ir` file.
+
+### Code generation
+
+As in §10 every vreg lives in its home; floating values never stay in a register
+between two IR instructions.
+
+- **`float` and `double`:** `movss`/`movsd` from the first operand's home into `%xmm0`,
+  the operation with the second operand's home as the source, `movss`/`movsd` back.
+  Conversions: `cvtsi2ssq`/`cvtsi2sdq` from a home, `cvttss2siq`/`cvttsd2siq` into
+  `%rax`, `cvtss2sd`/`cvtsd2ss`. Negation flips the sign bit with an integer `xor`
+  (`-0.0`, infinities and NaNs included).
+- **`long double`:** `fldt` the operands (the second first), the operation as `fOP
+  %st(1), %st` (`%st(0) = a OP b`), `fstpt` to the result's home, `fstp %st(0)` to empty
+  the stack. Loads and stores of a `long double` object go through the x87 too (`fldt
+  M`, `fstpt M`, which move the 10 bytes unchanged; D-143 choice 10). Conversions:
+  `fildq`, `flds`, `fldl`, `fstps`, `fstpl`. To an integer: the control word is saved
+  with `fnstcw` in a scratch home, a copy with rounding toward zero loaded with `fldcw`,
+  the value stored with `fistpq`, and the saved word loaded again (D-143 choice 6).
+  Negation flips bit 15 of the sign and exponent word.
+- **Comparisons:** `ucomiss`, `ucomisd` or `fucomip %st(1), %st` (quiet, D-143 choice
+  4), with the operands of `<` and `<=` swapped so that every relation reads the carry
+  and zero flags (`seta`, `setae`, `ja`, `jae`: false when unordered). `==` is `sete`
+  and `setnp`, `!=` is `setne` or `setp`, combined with `andl`/`orl`; a branch on them
+  tests the result.
+- **Constants** are written into their home with integer moves of their bits
+  (`movl`, `movq`, `movabsq`, and `movw` for a `long double`'s sign and exponent; D-143
+  choice 9); there is no constant pool.
+
+### Calling convention (System V ABI 3.2.3, floating scalars)
+
+- `float` and `double` arguments go in `%xmm0`-`%xmm7` in order, independently of the
+  integer registers; the ninth and later in 8-byte stack slots, in order with the integer
+  arguments that do not fit in registers. `long double` arguments go on the stack in
+  16 bytes aligned to 16 (class X87, passed in memory), copied there with two `movq`.
+- Results: `float` and `double` in `%xmm0`, `long double` in `%st(0)` (the caller stores
+  it with `fstpt`, so the x87 stack is empty again).
+- A call through a type without a prototype sets `%al` to the number of vector
+  registers used (0 to 8; D-143 choice 8) and passes `float` as `double`; an old-style
+  definition with a `float` parameter receives a `double` and converts it (6.9.1p10).
+- `tests/slopcc/run/floatabi.c.in` and `floatabi.gcc.c.in` check all of this with GCC
+  in both directions: up to 20 mixed arguments, all eight vector registers and the
+  stack, `long double` arguments around integer ones, results of each type, calls without
+  a prototype and through pointers.
+
+### What slopcc emits: the additions of 14e
+
+These are added to §10 "What slopcc emits", which stays the contract with the
+assembler; nothing else is new. `M` is any memory operand of §10.
+
+**Registers.** `%xmm0`-`%xmm7`; the x87 stack registers `%st` (only as `%st`) and
+`%st(0)`, `%st(1)`. `%cl` gains the uses below.
+
+| Mnemonic | Operand forms |
+|---|---|
+| `movss`, `movsd` | `M, %xmmN` and `%xmmN, M`, `N` from 0 to 7 |
+| `addss subss mulss divss addsd subsd mulsd divsd` | `M, %xmm0` |
+| `ucomiss`, `ucomisd` | `M, %xmm0` |
+| `cvtsi2ssq`, `cvtsi2sdq` | `M, %xmm0` (a 64-bit integer in memory) |
+| `cvttss2siq`, `cvttsd2siq` | `M, %rax` |
+| `cvtss2sd`, `cvtsd2ss` | `M, %xmm0` |
+| `fldt flds fldl fildq` | `M` (load: 80-bit, 32-bit and 64-bit floating, 64-bit integer) |
+| `fstpt fstps fstpl fistpq` | `M` (store and pop) |
+| `fnstcw`, `fldcw` | `M` (a 16-bit control word) |
+| `fadd fsub fmul fdiv` | `%st(1), %st` (`%st(0) = %st(0) OP %st(1)`: opcode `D8 C1`, `D8 E1`, `D8 C9`, `D8 F1`) |
+| `fucomip` | `%st(1), %st` (`DF E9`) |
+| `fstp` | `%st(0)` (`DD D8`) |
+| `setp`, `setnp` | `%cl` |
+| `movzbl` | also `%cl, %ecx` |
+| `movl` | also `$N, %eax` with `N` from 0 to 8 (was `$0` only) |
+
+The AT&T operand order of the non-commutative x87 forms is a known trap: GNU `as`
+reverses `fsub`/`fsubr` and `fdiv`/`fdivr` when the destination is `%st(N)` with `N`
+not 0, a form slopcc never emits; with destination `%st` the encoding is the plain one
+given above. `fucomip` is spelled with the `p` (pop) suffix; the `fstp` that follows
+empties the stack. Static data stays `.byte`, `.zero` and `.quad` (a floating
+initializer is its bytes in `.byte`), so no directive is new.
+
+### The border after 14e
+
+The two 14e rows of §10 "The border" are gone; everything else there stands (14f's
+rows now also cover floating values: a `double` passed to `printf` is a call to a
+variadic function, a structure with `double` members passed by value is 14f's). New
+refusals:
+
+| WHAT | Refused where | Sub-item |
+|---|---|---|
+| `a NaN with a payload (__builtin_nan with a nonempty string; no Slopinux source uses one)` | `__builtin_nan("1")` and the like | none planned (D-143 choice 3) |
+
+`_Complex` and `_Imaginary` stay refused by the parser ("not supported (an optional
+feature of C17)"), and `__STDC_NO_COMPLEX__` is now defined as 1 (§4).
+
+### Tests
+
+| Suite | What it checks |
+|---|---|
+| `slopcc-float-consts` | `tests/slopcc/float_consts.py`: 100 generated translation units (seed 14) of static floating objects, about 112,000 values — halfway points between adjacent values of each type written exactly in decimal (up to 11,500 digits) and just above and below them, random decimal and hexadecimal constants of every exponent range, the extremes and overflow of each type (the top values also in hexadecimal with leading digits of 1 to 4 bits), random constant expressions of every operator, conversions and builtins; the bytes of every object must equal GCC's (`gcc -O2`, MPFR) |
+| `slopcc-run-test` | gains `float` (233 lines: arithmetic, rounding, subnormals, infinities, NaNs and their comparisons, every conversion at its boundaries, compound assignment, `++`/`--`, the builtins at the boundaries of each class, members, arrays, static initializers) and `floatabi` with `floatabi.gcc.c.in` (59 lines, calls in both directions); both `.out` files were checked by hand |
+| `slopcc-codegen-test` | gains `ir-float` and the refusals `nan-with-payload` and `complex` |
+| `slopcc-codegen-fuzz` | generates floating code too (below) |
+| `slopcc-sema-test`, `slopcc-sema-fuzz` | the floating constant expressions of 14c's cases now carry values; the GCC check knows the new message |
+
+**The fuzzer's floating code** (`tests/slopcc/codegen_fuzz.py`, its docstring): each
+program gets floating globals, a structure with floating members, and functions taking
+and returning `float`, `double` and `long double` (up to 12 parameters, so the stack is
+used), with every operator, compound assignment, the builtins and conversions between
+all types. It keeps the oracle sound under Annex F: a floating value reaches the output
+only through a hash of its bits in which every NaN counts as one value and both zeros as
+one; a division goes through a helper that skips a zero divisor; a conversion to an
+integer type is guarded by a range test so that it is always defined; `signbit` is only
+asked of a nonzero non-NaN value. The zero-sign rule is needed because **GCC 16.2.1
+rewrites `0.0 - x` into `-x` even at `-O0`**, which gives `-0.0` for `x == +0.0` where C17
+F.9.2 and IEEE 754 require `+0.0` (slopcc gives `+0.0`; found by seed 7, program 1630).
+The NaN rule is needed because IEEE 754 leaves the sign and payload of a NaN result
+open, and GCC's `-O2` folds differently from the processor.
+
+**GCC `-O2` disagreements.** GCC 16.2.1 `-O2` computes three generated programs
+differently from GCC `-O0`, `-O1`, GCC with the undefined-behaviour sanitizer (at `-O0`
+and `-O2`) and slopcc: seed 7 program 303 (in its function `p303_ff1`, GCC reads a
+`long double` member that is never written, 3.0, as minus infinity on a branch that is
+never taken; `-fno-tree-vrp` removes it) and seed 14 programs 629 and 4570 (the latter
+only together with the other programs of its unit; `-fno-thread-jumps` removes both).
+No undefined behaviour was found in them (sanitizer, `-Werror=uninitialized`,
+`-Werror=maybe-uninitialized`, `-Werror=return-type`, the generator's sequencing rules),
+so they are taken as GCC faults in its floating-point range tracking; a reduction to a
+small reproducer was not reached (256 lines). The fuzzer therefore builds a unit whose
+outputs differ again with GCC `-O0 -fsanitize=undefined,float-cast-overflow
+-fsanitize-undefined-trap-on-error`: if that agrees with slopcc in every line, the
+programs are printed as "GCC -O2 disagreement" and do not fail the run; anything else
+fails it (D-143 choice 12). The programs are reproduced with `python3
+tests/slopcc/codegen_fuzz.py PROGRAMS SEED`, which writes the failing unit to
+`build/test/slopcc/codegen-fuzz/`.
+
+**Mutation check** (2026-12-12): eighteen deliberate bugs, each built and run against
+`slopcc-float-consts`, `slopcc-run-test` and `slopcc-codegen-test` (then
+`slopcc-sema-test` and 300 fuzz programs if none caught it). Every bug that builds is
+caught:
+
+| Mutation | Caught by |
+|---|---|
+| exact rounding ties away from zero instead of to even (`sfval.c`) | float-consts |
+| half the smallest subnormal flushed to zero | float-consts, run-test |
+| the NaN of `0 * inf` always positive | float-consts |
+| the negative range boundary of a floating to integer conversion off by one | sema-test |
+| `<` and `<=` not swapped, so an unordered compare reads as true | run-test |
+| `==` ignoring the parity flag (`NaN == NaN` true) | run-test |
+| `unsigned long` to `float`/`double` halved without keeping the low bit | run-test, codegen-test |
+| floating to `unsigned long` above 2^63 losing the top bit | run-test |
+| `long double` to integer rounding down instead of truncating | run-test |
+| a `long double` stack argument not aligned to 16 | run-test (`floatabi`) |
+| `long double` negation flipping the wrong bit | run-test |
+| an old-style `float` parameter read as a `float` | run-test (`floatabi`) |
+| `long double` operands of `fsub`/`fdiv` reversed | run-test |
+| a `long double` static initializer losing its sign and exponent | float-consts, run-test, codegen-test |
+| `isnormal` excluding the smallest normal value | run-test (after the boundary checks were added; it survived every suite before) |
+| only seven SSE argument registers | run-test (`floatabi`) |
+| decimal constants rounded from 20 digits | float-consts |
+| `==`/`!=` parity handling removed entirely | did not build (`-Werror`: an unused parameter); replaced by the `==` row above |
+
+The surviving `isnormal` mutation led to the class-boundary checks in `run/float.c.in`,
+which then found the hexadecimal `long double` bug of §7.
