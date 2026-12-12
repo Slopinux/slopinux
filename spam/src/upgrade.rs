@@ -594,11 +594,45 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
     })
 }
 
+/// Why the replaced version `old` is still needed under install's claimed-name
+/// rule (review of D-134, P2-3): another selected package requires its name at
+/// a version that no other selected package *of that name* satisfies. A
+/// package that only provides the name does not count: the name of an
+/// upgraded package is listed by its repository, and install never lets a
+/// capability stand in for such a name (D-114).
+fn needed_by_name(candidates: &[Candidate], selected: &[usize], old: usize) -> Option<String> {
+    let o = &candidates[old].metadata;
+    for &i in selected.iter().filter(|&&i| i != old) {
+        let p = &candidates[i].metadata;
+        for r in p.requirements() {
+            if r.name != o.name || !r.constraint.matches(&o.version) {
+                continue;
+            }
+            let other = selected.iter().any(|&j| {
+                j != old && candidates[j].metadata.name == o.name && r.constraint.matches(&candidates[j].metadata.version)
+            });
+            if !other {
+                return Some(format!(
+                    "{}@{} requires {} and only {}@{} of that name satisfies it",
+                    p.name,
+                    p.version.as_str(),
+                    r.text(),
+                    o.name,
+                    o.version.as_str()
+                ));
+            }
+        }
+    }
+    None
+}
+
 /// Remove each replaced version from `selected` unless it is protected or
-/// still needed (owners' answer 6): needed means the dependency graph of the
-/// remaining packages cannot be built without it (another package requires a
-/// version only it satisfies). Repeated until nothing changes, so a version
-/// needed only by another replaced version goes too. Returns the kept ones.
+/// still needed (owners' answer 6): needed means another remaining package
+/// requires its name at a version only it satisfies, counting only packages of
+/// that name (install's claimed-name rule, `needed_by_name`), or the dependency
+/// graph of the remaining packages cannot be built without it. Repeated until
+/// nothing changes, so a version needed only by another replaced version goes
+/// too. Returns the kept ones.
 fn removals(
     db: &Database,
     candidates: &[Candidate],
@@ -629,6 +663,10 @@ fn removals(
         needed.clear();
         for &old in &pending {
             if !selected.contains(&old) {
+                continue;
+            }
+            if let Some(why) = needed_by_name(candidates, selected, old) {
+                needed.push((old, why));
                 continue;
             }
             let rest: Vec<_> = selected
