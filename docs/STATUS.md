@@ -2,8 +2,8 @@
 
 Last updated: 2026-12-10. Only verified facts go here (see AGENTS.md §5).
 
-**Stage 8 #12 part 5 (D-136, 2026-12-12, branch `stage8-12e-doctor`, stacked on
-PR #129):** `spam doctor [--fix [--yes]]` and `spam env shell NAME`, from the owners'
+**Stage 8 #12 part 5 (D-136, 2026-12-12, branch `stage8-12e-doctor`, PR #170, stacked
+on PR #129):** `spam doctor [--fix [--yes]]` and `spam env shell NAME`, from the owners'
 answers 10 and 11 of 2026-12-06 (relayed by the project member who forwards the
 owners' decisions); 22 details they leave open are built in the strictest reading
 and listed in D-136 as the agent's choices, awaiting the owners. `doctor` runs
@@ -18,7 +18,8 @@ profile and replaces itself with `$SHELL` or `/bin/slopsh`, PATH starting with
 gained `environ`. **Local results (arm64 Mac, `slopinux-dev` container under
 Rosetta):** build with every SPAM ELF audit and Clippy of the SPAM library, `spam`,
 `spam-unit`, `spam-fault`, `spam-core-selftest` and sloplibc PASS; `spam-unit` PASS
-5,416 checks; the new host suite (`spam-doctor-test.py`, run alone through a
+5,416 checks; `spam-fuzz` PASS with every family × 12,000 (the argument family
+accepted 897); the new host suite (`spam-doctor-test.py`, run alone through a
 scratch driver with the core suite's helpers) PASS 188 commands as uid 1000 and 187
 as uid 0, including the `--fix` matrix (9 checkpoints, error and SIGKILL at each);
 `run-test-spam-core` PASS 202 checks in 19 s under TCG (`env shell` with the real
@@ -2451,7 +2452,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    175, 192) and choose the mechanism for 174.b's user settings of the per-attempt
    limits (unfinished until then); record its PR's CI result.
    Item 12 part 5 (D-136, `spam doctor` and `spam env shell`, `stage8-12e-doctor`,
-   stacked on PR #129) is implemented; the owners should answer D-136's 22 agent's
+   PR #170, stacked on PR #129) is implemented; the owners should answer D-136's 22 agent's
    choices; record its PR's CI result.
    Next on this chain: HTTPS on top of it (#13; docs/spam/HANDOFF.md says where TLS plugs
    in). Start with

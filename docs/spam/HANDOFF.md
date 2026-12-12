@@ -248,6 +248,15 @@ sources of truth. Refresh this handoff when the next milestone changes its facts
 - Parallel branches add new modules only: repository metadata (`spam/src/repo*`,
   D-091), the HTTP client (`spam/src/http*`, `url.rs`, `download.rs`, D-092), TLS
   primitives in `slopcrypto/` (D-094) and a compiler in `slopcc/` (D-095).
+- Item #12 part 5 (`spam doctor`, `spam env shell`, D-136) is
+  [PR #170](https://github.com/Slopinux/slopinux/pull/170), branch
+  `stage8-12e-doctor`, stacked on PR #129 (`stage8-10b-http-repos`). Code:
+  `spam/src/doctor.rs` (reuses `check`'s functions: `store::pending`,
+  `Store::link_check`/`apply_link_repair`, `repo_cli::check_repositories`,
+  `check_cache`, `health`), `spam/src/env_shell.rs`; tests
+  `scripts/tests/spam-doctor-test.py`, `tests/spam/env-cases.rs` and the
+  `env_shell` section of `spam-core-selftest`. D-136 lists 22 agent's choices for
+  the owners.
 - Check the current head rather than assuming these recorded SHAs remain the tips.
 
 ## PR #100 CI workspace fix (D-088)
