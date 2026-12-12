@@ -392,6 +392,11 @@ int lex_next(struct pp *pp, struct lexer *lx, struct tok *t, int header_ok)
             t->kind = TK_EOF;
             return -1;
         }
+        /* C17 6.10.3p5 (a constraint): anywhere in processed text except a #define's
+         * parameter and replacement lists, where macro_define() checks it. */
+        if (t->id == pp->id_va_args && !lx->tolerant && !lx->va_args_ok)
+            pp_error_tok(pp, t, "__VA_ARGS__ can only appear in the expansion of a "
+                         "variadic macro");
     }
     lx->pos = p + t->len;
     return pp->fatal ? -1 : 0;

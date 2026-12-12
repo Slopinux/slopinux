@@ -626,6 +626,7 @@ struct tok *run_directive(struct pp *pp, struct tok *hash)
         }
     }
     lx->directive = 0;
+    lx->va_args_ok = 0;
 
     /* Include guard detection for the file of this directive. */
     if (lx->guard_state == GUARD_START) {
