@@ -15,11 +15,12 @@
  * write of the output can stop it.
  *
  * What 14d refuses (each a FILE:LINE "not supported yet" error naming the sub-item
- * that adds it; README §10 "The border"): floating types in code or static data
- * (14e); variadic function definitions, calls to variadic functions, structures and
- * unions passed or returned by value, __int128 arithmetic, __asm__ and the __builtin_*
- * calls (14f); _Thread_local objects and automatic objects aligned to more than 16
- * bytes (no source uses them).
+ * that adds it; README §10 "The border"): floating values in code, automatic objects
+ * holding one and floating static initializers (14e); variadic function definitions,
+ * calls to variadic functions, structures and unions passed or returned by value,
+ * __int128 values, automatic objects holding one and __int128 static initializers,
+ * __asm__ and the __builtin_* calls (14f); _Thread_local objects and automatic objects
+ * aligned to more than 16 bytes (no source uses them).
  */
 
 #include <stdarg.h>
@@ -102,6 +103,61 @@ uint64_t cg_object_align(const struct decl *d, const struct type *t)
     if (t->kind == TY_ARRAY && cg_size(t) >= 16 && a < 16)
         a = 16;
     return a;
+}
+
+/* What an object of type t holds that 14d cannot lower: 2 a floating, 3 an __int128
+ * value (itself, an element or a member at any depth; the first in member order), 1
+ * neither. Each tag is walked once (tag->cg_holds keeps the answer), so the work is
+ * linear in the number of tags; the depth is bounded by the layout's nesting limit. */
+static unsigned char holds(const struct type *t)
+{
+    struct decl *m;
+    unsigned char k = 1;
+
+    while (t->kind == TY_ARRAY)
+        t = t->base;
+    switch (t->kind) {
+    case TY_FLOAT: case TY_DOUBLE: case TY_LDOUBLE:
+        return 2;
+    case TY_INT128: case TY_UINT128:
+        return 3;
+    case TY_STRUCT: case TY_UNION:
+        break;
+    default:
+        return 1;
+    }
+    if (t->tag->cg_holds != 0)
+        return t->tag->cg_holds;
+    for (m = t->tag->members; m != NULL && k == 1; m = m->next)
+        if (m->kind == D_MEMBER)
+            k = holds(m->type);
+    t->tag->cg_holds = k;
+    return k;
+}
+
+/* An automatic object (declared, or a compound literal) of type t that 14d cannot give
+ * a frame slot: one that holds a floating or __int128 value at any depth (the values
+ * of those types are refused, and their frame slots are 14e's and 14f's to lay out)
+ * or one aligned to more than 16 bytes (the frame is aligned to 16, D-140). 0 if it
+ * can have one, else -1 after the refusal. */
+int cg_auto_object(struct cg *g, const struct decl *d, const struct type *t,
+                   const char *file, unsigned line)
+{
+    switch (holds(t)) {
+    case 2:
+        cg_unsupported(g, file, line, "floating-point code (sub-item 14e)");
+        return -1;
+    case 3:
+        cg_unsupported(g, file, line, "__int128 arithmetic (sub-item 14f)");
+        return -1;
+    default:
+        break;
+    }
+    if (cg_object_align(d, t) > 16) {
+        cg_unsupported(g, file, line, "automatic objects aligned to more than 16 bytes");
+        return -1;
+    }
+    return 0;
 }
 
 /* A block-scope static object of the function being lowered: a `.Ls` symbol, and its

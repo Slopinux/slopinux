@@ -243,6 +243,8 @@ void cg_unsupported(struct cg *g, const char *file, unsigned line, const char *w
 int cg_ir_type(struct cg *g, const struct type *t, const char *file, unsigned line);
 uint64_t cg_size(const struct type *t);
 uint64_t cg_object_align(const struct decl *d, const struct type *t);
+int cg_auto_object(struct cg *g, const struct decl *d, const struct type *t,
+                   const char *file, unsigned line);
 struct ir_sym *cg_block_static(struct cg *g, struct decl *d);
 struct ir_sym *cg_decl_sym(struct cg *g, struct decl *d);
 struct ir_sym *cg_compound_sym(struct cg *g, struct decl *d);

@@ -144,6 +144,9 @@ struct tag {
     unsigned nindex;
     uint64_t size;
     uint64_t align;
+    /* code generation (14d, cgen.c cg_auto_object): 0 not looked at yet, 1 no floating
+     * or __int128 member or element at any depth, 2 a floating one, 3 an __int128 one */
+    unsigned char cg_holds;
     struct member_ref *index; /* members by name, those of anonymous members included */
     struct decl *eresume;     /* enum: the first enumerator not yet evaluated, */
     int64_t enext;            /* the value it gets without `= value`, */

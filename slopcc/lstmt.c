@@ -432,12 +432,9 @@ void lower_local_decl(struct cg *g, struct decl *d)
             (void)cg_block_static(g, d);
         return;
     }
-    align = cg_object_align(d, t);
-    if (align > 16) {
-        cg_unsupported(g, d->file, d->line, "automatic objects aligned to more than 16 "
-                       "bytes");
+    if (cg_auto_object(g, d, t, d->file, d->line) < 0)
         return;
-    }
+    align = cg_object_align(d, t);
     d->cg_slot = ir_slot(g, cg_size(t), align, d->name != NULL ? d->name->name : NULL);
     d->cg_gen = g->gen;
     if (d->cg_slot == 0)
