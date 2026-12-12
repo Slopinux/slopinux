@@ -549,6 +549,43 @@ and 1 by the owner's decision); `slopcc-sema-fuzz` PASS (12,000 inputs; GCC chec
 2,000: 35 accepted by both, 1,957 rejected by both, 6 only by slopcc's strict rules, 2
 refused by GCC only for `(char)1e3` not evaluated). Not run: `analyze.sh`, `make
 check`, `make run-tests`; CI runs them.
+*Fourth review round (2026-12-12, PR #122; finding P1-1 of the independent review of
+14d, PR #185):* the flattened initializer did not let a braced list override what
+earlier designators had put inside its subobject (`{ .in.y = 2, .in = { 7 } }` kept
+`y` 2; `int a[2][2] = { [0][1] = 4, [0] = { 1 } };` kept 4). Choosing another union
+member did not drop what the old member had initialized either (`{ .s.a = 1, .t.y = 2 }`
+kept `s.a`). Fixed in `slopcc/sinit.c`: every initializer of a subobject drops the
+earlier elements inside it, and selecting another union member drops what the old
+member initialized. Overridden initializers are therefore not evaluated, as in GCC.
+The elements are indexed by bit range in an AVL tree. Tests came first: the new
+`init-override` tree case failed on the old code, and in the new `slopcc-sema-diff`
+comparison 307 of 1,200 generated static objects differed from GCC's bytes. **New in
+the interface to 14d:** an element with `expr == NULL` zeroes its subobject. It occurs
+only in automatic objects, for a braced list or string inside an earlier struct or
+union value. 14d's `lower_auto_init` must handle it (D-113, README §7). An earlier
+value under a later designator keeps its other bytes (GCC drops them): the agent's
+choice, awaiting the owners (D-113, README §9). Mutation pass over the changed lines:
+24 mutants. 3 did not compile (an unused parameter or variable under `-Werror`). 11
+were killed by the first tests and 9 by cases added after the pass. 1 survives: no
+double rotation in the AVL balance, which changes only the tree's height, never the
+elements. Evidence, 2026-12-12, dev container, code at `679f7071`, one suite at a
+time: `slopcc-test` PASS (340 checks); `slopcc-parse-test` PASS (398 checks);
+`slopcc-parse` PASS (291 runs, 58,809 declaration types equal to GCC's);
+`slopcc-sema-test` PASS (664 checks: 13 analysed-tree cases, 98 constraint cases, 29
+valid programs, 12 owner-decided differences); `slopcc-sema` PASS (6,183 items of the
+sources and 438 of the cases equal to GCC's, 190 wrong and 29 valid programs, 12
+differences confirmed); `slopcc-sema-diff` PASS (5,796 types, 3,260 values, 278
+undefined evaluations, function forms 20 and 1 by the owner's decision, 1,200
+initialized objects byte-for-byte equal to GCC's from 3,961 elements);
+`slopcc-sema-fuzz` PASS (12,000 inputs; GCC check of 2,000: 35 accepted by both, 1,957
+rejected by both, 6 only by slopcc's strict rules, 2 refused by GCC only for
+`(char)1e3` not evaluated); `decisions-check` PASS. The preprocessor's diff and fuzz
+suites were not run (nothing they cover changed). Not run: `analyze.sh`, `make check`,
+`make run-tests`; CI runs them. Found and not fixed (older than this round): an array
+designator whose expression holds a compound literal nested deeply enough to grow the
+initializer frame stack writes its index into the old copy of the stack, so the next
+positional element lands at the wrong index (`int a[10] = { [sizeof((char[1]…[1]){…}) +
+3] = 1, 2 };` with 20 levels puts the `2` at index 1, GCC at 5).
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
 Rust gzip/DEFLATE, whole-archive Ed25519 verification, per-file SHA-256 checksums,
