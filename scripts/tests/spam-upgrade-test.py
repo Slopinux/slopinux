@@ -12,12 +12,12 @@ import shutil
 import subprocess
 
 
-def archive(s, name, version="1.0.0", dependency="", optional="", path=None, conflicts=""):
+def archive(s, name, version="1.0.0", dependency="", optional="", path=None, conflicts="", provides=""):
     """A signed archive with optional dependencies (core fixture seed)."""
     s.counter += 1
     path = path or f"bin/{name}"
     result = subprocess.run([s.c["fixture"], "build", name, version, path, "", dependency,
-                             "x86_64", "755", optional, "", conflicts, "Upgrade test"],
+                             "x86_64", "755", optional, provides, conflicts, "Upgrade test"],
                             input=s.payload, capture_output=True, timeout=30)
     assert result.returncode == 0, result.stderr
     dest = s.base / f"up-{name}-{version}-{s.counter}.slpkg"
@@ -331,7 +331,7 @@ def recommendations(s):
                                         "installed": False}], done
     assert s.names(state) == {("app", "1.0.0")}
     out, _ = human(s, state, "install", "app")
-    assert "recommended by app@1.0.0: extra@>=1.0.0 (not installed; spam install app --with-optional installs it)" in out, out
+    assert "recommended by app@1.0.0: extra@>=1.0.0 (not installed)\n" in out, out
     s.value(state, "install", "extra")
     again = s.value(state, "install", "app")
     assert not again["changed"] and again["recommendations"][0]["installed"] is True, again
@@ -359,6 +359,127 @@ def recommendations(s):
     done = s.value(other, "upgrade")
     assert done["recommendations"] == [] and s.value(other, "info", "app")["version"] == "1.2.0", done
     assert s.value(other, "check")["ok"]
+
+
+def hint(s):
+    """Review of D-134, P3-6: the recommendation line promises nothing that may
+    not happen. `spam install NAME --with-optional` would fail for a package from
+    a local archive without a repository, make a recommending dependency
+    explicit, or install a newer version: the line is the same neutral statement
+    in all three cases."""
+    app = archive(s, "happ", "1.0.0", path="bin/happ", optional="hext@*")
+    ext = archive(s, "hext", "1.0.0", path="bin/hext")
+    local = s.state("up-hint-local")
+    out, _ = human(s, local, "install", app, "--key", s.c["key"])
+    assert "recommended by happ@1.0.0: hext@* (not installed)\n" in out and "installs it" not in out, out
+    lib = archive(s, "hlib", "1.0.0", path="bin/hlib", optional="hext@*")
+    top = archive(s, "htop", "1.0.0", path="bin/htop", dependency="hlib@*")
+    newer = archive(s, "happ", "2.0.0", path="bin/happ", optional="hext@*")
+    directory, digest = repository(s, "uphint", [lib, top, ext, app, newer])
+    state = s.state("up-hint")
+    add(s, state, "uphint", directory, digest)
+    out, _ = human(s, state, "install", "htop")
+    assert "recommended by hlib@1.0.0: hext@* (not installed)\n" in out and "installs it" not in out, out
+    out, _ = human(s, state, "install", "happ@1.0.0")
+    assert "recommended by happ@1.0.0: hext@* (not installed)\n" in out and "installs it" not in out, out
+    assert s.value(state, "info", "hlib")["reason"] == "dependency"
+
+
+def limits(s):
+    """Review of D-134, P2-2 and P2-1. The candidate bound of an upgrade counts
+    what install NAME counts for each name (the installed versions and the
+    name's entries), and the chosen version's entries towards the plan's total:
+    two names with 257 listed versions each are upgraded together. A full
+    upgrade whose planning would hold more than 256 package versions (the
+    installed ones and the new ones together) is refused with the limit, the
+    numbers and `spam upgrade NAME`; `upgrade NAME` works and nothing changes."""
+    names = ["la", "lb"]
+    first = [archive(s, n, "1.0.0", path=f"bin/{n}") for n in names]
+    directory, digest = repository(s, "upbound", first)
+    state = s.state("up-bound")
+    add(s, state, "upbound", directory, digest)
+    for n in names:
+        s.value(state, "install", n)
+    many = [archive(s, n, f"1.{k}.0", path=f"bin/{n}") for n in names for k in range(1, 257)]
+    release(s, directory, "upbound", first + many, 2)
+    s.value(state, "update")
+    found = rows(s, state)
+    assert all(found[n]["status"] == "outdated" and found[n]["available"] == "1.256.0" for n in names), found
+    dry = s.value(state, "upgrade", "--dry-run")
+    assert [(u["name"], u["to"]) for u in dry["upgrades"]] == [("la", "1.256.0"), ("lb", "1.256.0")], dry
+    done = s.value(state, "upgrade")
+    assert s.names(state) == {("la", "1.256.0"), ("lb", "1.256.0")}, done
+
+    count = 129
+    small = [f"pl{k:03d}" for k in range(count)]
+    v1 = [archive(s, n, "1.0.0", path=f"bin/{n}") for n in small]
+    meta = archive(s, "plall", "1.0.0", path="bin/plall", dependency=";".join(f"{n}@*" for n in small))
+    directory, digest = repository(s, "uplimit", v1 + [meta])
+    state = s.state("up-limit")
+    add(s, state, "uplimit", directory, digest)
+    s.value(state, "install", "plall")
+    v2 = [archive(s, n, "1.1.0", path=f"bin/{n}") for n in small]
+    release(s, directory, "uplimit", v1 + v2 + [meta], 2)
+    s.value(state, "update")
+    out, _ = human(s, state, "outdated")
+    assert "129 package(s) can be upgraded" in out and "more than 256" in out and "spam upgrade NAME" in out, out
+    before = s.snapshot(state / "profiles")
+    for args in (["upgrade", "--dry-run"], ["upgrade"]):
+        error = s.error(state, *args)
+        assert error["code"] == "invalid", (args, error)
+        message = error["message"]
+        assert "256" in message and "130 installed" in message and "129" in message, message
+        assert "spam upgrade NAME" in message and "nothing was changed" in message, message
+    assert s.snapshot(state / "profiles") == before
+    one = s.value(state, "upgrade", "pl000")
+    assert [u["name"] for u in one["upgrades"]] == ["pl000"] and ("pl000", "1.1.0") in s.names(state), one
+    assert s.value(state, "check")["ok"]
+
+
+def needed_by_name(s):
+    """Review of D-134, P2-3: a replaced version stays when a remaining package
+    requires that name at a version only it satisfies, under install's
+    claimed-name rule (only a package of that name counts), even though another
+    package provides the name."""
+    foo1 = archive(s, "foo", "1.0.0", path="bin/foo")
+    user = archive(s, "xuser", "1.0.0", path="bin/xuser", dependency="foo@<2.0.0")
+    prov = archive(s, "fooprov", "1.0.0", path="bin/fooprov", provides="foo@1.5.0")
+    directory, digest = repository(s, "upneeded", [foo1, user, prov])
+    state = s.state("up-needed")
+    add(s, state, "upneeded", directory, digest)
+    s.value(state, "install", "xuser")
+    s.value(state, "install", "fooprov")
+    foo2 = archive(s, "foo", "2.0.0", path="bin/foo")
+    release(s, directory, "upneeded", [foo1, user, prov, foo2], 2)
+    s.value(state, "update")
+    done = s.value(state, "upgrade")
+    assert [(u["name"], u["to"]) for u in done["upgrades"]] == [("foo", "2.0.0")], done
+    assert [(k["name"], k["version"], k["reason"]) for k in done["kept"]] == [("foo", "1.0.0", "needed")], done
+    assert "xuser@1.0.0 requires foo@<2.0.0" in done["kept"][0]["message"], done
+    assert {("foo", "1.0.0"), ("foo", "2.0.0"), ("xuser", "1.0.0"), ("fooprov", "1.0.0")} == s.names(state)
+    assert s.value(state, "current", "foo")["version"] == "2.0.0"
+    assert s.value(state, "check")["ok"]
+
+
+def stuck_prerelease(s):
+    """Review of D-134, P3-1: with a pre-release installed and an older release
+    listed, no version is taken (choice (c)), and `outdated` never shows an
+    `available` version older than the installed one."""
+    rel_ = archive(s, "pre", "1.0.0", path="bin/pre")
+    rc1 = archive(s, "pre", "2.0.0-rc.1", path="bin/pre")
+    rc2 = archive(s, "pre", "2.0.0-rc.2", path="bin/pre")
+    directory, digest = repository(s, "upstuck", [rel_, rc1])
+    state = s.state("up-stuck")
+    add(s, state, "upstuck", directory, digest)
+    s.value(state, "install", "pre@2.0.0-rc.1")
+    release(s, directory, "upstuck", [rel_, rc1, rc2], 2)
+    s.value(state, "update")
+    row = rows(s, state)["pre"]
+    assert row["status"] == "current" and row["available"] == "2.0.0-rc.2", row
+    assert "pre-release" in (row["message"] or ""), row
+    before = s.snapshot(state / "profiles")
+    assert not s.value(state, "upgrade")["changed"]
+    assert s.snapshot(state / "profiles") == before
 
 
 def matrix(s, directory, digest):
@@ -417,4 +538,9 @@ def test(s):
     sources(s)
     hostile(s)
     recommendations(s)
+    # The independent review of D-134 (fix round).
+    hint(s)
+    limits(s)
+    needed_by_name(s)
+    stuck_prerelease(s)
     s.c["matrix"].append(matrix(s, directory, digest))
