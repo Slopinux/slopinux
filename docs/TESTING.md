@@ -3187,7 +3187,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   `.spam-build-` temporary file, `doctor` (also `--fix --yes`) reports and changes
   nothing, `clean` leaves them, `cache clean` empties `STATE/cache/` only, and
   `clean` and `cache clean` during a held build leave its objects and the build
-  finishes.
+  finishes. `install_answer()`: `build --install` of a recipe with an optional
+  dependency gives `install.recommendations` (not installed, then installed),
+  `install.tls_warnings == []` and the text recommendation line. Review of the
+  joint PR: `dependency_refusals()` checks both damaged-store-object messages in
+  full; `spam-unpublish-test.py` checks `upgrade NAME`'s whole refusal for a
+  package its repository removed; `spam-unit` checks that completion offers
+  `build --profile` only after `--install`.
 
 ## Continuous integration
 

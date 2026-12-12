@@ -3650,8 +3650,19 @@ NAME` refuses it `not-found`, `export` lists it, `import` refuses the list
 `not-found` (it takes names from the repositories only), a lockfile refuses `build
 --install` of a version outside it (`locked`), and `history`/`rollback` treat its
 install as any other state. The nested `install` member of `build --install --json`
-now also carries `recommendations` (D-134), as every install does. Host case
-`management()` in `spam-build-test.py`.
+now also carries `recommendations` (D-134) and `tls_warnings` (184.b), as every
+install does, and the text answer the recommendation lines; a built package is
+installed as a local file, which fetches nothing, so its `tls_warnings` is always
+empty. Host cases `management()` and `install_answer()` in `spam-build-test.py`.
+
+**Review of the joint PR (2026-12-12).** The message for a damaged store object of a
+build dependency read "… is damaged: missing or unmanaged files in store/bin is
+modified, missing or unmanaged": it appended its own words to the store audit's
+text. It now gives the audit's text as it is: "the store object S of build
+dependency NAME@VERSION is damaged; the store audit reports: DETAIL.", followed by
+the same remedy (the wording is the agent's choice, awaiting the owners); when it is
+raised, its exit status and its class are unchanged. Host case
+`dependency_refusals()`, both damaged-object messages in full.
 
 ## D-119 — HTTPS in SPAM's HTTP client and download library (Stage 8 #13 part 5)
 
@@ -5274,8 +5285,11 @@ now also carries `recommendations` (D-134), as every install does. Host case
   status `not-offered` (no new status value) and names the repository and the
   removal records in `repository` and `message`; its human output shows the row
   (`app 1.0.0 not offered: repository main removed every version of it: 1.0.0
-  (REASON); …`). `upgrade NAME` refuses `not-found` with the message `install NAME`
-  gives; a full `upgrade` leaves the name alone; a later repository's package of
+  (REASON); …`). `upgrade NAME` refuses `not-found` with `app is installed, but
+  repository main removed every version of it: 1.0.0 (REASON), …; a later
+  repository's package of that name is not used` (review of the joint PR: it first
+  gave `install NAME`'s "not installed or not owned: app (…)", untrue for an
+  installed package); a full `upgrade` leaves the name alone; a later repository's package of
   that name is never taken. Before, the row said only that no repository offers
   the name, and `upgrade NAME` that no configured repository lists it. Host case:
   `spam-unpublish-test.py` `basics()`.
@@ -5992,7 +6006,9 @@ now also carries `recommendations` (D-134), as every install does. Host case
   `--output`, `--option`, `--no-cache`, `--time-limit`, `--install`, `--profile`)
   and `package` (`--sign-key`, `--output`, `--json`, `--verbose`: no scope, root or
   profile, which it refuses); the first four take a value; DIR is completed by the
-  shell as a file name. `--dry-run` is not offered (neither command takes it).
+  shell as a file name. `--dry-run` is not offered (neither command takes it), and
+  `--profile` only after `--install` (the parser refuses `build --profile` without
+  it; review of the joint PR).
 - **Evidence:** STATUS.md and TESTING.md (Stage 8 #12 part 6).
 
 ## D-138 — `spam cache clean` (Stage 8 #12 part 7)

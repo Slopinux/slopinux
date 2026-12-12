@@ -3360,7 +3360,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   --forget` (D-114 round 4).
 - SPAM profiles (D-093): retired profile directories (`profiles/.removed-NAME-HEX/`)
   and staging directories left by an interrupted `profile create`
-  (`profiles/.create-HEX/`) are never cleaned up until work item #12; they keep
+  (`profiles/.create-HEX/`) are never cleaned up: item 12 adds no cleanup for them
+  (`doctor` notes a `.create-` directory and deletes nothing, D-136); they keep
   their data on disk. `profile list` (and anything else that lists a state
   directory) fails above 32,768 directory entries (`fs::Fd::children` limit).
 - sloplibc's allocator (`sloplibc/src/stdlib.c`, first fit over the list of all
@@ -3390,7 +3391,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   Generic (non-SemVer) versions have only exact aliases. Database formats 1/2
   from development builds are refused, not converted (D-090). The owner accepted initially refusing owner-unreadable files
   and owner-unreadable/unsearchable directories. State/database are bounded and
-  inactive data is retained until #12 cleanup policy. Mutations refuse dirty or
+  inactive data is retained, except old generations, which `spam clean` removes
+  (D-131); no command removes store objects. Mutations refuse dirty or
   unmanaged data rather than merging it. UTF-8 paths, safe ownership/modes and
   no-follow directory walks are required for state and trusted key paths.
   A failure after the pointer rename reports commit uncertainty; reopen/check the
@@ -3400,7 +3402,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   256 MiB unpacked, 1 MiB index and 4,096 entries. Low-level extraction is
   into a fresh private staging directory only. A disk/permission error can leave
   that unpublished directory. #5 now provides atomic activation and retry recovery;
-  inactive objects/generations are retained until cleanup is designed in #12.
+  inactive store objects are retained (no command removes them; the store cleanup
+  of D-139 C5 is not built), and old generations until `spam clean` (D-131).
 - SPAM follow-up #81 is still open, non-blocking: `-N` is a SemVer pre-release, not a
   package revision (adding a separate revision field needs an owner decision). The
   other follow-ups #79 (wipe Ed25519's local signature), #80 (name the cause of a

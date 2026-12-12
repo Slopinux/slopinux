@@ -275,7 +275,9 @@ are recursive requirements. Optional arrays become requirements only for records
 selected with `--with-optional`; this option enables optional dependencies for the
 explicit archive and newly selected local candidates. Existing optional selection
 is preserved on replacement/reinstall. Build requirements are parsed/validated but
-never installed as runtime dependencies; their build-environment integration is #11.
+never installed as runtime dependencies; `spam build` resolves them from the configured
+repositories and shows them read-only at `/deps/NAME` (D-139, "Build dependencies from
+repositories").
 Optional arrays do not change automatically just because a matching package exists.
 
 Optional `[package] provides = ['capability@VERSION']` lists capabilities with
@@ -1045,7 +1047,8 @@ is accepted and used. Placing it there needs write access to the user's own priv
 state directory, which the build script does not have. An entry that fails a check
 is an error that names it and says why (remove it, or use `--no-cache`); nothing is
 removed. `--no-cache` neither reads nor writes the cache, so it also leaves a bad
-entry in place. Nothing removes cache entries yet (cleanup is #12).
+entry in place. Nothing removes build-cache entries: `spam cache clean` (D-138) leaves
+`STATE/build-cache/` while its question 6 (the lock) is open.
 
 **`spam package DIR --sign-key FILE [--output DIR] [--json]`** signs a prepared tree
 without running anything: `DIR/package.toml` (package metadata, exactly one
@@ -1134,9 +1137,11 @@ signing keys are caller-chosen files never read by the library, expired metadata
 an obviously wrong clock always fails (300-second tolerance), no maximum validity
 period, and the first configured repository that lists a package name for the
 architecture wins entirely. Targets entries carry an explicit kind; `recipe` is
-reserved for #11 and, like any kind this version does not read, is skipped.
+reserved for recipes in repositories (`install --build NAME`, not built: the owners'
+question in D-139) and, like any kind this version does not read, is skipped.
 
-**Layout.** Below a repository root (a local directory, or an `http://` base URL since D-118):
+**Layout.** Below a repository root (a local directory, or an `http://` base URL since D-118,
+or an `https://` one since D-120):
 
 | File | Role | Specification §11 name |
 |---|---|---|
@@ -1210,7 +1215,8 @@ errors. Every document has:
   package entry. The reader and the writer (`Document::document`, used by
   `repo_sign::sign`) apply the same rule, and the check is O(n log n) in the
   architectures listed. The architecture `any` fits every architecture. Kind `recipe` is
-  reserved for signed build recipes (#11). An entry of any other kind than
+  reserved for signed build recipes in repositories (`install --build NAME`, not built:
+  the owners' question in D-139). An entry of any other kind than
   `package` (recipe or unknown; the kind must be a string under the package-name
   rule) is skipped: it is kept only as `Targets::unread` (its kind, and its `name`
   if that is a valid package name) so that requesting that name is a defined error
@@ -1382,8 +1388,9 @@ library never generates, stores or looks for private keys (decision 5).
 **Integration:** the consumer commands, per-scope configuration and state files
 and the persisting of `Update::state` after every update are in the next section
 (D-114); the publisher commands and key files in "Publishing a repository"
-(D-116); HTTP repositories in "HTTP repositories" (D-118). Still missing: HTTPS
-(#13) and recipes (#11).
+(D-116); HTTP repositories in "HTTP repositories" (D-118); HTTPS repositories in
+"HTTPS repositories" (D-120). Not built: recipes in repositories (`install --build
+NAME`, the owners' question in D-139).
 
 Tests: `spam-unit` has named cases for every role's valid and malformed input,
 thresholds, each acceptance criterion 9 result above, hash bootstrap, persisted
@@ -1664,8 +1671,9 @@ command accepts. JSON: `changed`, `dry_run`, `would_change`, `plan` (entries
 "size":N}`), `files`, `bytes`, `path`, `scope`. Only root cleans the system scope;
 an ordinary user is refused (`permission`) even a dry run of it, as other dry runs
 of system-scope changes on this version.
-**Unfinished:** build caches; this base has none, and the build branch (#11 part 3)
-is not merged, so `cache clean` does not remove them yet.
+**Unfinished:** build caches. `cache clean` leaves `STATE/build-cache/` and the build
+area `STATE/build/` alone while question 6 (the lock) is open; build dependencies'
+archives in `STATE/cache/` are removed like any cached archive (D-138).
 
 ```text
 $ spam cache clean --root STATE
@@ -1677,8 +1685,8 @@ cache clean complete: removed 2 file(s) (7551 bytes) from STATE/cache
 
 (a test state with `hello` 1.0.0 and `libgreet` installed; digests shortened.)
 
-**Still missing:** the build-cache part of `spam cache clean` (D-138), build recipes
-and `install --build` (#11).
+**Not built:** removing build caches with `spam cache clean` (D-138, question 6) and
+`install --build NAME` (the owners' question in D-139).
 
 Tests: `spam-unit` (`repo-config-cases`: list format, codes, URLs, discovery, list,
 state and cache files), `spam-fuzz` (lists, codes, repository command lines),
@@ -1732,7 +1740,7 @@ spam repo rotate-key /srv/repo --root-sha256 HEX --role targets \
 Hand out the `spam repo add … --root-sha256 HEX` line through a trusted channel; the
 same HEX (the SHA-256 of `metadata/root/1.json`) stays valid after rotations, and
 every later command prints the newest root's fingerprint too. Packages are signed
-`.slpkg` archives (`spam build` does not exist yet, #11); `--publisher-key` is the
+`.slpkg` archives (made with `spam build` or `spam package`, D-133); `--publisher-key` is the
 public key their signature must verify with.
 
 **Commands.**
@@ -1864,7 +1872,8 @@ release is pending `pending/`. Directories 0755, files 0644.
 command, 32 keys per role, 8 publisher keys; the metadata bounds of D-091 (a targets
 file over 8 MiB or 16,384 entries is refused). Not supported:
 changing thresholds or the number of keys, one key in several roles, HTTP upload
-(#10), building packages (#11). A `repository.json` replaced by an older, validly
+(#10); packages are built by `spam build` and `spam package` (D-133), not by the
+publisher commands. A `repository.json` replaced by an older, validly
 signed one with no newer files left behind is not noticed by the publisher (clients
 refuse it as a rollback; SPAM keeps no publisher state).
 
@@ -2712,7 +2721,8 @@ output: the ages, one line per name that is not `current`/`not-offered`
 (`hello 1.0.0 -> 1.1.0 (repository main)`, `… held (…)`, `… unknown: …`), a line for
 a `not-offered` name whose repository removed every version of it (`app 1.0.0 not
 offered: repository main removed every version of it: …`; `upgrade app` then
-refuses `not-found` as `install app` does; D-134, with D-130) and a count.
+refuses `not-found`: `app is installed, but repository main removed every version of
+it: …`; D-134, with D-130) and a count.
 
 **`spam upgrade [NAME]`** (a mutation: `--dry-run`, `--json`, scopes and profiles as
 every mutation; `NAME@VERSION` and install's options are usage errors). Without NAME
@@ -2765,14 +2775,11 @@ says so; `spam upgrade NAME` upgrades one name at a time. Planning time grows
 faster than linearly with the number of upgraded names (D-134, known limit).
 `outdated` answers `busy` while an upgrade or install holds the scope lock.
 
-**Network.** `upgrade` downloads archives from HTTP repositories (as `install NAME`),
+**Network.** `upgrade` downloads archives from HTTP and HTTPS repositories (as `install NAME`),
 also with `--dry-run` (as `install --dry-run`); `outdated` and recommendations
 contact nothing.
 
-**Still missing in #12:** history/rollback/clean, configuration files, `doctor`,
-environments, completion, metapackages (other branches). Lockfiles and
-export/import are #12 part 3 (D-135, next section); under a lockfile `upgrade`
-takes only locked versions.
+Under a lockfile (D-135, next section) `upgrade` takes only locked versions.
 
 Tests: `spam-unit` (`upgrade-cases.rs`), `spam-fuzz` (command lines), `spam-core`
 (`scripts/tests/spam-upgrade-test.py`, run by `spam-repo-test.py`).
