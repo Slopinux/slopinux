@@ -29,6 +29,8 @@ Updates: outdated (installed packages against the repositories' metadata of the 
 Locking: lock (record the profile's exact versions and archive digests in
           STATE/profiles/NAME/lock.json; while it exists, install, upgrade and import
           use only those), unlock (remove it).
+Export: export FILE (the explicitly installed NAME@VERSION list, a new file),
+          import FILE (install that list from the repositories into an empty profile).
 Profiles: profile list, profile create NAME, profile remove NAME [--yes].
 Repositories (per scope, in the order added; the first that has a name wins):
           repo add NAME DIRECTORY|http://URL --root-sha256 HEX [--mirror http://URL ...],
@@ -204,6 +206,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         | "mark-dependency" | "protect" | "unprotect" | "deps" | "rdeps" | "graph"
         | "versions" | "current" | "use" | "pin" | "unpin" => Some(true),
         "check" | "autoremove" | "outdated" | "lock" | "unlock" => Some(false),
+        "export" | "import" => Some(true),
         "list" | "update" | "upgrade" => None,
         "search" => Some(true),
         "repo" => match o.sub.as_deref() {
@@ -367,6 +370,7 @@ fn is_mutation(command: &str) -> bool {
             | "upgrade"
             | "lock"
             | "unlock"
+            | "import"
     )
 }
 fn text(s: &str) -> Json {
@@ -667,6 +671,55 @@ fn apply(o: &Options, target: &Target, mut planned: Prepared, hook: Hook, extra:
     let (value, human) = with_recommendations(value, human, &recommended);
     output(o, value, &human)
 }
+/// `spam import FILE` (D-135): the export file's `NAME@VERSION` list from the
+/// repositories, all or nothing, into a profile without packages.
+fn import(o: &Options, target: &Target, hook: Hook) -> Result<()> {
+    let path = o.argument.as_deref().unwrap_or("");
+    let wanted = crate::export::read(path)?;
+    let names = Json::Array(
+        wanted
+            .iter()
+            .map(|l| text(&crate::versions::identity(&l.name, &l.version)))
+            .collect(),
+    );
+    if wanted.is_empty() {
+        let db = Store::open(target, Access::Read)?.map(|s| s.db).unwrap_or_else(Database::empty);
+        let (value, human) = transaction_answer(o, &db, target, false, Json::Array(Vec::new()));
+        let value = with_field(value, "imported", names);
+        return output(o, value, &format!("{} lists no package; nothing to import\n{}", path, human));
+    }
+    let downloads = crate::repo_install::Downloads {
+        progress: if o.json { None } else { crate::progress::stderr_terminal() },
+        hook,
+    };
+    let planned = crate::import::plan(target, &wanted, o.dry, downloads)?;
+    let line = format!("import of {} package(s) listed in {}", wanted.len(), path);
+    apply(o, target, planned, hook, Some(("imported", names, line)))
+}
+/// `spam export FILE` (D-135): the profile's explicitly installed records, as a
+/// new file. Reads the profile like every query; changes no state.
+fn export(o: &Options, target: &Target) -> Result<()> {
+    let path = o.argument.as_deref().unwrap_or("");
+    let db = Store::open(target, Access::Read)?.map(|s| s.db).unwrap_or_else(Database::empty);
+    let lines = crate::export::lines(&db);
+    crate::export::write(path, &crate::export::encode(&lines))?;
+    let names: Vec<String> = lines.iter().map(|l| crate::versions::identity(&l.name, &l.version)).collect();
+    let value = database::object(&[
+        ("ok", Json::Bool(true)),
+        ("path", text(path)),
+        ("packages", Json::Array(names.iter().map(|n| text(n)).collect())),
+        ("profile", text(&target.profile)),
+        ("scope", text(target.kind.text())),
+    ]);
+    let human = format!(
+        "exported {} explicitly installed package version(s) of profile {} to {}{}",
+        names.len(),
+        target.profile,
+        path,
+        if names.is_empty() { String::new() } else { format!(": {}", names.join(", ")) }
+    );
+    output(o, value, &human)
+}
 /// `spam lock` and `spam unlock` (D-135).
 fn lock(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     let locking = o.command == "lock";
@@ -885,6 +938,12 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
                 },
             )?;
         return apply(o, &target, planned, hook, None);
+    }
+    if o.command == "import" {
+        return import(o, &target, hook);
+    }
+    if o.command == "export" {
+        return export(o, &target);
     }
     if matches!(o.command.as_str(), "lock" | "unlock") {
         return lock(o, &target, hook);
