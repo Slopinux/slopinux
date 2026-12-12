@@ -1,0 +1,62 @@
+section .text PROGBITS AX align=1 entsize=0 size=131
+  0000: b8 00 00 00 00 48 c7 c0 00 00 00 00 68 00 00 00
+  0010: 00 8b 0c c5 00 00 00 00 48 8b 05 00 00 00 00 48
+  0020: 8d 3d 00 00 00 00 48 8d 3d 00 00 00 00 48 8d 3d
+  0030: 00 00 00 00 be 00 00 00 00 48 8d 35 00 00 00 00
+  0040: c7 05 00 00 00 00 05 00 00 00 48 8d 05 30 00 00
+  0050: 00 e8 00 00 00 00 e8 00 00 00 00 e8 21 00 00 00
+  0060: e8 00 00 00 00 e9 00 00 00 00 0f 84 00 00 00 00
+  0070: e9 00 00 00 00 75 0a 90 b8 01 00 00 00 48 83 c0
+  0080: 01 c3 c3
+section .data PROGBITS AW align=1 entsize=0 size=0
+section .bss NOBITS AW align=1 entsize=0 size=0
+section .rodata.str1.1 PROGBITS AMS align=1 entsize=1 size=5
+  0000: 78 00 79 7a 00
+section .rodata PROGBITS A align=1 entsize=0 size=47
+  0000: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0010: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0020: 00 00 00 00 00 00 00 01 00 00 00 2f 00 00 00
+section .text.unlikely PROGBITS AX align=1 entsize=0 size=12
+  0000: e8 00 00 00 00 e9 00 00 00 00 0f 0b
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+symbol 1: [section .text] LOCAL SECTION .text value=0x0 size=0
+symbol 2: [section .rodata.str1.1] LOCAL SECTION .rodata.str1.1 value=0x0 size=0
+symbol 3: [section .rodata] LOCAL SECTION .rodata value=0x0 size=0
+symbol 4: later LOCAL NOTYPE .rodata value=0x2f size=0
+symbol 5: here LOCAL NOTYPE .text value=0x81 size=0
+symbol 6: [section .text.unlikely] LOCAL SECTION .text.unlikely value=0x0 size=0
+symbol 7: .LC0 LOCAL NOTYPE .rodata.str1.1 value=0x0 size=0
+symbol 8: .LC1 LOCAL NOTYPE .rodata.str1.1 value=0x2 size=0
+symbol 9: ext GLOBAL NOTYPE UNDEF value=0x0 size=0
+symbol 10: gfn GLOBAL NOTYPE .text value=0x81 size=0
+symbol 11: wfn WEAK NOTYPE .text value=0x82 size=0
+first global: 9
+.rela.rodata 0x0 R_X86_64_64 ext+8
+.rela.rodata 0x8 R_X86_64_32 ext+0
+.rela.rodata 0xc R_X86_64_16 ext+0
+.rela.rodata 0xe R_X86_64_8 ext+0
+.rela.rodata 0xf R_X86_64_64 [section .rodata.str1.1]+2
+.rela.rodata 0x17 R_X86_64_64 .LC1+1
+.rela.rodata 0x1f R_X86_64_64 [section .rodata]+4
+.rela.text 0x1 R_X86_64_32 ext+0
+.rela.text 0x8 R_X86_64_32S ext+0
+.rela.text 0xd R_X86_64_32S ext+0
+.rela.text 0x14 R_X86_64_32S ext+0
+.rela.text 0x1b R_X86_64_PC32 ext+12
+.rela.text 0x22 R_X86_64_PC32 .LC0-4
+.rela.text 0x29 R_X86_64_PC32 .LC1-4
+.rela.text 0x30 R_X86_64_PC32 .LC1-3
+.rela.text 0x35 R_X86_64_32 [section .rodata.str1.1]+2
+.rela.text 0x3c R_X86_64_PC32 [section .rodata]-4
+.rela.text 0x42 R_X86_64_PC32 [section .rodata]-8
+.rela.text 0x52 R_X86_64_PLT32 ext-4
+.rela.text 0x57 R_X86_64_PLT32 gfn-4
+.rela.text 0x61 R_X86_64_PC32 [section .text.unlikely]-4
+.rela.text 0x66 R_X86_64_PLT32 ext-4
+.rela.text 0x6c R_X86_64_PLT32 wfn-4
+.rela.text 0x71 R_X86_64_PC32 [section .text.unlikely]-4
+.rela.text.unlikely 0x1 R_X86_64_PC32 [section .text]+125
+.rela.text.unlikely 0x6 R_X86_64_PC32 [section .text]+125

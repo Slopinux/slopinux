@@ -1,0 +1,294 @@
+# slopas instruction encodings (make slopas-test; docs/slopcc/README.md §10).
+#
+# Each line: the instruction | the bytes slopas must write, in hex. The bytes were
+# worked out by hand from the Intel SDM Vol. 2 (opcode tables, 2.1 instruction format,
+# Table 2-2 32-bit addressing forms with ModR/M, Table 2-3 with SIB, 2.2.1 REX) and the
+# AMD APM Vol. 3; every line was also checked against GNU as 2.47 (the test checks it
+# again with the GNU as of the machine when SLOPAS_TEST_GAS=1). Notes say which rule a
+# line tests.
+
+# ALU: accumulator short forms, 80/81/83, sign-extended imm8 selection
+addb $1, %al                 | 04 01
+addb $1, %bl                 | 80 c3 01
+addb %al, (%rax)             | 00 00
+addb (%rax), %cl             | 02 08
+addw $1, %ax                 | 66 83 c0 01          # imm8s before the accumulator form
+addw $1000, %ax              | 66 05 e8 03
+addl $1000, %ecx             | 81 c1 e8 03 00 00
+addl $127, %ecx              | 83 c1 7f
+addl $128, %ecx              | 81 c1 80 00 00 00    # 128 does not fit imm8s
+addl $-128, %ecx             | 83 c1 80
+addl $0xffffffff, %eax       | 83 c0 ff             # truncated to 32 bits: -1
+addq $-1, %rax               | 48 83 c0 ff
+addq $0x7fffffff, %rax       | 48 05 ff ff ff 7f
+orw $0x100, (%rbx)           | 66 81 0b 00 01
+adcl $5, 8(%rsp)             | 83 54 24 08 05
+sbbq %r8, %r9                | 4d 19 c1
+andb $15, %ah                | 80 e4 0f
+subq %rcx, %rax              | 48 29 c8
+cmpq (%rdi), %rax            | 48 3b 07
+cmpb $-1, (%rsi)             | 80 3e ff
+xorl %eax, %eax              | 31 c0
+xorl %r8d, %r8d              | 45 31 c0
+testb $1, %al                | a8 01
+testl $1, %eax               | a9 01 00 00 00
+testl %eax, %eax             | 85 c0
+testb $1, (%rdi)             | f6 07 01
+testq $8, %rdx               | 48 f7 c2 08 00 00 00
+testw %ax, (%rbx)            | 66 85 03
+
+# MOV: B8+r, C7 /0, movabs, REX for byte registers, ModRM/SIB special cases
+movl $1, %eax                | b8 01 00 00 00
+movl $1, %r9d                | 41 b9 01 00 00 00
+movq $1, %rax                | 48 c7 c0 01 00 00 00
+movq $-1, %rax               | 48 c7 c0 ff ff ff ff
+movq $0x80000000, %rax       | 48 b8 00 00 00 80 00 00 00 00
+movabsq $0x123456789, %rax   | 48 b8 89 67 45 23 01 00 00 00
+movb $1, %al                 | b0 01
+movb $1, %sil                | 40 b6 01             # empty REX selects %sil
+movw $1, %ax                 | 66 b8 01 00
+movl $5, (%rax)              | c7 00 05 00 00 00
+movq $5, 8(%rax)             | 48 c7 40 08 05 00 00 00
+movb $7, (%rcx)              | c6 01 07
+movl %eax, (%rbx)            | 89 03
+movq 8(%rbp), %rax           | 48 8b 45 08
+movq (%rbp), %rax            | 48 8b 45 00          # rbp base needs disp8 0
+movq (%r13), %rax            | 49 8b 45 00          # so does r13
+movq (%rsp), %rax            | 48 8b 04 24          # rsp base needs a SIB
+movq (%r12), %rax            | 49 8b 04 24          # so does r12
+movq 0x100(%rax), %rcx       | 48 8b 88 00 01 00 00
+movq -128(%rax), %rcx        | 48 8b 48 80          # disp8 lower bound
+movq 127(%rax), %rcx         | 48 8b 48 7f          # disp8 upper bound
+movq -129(%rax), %rcx        | 48 8b 88 7f ff ff ff
+movl (%rax,%rbx,4), %ecx     | 8b 0c 98
+movl 8(%rax,%r9,8), %ecx     | 42 8b 4c c8 08       # REX.X
+movl 16(,%rax,8), %ecx       | 8b 0c c5 10 00 00 00 # no base: SIB base 101, disp32
+movl 0x1000, %eax            | 8b 04 25 00 10 00 00 # absolute: SIB 0x25
+movl (%rbp,%rax), %ecx       | 8b 4c 05 00
+movl (%r13,%rax,2), %ecx     | 41 8b 4c 45 00
+movl (%rsp,%rbx), %ecx       | 8b 0c 1c
+movq %rax, %r8               | 49 89 c0
+movl %r8d, %r15d             | 45 89 c7
+movb %ah, %al                | 88 e0
+movb %r8b, %al               | 44 88 c0
+movb %dil, %al               | 40 88 f8
+movw %r10w, (%r11)           | 66 45 89 13
+movq 16(%rip), %rax          | 48 8b 05 10 00 00 00 # RIP: mod 00 r/m 101
+leaq (%rip), %rax            | 48 8d 05 00 00 00 00
+leaq 8(%rsp), %rdi           | 48 8d 7c 24 08
+leal (%rax,%rax,2), %eax     | 8d 04 40
+leaq -8(%rbp,%rcx,8), %rdx   | 48 8d 54 cd f8
+
+# XCHG, PUSH, POP
+xchgq %rax, %rcx             | 48 91
+xchgl %ecx, %eax             | 91
+xchgl %ecx, %edx             | 87 ca
+xchgq %rax, (%rdi)           | 48 87 07
+pushq %rbp                   | 55
+pushq %r12                   | 41 54
+popq %r15                    | 41 5f
+push %rbx                    | 53
+pop %rax                     | 58
+pushq $1                     | 6a 01
+pushq $1000                  | 68 e8 03 00 00
+pushq (%rax)                 | ff 30
+popq 8(%rsp)                 | 8f 44 24 08
+
+# CALL, JMP indirect, RET, LEAVE
+call *%rax                   | ff d0
+call *(%rax)                 | ff 10
+jmp *%r11                    | 41 ff e3
+jmp *8(%rax,%rcx,8)          | ff 64 c8 08
+ret                          | c3
+leave                        | c9
+
+# SETcc, CMOVcc (condition codes and their aliases)
+sete %al                     | 0f 94 c0
+setnz %r8b                   | 41 0f 95 c0
+setg (%rax)                  | 0f 9f 00
+setb %cl                     | 0f 92 c1
+setae %dl                    | 0f 93 c2
+setnle %al                   | 0f 9f c0
+setpo %al                    | 0f 9b c0
+cmovel %ecx, %eax            | 0f 44 c1
+cmovneq (%rdi), %rax         | 48 0f 45 07
+cmovbw %cx, %ax              | 66 0f 42 c1
+cmovaq %r8, %r9              | 4d 0f 47 c8
+cmovsl %eax, %ecx            | 0f 48 c8
+
+# Shifts and rotates: D0/D1 for a count of 1, D2/D3 for %cl, C0/C1 with imm8
+shll %eax                    | d1 e0
+shll $1, %eax                | d1 e0
+shlq $3, %rax                | 48 c1 e0 03
+salq $3, %rax                | 48 c1 e0 03
+sarl %cl, %edx               | d3 fa
+shrb $2, %al                 | c0 e8 02
+shrb %al                     | d0 e8
+rolw $4, %ax                 | 66 c1 c0 04
+rorq %cl, (%rax)             | 48 d3 08
+shldq $4, %rax, %rdx         | 48 0f a4 c2 04
+shrdl %cl, %eax, %edx        | 0f ad c2
+
+# Unary group 3/4/5, IMUL forms
+notq %rax                    | 48 f7 d0
+negl %ecx                    | f7 d9
+negb %al                     | f6 d8
+mull %ecx                    | f7 e1
+imulq %rcx                   | 48 f7 e9
+divq %rcx                    | 48 f7 f1
+idivl (%rax)                 | f7 38
+incl %eax                    | ff c0
+decq %rax                    | 48 ff c8
+incb (%rax)                  | fe 00
+imull %ecx, %eax             | 0f af c1
+imulq (%rdi), %rax           | 48 0f af 07
+imulq $10, %rax, %rax        | 48 6b c0 0a
+imulq $1000, %rcx, %rax      | 48 69 c1 e8 03 00 00
+imull $3, %eax               | 6b c0 03             # two-operand form: reg is both
+imull $300, %r9d             | 45 69 c9 2c 01 00 00
+
+# Zero/sign extension, conversions
+movzbl %al, %eax             | 0f b6 c0
+movzbl %sil, %eax            | 40 0f b6 c6
+movzwl (%rax), %ecx          | 0f b7 08
+movzbw %al, %ax              | 66 0f b6 c0
+movsbq %al, %rax             | 48 0f be c0
+movswl %ax, %eax             | 0f bf c0
+movslq %eax, %rax            | 48 63 c0
+movslq (%rdi), %r8           | 4c 63 07
+cbtw                         | 66 98
+cwtl                         | 98
+cltq                         | 48 98
+cwtd                         | 66 99
+cltd                         | 99
+cqto                         | 48 99
+
+# Bit operations
+btl $3, %eax                 | 0f ba e0 03
+btq %rcx, %rax               | 48 0f a3 c8
+btsl $1, (%rax)              | 0f ba 28 01
+btrq %rcx, %rdx              | 48 0f b3 ca
+btcl $2, %eax                | 0f ba f8 02
+bsfq %rax, %rcx              | 48 0f bc c8
+bsrl %eax, %ecx              | 0f bd c8
+bswap %eax                   | 0f c8
+bswap %r9                    | 49 0f c9
+
+# String instructions with REP, and no-operand instructions
+rep movsb                    | f3 a4
+rep stosb                    | f3 aa
+rep movsl                    | f3 a5
+rep stosq                    | f3 48 ab
+rep movsq                    | f3 48 a5
+movsb                        | a4
+stosw                        | 66 ab
+nop                          | 90
+hlt                          | f4
+ud2                          | 0f 0b
+int3                         | cc
+syscall                      | 0f 05
+cld                          | fc
+
+# SSE/SSE2: mandatory prefixes before REX, load forms first
+movss (%rax), %xmm0          | f3 0f 10 00
+movss %xmm1, (%rax)          | f3 0f 11 08
+movsd %xmm8, %xmm1           | f2 41 0f 10 c8
+movsd %xmm1, %xmm8           | f2 44 0f 10 c1
+movaps %xmm0, %xmm1          | 0f 28 c8
+movapd (%rdi), %xmm2         | 66 0f 28 17
+movdqa %xmm0, (%rsp)         | 66 0f 7f 04 24
+movdqu (%rsi), %xmm3         | f3 0f 6f 1e
+movups %xmm0, (%rax)         | 0f 11 00
+movq %rax, %xmm0             | 66 48 0f 6e c0
+movq %xmm0, %rax             | 66 48 0f 7e c0
+movq %r9, %xmm10             | 66 4d 0f 6e d1
+movd %eax, %xmm1             | 66 0f 6e c8
+movd %xmm1, %eax             | 66 0f 7e c8
+movq (%rax), %xmm0           | f3 0f 7e 00
+movq %xmm0, (%rax)           | 66 0f d6 00
+movq %xmm1, %xmm2            | f3 0f 7e d1
+movhps (%rax), %xmm0         | 0f 16 00
+movlpd %xmm0, (%rax)         | 66 0f 13 00
+movhlps %xmm1, %xmm0         | 0f 12 c1
+movlhps %xmm1, %xmm0         | 0f 16 c1
+movmskpd %xmm0, %eax         | 66 0f 50 c0
+pmovmskb %xmm0, %eax         | 66 0f d7 c0
+addsd %xmm1, %xmm0           | f2 0f 58 c1
+mulss (%rax), %xmm2          | f3 0f 59 10
+subsd %xmm1, %xmm0           | f2 0f 5c c1
+divsd %xmm1, %xmm0           | f2 0f 5e c1
+minsd %xmm1, %xmm0           | f2 0f 5d c1
+maxss %xmm1, %xmm0           | f3 0f 5f c1
+sqrtsd %xmm1, %xmm0          | f2 0f 51 c1
+andpd %xmm1, %xmm0           | 66 0f 54 c1
+andnps %xmm1, %xmm0          | 0f 55 c1
+orpd %xmm1, %xmm0            | 66 0f 56 c1
+xorps %xmm0, %xmm0           | 0f 57 c0
+xorpd %xmm15, %xmm15         | 66 45 0f 57 ff
+ucomisd %xmm1, %xmm0         | 66 0f 2e c1
+comiss (%rax), %xmm0         | 0f 2f 00
+cvtss2sd %xmm0, %xmm0        | f3 0f 5a c0
+cvtsd2ss %xmm0, %xmm1        | f2 0f 5a c8
+cvtsi2sdl %eax, %xmm0        | f2 0f 2a c0
+cvtsi2sdq %rax, %xmm0        | f2 48 0f 2a c0
+cvtsi2ssl (%rax), %xmm1      | f3 0f 2a 08
+cvttsd2si %xmm0, %eax        | f2 0f 2c c0
+cvttss2si %xmm0, %rax        | f3 48 0f 2c c0
+cvtsd2si %xmm0, %rax         | f2 48 0f 2d c0
+shufps $0x1b, %xmm1, %xmm0   | 0f c6 c1 1b
+pshufd $0, %xmm1, %xmm0      | 66 0f 70 c1 00
+pxor %xmm0, %xmm0            | 66 0f ef c0
+paddq %xmm1, %xmm0           | 66 0f d4 c1
+pcmpeqb (%rdi), %xmm1        | 66 0f 74 0f
+punpcklqdq %xmm1, %xmm0      | 66 0f 6c c1
+psrlq $32, %xmm0             | 66 0f 73 d0 20
+psllq $1, %xmm0              | 66 0f 73 f0 01
+psrad $3, %xmm1              | 66 0f 72 e1 03
+pslldq $8, %xmm2             | 66 0f 73 fa 08
+
+# x87. AT&T reverses the operands, and GNU as encodes fsub/fsubr/fdiv/fdivr with a
+# destination %st(i) (and their p forms) with the opcode the SDM gives the other one
+# (DC E0+i is the SDM's FSUBR ST(i),ST(0)): the table follows GNU as.
+fldt (%rax)                  | db 28
+fstpt (%rax)                 | db 38
+flds (%rax)                  | d9 00
+fldl (%rax)                  | dd 00
+fstps (%rax)                 | d9 18
+fstpl (%rax)                 | dd 18
+fld %st(1)                   | d9 c1
+fstp %st(0)                  | dd d8
+fxch %st(1)                  | d9 c9
+fxch                         | d9 c9
+fildl (%rax)                 | db 00
+fildq (%rax)                 | df 28
+filds (%rax)                 | df 00
+fistpl (%rax)                | db 18
+fistpq (%rax)                | df 38
+fld1                         | d9 e8
+fldz                         | d9 ee
+fchs                         | d9 e0
+fabs                         | d9 e1
+fsqrt                        | d9 fa
+frndint                      | d9 fc
+fnstcw (%rax)                | d9 38
+fldcw (%rax)                 | d9 28
+faddp %st, %st(1)            | de c1
+faddp                        | de c1
+fmul %st(1), %st             | d8 c9
+fadd %st, %st(2)             | dc c2
+fsub %st(1), %st             | d8 e1
+fsub %st, %st(1)             | dc e1
+fsubr %st, %st(1)            | dc e9
+fsubp %st, %st(1)            | de e1
+fsubrp %st, %st(1)           | de e9
+fdiv %st, %st(1)             | dc f1
+fdivr %st(2), %st            | d8 fa
+fdivp %st, %st(1)            | de f1
+fdivrp %st, %st(1)           | de f9
+fsubrp                       | de e9
+fdivrp                       | de f9
+faddl (%rax)                 | dc 00
+fmuls (%rax)                 | d8 08
+fucomip %st(1), %st          | df e9
+fcomi %st(2), %st            | db f2
+fcmovne %st(1), %st          | db c9

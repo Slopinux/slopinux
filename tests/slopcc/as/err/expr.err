@@ -1,0 +1,16 @@
+FILE:2: error: missing expression
+FILE:3: error: operator * needs constant operands (not supported with symbols)
+FILE:4: error: division by zero in an expression
+FILE:5: error: division by zero in an expression
+FILE:6: error: shift count 64 out of range
+FILE:7: error: expression nested too deeply (more than 64 levels)
+FILE:8: error: expression adds two symbols (not supported)
+FILE:10: error: character constants are not supported
+FILE:11: error: comparison and logical operators are not supported
+FILE:12: error: operator ! is not supported
+FILE:13: error: operator && is not supported
+FILE:14: error: hexadecimal number without digits
+FILE:15: error: number too large for 64 bits
+FILE:17: error: numeric local label 100: only 0 to 99 are supported
+FILE:18: error: missing ')' in an expression
+FILE:16: error: numeric local label 1f refers to no later label 1:

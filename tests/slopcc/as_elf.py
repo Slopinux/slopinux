@@ -175,3 +175,44 @@ def compare_files(ref_path, new_path, limit=10):
     with open(new_path, "rb") as f:
         b = Obj(f.read())
     return compare(a, b, limit)
+
+
+SHT_NAMES = {1: "PROGBITS", 2: "SYMTAB", 3: "STRTAB", 4: "RELA", 7: "NOTE", 8: "NOBITS"}
+BIND_NAMES = {0: "LOCAL", 1: "GLOBAL", 2: "WEAK"}
+TYPE_NAMES = {0: "NOTYPE", 1: "OBJECT", 2: "FUNC", 3: "SECTION", 4: "FILE"}
+VIS_NAMES = {0: "", 1: " INTERNAL", 2: " HIDDEN", 3: " PROTECTED"}
+RELOC_NAMES = {1: "R_X86_64_64", 2: "R_X86_64_PC32", 4: "R_X86_64_PLT32", 10: "R_X86_64_32",
+               11: "R_X86_64_32S", 12: "R_X86_64_16", 14: "R_X86_64_8"}
+
+
+def _flags(f):
+    s = "".join(c for bit, c in ((2, "A"), (1, "W"), (4, "X"), (16, "M"), (32, "S"),
+                                  (64, "I")) if f & bit)
+    return s or "-"
+
+
+def dump(o):
+    """The object as text: sections with contents (not the string and symbol tables,
+    which follow as symbols), symbols and relocations. Used by the hand-written cases
+    of tests/slopcc/as/obj."""
+    out = []
+    for s in o.sections[1:]:
+        if s.type in (SHT_SYMTAB, SHT_STRTAB, SHT_RELA):
+            continue
+        out.append("section %s %s %s align=%d entsize=%d size=%d" %
+                   (s.name, SHT_NAMES.get(s.type, str(s.type)), _flags(s.flags), s.align,
+                    s.entsize, s.size))
+        for off in range(0, len(s.data), 16):
+            out.append("  %04x: %s" % (off, s.data[off:off + 16].hex(" ")))
+    for k in range(1, len(o.symbols)):
+        y = o.symbols[k]
+        out.append("symbol %d: %s %s %s%s %s value=%#x size=%d" %
+                   (k, o.sym_key(k) or '""', BIND_NAMES.get(y["bind"], str(y["bind"])),
+                    TYPE_NAMES.get(y["type"], str(y["type"])), VIS_NAMES[y["vis"]],
+                    o.secname(y["shndx"]), y["value"], y["size"]))
+    out.append("first global: %d" % (o.symtab.info if o.symtab else 0))
+    for name in sorted(o.relocs):
+        for off, typ, sym, addend in o.relocs[name]:
+            out.append("%s %#x %s %s%+d" % (name, off, RELOC_NAMES.get(typ, str(typ)),
+                                             o.sym_key(sym), addend))
+    return "\n".join(out) + "\n"

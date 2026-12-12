@@ -1,0 +1,21 @@
+FILE:2: error: unknown or unsupported instruction bogus
+FILE:3: error: prefix lock is not supported here
+FILE:4: error: prefix repne is not supported here
+FILE:5: error: rep is only supported with movs and stos
+FILE:6: error: unknown or unsupported register %fs
+FILE:7: error: address registers must be 64-bit general registers (32-bit addressing is not supported)
+FILE:8: error: %rsp cannot be an index register
+FILE:9: error: %rip cannot be used with an index register
+FILE:10: error: %ah, %bh, %ch or %dh cannot be used in an instruction that needs a REX prefix
+FILE:11: error: invalid or unsupported operands for addq
+FILE:12: error: invalid or unsupported operands for movb
+FILE:13: error: invalid or unsupported operands for movl
+FILE:14: error: invalid or unsupported operands for movl
+FILE:15: error: mov: no size suffix and no register operand to give the operand size
+FILE:16: error: invalid or unsupported operands for movq
+FILE:17: error: relocation operator @PLT is not supported
+FILE:18: error: invalid or unsupported operands for jmp
+FILE:19: error: an immediate cannot be indirect
+FILE:20: error: scale factor must be 1, 2, 4 or 8
+FILE:21: error: invalid register %st(8)
+slopas: error: too many errors (20), stopping
