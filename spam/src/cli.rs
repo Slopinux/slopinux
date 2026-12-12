@@ -562,10 +562,13 @@ fn history(o: &Options, target: &Target, hook: Hook) -> Result<()> {
                     None => "changes unknown".to_string(),
                 };
                 let note = match state.earlier {
-                    crate::history::Earlier::Listed => "",
-                    crate::history::Earlier::None => " (first state)",
-                    crate::history::Earlier::Removed => " (earlier states were removed by spam clean)",
-                    crate::history::Earlier::Unrecorded => " (earlier states were not recorded)",
+                    crate::history::Earlier::Listed => String::new(),
+                    crate::history::Earlier::None => " (first state)".to_string(),
+                    crate::history::Earlier::Removed => format!(
+                        " (the earlier state {} no longer exists)",
+                        state.previous.as_deref().unwrap_or("")
+                    ),
+                    crate::history::Earlier::Unrecorded => " (earlier states were not recorded)".to_string(),
                 };
                 lines.push(format!(
                     "{}{} {} package(s): {}{}",
@@ -800,6 +803,7 @@ fn code(e: &Error) -> &'static str {
         Error::OldLayout(_) => "unsupported-layout",
         Error::LinksIncomplete(_) => "links-incomplete",
         Error::NoState(_) => "not-found",
+        Error::History(_) => "invalid",
         Error::Links(_) | Error::LinkDirectory(_) => "invalid",
     }
 }
@@ -852,7 +856,7 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
         Err(e) => {
             let message=match &e {Error::CommitUncertain(n)=>format!("generation switch may already be committed (errno {}); inspect spam check before retrying",n),Error::Invalid(message)=>(*message).to_string(),
                 Error::Missing(name)=>format!("not installed or not owned: {}",name),
-                Error::Dependency(message)|Error::NoState(message)|Error::Ambiguous(message)|Error::Pinned(message)|Error::Permission(message)|Error::Confirm(message)|Error::Links(message)|Error::LinkDirectory(message)=>message.clone(),
+                Error::Dependency(message)|Error::NoState(message)|Error::History(message)|Error::Ambiguous(message)|Error::Pinned(message)|Error::Permission(message)|Error::Confirm(message)|Error::Links(message)|Error::LinkDirectory(message)=>message.clone(),
                 Error::Exists(name)=>format!("profile already exists: {}",name),
                 Error::OldLayout(path)=>format!("unsupported state layout: {} is from a SPAM development build before profiles; this version neither reads nor migrates it (move the state directory away and reinstall)",path),
                 Error::LinksIncomplete(n)=>format!("the change is committed, but updating ~/.local/bin failed (errno {}); run spam check to repair the executable links",n),

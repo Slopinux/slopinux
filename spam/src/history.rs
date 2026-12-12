@@ -3,9 +3,12 @@
 //! A state is a published generation `generations/g-HEX/`. Since D-131 every new
 //! generation records, in `previous.json`, the generation that was active when it
 //! was committed (`null` for a profile's first state). The history of a profile is
-//! that chain, walked from `current`: only states that were really active appear
-//! in it, never a generation an interrupted operation abandoned. A generation
-//! written before D-131 has no record; the walk ends there.
+//! that chain, walked from `current`: as long as nobody edits a `previous.json`
+//! (trusted like `database.json`), only states that were really active appear in
+//! it, never a generation an interrupted operation abandoned. A generation
+//! written before D-131 has no record; the walk ends there. Every listed state
+//! is checked on the way (its directory, record and database); a damaged one
+//! refuses `history`, `rollback` and `clean` alike (`invalid`, D-131).
 //!
 //! `rollback` publishes a NEW generation whose database (packages, reasons,
 //! protection, default versions and pins) equals a listed earlier state, through
@@ -45,6 +48,13 @@ pub const RETIRED: &str = ".clean-";
 /// Bounds of one generation's removal: directory levels below it and entries.
 const MAX_DEPTH: usize = 256;
 const MAX_ENTRIES: usize = 262_144;
+/// Linux error numbers met while reading a listed state.
+const ENXIO: i32 = 6;
+const EACCES: i32 = 13;
+const ENOTDIR: i32 = 20;
+const ELOOP: i32 = 40;
+/// `clean` above the shared directory reader's bound (`Fd::children`).
+const OVERSIZED: &str = "spam clean reads at most 32,768 entries of a profile's generations directory and this one has more (earlier states and generations abandoned by interrupted operations); nothing was removed. A generation that spam history does not list and that is not the current one is not used by spam and can be moved out of that directory by hand (D-131)";
 
 /// `previous.json` of a new generation: `{"format":1,"previous":ID-or-null}`.
 pub fn encode_previous(previous: Option<&str>) -> Vec<u8> {
@@ -87,7 +97,8 @@ pub enum Earlier {
     Listed,
     /// Nothing: the profile's first state.
     None,
-    /// The recorded previous state no longer exists (removed by `clean`).
+    /// The recorded previous state's generation directory no longer exists
+    /// (`clean` removes earlier states; also when it is gone for another reason).
     Removed,
     /// The generation has no `previous.json`: made before D-131.
     Unrecorded,
@@ -158,19 +169,61 @@ impl Cleanup {
     }
 }
 
-fn read_previous(dir: &Fd) -> Result<Option<Option<String>>> {
-    match dir.read(PREVIOUS, MAX_PREVIOUS, true) {
-        Ok(bytes) => parse_previous(&bytes).map(Some),
-        Err(Error::Io(ffi::ENOENT)) => Ok(None),
-        Err(e) => Err(e),
-    }
+/// What reading a file of a listed state found.
+enum Read {
+    Bytes(Vec<u8>),
+    /// The file does not exist (its generation directory does).
+    Missing,
+    /// The generation directory itself is gone: `clean` (root's, during a
+    /// lock-free read of the system scope) retired it after it was opened.
+    Gone,
 }
 
 impl Store {
+    /// A damaged listed state or record (code `invalid`): names the path.
+    fn damaged(&self, path: &str, why: &str) -> Error {
+        Error::History(format!(
+            "profiles/{}/generations/{} {}; spam history, rollback and clean refuse a damaged history (D-131)",
+            self.target.profile, path, why
+        ))
+    }
+
+    /// Read `name` of the listed generation `id` (opened as `dir`).
+    fn read_listed(&self, dir: &Fd, id: &str, name: &str, max: usize) -> Result<Read> {
+        let path = format!("{}/{}", id, name);
+        match dir.read(name, max, true) {
+            Ok(bytes) => Ok(Read::Bytes(bytes)),
+            // A lock-free reader: `clean` renames a generation before it touches
+            // anything inside it, so a file that vanished or became unreadable
+            // in a generation whose name is gone was removed by that clean.
+            Err(Error::Io(ffi::ENOENT | EACCES))
+                if matches!(fs::lstat(&self.generations, id), Err(Error::Io(ffi::ENOENT))) =>
+            {
+                Ok(Read::Gone)
+            }
+            Err(Error::Io(ffi::ENOENT)) => Ok(Read::Missing),
+            Err(Error::Io(ELOOP | ENXIO)) => {
+                Err(self.damaged(&path, "is a symbolic link, a FIFO or a socket, not a regular file"))
+            }
+            Err(Error::Invalid(why)) => Err(self.damaged(&path, why)),
+            Err(e) => Err(e),
+        }
+    }
+
     /// The history of this profile: the chain of `previous.json` records from
     /// the active generation, newest first. Empty without an active generation.
-    /// A loop in the records is refused.
     pub fn states(&self) -> Result<Vec<State>> {
+        self.walk(&mut |_, _| Ok(()))
+    }
+
+    /// Walk the chain from the active generation, newest first, and hand every
+    /// listed state's database to `visit`. Every listed state must be sound: a
+    /// directory (not a link), a valid record or none (made before D-131), and a
+    /// database that names it. Anything else, or a loop, is `invalid`; nothing
+    /// is skipped. The list ends at the first state without a record, at the
+    /// first state, or where the recorded previous generation directory is gone
+    /// (`Earlier::Removed`).
+    fn walk(&self, visit: &mut dyn FnMut(&State, Database) -> Result<()>) -> Result<Vec<State>> {
         let policy = self.target.policy();
         let mut out: Vec<State> = Vec::new();
         let mut seen = BTreeSet::new();
@@ -179,29 +232,74 @@ impl Store {
             if !seen.insert(id.clone()) {
                 return Err(Error::Invalid("the history records of this profile form a loop"));
             }
-            let dir = match self.generations.managed_dir(&id, false, policy) {
-                Ok(dir) => dir,
-                Err(Error::Io(ffi::ENOENT)) if !out.is_empty() => {
-                    if let Some(last) = out.last_mut() {
-                        last.earlier = Earlier::Removed;
-                    }
-                    break;
+            let found = match self.generations.managed_dir(&id, false, policy) {
+                Ok(dir) => self.listed(&dir, &id, &out, visit)?,
+                Err(Error::Io(ffi::ENOENT)) if !out.is_empty() => None,
+                Err(Error::Io(ELOOP | ENOTDIR)) => {
+                    return Err(self.damaged(&id, "(a state listed by spam history) is a symbolic link or not a directory"))
                 }
                 Err(e) => return Err(e),
             };
-            let (previous, earlier) = match read_previous(&dir)? {
-                None => (None, Earlier::Unrecorded),
-                Some(None) => (None, Earlier::None),
-                Some(Some(p)) => (Some(p), Earlier::Listed),
-            };
-            next = previous.clone();
-            out.push(State {
-                id,
-                previous,
-                earlier,
-            });
+            match found {
+                Some(state) => {
+                    next = state.previous.clone();
+                    out.push(state);
+                }
+                None => {
+                    if let Some(last) = out.last_mut() {
+                        last.earlier = Earlier::Removed;
+                    }
+                }
+            }
         }
         Ok(out)
+    }
+
+    /// Read and check one listed generation; None when it turned out to be gone.
+    fn listed(
+        &self,
+        dir: &Fd,
+        id: &str,
+        out: &[State],
+        visit: &mut dyn FnMut(&State, Database) -> Result<()>,
+    ) -> Result<Option<State>> {
+        let record = format!("{}/{}", id, PREVIOUS);
+        let (previous, earlier) = match self.read_listed(dir, id, PREVIOUS, MAX_PREVIOUS)? {
+            Read::Bytes(bytes) => match parse_previous(&bytes) {
+                Ok(None) => (None, Earlier::None),
+                Ok(Some(p)) => (Some(p), Earlier::Listed),
+                Err(_) => return Err(self.damaged(&record, "(the history record of a listed state) is invalid")),
+            },
+            Read::Missing => (None, Earlier::Unrecorded),
+            Read::Gone if !out.is_empty() => return Ok(None),
+            Read::Gone => return Err(Error::Io(ffi::ENOENT)),
+        };
+        let db = if out.is_empty() {
+            // The active state: Store::open has read and checked it.
+            self.db.clone()
+        } else {
+            let path = format!("{}/database.json", id);
+            let bytes = match self.read_listed(dir, id, "database.json", database::MAX_DATABASE)? {
+                Read::Bytes(bytes) => bytes,
+                Read::Missing => return Err(self.damaged(&path, "of a state listed by spam history is missing")),
+                Read::Gone => return Ok(None),
+            };
+            let db = Database::parse(&bytes).map_err(|e| match e {
+                Error::Invalid(why) => self.damaged(&path, why),
+                e => e,
+            })?;
+            if db.id != id {
+                return Err(self.damaged(&path, "names another state than its generation"));
+            }
+            db
+        };
+        let state = State {
+            id: id.to_string(),
+            previous,
+            earlier,
+        };
+        visit(&state, db)?;
+        Ok(Some(state))
     }
 
     /// Read one listed state's database.
@@ -211,38 +309,29 @@ impl Store {
 
     /// `spam history`: every listed state, newest first, with its package count
     /// and its changes against the state before it (None when that state is not
-    /// available: removed or not recorded).
+    /// available: removed or not recorded). One walk; only the newer state's
+    /// database is kept while the next one is read.
     pub fn history(&self) -> Result<Vec<(State, usize, Option<Json>)>> {
-        let states = self.states()?;
-        let mut rows = Vec::new();
-        let mut db = match states.first() {
-            Some(s) => self.state_database(&s.id)?,
-            None => return Ok(rows),
-        };
-        for (i, s) in states.iter().enumerate() {
-            let mut s = s.clone();
-            let older = match s.earlier {
-                // An ordinary user reads the system scope without the lock: a
-                // state root's `clean` removed meanwhile ends the list here.
-                Earlier::Listed => match self.state_database(&states[i + 1].id) {
-                    Ok(db) => Some(db),
-                    Err(Error::Io(ffi::ENOENT)) => {
-                        s.earlier = Earlier::Removed;
-                        None
-                    }
-                    Err(e) => return Err(e),
-                },
-                Earlier::None => Some(Database::empty()),
-                Earlier::Removed | Earlier::Unrecorded => None,
-            };
-            let changes = older.as_ref().map(|o| query::changes(o, &db));
-            rows.push((s, db.packages.len(), changes));
-            match older {
-                Some(o) => db = o,
-                None => break,
+        let mut rows: Vec<(usize, Option<Json>)> = Vec::new();
+        let mut newer: Option<Database> = None;
+        let states = self.walk(&mut |_, db| {
+            if let (Some(n), Some(row)) = (newer.take(), rows.last_mut()) {
+                row.1 = Some(query::changes(&db, &n));
+            }
+            rows.push((db.packages.len(), None));
+            newer = Some(db);
+            Ok(())
+        })?;
+        if let (Some(last), Some(n), Some(row)) = (states.last(), newer, rows.last_mut()) {
+            if last.earlier == Earlier::None {
+                row.1 = Some(query::changes(&Database::empty(), &n));
             }
         }
-        Ok(rows)
+        Ok(states
+            .into_iter()
+            .zip(rows)
+            .map(|(s, (count, changes))| (s, count, changes))
+            .collect())
     }
 
     /// Plan `spam rollback [ID]`: a new database equal to a listed earlier state
@@ -276,7 +365,7 @@ impl Store {
                 }
                 Earlier::Removed => {
                     return Err(Error::NoState(format!(
-                        "the state before {} ({}) was removed by spam clean",
+                        "the state before {} ({}) no longer exists",
                         current.id,
                         current.previous.as_deref().unwrap_or("")
                     )))
@@ -312,6 +401,7 @@ impl Store {
     /// unexpected refuses the whole clean before anything is removed.
     pub fn plan_clean(&self) -> Result<Cleanup> {
         self.audit()?;
+        // Every listed state, also each one to be removed, is checked here.
         let states = self.states()?;
         let keep = kept(states.len());
         let listed: BTreeSet<&str> = states.iter().map(|s| s.id.as_str()).collect();
@@ -321,7 +411,11 @@ impl Store {
             retired: Vec::new(),
             unlisted: Vec::new(),
         };
-        for name in self.generations.children()? {
+        let names = match self.generations.children() {
+            Err(Error::Invalid("invalid or oversized directory")) => return Err(Error::Invalid(OVERSIZED)),
+            other => other?,
+        };
+        for name in names {
             if database::generation(&name) {
                 if !listed.contains(name.as_str()) {
                     plan.unlisted.push(name);
@@ -337,7 +431,6 @@ impl Store {
         }
         let policy = self.target.policy();
         for id in &plan.remove {
-            self.state_database(id)?;
             inspect(&self.generations, id, policy, false)?;
         }
         for name in &plan.retired {
@@ -347,12 +440,13 @@ impl Store {
     }
 
     /// Carry out a planned `clean` (checkpoints `checked`, then per generation
-    /// `generation-retired` and `generation-removed`).
+    /// `generation-retired`, `generation-emptying` after its first entry is
+    /// removed, and `generation-removed`).
     pub fn apply_clean(&self, plan: &Cleanup, hook: Hook) -> Result<()> {
         let policy = self.target.policy();
         hook("checked")?;
         for name in &plan.retired {
-            remove_tree(&self.generations, name, policy)?;
+            remove_tree(&self.generations, name, policy, hook)?;
             self.generations.sync()?;
             hook("generation-removed")?;
         }
@@ -361,7 +455,7 @@ impl Store {
             self.generations.rename(id, &self.generations, &retired)?;
             self.generations.sync()?;
             hook("generation-retired")?;
-            remove_tree(&self.generations, &retired, policy)?;
+            remove_tree(&self.generations, &retired, policy, hook)?;
             self.generations.sync()?;
             hook("generation-removed")?;
         }
@@ -454,19 +548,22 @@ fn inspect_links(dir: &Fd, path: &str, owner: u32, dev: u64, depth: usize, count
 /// and checked to be the one lstat saw; every entry must belong to the scope's
 /// owner and lie on the parent's file system, else the removal stops (the
 /// already removed part of a retired generation stays removed).
-fn remove_tree(parent: &Fd, name: &str, policy: Policy) -> Result<()> {
+fn remove_tree(parent: &Fd, name: &str, policy: Policy, hook: Hook) -> Result<()> {
     let owner = policy.owner();
     let st = fs::lstat(parent, name)?;
     if st.st_mode & ffi::S_IFMT != ffi::S_IFDIR || st.st_uid != owner {
         return Err(Error::Dirty(format!("generations/{} is not a directory owned by the scope's owner", name)));
     }
     let dir = open_same(parent, name, &st)?;
-    empty(&dir, owner, st.st_dev, 0)?;
+    empty(&dir, owner, st.st_dev, 0, Some(hook))?;
     drop(dir);
     parent.remove_dir(name)
 }
 
-fn empty(dir: &Fd, owner: u32, dev: u64, depth: usize) -> Result<()> {
+/// Remove everything below `dir`. `first`: the checkpoint `generation-emptying`
+/// after the first entry of a generation is gone (a fault there leaves a
+/// half-removed generation, which is never a listed one: it was renamed first).
+fn empty(dir: &Fd, owner: u32, dev: u64, depth: usize, mut first: Option<Hook>) -> Result<()> {
     if depth > MAX_DEPTH + 1 {
         return Err(Error::Invalid("a generation is nested too deeply to be removed"));
     }
@@ -481,12 +578,15 @@ fn empty(dir: &Fd, owner: u32, dev: u64, depth: usize) -> Result<()> {
         match st.st_mode & ffi::S_IFMT {
             ffi::S_IFDIR => {
                 let sub = open_same(dir, &child, &st)?;
-                empty(&sub, owner, dev, depth + 1)?;
+                empty(&sub, owner, dev, depth + 1, None)?;
                 drop(sub);
                 dir.remove_dir(&child)?;
             }
             ffi::S_IFLNK | ffi::S_IFREG => dir.unlink(&child)?,
             _ => return Err(Error::Dirty(format!("unexpected entry {}", child))),
+        }
+        if let Some(hook) = first.take() {
+            hook("generation-emptying")?;
         }
     }
     dir.sync()

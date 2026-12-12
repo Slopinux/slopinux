@@ -41,6 +41,9 @@ pub enum Error {
     LinkDirectory(String),
     /// A state `spam history` does not list or cannot reach (Stage 8 #12, D-131).
     NoState(String),
+    /// A damaged history: a listed state or its record cannot be used (code
+    /// `invalid`; the message names the path, D-131).
+    History(String),
 }
 pub type Result<T> = core::result::Result<T, Error>;
 /// unlinkat(2) flag: remove a directory instead of a file (Linux value).
