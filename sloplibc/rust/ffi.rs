@@ -112,6 +112,9 @@ extern "C" {
     /// `errno.h`. Slopinux processes are single-threaded.
     #[link_name = "errno"]
     static mut ERRNO: c_int;
+    /// `unistd.h`: the process environment, set up by the startup code.
+    #[link_name = "environ"]
+    static mut ENVIRON: *const *const c_char;
 
     // stdlib.h
     pub fn malloc(size: size_t) -> *mut c_void;
@@ -205,6 +208,13 @@ pub fn errno() -> c_int {
     // SAFETY: a plain read of an initialised C `int`; the process has one thread and
     // no asynchronous signal handler writes it (signals are taken through signalfd).
     unsafe { core::ptr::addr_of!(ERRNO).read() }
+}
+
+/// The process environment: `NAME=value` strings, NULL-terminated (may be null).
+pub fn environ() -> *const *const c_char {
+    // SAFETY: a plain read of an initialised C pointer; the process has one thread
+    // and nothing writes `environ` asynchronously (setenv runs only when called).
+    unsafe { core::ptr::addr_of!(ENVIRON).read() }
 }
 
 /// Set errno before APIs whose null return can also mean end-of-input.
