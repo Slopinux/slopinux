@@ -1,0 +1,232 @@
+//! `spam cache clean` (Stage 8 #12 part 7, D-138; owners' answer 5 of
+//! 2026-12-06: it removes downloaded archives and build caches only).
+//!
+//! What a scope caches on this version is `STATE/cache/` (cache.rs): verified
+//! archives named `<SHA-256>.slpkg` and `.tmp-<32 hex>` files of an interrupted
+//! write. Both are copies a repository serves again. Nothing else is touched:
+//! not `repositories/` (trusted metadata and its rollback protection), `store/`,
+//! `profiles/` (generations, pending pointers, link records), keys or the lock.
+//! Build caches (Stage 8 #11 part 3) do not exist on this version; removing
+//! them is unfinished until that work meets this command.
+//!
+//! Every entry is inspected before anything is removed. One entry that is not
+//! what spam writes (another name, a symbolic link, a hard link, a directory, a
+//! device, a FIFO or a socket, another owner, or an archive of another mode),
+//! or a cache directory that is not a directory of the scope's owner and mode,
+//! refuses the whole command (`modified`) and nothing is removed.
+//!
+//! Removal holds the scope lock, which every writer of the cache holds (an
+//! install from its planning to its commit), so no running operation writes the
+//! cache meanwhile; a lock-free reader (a dry-run install) that already opened
+//! a file keeps reading it, and one that finds it gone reads the repository's
+//! copy. Each file goes with one `unlinkat` of its name, which never follows a
+//! link, after its device and inode are checked again. A kill leaves some files
+//! removed and the others in place, which every command accepts. Checkpoints:
+//! `locked`, `checked`, one `cache-file-removed` per file, `cache-synced`.
+use crate::{
+    cache::DIRECTORY,
+    database,
+    fs::{self, Error, Fd, Policy, Result},
+    json::Json,
+    repo_config, repos,
+    scope::Target,
+    store::{self, Hook},
+};
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+use sloplibc::ffi;
+
+/// A file spam writes into the cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// `<SHA-256>.slpkg`: a verified archive.
+    Archive,
+    /// `.tmp-<32 hex>`: an interrupted write of an archive.
+    Interrupted,
+}
+
+impl Kind {
+    pub fn action(self) -> &'static str {
+        match self {
+            Self::Archive => "remove-cached-archive",
+            Self::Interrupted => "remove-interrupted-write",
+        }
+    }
+}
+
+/// Classify one cache entry by its name and `lstat` fields; Err says why it is
+/// not a file spam wrote. An archive must be a single-link regular file of the
+/// scope's owner and file mode; an interrupted write a single-link regular file
+/// of the scope's owner (its mode is set after it is created, so a kill can
+/// leave the creation mode, as `spam check` accepts).
+pub fn classify(
+    name: &str,
+    mode: u32,
+    links: u64,
+    owner: u32,
+    policy: Policy,
+) -> core::result::Result<Kind, &'static str> {
+    let kind = if repos::leftover(name) {
+        Kind::Interrupted
+    } else if name.strip_suffix(".slpkg").and_then(repo_config::digest).is_some() {
+        Kind::Archive
+    } else {
+        return Err("not a name spam writes into the cache");
+    };
+    if mode & ffi::S_IFMT != ffi::S_IFREG {
+        return Err("not a regular file (a symbolic link, a directory, a device, a FIFO or a socket)");
+    }
+    if links != 1 {
+        return Err("a file with more than one hard link");
+    }
+    if owner != policy.owner() {
+        return Err("owned by another user than the scope's owner");
+    }
+    if kind == Kind::Archive && mode & 0o7777 != policy.file_mode() {
+        return Err("a cached archive without the scope's file mode");
+    }
+    Ok(kind)
+}
+
+/// One file to remove.
+pub struct Entry {
+    pub name: String,
+    pub kind: Kind,
+    pub size: u64,
+    device: u64,
+    inode: u64,
+}
+
+/// The inspected cache of a scope; a real run holds the scope lock until it is
+/// dropped.
+pub struct Cleaning {
+    /// The shown path of the cache directory.
+    pub path: String,
+    pub entries: Vec<Entry>,
+    dir: Option<Fd>,
+    lock: Option<Fd>,
+}
+
+/// Open and inspect the scope's cache. A real run (`dry` false) takes the scope
+/// lock first (`busy` when it is held); a dry run takes no lock and creates
+/// nothing, as every other dry run. A missing state or cache directory is an
+/// empty cache.
+pub fn prepare(target: &Target, dry: bool, hook: Hook) -> Result<Cleaning> {
+    let policy = target.policy();
+    if store::reader(policy) {
+        return Err(Error::Permission(
+            "the system scope's cache can only be cleaned by root".to_string(),
+        ));
+    }
+    let path = format!("{}/{}", target.shown_state(), DIRECTORY);
+    let mut cleaning = Cleaning {
+        path,
+        entries: Vec::new(),
+        dir: None,
+        lock: None,
+    };
+    let Some(root) = store::open_root(&target.state, policy, false, target.public)? else {
+        return Ok(cleaning);
+    };
+    if !dry {
+        cleaning.lock = Some(store::lock(&root, true)?);
+        hook("locked")?;
+    }
+    let Some(dir) = open_dir(&root, &cleaning.path, policy)? else {
+        return Ok(cleaning);
+    };
+    for name in dir.children()? {
+        let st = fs::lstat(&dir, &name)?;
+        let kind = classify(&name, st.st_mode, st.st_nlink, st.st_uid, policy).map_err(|why| {
+            Error::Dirty(format!(
+                "{}/{} is {}; spam cache clean removes only what spam writes into the cache, so nothing was removed",
+                cleaning.path, name, why
+            ))
+        })?;
+        cleaning.entries.push(Entry {
+            name,
+            kind,
+            size: u64::try_from(st.st_size).unwrap_or(0),
+            device: st.st_dev,
+            inode: st.st_ino,
+        });
+    }
+    cleaning.dir = Some(dir);
+    Ok(cleaning)
+}
+
+/// `STATE/cache` when it is a directory of the scope's owner and mode, opened
+/// without following a link; None when it does not exist.
+fn open_dir(root: &Fd, shown: &str, policy: Policy) -> Result<Option<Fd>> {
+    let st = match fs::lstat(root, DIRECTORY) {
+        Ok(st) => st,
+        Err(Error::Io(ffi::ENOENT)) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let refused = || {
+        Error::Dirty(format!(
+            "{} is not a directory of the scope's owner and mode (a symbolic link, a file, another owner or mode); nothing was removed",
+            shown
+        ))
+    };
+    if st.st_mode & ffi::S_IFMT != ffi::S_IFDIR || st.st_uid != policy.owner() || !policy.dir_ok(st.st_mode) {
+        return Err(refused());
+    }
+    let dir = root.dir(DIRECTORY)?;
+    let opened = dir.stat()?;
+    if opened.st_dev != st.st_dev || opened.st_ino != st.st_ino {
+        return Err(refused());
+    }
+    Ok(Some(dir))
+}
+
+impl Cleaning {
+    pub fn bytes(&self) -> u64 {
+        let mut total: u64 = 0;
+        for e in &self.entries {
+            total = total.saturating_add(e.size);
+        }
+        total
+    }
+
+    /// The plan: one action per file, in name order.
+    pub fn changes(&self) -> Json {
+        let mut plan = Vec::new();
+        for e in &self.entries {
+            plan.push(database::object(&[
+                ("action", Json::String(e.kind.action().to_string())),
+                ("path", Json::String(format!("{}/{}", DIRECTORY, e.name))),
+                ("size", Json::from_u64(e.size)),
+            ]));
+        }
+        Json::Array(plan)
+    }
+
+    /// Remove the inspected files (the scope lock is held). A file whose device
+    /// or inode changed since the inspection is refused and stays.
+    pub fn apply(&self, hook: Hook) -> Result<()> {
+        if self.lock.is_none() {
+            return Err(Error::Invalid("cache clean without the scope lock"));
+        }
+        hook("checked")?;
+        let Some(dir) = &self.dir else {
+            return Ok(());
+        };
+        for e in &self.entries {
+            let st = fs::lstat(dir, &e.name)?;
+            if st.st_dev != e.device || st.st_ino != e.inode {
+                return Err(Error::Dirty(format!(
+                    "{}/{} changed while spam cache clean held the scope lock; it was left alone",
+                    self.path, e.name
+                )));
+            }
+            dir.unlink(&e.name)?;
+            hook("cache-file-removed")?;
+        }
+        dir.sync()?;
+        hook("cache-synced")
+    }
+}
