@@ -718,6 +718,33 @@ def as_root():
         check(f"spam {command} refuses to run as root" in err(res), f"root: {command} is refused")
     nothing_left(out, "root")
     check(not (state / "build-cache").exists(), "root: no state is written")
+    # An ordinary user whose group is 0 (D-112: group 0 is refused, also as a
+    # supplementary group): spam build refuses before any source is read, any
+    # download starts or any state is created. spam package runs nothing and does
+    # not check the group (agent's choice, D-133).
+    nobody = 65534
+    scratch.chmod(0o755)
+    g = fresh("group-0")
+    os.chown(g, nobody, 0)
+    gr = g / "recipe"
+    shutil.copytree(r, gr)
+    gkey = g / "key"
+    gkey.write_bytes(SEED)
+    gout = g / "out"
+    gout.mkdir()
+    for top, dirs, files in os.walk(g):
+        for name in [top, *[os.path.join(top, x) for x in dirs + files]]:
+            os.chown(name, nobody, nobody)
+    gkey.chmod(0o600)
+    gstate = g / "state"
+    for groups, label in (([], "primary"), ([0], "supplementary")):
+        res = subprocess.run([str(fixture), "build", str(gr), "--sign-key", str(gkey), "--output", str(gout), "--root", str(gstate)],
+                             env=dict(env, HOME=str(g)), capture_output=True, timeout=120, cwd=g,
+                             user=nobody, group=0 if label == "primary" else nobody, extra_groups=groups)
+        text = res.stderr.decode(errors="replace")
+        check(res.returncode == 1 and text == "spam: spam build refuses to run with user or group ID 0, also as a supplementary group (D-112)\n",
+              f"root: group 0 ({label}) is refused first: {res.returncode} {text}")
+        check(not any(gout.iterdir()) and not gstate.exists(), f"root: group 0 ({label}): nothing is written")
 
 
 if ROOT:
