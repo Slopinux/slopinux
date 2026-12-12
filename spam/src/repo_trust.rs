@@ -183,12 +183,18 @@ pub(crate) fn verify<T: Document>(bytes: Vec<u8>, keys: &RoleKeys, repository: &
 }
 
 fn fetch<T: Transport + ?Sized>(transport: &mut T, path: &str, max: usize, role: Role, bound: bool) -> Result<Vec<u8>, Error> {
-    match transport.fetch(path, max) {
-        Ok(bytes) => Ok(bytes),
-        Err(FetchError::NotFound) => Err(Error::Missing(role)),
-        Err(FetchError::TooLarge) if bound => Err(Error::Binding(role)),
-        Err(FetchError::TooLarge) => Err(Error::Malformed(role)),
-        Err(e) => Err(Error::Transport(role, e)),
+    transport.fetch(path, max).map_err(|e| fetch_error(e, role, bound))
+}
+
+fn fetch_error(e: FetchError, role: Role, bound: bool) -> Error {
+    match e {
+        FetchError::NotFound => Error::Missing(role),
+        FetchError::TooLarge if bound => Error::Binding(role),
+        FetchError::TooLarge => Error::Malformed(role),
+        // Only `fetch_listed` gives it: the same result as a wrong file read
+        // locally, which fails the listing's check.
+        FetchError::Mismatch => Error::Binding(role),
+        e => Error::Transport(role, e),
     }
 }
 
@@ -694,8 +700,11 @@ pub(crate) fn bound<T: Transport + ?Sized, D: Document>(
     keys: &RoleKeys,
     name: &str,
 ) -> Result<Verified<D>, Error> {
-    let max = usize::try_from(listed.length).map_err(|_| Error::Binding(role))?;
-    let bytes = fetch(transport, path, max, role, true)?;
+    usize::try_from(listed.length).map_err(|_| Error::Binding(role))?;
+    let bytes = match transport.fetch_listed(path, listed.length, &listed.sha256) {
+        Ok(bytes) => bytes,
+        Err(e) => return Err(fetch_error(e, role, true)),
+    };
     if !listed.matches(&bytes) {
         return Err(Error::Binding(role));
     }

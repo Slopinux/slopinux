@@ -16,7 +16,11 @@ use spam::{
 };
 
 const NAMES: &[&str] = &["main", "extra", "r1", "R.2", "a-b_c+d", "-bad", "", ".hidden", "x y", "main"];
-const URLS: &[&str] = &["/srv/repo", "/srv//repo", "/srv/repo/", "relative", "http://h/p", "https://h/p", "/a/../b", "/", "/srv/re\u{1}po"];
+const URLS: &[&str] = &["/srv/repo", "/srv//repo", "/srv/repo/", "relative", "http://h/p", "https://h/p", "/a/../b", "/", "/srv/re\u{1}po",
+    // Stage 8 #10 part 2 (D-118): HTTP repositories, stored and not.
+    "http://h/p/", "http://H:80/p", "http://h:8080/q", "http://h/p?x", "http://h", "http://h/"];
+/// D-118: mirrors, valid and not (local, https://, the URL itself, duplicates).
+const MIRRORS: &[&str] = &["http://m/p", "http://m2:81/r", "/srv/m", "https://m/p", "http://h/p", "http://m/p/"];
 const RESULTS: &[&str] = &["ok", "expired:targets", "signature:timestamp", "transport:root:not-found", "transport:snapshot:io-5", "no-metadata", "clock", "package", "bogus", "rollback:snapshot", "io-5"];
 
 fn entry(rng: &mut Rng, i: usize) -> Entry {
@@ -27,6 +31,11 @@ fn entry(rng: &mut Rng, i: usize) -> Entry {
     Entry {
         name: if rng.chance(96) { format!("repo{}", i) } else { rng.pick(NAMES).to_string() },
         url: if rng.chance(96) { format!("/srv/r{}", rng.below(4)) } else { rng.pick(URLS).to_string() },
+        mirrors: if rng.chance(30) {
+            (0..1 + rng.below(3)).map(|_| rng.pick(MIRRORS).to_string()).collect()
+        } else {
+            Vec::new()
+        },
         root_sha256: root,
         state_sha256: [root[0] ^ 0xa5; 32],
         state: if rng.chance(98) { format!("s-{:032x}", rng.next() as u128 | ((i as u128) << 64)) } else { "s-bad".to_string() },
@@ -96,6 +105,7 @@ fn invariants(list: &List) -> Result<(), String> {
     for (i, e) in list.entries.iter().enumerate() {
         if !repo_metadata::valid_name(&e.name)
             || repo_config::location(&e.url).ok().as_deref() != Some(e.url.as_str())
+            || repo_config::mirrors(&e.url, &e.mirrors).as_ref() != Ok(&e.mirrors)
             || !repo_config::valid_state(&e.state)
             || (e.result != repo_config::OK && repo_config::parse_code(&e.result).is_none())
         {
@@ -184,6 +194,13 @@ pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
                         };
                         if rng.chance(30) {
                             let key = ["format", "repositories", "retained", "extra"][rng.below(4)];
+                            // Formats 1, 2 and 3 as often as any other value; 3 never
+                            // reads (owners' answer 175.b: format 2 only).
+                            let field = if key == "format" && rng.chance(50) {
+                                Json::from_u64(1 + rng.below(3) as u64)
+                            } else {
+                                field
+                            };
                             if rng.chance(20) {
                                 top.remove(key);
                             } else {
@@ -202,7 +219,7 @@ pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
                             }
                         } else if let Some(Json::Array(items)) = top.get_mut("repositories") {
                             if let Some(Json::Object(e)) = items.first_mut() {
-                                let key = ["name", "url", "root_sha256", "state", "state_sha256", "checked", "result", "x"][rng.below(8)];
+                                let key = ["name", "url", "root_sha256", "state", "state_sha256", "checked", "result", "x", "mirrors", "ca"][rng.below(10)];
                                 if rng.chance(20) {
                                     e.remove(key);
                                 } else {
@@ -221,6 +238,10 @@ pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
         }
         if let Ok(parsed) = first {
             *accepted += 1;
+            let format = json::parse(&bytes).ok().and_then(|v| v.get("format").and_then(Json::as_u64));
+            if format != Some(repo_config::FORMAT) && format != Some(repo_config::FORMAT_1) {
+                return Err(format!("a list of format {:?} accepted {}", format, i));
+            }
             invariants(&parsed).map_err(|e| format!("{} ({})", e, i))?;
             let again = parsed.encode().map_err(|e| format!("accepted list not re-encoded {}: {}", i, e))?;
             if List::parse(&again).as_ref() != Ok(&parsed) {
@@ -266,6 +287,8 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         b"/srv/repo", b"http://h/p", b"https://h/p", b"relative/dir", b"--root-sha256", HEX.as_bytes(),
         b"4C56", b"--profile", b"work", b"--dry-run", b"--json", b"--system", b"--user", b"--root",
         b"/tmp/state", b"--key", b"key.pub", b"hello", b"hello@1", b"", b"--", b"-bad", b"--with",
+        // D-118: mirrors.
+        b"--mirror", b"http://m/r", b"http://h/p/",
         b"--forget",
     ];
     for i in 0..count {
@@ -301,7 +324,7 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
                 if a != b"--" {
                     words.push(a);
                 }
-            } else if matches!(a, b"--root" | b"--key" | b"--profile" | b"--with" | b"--root-sha256") {
+            } else if matches!(a, b"--root" | b"--key" | b"--profile" | b"--with" | b"--root-sha256" | b"--mirror") {
                 k += 1;
             } else if !a.starts_with(b"-") {
                 words.push(a);
@@ -315,6 +338,9 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         if has(b"--root-sha256") && !add {
             return Err(format!("--root-sha256 accepted without repo add {}", i));
         }
+        if has(b"--mirror") && !add {
+            return Err(format!("--mirror accepted without repo add {}", i));
+        }
         if add {
             let digest = options
                 .windows(2)
@@ -325,8 +351,16 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
                 return Err(format!("repo add accepted without a valid --root-sha256 {}", i));
             }
             let url = words.get(3).and_then(|u| core::str::from_utf8(u).ok()).unwrap_or("");
-            if repo_config::location(url).is_err() {
+            let Ok(stored) = repo_config::location(url) else {
                 return Err(format!("repo add accepted with a refused URL {}: {:?}", i, url));
+            };
+            let given: Vec<String> = options
+                .windows(2)
+                .filter(|p| p[0] == b"--mirror")
+                .filter_map(|p| core::str::from_utf8(p[1]).ok().map(str::to_string))
+                .collect();
+            if repo_config::mirrors(&stored, &given).is_err() {
+                return Err(format!("repo add accepted with refused mirrors {}: {:?}", i, given));
             }
         }
         let remove = command == b"repo" && words.get(1).copied() == Some(b"remove");

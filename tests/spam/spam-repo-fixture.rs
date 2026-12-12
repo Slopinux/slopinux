@@ -222,6 +222,9 @@ fn write() -> Result<String, String> {
                         "optional" => entry.optional = list()?,
                         "provides" => entry.provides = list()?,
                         "conflicts" => entry.conflicts = list()?,
+                        // A signed length other than the archive's (D-118: the
+                        // 128 MiB bound checked before any download).
+                        "length" => entry.length = value.as_u64().ok_or("override length")?,
                         _ => return Err(format!("unknown override {}", field)),
                     }
                 }

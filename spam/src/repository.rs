@@ -51,6 +51,36 @@ pub enum FetchError {
     Refused,
     /// An I/O error (errno).
     Io(i32),
+    /// The file has another length or SHA-256 than its signed listing (an HTTP
+    /// transport checks that itself, D-118; every server gave a wrong file).
+    Mismatch,
+    /// A network transfer failed (HTTP transports, D-118).
+    Network(Net),
+}
+
+/// Why a network transfer failed, as stored in a repository's `result` code
+/// (D-118). The transport keeps the hosts and the detailed reasons for messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Net {
+    /// The host name did not resolve.
+    Resolve,
+    /// No address accepted a connection, or connecting took too long.
+    Connect,
+    /// The connection failed while data was exchanged (for example a reset).
+    Connection,
+    /// Nothing arrived within the idle limit, or the attempt took longer than its
+    /// total limit.
+    Timeout,
+    /// The server answered with this HTTP status (100 to 999).
+    Status(u16),
+    /// The response was malformed or unsupported (framing, ranges, a content
+    /// coding other than identity).
+    Protocol,
+    /// A redirect could not be followed: no single `Location`, an invalid
+    /// target, a loop or more than five.
+    Redirect,
+    /// A redirect to `https://`, which this version cannot follow.
+    Https,
 }
 
 /// Reads repository files. Paths are relative, `/`-separated and already validated
@@ -58,6 +88,18 @@ pub enum FetchError {
 /// Transports provide bytes only; all trust decisions are made from signatures.
 pub trait Transport {
     fn fetch(&mut self, path: &str, max: usize) -> Result<Vec<u8>, FetchError>;
+
+    /// A file whose exact length and SHA-256 a signed listing gives (snapshot and
+    /// targets metadata). The caller checks the result against the listing
+    /// whatever the transport does; a transport that can use the expected
+    /// content (HTTP: a wrong file fails that server and the next mirror is
+    /// tried, D-092) may return `Mismatch` when no server had it. The default
+    /// reads at most `length` bytes.
+    fn fetch_listed(&mut self, path: &str, length: u64, sha256: &[u8; 32]) -> Result<Vec<u8>, FetchError> {
+        let _ = sha256;
+        let max = usize::try_from(length).map_err(|_| FetchError::TooLarge)?;
+        self.fetch(path, max)
+    }
 }
 
 /// A repository in a local directory. Every component of its absolute path and of
@@ -225,8 +267,9 @@ pub fn check_package(target: &Target, archive: &[u8]) -> Result<(VerifiedPackage
 }
 
 /// Reads a target's archive through `transport` and checks it with `check_package`.
-/// An absolute URL cannot be read by a path transport (`Error::Location`); HTTP is
-/// a later work item.
+/// A full URL is refused (`Error::Location`): archives come only from the
+/// repository itself (D-118); the commands download an HTTP repository's archives
+/// themselves, below its URL and mirrors (`repo_transport::archive_source`).
 pub fn fetch_package<T: Transport + ?Sized>(
     transport: &mut T,
     target: &Target,

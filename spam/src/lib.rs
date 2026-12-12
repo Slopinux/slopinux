@@ -59,3 +59,6 @@ pub mod keyfile;
 pub mod publish;
 pub mod publish_repo;
 pub mod publish_cli;
+pub mod repo_http;
+pub mod repo_transport;
+pub mod progress;

@@ -8,11 +8,19 @@
 //! fails for a reason that is the mirror's (network, HTTP status, malformed
 //! response, time limit, size bound), the next mirror is tried in order (owner
 //! decision). A local failure (the sink, `socket`, `poll`, invalid arguments) ends
-//! the job at once. Progress is reported through [`Event`]s; drawing it is the
+//! the job at once. A cut transfer of a file with a known SHA-256 continues on the
+//! next mirror with `Range`; one without a known SHA-256 starts there from zero, and
+//! a mirror whose continued attempt ends in a mismatch is retried once from zero
+//! (D-118). Progress is reported through [`Event`]s; drawing it is the
 //! caller's job.
 //!
 //! Name resolution (`slop_resolve`) blocks the loop while it runs, bounded by the
-//! connect limit; numeric addresses and /etc/hosts names do not wait.
+//! connect limit, the looking job's own deadline and the earliest deadline of
+//! every job still running (owners' answer 192.b, 2026-12-11: no lookup holds
+//! another file past its limit); numeric addresses and /etc/hosts names do not
+//! wait. Hashing a finished file also blocks the loop; the other jobs'
+//! deadlines are then enforced only afterwards (owners' answer 191.a: hashing
+//! is not counted, D-118).
 
 use alloc::ffi::CString;
 use alloc::vec;
@@ -21,7 +29,7 @@ use alloc::vec::Vec;
 use sloplibc::ffi;
 use sloplibc::net::{self as c, Pollfd};
 
-use crate::http::{Error, Limits, Transfer};
+use crate::http::{Error, Fetch, Limits, Transfer};
 use crate::net::{self, Resolver};
 use crate::url::Url;
 
@@ -47,7 +55,9 @@ pub enum Content {
     Known { size: u64, sha256: [u8; 32] },
     /// A file whose size and digest nobody can know beforehand (for example
     /// repository timestamp metadata, which a size bound protects): at most
-    /// `max_size` bytes, and the caller verifies the content itself.
+    /// `max_size` bytes, and the caller verifies the content itself. Since nothing
+    /// could detect a splice, such a file is never continued on another mirror:
+    /// each mirror is asked for the whole file (D-118).
     Bounded { max_size: u64 },
 }
 
@@ -82,6 +92,11 @@ pub struct Job {
     /// otherwise the sink is truncated first. A sink longer than the size bound is
     /// truncated either way.
     pub resume: bool,
+    /// One deadline for this job across all its mirrors, attempts and redirects,
+    /// in milliseconds from its first attempt (owners' answer, D-118); the
+    /// per-attempt limits still apply. `None`: no such deadline. Each job has its
+    /// own, so the caller can size it to the job's mirrors (PR #129 review).
+    pub limit_ms: Option<u64>,
 }
 
 /// Settings for one [`run`].
@@ -95,6 +110,9 @@ pub struct Options {
     pub hosts: Option<CString>,
     pub resolv: Option<CString>,
     pub dns_port: u16,
+    /// After the first failed job start no further job (D-118, review of PR #129):
+    /// the running ones finish, the queued ones fail with no attempt.
+    pub stop_after_failure: bool,
 }
 
 /// What [`run`] reports while it works. `job` is an index into the jobs.
@@ -146,6 +164,9 @@ struct Active {
     transfer: Transfer,
     attempts: Vec<(usize, Error)>,
     revents: i16,
+    /// This attempt is the one retry from zero of a mirror whose resumed attempt
+    /// ended in a mismatch.
+    retried: bool,
 }
 
 /// Checks every argument before any sink is touched. Each sink must be a regular
@@ -227,35 +248,84 @@ fn prepare_sink(job: &Job) -> Result<u64, Error> {
     Ok(keep)
 }
 
+/// Truncates a sink to nothing and positions it at the start.
+fn empty_sink(sink: i32) -> Result<(), Error> {
+    // SAFETY: plain integer arguments.
+    if unsafe { c::ftruncate(sink, 0) } != 0 {
+        return Err(Error::Sink(ffi::errno()));
+    }
+    // SAFETY: plain integer arguments.
+    if unsafe { c::lseek(sink, 0, c::SEEK_SET) } < 0 {
+        return Err(Error::Sink(ffi::errno()));
+    }
+    Ok(())
+}
+
 struct Runner<'a, 'o> {
     jobs: &'a [Job],
     limits: Limits,
     resolver: Resolver,
     results: Vec<Option<Outcome>>,
     observer: &'o mut dyn FnMut(Event<'_>),
+    /// A job has failed (acted on only with `Options::stop_after_failure`).
+    failed: bool,
+    /// Each job's deadline (`Job::limit_ms`) once it has started.
+    job_deadlines: Vec<Option<u64>>,
 }
 
 impl Runner<'_, '_> {
     /// Starts an attempt on `mirror` or later mirrors of `job`, from a sink holding
     /// `written` bytes. Records the job's result if no attempt could start.
-    fn start(&mut self, job: usize, mut mirror: usize, written: u64, mut attempts: Vec<(usize, Error)>) -> Option<Active> {
+    /// `retried`: the first attempt is the retry from zero of `mirror` (D-118).
+    /// `owner`: the mirror whose bytes the sink holds (the first one for bytes the
+    /// caller kept from an earlier run).
+    fn start(
+        &mut self,
+        job: usize,
+        mut mirror: usize,
+        mut written: u64,
+        mut attempts: Vec<(usize, Error)>,
+        mut retried: bool,
+        owner: usize,
+    ) -> Option<Active> {
         let spec = &self.jobs[job];
+        if self.job_deadlines[job].is_none() {
+            if let (Some(limit), Ok(now)) = (spec.limit_ms, net::now_ms()) {
+                self.job_deadlines[job] = Some(now.saturating_add(limit));
+            }
+        }
+        self.cap_lookups();
         while let Some(url) = spec.urls.get(mirror) {
+            if self.job_deadlines[job].is_some_and(|d| net::now_ms().is_ok_and(|now| now >= d)) {
+                attempts.push((mirror, Error::JobTimeout));
+                break;
+            }
+            // A file nobody can check is never continued on another server: that
+            // server is asked for the whole file (D-118). The bytes stay in the sink
+            // until another server is really asked, so a job that ends here keeps
+            // them as before.
+            if written > 0 && mirror != owner && spec.content.sha256().is_none() {
+                if let Err(e) = empty_sink(spec.sink) {
+                    attempts.push((mirror, e));
+                    break;
+                }
+                written = 0;
+                (self.observer)(Event::Progress { job, done: 0, total: None });
+            }
             (self.observer)(Event::Attempt { job, mirror, url });
             let started = net::now_ms().map_err(Error::Local).and_then(|now| {
-                Transfer::start(
-                    url.clone(),
-                    spec.sink,
+                let fetch = Fetch {
+                    url: url.clone(),
+                    sink: spec.sink,
                     written,
-                    spec.content.max_size(),
-                    spec.content.sha256(),
-                    self.limits,
-                    &mut self.resolver,
-                    now,
-                )
+                    max_size: spec.content.max_size(),
+                    expect: spec.content.sha256(),
+                    deadline: self.job_deadlines[job],
+                };
+                Transfer::start(fetch, self.limits, &mut self.resolver, now)
             });
             match started {
-                Ok(transfer) => return Some(Active { job, mirror, transfer, attempts, revents: 0 }),
+                Ok(transfer) => return Some(Active { job, mirror, transfer, attempts, revents: 0, retried }),
                 Err(error) => {
                     (self.observer)(Event::MirrorFailed { job, mirror, error: &error });
                     let last = error.is_final();
@@ -264,6 +334,7 @@ impl Runner<'_, '_> {
                         break;
                     }
                     mirror += 1;
+                    retried = false;
                 }
             }
         }
@@ -271,34 +342,63 @@ impl Runner<'_, '_> {
         None
     }
 
+    /// Cuts lookups short at the earliest overall limit of the running jobs
+    /// (started, not finished), the starting one included (owners' answer 192.b,
+    /// D-118): a lookup blocks every download, so none may run over because of it.
+    fn cap_lookups(&mut self) {
+        let earliest = self
+            .job_deadlines
+            .iter()
+            .zip(&self.results)
+            .filter(|(_, result)| result.is_none())
+            .filter_map(|(deadline, _)| *deadline)
+            .min();
+        self.resolver.cap_at(earliest);
+    }
+
     fn finish(&mut self, job: usize, outcome: Outcome) {
+        self.failed |= outcome.is_err();
         self.results[job] = Some(outcome);
         (self.observer)(Event::Finished { job });
     }
 
     /// Handles a failed attempt: the next mirror, or the end of the job.
+    ///
+    /// Two rules keep one server's bytes from spoiling another's (D-118, review of
+    /// PR #129): a file without a known SHA-256 (`Content::Bounded`) is never
+    /// continued on another server, the next one is asked for the whole file (see
+    /// [`Runner::start`]); and when an attempt whose sink held bytes it did not
+    /// fetch itself ends in a mismatch, that says nothing about this server, so it
+    /// is asked once more for the whole file before the next one. A retry starts
+    /// from zero, so it is never retried again: a job makes at most `2 x mirrors`
+    /// attempts.
     fn failed(&mut self, mut active: Active, error: Error) -> Option<Active> {
         (self.observer)(Event::MirrorFailed { job: active.job, mirror: active.mirror, error: &error });
+        let job = active.job;
+        let retry = error == Error::Mismatch && active.transfer.continued() && !active.retried;
         let kept = active.transfer.fail(&error);
         if let Ok(done) = kept {
-            (self.observer)(Event::Progress { job: active.job, done, total: None });
+            (self.observer)(Event::Progress { job, done, total: None });
         }
         let last = error.is_final();
         active.attempts.push((active.mirror, error));
         match kept {
             Err(sink_error) => {
                 active.attempts.push((active.mirror, sink_error));
-                self.finish(active.job, Err(Failure { attempts: active.attempts }));
+                self.finish(job, Err(Failure { attempts: active.attempts }));
                 None
             }
             Ok(_) if last => {
-                self.finish(active.job, Err(Failure { attempts: active.attempts }));
+                self.finish(job, Err(Failure { attempts: active.attempts }));
                 None
             }
             Ok(written) => {
-                let job = active.job;
                 drop(active.transfer);
-                self.start(job, active.mirror + 1, written, active.attempts)
+                if retry {
+                    self.start(job, active.mirror, written, active.attempts, true, active.mirror)
+                } else {
+                    self.start(job, active.mirror + 1, written, active.attempts, false, active.mirror)
+                }
             }
         }
     }
@@ -341,17 +441,22 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
         resolver: Resolver::new(options.hosts.clone(), options.resolv.clone(), options.dns_port),
         results: (0..jobs.len()).map(|_| None).collect(),
         observer,
+        failed: false,
+        job_deadlines: vec![None; jobs.len()],
     };
     let mut buffer = vec![0u8; RECV_BUFFER];
     let mut active: Vec<Active> = Vec::new();
     let mut next_job = 0;
     loop {
-        while active.len() < options.concurrency && next_job < jobs.len() {
+        while !(options.stop_after_failure && runner.failed)
+            && active.len() < options.concurrency
+            && next_job < jobs.len()
+        {
             let job = next_job;
             next_job += 1;
             match prepare_sink(&jobs[job]) {
                 Ok(written) => {
-                    if let Some(a) = runner.start(job, 0, written, Vec::new()) {
+                    if let Some(a) = runner.start(job, 0, written, Vec::new(), false, 0) {
                         active.push(a);
                     }
                 }
@@ -386,12 +491,25 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
             // A step of an earlier transfer may have blocked (a lookup, hashing a
             // finished file), so the clock is read for each one.
             let now = net::now_ms().map_err(Error::Local)?;
-            // Ready descriptors first, so data that arrived in time is not lost to a
-            // deadline that passed while the loop was busy.
+            // Past the job's deadline a ready socket is read once more, and the
+            // job ends unless that read finished the file (D-118, PR #129
+            // reviews): bytes that were waiting while another job's step blocked
+            // the loop are still taken, and a socket that is always readable
+            // cannot keep the job alive. Ready descriptors come before an
+            // attempt's own limits, so data that arrived in time is not lost to a
+            // limit that passed while the loop was busy.
+            let expired = runner.job_deadlines[a.job].is_some_and(|d| now >= d);
             let step = if a.revents != 0 {
                 let revents = a.revents;
                 a.revents = 0;
-                a.transfer.on_ready(revents, now, &mut buffer, &mut runner.resolver)
+                runner.cap_lookups();
+                let step = a.transfer.on_ready(revents, now, &mut buffer, &mut runner.resolver);
+                match step {
+                    Ok(progress) if expired && !progress.complete => Err(Error::JobTimeout),
+                    other => other,
+                }
+            } else if expired {
+                Err(Error::JobTimeout)
             } else if now >= a.transfer.deadline() {
                 a.transfer.on_timer(now)
             } else {

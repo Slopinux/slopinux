@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Build the reproducible QEMU-only SPAM repository integration image (D-114), or
-with the argument `publish` the repository publishing image (D-116)."""
+with the argument `publish` the repository publishing image (D-116), or with `http`
+the HTTP repository image (D-118: also /bin/slopnet and the network modules of
+the directory KMODS names, in /lib/modules with their load-order, D-071)."""
 from pathlib import Path
 import os
 import shutil
@@ -10,14 +12,25 @@ root = Path(__file__).resolve().parents[1]
 build = Path(os.environ.get("BUILD", root / "build")).resolve()
 if not build.is_relative_to(root / "build"):
     raise SystemExit("BUILD must be inside the repository's build directory")
-suite = "publish" if sys.argv[1:] == ["publish"] else "repo"
+suite = sys.argv[1] if sys.argv[1:] in (["publish"], ["http"]) else "repo"
 work = build / f"rootfs-spam-{suite}"
 if work.exists():
     shutil.rmtree(work)
 for name in ["bin", "dev"]:
     (work / name).mkdir(parents=True, mode=0o755)
-for name, destination in [(f"spam-{suite}-selftest", "init"), ("spam", "bin/spam"), ("slophello", "bin/slophello")]:
+programs = [(f"spam-{suite}-selftest", "init"), ("spam", "bin/spam")]
+programs += [("slopnet", "bin/slopnet")] if suite == "http" else [("slophello", "bin/slophello")]
+for name, destination in programs:
     shutil.copyfile(build / "bin" / name, work / destination)
     (work / destination).chmod(0o755)
+if suite == "http":
+    kmods = Path(os.environ["KMODS"])
+    modules = work / "lib/modules"
+    modules.mkdir(parents=True, mode=0o755)
+    (work / "lib").chmod(0o755)
+    order = (kmods / "load-order").read_text().split()
+    for name in ["load-order", *order]:
+        shutil.copyfile(kmods / name, modules / name)
+        (modules / name).chmod(0o644)
 subprocess.run([sys.executable, root / "scripts/mkcpio.py", work,
                 build / f"spam-{suite}-initramfs.cpio", "--device", "dev/console:0600:5:1"], check=True)
