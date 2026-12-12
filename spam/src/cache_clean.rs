@@ -139,7 +139,19 @@ pub fn prepare(target: &Target, dry: bool, hook: Hook) -> Result<Cleaning> {
     let Some(dir) = open_dir(&root, &cleaning.path, policy)? else {
         return Ok(cleaning);
     };
-    let names = dir.children()?;
+    let names = match dir.children() {
+        Ok(names) => names,
+        Err(Error::Invalid("invalid or oversized directory")) => {
+            return Err(repos::error(
+                "invalid",
+                format!(
+                    "{} holds more than 32,768 entries, the most spam reads from one directory; nothing was removed. Move files out of that directory by hand until it holds at most 32,768, then run spam cache clean again; spam check cannot read it either until then (D-138)",
+                    cleaning.path
+                ),
+            ));
+        }
+        Err(e) => return Err(e),
+    };
     // Between the listing and the inspection of each name (also in a dry run,
     // which holds no lock, so a name may vanish here).
     hook("cache-listed")?;
