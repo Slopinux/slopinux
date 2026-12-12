@@ -1,0 +1,38 @@
+main
+show_func sizeof __func__=10
+shared=0
+other_sum=102
+table[2]=30
+hello from misc.2
+counter=0
+other_counter_bump=10
+counter after=10
+set_by_other=5
+same_name here=1
+same_static here=10
+other_static_value=22
+other_fnptr=1000
+set_by_other after=51
+blue neg other
+BIG=2147483647
+T_B=6
+sizeof(enum small)=4
+NEG < RED=1
+enum arith=27
+'a'=97
+'\377'=-1
+'\x7f'=127
+L'x'=120
+u'\u00e9'=233
+U'\U0001F600'=128512
+'\n' + '\t'=19
+sizeof 'a'=4
+next_id=1100
+next_id=2101
+next_id=3102
+vol=8
+aligned=1
+ai aligned=1
+compound sum=30
+compound literal value=4
+finish=7

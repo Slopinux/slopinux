@@ -1,0 +1,139 @@
+/* status: 7 */
+/* Declarations and linkage across two translation units (misc.c.in and misc.2.c.in):
+ * external objects and functions, tentative definitions completed in the other unit,
+ * arrays of unknown size, static functions and objects of the same name in both units,
+ * a block-scope extern; and __func__, enumerations, character constants, static locals,
+ * volatile objects, _Alignas, compound literals in a loop, _Static_assert, and a
+ * _Noreturn function that ends the program through exit() with status 7. */
+#include <stdlib.h>
+
+#include "runtest.h"
+
+extern int shared;                 /* defined (tentatively) in misc.2.c.in */
+extern int table[];                /* size known only there */
+extern const char greeting[];
+int counter;                       /* tentative here, defined with a value nowhere else */
+int counter;
+int set_by_other = 5;              /* misc.2.c.in modifies it */
+int other_sum(int n);
+int other_static_value(void);
+int (*other_fnptr(void))(int);
+long other_counter_bump(void);
+
+static int same_name(void) { return 1; }
+static int same_static = 10;
+
+enum color { RED, GREEN = 5, BLUE, NEG = -3, BIG = 0x7fffffff };
+enum small { S0, S1 };
+typedef enum { T_A = 2, T_B = T_A * 3 } tenum;
+
+_Static_assert(sizeof(enum color) == 4, "enum size");
+_Static_assert(BLUE == 6, "enumerator after a value");
+
+_Noreturn static void finish(int status)
+{
+    p_i("finish", status);
+    exit(status);
+}
+
+static const char *name_of(enum color c)
+{
+    switch (c) {
+    case RED: return "red";
+    case GREEN: return "green";
+    case BLUE: return "blue";
+    case NEG: return "neg";
+    default: return "other";
+    }
+}
+
+static int next_id(void)
+{
+    static int id = 100;
+    static int calls;
+
+    calls++;
+    return id++ + calls * 1000;
+}
+
+static void show_func(void)
+{
+    put_s(__func__);
+    put_s(" ");
+    p_i("sizeof __func__", sizeof __func__);
+}
+
+int main(void)
+{
+    volatile int vol = 3;
+    _Alignas(16) char aligned[3] = { 1, 2, 3 };
+    _Alignas(8) int ai = 4;
+    enum color c = BLUE;
+    tenum t = T_B;
+    int sum = 0, i;
+
+    put_s(__func__);
+    put_s("\n");
+    show_func();
+    p_i("shared", shared);
+    shared = 42;
+    p_i("other_sum", other_sum(3));
+    p_i("table[2]", table[2]);
+    put_s(greeting);
+    put_s("\n");
+    p_i("counter", counter);
+    counter = 9;
+    p_i("other_counter_bump", other_counter_bump());
+    p_i("counter after", counter);
+    p_i("set_by_other", set_by_other);
+    p_i("same_name here", same_name());
+    p_i("same_static here", same_static);
+    p_i("other_static_value", other_static_value());
+    p_i("other_fnptr", other_fnptr()(5));
+    {
+        extern int set_by_other;   /* block-scope extern: the same object */
+        set_by_other += 1;
+    }
+    p_i("set_by_other after", set_by_other);
+
+    put_s(name_of(c));
+    put_s(" ");
+    put_s(name_of(NEG));
+    put_s(" ");
+    put_s(name_of((enum color)1));
+    put_s("\n");
+    p_i("BIG", BIG);
+    p_i("T_B", t);
+    p_i("sizeof(enum small)", sizeof(enum small));
+    p_i("NEG < RED", NEG < RED);
+    p_i("enum arith", GREEN * BLUE + NEG);
+
+    p_i("'a'", 'a');
+    p_i("'\\377'", '\377');
+    p_i("'\\x7f'", '\x7f');
+    p_i("L'x'", L'x');
+    p_i("u'\\u00e9'", u'é');
+    p_i("U'\\U0001F600'", U'\U0001F600');
+    p_i("'\\n' + '\\t'", '\n' + '\t');
+    p_i("sizeof 'a'", sizeof 'a');
+
+    p_i("next_id", next_id());
+    p_i("next_id", next_id());
+    p_i("next_id", next_id());
+
+    vol = vol + 1;
+    vol += vol;
+    p_i("vol", vol);
+    p_i("aligned", ((unsigned long)aligned & 15) == 0 && aligned[2] == 3);
+    p_i("ai aligned", ((unsigned long)&ai & 7) == 0 && ai == 4);
+
+    for (i = 0; i < 3; i++) {
+        int *p = (int[]){ i * 10 };   /* a new initialization on each pass */
+
+        sum += *p;
+    }
+    p_i("compound sum", sum);
+    p_i("compound literal value", ((struct { int a, b; }){ 3, 4 }).b);
+
+    finish(7);
+}
