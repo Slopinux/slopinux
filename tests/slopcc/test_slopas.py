@@ -177,6 +177,10 @@ GENERATED = [
      "FILE:3998: error: too many sections (more than 4000)\n"),
     ("bigzero", "\t.zero 200000000\n\t.zero 100000000\n",
      "FILE:2: error: section .text too large (more than 268435456 bytes in all sections)\n"),
+    # a message longer than the 1024-byte buffer is cut, and says so
+    ("longecho", "\t.byte 1 " + "x" * 3000 + "\n",
+     "FILE:1: error: unexpected text: " + "x" * (1023 - 17) +
+     "... [cut at 1023 of 3017 bytes]\n"),
 ]
 
 

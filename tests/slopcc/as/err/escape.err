@@ -1,0 +1,2 @@
+FILE:2: error: unexpected text: "\x1b[31mRED\x07"
+FILE:3: error: invalid byte 0x7f outside a string literal
