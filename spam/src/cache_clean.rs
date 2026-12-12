@@ -144,7 +144,15 @@ pub fn prepare(target: &Target, dry: bool, hook: Hook) -> Result<Cleaning> {
     // which holds no lock, so a name may vanish here).
     hook("cache-listed")?;
     for name in names {
-        let st = fs::lstat(&dir, &name)?;
+        let st = match fs::lstat(&dir, &name) {
+            Ok(st) => st,
+            // A dry run holds no lock: a writer removed or renamed the name
+            // since the listing, so it is not in the cache the run shows.
+            // A real run holds the lock every writer of the cache holds, so a
+            // vanished name stays an error there.
+            Err(Error::Io(ffi::ENOENT)) if dry => continue,
+            Err(e) => return Err(e),
+        };
         let kind = classify(&name, st.st_mode, st.st_nlink, st.st_uid, policy).map_err(|why| {
             Error::Dirty(format!(
                 "{}/{} is {}; spam cache clean removes only what spam writes into the cache, so nothing was removed",
