@@ -1738,7 +1738,9 @@ also when only local repositories are involved) with `FILE:LINE` and the reason,
 a value that is not an integer or is outside 1 to 86400000, a file or directory not
 owned by root (system file) or the caller (user file) or writable by group or others,
 a symbolic link anywhere in the path, a file that is not a single-link regular file
-or is larger than 64 KiB. Other commands are not affected. `spam config` still shows
+or is larger than 64 KiB, a file or directory the caller cannot read (for example a
+system file root made 0600, or `/etc/spam` 0700: every ordinary user's downloading
+commands then stop with "permission denied"). Other commands are not affected. `spam config` still shows
 its report (the file's status `invalid` with the reason) and then exits 1 with the
 same error.
 
@@ -1755,16 +1757,21 @@ names; VALUE is digits only (no sign, leading zero, `_` or unit); anything else 
 usage error (exit 2), as are `--root`, `--profile` and `--dry-run`. It creates missing
 `~/.config` and `~/.config/spam` with mode 0700 (a missing `/etc/spam` 0755; `$HOME`
 and `/etc` must exist), and writes the file with the scope's mode (user 0600, system
-0644) through a synced temporary file and a rename, under a lock on the directory
+0644; an existing file of another mode keeps it until a `set` changes a value, since
+the same value writes nothing) through a synced temporary file and a rename, under a lock on the directory
 (another `config set` at the same time is `busy`). It changes only a file it can
 rewrite faithfully: it replaces the value on the key's line (`KEY = V` under a bare
 `[download]` header, or `download.KEY = V`), inserts a missing key right after
 `[download]`, or appends a `[download]` table; every other byte stays, and the result
 must read back as the old settings with that one value changed. A file in another
 spelling (an inline table, quoted keys or headers) or an invalid file is refused and
-left unchanged ("edit the file by hand"). The same value again writes nothing
-(`changed: false`). A temporary file a killed `set` left (`.tmp-<32 hex>`) is removed
-by the next `set`. Output: `download.idle_timeout_ms = 5000 in PATH (was 30000)`;
+left unchanged ("edit the file by hand"), and so is a change that would make the
+file larger than 64 KiB (a file spam would then refuse to read). A key it inserts or
+a table it appends gets CRLF line endings when the file has any CRLF (also in a file
+that mixes line endings), else LF. The same value again writes nothing
+(`changed: false`). A temporary file (`.tmp-<32 hex>`) that a `set` killed or failed
+after writing it left is removed by the next `set`. Every path in the human output
+is escaped (a line break in `HOME` stays on its line). Output: `download.idle_timeout_ms = 5000 in PATH (was 30000)`;
 with `--json`: `ok`, `changed`, `file`, `key`, `value`, `previous` (the file's value
 before, or null), `removed`, `scope`. Checkpoints (test program): `locked`,
 `config-written`, `committed`, `commit-synced`; a failure after the rename is

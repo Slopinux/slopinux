@@ -19,7 +19,10 @@ on #129 (such as #130, `stage8-13f-https-repos`) meets when it merges:
   `cli::downloads()` names (`repo add`, `repo update`, `update`, `install NAME`)
   and calls `repo_http::set_limits` with the configured keys only; `--root` reads
   no file. A new downloading command (or an HTTPS one that is not in
-  `downloads()`) must be added there, or it keeps the defaults.
+  `downloads()`) must be added there, or it keeps the defaults. Also add its
+  command line to the list in `config-cases.rs` (`commands`, over
+  `cli::reads_configuration`): that check catches a listed command whose
+  classification changes, not a new command nobody listed.
 - `toml.rs` gained `parse_located` (the line of every statement) and
   `Display for ErrorKind`; `toml::parse` and its error text are unchanged.
 - Tests: `tests/spam/config-cases.rs` (unit), `config-fuzz.rs` (two families),
@@ -27,7 +30,7 @@ on #129 (such as #130, `stage8-13f-https-repos`) meets when it merges:
   `configured_limits()` in `spam-http-repo-servers.py`. `spam-fault` reads
   `SPAM_TEST_SYSTEM_CONFIG` (a stand-in for the system file; host suites must
   never use the real `/etc/spam`).
-- Open: D-132's sixteen agent's choices, first the per-file limit that the
+- Open: D-132's twenty agent's choices, first the per-file limit that the
   settings now change although 169.a gives it no option.
 
 ## Next session: the HTTPS integration on top of #10 part 2
@@ -118,8 +121,8 @@ on #129 (such as #130, `stage8-13f-https-repos`) meets when it merges:
   of the running jobs before each job starts and before each ready socket is
   read, so every lookup ends there (as unanswered). `Resolver::new` is unchanged
   (no cap). A TLS step that could block the loop would need the same treatment.
-  (5) **174.b:** the per-attempt limits are to become user settings; on this
-  branch nothing changed (constants `http::DEFAULT_*_MS`, read through
+  (5) **174.b:** the per-attempt limits are to become user settings; on
+  `stage8-10b-http-repos` nothing changed (constants `http::DEFAULT_*_MS`, read through
   `repo_http::limits()`). `stage8-12d-config` (D-132, section above) makes them
   settings of the configuration files.
 - **What my code assumes about the byte stream.** Nothing beyond ordered bytes with

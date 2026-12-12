@@ -2038,12 +2038,10 @@ decision file; the rules and the index of all decisions are in
       time limit of any running download, so that no file runs over because of a
       lookup (below, "Time limits").
   19. **Per-attempt limits as settings (174.b, 2026-12-11):** the per-attempt limits
-      (connect, silence, total) are to become settings the user can change. The
-      mechanism is not decided (configuration files are Stage 8 item 12, not
-      started), so this is **not built**: the limits stay fixed until the owners
-      choose the mechanism (STATUS.md lists it as unfinished). Built since by D-132
-      (Stage 8 #12 part 4, `stage8-12d-config`): the three limits are settings in
-      the configuration files of item 12's answer 12.
+      (connect, silence, total) are settings the user can change. This decision
+      built nothing for it (on `stage8-10b-http-repos` the limits are fixed); D-132
+      (Stage 8 #12 part 4, `stage8-12d-config`) builds them as settings in the
+      configuration files of item 12's answer 12.
 - **Choices (agent engineering within the decisions; reference in docs/spam/README.md "HTTP
   repositories"):**
   - **One selection point.** `repo_transport.rs` alone turns a stored URL into a
@@ -2448,7 +2446,8 @@ decision file; the rules and the index of all decisions are in
      range, unsafe owner or mode, a link, too large). (a) Every command that may
      download (`repo add`, `repo update`, `update`, `install NAME`) refuses to run,
      error `invalid` naming `FILE:LINE` (or `FILE` and the reason), before it opens
-     anything, also when it would only use local repositories; other commands are
+     anything, also when it would only use local repositories, and also when the
+     caller cannot read the file or its directory (question 17); other commands are
      not affected; `spam config` prints its report with the file's status
      `invalid` and the reason, then the same error, exit 1; (b) only commands that
      actually contact an HTTP server refuse; (c) the file is ignored with a warning.
@@ -2458,8 +2457,9 @@ decision file; the rules and the index of all decisions are in
      symbolic link (every directory on the path also passes SPAM's state-path rule:
      owned by root or the caller, not writable by group or others unless root-owned
      and sticky); a user file readable by others (0644, as editors create it) is
-     accepted; a missing file or directory sets nothing; (b) the user file must
-     also be private (0600); (c) another size limit.
+     accepted; a missing file or directory sets nothing; a file or directory the
+     caller cannot read is a file that cannot be used (choice 7), not a missing
+     one; (b) the user file must also be private (0600); (c) another size limit.
   9. What `spam config set` does to the file. (a) It changes only a file it can
      rewrite faithfully: the value's text on the key's line (`KEY = V` under a bare
      `[download]` header, or `download.KEY = V` at the top) is replaced, a missing
@@ -2469,10 +2469,14 @@ decision file; the rules and the index of all decisions are in
      that one value changed. Other spellings (an inline table, quoted keys or
      headers, a dotted table when the key is missing) are refused ("edit the file by
      hand"), and so is an invalid file (`FILE:LINE`, "correct it by hand first"),
-     left unchanged; (b) rewrite the whole file in a normal form (comments lost);
+     left unchanged, and a change whose result would be larger than 64 KiB
+     (question 18); (b) rewrite the whole file in a normal form (comments lost);
      (c) append a new line even when the key exists elsewhere.
   10. Modes and directories. (a) The written file gets the scope's file mode (user
-      0600, system 0644) also when it had another one; missing `~/.config` and
+      0600, system 0644) also when it had another one, whenever it writes: a
+      `set` of the value the file already has writes nothing (choice 13), so an
+      existing 0644 user file stays 0644 until a value changes (question 19);
+      missing `~/.config` and
       `~/.config/spam` are created 0700, a missing `/etc/spam` 0755 (`/etc` must
       exist; `$HOME` must exist); (b) keep an existing file's mode; (c) create no
       directories.
@@ -2482,9 +2486,10 @@ decision file; the rules and the index of all decisions are in
       read-only query anyone may run; (b) something else.
   12. Two `spam config set` at once. (a) One at a time per directory: a
       non-blocking lock on the configuration directory itself (no lock file); the
-      second gets `busy`; a temporary file a killed `set` left (`.tmp-<32 hex>`) is
-      removed by the next `set` (plain single-link files of the owner only) and
-      reported in its output; (b) wait for the other.
+      second gets `busy`; a temporary file (`.tmp-<32 hex>`) that a `set` left
+      when it was killed, or failed with an error after writing it (checkpoint
+      `config-written`), is removed by the next `set` (plain single-link files of
+      the owner only) and reported in its output; (b) wait for the other.
   13. A value equal to the one the file already has. (a) Nothing is written
       (`changed: false`); (b) the file is written anyway.
   14. The other file. (a) `spam config set` reads and changes only its own file: a
@@ -2501,6 +2506,24 @@ decision file; the rules and the index of all decisions are in
       any other setting. A key can be returned to its default by setting the
       default value or by editing the file. (a) Leave them out; (b) add `spam
       config unset KEY`.
+  17. A system file (or `/etc/spam`) an ordinary user cannot read (root made it
+      0600, 0640 or 0700 by hand; `spam config set --system` writes 0644 in 0755).
+      (a) Every ordinary user's downloading commands stop with "cannot be read:
+      permission denied" (choice 7, fail closed); (b) a system file the caller
+      cannot read is skipped as if missing, so ordinary users keep the defaults
+      and their own file; (c) skipped with a warning on standard error.
+  18. The 64 KiB limit on a configuration file and `spam config set`. (a) The limit
+      stays, and `set` refuses (error `invalid`, file unchanged, "edit the file by
+      hand") a change whose result would be larger than 64 KiB, which spam would
+      then refuse to read; (b) `set` writes it anyway (the file is then refused by
+      every command, `set` included); (c) a larger limit.
+  19. A `set` of the value the file already has, when the file's mode is not the
+      scope's (a 0644 user file). (a) Nothing is written and the mode stays
+      (choice 13 first); (b) the file is rewritten (or only its mode corrected) to
+      the scope's mode.
+  20. Line endings of a key `set` inserts or a table it appends. (a) CRLF when the
+      file contains any CRLF, also in a file that mixes line endings; else LF;
+      (b) the ending of the line it follows; (c) always LF.
 - **Regression coverage:** `spam-unit` (`config-cases.rs`: statement lines, the
   parser with every refusal and its line, command-line values, precedence, which
   files are read, the rewrite, files on disk, `set` with an injected failure at
@@ -2513,3 +2536,51 @@ decision file; the rules and the index of all decisions are in
   idle and the attempt limit, `repo add`, `update` and `install`). Mutants tried
   locally: the last instead of the first problem reported, and no rewrite of a
   dotted key: each is caught by the fuzz family and the unit cases.
+- **Independent review (2026-12-12, read-only, of `95e6a31`):** no P1 or P2. Hostile
+  and misplaced files were refused; root never read or wrote a file a user
+  controls; error and SIGKILL at each checkpoint never left a half-written file;
+  the settings changed how long downloads waited (measured against stalling
+  servers); 20 commands were byte-identical to the base without a configuration
+  file; 11 of 12 mutants died in the focused suites. Changed after it:
+  1. `config set` refuses a change whose result would be larger than 64 KiB
+     (before, it wrote a file that every later read, `set` included, refused);
+     unit cases at 65,536 (written) and 65,537 bytes (refused), a host case.
+  2. Finding the line of each problem no longer rescans the file: the TOML parser
+     counts lines onwards from the last recorded statement, and `config::parse`
+     finds every refused key's line in one pass over the statements and builds
+     only the reported problem's message. Output unchanged (byte-identical
+     `spam config` and `--json` output for nine shapes; new unit cases with the
+     first problem on line 6,003, and out of key order among 3,000 keys, headers
+     and dotted keys). Minimum of three runs of `spam-fault config` under x86_64
+     emulation, before → after: ~8,700 unknown keys under `[download]` 11.71 s →
+     5.82 s; ~8,700 `[tN]` headers 7.05 s → 2.99 s; ~8,100 dotted keys `a.kN=1`
+     3.72 s → 3.62 s; the first problem on the last line 0.01 s both. The rest
+     is the TOML parser itself and building the recorded statement paths (a few
+     allocations per statement); only the file's owner can cause it.
+  3. Every line of `spam config` and `spam config set` human output is escaped
+     whole, so a line break in `HOME` no longer splits a line (host case). Error
+     messages on standard error are printed as before, by the code shared by
+     every spam command.
+  4. `cli::reads_configuration` and a unit check that classifies every command
+     line spam accepts by whether it reads the configuration files. It proves
+     the classification of the listed command lines and notices when a listed
+     command is added to or removed from `downloads()` (a new command must be
+     added to the list by hand); it does not prove which commands open a transport (read in
+     the code) nor that the applied limits stay until the download starts: the
+     reviewer's mutant that puts the defaults back for `install` after `apply`
+     still passes `spam-unit` and `spam-config-run` and is caught only by
+     `configured_limits()` in `spam-http-repo-run` (re-run 2026-12-12).
+  5. Docs: an unreadable file or directory is a file that cannot be used
+     (question 17); a leftover temporary file also follows a `set` that failed
+     after writing it; a no-change `set` keeps a wrong mode (question 19); the
+     line endings of inserted lines (question 20).
+- **Known message inaccuracy on the base (`stage8-10b-http-repos`, D-118), not
+  changed here:** with one server, a metadata download cut by the per-attempt
+  limit is reported as "the file took longer than its overall limit over all
+  servers": `repo_http::over_servers` always passes the per-file deadline,
+  `job_limit_ms(limits, 1)`, which with one server equals the attempt limit, and
+  the transfer checks that deadline first (`Error::JobTimeout`). Reproduced
+  2026-12-12 with `SPAM_TEST_HTTP_LIMITS=15000,30000,1500` against a server that
+  sends 60 bytes over 6 s: one server gives that message; the same server with
+  a mirror gives "download took too long". `attempt_timeout_ms` makes it easier
+  to reach. Reported to the project member who manages the PR stack.

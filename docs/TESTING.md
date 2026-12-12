@@ -1614,6 +1614,20 @@ never end up in a runtime image, and the ELF audit enforces that.
   `attempt_timeout_ms = 800` and passes with 6000; `update` and `install` fail and
   pass the same way; a broken file refuses `update`, `install` and `repo add`
   before any request.
+  After the independent review (2026-12-12): `config-cases` has 271 checks (5,639
+  in all): `set_text` at the 64 KiB read limit (a result of 65,536 bytes written,
+  65,537 refused), the line of the first problem in large files (line 6,003 after
+  6,000 comment lines; out of key order among 3,000 keys, headers and dotted
+  keys), and every command line spam accepts classified by
+  `cli::reads_configuration` (true exactly for `repo add`, `repo update`,
+  `update`, `install NAME`; this checks the classification, not which commands
+  open a transport, and not that the limits stay applied until a download
+  starts, which only `configured_limits()` measures). `make spam-config-run`
+  adds a `set` refused because the result would exceed 64 KiB (file unchanged)
+  and one that keeps it at exactly 65,536 bytes, and a `HOME` with a line break
+  and an escape character (each human output line stays one line; `--json` keeps
+  the exact path): 105 commands as uid 1000 and 106 as root with the state on the
+  container's own storage (where the unreadable-file case runs as uid 1000).
 
 ## Continuous integration
 
