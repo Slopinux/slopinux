@@ -624,7 +624,7 @@ all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
      $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS) $(RUST_TEST_AUDIT) \
-     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam-http-test
+     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam-repo-selftest $(BUILD)/.audit-spam-http-test
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -728,8 +728,10 @@ $(eval $(call RUST_PROGRAM,spam-codec,tests/spam/spam-codec.rs,$(SPAM_RLIB),$(SL
 $(eval $(call RUST_PROGRAM,spam-package,tests/spam/spam-package.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam,spam/main.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-core-fixture,tests/spam/spam-core-fixture.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-repo-fixture,tests/spam/spam-repo-fixture.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-fault,tests/spam/spam-fault.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-core-selftest,tests/spam/spam-core-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-repo-selftest,tests/spam/spam-repo-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-http-test,tests/spam/spam-http-test.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 
 # Stage 8 #10 (D-092): the HTTP client against a fixture server on loopback.
@@ -738,7 +740,7 @@ spam-http-run: $(BUILD)/.audit-spam-http-test
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/spam-http-test.py
 
 .PHONY: spam-core-run
-spam-core-run: $(BUILD)/.audit-spam $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-fixture $(SLOPHELLO_AUDIT)
+spam-core-run: $(BUILD)/.audit-spam $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(SLOPHELLO_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/spam-core-test.py
 
 .PHONY: spam-package-run
@@ -779,6 +781,19 @@ spam-core-initramfs: $(SPAM_CORE_INITRAMFS)
 run-test-spam-core: $(SPAM_CORE_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SPAM_CORE_INITRAMFS)" \
 	    TIMEOUT="180" LABEL="QEMU boot (spam-core)" BANNER="spam-core-selftest: PASS (" \
+	    scripts/run-qemu.sh test
+
+# Stage 8 #9 part 2 (D-114): signed local repositories as uid 1000 and in the
+# system scope. The deadline follows D-081's rule from the measured TCG time
+# (docs/TESTING.md).
+.PHONY: spam-repo-initramfs run-test-spam-repo
+SPAM_REPO_INITRAMFS := $(BUILD)/spam-repo-initramfs.cpio
+$(SPAM_REPO_INITRAMFS): $(BUILD)/.audit-spam-repo-selftest $(BUILD)/.audit-spam $(SLOPHELLO_AUDIT) scripts/make-spam-repo-initramfs.py scripts/mkcpio.py
+	@BUILD="$(BUILD)" $(PYTHON) scripts/make-spam-repo-initramfs.py
+spam-repo-initramfs: $(SPAM_REPO_INITRAMFS)
+run-test-spam-repo: $(SPAM_REPO_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SPAM_REPO_INITRAMFS)" \
+	    TIMEOUT="$(call qemu_timeout,60)" LABEL="QEMU boot (spam-repo)" BANNER="spam-repo-selftest: PASS (" \
 	    scripts/run-qemu.sh test
 
 .PHONY: clippy-sloplibc clippy-toolchain-probe-rust clippy
@@ -2509,6 +2524,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-rust
 	@$(MAKE) --no-print-directory run-test-spam-unit
 	@$(MAKE) --no-print-directory run-test-spam-core
+	@$(MAKE) --no-print-directory run-test-spam-repo
 	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
 	@$(MAKE) --no-print-directory run-test-login-ubsan
 	@$(MAKE) --no-print-directory run-test-stage6-system-ubsan
@@ -2658,7 +2674,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
-       rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
+       rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo \
        spam-http-run elf-audit-test decisions-check decisions-check-test
 	@echo "check: PASS"
 

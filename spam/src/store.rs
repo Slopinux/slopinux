@@ -186,6 +186,68 @@ pub fn load(home: &Fd, generations: &Fd, policy: Policy) -> Result<Database> {
     }
     Ok(db)
 }
+/// A scope opened for work that also needs the scope's repositories (Stage 8
+/// #9 part 2, D-114): its root, its lock and, when the profile is active, the
+/// profile's store. One process takes the scope lock once (a second `flock` on
+/// another descriptor of the same file would see it as held), so the lock is
+/// kept here until a store takes it over.
+pub struct Opened {
+    /// The profile's store when it is active (it then holds the lock).
+    pub store: Option<Store>,
+    /// Another descriptor of the scope root; None when the root does not exist.
+    pub root: Option<Fd>,
+    /// The scope lock while no store holds it (None for a lockless reader).
+    pub lock: Option<Fd>,
+}
+impl Opened {
+    /// Hand the held root and lock to a store of the (now existing) profile.
+    pub fn into_store(self, target: &Target, access: Access) -> Result<Store> {
+        if let Some(s) = self.store {
+            return Ok(s);
+        }
+        match self.root {
+            Some(root) => Store::locked(target, root, self.lock, access),
+            None => Store::open(target, access)?.ok_or(Error::Invalid("missing writable store")),
+        }
+    }
+}
+/// `Store::open` that keeps the root and the lock (see `Opened`). Nothing is
+/// created unless `access` is Create; with Write an existing scope is locked.
+pub fn open_scope(target: &Target, access: Access) -> Result<Opened> {
+    let create = access == Access::Create;
+    let write = access != Access::Read;
+    let policy = target.policy();
+    let named = target.profile != scope::DEFAULT;
+    let Some(root) = open_root(&target.state, policy, create && !named, target.public)? else {
+        return if named {
+            Err(no_profile(&target.profile))
+        } else {
+            Ok(Opened { store: None, root: None, lock: None })
+        };
+    };
+    let lock = if reader(policy) {
+        if write {
+            return Err(Error::Permission(
+                "the system scope can only be changed by root".to_string(),
+            ));
+        }
+        None
+    } else {
+        Some(lock(&root, write)?)
+    };
+    // Decided under the lock: another process may have installed meanwhile.
+    let presence = presence(&root, &target.profile)?;
+    if presence == Presence::Absent && named {
+        return Err(no_profile(&target.profile));
+    }
+    let shared = root.dir(".")?;
+    if presence == Presence::Active || create {
+        let store = Store::locked(target, root, lock, access)?;
+        Ok(Opened { store: Some(store), root: Some(shared), lock: None })
+    } else {
+        Ok(Opened { store: None, root: Some(shared), lock })
+    }
+}
 impl Store {
     /// A missing or inactive default profile returns None unless `access` is
     /// Create. A named profile must exist (`spam profile create`); an existing

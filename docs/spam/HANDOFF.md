@@ -1,7 +1,92 @@
-# SPAM handoff — Stage 8 #8
+# SPAM handoff — Stage 8 #9 part 2
 
-Updated 2026-12-07 on `stage8-8-profiles`
-([PR #110](https://github.com/Slopinux/slopinux/pull/110), based on `main`).
+Updated 2026-12-07 on `stage8-9b-repo-commands` (Stage 8 #9 part 2, D-114: the
+repository commands and install by name), stacked on `stage8-8-profiles`
+([PR #110](https://github.com/Slopinux/slopinux/pull/110)) and containing
+`stage8-9a-repo-metadata` ([PR #109](https://github.com/Slopinux/slopinux/pull/109),
+D-091) until that is merged. The rest of this file was last refreshed for #8 on
+`stage8-8-profiles`.
+
+## Next session: #9 part 3, then #10
+
+- **Part 3 (D-116, allocated):** publisher commands `spam repo create|publish|sign|
+  rotate-key` and `spam key generate`. Everything a publisher needs exists in the
+  library: `repo_sign::sign`/`add_signature` (caller-supplied seeds; the library never
+  generates, stores or looks for private keys, D-091 decision 5), `repository::describe`
+  (a targets entry from a signed archive; it now copies the package `description`,
+  D-114) and the layout constants in `repository.rs`. Key files are the user's (mode
+  0600, never inside state or repository directories, D-091 decision 5). Ask the
+  owner first about everything that is not engineering (command meanings, key file
+  format, expiry defaults, how `publish` picks versions). The test-only
+  `tests/spam/spam-repo-fixture.rs` shows the sequence (root files, targets, snapshot,
+  timestamp) and can be replaced in tests by the real commands once they exist.
+- **Item 10 integration (HTTP):** `repo_config::location` refuses `http://` and
+  `https://` with a "not available yet" usage error, and `repo_install::fetch`
+  refuses targets entries at an absolute URL (`unsupported`); both are the places to
+  open. `repos.rs`/`repo_cli.rs` reach repositories only through
+  `repository::Transport` (`LocalDirectory` today), so an HTTP transport plugs into
+  `repo_cli::transport` and `repo_install::fetch`. Keep: trust only from signatures;
+  bounded reads (`Role::max_size`, the entry's signed length); the cache stays
+  content-addressed by the signed SHA-256.
+- **D-114's questions 1–9 and A–D are answered** (owners, 2026-12-07). Three
+  changed the behaviour and are implemented (D-114 "Round 2"): a stale cached
+  archive is deleted and fetched again; `repo remove` keeps a usable trusted state
+  in the list's `retained` and `repo add` of the same name and root resumes from
+  it; superseded states are deleted after each successful update. Its questions
+  E–I are answered (2026-12-11): E–H as built, I by `repo remove --forget` (D-114
+  round 4, whose agent's choices (a)–(j) await the owners).
+- **Superseded states are already deleted** (`Repos::remove_unnamed`, after the
+  list commit of a successful update, under the scope lock, only plain files of
+  the owner that no committed list names). Lockless readers (`repo list`,
+  `search`, `info`) re-read the list up to three times when a named state is gone.
+  Item 12's `cache clean` must keep the same discipline for the cache.
+- **sloplibc allocator cost (found in review round 1, not fixed here):** `Loaded::load`
+  over one repository with 500 / 1,000 / 2,000 entries takes 1.3 / 5 / 19 s under
+  Rosetta, quadratic because sloplibc's first-fit `malloc`/`free` walk every block
+  (`sloplibc/stdlib.c`); 16,384 entries (the targets bound) would take about 20
+  minutes. A faster allocator is a `sloplibc:` task of its own (D-114 round 1
+  point 8); SPAM's parsing is linear.
+- **Measurement note:** `run-test-spam-unit` took 141 s under TCG on the busy Mac on
+  2026-12-07 against its 180 s `SPAM_UNIT_TIMEOUT` (the cases #9 part 2 adds cost
+  under a second); by D-081's rule that run alone would ask for 570 s. Not changed
+  in #9 part 2; re-derive it from a quieter TCG run or CI's TCG run.
+
+## Item #9 part 2 contracts (D-114)
+
+- Per scope: `STATE/repositories/list.json` (format 1, the only file ever replaced:
+  the commit point of `repo add|remove|update`), `STATE/repositories/s-HEX.json`
+  (immutable trusted states; superseded ones retained until #12),
+  `STATE/cache/<SHA-256>.slpkg` (verified archives only, re-verified on every use;
+  a stale plain file is deleted and fetched again by a committing install).
+  `list.json` is format 2 (`retained` states of removed repositories); format 1
+  is still read.
+  Each list entry records its state's `state_sha256`; a state that is missing, not a
+  plain single-link file of the owner and mode, of another digest or not a valid
+  state makes the repository *damaged* (`repos::Loaded::states`, blocks like a
+  never-updated one).
+- A name a repository lists as a package is satisfied only by a package of that
+  name (`resolver::solve_claimed` with `repo_install::Found::claimed`); local
+  `--with` installs keep the plain resolver. Human output goes through
+  `display::lines` and `--json` through `json::to_string_terminal`.
+  `repo_config.rs` (pure list/codes/URL rules), `repos.rs` (I/O, selection sources),
+  `cache.rs`, `repo_install.rs` (discovery, fetch), `repo_cli.rs` (commands).
+- `install NAME` without `--with`: `store::open_scope` keeps the scope lock from
+  planning to commit; the requested name's entries (`repo_install::requested`), the
+  version chosen first (`install::choose`), then discovery from that version
+  following only admitted dependency versions (`repo_install::discover`, finding
+  P2), the resolver over
+  signed entries (`resolver::Package::from_lists`), only chosen archives fetched and
+  each accepted by `repository::check_package`; checkpoints add one
+  `cache-written` per newly cached archive before staging (24 for a fresh
+  two-package install into a `--root` state).
+- Database format 4: `repository` per record (`null` for local archives); format 3
+  still read.
+- `repo update` persists every `Update::state` and its result, also on failure; a
+  repository whose last update failed is unavailable until one succeeds (D-114
+  open question 2).
+- Tests: `repo-config-cases.rs`, `repo-list-fuzz.rs`, `scripts/tests/spam-repo-test.py`
+  (inside `spam-core`), `tests/spam/spam-repo-selftest.rs` (`run-test-spam-repo`).
+
 Items #6 and #7 are merged into `main` (#7 as PR #106, `bbc1175`, which this branch
 contains). Item #8 is implemented; its local targeted validation is in STATUS.md
 and the full `make check`/`make run-tests` evidence comes from the PR's CI.
@@ -102,7 +187,9 @@ and CI evidence above predates that merge.
 | #6 | Local-candidate dependency resolver, constraints/capabilities/conflicts/cycles, graph queries and autoremove | `spam/src/{resolver,install}.rs`, CLI/store |
 | #7 | Several versions per name, alias trees (D-090 amendment), default/pin policy, `use`/`current`/`versions`/`pin`/`unpin`, `install NAME@SERIES` | `spam/src/{versions,aliases,plan,query}.rs`, database/resolver/install |
 | #8 | User/system scopes, named profiles sharing one store per scope, `profile list/create/remove`, `--profile`, `~/.local/bin` links, system bin on the login `PATH` | `spam/src/{scope,profile,links}.rs`, store/cli, `slopuser/auth.c` (`auth_login_path`) |
-| #9–#14 | Not implemented (repository/HTTP/TLS/compiler libraries on parallel branches) | ROADMAP.md |
+| #9 part 1 | Signed repository metadata library (D-091) | `spam/src/{repo_metadata,repo_sign,repo_trust,repository}.rs` |
+| #9 part 2 | `repo add/list/remove/update`, `update`, `search`, `info`, install by name from local repositories, cache (D-114) | `spam/src/{repo_config,repos,cache,repo_install,repo_cli}.rs`, install/cli/database |
+| #9 part 3–#14 | Not implemented (HTTP/TLS/compiler libraries on parallel branches) | ROADMAP.md |
 
 CLI commands: `install FILE|NAME[@SPEC] [--key FILE] [--with FILE ...] [--with-optional]`,
 `remove`, `info`, `files`, `verify`, `mark-explicit`, `mark-dependency`, `protect`,
@@ -110,7 +197,10 @@ CLI commands: `install FILE|NAME[@SPEC] [--key FILE] [--with FILE ...] [--with-o
 `owns PATH`, `check`, `autoremove`, `versions NAME`, `current NAME`,
 `use NAME@SPEC`, `pin NAME[@SPEC]`, `unpin NAME`, `profile list`,
 `profile create NAME`, `profile remove NAME [--yes]`; every command takes
-`--user`/`--system` and `--profile NAME`. JSON and mutation dry-run are
+`--user`/`--system` and `--profile NAME`. Since #9 part 2: `repo add NAME DIR
+--root-sha256 HEX`, `repo list`, `repo remove NAME`, `repo update [NAME]`,
+`update [NAME]`, `search TEXT` (no `--profile`/`--dry-run`), `info` of a package
+that is not installed, and `install NAME[@SPEC]` from repositories. JSON and mutation dry-run are
 implemented. `--key` is required exactly when an archive (FILE or `--with`) is
 supplied; all supplied candidates use it, installed versions keep their accepted
 keys. Scopes and profiles: D-093. Repositories, rollback/history and cleanup
@@ -234,10 +324,8 @@ rename each; `remove` decides under the scope lock. Every publish of the default
 user profile adds four link checkpoints. D-093 records the relayed answers to
 I–N and (a)–(h); no item #8 question is open.
 
-Next on this chain is **#9 part 2: repository integration** once the metadata
-library PR (D-091) lands: `install NAME` and `versions NAME` gain repository
-candidates and keyrings; keep D-093's per-profile independence. Where repository
-configuration lives (per scope or per profile) is not decided; ask the owner.
+#9 part 2 (repository integration) is implemented (D-114): configuration is per
+scope (owner decision 3/4), see "Item #9 part 2 contracts" above.
 
 ## Verification and workflow
 

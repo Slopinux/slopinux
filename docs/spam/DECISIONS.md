@@ -426,8 +426,9 @@ decision file; the rules and the index of all decisions are in
   13. No maximum validity period for any role: the publisher decides.
   14. (Recorded with 11.) A repository whose last trusted metadata does not exist at
       all (never successfully updated) is the agent's conservative reading of 11:
-      its names are unknown, so it blocks every name. **Assumption**, not yet
-      confirmed by the owner.
+      its names are unknown, so it blocks every name. **Confirmed by the owner on
+      2026-12-07** (D-114 decision 11, relayed by the project member who forwards
+      the owner's decisions); it was an assumption until then.
 - **Format (agent design, full reference in docs/spam/README.md "Repository metadata"):**
   `repository.json` is the timestamp role (the only unversioned file, the entry
   point); `metadata/root/N.json`, `metadata/snapshot/N.json` and
@@ -440,9 +441,13 @@ decision file; the rules and the index of all decisions are in
   public keys in lowercase hex and are their own identifiers. Documents carry
   `type`, `spec` 1, the repository name, `version`, `issued` and `expires` (integer
   Unix seconds); snapshot and timestamp references fix version, length and SHA-256;
-  targets entries carry kind, name, version, architectures, location (relative path
-  or HTTP(S) URL), length, SHA-256, publisher keys and the dependency, provides and
-  conflicts arrays. Unknown fields are errors. Signatures are embedded rather than in
+  targets entries carry kind, name, version, description (added by D-114),
+  architectures, location (relative path or HTTP(S) URL), length, SHA-256, publisher
+  keys and the dependency, provides and conflicts arrays. Unknown fields are errors.
+  `spec` stays 1 after D-114 added the required `description`: no repository in
+  this format had been published, so no reader has to tell the two apart; package
+  entries of the earlier PR #109 form (without `description`) are now refused as
+  `malformed:targets`. Signatures are embedded rather than in
   a `signatures/` directory so a file can never be paired with another version's
   signatures; docs/spam/README.md maps the §11 suggested names onto this layout. A reader counts
   each listed key once however many signatures it carries; only the signing tools
@@ -585,9 +590,9 @@ decision file; the rules and the index of all decisions are in
   regular file through that descriptor (decision 12). Repository files need no
   particular owner. HTTP is #10; an absolute URL location is refused with
   `Location` until then.
-- **Open questions awaiting the owner:** none. Decision 14 and the agent's choices
-  under *Named references in the trusted state* are assumptions the owners may still
-  revise.
+- **Open questions awaiting the owner:** none. Decision 14 was an assumption until
+  the owner confirmed it on 2026-12-07 (D-114). The agent's choices under *Named
+  references in the trusted state* are assumptions the owners may still revise.
 - **Testing:** see STATUS.md and TESTING.md; hand-made cases for every role,
   thresholds and each criterion 9 result, generated inputs for every parser, a
   multi-update oracle over generated root chains and releases, a selection oracle,
@@ -1181,3 +1186,440 @@ decision file; the rules and the index of all decisions are in
   [rename(2)](https://man7.org/linux/man-pages/man2/rename.2.html) and
   [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html); no implementation
   source from another userspace was copied.
+
+## D-114 — SPAM repository commands and install by name from signed local repositories
+
+- **Date:** 2026-12-07. **Status:** the owner answered the questions of Stage 8 #9
+  part 2 on 2026-12-07 (decisions 1–11 below, relayed by the project member who
+  forwards the owner's decisions); implemented on `stage8-9b-repo-commands`, stacked
+  on PR #110 (scopes and profiles) and PR #109 (repository metadata, D-091). The
+  owners answered the open questions 1–9 and A–D on 2026-12-07 (relayed by the
+  project member who forwards the owners' decisions); three answers changed the
+  behaviour (7, B, D: "Round 2" below). The questions at the very end are new and
+  await the owners. Validation is recorded in STATUS.md.
+- **Problem:** D-091 built the repository metadata library (TUF roles, trust state,
+  selection, local transport) with no command using it. Specification §11 and §15
+  require `spam repo add|list|remove|update`, `spam update`, `spam search`, `spam
+  info` and `spam install NAME` from repositories; ROADMAP Stage 8 criterion 7 needs
+  an ordinary user to install from a signed local repository, and criterion 9 the
+  repository security cases through the commands.
+- **Owner decisions (2026-12-07):**
+  1. The trusted root fingerprint is a required flag: `spam repo add NAME URL
+     --root-sha256 HEX` (D-091 decision 3: first trust is the expected repository
+     name plus the SHA-256 of one specific root metadata file; no trust on first
+     use, no root key from the caller).
+  2. Repository order is the order in which they were added; the first repository
+     that has a name wins entirely (D-091 decisions 7 and 11 define "has the name",
+     unavailable and expired repositories). To reorder, remove and add again. No
+     priority option.
+  3. A scope's repository list and its trusted metadata live inside that scope's
+     state directory and are changed only through `spam repo` commands (no
+     hand-edited configuration file).
+  4. Each scope has only its own repositories: the user scope does not use the
+     system scope's repositories, and the reverse.
+  5. Repository metadata is refreshed only by `spam repo update` / `spam update`.
+     `install` uses the last trusted metadata and fails if it has expired (D-091
+     decision 6: expired metadata or an obviously wrong clock always fails, no
+     override).
+  6. In `spam install ARG`, an argument that contains `/` or ends in `.slpkg` is a
+     file (today's local install, still requiring `--key FILE`); anything else is a
+     package name looked up in repositories.
+  7. Packages fetched from a repository are kept in a cache in the state directory
+     until `spam cache clean` (Stage 8 #12).
+  8. `spam search TEXT`: case-insensitive match in package names and descriptions,
+     across all repositories of the scope.
+  9. `spam info NAME` for a package that is not installed shows the repository's
+     information.
+  10. Assumptions the owner accepted with the list: in this step a repository URL is
+      a local directory (`http://` arrives with the HTTP wiring, `https://` with TLS:
+      both are refused now with a message saying so, not silently treated as paths);
+      install by name picks the newest version that satisfies the request and takes
+      dependencies from repositories; removing a repository leaves its installed
+      packages in place; the database records which repository a package came from.
+  11. Confirmed: an earlier repository that was never successfully updated blocks
+      every package name from later repositories, because its names are unknown
+      (D-091 decision 14, now confirmed there).
+- **Implementation choices (agent, within the decisions above and D-089/D-090/D-091/
+  D-093; each with its reason):**
+  - *Layout.* `STATE/repositories/list.json` (the ordered list),
+    `STATE/repositories/s-<32 hex>.json` (one trusted metadata state, exactly
+    `TrustedState::to_bytes`), `STATE/cache/<archive SHA-256>.slpkg`. Directories
+    and files take the scope's modes (user 0700/0600, system root 0755/0644). Why:
+    the per-scope state directory already has the owner, mode and lock discipline
+    (decisions 3 and 4); one file per role of data keeps each format small.
+  - *One commit point.* `list.json` is the only file ever replaced (written as a
+    `.tmp-` file, synced, renamed, directory synced); a trusted state is written
+    once under a new random name before the list that names it. `repo add`,
+    `repo remove` and `repo update` therefore each have one commit point, like a
+    generation switch (D-097). Why: a kill at any step leaves the old list and the
+    states it names or the new ones; no recovery logic is needed. An update that
+    changes nothing writes no new state. (Round 2: after a commit that ends a
+    successful update, states no list names are deleted; `repo remove` keeps the
+    removed repository's state in the list as retained.)
+  - *List format 1:* `{"format":1,"repositories":[{"name","url","root_sha256",
+    "state","state_sha256","checked","result"}]}` (`state_sha256` since review round
+    1), exact fields, at most 16 repositories and 64 KiB (format 2, round 2, adds
+    `retained`);
+    `result` is `ok` or a stable code of the error that ended the last update
+    (`expired:timestamp`, `transport:root:not-found`, …), which reads back to the
+    same error. Why: the code lets selection report the real reason and keeps the
+    file free of free text.
+  - *Persisting updates.* `repo update` persists every repository's resulting
+    `Update::state` and result in one list commit, also when an update failed
+    (D-091 "Persisting"); it prints the report and then exits 1 with code
+    `repository` when any update failed. All states are loaded before anything is
+    written: a damaged state ends the command with no change.
+  - *`repo add` verifies first.* It bootstraps from the root file with the given
+    SHA-256, runs a complete first update and only then creates the state directory,
+    takes the lock and commits; a refused `repo add` creates nothing. Why: open
+    question 1 (conservative), and nothing is left behind by a mistyped hash.
+  - *Locking.* Changes take the scope lock (D-093). `install NAME` consults the
+    repositories and keeps the scope lock from planning until its commit, so a
+    concurrent `repo update`/`repo remove`/second install gets `busy`. `repo list`
+    and `search` never take the lock: they read the list once and the immutable
+    states it names, so they see the list before or after a change; `info` first
+    reads the installed packages, which takes the lock as every installed query by
+    the scope's owner does. An ordinary user's read-only queries of the system
+    scope (`repo list`, `search`, `info`) follow D-093 answer I.
+  - *Selection and resolution.* A repository is unavailable when its last update
+    failed (open question 2), or its trusted metadata is incomplete, expired or from
+    the future (`TrustedState::targets`); `repository::select` applies D-091
+    decisions 7, 11 and 14. Discovery looks up the requested name and, recursively,
+    every runtime (and with `--with-optional` optional) requirement name that no
+    installed package satisfies; a stop at an unavailable or recipe-only repository
+    ends the install (round 2: it starts from the chosen version and follows only
+    admitted versions). The resolver (D-089/D-090) chooses among installed packages
+    and the discovered entries from their signed metadata alone
+    (`Package::from_lists`, the arrays the package must repeat), so only the chosen
+    archives are fetched. Each is accepted only by `repository::check_package`
+    (signed length and SHA-256 AND a publisher signature the entry names, and the
+    package's own metadata repeating the entry), then the existing permission and
+    transaction checks apply. Bounds: 512 candidates (the resolver's), 128 MiB of
+    archives per install. The installed architecture is x86_64 (the `install` rule).
+  - *Cache.* Content-addressed by the signed SHA-256; only verified archives are
+    written, at commit time before staging (checkpoint `cache-written` per archive),
+    and a cached file is verified again before every use. A dry run reads archives
+    into memory and writes nothing. A cached file that fails was refused and left
+    in place (open question 7); round 2: deleted and fetched again.
+  - *Database format 4.* Each record has `repository` (the repository name, or
+    `null` for a local archive); format 3 databases are still read (their records
+    have no repository) and are written back as format 4. `info` shows it.
+  - *Targets entries carry `description`.* Decision 8 needs descriptions in signed
+    metadata, so `search` works without fetching archives: package entries of D-091's
+    targets format gain the required field `description` (the `.slpkg` rule,
+    1–4,096 bytes, no control characters), which `describe` copies and
+    `check_package` compares like the other repeated fields. This amends PR #109's
+    format before any repository was published.
+  - *CLI.* `repo add NAME DIRECTORY --root-sha256 HEX` (64 lowercase hex digits);
+    `http://` and `https://` are usage errors (exit 2) whose message says the
+    transport is not available yet; relative paths, other schemes and `.`/`..`
+    components are usage errors; the directory is stored normalised. `--profile` and
+    `--dry-run` are refused for repository commands (repositories belong to the
+    scope). New error codes: `repository` (metadata verification failed),
+    `unavailable` (D-091 decision 11), `untrusted` (an archive or cached archive
+    failed its check), `fetch` (reading an archive failed), `unsupported` (a
+    recipe-only name, or an archive at an HTTP URL); `exists` and `not-found` are
+    reused. Exit statuses stay 0/1/2.
+  - *`spam check`.* For the scope's owner it also checks the list, every state it
+    names, every state file's and cached file's owner, mode and type, and every
+    cached archive against the SHA-256 in its name; it removes `.tmp-` files of
+    interrupted writes (reported in `repaired`). Damaged entries fail it; nothing
+    else is repaired.
+- **Questions answered by the owners on 2026-12-07** (asked as open questions,
+  each implemented with the first, most conservative option; the answer, relayed by
+  the project member who forwards the owners' decisions, follows each):
+  1. `repo add` when the first update fails: (a) nothing is added and nothing is
+     created (implemented); (b) add it anyway and record the failed update (it is
+     then unavailable and, by decision 11, blocks every name of later
+     repositories); (c) register only, without contacting the repository, and let
+     the first `repo update` bootstrap it. **Answer: (a), current**; pinned by
+     `criterion9` (expired metadata at add: nothing created).
+  2. A repository whose last update failed while its previous metadata is still
+     complete and unexpired: (a) unavailable until an update succeeds, blocking the
+     names its last metadata listed (implemented); (b) keep using the previous
+     metadata until it expires, reporting the failed update. **Answer: (a),
+     current**; pinned by `criterion9` (unknown key) and `selection`.
+  3. `install NAME` when the version it would choose is already installed: (a) no
+     change and exit 0, except that an explicit install makes that version the
+     default and promotes a dependency to explicit, as for local archives (D-090;
+     implemented); (b) an error "already installed". **Answer: (a), current**;
+     pinned by `basics` (`install hello@2` twice; the default move).
+  4. Repositories together with local archives: (a) `install FILE` and `install NAME
+     --with FILE` never consult repositories, exactly as before (implemented);
+     (b) take missing dependencies of local archives from repositories; (c) refuse
+     `--with` while repositories are configured. **Answer: (a), current**;
+     pinned by `owner_answers` (a local archive installs while every repository
+     name is blocked).
+  5. Pre-release versions in "newest": (a) the existing rule for installed
+     versions: a bare NAME takes the newest release, a pre-release only when the
+     repository has no release of the name; a series takes the newest member, a
+     release preferred; dependency constraints follow `VersionReq` (implemented);
+     (b) the newest including pre-releases; (c) pre-releases only when named
+     exactly. **Answer: (a), current**; pinned by `owner_answers`.
+  6. Which repository `info` shows when several have the name: (a) only the first
+     repository that has it, the one install would use, with the entry install
+     would choose and the list of its versions (implemented); (b) every
+     repository's entries in order, marking the one install would use. **Answer:
+     (a), current**; pinned by `selection`.
+  7. A cached archive that fails its check: (a) refuse the install, leave the file in
+     place, `spam check` reports it; it is fetched again once removed (implemented);
+     (b) move it aside and fetch the archive again automatically; (c) delete it and
+     fetch it again. **Answer: changed to (c)** ("deleted and fetched again; the
+     fetched copy is verified anyway"); implemented in round 2.
+  8. `search` and unavailable repositories (failed last update, expired or
+     incomplete): (a) skip them and report each as skipped with its reason
+     (implemented); (b) also show their last trusted entries, marked stale.
+     **Answer: (a), current**; pinned by `criterion9` and `selection`.
+  9. A dependency naming a capability (`provides`) that no package of that name
+     offers: (a) repositories are searched by package name only (D-091 decision 7:
+     `provides` never counts), so the capability must come from an installed package
+     or from a package already among the install's candidates, otherwise the
+     install fails `dependency` (implemented); (b) also look providers up in the
+     repositories (a rule for which repository wins would be needed). **Answer:
+     (a), current**; pinned by `provides_rule` (route 6) and the unit discovery
+     cases.
+- **Review round 1 (PR #124, 2026-12-07; independent review relayed by the managing
+  agent; implementation choices, the owner's decisions unchanged):**
+  1. *First repository wins against `provides`.* Discovery assigned each name to its
+     first repository, but the resolver could then satisfy a requirement with a
+     capability (`provides`) of a package from a later repository (reproduced:
+     A lists `libgreet 1.0.0` and `hello` requiring `libgreet;libfoo`, B lists
+     `libfoo 9.0.0` providing `libgreet@9.0.0`; `install hello` installed no
+     `libgreet`). Now discovery returns the names a repository lists as packages
+     (`claimed`), and `resolver::solve_claimed` satisfies a requirement on a claimed
+     name, made by a package that is not a retained installed record, only with a
+     package of that very name (the winning repository's, or an installed one);
+     a capability of another package never stands in for it. Discovery skips a
+     lookup only when an installed package *of that name* satisfies the
+     requirement, so an installed provider no longer hides the name: the winning
+     repository's package is installed beside it, and an unavailable winner fails
+     the install (open question A, implemented as (a)). Requested names were
+     already exact; capabilities no repository lists as a package keep open
+     question 9's rule; local installs (`--with`, archives) keep the plain rule.
+  2. *`repo remove` then `repo add` forgets rollback protection.* The new
+     repository starts from the root file the hash names, with no version floors,
+     so whoever controls the repository directory can then serve any older release
+     whose metadata has not expired (expiry still bounds it). This is today's
+     behaviour, pinned by a test as open question B; `repo remove` and the
+     damaged-state message now say so, and "remove and add again" is documented
+     with that cost.
+  3. *A missing, foreign or replaced state file.* It is now a damaged repository:
+     `repo list` shows it (`status: damaged`, reason `state`, the message naming the
+     file and what re-adding costs); like a never-updated repository it blocks every
+     name after it (`unavailable`, D-091 decision 14); `search` skips it; `repo
+     update` updates the others and reports it (exit 1); `repo remove` works; `check`
+     fails `invalid` naming it. A state file must be a single-link regular file of
+     the scope's owner and file mode, read without following symbolic links. A
+     symbolic link or a socket in the cache is refused as `untrusted` and left in
+     place, like a tampered cached file. A `.tmp-` entry that is not a plain file of
+     the scope's owner is reported (`modified`) and never removed. No Rust debug text
+     of an internal error reaches the user any more: system errors are described
+     (`fs::errno_text`), archive errors too (`package::Error::text`).
+  4. *One candidate bound.* Installed versions and repository entries together are
+     at most 512 for one install (the resolver's bound), with one message; before,
+     installed versions were not counted and the resolver's terse message appeared.
+  5. *Binding of the list to its states (suspicion a).* Each list entry records
+     `state_sha256`, the SHA-256 of its state file, checked on every load, so another
+     or an older state put under the name is refused as damaged. The list's
+     `root_sha256` cannot be checked after `repo add`: it names the first trusted
+     root, which later rotations legitimately replace. Neither binding protects
+     against someone who can write the state directory (the scope's own user, or
+     root): they can rewrite the list too; it protects against mix-ups and stale
+     copies.
+  6. *Terminal-safe output.* Repository and package text may contain format
+     characters (bidirectional overrides, zero-width characters, the byte-order
+     mark) and line or paragraph separators that the metadata rules accept. The
+     signed format is unchanged; every human-readable line SPAM prints now writes
+     each control character (Cc), format character (Cf) and line or paragraph
+     separator (Zl, Zp) as `\u{X}`, and `--json` output writes them as JSON `\uXXXX`
+     escapes (`display.rs`, `json::to_string_terminal`). Backslashes are not escaped.
+  7. *Lockless readers and retired states (suspicion d).* `repo list`, `search` and
+     `info` read the list again (up to three times) when a state it names is missing,
+     so a later cleanup (#12) that deletes states no list names, under the lock and
+     after its list commit, never shows them a damaged repository.
+  8. *Measured (suspicions b, c):* loading trusted metadata is quadratic in the number
+     of targets entries because sloplibc's first-fit allocator walks every block,
+     allocated or free, on each `malloc` and each `free` (`sloplibc/src/stdlib.c`);
+     under Rosetta in the dev container a query took 1.3 s with 500 entries, 5 s with
+     1,000 and 19 s with 2,000, so the format's bound of 16,384 entries would take
+     about 20 minutes. Not changed here (the allocator is another component; SPAM
+     cannot avoid one allocation per entry field); recorded as a known issue and a
+     task. `spam check` hashes every cached archive: 20.5 MB in 0.1 s, linear.
+  9. *Smaller fixes:* `check` reports removed interrupted writes in its own JSON
+     field `removed` and human line; comments cite the right open questions; the
+     test fixture lost a needless borrow inside `format!`.
+- **Further questions of review round 1, answered by the owners on 2026-12-07:**
+  - A. (For confirmation; implemented as (a), which decision 7 requires.) May a
+    capability (`provides`) from one repository satisfy a requirement on a name an
+    earlier repository lists as a package? (a) No: only that repository's package of
+    that name; (b) yes. Sub-case: an already *installed* package that provides the
+    name: (a) does not satisfy a requirement on a name a repository lists as a
+    package (implemented: the repository's package is installed beside it, and an
+    unavailable winning repository fails the install); (b) satisfies it, as
+    installed packages satisfy requirements elsewhere. Reproduction in
+    `scripts/tests/spam-repo-rules-test.py` (`provides_rule`). **Answer: (a)**
+    ("only the first repository's package of that name"), pinned by `provides_rule`
+    (seven routes) and its mutants.
+  - B. `repo add` of a previously removed name: (a) starts fresh, rollback floors
+    reset, documented (implemented); (b) reuses the retained floors when the name and
+    root hash match; (c) refused unless an explicit flag says to forget the old
+    state. Reproduction: `readd` in the same file. **Answer: changed to (b)**
+    ("the earlier state is reused when name and root fingerprint match");
+    implemented in round 2.
+  - C. Recovering from a damaged state file: (a) remove and add again (implemented;
+    resets rollback protection); (b) `spam check` falls back to the newest retained
+    state of that repository. **Answer: (a), current**; pinned by
+    `damaged_states` and `owner_answers`.
+  - D. Superseded trusted-state files (each up to 24 MiB, one per changing update):
+    (a) kept until the cleanup command of a later item (implemented); (b) deleted
+    after each commit; (c) the last N kept. **Answer: changed** ("deleted after
+    each successful update"); implemented in round 2.
+- **Round 2 (PR #124, 2026-12-07): the maintainer's finding P2 and the owners'
+  three changed answers:**
+  1. *Discovery follows only versions that can be chosen (finding P2).* Discovery
+     received only the requested name and followed the dependencies of every
+     version, so an unavailable repository holding a dependency of another version
+     (or of a dependency version no requirement admits) blocked a valid install.
+     Now `install` selects the requested name's entries (`repo_install::requested`),
+     chooses the version first (the existing rule with the installed ones:
+     exact, series or newest, a release preferred), and discovery starts from that
+     version's requirements; an entry of a required name is followed (becomes a
+     candidate and has its own requirements looked up) only when its version
+     satisfies a requirement on that name made by the chosen version or by an entry
+     already followed. Every required name is still looked up, so an unavailable
+     repository that may list it still stops the install (decision 11); a
+     dependency of a version that can be chosen still blocks. The bound counts the
+     installed versions, all entries of the requested name and the followed
+     entries (512, unchanged for the cases `limits` pins). The same path serves
+     `--dry-run`; `info` does no dependency discovery; there is no upgrade command
+     yet (#12). One consequence: an entry no requirement admits by version is no
+     longer a candidate, so it cannot supply a capability (`provides`) either
+     (question E below).
+  2. *A cached archive that fails its check is deleted and fetched again.* A
+     plain single-link regular file of the scope's owner and file mode whose
+     length, SHA-256, signature or metadata fails is deleted (one `unlink`, then a
+     directory sync) by an install that will commit, under the scope lock, before
+     the archive is fetched from the repository and verified as always; a second
+     failure is the ordinary refusal (`untrusted`), with no retry. A dry run does
+     not delete it and reads the repository's copy. Anything else under the name
+     (a symbolic link, a hard link, a device, a socket, another owner or mode) is
+     still refused and left in place: it is not spam's file. A concurrent process
+     only ever uses a cached file after verifying what it opened. `spam check`
+     still reports a bad cached file and does not delete it (question F).
+  3. *`repo remove` keeps the state; `repo add` resumes from it.* The list format
+     becomes 2: `{"format":2,"repositories":[…],"retained":[{"name","root_sha256",
+     "state","state_sha256"}]}` (format 1 is still read, as having none retained;
+     at most 16 retained; a retained (name, root) never equals a configured one and
+     no state file is named twice). `repo remove` moves the entry's state into
+     `retained` in the same list commit when the state loads (owner, mode, SHA-256,
+     format, repository name); a damaged state is not kept, since it protects
+     nothing and would leave `check` failing after the documented recovery (answer
+     C). `repo add NAME URL --root-sha256 HEX` with a retained state of that name
+     and root fingerprint loads it (validated like any state) and runs the first
+     update from it instead of the root file, so a replayed older release is
+     refused (`rollback`); another root fingerprint starts fresh and leaves the
+     retained state alone; a retained state that cannot be used never blocks the
+     add: the add starts fresh, says why (`warning`, a `note:` line) and drops the
+     retained entry. The output says what is kept (`retained`, `resumed`). When a
+     17th state would be retained, the oldest is dropped and the output says so
+     (question G). `spam check` validates retained states like configured ones
+     (question H).
+  4. *Superseded states are deleted after each successful update.* After the list
+     commit (and its directory sync) of a `repo update`/`update` in which at least
+     one repository updated successfully, and of every `repo add`, every
+     `s-<32 hex>.json` that the committed list (configured and retained) does not
+     name and that is a single-link regular file of the scope's owner and mode is
+     deleted (checkpoint `repo-state-removed` per file); anything else is left for
+     `check` to report. A kill or error before or during the deletion leaves
+     unnamed files, which the next successful update deletes; an error there ends
+     the command with code `cleanup` ("the change is committed"). A failed update
+     deletes nothing, so a state it persisted and the one before both stay until
+     an update succeeds. Lockless readers (`repo list`, `search`, `info`) read the
+     list again when a named state is gone (review round 1 point 7).
+- **Open questions of round 2, answered** (owners' question page 3, questions
+  162–166; relayed by the project member who forwards the owners' decisions, 2026-12-11):
+  - E. A capability from a dependency version no requirement admits: (a) such an
+    entry is not a candidate (implemented: discovery follows only admitted
+    versions); (b) every entry of a looked-up name stays a candidate for
+    capabilities, which brings back finding P2's blocking for its dependencies.
+    **Answer (162): (a)**, as built.
+  - F. `spam check` and a bad cached archive: (a) reports it, deletes nothing; the
+    next install deletes and fetches it again (implemented); (b) `check` deletes it
+    too. **Answer (163): (a)**, as built.
+  - G. Retained states of removed repositories: (a) at most 16, the oldest dropped
+    with a message (implemented); (b) no bound beyond the list's 64 KiB; (c) refuse
+    `repo remove` when full. **Answer (164): (a)**, as built.
+  - H. A retained state that cannot be used: (a) `spam check` fails naming it, and
+    `repo add` of that name and root starts fresh and drops it (implemented);
+    (b) `check` only reports it as a warning. **Answer (165): (a)**, as built.
+  - I. A way to really forget a removed repository (its retained state): (a) none
+    (built until round 4); (b) a flag or command for it, e.g. `repo remove
+    --forget`. **Answer (166): (b)**, implemented in round 4.
+- **Round 3 (PR #124, maintainer finding P2 of 2026-12-07, implemented
+  2026-12-11): the requested version is selected before relations are parsed.**
+  Every entry of the requested name got resolver metadata before the version was
+  chosen, so a malformed dependency or `provides` string in another version's
+  entry refused `install NAME@VERSION`. When the requested version is exactly an
+  installed or offered one, only that version's entries get metadata now; its own
+  malformed entry still refuses. Bare NAME and series requests still built every
+  entry of the name, so a malformed entry of any version refused them (owners'
+  question 190; changed in round 4). Pinned by `exact_selection`.
+- **Round 4 (PR #124, 2026-12-11): the owners' answers 166.b and 190.b** (relayed by the project member who forwards the owners' decisions, 2026-12-11):
+  1. *`spam repo remove --forget NAME` (166.b).* The client forgets the
+     repository NAME, configured or only remembered, so a client whose
+     remembered state can never be satisfied again (the publisher restored an old
+     backup) can add it under the same name; `repo add` then starts fresh from the
+     root file. Pinned by `forget` and the matrix `repo remove --forget of a
+     removed repository` (6 checkpoints). The answer leaves these points open;
+     each is **the agent's choice, awaiting the owners** (the strictest reading):
+     - (a) A name that is neither configured nor remembered is `not-found` (exit
+       1) and changes nothing.
+     - (b) A configured NAME is removed and its trusted state is not kept, in the
+       same single list commit as a plain `repo remove`.
+     - (c) Every remembered state of NAME is forgotten, whatever its root
+       fingerprint, not only the one of the configured repository.
+     - (d) What is deleted: the list entries; then, right after the commit, every
+       state file the list no longer names (the same rule and checkpoint,
+       `repo-state-removed`, as after `repo add`; a kill or error there leaves
+       the files for the next successful update and ends with code `cleanup`).
+       Installed packages, their records (which keep the repository's name) and
+       the cache stay.
+     - (e) Output: JSON `removed` (NAME was configured), `forgotten` (the number
+       of remembered states dropped), `retained: false` and `dropped: null` (the
+       keys of a plain `repo remove`); the human line says the rollback
+       protection is gone and the next add starts fresh.
+     - (f) The limit of 16 remembered states (164): `--forget` never adds one, so
+       it never drops another repository's state; other names stay untouched.
+     - (g) No confirmation or `--yes`; `--dry-run` is refused as for every
+       repository command; `--forget` with anything but `repo remove NAME` is a
+       usage error; the option may stand before or after NAME.
+  2. *Version first for every install by name (190.b).* `install NAME` and
+     `install NAME@SERIES` now choose the version on versions alone (the same rules
+     and order as before: installed first, then the entries newest first, equal
+     versions by archive digest) and build resolver metadata only for the chosen
+     version's entries; the exact-version fix of round 3 is this rule's special
+     case. Pinned by `version_first`. Open points, each **the agent's choice,
+     awaiting the owners**:
+     - (h) When the chosen version's own entry is malformed, the install is
+       refused (as before); it does not fall back to the next version.
+     - (i) An installed version that is chosen needs no repository entry's
+       metadata, so no entry is parsed.
+     - (j) The bound of 512 candidates still counts every entry of the requested
+       name, also the ones not parsed (unchanged).
+- **Testing:** unit cases for the list format (valid, malformed, boundaries), the
+  result codes (every error reads back), URLs, discovery over several repositories
+  and the list, state and cache files; three fuzz families (lists, result codes,
+  repository command lines); the host suite `spam-repo-test.py` (inside
+  `spam-core`) through the real CLI: every command's success, usage and failure
+  cases, every criterion 9 case with nothing changed when it must fail, selection
+  across repositories, user and named-profile scopes, error and self-SIGKILL
+  matrices of `repo add` (6 checkpoints), `repo remove` (5), `repo update` (6) and
+  install from a repository (24), and the scope lock held at a checkpoint in both
+  orders; the QEMU suite `run-test-spam-repo` (criterion 7, signed local repository
+  half, as uid 1000 and in the system scope). Review round 1 adds
+  `scripts/tests/spam-repo-rules-test.py` (inside the same suite): every route of the
+  `provides` rule, dependency-level selection, the manifest comparison for each
+  field, the cache re-check, damaged, foreign and replaced state files, the
+  candidate bound on both sides with and without installed versions, terminal-safe
+  output, re-adding a removed repository, and a database written by the previous
+  release (format 3, `tests/spam/data/`), with mutants for each new rule.
