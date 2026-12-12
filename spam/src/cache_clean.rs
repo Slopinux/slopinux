@@ -22,7 +22,8 @@
 //! copy. Each file goes with one `unlinkat` of its name, which never follows a
 //! link, after its device and inode are checked again. A kill leaves some files
 //! removed and the others in place, which every command accepts. Checkpoints:
-//! `locked`, `checked`, one `cache-file-removed` per file, `cache-synced`.
+//! `locked` (not in a dry run), `cache-listed` (whenever the cache directory
+//! exists), `checked`, one `cache-file-removed` per file, `cache-synced`.
 use crate::{
     cache::DIRECTORY,
     database,
@@ -138,7 +139,11 @@ pub fn prepare(target: &Target, dry: bool, hook: Hook) -> Result<Cleaning> {
     let Some(dir) = open_dir(&root, &cleaning.path, policy)? else {
         return Ok(cleaning);
     };
-    for name in dir.children()? {
+    let names = dir.children()?;
+    // Between the listing and the inspection of each name (also in a dry run,
+    // which holds no lock, so a name may vanish here).
+    hook("cache-listed")?;
+    for name in names {
         let st = fs::lstat(&dir, &name)?;
         let kind = classify(&name, st.st_mode, st.st_nlink, st.st_uid, policy).map_err(|why| {
             Error::Dirty(format!(

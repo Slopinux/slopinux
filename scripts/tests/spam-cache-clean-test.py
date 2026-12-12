@@ -362,7 +362,7 @@ def matrix(s, add, directory, digest, cached):
         shutil.copytree(saved, work, symlinks=True)
     calibration = s.spam(work, "cache", "clean", "--yes", executable=c["fault"])
     steps = [l.split()[-1] for l in calibration.stderr.decode().splitlines() if l.startswith("fault-step:")]
-    assert steps == ["locked", "checked", "cache-file-removed", "cache-file-removed", "cache-file-removed",
+    assert steps == ["locked", "cache-listed", "checked", "cache-file-removed", "cache-file-removed", "cache-file-removed",
                      "cache-synced"], steps
     for number in range(1, len(steps) + 1):
         for killed in [False, True]:
@@ -372,7 +372,7 @@ def matrix(s, add, directory, digest, cached):
                    environment=injected)
             left = set(cached(work))
             assert left <= files, (number, killed, left)
-            removed = max(0, min(number - 2, 3))
+            removed = max(0, min(number - 3, 3))
             assert len(left) == 3 - removed, (number, killed, left)
             # spam check (a writer) removes an interrupted write that is left.
             assert s.value(work, "check")["ok"], (number, killed)
