@@ -604,6 +604,20 @@ def env_shell(c):
     # SHELL unset: /bin/slopsh (shown by the dry run).
     r, _ = shell("work", "--dry-run", "--json", environment={k: v for k, v in base.items() if k != "SHELL"})
     assert json.loads(r.stdout)["shell"] == "/bin/slopsh"
+    # A shell that cannot be started: the error names it and says where it came
+    # from (SHELL, or the default when SHELL is unset).
+    plain_file = d.base / "not-executable"
+    plain_file.write_text("x")
+    plain_file.chmod(0o644)
+    cases = [(dict(base, SHELL="/no/such/shell"), "/no/such/shell", "SHELL")]
+    cases.append((dict(base, SHELL=str(plain_file)), str(plain_file), "SHELL"))
+    if not os.path.exists("/bin/slopsh"):
+        cases.append(({k: v for k, v in base.items() if k != "SHELL"}, "/bin/slopsh", "default"))
+    for environment, program, source in cases:
+        r, got = shell("work", status=1, environment=environment)
+        assert got is None, r
+        message = r.stderr.decode()
+        assert f"cannot start {program}" in message and source in message, message
     # A damaged profile is never put on PATH.
     stray = d.state / "profiles/work/current/tree/stray"
     stray.write_text("x")
