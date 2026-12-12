@@ -592,11 +592,12 @@ fn applying(c: &mut Checks) {
 /// Which command lines read the configuration files before they run
 /// (`cli::reads_configuration`, the same `downloads()` `execute` uses): every
 /// command spam accepts, each classified here. This proves the classification of
-/// these command lines, and that a command added to `downloads()` or removed from
-/// it is noticed; it does not prove which commands open a transport (that is
-/// read in the code: `repo_cli::transport` and `install::prepare`), nor that the
-/// limits `apply` sets stay in effect until the download starts (the HTTP host
-/// suite's `configured_limits()` measures that against slow servers).
+/// these command lines, so a listed command added to `downloads()` or removed
+/// from it is noticed (a new command must be added to this list by hand); it does
+/// not prove which commands open a transport (that is read in the code:
+/// `repo_cli::transport` and `install::prepare`), nor that the limits `apply`
+/// sets stay in effect until the download starts (the HTTP host suite's
+/// `configured_limits()` measures that against slow servers).
 fn commands(c: &mut Checks) {
     let root = "0".repeat(64);
     let downloading: &[&[&str]] = &[
