@@ -368,6 +368,7 @@ SLOPSH_OBJS := $(OBJ)/slopsh/main.o $(OBJ)/slopsh/word.o \
                $(OBJ)/slopsh/options.o $(OBJ)/slopsh/param.o $(OBJ)/slopsh/tilde.o \
                $(OBJ)/slopsh/trace.o $(OBJ)/slopsh/arith.o $(OBJ)/slopsh/utilities.o \
                $(OBJ)/slopsh/editor.o $(OBJ)/slopsh/history.o $(OBJ)/slopsh/complete.o \
+               $(OBJ)/slopsh/complete-hook.o \
                $(OBJ)/slopsh/editor-config.o $(OBJ)/slopsh/highlight.o \
                $(OBJ)/slopsh/display.o $(OBJ)/slopsh/prompt.o
 SLOPSH       := $(BIN)/slopsh

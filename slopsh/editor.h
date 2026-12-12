@@ -60,8 +60,17 @@ void sh_edit_reset(struct sh_editor *edit);
 int sh_edit_continue(struct sh_editor *edit);
 
 /* Returns the number of literal input bytes to insert, zero for no extension. */
-size_t sh_complete(const struct sh_state *shell, const char *text, char *out,
+size_t sh_complete(struct sh_state *shell, const char *text, char *out,
                    size_t capacity, int add_space);
+/* The completion hook (complete-hook.c, D-137): at most SH_HOOK_WORDS words
+ * after the command word, the last being the word completed. */
+enum { SH_HOOK_WORDS = 64 };
+/* Whether the literal command word `name` (`length` bytes) has a helper. */
+int sh_complete_hook_wanted(const struct sh_state *shell, const char *name, size_t length);
+/* Runs the helper with the NULL-terminated `words` and calls `found` for each
+ * valid candidate; returns how many there were. */
+int sh_complete_hook(struct sh_state *shell, char **words,
+                     void (*found)(void *context, const char *name), void *context);
 unsigned sh_terminal_columns(void);
 
 #endif

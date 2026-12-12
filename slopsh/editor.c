@@ -435,7 +435,7 @@ static int decode(unsigned char byte, unsigned *escape, unsigned *parameter)
     return byte;
 }
 
-static int complete_at_cursor(struct sh_editor *edit, const struct sh_state *shell)
+static int complete_at_cursor(struct sh_editor *edit, struct sh_state *shell)
 {
     char addition[512];
     char after = edit->text[edit->cursor];
@@ -448,7 +448,7 @@ static int complete_at_cursor(struct sh_editor *edit, const struct sh_state *she
     return size == 0 ? -1 : insert(edit, addition, size);
 }
 
-static int edit_key(struct sh_editor *edit, const struct sh_state *shell, int key,
+static int edit_key(struct sh_editor *edit, struct sh_state *shell, int key,
                     const struct display *display)
 {
     switch (key) {
