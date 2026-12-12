@@ -579,6 +579,45 @@ def largest_export(s, f):
         assert s.names(state) == set()
 
 
+
+def import_limits(s, f):
+    """The bounds of import (from the review of D-134, P2-2, applied to
+    import). The 512-candidate bound counts what install NAME counts for each
+    listed name (that name's entries), and the chosen version's entries towards
+    the plan's total: two names with 257 listed versions each are imported
+    together, as each alone would be. An import whose packages and dependencies
+    together are more than 256 package versions (the limit of a profile) is
+    refused with the limit and the numbers, nothing changed."""
+    names = ["ia", "ib"]
+    many = [archive(s, n, f"1.{k}.0", path=f"bin/{n}") for n in names for k in range(257)]
+    directory, root = repository(s, "lkimany", many)
+    listed = s.base / "lk-import-many.txt"
+    listed.write_bytes(b"# spam export 1\nia@1.256.0\nib@1.256.0\n")
+    os.chmod(listed, 0o600)
+    state = s.state("lk-import-many")
+    add(s, state, "lkimany", directory, root)
+    done = s.value(state, "import", listed)
+    assert done["changed"] and s.names(state) == {("ia", "1.256.0"), ("ib", "1.256.0")}, done
+
+    count = 129
+    deps = [archive(s, f"id{k:03d}", "1.0.0", path=f"lib/id{k:03d}") for k in range(count)]
+    tops = [archive(s, f"it{k:03d}", "1.0.0", path=f"bin/it{k:03d}", dependency=f"id{k:03d}@>=1.0.0")
+            for k in range(count)]
+    directory, root = repository(s, "lkilimit", deps + tops)
+    listed = s.base / "lk-import-limit.txt"
+    listed.write_bytes(("# spam export 1\n" + "".join(f"it{k:03d}@1.0.0\n" for k in range(count))).encode())
+    os.chmod(listed, 0o600)
+    state = s.state("lk-import-limit")
+    add(s, state, "lkilimit", directory, root)
+    before = s.snapshot(state)
+    for args in (["import", listed, "--dry-run"], ["import", listed]):
+        error = s.error(state, *args)
+        message = error["message"]
+        assert error["code"] == "invalid", (args, error)
+        assert "256" in message and "129 listed" in message and "nothing was changed" in message, message
+    assert s.snapshot(state) == before and s.names(state) == set()
+
+
 def export_import(s):
     """Answer 9: export lists the explicitly installed records; import installs
     them from the repositories, all or nothing, through install's trust path."""
@@ -821,5 +860,6 @@ def test(s):
     empty_import(s, f)
     lock_errors(s, f)
     largest_export(s, f)
+    import_limits(s, f)
     g, listed = export_import(s)
     s.c["matrix"].extend(matrices(s, g, listed))
