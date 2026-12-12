@@ -1014,7 +1014,8 @@ static int try_rows(struct as *as, const char *name, size_t nlen, int want_cc, i
             return jump(as, &ops[0], c->cc ? cc : -1) < 0 ? -1 : 1;
         if (c->x87)
             as->used_x87 = 1;
-        if (c->plus == 'r' && c->opc[0] == 0x90 && ops[0].reg.num == 0 && ops[1].reg.num == 0) {
+        if (c->plus == 'r' && c->opc[0] == 0x90 && nops == 2 && ops[0].kind == O_REG &&
+            ops[1].kind == O_REG && ops[0].reg.num == 0 && ops[1].reg.num == 0) {
             /* xchg of the accumulator with itself: in 64-bit mode 90 is nop, which would
                not clear the upper half of rax, so the 32-bit form takes 87 /r (SDM, XCHG);
                the 64-bit form changes nothing and is 90 without REX.W, as GNU as writes */
