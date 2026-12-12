@@ -771,6 +771,15 @@ if [ "$status" -ne 2 ] ||
     fail "the usage text does not explain exit status 143 (status $status): $(cat "$WRITE_OUT")"
 fi
 
+# STATUS audit 2026-12-10: the test build must never fall back to the real /etc.
+# `check` only reads, so the unfixed build read the host database instead.
+"$BIN" check >"$WRITE_OUT" 2>&1
+status=$?
+cat "$WRITE_OUT" >>"$log"
+if [ "$status" -ne 2 ] || ! grep -qF 'the test build requires --root DIR' "$WRITE_OUT"; then
+    fail "the test build ran without --root (status $status): $(cat "$WRITE_OUT")"
+fi
+
 # A damaged intent record stops every edit until it is repaired by hand.
 printf 'slopuser-intent 1\npasswd ../../escape\n' >"$ETC/.slopuser.intent"
 chmod 0600 "$ETC/.slopuser.intent"
