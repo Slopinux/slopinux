@@ -125,13 +125,14 @@ purpose and is not renumbered.*
   failure paths of `#include` and the push functions have diagnostics. The tests now
   check every diagnostic's location, read the output back, compare a sample with
   the binary, reach the expansion limit, and take the differential test's runs from
-  the real build's compile commands (docs/slopcc/README.md §4, §5).
+  the real build's compile commands (docs/slopcc/README.md §4, §6).
 - **Second review round of the 14a pull request (2026-12-12, agent; work resumed after
   the pause of 2026-12-07):** (1) a line splice can leave `??` before a trigraph
   character inside a literal after phase 1 (`"?\`+new-line+`?="` is `"??="`); the `-E`
   writer wrote it verbatim, so the output preprocessed again changed the value (`"#"`).
   It now writes such a `?` as `\?` inside literals (`"?\?="`, same value; a `#pragma`
-  body outside literals gets a space, file names in markers and `__FILE__` get
+  body outside literals gets a space, on the 14a branch only: from 14b on such a pragma
+  is refused, D-111; file names in markers and `__FILE__` get
   `\077`). **The agent's choice, awaiting the owners:** GCC 16.2.1 writes these literals
   unchanged, so for these inputs `slopcc -E` is not spelled like `gcc -E` (criterion
   12.2); GCC's own output is not re-readable (`"#"`, and the build's `-Werror` rejects
@@ -142,13 +143,20 @@ purpose and is not renumbered.*
   outside the replacement list of a variadic macro (C17 6.10.3p5) is now an error
   wherever it occurs in processed text: as a macro name, in `#undef`, `#ifdef`,
   `#ifndef`, `defined`, evaluated `#if`/`#elif`, `#include`, `#line`, `#pragma`,
-  `_Pragma`, macro arguments, ordinary text and `-D`/`-U`; skipped groups and `#error`
-  text are not checked (as other text there). An error, not a warning, because slopcc
+  `_Pragma`, macro arguments, ordinary text and `-D`/`-U`; skipped groups are not
+  checked. An error, not a warning, because slopcc
   has none and §1 item 14 puts C17 before GCC (GCC 16.2.1 warns; it errs only with
   `-Werror` or `-pedantic-errors`, and it does not diagnose an evaluated `#elif`).
   **The agent's choice, awaiting the owners:** a `##` result that spells `__VA_ARGS__`
   is an error too (the identifier does not occur in the source text; GCC warns);
-  the alternative is to accept it. Table in docs/slopcc/README.md §5.
+  the alternative is to accept it. **The agent's choice, awaiting the owners:**
+  `__VA_ARGS__` in `#error` text is not diagnosed (it is tolerated like other text in
+  `#error`, and the directive fails anyway; case `va-args-error`). GCC 16.2.1 does
+  diagnose it (a warning, an error with `-Werror` or `-pedantic-errors`), and C17
+  6.10.3p5 can be read as applying there; the alternative is to refuse it. Table in
+  docs/slopcc/README.md §6. An independent review of the round (2026-12-12) added the
+  case `trigraph-file-name` (every trigraph a splice can leave in a `#line` file name);
+  the code is unchanged.
 - **Open points:** none (2026-12-07): every question asked is answered and every
   proposal approved (items 20-29).
 - **Consequences:** sloplibc's sources stay as they are (answer 10: slopcc supports
@@ -419,16 +427,20 @@ agent.*
   `N_STATIC_ASSERT` as the `for`'s `a` operand, new in 14b's review round) is checked
   like every other static assertion: `for (_Static_assert(0, "false"); 0; ) {}` is an
   error, as are a non-constant, floating or erroneous condition there; it was accepted
-  unchecked. The rest of 6.8.5p3 was already diagnosed and agrees with GCC: `static`,
-  `extern`, `typedef`, `_Thread_local`, a function declaration, a new struct, union or
-  enum tag (`struct S *p`, `struct S;`, `enum E { A } e`) and enumeration constants are
-  errors; `auto`, `register`, a struct without a tag and a tag declared before are
+  unchecked. The rest of 6.8.5p3 was diagnosed, as GCC does, for the declaration's
+  specifiers and declarators only (corrected in the next entry: a tag or enumeration
+  constant inside one of its expressions, or inside a static assertion there, was
+  accepted): `static`, `extern`, `typedef`, `_Thread_local`, a function declaration, a
+  new struct, union or enum tag (`struct S *p`, `struct S;`, `enum E { A } e`) and
+  enumeration constants are errors; `auto`, `register`, a struct without a tag and a tag declared before are
   accepted (a tag and an enumeration constant are identifiers, 6.2.1p1, so declaring one
   violates the paragraph; nothing in it or its footnote changes that). (2) A floating
   constant converted implicitly to an integer type in a required constant expression is
   range-checked as a cast of one was (6.3.1.4p1, 6.6p4): `static int i = 1e300;`,
   `static unsigned u = -1.0;` and `{ 1, 1e300 }` for an `int[2]` are errors, as GCC
-  makes them; `_Bool` has no range (6.3.1.2: `static _Bool b = 1e300;` stays valid).
+  makes them; `_Bool` has no range (6.3.1.2: `static _Bool b = 1e300;` stays valid;
+  a bit-field's own width was not checked, and a cast to `_Bool` of a constant of
+  10^40 or more was refused: both corrected in the next entry).
   The check takes a floating constant under any unary `+` and `-` (also in a cast, so
   `(int)-1e300` is now an error too), computed exactly from its digits; the boundaries
   are exact (`-0x1p63` fits `long`, `0x1p63` does not). Such an implicit conversion stays
@@ -448,6 +460,35 @@ agent.*
   not `_Generic(1, int: (void *)0)` (6.3.2.3p3 names only a cast to `void *`; 6.5.1.1p3
   gives a generic selection the type and value of its result, not the property), so
   `f == _Generic(1, int: (void *)0)` with a function `f` is refused; GCC accepts it.
+- **Third review round (2026-12-12, PR #122, independent review of the second):** (1)
+  6.8.5p3 now covers everything the declaration of a `for` statement declares, also
+  inside its expressions and inside a static assertion there: `for
+  (_Static_assert(sizeof(struct T { int x; }) == 4, ""); ;)`, `for (int i =
+  sizeof(struct U { int a; }); ;)` and the same with `sizeof(enum { Q })` are errors,
+  as in GCC. The reviewer's suggestion, to report everything the `for`'s scope gained,
+  was checked against the code and not taken as it stood: the scope also holds what
+  the second and third clauses declare, and 6.8.5p3 covers only the declaration (GCC
+  agrees: `for (; sizeof(struct X { int a; }); )` and a tag in an expression as the
+  first clause are valid). So the parser records the scope's bindings as they stand
+  after a declaration clause (`struct scope`'s `for_decl`; bindings are only
+  prepended), and 14c reports each tag, and each enum without a tag, found there, once
+  and in source order; the direct form `for (struct V { int a; } *p = 0; ;)` keeps its
+  one error, and the declarators' storage classes keep their own check. A tag in a
+  prototype's parameters (`int (*fp)(struct P { int a; } *)`) is in prototype scope
+  and allowed, as in GCC. (2) A floating constant in an initializer of a bit-field is
+  range-checked against the bit-field's width and signedness (6.7.2.1p10, 6.3.1.4p1):
+  `{ 7.0 }` for an `int b : 3` and `{ 2.0 }` for an `unsigned b : 1` are errors, as in
+  GCC; `_Bool` bit-fields have no range. (3) A cast to `_Bool` of a floating constant
+  too large for any integer type (10^40 or more, 2^130 or more in hexadecimal) is 1
+  (6.3.1.2p1), no longer refused as out of range. (4) Chains of unary `+` and `-`
+  (`- -2147483648.0`, `+-1.0` for `unsigned`) are tested. **The agent's choice,
+  awaiting the owners:** a conditional operator in an address constant is refused
+  (`int a[2]; static int *p = 1 ? a : 0;`, `0 ? &x : &y`): 6.6p9 lists the operators an
+  address constant may be made with, and `?:` is not among them; GCC accepts it (6.6p10
+  lets an implementation accept other forms). This behaviour predates the round; it is
+  now pinned by a constraint case and listed in docs/slopcc/README.md §9 ("Stricter
+  than GCC"). The alternative is to accept a `?:` whose condition is an integer
+  constant and whose selected operand is an address constant.
 - **Why:** annotating the existing tree is the smallest design and keeps every node's
   location; conversion nodes keep the operand types 14k needs; defined 128-bit arithmetic
   is exact for every integer type including `__int128` and cannot itself misbehave;
