@@ -502,6 +502,9 @@ impl Drop for Work {
 /// `spam build DIR`: see the module documentation.
 pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
     refuse_root("build")?;
+    // The sandbox's own refusal of ID 0, also as a group or a supplementary group
+    // (D-112), checked here too so that nothing is read, fetched or unpacked first.
+    sandbox::identity().map_err(sandbox_text)?;
     let dir = open_dir(request.recipe, "recipe directory")?;
     let inputs = read_inputs(&dir, request.options)?;
     let public = public_key(request.sign_key)?;
