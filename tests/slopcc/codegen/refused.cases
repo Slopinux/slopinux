@@ -140,11 +140,6 @@ struct A32 { _Alignas(32) char c; };
 int f(void) { return (&(struct A32){ 1 })->c; }
 >>>
 FILE:2: error: not supported yet: automatic objects aligned to more than 16 bytes
-### union-overwrites-address
-int x;
-union u { int *p; char c[8]; } v = { .p = &x, .c[1] = 2 };
->>>
-FILE:2: error: not supported yet: an initializer that overwrites part of an address constant
 ### one-error-per-function
 int f(double x) { return x > 1.0; }
 int g(int n, ...) { return n; }

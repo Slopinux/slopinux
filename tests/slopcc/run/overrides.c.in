@@ -71,6 +71,11 @@ static struct BitsIn s_bitsin = { .in.b = 7, .in = { 2 } };
 static struct Elide s_elide = { .a[2] = 5, .a[0] = 1, 2 };
 static struct Elide2 s_elide2 = { .in.z = 9, .in.x = 1, 2 };
 static int s_arr[4] = { [3] = 1, [1] = 2, 3, [0] = 4, [1] = 5 };
+/* another union member drops the address the first one held (before the 14c fix of
+ * overriding initializers this was refused as a partial overwrite of an address) */
+static int s_x;
+static union { int *p; char c[8]; } s_au = { .p = &s_x, .c[1] = 2 };
+static union { struct { int *p; } s; char c[8]; } s_au2 = { .s.p = &s_x, .c[1] = 2 };
 
 static int calls;
 
@@ -127,6 +132,8 @@ int main(void)
     volatile int one = 1;
 
     zero_fill();
+    p_bytes("s_au", s_au.c, sizeof s_au.c);
+    p_bytes("s_au2", s_au2.c, sizeof s_au2.c);
     show("static", &s_nest, &s_row, &s_sw, &s_str1, &s_str2, &s_bits, &s_bitsin, &s_elide,
          &s_elide2, s_arr);
     automatic(one);
