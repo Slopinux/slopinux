@@ -1827,7 +1827,11 @@ the empty `build/` and `build-cache/` directories in it and the private build
 directory (the cache entry and the output are written only after signing, each
 through a temporary file and a rename). The signing key is read by SPAM outside the sandbox and
 is never visible inside it (QEMU checks that the script cannot read it, and both
-suites that no log or output contains it). The script's output is shown escaped.
+suites that no log or output contains it). The script's output is shown escaped,
+and so is every name from the build tree, `payload/`, an archive, a patch or a
+recipe (a key of `package.toml`) that a message shows: each byte that is not
+printable ASCII becomes `\xNN` (`build_text::shown`; the log keeps tabs and line
+feeds, a name does not).
 Every size SPAM itself reads is bounded (above, and D-096/D-129). What the script
 does is not: its disk use in the build area and the length of its build log have no
 limit (the owners' "no other default limits", D-112), so a script can fill the disk,
@@ -1850,7 +1854,10 @@ build is held, removal of hostile build trees, `--install`, `spam package`, and 
 injected error and a kill at every checkpoint (no partial package or cache entry;
 `spam check` passes); `make run-test-spam-build` in QEMU with the real sandbox: a
 build as uid 1000 with a patch and an option, what the script could not reach
-(recipe, `/bin`, `/`, the key, the network, uid 0), byte-identical rebuilds, the
+(recipe, `/bin`, `/`, the key, the network, uid 0; for the network the suite first
+brings the host's loopback up and checks that there a connection to its closed
+port 9 gets ECONNREFUSED, so ENETUNREACH inside shows the sandbox's own network
+namespace, as in the D-112 suite), byte-identical rebuilds, the
 cache, `--install`, a set-user-ID output, a time limit, root and a system without
 user namespaces refused, and no build directory left. Added after the review: a cache
 entry signed with the right key whose metadata differs (it kills mutant M9, which
@@ -1873,6 +1880,25 @@ messages instead of Rust debug text, and group 0 refused first. Documented: SPAM
 version not in the key (B9), the check-then-rename window (B11), memory (B17), the
 time limit (B18), temporary files (B10), sizes the script controls (Security), and
 `spam package` with group 0 (B13).
+
+**Maintainer review of PR #171 (2026-12-12).** Three points, each fixed with its test
+first. P2: a name in `$DESTDIR` or `payload/` with a terminal escape sequence reached
+standard error unchanged in the refusal message; such names (and the recipe keys,
+archive top directories, patch paths and build dependencies a message shows) are now
+escaped as above, and the host suite checks that standard error holds no ESC or BEL
+byte for `$DESTDIR`, `payload/`, a top-level table key and an option name. P3: a
+`package.toml` that passes `Recipe::parse` but whose metadata with the
+`[local-build]` table goes over D-096's 65,536 bytes was found only after the
+script ran and was reported as "the package would exceed 128 MiB"; it is now
+refused while the inputs are read, after the options are resolved, with the real
+reason (exactly 65,536 bytes still builds). P3: the QEMU network probe connected to
+10.0.2.2 in an image without a network, which fails outside the sandbox too; it now
+connects to the host's loopback, brought up first (above). Agent's choices, awaiting
+the owners: a name in a message escapes every non-ASCII byte too (a UTF-8 name such
+as `café` shows as `caf\xc3\xa9`), tabs and line feeds included, which is stricter
+than the log; the size refusal reads "package.toml and the [local-build] table spam
+build adds come to N bytes; package metadata is at most 65,536 bytes (D-096)"; the
+probe's address and port (127.0.0.1:9).
 
 **Open questions for the owners (this part).**
 

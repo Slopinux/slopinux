@@ -1386,7 +1386,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   patches and for an unreadable recipe directory or `package.toml`; the key file changed while the build is held (refused before signing,
   nothing written); hostile `$DESTDIR` contents planted while the build is
   held at its `build-run` checkpoint (hard link, FIFO, socket, set-group-ID,
-  non-UTF-8 and control-character names, unreadable directory and file, `destdir`
+  non-UTF-8 and control-character names, names with a terminal escape sequence
+  shown escaped with no ESC or BEL byte on standard error (also in `payload/` and
+  in `package.toml` keys), unreadable directory and file, `destdir`
   replaced by a link, 4,097 entries, 129 levels); removal of a 400-level tree with
   unreadable, read-only and non-UTF-8 directories; `--install` (also with
   `--profile`), recorded as built locally in the stored package; `spam package`
@@ -1398,7 +1400,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   read or written (the other cases need an ordinary user). Under Docker Desktop on macOS run it with `BUILD` on the container's own
   storage: the shared folder reports symbolic links as mode 0755, which makes the
   installed package fail `spam check`'s comparison (Linux symbolic links are always
-  0777). 791 checks as an ordinary user and 11 as root, about 5 s each in the
+  0777). Metadata with the `[local-build]` table over 65,536 bytes is refused
+  before anything runs; exactly 65,536 bytes builds. 865 checks as an ordinary
+  user (2026-12-12) and 11 as root, about 5 s each in the
   emulated container. Report in
   `build/reports/spam-build-*.txt`.
 - `make run-test-spam-build` (part of `make run-tests`) boots `spam-build-selftest`
@@ -1407,11 +1411,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   root onto a tmpfs and runs `/bin/spam` as uid 1000 with its default state
   directory: a real build through the sandbox with a patch and an option, installed
   with `--install`; the script's probes show it could not write `/recipe`, `/bin` or
-  `/`, read the signing key, connect or become uid 0; the log holds no key; two
+  `/`, read the signing key, connect or become uid 0 (the network: PID 1 brings
+  the host's loopback up, where a connection to port 9 gets ECONNREFUSED; inside
+  the same connection must get ENETUNREACH); the log holds no key; two
   `--no-cache` builds and two cache hits are byte-identical; refused: a set-user-ID
   file in `$DESTDIR`, a script past `--time-limit 2` (stopped before its 30 s sleep),
   `spam build` as root and a system with `max_user_namespaces` 0; no build directory
-  is left. 30 checks, 14 s under TCG on the Mac (2026-12-12); deadline 60 s.
+  is left. 32 checks since the PR #171 review (30 checks, 14 s under TCG on the
+  Mac before it, 2026-12-12); deadline 60 s.
 
 ## Continuous integration
 
