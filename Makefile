@@ -659,7 +659,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopcc slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
         slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
         slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
-        slopcc-run-test
+        slopcc-run-test slopcc-float-consts
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -2763,6 +2763,11 @@ slopcc-codegen-fuzz: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPL
 	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
 	    $(PYTHON) tests/slopcc/codegen_fuzz.py
 
+# Floating constants and constant expressions (14e, README §13): the bytes of generated
+# static objects, slopcc's against GCC's.
+slopcc-float-consts: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
+	@BUILD="$(BUILD)" CC="$(CC)" $(PYTHON) tests/slopcc/float_consts.py
+
 slopcc-run-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)" \
 	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
@@ -2833,7 +2838,8 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
        spam-http-run elf-audit-test decisions-check decisions-check-test slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
        slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
-       slopcc-run-test slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources
+       slopcc-run-test slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
+       slopcc-float-consts
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
