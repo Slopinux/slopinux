@@ -1,4 +1,4 @@
-# SPAM handoff — Stage 8 #9 parts 2 and 3, #10 part 2, #13 part 6
+# SPAM handoff — Stage 8 #9 parts 2 to 4, #10 part 2, #13 part 6
 
 ## Next session: after `https://` repositories (#13 part 6, D-120)
 
@@ -179,6 +179,22 @@ last refreshed for #8 on `stage8-8-profiles`.
 
 ## Earlier notes: #9 part 3, then #10
 
+- **Part 4 is implemented (D-130)** on `stage8-9d-repo-unpublish` (stacked on
+  `stage8-9c-repo-publish`, PR #126): `spam repo unpublish DIR NAME[@VERSION] …
+  --reason TEXT [--all-versions] [--ignore-dependents]` and `spam repo clean DIR`
+  (`publish::{Unpublish, unpublished, split_kept}`, `publish_repo::{unpublish,
+  clean}`, `publish_cli`), the targets member `removed`
+  (`repo_metadata::Removed`, `Targets::removed`; every `Targets { … }` literal
+  needs it) and the client warnings (`repo_cli::{gone, annotate, Gone}`, `update`'s
+  `disappeared`, `check`'s `unpublished`, `info`'s `removal`/`removed`). Contracts:
+  a removal is a release through the same `finish()` as a publish; removal records
+  are copied unchanged into every later targets file and `check_pending` allows a
+  dropped entry only with its record; archives are deleted only by `repo clean`.
+  D-130 lists twelve agent's choices and three open questions awaiting the owners.
+  Tests: `tests/spam/unpublish-cases.rs`, `scripts/tests/spam-unpublish-test.py`
+  (inside `spam-core`), the `removed` family in `repo-fuzz.rs` and the unpublish
+  operation in `publish-fuzz.rs`. HTTP (#129) and HTTPS (#130) must add `removed`
+  to their `Targets` literals when they merge this.
 - **Part 3 is implemented (D-116)** on `stage8-9c-repo-publish` (stacked on PR #124):
   `spam key generate`, `spam repo create|publish|sign|rotate-key`
   (`spam/src/{date,keyfile,publish,publish_repo,publish_cli}.rs`; `cli.rs` hands a
