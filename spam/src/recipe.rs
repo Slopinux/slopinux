@@ -61,7 +61,8 @@ pub enum Error {
     Target,
     /// Source number N and why.
     Source(usize, &'static str),
-    /// Source number N is `https://`: refused until the TLS client (Stage 8 #13).
+    /// Source number N is `https://`: refused, because no option of `spam build`
+    /// names the CA certificates that would verify it (SPAM ships none, D-094; D-133).
     Https(usize),
     /// A patch of source number N and why.
     Patch(usize, &'static str),
@@ -126,7 +127,8 @@ pub struct Recipe {
     pub script: String,
     /// Declared options and their defaults, sorted by name.
     pub options: BTreeMap<String, String>,
-    /// `[dependencies] build`, as declared; resolving them needs repositories.
+    /// `[dependencies] build`, as declared; `build_deps::resolve` finds them in the
+    /// configured repositories (D-139).
     pub build_dependencies: Vec<String>,
 }
 
