@@ -316,6 +316,131 @@ def refusing_commands():
     matrix.append("a broken file refuses install NAME, update, repo update, repo add (not list, repo list, search, profile list, nor --root)")
 
 
+# ------------------------------------------------------------------ an ancestor spam does not trust
+DOWNLOADING = [["install", "hello"], ["update"], ["repo", "update"],
+               ["repo", "add", "main", str(scratch / "no-such-repo"), "--root-sha256", "0" * 64]]
+SYMLINK = "a component of the path is a symbolic link or not a directory"
+UNSAFE = "a directory on its path is not owned by root or the caller, or is writable by group or others"
+UNSAFE_SET = "the directory must be owned by"
+
+
+def unusable_ancestor():
+    """An ancestor of a configuration directory that spam does not trust (a
+    symbolic link, writable by group or others) sets nothing when no `spam`
+    directory exists below it (D-132 question 8): `spam config` shows the file
+    missing and the downloading commands run. With a `spam` directory (or a file in
+    it) below such an ancestor, nothing in it is trusted: `spam config` and every
+    downloading command refuse, naming the ancestor, not a missing file.
+    `spam config set` never writes through such an ancestor, in either case (it
+    would create the directory there); `spam config get` is no command (question
+    16), a usage error that reads nothing."""
+    elsewhere = scratch / "elsewhere"
+    nowhere = scratch / "no-such-dir"
+    config = home / ".config"
+
+    def clean():
+        for p in (etc, config):
+            if p.is_symlink():
+                p.unlink()
+        reset()
+        for p in (elsewhere, nowhere):
+            if p.is_symlink() or p.is_file():
+                p.unlink()
+            elif p.exists():
+                shutil.rmtree(p)
+
+    def link(at, contents=None):
+        elsewhere.mkdir(mode=at.parent.stat().st_mode & 0o777)
+        if contents:
+            contents(elsewhere)
+        if at.exists():
+            at.rmdir()
+        at.symlink_to(elsewhere)
+
+    def open_dir(at, contents=None):
+        at.mkdir(exist_ok=True)
+        if contents:
+            contents(at)
+        at.chmod(0o775)
+
+    def a_file(d, mode=0o600):
+        (d / "spam").mkdir(mode=0o700 if mode == 0o600 else 0o755)
+        write(d / "spam/config.toml", "[download]\nidle_timeout_ms = 5\n", mode)
+
+    def empty_dir(d):
+        (d / "spam").mkdir(mode=0o700)
+
+    def dangling_spam(d):
+        (d / "spam").symlink_to(nowhere)
+
+    # (label, prepare, the file, the expected reason or None for "nothing set",
+    #  the reason config set gives)
+    cases = [
+        ("a symbolic link ~/.config, no spam directory", lambda: link(config), user, None, SYMLINK),
+        ("a group-writable ~/.config, no spam directory", lambda: open_dir(config), user, None, UNSAFE_SET),
+        ("a dangling symbolic link ~/.config", lambda: config.symlink_to(nowhere), user, None, SYMLINK),
+        ("a symbolic link ~/.config with spam/config.toml behind it", lambda: link(config, a_file), user, SYMLINK, SYMLINK),
+        ("a symbolic link ~/.config with an empty spam directory behind it", lambda: link(config, empty_dir), user, SYMLINK, SYMLINK),
+        ("a group-writable ~/.config with spam/config.toml", lambda: open_dir(config, a_file), user, UNSAFE, UNSAFE_SET),
+        ("a group-writable ~/.config with a dangling symbolic link spam", lambda: open_dir(config, dangling_spam), user, UNSAFE, UNSAFE_SET),
+        ("a group-writable system file's parent, no spam directory", lambda: open_dir(etc), system, None, UNSAFE),
+        ("a symbolic link to the system file's parent, no spam directory", lambda: link(etc), system, None, SYMLINK),
+        ("a group-writable system file's parent with spam/config.toml",
+         lambda: open_dir(etc, lambda d: a_file(d, 0o644)), system, UNSAFE, UNSAFE),
+        ("a symbolic link to the system file's parent with spam/config.toml",
+         lambda: link(etc, lambda d: a_file(d, 0o644)), system, SYMLINK, SYMLINK),
+    ]
+    labels, failures = [], []
+    def one(label, prepare, path, reason, set_reason):
+        clean()
+        prepare()
+        scope = "--system" if path == system else "--user"
+        # The downloading commands (user scope: they read the system file too).
+        for args in DOWNLOADING:
+            result = run(*args, "--json", status=None)
+            refused = b"configuration file cannot be used" in result.stderr
+            if reason is None:
+                assert not refused, (label, args, result.stderr)
+            else:
+                e = json.loads(result.stderr.decode().strip().splitlines()[-1])["error"]
+                assert refused and e["code"] == "invalid" and reason in e["message"] and str(path) in e["message"], (label, args, e)
+        # spam config (the list of settings and files).
+        result = run("config", "--json", scope=scope, status=None)
+        shown = json.loads(result.stdout)
+        entry = [f for f in shown["files"] if f["path"] == str(path)][0]
+        if reason is None:
+            assert result.returncode == 0 and shown["ok"] and entry["status"] == "missing", (label, shown, result.stderr)
+            assert all(f["status"] == "missing" for f in shown["files"]), (label, shown)
+        else:
+            assert result.returncode == 1 and entry["status"] == "invalid" and reason in entry["error"], (label, shown)
+            assert "no such file" not in entry["error"], (label, entry)
+        if reason is None:
+            assert run("repo", "update", "--json").returncode == 0, label
+        else:
+            assert not (home / ".local").exists(), (label, "a refused command created state")
+        # spam config set: never through the ancestor (as root for the system file;
+        # an ordinary user's --system set is refused with permission first).
+        before = sorted(str(p) for p in scratch.rglob("*") if not str(p).startswith(str(home / ".local")))
+        if path == user or ROOT:
+            e = error("config", "set", "download.idle_timeout_ms", "7", scope=scope)
+            assert e["code"] == "invalid" and set_reason in e["message"], (label, e)
+        else:
+            assert error("config", "set", "download.idle_timeout_ms", "7", scope=scope)["code"] == "permission", label
+        after = sorted(str(p) for p in scratch.rglob("*") if not str(p).startswith(str(home / ".local")))
+        assert after == before, (label, "config set wrote something", set(after) ^ set(before))
+        # spam config get: no such command (question 16).
+        assert error("config", "get", KEYS[1], status=2, scope=scope)["code"] == "usage", label
+        labels.append(label + (": nothing set" if reason is None else ": refused"))
+    for case in cases:
+        try:
+            one(*case)
+        except AssertionError as e:
+            failures.append(f"{case[0]}: {e!r}")
+    assert not failures, f"{len(failures)} of {len(cases)} cases failed:\n" + "\n".join(failures)
+    clean()
+    matrix.append("an ancestor spam does not trust: " + "; ".join(labels))
+
+
 # ------------------------------------------------------------------ interruption
 def interrupted():
     original = "# keep\n[download]\nidle_timeout_ms = 1000 # one\n"
@@ -380,6 +505,7 @@ try:
     usage()
     broken()
     refusing_commands()
+    unusable_ancestor()
     interrupted()
     concurrent()
     assert snapshot(outside) == before, "the suite changed /etc/spam"
