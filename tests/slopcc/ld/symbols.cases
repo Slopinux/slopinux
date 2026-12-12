@@ -934,3 +934,118 @@ GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
 symbol LOCAL NOTYPE one .bss 0x402000 size 0
 symbol GLOBAL NOTYPE _start .text 0x401000 size 0
 symbol GLOBAL OBJECT c .bss 0x402008 size 8
+
+### archive-link-order
+# Members are linked in the order the index scan reaches them: a (for _start), then x,
+# which a needs and which comes right after it in the index, in the same pass, then y.
+=== main.s
+	.text
+	.globl _start
+_start:
+	call a
+	call y
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+=== a.s
+	.text
+	.globl a
+a:	call x
+	ret
+=== x.s
+	.text
+	.globl x
+x:	ret
+=== y.s
+	.text
+	.globl y
+y:	ret
+=== lib.a: sloparc a.o x.o y.o
+--- slopld -o out main.o lib.a
+--- map
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0xe8 memsz 0xe8 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x1b memsz 0x1b align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x1b align 1
+.symtab SYMTAB - addr 0x0 offset 0x1020 size 0x78 align 8 link 3 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x1098 size 0xe align 1
+.shstrtab STRTAB - addr 0x0 offset 0x10a6 size 0x21 align 1
+map:
+Archive member included to satisfy reference by file (symbol)
+
+lib.a(a.o)
+                              main.o (a)
+lib.a(x.o)
+                              lib.a(a.o) (x)
+lib.a(y.o)
+                              main.o (y)
+
+Discarded input sections
+
+ .note.gnu.property
+                0x0000000000000000       0x30 main.o
+ .note.gnu.property
+                0x0000000000000000       0x30 lib.a(a.o)
+ .note.gnu.property
+                0x0000000000000000       0x30 lib.a(x.o)
+ .note.gnu.property
+                0x0000000000000000       0x30 lib.a(y.o)
+
+Linker script and memory map
+
+LOAD main.o
+LOAD lib.a
+
+.text           0x0000000000401000       0x1b
+ .text          0x0000000000401000       0x13 main.o
+                0x0000000000401000                _start
+ .text          0x0000000000401013        0x6 lib.a(a.o)
+                0x0000000000401013                a
+ .text          0x0000000000401019        0x1 lib.a(x.o)
+                0x0000000000401019                x
+ .text          0x000000000040101a        0x1 lib.a(y.o)
+                0x000000000040101a                y
+
+.data           0x0000000000402000        0x0
+ .data          0x0000000000402000        0x0 main.o
+ .data          0x0000000000402000        0x0 lib.a(a.o)
+ .data          0x0000000000402000        0x0 lib.a(x.o)
+ .data          0x0000000000402000        0x0 lib.a(y.o)
+
+.bss            0x0000000000402000        0x0
+ .bss           0x0000000000402000        0x0 main.o
+ .bss           0x0000000000402000        0x0 lib.a(a.o)
+ .bss           0x0000000000402000        0x0 lib.a(x.o)
+ .bss           0x0000000000402000        0x0 lib.a(y.o)
+
+### archive-common-entry-of-linked-member
+# The member linked for a also makes x common; its own index entry for x names a
+# linked member, and the scan goes on to the next entry for x, whose member defines
+# it strongly and is linked (GNU ld does the same: exit 7).
+=== main.s
+	.text
+	.globl _start
+_start:
+	call a
+	movl x(%rip), %edi
+	mov $60, %eax
+	syscall
+=== a.s
+	.text
+	.globl a
+a:	ret
+	.comm x, 4, 4
+=== def.s
+	.data
+	.globl x
+x:	.long 7
+=== lib.a: sloparc a.o def.o
+--- slopld -o out main.o lib.a
+--- run
+--- brief
+>>>
+status 0
+exit 7
