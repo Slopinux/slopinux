@@ -3,10 +3,13 @@
 //! files it is given (under the runner's scratch directory).
 //!
 //! Usage: spam-http-test [--concurrency N] [--connect MS] [--idle MS] [--total MS]
-//!        [--hosts FILE] [--resolv FILE] [--dns-port N] [--write-only]
+//!        [--hosts FILE] [--resolv FILE] [--dns-port N] [--write-only] [--ca FILE]
 //!        [--stop-after-failure] [--job-limit MS] [--repo-batch]
 //!        --job FILE SPEC RESUME(0|1) COUNT URL... [--copies N] [--dup-of K] [--limit MS|none]
 //!        [--job ...]
+//!
+//! `--ca FILE` (Stage 8 #13 part 5, D-119): the PEM trust anchors for `https://`
+//! (sloptls `TrustAnchors::from_pem`); without it `Options::anchors` is `None`.
 //!
 //! SPEC is `max:N` (Content::Bounded) or `sha256:HEX:SIZE` (Content::Known). Sinks are
 //! opened read-write (`--write-only`: write-only). `--copies N` makes the preceding
@@ -29,10 +32,12 @@
 //! seen at any event during the run):
 //!   event attempt JOB MIRROR URL | event redirect JOB URL
 //!   event progress JOB DONE TOTAL|- | event failed JOB MIRROR ERROR
+//!   event message JOB MIRROR TEXT (the error as a user sees it, after each failure)
 //!   event finished JOB MS (milliseconds since the run started)
 //!   result JOB ok SIZE MIRROR URL | result JOB fail MIRROR:ERROR,...
 //!   (`--repo-batch`: result JOB ok SIZE MIRROR | result JOB fail DESCRIPTION)
-//! ERROR is the error code with a detail for statuses and protocol errors.
+//! ERROR is the error code with a detail for statuses, protocol and TLS errors
+//! (`tls-certificate:KIND`, `tls:FAILURE`, for example `tls:PeerAlert(70)`).
 //! Exit status 0 when the run completed (whatever the results), 2 for usage errors.
 
 #![no_std]
@@ -42,6 +47,7 @@ extern crate alloc;
 
 use alloc::ffi::CString;
 use alloc::format;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -50,6 +56,7 @@ use spam::download::{self, Content, Event, Job, Options};
 use spam::repo_http::Request;
 use spam::http::{Error, Limits};
 use spam::url::Url;
+use sloptls::{TlsError, TrustAnchors};
 
 sloplibc::entry!(main_http);
 
@@ -57,6 +64,12 @@ fn describe(error: &Error) -> String {
     match error {
         Error::Status(code) => format!("status:{}", code),
         Error::Protocol(p) => format!("protocol:{:?}", p),
+        Error::Tls { error: TlsError::Certificate(e), .. } => format!("tls-certificate:{:?}", e.kind),
+        Error::Tls { error: TlsError::Truncated, handshake: false } => String::from("tls-truncated"),
+        Error::Tls { error, handshake } => {
+            format!("tls:{:?}{}", error, if *handshake { ":handshake" } else { "" })
+        }
+        Error::TlsName(kind) => format!("tls-name:{:?}", kind),
         Error::Connect(errno) | Error::Io(errno) | Error::Sink(errno) | Error::Local(errno) => {
             format!("{}:{}", error.code(), errno)
         }
@@ -95,6 +108,35 @@ fn count_fds() -> Option<usize> {
     // SAFETY: dir is valid and closed once.
     unsafe { ffi::closedir(dir) };
     Some(count)
+}
+
+/// The whole of a file of at most 4 MiB (the anchor file limit of sloptls).
+fn read_file(path: &str) -> Option<Vec<u8>> {
+    let path = CString::new(path).ok()?;
+    // SAFETY: a NUL-terminated path; flags are constants (read-only: O_RDONLY is 0).
+    let fd = unsafe { ffi::openat(ffi::AT_FDCWD, path.as_ptr(), ffi::O_CLOEXEC) };
+    if fd < 0 {
+        return None;
+    }
+    let mut data = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let ok = loop {
+        // SAFETY: `chunk` is writable for its length; fd is open.
+        let n = unsafe { ffi::read(fd, chunk.as_mut_ptr().cast(), chunk.len()) };
+        if n < 0 && ffi::errno() == ffi::EINTR {
+            continue;
+        }
+        if n <= 0 {
+            break n == 0;
+        }
+        data.extend_from_slice(&chunk[..n as usize]);
+        if data.len() > 4 << 20 {
+            break false;
+        }
+    };
+    // SAFETY: fd was opened above and is closed once.
+    unsafe { ffi::close(fd) };
+    ok.then_some(data)
 }
 
 fn text(arg: Option<&'static [u8]>) -> Option<&'static str> {
@@ -154,6 +196,7 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<Parsed, String> {
             resolv: None,
             dns_port: 0,
             stop_after_failure: false,
+            anchors: None,
         };
     let mut job_limit = None;
     let mut specs: Vec<Spec> = Vec::new();
@@ -176,6 +219,19 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<Parsed, String> {
             }
             b"--dns-port" => options.dns_port = number(args.next()).ok_or_else(bad)? as u16,
             b"--write-only" => write_only = true,
+            b"--ca" => {
+                let path = text(args.next()).ok_or_else(bad)?;
+                let pem = read_file(path).ok_or_else(|| format!("cannot read {}", path))?;
+                let loaded = TrustAnchors::from_pem(&pem)
+                    .map_err(|e| format!("{}: line {}: {}", path, e.line, e.kind.message()))?;
+                // Certificates the file holds that cannot be anchors are shown, never
+                // dropped silently (sloptls fix round 2).
+                let (anchors, skipped) = loaded.into_parts();
+                for s in &skipped {
+                    let _ = errln!("{}:{}: certificate skipped: {}", path, s.line, s.kind.message());
+                }
+                options.anchors = Some(Rc::new(anchors));
+            }
             b"--repo-batch" => repo_batch = true,
             b"--stop-after-failure" => options.stop_after_failure = true,
             b"--job-limit" => job_limit = Some(number(args.next()).ok_or_else(bad)?),
@@ -219,7 +275,8 @@ fn report(event: Event<'_>, started: u64) {
             Some(total) => outln!("event progress {} {} {}", job, done, total),
             None => outln!("event progress {} {} -", job, done),
         },
-        Event::MirrorFailed { job, mirror, error } => outln!("event failed {} {} {}", job, mirror, describe(error)),
+        Event::MirrorFailed { job, mirror, error } => outln!("event failed {} {} {}", job, mirror, describe(error))
+            .and_then(|_| outln!("event message {} {} {}", job, mirror, error)),
         Event::Finished { job } => {
             let at = spam::net::now_ms().unwrap_or(0).saturating_sub(started);
             outln!("event finished {} {}", job, at)
@@ -232,7 +289,7 @@ fn repo_batch(options: &Options, specs: &[Spec], observer: &mut dyn FnMut(Event<
     spam::repo_http::set_limits(options.limits);
     let requests: Vec<Request> =
         specs.iter().map(|s| Request { urls: s.urls.clone(), content: s.content }).collect();
-    match spam::repo_http::download_all(&requests, options.concurrency, observer) {
+    match spam::repo_http::download_all(&requests, options.concurrency, options.anchors.clone(), observer) {
         Ok(results) => {
             for (i, result) in results.iter().enumerate() {
                 let _ = match result {

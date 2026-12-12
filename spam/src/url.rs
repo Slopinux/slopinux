@@ -1,8 +1,9 @@
-//! `http://` URLs for SPAM's HTTP client (Stage 8 #10, D-092; RFC 3986, RFC 9110 §4.2).
+//! `http://` and `https://` URLs for SPAM's HTTP client (Stage 8 #10, D-092; Stage 8
+//! #13 part 5, D-119; RFC 3986, RFC 9110 §4.2 and §4.2.2).
 //!
-//! Only the `http` scheme is accepted; `https` gives [`UrlError::HttpsUnsupported`]
-//! until the TLS client (Stage 8 #13) exists, every other scheme
-//! [`UrlError::UnsupportedScheme`]. The parser is strict: a host is a DNS name of
+//! The `http` and `https` schemes are accepted (any letter case); every other scheme is
+//! [`UrlError::UnsupportedScheme`]. The default port is 80 for `http` and 443 for
+//! `https`. The parser is strict: a host is a DNS name of
 //! letters, digits, hyphens and dots, a dotted IPv4 address or a bracketed IPv6
 //! address; user information (`user@`) is refused; the path and query may hold only
 //! the characters RFC 3986 allows there, with well-formed `%HH` escapes. A fragment
@@ -23,8 +24,6 @@ pub enum UrlError {
     TooLong,
     /// Empty, or no `scheme:` where an absolute URL is required.
     NotAbsolute,
-    /// `https://`: HTTPS is not supported yet (Stage 8 #13).
-    HttpsUnsupported,
     /// A scheme other than `http` or `https`.
     UnsupportedScheme,
     /// `http:` not followed by `//authority`.
@@ -47,8 +46,7 @@ impl UrlError {
         match self {
             Self::TooLong => "URL too long",
             Self::NotAbsolute => "not an absolute URL",
-            Self::HttpsUnsupported => "HTTPS is not supported yet",
-            Self::UnsupportedScheme => "unsupported URL scheme (only http:// is supported)",
+            Self::UnsupportedScheme => "unsupported URL scheme (only http:// and https:// are supported)",
             Self::MissingAuthority => "URL has no host",
             Self::Userinfo => "user information in URLs is not supported",
             Self::BadHost => "invalid host in URL",
@@ -65,9 +63,12 @@ impl fmt::Display for UrlError {
     }
 }
 
-/// A parsed `http://` URL without a fragment. `path` always starts with `/`.
+/// A parsed `http://` or `https://` URL without a fragment. `path` always starts with
+/// `/`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Url {
+    /// `https://`: fetched over TLS (D-119).
+    https: bool,
     host: String,
     ipv6: bool,
     port: u16,
@@ -180,10 +181,10 @@ fn check_ipv6(inner: &str) -> Result<String, UrlError> {
     }
 }
 
-/// The port after ':'; empty means the default 80 (RFC 3986 §3.2.3).
-fn parse_port(text: &str) -> Result<u16, UrlError> {
+/// The port after ':'; empty means the scheme's default (RFC 3986 §3.2.3).
+fn parse_port(text: &str, default: u16) -> Result<u16, UrlError> {
     if text.is_empty() {
-        return Ok(80);
+        return Ok(default);
     }
     if text.len() > 5 || !text.bytes().all(|b| b.is_ascii_digit()) {
         return Err(UrlError::BadPort);
@@ -227,7 +228,7 @@ fn remove_dot_segments(path: &str) -> String {
 }
 
 impl Url {
-    /// Parses an absolute `http://` URL.
+    /// Parses an absolute `http://` or `https://` URL.
     pub fn parse(text: &str) -> Result<Url, UrlError> {
         if text.len() > MAX_URL {
             return Err(UrlError::TooLong);
@@ -242,12 +243,11 @@ impl Url {
     /// Validates the parts of an absolute reference; `text` is the whole input.
     fn from_parts(parts: &Parts<'_>, text: &str) -> Result<Url, UrlError> {
         let scheme = parts.scheme.unwrap_or("");
-        if scheme.eq_ignore_ascii_case("https") {
-            return Err(UrlError::HttpsUnsupported);
-        }
-        if !scheme.eq_ignore_ascii_case("http") {
+        let https = scheme.eq_ignore_ascii_case("https");
+        if !https && !scheme.eq_ignore_ascii_case("http") {
             return Err(UrlError::UnsupportedScheme);
         }
+        let default_port = if https { 443 } else { 80 };
         let Some(authority) = parts.authority else {
             return Err(UrlError::MissingAuthority);
         };
@@ -260,17 +260,17 @@ impl Url {
             };
             let after = &inside[close + 1..];
             let port = match after {
-                "" => 80,
+                "" => default_port,
                 _ => match after.strip_prefix(':') {
-                    Some(p) => parse_port(p)?,
+                    Some(p) => parse_port(p, default_port)?,
                     None => return Err(UrlError::BadHost),
                 },
             };
             (check_ipv6(&inside[..close])?, true, port)
         } else {
             let (name, port) = match authority.rfind(':') {
-                Some(at) => (&authority[..at], parse_port(&authority[at + 1..])?),
-                None => (authority, 80),
+                Some(at) => (&authority[..at], parse_port(&authority[at + 1..], default_port)?),
+                None => (authority, default_port),
             };
             (check_name(name)?, false, port)
         };
@@ -282,6 +282,7 @@ impl Url {
             check_chars(&text[at + 1..], b"/?")?;
         }
         let url = Url {
+            https,
             host,
             ipv6,
             port,
@@ -314,7 +315,9 @@ impl Url {
             check_chars(&reference[at + 1..], b"/?")?;
         }
         if let Some(authority) = parts.authority {
-            let mut absolute = String::from("http://");
+            // A network-path reference keeps the base's scheme (§5.2.2).
+            let mut absolute = String::from(self.scheme());
+            absolute.push_str("://");
             absolute.push_str(authority);
             absolute.push_str(parts.path);
             if let Some(query) = parts.query {
@@ -373,7 +376,31 @@ impl Url {
         Ok(url)
     }
 
-    /// The host as it appears in the URL, without brackets for IPv6.
+    /// Whether the URL is `https://` (fetched over TLS, D-119).
+    pub fn is_https(&self) -> bool {
+        self.https
+    }
+
+    /// `"https"` or `"http"`.
+    pub fn scheme(&self) -> &'static str {
+        if self.https {
+            "https"
+        } else {
+            "http"
+        }
+    }
+
+    fn default_port(&self) -> u16 {
+        if self.https {
+            443
+        } else {
+            80
+        }
+    }
+
+    /// The host as it appears in the URL, without brackets for IPv6. A DNS name is in
+    /// lower case and never ends with a dot (the parser refuses an empty label); this
+    /// is the name TLS sends and verifies for an `https://` URL (D-119).
     pub fn host(&self) -> &str {
         &self.host
     }
@@ -392,7 +419,8 @@ impl Url {
         target
     }
 
-    /// The `Host` field value: the host (bracketed if IPv6) and a port other than 80.
+    /// The `Host` field value: the host (bracketed if IPv6) and a port other than the
+    /// scheme's default (80 or 443).
     pub fn authority(&self) -> String {
         let mut text = String::new();
         if self.ipv6 {
@@ -402,7 +430,7 @@ impl Url {
         } else {
             text.push_str(&self.host);
         }
-        if self.port != 80 {
+        if self.port != self.default_port() {
             text.push(':');
             let mut digits = [0u8; 5];
             let mut n = self.port;
@@ -421,7 +449,8 @@ impl Url {
 
     /// The normalized URL text.
     pub fn to_text(&self) -> String {
-        let mut text = String::from("http://");
+        let mut text = String::from(self.scheme());
+        text.push_str("://");
         text.push_str(&self.authority());
         text.push_str(&self.target());
         text

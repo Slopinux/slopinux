@@ -51,6 +51,10 @@ pub struct Prepared {
     /// generation yet (`store::open_scope`); `commit` hands them to the store.
     scope_root: Option<Fd>,
     lock: Option<Fd>,
+    /// Servers whose certificate was refused while another server delivered an
+    /// archive, as `REPOSITORY: server: reason` (D-120; `install --json`'s
+    /// `tls_warnings`, owners' answer 184.b).
+    pub tls_warnings: Vec<String>,
 }
 fn installable(p: &package::VerifiedPackage, policy: Policy) -> Result<()> {
     let meta =
@@ -232,7 +236,8 @@ impl Prepared {
                         supplied.push(placeholder(&loaded, offer.repository, offer.target, optional)?);
                     }
                     chosen = Some(picked);
-                    Some((loaded, Cache::open(root, &target.shown_state(), target.policy(), false)?))
+                    let cache = Cache::open(root, &target.shown_state(), target.policy(), false)?;
+                    Some((repos, loaded, cache))
                 }
             }
             _ => None,
@@ -281,15 +286,15 @@ impl Prepared {
             .iter()
             .filter_map(|&i| candidates[i].offer.clone().map(|(position, entry)| (i, position, entry)))
             .collect();
-        let archives = if chosen.is_empty() {
-            Vec::new()
+        let (archives, tls_warnings) = if chosen.is_empty() {
+            (Vec::new(), Vec::new())
         } else {
-            let Some((loaded, cache)) = &repositories else {
+            let Some((repos, loaded, cache)) = &repositories else {
                 return Err(Error::Invalid("repository candidate without repositories"));
             };
             let wanted: Vec<(usize, &crate::repo_metadata::Target)> =
                 chosen.iter().map(|(_, position, entry)| (*position, entry)).collect();
-            repo_install::fetch_all(&loaded.entries, cache, &wanted, downloads, !dry)?
+            repo_install::fetch_all(repos, &loaded.entries, cache, &wanted, downloads, !dry)?
         };
         let mut fetched = 0usize;
         let indices: Vec<usize> = chosen.iter().map(|c| c.0).collect();
@@ -367,6 +372,7 @@ impl Prepared {
             selected,
             scope_root,
             lock,
+            tls_warnings,
         })
     }
     pub fn changed(&self) -> bool {

@@ -19,21 +19,32 @@
 //!
 //! Proxy settings in the environment are ignored: the process environment is
 //! never read here.
+//!
+//! `https://` repositories (Stage 8 #13 part 6, D-120) use the same transport:
+//! the download library fetches their URLs over TLS 1.3, verifying every server
+//! against the repository's own CA certificates (`anchors`, from its stored CA
+//! file), never another repository's and never none. A TLS failure fails that
+//! attempt like any other transfer failure; nothing here retries it in plain
+//! HTTP, and the library refuses a redirect from `https://` to `http://`.
 use crate::{
     download::{self, Content, Event, Failure, Job, Options, Outcome},
     fs::Fd,
     http::{Error as HttpError, Limits},
-    repository::{FetchError, Net, Transport},
-    url::{Url, UrlError},
+    repository::{FetchError, Net, Tls, Transport},
+    url::Url,
 };
 use alloc::{
+    boxed::Box,
     collections::BTreeMap,
+    ffi::CString,
     format,
+    rc::Rc,
     string::{String, ToString},
     vec::Vec,
 };
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 use sloplibc::{ffi, net as c};
+use sloptls::{ErrorKind, Position, Reason, TlsError, TrustAnchors};
 
 /// Archives downloaded at the same time (owner decision, D-092).
 pub const CONCURRENCY: usize = 5;
@@ -80,6 +91,28 @@ pub fn limits() -> Limits {
     }
 }
 
+/// A hosts file used instead of /etc/hosts; only the test-only CLI sets it.
+static HOSTS: AtomicPtr<CString> = AtomicPtr::new(core::ptr::null_mut());
+
+/// Resolve names from `path` instead of /etc/hosts for this process. Called only
+/// by the test-only `spam-fault` program (`SPAM_TEST_HOSTS`), so the host suite
+/// can test DNS names with certificates for them without changing the host;
+/// `spam` itself always uses /etc/hosts and DNS (D-120).
+pub fn set_hosts(path: CString) {
+    let old = HOSTS.swap(Box::into_raw(Box::new(path)), Ordering::Relaxed);
+    if !old.is_null() {
+        // SAFETY: every non-null pointer stored here came from Box::into_raw above
+        // and is swapped out exactly once; the process has one thread.
+        drop(unsafe { Box::from_raw(old) });
+    }
+}
+
+fn hosts() -> Option<CString> {
+    let p = HOSTS.load(Ordering::Relaxed);
+    // SAFETY: null or a live Box from `set_hosts` (never freed while stored).
+    unsafe { p.as_ref() }.cloned()
+}
+
 /// The overall limit of one file over `servers` servers (owners' answer of
 /// 2026-12-07, D-118): one full attempt (the per-attempt total) plus, for every
 /// other server, a failure that takes as long as the per-attempt limits let an
@@ -92,14 +125,15 @@ pub fn job_limit_ms(limits: Limits, servers: usize) -> u64 {
     u64::from(limits.total_ms) + others * (u64::from(limits.connect_ms) + u64::from(limits.idle_ms))
 }
 
-fn options(concurrency: usize) -> Options {
+fn options(concurrency: usize, anchors: Option<Rc<TrustAnchors>>) -> Options {
     Options {
         concurrency,
         limits: limits(),
-        hosts: None,
+        hosts: hosts(),
         resolv: None,
         dns_port: 0,
         stop_after_failure: true,
+        anchors,
     }
 }
 
@@ -151,10 +185,38 @@ impl Sink {
     }
 }
 
+/// The stored class of a TLS failure (D-120). A certificate error at the trust
+/// anchor is about the repository's CA file, not the server.
+fn tls_class(error: &TlsError) -> FetchError {
+    let tls = |t| FetchError::Network(Net::Tls(t));
+    match error {
+        TlsError::Certificate(e) => match (e.kind, e.position) {
+            (ErrorKind::UnknownIssuer, _) => tls(Tls::UnknownCa),
+            (ErrorKind::HostNameMismatch, _) => tls(Tls::HostName),
+            (ErrorKind::Expired, Position::Anchor) => tls(Tls::CaExpired),
+            (ErrorKind::NotYetValid, Position::Anchor) => tls(Tls::CaNotYetValid),
+            (ErrorKind::Expired, _) => tls(Tls::Expired),
+            (ErrorKind::NotYetValid, _) => tls(Tls::NotYetValid),
+            _ => tls(Tls::Certificate),
+        },
+        TlsError::Fatal(Reason::OldVersion) | TlsError::PeerAlert(70) => tls(Tls::Version),
+        TlsError::Truncated => tls(Tls::Truncated),
+        // The kernel's random source failed: a local failure, not the server's.
+        TlsError::Random => FetchError::Io(ffi::EIO),
+        _ => tls(Tls::Other),
+    }
+}
+
 /// The repository-result class of a transfer error.
 fn class(error: &HttpError) -> FetchError {
     match error {
-        HttpError::Url(UrlError::HttpsUnsupported) => FetchError::Network(Net::Https),
+        // An https:// URL without CA certificates: only a redirect from an
+        // http:// repository can lead there (D-120); refused before any connection.
+        HttpError::NoTrustAnchors => FetchError::Network(Net::Https),
+        HttpError::Downgrade => FetchError::Network(Net::Tls(Tls::Downgrade)),
+        HttpError::TlsName(_) => FetchError::Network(Net::Tls(Tls::Other)),
+        HttpError::HandshakeTimeout => FetchError::Network(Net::Timeout),
+        HttpError::Tls { error, .. } => tls_class(error),
         HttpError::Url(_) | HttpError::MissingLocation | HttpError::TooManyRedirects | HttpError::RedirectLoop => {
             FetchError::Network(Net::Redirect)
         }
@@ -191,7 +253,9 @@ fn local_errno(n: i32) -> i32 {
 ///   ends the root walk); trust does not depend on it, since a server can always
 ///   withhold files;
 /// - otherwise the last attempt's class (a wrong file is `Mismatch`, a file above
-///   its bound `TooLarge`, a local failure `Io`).
+///   its bound `TooLarge`, a local failure `Io`), except that a refused
+///   certificate is not displaced by a later network failure ([`ranked`],
+///   owners' answer 187.a).
 pub fn classify(failure: &Failure) -> FetchError {
     let missing = failure
         .attempts
@@ -200,7 +264,28 @@ pub fn classify(failure: &Failure) -> FetchError {
     if missing {
         return FetchError::NotFound;
     }
-    failure.error().map_or(FetchError::Io(STOPPED), class)
+    let classes: Vec<FetchError> = failure.attempts.iter().map(|(_, e)| class(e)).collect();
+    ranked(&classes).unwrap_or(FetchError::Io(STOPPED))
+}
+
+/// The class that stands for several failed attempts once none was missing
+/// (owners' answer 187.a, 2026-12-11; D-120 K): the last one's, unless it is a
+/// network failure that is no refused certificate (unreachable, a timeout, a
+/// reset, an HTTP status, a broken response or redirect, another TLS failure)
+/// and an earlier attempt's certificate was refused; then the last refused
+/// certificate's. So a refusal is recorded whatever the order of the servers,
+/// while a wrong file, a file above its bound and a local failure as the last
+/// attempt still decide. `classify` and `combine` both use it. `None`: no
+/// attempt.
+fn ranked(classes: &[FetchError]) -> Option<FetchError> {
+    let certificate = |e: &FetchError| matches!(e, FetchError::Network(Net::Tls(t)) if t.certificate());
+    let last = *classes.last()?;
+    if matches!(last, FetchError::Network(_)) && !certificate(&last) {
+        if let Some(refused) = classes.iter().rev().find(|e| certificate(e)) {
+            return Some(*refused);
+        }
+    }
+    Some(last)
 }
 
 /// Every attempt of a failed download in words, naming each server (host and
@@ -217,19 +302,21 @@ pub fn describe(urls: &[Url], failure: &Failure) -> String {
     parts.join("; ")
 }
 
-/// `host:port` of a URL (IPv6 in brackets).
+/// `host:port` of a URL (IPv6 in brackets), the scheme's default port too.
 pub fn host_port(url: &Url) -> String {
     let authority = url.authority();
-    if url.port() == 80 {
-        format!("{}:80", authority)
+    let default = if url.is_https() { 443 } else { 80 };
+    if url.port() == default {
+        format!("{}:{}", authority, default)
     } else {
         authority
     }
 }
 
-/// A repository reached over HTTP: its base URL and its mirrors, in the order to
-/// try them. Metadata files are fetched one at a time (the TUF workflow reads
-/// each file only after the one that lists it). Four rules of D-118 live here:
+/// A repository reached over HTTP or HTTPS: its base URL and its mirrors, in the
+/// order to try them, and for HTTPS its CA certificates (D-120). Metadata files
+/// are fetched one at a time (the TUF workflow reads each file only after the one
+/// that lists it). Four rules of D-118 live here:
 /// - `start_at(k)`: fetches try servers `k`, `k + 1`, … only (a new pass of the
 ///   update after a server's copy failed a check, repo_cli.rs);
 /// - a root file while no root is pinned (the update's look for a newer root):
@@ -245,7 +332,11 @@ pub fn host_port(url: &Url) -> String {
 ///   awaiting the owners). Archives at install do not use this transport.
 pub struct HttpRepository {
     bases: Vec<Url>,
+    anchors: Option<Rc<TrustAnchors>>,
     failure: Option<String>,
+    /// Servers whose certificate was refused while a later server delivered the
+    /// file (D-120): warnings for the command to show.
+    warnings: Vec<String>,
     first: usize,
     pin: Option<[u8; 32]>,
     delivered: Option<usize>,
@@ -276,16 +367,32 @@ fn main_down((error, why): Failed, mirrors: bool) -> Failed {
 }
 
 impl HttpRepository {
-    /// `url` and `mirrors` as stored (repo_config::location/mirrors).
-    pub fn new(url: &str, mirrors: &[String]) -> Result<HttpRepository, FetchError> {
+    /// `url` and `mirrors` as stored (repo_config::location/mirrors), and the
+    /// repository's CA certificates: required exactly when the URL is
+    /// `https://` (D-120). Refused: an `https://` repository without them, CA
+    /// certificates for an `http://` one, and URLs of both schemes.
+    pub fn new(url: &str, mirrors: &[String], anchors: Option<Rc<TrustAnchors>>) -> Result<HttpRepository, FetchError> {
         let bases = core::iter::once(url)
             .chain(mirrors.iter().map(String::as_str))
             .map(|u| Url::parse(u).map_err(|_| FetchError::Refused))
             .collect::<Result<Vec<_>, _>>()?;
-        if bases.len() > download::MAX_MIRRORS {
+        let https = bases.iter().filter(|u| u.is_https()).count();
+        if bases.len() > download::MAX_MIRRORS
+            || (https != 0 && https != bases.len())
+            || (https != 0) != anchors.is_some()
+        {
             return Err(FetchError::Refused);
         }
-        Ok(HttpRepository { bases, failure: None, first: 0, pin: None, delivered: None, spent: BTreeMap::new() })
+        Ok(HttpRepository {
+            bases,
+            anchors,
+            failure: None,
+            warnings: Vec::new(),
+            first: 0,
+            pin: None,
+            delivered: None,
+            spent: BTreeMap::new(),
+        })
     }
 
     /// The URL of `path` on every server, in order.
@@ -327,6 +434,13 @@ impl HttpRepository {
         self.failure.as_deref()
     }
 
+    /// Every server whose certificate was refused while another server
+    /// delivered the file, since the transport was opened (D-120; the owners'
+    /// answer: a refused certificate fails that server only).
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
     /// One download of `path` from servers `from..to`, in order, within what is
     /// left of the file's one limit over all the repository's servers
     /// (`job_limit_ms` for all of them): the root lookups that ask one server at a
@@ -343,12 +457,12 @@ impl HttpRepository {
         }
         let request = Request { urls: urls[from..to].to_vec(), content };
         let started = crate::net::now_ms().map_err(clock)?;
-        let results = download(core::slice::from_ref(&request), 1, &[Some(left)], &mut |_| {});
+        let results = download(core::slice::from_ref(&request), 1, &[Some(left)], self.anchors.clone(), &mut |_| {});
         let ended = crate::net::now_ms().map_err(clock)?;
         self.spent.insert(path.to_string(), spent.saturating_add(ended.saturating_sub(started)));
         let mut results = results.map_err(|e| (e, "download failed".to_string()))?;
         match results.pop() {
-            Some(Ok(got)) => Ok(Got { server: from + got.server, bytes: got.bytes }),
+            Some(Ok(got)) => Ok(Got { server: from + got.server, bytes: got.bytes, warnings: got.warnings }),
             Some(Err(failed)) => Err(failed),
             None => Err((FetchError::Io(ffi::EIO), "no result".to_string())),
         }
@@ -384,16 +498,23 @@ impl HttpRepository {
                 }
                 match (stop, found.or(other)) {
                     (Some(failed), _) => Err(failed),
-                    (None, Some(got)) => Ok(got),
+                    (None, Some(mut got)) => {
+                        got.warnings.extend(refused(&failures));
+                        Ok(got)
+                    }
                     (None, None) => Err(combine(failures)),
                 }
             }
             (true, None) => match self.over_servers(first, first + 1, path, content) {
                 Err((FetchError::NotFound, why)) => Err((FetchError::NotFound, why)),
                 Err(head) if first == 0 && down(head.0) => Err(main_down(head, n > 1)),
-                Err(head) if first + 1 < n => {
-                    self.over_servers(first + 1, n, path, content).map_err(|rest| combine(alloc::vec![head, rest]))
-                }
+                Err(head) if first + 1 < n => match self.over_servers(first + 1, n, path, content) {
+                    Ok(mut got) => {
+                        got.warnings.extend(refused(core::slice::from_ref(&head)));
+                        Ok(got)
+                    }
+                    Err(rest) => Err(combine(alloc::vec![head, rest])),
+                },
                 other => other,
             },
             // The main address first on its own, so that the mirrors are asked
@@ -410,6 +531,13 @@ impl HttpRepository {
         match result {
             Ok(got) => {
                 self.delivered = Some(got.server);
+                // One warning per server and reason per command (fix round 1 of
+                // PR #130): the server is still tried again for each file.
+                for w in got.warnings {
+                    if !self.warnings.contains(&w) {
+                        self.warnings.push(w);
+                    }
+                }
                 Ok(got.bytes)
             }
             Err((error, why)) => {
@@ -420,14 +548,26 @@ impl HttpRepository {
     }
 }
 
-/// Several failed fetches as one: missing if any was missing (D-118 F), else the
-/// last one's class; every description, in order.
-fn combine(failures: Vec<Failed>) -> Failed {
+/// The descriptions of the failures that were a refused server certificate.
+fn refused(failures: &[Failed]) -> Vec<String> {
+    failures
+        .iter()
+        .filter(|(e, _)| matches!(e, FetchError::Network(Net::Tls(t)) if t.certificate()))
+        .map(|(_, why)| format!("{} (another server was used)", why))
+        .collect()
+}
+
+/// Several failed fetches as one: missing if any was missing (D-118 F), else
+/// the class [`ranked`] gives (the last one's, a refused certificate before a
+/// later network failure, 187.a); every description, in order. Public for the
+/// unit tests.
+pub fn combine(failures: Vec<(FetchError, String)>) -> (FetchError, String) {
     let missing = failures.iter().any(|(e, _)| *e == FetchError::NotFound);
     let class = if missing {
         FetchError::NotFound
     } else {
-        failures.last().map_or(FetchError::Io(ffi::EIO), |(e, _)| *e)
+        let classes: Vec<FetchError> = failures.iter().map(|(e, _)| *e).collect();
+        ranked(&classes).unwrap_or(FetchError::Io(ffi::EIO))
     };
     (class, failures.into_iter().map(|(_, why)| why).collect::<Vec<_>>().join("; "))
 }
@@ -459,6 +599,8 @@ pub struct Request {
 pub struct Got {
     pub bytes: Vec<u8>,
     pub server: usize,
+    /// Each earlier server whose certificate was refused, in words (D-120).
+    pub warnings: Vec<String>,
 }
 
 /// A downloaded file, or why it failed (the class and the description of every
@@ -466,23 +608,26 @@ pub struct Got {
 pub type Fetched = Result<Got, (FetchError, String)>;
 
 /// Download every request, at most `concurrency` at a time, each into its own
-/// in-memory file, then read each file once. `observer` sees the library's
-/// events (job = index into `requests`). An `Err` is a failure of the whole run
-/// (no in-memory file, or `poll` or the clock failed); then nothing is returned
-/// and every in-memory file is gone.
+/// in-memory file, then read each file once. `https://` URLs are verified
+/// against `anchors` (those of the one repository the requests belong to; the
+/// library refuses them without). `observer` sees the library's events (job =
+/// index into `requests`). An `Err` is a failure of the whole run (no in-memory
+/// file, or `poll` or the clock failed); then nothing is returned and every
+/// in-memory file is gone.
 /// Each request has one limit over all its servers, from its own number of
 /// servers (`job_limit_ms`); with one server none beyond the per-attempt limits,
 /// which are the same bound there.
 pub fn download_all(
     requests: &[Request],
     concurrency: usize,
+    anchors: Option<Rc<TrustAnchors>>,
     observer: &mut dyn FnMut(Event<'_>),
 ) -> Result<Vec<Fetched>, FetchError> {
     let job_limits: Vec<Option<u64>> = requests
         .iter()
         .map(|r| (r.urls.len() > 1).then(|| job_limit_ms(limits(), r.urls.len())))
         .collect();
-    download(requests, concurrency, &job_limits, observer)
+    download(requests, concurrency, &job_limits, anchors, observer)
 }
 
 /// `download_all` with each request's overall limit given (`None`: per-attempt
@@ -491,6 +636,7 @@ fn download(
     requests: &[Request],
     concurrency: usize,
     job_limits: &[Option<u64>],
+    anchors: Option<Rc<TrustAnchors>>,
     observer: &mut dyn FnMut(Event<'_>),
 ) -> Result<Vec<Fetched>, FetchError> {
     let sinks = requests
@@ -510,13 +656,31 @@ fn download(
             limit_ms,
         })
         .collect();
-    let outcomes: Vec<Outcome> = download::run(&jobs, &options(concurrency), observer).map_err(|e| class(&e))?;
+    // A refused certificate fails that server only (owners' answer, D-120): the
+    // ones a later server made up for become warnings of the file.
+    let mut refusals: Vec<Vec<String>> = requests.iter().map(|_| Vec::new()).collect();
+    let mut watch = |event: Event<'_>| {
+        if let Event::MirrorFailed { job, mirror, error } = &event {
+            let certificate = matches!(error, HttpError::Tls { error: TlsError::Certificate(_), .. });
+            if let (true, Some(list), Some(url)) =
+                (certificate, refusals.get_mut(*job), requests.get(*job).and_then(|r| r.urls.get(*mirror)))
+            {
+                let warning = format!("{}: {} (another server was used)", host_port(url), error);
+                if !list.contains(&warning) {
+                    list.push(warning);
+                }
+            }
+        }
+        observer(event);
+    };
+    let outcomes: Vec<Outcome> =
+        download::run(&jobs, &options(concurrency, anchors), &mut watch).map_err(|e| class(&e))?;
     let mut out = Vec::with_capacity(requests.len());
-    for ((request, sink), outcome) in requests.iter().zip(sinks).zip(outcomes) {
+    for (i, ((request, sink), outcome)) in requests.iter().zip(sinks).zip(outcomes).enumerate() {
         out.push(match outcome {
             Ok(done) if done.size <= request.content.max_size() => sink
                 .bytes(done.size)
-                .map(|bytes| Got { bytes, server: done.mirror })
+                .map(|bytes| Got { bytes, server: done.mirror, warnings: core::mem::take(&mut refusals[i]) })
                 .map_err(|n| (FetchError::Io(local_errno(n)), format!("reading the downloaded file failed (errno {})", n))),
             Ok(_) => Err((FetchError::Io(ffi::EIO), "the downloaded file exceeds its bound".to_string())),
             Err(failure) => Err((classify(&failure), describe(&request.urls, &failure))),

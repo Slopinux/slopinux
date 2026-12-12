@@ -174,9 +174,11 @@ fn urls(c: &mut Checks) {
     let long = format!("http://h/{}", "a".repeat(repo_config::MAX_URL - 9));
     c.check(long.len() == repo_config::MAX_URL && repo_config::location(&long).is_ok(), "http repo: a 4,095-byte URL is accepted");
     c.check(repo_config::location(&format!("{}a", long)).is_err(), "http repo: a 4,096-byte URL is refused");
+    // Stage 8 #13 part 6 (D-120): https:// is a repository URL now (with --ca,
+    // which cli.rs requires); https_repo_cases tests its rules.
     c.check(
-        matches!(repo_config::location("https://h/r"), Err(Refused::Unavailable(m)) if m.contains("HTTPS arrives")),
-        "http repo: https:// is refused, naming the HTTPS item",
+        repo_config::location("https://h/r").as_deref() == Ok("https://h/r"),
+        "http repo: https:// is accepted (D-120; --ca is required by the command line)",
     );
     c.check(repo_config::is_http("Http://h/") && !repo_config::is_http("/srv/http://x"), "http repo: is_http looks at the scheme only");
     // The publisher commands write a local directory: HTTP stays refused there.
@@ -208,8 +210,8 @@ fn mirror_rules(c: &mut Checks) {
         "mirrors: a local directory is not a mirror",
     );
     c.check(
-        matches!(repo_config::mirrors(url, &strings(&["https://b/r"])), Err(Refused::Unavailable(_))),
-        "mirrors: https:// is refused until HTTPS exists",
+        matches!(repo_config::mirrors(url, &strings(&["https://b/r"])), Err(Refused::Invalid(_))),
+        "mirrors: an https:// mirror of an http:// repository is refused (D-120: no mixed schemes)",
     );
     c.check(
         matches!(repo_config::mirrors(url, &strings(&["http://b/r", "http://B/r/"])), Err(Refused::Invalid(_))),
@@ -234,6 +236,7 @@ fn entry(name: &str, url: &str, mirrors: &[&str], state: u8) -> Entry {
         name: name.to_string(),
         url: url.to_string(),
         mirrors: strings(mirrors),
+        ca: None,
         root_sha256: [state; 32],
         state: format!("s-{:032x}", state),
         state_sha256: [state ^ 0x33; 32],
@@ -401,8 +404,8 @@ fn lists(c: &mut Checks) {
         e.insert("ca".to_string(), Json::String("/etc/ca.pem".to_string()));
     });
     c.check(
-        List::parse(&ca).is_err_and(|m| m.contains("CA file")),
-        "list format: a CA file is refused by name (HTTPS integration)",
+        List::parse(&ca).is_err(),
+        "list format: a CA file given as a path is refused (D-120 stores an object naming its own copy)",
     );
     let mirrored_local = edited(&remote, |e| {
         e.insert("url".to_string(), Json::String("/srv/web".to_string()));
@@ -450,7 +453,7 @@ fn classes(c: &mut Checks) {
         (vec![(0, H::ContentCoding)], FetchError::Network(Net::Protocol), "a content coding"),
         (vec![(0, H::RedirectLoop)], FetchError::Network(Net::Redirect), "a redirect loop"),
         (vec![(0, H::TooManyRedirects)], FetchError::Network(Net::Redirect), "too many redirects"),
-        (vec![(0, H::Url(UrlError::HttpsUnsupported))], FetchError::Network(Net::Https), "a redirect to https://"),
+        (vec![(0, H::NoTrustAnchors)], FetchError::Network(Net::Https), "a redirect to https:// (no trust anchors)"),
         (vec![(0, H::Url(UrlError::Userinfo))], FetchError::Network(Net::Redirect), "an invalid redirect target"),
         (vec![(0, H::Resolve(ResolveFailure { status: 1, errno: 0 }))], FetchError::Network(Net::Resolve), "an unknown name"),
         (vec![(0, H::Resolve(ResolveFailure { status: 7, errno: 24 }))], FetchError::Io(24), "a local resolver failure"),
@@ -533,19 +536,19 @@ fn sources(c: &mut Checks) {
         matches!(archive_source(&web, &target("packages/a%zz.slpkg")), ArchiveSource::Unsupported(_)),
         "archive source: a path that is no URL path is unsupported over HTTP",
     );
-    let repo = HttpRepository::new("http://h/r", &strings(&["http://m1/x"])).unwrap();
+    let repo = HttpRepository::new("http://h/r", &strings(&["http://m1/x"]), None).unwrap();
     c.check(
         repo.urls("repository.json").map(|u| u.iter().map(Url::to_text).collect::<Vec<_>>())
             == Ok(strings(&["http://h/r/repository.json", "http://m1/x/repository.json"])),
         "http transport: metadata from the URL, then each mirror",
     );
     c.check(repo.urls("../x").is_err(), "http transport: a dot path is refused");
-    c.check(HttpRepository::new("https://h/r", &[]).is_err(), "http transport: https:// is refused");
+    c.check(HttpRepository::new("https://h/r", &[], None).is_err(), "http transport: https:// without CA certificates is refused");
     let many: Vec<String> = (0..16).map(|i| format!("http://m{}/r", i)).collect();
-    c.check(HttpRepository::new("http://h/r", &many).is_err(), "http transport: more than 16 URLs are refused");
-    c.check(matches!(RepoTransport::open("http://h/r", &[]), Ok(RepoTransport::Http(_))), "transport: http:// selects HTTP");
+    c.check(HttpRepository::new("http://h/r", &many, None).is_err(), "http transport: more than 16 URLs are refused");
+    c.check(matches!(RepoTransport::open("http://h/r", &[], None), Ok(RepoTransport::Http(_))), "transport: http:// selects HTTP");
     c.check(
-        matches!(RepoTransport::open("/nonexistent-spam-repository", &[]), Err(FetchError::NotFound)),
+        matches!(RepoTransport::open("/nonexistent-spam-repository", &[], None), Err(FetchError::NotFound)),
         "transport: a path selects the local directory",
     );
 }
@@ -598,7 +601,7 @@ fn renderer(c: &mut Checks) {
 /// A metadata fetch from a port nothing listens on: a defined network error
 /// naming the server, and nothing returned.
 fn unreachable(c: &mut Checks) {
-    let mut repo = HttpRepository::new("http://127.0.0.1:1/r", &[]).unwrap();
+    let mut repo = HttpRepository::new("http://127.0.0.1:1/r", &[], None).unwrap();
     let got = repo.fetch("repository.json", 16 * 1024);
     c.check(
         matches!(got, Err(FetchError::Network(Net::Connect)) | Err(FetchError::Network(Net::Connection))),
@@ -613,7 +616,7 @@ fn unreachable(c: &mut Checks) {
     // Owners' answer 170.b: the main address down, the mirrors are not asked
     // (for any metadata file, the root lookup included).
     for path in ["repository.json", "metadata/root/2.json"] {
-        let mut repo = HttpRepository::new("http://127.0.0.1:1/r", &strings(&["http://127.0.0.1:2/r"])).unwrap();
+        let mut repo = HttpRepository::new("http://127.0.0.1:1/r", &strings(&["http://127.0.0.1:2/r"]), None).unwrap();
         let got = repo.fetch(path, 16 * 1024);
         let failure = repo.failure().unwrap_or("");
         c.check(

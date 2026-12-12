@@ -43,6 +43,14 @@ fn url_cases(c: &mut Checks) {
         // An empty port means the default (RFC 3986 §3.2.3).
         ("http://h:/x", "http://h/x", "h", 80, "/x"),
         ("http://[::1]:/", "http://[::1]/", "::1", 80, "/"),
+        // Stage 8 #13 part 5 (D-119): https:// with its default port 443.
+        ("https://h", "https://h/", "h", 443, "/"),
+        ("HTTPS://Mirror.Example:443/x", "https://mirror.example/x", "mirror.example", 443, "/x"),
+        ("hTtPs://h:80/", "https://h:80/", "h", 80, "/"),
+        ("http://h:443/", "http://h:443/", "h", 443, "/"),
+        ("https://h:/x", "https://h/x", "h", 443, "/x"),
+        ("https://[::1]:8443/p", "https://[::1]:8443/p", "::1", 8443, "/p"),
+        ("https://192.0.2.1/", "https://192.0.2.1/", "192.0.2.1", 443, "/"),
     ];
     for (text, normal, host, port, target) in good {
         match Url::parse(text) {
@@ -57,8 +65,13 @@ fn url_cases(c: &mut Checks) {
     let host254 = format!("http://{}a/", "abcdefghi.".repeat(25) + &"b".repeat(3));
     let long = format!("http://h/{}", "a".repeat(MAX_URL));
     let bad: &[(&str, U)] = &[
-        ("https://h/", U::HttpsUnsupported),
-        ("HTTPS://h", U::HttpsUnsupported),
+        ("httpss://h/", U::UnsupportedScheme),
+        ("http+s://h/", U::UnsupportedScheme),
+        ("https:/x", U::MissingAuthority),
+        ("https://user@h/", U::Userinfo),
+        ("https://a.com./", U::BadHost),
+        ("https://a_b.com/", U::BadHost),
+        ("https://h:0/", U::BadPort),
         ("ftp://h/", U::UnsupportedScheme),
         ("file:///x", U::UnsupportedScheme),
         ("h/x", U::NotAbsolute),
@@ -101,7 +114,15 @@ fn url_cases(c: &mut Checks) {
         let got = Url::parse(text).err();
         c.check(got == Some(*error), &format!("url: {:?} rejected as {:?}: got {:?}", text.get(..60).unwrap_or(text), error, got));
     }
-    c.check(U::HttpsUnsupported.text() == "HTTPS is not supported yet", "url: HTTPS error text");
+    c.check(
+        U::UnsupportedScheme.text() == "unsupported URL scheme (only http:// and https:// are supported)",
+        "url: scheme error text",
+    );
+    let schemes = ["http://h/", "https://h/", "HTTPS://h/"].map(|t| Url::parse(t).map(|u| (u.is_https(), u.scheme())));
+    c.check(
+        schemes == [Ok((false, "http")), Ok((true, "https")), Ok((true, "https"))],
+        &format!("url: is_https and scheme: {:?}", schemes),
+    );
     // 253 characters is the longest name.
     let host253 = format!("http://{}{}/", "abcdefghi.".repeat(25), "abc");
     c.check(Url::parse(&host253).is_ok(), "url: a 253-character host name");
@@ -141,13 +162,32 @@ fn join_cases(c: &mut Checks) {
         ("g;x=1/../y", "http://a.example/b/c/y"),
         ("http://other.example:81/x", "http://other.example:81/x"),
         ("HTTP://Other.Example/", "http://other.example/"),
+        // D-119: an https:// target parses (the transfer decides whether to follow).
+        ("https://x/", "https://x/"),
+        ("HTTPS://X:443/y", "https://x/y"),
     ];
     for (reference, expected) in cases {
         let got = base.join(reference).map(|u| u.to_text());
         c.check(got.as_deref() == Ok(*expected), &format!("join: {:?} -> {:?}", reference, got));
     }
+    // A network-path reference keeps the base's scheme (RFC 3986 §5.2.2), and so its
+    // default port.
+    let Ok(secure) = Url::parse("https://a.example/b/c") else {
+        c.check(false, "join: https base parses");
+        return;
+    };
+    let secure_cases: &[(&str, &str)] = &[
+        ("//g/x", "https://g/x"),
+        ("//g:443/x", "https://g/x"),
+        ("//g:80/x", "https://g:80/x"),
+        ("../d", "https://a.example/d"),
+        ("http://g/", "http://g/"),
+    ];
+    for (reference, expected) in secure_cases {
+        let got = secure.join(reference).map(|u| u.to_text());
+        c.check(got.as_deref() == Ok(*expected), &format!("join from https: {:?} -> {:?}", reference, got));
+    }
     let bad: &[(&str, U)] = &[
-        ("https://x/", U::HttpsUnsupported),
         ("ftp://x/", U::UnsupportedScheme),
         ("g h", U::BadCharacter),
         ("//user@x/", U::Userinfo),
@@ -425,7 +465,7 @@ fn limits_cases(c: &mut Checks) {
     let huge = Limits { total_ms: spam::http::MAX_LIMIT_MS + 1, ..Limits::DEFAULT };
     c.check(matches!(zero.validate(), Err(Error::Invalid(_))), "limits: zero refused");
     c.check(matches!(huge.validate(), Err(Error::Invalid(_))), "limits: over the maximum refused");
-    c.check(Error::Url(U::HttpsUnsupported).code() == "https-unsupported", "error: https code");
+    tls_error_cases(c);
     c.check(Error::Sink(5).is_final() && !Error::Status(404).is_final(), "error: final classes");
     c.check(Error::IdleTimeout.keeps_partial() && !Error::TooLarge.keeps_partial(), "error: partial classes");
     c.check(!Error::Mismatch.is_final() && !Error::Mismatch.keeps_partial(), "error: a mismatch fails only the mirror");
@@ -435,4 +475,87 @@ fn limits_cases(c: &mut Checks) {
     for (errno, local) in [(24, true), (23, true), (105, true), (12, true), (97, false), (93, false), (13, false), (22, false)] {
         c.check(socket_error_is_local(errno) == local, &format!("socket errno {}: local = {}", errno, local));
     }
+}
+
+/// Stage 8 #13 part 5 (D-119): the TLS errors' classes and codes, the Host field of
+/// https:// requests, and the one decision about the end of a TLS connection.
+fn tls_error_cases(c: &mut Checks) {
+    use spam::http::{judge_tls_end, TlsEnd};
+    use sloptls::{ErrorKind, Position, Reason, TlsError};
+    let cert = |kind| TlsError::Certificate(sloptls::Error { kind, position: Position::Received(0) });
+    let tls = |error| Error::Tls { error, handshake: true };
+    let codes = [
+        (Error::NoTrustAnchors, "no-trust-anchors"),
+        (Error::Downgrade, "https-downgrade"),
+        (Error::TlsName(ErrorKind::InvalidHostName), "tls-name"),
+        (Error::HandshakeTimeout, "tls-handshake-timeout"),
+        (tls(cert(ErrorKind::Expired)), "tls-certificate"),
+        (Error::Tls { error: TlsError::Truncated, handshake: false }, "tls-truncated"),
+        (tls(TlsError::Truncated), "tls"),
+        (tls(TlsError::PeerAlert(70)), "tls"),
+    ];
+    for (error, code) in &codes {
+        c.check(error.code() == *code, &format!("error: code of {:?} is {}", error, code));
+    }
+    // A failing random source stops the job. A refused certificate fails that mirror
+    // only (owners' answer of 2026-12-07 to D-119 question 1), like every other TLS
+    // failure, and it is never a cut that keeps bytes.
+    c.check(!tls(cert(ErrorKind::HostNameMismatch)).is_final(), "error: a refused certificate fails the mirror only");
+    c.check(!tls(cert(ErrorKind::Expired)).keeps_partial(), "error: a refused certificate keeps nothing");
+    c.check(tls(TlsError::Random).is_final(), "error: a failing random source is final");
+    c.check(!tls(TlsError::PeerAlert(70)).is_final(), "error: a TLS 1.2-only server fails the mirror");
+    c.check(!tls(TlsError::Fatal(Reason::BadRecordMac)).is_final(), "error: a bad record fails the mirror");
+    c.check(!Error::NoTrustAnchors.is_final() && !Error::Downgrade.is_final(), "error: redirect refusals fail the mirror");
+    // Only a cut keeps the authenticated bytes for Range.
+    c.check(Error::Tls { error: TlsError::Truncated, handshake: false }.keeps_partial(), "error: a TLS cut keeps the bytes");
+    c.check(!tls(TlsError::Truncated).keeps_partial(), "error: a cut handshake keeps nothing");
+    c.check(
+        !Error::Tls { error: TlsError::Fatal(Reason::BadRecordMac), handshake: false }.keeps_partial(),
+        "error: a bad record keeps nothing",
+    );
+    // The messages a user sees.
+    let texts = [
+        (tls(cert(ErrorKind::UnknownIssuer)), "unknown CA"),
+        (tls(cert(ErrorKind::HostNameMismatch)), "does not match the host name"),
+        (tls(cert(ErrorKind::Expired)), "has expired"),
+        (tls(cert(ErrorKind::Sha1Signature)), "SHA-1"),
+        (tls(cert(ErrorKind::RsaKeyTooSmall)), "under 2048 bits"),
+        (tls(TlsError::PeerAlert(70)), "does not support TLS 1.3"),
+        (tls(TlsError::Fatal(Reason::OldVersion)), "does not support TLS 1.3"),
+        (tls(TlsError::PeerAlert(40)), "alert handshake_failure (40)"),
+        (tls(TlsError::Truncated), "during the TLS handshake"),
+        (Error::Tls { error: TlsError::Truncated, handshake: false }, "possible truncation"),
+        (Error::NoTrustAnchors, "pass the CA file"),
+        (Error::Downgrade, "from https:// to http://"),
+    ];
+    for (error, part) in &texts {
+        let text = format!("{}", error);
+        c.check(text.contains(part), &format!("error: text of {:?} mentions {:?}: {}", error, part, text));
+    }
+    // judge_tls_end, every row on both sides of "complete" (owners' answer 1).
+    let truncated = Err(Error::Tls { error: TlsError::Truncated, handshake: false });
+    let mac = TlsError::Fatal(Reason::BadRecordMac);
+    let table: [(bool, TlsEnd, Result<(), Error>); 8] = [
+        (false, TlsEnd::CloseNotify, Ok(())),
+        (true, TlsEnd::CloseNotify, Ok(())),
+        (false, TlsEnd::Truncated, truncated.clone()),
+        (true, TlsEnd::Truncated, Ok(())),
+        (false, TlsEnd::Reset(104), Err(Error::Io(104))),
+        (true, TlsEnd::Reset(104), Ok(())),
+        (false, TlsEnd::Failed(mac), Err(Error::Tls { error: mac, handshake: false })),
+        // An authentication failure after a complete response still fails (D-119).
+        (true, TlsEnd::Failed(mac), Err(Error::Tls { error: mac, handshake: false })),
+    ];
+    for (complete, end, expected) in &table {
+        let got = judge_tls_end(*complete, *end);
+        c.check(got == *expected, &format!("judge_tls_end(complete {}, {:?}) = {:?}", complete, end, got));
+    }
+    // The Host field leaves out the scheme's default port.
+    let host_of = |text: &str| Url::parse(text).map(|u| u.authority());
+    c.check(
+        host_of("https://h:443/") == Ok(String::from("h"))
+            && host_of("https://h:80/") == Ok(String::from("h:80"))
+            && host_of("http://h:443/") == Ok(String::from("h:443")),
+        "request: Host field for https:// ports",
+    );
 }

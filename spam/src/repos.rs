@@ -6,8 +6,16 @@
 //! │                      repositories (repo_config.rs); replaced atomically
 //! ├── s-<32 hex>.json    a trusted metadata state (repo_trust::TrustedState),
 //! │                      written once under a new name, never modified
+//! ├── c-<32 hex>.pem     the CA certificates of an `https://` repository, a copy
+//! │                      of its `--ca` file (D-120), written once, never modified
 //! └── .tmp-<32 hex>      an interrupted write (removed by `spam check`)
 //! ```
+//!
+//! A CA file belongs to the one list entry that names it (with its SHA-256); it
+//! is written before the commit of `repo add` and deleted after the commit of
+//! `repo remove`. One that no list names (a `repo add` or `repo remove`
+//! interrupted between the CA file and the commit) is removed by `spam check`
+//! as a writer and by the next successful update, like an unnamed state.
 //!
 //! The list is the only thing ever replaced, and its rename is the single
 //! commit point of `repo add`, `repo remove` and `repo update`: a new trusted
@@ -32,10 +40,12 @@ use crate::{
 };
 use alloc::{
     format,
+    rc::Rc,
     string::{String, ToString},
     vec::Vec,
 };
 use sloplibc::ffi;
+use sloptls::TrustAnchors;
 
 pub const DIRECTORY: &str = "repositories";
 pub const LIST: &str = "list.json";
@@ -59,6 +69,39 @@ pub struct Repos {
 
 fn state_file(name: &str) -> String {
     format!("{}.json", name)
+}
+
+fn ca_file(name: &str) -> String {
+    format!("{}.pem", name)
+}
+
+/// The largest CA file (sloptls's trust-anchor file limit, D-115).
+pub const MAX_CA: usize = sloptls::limits::MAX_ANCHOR_FILE;
+
+/// Why a repository's stored files cannot be used: its trusted state, or (an
+/// `https://` repository) its stored CA certificates (`ca`). Either makes the
+/// repository *damaged*: it blocks every name after it, like a repository never
+/// updated, and nothing is fetched from it (D-120: never "unverified").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Damage {
+    pub ca: bool,
+    pub why: String,
+}
+
+impl Damage {
+    fn state(why: String) -> Damage {
+        Damage { ca: false, why }
+    }
+
+    fn ca(why: String) -> Damage {
+        Damage { ca: true, why }
+    }
+
+    /// The file is missing (a reader retries: a writer may have committed a
+    /// newer list in between).
+    pub fn missing(&self) -> bool {
+        self.why == Unusable::Missing.text()
+    }
 }
 
 impl Repos {
@@ -105,12 +148,73 @@ impl Repos {
             .ok_or(Error::Invalid("missing repositories directory"))
     }
 
-    /// The trusted state of a configured repository, or why it cannot be used
-    /// (the message `damaged` gives). It must be a single-link regular file of
-    /// the scope's owner and mode, have the SHA-256 the list recorded, load as a
-    /// trusted state (D-091) and belong to that repository name.
-    pub fn load_state(&self, entry: &Entry) -> core::result::Result<TrustedState, String> {
+    /// The trusted state of a configured repository, or why it or its stored
+    /// CA certificates cannot be used (the message `damaged` gives). The state
+    /// must be a single-link regular file of the scope's owner and mode, have
+    /// the SHA-256 the list recorded, load as a trusted state (D-091) and belong
+    /// to that repository name; an `https://` repository's CA file must pass
+    /// `ca_bytes` (it is not parsed here: commands that open no connection do
+    /// not need it, D-120).
+    pub fn load_state(&self, entry: &Entry) -> core::result::Result<TrustedState, Damage> {
+        let state = self.load_file(&entry.name, &entry.state, &entry.state_sha256).map_err(Damage::state)?;
+        self.ca_bytes(entry)?;
+        Ok(state)
+    }
+
+    /// The stored CA file of an `https://` repository (None for any other): a
+    /// single-link regular file of the scope's owner and mode, opened without
+    /// following symbolic links, at most `MAX_CA` bytes, with the SHA-256 the
+    /// list recorded. An `https://` entry without one (which `List::parse`
+    /// refuses) is damaged too.
+    fn ca_bytes(&self, entry: &Entry) -> core::result::Result<Option<Vec<u8>>, Damage> {
+        let Some(ca) = &entry.ca else {
+            return if repo_config::is_https(&entry.url) {
+                Err(Damage::ca("the repository list names no CA file for this https:// repository".to_string()))
+            } else {
+                Ok(None)
+            };
+        };
+        let dir = self.dir.as_ref().ok_or_else(|| Damage::ca(Unusable::Missing.text().to_string()))?;
+        let bytes = read_checked(dir, &ca_file(&ca.file), MAX_CA, self.policy).map_err(|why| Damage::ca(why.text().to_string()))?;
+        if package::sha256(&bytes) != ca.sha256 {
+            return Err(Damage::ca("its SHA-256 differs from the one the repository list recorded".to_string()));
+        }
+        Ok(Some(bytes))
+    }
+
+    /// The CA certificates an `https://` repository's servers are verified
+    /// against, parsed once for the command and shared by every connection
+    /// (`Rc`); None for any other repository (D-120). Certificates of the file
+    /// that sloptls skips are not reported here (they were shown at `repo add`
+    /// and do not change while the stored copy is unchanged). A CA file that
+    /// fails `ca_bytes` or no longer yields a usable certificate makes the
+    /// repository damaged: nothing is fetched from it, never without
+    /// verification.
+    pub fn anchors(&self, entry: &Entry) -> core::result::Result<Option<Rc<TrustAnchors>>, Damage> {
+        let Some(bytes) = self.ca_bytes(entry)? else {
+            return Ok(None);
+        };
+        let (anchors, _skipped) = TrustAnchors::from_pem(&bytes).map_err(|e| Damage::ca(ca_error(&e)))?.into_parts();
+        Ok(Some(Rc::new(anchors)))
+    }
+
+    /// The trusted state alone (`load_state` without the CA file): what
+    /// `repo remove` keeps as retained, since a new `repo add` gives a new CA
+    /// file anyway (D-120).
+    pub fn load_state_only(&self, entry: &Entry) -> core::result::Result<TrustedState, String> {
         self.load_file(&entry.name, &entry.state, &entry.state_sha256)
+    }
+
+    /// Remove the CA file of a repository the committed list no longer names
+    /// (`repo remove`, after its commit). Checkpoint `repo-ca-removed`.
+    pub fn remove_ca(&self, ca: &repo_config::Ca, hook: Hook) -> Result<()> {
+        let dir = self.dir()?;
+        match dir.unlink(&ca_file(&ca.file)) {
+            Ok(()) | Err(Error::Io(ffi::ENOENT)) => {}
+            Err(e) => return Err(e),
+        }
+        dir.sync()?;
+        hook("repo-ca-removed")
     }
 
     /// `load_state` for the retained state of a removed repository.
@@ -146,17 +250,43 @@ impl Repos {
             .map_err(|why| error("invalid", self.damaged(entry, &why)))
     }
 
-    /// The message for a damaged state: the repository, the file, why, and what
-    /// to do (and what that costs).
-    pub fn damaged(&self, entry: &Entry, why: &str) -> String {
-        format!(
-            "the trusted metadata state of repository {} ({}/{}) cannot be used: {}; {}",
-            entry.name,
-            self.path,
-            state_file(&entry.state),
-            why,
-            READD
-        )
+    /// The message for a damaged repository: the repository, the file, why, and
+    /// what to do (and what that costs).
+    pub fn damaged(&self, entry: &Entry, damage: &Damage) -> String {
+        match (&entry.ca, damage.ca) {
+            (Some(ca), true) => format!(
+                "the stored CA certificates of repository {} ({}/{}) cannot be used: {}; replace them with spam repo set-ca {} FILE, or {}",
+                entry.name,
+                self.path,
+                ca_file(&ca.file),
+                damage.why,
+                entry.name,
+                READD_CA
+            ),
+            (None, true) => format!(
+                "the stored CA certificates of repository {} cannot be used: {}; replace them with spam repo set-ca {} FILE, or {}",
+                entry.name, damage.why, entry.name, READD_CA
+            ),
+            _ => format!(
+                "the trusted metadata state of repository {} ({}/{}) cannot be used: {}; {}",
+                entry.name,
+                self.path,
+                state_file(&entry.state),
+                damage.why,
+                READD
+            ),
+        }
+    }
+
+    /// Write the CA file of a new `https://` repository (exclusive create with
+    /// the scope's mode, synced, no symbolic link followed) and return how the
+    /// list names it. Checkpoint `repo-ca-written`.
+    pub fn write_ca(&self, bytes: &[u8], hook: Hook) -> Result<repo_config::Ca> {
+        let dir = self.dir()?;
+        let name = fs::random_name("c-")?;
+        dir.write_new_mode(&ca_file(&name), bytes, self.policy.file_mode())?;
+        hook("repo-ca-written")?;
+        Ok(repo_config::Ca { file: name, sha256: package::sha256(bytes) })
     }
 
     /// Write a new trusted-state file (exclusive create, synced) and return the
@@ -191,11 +321,26 @@ impl Repos {
     /// `s-<32 hex>.json` that is a single-link regular file of the scope's owner
     /// and file mode; anything else is left alone (`check` reports it). One
     /// `repo-state-removed` checkpoint per deleted file. Returns how many.
+    ///
+    /// The same for CA files (D-120): every `c-<32 hex>.pem` that no entry names
+    /// (checkpoint `repo-ca-removed`), so `repo remove` deletes the removed
+    /// repository's CA file this way after its commit.
     pub fn remove_unnamed(&self, hook: Hook) -> Result<usize> {
         let dir = self.dir()?;
         let named: Vec<String> = self.list.states().map(state_file).collect();
+        let cas: Vec<String> = self.list.entries.iter().filter_map(|e| e.ca.as_ref()).map(|c| ca_file(&c.file)).collect();
         let mut removed = 0;
         for name in dir.children()? {
+            if let Some(stem) = name.strip_suffix(".pem") {
+                if !repo_config::valid_ca(stem) || cas.contains(&name) || check_owner(dir, &name, self.policy).is_err() {
+                    continue;
+                }
+                dir.unlink(&name)?;
+                dir.sync()?;
+                removed += 1;
+                hook("repo-ca-removed")?;
+                continue;
+            }
             let Some(stem) = name.strip_suffix(".json") else {
                 continue;
             };
@@ -210,10 +355,12 @@ impl Repos {
         Ok(removed)
     }
 
-    /// `spam check`: the list and every state it names (configured or retained)
-    /// must load; the directory may hold only the list, `s-*.json` states and
-    /// interrupted `.tmp-` writes, which a writer (`repair`) removes. Returns
-    /// the removed names.
+    /// `spam check`: the list and every state and CA file it names (configured
+    /// or retained) must load; the directory may hold only the list, `s-*.json`
+    /// states, the `c-*.pem` CA files the list names, and interrupted writes:
+    /// `.tmp-` files and CA files no list names (a `repo add` or `repo remove`
+    /// interrupted between the CA file and the commit), which a writer
+    /// (`repair`) removes. Returns the removed names.
     pub fn check(&self, repair: bool) -> Result<Vec<String>> {
         let Some(dir) = &self.dir else {
             return Ok(Vec::new());
@@ -246,6 +393,17 @@ impl Repos {
                     continue;
                 }
             }
+            if let Some(stem) = name.strip_suffix(".pem") {
+                if repo_config::valid_ca(stem) {
+                    let named = self.list.entries.iter().any(|e| e.ca.as_ref().is_some_and(|c| c.file == stem));
+                    if named {
+                        check_owner(dir, &name, self.policy)?;
+                    } else if tidy(&name)? {
+                        removed.push(format!("{}/{}", DIRECTORY, name));
+                    }
+                    continue;
+                }
+            }
             if leftover(&name) {
                 if tidy(&name)? {
                     removed.push(format!("{}/{}", DIRECTORY, name));
@@ -261,6 +419,22 @@ impl Repos {
 impl Repos {
     fn tidy(&self, dir: &Fd, name: &str, repair: bool) -> Result<bool> {
         remove_leftover(dir, name, &self.path, self.policy, repair)
+    }
+}
+
+/// The other remedy for damaged CA certificates (D-120), after `repo set-ca`
+/// (owners' answer 178.b). `repo remove` keeps the trusted state and `repo add`
+/// with the same name and root fingerprint resumes from it, so only the CA
+/// file changes.
+pub const READD_CA: &str = "remove the repository and add it again with --ca FILE (the same name and --root-sha256 resume its trusted state)";
+
+/// A CA file that sloptls refuses as a whole, in words: the reason and, when it
+/// has one, the line of the file.
+pub fn ca_error(e: &sloptls::AnchorError) -> String {
+    if e.line == 0 {
+        e.kind.message().to_string()
+    } else {
+        format!("line {}: {}", e.line, e.kind.message())
     }
 }
 
@@ -396,7 +570,7 @@ fn uncertain(e: Error) -> Error {
 /// decision 14; review of PR #124, item 3).
 pub struct Loaded {
     pub entries: Vec<Entry>,
-    pub states: Vec<core::result::Result<TrustedState, String>>,
+    pub states: Vec<core::result::Result<TrustedState, Damage>>,
     pub now: u64,
 }
 

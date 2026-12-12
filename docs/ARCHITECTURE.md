@@ -9,7 +9,7 @@ verify them in the stage noted and then remove the marker.
  ┌──────────────────────────────────────────────┐
  │ Slopinux userspace (all original code)        │
  │  slopinit · sloplog · slopsh · slopbox ·      │
- │  spam · slopnet · slopcrypto · …               │
+ │  spam · sloptls · slopnet · slopcrypto · …     │
  │  └── sloplibc (C)  /  Rust no_std components  │
  ├──────────────────── syscall ABI ──────────────┤
  │ Linux kernel (stock, only pre-existing part)  │
@@ -217,6 +217,12 @@ return `Result<(), Errno>`), `args` and `entry!`. A program is one `rustc` invoc
 `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a `#![no_std]` crate root
 has no Clippy target.
 
+The second Rust library is `sloptls/` (crate `sloptls`, `build/lib/libsloptls.rlib`,
+D-115): X.509 parsing, chain validation and host names, later the TLS 1.3 client. It
+links like `spam` (rlib plus `libslopcrypto.a`), declares its slopcrypto functions in the
+shared `sloplibc/rust/ffi.rs`, and keeps all its `unsafe` code in `sloptls/src/verify.rs`.
+Its API, limits and RFC 5280 step table are in [docs/sloptls/README.md](sloptls/README.md).
+
 ## 5. Syscall layer
 
 - Lives in `sloplibc/` (C), `arch/x86_64/` subdirectory for the arch-specific parts.
@@ -403,6 +409,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit Slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
 | `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the slopcrypto vector suite (SHA-256/HMAC/PBKDF2; SHA-512/Ed25519, D-066; the TLS 1.3 primitives, D-094; P-256 ECDH, ECDSA and RSA verification, D-110) in normal and UBSan-trap builds; run it with the disassembly branch checks | 6 |
+| `make sloptls-test-run` / `sloptls-fuzz-run` | Build/audit the sloptls suite (normal, and over the UBSan-trap sloplibc and slopcrypto) and fuzz program; run them (D-115) | 8 |
 | `make slopuser` / `slopuser-test` / `slopuser-test-run` | Build/audit the account tool and its scratch-root test build; run the host suite | 6 |
 | `make getty` / `login` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, setuid password tool and hash test binary | 6 |
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
@@ -653,6 +660,7 @@ docs/        project documentation; docs/<component>/ holds one component's refe
 scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
+sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopuser/    account tool, getty, login and passwd (Stage 6)
 slopgfx/     framebuffer colour/fill/rectangle/image/text tool (display phases G1a–G3)
 tests/       cross-component and system (QEMU) tests

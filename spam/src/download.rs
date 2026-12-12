@@ -21,15 +21,27 @@
 //! wait. Hashing a finished file also blocks the loop; the other jobs'
 //! deadlines are then enforced only afterwards (owners' answer 191.a: hashing
 //! is not counted, D-118).
+//!
+//! `https://` URLs (Stage 8 #13 part 5, D-119) need [`Options::anchors`]: without
+//! them a job with an `https://` mirror is refused before anything is downloaded, and
+//! a redirect to `https://` fails that mirror. Every TLS connection is verified for
+//! the host of the URL it fetches; a refused server certificate fails that mirror and
+//! the next one is tried (owners' answer of 2026-12-07 to D-119 question 1). That
+//! server (its TLS name and port) is not contacted again for the same job, by a later
+//! mirror or by a redirect (the maintainer's P2 of 2026-12-07); the next job tries it
+//! again (owners' answer 144.a of 2026-12-11).
 
 use alloc::ffi::CString;
+use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use sloplibc::ffi;
 use sloplibc::net::{self as c, Pollfd};
 
-use crate::http::{Error, Fetch, Limits, Transfer};
+use sloptls::TrustAnchors;
+
+use crate::http::{Error, Fetch, Limits, Refused, Transfer};
 use crate::net::{self, Resolver};
 use crate::url::Url;
 
@@ -39,7 +51,8 @@ pub const MAX_CONCURRENCY: usize = 16;
 pub const MAX_MIRRORS: usize = 16;
 /// The most jobs in one call.
 pub const MAX_JOBS: usize = 4096;
-/// The `recv` buffer shared by all transfers.
+/// The `recv` buffer shared by all transfers (over TLS, half of it receives and half
+/// takes the decrypted data).
 const RECV_BUFFER: usize = 32 * 1024;
 /// The longest single `poll` wait; deadlines are rechecked after it.
 const MAX_POLL_MS: u64 = 60_000;
@@ -110,6 +123,10 @@ pub struct Options {
     pub hosts: Option<CString>,
     pub resolv: Option<CString>,
     pub dns_port: u16,
+    /// The CA certificates that `https://` servers are verified against (from the
+    /// file the user names; no CA certificates are shipped, D-094). Shared by every
+    /// connection. `None`: `https://` is refused.
+    pub anchors: Option<Rc<TrustAnchors>>,
     /// After the first failed job start no further job (D-118, review of PR #129):
     /// the running ones finish, the queued ones fail with no attempt.
     pub stop_after_failure: bool,
@@ -163,6 +180,9 @@ struct Active {
     mirror: usize,
     transfer: Transfer,
     attempts: Vec<(usize, Error)>,
+    /// The `https://` servers whose certificate was refused for this job (at most one
+    /// per attempt, so at most [`MAX_MIRRORS`]); never contacted again for it.
+    refused: Vec<Refused>,
     revents: i16,
     /// This attempt is the one retry from zero of a mirror whose resumed attempt
     /// ended in a mismatch.
@@ -190,6 +210,15 @@ fn validate(jobs: &[Job], options: &Options) -> Result<(), Error> {
         let size = job.content.max_size();
         if size == 0 || i64::try_from(size).is_err() {
             return Err(Error::Invalid("maximum size out of range"));
+        }
+        // D-119 open questions, conservative answers: never https:// without trust
+        // anchors, and no mirror list that mixes http:// and https://.
+        let https = job.urls.iter().filter(|url| url.is_https()).count();
+        if https > 0 && options.anchors.is_none() {
+            return Err(Error::NoTrustAnchors);
+        }
+        if https > 0 && https < job.urls.len() {
+            return Err(Error::Invalid("mirrors mix http:// and https://"));
         }
         if jobs[..i].iter().any(|other| other.sink == job.sink) {
             return Err(Error::Invalid("two downloads share a sink"));
@@ -264,6 +293,7 @@ fn empty_sink(sink: i32) -> Result<(), Error> {
 struct Runner<'a, 'o> {
     jobs: &'a [Job],
     limits: Limits,
+    anchors: Option<Rc<TrustAnchors>>,
     resolver: Resolver,
     results: Vec<Option<Outcome>>,
     observer: &'o mut dyn FnMut(Event<'_>),
@@ -275,16 +305,19 @@ struct Runner<'a, 'o> {
 
 impl Runner<'_, '_> {
     /// Starts an attempt on `mirror` or later mirrors of `job`, from a sink holding
-    /// `written` bytes. Records the job's result if no attempt could start.
+    /// `written` bytes, avoiding the servers in `refused`. Records the job's result
+    /// if no attempt could start.
     /// `retried`: the first attempt is the retry from zero of `mirror` (D-118).
     /// `owner`: the mirror whose bytes the sink holds (the first one for bytes the
     /// caller kept from an earlier run).
+    #[allow(clippy::too_many_arguments)]
     fn start(
         &mut self,
         job: usize,
         mut mirror: usize,
         mut written: u64,
         mut attempts: Vec<(usize, Error)>,
+        refused: Vec<Refused>,
         mut retried: bool,
         owner: usize,
     ) -> Option<Active> {
@@ -320,12 +353,14 @@ impl Runner<'_, '_> {
                     written,
                     max_size: spec.content.max_size(),
                     expect: spec.content.sha256(),
+                    anchors: self.anchors.clone(),
+                    refused: refused.clone(),
                     deadline: self.job_deadlines[job],
                 };
                 Transfer::start(fetch, self.limits, &mut self.resolver, now)
             });
             match started {
-                Ok(transfer) => return Some(Active { job, mirror, transfer, attempts, revents: 0, retried }),
+                Ok(transfer) => return Some(Active { job, mirror, transfer, attempts, refused, revents: 0, retried }),
                 Err(error) => {
                     (self.observer)(Event::MirrorFailed { job, mirror, error: &error });
                     let last = error.is_final();
@@ -376,6 +411,14 @@ impl Runner<'_, '_> {
         (self.observer)(Event::MirrorFailed { job: active.job, mirror: active.mirror, error: &error });
         let job = active.job;
         let retry = error == Error::Mismatch && active.transfer.continued() && !active.retried;
+        // D-119 (the maintainer's P2 of 2026-12-07): a refused certificate is never
+        // tried again on that server for this file, whichever mirror or redirect
+        // leads there. One entry per attempt at most; the bound is a safeguard.
+        if let Some(refusal) = active.transfer.refusal(&error) {
+            if active.refused.len() < MAX_MIRRORS && !active.refused.iter().any(|r| r.name == refusal.name && r.port == refusal.port) {
+                active.refused.push(refusal);
+            }
+        }
         let kept = active.transfer.fail(&error);
         if let Ok(done) = kept {
             (self.observer)(Event::Progress { job, done, total: None });
@@ -395,9 +438,9 @@ impl Runner<'_, '_> {
             Ok(written) => {
                 drop(active.transfer);
                 if retry {
-                    self.start(job, active.mirror, written, active.attempts, true, active.mirror)
+                    self.start(job, active.mirror, written, active.attempts, active.refused, true, active.mirror)
                 } else {
-                    self.start(job, active.mirror + 1, written, active.attempts, false, active.mirror)
+                    self.start(job, active.mirror + 1, written, active.attempts, active.refused, false, active.mirror)
                 }
             }
         }
@@ -438,6 +481,7 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
     let mut runner = Runner {
         jobs,
         limits: options.limits,
+        anchors: options.anchors.clone(),
         resolver: Resolver::new(options.hosts.clone(), options.resolv.clone(), options.dns_port),
         results: (0..jobs.len()).map(|_| None).collect(),
         observer,
@@ -456,7 +500,7 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
             next_job += 1;
             match prepare_sink(&jobs[job]) {
                 Ok(written) => {
-                    if let Some(a) = runner.start(job, 0, written, Vec::new(), false, 0) {
+                    if let Some(a) = runner.start(job, 0, written, Vec::new(), Vec::new(), false, 0) {
                         active.push(a);
                     }
                 }
@@ -497,7 +541,10 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
             // the loop are still taken, and a socket that is always readable
             // cannot keep the job alive. Ready descriptors come before an
             // attempt's own limits, so data that arrived in time is not lost to a
-            // limit that passed while the loop was busy.
+            // limit that passed while the loop was busy. A TLS response that is
+            // already complete by its length and only waits for close_notify is
+            // finished then as at the end of that wait (`on_timer`; the
+            // transfer's deadline includes the job's), not failed (D-120).
             let expired = runner.job_deadlines[a.job].is_some_and(|d| now >= d);
             let step = if a.revents != 0 {
                 let revents = a.revents;
@@ -508,7 +555,7 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
                     Ok(progress) if expired && !progress.complete => Err(Error::JobTimeout),
                     other => other,
                 }
-            } else if expired {
+            } else if expired && !a.transfer.awaiting_close() {
                 Err(Error::JobTimeout)
             } else if now >= a.transfer.deadline() {
                 a.transfer.on_timer(now)

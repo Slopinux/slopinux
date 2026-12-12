@@ -17,7 +17,7 @@ than the real output.
 | **Regression** | One test per fixed bug, failing before the fix | Wherever the bug was | Always |
 | **Static analysis** | Compiler warnings as errors; plus `-fanalyzer`, `clang --analyze`, `cppcheck` — whichever are available (see DEPENDENCIES.md) | Host | Stage 2 |
 | **Memory safety** | Bounds/overflow tests; UBSan/ASan-style builds where possible without host runtimes (e.g. `-fsanitize=undefined -fsanitize-trap`), sloplibc malloc debug mode (canaries, poisoning) | Host and QEMU | Stage 2 |
-| **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), user/group/shadow database, shell parser, config parser, journal records, `.slpkg` archives, network replies (netlink, DNS, DHCP since Stage 9) | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 6 (identity/config/journal), Stage 8 (packages), Stage 9 (network) |
+| **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), user/group/shadow database, shell parser, config parser, journal records, `.slpkg` archives, network replies (netlink, DNS, DHCP since Stage 9), X.509 certificates, trust-anchor files and host names (Stage 8 #13) | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 6 (identity/config/journal), Stage 8 (packages), Stage 9 (network) |
 | **Crypto vectors** | Official test vectors (NIST, RFC) for every algorithm | Host and QEMU | Stage 6 (login KDF), Stage 8 (package signatures) |
 
 Fuzzing and sanitizer harnesses are build-time tools and may use existing software; they must
@@ -356,6 +356,369 @@ never end up in a runtime image, and the ELF audit enforces that.
   and relocations) is missing; ECDSA and RSA verification (public data) are not in it.
   `slopcrypto-test.sh` also fails if `libslopcrypto.a` or `libslopcrypto-ubsan.a`
   contains the test-only RSA entry.
+- `make sloptls-test-run` (part of `make check`, Stage 8 #13 part 3, D-115) — runs
+  `sloptls-test` twice: linked with the normal C libraries, and as `sloptls-test-ubsan`
+  with the UBSan-trap sloplibc (and its start object) and slopcrypto. The variant keeps
+  the crate name `sloptls_test` (the `RUST_PROGRAM` macro's seventh argument), because
+  `ubsan-trap-test.sh` reads any symbol containing "ubsan" as a sanitizer runtime and
+  Rust puts the crate name into every symbol; the suite checks it like every `-ubsan`
+  binary
+  (`scripts/tests/sloptls-test.sh`, report `build/reports/sloptls-test-*.txt`). It only
+  computes, so it runs on the host. Contents (`tests/sloptls/`): the DER reader (lengths
+  and their minimal forms, INTEGER, BOOLEAN, NULL, BIT STRING, OID arcs and limits) and
+  time values (UTCTime/GeneralizedTime, calendar, leap years, GeneralizedTime from year
+  0000 on, fractions and offsets refused, epoch conversions); names (SET OF order,
+  limits); every extension rule and limit, every subjectAltName GeneralName form with
+  its malformed variants next to a matching dNSName (also quoted Mailbox local parts
+  with a space or `@`, refused by the owners' decision on question 189, D-115), and the
+  unused bits of every BIT
+  STRING (unique identifiers, keyUsage, signature value, subject key); signature
+  algorithm identifiers and RSA-PSS parameters; public keys and the key policy on both
+  sides of each line (D-110); ECDSA-Sig-Value conversion; the certificate structure
+  rules and the 64 KiB size limit at and past the limit; host name tables (DNS, IPv4,
+  IPv6 text forms, wildcard positions, case, A-labels, trailing dots, NUL, overlong
+  labels, mixed entry types); the PEM trust-anchor parser (several blocks, text around
+  them, CRLF, private-key and other labels, broken boundaries, bad base64, headers, blank
+  lines, a byte order mark, comment styles of real bundles (lines of `=` and `-`, `#`
+  comments, OpenSSL's `-text` output), certificates the parser refuses skipped with
+  their BEGIN line and a file of only such blocks refused, bad base64 and other labels
+  still refusing the whole file, a synthetic bundle with one root of serial number 0
+  (D-115 question A), the anchor, file and block limits with skipped blocks counted,
+  and seven base64 faults (padding, final quartet) in blocks under and over the
+  certificate size limit, each refusing the file next to a usable certificate (review
+  of PR #123, P3));
+  certificates after the anchor point (garbage, oversized, more than 8 in all) and
+  before it; the 168 generated chains of `x509-cases.rs`, each also compared with the
+  verdict `openssl verify` gave when the generator ran (`gen/gen-x509-cases.py`:
+  OpenSSL agreed on 125, the 43 others are named exception classes, each backed by an
+  owners' answer or a D-115 decision); `ServerKey` CertificateVerify checks for every key type
+  and scheme; and the official certificates of RFC 5280 appendix C.1–C.3 and RFC 8448
+  (`rfc-certs.rs` from `gen/extract-rfc-certs.py`). The owners' answers of D-115 and
+  where both sides of each line are tested: 1 (SAN only, wildcard, IP entries) in the
+  host tables and chain cases; 2 (SHA-1, RSA under 2,048 bits) on received certificates
+  and the anchor; 3 (name constraints) on an intermediate only; 4 (8 certificates) with
+  7 and 8 received; 5 (validity) at, before and after both ends; 6 (pinned server
+  certificate) alone, with a wrong host and untrusted, and sent with its chain
+  (question B, accepted); 8 (critical extensions, CA flag, path length, key usage,
+  purpose) on the server certificate, intermediates and, since the review of PR #123,
+  the anchor. Answer 7 names features that are absent. The owners' answers to the
+  former open questions (2026-12-07): O-1 (no extendedKeyUsage accepted, clientAuth or
+  anyExtendedKeyUsage only refused), O-6 (cases `extra-cert*`, `ignored-*`,
+  `*-before-anchor`, `anchor-point-*`), O-14 (GeneralizedTime before 2050 accepted,
+  with fractions or offsets refused), O-16 and G (SHA-1, unsupported and mixed
+  self-signatures on anchors accepted, an anchor's small key still refused), B, C and D
+  (cases named `question-*`), A and H (`anchor-cases.rs`); the confirmed ones keep
+  their cases.
+- `make sloptls-fuzz-run` (part of `make check`; Stage 8 criterion 3) — `sloptls-fuzz`
+  with seed `0x5115` and 12,000 inputs per family (`SLOPTLS_FUZZ_SEED`,
+  `SLOPTLS_FUZZ_COUNT`). Families and oracles:
+  The generator's seed is the one given (until fix round 2 it was `seed | 1`, so an
+  even seed ran the next odd seed's stream).
+  - x509: mutations of the generated certificates (bits, bytes, a TLV's tag, length or
+    contents, truncation, insertion, splicing with another generated certificate, or a
+    whole other generated certificate). Oracle: when the signature verifies under a
+    generated key, the tbsCertificate is one the holder of that key signed (raw DER walk
+    over the generator's certificates and its `signer` record, independent of sloptls's
+    parser). It is not "the original tbsCertificate": a splice can rebuild another
+    certificate of the same issuer byte for byte (the fuzz report of 2026-12-07 on
+    `cfeef70`, seed 0x63, was that false positive).
+  - chains: half the inputs start from accepted cases; mutations are dropped, repeated,
+    swapped, changed or extra certificates (also changed bytes appended at the end), a
+    certificate replaced by a sibling the same issuer signed (the near-valid generated
+    variants), anchors added, replaced, set to a certificate refused only for its own
+    signature, or preceded by a twin with the same name and key that fails its own
+    checks; other hosts and times. Unchanged cases keep their verdict; validation is
+    deterministic. Oracle (`explained`): every accepted mutated chain is explained by
+    the generator's metadata and the rules, walked independently of sloptls's code: at
+    most 8 received certificates; up to the anchor point only unchanged generated
+    certificates, each link signed by the real signer, each certificate valid at the
+    time and not one some case refuses for what it is; the anchor point is the first
+    certificate that is itself an anchor or whose real issuer (name and key) is an
+    anchor with an accepted key, and one such anchor must pass the anchor rules (any of
+    them, in file order: answer to D; if all fail, the chain must not be accepted); the
+    anchor rules accept refusals of its own signature (`BadSignature`,
+    `AlgorithmKeyMismatch`, `Sha1Signature`, `UnsupportedSignatureAlgorithm`,
+    `PssParameters`: answers to O-16 and G); after the anchor point anything, changed
+    bytes included (answer to O-6); at most 8 certificates in the path with the anchor;
+    the host among the server certificate's names.
+  - anchor files: PEM files built from the generated certificates (some of which the
+    parser refuses) and mutated as text; oracle: a loaded file holds only parseable
+    certificates, 1 to `MAX_ANCHORS`, every CERTIFICATE block is an anchor or a skipped
+    block, and every skipped block is reported at its BEGIN line with a message
+    (answer to A); every refusal has a message.
+  - hosts: host strings and presented names; self-match, the wildcard rule, non-LDH
+    names never match; IPv4/IPv6 round trips through every text form.
+  - Coverage: the PASS line counts each oracle's use (seed 0x5115, 12,000 per family,
+    after fix round 2: 4,000 parsed; signature oracle 882 times, 169 over another
+    generated certificate; 1,033 unchanged accepted cases; accepted-chain oracle 2,988
+    times, 1,677 at an anchor the case did not list, 1,176 at an anchor refused for its
+    own signature, 1,656 with certificates ignored after the anchor point, 509 of them
+    with changed bytes there, 134 at a matching anchor after one that failed; 3,755
+    anchor files loaded, 1,067 of them with skipped blocks; 4,231 DNS names). From 1,000
+    inputs on, minimums are asserted (signature oracle ≥ N/30 and ≥ N/200 over another
+    certificate; accepted-chain oracle, other anchor, own-signature anchor and ignored
+    certificates each ≥ N/30, ignored changed bytes ≥ N/100, later matching anchor ≥
+    N/150; loaded files and DNS names ≥ N/10, files with skipped blocks ≥ N/50), so a
+    change that starves an oracle fails the run. Fix round 2 also ran 200,000 inputs per
+    family with seeds 0x5115, 0x2, 0x3, 0x63 and 0x1: all PASS (accepted-chain oracle
+    48,737–49,021 times, 26,990–27,171 with ignored certificates, 2,293–2,404 at a later
+    matching anchor; 17,487–17,570 anchor files with skipped blocks; about 230 s each).
+  - A failure prints everything needed to reproduce it: for x509 the original, the
+    mutation and the input in hex; for chains the case, each mutation, the certificate
+    list (names or changed bytes in hex), the anchors, the host and the time.
+  A panic aborts and fails the run; the runner allows 600 s.
+- sloptls mutation checks (D-115; single-change mutants in scratch copies under
+  `build/mutants/`, not committed):
+  - Part 3's author, 2026-12-07 at `cfeef70`: eleven mutants, each failing
+    `sloptls-test` (see the list below).
+  - The independent review of PR #123, at `cfeef70`: fourteen mutants; eleven failed,
+    three survived: the anchor's role checks removed (review finding 4), the inner and
+    outer algorithm compared by OID only (finding 5), and the issuer-name recheck in the
+    validation loop removed (finding 11).
+  - Fix round 1, 2026-12-07 at `f4f9e26`: the eleven of the first list, the review's
+    three survivors and three mutants reverting the round's fixes, each also run against
+    `sloptls-fuzz` (seed 0x5115, 12,000 per family). Failed checks of `sloptls-test`:
+    server certificate's signature not checked 10; CA flag not checked 6; notAfter
+    compared with the wrong sign 141; a wildcard standing for several labels 3; a
+    wildcard allowed in any label 13; a Common Name fallback 2; the inner/outer
+    comparison dropped 8; the path length not decremented 2; extendedKeyUsage not
+    required on the server certificate 3; SHA-1 taken as SHA-256 9; a non-minimal DER
+    length accepted 1; the anchor's role not checked 8; inner/outer compared by OID only
+    6; an anchor's key refusal reported at the received certificate 4; RSA keys not
+    checked by slopcrypto 5; dashed text outside PEM blocks refused 6. `sloptls-fuzz`
+    failed on 13 of them, four through the accepted-chain oracle (CA flag, several-label
+    wildcard, SHA-1 as SHA-256, anchor role). **The issuer-name recheck removed is an
+    equivalent mutant**: path building already chains the names, so the recheck cannot
+    fail; it is kept as defence in depth (comment in `path.rs`) and both suites pass
+    with it removed.
+  - Fuzz round, 2026-12-07 at `454cbf6` (corrected oracles; 125 chains): the 17 above
+    and an eighteenth, the link into an anchor that is in the received list not
+    verified. `sloptls-test` failed on 16 (counts as above except the notAfter sign 147
+    and extendedKeyUsage 5); the eighteenth passed it, so case
+    `bad-link-into-received-anchor` was added and fails with that mutant (2 checks).
+    `sloptls-fuzz` (seed 0x5115, 12,000) failed on 14 of 18, six through the
+    accepted-chain oracle (server signature, several-label wildcard, Common Name
+    fallback, extendedKeyUsage, anchor role, the eighteenth); it passed the non-minimal
+    length, the anchor key position, dashed PEM text and the equivalent issuer-name
+    recheck, which `sloptls-test` covers except the last.
+  - Fix round 2, 2026-12-07 (after the owners' answers and the maintainer's P2/P3;
+    `sloptls-test` 1,168 checks, fuzz seed 0x5115 × 12,000): 34 mutants. Kept from the
+    lists above: 15. Rewritten because the answers moved their code: extendedKeyUsage
+    without serverAuth accepted on the server certificate (4 failed checks), the
+    anchor's role not checked (15), an anchor key error blamed on the received
+    certificate (5). New, one or more per change of the round: iPAddress length not
+    checked (14), dNSName syntax not checked (28), otherName contents not checked (2),
+    unique-identifier unused bits not checked (10), ignoring starting one position
+    early (the certificate the anchor issued dropped from the path; 154), ignored
+    certificates not held to the size limit (1), the server's list not limited to 8
+    (3), an unrelated certificate before the anchor point skipped (2), extendedKeyUsage
+    not checked on CA certificates (4), GeneralizedTime with fractional seconds
+    accepted (5), the anchor's own signature algorithm judged again (6), the
+    next-anchor loop accepting on the failing anchor (24), the first error reported
+    instead of the first verifying anchor's (1), the first verifying anchor ending the
+    path even when it fails (2), a skipped anchor still used (12), an oversized block
+    not reported (2). **All 33 non-equivalent mutants fail `sloptls-test`**; the
+    issuer-name recheck is still the one equivalent mutant. `sloptls-fuzz` fails on 25
+    of 34, the accepted-chain oracle catching the new path, anchor, subjectAltName,
+    unique-identifier and time mutants and the anchor-file oracle the skipped anchor
+    still used; it passes SHA-1 taken as SHA-256, the non-minimal length, dashed PEM
+    text, the anchor key position, otherName contents, the size limit of ignored
+    certificates, the error choice of D, the unreported oversized block and the
+    equivalent mutant, which `sloptls-test` covers except the last.
+- sloptls TLS 1.3 client (Stage 8 #13 part 4, D-117; docs/sloptls/README.md §10 has the RFC 8446
+  conformance table naming the check for each requirement):
+  - `sloptls-test` (and `sloptls-test-ubsan`, production library) also runs
+    `tls-unit-cases.rs`: the codec; the key schedule and record layer against RFC 8448
+    §3 and §5 (`rfc8448-trace.rs`, transcribed mechanically from the RFC text by
+    `gen/extract-rfc8448.py`; each value tagged with section and step).
+  - `make sloptls-test-run` also runs `sloptls-trace` and `sloptls-trace-ubsan`
+    (test-hooks build of sloptls; slopcrypto's test-only RSA entry): the client replays
+    RFC 8448 §3 and §5 byte for byte (every record it sends, the logged secrets,
+    transcript hashes and verify_data, the decrypted data, the negotiated parameters);
+    the sequence-number and AES-GCM usage limits; and every test against the scripted
+    server of `tls-server.rs` (its own constants, key schedule and record protection in
+    `tls-proto.rs`, written from the RFC, so a wrong library constant is not mirrored;
+    Ed25519 chain from `gen/gen-tls-certs.py`; clients with fixed random bytes through
+    `hooks::Random`): `tls-cases.rs` (successful handshakes for each suite × group,
+    cookie echo and the second ClientHello's unchanged fields, the first ClientHello's
+    exact extensions, IP hosts, CertificateRequest, re-fragmentation, KeyUpdate both
+    ways, large and 1-byte writes and reads, backpressure, close_notify, legacy_version
+    ignored with supported_versions, change_cipher_spec after the server's Finished,
+    application data inside a fragmented post-handshake message, the received record
+    header as additional data, and every fatal path with the alert decrypted from the
+    client's output and `alert_sent`); `tls-io-cases.rs` (the output buffer under the
+    review's pattern — write 16 KiB, consume all but 100 bytes, 6,000 times — and three
+    other consume patterns, every buffer within its bound while 640 KiB are received,
+    60 KeyUpdate requests while silent answered by one KeyUpdate before the next data;
+    order independence: six stream endings — close_notify then ignored bytes, nothing,
+    half a record, a forged record, a fatal alert, a KeyUpdate — each under 228
+    combinations of receive chunk size, read size, eager or lazy reads and four
+    positions of `receive_eof`, all giving the same data, final read result, closure,
+    error and `delivered()`; the review's `[data][close_notify]` case; data readable
+    after a local failure; `close()` in seven handshake states; `alert_sent` truthful);
+    `tls-limit-cases.rs` (each limit of docs/sloptls/README.md §10.4 at its value and one past:
+    32/33 KeyUpdates in a row, with empty records between, three runs separated by data;
+    16/17 tickets and the review's 32,000 tickets; 64/65 empty records; Certificate
+    messages of 524,332 and 524,333 bytes; a 2^14-byte plaintext record; inner
+    plaintext 2^14 + 1 (also with 8,192 bytes of padding) and 2^14 + 2; ciphertext
+    2^14 + 256 reaching decryption and 2^14 + 257 refused from its header; receive
+    sequence 2^64 − 2 and 2^64 − 1; `write` at `MAX_PENDING_OUTPUT` and one below;
+    `MAX_RECORD` taken behind unread data; 7 and 8 out-of-range P-256 draws; a failing
+    random source).
+  - `make sloptls-hooks-probe` (run by `sloptls-test-run`,
+    `scripts/tests/sloptls-hooks-probe.py`): every test-only public item (a manifest;
+    every item in the source whose attribute mentions `sloptls_test_hooks` must be in
+    it) is used by a probe crate that must compile against the hooks rlib and fail to
+    compile against the production rlib with an error naming it; a control probe must
+    compile against both. Shown not to be vacuous in scratch copies: removing the gate
+    of `Protection::set_sequence`, weakening the gate of `Client::buffer_capacities` to
+    `cfg(any(sloptls_test_hooks, not(sloptls_test_hooks)))`, and adding an unlisted
+    gated method each made it FAIL. `sloptls-test.sh` also checks by symbol that the
+    hooks' symbols are in the hooks rlib, `sloptls-trace(-ubsan)` and `sloptls-fuzz`
+    only, and `rsa_verify_test_entry` in the trace programs only.
+  - `sloptls-fuzz` tls families (`tls-fuzz.rs`; count/4 handshakes, count/16
+    post-handshake inputs; `sloptls-fuzz SEED COUNT tls` runs only these): 12 server
+    setups (both suites; X25519, P-256 after a HelloRetryRequest, with a cookie; with and
+    without CertificateRequest; the server signs with Ed25519 only, slopcrypto has no
+    RSA or ECDSA signing, the loopback covers those keys); every input delivered in a
+    random call order (receive chunk, read size, eager or lazy reads, position of
+    `receive_eof`). Oracles: message mutations give the reference result (data,
+    final read, closure, error, every byte the client sent) iff the server bytes are
+    unchanged, else a failure with nothing delivered and, unless only bytes after the
+    intact handshake were added, before the client's Finished; record mutations are
+    classified before they are applied — harmless (plaintext legacy_record_version,
+    change_cipher_spec at an aligned boundary before the server's Finished, bytes or a
+    repeated close_notify after close_notify) must give the reference result, harmful
+    (any other bit or header change, a protected record's version, CCS elsewhere, an
+    empty or unknown record, truncation, a dropped, repeated or swapped record) must
+    fail having delivered exactly the data of the records before the first affected
+    one, with the alert as the client's last record, and before the client's Finished
+    when the record is part of the handshake; unchanged messages re-fragmented with
+    padding give the reference; post-handshake semantic mutations with exact results
+    (request flipped, request_update 2–255, wrong KeyUpdate length, ticket fields
+    changed, empty ticket, another message type) and byte-level ones (the reference, or
+    a failure after exactly the first data record). The PASS line has the counts per
+    setup and per oracle; minimums are enforced from 1,000 inputs on.
+  - `make sloptls-loopback-run` (part of `make check`): `scripts/tests/sloptls-loopback-test.py`
+    runs `openssl s_server` on 127.0.0.1 and relays its TCP connection to the standard
+    streams of `sloptls-loopback` (the client opens no socket). Thirteen scenarios:
+    ChaCha20/X25519/ECDSA P-256, AES-GCM/X25519/RSA-2048 (RSA-PSS), ChaCha20/P-256 after
+    HelloRetryRequest/ECDSA P-384, AES-GCM/P-256 after HelloRetryRequest/Ed25519, each
+    with an echo, 1 MiB from the client in one write, 200 one-byte writes, 2,000 lines
+    (210 KB) from the server checked by count and FNV-1a hash, and KeyUpdate `K` and
+    `k`; one scenario with `-msg` that sees exactly one client KeyUpdate per request on
+    the wire, sent with the client's next data;
+    the close by the client (close_notify both ways) and by the server (`Q` drops TCP
+    without close_notify: the client reports `Truncated` with a `delivered=` count at
+    least the 2,000 lines' bytes); an optional
+    CertificateRequest (empty Certificate, handshake completes) and a required one
+    (the server's certificate_required); a server without ALPN (`-tls1_3` without
+    `-alpn`: refused with no_application_protocol, which s_server reports as alert 120,
+    D-117 T-3 as answered on 2026-12-11; from 2026-12-07 to 2026-12-11 this scenario
+    expected the connection to be accepted); an anchor file with a block that is not a
+    certificate (a WARNING line, then connected); wrong host name, untrusted CA, expired certificate (s_server reports the client's
+    alert 42, 48, 45 too); a TLS 1.2-only server (it refuses the TLS 1.3-only
+    ClientHello with protocol_version). It needs the `openssl` command (check-env) and
+    fails if it is missing; the client is a harmless test program (only local
+    processes and the loopback interface).
+  - Part 4 mutants (D-117, 2026-12-07, single changes in a scratch copy, each run
+    against `sloptls-test`, `sloptls-trace` and `sloptls-fuzz 0x5115 4000`): fifteen,
+    all detected. First failing named check: Finished not compared ("Finished
+    corrupted"; 6 checks, and the fuzz oracle "connected with changed handshake
+    messages"); CertificateVerify skipped ("CertificateVerify signature wrong"; 12);
+    EncryptedExtensions missing from the transcript (every handshake; 13, trace 32,
+    fuzz); nonce without the sequence number ("RFC 8448 3: server application data
+    record (sequence 1)"; 3, trace 8); sequence number not incremented on send (27,
+    trace 5, fuzz) or on receive (28, trace 10, fuzz); downgrade sentinel ignored ("TLS
+    1.2 downgrade sentinel"; 4); a plaintext handshake record accepted after ServerHello
+    ("plaintext handshake after ServerHello"; 5); the server name not checked in part
+    3's `check_server_role` ("wrong host name" and part 3's chain cases; 30, fuzz); no
+    message_hash after a HelloRetryRequest ("RFC 8448 5: server flight accepted"; 2,
+    trace 15); KeyUpdate not answered ("client answers with
+    KeyUpdate(update_not_requested)"; 5); ALPN protocol not checked ("ALPN protocol not
+    offered"; 2); a second HelloRetryRequest accepted (3); the record length limit
+    unchecked ("plaintext record of 2^14 + 1 bytes"; 6); extensions not offered accepted
+    ("pre_shared_key not offered"; 14). The run found two harness bugs, fixed: a test
+    loop that spun once the client had failed, and a fuzz mutation that indexed an
+    emptied message.
+  - Part 4 fix round 1 (2026-12-07, after merging `a8d6816`): 32 mutants in a scratch
+    copy, each run against `sloptls-test`, `sloptls-trace` and `sloptls-fuzz 0x5115
+    12000 tls`; all 32 fail `sloptls-trace`. They are the fifteen above (moved to the
+    split `client/` files); eleven that restore a behaviour the round fixed (sent
+    output prefix kept: "write 16 KiB, consume all but 100 bytes, 6,000 times: output
+    buffer <= 399480 bytes (now 134258688)"; KeyUpdate answered on every receive: "60
+    KeyUpdate(update_requested) while silent: nothing queued"; `receive_eof` without
+    processing, and processing that waits for reads after EOF: "order independence
+    (CloseNotify)" (31 checks each); abort wiping unread data: "order independence
+    (Nothing)" (17); `close()` during the handshake sending close_notify only: "close()
+    waiting for ServerHello" (38); `alert_sent` claiming unsent alerts (2); empty records
+    ending a run, no ticket cap, no empty-record cap: "the 33rd KeyUpdate after empty
+    records", "ticket 17", "empty record 65" (5 each); legacy_version checked with
+    supported_versions (2)); the review's three survivors (change_cipher_spec after the
+    server's Finished dropped: "change_cipher_spec after the handshake" (5); application
+    data inside a fragmented post-handshake message: 10; additional data with a fixed
+    0x0303: "protected record with legacy_record_version 0x0301" (6)); the
+    CertificateVerify context constant (57; before the scripted server had its own
+    constants this one passed every scripted-server test); and the two the review
+    checked against the fuzz (read sequence number not reset at the application keys:
+    138; KeyUpdate rekeying the wrong direction: 35). The fuzz alone detects 15 of 32,
+    among them both of those two, m11, m13, the context constant and (after its oracle
+    required a changed handshake to stop before the client's Finished) Finished not
+    compared; the other 17 need an input the random mutations cannot build (a
+    CertificateVerify re-signed with the Finished recomputed over it, a TLS 1.2
+    ServerHello with the sentinel, a call pattern) and are left to the named checks.
+    Fuzz runs, all PASS: the default `sloptls-fuzz SEED 12000` at seeds 0x5115, 1, 2, 4
+    (TLS part: 3,000 handshakes, about 250 per setup; at 0x5115: 11 identical and
+    reference, 1,028 message mutations refused, harmless record mutations 121 version /
+    103 CCS / 195 after close_notify / 94 repeated close_notify, 531 harmful refused
+    with the exact prefix, 950 re-fragmented; post-handshake 58/81/64/88/73/82/71/233 by
+    class), and `sloptls-fuzz SEED 400000 tls` (100,000 handshakes and 25,000
+    post-handshake inputs, 8,186 to 8,542 per setup) at seeds 0x5115, 0x77, 0xdead,
+    0x63 (at 0x5115: 261 identical, 32,928 refused, harmless 3,513 / 3,419 / 6,510 /
+    3,220, 17,795 harmful, 33,565 re-fragmented; post-handshake
+    2,476/2,567/2,535/2,451/2,520/2,484/2,424/7,543). Note: the driver seeds with
+    `seed | 1`, so seeds 2 and 3 run the same stream (the round therefore used 4).
+  - T-3 round (2026-12-07, owners' answer): a missing ALPN reply is accepted ("no ALPN
+    reply" with and without a server_name acknowledgement and after a
+    HelloRetryRequest with CertificateRequest: `Alpn::NotConfirmed`, data both ways);
+    wrong, repeated and malformed replies are refused (ten named cases); the fuzz has
+    16 setups (four with a server without ALPN, whose reference result must report
+    `Alpn::NotConfirmed`, the others `Confirmed`). Mutant "any ALPN reply accepted"
+    (the reply recorded without any check): `sloptls-trace` fails 34 checks, among
+    them all ten refusal cases ("ALPN protocol not offered" first) and "handshake ...:
+    negotiated, http/1.1 confirmed"; the fuzz fails its reference handshake.
+  - T-3 answered again (2026-12-11, question 138.a: refused). The tests were changed
+    first (commit `5f77d3f`) and fail on the code that accepted: the three "no ALPN
+    reply" success cases became refusal cases, with a fourth under AES-128-GCM, each
+    checking status, alert, `alert_sent`, the alert on the wire (2, 120), the message
+    "the server did not agree to http/1.1 (ALPN)", that nothing was negotiated and that
+    `write` is refused (`sloptls-trace`: FAIL 28 of 858 checks before the fix, PASS 858
+    after); the loopback scenario with a server without ALPN expects
+    no_application_protocol again (FAIL "timed out waiting for client event ERROR",
+    12 of 13, before; 13 of 13 after). The fuzz is back to 12 setups, every server
+    confirming ALPN and every reference result required to report
+    `Alpn::Confirmed(b"http/1.1")` (a refusing setup has no successful reference to
+    mutate); the refusal itself is covered by the named cases. The ten wrong, repeated
+    and malformed reply cases are unchanged.
+  - Maintainer's P2s (2026-12-07), tests committed before the fixes and failing on the
+    code of `7889d11` (with only the test-build observation added; 14 failed checks):
+    `receive_limits` in `tls-limit-cases.rs` (AES-128-GCM: received sequence 2^24 − 1
+    accepted, 2^24 refused with internal_error and nothing delivered; a KeyUpdate at
+    2^24 − 1 starts the new key at 0, which then has the same limit; ChaCha20-Poly1305's
+    bound stays the sequence space, `records`); `record_storage` in `tls-io-cases.rs`
+    (both AEADs, contents of 1, 100 and 16,384 bytes, starting capacities 0–7 and the
+    content length to 29 more: the buffer has room for the whole record when the
+    plaintext is copied, which `Protection::grew_with_plaintext` observes in the test
+    build independently of the allocator; after a forced failure,
+    `Protection::fail_next_seal`, the output is as before and the record's span is
+    zero). What this cannot show is in docs/sloptls/README.md §10.9. The loopback has a 13th
+    scenario: an anchor file whose first block is not a certificate gives a WARNING
+    naming line 1 and the connection still succeeds.
+- No QEMU suite for sloptls: it makes no system calls besides memory, so the host run
+  executes the same static binary a VM would (D-115, and for part 4's library D-117;
+  the loopback suite uses only local processes). The TLS client gets system tests
+  with part 6 (the `spam repo` commands, D-120; Stage 8 criteria 7 and 11); part 5
+  (D-119) is the download library and runs on the host like PR #111's.
 - `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs
   to the UBSan build's `-n` syntax-only stdin path. Byte and token sequences,
   valid and deliberately incomplete grammar, and truncated and mutated
@@ -863,6 +1226,11 @@ never end up in a runtime image, and the ELF audit enforces that.
     made and served by the host before the boot, outside the deadline): the Mac under
     TCG in the dev container, 11 s (2026-12-07) → 4 x 11 = 44 → 60, the minimum. No
     x86_64 TCG run yet; a slower one raises it by the rule.
+  - 60 s `run-test-spam-https` (Stage 8 #13 part 6, D-120, one boot; the certificates
+    and the repository are made and served by the host before the boot, outside the
+    deadline; release 2 is published during the boot when the guest asks): the Mac
+    under TCG in the dev container, 11 s and 12 s (2026-12-07) → 4 x 12 = 48 → 60, the
+    minimum. No x86_64 TCG run yet; a slower one raises it by the rule.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
@@ -1099,6 +1467,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   downloader (which must end the attempt with an error, not abort), and refuses
   two jobs writing one file through one path opened twice, a hard link, a `dup`,
   and a first and third job, leaving every file's old content untouched.
+  Stage 8 #13 part 5 (D-119) changed two of its checks by the owners' decision that
+  an `https://` redirect target is now followed: "redirect to https" now expects
+  `no-trust-anchors` (the suite passes no CA file, so the target is still refused
+  and only that mirror fails), and "all mirrors failing" expects
+  `2:no-trust-anchors` for the same mirror.
 
 - Stage 8 #9 part 1 (repository metadata library, D-091) adds to `spam-unit` named
   cases for every role document, envelopes and thresholds, each criterion 9 result,
@@ -1455,6 +1828,190 @@ never end up in a runtime image, and the ELF audit enforces that.
   single-change mutants aimed at the security properties are each caught by a named
   test (STATUS.md).
 
+- Stage 8 #13 part 5 (D-119, HTTPS in the download library). `make spam-https-run`
+  (part of `make check`; loopback only, no root):
+  - `spam-https-test unit` and `spam-https-test-ubsan unit` (42 checks each):
+    `spam::transport::TlsStream` over a fake socket against the scripted TLS 1.3
+    server of `tests/spam/https-server.rs` (built only from the sloptls test server's
+    independent `tls-proto.rs` and the Ed25519 chain of `tls-certs.rs`; the client is
+    the production `Client` with kernel randomness). The reference exchange, ALPN
+    confirmed, a server without ALPN refused in the handshake with
+    no_application_protocol and no request sent (D-117 T-3 as answered on 2026-12-11;
+    until then this case expected the server to be used), 1-byte reads of many small records with empty records and
+    tickets (decrypted data waits in the client; the transport's own buffer is not
+    used, since each 8 KiB `recv` is taken whole); 20 socket behaviours (recv and send limits of 1 to 4,096
+    bytes, four would-block masks) each giving exactly the reference; would-block at
+    each single call in turn (all identical to the reference); EPIPE at each of 12
+    send calls (`Io(32)`, no stall); the end of the stream after every byte count of
+    the server's output, with close_notify and without it: inside the handshake
+    `Truncated` and nothing delivered, otherwise exactly the response bytes of the
+    records complete before the cut, then `Truncated` (or the clean end); no request
+    before the handshake for a server that stops before ServerHello, after it, or
+    before Finished, and `user_canceled` then close_notify when such a stream is
+    dropped; a wrong host name and an unknown CA refused with nothing sent after;
+    close_notify when a connected stream is dropped; back-pressure (fix round 1):
+    one 64 KiB `recv` of several full records while nothing is read makes the
+    client refuse bytes, a second `fill` must not receive (the server's count of sent
+    bytes is unchanged although more is queued), and the 150,000-byte response
+    arrives whole and in order, then close_notify. `download::run`'s 16 KiB `recv`
+    never makes the client refuse bytes (D-119 says why).
+  - `spam-https-test fuzz` (400 cases, seed 0x5119) and its UBSan twin (100 cases,
+    seed 0x5120): the real `spam::http::Transfer` over a TCP connection on
+    127.0.0.1 to the scripted server in the same process. Each case draws the body
+    (0 to 66,000 bytes), the framing (`Content-Length`, chunked with random chunk
+    sizes and trailers, close-delimited), the record sizes (1 byte to 2^14), empty
+    records, tickets, ALPN, suite, how the flight is split, the TCP write sizes, the
+    `recv` buffer of each step (2 to 65,536 bytes), the order of server and client
+    steps, false readiness reports, and time jumps to the next deadline when nothing
+    can happen (after waiting 3 × 20 ms for bytes in flight). Half the cases are
+    valid with every ending the owners accept (close_notify with and without the TCP
+    close, a TCP close without close_notify after a complete response, a server that
+    keeps the connection open): each must give exactly the body and success. The
+    other half are hostile, each with its exact expected error and sink: a
+    close-delimited body cut without close_notify (`tls-truncated`, body kept) or left
+    open (`idle-timeout`), a response cut and closed without (`tls-truncated`) or with
+    close_notify (`protocol:Truncated`/`NoResponse`), a damaged record after the
+    response or inside it (`BadRecordMac`, nothing kept), a fatal alert after it,
+    70 empty records, 17 tickets, a server that stops before ServerHello, after it or
+    before Finished (`tls-handshake-timeout`, no request seen), no response
+    (`idle-timeout`), the wrong host name (`HostNameMismatch`), a server without ALPN
+    (`tls:Fatal(NoApplicationProtocol)`, no request seen; since 2026-12-11 the valid
+    cases always confirm ALPN, before 30% of all cases had no ALPN and were expected to
+    succeed). Every case: no
+    application data before the client's Finished, no non-TLS byte from the client,
+    the request seen exactly when the handshake completed, no hang (a step budget).
+    Seeds 1 to 6 and 0xdead with 600 cases each passed locally. The cases depend
+    on the seed and also on socket timing (the driver's random choices follow
+    readiness), so two runs with one seed need not draw the same mix. Before them,
+    three fixed cases (fix round 1): the server sends its whole response, in one
+    write, with its handshake flight before the request arrives, and keeps the
+    connection open (`Content-Length` with close_notify, chunked without it,
+    close-delimited with it): each must succeed, which needs the read right after
+    the request is sent. Then two deterministic seam cases: readiness at the connect
+    limit (fix round 2) and, since fix round 3, a server that answers the client's
+    Finished with a fatal alert (internal_error) and a reset (SO_LINGER 0) before the
+    transfer's next step writes the request; once the reset has arrived that write
+    fails, and the result must be `tls:PeerAlert(80)` (answer 145.b).
+  - `scripts/tests/spam-https-test.py` drives `spam-http-test --ca FILE` (266
+    checks). Certificates are made with the `openssl` command (a P-256 CA in the
+    anchor file, an unrelated CA, leaves for mirror.test, second.test, wrong.test and
+    the IP 127.0.0.1, an expired leaf, a chain whose intermediate is signed with
+    SHA-1, a 1,024-bit RSA leaf). Against `openssl s_server -HTTP` (TLS 1.3): a plain
+    download, a 20 MiB + 12,345-byte body with size and SHA-256 checked, a server
+    without ALPN (refused: `tls:Fatal(NoApplicationProtocol):handshake`, "did not
+    agree to http/1.1 (ALPN)", next mirror used; used until 2026-12-11), a TLS 1.2-only server (`tls:PeerAlert(70)`, "does not
+    support TLS 1.3", next mirror used), and each certificate failure (wrong name,
+    unknown CA, expired, SHA-1, small RSA key, a bad signature: the stated error and
+    message for the first mirror, and since the owners' answer of 2026-12-07 the file
+    from the second mirror). Against the plain suite's
+    fixture behind Python's `ssl` (TLS 1.3 only; paths under `/nonotify/` end without
+    close_notify): the exact request bytes, a host name in capitals, a trailing dot
+    refused; every end of a response (`Content-Length` and chunked with and without
+    close_notify: success; one byte short with a TCP close: `tls-truncated`, with
+    close_notify: `protocol:Truncated`; a chunked body cut; close-delimited with
+    close_notify: success, without: `tls-truncated` with the body kept and resumed by
+    the next mirror through a 416); a server that keeps the connection open after a
+    complete response (done after the idle limit of 1 s, not 5 s; with an idle limit
+    of 10 s, after the 2 s cap: 2.06 s measured); resume after a cut
+    with and without close_notify (`Range` checked); 10 downloads 5 at a time (the
+    server's peak is 5; at most 5 sockets); redirects http → https (followed and
+    verified; refused without a CA file), https → https to another name (its
+    certificate is checked; the old name's certificate is refused), https → http
+    (`https-downgrade`, next mirror used, nothing fetched over http), and on the
+    second hop of https → https → http and http → https → http (refused; the final
+    http server sees no connection); 5 redirects whose first goes from http to https
+    succeed and a 6th is `too-many-redirects`; a loop after http → https is
+    `redirect-loop`; `https://` without a CA file, as the mirror and as a redirect
+    target, refused with no connection to the target, and a mixed mirror list
+    refused before any connection; an IP
+    literal with an iPAddress certificate (accepted) and with a DNS one (refused);
+    stalls after the handshake and in the body (idle limit) and a server that keeps
+    the socket readable (total limit). Against a raw TLS server on `ssl.MemoryBIO`
+    that controls every TCP write: response, close_notify and the TCP end in one
+    write (`Content-Length` and close-delimited: success), the same with the
+    connection left open and unread (success at once, 0.03 s measured, idle limit
+    10 s: the close_notify already received ends it), a damaged record after a
+    complete response (`BadRecordMac`, nothing kept), silence after the ClientHello
+    and a handshake kept alive by change_cipher_spec records every 100 ms (both end
+    at the connect limit). Every stall also checks that the client's CPU time stays
+    under a third of the time it waited (measured: 0.01 s over 1 to 2 s).
+  - Mutants (single changes in a scratch copy, 2026-12-07; each run against
+    `spam-unit`, `spam-https-test unit`, 200 fuzz cases and the loopback suite; all
+    13 caught): the request written raw while the handshake runs (transport "no request
+    before the handshake", 3 checks, the server sees non-TLS bytes); the TLS name kept
+    from the previous URL after a redirect (loopback "redirect https -> https to another
+    name" and "the new name must match"); a plaintext fallback after a failed handshake
+    (transport "host name: handshake refused", fuzz WrongHost, loopback "TLS 1.2-only
+    server"); unauthenticated bytes handed on after a TLS failure (fuzz TooManyEmpty
+    gives `protocol:BadLineEnding`); `receive_eof` not called (transport end-of-stream
+    cases, fuzz CutThenClose, loopback "end: …" truncation cases); a close-delimited
+    body accepted without close_notify (`judge_tls_end` table, fuzz, loopback end and
+    resume cases); an https → http redirect followed (loopback "redirect https ->
+    http", 2 checks); trust anchors optional (loopback "https without trust anchors"
+    and "redirect http -> https without trust anchors"); POLLOUT always wanted, a busy
+    loop (loopback "no busy loop": CPU 5.0 s over 5.0 s, and the stall limits; fuzz
+    total-timeout); a refused certificate trying the next mirror (loopback certificate
+    cases "job stopped", "nothing written"); the handshake not bounded by the connect
+    limit (loopback change_cipher_spec case: 8.1 s); the closing wait unbounded
+    (loopback "server keeps the connection open": 5.02 s); an authentication failure
+    after a complete response accepted (fuzz GarbageAfter, loopback damaged record).
+  - Fix round 2 (the maintainer's P2 findings and the owners' answers of
+    2026-12-07), each test committed before its fix (`82d69a5`) and failing on
+    `75fc1d5`: the seam harness reports readiness at the connect limit during the
+    handshake and expects `tls-handshake-timeout` (before: `Ok`; deterministic); the
+    loopback CCS flood keeps the handshake's socket readable and must end within 0.5 s
+    of a 1.5 s connect limit (before: 2.26 s, now 1.51 s; not deterministic alone,
+    since the timer path also runs whenever the socket is momentarily empty); a fake
+    socket whose send fails after the ClientHello must give the certificate failure,
+    not `Io(32)` (unit, wrong name and unknown CA); a raw server that sends its
+    certificate and resets at once, for expired, wrong name, unknown issuer and bad
+    signature, must give `tls-certificate:KIND` (before: `io:104`), then the second
+    mirror, with one connection to the refused server; the owners' answer: a refused
+    certificate on the first mirror, on a redirect target, and on every mirror (each
+    mirror's own failure listed), with one connection to the refused server; PR
+    #111's 64-bit edge cases (`Content-Range` at 2^64−1, `Content-Length:
+    18446744073709551615`, maximal chunk sizes) and two jobs writing one file, over
+    TLS. `spam-unit`: a refused certificate is no longer final.
+  - Fix round 3 (2026-12-11: the owners' answers 138.a and 145.b and the maintainer's
+    P2 of 2026-12-07 on `d2617c3`), tests committed before each change:
+    - ALPN (commit `7ae139d`, after the merge of `stage8-13d-tls13` brought the
+      refusal): the expectations changed in the transport unit case, the fuzz (new
+      hostile kind `NoAlpn`) and the s_server case. With the old expectations on the
+      merged code: unit FAIL "transport: a server without ALPN is used None" (1 of 41),
+      fuzz FAIL on its first fixed case (`tls:Fatal(NoApplicationProtocol)`), loopback
+      FAIL "s_server without ALPN: used for HTTP/1.1" (1 of 246); with the new ones:
+      42, PASS, 247.
+    - Refused authorities (commit `0505541`, failing on `7ae139d`): four loopback
+      cases with a server whose certificate has expired, each with two good mirrors:
+      two mirrors on that server at different paths; two mirrors that redirect to it;
+      a mirror on it, then a mirror that redirects back to the same URL; a mirror that
+      redirects to it, then a mirror on it. Each must contact it once (before: twice,
+      FAIL 4 of 266), fail the first two mirrors with `tls-certificate:Expired` and
+      use the third. A fifth case pins answer 144.a: two files of one run each
+      contact it once (passed before and after).
+    - Alert before a reset while sending (commit `a2a4d55`): the seam case above.
+      Before: `Err("io")` in 3 of 3 runs; after: PASS. Also run with seeds 0x77,
+      0xdead and 0x1234 (400 cases each): PASS.
+  - Mutants of fix round 1 (the independent review's survivors, rebuilt from its
+    descriptions in a scratch copy; all 8 now caught): the downgrade refused only on
+    the first hop (loopback "redirect https -> https -> http" and "http -> https ->
+    http": refused on the second hop, the http server saw no connection); the visited
+    list cleared when the scheme changes (loopback "6 redirects, the first from http to
+    https: too-many-redirects"); the anchors check only after the connect (loopback
+    "redirect http -> https without trust anchors: the target saw no connection");
+    the closing cap replaced by the idle limit (loopback "the closing wait is capped
+    at 2 s with idle 10 s": 5.02 s); no read of what the client holds when the
+    response completes (loopback "data and close_notify in one write, connection left
+    open": 2.02 s); pending bytes never given back (unit "back-pressure: every byte in
+    order", fuzz fixed case "early response, close-delimited"); `fill` receiving
+    while refused bytes wait (unit "back-pressure: no recv while refused bytes
+    wait"); no read right after the request (fuzz fixed case "early response,
+    Content-Length").
+  - No QEMU suite in this part, like the HTTP library of D-092 (its QEMU end-to-end
+    test belongs to the integration): the library has no command a booted image could
+    run, and the host suites run the same static binaries a VM would. The HTTPS system
+    test (ROADMAP criterion 11, a server on the test host with a test CA) comes with
+    the `spam repo` commands in part 6 (D-120).
 - Stage 8 #10 part 2, review of PR #129 and the owners' answers of 2026-12-07
   (D-118). The download library suite (`make spam-http-run`) changed in five checks
   of PR #111 that encoded the old resume rules, each now pinning D-118's rule: a cut
@@ -1524,6 +2081,169 @@ never end up in a runtime image, and the ELF audit enforces that.
   `repo add` and for the next root), and three servers each delivering a stale
   timestamp in 4.5 s (the `dripall` fixture kind); each must end within 12.5 s.
 
+- Stage 8 #13 part 6 (D-120): `https://` repositories in the commands. What
+  terminates TLS on the server side is Python's `ssl` module (OpenSSL) on the test
+  host, in front of `tests/spam/httpfixture.py`'s `RepoServer` (`tls=` an
+  `ssl.SSLContext`, replaceable while it runs; `accepted`, `handshakes`, `refused` and
+  `plaintext` count connections); the client side is always sloptls inside the real
+  `spam`. Test certificates are made with the `openssl` command at test time.
+  - `spam-unit` (`tests/spam/https-repo-cases.rs`): `https://` URL and mirror rules
+    (mixed schemes refused; hosts TLS cannot check a certificate for, such as
+    `1.2.3.4.5`, `127.000.000.001`, `0x7f.0.0.1`, `example.123`, refused as URL, as
+    mirror and in a stored list, naming the host, while `http://` keeps them), the list's `ca` field (exact shape, only on `https://`
+    entries, unique files; format 2 only since D-118's answer 175.b: a list with `ca`
+    values in format 3 is refused as unsupported and an `https://` URL in #124's old
+    format 2 shape is refused), every `net-tls-*`
+    code reads back with its own words, how each library TLS error is classified
+    (an expired CA of the CA file apart from an expired server certificate; a refused
+    certificate is a mirror failure), full archive URLs refused in every repository,
+    `HttpRepository`/`RepoTransport::open` require CA certificates exactly for
+    `https://`, and the CA file's error text with its line. `precedence` (owners'
+    answer 187.a): `classify` and `combine` over a refused certificate and each other
+    network failure in both orders give the refusal; a 404 or 410, a wrong file, a
+    file over its bound and a local failure as the last attempt keep their class; of
+    two refusals the later one; `combine` joins the messages with "; ".
+  - `spam-fuzz`'s repository-list family generates entries with `ca` values (valid,
+    missing, on `http://` or local entries, shared, hostile names and digests) and
+    hand-written files with hostile `ca` values; every accepted list must keep the CA
+    invariants.
+  - `make spam-https-run`'s `deadline_cases` (`scripts/tests/spam-https-test.py`,
+    after the merge of PR #129's per-job limit): a TLS server that never answers the
+    handshake and one that floods it with ChangeCipherSpec records each end with
+    `job-timeout` at a 1 s job limit (under 2.5 s; the connect limit is 6 s), and a
+    complete response whose server neither sends close_notify nor closes is
+    delivered whole at a 1.5 s job limit (with and without its SHA-256), not failed. The
+    fixture's `RawTls.close()` shuts its listener down and joins its accept thread
+    first: a closed server's thread otherwise took connections meant for a server
+    opened later (seen as a "silent" server answering with another's response).
+    `spam-https-run`: 258 checks (2026-12-11); 278 after the merge of PR #127's
+    `a1713a9`, which brought its own new checks.
+  - `make spam-https-repo-run` (`scripts/tests/spam-https-repo-test.py`, part of `make
+    check`): the real `spam` against TLS servers on 127.0.0.1; its sections are listed in
+    the file's docstring. Each rule of the owners' answers has a named check: no
+    connection at all without `--ca` (`accepted == 0`), each certificate failure class
+    (another CA, expired, not yet valid, wrong name) on the first server moving to the
+    mirror with one connection per file to the refused server and one warning naming
+    it per command (`repo add`, `update` and `install`, counted in text and `--json`),
+    all servers refused listing each one's error, mixed schemes at `repo add` and `repo
+    set-mirrors`, https → http refused on one hop and on a multi-hop chain (the plain
+    server never contacted), a stale first server moving the update on, the first
+    server's root 404 final, no archive download after a failed one, a stale cached
+    archive fetched again, remove and add resuming the trusted state with the new CA
+    copy, the stored copy surviving the deleted original, damaged copies (changed,
+    another CA, missing, mode, symbolic link: damaged, no connection, remove + add
+    repairs, the state is kept), a CA file with a skipped certificate (warning at add,
+    silent later) and with no usable one (refused), two `https://` repositories with
+    different CAs in one install, and the same two with every archive answering 500
+    (one archive request in all: no second repository's run after a failed archive),
+    hosts TLS cannot check refused at `repo add` and `repo set-mirrors`. Error and
+    SIGKILL at every checkpoint of `repo add` (7, with `repo-ca-written`), `repo remove`
+    (6, with `repo-ca-removed`) and the re-add of a removed `https://` repository (8:
+    `locked repo-state-written repo-ca-written repo-list-written before-commit
+    committed commit-synced repo-state-removed`): the list loads and names only files
+    that exist, at most one CA copy no list names, and one more successful command
+    (the add again, or an update where it was committed) leaves exactly the named files
+    besides `.tmp-` files of interrupted writes; `spam check` then leaves exactly the
+    named files (also after a remove). Section `root_limits` runs PR #129's three
+    cases of one limit per metadata file over every server and pass over `https://`
+    (limits 3 s connect, which also bounds the handshake, 1 s idle, 8 s total: 16 s
+    per file over 3 servers, each attempt 6.5 s, so 19.5 s without the limit): the
+    pinned root at `repo add`, the next root and the timestamp over passes each end
+    with "overall limit" between 15 and 19 s (after the merge of PR #129's `3633e08`
+    170.b ends a fetch at a main URL that fails slowly, so for the two root files the
+    main URL answers at once with a root over its bound and the two mirrors fail
+    slowly, at 3 s connect, 1 s idle and 10 s total: 18 s per file, "overall limit"
+    between 17 and 21 s, 19 s without the per-file limit). Since that merge
+    (170.b) a main URL whose certificate is refused ends `repo add` and `update` with
+    that reason and no mirror asked (`mirror_moves`; the moves to a mirror start from a
+    main URL that answers 404). Section `certificate_precedence` (owners' answer
+    187.a): the stored code is `transport:timestamp:net-tls-unknown-ca` with a
+    refused mirror before and after an unreachable one, `missing:timestamp` with a 404,
+    and an install whose main URL and mirror fail by a refusal and a stopped server in
+    either order names the certificate. Section `set_ca` (answer 178.b): after the
+    server's certificate moves to another CA, `repo set-ca NAME FILE` replaces the copy
+    with no connection, everything else in the row unchanged, the old copy gone and the
+    next update passing; skipped certificates warned once; refusals (no certificate,
+    a symbolic link, an unknown name, usage errors, `http://` and local repositories
+    unchanged); a missing or symlinked copy repaired; and error and SIGKILL at its 7
+    checkpoints in the fault matrix. `install --json` carries `tls_warnings` (empty
+    without a refusal, one `secure: SERVER: … (another server was used)` item after
+    one, no `warning:` line on standard error; answer 184.b), and `repo remove
+    --forget` of an `https://` repository deletes its CA copy and says so. After the
+    merge of PR #127's `a1713a9`: the suite's TLS servers, and the server of
+    `run-test-spam-https` (not run locally), confirm ALPN `http/1.1` (138.a), and
+    `refusals` has a server that does not; a CA file whose oversized
+    block (1,400 base64 lines) has an incomplete final quartet is refused at its END
+    line by `repo add --ca` and `repo set-ca`, and one with valid base64 is skipped
+    with a warning; `mirror_moves` has two mirrors on one refused server (one
+    connection per file, one warning; the pinned root lookup, which asks each
+    server in its own run, asks it once more, D-120 S). `spam-unit` adds the class
+    and precedence of an alert after a reset while sending and of a missing ALPN
+    confirmation (`net-tls-other`, outranked by a refusal). Acceptance criterion 9 runs from a local directory, over
+    `http://` and over `https://` with every command's exit status, error code and
+    stored result fields recorded; the three records must be equal (40 commands). No
+    TLS port ever receives plain HTTP. `SPAM_HTTPS_REPO_SECTIONS=a,b` runs only those
+    sections (mutation runs). On the Mac it runs in the test VM (it runs installed
+    programs): 520 commands as uid 1000 (2026-12-07); 610 commands as uid 1000 after fix
+    round 1 of PR #130 (2026-12-07); after the owners' answers of 2026-12-11 and the merge of
+    PR #129's `3633e08` every section passed in the container, one section per run,
+    with installed programs' runs stubbed (Rosetta cannot run them; not yet in the
+    test VM).
+  - `make run-test-spam-https` (part of `run-tests`; criterion 11): see
+    `tests/spam/spam-https-selftest.rs`. The test host makes a private CA, a server
+    certificate for `DNS:repo.test` and `IP:10.0.2.2`, one from another CA, one for
+    another name and an expired one (all but the expired one valid from a day before
+    now, so the guest's RTC clock is after their start), publishes a repository with
+    the real publisher commands and serves it over TLS 1.3 on four ports of 127.0.0.1.
+    The guest gets the CA certificate over a plain control port (nothing generated is
+    in the image, so `repro-check` compares an image without it), names 10.0.2.2
+    `repo.test` in its own `/etc/hosts`, and as uid 1000 adds the repository by that
+    DNS name with `--ca`, updates, installs a program with a dependency, runs it,
+    upgrades through a second release published on request, and checks the refusals
+    (another CA, wrong name, expired, tampered archive) by their messages with its
+    state unchanged; offline commands; then root adds it in the system scope by the IP
+    literal. 41 checks, 12 s under TCG on the Mac. A wrong guest clock is not booted
+    (the host suite covers a server certificate not yet valid, which is what a clock
+    behind the certificates gives: `net-tls-not-yet-valid`, "check the system clock").
+  - Cost of a large CA file (2026-12-07, container, Rosetta): a file of 1,024
+    certificates (1,153,151 bytes, RSA-2048) against one certificate: `repo add`
+    0.30 s vs 0.27 s, `repo update` 0.15 s vs 0.11 s, `repo list` 0.02 s vs 0.01 s;
+    peak RSS about 14 MiB either way.
+  - Mutants (D-120, in a scratch copy, each a single change, each killed by the named
+    check): 17 of 17 killed (2026-12-07; the host sections ran in the container with installed programs' runs stubbed, as for iteration; the full suite runs in the test VM). Fix round 1 of PR #130: M18 and M21 killed; M19 and M20 are the code before
+    their fixes, on which the new checks were committed failing (55 `spam-unit` checks;
+    the host check of four identical warnings). After the owners' answers of 2026-12-11 and the merge
+    of PR #129's `3633e08` (container, host sections stubbed as above): M22 and M24
+    are the code before their fixes, on which the new checks were committed failing;
+    M23 killed.
+
+    | # | Mutant | Killed by |
+    |---|---|---|
+    | M1 | `--ca` not required for `https://` at the command line | host `refusals` (`--ca` missing: usage error, no connection) |
+    | M2 | the first `https://` repository's CA used for every download run | host `two_cas` |
+    | M3 | an `https://` URL stored as `http://` | `spam-unit` (`https repo:` URL forms) |
+    | M4 | the CA copy's SHA-256 not compared with the list | host `damaged_ca` (changed copy) |
+    | M5 | `--ca` accepted and ignored for `http://` | host `refusals` (`--ca with http://`) |
+    | M6 | the CA file read without the `--key` path rules | host `refusals` (unsafe paths) |
+    | M7 | an unreadable CA copy treated as "no CA" | host `damaged_ca` (missing copy) |
+    | M8 | an `http://` mirror of an `https://` repository accepted | `spam-unit` (`https mirrors:`) |
+    | M9 | the CA copy left behind by `repo remove` | host `lifecycle` |
+    | M10 | a refused certificate final again (no next mirror) | host `mirror_moves` |
+    | M11 | no warning for a refused server when another served | host `mirror_moves` |
+    | M12 | skipped CA certificates not reported at `repo add` | host `skipped_certificates` |
+    | M13 | the CA copy written after the list commit | host `basics` |
+    | M14 | an unknown CA stored as another TLS failure | `spam-unit` (`tls class:`) |
+    | M15 | `repo remove` drops the trusted state when the CA copy is damaged | host `damaged_ca` (resumed after remove and add) |
+    | M16 | `spam check` keeps a CA copy no list names | host `damaged_ca` (stray copy) |
+    | M17 | a full archive URL followed in an `https://` repository | `spam-unit` (`archive source:`) |
+    | M18 | a second repository's download run started after a failed archive (`repo_install.rs`, the `results…any(is_err)` condition removed) | host `two_cas` (both servers saw an archive request) |
+    | M19 | an `https://` host checked by the URL rules only (no `ServerName::parse`) | `spam-unit` (`https host:`), host `refusals`, `lifecycle` |
+    | M20 | a refused server warned once per file | host `mirror_moves` (four identical warnings at `repo add`) |
+    | M21 | time already spent on a metadata file ignored (`left = limit`, after the merge of PR #129's `19cef90`) | host `root_limits` (pinned root: 18.2 s, no "overall limit") |
+| M22 | a refused certificate outranks nothing (`ranked` keeps the last class; the code before answer 187.a) | `spam-unit` (`precedence`, 17 checks), host `certificate_precedence` (`net-connect` stored) |
+| M23 | the job's deadline left out of a TLS transfer's wake-up time (`.min(self.job_deadline)` removed, after the merge of PR #129's `3633e08`) | `spam-https-run` `deadline_cases` (silent handshake: 6.02 s) |
+| M24 | a complete TLS response awaiting close_notify failed at the job's deadline (the merged code before the scheduler's `awaiting_close` rule) | `spam-https-run` `deadline_cases` (`job-timeout` at 1.51 s, twice) |
+| M25 | an oversized PEM block's padding and final quartet not checked (`sloptls::anchors` `Base64Check::valid` without `filled == 0`, after the merge of PR #127's `a1713a9`) | host `refusals` and `set_ca` (the file accepted) |
 - Stage 8 #10 part 2, the owners' batch 7 of 2026-12-11 (D-118 decisions 14–19).
   `make spam-http-run`: `spam-http-test.py`'s `deadline_cases` (from the second
   and third review rounds: an always-readable socket, a lookup, a lookup after a
