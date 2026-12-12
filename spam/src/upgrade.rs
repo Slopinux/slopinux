@@ -296,6 +296,14 @@ pub fn outdated(target: &Target) -> Result<Answer> {
         shown += 1;
     }
     let count = rows.iter().filter(|r| r.status == Status::Outdated).count();
+    if count > 0 && db.packages.len() + count > database::MAX_PACKAGES {
+        lines.push(format!(
+            "a full spam upgrade of these {} is refused: with the {} installed package version(s) it would plan more than {} package versions at once; spam upgrade NAME upgrades one name at a time",
+            count,
+            db.packages.len(),
+            database::MAX_PACKAGES
+        ));
+    }
     lines.push(match (count, shown) {
         (0, 0) => "no installed package has a newer version in its repository".to_string(),
         (0, _) => "no package can be upgraded now".to_string(),
@@ -336,6 +344,28 @@ pub struct Upgrade {
     pub steps: Vec<Step>,
     pub kept: Vec<Kept>,
     pub repositories: (Json, Vec<String>),
+}
+
+/// The refusal of an upgrade that would plan more package versions than a
+/// profile may hold (review of D-134, P2-1): the old versions stay in the plan
+/// until every new version is solved (choice (o)), so the installed versions
+/// and the new ones are counted together.
+fn too_many(installed: usize, upgraded: usize, named: bool) -> Error {
+    repos::error(
+        "invalid",
+        format!(
+            "nothing was changed: an upgrade of {} package(s) is refused, because while it is planned the {} installed package version(s) and the new versions are counted together, and that is more than {} (the limit of package versions in a profile){}",
+            upgraded,
+            installed,
+            database::MAX_PACKAGES,
+            if named { "" } else { "; spam upgrade NAME upgrades one name at a time" }
+        ),
+    )
+}
+
+/// Whether `e` is the resolver's or the graph's package limit.
+fn package_limit(e: &Error) -> bool {
+    matches!(e, Error::Invalid("package limit")) || matches!(e, Error::Dependency(m) if m == "package limit")
 }
 
 /// The error `upgrade NAME` gives for a name it does not upgrade.
@@ -408,6 +438,10 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
         }
     };
     let roots: Vec<&Row> = wanted.into_iter().filter(|r| r.status == Status::Outdated).collect();
+    let limit = |e: Error| if package_limit(&e) { too_many(s.db.packages.len(), roots.len(), name.is_some()) } else { e };
+    if s.db.packages.len() + roots.len() > database::MAX_PACKAGES {
+        return Err(too_many(s.db.packages.len(), roots.len(), name.is_some()));
+    }
     let mut installed = Vec::new();
     for record in &s.db.packages {
         installed.push(Candidate {
@@ -511,9 +545,9 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
     // claimed-name rule applies to every package it adds (D-114).
     let mut selected = keep;
     for &(root_index, _) in &roots_at {
-        selected = resolver::solve_claimed(&metadata, root_index, &selected, &claimed)?;
+        selected = resolver::solve_claimed(&metadata, root_index, &selected, &claimed).map_err(limit)?;
     }
-    let kept = removals(&s.db, &candidates, &mut selected, &roots_at)?;
+    let kept = removals(&s.db, &candidates, &mut selected, &roots_at).map_err(limit)?;
     let cache = if roots_at.is_empty() {
         None
     } else {
