@@ -657,7 +657,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         spam-unit-run spam-fuzz-run spam-unit-initramfs run-test-spam-unit \
         slopcc slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
         slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
-        slopcc-codegen-test slopcc-codegen-fuzz slopcc-run-test
+        slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
+        slopcc-run-test
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -2749,6 +2750,10 @@ slopcc-sema-fuzz: $(BUILD)/.audit-slopcc-sema-fuzz
 # program built by slopcc (assembled and linked by the GNU tools against sloplibc) and
 # by GCC, both ELF-audited and run, their output and status compared with the expected
 # ones; slopcc-ubsan must give the same assembly.
+# slopcc -S over every real C source: compiled and assembled, or refused by reason.
+slopcc-codegen-sources: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
+	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/codegen_sources.py
+
 slopcc-codegen-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/test_codegen.py
 
