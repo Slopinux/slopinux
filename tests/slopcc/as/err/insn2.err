@@ -1,2 +1,12 @@
-FILE:2: error: invalid or unsupported operands for jmpq
 FILE:3: error: invalid or unsupported operands for jmpq
+FILE:4: error: invalid or unsupported operands for jmpq
+FILE:5: error: invalid or unsupported operands for shlw
+FILE:6: error: invalid or unsupported operands for sarl
+FILE:7: error: invalid or unsupported operands for shrq
+FILE:8: error: invalid or unsupported operands for rolq
+FILE:9: error: invalid or unsupported operands for shldl
+FILE:10: error: invalid or unsupported operands for shrdq
+FILE:11: error: invalid or unsupported operands for btl
+FILE:12: error: invalid or unsupported operands for btsq
+FILE:13: error: invalid or unsupported operands for psrlw
+FILE:14: error: invalid or unsupported operands for pslldq

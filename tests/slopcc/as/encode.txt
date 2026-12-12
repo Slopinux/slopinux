@@ -304,3 +304,13 @@ fmuls (%rax)                 | d8 08
 fucomip %st(1), %st          | df e9
 fcomi %st(2), %st            | db f2
 fcmovne %st(1), %st          | db c9
+
+# 8-bit immediates: unsigned (0-255) for the shifts of more than a byte, shld, shrd, bt*
+# and the SSE shifts (negative counts are refused, err/insn2.s); -128-255 for the byte
+# shifts and the SSE shuffles (as GNU as)
+shll $255, %ecx              | c1 e1 ff
+btq $255, (%rax)             | 48 0f ba 20 ff
+psrlw $255, %xmm1            | 66 0f 71 d1 ff
+shlb $-1, %cl                | c0 e1 ff
+shufps $-1, %xmm1, %xmm2     | 0f c6 d1 ff
+pshufd $-128, %xmm1, %xmm2   | 66 0f 70 d1 80
