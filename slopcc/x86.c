@@ -175,56 +175,35 @@ static void store_reg(const struct frame *fr, unsigned v, const char *r32, const
 }
 
 /*
- * The operand text of memory operand m plus `add` bytes; a vreg base is loaded into
- * `base` (a 64-bit scratch register) first, if `load` (else it is there already).
+ * The operand text of memory operand m; a vreg base is loaded into `base` (a 64-bit
+ * scratch register) first.
  */
-static void mem_text_at(const struct frame *fr, const struct ir_mem *m, const char *base,
-                        int64_t add, int load, char *buf, size_t size)
+static void mem_text(const struct frame *fr, const struct ir_mem *m, const char *base,
+                     char *buf, size_t size)
 {
-    int64_t off = m->off + add;
-
     switch (m->base) {
     case MB_FRAME:
         (void)snprintf(buf, size, "%lld(%%rbp)",
-                       (long long)(fr->f->slots[m->v].frame_off + off));
+                       (long long)(fr->f->slots[m->v].frame_off + m->off));
         return;
     case MB_SYMBOL:
-        if (off == 0)
+        if (m->off == 0)
             (void)snprintf(buf, size, "%s(%%rip)", m->sym->name);
         else
-            (void)snprintf(buf, size, "%s%+lld(%%rip)", m->sym->name, (long long)off);
+            (void)snprintf(buf, size, "%s%+lld(%%rip)", m->sym->name, (long long)m->off);
         return;
     default: {
         char h[48];
 
-        if (load) {
-            home(fr, m->v, h, sizeof h);
-            ins_fmt(fr->g, "movq", "%s, %s", h, base);
-        }
-        if (off == 0)
+        home(fr, m->v, h, sizeof h);
+        ins_fmt(fr->g, "movq", "%s, %s", h, base);
+        if (m->off == 0)
             (void)snprintf(buf, size, "(%s)", base);
         else
-            (void)snprintf(buf, size, "%lld(%s)", (long long)off, base);
+            (void)snprintf(buf, size, "%lld(%s)", (long long)m->off, base);
         return;
     }
     }
-}
-
-static void mem_text(const struct frame *fr, const struct ir_mem *m, const char *base,
-                     char *buf, size_t size)
-{
-    mem_text_at(fr, m, base, 0, 1, buf, size);
-}
-
-/* Copies the 10 bytes of a long double from operand `from` (+8: from8) to `to`, `to8`
- * through %rax. */
-static void copy10(struct cg *g, const char *from, const char *from8, const char *to,
-                   const char *to8)
-{
-    ins_fmt(g, "movq", "%s, %%rax", from);
-    ins_fmt(g, "movq", "%%rax, %s", to);
-    ins_fmt(g, "movzwl", "%s, %%eax", from8);
-    ins_fmt(g, "movw", "%%ax, %s", to8);
 }
 
 /* Copies the whole 16-byte home of long double vreg a to dst's. */
@@ -396,17 +375,15 @@ static void float_neg(const struct frame *fr, const struct ir_ins *i)
 
 static void load(const struct frame *fr, const struct ir_ins *i)
 {
-    char m[160], m8[160], h[48], h8[48];
+    char m[160];
 
+    mem_text(fr, &i->mem, "%rcx", m, sizeof m);
     if (i->type == IT_F80) {
-        mem_text_at(fr, &i->mem, "%rcx", 0, 1, m, sizeof m);
-        mem_text_at(fr, &i->mem, "%rcx", 8, 0, m8, sizeof m8);
-        home(fr, i->dst, h, sizeof h);
-        home_at(fr, i->dst, 8, h8, sizeof h8);
-        copy10(fr->g, m, m8, h, h8);
+        /* fldt and fstpt move the 10 bytes unchanged (no conversion, no exception) */
+        ins(fr->g, "fldt", m);
+        fstp_home(fr, i->dst);
         return;
     }
-    mem_text(fr, &i->mem, "%rcx", m, sizeof m);
     switch (i->size) {
     case 1: ins_fmt(fr->g, i->sign ? "movsbl" : "movzbl", "%s, %%eax", m); break;
     case 2: ins_fmt(fr->g, i->sign ? "movswl" : "movzwl", "%s, %%eax", m); break;
@@ -422,14 +399,13 @@ static void store(const struct frame *fr, const struct ir_ins *i)
                                       "movq" };
     static const char *const reg[] = { NULL, "%al", "%ax", NULL, "%eax", NULL, NULL, NULL,
                                        "%rax" };
-    char m[160], m8[160], h[48], h8[48];
+    char m[160], h[48];
 
     if (i->type == IT_F80) {
-        mem_text_at(fr, &i->mem, "%rcx", 0, 1, m, sizeof m);
-        mem_text_at(fr, &i->mem, "%rcx", 8, 0, m8, sizeof m8);
         home(fr, i->a, h, sizeof h);
-        home_at(fr, i->a, 8, h8, sizeof h8);
-        copy10(fr->g, h, h8, m, m8);
+        ins(fr->g, "fldt", h);
+        mem_text(fr, &i->mem, "%rcx", m, sizeof m);
+        ins(fr->g, "fstpt", m);
         return;
     }
     load_reg(fr, i->a, "%eax", "%rax");
