@@ -39,8 +39,11 @@ A fixed-seed generator writes three kinds of programs:
                with random initializer lists that override one another: designator
                chains into subobjects that braced lists, strings or scalars
                initialized before, braced lists and strings for subobjects that
-               designators initialized before, other members of unions, brace elision
-               and positional items. Each object's bytes are computed from slopcc's
+               designators initialized before, other members of unions, brace elision,
+               positional items (also right after an array designator), and array
+               designators whose index expression analyses a compound literal: nested
+               up to 100 levels (growing the initializer frame stack inside the
+               designator) or of a struct type with an initializer of its own. Each object's bytes are computed from slopcc's
                flattened initializer (--dump-types: the elements applied in order on
                zeroed memory, C17 6.7.9p19-21) and compared with the bytes GCC puts in
                the object file (section .slopprobe, read with objcopy and readelf).
@@ -695,19 +698,40 @@ class Inits:
                                     for _ in range(self.rng.randint(0, n)))
         return self.braced(t, depth)
 
-    def designator(self, t):
-        """A designator chain into t and the type it reaches."""
+    DEEP = [1, 2, 3, 5, 8, 13, 20, 30, 45, 70, 100]
+
+    def index(self, i, depth):
+        """Array index i, sometimes as an integer constant expression that analyses a
+        compound literal: deeply nested (the initializer frame stack grows inside the
+        designator, sinit.c) or of a struct type with a generated initializer."""
+        r = self.rng.random()
+        if r < 0.7 or depth > 1:
+            return str(i)
+        if r < 0.85:
+            n = self.rng.choice(self.DEEP)
+            return "sizeof((char%s){%s0%s}) - 1 + %d" % ("[1]" * n, "{" * (n - 1),
+                                                         "}" * (n - 1), i)
+        name, t = self.rng.choice([e for e in INIT_TYPES if len(e) == 2])
+        return "sizeof((%s)%s) / sizeof(%s) - 1 + %d" % (name, self.braced(t, depth + 2),
+                                                         name, i)
+
+    def designator(self, t, depth):
+        """A designator chain into t, the type it reaches and, when its last designator
+        is an array index, (array length or None, index)."""
         chain = ""
         while True:
+            last = None
             if t[0] == "array":
                 n = t[2] if t[2] is not None else 5
-                chain += "[%d]" % self.rng.randrange(n)
+                i = self.rng.randrange(n)
+                chain += "[%s]" % self.index(i, depth)
+                last = (t[2], i)
                 t = t[1]
             else:
                 name, t = self.rng.choice(self.named(t))
                 chain += "." + name
             if t[0] not in ("array", "struct", "union") or self.rng.random() < 0.5:
-                return chain, t
+                return chain, t, last
 
     @staticmethod
     def first_scalar(t):
@@ -728,7 +752,8 @@ class Inits:
         for st in subs[:self.rng.randint(0, min(2, len(subs)))]:
             items.append(self.value(st, depth + 1))
         for _ in range(self.rng.randint(0 if items else 1, 4)):
-            chain, st = self.designator(t)
+            chain, st, last = self.designator(t, depth)
+            whole = True
             if st[0] in ("int", "bf"):
                 items.append("%s = %s" % (chain, self.scalar(st)))
             elif self.rng.random() < 0.7:
@@ -736,6 +761,11 @@ class Inits:
             else:
                 # brace elision: one scalar for the subaggregate's first scalar
                 items.append("%s = %s" % (chain, self.scalar(self.first_scalar(st))))
+                whole = False
+            # a positional item continues after the designated element of the array
+            if (whole and last is not None and (last[0] is None or last[1] + 1 < last[0])
+                    and self.rng.random() < 0.5):
+                items.append(self.value(st, depth + 1))
         return "{ %s }" % ", ".join(items)
 
     def object(self, i):
