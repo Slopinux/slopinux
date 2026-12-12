@@ -27,7 +27,8 @@ system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
 #9 part 3 (D-116) adds the publisher commands `repo create|publish|sign|rotate-key` and
 `spam key generate`. #10 adds the HTTP/1.1 download library (part 1, D-092) and
 HTTP repositories in the commands with mirrors and download progress (part 2,
-D-118). HTTPS (#13), recipes (#11) and the rest remain. See
+D-118). #12 part 2 (D-134) adds `spam outdated`, `spam upgrade [NAME]` and optional
+dependencies shown as recommendations. HTTPS (#13), recipes (#11) and the rest remain. See
 STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
@@ -1147,7 +1148,7 @@ or a kill at any checkpoint the list and the cache are consistent and `check`
 passes (tested at every checkpoint).
 
 **Still missing:** HTTPS
-(#13), `upgrade`, `outdated`, lockfiles and `spam cache clean` (#12: the cache is
+(#13), lockfiles and `spam cache clean` (#12: the cache is
 `STATE/cache/`, files `<SHA-256>.slpkg`, owner and mode of the scope; nothing else
 references them, so removing any file is safe while no `spam` holds the scope
 lock), build recipes and `install --build` (#11).
@@ -1689,6 +1690,117 @@ URLs and mirrors), `make spam-http-run` (the download library),
 `make spam-http-repo-run` (the real `spam` against misbehaving loopback servers,
 including `spam-http-repo-servers.py`) and `run-test-spam-http` (criterion 7 in
 QEMU); see TESTING.md.
+
+### Upgrades, `outdated` and recommendations (Stage 8 #12 part 2, D-134)
+
+The owners' answers 6, 7 and 15 (relayed by the project member who forwards the
+owners' decisions, 2026-12-06), the agent's choices (a)–(s) awaiting the owners
+and the owners' questions from the independent review
+are in D-134. Examples:
+
+```sh
+spam update                      # refresh metadata (= spam repo update, answer 7)
+spam outdated                    # installed packages against that metadata
+spam upgrade --dry-run           # the plan: installs, removals, kept versions
+spam upgrade                     # every outdated package of the profile
+spam upgrade hello --profile work
+spam install app                 # prints app's optional dependencies as recommendations
+```
+
+**No refresh, no background.** `outdated` and `upgrade` use the metadata the last
+`spam update` (or `repo update`, `repo add`) fetched and say when that was (JSON
+`repositories`: `name`, `checked`, `last_update`, `status`; human "metadata from the
+last spam update at TIME (N hours ago)"). `outdated` is the only update notice;
+nothing runs in the background (answer 15).
+
+**What is compared.** Per installed name of the profile: its newest installed
+version against the repository `install NAME` would use (D-091 selection: the first
+available repository that lists it). The candidate is the version `install NAME`
+would choose (newest, a release preferred), and it counts only when it is newer
+than every installed version of the name (`upgrade::newer`, the one place an
+upgrade chooses a version). A release is never replaced by a pre-release, and an
+installed pre-release is replaced by a newer pre-release only while the repository
+lists no release at all (with `1.0.0` listed beside `2.0.0-rc.2`, an installed
+`2.0.0-rc.1` stays). `available` is never older than the installed version, and a
+`current` row with a newer `available` says why it is not taken. Versions of equal
+precedence order by their text, so `1.0.0+a` → `1.0.0+b` is an upgrade (choice
+(p)). Status
+per name: `current`; `outdated` (upgrade takes it); `pinned` (held); `other-source`
+(held: the installed version came from a local archive or another repository, and
+an upgrade takes a version only from the repository it came from); `not-offered`;
+`unavailable` (the deciding repository's last update failed, its metadata expired
+or its state is damaged; never skipped to a later repository); `unsupported`
+(listed only as a recipe).
+
+**`spam outdated`** (read-only; no operand, no `--dry-run`; an ordinary user may run
+it on the system scope): JSON `packages` (every installed name: `name`, `installed`,
+`default`, `pinned`, `from`, `repository`, `available`, `status`, `message`),
+`repositories`, `profile`, `scope`; exit 0 also with unavailable repositories. Human
+output: the ages, one line per name that is not `current`/`not-offered`
+(`hello 1.0.0 -> 1.1.0 (repository main)`, `… held (…)`, `… unknown: …`) and a count.
+
+**`spam upgrade [NAME]`** (a mutation: `--dry-run`, `--json`, scopes and profiles as
+every mutation; `NAME@VERSION` and install's options are usage errors). Without NAME
+every `outdated` name, with NAME that one (`not-found` when it is not installed or
+no repository lists it, `pinned`, `unsupported` for another source or a recipe,
+`unavailable`; `current` is no change). An unavailable repository that decides any
+installed name refuses `upgrade` entirely (`unavailable`, nothing changed). Each new
+version is installed like `install NAME` installs it: its dependencies from the
+repositories (claimed names, D-114), the resolver (once per upgraded name, keeping
+everything selected so far), the archives from the cache or the repository, each
+accepted only after `repository::check_package`, the permission, file, alias and
+link checks, one generation switch, the scope lock from planning to commit. The new
+record keeps the replaced record's base reason and optional selection, not its
+protection. Then each replaced version is removed **unless** (answer 6) its name is
+pinned (pinned names are not upgraded; but an upgrade of another package can
+install a second version of a pinned name beside it when its new version requires
+one, pin and default unchanged, as `install pa@2` does), it is protected (`spam
+protect`), or it is still needed: another remaining package requires the name at a
+version only it satisfies among the packages *of that name* (a package that
+merely provides the name does not count, install's claimed-name rule; stricter
+than `spam remove`), or the dependency graph of the rest cannot be built without
+it. With several installed versions the newest is the one
+replaced. The default moves to the new version when the replaced version was the
+default. The replaced version's own dependencies stay (run `spam autoremove`); a new
+version that conflicts with an installed one refuses the upgrade.
+Output: the plan (printed before anything is staged; `install`, `remove`, `default`,
+link entries and `{"action":"keep","name","version","reason"}` for every replaced
+version that stays), the usual transaction fields, `upgrades` (`name`, `from`, `to`,
+`repository`), `kept` (`reason` `protected` or `needed`, `message`), `held` (rows
+as in `outdated`), `repositories`, `recommendations`. Human: the ages, `upgrade NAME
+FROM -> TO (repository R)`, `keep …`, `held …`, the summary line. Checkpoints: those
+of `install NAME` (24 for hello and libgreet, two `cache-written`).
+
+**Recommendations** (answer 15). `install` (by name or archive, dry runs and
+installs that change nothing) and `upgrade` list the optional dependencies of the
+requested package and of every record they add or replace, unless that record's
+optional dependencies are selected (`--with-optional`): JSON `recommendations`
+(`package` as `name@version`, `requirement` in its normal form, `installed`: a
+package of the resulting state satisfies it); human `recommended by app@1.0.0:
+extra@>=1.0.0 (not installed)` — a statement, no command to follow. Nothing is
+installed for them.
+
+**Limits.** The candidate bound (512) counts, for each upgraded name, what `install
+NAME` counts (the installed versions and the name's entries), and towards the plan
+only the chosen version's entries and the dependencies. The replaced versions stay
+in the plan until every new version is solved, and a plan may hold at most 256
+package versions: a full `upgrade` with more installed plus upgraded versions than
+that is refused (`invalid`, with the numbers; nothing changed) and `outdated`
+says so; `spam upgrade NAME` upgrades one name at a time. Planning time grows
+faster than linearly with the number of upgraded names (D-134, known limit).
+`outdated` answers `busy` while an upgrade or install holds the scope lock.
+
+**Network.** `upgrade` downloads archives from HTTP repositories (as `install NAME`),
+also with `--dry-run` (as `install --dry-run`); `outdated` and recommendations
+contact nothing.
+
+**Still missing in #12:** lockfiles (an `upgrade` will then only take locked
+versions: the check goes in front of `upgrade::newer`), history/rollback/clean,
+configuration files, export/import, `doctor`, environments, completion,
+metapackages (other branches).
+
+Tests: `spam-unit` (`upgrade-cases.rs`), `spam-fuzz` (command lines), `spam-core`
+(`scripts/tests/spam-upgrade-test.py`, run by `spam-repo-test.py`).
 
 ### Package format version 1 (Stage 8 #4, D-096)
 

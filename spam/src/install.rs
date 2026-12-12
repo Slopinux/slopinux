@@ -27,32 +27,46 @@ pub enum Request {
     Package(Spec),
 }
 #[derive(Clone)]
-struct Candidate {
-    record: Record,
-    metadata: Package,
-    raw: Option<Vec<u8>>,
+pub(crate) struct Candidate {
+    pub(crate) record: Record,
+    pub(crate) metadata: Package,
+    pub(crate) raw: Option<Vec<u8>>,
     /// A repository entry not fetched yet: (repository position, its entry).
     /// The record is a placeholder (no files) until the resolver selects it.
-    offer: Option<(usize, crate::repo_metadata::Target)>,
+    pub(crate) offer: Option<(usize, crate::repo_metadata::Target)>,
     /// Fetched from a repository (not read from the cache): kept in the cache
     /// when the install commits.
-    cache: bool,
+    pub(crate) cache: bool,
+}
+/// One optional dependency shown at install (owners' answer 15, D-134).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recommendation {
+    /// The package that names it, as `name@version`.
+    pub package: String,
+    /// The optional requirement in its normal form (`name@CONSTRAINT`).
+    pub requirement: String,
+    /// Whether a package of the planned state satisfies it already.
+    pub installed: bool,
 }
 pub struct Prepared {
     /// The opened profile; None when it is missing or has no generation yet.
     /// Nothing is created while planning: a refusal (including a foreign
     /// ~/.local/bin entry) changes nothing, also on a first install (D-093).
     pub store: Option<Store>,
-    target: Target,
+    pub(crate) target: Target,
     pub db: Database,
-    candidates: Vec<Candidate>,
-    selected: Vec<usize>,
+    pub(crate) candidates: Vec<Candidate>,
+    pub(crate) selected: Vec<usize>,
     /// The scope root and lock held since planning when the profile had no
     /// generation yet (`store::open_scope`); `commit` hands them to the store.
-    scope_root: Option<Fd>,
-    lock: Option<Fd>,
+    pub(crate) scope_root: Option<Fd>,
+    pub(crate) lock: Option<Fd>,
+    /// The identity (`name@version`) of the requested package, whose optional
+    /// dependencies are shown as recommendations even when it was already
+    /// installed (owners' answer 15, D-134).
+    pub(crate) requested: Option<String>,
 }
-fn installable(p: &package::VerifiedPackage, policy: Policy) -> Result<()> {
+pub(crate) fn installable(p: &package::VerifiedPackage, policy: Policy) -> Result<()> {
     let meta =
         crate::toml::parse(p.metadata().as_bytes()).map_err(|_| Error::Invalid("metadata"))?;
     let arches = meta
@@ -274,55 +288,14 @@ impl Prepared {
         candidates.push(root);
         let metadata: Vec<_> = candidates.iter().map(|c| c.metadata.clone()).collect();
         let selected = resolver::solve_claimed(&metadata, root_index, &keep, &claimed)?;
-        // Fetch the chosen repository archives (cache, local repository or HTTP,
-        // the HTTP ones in parallel), check each against its signed entry and
-        // replace the placeholder by the real record.
-        let chosen: Vec<(usize, usize, crate::repo_metadata::Target)> = selected
-            .iter()
-            .filter_map(|&i| candidates[i].offer.clone().map(|(position, entry)| (i, position, entry)))
-            .collect();
-        let archives = if chosen.is_empty() {
-            Vec::new()
-        } else {
-            let Some((loaded, cache)) = &repositories else {
-                return Err(Error::Invalid("repository candidate without repositories"));
-            };
-            let wanted: Vec<(usize, &crate::repo_metadata::Target)> =
-                chosen.iter().map(|(_, position, entry)| (*position, entry)).collect();
-            repo_install::fetch_all(&loaded.entries, cache, &wanted, downloads, !dry)?
-        };
-        let mut fetched = 0usize;
-        let indices: Vec<usize> = chosen.iter().map(|c| c.0).collect();
-        for (i, (archive, cached)) in indices.into_iter().zip(archives) {
-            fetched = fetched
-                .checked_add(archive.bytes.len())
-                .ok_or(Error::Invalid("candidate size overflow"))?;
-            if fetched > package::MAX_PACKAGE {
-                return Err(Error::Invalid("repository archives of one install exceed 128 MiB"));
-            }
-            installable(&archive.package, target.policy())?;
-            let old = &candidates[i];
-            let mut record = Record::from_package(
-                &archive.package,
-                &database::hex(&package::sha256(&archive.bytes)),
-                &database::hex(&archive.key),
-            )?;
-            record.reason = old.record.reason;
-            record.protected = old.record.protected;
-            record.with_optional = old.record.with_optional;
-            record.repository = old.record.repository.clone();
-            let metadata = Package::parse(archive.package.metadata(), record.with_optional)?;
-            if record.identity() != old.record.identity() {
-                return Err(Error::Invalid("fetched archive identity differs from its entry"));
-            }
-            candidates[i] = Candidate {
-                record,
-                metadata,
-                raw: Some(archive.bytes),
-                offer: None,
-                cache: !cached,
-            };
-        }
+        fetch_selected(
+            &mut candidates,
+            &selected,
+            repositories.as_ref().map(|(l, c)| (l, c)),
+            downloads,
+            dry,
+            target.policy(),
+        )?;
         let mut db = store
             .as_ref()
             .map(|s| s.db.clone())
@@ -332,33 +305,8 @@ impl Prepared {
             .iter()
             .map(|&i| candidates[i].record.clone())
             .collect();
-        for p in &db.packages {
-            versions::check_component(&p.name, &p.version)?;
-        }
         db.selections = versions::reselect(&old, &db.packages, Some((&root_name, &root_version)))?;
-        db.sort();
-        db.owners()?;
-        db.check_limits()?;
-        // Every alias tree of the new generation (D-090 amendment) is validated
-        // here, before any store object is staged.
-        let metadata = db
-            .packages
-            .iter()
-            .map(|r| {
-                selected
-                    .iter()
-                    .map(|&i| &candidates[i])
-                    .find(|c| c.record.identity() == r.identity())
-                    .map(|c| c.metadata.clone())
-                    .ok_or(Error::Invalid("planned record without metadata"))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        aliases::layout(&db, &resolver::graph(&metadata)?)?;
-        // Check the final schema/size before any staging. Generation is assigned
-        // by publish, so use a valid temporary id only for this pure validation.
-        let id = core::mem::replace(&mut db.id, "g-00000000000000000000000000000000".to_string());
-        Database::parse(&db.encode()?)?;
-        db.id = id;
+        let db = finish(db, &candidates, &selected)?;
         Ok(Self {
             store,
             target: target.clone(),
@@ -367,7 +315,39 @@ impl Prepared {
             selected,
             scope_root,
             lock,
+            requested: Some(root_identity),
         })
+    }
+    /// Optional dependencies shown as recommendations (owners' answer 15,
+    /// D-134): for the requested package (also when it was installed already)
+    /// and every record this plan adds or replaces, unless its optional
+    /// dependencies are selected (`--with-optional`), each optional
+    /// requirement, and whether a package of the planned state satisfies it.
+    /// Computed from signed metadata only; nothing is installed for them.
+    pub fn recommendations(&self) -> Vec<Recommendation> {
+        let old = self.store.as_ref().map(|s| &s.db.packages);
+        let planned: Vec<&Candidate> = self
+            .selected
+            .iter()
+            .map(|&i| &self.candidates[i])
+            .filter(|c| self.db.packages.iter().any(|r| r.identity() == c.record.identity()))
+            .collect();
+        let mut out = Vec::new();
+        for c in &planned {
+            let identity = c.record.identity();
+            let changed = old.is_none_or(|old| !old.contains(&c.record));
+            if c.record.with_optional || !(changed || self.requested.as_deref() == Some(identity.as_str())) {
+                continue;
+            }
+            for req in &c.metadata.optional {
+                out.push(Recommendation {
+                    package: identity.clone(),
+                    requirement: req.text(),
+                    installed: planned.iter().any(|p| p.metadata.satisfies(req)),
+                });
+            }
+        }
+        out
     }
     pub fn changed(&self) -> bool {
         self.store.as_ref().is_none_or(|s| {
@@ -418,10 +398,102 @@ impl Prepared {
         Ok(())
     }
 }
+/// Fetch the chosen repository archives of `selected` (cache, local repository
+/// or HTTP, the HTTP ones in parallel), check each against its signed entry and
+/// replace its placeholder by the real record, which keeps the placeholder's
+/// reason, protection, optional selection and repository. At most 128 MiB of
+/// archives together.
+pub(crate) fn fetch_selected(
+    candidates: &mut [Candidate],
+    selected: &[usize],
+    repositories: Option<(&Loaded, &Cache)>,
+    downloads: repo_install::Downloads,
+    dry: bool,
+    policy: Policy,
+) -> Result<()> {
+    let chosen: Vec<(usize, usize, crate::repo_metadata::Target)> = selected
+        .iter()
+        .filter_map(|&i| candidates[i].offer.clone().map(|(position, entry)| (i, position, entry)))
+        .collect();
+    let archives = if chosen.is_empty() {
+        Vec::new()
+    } else {
+        let Some((loaded, cache)) = repositories else {
+            return Err(Error::Invalid("repository candidate without repositories"));
+        };
+        let wanted: Vec<(usize, &crate::repo_metadata::Target)> =
+            chosen.iter().map(|(_, position, entry)| (*position, entry)).collect();
+        repo_install::fetch_all(&loaded.entries, cache, &wanted, downloads, !dry)?
+    };
+    let mut fetched = 0usize;
+    let indices: Vec<usize> = chosen.iter().map(|c| c.0).collect();
+    for (i, (archive, cached)) in indices.into_iter().zip(archives) {
+        fetched = fetched
+            .checked_add(archive.bytes.len())
+            .ok_or(Error::Invalid("candidate size overflow"))?;
+        if fetched > package::MAX_PACKAGE {
+            return Err(Error::Invalid("repository archives of one install exceed 128 MiB"));
+        }
+        installable(&archive.package, policy)?;
+        let old = &candidates[i];
+        let mut record = Record::from_package(
+            &archive.package,
+            &database::hex(&package::sha256(&archive.bytes)),
+            &database::hex(&archive.key),
+        )?;
+        record.reason = old.record.reason;
+        record.protected = old.record.protected;
+        record.with_optional = old.record.with_optional;
+        record.repository = old.record.repository.clone();
+        let metadata = Package::parse(archive.package.metadata(), record.with_optional)?;
+        if record.identity() != old.record.identity() {
+            return Err(Error::Invalid("fetched archive identity differs from its entry"));
+        }
+        candidates[i] = Candidate {
+            record,
+            metadata,
+            raw: Some(archive.bytes),
+            offer: None,
+            cache: !cached,
+        };
+    }
+    Ok(())
+}
+/// Validate a planned database whose records and selections are set: identity
+/// lengths, the merged tree, the bounds, every alias tree of the new generation
+/// (D-090 amendment) and the final schema, all before any store object is
+/// staged. Every record must be one of the `selected` candidates.
+pub(crate) fn finish(mut db: Database, candidates: &[Candidate], selected: &[usize]) -> Result<Database> {
+    for p in &db.packages {
+        versions::check_component(&p.name, &p.version)?;
+    }
+    db.sort();
+    db.owners()?;
+    db.check_limits()?;
+    let metadata = db
+        .packages
+        .iter()
+        .map(|r| {
+            selected
+                .iter()
+                .map(|&i| &candidates[i])
+                .find(|c| c.record.identity() == r.identity())
+                .map(|c| c.metadata.clone())
+                .ok_or(Error::Invalid("planned record without metadata"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    aliases::layout(&db, &resolver::graph(&metadata)?)?;
+    // Generation is assigned by publish, so use a valid temporary id only for
+    // this pure validation.
+    let id = core::mem::replace(&mut db.id, "g-00000000000000000000000000000000".to_string());
+    Database::parse(&db.encode()?)?;
+    db.id = id;
+    Ok(db)
+}
 /// A not yet fetched repository entry as a candidate: its record is a
 /// placeholder with the entry's identity, digest and first publisher key and no
 /// files; the resolver uses only its metadata, from the signed entry.
-fn placeholder(
+pub(crate) fn placeholder(
     loaded: &Loaded,
     position: usize,
     entry: &crate::repo_metadata::Target,
@@ -484,7 +556,7 @@ fn chosen_version(
     Ok(pick.map(|i| found[i].as_str().to_string()))
 }
 /// Newest version first; equal versions by name and archive digest.
-fn sort_candidates(list: &mut [Candidate]) {
+pub(crate) fn sort_candidates(list: &mut [Candidate]) {
     list.sort_by(|a, b| {
         b.metadata
             .version
@@ -496,7 +568,7 @@ fn sort_candidates(list: &mut [Candidate]) {
 /// The newest installed or supplied version matching SPEC (exact, or a partial
 /// series by the alias rules; bare NAME: newest, release preferred). An installed
 /// archive wins over a supplied archive of the same version.
-fn choose(spec: &Spec, installed: &[Candidate], supplied: &mut Vec<Candidate>) -> Result<Candidate> {
+pub(crate) fn choose(spec: &Spec, installed: &[Candidate], supplied: &mut Vec<Candidate>) -> Result<Candidate> {
     let mut pool: Vec<(bool, usize)> = Vec::new();
     let mut found: Vec<crate::version::Version> = Vec::new();
     for (from_store, list) in [(true, installed), (false, supplied.as_slice())] {

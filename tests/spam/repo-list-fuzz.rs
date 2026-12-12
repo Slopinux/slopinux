@@ -290,6 +290,8 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         // D-118: mirrors.
         b"--mirror", b"http://m/r", b"http://h/p/",
         b"--forget",
+        // D-134: outdated and upgrade [NAME].
+        b"upgrade", b"outdated", b"--with-optional", b"--yes",
     ];
     for i in 0..count {
         let mut args: Vec<Vec<u8>> = alloc::vec![b"spam".to_vec()];
@@ -369,6 +371,19 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         }
         if matches!(command, b"repo" | b"update" | b"search") && (has(b"--profile") || has(b"--dry-run")) {
             return Err(format!("--profile or --dry-run accepted for a repository command {}", i));
+        }
+        // D-134: outdated takes no operand and changes nothing; upgrade takes at
+        // most one NAME without @VERSION and none of install's options.
+        if command == b"outdated" && (words.len() != 1 || has(b"--dry-run")) {
+            return Err(format!("outdated accepted with an operand or --dry-run {}", i));
+        }
+        if command == b"upgrade" {
+            if words.len() > 2 || words.get(1).is_some_and(|w| w.contains(&b'@')) {
+                return Err(format!("upgrade accepted with more than one NAME or NAME@VERSION {}", i));
+            }
+            if has(b"--with") || has(b"--key") || has(b"--with-optional") || has(b"--forget") {
+                return Err(format!("upgrade accepted an install or repository option {}", i));
+            }
         }
     }
     Ok(())

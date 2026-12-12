@@ -2352,3 +2352,236 @@ decision file; the rules and the index of all decisions are in
   (decision 19).
 - **Evidence:** STATUS.md (Stage 8 #10 part 2) and TESTING.md list the suites, their
   numbers and the mutants.
+
+## D-134 — `spam outdated`, `spam upgrade [NAME]` and recommendations of optional dependencies
+
+- **Date:** 2026-12-12. **Status:** implemented on `stage8-12b-upgrade` (Stage 8
+  #12 part 2), stacked on `stage8-10b-http-repos` (PR #129, D-118). The owners
+  answered three questions of this part on 2026-12-06 (relayed by the project
+  member who forwards the owners' decisions, 2026-12-06): answers 6, 7 and 15
+  below. Every other point is the agent's choice, awaiting the owners (list at
+  the end); each takes the reading that refuses more, shows more, changes less
+  and adds the fewest new concepts, and reuses what `install`, `remove`, pins and
+  the resolver already do. Validation is recorded in STATUS.md.
+- **Problem:** the specification (§10, §14, §15) lists `spam upgrade`, `spam
+  outdated`, `spam update`, update notifications and package recommendations; the
+  base had `spam update` (= `spam repo update`, D-114) and `install
+  --with-optional`, nothing else.
+- **The owners' answers:**
+  - **6.** `spam upgrade`: the old version is removed unless pinned, protected or
+    still needed.
+  - **7.** `spam update` refreshes repository metadata (the same as `spam repo
+    update`). Already built by D-114 (`cli.rs` sends `update [NAME]` to
+    `repo_cli::update`); nothing changed, the upgrade suite checks it again.
+  - **15.** Optional dependencies are shown as recommendations at install; `spam
+    outdated` is the only update notice; nothing runs in the background. Built:
+    no other command prints an update notice and nothing is scheduled.
+- **What was built.**
+  - `spam outdated` (read-only, `--user`/`--system`/`--profile`/`--root`/`--json`;
+    no operand, no `--dry-run`): every installed name of the profile compared with
+    its repository: `name`, `installed` (the newest installed version), `default`,
+    `pinned`, `from` (the record's repository, `null` for a local archive),
+    `repository` (the one selection uses), `available` (its newest version by the
+    bare-NAME install rule), `status` (`current`, `outdated`, `pinned`,
+    `other-source`, `not-offered`, `unavailable`, `unsupported`) and `message`;
+    plus `repositories` (`name`, `checked`, `last_update`, `status`), `profile`,
+    `scope`. Exit 0 also when a repository is unavailable (the name shows it).
+    An ordinary user may run it on the system scope (D-093 answer I).
+  - `spam upgrade [NAME]` (a mutation: `--dry-run`, the plan printed before
+    anything is staged, one generation switch, the scope lock from planning to
+    commit as for `install NAME`). For each `outdated` name (or NAME): the new
+    version is chosen by `upgrade::newer` (the only place an upgrade chooses a
+    version; a later lockfile check goes in front of it), its entries become
+    candidates as in `install NAME`, its dependencies are discovered with
+    `repo_install::discover`, the resolver is run once per upgraded name keeping
+    everything selected so far (`resolver::solve_claimed` unchanged). The
+    claimed-name rule (D-114) applies to every package a solve adds; packages an
+    earlier solve of the same upgrade added are passed to later solves as kept,
+    and kept packages are exempt from the rule there (their requirements were met
+    under the rule when they were added; the review of PR #169 found no case where
+    this matters), the archives are fetched and checked by `install::fetch_selected`
+    (shared with install), then each replaced version is removed unless protected or
+    still needed (`upgrade::removals`), and the database is validated by
+    `install::finish` (shared). Output: the transaction fields of every mutation
+    plus `upgrades` (`name`, `from`, `to`, `repository`), `kept` (`name`, `version`,
+    `reason` `protected`/`needed`, `message`), `held` (rows as in `outdated`),
+    `repositories` and `recommendations`; plan entries `{"action":"keep",…}` name
+    every replaced version that stays.
+  - Limits (review of the PR, P2-1 and P2-2). The candidate bound (512) is
+    counted as `install NAME` counts it: for each upgraded name the installed
+    versions and all of the name's entries, and towards the plan's total only the
+    chosen version's entries and the discovered dependencies. The package limit
+    (256 versions in a profile) is applied by the resolver to everything a plan
+    holds while it is solved, and the replaced versions stay in it until every
+    new version is solved (choice (o)); so an upgrade with more than 256 installed
+    plus upgraded versions is refused (`invalid`, naming the limit, both numbers
+    and `spam upgrade NAME`, nothing changed), and `outdated` says so in its human
+    output. Applying the limit to the final state only would need the resolver to
+    search with a larger bound or without the replaced versions: that is choice
+    (o) option 2 or upgrading in several steps, not built (owners' question 1
+    below).
+  - `outdated` takes the scope lock like the other queries, so it answers `busy`
+    while an `upgrade` or `install` runs. Its `available` is never older than the
+    newest installed version: when the version an upgrade would choose is older
+    (a pre-release installed, an older release listed), it shows the newest
+    listed version; a `current` row whose `available` is newer says why no
+    upgrade takes it (choice (c)).
+  - Recommendations: `install` (by name or archive, also dry runs and installs that
+    change nothing) and `upgrade` add `recommendations` (`package` as
+    `name@version`, `requirement` in its normal form, `installed`); human output one
+    line each ("recommended by …"). Nothing is installed for them.
+- **Network:** `spam upgrade` downloads archives from HTTP repositories (as
+  `install NAME` does, `repo_install::fetch_all`), never metadata; `upgrade
+  --dry-run` downloads and checks them too, as `install --dry-run` does; `spam outdated`
+  and the recommendations contact nothing.
+- **The agent's choices, awaiting the owners** (each built as option 1):
+  - (a) **Operands.** `upgrade` without NAME upgrades every installed name of the
+    profile; `upgrade NAME` only that name (like `update [NAME]`); `NAME@VERSION`
+    and more than one NAME are usage errors. Options: 1. as built; 2. no NAME
+    (always everything); 3. several names.
+  - (b) **Series.** An upgrade crosses major versions as `install NAME` does
+    (`multi` 2.1.0 → 3.0.0). Options: 1. as built; 2. stay within the installed
+    version's major series (`NAME@M`).
+  - (c) **Which version, never older.** The bare-NAME install rule (newest, a
+    release preferred), taken only when newer than *every* installed version of
+    the name; a pre-release only when the newest installed version is itself a
+    pre-release. Consequence: with a pre-release installed, a newer pre-release is
+    taken only while the repository lists no release at all; an older release
+    listed beside it (`1.0.0` beside `2.0.0-rc.1` and `2.0.0-rc.2`) keeps the
+    installed pre-release (`current`, `outdated` explains it). Options: 1. as
+    built; 2. a newer pre-release also when a pre-release is installed and only
+    older releases are listed; 3. a newer pre-release whenever no newer release is
+    offered (also replacing a release).
+  - (d) **Several installed versions.** The newest installed version is the one
+    replaced; the others stay as they are. Options: 1. as built; 2. the default
+    version is replaced; 3. each installed series is upgraded within itself; 4.
+    names with several versions are held and shown.
+  - (e) **Reasons.** Explicit and dependency records are upgraded alike; the new
+    record takes the replaced record's base reason and optional selection
+    (`--with-optional`); protection stays with the old record (which then stays,
+    answer 6). Options: 1. as built; 2. only explicit packages (dependencies move
+    only when a new version requires it); 3. the new record is protected too.
+  - (f) **Default.** The default moves to the new version when the replaced
+    version was the default; a default chosen with `use` stays. Options: 1. as
+    built; 2. the new version always becomes the default (as `install NAME`); 3.
+    the default never moves.
+  - (g) **Pinned and protected.** A pinned name is not upgraded at all (status
+    `pinned`, listed under `held`; `upgrade NAME` is error `pinned`), so a pin is
+    never bypassed in the sense that the pinned version and the default stay.
+    Caveat (review P3-3): an upgrade of another package can install a second
+    version of a pinned name beside the pinned one when the other package's new
+    version requires it (`pa` 2.0.0 requires `pb@>=2.0.0`: `pb` 2.0.0 is installed
+    beside the pinned `pb` 1.0.0, whose pin and default stay), as `install pa@2`
+    does. "Protected" is the record's `protected` flag (`spam protect`, D-089):
+    that old version stays beside the new one. Options for pins: 1. as built; 2.
+    install the new version beside the pinned one, pin and default kept. Options
+    for the caveat: 1. as built; 2. refuse an upgrade that would add a version of
+    a pinned name.
+  - (h) **Still needed.** A replaced version stays when another remaining package
+    requires its name at a version that no other remaining package *of that name*
+    satisfies (install's claimed-name rule: the name of an upgraded package is
+    always listed by its repository, so a package that only provides the name
+    does not count; `upgrade::needed_by_name`, review P2-3), or when the
+    dependency graph of the remaining packages cannot be built without it
+    (`resolver::graph`); repeated until nothing changes. Example: `xuser` requires
+    `foo@<2.0.0` and `fooprov` provides `foo@1.5.0`; upgrading `foo` 1.0.0 to
+    2.0.0 keeps `foo@1.0.0` (`needed`). This is stricter than `spam remove`,
+    which accepts the capability and removes `foo@1.0.0` (unchanged here). Aliases are derived from the installed
+    versions (D-090), so no alias keeps a version. The replaced version's own
+    dependencies are not removed (`spam autoremove` does that). Options: 1. as
+    built; 2. also remove dependencies nothing needs any more, in the same
+    generation.
+  - (i) **Repository.** A name's newer version comes only from the repository
+    `install` would use (D-091 selection: the first available one that lists it),
+    and only when the installed version came from that same repository; a version
+    installed from a local archive or another repository is held (`other-source`;
+    `upgrade NAME` is error `unsupported`, naming `spam install NAME` as the way
+    to add that repository's version). Options: 1. as built; 2. upgrade from the
+    selected repository whatever the installed version's source.
+  - (j) **Metadata age.** Neither command refreshes metadata; both report each
+    repository's last update time and result (JSON `repositories`; human "metadata
+    from the last spam update at TIME (N hours ago)"). Options: 1. as built; 2.
+    `upgrade` runs `spam update` first; 3. a warning above an age.
+  - (k) **Unavailable repositories.** A name whose deciding repository is
+    unavailable (failed update, expired, damaged) is `unavailable` in `outdated`
+    (exit 0); `upgrade` then refuses entirely (`unavailable`, "nothing was
+    upgraded", no change), `upgrade NAME` of it too. A name listed only as a recipe
+    is held (`unsupported`); a name no repository lists is `not-offered`
+    (`upgrade NAME`: `not-found`). Options: 1. as built; 2. skip unavailable names
+    and upgrade the rest.
+  - (l) **Output.** `outdated` lists every installed name in JSON and, in human
+    output, the names that are not `current` or `not-offered`, a count and the
+    ages. Options: 1. as built; 2. only outdated names in JSON too.
+  - (m) **Recommendations.** Shown for the requested package (also when it was
+    already installed and nothing changes) and every record an install or upgrade
+    adds or replaces whose optional dependencies are not selected; every optional
+    requirement, satisfied or not (`installed`). The human line is a statement
+    without a command to follow (`recommended by app@1.0.0: extra@>=1.0.0 (not
+    installed)`, review P3-6): `spam install NAME --with-optional` can fail for a
+    package from a local archive, turns a recommending dependency into an explicit
+    package, and installs a newer version when the repository has one. Options:
+    1. as built; 2. only those not installed; 3. only the requested package; 4.
+    not for a package already installed.
+  - (n) **Confirmation.** No `--yes` is needed: like `remove` and `autoremove`,
+    the plan (with `keep` entries) is printed before staging. Options: 1. as built;
+    2. require `--yes` when old versions are removed.
+  - (o) **Conflicts.** The resolver runs with the replaced versions still
+    installed; a new version that conflicts with an installed one (also the one
+    it replaces) refuses the whole upgrade (`dependency`). Options: 1. as built
+    (no change to the resolver); 2. solve without the replaced versions (a change to
+    how the resolver is used, not built).
+  - (p) **Build metadata.** Versions of equal precedence order by their text
+    (D-067, the version rules of this base), so a change in build metadata alone
+    counts as newer one way only: installed `1.0.0+a` with only `1.0.0+b` listed
+    is upgraded; the reverse is `current` (review P3-2). Options: 1. as built; 2.
+    a build-metadata-only change is never an upgrade.
+  - (q) **The source repository** is identified by its configured name (the
+    record stores only that): a different repository added later under the same
+    name, with other keys, counts as the source (`install NAME` would use it
+    too; review P3-4). Options: 1. as built; 2. also the root key fingerprint
+    and URL (a record change).
+  - (r) **Optional selection.** `--with-optional` of an upgraded record is kept on
+    the new version only; dependencies its new version adds do not get their
+    optional dependencies selected (they are shown as recommendations), while a
+    fresh `install NAME --with-optional` selects them for the whole new subtree
+    (review P3-5). Options: 1. as built; 2. as `install --with-optional`.
+  - (s) **A full upgrade above the package limit** is refused with an
+    explanation (see "Limits"; review P2-1). Options: 1. as built; 2. several
+    generations; 3. as much as fits.
+- **Known limit:** planning time grows faster than linearly with the number of
+  upgraded names (one resolver run per name over all candidates, plus one graph
+  check per replaced version): measured by the review under x86_64 emulation,
+  `upgrade --dry-run` took 4.7 s for 60 outdated names and 34.4 s for 120 (about
+  7× when the number doubles); `outdated` 0.8 s and `upgrade NAME` 5.9 s at 121
+  names. Bounded by the package limit above.
+- **Open questions for the owners** (from the independent review of PR #169;
+  questions only):
+  1. When a full upgrade is too large for one transaction, should `spam upgrade`
+     refuse with an explanation (built), upgrade in several generations, or
+     upgrade as much as fits?
+  2. Does "still needed" mean the rule `install` uses (only a package of that
+     name; built for `upgrade`) or any package that provides the name (what
+     `spam remove` does)?
+  3. With a pre-release installed and an older release listed, should `upgrade`
+     move to the next pre-release?
+  4. Is a build-metadata-only change (`1.0.0+a` → `1.0.0+b`) an upgrade?
+  5. May an upgrade of another package install a second version of a pinned name
+     beside the pinned one?
+  6. Does "the repository a package came from" mean the same configured name, or
+     the same root key and URL?
+  7. Should `--with-optional` on an upgraded package also apply to the
+     dependencies its new version adds?
+- **Security** (AGENTS.md §8a): repository data stays hostile — the new version's
+  archive is accepted only after `repository::check_package` (a swapped archive is
+  `untrusted`, nothing changes); the first-repository rule decides the name and a
+  later repository's version is never taken (also not when the first is
+  unavailable); never a downgrade; a pinned version and its default stay (see
+  choice (g) for a second version of a pinned name). Each has a host case.
+- **Independent review** (2026-12-12, read-only, of head `18a2ef8`): no P1,
+  three P2, nine P3; all eleven of its mutants were caught, M2 and M7 by one
+  unit check each (both now also fail the host suite). Fixed: P2-2 (the
+  candidate bound), P2-3 (still needed by name, choice (h)), P3-1 (what
+  `outdated` shows), P3-6 (the recommendation line); P2-1 made a clear refusal
+  (choice (s)); P3-3, P3-2, P3-4, P3-5 listed as choices (g), (p), (q), (r);
+  P3-7 test gaps closed; P3-8 recorded as a known limit; P3-9 corrected above.
+- **Evidence:** STATUS.md (Stage 8 #12 part 2) and TESTING.md.

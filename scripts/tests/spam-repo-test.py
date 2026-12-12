@@ -685,3 +685,5 @@ def test(c):
     c["matrix"].extend(matrices(s, directory, digest))
     from runpy import run_path
     run_path(str(c["root"] / "scripts/tests/spam-repo-rules-test.py"))["test"](s)
+    # Stage 8 #12 part 2 (D-134): outdated, upgrade and recommendations.
+    run_path(str(c["root"] / "scripts/tests/spam-upgrade-test.py"))["test"](s)
