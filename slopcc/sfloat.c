@@ -335,8 +335,13 @@ int float_const_to_int(struct sema *s, const char *text, size_t len, int fkind, 
     buf = salloc(s, len * 5 + MAX_INT_BITS + 8); /* digits, bits, appended zeros */
     if (buf == NULL)
         return CE_FLOAT_RANGE;
-    if (split(text, len, buf, &f) < 0)
-        return CE_FLOAT_RANGE;
+    if (split(text, len, buf, &f) < 0) {
+        /* too large for any integer type, so not zero: 1 for _Bool (6.3.1.2p1) */
+        if (ikind != TY_BOOL)
+            return CE_FLOAT_RANGE;
+        *r = ci_u64(1);
+        return 0;
+    }
     if (f.zero)
         return 0;
     if (ikind == TY_BOOL) {
