@@ -193,6 +193,8 @@ static void for_stmt(struct sema *s, struct node *n)
             }
             for_tags(s, n);
             declaration(s, n->a, 0);
+        } else if (n->a->kind == N_STATIC_ASSERT) {
+            n->a->a = static_assertion(s, n->a->a, n->a->b, n->a->file, n->a->line);
         } else {
             n->a->a = expr(s, n->a->a);
         }
