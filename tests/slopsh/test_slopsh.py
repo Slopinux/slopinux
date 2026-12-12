@@ -10,6 +10,7 @@ import re
 import resource
 import select
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -28,6 +29,21 @@ FAULT_SHELL = BUILD / "bin" / f"slopsh-fault-test{SUFFIX}"
 SH_ARGUMENT_BYTES = 131072
 NO_JOB_CONTROL = b"slopsh: no job control: not the terminal's foreground process group\r\n"
 ANSI_SEQUENCE = re.compile(rb"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def process_alive(pid):
+    """Whether `pid` exists and is not a zombie."""
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text()
+    except FileNotFoundError:
+        return False
+    return fields.rsplit(")", 1)[1].split()[0] not in ("Z", "X")
+
+
+def executable_file(path):
+    """Whether `path` (followed, also across mount namespaces) is an executable file."""
+    status = os.stat(path)
+    return stat.S_ISREG(status.st_mode) and status.st_mode & 0o111 != 0
 
 
 def visible(data):
@@ -277,6 +293,8 @@ case $mode in
 tty) printf '\033]0;TTYWRITE\007TTYTEXT' 2>/dev/null >/dev/tty && echo wrote > "$w/hook-ttywrite"
      printf 'install\n' ;;
 sleep) while :; do :; done ;;
+fds) exec "$w/cat" "$w/fifo" ;;
+grand) "$w/cat" "$w/fifo" & echo $! > "$w/hook-grand"; printf 'install\n' ;;
 flood) while :; do printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n'; done ;;
 partial) printf 'install' ;;
 fail) printf 'install\n'; exit 1 ;;
@@ -386,6 +404,71 @@ esac
                 os.kill(pid, 0)                # killed and reaped
             result = session.run(b"")
             self.assertIn(b"\r\n<" + mode + b">\r\n<" + target + b">\r\n", result)
+
+    def test_completion_hook_output_limit_is_64_kib(self):
+        # Valid names filling exactly 65,536 bytes are offered; one byte more
+        # and nothing is, even though the helper exits 0 after a newline.
+        (self.work / "big-target").touch()
+        names = b"big-hook-name\n" * 4680
+        session = self.hook_terminal()
+        for size, offered in ((65536, b"big-hook-"), (65537, b"big-target")):
+            output = names + b"big-hook-" + b"x" * (size - len(names) - 10) + b"\n"
+            self.assertEqual(len(output), size)
+            (self.work / "hostile-output").write_bytes(output)
+            result = session.run(b"spam hostile big-\t")
+            self.assertEqual(self.hook_arguments(), [b"hostile", b"big-"])
+            self.assertIn(b"\r\n<hostile>\r\n<" + offered + b">\r\n", result, size)
+
+    def test_completion_hook_kills_the_helpers_children(self):
+        # A child of the helper keeps the output pipe open; at the time limit
+        # the helper's whole process group is killed, the child included.
+        os.mkfifo(self.work / "fifo")
+        (self.work / "grand-target").touch()
+        session = self.hook_terminal()
+        session.run(b"spam grand grand-t\t")
+        self.assertEqual(self.hook_arguments(), [b"grand", b"grand-t"])
+        child = int((self.work / "hook-grand").read_text())
+        self.addCleanup(lambda: os.kill(child, signal.SIGKILL) if process_alive(child) else None)
+        deadline = time.monotonic() + 3
+        while process_alive(child) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(process_alive(child), "the helper's child survived")
+
+    def test_completion_hook_gives_the_helper_only_the_standard_descriptors(self):
+        # The helper blocks opening a FIFO after exec: every descriptor it has
+        # then came from the shell without close-on-exec. On x86_64 there is none
+        # above 2; an emulator (Rosetta) keeps the programs it runs open, so
+        # executable files are not counted. A pipe, the terminal, a signalfd or
+        # a data file is a leak.
+        os.mkfifo(self.work / "fifo")
+        command = [os.fsencode(self.work / "cat"), os.fsencode(self.work / "fifo")]
+        session = self.hook_terminal()
+        session.send(b"spam fds \t")
+        leaked = None
+        deadline = time.monotonic() + 3
+        while leaked is None and time.monotonic() < deadline:
+            try:
+                pid = int((self.work / "hook-pid").read_text())
+                if Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[:2] == command:
+                    fds = [f"/proc/{pid}/fd/{fd}"
+                           for fd in os.listdir(f"/proc/{pid}/fd") if int(fd) > 2]
+                    leaked = [os.readlink(fd) for fd in fds if not executable_file(fd)]
+            except (FileNotFoundError, ProcessLookupError, ValueError):
+                pass
+            time.sleep(0.01)
+        self.assertEqual(leaked, [])
+        session.run(b"\x15")
+
+    def test_completion_hook_child_runs_a_chld_trap_once(self):
+        # The shell's rule (docs/slopsh/README.md): a CHLD action runs once for
+        # each child of the shell, as for a command substitution's.
+        session = self.hook_terminal()
+        session.run(b"trap 'printf \"<chld>\\n\"' CHLD")
+        session.send(b"spam ins\t")
+        result = session.read_until(b"<chld>") + session.read_for(0.5)
+        self.assertEqual(result.count(b"<chld>"), 1, result)
+        self.assertIn(b"spam install", result)
+        session.run(b"\x15")
 
     def test_completion_hook_runs_only_for_plain_literal_words(self):
         (self.work / "install-me").touch()
