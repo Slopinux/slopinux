@@ -91,14 +91,24 @@ static int finish(pid_t pid, const struct timespec *start, int kill_now)
         if (waited < 0)
             return -1;
         if (kill_now || elapsed_ms(start) >= HOOK_MS) {
+            /* The group's result changes nothing: ESRCH means the helper has
+             * not called setsid() yet and so has no children; no other failure
+             * is possible for our own child's group, and nothing else could
+             * reach it. The helper itself is killed next in any case. */
             (void)kill(-pid, SIGKILL);
-            (void)kill(pid, SIGKILL);  /* if it has not called setsid() yet */
+            /* Our own child cannot be gone before waitpid() reaps it; if it
+             * still cannot be killed, waiting for it could block the shell, so
+             * it is left unreaped. */
+            if (kill(pid, SIGKILL) < 0)
+                return -1;
             do {
                 waited = waitpid(pid, &status, 0);
             } while (waited < 0 && errno == EINTR);
             return -1;
         }
-        (void)poll(NULL, 0, 5);
+        /* A pause that cannot be made would turn this into a busy loop. */
+        if (poll(NULL, 0, 5) < 0 && errno != EINTR)
+            kill_now = 1;
     }
 }
 
@@ -148,6 +158,7 @@ int sh_complete_hook(struct sh_state *shell, char **words,
     struct sh_launch launch = {0, 0, 0, 0, 1}; /* not a job; failures are silent */
     pid_t pid = sh_fork(shell, &launch);
     if (pid < 0) {
+        /* Already giving up; Linux frees the descriptors even when close fails. */
         (void)close(pipefd[0]);
         (void)close(pipefd[1]);
         return 0;
@@ -160,9 +171,11 @@ int sh_complete_hook(struct sh_state *shell, char **words,
             _exit(127);
         _exit(sh_exec(argv, ""));
     }
-    (void)close(pipefd[1]);
-    long length = collect(pipefd[0], &start);
-    (void)close(pipefd[0]);
+    /* Every failure here gives no candidates and ends the helper at once. An
+     * unclosed write end would also keep the output from ending. */
+    long length = close(pipefd[1]) < 0 ? -1 : collect(pipefd[0], &start);
+    if (close(pipefd[0]) < 0)
+        length = -1;
     if (finish(pid, &start, length < 0) < 0 || length < 0 ||
         (length > 0 && output[length - 1] != '\n'))
         return 0;
