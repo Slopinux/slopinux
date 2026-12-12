@@ -1097,6 +1097,15 @@ def dependency_refusals(repo):
     o = fresh("deps-store-out")
     res = build_in(st, r, o, "--no-cache", status=1)
     check("stand-in:" not in err(res) and not any(o.iterdir()), f"refused: a modified store object {err(res)}")
+    obj = st / "store" / sha(PKGS["cc1"])
+    check(err(res) == f"spam: the store object {obj} of build dependency cc@1.0 is damaged: bin/cc is modified, missing or unmanaged. "
+          "If spam check passes, no profile uses it: remove that directory and build again (spam unpacks it again from its archive). "
+          "If spam check reports it, a profile uses it too, and removing it would damage that profile\n",
+          f"refused: a modified store object names the package and the object {err(res)}")
+    run(st, "check")
+    shutil.rmtree(obj)
+    build_in(st, r, o, "--no-cache")
+    check(f.read_bytes() == b"cc 1.0\n", "a removed store object is unpacked again")
 
 
 def hostile_dependency(repo):
