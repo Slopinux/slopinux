@@ -1055,7 +1055,7 @@ most conservative reading and recorded with its alternatives; none blocks 14e:
   equal to the input refused, structure copy without `memcpy`, `%al` set to 0 for
   calls without a prototype, small arguments and return values extended to 32 bits,
   inline definitions not emitted, alignment above 16 and `_Thread_local` refused, no
-  `.size`/`.type` alignment for functions, string literals not merged, the limits, and a
+  `.size` and no alignment directive for functions, string literals not merged, the limits, and a
   partial overwrite of an address constant refused. D-140 lists each with its
   alternatives.
 
