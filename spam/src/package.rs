@@ -36,6 +36,29 @@ pub enum Error {
     Symlink,
     Compression(gzip::Error),
 }
+impl Error {
+    /// A short description for messages.
+    pub fn text(&self) -> &'static str {
+        match self {
+            Error::Header => "the archive header is invalid",
+            Error::Version => "the archive format version is not supported",
+            Error::Limit => "the archive exceeds a size or count bound",
+            Error::Length => "the archive length is inconsistent",
+            Error::Signature => "the archive signature does not verify",
+            Error::Index => "the archive index is invalid",
+            Error::Metadata => "the package metadata is invalid",
+            Error::Path => "a path in the archive is invalid",
+            Error::Mode => "a file mode in the archive is not allowed",
+            Error::EntryType => "an entry type in the archive is not allowed",
+            Error::Order => "the archive entries are out of order",
+            Error::Parent => "an archive entry lacks its parent directory",
+            Error::Offset => "the archive file offsets are inconsistent",
+            Error::Checksum => "an archive file checksum does not match",
+            Error::Symlink => "a symbolic link in the archive is unsafe",
+            Error::Compression(_) => "an archive file stream is not valid gzip",
+        }
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
     File(Vec<u8>),
@@ -529,6 +552,13 @@ pub fn build(package_toml: &str, entries: &[Entry], seed: &[u8; 32]) -> Result<V
 /// Verify against ONE externally trusted key. No embedded key grants trust.
 /// Exact total length, including the signature, is required; no trailing bytes.
 pub fn verify(bytes: &[u8], key: &[u8; 32]) -> Result<VerifiedPackage, Error> {
+    verify_any(bytes, core::slice::from_ref(key)).map(|(verified, _)| verified)
+}
+
+/// Verify against the first of several externally trusted keys whose signature is
+/// valid, hashing the archive once; returns that key's position. `Signature` if no
+/// key made the signature; every other error is the archive's own, as for `verify`.
+pub fn verify_any(bytes: &[u8], keys: &[[u8; 32]]) -> Result<(VerifiedPackage, usize), Error> {
     if bytes.len() > MAX_PACKAGE {
         return Err(Error::Limit);
     }
@@ -558,18 +588,21 @@ pub fn verify(bytes: &[u8], key: &[u8; 32]) -> Result<VerifiedPackage, Error> {
         return Err(Error::Length);
     }
     let message = signed_message(&bytes[..end]);
-    // SAFETY: key and signature have exactly the C API's fixed sizes; message is valid.
-    if unsafe {
-        ffi::slop_ed25519_verify(
-            key.as_ptr(),
-            message.as_ptr().cast(),
-            message.len(),
-            bytes[end..].as_ptr(),
-        )
-    } != 1
-    {
+    let signed = |key: &[u8; 32]| {
+        // SAFETY: key and signature have exactly the C API's fixed sizes; message is valid.
+        let status = unsafe {
+            ffi::slop_ed25519_verify(
+                key.as_ptr(),
+                message.as_ptr().cast(),
+                message.len(),
+                bytes[end..].as_ptr(),
+            )
+        };
+        status == 1
+    };
+    let Some(which) = keys.iter().position(signed) else {
         return Err(Error::Signature);
-    }
+    };
     let index = json::parse(&bytes[32..32 + index_len]).map_err(|_| Error::Index)?;
     if !matches!(&index, Json::Object(m) if m.len() == 2) {
         return Err(Error::Index);
@@ -636,8 +669,11 @@ pub fn verify(bytes: &[u8], key: &[u8; 32]) -> Result<VerifiedPackage, Error> {
         return Err(Error::Offset);
     }
     validate_entries(&entries)?;
-    Ok(VerifiedPackage {
-        metadata: package_toml.to_string(),
-        entries,
-    })
+    Ok((
+        VerifiedPackage {
+            metadata: package_toml.to_string(),
+            entries,
+        },
+        which,
+    ))
 }

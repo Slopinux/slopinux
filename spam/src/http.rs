@@ -78,6 +78,9 @@ pub enum Error {
     IdleTimeout,
     /// The attempt took longer than the total limit.
     TotalTimeout,
+    /// The job took longer than its overall limit across all mirrors
+    /// (`download::Job::limit_ms`); final: no further mirror is tried.
+    JobTimeout,
     /// The response is malformed or ended early (see [`ParseError`]).
     Protocol(ParseError),
     /// The server answered with this status (not 2xx, redirect or a handled 416).
@@ -113,7 +116,7 @@ pub enum Error {
 impl Error {
     /// A local failure: trying another mirror cannot help.
     pub fn is_final(&self) -> bool {
-        matches!(self, Self::Sink(_) | Self::Local(_) | Self::Invalid(_))
+        matches!(self, Self::Sink(_) | Self::Local(_) | Self::Invalid(_) | Self::JobTimeout)
     }
 
     /// The connection was cut while the body was arriving: the bytes received so far
@@ -136,6 +139,7 @@ impl Error {
             Self::Io(_) => "io",
             Self::IdleTimeout => "idle-timeout",
             Self::TotalTimeout => "total-timeout",
+            Self::JobTimeout => "job-timeout",
             Self::Protocol(_) => "protocol",
             Self::Status(_) => "status",
             Self::MissingLocation => "missing-location",
@@ -164,6 +168,7 @@ impl fmt::Display for Error {
             Self::Io(errno) => write!(f, "connection error (errno {})", errno),
             Self::IdleTimeout => f.write_str("no data received in time"),
             Self::TotalTimeout => f.write_str("download took too long"),
+            Self::JobTimeout => f.write_str("the file took longer than its overall limit over all servers"),
             Self::Protocol(e) => write!(f, "invalid response: {}", e),
             Self::Status(code) => write!(f, "server answered {}", code),
             Self::MissingLocation => f.write_str("redirect without a single Location"),
@@ -267,24 +272,36 @@ pub struct Transfer {
     connect_deadline: u64,
     phase_deadline: u64,
     total_deadline: u64,
+    /// [`Fetch::deadline`], `u64::MAX` without one.
+    job_deadline: u64,
+}
+
+/// What one attempt fetches, and where to (the arguments of [`Transfer::start`]).
+pub struct Fetch {
+    pub url: Url,
+    /// The sink, holding `written` valid bytes (resumed with `Range` if above 0)
+    /// and positioned after them.
+    pub sink: i32,
+    pub written: u64,
+    pub max_size: u64,
+    /// With a SHA-256, the finished file must be exactly `max_size` bytes with it,
+    /// and `sink` must be open for reading too.
+    pub expect: Option<[u8; 32]>,
+    /// The end of the whole job on the monotonic clock (`net::now_ms`), over all
+    /// its mirrors (`download::Job::limit_ms`). This attempt's own waits (name
+    /// lookups, the first and after a redirect, and the time until `poll` wakes
+    /// it) end there with [`Error::JobTimeout`]; the scheduler then ends the
+    /// attempt after at most one more read of a ready socket. Another job's name
+    /// lookup is cut at this deadline too (owners' answer 192.b); another job's
+    /// hashing of a finished file can hold the shared loop past it (191.a, D-118).
+    /// `None`: only the per-attempt limits.
+    pub deadline: Option<u64>,
 }
 
 impl Transfer {
-    /// Starts fetching `url` into `sink`, which holds `written` valid bytes (resumed
-    /// with `Range` if above 0) and is positioned after them. With `expect`, the
-    /// finished file must be exactly `max_size` bytes with that SHA-256, and `sink`
-    /// must be open for reading too.
-    #[allow(clippy::too_many_arguments)]
-    pub fn start(
-        url: Url,
-        sink: i32,
-        written: u64,
-        max_size: u64,
-        expect: Option<[u8; 32]>,
-        limits: Limits,
-        resolver: &mut Resolver,
-        now: u64,
-    ) -> Result<Transfer, Error> {
+    /// Starts fetching `fetch.url` into `fetch.sink` (see [`Fetch`]).
+    pub fn start(fetch: Fetch, limits: Limits, resolver: &mut Resolver, now: u64) -> Result<Transfer, Error> {
+        let Fetch { url, sink, written, max_size, expect, deadline } = fetch;
         let mut transfer = Transfer {
             visited: alloc::vec![url.clone()],
             url,
@@ -309,6 +326,7 @@ impl Transfer {
             connect_deadline: 0,
             phase_deadline: 0,
             total_deadline: now.saturating_add(u64::from(limits.total_ms)),
+            job_deadline: deadline.unwrap_or(u64::MAX),
         };
         transfer.begin_request(resolver, now)?;
         Ok(transfer)
@@ -322,6 +340,12 @@ impl Transfer {
     /// The current sink length.
     pub fn written(&self) -> u64 {
         self.written
+    }
+
+    /// The sink holds bytes this attempt did not fetch: it continued an earlier
+    /// file with `Range` and was not answered with the whole file (D-118).
+    pub fn continued(&self) -> bool {
+        self.base > 0
     }
 
     /// The final length, once known.
@@ -341,7 +365,7 @@ impl Transfer {
 
     /// When the transfer next has to act if nothing happens.
     pub fn deadline(&self) -> u64 {
-        self.phase_deadline.min(self.total_deadline)
+        self.phase_deadline.min(self.total_deadline).min(self.job_deadline)
     }
 
     /// A new request on `self.url` from the current sink length: resolve, connect.
@@ -354,8 +378,11 @@ impl Transfer {
         self.total = None;
         self.connect_deadline = now.saturating_add(u64::from(self.limits.connect_ms));
         // The lookup may use neither more than the connect limit nor the total
-        // time that is left.
-        let left = self.connect_deadline.min(self.total_deadline).saturating_sub(now);
+        // time that is left, of the attempt or of the job.
+        if now >= self.job_deadline {
+            return Err(Error::JobTimeout);
+        }
+        let left = self.connect_deadline.min(self.total_deadline).min(self.job_deadline).saturating_sub(now);
         if left == 0 {
             return Err(Error::TotalTimeout);
         }
@@ -367,9 +394,13 @@ impl Transfer {
             Err(failure) if failure.is_local() => {
                 return Err(Error::Local(if failure.errno > 0 { failure.errno } else { ffi::EIO }));
             }
+            Err(_) if now >= self.job_deadline => return Err(Error::JobTimeout),
             Err(_) if now >= self.total_deadline => return Err(Error::TotalTimeout),
             Err(failure) => return Err(Error::Resolve(failure)),
         };
+        if now >= self.job_deadline {
+            return Err(Error::JobTimeout);
+        }
         self.next_addr = 0;
         self.last_errno = 0;
         self.connect_next(now)
@@ -414,6 +445,9 @@ impl Transfer {
 
     /// The deadline has passed (`now >= deadline()`).
     pub fn on_timer(&mut self, now: u64) -> Result<Progress, Error> {
+        if now >= self.job_deadline {
+            return Err(Error::JobTimeout);
+        }
         if now >= self.total_deadline {
             return Err(Error::TotalTimeout);
         }
@@ -442,7 +476,8 @@ impl Transfer {
         if revents & c::POLLNVAL != 0 {
             return Err(Error::Local(ffi::EBADF));
         }
-        // A peer that keeps the socket busy must not outlive the total limit.
+        // A peer that keeps the socket busy must not outlive the total limit (the
+        // scheduler enforces the job's deadline, see `download::run`).
         if now >= self.total_deadline {
             return Err(Error::TotalTimeout);
         }

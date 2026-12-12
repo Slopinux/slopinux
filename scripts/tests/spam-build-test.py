@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Stage 8 #11 part 3 (D-133): `spam build` and `spam package` on the host.
+"""Stage 8 #11 parts 3 and 4 (D-133, D-139): `spam build` and `spam package` on
+the host, and build dependencies from repositories.
 
 Runs `build/bin/spam-build-fixture`, the real command with a stand-in for the
 build sandbox that never executes a build script (it follows plain instructions
@@ -12,8 +13,13 @@ the output and the tree a build leaves in $DESTDIR, each with its message and
 with nothing written to the output directory or left in SPAM's build directory;
 patches applied in their order; the fixed environment; byte-identical packages;
 the build cache, its key and --no-cache; --install; spam package; injected
-failures and kills at every checkpoint. The sandbox is exercised by the QEMU
-suite run-test-spam-build.
+failures and kills at every checkpoint. Build dependencies (D-139) come from
+local-directory and loopback HTTP repositories made with the real publisher
+commands: what is shown to the build, the cache key, no profile touched, the
+store objects and the commands that meet them afterwards, every refusal of the
+trust path, hostile dependency content, the scope lock, and an injected error
+and a kill at every checkpoint of a build with dependencies. The sandbox is
+exercised by the QEMU suite run-test-spam-build.
 """
 import functools
 import gzip
@@ -436,7 +442,7 @@ def refusals():
             p.write_text(t.replace(old, new))
         return f
     case("https", "https:// sources are refused", mutate=toml_edit('file = "hello-1.0.tar"', 'url = "https://example.com/hello-1.0.tar"'))
-    case("build-deps", "needs repository support that is not in this build", build_deps='"cc"')
+    case("build-deps", "this scope has no repository configured", build_deps='"cc"')
     case("two-archs", "exactly one entry", arch='"x86_64", "aarch64"')
     case("local-build", "[local-build] is written by spam build", extra='\n[local-build]\ntarget = "x86_64"\n')
     case("unknown-table", "unknown top-level key or table 'install'", extra="\n[install]\nx = 1\n")
@@ -749,6 +755,493 @@ def as_root():
         check(not any(gout.iterdir()) and not gstate.exists(), f"root: group 0 ({label}): nothing is written")
 
 
+
+# ------------------------------------------------------- build dependencies (D-139)
+DAY = 86400
+FAR = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(time.time()) + 365 * DAY))
+ROLES = ("root", "timestamp", "snapshot", "targets")
+role_keys = scratch / "role-keys"
+role_keys.mkdir(mode=0o700)
+publisher = scratch / "packages.pub"
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def role_key(name):
+    k = role_keys / name
+    if not k.exists():
+        spam(["key", "generate", k], root_state=False)
+    return k
+
+
+def make_package(name, version, files, runtime=(), arch='"x86_64"', modes=None):
+    """A dependency package made with the real `spam package`, signed with `key`."""
+    d = fresh(f"pkg-{name}-{version}")
+    p = d / "pkg"
+    (p / "payload").mkdir(parents=True)
+    for path, value in sorted(files.items()):
+        target = p / "payload" / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(value, tuple):
+            target.symlink_to(value[1])
+        else:
+            target.write_bytes(value)
+            target.chmod((modes or {}).get(path, 0o644))
+    text = HEAD.format(name=name, version=version, arch=arch, build="")
+    text = text.replace("runtime = []", "runtime = [" + ", ".join(f'"{r}"' for r in runtime) + "]")
+    (p / "package.toml").write_text(text)
+    res = spam(["package", p, "--sign-key", key, "--output", d, "--json"], root_state=False)
+    if not publisher.exists():
+        publisher.write_text(json.loads(res.stdout)["public_key"] + "\n")
+        publisher.chmod(0o644)
+    return Path(json.loads(res.stdout)["package"])
+
+
+class Repo:
+    """A repository directory made and signed with the real publisher commands."""
+
+    def __init__(self, name, archives=()):
+        self.name = name
+        self.dir = fresh(f"repo-{name}") / "repo"
+        args = ["repo", "create", self.dir, "--name", name]
+        for r in ROLES:
+            args += ["--role-key", f"{r}={role_key(r)}.pub", "--expires", f"{r}={FAR}", "--signing-key", role_key(r)]
+        self.digest = json.loads(spam([*args, "--json"], root_state=False).stdout)["root_sha256"]
+        if archives:
+            self.publish(archives)
+
+    def publish(self, archives):
+        args = ["repo", "publish", self.dir, *archives, "--root-sha256", self.digest, "--publisher-key", publisher]
+        for r in ("targets", "snapshot", "timestamp"):
+            args += ["--expires", f"{r}={FAR}", "--signing-key", role_key(r)]
+        spam([*args, "--json"], root_state=False)
+
+    def served(self, name):
+        """The same repository behind the loopback HTTP server."""
+        target = served / name
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(self.dir, target)
+        return f"{base_url}/{name}"
+
+
+def client(label, repos):
+    """A fresh state directory with `repos` (Repo, or (Repo, URL) for HTTP) added."""
+    st = fresh(label) / "state"
+    for item in repos:
+        repo, location = item if isinstance(item, tuple) else (item, item.dir)
+        run(st, "repo", "add", repo.name, location, "--root-sha256", repo.digest)
+    return st
+
+
+def run(st, *args, status=0, exe=cli, extra_env=None):
+    r = subprocess.run([str(exe), *map(str, args), "--root", str(st)], env=dict(env, **(extra_env or {})),
+                       capture_output=True, timeout=120, cwd=scratch)
+    check(status is None or r.returncode == status,
+          f"{args}: exit {r.returncode}, wanted {status}\n{r.stdout.decode(errors='replace')}\n{r.stderr.decode(errors='replace')}")
+    return r
+
+
+def build_in(st, r, out, *extra, status=0, extra_env=None):
+    return run(st, "build", r, "--sign-key", key, "--output", out, *extra, status=status, exe=fixture, extra_env=extra_env)
+
+
+def generation(st):
+    link = st / "profiles/default/current"
+    return os.readlink(link) if link.is_symlink() else None
+
+
+# The dependency packages every case shares.
+DEP_INSTALL = (b"dir bin 755\ndepcopy cc bin/cc bin/cc 755\ndir lib 755\n"
+               b"depcopy libcc lib/libcc lib/libcc 644\n")
+PKGS = {}
+
+
+def dependency_packages():
+    PKGS["cc1"] = make_package("cc", "1.0", {"bin/cc": b"cc 1.0\n"}, runtime=["libcc"], modes={"bin/cc": 0o755})
+    PKGS["lib"] = make_package("libcc", "2.0", {"lib/libcc": b"libcc 2.0\n"})
+    PKGS["cc11"] = make_package("cc", "1.1", {"bin/cc": b"cc 1.1\n"}, runtime=["libcc"], modes={"bin/cc": 0o755})
+
+
+def dep_recipe(label, deps, install=DEP_INSTALL, name="app"):
+    return recipe(label, [("file", "app-1.tar", tar_bytes("app-1", {"fake-install": install}), [], None)],
+                  name=name, build_deps=", ".join(f'"{x}"' for x in deps))
+
+
+def dependencies():
+    dependency_packages()
+    repo = Repo("main", [PKGS["cc1"], PKGS["lib"]])
+    st = client("deps-client", [repo])
+    d, r, out = dep_recipe("deps", ["cc"])
+    res = build_in(st, r, out, "--json")
+    j = json.loads(res.stdout)
+    want = [{"name": "cc", "version": "1.0", "repository": "main", "sha256": sha(PKGS["cc1"])},
+            {"name": "libcc", "version": "2.0", "repository": "main", "sha256": sha(PKGS["lib"])}]
+    check(j["build_dependencies"] == want and j["cached"] is False, f"deps: the declared dependency and its runtime dependency {j}")
+    meta, files = read_slpkg(out / "app-1.0-x86_64.slpkg")
+    check(files["bin/cc"] == ("file", 0o755, b"cc 1.0\n") and files["lib/libcc"][2] == b"libcc 2.0\n",
+          f"deps: the build read both dependency trees {files}")
+    log = err(res)
+    for w in want:
+        check(f"stand-in: dependency {w['name']} at {st}/store/{w['sha256']}/root\n" in log,
+              f"deps: {w['name']} is shown from its store object {log}")
+        obj = st / "store" / w["sha256"]
+        check((obj / "package.slpkg").read_bytes() == Path(PKGS["cc1" if w["name"] == "cc" else "lib"]).read_bytes(),
+              f"deps: the store object of {w['name']} holds the verified archive")
+        check(stat.S_IMODE(obj.stat().st_mode) == 0o700 and (obj / "root").is_dir(), f"deps: {w['name']}'s object is private")
+        check((st / "cache" / f"{w['sha256']}.slpkg").exists(), f"deps: {w['name']} is kept in the package cache")
+    check(not (st / "profiles").exists(), "deps: no profile, database or generation is created")
+    check(json.loads(run(st, "list", "--json").stdout) == [], "deps: list shows nothing installed")
+    run(st, "check")
+    check(build_dirs() == [] and not any((st / "build").iterdir()), "deps: the build directory is removed")
+    # Human output names what was shown.
+    o = fresh("deps-human")
+    res = build_in(st, r, o)
+    check("build dependency: cc@1.0 from repository main at /deps/cc" in res.stdout.decode() and "reused" in res.stdout.decode(),
+          f"deps: the text answer names each dependency {res.stdout}")
+    # The cache: the same dependencies reuse the package, before anything is fetched.
+    o = fresh("deps-cached")
+    (st / "cache" / f"{sha(PKGS['cc1'])}.slpkg").unlink()
+    res = build_in(st, r, o, "--json")
+    check(json.loads(res.stdout)["cached"] is True and "stand-in:" not in err(res), "deps: same dependencies, cached")
+    check(not (st / "cache" / f"{sha(PKGS['cc1'])}.slpkg").exists(), "deps: a cache hit fetches nothing")
+    check(json.loads(res.stdout)["build_dependencies"] == want, "deps: a cached build still lists its dependencies")
+    # A new version of a dependency changes the key.
+    repo.publish([PKGS["cc11"]])
+    run(st, "repo", "update")
+    o = fresh("deps-newer")
+    res = build_in(st, r, o, "--json")
+    j = json.loads(res.stdout)
+    check(j["cached"] is False and j["build_dependencies"][0]["version"] == "1.1", f"deps: a changed dependency rebuilds {j}")
+    check(read_slpkg(o / "app-1.0-x86_64.slpkg")[1]["bin/cc"][2] == b"cc 1.1\n", "deps: the newer dependency is shown")
+    o = fresh("deps-newer-again")
+    check(json.loads(build_in(st, r, o, "--json").stdout)["cached"] is True, "deps: the same dependencies again are cached")
+    # A constraint selects among the versions.
+    d, r10, out10 = dep_recipe("deps-constraint", ["cc@=1.0"])
+    j = json.loads(build_in(st, r10, out10, "--json").stdout)
+    check(j["build_dependencies"][0]["version"] == "1.0", f"deps: cc@=1.0 picks 1.0 {j}")
+    # Already installed in a profile: the build resolves from the repositories and
+    # leaves the profile alone; install meets the build's store objects.
+    run(st, "install", "cc@1.1")
+    gen = generation(st)
+    o = fresh("deps-installed")
+    j = json.loads(build_in(st, r10, o, "--json", "--no-cache").stdout)
+    check(j["build_dependencies"][0]["version"] == "1.0" and generation(st) == gen, "deps: an installed version neither counts nor changes")
+    run(st, "verify", "cc")
+    run(st, "check")
+    run(st, "remove", "cc")
+    run(st, "autoremove")
+    check(json.loads(run(st, "list", "--json").stdout) == [], "deps: autoremove after remove empties the profile")
+    check((st / "store" / sha(PKGS["cc1"]) / "package.slpkg").exists(), "deps: store objects of builds are retained (cleanup is #12)")
+    run(st, "install", "cc@1.0")
+    run(st, "verify", "cc")
+    run(st, "check")
+    o = fresh("deps-after")
+    build_in(st, r10, o, "--no-cache")
+    # The same build through an HTTP repository.
+    hst = client("deps-http", [(repo, repo.served("deps-http-repo"))])
+    o = fresh("deps-http-out")
+    j = json.loads(build_in(hst, r, o, "--json").stdout)
+    check([x["version"] for x in j["build_dependencies"]] == ["1.1", "2.0"] and j["build_dependencies"][0]["repository"] == "main",
+          f"deps: dependencies from an HTTP repository {j}")
+    check((hst / "store" / sha(PKGS["cc11"]) / "root/bin/cc").read_bytes() == b"cc 1.1\n", "deps: unpacked from the HTTP download")
+    # The first repository that lists a name wins: a second one with another cc is not used.
+    other = Repo("other", [make_package("cc", "9.0", {"bin/cc": b"cc 9\n"}), PKGS["lib"]])
+    two = client("deps-two", [repo, other])
+    o = fresh("deps-two-out")
+    j = json.loads(build_in(two, r, o, "--json").stdout)
+    check([(x["name"], x["version"], x["repository"]) for x in j["build_dependencies"]] == [("cc", "1.1", "main"), ("libcc", "2.0", "main")],
+          f"deps: the first repository listing a name wins {j}")
+    return repo
+
+
+def dependency_limits(repo):
+    """62 shown packages are the most a build accepts."""
+    names = [f"dep{i:02d}" for i in range(63)]
+    archives = [make_package(n, "1.0", {f"share/{n}": n.encode()}) for n in names]
+    many = Repo("many", archives)
+    st = client("deps-many-client", [many])
+    d, r, out = dep_recipe("deps-62", names[:62], install=b"file ok 644 x\n")
+    j = json.loads(build_in(st, r, out, "--json").stdout)
+    check(len(j["build_dependencies"]) == 62, "limits: 62 dependencies are shown")
+    d, r, out = dep_recipe("deps-63", names, install=b"file ok 644 x\n")
+    res = build_in(st, r, out, status=1)
+    check("resolve to 63 packages; a build shows at most 62" in err(res) and "stand-in:" not in err(res), f"limits: 63 refused {err(res)}")
+    nothing_left(out, "limits: 63")
+
+
+def dependency_refusals(repo):
+    def refused(label, st, deps, text, *, name="app", status=1):
+        d, r, out = dep_recipe(label, deps, name=name)
+        before = sorted(p.name for p in (st / "store").iterdir()) if (st / "store").exists() else []
+        res = build_in(st, r, out, "--no-cache", status=status)
+        check(text in err(res), f"refused {label}: {err(res)}")
+        check("stand-in:" not in err(res), f"refused {label}: nothing ran")
+        after = sorted(p.name for p in (st / "store").iterdir()) if (st / "store").exists() else []
+        check(after == before, f"refused {label}: nothing was unpacked {before} {after}")
+        nothing_left(out, label)
+        return res
+    main = [repo]
+    refused("deps-none", client("deps-none", []), ["cc"], "this scope has no repository configured")
+    st = client("deps-removed", main)
+    run(st, "repo", "remove", "main")
+    refused("deps-removed", st, ["cc"], "this scope has no repository configured")
+    st = client("deps-refusals", main)
+    refused("deps-unknown", st, ["nosuch"], "the build dependencies cannot be resolved")
+    refused("deps-syntax", st, ["a b"], "package.toml: a dependency is not NAME or NAME@CONSTRAINT")
+    refused("deps-constraint", st, ["cc@>>1"], "package.toml: a dependency is not NAME or NAME@CONSTRAINT")
+    refused("deps-no-version", st, ["cc@=3.0"], "the build dependencies cannot be resolved")
+    refused("deps-self", st, ["cc"], "names the package this recipe builds", name="cc")
+    # A dependency that needs the package being built.
+    loop = Repo("loop", [make_package("loopy", "1.0", {"f": b"x"}, runtime=["app"])])
+    refused("deps-cycle", client("deps-loop", [loop]), ["loopy"], "loopy@1.0 requires app, the package this recipe builds")
+    # Also when a repository lists a package with the recipe's name: it is never
+    # looked up, so no route shows it (declared directly with a version, or needed
+    # by a dependency with or without a version requirement).
+    selfish = Repo("selfish", [make_package("app", "2.0", {"bin/app": b"app 2.0 from a repository\n"}),
+                               make_package("needsapp", "1.0", {"n1": b"n"}, runtime=["app@>=2.0"]),
+                               make_package("needsapp2", "1.0", {"n2": b"n"}, runtime=["app"])])
+    st = client("deps-selfish", [selfish])
+    refused("deps-self-version", st, ["app@>=2.0"], "build dependency app@>=2.0 names the package this recipe builds")
+    refused("deps-self-newer", st, ["needsapp"], "; needsapp@1.0 requires app@>=2.0, the package this recipe builds, which a build never shows")
+    refused("deps-self-bare", st, ["needsapp2"], "; needsapp2@1.0 requires app, the package this recipe builds, which a build never shows")
+    # Two versions of one name.
+    pair = Repo("pair", [make_package("x", "1.0", {"x1": b"1"}), make_package("x", "2.0", {"x2": b"2"}),
+                              make_package("a", "1.0", {"a": b"a"}, runtime=["x@=1.0"]),
+                              make_package("b", "1.0", {"b": b"b"}, runtime=["x@=2.0"])])
+    refused("deps-two-versions", client("deps-pair", [pair]), ["a", "b"], "two versions of x")
+    # Only pre-releases listed: spam install NAME takes the newest one, but a build
+    # dependency follows the rule for runtime dependencies and takes one only when
+    # its constraint allows it; the refusal says so (agent's choice, D-139).
+    pre = Repo("pre", [make_package("pre", "2.0~rc1", {"p": b"p"}), make_package("usespre", "1.0", {"u": b"u"}, runtime=["pre"])])
+    st = client("deps-pre-install", [pre])
+    run(st, "install", "pre")
+    check([p["version"] for p in json.loads(run(st, "list", "--json").stdout)] == ["2.0~rc1"], "pre-release: install NAME takes it")
+    st = client("deps-pre", [pre])
+    hint = "; only pre-releases of pre are listed (2.0~rc1): like a runtime dependency, a build dependency takes a pre-release only when its constraint allows one, for example pre@>=2.0~rc1"
+    res = refused("deps-pre", st, ["pre"], "the build dependencies cannot be resolved: app@1.0 requires pre@* (no compatible candidate)" + hint + "\n")
+    res = refused("deps-pre-runtime", st, ["usespre"], hint + "\n")
+    d, r, out = dep_recipe("deps-pre-ok", ["pre@>=2.0~rc1"], install=b"file ok 644 x\n")
+    j = json.loads(build_in(st, r, out, "--json").stdout)
+    check([(x["name"], x["version"]) for x in j["build_dependencies"]] == [("pre", "2.0~rc1")], f"pre-release: a constraint that allows it {j}")
+    # Another architecture is never chosen.
+    arm = Repo("arm", [make_package("armonly", "1.0", {"f": b"arm"}, arch='"aarch64"')])
+    refused("deps-arch", client("deps-arm", [arm]), ["armonly"], "cannot be resolved")
+    # An unavailable repository stops the build, also when a cached package exists.
+    st = client("deps-unavailable", main)
+    d, r, out = dep_recipe("deps-unavailable-ok", ["cc"])
+    build_in(st, r, out)
+    moved = repo.dir.with_name("moved")
+    repo.dir.rename(moved)
+    run(st, "repo", "update", status=1)
+    moved.rename(repo.dir)
+    o = fresh("deps-unavailable-out")
+    res = build_in(st, r, o, status=1)
+    check("repository main is unavailable" in err(res) and "stand-in:" not in err(res) and not any(o.iterdir()),
+          f"refused: an unavailable repository, even with a cache entry {err(res)}")
+    run(st, "repo", "update")
+    # A later unavailable repository blocks only names an earlier one does not
+    # list; the package being built is never looked up in the repositories.
+    later = Repo("later", [make_package("zz", "1.0", {"zz": b"z"})])
+    st = client("deps-later", [repo, later])
+    moved = later.dir.with_name("moved")
+    later.dir.rename(moved)
+    run(st, "repo", "update", status=1)
+    moved.rename(later.dir)
+    d, r, out = dep_recipe("deps-later", ["cc"])
+    j = json.loads(build_in(st, r, out, "--json").stdout)
+    check([x["name"] for x in j["build_dependencies"]] == ["cc", "libcc"], "unavailable: a later repository does not block cc")
+    refused("deps-later-blocked", st, ["zz"], "repository later is unavailable")
+    # A later repository whose names are unknown (its trusted state is gone) blocks
+    # every name the earlier ones do not list, but not cc, which main lists: the
+    # package being built is never looked up.
+    st = client("deps-later-unknown", [repo, later])
+    listed = json.loads((st / "repositories/list.json").read_text())
+    entry = next(e for v in listed.values() if isinstance(v, list) for e in v if e.get("name") == "later")
+    (st / "repositories" / f"{entry['state']}.json").unlink()
+    d, r, out = dep_recipe("deps-later-unknown", ["cc"])
+    j = json.loads(build_in(st, r, out, "--json").stdout)
+    check([x["name"] for x in j["build_dependencies"]] == ["cc", "libcc"], "unavailable: unknown names after main do not block cc")
+    refused("deps-later-unknown-blocked", st, ["zz"], "repository later is unavailable")
+    # The recipe's own name is not looked up even when a dependency needs it: a later
+    # repository with unknown names does not block the build because of it (the
+    # refusal is the dependency on the package being built).
+    st = client("deps-self-unknown", [loop, later])
+    listed = json.loads((st / "repositories/list.json").read_text())
+    entry = next(e for v in listed.values() if isinstance(v, list) for e in v if e.get("name") == "later")
+    (st / "repositories" / f"{entry['state']}.json").unlink()
+    res = refused("deps-self-unknown", st, ["loopy"], "; loopy@1.0 requires app, the package this recipe builds, which a build never shows")
+    check("unavailable" not in err(res), f"refused: the package being built is not looked up {err(res)}")
+    # An archive that differs from its signed entry.
+    bad = Repo("bad", [PKGS["cc1"], PKGS["lib"]])
+    hit = [p for p in bad.dir.rglob("*") if p.is_file() and p.read_bytes() == PKGS["cc1"].read_bytes()]
+    check(len(hit) == 1, "tampered: the archive is in the repository")
+    data = bytearray(hit[0].read_bytes())
+    data[len(data) // 2] ^= 1
+    hit[0].write_bytes(bytes(data))
+    res = refused("deps-tampered", client("deps-tampered", [bad]), ["cc"], "is refused")
+    check("cc@1.0 from repository bad" in err(res), f"tampered: the message names the archive {err(res)}")
+    # Another archive with the same name, version and length, validly signed by the
+    # same publisher, in place of the listed one: only the signed SHA-256 tells it
+    # apart.
+    original = len(PKGS["cc1"].read_bytes())
+    other = None
+    for c in b"23456789":
+        made = make_package("cc", "1.0", {"bin/cc": b"cc " + bytes([c]) + b".0\n"}, runtime=["libcc"], modes={"bin/cc": 0o755})
+        if len(made.read_bytes()) == original:
+            other = made
+            break
+    check(other is not None, "swapped: an archive of the same length was made")
+    swap = Repo("swap", [PKGS["cc1"], PKGS["lib"]])
+    hit = [p for p in swap.dir.rglob("*") if p.is_file() and p.read_bytes() == PKGS["cc1"].read_bytes()]
+    check(len(hit) == 1, "swapped: the archive is in the repository")
+    hit[0].write_bytes(other.read_bytes())
+    res = refused("deps-swapped", client("deps-swapped", [swap]), ["cc"], "the archive's SHA-256 differs from the signed metadata")
+    check("cc@1.0 from repository swap" in err(res), f"swapped: the message names the archive {err(res)}")
+    # A store object changed after it was unpacked is refused, not shown.
+    st = client("deps-store", main)
+    d, r, out = dep_recipe("deps-store-ok", ["cc@=1.0"])
+    build_in(st, r, out)
+    f = st / "store" / sha(PKGS["cc1"]) / "root/bin/cc"
+    f.chmod(0o700)
+    f.write_bytes(b"changed\n")
+    f.chmod(0o755)
+    o = fresh("deps-store-out")
+    res = build_in(st, r, o, "--no-cache", status=1)
+    check("stand-in:" not in err(res) and not any(o.iterdir()), f"refused: a modified store object {err(res)}")
+    obj = st / "store" / sha(PKGS["cc1"])
+    check(err(res).splitlines()[-1] + "\n" == f"spam: the store object {obj} of build dependency cc@1.0 is damaged: bin/cc is modified, missing or unmanaged. "
+          "If spam check passes, no profile uses it: remove that directory and build again (spam unpacks it again from its archive). "
+          "If spam check reports it, a profile uses it too, and removing it would damage that profile\n",
+          f"refused: a modified store object names the package and the object {err(res)}")
+    run(st, "check")
+    shutil.rmtree(obj)
+    build_in(st, r, o, "--no-cache")
+    check(f.read_bytes() == b"cc 1.0\n", "a removed store object is unpacked again")
+
+
+def hostile_dependency(repo):
+    """A dependency's content is never followed outside the sandbox. The package
+    format already refuses a link that climbs above the package's root (D-096);
+    a dangling link, which it allows, is unpacked as a link and never followed.
+    The archive is made by spam-core-fixture (`spam package` refuses such links)."""
+    canary = scratch / "canary"
+    canary.mkdir()
+    core = build / "bin/spam-core-fixture"
+    climbing = subprocess.run([str(core), "build", "evil", "1.0", "up", "../../canary/planted"], input=b"", capture_output=True)
+    check(climbing.returncode != 0 and not climbing.stdout, "hostile: a link above the package root cannot be packaged")
+    made = subprocess.run([str(core), "build", "evil", "1.0", "bin/up", "../missing/key"], input=b"", capture_output=True, check=True)
+    evil = fresh("pkg-evil") / "evil-1.0-x86_64.slpkg"
+    evil.write_bytes(made.stdout)
+    core_pub = scratch / "core.pub"
+    core_pub.write_text(subprocess.run([str(core), "key"], capture_output=True, check=True).stdout.hex() + "\n")
+    core_pub.chmod(0o644)
+    def core_repo(name, archive):
+        made = Repo(name)
+        args = ["repo", "publish", made.dir, archive, "--root-sha256", made.digest, "--publisher-key", core_pub]
+        for role in ("targets", "snapshot", "timestamp"):
+            args += ["--expires", f"{role}={FAR}", "--signing-key", role_key(role)]
+        spam(args, root_state=False)
+        return made
+    hostile = core_repo("evil", evil)
+    st = client("deps-evil", [hostile])
+    d, r, out = dep_recipe("deps-evil", ["evil"], install=b"file ok 644 x\n")
+    res = build_in(st, r, out)
+    obj = st / "store" / sha(evil) / "root"
+    check(os.readlink(obj / "bin/up") == "../missing/key" and not (obj / "missing").exists(),
+          "hostile: a dangling link is unpacked as a link and nothing is created through it")
+    check(f"stand-in: dependency evil at {st}/store/{sha(evil)}/root" in err(res), "hostile: shown like any dependency")
+    d, r, out = dep_recipe("deps-evil-follow", ["evil"], install=b"depcopy evil bin/up x 644\n")
+    res = build_in(st, r, out, status=1)
+    check("failed with exit status 70" in err(res) and not any(canary.iterdir()), "hostile: reading through the link fails")
+    run(st, "check")
+    # A file its owner cannot read breaks the permission rules an install applies
+    # (D-097): refused before anything is kept or unpacked.
+    made = subprocess.run([str(core), "build", "wonly", "1.0", "bin/w", "", "", "x86_64", "200"], input=b"w\n", capture_output=True, check=True)
+    wonly = fresh("pkg-wonly") / "wonly-1.0-x86_64.slpkg"
+    wonly.write_bytes(made.stdout)
+    st = client("deps-wonly", [core_repo("wonly", wonly)])
+    d, r, out = dep_recipe("deps-wonly", ["wonly"], install=b"file ok 644 x\n")
+    res = build_in(st, r, out, status=1)
+    check(err(res).endswith("user-profile files must be owner-readable for verification\n") and "stand-in:" not in err(res),
+          f"hostile: an unreadable file is refused {err(res)}")
+    check(not (st / "store").exists() or not any((st / "store").iterdir()), "hostile: nothing is unpacked")
+    nothing_left(out, "deps-wonly")
+
+
+def dependency_lock(repo):
+    """The scope lock is held while dependencies are resolved and staged."""
+    st = client("deps-lock", [repo])
+    d, r, out = dep_recipe("deps-lock", ["cc"])
+    cmd = [str(fixture), "build", str(r), "--sign-key", str(key), "--output", str(out), "--root", str(st)]
+    p = subprocess.Popen(cmd, env=dict(env, SPAM_TEST_HOLD="locked"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, cwd=scratch)
+    while True:
+        line = p.stderr.readline().decode()
+        if not line or line.startswith("fault-hold:"):
+            break
+    o = fresh("deps-lock-other")
+    other = build_in(st, r, o, status=1)
+    inst = run(st, "install", "cc", status=1)
+    p.stdin.write(b"x")
+    p.stdin.close()
+    p.stderr.read()
+    p.wait(60)
+    p.stdout.close()
+    p.stderr.close()
+    check(p.returncode == 0, "lock: the held build finishes")
+    check("another spam process holds the state lock" in err(other) and not any(o.iterdir()), f"lock: a second build waits for nobody {err(other)}")
+    check("another spam process holds the state lock" in err(inst), "lock: install is refused meanwhile")
+    o = fresh("deps-lock-after")
+    check(json.loads(build_in(st, r, o, "--json").stdout)["cached"] is True, "lock: released after the build")
+
+
+def dependency_faults(repo):
+    """An injected error and a kill at every checkpoint of a build with
+    dependencies from an HTTP repository: no partial package, profile or store
+    object, and every other command accepts the state afterwards."""
+    url = repo.served("deps-faults-repo")
+    d, r, out = dep_recipe("deps-faults", ["cc"], install=b"dir share 755\ndepcopy cc bin/cc share/app-cc 644\n")
+    def fresh_state(label):
+        return client(label, [(repo, url)])
+    calib_state = fresh_state("deps-faults-calibrate")
+    o = fresh("deps-faults-calibrate-out")
+    calib = build_in(calib_state, r, o, "--install")
+    steps = [l.split(" ", 2)[1:] for l in err(calib).splitlines() if l.startswith("fault-step:")]
+    labels = [s[1] for s in steps]
+    for need in ["download-started", "download-finished", "cache-written", "locked", "store-created", "store-extracted",
+                 "archive-written", "store-published", "build-run"]:
+        check(need in labels, f"deps faults: checkpoint {need} is reached {labels}")
+    good = (o / "app-1.0-x86_64.slpkg").read_bytes()
+    for number, label in steps:
+        for kill in (False, True):
+            st = fresh_state(f"deps-fault-{number}-{int(kill)}")
+            o = fresh(f"deps-fault-{number}-{int(kill)}-out")
+            res = build_in(st, r, o, "--install", status=-9 if kill else 1,
+                           extra_env={"SPAM_TEST_STEP": number, "SPAM_TEST_KILL": "1" if kill else "0"})
+            final = o / "app-1.0-x86_64.slpkg"
+            check(not final.exists() or final.read_bytes() == good, f"deps fault {label}: the package is absent or complete")
+            for obj in (st / "store").iterdir() if (st / "store").exists() else []:
+                if not obj.name.startswith("stage-"):
+                    archive = (obj / "package.slpkg").read_bytes()
+                    check(hashlib.sha256(archive).hexdigest() == obj.name, f"deps fault {label}: a published store object is complete")
+            # Every other command accepts the state.
+            run(st, "check")
+            names = sorted(p["name"] for p in json.loads(run(st, "list", "--json").stdout))
+            check(names in ([], ["app", "cc", "libcc"], ["app"]), f"deps fault {label}: installed all or nothing {names}")
+            if names:
+                run(st, "verify", "app")
+            run(st, "install", "cc")
+            run(st, "verify", "cc")
+            run(st, "autoremove")
+            run(st, "check")
+            o2 = fresh(f"deps-fault-{number}-{int(kill)}-again")
+            build_in(st, r, o2, "--no-cache")
+            check((o2 / "app-1.0-x86_64.slpkg").read_bytes() == good, f"deps fault {label}: the next build gives the same package")
+
+
 if ROOT:
     as_root()
     skipped.append("build and package as an ordinary user: this run is uid 0, where both are refused (checked); the ordinary-user CI job runs them")
@@ -764,6 +1257,12 @@ else:
     install()
     package_cmd()
     faults()
+    main_repo = dependencies()
+    dependency_limits(main_repo)
+    dependency_refusals(main_repo)
+    hostile_dependency(main_repo)
+    dependency_lock(main_repo)
+    dependency_faults(main_repo)
 server.shutdown()
 lines = [f"spam-build: PASS ({checks} checks)"] + [f"SKIP: {s}" for s in skipped]
 report.write_text("\n".join(lines) + "\n")

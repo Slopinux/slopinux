@@ -197,6 +197,7 @@ pub(super) fn run(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(),
         protected: false,
         with_optional: false,
         files: Vec::new(),
+        repository: None,
     };
     for i in 0..count {
         let tree = generate(rng);

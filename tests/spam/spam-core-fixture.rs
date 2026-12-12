@@ -15,7 +15,7 @@ fn fixture_main(args: sloplibc::args::Args) -> i32 {
     if raw.len() == 1 && raw[0] == b"key" {
         return i32::from(write_all(1, &package::public_key(&SEED)).is_err());
     }
-    if raw.len() < 4 || raw.len() > 11 || raw[0] != b"build" {
+    if raw.len() < 4 || raw.len() > 12 || raw[0] != b"build" {
         return 2;
     }
     let values: Vec<_> = raw.iter().map(|b| core::str::from_utf8(b)).collect();
@@ -90,7 +90,12 @@ fn fixture_main(args: sloplibc::args::Args) -> i32 {
     let optional = array(values.get(8).copied().unwrap_or(""));
     let provides = array(values.get(9).copied().unwrap_or(""));
     let conflicts = array(values.get(10).copied().unwrap_or(""));
-    let metadata=format!("[package]\nname='{}'\nversion='{}'\narchitecture=['{}']\ndescription='Core test'\nlicense='MIT'\nmaintainer='Slopinux tests'\nprovides={}\nconflicts={}\n[dependencies]\nruntime={}\nbuild=[]\noptional={}\n",name,version,architecture,provides,conflicts,dependencies,optional);
+    // Stage 8 #9 part 2: an optional description (for `spam search` tests).
+    let description = values.get(11).copied().unwrap_or("Core test");
+    if description.is_empty() || description.contains('\'') || description.chars().any(char::is_control) {
+        return 2;
+    }
+    let metadata=format!("[package]\nname='{}'\nversion='{}'\narchitecture=['{}']\ndescription='{}'\nlicense='MIT'\nmaintainer='Slopinux tests'\nprovides={}\nconflicts={}\n[dependencies]\nruntime={}\nbuild=[]\noptional={}\n",name,version,architecture,description,provides,conflicts,dependencies,optional);
     match package::build(&metadata, &entries, &SEED) {
         Ok(bytes) => i32::from(write_all(1, &bytes).is_err()),
         Err(_) => 1,

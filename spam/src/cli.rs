@@ -7,7 +7,7 @@ use crate::{
     fs::{self, Error, Result},
     install::{Prepared, Request},
     json::{self, Json},
-    package, profile, query, recipe,
+    package, profile, query, recipe, repo_cli, repo_config,
     scope::{self, Target},
     links::{self, LinkSync},
     store::{self, Access, Hook, Store},
@@ -25,8 +25,16 @@ commands: install FILE.slpkg|NAME[@VERSION], remove NAME[@VERSION], list [NAME],
           check, mark-explicit, mark-dependency, protect, unprotect NAME[@VERSION]
 Versions: versions NAME, current NAME, use NAME@VERSION, pin NAME[@VERSION], unpin NAME.
 Profiles: profile list, profile create NAME, profile remove NAME [--yes].
+Repositories (per scope, in the order added; the first that has a name wins):
+          repo add NAME DIRECTORY|http://URL --root-sha256 HEX [--mirror http://URL ...],
+          repo list, repo remove NAME, repo set-mirrors NAME [--mirror http://URL ...],
+          repo update [NAME] (also: update [NAME]), search TEXT; info NAME shows a
+          repository's entry for a package that is not installed. install NAME
+          (without --with) takes NAME and its dependencies from the repositories.
+          repo remove --forget NAME also forgets its kept trusted state.
 VERSION is exact or a series (1, 1.2); a bare NAME means the default version.
-An install argument containing '/' or ending in .slpkg is a local archive.
+An install argument containing '/' or ending in .slpkg is a local archive;
+anything else is a package NAME[@VERSION].
 Local archives require --key FILE (raw 32-byte or lowercase hex Ed25519 public key).
 Scope: an ordinary user uses the user scope ($HOME/.local/share/spam, programs linked
 into ~/.local/bin); root uses the system scope (/var/lib/spam, programs in
@@ -39,7 +47,17 @@ Build: build DIR --sign-key FILE [--output DIR] [--option NAME=VALUE]... [--no-c
        [--time-limit SECONDS] [--install [--profile NAME]]; package DIR --sign-key FILE [--output DIR].
 build runs DIR/package.toml's recipe in the build sandbox and writes NAME-VERSION-ARCH.slpkg;
 package signs DIR/payload/ with DIR/package.toml. Neither runs as root. --sign-key FILE is a
-private Ed25519 seed (32 raw bytes or 64 lowercase hex digits, mode 0600).";
+private Ed25519 seed (32 raw bytes or 64 lowercase hex digits, mode 0600).
+Publishing (a repository directory and key files; no scope, profile or state):
+          key generate FILE (FILE mode 0600 and FILE.pub),
+          repo create DIR --name NAME --role-key ROLE=FILE.pub ... [--threshold ROLE=M]
+            --expires ROLE=DATE ... --signing-key FILE ...,
+          repo publish DIR FILE.slpkg ... --root-sha256 HEX --publisher-key FILE.pub
+            --expires targets=DATE [--expires snapshot=DATE --expires timestamp=DATE] --signing-key FILE ...,
+          repo sign DIR --root-sha256 HEX [--expires ROLE=DATE ...] [--signing-key FILE ...],
+          repo rotate-key DIR --root-sha256 HEX --role ROLE --old FILE.pub --new FILE.pub
+            --expires root=DATE [--expires ROLE=DATE ...] --signing-key FILE ...
+          ROLE: root, timestamp, snapshot, targets; DATE: YYYY-MM-DDTHH:MM:SSZ (UTC).";
 struct Options {
     command: String,
     /// `profile` subcommand: list, create or remove.
@@ -64,6 +82,13 @@ struct Options {
     no_cache: bool,
     install_after: bool,
     time_limit: Option<u32>,
+    /// The second operand of `repo add NAME DIRECTORY`.
+    extra: Option<String>,
+    root_sha256: Option<String>,
+    /// `repo add … --mirror URL` (repeatable, in order; D-118).
+    mirrors: Vec<String>,
+    /// `repo remove --forget NAME`.
+    forget: bool,
 }
 fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<Options, String> {
     let _ = args.next();
@@ -89,6 +114,10 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         no_cache: false,
         install_after: false,
         time_limit: None,
+        extra: None,
+        root_sha256: None,
+        mirrors: Vec::new(),
+        forget: false,
     };
     let mut positional = false;
     while let Some(raw) = args.next() {
@@ -103,7 +132,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         if !positional && text.starts_with('-') {
             match text {
                 "--root" | "--key" | "--profile" | "--with" | "--sign-key" | "--output" | "--option"
-                | "--time-limit" => {
+                | "--time-limit" | "--root-sha256" | "--mirror" => {
                     let value = args
                         .next()
                         .ok_or_else(|| format!("{} requires a value", text))?;
@@ -142,6 +171,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                                 return Err("duplicate --time-limit".to_string());
                             }
                         }
+                        "--mirror" => o.mirrors.push(value.to_string()),
                         "--root" => {
                             if o.root.replace(value.to_string()).is_some() {
                                 return Err("duplicate --root".to_string());
@@ -150,6 +180,11 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                         "--key" => {
                             if o.key.replace(value.to_string()).is_some() {
                                 return Err("duplicate --key".to_string());
+                            }
+                        }
+                        "--root-sha256" => {
+                            if o.root_sha256.replace(value.to_string()).is_some() {
+                                return Err("duplicate --root-sha256".to_string());
                             }
                         }
                         _ => {
@@ -171,6 +206,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                 "--user" => o.user = true,
                 "--system" => o.system = true,
                 "--yes" => o.yes = true,
+                "--forget" => o.forget = true,
                 "--explicit" => {
                     if o.filter.replace("explicit").is_some() {
                         return Err("conflicting list filters".to_string());
@@ -193,9 +229,13 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
             }
         } else if o.command.is_empty() {
             o.command = text.to_string();
-        } else if o.command == "profile" && o.sub.is_none() {
+        } else if matches!(o.command.as_str(), "profile" | "repo") && o.sub.is_none() {
             o.sub = Some(text.to_string());
-        } else if o.argument.replace(text.to_string()).is_some() {
+        } else if o.argument.is_none() {
+            o.argument = Some(text.to_string());
+        } else if o.command == "repo" && o.sub.as_deref() == Some("add") && o.extra.is_none() {
+            o.extra = Some(text.to_string());
+        } else {
             return Err("too many arguments".to_string());
         }
     }
@@ -205,7 +245,19 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         | "mark-dependency" | "protect" | "unprotect" | "deps" | "rdeps" | "graph"
         | "versions" | "current" | "use" | "pin" | "unpin" | "build" | "package" => Some(true),
         "check" | "autoremove" => Some(false),
-        "list" => None,
+        "list" | "update" => None,
+        "search" => Some(true),
+        "repo" => match o.sub.as_deref() {
+            Some("list") => Some(false),
+            Some("add" | "remove" | "set-mirrors") => Some(true),
+            Some("update") => None,
+            _ => {
+                return Err(
+                    "repo needs list, add NAME URL --root-sha256 HEX, remove NAME, set-mirrors NAME [--mirror URL ...] or update [NAME]"
+                        .to_string(),
+                )
+            }
+        },
         "profile" => match o.sub.as_deref() {
             Some("list") => Some(false),
             Some("create" | "remove") => Some(true),
@@ -228,6 +280,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
             return Err("invalid profile name".to_string());
         }
     }
+    repository_arguments(&o)?;
     if o.command == "use" && !argument.contains('@') {
         return Err("use requires NAME@VERSION".to_string());
     }
@@ -273,6 +326,74 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
     }
     Ok(o)
 }
+/// The rules of the repository commands (D-114): names, the directory, the
+/// root metadata SHA-256, and options that do not apply to them.
+fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
+    let repository = matches!(o.command.as_str(), "repo" | "update" | "search");
+    let add = o.command == "repo" && o.sub.as_deref() == Some("add");
+    if o.root_sha256.is_some() && !add {
+        return Err("--root-sha256 is only valid for repo add".to_string());
+    }
+    let set_mirrors = o.command == "repo" && o.sub.as_deref() == Some("set-mirrors");
+    if !o.mirrors.is_empty() && !add && !set_mirrors {
+        return Err("--mirror is only valid for repo add and repo set-mirrors".to_string());
+    }
+    if set_mirrors {
+        // The repository URL is known only from the list: here each mirror's own
+        // rules and duplicates among them; the rest when the command runs.
+        let mut seen: Vec<String> = Vec::new();
+        for m in &o.mirrors {
+            let m = repo_config::mirror(m).map_err(|r| match r {
+                repo_config::Refused::Unavailable(m) | repo_config::Refused::Invalid(m) => m.to_string(),
+            })?;
+            if seen.contains(&m) {
+                return Err("a mirror is given twice".to_string());
+            }
+            seen.push(m);
+        }
+        if seen.len() > repo_config::MAX_MIRRORS {
+            return Err("at most 8 mirrors per repository".to_string());
+        }
+    }
+    if o.forget && !(o.command == "repo" && o.sub.as_deref() == Some("remove")) {
+        return Err("--forget is only valid for repo remove NAME".to_string());
+    }
+    if !repository {
+        return Ok(());
+    }
+    if o.profile.is_some() {
+        return Err("repositories belong to the scope, not a profile: --profile does not apply".to_string());
+    }
+    if o.dry {
+        return Err("--dry-run is not available for repository commands".to_string());
+    }
+    if o.command == "search" {
+        if o.argument.as_deref().is_some_and(str::is_empty) {
+            return Err("search TEXT must not be empty".to_string());
+        }
+        return Ok(());
+    }
+    if let Some(name) = o.argument.as_deref() {
+        if !crate::repo_metadata::valid_name(name) {
+            return Err(format!("invalid repository name: {}", name));
+        }
+    }
+    if add {
+        let url = o.extra.as_deref().ok_or("repo add needs NAME URL --root-sha256 HEX")?;
+        let refused = |r| match r {
+            repo_config::Refused::Unavailable(m) | repo_config::Refused::Invalid(m) => m.to_string(),
+        };
+        let url = repo_config::location(url).map_err(refused)?;
+        repo_config::mirrors(&url, &o.mirrors).map_err(refused)?;
+        let hex = o.root_sha256.as_deref().ok_or(
+            "repo add requires --root-sha256 HEX: the SHA-256 of a root metadata file obtained from a trusted place",
+        )?;
+        if repo_config::digest(hex).is_none() {
+            return Err("--root-sha256 must be 64 lowercase hex digits".to_string());
+        }
+    }
+    Ok(())
+}
 /// An install argument naming a local archive rather than NAME[@VERSION].
 fn archive_path(argument: &str) -> bool {
     argument.contains('/') || argument.ends_with(".slpkg")
@@ -281,6 +402,9 @@ fn archive_path(argument: &str) -> bool {
 pub fn validate_arguments(args: &[&[u8]]) -> core::result::Result<(), String> {
     if args.len() > 128 {
         return Err("too many arguments".to_string());
+    }
+    if crate::publish_cli::wants(args) {
+        return crate::publish_cli::parse(args).map(|_| ());
     }
     parse(args.iter().copied()).map(|_| ())
 }
@@ -304,21 +428,27 @@ fn text(s: &str) -> Json {
 }
 fn output(o: &Options, value: Json, human: &str) -> Result<()> {
     let result = if o.json {
-        outln!("{}", json::to_string(&value))
+        outln!("{}", json::to_string_terminal(&value))
     } else {
-        outln!("{}", human)
+        outln!("{}", crate::display::lines(human))
     };
     result.map_err(|e| Error::Io(e.0))
+}
+/// Commands that change nothing (D-093 answer I: an ordinary user may run them
+/// on the system scope).
+fn read_only(o: &Options) -> bool {
+    match o.command.as_str() {
+        "repo" | "profile" => o.sub.as_deref() == Some("list"),
+        // `build` writes the scope's build cache (and installs with --install).
+        "update" | "build" => false,
+        command => !is_mutation(command),
+    }
 }
 /// The scope and state of this invocation (D-093). Privilege refusals are
 /// operational errors; spam never escalates.
 fn target(o: &Options) -> Result<Target> {
     // Read-only commands may query the system scope as an ordinary user.
-    // `build` writes the scope's build cache (and installs with --install).
-    let read_only = !is_mutation(&o.command)
-        && o.command != "build"
-        && o.sub.as_deref() != Some("create")
-        && o.sub.as_deref() != Some("remove");
+    let read_only = read_only(o);
     let kind = scope::select(fs::uid(), o.user, o.system, read_only).map_err(|r| match r {
         scope::Refusal::Usage(m) => Error::Invalid(m),
         scope::Refusal::Refused(m) => Error::Permission(m.to_string()),
@@ -347,7 +477,7 @@ fn show_plan(o: &Options, plan: &Json) -> Result<()> {
     // Machine output stays one JSON document. Human output previews every change
     // before staging/publication and reports a failed output write before mutation.
     if !o.json {
-        outln!("plan: {}", json::to_string(plan)).map_err(|e| Error::Io(e.0))?;
+        outln!("plan: {}", json::to_string_terminal(plan)).map_err(|e| Error::Io(e.0))?;
     }
     Ok(())
 }
@@ -479,7 +609,7 @@ fn profiles(o: &Options, target: &Target, hook: Hook) -> Result<()> {
 }
 /// What `spam build` and `spam package` print about the package.
 fn built_answer(b: &build::Built, verb: &str) -> (Vec<(&'static str, Json)>, String) {
-    let fields = alloc::vec![
+    let mut fields = alloc::vec![
         ("ok", Json::Bool(true)),
         ("package", text(&b.path)),
         ("name", text(&b.name)),
@@ -497,6 +627,35 @@ fn built_answer(b: &build::Built, verb: &str) -> (Vec<(&'static str, Json)>, Str
         b.sha256,
         database::hex(&b.public_key)
     );
+    if verb != "built" {
+        return (fields, human);
+    }
+    // The build dependencies shown at /deps/NAME (D-139); names and versions
+    // passed the signed metadata's checks.
+    let list = b
+        .dependencies
+        .iter()
+        .map(|d| {
+            database::object(&[
+                ("name", text(&d.name)),
+                ("version", text(&d.version)),
+                ("repository", text(&d.repository)),
+                ("sha256", text(&database::hex(&d.sha256))),
+            ])
+        })
+        .collect();
+    fields.push(("build_dependencies", Json::Array(list)));
+    let mut human = human;
+    for d in &b.dependencies {
+        human.push_str(&format!(
+            "\nbuild dependency: {}@{} from repository {} at {}/{}",
+            d.name,
+            d.version,
+            d.repository,
+            build::DEPS_INSIDE,
+            d.name
+        ));
+    }
     (fields, human)
 }
 /// `spam build` and `spam package` (D-133).
@@ -524,6 +683,7 @@ fn build_command(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
         sign_key,
         no_cache: o.no_cache,
         seconds: o.time_limit.unwrap_or(build::DEFAULT_SECONDS),
+        progress: if o.json { None } else { crate::progress::stderr_terminal() },
     };
     let built = build::build(&request, runner, hook)?;
     let (mut fields, mut human) = built_answer(&built, "built");
@@ -537,7 +697,18 @@ fn build_command(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
 }
 /// Plan and commit an install; its answer as JSON and as text.
 fn install(o: &Options, target: &Target, request: &Request, key: Option<&[u8; 32]>, hook: Hook) -> Result<(Json, String)> {
-    let mut planned = Prepared::prepare(target, request, &o.candidates, key, o.optional, o.dry)?;
+    let mut planned = Prepared::prepare(
+        target,
+        request,
+        &o.candidates,
+        key,
+        o.optional,
+        o.dry,
+        crate::repo_install::Downloads {
+            progress: if o.json { None } else { crate::progress::stderr_terminal() },
+            hook,
+        },
+    )?;
     let changed = planned.changed();
     let old = planned
         .store
@@ -570,6 +741,31 @@ fn install(o: &Options, target: &Target, request: &Request, key: Option<&[u8; 32
     }
     Ok(transaction_answer(o, &planned.db, target, changed, plan))
 }
+/// `spam repo …`, `spam update` and `spam search` (repo_cli.rs).
+fn repositories(o: &Options, target: &Target, hook: Hook) -> Result<()> {
+    let argument = o.argument.as_deref();
+    let (answer, failure) = match (o.command.as_str(), o.sub.as_deref()) {
+        ("search", _) => (repo_cli::search(target, argument.unwrap_or(""))?, None),
+        ("repo", Some("list")) => (repo_cli::list(target)?, None),
+        ("repo", Some("add")) => {
+            let url = o.extra.as_deref().unwrap_or("");
+            let url = repo_config::location(url).map_err(|_| Error::Invalid("repository URL"))?;
+            let mirrors =
+                repo_config::mirrors(&url, &o.mirrors).map_err(|_| Error::Invalid("repository mirror"))?;
+            let digest = o
+                .root_sha256
+                .as_deref()
+                .and_then(repo_config::digest)
+                .ok_or(Error::Invalid("--root-sha256"))?;
+            (repo_cli::add(target, argument.unwrap_or(""), &url, &mirrors, &digest, hook)?, None)
+        }
+        ("repo", Some("remove")) => (repo_cli::remove(target, argument.unwrap_or(""), o.forget, hook)?, None),
+        ("repo", Some("set-mirrors")) => (repo_cli::set_mirrors(target, argument.unwrap_or(""), &o.mirrors, hook)?, None),
+        _ => repo_cli::update(target, argument, hook)?,
+    };
+    output(o, answer.0, &answer.1)?;
+    failure.map_or(Ok(()), Err)
+}
 fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
     if o.command == "help" {
         return output(o, text(HELP), HELP);
@@ -583,6 +779,9 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
     let target = target(o)?;
     if o.command == "profile" {
         return profiles(o, &target, hook);
+    }
+    if matches!(o.command.as_str(), "repo" | "update" | "search") {
+        return repositories(o, &target, hook);
     }
     let argument = o.argument.as_deref().unwrap_or("");
     if o.command == "install" {
@@ -614,7 +813,14 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
     } else {
         Access::Read
     };
-    let mut store = Store::open(&target, access)?;
+    // `check` by the scope's owner also repairs the repositories and the cache
+    // (D-114), so it holds the scope lock even when the profile is inactive.
+    let (mut store, _held) = if o.command == "check" && !reader {
+        let opened = store::open_scope(&target, Access::Write)?;
+        (opened.store, (opened.root, opened.lock))
+    } else {
+        (Store::open(&target, access)?, (None, None))
+    };
     let db = store
         .as_ref()
         .map(|s| s.db.clone())
@@ -666,7 +872,12 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
         "current" => query::current(&db, &named()?.name, &target)?,
         "owns" => query::owns(&db, argument, &target)?,
         "files" | "info" | "verify" => {
-            query::package(&o.command, &db, store.as_ref(), named()?, &target)?
+            match query::package(&o.command, &db, store.as_ref(), named()?, &target) {
+                // D-114: info of a package that is not installed shows the
+                // repository's entry (read without the lock this store holds).
+                Err(Error::Missing(_)) if o.command == "info" => repo_cli::info(&target, named()?)?,
+                other => other?,
+            }
         }
         "check" => {
             let mut report = links::Report::default();
@@ -679,7 +890,13 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
                     report = s.repair_links()?;
                 }
             }
+            // The scope's repositories and cache: a writer removes interrupted
+            // `.tmp-` writes; damaged entries fail the check (D-114).
+            let removed = repo_cli::check(&target, !reader)?;
             let mut human = "check: PASS".to_string();
+            if !removed.is_empty() {
+                human = format!("{}\nremoved interrupted writes: {}", human, removed.join(", "));
+            }
             if !report.repaired.is_empty() {
                 human = format!("{}\nrepaired executable links: {}", human, report.repaired.join(", "));
             }
@@ -713,6 +930,7 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
                     ("ok", Json::Bool(true)),
                     ("packages", Json::from_u64(db.packages.len() as u64)),
                     ("repaired", Json::Array(report.repaired.iter().map(|r| text(r)).collect())),
+                    ("removed", Json::Array(removed.iter().map(|r| text(r)).collect())),
                     (
                         "released",
                         Json::Array(
@@ -757,6 +975,7 @@ fn code(e: &Error) -> &'static str {
         Error::LinksIncomplete(_) => "links-incomplete",
         Error::Links(_) | Error::LinkDirectory(_) => "invalid",
         Error::Build(_) => "build",
+        Error::Repo(code, _) => code,
     }
 }
 pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
@@ -774,6 +993,10 @@ pub fn run_with(args: sloplibc::args::Args, hook: Hook, runner: Runner) -> i32 {
     }
     let input: Vec<_> = args.take(129).collect();
     let json = input.iter().any(|a| *a == b"--json");
+    // Repository publishing (D-116) has its own options and acts on no state.
+    if crate::publish_cli::wants(&input) {
+        return publish(&input, json, hook);
+    }
     let parsed = if input.len() > 128 {
         Err("too many arguments".to_string())
     } else {
@@ -781,26 +1004,13 @@ pub fn run_with(args: sloplibc::args::Args, hook: Hook, runner: Runner) -> i32 {
     };
     let options = match parsed {
         Ok(o) => o,
-        Err(message) => {
-            if json {
-                let _ = errln!(
-                    "{}",
-                    crate::json::to_string(&database::object(&[(
-                        "error",
-                        database::object(&[("code", text("usage")), ("message", text(&message))])
-                    )]))
-                );
-            } else {
-                let _ = errln!("spam: {}\n{}", message, HELP);
-            }
-            return 2;
-        }
+        Err(message) => return usage(json, &message),
     };
     if options.verbose
         && !options.json
         && errln!(
             "spam: {}{}",
-            options.command,
+            crate::display::line(&options.command),
             if options.dry { " (dry run)" } else { "" }
         )
         .is_err()
@@ -809,11 +1019,52 @@ pub fn run_with(args: sloplibc::args::Args, hook: Hook, runner: Runner) -> i32 {
     }
     match execute(&options, hook, runner) {
         Ok(()) => 0,
-        Err(e) => {
-            let message=match &e {Error::CommitUncertain(n)=>format!("generation switch may already be committed (errno {}); inspect spam check before retrying",n),Error::Invalid(message)=>(*message).to_string(),
+        Err(e) => fail(options.json, options.command == "build" || options.command == "package", &e),
+    }
+}
+/// `spam key generate` and `spam repo create|publish|sign|rotate-key` (D-116).
+fn publish(input: &[&[u8]], json: bool, hook: Hook) -> i32 {
+    let options = match crate::publish_cli::parse(input) {
+        Ok(o) => o,
+        Err(message) => return usage(json, &message),
+    };
+    if options.verbose && !options.json && errln!("spam: publisher command").is_err() {
+        return 1;
+    }
+    match crate::publish_cli::execute(&options, hook) {
+        Ok((value, human, failure)) => {
+            if let Err(e) = crate::publish_cli::print(options.json, &value, &human) {
+                return fail(options.json, false, &e);
+            }
+            failure.map_or(0, |e| fail(options.json, false, &e))
+        }
+        Err(e) => fail(options.json, false, &e),
+    }
+}
+fn usage(json: bool, message: &str) -> i32 {
+    if json {
+        let _ = errln!(
+            "{}",
+            crate::json::to_string_terminal(&database::object(&[(
+                "error",
+                database::object(&[("code", text("usage")), ("message", text(message))])
+            )]))
+        );
+    } else {
+        let _ = errln!("spam: {}\n{}", crate::display::line(message), HELP);
+    }
+    2
+}
+/// Prints `e` (code and message; JSON with `--json`) and returns exit status 1.
+/// `writes_package`: the command was `build` or `package`, whose `Exists` is the
+/// output file appearing while it was written.
+fn fail(json_output: bool, writes_package: bool, e: &Error) -> i32 {
+    {
+        {
+            let message=match e {Error::CommitUncertain(n)=>format!("generation switch may already be committed (errno {}); inspect spam check before retrying",n),Error::Invalid(message)=>(*message).to_string(),
                 Error::Missing(name)=>format!("not installed or not owned: {}",name),
-                Error::Dependency(message)|Error::Ambiguous(message)|Error::Pinned(message)|Error::Permission(message)|Error::Confirm(message)|Error::Links(message)|Error::LinkDirectory(message)|Error::Build(message)=>message.clone(),
-                Error::Exists(name) if options.command=="build"||options.command=="package"=>format!("{} appeared while the package was written; nothing was replaced",name),
+                Error::Dependency(message)|Error::Ambiguous(message)|Error::Repo(_,message)|Error::Pinned(message)|Error::Permission(message)|Error::Confirm(message)|Error::Links(message)|Error::LinkDirectory(message)|Error::Build(message)=>message.clone(),
+                Error::Exists(name) if writes_package=>format!("{} appeared while the package was written; nothing was replaced",name),
                 Error::Exists(name)=>format!("profile already exists: {}",name),
                 Error::OldLayout(path)=>format!("unsupported state layout: {} is from a SPAM development build before profiles; this version neither reads nor migrates it (move the state directory away and reinstall)",path),
                 Error::LinksIncomplete(n)=>format!("the change is committed, but updating ~/.local/bin failed (errno {}); run spam check to repair the executable links",n),
@@ -821,17 +1072,18 @@ pub fn run_with(args: sloplibc::args::Args, hook: Hook, runner: Runner) -> i32 {
                 Error::Dirty(path)=>format!("modified, missing or unmanaged files: {}; mutation refused",path),
                 Error::Busy=>"another spam process holds the state lock".to_string(),
                 Error::Package(package::Error::Signature)=>"package signature does not match the supplied trusted key".to_string(),
-                _=>format!("{:?}",e)};
-            if options.json {
+                Error::Io(n)=>format!("{} (errno {})",fs::errno_text(*n),n),
+                Error::Package(p)=>p.text().to_string()};
+            if json_output {
                 let _ = errln!(
                     "{}",
-                    json::to_string(&database::object(&[(
+                    json::to_string_terminal(&database::object(&[(
                         "error",
-                        database::object(&[("code", text(code(&e))), ("message", text(&message))])
+                        database::object(&[("code", text(code(e))), ("message", text(&message))])
                     )]))
                 );
             } else {
-                let _ = errln!("spam: {}", message);
+                let _ = errln!("spam: {}", crate::display::lines(&message));
             }
             1
         }

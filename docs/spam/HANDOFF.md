@@ -1,7 +1,214 @@
-# SPAM handoff — Stage 8 #8
+# SPAM handoff — Stage 8 #9 parts 2 and 3, #10 part 2
 
-Updated 2026-12-07 on `stage8-8-profiles`
-([PR #110](https://github.com/Slopinux/slopinux/pull/110), based on `main`).
+Updated 2026-12-07 on `stage8-10b-http-repos` (Stage 8 #10 part 2, D-118: HTTP
+repositories in the commands), stacked on `stage8-9c-repo-publish` (PR #126, D-116)
+and containing `stage8-10a-http-client` (PR #111, D-092) until that is merged. The
+#9 notes below were written on `stage8-9b-repo-commands`; the rest of this file was
+last refreshed for #8 on `stage8-8-profiles`.
+
+## Next session: the HTTPS integration on top of #10 part 2
+
+- **What exists (D-118).** `repo add NAME http://URL --root-sha256 HEX [--mirror
+  URL …]`; metadata and archives over HTTP through the download library; 5 archive
+  downloads at a time; progress on standard error when it is a terminal; list format
+  2 with `mirrors` and the reserved `"ca": null` in every entry (owners' answer
+  175.b). Code: `spam/src/repo_transport.rs` (the only
+  place a URL's scheme selects a transport: `RepoTransport::open` for metadata,
+  `archive_source` for archives), `repo_http.rs` (`HttpRepository` implements
+  `repository::Transport`; `download_all` runs a batch into in-memory files;
+  `classify`/`describe` map library failures to `FetchError::Network(Net)` and to
+  text naming every server), `progress.rs`, `repo_config.rs` (URL and mirror rules,
+  the list format), `repo_install::fetch_all` (the batch for one install). sloplibc gained
+  `memfd_create` (`sys/mman.h`).
+- **Where TLS plugs in.** (1) `repo_config::location`/`mirror` and `url::Url::parse`
+  refuse `https://` today (`Refused::Unavailable`, `UrlError::HttpsUnsupported`):
+  accept it there. (2) Three places select by scheme with `repo_config::is_http`,
+  and each must be extended for `https://` (an `https://` URL does **not** reach
+  `HttpRepository` by itself): `RepoTransport::open` (`repo_transport.rs`: anything
+  not `is_http` is opened as a local directory), `archive_source` (same file: a
+  relative path is fetched over HTTP only when the repository URL `is_http`), and
+  `List::parse` in `repo_config.rs` (an entry without `mirrors`/`ca`, as #124's
+  version wrote, must not be `is_http`: extend that check so it refuses
+  `https://` too). A per-repository CA file
+  (decision 6 of D-118: `repo add … --ca FILE`) goes in the list entry's reserved
+  `ca` field (every entry already has `"ca": null`; this version refuses any other
+  value with a message naming the CA file; add the field to `repo_config::Entry`,
+  `List::parse`/`encode` and `repo list`). (3) In the library, `http::Transfer` owns
+  the connection: it sends the request bytes and feeds received bytes to
+  `http_response::ResponseParser`; a TLS layer goes between `net::send`/`net::recv`
+  and the transfer, per connection, including on redirects (`Transfer` re-connects
+  for each redirect target, which may change the scheme: today `https://` targets are
+  `Error::Url(HttpsUnsupported)`, `net-https`). The other branch,
+  `stage8-13e-https-download`, does this in the library; a later "part 6" (D-120)
+  joins the two.
+- **What changed in the review round (2026-12-07) that the HTTPS branch must
+  follow.** No signature of the three places above changed; `archive_source` now
+  refuses every full URL (`Location::Url`, any scheme, in both kinds of
+  repository), so an `https://` archive URL in metadata stays refused (owners'
+  answer: archives come only from the repository's own servers). Library
+  (`download.rs`, PR #111's code): `Options` has two new fields,
+  `stop_after_failure: bool` (no job starts after a failed one; running ones
+  finish; queued ones end with no attempt) and `job_limit_ms: Option<u64>` (one
+  deadline per job over all its mirrors, attempts and redirects; new
+  `http::Error::JobTimeout`, final, code `job-timeout`); every `Options { … }`
+  literal must set them. `Content::Bounded` files are never continued on another
+  mirror; a continued `Content::Known` file that ends in `Mismatch` is retried
+  once from zero on the same mirror (`http::Transfer::continued()` is new). A TLS
+  failure's `is_final()` decides whether `job_limit_ms`'s next mirror is tried.
+  SPAM: `repo_http::HttpRepository` gained `start_at`, `pin_root`, `delivered`,
+  `server`, `servers` (passes over servers and the pinned bootstrap root);
+  `repo_cli::update_over` and `repo_cli::next_server` are public (the fuzz uses
+  them); `repo_http::set_concurrency`/`concurrency` (test-only CLI) and
+  `job_limit_ms`; `STOPPED` (ECANCELED) for downloads never started. Second
+  round (2026-12-11): `Options::job_limit_ms` became `Job::limit_ms` (per job;
+  every `Job { … }` literal sets it), and `http::Fetch` has a new field
+  `deadline: Option<u64>` (the job's absolute deadline, honoured inside the
+  transfer); `Transfer::start`'s signature is unchanged. Command:
+  `spam repo set-mirrors NAME [--mirror URL …]` (same mirror rules, so `https://`
+  mirrors need the same change as `repo add`'s). Stored format: changed again in
+  the owners' round below (format 2 only).
+  Behaviour: the main URL's 404 for the next root is final; a copy that
+  fails a check moves the update to the next server (D-118's table); repository
+  URLs refuse escaped unreserved characters and IPv4-mapped IPv6 addresses.
+- **What changed with the owners' batch 7 (2026-12-11) that the HTTPS branch must
+  follow** (D-118 decisions 14–19). (1) **Main address down (170.b):**
+  `repo_http::down` and `HttpRepository::get` end a metadata fetch with the main
+  URL's own failure when that failure is no answer (anything but `NotFound`,
+  `Mismatch`, `TooLarge`); the mirrors are not asked. A refused certificate of the
+  main URL is therefore down, and the update fails with that reason (as 187.a
+  wants; mirrors cannot change it). If #130 adds `FetchError` variants, decide in
+  `down` whether each is an answer. A non-root fetch is now two downloads (the
+  main URL alone, then the mirrors) joined by `combine`, so any ordering of
+  failure reasons (187.a: a refused certificate outranks "could not be reached")
+  must go into both `classify` and `combine`. (2) **Full archive URLs (171.b):**
+  `repo_cli::own_servers` is gone; an HTTP update no longer fails with
+  `MetaError::Location` (still produced by `repository::fetch_package` for local
+  directories); `archive_source`'s `Unsupported` at install is the only refusal.
+  (3) **List format (175.b):** `repo_config::FORMAT_REMOTE` is removed; `FIELDS`
+  has the nine members and `FIELDS_OLD` the seven of #124's entries; `encode`
+  always writes format 2 with `mirrors` and `ca`; `parse` reads an all-old-shape
+  format 2 list (local directories only) and format 1, refuses mixed shapes and
+  format 3 ("unsupported repository list format"). (4) **Lookups (192.b):**
+  `net::Resolver` has a new private field `cap` and `pub fn cap_at(Option<u64>)`;
+  the download scheduler (`Runner::cap_lookups`) sets it to the earliest deadline
+  of the running jobs before each job starts and before each ready socket is
+  read, so every lookup ends there (as unanswered). `Resolver::new` is unchanged
+  (no cap). A TLS step that could block the loop would need the same treatment.
+  (5) **174.b:** the per-attempt limits are to become user settings, but the
+  mechanism is undecided; nothing changed (constants `http::DEFAULT_*_MS`, read
+  through `repo_http::limits()`).
+- **What my code assumes about the byte stream.** Nothing beyond ordered bytes with
+  a clean end-of-stream (close-delimited bodies are accepted) and errors as errno:
+  `repo_http` sees only `download::run` outcomes (`Success`/`Failure` with
+  `http::Error`s) and the sink files; it never touches a socket. TLS errors should
+  become `http::Error` values whose `is_final()` and `keeps_partial()` are right
+  (a certificate failure must move to the next mirror, not be final, unless it is a
+  local CA-file problem), and `repo_http::class` needs one new `Net` code for them
+  (it is exhaustive, so the compiler will point there); `repo_config::fetch_code`/
+  `fetch_of`/`fetch_text` hold the stored codes and texts.
+- **Owner questions.** The owners answered D-118's questions A–O and the review's
+  on 2026-12-07 (decisions 7–13 there); twelve new questions are open, each
+  implemented with the smallest literal reading; if an answer changes a behaviour,
+  change only that behaviour and its tests.
+- **Tests to extend.** `tests/spam/http-repo-cases.rs` (unit),
+  `tests/spam/http-repo-fuzz.rs` (1 to 4 scripted servers in forked children and an
+  in-memory model of the rules; extend `Behaviour` and the model for TLS failures),
+  `scripts/tests/spam-http-repo-test.py` and `spam-http-repo-servers.py` with
+  `RepoServer` in `tests/spam/httpfixture.py` (rules by path prefix), and
+  `run-test-spam-http` (`tests/spam/spam-http-selftest.rs`,
+  `scripts/tests/spam-http-qemu-test.py`: host repository via the publisher
+  commands, guest at 10.0.2.2).
+- **Known limits.** Metadata parsing is quadratic in targets entries until the
+  sloplibc allocator fix lands (keep test repositories small); HTTP adds no extra
+  parsing. While an install's archives are read from their in-memory files, all of
+  them exist once and the one being read twice (at most 256 MiB at the 128 MiB
+  bound). Intermediate commits `06a04bb`–`c2ac349` of the review round do not build
+  alone (the library's new `Options` fields reach their callers in `3fbaea8`).
+
+## Earlier notes: #9 part 3, then #10
+
+- **Part 3 is implemented (D-116)** on `stage8-9c-repo-publish` (stacked on PR #124):
+  `spam key generate`, `spam repo create|publish|sign|rotate-key`
+  (`spam/src/{date,keyfile,publish,publish_repo,publish_cli}.rs`; `cli.rs` hands a
+  publisher command line to `publish_cli::wants/parse`). Contracts to keep: every
+  command but `create` verifies the directory from `--root-sha256` with the
+  client's own rules before signing anything (`publish_repo::Opened::start`); a
+  release goes through `DIR/pending/` (the write-ahead record) and is put in place
+  as versioned files, `repository.json`, the new root, then `pending/` removed; a
+  rotated role's new files are signed under the old and the new keys
+  (`Release::required`); documents are only created with an explicit date and
+  complete documents never change; key files follow `keyfile.rs` (format, path
+  rule, `O_EXCL`, wiping). Thirteen open questions in D-116 await the owner; if an
+  answer changes a behaviour, change only that behaviour and its tests. Tests:
+  `tests/spam/publish-{cases,fixture,fuzz}.rs`, `scripts/tests/spam-publish-test.py`
+  (inside `spam-core`), `tests/spam/spam-publish-selftest.rs`
+  (`run-test-spam-publish`). The fixture `spam-repo-fixture` stays for part 2's
+  tests (it makes metadata the commands refuse to make: shared keys, recipes,
+  overridden entries, synthetic entries).
+- **Item 10 integration (HTTP):** done in #10 part 2 (D-118, above). The list is
+  format 2 (#124's `retained`) with `mirrors` and `ca` in every entry, a local-only
+  list too (owners' answer 175.b, 2026-12-11).
+- **D-114's questions 1–9 and A–D are answered** (owners, 2026-12-07). Three
+  changed the behaviour and are implemented (D-114 "Round 2"): a stale cached
+  archive is deleted and fetched again (over HTTP too, by `repo_install::fetch_all`
+  under the same scheduling and per-file limit); `repo remove` keeps a usable
+  trusted state in the list's `retained` and `repo add` of the same name and root
+  resumes from it (its mirrors are the ones the new `repo add` gives); superseded
+  states are deleted after each successful update. Its questions E–I are answered
+  (2026-12-11): E–H as built, I by `repo remove --forget` (D-114 round 4, whose
+  agent's choices (a)–(j) await the owners).
+- **Superseded states are already deleted** (`Repos::remove_unnamed`, after the
+  list commit of a successful update, under the scope lock, only plain files of
+  the owner that no committed list names). Lockless readers (`repo list`,
+  `search`, `info`) re-read the list up to three times when a named state is gone.
+  Item 12's `cache clean` must keep the same discipline for the cache.
+- **sloplibc allocator cost (found in review round 1, not fixed here):** `Loaded::load`
+  over one repository with 500 / 1,000 / 2,000 entries takes 1.3 / 5 / 19 s under
+  Rosetta, quadratic because sloplibc's first-fit `malloc`/`free` walk every block
+  (`sloplibc/stdlib.c`); 16,384 entries (the targets bound) would take about 20
+  minutes. A faster allocator is a `sloplibc:` task of its own (D-114 round 1
+  point 8); SPAM's parsing is linear.
+- **Measurement note:** `run-test-spam-unit` took 141 s under TCG on the busy Mac on
+  2026-12-07 against its 180 s `SPAM_UNIT_TIMEOUT` (the cases #9 part 2 adds cost
+  under a second); by D-081's rule that run alone would ask for 570 s. Not changed
+  in #9 part 2; re-derive it from a quieter TCG run or CI's TCG run.
+
+## Item #9 part 2 contracts (D-114)
+
+- Per scope: `STATE/repositories/list.json` (format 1, the only file ever replaced:
+  the commit point of `repo add|remove|update`), `STATE/repositories/s-HEX.json`
+  (immutable trusted states; superseded ones retained until #12),
+  `STATE/cache/<SHA-256>.slpkg` (verified archives only, re-verified on every use;
+  a stale plain file is deleted and fetched again by a committing install).
+  `list.json` is format 2 (`retained` states of removed repositories); format 1
+  is still read.
+  Each list entry records its state's `state_sha256`; a state that is missing, not a
+  plain single-link file of the owner and mode, of another digest or not a valid
+  state makes the repository *damaged* (`repos::Loaded::states`, blocks like a
+  never-updated one).
+- A name a repository lists as a package is satisfied only by a package of that
+  name (`resolver::solve_claimed` with `repo_install::Found::claimed`); local
+  `--with` installs keep the plain resolver. Human output goes through
+  `display::lines` and `--json` through `json::to_string_terminal`.
+  `repo_config.rs` (pure list/codes/URL rules), `repos.rs` (I/O, selection sources),
+  `cache.rs`, `repo_install.rs` (discovery, fetch), `repo_cli.rs` (commands).
+- `install NAME` without `--with`: `store::open_scope` keeps the scope lock from
+  planning to commit; the requested name's entries (`repo_install::requested`), the
+  version chosen first (`install::choose`), then discovery from that version
+  following only admitted dependency versions (`repo_install::discover`, finding
+  P2), the resolver over
+  signed entries (`resolver::Package::from_lists`), only chosen archives fetched and
+  each accepted by `repository::check_package`; checkpoints add one
+  `cache-written` per newly cached archive before staging (24 for a fresh
+  two-package install into a `--root` state).
+- Database format 4: `repository` per record (`null` for local archives); format 3
+  still read.
+- `repo update` persists every `Update::state` and its result, also on failure; a
+  repository whose last update failed is unavailable until one succeeds (D-114
+  open question 2).
+- Tests: `repo-config-cases.rs`, `repo-list-fuzz.rs`, `scripts/tests/spam-repo-test.py`
+  (inside `spam-core`), `tests/spam/spam-repo-selftest.rs` (`run-test-spam-repo`).
+
 Items #6 and #7 are merged into `main` (#7 as PR #106, `bbc1175`, which this branch
 contains). Item #8 is implemented; its local targeted validation is in STATUS.md
 and the full `make check`/`make run-tests` evidence comes from the PR's CI.
@@ -40,7 +247,9 @@ sources of truth. Refresh this handoff when the next milestone changes its facts
   `stage8-8-profiles`, based on `main`. PR #121 (the build sandbox) is stacked on it.
 - Item #11 continues the stack: PR #165 (part 2, source archives and patches,
   `stage8-11b-archives`, D-129) on PR #121, and part 3 (recipes, `spam build`,
-  `spam package`, D-133) on `stage8-11c-build`, stacked on PR #165.
+  `spam package`, D-133) on `stage8-11c-build`, stacked on PR #165, and part 4
+  (build dependencies from repositories, D-139) on `stage8-11d-build-deps`, stacked
+  on part 3 with `stage8-10b-http-repos` merged in.
 - Parallel branches add new modules only: repository metadata (`spam/src/repo*`,
   D-091), the HTTP client (`spam/src/http*`, `url.rs`, `download.rs`, D-092), TLS
   primitives in `slopcrypto/` (D-094) and a compiler in `slopcc/` (D-095).
@@ -105,7 +314,11 @@ and CI evidence above predates that merge.
 | #6 | Local-candidate dependency resolver, constraints/capabilities/conflicts/cycles, graph queries and autoremove | `spam/src/{resolver,install}.rs`, CLI/store |
 | #7 | Several versions per name, alias trees (D-090 amendment), default/pin policy, `use`/`current`/`versions`/`pin`/`unpin`, `install NAME@SERIES` | `spam/src/{versions,aliases,plan,query}.rs`, database/resolver/install |
 | #8 | User/system scopes, named profiles sharing one store per scope, `profile list/create/remove`, `--profile`, `~/.local/bin` links, system bin on the login `PATH` | `spam/src/{scope,profile,links}.rs`, store/cli, `slopuser/auth.c` (`auth_login_path`) |
-| #9–#14 | Not implemented (repository/HTTP/TLS/compiler libraries on parallel branches) | ROADMAP.md |
+| #9 part 1 | Signed repository metadata library (D-091) | `spam/src/{repo_metadata,repo_sign,repo_trust,repository}.rs` |
+| #9 part 2 | `repo add/list/remove/update`, `update`, `search`, `info`, install by name from local repositories, cache (D-114) | `spam/src/{repo_config,repos,cache,repo_install,repo_cli}.rs`, install/cli/database |
+| #9 part 3 | `key generate`, `repo create/publish/sign/rotate-key` (D-116) | `spam/src/{date,keyfile,publish,publish_repo,publish_cli}.rs` |
+| #10 | HTTP/1.1 download library (part 1, D-092); HTTP repositories in the commands, mirrors, progress (part 2, D-118) | `spam/src/{url,http_response,net,http,download}.rs`; `spam/src/{repo_transport,repo_http,progress}.rs`, repo_config/repo_cli/repo_install |
+| #11–#14 | Not implemented (TLS/compiler on parallel branches) | ROADMAP.md |
 
 CLI commands: `install FILE|NAME[@SPEC] [--key FILE] [--with FILE ...] [--with-optional]`,
 `remove`, `info`, `files`, `verify`, `mark-explicit`, `mark-dependency`, `protect`,
@@ -113,7 +326,10 @@ CLI commands: `install FILE|NAME[@SPEC] [--key FILE] [--with FILE ...] [--with-o
 `owns PATH`, `check`, `autoremove`, `versions NAME`, `current NAME`,
 `use NAME@SPEC`, `pin NAME[@SPEC]`, `unpin NAME`, `profile list`,
 `profile create NAME`, `profile remove NAME [--yes]`; every command takes
-`--user`/`--system` and `--profile NAME`. JSON and mutation dry-run are
+`--user`/`--system` and `--profile NAME`. Since #9 part 2: `repo add NAME DIR
+--root-sha256 HEX`, `repo list`, `repo remove NAME`, `repo update [NAME]`,
+`update [NAME]`, `search TEXT` (no `--profile`/`--dry-run`), `info` of a package
+that is not installed, and `install NAME[@SPEC]` from repositories. JSON and mutation dry-run are
 implemented. `--key` is required exactly when an archive (FILE or `--with`) is
 supplied; all supplied candidates use it, installed versions keep their accepted
 keys. Scopes and profiles: D-093. Repositories, rollback/history and cleanup
@@ -237,10 +453,8 @@ rename each; `remove` decides under the scope lock. Every publish of the default
 user profile adds four link checkpoints. D-093 records the relayed answers to
 I–N and (a)–(h); no item #8 question is open.
 
-Next on this chain is **#9 part 2: repository integration** once the metadata
-library PR (D-091) lands: `install NAME` and `versions NAME` gain repository
-candidates and keyrings; keep D-093's per-profile independence. Where repository
-configuration lives (per scope or per profile) is not decided; ask the owner.
+#9 part 2 (repository integration) is implemented (D-114): configuration is per
+scope (owner decision 3/4), see "Item #9 part 2 contracts" above.
 
 ## Verification and workflow
 

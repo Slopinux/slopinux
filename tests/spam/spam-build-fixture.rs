@@ -8,6 +8,9 @@
 //! - `dir PATH MODE`, `file PATH MODE TEXT...`, `symlink TARGET PATH`: create in
 //!   `$DESTDIR` (MODE octal);
 //! - `copy FROM PATH MODE`: copy `src/NAME/FROM` to `$DESTDIR/PATH`;
+//! - `depcopy DEP FROM PATH MODE`: copy `FROM` of build dependency DEP's tree
+//!   (what the script sees at `/deps/DEP/FROM`) to `$DESTDIR/PATH`, opening every
+//!   component without following symbolic links;
 //! - `env PATH`: write the job's environment to `$DESTDIR/PATH`, one per line;
 //! - `log TEXT...`: write TEXT to the log (`\e` stands for the ESC byte);
 //! - `exit N`, `signal N`, `timeout`: end the "run" that way.
@@ -53,6 +56,9 @@ fn stand_in(job: &Job) -> Result<Outcome, Error> {
     for e in job.env {
         log(job.log, &format!("stand-in: env {}\n", e));
     }
+    for d in job.dependencies {
+        log(job.log, &format!("stand-in: dependency {} at {}\n", d.name, d.host));
+    }
     let Some(recipe) = open_abs(job.recipe) else { return fail("recipe input") };
     let names = recipe.children().unwrap_or_default();
     log(job.log, &format!("stand-in: recipe input holds {}\n", names.join(" ")));
@@ -77,6 +83,10 @@ fn stand_in(job: &Job) -> Result<Outcome, Error> {
                     Ok(bytes) => destdir().is_some_and(|d| create(&d, path, &bytes, mode(m))),
                     Err(_) => false,
                 },
+                ["depcopy", dep, from, path, m] => match dependency_file(job, dep, from) {
+                    Some(bytes) => destdir().is_some_and(|d| create(&d, path, &bytes, mode(m))),
+                    None => false,
+                },
                 ["env", path] => {
                     let mut all = job.env.join("\n");
                     all.push('\n');
@@ -99,4 +109,17 @@ fn stand_in(job: &Job) -> Result<Outcome, Error> {
         }
     }
     Ok(Outcome::Exited(0))
+}
+
+/// A file of a build dependency's tree, every component opened without following
+/// symbolic links (the stand-in reads what a script could, never more).
+fn dependency_file(job: &Job, dep: &str, from: &str) -> Option<Vec<u8>> {
+    let shown = job.dependencies.iter().find(|d| d.name == dep)?;
+    let mut dir = open_abs(&shown.host)?;
+    let mut parts: Vec<&str> = from.split('/').collect();
+    let leaf = parts.pop()?;
+    for p in parts {
+        dir = dir.dir(p).ok()?;
+    }
+    dir.read(leaf, 1 << 24, false).ok()
 }

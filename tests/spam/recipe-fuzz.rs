@@ -299,6 +299,7 @@ fn check_recipe(text: &str, r: &Recipe) -> Result<(), String> {
             options,
             target,
             public_key: &key,
+            build_dependencies: &[],
         })
     };
     let k = input(&r.target, &r.options);
@@ -332,6 +333,68 @@ pub fn recipes(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), St
             *accepted += 1;
             let text = core::str::from_utf8(&input).map_err(|_| format!("non-UTF-8 recipe accepted: {}", hex(&input)))?;
             check_recipe(text, &r).map_err(|e| format!("{}: {}", e, hex(&input)))?;
+            dependency_key(rng, text, &r).map_err(|e| format!("{}: {}", e, hex(&input)))?;
+        }
+    }
+    Ok(())
+}
+
+/// The cache key over random sets of build-dependency digests (D-139): any order
+/// of one set gives one key; a flipped bit, a dropped or an added digest gives
+/// another.
+fn dependency_key(rng: &mut Rng, text: &str, r: &Recipe) -> Result<(), String> {
+    let mut digests: Vec<[u8; 32]> = Vec::new();
+    for _ in 0..rng.below(8) {
+        let mut d = [0u8; 32];
+        for b in d.iter_mut() {
+            *b = rng.below(256) as u8;
+        }
+        if !digests.contains(&d) {
+            digests.push(d);
+        }
+    }
+    let key = [9u8; 32];
+    let with = |deps: &[[u8; 32]]| {
+        cache_key(&CacheInput {
+            package_toml: text.as_bytes(),
+            script: b"script",
+            patches: &[],
+            options: &r.options,
+            target: &r.target,
+            public_key: &key,
+            build_dependencies: deps,
+        })
+    };
+    let k = with(&digests);
+    let mut shuffled = digests.clone();
+    for i in (1..shuffled.len()).rev() {
+        let j = rng.below(i + 1);
+        shuffled.swap(i, j);
+    }
+    if with(&shuffled) != k {
+        return Err("the order of the build dependencies changes the cache key".to_string());
+    }
+    if !digests.is_empty() {
+        let at = rng.below(digests.len());
+        let mut flipped = digests.clone();
+        flipped[at][rng.below(32)] ^= 1 << rng.below(8);
+        if with(&flipped) == k {
+            return Err("a changed build dependency keeps the cache key".to_string());
+        }
+        let mut fewer = digests.clone();
+        fewer.remove(at);
+        if with(&fewer) == k {
+            return Err("a dropped build dependency keeps the cache key".to_string());
+        }
+    }
+    let mut more = digests.clone();
+    let mut extra = [0u8; 32];
+    extra[0] = 1;
+    extra[31] = rng.below(256) as u8;
+    if !more.contains(&extra) {
+        more.push(extra);
+        if with(&more) == k {
+            return Err("an added build dependency keeps the cache key".to_string());
         }
     }
     Ok(())

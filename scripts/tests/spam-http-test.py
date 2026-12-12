@@ -72,6 +72,15 @@ class Run:
     def events_of(self, kind, job=0):
         return [e for e in self.events if e[0] == kind and e[1] == str(job)]
 
+    def errors(self, job=0):
+        """Each failed attempt as MIRROR:ERROR, from the events."""
+        return ",".join(f"{e[2]}:{e[3]}" for e in self.events_of("failed", job))
+
+    def finished_at(self, job=0):
+        """Seconds from the start of the run to the job's end, from its event."""
+        done = self.events_of("finished", job)
+        return int(done[0][2]) / 1000 if done else None
+
 
 def known(n):
     """The SPEC of a job that must end as exactly body(n)."""
@@ -79,8 +88,9 @@ def known(n):
 
 
 def run(jobs, concurrency=1, connect=2000, idle=1000, total=10000, hosts=None, resolv=None,
-        dns_port=None, write_only=False, sink=None, what=""):
-    """jobs: (file name, SPEC, resume, [urls][, copies]); an int SPEC is `max:N`.
+        dns_port=None, write_only=False, sink=None, what="", stop=False, job_limit=None, repo_batch=False):
+    """jobs: (file name, SPEC, resume, [urls][, copies[, dup-of[, limit]]]); an int SPEC is
+    `max:N`; limit is the job's own overall limit in ms or "none".
     Checks the exit status and that no descriptor is left open; a hang is a failure."""
     args = [str(BIN), "--concurrency", str(concurrency), "--connect", str(connect),
             "--idle", str(idle), "--total", str(total)]
@@ -89,6 +99,12 @@ def run(jobs, concurrency=1, connect=2000, idle=1000, total=10000, hosts=None, r
             args += [flag, str(value)]
     if write_only:
         args.append("--write-only")
+    if stop:
+        args.append("--stop-after-failure")
+    if job_limit is not None:
+        args += ["--job-limit", str(job_limit)]
+    if repo_batch:
+        args.append("--repo-batch")
     for job in jobs:
         name, spec, resume, urls = job[:4]
         spec = f"max:{spec}" if isinstance(spec, int) else spec
@@ -96,8 +112,10 @@ def run(jobs, concurrency=1, connect=2000, idle=1000, total=10000, hosts=None, r
         args += ["--job", path, spec, "1" if resume else "0", str(len(urls)), *urls]
         if len(job) > 4 and job[4] is not None:
             args += ["--copies", str(job[4])]
-        if len(job) > 5:
+        if len(job) > 5 and job[5] is not None:
             args += ["--dup-of", str(job[5])]
+        if len(job) > 6:
+            args += ["--limit", str(job[6])]
     start = time.monotonic()
     try:
         result = subprocess.run(args, capture_output=True, timeout=60, cwd=SCRATCH)
@@ -141,9 +159,11 @@ def main():
     m1, m2 = f"http://127.0.0.1:{p1}", f"http://127.0.0.1:{p2}"
     try:
         cases(fx, m1, m2, p1, p2)
+        deadline_cases(fx, m1, p1)
         verified_cases(fx, m1, m2, p1, p2)
         review_cases(fx, m1, m2, p1, p2)
         arithmetic_cases(fx, m1)
+        scheduling_cases(fx, m1, p1)
         shared_file_cases(m1)
     finally:
         fx.close()
@@ -233,11 +253,27 @@ def cases(fx, m1, m2, p1, p2):
     # Resume.
     n = 90000
     fx.clear()
-    r = run([("cut", 1 << 20, False, [f"{m1}/cut/{n}", f"{m2}/range/{n}"])], what="resume after a cut")
+    # A file with a known SHA-256 continues on the next mirror; one without starts
+    # there from zero, since nothing could detect a splice (D-118).
+    r = run([("cut", known(n), False, [f"{m1}/cut/{n}", f"{m2}/range/{n}"])], what="resume after a cut")
     check("resume after a cut: ok from the second mirror", r.ok() and r.results[0][2] == "1" and content("cut") == body(n), r.results)
     second = fx.requests(p2)
     check("resume after a cut: Range asks for the rest",
           len(second) == 1 and f"Range: bytes={n // 3}-\r\n".encode() in second[0], second)
+    fx.clear()
+    r = run([("cut-b", 1 << 20, False, [f"{m1}/cut/{n}", f"{m2}/range/{n}"])], what="unpinned file cut")
+    check("unpinned file cut: ok from the second mirror",
+          r.ok() and r.results[0][2] == "1" and content("cut-b") == body(n), r.results)
+    second = fx.requests(p2)
+    check("unpinned file cut: second mirror asked for the whole file",
+          len(second) == 1 and b"Range:" not in second[0], second)
+    check("unpinned file cut: progress reports the restart",
+          [e for e in r.events_of("progress") if e[2] == "0"] != [], r.events_of("progress")[-3:])
+    fx.clear()
+    r = run([("cut-c", 1 << 20, False, [f"{m1}/cut/{n}", f"{m2}/cut/{n}"])], what="unpinned file cut twice")
+    check("unpinned file cut twice: the last mirror's own prefix kept",
+          r.failure() == "0:protocol:Truncated,1:protocol:Truncated" and content("cut-c") == body(n // 3),
+          (r.results, len(content("cut-c") or b"")))
     prefill("resume", body(1234))
     fx.clear()
     r = run([("resume", 1 << 20, True, [f"{m1}/range/{n}"])], what="resume a partial file")
@@ -309,17 +345,38 @@ def verified_cases(fx, m1, m2, p1, p2):
     r = run([("v-chunked", known(n), False, [f"{m1}/chunked/{n}"])], what="verified chunked")
     check("verified chunked: ok", r.ok() and content("v-chunked") == body(n), r.results)
     # Wrong bytes, then a cut; an honest mirror resumes the wrong prefix; the result
-    # is caught and the third (honest) mirror starts again from zero.
+    # is caught and, since the mismatch says nothing about that mirror, the same
+    # mirror is asked once more for the whole file (D-118); the third is not needed.
     fx.clear()
     r = run([("v-mixed", known(n), False, [f"{m1}/wrongcut/{n}", f"{m2}/range/{n}", f"{m1}/range/{n}"])],
             what="wrong prefix resumed")
-    check("wrong prefix resumed: caught, third mirror ok",
-          r.ok() and r.results[0][2] == "2" and content("v-mixed") == body(n), r.results)
+    check("wrong prefix resumed: caught, second mirror ok from zero",
+          r.ok() and r.results[0][2] == "1" and content("v-mixed") == body(n), r.results)
     check("wrong prefix resumed: failures reported",
           [e[3] for e in r.events_of("failed")] == ["protocol:Truncated", "mismatch"], r.events_of("failed"))
-    reqs = fx.requests(p1)
-    check("wrong prefix resumed: third mirror asked for the whole file",
-          len(reqs) == 2 and b"Range:" not in reqs[1], reqs)
+    reqs = fx.requests(p2)
+    check("wrong prefix resumed: second mirror asked again for the whole file",
+          len(reqs) == 2 and b"Range:" in reqs[0] and b"Range:" not in reqs[1], reqs)
+    check("wrong prefix resumed: third mirror not asked", len(fx.requests(p1)) == 1, fx.requests(p1))
+    # A mirror that is itself wrong after the retry: the next mirror, from zero.
+    fx.clear()
+    r = run([("v-mixed2", known(n), False, [f"{m1}/wrongcut/{n}", f"{m2}/wrong-range/{n}", f"{m1}/range/{n}"])],
+            what="wrong prefix then wrong mirror")
+    check("wrong prefix then wrong mirror: third mirror ok",
+          r.ok() and r.results[0][2] == "2" and content("v-mixed2") == body(n), r.results)
+    check("wrong prefix then wrong mirror: one retry only",
+          [e[2:] for e in r.events_of("failed")]
+          == [["0", "protocol:Truncated"], ["1", "mismatch"], ["1", "mismatch"]], r.events_of("failed"))
+    check("wrong prefix then wrong mirror: the retry asks for the whole file",
+          [b"Range:" in q for q in fx.requests(p2)] == [True, False], fx.requests(p2))
+    # A whole (200) answer to a Range request is that server's own file: a mismatch
+    # there is not retried.
+    fx.clear()
+    r = run([("v-mixed3", known(n), False, [f"{m1}/wrongcut/{n}", f"{m2}/wrong/{n}", f"{m1}/range/{n}"])],
+            what="wrong prefix then whole wrong file")
+    check("wrong prefix then whole wrong file: no retry, third mirror ok",
+          r.ok() and r.results[0][2] == "2" and [e[3] for e in r.events_of("failed")] == ["protocol:Truncated", "mismatch"]
+          and len(fx.requests(p2)) == 1, (r.results, r.events_of("failed")))
     # Exactly `size` wrong bytes under Content-Length: size + 1 and a cut: refused at
     # the head now (size bound), so the next mirror's answer is the whole file.
     r = run([("v-overlen", known(n), False, [f"{m1}/overlen-wrong/{n}", f"{m2}/range/{n}"])],
@@ -330,8 +387,8 @@ def verified_cases(fx, m1, m2, p1, p2):
     # A wrong complete partial file and "416 bytes */size": verified, refused, refetched.
     prefill("v-416", httpfixture.wrong(n))
     r = run([("v-416", known(n), True, [f"{m1}/range/{n}", f"{m2}/plain/{n}"])], what="416 over a wrong file")
-    check("416 over a wrong file: mismatch, second mirror ok",
-          r.ok() and r.results[0][2] == "1" and content("v-416") == body(n)
+    check("416 over a wrong file: mismatch, same mirror ok from zero",
+          r.ok() and r.results[0][2] == "0" and content("v-416") == body(n)
           and [e[3] for e in r.events_of("failed")] == ["mismatch"], (r.results, r.events_of("failed")))
     # A wrong file outright.
     r = run([("v-wrong", known(n), False, [f"{m1}/wrong/{n}", f"{m2}/plain/{n}"])], what="wrong file")
@@ -410,6 +467,29 @@ def review_cases(fx, m1, m2, p1, p2):
     # The lookup ends at the total limit; which of the two errors is reported depends
     # on whether it returns just before or just after that moment.
     check("lookup past the total: stopped", r.failure() in ("0:total-timeout", "0:resolve"), r.results)
+    # Numbers that other programs read as 127.0.0.1 are names here (D-118 K): each
+    # is looked up in DNS (the silent server receives the query) and nothing
+    # connects to the fixture on 127.0.0.1.
+    silent.setblocking(False)
+    for name in ("0x7f.1", "2130706433", "127.000.000.001"):
+        try:
+            while True:
+                silent.recv(4096)
+        except BlockingIOError:
+            pass
+        fx.clear()
+        r = run([("numeric", 1000, False, [f"http://{name}:{p1}/plain/10"])], connect=5000, total=600,
+                hosts=empty_hosts, resolv=resolv, dns_port=silent.getsockname()[1], what=f"numeric name {name}")
+        queries = []
+        try:
+            while True:
+                queries.append(silent.recv(4096))
+        except BlockingIOError:
+            pass
+        labels = b"".join(bytes([len(part)]) + part.encode() for part in name.split("."))
+        check(f"numeric name {name}: looked up in DNS", any(labels in q for q in queries), queries)
+        check(f"numeric name {name}: no connection", fx.requests() == [] and not r.ok(), (r.results, fx.requests()))
+    silent.setblocking(True)
     check("lookup past the total: bounded by the total", r.elapsed < 3.0, r.elapsed)
     silent.close()
 
@@ -504,6 +584,149 @@ def review_cases(fx, m1, m2, p1, p2):
     r = run([("devnull", 10, False, [f"{m1}/plain/10"])], sink="/dev/null", what="non-regular sink")
     check("non-regular sink: refused", r.error == "invalid:sink-is-not-a-regular-file", r.error)
 
+
+
+def scheduling_cases(fx, m1, p1):
+    """D-118: `stop_after_failure` starts no job after one has failed (running ones
+    finish, queued ones fail with no attempt); `job_limit_ms` bounds a job over all
+    its mirrors, while each attempt stays inside its own limits."""
+    n = 3000
+    fx.clear()
+    r = run([("s1-a", n, False, [f"{m1}/status/404"]), ("s1-b", n, False, [f"{m1}/plain/{n}"]),
+             ("s1-c", n, False, [f"{m1}/plain/{n}"])], stop=True, what="stop after failure, one at a time")
+    check("stop after failure, one at a time: first fails",
+          r.failure(0) == "0:status:404" and r.failure(1) == "" and r.failure(2) == "", r.results)
+    check("stop after failure, one at a time: one request", len(fx.requests(p1)) == 1, fx.requests(p1))
+    check("stop after failure, one at a time: queued sinks untouched",
+          content("s1-b") == b"" and content("s1-c") == b"", (content("s1-b"), content("s1-c")))
+    fx.clear()
+    r = run([("s2-a", n, False, [f"{m1}/slow/{n}"]), ("s2-b", n, False, [f"{m1}/status/404"]),
+             ("s2-c", n, False, [f"{m1}/plain/{n}"]), ("s2-d", n, False, [f"{m1}/plain/{n}"])],
+            concurrency=2, stop=True, what="stop after failure, two at a time")
+    check("stop after failure, two at a time: the running job finishes",
+          r.ok(0) and content("s2-a") == body(n), r.results)
+    check("stop after failure, two at a time: queued jobs not started",
+          r.failure(1) == "0:status:404" and r.failure(2) == "" and r.failure(3) == "", r.results)
+    check("stop after failure, two at a time: two requests", len(fx.requests(p1)) == 2, fx.requests(p1))
+    fx.clear()
+    r = run([("s3-a", n, False, [f"{m1}/status/404"]), ("s3-b", n, False, [f"{m1}/plain/{n}"]),
+             ("s3-c", n, False, [f"{m1}/plain/{n}"])], what="no stop without the option")
+    check("no stop without the option: every job runs",
+          r.ok(1) and r.ok(2) and len(fx.requests(p1)) == 3, (r.results, len(fx.requests(p1))))
+    # Each attempt stays inside its own limits (idle 1 s, total 10 s); the job's own
+    # limit of 1.5 s ends it on the second mirror, and the third is never asked.
+    fx.clear()
+    r = run([("jl", 1 << 20, False, [f"{m1}/stall/10000", f"{m1}/drip/100", f"{m1}/plain/100"])],
+            idle=1000, total=10000, job_limit=1500, what="job limit")
+    check("job limit: ends with job-timeout", r.failure() == "0:idle-timeout,1:job-timeout", r.results)
+    check("job limit: on time", 1.4 < r.elapsed < 3.0, r.elapsed)
+    check("job limit: third mirror not asked", len(fx.requests(p1)) == 2, fx.requests(p1))
+    fx.clear()
+    r = run([("jl2", 1 << 20, False, [f"{m1}/plain/100"])], job_limit=1500, what="job limit not reached")
+    check("job limit not reached: ok", r.ok() and content("jl2") == body(100), r.results)
+
+
+def deadline_cases(fx, m1, p1):
+    """PR #129 review, second round (D-118): the file's one deadline holds on a socket
+    that is always readable and during name lookups (the first and one after a
+    redirect), and in a batch of archives each file's deadline comes from its own
+    number of servers. Each case first spends 1 s of a 1.5 s limit on a stalled
+    server, so the second attempt has 0.5 s left; it must end at the deadline."""
+    silent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    silent.bind(("127.0.0.1", 0))
+    resolv = SCRATCH / "resolv-silent-deadline"
+    resolv.write_text("nameserver 127.0.0.1\n")
+    resolv.chmod(0o644)
+    hosts = SCRATCH / "hosts-empty-deadline"
+    hosts.write_text("")
+    hosts.chmod(0o644)
+    dns = dict(hosts=hosts, resolv=resolv, dns_port=silent.getsockname()[1])
+    stall = f"{m1}/stall/10000"
+    for what, second, extra in (
+            ("job limit on a readable socket", f"{m1}/flood", {}),
+            ("job limit during a lookup", f"http://silent.test:{p1}/plain/10", dns),
+            ("job limit during a lookup after a redirect", f"{m1}/redirect-host/silent.test/10", dns)):
+        r = run([("dl", 1 << 30, False, [stall, second])], connect=5000, idle=1000, total=10000, job_limit=1500,
+                what=what, **extra)
+        check(f"{what}: ends with job-timeout", r.failure() == "0:idle-timeout,1:job-timeout", r.results)
+        check(f"{what}: at the deadline of 1.5 s (took {r.elapsed:.2f} s)", 1.4 < r.elapsed < 3.0, r.elapsed)
+    # Bytes that reached the socket before the deadline while another job's lookup
+    # blocked the loop are still taken (third review of PR #129): job 0's second
+    # server drips its 6 bytes from 1 s to about 2 s, its deadline is 3 s; job 1
+    # ends at about 1.2 s and job 2 then looks up a name until job 0's deadline
+    # (owners' answer 192.b: every lookup is cut at the earliest limit of the
+    # running downloads), so the loop sees job 0's bytes only at that deadline.
+    r = run([("late-a", 1 << 20, False, [stall, f"{m1}/drip/6"]), ("late-b", 1 << 20, False, [f"{m1}/drip/7"]),
+             ("late-c", 1 << 20, False, [f"http://silent.test:{p1}/plain/10"])],
+            concurrency=2, connect=5000, idle=1000, total=10000, job_limit=3000, what="bytes in time", **dns)
+    check(f"bytes in time: the file completes (at {r.finished_at(0)} s, deadline 3 s)",
+          r.ok(0) and content("late-a") == body(6), (r.results, r.finished_at(0)))
+    check("bytes in time: the lookup is cut at the other file's limit", r.failure(2) == "0:resolve", r.results)
+    # Past the deadline one read, and only one, and the file ends in that same
+    # pass (third review of PR #129). Since 192.b a lookup can no longer hold the
+    # loop past a running file's deadline, so the step that would delay a further
+    # pass is another file's hashing (not counted: 191.a). Job 0 (deadline 3 s)
+    # drips until about 4 s; job 2 ends at about 2 s, and job 3's lookup at a
+    # silent name server then blocks the loop until job 0's deadline, while job
+    # 1's large file (a known SHA-256) receives its last byte at 2.4 s. At 3 s
+    # both sockets are ready in one pass: job 0 reads once, does not finish and
+    # must end there, before job 1's file is hashed; a job 0 kept for a further
+    # pass would end only after that hash.
+    big = 32 << 20
+    big_spec = f"sha256:{hashlib.sha256(httpfixture.fill(big)).hexdigest()}:{big}"
+    r = run([("once-a", 1 << 20, False, [f"{m1}/drip/20"], None, None, 3000),
+             ("once-b", big_spec, False, [f"{m1}/held/{big}/2400"], None, None, "none"),
+             ("once-c", 1 << 20, False, [f"{m1}/drip/10"], None, None, "none"),
+             ("once-d", 1 << 20, False, [f"http://silent.test:{p1}/plain/10"], None, None, "none")],
+            concurrency=3, connect=2000, idle=3000, total=10000, what="one read past the deadline", **dns)
+    check("one read past the deadline: ends with job-timeout", r.failure(0) == "0:job-timeout", r.results)
+    check("one read past the deadline: the large file completes", r.ok(1), r.results)
+    check("one read past the deadline: the lookup that blocked the loop was cut at the deadline",
+          r.failure(3) == "0:resolve", r.results)
+    check(f"one read past the deadline: ends in that pass, before the other file's hashing "
+          f"(at {r.finished_at(0)} s, the hashed file at {r.finished_at(1)} s)",
+          r.finished_at(0) is not None and r.finished_at(1) is not None and r.finished_at(0) < r.finished_at(1)
+          and r.finished_at(0) < 3.6, (r.results, r.finished_at(0), r.finished_at(1)))
+    # No file runs over its limit because of another file's lookup (owners' answer
+    # 192.b, 2026-12-11): job 0 (limit 1.5 s) waits on a stalled server; job 2
+    # starts when job 1 ends (about 1 s) and looks its first server's name up on a
+    # silent name server. The lookup is cut at job 0's limit, job 0 ends on time,
+    # and job 2 goes on with its second server. Jobs 1 and 2 have no overall limit.
+    r = run([("cut-a", 1 << 20, False, [stall], None, None, 1500),
+             ("cut-b", 1 << 20, False, [f"{m1}/drip/5"], None, None, "none"),
+             ("cut-c", 1 << 20, False, [f"http://silent.test:{p1}/plain/10", f"{m1}/plain/10"], None, None, "none")],
+            concurrency=2, connect=5000, idle=3000, total=10000, what="lookup cut at another file's limit", **dns)
+    check("lookup cut at another file's limit: the waiting file ends with job-timeout", r.failure(0) == "0:job-timeout",
+          r.results)
+    check(f"lookup cut at another file's limit: on time (at {r.finished_at(0)} s, limit 1.5 s)",
+          r.finished_at(0) is not None and r.finished_at(0) < 2.0, (r.results, r.finished_at(0)))
+    check("lookup cut at another file's limit: the looking file uses its next server",
+          r.ok(2) and r.events_of("failed", 2)[:1] == [["failed", "2", "0", "resolve"]] and content("cut-c") == body(10),
+          (r.results, r.events_of("failed", 2)))
+    check(f"lookup cut at another file's limit: its lookup ended there (at {r.finished_at(2)} s)",
+          r.finished_at(2) is not None and r.finished_at(2) < 2.5, r.finished_at(2))
+    # The deadline wakes the loop by itself: a silent server, an idle limit far
+    # beyond the job's limit, nothing else running.
+    r = run([("quiet", 1 << 20, False, [stall])], connect=2000, idle=5000, total=10000, job_limit=1500,
+            what="job limit on a silent server")
+    check("job limit on a silent server: ends with job-timeout", r.failure() == "0:job-timeout", r.results)
+    check(f"job limit on a silent server: at the deadline of 1.5 s (took {r.elapsed:.2f} s)",
+          1.4 < r.elapsed < 3.0, r.elapsed)
+    silent.close()
+    # Per-attempt limits connect 0.1 s, idle 0.5 s, total 1 s: two servers allow
+    # 1 + 1 x 0.6 = 1.6 s, nine allow 1 + 8 x 0.6 = 5.8 s (`repo_http::job_limit_ms`).
+    # Every server sends one byte each 0.05 s, so each attempt runs into its total
+    # (0.45 s of margin against the idle limit for a slow fixture thread).
+    trickle = f"{m1}/trickle/100"
+    r = run([("two", 1 << 20, False, [trickle] * 2), ("nine", 1 << 20, False, [trickle] * 9)], concurrency=2,
+            connect=100, idle=500, total=1000, repo_batch=True, what="mixed batch")
+    for job, servers, limit in ((0, 2, 1.6), (1, 9, 5.8)):
+        errors = r.errors(job).split(",")
+        at = r.finished_at(job)
+        check(f"mixed batch: {servers} servers end with job-timeout", errors[-1:] == [f"{len(errors) - 1}:job-timeout"]
+              and all(e.endswith(":total-timeout") for e in errors[:-1]), r.errors(job))
+        check(f"mixed batch: {servers} servers end at {limit} s (took {at} s)",
+              at is not None and limit - 0.1 < at < limit + 0.35, at)
 
 
 def arithmetic_cases(fx, m1):
