@@ -66,6 +66,8 @@ int main(int argc, char **argv)
         return usage("only the operation rcs is supported, not", argv[1]);
     if (argc < 3)
         return usage("no archive given", NULL);
+    if (argv[2][0] == '-')
+        return usage("unknown option", argv[2]);
     if (argc < 4)
         return usage("no input files", NULL);
     tool_init(&t, "sloparc", stderr, TOOL_ARENA_LIMIT);
