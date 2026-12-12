@@ -466,6 +466,22 @@ static int64_t layout(struct frame *fr)
     return (int64_t)total;
 }
 
+/* Lays out f's frame in both passes (and for --dump-ir), so that the frame limit is
+ * found before anything is written; 0, or -1 after the error. */
+int x86_frame(struct cg *g, struct ir_func *f)
+{
+    struct frame fr;
+
+    fr.g = g;
+    fr.f = f;
+    if (layout(&fr) < 0) {
+        cg_error(g, f->file, f->line, "function frame too large: more than %llu bytes",
+                 (unsigned long long)IR_MAX_FRAME);
+        return -1;
+    }
+    return 0;
+}
+
 void x86_function(struct cg *g, struct ir_func *f)
 {
     struct frame fr;
@@ -476,8 +492,8 @@ void x86_function(struct cg *g, struct ir_func *f)
     fr.f = f;
     size = layout(&fr);
     if (size < 0) {
-        cg_error(g, f->file, f->line, "function frame too large: more than %llu bytes",
-                 (unsigned long long)IR_MAX_FRAME);
+        /* x86_frame() accepted this frame in pass 1 */
+        cg_error(g, f->file, f->line, "internal error: frame layout");
         return;
     }
     out_section(g, SEC_TEXT);

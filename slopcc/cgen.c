@@ -8,9 +8,11 @@
  * first declarations.
  *
  * Two passes: the first lowers everything and writes nothing, so that every refusal
- * ("not supported yet") and error is found before any text is written; the second
+ * ("not supported yet"), error and limit (the frame size, x86_frame(); the memory the
+ * second pass needs, cc_codegen()) is found before any text is written; the second
  * writes. Both lower the same tree in the same order, so they number labels and
- * symbols alike and the second cannot meet an error the first did not.
+ * symbols alike and the second cannot meet an error the first did not; only a failed
+ * write of the output can stop it.
  *
  * What 14d refuses (each a FILE:LINE "not supported yet" error naming the sub-item
  * that adds it; README §10 "The border"): floating types in code or static data
@@ -365,7 +367,7 @@ static void lower_function(struct cg *g, struct node *n)
                 if (i != NULL)
                     i->a = v;
             }
-            if (!g->failed && ir_check(g, f) == 0 && g->emit) {
+            if (!g->failed && ir_check(g, f) == 0 && x86_frame(g, f) == 0 && g->emit) {
                 if (g->dump_ir)
                     dump_function(g, f);
                 else
@@ -446,9 +448,12 @@ int cc_codegen(struct sema *s, int dump_ir, struct cc_buf *out,
                int (*flush)(void *ctx, const char *data, size_t len), void *ctx)
 {
     struct cg *g = salloc(s, sizeof *g);
+    struct cc_arena *a = &s->pp->arena;
+    size_t before;
 
     if (g == NULL || s->pp->errors != 0)
         return -1;
+    before = a->used;
     g->s = s;
     g->pp = s->pp;
     g->dump_ir = dump_ir;
@@ -457,8 +462,19 @@ int cc_codegen(struct sema *s, int dump_ir, struct cc_buf *out,
     g->ctx = ctx;
     g->section = -1;
     pass(g);
-    if (g->errors || s->pp->errors != 0 || out_prepare(g) < 0)
+    if (g->errors || s->pp->errors != 0)
         return -1;
+    /* pass 2 lowers the same tree again and takes at most what pass 1 took from the
+     * translation unit's arena (symbols of block-scope statics and file-scope compound
+     * literals; the rest is cached or in the per-function arena), so the memory limit
+     * too is found before anything is written */
+    if (a->used - before > a->limit - a->used || out_prepare(g) < 0 ||
+        a->used - before > a->limit - a->used) {
+        if (!s->pp->fatal)
+            pp_fatal_here(s->pp, "memory limit of %lu bytes exceeded",
+                          (unsigned long)a->limit);
+        return -1;
+    }
     g->emit = 1;
     pass(g);
     if (g->errors || s->pp->errors != 0)

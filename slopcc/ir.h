@@ -296,6 +296,7 @@ struct ir_sym *data_string(struct cg *g, const struct node *str, uint64_t size);
 int string_unit_size(const struct strlit *str);
 
 /* x86.c */
+int x86_frame(struct cg *g, struct ir_func *f);
 void x86_function(struct cg *g, struct ir_func *f);
 
 /* irdump.c */
