@@ -1,0 +1,28 @@
+/* Null pointer constants (C17 6.3.2.3p3: an integer constant expression with the value
+ * 0, or such an expression cast to void *) and null pointer values that are not one: a
+ * second cast, a cast to another pointer type or to a pointer to qualified void. Only
+ * a null pointer constant becomes `convert null`; another void * is converted as a
+ * pointer, gives the conditional operator the type void * (6.5.15p6), and is no
+ * operand for a function pointer. A cast to void *const is a cast to void * (6.5.4p5). */
+int *ip;
+int (*fp)(void);
+int f(void);
+int *p0 = 0;
+int *p1 = (void *)0;
+int *p2 = ((void *)(1 - 1));
+int *p3 = (void *)(void *)0;
+int *p4 = (void *)(char *)0;
+int (*q1)(void) = (void *)0;
+int (*q2)(void) = (void *const)0;
+
+void use(int c)
+{
+    c = ip == (void *)0;
+    c = ip == (void *)(void *)0;
+    c = f == (void *)0;
+    c = f != 0L;
+    c = _Generic(c ? ip : (void *)0, int *: 1, void *: 2);
+    c = _Generic(c ? ip : (void *)(void *)0, int *: 1, void *: 2);
+    fp = c ? fp : (void *)(1 - 1);
+    ip = c ? (void *)(void *)0 : ip;
+}

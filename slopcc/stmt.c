@@ -92,10 +92,8 @@ static struct node *for_statement(struct parser *p, struct tok *kw)
         return NULL;
     n->scope = p->scope; /* its own (keyword_statement): what its declaration declares */
     if (starts_declaration(p)) {
-        if (is_keyword(p, KW_STATIC_ASSERT)) {
-            syntax(p, peek(p, 0), "_Static_assert is not allowed in a for statement");
-            return NULL;
-        }
+        /* a declaration with its ';', or a static assertion (an N_STATIC_ASSERT: it
+         * is a declaration, 6.7, and declares no identifier, so 6.8.5p3 allows it) */
         n->a = parse_declaration(p, 0, NULL);
         if (n->a == NULL)
             return NULL;

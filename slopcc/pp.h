@@ -146,6 +146,7 @@ struct lexer {
     int bol;
     int directive;         /* return TK_NEWLINE at the end of a line */
     int tolerant;          /* skipped text: unterminated quotes are TK_OTHER */
+    int va_args_ok;        /* a #define's parameters and replacement list: __VA_ARGS__ */
     unsigned cond_base;    /* conditional depth when the file was entered */
     int guard_state;
     struct ident *guard_name;
@@ -242,6 +243,7 @@ const char *src_error_text(int err);
 const char *src_dirname(struct pp *pp, const char *path);
 void lexer_start(struct lexer *lx, struct srcfile *src, unsigned cond_base);
 unsigned lexer_line(struct lexer *lx, size_t off);
+int pp_trigraph_char(char c);
 
 /* lex.c */
 int lex_next(struct pp *pp, struct lexer *lx, struct tok *t, int header_ok);

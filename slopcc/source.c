@@ -36,6 +36,12 @@ static char trigraph(char c)
     }
 }
 
+/* 1 if `c` ends a trigraph sequence after "??" (C17 5.2.1.1). */
+int pp_trigraph_char(char c)
+{
+    return trigraph(c) != '\0';
+}
+
 static int add_splice(struct pp *pp, struct srcfile *src, size_t *cap, size_t off)
 {
     if (src->nsplices == *cap || src->splices == NULL) {

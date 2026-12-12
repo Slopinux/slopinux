@@ -96,20 +96,59 @@ static int value_signed(const struct node *n)
     return is_signed_kind(int_kind(n->ety));
 }
 
-/* An integer constant expression with the value 0, or one cast to void * (6.3.2.3p3). */
+/*
+ * A null pointer constant (6.3.2.3p3): an integer constant expression with the value
+ * 0, or such an expression cast to void *. One cast only: `(void *)(void *)0` and
+ * `(void *)(char *)0` are null pointers but no null pointer constants, nor is a cast
+ * to a pointer to qualified void. A cast's type is unqualified (6.5.4p5), so
+ * `(void *const)0` is one.
+ */
 int is_npc(const struct node *e)
 {
     if (e->kind == N_CAST && is_pointer(e->ety) && is_void(e->ety->base) &&
-        e->ety->base->quals == 0 && e->ety->quals == 0)
-        return is_npc(e->a);
+        e->ety->base->quals == 0)
+        e = e->a;
     return is_integer(e->ety) && e->cst == CK_INT && e->cerr == CE_NONE &&
            ci_zero_p(node_value(e));
 }
 
 /*
+ * 6.3.1.4p1 for a conversion of e to the integer type k (not _Bool) where e is a
+ * floating constant under unary + and - operators: CE_FLOAT_RANGE if the integral part
+ * of its value is out of k's range, else CE_NONE. Any other floating expression needs
+ * floating evaluation (14e): CE_NONE, not decided.
+ */
+static int float_range(struct sema *s, const struct node *e, int k)
+{
+    struct cint m, m1;
+    int neg = 0;
+
+    while (e->kind == N_UNARY && (e->op == P_PLUS || e->op == P_MINUS)) {
+        neg ^= e->op == P_MINUS;
+        e = e->a;
+    }
+    if (e->kind != N_FLOAT)
+        return CE_NONE;
+    if (!neg)
+        return float_const_to_int(s, e->text, e->len, e->ety->kind, k, &m) != 0
+                   ? CE_FLOAT_RANGE : CE_NONE;
+    /* -m fits k if m is 0, or if k is signed and m - 1 fits its positive range */
+    if (float_const_to_int(s, e->text, e->len, e->ety->kind, TY_UINT128, &m) != 0)
+        return CE_FLOAT_RANGE;
+    if (ci_zero_p(m))
+        return CE_NONE;
+    if (!is_signed_kind(k))
+        return CE_FLOAT_RANGE;
+    (void)ci_binary(P_MINUS, m, ci_u64(1), 128, 0, &m1);
+    return ci_fits_value(m1, 0, kind_width(k), 1) ? CE_NONE : CE_FLOAT_RANGE;
+}
+
+/*
  * The constant class and value of n, an implicit conversion or a cast of `from` to
  * n->ety (6.3.1). A cast of a floating constant to an integer type is an integer
- * constant expression whose value is computed exactly (sfloat.c).
+ * constant expression whose value is computed exactly (sfloat.c). Other conversions of
+ * a floating constant (under unary + and -) to an integer type other than _Bool are
+ * arithmetic constants checked against the type's range (float_range).
  */
 void fold_conv(struct sema *s, struct node *n, struct node *from)
 {
@@ -153,6 +192,8 @@ void fold_conv(struct sema *s, struct node *n, struct node *from)
         if (from->cst != CK_NONE && is_arith(from->ety)) {
             n->cst = CK_ARITH;
             n->cerr = from->cerr;
+            if (n->cerr == CE_NONE && k != TY_BOOL && is_floating(from->ety))
+                n->cerr = (unsigned char)float_range(s, from, k);
         }
         return;
     }

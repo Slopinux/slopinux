@@ -126,6 +126,29 @@ purpose and is not renumbered.*
   check every diagnostic's location, read the output back, compare a sample with
   the binary, reach the expansion limit, and take the differential test's runs from
   the real build's compile commands (docs/slopcc/README.md §4, §5).
+- **Second review round of the 14a pull request (2026-12-12, agent; work resumed after
+  the pause of 2026-12-07):** (1) a line splice can leave `??` before a trigraph
+  character inside a literal after phase 1 (`"?\`+new-line+`?="` is `"??="`); the `-E`
+  writer wrote it verbatim, so the output preprocessed again changed the value (`"#"`).
+  It now writes such a `?` as `\?` inside literals (`"?\?="`, same value; a `#pragma`
+  body outside literals gets a space, file names in markers and `__FILE__` get
+  `\077`). **The agent's choice, awaiting the owners:** GCC 16.2.1 writes these literals
+  unchanged, so for these inputs `slopcc -E` is not spelled like `gcc -E` (criterion
+  12.2); GCC's own output is not re-readable (`"#"`, and the build's `-Werror` rejects
+  the trigraph). No Slopinux source has such a literal (`slopcc-diff` unchanged).
+  Alternatives: write what GCC writes (token-identical, value changes on a second
+  pass); write the line splice again (`?\`+new-line+`?=`: same spelling after phase 2,
+  but an extra physical line that the line markers must account for). (2) `__VA_ARGS__`
+  outside the replacement list of a variadic macro (C17 6.10.3p5) is now an error
+  wherever it occurs in processed text: as a macro name, in `#undef`, `#ifdef`,
+  `#ifndef`, `defined`, evaluated `#if`/`#elif`, `#include`, `#line`, `#pragma`,
+  `_Pragma`, macro arguments, ordinary text and `-D`/`-U`; skipped groups and `#error`
+  text are not checked (as other text there). An error, not a warning, because slopcc
+  has none and §1 item 14 puts C17 before GCC (GCC 16.2.1 warns; it errs only with
+  `-Werror` or `-pedantic-errors`, and it does not diagnose an evaluated `#elif`).
+  **The agent's choice, awaiting the owners:** a `##` result that spells `__VA_ARGS__`
+  is an error too (the identifier does not occur in the source text; GCC warns);
+  the alternative is to accept it. Table in docs/slopcc/README.md §5.
 - **Open points:** none (2026-12-07): every question asked is answered and every
   proposal approved (items 20-29).
 - **Consequences:** sloplibc's sources stay as they are (answer 10: slopcc supports
@@ -232,15 +255,27 @@ decision.*
   several syntax errors reports only the first. Recursion over the tree in later
   stages stays bounded by CC_MAX_NEST plus CC_MAX_TREE_DEPTH levels. `make check` gains
   `slopcc-parse-test`, `slopcc-parse` and `slopcc-parse-fuzz`.
+- **Review round of 2026-12-12** (the maintainer's finding on the 14b pull request):
+  the parser refused a static assertion as the declaration of a `for` statement, but
+  C17 allows it: a `static_assert-declaration` is a declaration (6.7) and declares no
+  identifier, so the storage-class constraint of 6.8.5p3 does not apply to it (GCC
+  16.2.1 with `-std=c17 -pedantic-errors` accepts `for (_Static_assert(1, ""); 0; )
+  {}`). The for-clause now goes through `parse_declaration`, which already parses a
+  static assertion; the tree keeps the same `N_STATIC_ASSERT` node as at file and block
+  scope, as the `for`'s `a` operand, dumped under `init:` like any declaration (the
+  agent's choice, awaiting the owners: it follows how the parser already represents a
+  static assertion). Whether its value is nonzero is checked by 14c, as for every
+  other static assertion.
 
 ## D-113 — slopcc's semantic analysis: types, conversions, constants and layout (Stage 8 #14c)
 
 *Numbers D-100 to D-112 are allocated to other branches; this entry is D-113 on purpose
-and is not renumbered. The parser's decision is D-111. D-110 to D-139 are reserved for
-the Stage 8 branches managed in this effort (D-110 #13 part 2, D-111 the parser, D-112
-the build sandbox, D-113 this sub-item, D-114 to D-116 SPAM repository commands, the
-TLS library and repository publishing); the next compiler sub-item takes its number
-from the managing agent.*
+and is not renumbered. The parser's decision is D-111. The block D-110 to D-139 was
+reserved for the Stage 8 branches managed in this effort (D-110 #13 part 2, D-111 the
+parser, D-112 the build sandbox, D-113 this sub-item, D-114 to D-116 SPAM repository
+commands, the TLS library and repository publishing) and is no longer (2026-12-12): the
+rest went to other work. The next compiler sub-item, 14d, takes D-140 from the managing
+agent.*
 
 - **Date:** 2026-12-07 · **Status:** agent decision (engineering design inside the
   owner's decisions of D-095: the C subset of Slopinux's sources, the GCC constructs they
@@ -356,6 +391,63 @@ from the managing agent.*
      between a function pointer and `void *` (`(void *)f`, `(void (*)(void))p`), `const F
      f;` for a function type `F` (`typedef int F(void);`), `void main(void)`, a
      `_Noreturn` function that can return: (a) accept, as now; (b) reject like GCC.
+- **Second review round (2026-12-12, PR #122):** two findings of the maintainer's review
+  are fixed. (1) The error of a constant evaluation (`cerr`: overflow, division by
+  zero, a bad shift, a floating constant cast out of range, a comma operator) is passed
+  on by every conversion and operator from the operands that are evaluated, whatever the
+  constant class of the result, and checked for arithmetic constant expressions too:
+  `static double x = 1 / 0;` and `static double y = 1.0 + 1 / 0;` are errors. With that,
+  a comma operator with arithmetic constant operands has the class of its right operand
+  and `CE_COMMA`, so `static double d = 1 ? 2.0 : (0, 3.0);` is valid (6.6p3; GCC
+  agrees; it was refused before). (2) A null pointer constant is an integer constant
+  expression with the value 0, cast at most once to `void *` (6.3.2.3p3):
+  `(void *)(void *)0` is a null pointer value only. The agent's readings, which GCC
+  shares: `(void *const)0` is a null pointer constant (6.5.4p5: a cast's type is
+  unqualified), `(const void *)0` is not (its type is not `void *`).
+  **The agent's choice, awaiting the owners:** an operand with an evaluation error that
+  is evaluated or not depending on a floating condition (`static int u = 0.0 && 1 / 0;`,
+  `static double v = 1.0 ? 1.0 : 1 / 0;`) cannot be decided in 14c, which does not
+  compute floating values. slopcc refuses such a required constant expression as "not
+  supported yet" (`CE_UNDECIDED`). Alternatives: (a) accept it, which also accepts the
+  invalid `static int w = 1.0 && 1 / 0;` (the behaviour before this round); (b) report
+  the operand's error, which rejects valid C that GCC accepts; (c) decide the
+  zero-ness of the simplest floating conditions (a floating constant from its digits)
+  now and refuse the rest. 14e, which computes floating values, is to decide all of
+  them.
+- **Second review round, after the merge of the final 14b branch (2026-12-12, PR
+  #122):** (1) A static assertion as a `for` statement's declaration (an
+  `N_STATIC_ASSERT` as the `for`'s `a` operand, new in 14b's review round) is checked
+  like every other static assertion: `for (_Static_assert(0, "false"); 0; ) {}` is an
+  error, as are a non-constant, floating or erroneous condition there; it was accepted
+  unchecked. The rest of 6.8.5p3 was already diagnosed and agrees with GCC: `static`,
+  `extern`, `typedef`, `_Thread_local`, a function declaration, a new struct, union or
+  enum tag (`struct S *p`, `struct S;`, `enum E { A } e`) and enumeration constants are
+  errors; `auto`, `register`, a struct without a tag and a tag declared before are
+  accepted (a tag and an enumeration constant are identifiers, 6.2.1p1, so declaring one
+  violates the paragraph; nothing in it or its footnote changes that). (2) A floating
+  constant converted implicitly to an integer type in a required constant expression is
+  range-checked as a cast of one was (6.3.1.4p1, 6.6p4): `static int i = 1e300;`,
+  `static unsigned u = -1.0;` and `{ 1, 1e300 }` for an `int[2]` are errors, as GCC
+  makes them; `_Bool` has no range (6.3.1.2: `static _Bool b = 1e300;` stays valid).
+  The check takes a floating constant under any unary `+` and `-` (also in a cast, so
+  `(int)-1e300` is now an error too), computed exactly from its digits; the boundaries
+  are exact (`-0x1p63` fits `long`, `0x1p63` does not). Such an implicit conversion stays
+  an arithmetic constant, not an integer constant expression (6.6p6 allows a floating
+  constant only as a cast's immediate operand). In an argument, a `return`, an
+  assignment or an automatic initializer no constant expression is required, so nothing
+  is reported (GCC warns only); the conversion is undefined when evaluated (14k).
+  **The agent's choice, awaiting the owners:** a conversion to an integer type of a
+  floating expression other than such a constant (`static int i = 1e300 + 0;`,
+  `(double)1e300`, `1 ? 1e300 : 0`) needs floating evaluation and is accepted unchecked
+  until 14e (GCC rejects these three). Alternatives: (a) refuse every such required
+  conversion as "not supported yet", which also refuses valid ones such as `static int
+  j = 1.5 * 2;`; (b) evaluate the simplest forms now. **Open owners' questions:** the
+  floating-condition choice above (`CE_UNDECIDED`), and whether a generic selection
+  whose result is a null pointer constant is one itself: slopcc takes `_Generic(1, int:
+  0)` as an integer constant expression of value 0, so as a null pointer constant, but
+  not `_Generic(1, int: (void *)0)` (6.3.2.3p3 names only a cast to `void *`; 6.5.1.1p3
+  gives a generic selection the type and value of its result, not the property), so
+  `f == _Generic(1, int: (void *)0)` with a function `f` is refused; GCC accepts it.
 - **Why:** annotating the existing tree is the smallest design and keeps every node's
   location; conversion nodes keep the operand types 14k needs; defined 128-bit arithmetic
   is exact for every integer type including `__int128` and cannot itself misbehave;

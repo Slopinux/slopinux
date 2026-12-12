@@ -313,10 +313,31 @@ FILE:2: error: expected a member name after '.' before ';'
 void f(foo x);
 >>>
 FILE:1: error: unknown type name 'foo'
-### for-static-assert
-void f(void) { for (_Static_assert(1, "x");;) ; }
+### for-static-assert-no-message
+void f(void)
+{ for (_Static_assert(1);;) ; }
 >>>
-FILE:1: error: _Static_assert is not allowed in a for statement
+FILE:2: error: expected ',' and a message in _Static_assert before ')'
+### for-static-assert-no-string
+void f(void)
+{ for (_Static_assert(1, );;) ; }
+>>>
+FILE:2: error: expected a string literal before ')'
+### for-static-assert-no-open-parenthesis
+void f(void)
+{ for (_Static_assert 1, "x");;) ; }
+>>>
+FILE:2: error: expected '(' after '_Static_assert' before '1'
+### for-static-assert-no-close-parenthesis
+void f(void)
+{ for (_Static_assert(1, "x";;) ; }
+>>>
+FILE:2: error: expected ')' before ';'
+### for-static-assert-no-semicolon
+void f(void)
+{ for (_Static_assert(1, "x") 0;) ; }
+>>>
+FILE:2: error: expected ';' after _Static_assert before '0'
 ### expression-expected
 int x = ;
 >>>

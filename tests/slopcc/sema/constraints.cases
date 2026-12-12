@@ -874,3 +874,115 @@ FILE:1: error: comma operator in a constant expression (C17 6.6p3)
 FILE:2: error: comma operator in a constant expression (C17 6.6p3)
 FILE:3: error: comma operator in a constant expression (C17 6.6p3)
 FILE:4: error: comma operator in a constant expression (C17 6.6p3)
+### null-pointer-value-is-no-null-pointer-constant
+int f(void);
+int (*fp)(void);
+void h(int (*)(void));
+int g(int c)
+{
+    fp = (void *)(void *)0;
+    fp = (void *)(char *)0;
+    fp = (char *)0;
+    fp = (const void *)0;
+    h((void *)(void *)0);
+    c = f == (void *)(void *)0;
+    c = (void *)(void *)0 != f;
+    c = f == (const void *)0;
+    fp = c ? (void *)(void *)0 : fp;
+    fp = c ? fp : (char *)0;
+    return sizeof(f == (void *)(void *)0);
+}
+int (*fq)(void) = (void *)(void *)0;
+int (*r(void))(void) { return (void *)(void *)0; }
+>>>
+FILE:6: error: incompatible pointer types assigning to 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
+FILE:7: error: incompatible pointer types assigning to 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
+FILE:8: error: incompatible pointer types assigning to 'pointer to function(void) returning int' from 'pointer to char' (C17 6.5.16.1p1)
+FILE:9: error: incompatible pointer types assigning to 'pointer to function(void) returning int' from 'pointer to const void' (C17 6.5.16.1p1)
+FILE:10: error: incompatible pointer types passing argument 1 of 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
+FILE:11: error: invalid operands to binary == (have 'pointer to function(void) returning int' and 'pointer to void')
+FILE:12: error: invalid operands to binary != (have 'pointer to void' and 'pointer to function(void) returning int')
+FILE:13: error: invalid operands to binary == (have 'pointer to function(void) returning int' and 'pointer to const void')
+FILE:14: error: type mismatch in conditional expression ('pointer to void' and 'pointer to function(void) returning int', C17 6.5.15p3)
+FILE:15: error: type mismatch in conditional expression ('pointer to function(void) returning int' and 'pointer to char', C17 6.5.15p3)
+FILE:16: error: invalid operands to binary == (have 'pointer to function(void) returning int' and 'pointer to void')
+FILE:18: error: incompatible pointer types initializing 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
+FILE:19: error: incompatible pointer types returning 'pointer to function(void) returning int' from 'pointer to void' (C17 6.5.16.1p1)
+### for-static-assertion
+void f(int v)
+{
+    for (_Static_assert(0, "false"); 0; ) {}
+    for (_Static_assert(0 && 1 / 0, "short"); 0; ) {}
+    for (_Static_assert(1 / 0, "x"); 0; ) {}
+    for (_Static_assert(v, "x"); 0; ) {}
+    for (_Static_assert(1.0, "x"); 0; ) {}
+}
+>>>
+FILE:3: error: static assertion failed: "false"
+FILE:4: error: static assertion failed: "short"
+FILE:5: error: division by zero in a constant expression
+FILE:6: error: expression in static assertion is not an integer constant expression (C17 6.7.10p3)
+FILE:7: error: expression in static assertion is not an integer constant expression (C17 6.7.10p3)
+### float-constant-out-of-range-implicit-conversion
+struct S { int a; long b; };
+static int i1 = 1e300;
+static int i2 = 2147483648.0;
+static int i3 = 0x1p31;
+static long l1 = 9223372036854775807.0;
+static long l2 = 0x1p63;
+static unsigned long u1 = 0x1p64;
+static unsigned long u2 = 18446744073709551615.0;
+static unsigned u3 = 4294967296.0;
+static unsigned char c1 = 256.0;
+static signed char c2 = 128.0;
+static __int128 x1 = 0x1p127;
+static unsigned __int128 x2 = 0x1p128;
+static struct S s = { 1, 1e300 };
+static int a1[2] = { 1, 1e300 };
+static int a2[] = { [1] = 1e300 };
+static int i4 = 1e300f;
+static int i5 = 1e300L;
+void f(void) { static int i = 1e10; (void)i; }
+static __int128 x3 = 0x1.fffffffffffffp126;
+static unsigned __int128 x4 = 0x1.fffffffffffffp127;
+>>>
+FILE:2: error: floating constant out of the range of the integer type in a constant expression
+FILE:3: error: floating constant out of the range of the integer type in a constant expression
+FILE:4: error: floating constant out of the range of the integer type in a constant expression
+FILE:5: error: floating constant out of the range of the integer type in a constant expression
+FILE:6: error: floating constant out of the range of the integer type in a constant expression
+FILE:7: error: floating constant out of the range of the integer type in a constant expression
+FILE:8: error: floating constant out of the range of the integer type in a constant expression
+FILE:9: error: floating constant out of the range of the integer type in a constant expression
+FILE:10: error: floating constant out of the range of the integer type in a constant expression
+FILE:11: error: floating constant out of the range of the integer type in a constant expression
+FILE:12: error: floating constant out of the range of the integer type in a constant expression
+FILE:13: error: floating constant out of the range of the integer type in a constant expression
+FILE:14: error: floating constant out of the range of the integer type in a constant expression
+FILE:15: error: floating constant out of the range of the integer type in a constant expression
+FILE:16: error: floating constant out of the range of the integer type in a constant expression
+FILE:17: error: floating constant out of the range of the integer type in a constant expression
+FILE:18: error: floating constant out of the range of the integer type in a constant expression
+FILE:19: error: floating constant out of the range of the integer type in a constant expression
+### float-constant-signed-out-of-range
+static int i1 = -2147483649.0;
+static long l1 = -0x1.0000000000001p63;
+static unsigned u1 = -1.0;
+static unsigned char c1 = -1.0;
+static int i2 = - -1e300;
+static int i3 = +1e300;
+static int i4 = (int)-1e300;
+static unsigned u2 = (unsigned)-1.0;
+static __int128 x1 = -0x1.0000000000001p127;
+static __int128 x2 = -0x1p127;
+static int i5 = -2147483648.9;
+>>>
+FILE:1: error: floating constant out of the range of the integer type in a constant expression
+FILE:2: error: floating constant out of the range of the integer type in a constant expression
+FILE:3: error: floating constant out of the range of the integer type in a constant expression
+FILE:4: error: floating constant out of the range of the integer type in a constant expression
+FILE:5: error: floating constant out of the range of the integer type in a constant expression
+FILE:6: error: floating constant out of the range of the integer type in a constant expression
+FILE:7: error: floating constant out of the range of the integer type in a constant expression
+FILE:8: error: floating constant out of the range of the integer type in a constant expression
+FILE:9: error: floating constant out of the range of the integer type in a constant expression

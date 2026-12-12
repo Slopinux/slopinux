@@ -253,3 +253,40 @@ decision file; the rules and the index of all decisions are in
   - sloplog's link line depends on `slopinit/util.o` (a cross-component object).
   - A misconfigured loop now fails cleanly instead of crashing PID 1, and its units' dependents fail with it. `service_order()` cycle marking is still the first line of defence.
   - #68 (same change set, no decision needed): the regular and UBSan variants of the slopuser, passwd, Slopbox and sloplog suites, and `analyze`/`analyze-test`, no longer share scratch paths, and `passwd-test-run` has its prerequisites. The racing pairs failed 11 of 12 `make -j2` runs before and passed 12 of 12 after (PR #90 branch, 2026-12-05).
+
+## D-124 — `tty` unit key selects a terminal for `console = interactive`
+
+- **Date:** 2026-12-10 · **Status:** implemented (display workstream, phase T).
+- **Problem:** D-025 gives every `console = interactive` unit the active console. A
+  second, independent terminal (the VGA `tty1` beside the serial `ttyS0`) needs an
+  explicit target without changing the serial behaviour.
+- **Options:** (a) let `getty` open its TTY argument itself; (b) add a per-unit `tty`
+  key; (c) change the kernel's preferred console and run only one interactive session.
+- **Choice:** (b). `tty = ttyN` (N 1..63) or `tty = ttySN` (N 0..3) is accepted only
+  together with `console = interactive`; the child opens `/dev/<tty>` instead of the
+  active console. Without the key the old active-console behaviour is unchanged.
+  `tty0` is rejected because it follows the current VT; a leading zero is rejected
+  because the device name would not exist. Two enabled interactive units with the same
+  explicit `tty` are rejected after loading (the later one fails); a unit without
+  `tty` still follows the active console, which cannot be compared at load time. The
+  field is part of `service_definition_equal`, so a reload restarts a unit whose
+  terminal changed.
+- **Why:** PID 1 already creates the child session and owns the controlling-terminal
+  setup (D-025). Keeping it there leaves `getty`/`login` unchanged and gives every
+  interactive unit the same semantics; letting `getty` open the tty would move a
+  security-relevant operation into a program that currently only formats a prompt.
+  Explicit terminals also avoid depending on the order of `console=` on the kernel
+  command line.
+- **Evidence (2026-12-10):** `slopinit-test` PASS, 162 checks, including valid
+  `tty1`/`tty63`/`ttyS0`, rejected `tty0`/`tty64`/`ttyS4`/`ttyS00`/empty/duplicate,
+  `tty` without `console = interactive`, two enabled units with the same explicit tty,
+  a disabled duplicate and two different ttys, and definition equality for a changed
+  terminal.
+  `run-test-vga` runs a `ttyS0` getty and a `tty1` getty in the same boot, logs in on
+  both, and types a command on the VGA console; its 11 checks pass under KVM.
+  `run-test-vga-shell` switches the foreground VT to `tty2`, lets the `run-vga` shell
+  exit and requires the restart on `tty1`; its 8 checks pass, and three fail when the
+  unit's `tty = tty1` is removed (the old `/dev/tty0` behaviour).
+- **Consequences:** `ttyS4` and higher serial ports are not accepted until a machine
+  needs them; `tty0` is not a stable unit target. Both gettys run as root until login
+  drops privileges, exactly like the existing serial getty.

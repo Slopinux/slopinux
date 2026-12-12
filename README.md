@@ -21,7 +21,12 @@ wrappers, memory, strings, stdio with exact floating-point printf, environment, 
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
 `long double`. `make` builds sloplibc, slophello, slopinit, `slopctl`, the journal
 (`sloplogd`, `sloplog`), `slopbox`, `slopsh`, `slopnet` and `spam`. `make run` boots slopinit as PID 1 in
-QEMU and opens the Slopsh prompt on the serial console. slopinit mounts `/proc`,
+QEMU and opens the Slopsh prompt on the serial console; `make run-vga` shows the
+kernel's VGA text console (`tty1`) in a QEMU window, and `make run-vga-login` puts a
+login on both consoles (D-123, D-124). `make run-gfx` goes further: it loads QEMU's
+`bochs-drm` module, exposes `/dev/fb0` and runs `slopgfx info/clear/image/text/demo`
+for colours, rectangles, lines, bounded P6 PPM images and an original bitmap font
+(D-125–D-128); a key-driven viewer and a GUI are still ahead. slopinit mounts `/proc`,
 `/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
 `slopctl list/status/start/stop/restart/reload/enable/disable/poweroff/reboot` and a
 disk-backed journal queried with `sloplog [-u NAME] [-i IDENT] [-n N] [-f]`
@@ -60,6 +65,12 @@ make check       # host tests (incl. debug allocator, UBSan traps, slopinit unit
 make slopinit-initramfs  # build/slopinit-initramfs.cpio with slopinit as /init
 make run         # boot to the Slopsh prompt in QEMU; quit with `slopctl poweroff` or Ctrl-A X
 make run-slopsh  # alias for make run
+make run-vga     # VGA shell image (tty1) in a QEMU window; serial keeps the kernel log
+make run-vga-login  # login on ttyS0 (terminal) and tty1 (VGA window)
+make run-test-vga   # headless dual-console test: /dev/vcs1, QMP keys, screenshot, poweroff
+make run-test-vga-shell  # headless run-vga test: the shell stays on tty1 across a VT switch
+make run-gfx        # framebuffer image: bochs-drm, /dev/fb0, slopgfx info/clear/image/text/demo
+make run-test-gfx   # headless: info, red fill, PPM fixture and text screenshots, poweroff
 make slopbox-test        # host tests for the slopbox commands
 make slopbox-guard-test  # unit test for the rm path guard
 make slopsh-test         # shell syntax, Slopbox integration, and PTY tests
@@ -124,7 +135,7 @@ its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9
 | spam | SPAM (Slop PAcker Manager): packages, repositories, profiles; see docs/spam/README.md |
 | slopcrypto | Hashing, signatures, randomness for package verification |
 | slopnet | Interfaces, addresses, routes, DNS resolver, DHCP client and diagnostics |
-| slopcc | Original C compiler (Stage 8 #14, in progress, paused after semantic analysis: so far the preprocessor, `slopcc -E`, the parser, `slopcc --dump-tree`, and semantic analysis, `slopcc -fsyntax-only` and `--dump-types`; no code generation yet); see docs/slopcc/README.md |
+| slopcc | Original C compiler (Stage 8 #14, in progress, 14d next: so far the preprocessor, `slopcc -E`, the parser, `slopcc --dump-tree`, and semantic analysis, `slopcc -fsyntax-only` and `--dump-types`; no code generation yet); see docs/slopcc/README.md |
 
 Details: [`docs/VISION.md`](docs/VISION.md), [`docs/ROADMAP.md`](docs/ROADMAP.md),
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
