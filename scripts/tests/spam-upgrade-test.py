@@ -153,7 +153,10 @@ def never_downgrade(s, directory, state, archives):
     release(s, directory, "upmain", [lib1, hello1, lib2, rc], 3)
     s.value(state, "update")
     found = rows(s, state)
-    assert found["hello"]["status"] == "current" and found["hello"]["available"] == "1.0.0", found
+    # available is never older than the installed 1.1.0 (review P3-1): the
+    # newest listed version is shown, and why it is not taken.
+    assert found["hello"]["status"] == "current" and found["hello"]["available"] == "1.2.0-rc.1", found
+    assert "is a pre-release" in found["hello"]["message"], found
     before = s.snapshot(state)
     assert not s.value(state, "upgrade")["changed"]
     assert not s.value(state, "upgrade", "hello")["changed"]
