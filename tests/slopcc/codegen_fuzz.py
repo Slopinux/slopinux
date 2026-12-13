@@ -56,20 +56,23 @@ is exact). How the rest is kept defined or unobservable:
   - the sign and payload of a NaN are not specified by C and differ between GCC's
     folding and the hardware: objects are hashed with every NaN replaced by one value,
     and __builtin_signbit is only asked of a value that is not a NaN;
-  - the sign of a zero is not observable: GCC computes `0.0 - x`, x converted from an
-    integer, as `-x` (even at -O0), which is -0.0 for x = 0 where IEEE 754 and C17
-    F.9.2 give +0.0 (slopcc does; README §13). So zeros are hashed as one value, a
-    division goes through a helper that does not divide by zero (`/=` only when the
-    divisor is not zero), and __builtin_signbit is not asked of a zero; every other
-    use of a zero gives a zero or a NaN whatever its sign.
+  - the sign of a zero is observed: objects are hashed with a zero's bits and
+    __builtin_signbit is asked of zeros too. But GCC computes `0.0 - x`, x converted
+    from an integer, as `-x` (even at -O0), which is -0.0 for x = 0 where IEEE 754 and
+    C17 F.9.2 give +0.0 (slopcc does; README §13), also when the zero is a constant
+    expression such as `-(double)-0.0L`: a subtraction whose left operand is a
+    constant expression goes through a helper (fsub_f, fsub_d, fsub_l) that reads that
+    operand back from a volatile object, which GCC cannot fold. A division goes through a helper that does not divide by zero (`/=`
+    only when the divisor is not zero), so the sign of an infinity does not depend on
+    the sign of a zero.
 
 When the outputs differ, the unit is built again by GCC at -O0 with the undefined-
 behaviour sanitizer trapping (-fsanitize=undefined,float-cast-overflow). If that build
 traps, or its output is not exactly slopcc's, the unit fails. If it agrees with slopcc in
 every line, each program on which GCC -O2 differs is looked up in KNOWN_GCC_O2, a table of
 (seed, program) pairs: a listed one is printed as a known GCC -O2 disagreement and not
-counted, any other fails the unit (D-143 choice 12). The table holds the three programs on
-which GCC 16.2.1 -O2 was seen to differ from slopcc and from its own -O0 (README §13 has
+counted, any other fails the unit (D-143 choice 12). The table holds the two programs on
+which GCC 16.2.1 -O2 is seen to differ from slopcc and from its own -O0 (README §13 has
 what is known of each). A sanitizer misses some undefined behaviour (unsequenced side
 effects, uninitialised reads, aliasing), which -O2 can expose while slopcc and -O0 agree,
 so a disagreement that is not listed has to be looked into before it may be added.
@@ -90,6 +93,7 @@ Usage: codegen_fuzz.py [PROGRAMS [SEED]]; environment FUZZ_PROGRAMS, FUZZ_SEED.
 import concurrent.futures
 import os
 import random
+import re
 import shlex
 import subprocess
 import sys
@@ -116,11 +120,10 @@ CHECK_CFLAGS = [f for f in CFLAGS if not f.startswith("-O")] + [
     "-O0", "-fsanitize=undefined,float-cast-overflow", "-fsanitize-undefined-trap-on-error"]
 # The GCC -O2 disagreements that are known and were looked into (D-143 choice 12, README
 # §13): (seed, program) and what is known. Only these may pass on the check build; any
-# other disagreement fails its unit.
+# other disagreement fails its unit. (Seed 7 program 303, a confirmed GCC bug with a
+# reproducer in README §13, no longer disagrees since its constant-left subtractions
+# go through fsub_l.)
 KNOWN_GCC_O2 = {
-    (7, 303): "GCC bug: reduced to a reproducer (README §13) whose -O2 assembly returns "
-              "-inf on the path that runs for any value that is not a NaN; -fno-tree-vrp, "
-              "-fno-thread-jumps or -fno-inline removes it",
     (14, 629): "GCC fault with high confidence (the review derived the NaN result by "
                "hand; slopcc and GCC -O0 give it); -O1 or -O2 -fno-inline removes it, "
                "-fno-tree-vrp and -fno-thread-jumps do not; seen under Rosetta only",
@@ -204,8 +207,6 @@ static unsigned long long hff(float x)
 
     if (x != x)
         return 1;
-    if (x == 0)
-        return 0;
     b.f = x;
     return b.u;
 }
@@ -216,8 +217,6 @@ static unsigned long long hfd(double x)
 
     if (x != x)
         return 1;
-    if (x == 0)
-        return 0;
     b.d = x;
     return b.u;
 }
@@ -228,16 +227,25 @@ static unsigned long long hfl(long double x)
 
     if (x != x)
         return 1;
-    if (x == 0)
-        return 0;
     b.l = x;
     return b.p.sig ^ ((unsigned long long)b.p.se << 40);
 }
 
-/* division by a divisor that is not zero (a zero's sign is not observable) */
+/* division by a divisor that is not zero */
 static float fdiv_f(float a, float b) { return b != 0 ? a / b : a; }
 static double fdiv_d(double a, double b) { return b != 0 ? a / b : a; }
 static long double fdiv_l(long double a, long double b) { return b != 0 ? a / b : a; }
+
+/* a constant minus b, the constant read from a volatile object: GCC folds 0 - x into -x,
+ * which is wrong for x = +0 (README §13) */
+static float fsub_f(float a, float b) { volatile float v = a; return v - b; }
+static double fsub_d(double a, double b) { volatile double v = a; return v - b; }
+static long double fsub_l(long double a, long double b)
+{
+    volatile long double v = a;
+
+    return v - b;
+}
 
 /* a floating value converted to an integer type when its integral part is in range */
 #define F2I(NAME, FT, IT, LO, HI) \
@@ -275,6 +283,22 @@ def fcommon(a, b):
     if fa and fb:
         return a if FRANK[a] >= FRANK[b] else b
     return a if fa else b
+
+
+TOKEN = re.compile(r'"[^"]*"|0[xX][0-9a-fA-F.]*(?:[pP][-+]?[0-9]+)?[uUlLfF]*|'
+                   r'[0-9.][0-9.]*(?:[eE][-+]?[0-9]+)?[uUlLfF]*|[A-Za-z_][A-Za-z0-9_]*|.')
+CONSTANT_WORDS = {"_Bool", "char", "signed", "unsigned", "short", "int", "long", "float",
+                  "double"}
+
+
+def constant(text):
+    """Whether text has no identifier but type names and builtins: an expression GCC
+    computes while compiling, which may be a zero however it is written."""
+    for tok in TOKEN.findall(text):
+        if (tok[0].isalpha() or tok[0] == "_") and tok not in CONSTANT_WORDS and \
+                not tok.startswith("__builtin_"):
+            return False
+    return True
 
 
 def fconst(rng, t):
@@ -769,6 +793,8 @@ class Prog:
             t = fcommon(ta, tb)
             if op == "/":
                 return "fdiv_%s(%s, %s)" % (FLETTER[t], a, b), t
+            if op == "-" and constant(a):
+                return "fsub_%s(%s, %s)" % (FLETTER[t], a, b), t
             return "(%s %s %s)" % (a, op, b), t
         if k < 0.55:
             a, ta = self.fexpr(env, depth - 1)
@@ -827,8 +853,7 @@ class Prog:
         a = self.fexpr(env, depth - 1)[0]
         b = rng.choice(["isnan", "isinf", "isfinite", "isnormal", "signbit", "fpclassify"])
         if b == "signbit":
-            return "(%s == %s && %s != 0 ? __builtin_signbit(%s) != 0 : 7)" % (a, a, a, a), \
-                "int"
+            return "(%s == %s ? __builtin_signbit(%s) != 0 : 7)" % (a, a, a), "int"
         if b == "fpclassify":
             return "__builtin_fpclassify(10, 11, 12, 13, %d, %s)" % (rng.randint(0, 99),
                                                                        a), "int"
@@ -1030,7 +1055,7 @@ def unit(seed, first, count):
 
 
 def known_gcc_o2(seed, name):
-    """What KNOWN_GCC_O2 says of the program printed as name ("p303"), or None."""
+    """What KNOWN_GCC_O2 says of the program printed as name ("p629"), or None."""
     if name[:1] != "p" or not name[1:].isdigit():
         return None
     return KNOWN_GCC_O2.get((seed, int(name[1:])))

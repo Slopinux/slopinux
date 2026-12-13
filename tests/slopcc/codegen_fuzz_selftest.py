@@ -42,9 +42,9 @@ def main():
         cases = [
             # seed, program, slopcc output, GCC -O2 output, check output, passes
             ("unlisted program", 3, 5, "p5=1\n", "p5=2\n", "p5=1\n", False),
-            ("listed program", 7, 303, "p303=1\n", "p303=2\n", "p303=1\n", True),
+            ("listed program", 14, 629, "p629=1\n", "p629=2\n", "p629=1\n", True),
             ("listed number, other seed", 7, 629, "p629=1\n", "p629=2\n", "p629=1\n", False),
-            ("check build differs", 7, 303, "p303=1\n", "p303=2\n", "p303=3\n", False),
+            ("check build differs", 14, 629, "p629=1\n", "p629=2\n", "p629=3\n", False),
             ("all agree", 3, 5, "p5=1\n", "p5=1\n", "p5=1\n", True),
         ]
         for name, seed, prog, slopcc, gcc, check, passes in cases:
