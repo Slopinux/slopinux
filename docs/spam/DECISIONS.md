@@ -6171,3 +6171,49 @@ raised, its exit status and its class are unchanged. Host case
   offer to keep the archives of installed packages, since the cache may hold the
   only copy of an archive that a repository no longer serves? (6) For build caches:
   the scope lock for a whole build, or the separate build lock proposed above?
+
+## D-140 — `spam build` and `spam package` accept the `spam key generate` key file
+
+- **Date:** 2026-12-13 · **Status:** implemented on `spam-package-keyfile`, stacked
+  on the live-repository documentation PR #213. The owner did not answer this
+  question yet; the choice below is the agent's, awaiting the owners.
+- **Problem:** D-116's `spam key generate FILE` writes one private key format: the
+  32-byte header `slopinux-ed25519-private-key-v1\n`, 64 lowercase hex digits and
+  LF (97 bytes). D-133's `--sign-key` read a different set: 32 raw bytes or 64
+  lowercase hex digits with an optional final newline. A publisher therefore had to
+  extract the seed from the generated file before `spam package` or `spam build`
+  would accept it, and the publisher walkthrough in README.md showed
+  `--publisher-key FILE.pub` without ever generating that package key. The live
+  repository at `https://spam.piwo.ovh` hit this while publishing its first
+  package.
+- **Decision:** `build::read_seed` also accepts the exact 97-byte file D-116
+  defines. A file of that length is parsed only by `keyfile::parse_private`; a
+  wrong header, wrong length or non-hex digits are refused with the existing
+  signing-key error. The 32-byte and 64-hex forms stay accepted, so every existing
+  recipe, test, cache entry and published package keeps its key and signature.
+  `spam key generate` is unchanged: one generated file now signs repository roles
+  and packages, and `FILE.pub` is the matching `--publisher-key`/`--key`.
+- **Alternatives:** (1) add `spam key generate --publisher FILE` with a raw seed
+  format; (2) make `spam package`/`spam build` accept only the 97-byte keyfile and
+  drop raw/hex; (3) document the extraction workaround and change no code. (2)
+  breaks every existing caller and test; (3) leaves a sharp edge in the
+  publisher's only documented walkthrough; (1) adds a second generator and a
+  second seed format for no security gain, because the header already prevents a
+  public key file from being mistaken for a seed.
+- **Why safe:** the header and exact length are checked before any hex is parsed;
+  a `.pub` file is 65 bytes and cannot satisfy the 97-byte branch. A file that is
+  97 bytes but not a key file falls through to the hex branch only if its length is
+  64 after stripping a newline, which 97 bytes cannot be; it is refused. Key
+  material is still read only through `fs::read_secret` (single-link regular file,
+  owner, 0600/0400, trusted path) and wiped after parsing.
+- **Tests:** `scripts/tests/spam-build-test.py` packages a tree with a real
+  `spam key generate` file and checks that the public key equals `FILE.pub`; a
+  97-byte file with a corrupt header is a refused signing key with no output and no
+  cache entry. `spam-build-run` and `spam-unit-run` pass; `clippy-spam-library`,
+  `clippy-spam` and `clippy-spam-build-fixture` are clean; `make decisions-check`
+  passes.
+- **Question for the owners:** is accepting the generated key file in `--sign-key`
+  the wanted compatibility rule, or should there be a separate publisher-key
+  generation mode (for example `spam key generate --format seed FILE`) and a
+  deprecation of the raw/hex form? The current choice changes no existing file and
+  no existing signature.

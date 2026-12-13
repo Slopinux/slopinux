@@ -508,6 +508,7 @@ def refusals():
     for label, data, mode, message in [
         ("short", b"x" * 31, 0o600, "32-byte Ed25519 seed"),
         ("upper", (SEED.hex().upper() + "\n").encode(), 0o600, "32-byte Ed25519 seed"),
+        ("keyfile-header", b"x" * 32 + SEED.hex().encode() + b"\n", 0o600, "32-byte Ed25519 seed"),
         ("group-readable", SEED, 0o640, "readable by nobody else"),
         ("large", b"0" * 200, 0o600, "too large"),
     ]:
@@ -730,6 +731,16 @@ def package_cmd():
     meta, files = read_slpkg(out / "tool-0.1-x86_64.slpkg")
     check(meta == (p / "package.toml").read_text() and files == {"bin": ("dir", 0o755, None), "bin/tool": ("file", 0o755, b"tool\n")}, f"package: {files}")
     check("[local-build]" not in meta and j["cached"] is False, "package: not marked as built locally")
+    # D-140: the 97-byte private key file `spam key generate` writes signs a
+    # package directly, as it already signs repository roles.
+    keyfile = role_key("package-keyfile")
+    out_keyfile = d / "out-keyfile"
+    out_keyfile.mkdir()
+    res = spam(["package", p, "--sign-key", keyfile, "--output", out_keyfile, "--json"], root_state=False)
+    j = json.loads(res.stdout)
+    check(j["public_key"] == (role_keys / "package-keyfile.pub").read_text().strip(),
+          f"package keyfile: public key {j['public_key']}")
+    check((out_keyfile / "tool-0.1-x86_64.slpkg").exists(), "package keyfile: output exists")
     res = spam(["package", p, "--sign-key", key, "--output", out], root_state=False, status=1)
     check("already exists" in err(res), "package: an existing output is never replaced")
     for label, mutate, text in [

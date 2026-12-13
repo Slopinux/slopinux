@@ -53,10 +53,8 @@ spam key generate KEYS/root
 spam key generate KEYS/timestamp
 spam key generate KEYS/snapshot
 spam key generate KEYS/targets
-spam key generate KEYS/packages          # 97-byte role-key file; see the gap below
-# KEYS/packages.seed is the raw 32-byte seed of KEYS/packages (the 64 hex digits
-# after the header line): required by `spam package --sign-key`.
-spam package TREE --sign-key KEYS/packages.seed --output OUT
+spam key generate KEYS/packages
+spam package TREE --sign-key KEYS/packages --output OUT
 spam repo create REPO --name main \
     --role-key root=KEYS/root.pub --role-key timestamp=KEYS/timestamp.pub \
     --role-key snapshot=KEYS/snapshot.pub --role-key targets=KEYS/targets.pub \
@@ -104,20 +102,22 @@ then ran the same binary as `alice`; `scripts/run-qemu.sh test` reported
 in 62 s under KVM. The QEMU build and log are under
 `build/test/spam-install-image` and `build/spam-live-repo` (not committed).
 
-## Known gap: the package signing key format
+## Package signing key format (fixed by D-140)
 
-`spam key generate` writes the 97-byte repository role-key file
-(`slopinux-ed25519-private-key-v1\n` plus 64 hex digits and LF), while
-`spam package --sign-key` and `spam build --sign-key` read a raw 32-byte
-Ed25519 seed or 64 lowercase hex digits with an optional final newline. The
-publisher walkthrough therefore shows `--publisher-key` but never says how to
-make the package signing key. The live repository extracted the seed from the
-generated key file:
+When this repository was first published, `spam key generate` wrote the 97-byte
+role-key file (`slopinux-ed25519-private-key-v1\n` plus 64 hex digits and LF),
+while `spam package --sign-key` and `spam build --sign-key` read only a raw
+32-byte Ed25519 seed or 64 lowercase hex digits. The first package therefore
+used a seed extracted from the generated key file (kept as `packages.seed`).
+
+D-140 makes `--sign-key` accept the 97-byte key file directly, so new packages
+use `KEYS/packages` and no conversion:
 
 ```sh
-tail -n 1 KEYS/packages | tr -d '\n' | xxd -r -p > KEYS/packages.seed
+spam package TREE --sign-key KEYS/packages --output OUT
 ```
 
-and the public half was checked to match `KEYS/packages.pub`. This is a
-documentation/UX gap reported to the owners; changing the format or adding a
-publisher-key mode is an owner decision, not silently done here.
+The existing `hello` archive keeps the same publisher key and signature format;
+`packages.seed` is retained only so that the exact published archive can be
+reproduced. The real `spam package` with `KEYS/packages` rebuilt that archive
+byte-identically (SHA-256 `a4cddee0…821d74`), so the two seeds are the same key.

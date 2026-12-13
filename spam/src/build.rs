@@ -17,6 +17,7 @@ use crate::build_tree::{self, Refusal};
 use crate::database::hex;
 use crate::download::{self, Content, Job as Download};
 use crate::fs::{self, Error, Fd, Result};
+use crate::keyfile;
 use crate::package;
 use crate::patch;
 use crate::recipe::{self, CacheInput, Origin, Recipe};
@@ -180,8 +181,12 @@ fn read_in(dir: &Fd, path: &str, max: usize, what: &str) -> Result<Vec<u8>> {
     })
 }
 
-/// The 32-byte Ed25519 seed in a signing key file: 32 raw bytes, or 64 lowercase
-/// hex digits with an optional final newline (the format of `--key`).
+/// The 32-byte Ed25519 seed in a signing key file: 32 raw bytes, 64 lowercase
+/// hex digits with an optional final newline (the format of `--key`), or the
+/// 97-byte private key file `spam key generate` writes (D-116, D-140). The
+/// key file format is the one a publisher already has; accepting it here means
+/// the same file signs repository roles and packages, and its header keeps a
+/// public key file from being mistaken for a seed.
 fn read_seed(path: &str) -> Result<[u8; 32]> {
     let mut raw = fs::read_secret(path, SIGNING_KEY_MAX).map_err(|e| match e {
         Error::Io(2) => fail(format!("the signing key file {} does not exist", path)),
@@ -193,6 +198,14 @@ fn read_seed(path: &str) -> Result<[u8; 32]> {
     let ok = if raw.len() == 32 {
         seed.copy_from_slice(&raw);
         true
+    } else if raw.len() == keyfile::PRIVATE_LENGTH {
+        match keyfile::parse_private(&raw) {
+            Some(private) => {
+                seed.copy_from_slice(private.bytes());
+                true
+            }
+            None => false,
+        }
     } else {
         let text = raw.strip_suffix(b"\n").unwrap_or(&raw);
         let digit = |c: u8| match c {
@@ -212,7 +225,9 @@ fn read_seed(path: &str) -> Result<[u8; 32]> {
     fs::wipe(&mut raw);
     if !ok {
         wipe_seed(&mut seed);
-        return Err(Error::Invalid("the signing key must be a 32-byte Ed25519 seed: 32 raw bytes or 64 lowercase hex digits"));
+        return Err(Error::Invalid(
+            "the signing key must be a 32-byte Ed25519 seed (32 raw bytes or 64 lowercase hex digits) or a private key file made by spam key generate",
+        ));
     }
     Ok(seed)
 }
