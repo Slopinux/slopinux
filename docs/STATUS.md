@@ -29,7 +29,10 @@ symlink was found; a QEMU Slopinux image (slopinit, slopnet, virtio-net and
 `spam`) added the live repository in the system scope over HTTPS, installed
 `hello`, ran it as root and then as `alice`, and `scripts/run-qemu.sh test`
 reported PASS (banner, clean poweroff, no panic) in 62 s under KVM; report
-`build/spam-live-repo/reports/qemu-test-20261213T024548Z-320286.txt`. This is
+`build/spam-live-repo/reports/qemu-test-20261213T024548Z-320286.txt`. After the
+key-file security fixes, the same image rebuilt with the final `spam` binary
+re-ran PASS in 63 s (report
+`build/spam-live-repo/reports/qemu-test-20261213T033046Z-380388.txt`). This is
 test infrastructure, not a production trust root.
 
 **Package signing keys accept `spam key generate` files (D-146, 2026-12-13).**
