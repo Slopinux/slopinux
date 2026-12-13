@@ -878,15 +878,17 @@ container, `slopcc-codegen-test` then `slopcc-run-test`):
 | an existing file keeps partial output after a write error | codegen-test, write error (`RLIMIT_FSIZE`) |
 | an existing file removed after a write error | codegen-test, write error |
 | `_Bool` from an address without offset is 0 (`ldata.c`) | codegen-test, `_Bool` address constants |
-| no memory check between the passes (`cc_codegen`) | **survives** |
+| no memory check between the passes (`cc_codegen`) | codegen-test, "near the memory limit a run succeeds or writes nothing" (added afterwards: the mutant wrote 2 MiB to a pipe and then failed) |
 | the longest name not recorded (`ir_sym`) | **survives** |
 | long diagnostics cut at 399 bytes (`cg_error`) | **survives** |
 
-The three survivors are not reached by any test: the memory check between the passes
-needs a translation unit whose first pass ends just below the 256 MiB limit (a search
-over 50,000 to 56,000 functions with block-scope statics found the first pass itself
-failing before the check could, with the check removed as well); without the recorded
-longest name the writing pass grows its buffers as it goes (`out_room`), which only
+The memory check between the passes first survived: the search for a translation unit
+whose first pass fits below the 256 MiB limit and whose second would not had rebuilt
+the wrong target, so the mutant was never run. Redone after the merge with `main`, it
+found the window (51,000 functions with a block-scope static each: the mutant wrote
+2 MiB to a pipe and then failed), and `slopcc-codegen-test` now checks there that a
+run either succeeds or writes nothing (slopcc only; it takes about 40 s). The two
+survivors are not reached by any test: without the recorded longest name the writing pass grows its buffers as it goes (`out_room`), which only
 moves where a memory limit would be reported; and the only code generator diagnostics
 that carry a name are internal errors no program reaches.
 
@@ -938,15 +940,16 @@ huge floating constants; §9) are merged into this branch.
   to variadic functions, structure arguments), `lower_struct_value()` (`lmem.c`: a call
   returning a structure), `builtin()` (`lexpr.c`), the `N_ASM` case of `lower_stmt()`
   (`lstmt.c`), `cg_ir_type()`, `cg_auto_object()` and `make_piece()` (`__int128`). What the sources use
-  (`slopcc-codegen-sources`, §10 "Real sources"): calls to variadic functions in 186 of
-  300 runs (`printf` and the like; the largest group by far), variadic definitions in 21,
+  (`slopcc-codegen-sources`, §10 "Real sources"): calls to variadic functions in 190 of
+  314 runs (`printf` and the like; the largest group by far), variadic definitions in 21,
   structures returned by value in 23 and passed by value in 10, `__int128` arithmetic
   in 3 (one of them, `tests/toolchain/audit/static-libgcc.c`, also has the run counted
   for `__int128` static objects; one refusal per function hides the others, so
   these are lower bounds),
   `__asm__` in 3 (`sloplibc/src/math.c`, `sloplibc/src/xpair.h`,
   `tests/sloplibc/libc-test-mtrans.c`), and the builtins `__builtin_bswap16`,
-  `__builtin_bswap32`, `__builtin_clzl`, `__builtin_add_overflow`,
+  `__builtin_bswap32`, `__builtin_clzl`, `__builtin_ctzl` and `__builtin_memcpy` (4 runs
+  each since `main`'s allocator came in, `sloplibc/src/malloc.c` and `malloc-debug.h`), `__builtin_add_overflow`,
   `__builtin_sub_overflow`, `__builtin_mul_overflow`, `__builtin_unreachable` and the
   `__builtin_va_*` family. A variadic definition needs a register save area in the
   prologue (`%rdi`-`%r9`, and `%xmm0-7` when `%al` is not 0); structures by value need
@@ -956,7 +959,7 @@ huge floating constants; §9) are merged into this branch.
   calls `memcpy` by itself (D-140 choice 3) or record a new decision.
 - **For the assembler agent (14g).** §10 "What slopcc emits" is the exact contract,
   kept up to date by every code generation change; the run-test corpus, the IR cases,
-  `slopcc-codegen-sources` (83 real sources compiled, 110,094 lines of assembly) and
+  `slopcc-codegen-sources` (89 real sources compiled, 130,283 lines of assembly) and
   `slopcc-codegen-fuzz` (100 translation units of 100 programs, each about 32,000 lines
   of C and 670,000 lines of assembly) are ready-made inputs to compare `slopas` with GNU `as` on. Relocations
   GNU `as` makes from slopcc's text (§10 "What slopcc emits" has the exact rules):
@@ -1887,24 +1890,28 @@ buffer have tests (`slopcc-codegen-test`, `tests/slopcc/run/longnames.c.in`).
 | Suite | What it checks |
 |---|---|
 | `slopcc-run-test` | `tests/slopcc/run/`: 16 programs (`abi`, `arith`, `basic`, `bitfields`, `calls`, `conversions`, `deep`, `fallthrough`, `initializers`, `longnames` (names of 153 to 100,000 characters), `mainend` (`main` reaching its closing brace after a call that left 7 in `%eax`), `misc` with two translation units, `overrides` (overriding initializers and zero-fill elements, static and automatic), `pointers` (also run-time indexes on elements of 3, 5, 6 and 7 bytes), `statements`, `structs`), each built twice: by slopcc (`-S`, slopcc-ubsan must give the same text, GNU `as`) and by GCC with the project's CFLAGS, both linked against sloplibc like the project's programs and checked by the ELF audit; both must print exactly `NAME.out` (checked by hand where it can be: the boundary values, layouts and byte dumps; GCC's agreement shows the rest) and exit with the status the first line states. `abi.gcc.c.in` is always compiled by GCC, so calls cross between the compilers both ways; the test checks on GCC's assembly that `g_keep` really keeps values in every callee-saved register |
-| `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`; a refusal creates no output file and leaves an existing one as it was), the driver (default output name and directory, `-o`, `-o -`, `-c`, the output equal to the input by any name, unwritable output, a symbolic link as output, a write error part way through a created and an existing file), the frame limit (also with `--dump-ir`, and found before anything is written to a pipe), static `_Bool` objects from address constants, what is compiled although floating or `__int128` types are involved, the agent's choices of D-140 that a program can observe ("choices": order of evaluation, sections, `.L` names, volatile accesses, bit-field widths, ...), the same output on every run; on slopcc and slopcc-ubsan |
+| `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`; a refusal creates no output file and leaves an existing one as it was), the driver (default output name and directory, `-o`, `-o -`, `-c`, the output equal to the input by any name, unwritable output, a symbolic link as output, a write error part way through a created and an existing file), the frame limit (also with `--dump-ir`, and found before anything is written to a pipe), the memory limit (near it a run either compiles or writes nothing; slopcc only), static `_Bool` objects from address constants, what is compiled although floating or `__int128` types are involved, the agent's choices of D-140 that a program can observe ("choices": order of evaluation, sections, `.L` names, volatile accesses, bit-field widths, ...), the same output on every run; on slopcc and slopcc-ubsan |
 | `slopcc-codegen-fuzz` | 10,000 generated programs (`tests/slopcc/codegen_fuzz.py`, seed 14) free of undefined behaviour by construction (its docstring lists how), in units of 100, built by slopcc (and slopcc-ubsan, which must give the same text) and by GCC `-O2`; the outputs must agree |
-| `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set, 300 runs) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`) or is refused with "not supported yet" only, counted by reason; anything else fails |
+| `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set, 314 runs) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`) or is refused with "not supported yet" only, counted by reason; anything else fails |
 
 ### Real sources
 
-`make slopcc-codegen-sources` (2026-12-12, x86-64 container, after the final 14c merge, 40 s): of the 300
-runs of the `slopcc-diff` set, 83 compile and assemble (110,094 lines of assembly), 217
-are refused, none fails. A refused run reports every construct it meets; the reasons
+`make slopcc-codegen-sources` (2026-12-13, x86-64 container, after the merge with
+`main` through 14c, 43 s): of the 314 runs of the `slopcc-diff` set, 89 compile and
+assemble (130,283 lines of assembly), 225 are refused, none fails (before the merge:
+300 runs, 83 / 217 / 0). A refused run reports every construct it meets; the reasons
 (runs, then constructs):
 
 | Runs | Constructs | Reason (sub-item) |
 |---|---|---|
-| 186 | 874 | call of a variadic function (14f) |
+| 190 | 909 | call of a variadic function (14f) |
 | 25 | 184 | floating-point code (14e) |
 | 23 | 182 | structure or union returned by value (14f) |
 | 21 | 36 | definition of a variadic function (14f) |
 | 10 | 39 | structure or union passed by value (14f) |
+| 4 | 4 | `__builtin_clzl` (14f) |
+| 4 | 4 | `__builtin_ctzl` (14f) |
+| 4 | 10 | `__builtin_memcpy` (14f) |
 | 3 | 3 | `__asm__` (14f) |
 | 3 | 6 | `__int128` arithmetic (14f) |
 | 2 | 18 | floating initializer (14e) |

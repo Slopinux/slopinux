@@ -751,7 +751,7 @@ reserved for the compiler; D-113 explains).*
   and 14l a place to work; homes for every value make the code correct at any depth
   without a register allocator; two passes guarantee no partial output; GCC is the oracle
   for everything the ABI leaves open, and the tests compare with it in both directions.
-- **Consequences:** slopcc compiles 83 of the 300 real-source runs as they are; the
+- **Consequences:** slopcc compiles 89 of the 314 real-source runs as they are (2026-12-13, after the merge with `main`); the
   others wait for 14e and 14f (README §10 "Real sources"). The generated code is large
   and slow (a load and a store around every IR operation, every value through memory), which
   14l is to improve and measure. The assembler (14g) must accept exactly README §10
