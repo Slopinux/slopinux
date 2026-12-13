@@ -642,6 +642,13 @@ SLOPB_CRYPTO_LIB := $(SLOPB)/lib/libslopcrypto.a
 SLOPB_PARSER_TEST_OBJS := $(patsubst $(OBJ)/ubsan/%,$(OBJ)/%,$(SLOPNET_PARSER_TEST_OBJS))
 SLOPB_RESOLV_TEST_OBJ  := $(patsubst $(OBJ)/ubsan/%,$(OBJ)/%,$(RESOLV_TEST_OBJ))
 SLOPB_ACCOUNT_AUDITS := $(SLOPB)/.audit-slopuser $(SLOPB)/.audit-login $(SLOPB)/.audit-passwd
+# The programs of the 14j part, by name (each has a GCC-built twin $(BUILD)/.audit-NAME).
+SLOPB_COMPONENT_PROGRAMS := slophello slopcrypto-test slopuser slopuser-test getty login \
+    passwd passwd-test slopuser-auth-test stage6-disk-test stage6-journal-record \
+    stage6-crash-writer slopinit slopctl sloplogd sloplog journal-test ratelimit-test \
+    journal-fuzz journal-fuzz-debug slopinit-test logfwd-test slopinit-selftest \
+    slopinit-test-service slopbox slopbox-guard-test slopbox-ps-race-test slopgfx \
+    slopgfx-test slopnet slopnet-parser-test resolv-test slopsh slopsh-fault-test
 SLOPCC_LIBC_TEST_INITRAMFS       := $(BUILD)/slopcc-libc-test-initramfs.cpio
 SLOPCC_LIBC_TEST_DEBUG_INITRAMFS := $(BUILD)/slopcc-libc-test-debug-initramfs.cpio
 
@@ -3523,11 +3530,13 @@ slopcc-libc-test: $(SLOPB_STAMP)
 	    LIBC_TEST_SUITES="slopcc=$(SLOPB_LIBC_TEST) slopcc-debug=$(SLOPB_LIBC_TEST_DEBUG)" \
 	    scripts/tests/libc-test.sh
 
-# Every object, archive and program of the slopcc build against the GCC build's: slopas
-# against GNU as on the same assembly, symbols and data sizes against GCC's objects,
-# the archives' members, the programs' linked members and global symbols.
+# Every object, archive and program of the slopcc build (sloplibc and libc-test since
+# 14i, every other C component since 14j) against the GCC build's: slopas against GNU as
+# on the same assembly, symbols and data sizes against GCC's objects, the archives'
+# members, the programs' linked members and global symbols.
 slopcc-libc-compare: $(SLOPB_STAMP) $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPLIBC_DEBUG_LIB) \
-                     $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT)
+                     $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(SLOPCRYPTO_LIB) \
+                     $(addprefix $(BUILD)/.audit-,$(SLOPB_COMPONENT_PROGRAMS))
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/libc_compare.py
 
 slopcc-libc-initramfs: $(SLOPCC_LIBC_TEST_INITRAMFS) $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)
