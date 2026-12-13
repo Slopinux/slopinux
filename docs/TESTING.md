@@ -716,6 +716,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   copied into the tree), `slopcc-libc-compare-test` 19 (a test program copied into
   `bin/`, and one for each of the comparison's named GCC `-O2` lists, built from
   `tests/slopcc/libccompare/o2.c.in`: an effect outside its list must fail).
+  Since Stage 8 #14k (D-146 choices 12-20) the build also makes the UBSan builds, and:
+  the `-S` form takes `UBSAN_FLAGS` directly after `-S` and writes below
+  `build/slop/obj/ubsan/` exactly when it does (`slopcc-build-check-test` 66 cases);
+  the comparison requires a `ud2` in slopcc's assembly of every UBSan object whose GCC
+  build has one and the same linked objects (map `LOAD` lines) in every program
+  (`slopcc-libc-compare-test` 22 cases: a UBSan pair that passes, an object compiled
+  without the flags, a program linking the plain object); `slopcc-libc-repro` requires
+  the programs of `build/slop/bin` to be exactly the Makefile's `SLOPB_ALL_PROGRAMS`.
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
   Makefile's `run-tests` recipe and fails if a slopcc QEMU suite runs before the last
   default-build suite (all seven, 14i's `run-test-libc-slopcc` and `-debug` included;
@@ -740,17 +748,22 @@ never end up in a runtime image, and the ELF audit enforces that.
   runs `slopcc-build.py verify`. Known failures on the slopcc build until the owners
   decide (README §17): three slopsh tests with a 1 MiB stack (D-147 open question A),
   slopcrypto's constant-time branch audit.
-- `make slopcc-components-ubsan-test` (not part of `make check`: about 19 minutes in
+- `make slopcc-components-ubsan-test` (not part of `make check`: about 21 minutes in
   the emulated dev container; Stage 8 #14k, D-146 choice 16) — the UBSan host suites run
   the same way on the slopcc build's UBSan programs, one target each:
   `ubsan-trap-slopcc`, `libc-test-ubsan-slopcc`, `malloc-debug-ubsan-slopcc`,
   `sloplog-test-ubsan-slopcc`, `slopbox-test-ubsan-slopcc`, `slopsh-test-ubsan-slopcc`,
   `slopuser-test-ubsan-slopcc`, `passwd-test-ubsan-slopcc`,
   `slopuser-auth-test-ubsan-slopcc`, `slopcrypto-test-ubsan-slopcc`,
-  `journal-fuzz-ubsan-slopcc`, `slopgfx-test-ubsan-slopcc` (slopnet's UBSan programs,
+  `journal-fuzz-ubsan-slopcc`, `slopgfx-test-ubsan-slopcc`, `slopsh-fuzz-ubsan-slopcc`,
+  `userdb-fuzz-ubsan-slopcc`, `config-fuzz-ubsan-slopcc` (slopnet's UBSan programs,
   the parser and resolver tests, run in 14j's targets above). `MALLOC_DEBUG_BUILDS`
-  (`plain ubsan` by default) selects the builds `malloc-debug-test.sh` runs. The same
-  two suites fail as on the plain slopcc build.
+  (`plain ubsan` by default) selects the builds `malloc-debug-test.sh` runs;
+  `USERDB_FUZZ_BINS` and `CONFIG_FUZZ_BINS` (by default `libc-test-debug
+  libc-test-ubsan libc-test`) those of `userdb-fuzz-test.sh` and `config-fuzz-test.sh`,
+  whose slopcc targets run only `libc-test-ubsan` (D-146 choice 20). The same two
+  suites fail as on the plain slopcc build, and `slopsh-fuzz`'s fixed 90 s budget is
+  exceeded on both builds under Rosetta (D-146's second open question).
 - `make slopcc-ubsan-test`, `slopcc-ubsan-fuzz`, `slopcc-ubsan-sources` and
   `slopcc-ubsan-libc` (all part of `make check`; Stage 8 #14k, D-146,
   docs/slopcc/README.md §16) — slopcc's trap-on-undefined-behaviour instrumentation
