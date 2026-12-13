@@ -47,7 +47,9 @@ TREE_FILES = {"scripts/slopcc-build.py": "scripts/slopcc-build.py",
               BC + "/s.S": BC + "/s.S.in",
               BC + "/w.c": BC + "/w.c.in",
               BC + "/wd.c": BC + "/wd.c.in",
-              BC + "/sys.S": BC + "/sys.S.in"}
+              BC + "/sys.S": BC + "/sys.S.in",
+              BC + "/r.c": BC + "/r.c.in",
+              "tests/slopcc/bcout/out.h": BC + "/out.h.in"}
 SOURCES = ["%s/a.c" % BC, "%s/b.c" % BC, "%s/s.S" % BC]
 # The "wrap" cases' program; "wrap" runs it and it must exit with WRAP_STATUS.
 WRAP_SOURCES = ["%s/w.c" % BC, "%s/wd.c" % BC, "%s/sys.S" % BC]
@@ -61,6 +63,7 @@ FORMS = "none of the allowed forms"
 UNRECORDED = "was not written by a recorded"
 DIFFERS = "differs from what the recorded commands make"
 WRAP_NAME = "is not a C identifier"
+OUTSIDE = "outside the source directories"
 CASES = [
     ("good", "pass", [], None, False, "the good build"),
     ("good-paths", "pass", [], None, False,
@@ -133,6 +136,14 @@ CASES = [
      "slopld --wrap=bc_get followed by -static"),
     ("wrap-then-word", "fail", [FORMS], None, False,
      "slopld --wrap=bc_get followed by a bare word"),
+    ("ignored-write", "pass", [], "../../.claude/worktrees/agent/build/x", False,
+     "a write below a directory the build does not read"),
+    ("source-changed", "fail", ["the build changed tests/slopcc/buildcheck/c.c"], None,
+     False, "a source of the build changed during the build"),
+    ("read-outside", "fail", [OUTSIDE], None, False,
+     "a compile reads a header outside the source directories"),
+    ("read-outside-changed", "fail", [OUTSIDE], None, False,
+     "that header changed by the build before the compile"),
 ]
 
 
@@ -218,7 +229,8 @@ def main():
         make_tree()
         d = os.path.join(TREE, "build", case)
         sources = SOURCES + (["%s/c.c" % BC] if case == "uncompiled-source" else []) + \
-            (WRAP_SOURCES if case.startswith("wrap") else [])
+            (WRAP_SOURCES if case.startswith("wrap") else []) + \
+            (["%s/r.c" % BC] if case.startswith("read-outside") else [])
         passed, out = build_and_check(case, d, sources)
         verdict = "PASS" if passed else "FAIL"
         if expect == "fail-later" and passed:
