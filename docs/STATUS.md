@@ -9,19 +9,20 @@ The signed repository `main` is served at that URL (root SHA-256
 `a4cddee0639158e197ee3acdd82a96d12e33d2b5d769cd2c2f2180e642821d74`, 3,785
 bytes), made from `build/bin/slophello` with `spam package` and published with
 `spam repo create`/`spam repo publish`. The TLS chain is `piwo.ovh` → GTS `WE1`
-→ `GTS Root R4`; clients add the repository with `--ca
-/etc/ssl/certs/GTS_Root_R4.pem` (file SHA-256
-`7e8b80d078d3dd77d3ed2108dd2b33412c12d7d72cb0965741c70708691776a2`) and the
-root SHA above. Targets, snapshot and timestamp expire 2027-12-31; root
-2036-12-31. The role and package test keys are backed up outside the tree
-(0700). Details, update procedure and the `spam key generate`/`spam package
---sign-key` format gap are in [docs/spam/LIVE-REPO.md](spam/LIVE-REPO.md).
-Evidence this session: locally, `repo add https://… --ca`, `update`, `install
-hello`, running the installed binary and `check` PASS in a scratch state; a
-QEMU Slopinux image (slopinit, slopnet, virtio-net and `spam`) added the live
-repository in the system scope over HTTPS, installed `hello`, ran it as root
-and then as `alice`, and `scripts/run-qemu.sh test` reported PASS (banner,
-clean poweroff, no panic) in 62 s under KVM; report
+→ `GTS Root R4`; the system's `GTS_Root_R4.pem` has SHA-256
+`7e8b80d078d3dd77d3ed2108dd2b33412c12d7d72cb0965741c70708691776a2`, and clients
+copy it with `cp -L` to a regular file before `--ca` because SPAM refuses the
+symbolic link at `/etc/ssl/certs/GTS_Root_R4.pem`. Targets, snapshot and
+timestamp expire 2027-12-31; root 2036-12-31. The role and package test keys
+are kept outside the tree (0700; no offline backup has been made). Details,
+update procedure and the `spam key generate`/`spam package --sign-key` format
+gap are in [docs/spam/LIVE-REPO.md](spam/LIVE-REPO.md). Evidence this session:
+locally, `repo add https://… --ca` with a `cp -L` regular copy of the anchor,
+`update`, `install hello`, running the installed binary and `check` PASS in a
+scratch state; a QEMU Slopinux image (slopinit, slopnet, virtio-net and `spam`)
+added the live repository in the system scope over HTTPS, installed `hello`,
+ran it as root and then as `alice`, and `scripts/run-qemu.sh test` reported
+PASS (banner, clean poweroff, no panic) in 62 s under KVM; report
 `build/spam-live-repo/reports/qemu-test-20261213T024548Z-320286.txt`. This is
 test infrastructure, not a production trust root.
 
