@@ -3,7 +3,7 @@
  * compile time (sema's tests). Elsewhere, such as an automatic variable's initializer,
  * the expression is evaluated like any other, and the behaviour is undefined when it
  * is evaluated (6.5p5): slopcc's sema folds only defined operations and leaves an
- * undefined one to run time, where the check traps (D-146, the agent's choice awaiting
+ * undefined one to run time, where the check traps (D-150, the agent's choice awaiting
  * the owners). GCC folds + - * overflow silently (with a warning) and so does not trap
  * there; it traps the constant shifts, divisions, negation and conversions. An
  * operation that is not evaluated (?: arm, && and || right operand, sizeof) never

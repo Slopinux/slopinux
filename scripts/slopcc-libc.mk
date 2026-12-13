@@ -1,6 +1,6 @@
 # The slopcc build of sloplibc and libc-test (Stage 8 #14i, D-145, docs/slopcc/README.md
 # §15): start.o, libsloplibc.a and libsloplibc-debug.a, libc-test and libc-test-debug,
-# and of every other C component and C test program (Stage 8 #14j, D-147, README §17),
+# and of every other C component and C test program (Stage 8 #14j, D-149, README §17),
 # made by slopcc, slopas, sloparc and slopld alone. Only scripts/slopcc-build.py runs this
 # file, with make's built-in rules off, in an empty environment whose PATH holds mkdir
 # and those four tools; every command is recorded, checked against the fixed forms of
@@ -66,7 +66,7 @@ $(SLOPB)/bin/libc-test-debug: $(SLOPB_LIBC_TEST_DEBUG_OBJS) $(START) $(DLIB)
 	@mkdir -p $(@D)
 	@slopld -static -Map=$@.map -o $@ $(SLOPB_LIBC_TEST_DEBUG_OBJS) $(START) $(DLIB)
 
-# 14j (D-147, README §17): the other components and their C test programs. Each rule has
+# 14j (D-149, README §17): the other components and their C test programs. Each rule has
 # the -I/-D options of the GCC build's rule for the object of the same path.
 all: $(addprefix $(SLOPB)/bin/,$(SLOPB_PROGRAMS))
 
@@ -159,7 +159,7 @@ $(SLOPB)/bin/$(1): $(SLOPB_LINK_$(subst -,_,$(1)))
 endef
 $(foreach p,$(SLOPB_PROGRAMS),$(eval $(call PROGRAM,$(p))))
 
-# 14k (D-146, README §16): the UBSan builds. Each rule has the -I/-D options of the GCC
+# 14k (D-150, README §16): the UBSan builds. Each rule has the -I/-D options of the GCC
 # build's rule for the UBSan object of the same path, and compiles with the project's
 # UBSAN_FLAGS directly after -S, the one place slopcc-build.py takes them. A .S file is
 # preprocessed without them: they instrument C code only.

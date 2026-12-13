@@ -30,6 +30,24 @@ FILE:3: error: unknown register name in an asm clobber
 FILE:4: error: not supported yet: this __asm__ template operand form (the sources use only %N and %%)
 FILE:5: error: not supported yet: an __int128 __asm__ operand
 FILE:6: error: not supported yet: a non-integer __asm__ operand in a general register
+### asm-narrow-address-register
+void f1(int i) { int out; __asm__("leal 1(%1), %0" : "=r"(out) : "r"(i)); }
+void f2(long *p, int i) { long v; __asm__("movq (%1,%2,8), %0" : "=r"(v) : "r"(p), "r"(i)); }
+void f3(short s) { long v; __asm__("leaq (%1), %0" : "=r"(v) : "r"(s)); }
+void f4(unsigned char c) { long v; __asm__("leaq 2(,%1,1), %0" : "=r"(v) : "r"(c)); }
+void f5(int i) { long v; __asm__("leaq 4(%[base]), %0" : "=r"(v) : [base] "r"(i)); }
+void f6(int i) { __asm__ volatile("incl (%0)" : "+r"(i)); }
+void f7(int i) { long v; __asm__("nop\n\tleaq 8( %1 ), %0" : "=r"(v) : "a"(i)); }
+void f8(int i) { int v; __asm__("movl (%1), %0" : "=r"(v) : "0"(i)); }
+>>>
+FILE:1: error: __asm__ operand 1, a register of 32 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
+FILE:2: error: __asm__ operand 2, a register of 32 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
+FILE:3: error: __asm__ operand 1, a register of 16 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
+FILE:4: error: __asm__ operand 1, a register of 8 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
+FILE:5: error: __asm__ operand 1, a register of 32 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
+FILE:6: error: __asm__ operand 0, a register of 32 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
+FILE:7: error: __asm__ operand 1, a register of 32 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
+FILE:8: error: __asm__ operand 1, a register of 32 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
 ### asm-x87-clobbers
 void f(long double x) { float r; __asm__("fstps %0" : "=m"(r) : "t"(x) : "st"); }
 void g(void) { __asm__ volatile("fninit" : : : "st(1)"); }

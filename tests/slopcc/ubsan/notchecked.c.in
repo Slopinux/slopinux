@@ -1,5 +1,5 @@
 /* Behaviour that -fsanitize=undefined lists but slopcc does not check (README §16,
- * D-146), each beside GCC's outcome, and defined behaviour that a careless check would
+ * D-150), each beside GCC's outcome, and defined behaviour that a careless check would
  * trap.
  *
  * enum: GCC checks enum loads in C++ only. In C an enumerated type is compatible with

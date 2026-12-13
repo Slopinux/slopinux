@@ -19,7 +19,7 @@
  *            r rm a      register / register or memory / accumulator, of the size
  *            m           memory
  *            r8 r16 r32 r64 rm8 rm16 rm32 rm64   fixed-size forms
- *            cl 1        %cl / the constant 1 (implicit, not encoded)
+ *            ax cl 1     %ax / %cl / the constant 1 (implicit, not encoded)
  *            i i8s i8 u8 i64   immediate: of the operand size (16 bits for w, 32 for
  *                        l and q, sign-extended for q); 8 bits sign-extended; one byte
  *                        (-128..255); one byte 0..255 (GNU as refuses negative counts
@@ -439,6 +439,8 @@ const struct as_row as_rows[] = {
     { "fsqrt", "", "", "d9 fa" },
     { "frndint", "", "", "d9 fc" },
     { "fnstcw", "", "m", "d9 /7" },
+    { "fnstsw", "", "m", "dd /7" },
+    { "fnstsw", "", "ax", "df e0" },
     { "fldcw", "", "m", "d9 /5" },
 
     /* x87 arithmetic. With two registers GNU as follows the AT&T convention in

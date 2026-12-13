@@ -46,7 +46,7 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | `fakeroot` | 1.37.2 | `/dev/console`, root ownership and fixed test-account homes in the disk images without root (D-046, D-054) | yes, from Stage 6 | yes 2026-12-05 |
 | GNU findutils (`find`) | 4.11.0 | Initramfs file list | yes | yes 2026-12-01 |
 | GNU diffutils (`cmp`) | 3.12 | Exact-output and reproducibility tests | yes | yes 2026-12-01 |
-| GNU grep | 3.12 | Test assertions; `scripts/check-no-test-hooks.sh` on the slopcc build's `slopuser`, `login` and `passwd`, run outside that build's restricted `PATH` (Stage 8 #14j, D-147) | yes | yes 2026-12-01 |
+| GNU grep | 3.12 | Test assertions; `scripts/check-no-test-hooks.sh` on the slopcc build's `slopuser`, `login` and `passwd`, run outside that build's restricted `PATH` (Stage 8 #14j, D-149) | yes | yes 2026-12-01 |
 | GNU sed | 4.10 | Test logs | yes | yes 2026-12-01 |
 | GNU awk (`gawk`) | 5.4.1 | `passwd-test` shadow fixtures | yes | yes 2026-12-05 |
 | `cpio` | 2.15 | `analyze-test` scratch-tree copy; initramfs images now use `scripts/mkcpio.py` (D-020) | yes | yes 2026-12-01 |

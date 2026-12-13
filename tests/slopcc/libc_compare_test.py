@@ -60,7 +60,7 @@ CASES = [
     # 14j: every program of the slopcc build is compared, so one without a GCC-built
     # twin (a test program copied in) fails.
     ("extra-program", None, "extra-program", ["no GCC-built link map"]),
-    # 14j (D-147 choice 8): each GCC -O2 effect the comparison accepts only from a named
+    # 14j (D-149 choice 8): each GCC -O2 effect the comparison accepts only from a named
     # list, in an object (o2.c.in) that no list names, must fail.
     ("o2-call", None, "o2:O2_CALL", ["undefined symbols differ: only GCC ['memset']"]),
     ("o2-dropped", None, "o2:O2_DROPPED",
@@ -68,7 +68,17 @@ CASES = [
     ("o2-folded", None, "o2:O2_FOLDED", ["local objects differ", "o2_name"]),
     ("o2-moved", None, "o2:O2_MOVED", ["block-scope statics", "('rodata', 72)"]),
     ("o2-removed", None, "o2:O2_REMOVED", ["block-scope statics", "('data', 8)"]),
+    # 14k (D-150): UBSan objects of m2.c and main.c under obj/ubsan/, GCC's compiled with
+    # UBSAN_FLAGS. "ubsan" (slopcc with the flags too) must pass; an object slopcc
+    # compiled without them has no trap where GCC's has one, and a program of the slopcc
+    # build that links the plain main.o where GCC's links the UBSan one links other
+    # objects: both must fail.
+    ("ubsan", None, "ubsan", None),
+    ("ubsan-unchecked", None, "ubsan-unchecked",
+     ["GCC's UBSan object has trap instructions, slopcc's has none"]),
+    ("ubsan-linked-plain", None, "ubsan-linked-plain", ["linked objects differ"]),
 ]
+UBSAN = ["-fsanitize=undefined,float-cast-overflow", "-fsanitize-trap=all"]
 
 
 def run(argv, env=None):
@@ -133,6 +143,31 @@ def make_builds(t, mut, change):
         run([CC] + CFLAGS + [macro, "-c", "-o", gcc_obj, src])
         run([os.path.join(BIN, "slopcc"), "-S", macro, "-o", slop_obj[:-2] + ".s", src])
         run([os.path.join(BIN, "slopas"), "-o", slop_obj, slop_obj[:-2] + ".s"])
+    if change and change.startswith("ubsan"):
+        for name, rel in OBJECTS[1:]:
+            src = "%s/%s.c" % (SRC, name)
+            gcc_obj = os.path.join(t, "obj", "ubsan", rel)
+            slop_obj = os.path.join(t, "slop", "obj", "ubsan", rel)
+            os.makedirs(os.path.dirname(gcc_obj), exist_ok=True)
+            os.makedirs(os.path.dirname(slop_obj), exist_ok=True)
+            run([CC] + CFLAGS + UBSAN + ["-c", "-o", gcc_obj, src])
+            flags = [] if change == "ubsan-unchecked" and name == "m2" else UBSAN
+            run([os.path.join(BIN, "slopcc"), "-S"] + flags +
+                ["-o", slop_obj[:-2] + ".s", src])
+            run([os.path.join(BIN, "slopas"), "-o", slop_obj, slop_obj[:-2] + ".s"])
+        prog, lib = PROGS[0]
+        main_rel = OBJECTS[2][1]
+        for side in ("", "slop"):
+            out = os.path.join(t, side, "bin", prog)
+            plain = side == "slop" and change == "ubsan-linked-plain"
+            main_obj = os.path.join(t, side, "obj", main_rel if plain else "ubsan/" + main_rel)
+            archive = os.path.join(t, side, "lib", lib)
+            if side == "":
+                run([CC] + LDFLAGS + ["-Wl,-Map=" + out + ".map", "-o", out, main_obj,
+                                      archive])
+            else:
+                run([os.path.join(BIN, "slopld"), "-static", "-Map=" + out + ".map",
+                     "-o", out, main_obj, archive])
     if change == "extra-program":
         for suffix in ("", ".map"):
             shutil.copy2(os.path.join(t, "slop", "bin", PROGS[0][0] + suffix),

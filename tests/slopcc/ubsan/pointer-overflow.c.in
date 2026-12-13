@@ -5,7 +5,7 @@
  * the size, modulo 2^64) must give an address above p when n > 0 and below p when
  * n < 0. This covers p + i, p - i, p[i], &p[i], ++, --, += and -=, and a member's
  * offset from a pointer base (p->m). null + 0 is defined in C++ only, but GCC does not
- * trap it in C either, nor null + n (n > 0, no wrap); slopcc follows (D-146).
+ * trap it in C either, nor null + n (n > 0, no wrap); slopcc follows (D-150).
  * Subtracting two pointers is not checked (6.5.6p9). */
 #include "ubcase.h"
 

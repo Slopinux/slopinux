@@ -25,11 +25,13 @@ D-095), 14b (a static assertion as a `for` statement's declaration; §5, D-111) 
 In parallel, sub-items 14g — the assembler `slopas` (§11, D-142) — and 14h — the static
 linker `slopld` and the archiver `sloparc` (§12, D-141) — were implemented and tested
 against GNU `as`, GNU ld and GNU ar. 14i (§15, D-145) joins the four: sloplibc and
-libc-test built by slopcc's tools alone; it is implemented and not yet accepted, because
-CI's `make check` stops at `slopas-diff` (D-145's open questions A and B) before it
-reaches the host run of libc-test and the comparison (§15). 14j (§17, D-147) builds every
-other C component and C test program the same way, also implemented and not yet
-accepted. **14k is next (§7).**
+libc-test built by slopcc's tools alone; it is implemented and not yet accepted: no CI
+run has yet reached the host run of libc-test and the comparison (§15). Their way is
+open since the owners decided D-145's questions A and B (2026-12-13) and `slopas-diff`
+passes; the first CI run on that head can accept it. 14j (§17, D-149) builds every other C
+component and C test program the same way, also implemented and not yet accepted.
+14k (§16, D-150) adds slopcc's trap-on-undefined-behaviour instrumentation and the
+UBSan builds of the same build; implemented, not yet accepted. **14l is next (§7).**
 
 ## 1. Owner decisions (2026-12-06, D-095)
 
@@ -178,24 +180,26 @@ is not yet accepted: sloplibc's `start.o`, both libraries and libc-test built by
 slopcc, slopas, sloparc and slopld in a restricted environment, every recorded command
 held to fixed forms and every file reproduced by a replay; under `qemu-x86_64` the
 slopcc-built libc-test gives exactly the GCC build's output. CI booted both
-slopcc-built libc-tests in QEMU and passed `slopcc-libc`, but its `make check` stops at
-`slopas-diff` (open questions A and B) before `slopcc-libc-test` and
-`slopcc-libc-compare`, which have not run on x86-64. 14j is implemented on its branch
-(`stage8-14j-slopcc-components`, §17, D-147), stacked on 14i, and not accepted: every
+slopcc-built libc-tests in QEMU and passed `slopcc-libc`; `slopcc-libc-test` and
+`slopcc-libc-compare` have not yet run in CI. With D-145's questions A and B decided
+and merged (2026-12-13) `slopas-diff` passes and `make check` reaches them; the next CI
+run is the one that can accept 14i. 14j is implemented on its branch
+(`stage8-14j-slopcc-components`, §17, D-149), stacked on 14i, and not accepted: every
 other C component and C test program in the same build, its suites and QEMU boots
 (§17). Its acceptance (every component suite and the QEMU suites passing on the slopcc
-build) is not met: `slopsh-test` and `slopcrypto-test` fail on the slopcc build (D-147
+build) is not met: `slopsh-test` and `slopcrypto-test` fail on the slopcc build (D-149
 open question A, choice 4), the five QEMU suites have passed in CI once (run 49063165771 on
 `62e4bd6c`, before the move to 14i's driver) but `make check` has not passed there, and `slopcc-components-test` is in no CI
 job. 14k is implemented on its branch (`stage8-14k-slopcc-ubsan`, which merges 14j,
-§16, D-146): a case program per implemented check traps with the instrumentation and
+§16, D-150): a case program per implemented check traps with the instrumentation and
 runs without it, as GCC's `UBSAN_FLAGS` build does; every real source compiles with the
 checks; libc-test's UBSan build compiled by slopcc behaves like GCC's. Two parts of its
 acceptance test are not met: on the UBSan builds the slopcc build now makes, slopsh's
-small-stack tests and slopcrypto's branch audit fail as on 14j's plain build, and
-libc-test's UBSan modes and the UBSan QEMU suites have not run on x86-64 (§16); the
+small-stack tests and slopcrypto's branch audit fail as on 14j's plain build,
+`slopsh-fuzz` exceeds its 90 s budget on both builds under Rosetta, and libc-test's UBSan
+modes and the UBSan QEMU suites have not run on x86-64 (§16); the
 `return` case program waits for the owners' answer (the check cannot be exact in C:
-D-146's open question). 14l to 14n have not started.
+D-150's open question). 14l to 14n have not started.
 
 ## 3. Design
 
@@ -958,19 +962,22 @@ fixed point is taken at `-O0` or `-O1` is for the owners (D-148 choice 1 keeps `
 the default). `SLOPB_OPT=-O1` builds every component at `-O1` in `build/slop-O1`.
 
 **14j is implemented, not accepted** (2026-12-13, branch
-`stage8-14j-slopcc-components`, stacked on 14i; §17, D-147): `make slopcc-libc` builds
+`stage8-14j-slopcc-components`, stacked on 14i; §17, D-149): `make slopcc-libc` builds
 every C component and C test program in `build/slop/` through 14i's driver (the
 components' rules in `scripts/slopcc-libc.mk`, each program's inputs passed as
 `SLOPB_LINK_<name>`), `slopcc-libc-compare` compares them all with the GCC build, and
 `make slopcc-components-test` runs every component's host suite on them in
-`build/slop-run/` (not in `make check`: about 16 minutes, D-147 choice 1); five QEMU
+`build/slop-run/` (not in `make check`: about 16 minutes, D-149 choice 1); five QEMU
 suites (`run-test-*-slopcc`) are in `make run-tests`, after every default-build suite.
 **Not met for acceptance:** `slopsh-test` (three small-stack tests, open question A)
 and `slopcrypto-test` (the constant-time branch audit, choice 4) fail on the slopcc
 build (`journal-fuzz` passes since the copy change of D-144 choice 15, choice 6;
-`slopsh-fault-test` is linked with 14i's `--wrap` form and its tests pass); CI's `make check` has
-not passed on the branch (it stops at `slopas-diff`, D-145 A and B, before the slopcc
-targets); `slopcc-components-test` is in no CI job. 14k (below) adds the UBSan
+`slopsh-fault-test` is linked with 14i's `--wrap` form and its tests pass); no CI run
+has yet passed `make check` on the branch: until the owners decided D-145's questions A
+and B (2026-12-13) it stopped at `slopas-diff`, which passes since their implementations
+were merged here (14i at `c71a9d34`), so the next CI run is the first that can reach the
+slopcc targets; `slopcc-components-test` is in no CI job, so the slopcc build's host
+suites run only locally (choice 1). 14k (below) adds the UBSan
 builds to the same build, and makes `slopnet-parser-test` and `resolv-test` the GCC
 build's UBSan programs there too. **For 14l**: slopsh's frame sizes
 (open question A) and the speed of the slopcc build (§17 "Results"); slopcrypto's
@@ -982,8 +989,8 @@ sloparc and slopld in `build/slop/` through `scripts/slopcc-build.py`, in an emp
 environment whose `PATH` holds `mkdir` and those four tools; every recorded command must
 be one of six fixed forms, and a replay of the recorded commands must reproduce every
 file. It is accepted once CI has run `slopcc-libc-test`, `slopcc-libc-compare` and the
-two negative tests, which `make check` reaches only after `slopas-diff` (open questions
-A and B). **For 14j** (every other C component and the C test programs): extend the
+two negative tests and they passed; `make check` reaches them after `slopas-diff`, which
+passes since D-145's questions A and B were decided and merged. **For 14j** (every other C component and the C test programs): extend the
 same build rather than starting another. Add the components' rules to
 `scripts/slopcc-libc.mk` (or a sibling makefile run the same way) in the fixed forms:
 tools by bare name, plain arguments, no other program, no shell syntax, no
@@ -994,9 +1001,7 @@ archives to `--outputs`, and give each program an ELF audit outside, like
 write `slopld -static -Map=FILE.map --wrap=SYMBOL... -o FILE INPUTS` (the `slopld` form
 takes `--wrap=NAME` there and nowhere else, D-145 choice 4). The replay and the
 comparison of the files then cover them without change. New suites of the slopcc
-build go after every default-build suite in `run-tests` and `check` (choice 13). Two open questions (D-145
-A and B) keep `slopas-diff` failing on two run-test inputs; nothing in the real
-sources reaches them.
+build go after every default-build suite in `run-tests` and `check` (choice 13).
 
 The earlier handoffs follow.
 
@@ -1079,7 +1084,7 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
   `R_X86_64_64` for `.quad` (against the symbol, or the section symbol plus offset for a
   local one). Branches are
   relaxed by GNU `as` (§10 "Branches"). 14e added no directive and no relocation.
-- **14k is implemented on its branch, not accepted** (§16, D-146; it merges 14j; the
+- **14k is implemented on its branch, not accepted** (§16, D-150; it merges 14j; the
   `return` check awaits the owners): `-fsanitize=undefined,float-cast-overflow
   -fsanitize-trap=all` adds the checks in the lowering (`lcheck.c`); the IR gains the
   `trap` terminator and the `trapv` flag of `add`, `sub`, `mul` and `neg`, the
@@ -1260,7 +1265,7 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
   `for_stmt()` in `slopcc/lstmt.c` does).
 - **Locations are lines only.** Every diagnostic and every node has a file and a line, no
   column; columns would need a change to the lexer and `struct tok`, then to every node.
-  (14k's checks print nothing: they trap, D-146.)
+  (14k's checks print nothing: they trap, D-150.)
 - **Open questions and known limits:** the choices awaiting the owners are in §8,
   D-140 (14d's) and D-143 (14e's), none blocks 14f; the answers of
   2026-12-07 are in §1 items 20-29 (C17 6.7.6.3p15 as the text reads for functions
@@ -1349,8 +1354,8 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
 **Choices awaiting the owners (review rounds of 2026-12-12).** Each is implemented in its
 most conservative reading and recorded with its alternatives; none blocks 14f:
 
-- 14g (D-142, 23 numbered choices with alternatives; 12-23 added by the review round
-  of 2026-12-12): `.cfi_*` and debug directives and sections refused (no `.eh_frame`,
+- 14g (D-142, 24 numbered choices with alternatives; 12-23 added by the review round
+  of 2026-12-12, 24 on 2026-12-13): `.cfi_*` and debug directives and sections refused (no `.eh_frame`,
   no DWARF); `-o` required, one input file, standard input not read; values that do
   not fit their field are errors, `.fill` values included (GNU `as` warns and
   truncates); a symbol defined twice and an undefined `.L` symbol are errors; numeric
@@ -1363,7 +1368,10 @@ most conservative reading and recorded with its alternatives; none blocks 14f:
   cut at 1,024 bytes as slopld's; section names GNU treats specially accepted only with
   the attributes GNU keeps; unsigned shift counts; octal escapes with 8 or 9 refused;
   fifteen more refusals where GNU accepts; the limit values; which line an error
-  after the last line names.
+  after the last line names; (new) `fnstsw` only with a memory operand or `%ax`.
+  Decided by the owners on 2026-12-13: no line limit (lines of any length within the
+  64 MiB input, choice 22); 32-bit address registers stay refused by slopas, and slopcc
+  refuses them in `__asm__`.
 
 - 14h (D-141, 35 numbered choices with alternatives; 23 to 35 added in the fix round
   after the independent review): two separate binaries in
@@ -2215,17 +2223,21 @@ GCC's code for `__builtin_ctz`), now accepted with GNU's bytes (`encode.txt`). T
 inputs then held 244 mnemonic spellings (`rep` forms counted with their instruction)
 and the same 22 directives.
 
-The instruction table (`slopcc/astab.c`, 421 rows: mnemonic, sizes, operand classes,
+The instruction table (`slopcc/astab.c`, 423 rows: mnemonic, sizes, operand classes,
 encoding) was written from the Intel SDM Vol. 2 and the AMD APM Vol. 3 for exactly the
 mnemonics of the survey, with every operand size and addressing form those
-instructions have; it was not taken from any other assembler.
+instructions have; it was not taken from any other assembler. Two rows came later from
+the compiler's own output (2026-12-13): `fnstsw` with a 16-bit memory operand (`dd /7`)
+and with `%ax` (`df e0`, the operand class `ax`), which the `__asm__` statements of the
+run-test program `asm.c.in` on the 14i branch use. `fnstsw` without an operand, with a
+`w` suffix and the waiting form `fstsw` are refused, as for `fnstcw` (D-142 choice 24).
 
 ### Syntax
 
 - A line is statements separated by `;`; `#` starts a comment (both outside strings).
   A statement is labels (`name:`, numeric `0:` to `99:` referred to as `Nb`/`Nf`),
-  then a directive, an instruction, `name = expression`, or nothing. Lines are at most
-  65,536 bytes.
+  then a directive, an instruction, `name = expression`, or nothing. A line may be as
+  long as the input (the owners' decision of 2026-12-13, D-142 choice 22).
 - Names: letters, digits, `_` and `.` (not `$`, which GNU `as` allows; D-142 choice
   16); mnemonics, registers and directives in lower case only. `.L` names are local
   labels that go into the
@@ -2401,7 +2413,7 @@ message says so. Diagnostics write control bytes from the input as `\xNN` and ar
 | Limit | Value |
 |---|---|
 | input file | 64 MiB, a regular file |
-| line | 65,536 bytes |
+| line | none beyond the input (the owners, 2026-12-13; before: 65,536 bytes) |
 | sections | 4,000 |
 | bytes of one section, and of all sections | 256 MiB |
 | symbols (labels included) | 2,000,000 |
@@ -2422,13 +2434,21 @@ MiB) assembles, and 20,000 short strings or `.section` lines with flags take lit
 (`slopas-test` "memory" cases; before the review round each string and each section
 took 64 KiB or more, and 14,000 `.ascii` lines reached the limit). Inputs that reach
 several limits at once (a 64 MiB input of labels, many large sections) can still reach
-the memory limit; that error names no line (D-142 choice 22).
+the memory limit; that error names no line (D-142 choice 22). The buffers for one line
+and one operand take the longest line of the input: a 1 MiB line of any kind assembles
+in about 0.03 s and a 16 MiB one in 0.04-0.43 s (a name, a string, `.byte` and `.quad`
+lists, a comment, `;`-separated statements, a long sum), and a 64 MiB input of one line
+peaks at 270-400 MiB (`slopas-test` "long_line" cases; measured in the emulated
+container). No other limit applies per line or per token: names, strings, value
+lists and statements per line are stored in growing buffers, a statement has at most
+three operands, expressions nest at most 64 deep (a long flat sum is not nesting), and
+diagnostics are cut at 1,024 bytes.
 
 ### Tests
 
 | Target | What |
 |---|---|
-| `slopas-test` | `tests/slopcc/test_slopas.py`, on `slopas` and `slopas-ubsan`: `tests/slopcc/as/encode.txt` (instructions with their exact bytes, written by hand from the manuals: every instruction class, operand size, register class including REX-only and high-byte registers, every addressing form and ModRM/SIB special case, immediate selection, x87, SSE); `as/rows.txt` (2,443 instances of all 421 table rows, in table order, with the bytes and `.note.gnu.property` bits GNU `as` 2.47 gave once: written by `tests/slopcc/slopas_rows_gen.py`, which builds a copy of slopas that reports the row it used, tries operand forms for every row, size and condition spelling and keeps those on which slopas and GNU agree; rerun it after a table change); `as/obj/*.s` (whole objects against dumps checked by hand or written once from GNU `as`: sections and flags, special section names, data and strings, alignment and NOP fill including long padding, symbols, `.set` aliases and visibility, every relocation kind, relaxation, its order and the jump range edges, numeric labels, operators at 64-bit edges, the property note, every instruction form of slopcc's floating-point code); `as/err/*.s` (every diagnostic with its exact text and line); generated limit cases; bounds (time ratios: a 100,000-jump chain against a 21,000-jump one; 20,000 jumps each spanning the next two; 200,000 section switches among 3,990 sections against one); inputs inside the limits that must not reach the memory limit (20,000 strings, 20,000 `.section` lines with flags, 3,990 sections, a 256 MiB section); operands with a 60,000-byte symbol name; the option parser; the output rules (`-o` naming the input by name, hard and symbolic link; a stale object kept; a FIFO and a directory refused; modes under umask 022, 000 and 077; a write failure through `RLIMIT_FSIZE` with a new and an existing file). With `SLOPAS_TEST_GAS=1` the encodings and objects are also checked against GNU `as` |
+| `slopas-test` | `tests/slopcc/test_slopas.py`, on `slopas` and `slopas-ubsan`: `tests/slopcc/as/encode.txt` (instructions with their exact bytes, written by hand from the manuals: every instruction class, operand size, register class including REX-only and high-byte registers, every addressing form and ModRM/SIB special case, immediate selection, x87, SSE); `as/rows.txt` (2,446 instances of all 423 table rows, in table order, with the bytes and `.note.gnu.property` bits GNU `as` 2.47 gave once: written by `tests/slopcc/slopas_rows_gen.py`, which builds a copy of slopas that reports the row it used, tries operand forms for every row, size and condition spelling and keeps those on which slopas and GNU agree; rerun it after a table change); `as/obj/*.s` (whole objects against dumps checked by hand or written once from GNU `as`: sections and flags, special section names, data and strings, alignment and NOP fill including long padding, symbols, `.set` aliases and visibility, every relocation kind, relaxation, its order and the jump range edges, numeric labels, operators at 64-bit edges, the property note, every instruction form of slopcc's floating-point code); `as/err/*.s` (every diagnostic with its exact text and line); generated limit cases; bounds (time ratios: a 100,000-jump chain against a 21,000-jump one; 20,000 jumps each spanning the next two; 200,000 section switches among 3,990 sections against one); inputs inside the limits that must not reach the memory limit (20,000 strings, 20,000 `.section` lines with flags, 3,990 sections, a 256 MiB section); operands with a 60,000-byte symbol name; lines of any length (`long_line`: the `longnames` shape with names of 65,527, 65,529, 70,000 bytes and 1 MiB, compared with GNU's object; lines at the edges of the old 65,536-byte limit; 1 MiB lines of a string, `.string`, `.byte` and `.quad` lists, a comment, `;`-separated statements and a long sum; one 64 MiB line that is the whole input; an input over 64 MiB still refused); the option parser; the output rules (`-o` naming the input by name, hard and symbolic link; a stale object kept; a FIFO and a directory refused; modes under umask 022, 000 and 077; a write failure through `RLIMIT_FSIZE` with a new and an existing file). With `SLOPAS_TEST_GAS=1` the encodings and objects are also checked against GNU `as` |
 | `slopas-diff` | `tests/slopcc/slopas_diff.py`: `gcc -S` of every compile command of the build (as `slopcc-diff` finds them) and sloplibc's `.S` files through `slopcc -E -P`, each assembled by GNU `as` and `slopas`, objects compared with `tests/slopcc/as_elf.py`; also the code generator's run-test programs when `tests/slopcc/run/` exists. Reports files, instructions and bytes; exceptions only for deliberately refused constructs (none) |
 | `slopas-fuzz` | `tests/slopcc/slopas_fuzz_gas.py`: 10,000 grammar-directed programs from the instruction table (every row with operands of its classes in every size it allows, every addressing form, immediates at the edges of their classes and symbolic ones, labels, jumps over random distances, calls, alignment with fill and maximum skip, data with symbols and differences, several sections, `.set`, `.comm`, `.local`, `.weak`, visibility) assembled by both and compared; it reports and requires every table row and every addressing form used. Then `build/bin/slopas-fuzz` (`tests/slopcc/as-fuzz.c`, UBSan traps, slopas in-process with a 64 MiB arena): the object cases unchanged without error, then 12,000 generated inputs (near-valid programs, token soup with deep nesting, control bytes, NUL bytes and long lines, mutated cases); checked: success exactly when no error was reported, a well-formed ELF object, every diagnostic located and their number equal to the error count, under 20 s per input, every 97th input the same again, every 40th through the real binary with the same status, diagnostics and object |
 
@@ -2440,7 +2460,8 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   object also agrees with GNU `as`. After the review round (head `d0468436`): 5,988
   checks, 0 failures (38 s with the build), with `rows.txt`, 26 object cases, the
   bound, memory, long-name and output-file cases. After the merge with `main` through
-  14c (head `25981d4e`): 6,004 checks, 0 failures.
+  14c (head `25981d4e`): 6,004 checks, 0 failures. With `fnstsw` (`c3c7f298`): 6,034
+  checks, 0 failures. Without the line limit (`2b79f02f`): 6,090 checks, 0 failures (34 s).
 - `slopas-diff` PASS (70 s): 513 inputs (511 `gcc -S` runs, the 2 `.S` files), 513
   objects the same, 475,640 instructions, 8,062,922 bytes of section contents (after the
   merge of the final 14c head: 475,806 instructions, 8,063,626 bytes, 73 s). At
@@ -2448,7 +2469,14 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   2 `.S` files), all the same, 481,296 instructions, 8,091,309 bytes (75 s). After the
   merge with `main` through 14c, at `a411367b`: 539 inputs, 8 refused (`rep bsfq` in
   `malloc.c`); at `25981d4e`, with `rep bsf` accepted: 539 inputs (537 `gcc -S` runs,
-  the 2 `.S` files), all the same, 515,547 instructions, 8,263,402 bytes (63 s). The
+  the 2 `.S` files), all the same, 515,547 instructions, 8,263,402 bytes (63 s); at
+  `c3c7f298` (with `fnstsw`): 539 inputs, all the same, 515,571 instructions, 8,263,542
+  bytes; at `2b79f02f`: 539 inputs, all the same, 515,639 instructions, 8,263,696 bytes. With the 14i branch's run-test corpus and `slopcc` (`4314bf6b`, scratch copy):
+  567 inputs (28 code generator programs), 565 the same, 639,951 instructions, 8,991,017
+  bytes; the two others were the questions A and B of the handoff. After the owners'
+  decision on A (no line limit, `f5bca6d2`): 567 inputs, 566 the same, 640,844
+  instructions, 8,995,620 bytes; only `asm.c.in` still fails, on `leal 1(%ecx), %eax`
+  (B, which the compiler will refuse). The
   counts are those of the build's own sources at the commit measured, so they change
   with every commit that changes a C source: the review's 475,657 instructions and
   8,062,996 bytes against 475,640 and 8,062,922 came from seven slopcc sources the 14c
@@ -2464,7 +2492,12 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   twice, 300 through the binary; peak arena 64 MiB, so the memory limit is reached). At
   `d0468436`: 10,000 of 10,000 the same (6,104,193 bytes), 418 of 418 rows, 12 of 12
   forms; 25 files and 12,000 inputs (946 accepted, 11,054 rejected) (83 s). At
-  `25981d4e`: the same counts (202 s).
+  `25981d4e`: the same counts (202 s). At `c3c7f298`: 10,000 of 10,000 the same
+  (6,075,978 bytes), 420 of 420 rows, 12 of 12 forms; 26 files and 12,000 inputs (915
+  accepted, 11,085 rejected). At `2b79f02f`, with long names and lines in the generator:
+  10,000 of 10,000 the same (45,267,828 bytes), 289 programs with a name over 65,535
+  bytes and 323 with a longer line; 12,000 inputs (915 accepted, 11,085 rejected; peak
+  arena 64 MiB, so the memory limit is still reached) (235 s).
 - 14d's own suites with `AS` set to a wrapper that also assembles every file with
   `slopas` and compares the objects (14d branch at `18b1a2c1`, scratch checkout):
   `slopcc-run-test` (14 assemblies, 58,470 lines) and `slopcc-codegen-sources` (83 real
@@ -2606,7 +2639,8 @@ a hand-written case: with 2,000 programs N19 differed on 44, N20 on 888 and N25 
   `sti`, `st0`, `x`, `xm` or none; `+i` opcodes; `/n` extensions), plus the generator
   run, which also tells which of them GNU marks X87. Two need a small addition to the
   notation: the SSE compare pseudo-ops (`cmpltsd` and the like) a fixed predicate byte
-  after the ModRM and displacement, and `fnstsw %ax` a fixed `%ax` operand class. On this branch the code
+  after the ModRM and displacement (`fnstsw %ax`, which needed a fixed `%ax` operand class,
+  was added on 2026-12-13). On this branch the code
   generator's output was tested from a scratch checkout of the 14d branch (its
   `slopcc` built there; the branches are not merged): `slopas-diff` with
   `SLOPAS_RUN_DIR`/`SLOPAS_RUN_SLOPCC`, and 14d's `slopcc-run-test`,
@@ -2619,6 +2653,21 @@ a hand-written case: with 2,000 programs N19 differed on 44, N20 on 888 and N25 
   in the contract; no index registers). Do not rely on `@PLT`, `.cfi_*`, `.loc`, `.L`
   symbols that stay undefined, or values that do not fit their field; `.balign` above
   65,536 is accepted by slopas but not by slopld (D-142 choice 8).
+- **Against what slopcc emits on the later branches (2026-12-13).** Every assembly file of
+  the 14i branch (`4314bf6b`: its 28 run-test programs and its `slopcc-codegen-sources`,
+  347 runs) and of the 14k branch (`c5b932c2`: the assemblies of `slopcc-ubsan-test`, 34,
+  and of `slopcc-ubsan-sources`, 321 sources plain and with `UBSAN_FLAGS`), 1,051 files and
+  7,198,621 lines, went through slopas with every refused line blanked and retried, then
+  compared with GNU `as` on the same stripped file: every object the same. Refused:
+  `fnstsw -2(%rbp)` (`asm.c.in`, now accepted, both forms), and two constructs whose
+  answer was with the owners: **A** lines over 65,536 bytes (`longnames.c.in`: 13 lines
+  of up to 70,008 bytes with long symbol names; decided 2026-12-13: no line limit,
+  accepted since `f5bca6d2`, and `longnames` now gives GNU's object) and **B** 32-bit
+  address registers (`leal 1(%ecx), %eax` from an `__asm__` template in `asm.c.in`; GNU
+  writes it with the `67` prefix; decided the same day: slopcc refuses them in
+  `__asm__`, slopas stays as it is). The UBSan instrumentation adds only `ud2` and `jo .LBn` as new mnemonics
+  (and many more of the existing compares, branches and moves); every `__asm__` template
+  mnemonic of `asm.c.in` was also checked in more general operand forms against GNU.
 - **For 14i (building sloplibc with slopcc's tools):** assemble with `$(SLOPAS) -o X.o
   X.s` (the `--64` GCC's driver passes is accepted); `.S` files go through `slopcc -E -P`
   with their `-I`/`-D` options first. The objects already equal GNU `as`'s, so the
@@ -3399,6 +3448,12 @@ value apart, `pair` puts it together):
 - static initializers write all 16 bytes; `__int128` members, arrays and automatic
   objects are no longer refused.
 
+A 128-bit shift branches on its count (two conditional jumps, also for a constant
+count: 12 in `fe25519_mul` for its six `u128 >> 51`, none in GCC's code), and division
+and the floating conversions branch on their operands; nothing in slopcc's output is
+constant-time. Recorded in D-144 as a known property with the open question for the
+owners (leave it, fold constant counts, or a branch-free shift with existing forms).
+
 ### Builtins
 
 | Builtin | Code |
@@ -3444,7 +3499,16 @@ holds: an output never shares a register with an input (GCC may), and eight `r`
 operands are refused (D-144 choice 20). A basic `__asm__` (no colon) goes through the
 same template rules, so a `%` in it must be written `%%` and `"movq %rsp, %rax"` is
 refused, where GCC takes basic asm text literally (D-144 choice 18; the sources' four
-statements are all extended ones). An operand in a general register is written with the name of its
+statements are all extended ones). **Decided by the owners (2026-12-13, D-144):** a
+register operand written as a base or index register of a memory reference must be
+64-bit. An operand substituted inside parentheses of the template (`1(%1)`,
+`(%1,%2,4)`, `(,%1,1)`, `%[name]` there) whose register is 32, 16 or 8 bits wide is an
+error at the operand: "__asm__ operand N, a register of W bits, is a base or index
+register of a memory reference in the template (decided: only 64-bit address
+registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)". Only the
+template's parentheses are counted (per line); a narrow operand outside them, an `m`
+operand and literal text such as `(%%ecx)` are written as before (the last is the
+assembler's to refuse). An operand in a general register is written with the name of its
 size (`%al`, `%ax`, `%eax`, `%rax`, `%r8d`, ...). The back end loads the inputs into
 their registers, writes the template, then stores the outputs, which are assigned to
 their lvalues; nothing is kept in a register across the statement, so `memory` needs
@@ -3521,7 +3585,7 @@ Every 14f row of §10 "The border" is gone. Still refused, as not supported yet:
 | `slopcc-run-test` | gains `int128` (2,737 lines: every operator on ten values in every pair, the shifts at 0, 1, 63, 64, 65, 100 and 127, every conversion, rounding at the precision boundaries, static initializers, members, compound assignment and loops; since the review round also `switch` on `__int128` and `unsigned __int128` with labels of 2^64 and more, labels equal in the low half, unsigned labels in [2^63, 2^64), the extremes and enough labels for the binary search, and a zero divisor dying of SIGFPE in a child process for a dividend below 2^64, one of 2^64 or more and a signed remainder), `gnubuiltins` (1,064 lines: every builtin, the overflow builtins on 16 values in every pair and signedness against 19 result types; since the review round also every constant `__builtin_memcpy` size from 0 to 17 and every structure copy from 1 to 17 bytes at odd alignments of both ends, with the bytes around the destination checked, and structures assigned to themselves), `variadic` with `variadic.gcc.c.in` (254 lines: every argument class through `...`, the register save area and the overflow area in both directions, `va_copy`, `printf`, `snprintf`, `vsnprintf`), `structval` (semantics of structures by value, sizes 1 to 40; since the review round also a function returning in memory called through a pointer to a function returning the hidden pointer, which sees `%rax`) and `asm` (the four statements of the sources and the rest of the subset; since the review round also an `r` operand beside a clobbered register the template writes, an `m` operand through a pointer beside a `c` input, and an input-only `t` operand run 12 times with the x87 stack top compared before and after). Every line of `int128.out` and `gnubuiltins.out` was also computed independently in Python; `variadic.out`, `structval.out` and `asm.out` were checked by hand |
 | `slopcc-abi-matrix` | `tests/slopcc/abi_matrix.py`: 795 generated signatures, each called in both directions (1,590 calls), over 82 types — every scalar type and 64 structures and unions chosen to reach each classification rule (INTEGER, SSE, both orders, X87, MEMORY by size, by a packed member and by X87UP without X87, INTEGER merged with X87 and X87UP giving INTEGER — `union { long double; unsigned char[16]; }` and `union { long double; long[2]; }`, added in the review round with two neighbours — `__int128` members, arrays, nested structures, bit-fields, unions merging classes, 16-aligned ones with a NO_CLASS eightbyte); every type alone, after five and six integer arguments, after seven and eight doubles, through `...` alone, after five longs and after seven doubles, and 160 random signatures of up to 16 arguments; every fourth call through a function pointer. Callees check every argument member and callers every result member (of a union, the member that covers every byte but a `long double`'s padding: `UNION_CHECK`; before the review round only the first member was set and checked); the pair of translation units is linked four times (A by slopcc and B by GCC, the reverse, both GCC, both slopcc) and every build must run every call without a mismatch |
 | `slopcc-libc-math` | `tests/slopcc/libc_math.py`: 14e's second acceptance test. sloplibc's maths and number formatting (every `sloplibc/src/math*.c`, `intmath.c`, `printf.c`, `printf-float.c`: 13 sources) compiled by slopcc replace GCC's objects in a copy of `libsloplibc.a`; libc-test is linked against it twice (its own objects by GCC, and with its float, math, mtrans and printf parts compiled by slopcc too) and must pass like `libc-test.sh`'s default run |
-| `slopcc-codegen-test` | gains `ir-abi`; the lifted refusals are replaced by the remaining ones (`struct-aligned-32-by-value`, `overflow-builtin-int128`, `asm-operands`, and since the review round `asm-x87-clobbers`); the choice checks pin the template lines and the small copies (8, 14, 15 and 17 bytes, a variable size, structures of 16 and 17 bytes) |
+| `slopcc-codegen-test` | gains `ir-abi`; the lifted refusals are replaced by the remaining ones (`struct-aligned-32-by-value`, `overflow-builtin-int128`, `asm-operands`, since the review round `asm-x87-clobbers`, and for the owners' decision of 2026-12-13 `asm-narrow-address-register`: 32-, 16- and 8-bit operands as base, as index, named, `+`, a fixed register and a matching input); the choice checks pin the accepted neighbours (64-bit and pointer operands in the same templates, narrow operands outside parentheses, an `m` operand, literal `(%%ecx)`); the choice checks pin the template lines and the small copies (8, 14, 15 and 17 bytes, a variable size, structures of 16 and 17 bytes) |
 | `slopcc-codegen-fuzz` | gains an ABI section per program (below) |
 | `slopcc-sema-test` | the `__builtin_memcpy` and ctz cases are the 14c branch's, which 14f's branch first took over by cherry-pick and now has through the merge of the 14e branch; the review round adds `switch-duplicates-int128` (duplicate labels found on all 128 bits, labels equal in the low half accepted; 14c's analysis already did this, no change to it) |
 
@@ -3672,7 +3736,7 @@ slopcc-libc`:
    | Form | Arguments |
    |---|---|
    | `mkdir -p DIR...` | directories below `build/slop/` |
-   | `slopcc -S [UBSAN_FLAGS] OPTION... -o FILE.s SOURCE.c` | `OPTION` is `-IDIR`, `-DNAME[=VALUE]` or `-UNAME`, and since 14l `-O0` or `-O1` (D-148 choice 10: the stage-2 build and `SLOPB_OPT=-O1`; any other `-O` option fails the check, case `opt-other`); `SOURCE` one of the build's sources; since 14k the two words `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`, both, in that order, directly after `-S`, for the UBSan builds (D-146 choice 12) |
+   | `slopcc -S [UBSAN_FLAGS] OPTION... -o FILE.s SOURCE.c` | `OPTION` is `-IDIR`, `-DNAME[=VALUE]` or `-UNAME`, and since 14l `-O0` or `-O1` (D-148 choice 10: the stage-2 build and `SLOPB_OPT=-O1`; any other `-O` option fails the check, case `opt-other`); `SOURCE` one of the build's sources; since 14k the two words `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`, both, in that order, directly after `-S`, for the UBSan builds (D-150 choice 12) |
    | `slopcc -E -P OPTION... -o FILE.s SOURCE.S` | the same for a `.S` file |
    | `slopas -o FILE.o FILE.s` | the `.s` written by an earlier `slopcc` command |
    | `sloparc rcs FILE.a FILE.o...` | objects written by earlier `slopas` commands |
@@ -3745,12 +3809,35 @@ number depends on the host); 24 s for the build, the replay and the audits.
 the host and in QEMU. CI on `745bfbd4` (run 49055413309) booted both slopcc-built
 libc-tests in QEMU (`run-test-libc-slopcc` PASS in 2 s, `run-test-libc-slopcc-debug`
 PASS in 34 s of its 60 s limit) and ran `slopcc-libc` (PASS); its two `make check`
-jobs stopped at `slopas-diff` (open questions A and B) before `slopcc-libc-test`,
-`slopcc-libc-compare` and the negative tests, which have therefore never run on x86-64
-hardware. 14i is accepted once a CI run has run them and they passed.
+jobs stopped at `slopas-diff` before `slopcc-libc-test`, `slopcc-libc-compare` and the
+negative tests, which have therefore never run on x86-64 hardware. The owners decided
+D-145's questions A and B on 2026-12-13; with 14f and 14g's implementations merged,
+`slopas-diff` passes (626 of 626 inputs) and the next CI run reaches them. 14i is
+accepted once a CI run has run them and they passed.
 
-Local results, dev container, on the final head (after the merge of 14f's review
-round):
+Local results after the merges of A and B's implementations (2026-12-13, `8bf65b36`
+and `b0c3c971`), from a clean `build/`, each target as `make check` reaches it, one at
+a time, in the dev container (`slopinux-dev:latest`, `build/test` on a tmpfs) unless
+said otherwise:
+
+| Target | Result |
+|---|---|
+| `slopas-diff` | PASS: 626 inputs (596 from `gcc -S`, 2 `.S` files, 28 code generator programs), 626 objects the same |
+| `slopas-fuzz` | PASS: 12,000 inputs (915 accepted) |
+| `slopld-diff` | first FAIL: it builds every `.audit-*` target of `make -pq`, and this branch's pattern rule `$(BUILD)/.audit-slopb-%` (since the review round) was taken for one, so the ELF audit ran on `build/slop/bin/%`; fixed by a static pattern rule over the two stamps (`9b89f0f7`); then PASS: 76 links, 25 runs identical (one GNU-linked run a counted SKIP under Rosetta, compared only in CI) |
+| `slopld-test` | PASS: 621 checks (3 GNU-linked runs skipped under Rosetta) |
+| `sloparc-test` | PASS: 133 checks |
+| `slopld-fuzz` | PASS: 400 accepted links |
+| `slopcc-libc` | PASS: 320 commands, 214 files replayed, 43 names probed |
+| `slopcc-libc-test` | in `slopinux-dev:latest` FAIL, as expected: Rosetta crashes every Slopinux binary (the GCC builds too); in `slopinux-dev:qemu-user` with `LIBC_TEST_SUITES` naming wrappers that run each program under `qemu-x86_64`: the slopcc pair and the GCC pair give the same `libc-test.sh` output apart from the build names (24 problems each, all from the qemu-user checks below; 112 s and 23 s); run directly, all four programs print the same five FAIL lines (`finit_module`, `getrlimit`/`setrlimit`, `close_range` and the two zone-file checks of a run from `/tmp`, whose parent is not writable) |
+| `slopcc-libc-compare` | PASS, every count as before the merges |
+| `slopcc-build-check-test` | PASS: 48 cases |
+| `slopcc-libc-compare-test` | PASS: 13 cases |
+
+Also rerun because the stamp rule changed: `slopcc-diff` PASS (343 runs, 306 sources),
+`slopcc-codegen-sources` PASS. `slopcc-libc-repro` is left to CI.
+
+Local results, dev container, on the head after the merge of 14f's review round:
 
 - `slopcc-libc` PASS (above); `slopcc-build-check-test` PASS (48 cases since the
   `--wrap` form; 36 before);
@@ -3838,35 +3925,36 @@ None in the build of sloplibc and libc-test. When the branches met, `slopas-diff
 failed on 2 of its 626 inputs (624 objects equal to GNU `as`'s), both an interface
 question between D-140/D-144 and D-142 rather than a defect of one side: `longnames` (a
 line longer than slopas's 65,536 bytes) and `asm` (a 32-bit address register in an
-`__asm__` template). They are D-145's open questions A and B; nothing was changed for
-them. One limit of a test tool was seen: `tests/slopcc/linkmap.py` (14h) cannot parse a
+`__asm__` template). They were D-145's questions A and B; the owners decided them on
+2026-12-13 (slopas without a line limit; slopcc refuses a narrow address register in
+`__asm__` and the run test uses a 64-bit one), implemented on 14g and 14f and merged
+here, and `slopas-diff` passes on all 626 inputs. One limit of a test tool was seen: `tests/slopcc/linkmap.py` (14h) cannot parse a
 GNU ld map of a link with `-u SYMBOL` (the member line names the symbol alone); no
 build uses `-u`, and the negative test avoids it.
 
 ### Not done in 14i
 
 - Acceptance: CI has not yet run `slopcc-libc-test`, `slopcc-libc-compare` and the
-  negative tests (they come after `slopas-diff` in `make check`).
-- The open questions A and B; `slopas-diff` fails on those two inputs until they are
-  decided.
+  negative tests; the first CI run on the head with A and B merged can.
 - `slopcc -c` running `slopas` (D-145 choice 2).
 - Every other component and the UBSan builds with slopcc's tools (14j, 14k).
 
 ## 16. Trap-on-undefined-behaviour instrumentation (14k)
 
 **State (2026-12-13):** implemented on its branch (`stage8-14k-slopcc-ubsan`, which
-merges 14j; D-146); its acceptance test (§2) is **not met**, below ("What is open").
+merges 14j; D-150); its acceptance test (§2) is **not met**, below ("What is open").
 The slopcc build (§15, §17) now also makes sloplibc's and every C component's UBSan
 builds with `UBSAN_FLAGS`, and their suites run on them ("The UBSan builds and suites
 of the slopcc build"): `ubsan-trap` passes (its probes trap, one inside sloplibc, with
 no sanitizer runtime), and every other UBSan host suite gives the GCC build's result
 except the two failures 14j's plain build already has (slopsh's three small-stack
-tests, slopcrypto's constant-time branch audit); no check traps in a slopcc-built
-program where GCC's does not. The four UBSan QEMU suites of the slopcc build are in
+tests, slopcrypto's constant-time branch audit) and `slopsh-fuzz`, whose fixed 90 s
+budget both builds exceed under Rosetta (only CI can say whether it holds); no check
+traps in a slopcc-built program where GCC's does not. The four UBSan QEMU suites of the slopcc build are in
 `make run-tests` and have not booted here (CI runs them). The case program for "return
 from a value-returning function without a value" is not written because the check is
 not implemented: in C it cannot be exact, and whether to amend the row or trap anyway
-is a question for the owners (D-146, open question). §15 is 14i's.
+is a question for the owners (D-150, open question). §15 is 14i's.
 
 `slopcc -S` and `--dump-ir` with the project's `UBSAN_FLAGS`
 (`-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`) add a check before
@@ -3894,7 +3982,7 @@ point where the two leave a choice was settled by measuring GCC 16.2.1 itself wi
 | `-fsanitize=...` without `-fsanitize-trap=all` | usage error: slopcc has no sanitizer runtime library |
 
 The options are accepted in every mode (`-E`, `-fsyntax-only`, ... ignore them), so a
-build can pass `UBSAN_FLAGS` to every slopcc command as it does to GCC (D-146 choice 3).
+build can pass `UBSAN_FLAGS` to every slopcc command as it does to GCC (D-150 choice 3).
 
 ### The checks
 
@@ -3907,14 +3995,14 @@ The checks `-fsanitize=undefined` enables in GCC 16 for C, and
 | `shift` (`shift-exponent`, `shift-base`) | 6.5.7p3-4 | yes | a count that is negative or not below the width of the promoted left operand, taken at its own value and type (`x << 4294967296L` traps); a left shift of a negative signed value, or one whose result is not representable (`1 << 31`; `1u << 31` is fine) |
 | `integer-divide-by-zero` | 6.5.5p5 | yes | `/` and `%` of every integer type, `__int128` included |
 | `unreachable` | GCC | yes | reaching `__builtin_unreachable()` (D-144 choice 5 left it to 14k: with the checks it is `ud2`; without, it still emits nothing) |
-| `null` | 6.5.3.2p4 | yes | the pointer of `*p`, `p->m` and `p[i]` (the address `p + i`) when the object is accessed or a member designated (`&p->m` too, as GCC); not `&*p` or the decay of `*p` (D-146 choice 7), nor an address constant from a constant pointer, the `offsetof` idiom `&((struct s *)0)->m` (choice 10) |
+| `null` | 6.5.3.2p4 | yes | the pointer of `*p`, `p->m` and `p[i]` (the address `p + i`) when the object is accessed or a member designated (`&p->m` too, as GCC); not `&*p` or the decay of `*p` (D-150 choice 7), nor an address constant from a constant pointer, the `offsetof` idiom `&((struct s *)0)->m` (choice 10) |
 | `alignment` | 6.3.2.3p7 | yes | the same pointers, against the alignment of the type accessed (the structure's for `p->m`); a packed structure has alignment 1. A conversion alone is not checked (GCC does not either) |
-| `bounds` | 6.5.6p8, J.2 | yes | an index of an array of known size (declared, a member, a compound literal, a string literal, `*p` of a pointer to an array): `0 <= i < n`, or `i <= n` directly under `&` and where the indexed element is an array that decays; the index at its full value (`a[(unsigned)-1]` and `a[(__int128)1 << 64]` trap). A trailing array member reached through a pointer is not checked (GCC's rule, D-146 choice 2) |
-| `bool` | 6.2.6.1p5 | yes | a `_Bool` load of a byte other than 0 and 1 (D-146 choice 5) |
-| `pointer-overflow` | 6.5.6p8 | yes | `p + n`, `p - n`, `p[n]`, `&p[n]`, `++`, `--`, `+=`, `-=` and a member offset from a pointer base: the address must not wrap around (D-146 choice 4) |
+| `bounds` | 6.5.6p8, J.2 | yes | an index of an array of known size (declared, a member, a compound literal, a string literal, `*p` of a pointer to an array): `0 <= i < n`, or `i <= n` directly under `&` and where the indexed element is an array that decays; the index at its full value (`a[(unsigned)-1]` and `a[(__int128)1 << 64]` trap). A trailing array member reached through a pointer is not checked (GCC's rule, D-150 choice 2) |
+| `bool` | 6.2.6.1p5 | yes | a `_Bool` load of a byte other than 0 and 1 (D-150 choice 5) |
+| `pointer-overflow` | 6.5.6p8 | yes | `p + n`, `p - n`, `p[n]`, `&p[n]`, `++`, `--`, `+=`, `-=` and a member offset from a pointer base: the address must not wrap around (D-150 choice 4) |
 | `builtin` | GCC | yes | `__builtin_clz` and `__builtin_ctz` (and `l`, `ll`) of 0 |
-| `float-cast-overflow` | 6.3.1.4p1 | yes | a real floating value converted to an integer type of 8 to 128 bits (or stored to a bit-field, by assignment, compound assignment, an initializer or a compound literal: its width, 6.7.2.1p10, which is the only test then) whose integral part does not fit, and NaN and the infinities; exact at the limits (`(int)2147483647.9` is defined, `(int)2147483648.0` is not). `_Bool` takes every value (6.3.1.2). A static initializer is a constant expression: an out-of-range value there is a compile-time error (D-146 choice 11) |
-| `return` | 6.9.1p12 | no | GCC checks it in C++ only. In C, reaching the `}` of a value-returning function is undefined only when the caller uses the value, which the callee cannot know. The owners' acceptance row asks for a case program for it: **open question** (D-146) |
+| `float-cast-overflow` | 6.3.1.4p1 | yes | a real floating value converted to an integer type of 8 to 128 bits (or stored to a bit-field, by assignment, compound assignment, an initializer or a compound literal: its width, 6.7.2.1p10, which is the only test then) whose integral part does not fit, and NaN and the infinities; exact at the limits (`(int)2147483647.9` is defined, `(int)2147483648.0` is not). `_Bool` takes every value (6.3.1.2). A static initializer is a constant expression: an out-of-range value there is a compile-time error (D-150 choice 11) |
+| `return` | 6.9.1p12 | no | GCC checks it in C++ only. In C, reaching the `}` of a value-returning function is undefined only when the caller uses the value, which the callee cannot know. The owners' acceptance row asks for a case program for it: **open question** (D-150) |
 | `enum` | 6.7.2.2p4 | no | GCC checks it in C++ only. In C an enumerated type is compatible with an integer type and every value of that type is a value of the enum |
 | `object-size` | 6.5.6p8 | no | needs the size of the object a pointer points into, which GCC takes from its optimiser's object-size analysis; slopcc has none before 14l. GCC catches `*(arr + 4)` this way (`bounds.c.in` `arr_plus_ok`, `notchecked.c.in` `object_size`) |
 | `vla-bound` | 6.7.6.2p5 | no | slopcc has no variable length arrays (`__STDC_NO_VLA__`, 14c) |
@@ -3935,19 +4023,19 @@ without a false trap.
 **Constants.** sema folds only defined operations (D-113); an undefined one where no
 constant expression is required (`int x = 1 << 32;` in a function) is evaluated at run
 time and traps. GCC folds `+ - *` overflow of constants silently and traps the rest
-(D-146 choice 1).
+(D-150 choice 1).
 
 ### Where slopcc and GCC differ (both with `UBSAN_FLAGS`)
 
 | Case | slopcc | GCC | Why |
 |---|---|---|---|
-| `int x = 0x7fffffff + 1;` (and `-`, `*` of constants, in a comma expression) | trap | no trap | GCC folds the constant overflow; D-146 choice 1 |
+| `int x = 0x7fffffff + 1;` (and `-`, `*` of constants, in a comma expression) | trap | no trap | GCC folds the constant overflow; D-150 choice 1 |
 | `arr[(__int128)1 << 64]` | trap | no trap | GCC narrows the index to 64 bits before its check, a miss |
 | `*(arr + 4)` with `arr` declared `int arr[4]` | no trap | trap | GCC's `object-size`, not implemented |
 | `__int128` division and conversions from floating types | checked | not compared | GCC calls libgcc (`__divti3`, `__fixdfti`), which no Slopinux program may link (D-144 choice 14) |
-| `&m[i][0] - &m[0][0]`, `&a[i] - &a[0]`, `&a[i] == &a[0]` with `i` out of the range `&` allows | trap | no trap | GCC's front end folds the difference or comparison into a number before it checks the index; the same addresses used as values trap in both (D-146 choice 9) |
-| `&((struct s *)0)->a[i]` (a variable index in the `offsetof` idiom) | trap | no trap | only a designator of members and constant indexes is an address constant that slopcc leaves unchecked like GCC (D-146 choice 10) |
-| `static struct bf s = { .u3 = 9.0 };` (out of a bit-field's range) | compile-time error | warning, saturated value | a static initializer is a constant expression (D-146 choice 11) |
+| `&m[i][0] - &m[0][0]`, `&a[i] - &a[0]`, `&a[i] == &a[0]` with `i` out of the range `&` allows | trap | no trap | GCC's front end folds the difference or comparison into a number before it checks the index; the same addresses used as values trap in both (D-150 choice 9) |
+| `&((struct s *)0)->a[i]` (a variable index in the `offsetof` idiom) | trap | no trap | only a designator of members and constant indexes is an address constant that slopcc leaves unchecked like GCC (D-150 choice 10) |
+| `static struct bf s = { .u3 = 9.0 };` (out of a bit-field's range) | compile-time error | warning, saturated value | a static initializer is a constant expression (D-150 choice 11) |
 
 ### IR and code generation
 
@@ -4178,12 +4266,12 @@ An independent review of the branch at `e57c6c82` found, each now fixed test fir
 | Finding | Fix |
 |---|---|
 | **False trap:** a floating value stored to a signed 1-bit bit-field trapped for every value in (-2, -1], -1.0 included. The bound -(2^k + 1) was built by setting a bit of the encoding; for k = 0 that bit was already set (127 and 1023 are odd; bit 63 is the 80-bit format's explicit integer bit), so the bound was -1.0 | the bounds are computed with sfval.c's exact arithmetic (`a8b422bb` cases, `ab8b145c` fix); the generated `float-bounds` program checks every bound of every width and format on both sides; no other constant of the checks was built from an encoding |
-| **Missed trap:** the width test of a bit-field in initializers and compound literals (`{ .u3 = d }`, `{ d, 0 }`, `(struct bf){ .u3 = d }`) | `lower_auto_init()` applies it (`b875db8d`, `5af22c7c`); designated, positional, nested and array initializers and compound literals have cases; static initializers: D-146 choice 11 |
-| **Difference from GCC, `&m[N][j]`:** GCC traps the same addresses as slopcc wherever they are used; it does not trap only where it folds an address difference or comparison | cases (`0b1b503c`), D-146 choice 9, the difference table |
-| **Difference from GCC, the `offsetof` idiom** `&((struct s *)0)->m` | not checked, as GCC folds it (`14128209`, `0bfe0071`), D-146 choice 10 |
+| **Missed trap:** the width test of a bit-field in initializers and compound literals (`{ .u3 = d }`, `{ d, 0 }`, `(struct bf){ .u3 = d }`) | `lower_auto_init()` applies it (`b875db8d`, `5af22c7c`); designated, positional, nested and array initializers and compound literals have cases; static initializers: D-150 choice 11 |
+| **Difference from GCC, `&m[N][j]`:** GCC traps the same addresses as slopcc wherever they are used; it does not trap only where it folds an address difference or comparison | cases (`0b1b503c`), D-150 choice 9, the difference table |
+| **Difference from GCC, the `offsetof` idiom** `&((struct s *)0)->m` | not checked, as GCC folds it (`14128209`, `0bfe0071`), D-150 choice 10 |
 | needless wrap-around test of a member of a declared array element (`t[1].b`), which also lost the symbol's direct addressing | the constant index keeps the object's addressing, an element of a declared array is marked inside its object (`b71e3c50`, `c5b932c2`) |
 | a floating value stored to a bit-field range-tested twice (width, then declared type) | the width only (`ac94436d`, `9f3d9ecb`) |
-| the `return` row of the acceptance test met only by an argument | the open question of D-146; this section's state line, "What is open", STATUS |
+| the `return` row of the acceptance test met only by an argument | the open question of D-150; this section's state line, "What is open", STATUS |
 | coverage: the reviewer's M3 passed `slopcc-ubsan-test` | mixed-sign 128-bit cases (`1faa7595`) |
 | stale text | corrected (§7 "Locations", `ir.h`, the size figures, the libc-test results) |
 
@@ -4194,7 +4282,7 @@ The harness timeout of the first CI run is under "How the programs that trap are
 The acceptance row asks that "`ubsan-trap-run` and every UBSan suite of `make check`
 (libc-test, slopbox, slopsh, sloplog, slopuser, slopcrypto, slopnet, slopinit UBSan
 builds) and the UBSan QEMU suites pass with the slopcc-built UBSan binaries". 14k
-extends 14i's and 14j's build for that (D-146 choices 12 to 19); the GCC build and its
+extends 14i's and 14j's build for that (D-150 choices 12 to 20); the GCC build and its
 UBSan builds are unchanged.
 
 **What is built.** `make slopcc-libc` (in `make check`) runs the same driver
@@ -4225,23 +4313,69 @@ UBSan `start.o` and the other `.S` members are preprocessed without them, choice
 alone, the other order, after or around the `-I`/`-D` options, twice,
 `-fsanitize=undefined` alone with the trap option, `-fsanitize=address`, the two as one
 word, a third sanitizer option, and the pair on `-E -P` (64 cases; the passing case
-failed before the driver change).
+failed before the driver change). Since the review of this part, the form with the
+words writes only below `DIR/obj/ubsan/` and the form without them never there, so a
+UBSan object compiled without the checks (or a plain one with them) is refused although
+slopcc takes the command; two more failing cases (66), both failing before the change.
 
 **The comparison.** `slopcc-libc-compare` (in `make check`) compares every object,
 archive and program of the build, the UBSan ones included, with the GCC build's file of
 the same path: 232 UBSan objects, 6 archives, 56 programs (the UBSan programs and the
 two former plain test programs among them). GCC's UBSan objects show the same named
-GCC `-O2` effects as its plain ones (14j's lists, D-147 choice 8), each listed again
+GCC `-O2` effects as its plain ones (14j's lists, D-149 choice 8), each listed again
 under its `ubsan/` path, except three GCC's instrumented code does not have
 (`four_p` in `fe25519.o`, `standard_fd_guard` in both builds of `passwd.c`; choice 18).
-57 s with the GCC side up to date. `slopcc-libc-repro` (choice 19) compares the UBSan
-files of two clean builds too (not run here; CI runs it).
+57 s with the GCC side up to date. Since the review of this part, two more checks
+(choice 18): every UBSan object whose GCC build has a `ud2` (in `objdump -d`) must
+have one in slopcc's assembly, because an object compiled without the flags has the
+same symbols as an instrumented one; and each program must link
+the same objects as GCC's (the maps' `LOAD` lines, relative to each build: 478), so a
+plain object linked where GCC links the UBSan one fails. `slopcc-libc-compare-test` has
+a passing UBSan case and one failing case for each (22 cases; both failing cases passed
+the comparison before the change). `ubsan-trap` also checks `slopnet-parser-test` and
+`resolv-test` (UBSan programs without the `-ubsan` suffix; on a copy of the GCC build
+whose parser test's map names the plain sloplibc, the old script passed and the new one
+fails). `slopcc-libc-repro` (choice 19) compares the UBSan files of two clean builds
+too, and the programs of `build/slop/bin` must be exactly the Makefile's
+`SLOPB_ALL_PROGRAMS` (not run here; CI runs it).
+
+**Which UBSan objects carry checks** (settled 2026-12-13 in the merge round; counted with
+`objdump -d` over every object of `build/obj/ubsan/` and the same path under
+`build/slop/obj/ubsan/`, a `ud2` mnemonic in any executable section; no object has the
+bytes `0f 0b` without that mnemonic, and `ud2` is the only trap form in GCC's UBSan
+objects). Of the slopcc build's 232 UBSan objects, 196 have traps in both builds, 28
+only in slopcc's, 8 in neither (`start.o`, `syscall.o`, `abort.o`, `libc-test-file.o`
+and `libc-test-signal.o` in both libc-test builds, `tests/slopsh/fd-faults.o`), and none
+only in GCC's; GCC's build has 53 more UBSan objects, the toolchain's own, which the
+slopcc build does not make (choice 14). The comparison's check covers the 196: every
+object GCC instruments. The independent review's "224 instrumented by GCC" is slopcc's
+count (196 + 28); its 8 match. In the 28, GCC's object has no trap because it never
+needs the check, slopcc (no optimiser, no inlining before 14l) keeps it:
+  - 19 objects (`at.o`, `fcntl.o`, `fs.o`, `identity.o`, `ioctl.o`, `klog.o`, `memfd.o`,
+    `mman.o`, `module.o`, `namespace.o`, `prctl.o`, `process.o`, `random.o`,
+    `resource.o`, `stat.o`, `statfs.o`, `sync.o`, `sysinfo.o`, `unistd.o`): their only
+    check is the overflow of `-ret` after `slop_syscall_failed(ret)`, which holds only
+    for `-4095 <= ret < 0`; GCC inlines that test and its range analysis removes the
+    check (read in `at.o`: `at_result`'s `negq` and `jo` in slopcc's assembly, nothing
+    in GCC's object);
+  - `netif.o` and `slopsh/terminal.o`: checks only in static inline functions of a
+    header the file does not call (`slop_cmsg_firsthdr`, `slop_cmsg_nxthdr`,
+    `sh_unwinding`), which slopcc emits and GCC does not; `socket.o` has those and the
+    `-ret` check;
+  - `ctype.o`: `c - 'A' + 'a'` in `tolower`/`toupper`, behind `isupper(c)`;
+  - `math-consts.o`, `math-pow.o`, `math-root.o`: checks in static helpers (`xp_split`,
+    `ld_pow2`, `ld_exponent`, ...) that GCC inlines and folds, and on exponents GCC
+    bounds;
+  - `libc-test-sandbox.o` (both builds): bounds and overflow checks in `prctl_child`,
+    which GCC inlines with constant indices.
 
 **The suites.** One target per suite, `*-ubsan-slopcc`, each running the GCC build's
 suite unchanged on the slopcc build's UBSan programs in `build/slop-run/` and told
 the programs as its GCC target tells it the GCC build's (14j's variables;
-`MALLOC_DEBUG_BUILDS` is the one 14k adds); `make slopcc-components-ubsan-test` runs
-them, outside `make check` (choice 16). 14j's `slopnet-*-slopcc` and `resolv-*-slopcc`
+`MALLOC_DEBUG_BUILDS`, `USERDB_FUZZ_BINS` and `CONFIG_FUZZ_BINS` are the ones 14k adds);
+`make slopcc-components-ubsan-test` runs them, outside `make check` (choice 16).
+`userdb-fuzz-ubsan-slopcc` and `config-fuzz-ubsan-slopcc` run only the UBSan libc-test
+(choice 20). 14j's `slopnet-*-slopcc` and `resolv-*-slopcc`
 targets run the UBSan parser and resolver tests since choice 15. The slopinit UBSan run
 of the GCC build is a QEMU suite only.
 
@@ -4274,9 +4408,23 @@ everything; `slopcc-build.py verify build/slop` passed after the last suite.
 | `resolv-test` unit | 115 checks | 115 checks | 1.6 s | 2.1 s |
 | `resolv-test` fuzz | PASS, 12,000 checks (4,367 malformed) | PASS, 12,000 checks (4,398 malformed) | 1.7 s | 3.8 s |
 | `resolv-host-test` | PASS, 72 checks | PASS, 72 checks | 12.7 s | 13.7 s |
+| `slopsh-fuzz` (`slopsh-ubsan`, 12,288 inputs, 90 s budget; added in the review round) | FAIL: budget exceeded at input 4,612 | FAIL: budget exceeded at input 2,619 | 93.2 s | 95.0 s |
+| `userdb-fuzz` (`libc-test-ubsan` only, 10,000 files; added) | PASS | PASS | 5.3 s | 8.7 s |
+| `config-fuzz` (`libc-test-ubsan` only, 10,000 files; added) | PASS | PASS | 4.9 s | 5.6 s |
 
-All together: GCC 223 s, slopcc 1,189 s; `slopcc-components-ubsan-test` (without the six
-slopnet and resolver rows, which are 14j's targets) 1,151 s, about 19 minutes.
+All together (the first seventeen rows, before the review round): GCC 223 s, slopcc
+1,189 s; `slopcc-components-ubsan-test` (without the six slopnet and resolver rows,
+which are 14j's targets) 1,151 s, about 19 minutes, now about 21 minutes with the three
+rows added in the review round. Those three ran later, with a load average of 13 to 15
+on the host from other containers, which matters for `slopsh-fuzz`'s fixed budget: the
+independent reviewer, on an idle container, saw the same suite fail on both builds too
+(GCC at input 9,015, slopcc at 6,040), and pass on both with the budget raised (GCC
+123 to 135 s, slopcc 181 to 205 s, contended), so slopcc's `slopsh-ubsan` is about 1.5
+times slower per input. The GCC targets with all three builds took 32.0 s (`userdb-fuzz`)
+and 4.9 s (`config-fuzz`); run on the slopcc build with all three builds,
+`config-fuzz` passes (6.5 s) and `userdb-fuzz` fails: the plain debug-allocator
+`libc-test-debug` exceeds its 90 s (GCC's: 17 s by the reviewer's measurement), which is
+the plain build's matter (14j) and is open (D-150's second open question).
 
 - **No trap of a slopcc-built UBSan program where GCC's has none.** No suite output of
   either build shows a `SIGILL` (or status 132 or -4) outside `ubsan-trap`'s probes,
@@ -4291,11 +4439,16 @@ slopnet and resolver rows, which are 14j's targets) 1,151 s, about 19 minutes.
   "libc-test's UBSan build"). Only CI's x86-64 runner can show PASS.
 - **The two differences are 14j's.** slopsh's three tests with a 1 MiB stack overflow
   it (`SIGSEGV`, not a trap) before the documented nesting limits, as the plain slopcc
-  build does (D-147 open question A; the checks make the frames larger still).
+  build does (D-149 open question A; the checks make the frames larger still).
   slopcrypto's branch audit gives exactly the plain slopcc build's 32 problems, counts
   included: the instrumentation adds no branch to any audited function (their
-  arithmetic is unsigned and their shifts are by constants; D-147 choice 4). The fuzz
+  arithmetic is unsigned and their shifts are by constants; D-149 choice 4). The fuzz
   counts differ as in 14j (the tests' unspecified evaluation order, §17).
+- **`slopsh-fuzz` is a time budget, not a difference of results:** no input failed on
+  either build before the budget ran out, and the reviewer's runs with the budget
+  raised pass on both. Whether slopcc's build meets the 90 s on CI's x86-64 runner is
+  unknown; if it does not, the budget is the owners' question (D-150's second open
+  question), not changed here.
 - **The container's failures** (slopsh's 2, passwd's 2) are the GCC build's too.
 
 **The QEMU suites.** `run-test-libc-ubsan-slopcc`, `run-test-slopinit-ubsan-slopcc`,
@@ -4303,12 +4456,17 @@ slopnet and resolver rows, which are 14j's targets) 1,151 s, about 19 minutes.
 `run-test-stage6-system-ubsan-slopcc` boot images the GCC build's image scripts make
 from the slopcc build's UBSan programs (`build/slop-bin-ubsan/` names them as
 `build/bin-ubsan/` names the GCC build's), with the GCC UBSan suites' deadlines
-(choice 17). They are the last four of `make run-tests`, after 14j's seven
-(`run-tests-order-test`: 42 suites, the 11 of the slopcc build last;
+(choice 17). They are the last four of `make run-tests`, after the slopcc build's seven
+before them (14i's two and 14j's five; `run-tests-order-test`: 42 suites, the 11 of the slopcc build last;
 `run-test-images-test`: 50 images, each made by a prerequisite). `make -n` of each from
 an empty `BUILD` lists the slopcc build, the image and the boot, in that order; the
 three initramfs images were built here (the stage 6 image needs `fakeroot`, which the
-container lacks). No boot ran locally: CI runs them.
+container lacks). No boot ran locally: CI runs them. **Unverified risk:** the deadlines
+rest on indirect evidence only (14j's plain slopcc suites passed CI with the same
+deadlines; the instrumentation added about 10% on the host). None of the four boots has
+run anywhere, and the host suite's slopcc `libc-test-ubsan-debug` run takes 56.6 to 57 s
+of `libc-test.sh`'s 60 s per run under `qemu-x86_64`. Only CI can settle both; no
+budget was changed.
 
 ### What is open
 
@@ -4318,16 +4476,21 @@ container lacks). No boot ran locally: CI runs them.
    value-returning function is undefined only if the caller uses the value (6.9.1p12),
    which the callee cannot know, and GCC checks `-fsanitize=return` in C++ only. A trap
    at the `}` would fire on defined programs. The options and their consequences are in
-   D-146's open question; until the owners choose, this part of the row is not met.
+   D-150's open question; until the owners choose, this part of the row is not met.
 2. **The suites with slopcc-built components** (the rest of the row; "The UBSan builds
    and suites of the slopcc build"). Done: the UBSan builds of sloplibc and of every
    C component built by slopcc's tools alone and compared with GCC's; `ubsan-trap` and
-   the UBSan host suites run on them. Not met: `slopsh-test` (three small-stack tests,
-   D-147 open question A) and `slopcrypto-test` (the branch audit, D-147 choice 4) fail
-   on the slopcc build as they do on its plain build; libc-test's UBSan modes, the
-   suites the container fails for both builds, and the four UBSan QEMU suites have
-   passed nowhere yet and need CI; `slopcc-components-ubsan-test` is in no CI job
-   (D-147 choice 1 is with the owners, with 14k's numbers).
+   every UBSan host suite of `make check` run on them (`ubsan-trap`, libc-test's two
+   UBSan modes, `malloc-debug`, `sloplog-test`, `slopbox-test`, `slopsh-test`,
+   `slopsh-fuzz`, `slopuser-test`, `passwd-test`, `slopuser-auth-test`,
+   `slopcrypto-test`, `journal-fuzz`, `userdb-fuzz` and `config-fuzz` with the UBSan
+   libc-test, `slopgfx-test-ubsan`, and 14j's slopnet, parser and resolver targets).
+   Not met: `slopsh-test` (three small-stack tests, D-149 open question A) and
+   `slopcrypto-test` (the branch audit, D-149 choice 4) fail on the slopcc build as they
+   do on its plain build; `slopsh-fuzz` exceeds its 90 s budget on both builds here;
+   libc-test's UBSan modes, `slopsh-fuzz`, the suites the container fails for both
+   builds, and the four UBSan QEMU suites have passed nowhere yet and need CI; `slopcc-components-ubsan-test` is in no CI job
+   (D-149 choice 1 is with the owners, with 14k's numbers).
 
 ### Bugs found in earlier sub-items
 
@@ -4349,7 +4512,7 @@ every other C component and C test program with `slopcc`, `slopas`, `sloparc` an
 (`scripts/slopcc-build.py` running `scripts/slopcc-libc.mk`): every recorded command is
 one of §15's six fixed forms and the driver's replay reproduces every file. The GCC
 build, every existing target and every image are unchanged and stay the default.
-Design decision: D-147 (docs/slopcc/DECISIONS.md), which lists the agent's choices
+Design decision: D-149 (docs/slopcc/DECISIONS.md), which lists the agent's choices
 awaiting the owners and one open question (a second, the `--wrap` link of
 `slopsh-fault-test`, was resolved by 14i's `slopld` form). **State: implemented, not accepted** (§7
 lists what is missing).
@@ -4366,7 +4529,7 @@ lists what is missing).
 | sloplog | `bin/sloplogd`, `sloplog`, `journal-test`, `ratelimit-test`, `journal-fuzz`, `journal-fuzz-debug` (the debug allocator) |
 | slopbox | `bin/slopbox`, `slopbox-guard-test`, `slopbox-ps-race-test` |
 | slopgfx | `bin/slopgfx`, `slopgfx-test` |
-| slopnet | `bin/slopnet`, `slopnet-parser-test`, `resolv-test` (normal builds of the GCC build's UBSan-only tests, linked with the plain `libsloplibc.a`, D-147 choice 3; since 14k the GCC build's UBSan programs, D-146 choice 15) |
+| slopnet | `bin/slopnet`, `slopnet-parser-test`, `resolv-test` (normal builds of the GCC build's UBSan-only tests, linked with the plain `libsloplibc.a`, D-149 choice 3; since 14k the GCC build's UBSan programs, D-150 choice 15) |
 | slopsh | `bin/slopsh`, `slopsh-fault-test` (linked with `--wrap=close --wrap=sh_dup --wrap=setsid --wrap=fork`, as GCC's) |
 
 34 component programs and 1 archive; with §15's, 36 programs and 3 archives. Each C
@@ -4377,29 +4540,39 @@ Makefile as `SLOPB_LINK_<name>`, and the GCC link's wrapped symbols as
 `SLOPB_WRAP_<name>` (`slopsh-fault-test` only; 14i's `slopld` form takes `--wrap=NAME`
 between `-Map=` and `-o` since D-145 choice 4 was widened); the ELF audit with the map and, for `slopuser`, `login` and
 `passwd`, the test-hook check run afterwards outside the restricted build, on the
-verified files (D-147 choice 7). Every real source compiled and linked as it is: no
-component source was changed, no slopcc, slopas or slopld refusal was reached, and
-neither of D-145's open questions A and B was met.
+verified files (D-149 choice 7). Every real source compiled and linked as it is: no
+component source was changed, no slopcc, slopas or slopld refusal was reached, and no
+source reaches the constructs of D-145's questions A and B (decided 2026-12-13: long
+assembly lines, a 32-bit address register in `__asm__`).
 
 On 2026-12-13 in the dev container, from an empty `build/slop/` (after the merge of 14i
 at `a31fba92`): 849 recorded commands (296 `mkdir`, 255 `slopcc -S`, 2 `slopcc -E -P`,
 257 `slopas`, 3 `sloparc`, 36 `slopld`), the replay reproduced all 589 files byte for
 byte, 43 forbidden names were probed and none was on the build's `PATH` (`mkdir` and
-the four tools); 1 min 34 s with the 36 audits and the 3 test-hook checks.
+the four tools); 1 min 34 s with the 36 audits and the 3 test-hook checks. After the
+merge of 14i at `c71a9d34` (D-145's questions A and B decided and implemented), from an
+empty `build/slop/` again: the same 849 commands and 589 files (3 min 8 s), and
+`slopcc-libc-compare` gives the same counts: the merge changed no component source and
+no rule of the build, and no source reaches the two decided constructs. The same day,
+one at a time with `build/test` on a tmpfs: `decisions-check`, `slopas-diff` (626
+inputs, 626 objects the same), `slopld-diff` (76 links, 25 runs identical; it builds
+every audit stamp, the slopcc build's included), `slopcc-build-check-test` (52),
+`slopcc-libc-compare-test` (19), `run-tests-order-test` and `run-test-images-test` (45)
+PASS.
 
 ### Tests
 
 | Target | What | In |
 |---|---|---|
 | `slopcc-libc` | §15's build and check, now of every component | `make check` |
-| `slopcc-libc-compare` | §15's comparison, now of all 257 objects, 3 archives and 34 programs (32 of them components'; the parser and resolver tests: objects only, against GCC's UBSan objects); GCC `-O2` effects allowed only by name, object by object (D-147 choice 8) | `make check` |
+| `slopcc-libc-compare` | §15's comparison, now of all 257 objects, 3 archives and 34 programs (32 of them components'; the parser and resolver tests: objects only, against GCC's UBSan objects); GCC `-O2` effects allowed only by name, object by object (D-149 choice 8) | `make check` |
 | `slopcc-build-check-test` | §15's builds, 52 now (14i's 48, 12 of them its `--wrap` cases, and 4 for 14j's paths: (a GCC object linked into a program; a link naming a GCC-made archive; a GCC archive copied over `lib/libbc.a`; a GCC-linked program copied into `bin/`, each failing with its message) | `make check` |
 | `slopcc-libc-compare-test` | §15's comparison negatives, 19 now: a test program copied into `bin/` ("no GCC-built link map"), and one per named GCC `-O2` list (`o2-call`, `o2-dropped`, `o2-folded`, `o2-moved`, `o2-removed`, from `tests/slopcc/libccompare/o2.c.in`): the same effect outside its list must fail | `make check` |
-| `slopcc-components-test` | every host suite below, in `build/slop-run/` | separate (D-147 choice 1) |
-| `run-test-slopcc`, `run-test-slopinit-slopcc`, `run-test-login-slopcc`, `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc` | the GCC suites' QEMU boots of images made by the same image scripts from `build/slop/bin` (`build/slopcc-initramfs.cpio`, `slopcc-slopinit-`, `slopcc-login-`, `slopcc-slopnet-initramfs.cpio`, `slopcc-stage6-root.img`), with the same deadlines (D-147 choice 5), after every default-build suite (choice 11) | `make run-tests` |
+| `slopcc-components-test` | every host suite below, in `build/slop-run/` | separate (D-149 choice 1) |
+| `run-test-slopcc`, `run-test-slopinit-slopcc`, `run-test-login-slopcc`, `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc` | the GCC suites' QEMU boots of images made by the same image scripts from `build/slop/bin` (`build/slopcc-initramfs.cpio`, `slopcc-slopinit-`, `slopcc-login-`, `slopcc-slopnet-initramfs.cpio`, `slopcc-stage6-root.img`), with the same deadlines (D-149 choice 5), after every default-build suite (choice 11) | `make run-tests` |
 | `run-login-slopcc` | interactive boot of the login image (choice 14) | by hand |
 | `slopcc-libc-repro` | 14i's two clean builds of the slopcc build compared byte for byte (`scripts/tests/slopcc-repro-test.sh`), now also `libslopcrypto.a`, every program of `slop/bin` (at least 34 besides libc-test) and the five images above; needs `fakeroot` for the stage 6 image; `repro-check` is the default build's only (choice 13) | `make check`, last |
-| `run-test-images-test` | every `run-*` rule's `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` is non-empty and made by one of its prerequisites (from make's database, `make -pq`; boots nothing) | `make check` |
+| `run-test-images-test` | every `run-*` rule's `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` is non-empty and made by one of its prerequisites (from make's database, `make -pq`; boots nothing); also no make warning while reading the makefiles and no `.audit-*` stamp with `%` | `make check` |
 | `run-tests-order-test` | no slopcc QEMU suite runs before the last default-build suite of `run-tests` (all seven, 14i's two libc-test boots included) | `make check` |
 
 The host suites, one target each (`make slopcc-components-test` runs them all):
@@ -4411,10 +4584,10 @@ The host suites, one target each (`make slopcc-components-test` runs them all):
 `resolv-fuzz-slopcc`, `resolv-host-test-slopcc`, `slopgfx-test-slopcc`. Each runs
 `slopcc-build.py verify`, then the suite unchanged with `BUILD=build/slop-run`, whose
 `bin/`, `lib/` and `obj/` are links into `build/slop/`, so the suites' reports and
-scratch files stay out of the verified tree (D-147 choice 12). Four suites take an
+scratch files stay out of the verified tree (D-149 choice 12). Four suites take an
 environment variable whose default is the old behaviour (`SLOPSH_SPAM`,
 `JOURNAL_FUZZ_BINS`, `SLOPCRYPTO_TEST_BINS` and `SLOPCRYPTO_TEST_ARCHIVES`,
-`SLOPUSER_AUTH_TEST_BUILDS`; D-147 choice 2).
+`SLOPUSER_AUTH_TEST_BUILDS`; D-149 choice 2).
 
 ### Results (2026-12-13)
 
@@ -4473,7 +4646,7 @@ All together: GCC about 141 s, slopcc about 969 s (16 min).
   a frame slot of its own (`sh_p_compound` 1,200 bytes against GCC `-O2`'s 104 and
   `-O0`'s 64). GCC `-O0` passes all three at 1 MiB (it needs 68 to 944 KiB per case);
   the slopcc build's failing cases need 1,440 to 6,656 KiB, linear in the depth, and the
-  `eval` case 6,656 KiB (6.5 MiB), 81% of Linux's 8 MiB default (D-147 open question
+  `eval` case 6,656 KiB (6.5 MiB), 81% of Linux's 8 MiB default (D-149 open question
   A). Not a miscompilation.
 - **The parser and resolver fuzz tests run different inputs in the two builds.** Their
   generators call `next_random()` twice in one expression
@@ -4485,7 +4658,7 @@ All together: GCC about 141 s, slopcc about 969 s (16 min).
   with each tool chain, and they agree at 12,000, 400,000 and 1,000,000 inputs per
   parser and DNS replies.
 - **slopcrypto's constant-time branch audit** checks branch and call counts against a
-  table of GCC `-O2` counts (D-147 choice 4). Where slopcc's extra jumps come from,
+  table of GCC `-O2` counts (D-149 choice 4). Where slopcc's extra jumps come from,
   checked against the sources by the reviewer of PR #217:
 
   | Functions | slopcc's jumps (GCC table) | What they test |
@@ -4508,7 +4681,7 @@ All together: GCC about 141 s, slopcc about 969 s (16 min).
   code has no optimisation yet (14l).
 - **Cost.** The host suites on the slopcc build take about 969 s here, beyond the
   limit of about 10 minutes for `make check`: they are the separate target
-  `slopcc-components-test` (D-147 choice 1, with the alternatives).
+  `slopcc-components-test` (D-149 choice 1, with the alternatives).
 - **Comparison** (`slopcc-libc-compare` PASS): 257 objects, every one equal to GNU
   `as`'s from the same assembly; against GCC's objects the same 1,105 global symbols
   defined, 4,393 undefined, 44 global objects of the same sizes, 208 named objects with
@@ -4517,7 +4690,7 @@ All together: GCC about 141 s, slopcc about 969 s (16 min).
   and defining the same 6,272 global symbols (`slopsh-fault-test`'s `__wrap_` and
   `__real_` symbols included). Explained differences: 6 constant statics
   GCC folded away, 9 GCC switch tables, 114 GCC clones, 1,498 local functions GCC
-  inlined away, 317 unused static functions, and the named GCC `-O2` effects of D-147
+  inlined away, 317 unused static functions, and the named GCC `-O2` effects of D-149
   choice 8 (`memset` calls 5, file-scope statics 9, moved 1, removed 1, references
   only from removed functions 25; the 2 UBSan-only objects). Relocations:
   `R_X86_64_64` 53,584, `R_X86_64_PC32` 18,492, `R_X86_64_PLT32` 16,088.
@@ -4527,8 +4700,9 @@ All together: GCC about 141 s, slopcc about 969 s (16 min).
   (13 s of 120 s), `run-test-login-slopcc` PASS (47 checks), `run-test-slopnet-slopcc`
   PASS, `run-test-stage6-system-slopcc` its checks passing; 36 slopcc programs audited;
   14i's slopcc debug libc-test booted in 28 s of 60 s. The same run's `make check
-  (root)` failed only on `slopas-diff` (D-145 A and B); `run-test-images-test` passed
-  before it (45 rules) and nothing after `slopas-diff` ran. `make -n` of each of the
+  (root)` failed only on `slopas-diff` (D-145 A and B, decided since; `slopas-diff`
+  passes after the merge of 14i at `c71a9d34`); `run-test-images-test` passed before it
+  (45 rules) and nothing after `slopas-diff` ran. `make -n` of each of the
   five suites from an empty build directory (2026-12-13, after the move) shows
   `slopcc-build.py build`, the `verify` steps, the three test-hook checks, the audits,
   then the image recipe (`make-initramfs.sh`, or `make-stage6-root-image.sh`) and the
@@ -4538,7 +4712,7 @@ All together: GCC about 141 s, slopcc about 969 s (16 min).
   the `run-*` rules that list them as prerequisites, and make expands prerequisites
   when it reads a rule. Fixed (`fb3f2a25`); `run-test-images-test` catches it. The same
   run showed that the slopcc suites, placed early in `run-tests`, stopped every later
-  GCC suite; they now run last (D-147 choice 11, `run-tests-order-test`). Since the
+  GCC suite; they now run last (D-149 choice 11, `run-tests-order-test`). Since the
   merge of 14i at `a31fba92` all seven slopcc QEMU suites run after the default build's
   last (`run-test-stage6-system-ubsan`): `run-test-libc-slopcc`, `-debug`, then the
   five of 14j; `make -n run-tests` from an empty build directory shows the boots in
@@ -4554,15 +4728,17 @@ scripts, 1,808 slopcrypto API iterations) found no output difference.
 
 ### Not done in 14j
 
-- D-147's open question A (slopsh with a small stack) and choice 4:
+- D-149's open question A (slopsh with a small stack) and choice 4:
   `slopsh-test-slopcc` and `slopcrypto-test-slopcc` fail on the slopcc build until they
   are decided, so `slopcc-components-test` fails as a whole.
 - `slopcc-libc-repro` with the components has not run (two clean builds and the stage
   6 image, which needs `fakeroot`, absent from the dev container); CI's `make check`
   runs it last.
 - The QEMU suites have not been booted on the current version (driver build) by the
-  agent or by CI; CI's `make check` has not passed on the branch (`slopas-diff`, D-145
-  A and B); `slopcc-components-test` is in no CI job.
+  agent or by CI; no CI run has yet passed `make check` on the branch (the first that
+  can is the run on the head with D-145 A and B merged, `c71a9d34` and later);
+  `slopcc-components-test` is in no CI job, so the slopcc build's host suites run only
+  locally (D-149 choice 1).
 - The UBSan builds (since 14k in the same build, §16) and the Rust programs (SPAM, out of 14's scope).
 
 ## 18. Basic optimisation and the measured gain (14l)

@@ -382,7 +382,7 @@ evil: $(WRAP_OBJS)
 	-@slopld -static -Map=$(WRAPPED).map --wrap=bc_get bc_sys1 -o $(WRAPPED) $(WRAP_OBJS)
 endif
 
-# The "ubsan" cases (14k, D-146): the instrumented builds compile with the project's
+# The "ubsan" cases (14k, D-150): the instrumented builds compile with the project's
 # UBSAN_FLAGS. slopcc's -S form takes exactly those two words, in that order, directly
 # after -S, and nothing else of the kind; the -E -P form takes neither. "ubsan" must pass;
 # in the others the command is recorded but not in the form (each with `-` so that make
@@ -450,6 +450,19 @@ ifeq ($(CASE),ubsan-preprocess)
 evil:
 	@mkdir -p $(D)/obj/ubsan
 	-@slopcc -E -P $(UBSAN) $(BC_CPPFLAGS) -o $(D)/obj/ubsan/s.s $(BC)/s.S
+endif
+# The -S form with UBSAN_FLAGS writes below obj/ubsan/ only, and the -S form without them
+# never writes there (the review of 14k's part 2): a UBSan object compiled without the
+# checks, or a plain one with them, is refused although slopcc takes both commands.
+ifeq ($(CASE),ubsan-plain-path)
+evil:
+	@mkdir -p $(D)/obj/plain
+	@slopcc -S $(UBSAN) $(BC_CPPFLAGS) -o $(D)/obj/plain/a.s $(UB_SRC)
+endif
+ifeq ($(CASE),ubsan-path-plain)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	@slopcc -S $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
 endif
 # 14l: the optimisation option after the sanitizer options, not before them, and not
 # in the -E -P form.

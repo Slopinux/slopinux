@@ -127,7 +127,7 @@ CASES = [
      "slopcc -DX=$(/usr/bin/gcc${IFS}...)"),
     ("input-not-made", "fail", ["is not the output of an earlier slopcc"], None, False,
      "slopas on assembly no recorded slopcc wrote"),
-    # 14j (D-147): the paths the components' build adds, each with its record entry
+    # 14j (D-149): the paths the components' build adds, each with its record entry
     # deleted where the attempt is a command of its own.
     ("gcc-object-linked", "fail", ["is not the output of an earlier slopas"],
      ("obj/gcc/c.o", "c.o"), False, "a GCC-built object copied in and linked"),
@@ -155,7 +155,7 @@ CASES = [
      "slopld --wrap=bc_get followed by -static"),
     ("wrap-then-word", "fail", [FORMS], None, False,
      "slopld --wrap=bc_get followed by a bare word"),
-    # 14k (D-146): the -S form's sanitizer options, exactly UBSAN_FLAGS directly after -S.
+    # 14k (D-150): the -S form's sanitizer options, exactly UBSAN_FLAGS directly after -S.
     # "obj/ubsan/a.s" where slopcc itself takes the spelling and compiles a.c.
     ("ubsan", "pass", [], "obj/ubsan/a.o", False,
      "slopcc -S -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all"),
@@ -173,6 +173,10 @@ CASES = [
      "the two options and -fno-sanitize-recover=all"),
     ("ubsan-preprocess", "fail", [OPTION], "obj/ubsan/s.s", False,
      "slopcc -E -P with the two options"),
+    ("ubsan-plain-path", "fail", ["with UBSAN_FLAGS writes"], "obj/plain/a.s", False,
+     "slopcc -S with the two options writing outside obj/ubsan/"),
+    ("ubsan-path-plain", "fail", ["without UBSAN_FLAGS writes"], UB, False,
+     "slopcc -S without the two options writing below obj/ubsan/"),
     ("ubsan-opt", "pass", [], "obj/ubsan/a.o", False,
      "slopcc -S with the two options, then -O1"),
     ("opt-before-ubsan", "fail", [OPTION], UB, False, "slopcc -S -O1 before the two options"),
