@@ -58,6 +58,14 @@ CASES = [
     # 14j: every program of the slopcc build is compared, so one without a GCC-built
     # twin (a test program copied in) fails.
     ("extra-program", None, "extra-program", ["no GCC-built link map"]),
+    # 14j (D-147 choice 8): each GCC -O2 effect the comparison accepts only from a named
+    # list, in an object (o2.c.in) that no list names, must fail.
+    ("o2-call", None, "o2:O2_CALL", ["undefined symbols differ: only GCC ['memset']"]),
+    ("o2-dropped", None, "o2:O2_DROPPED",
+     ["undefined symbols differ: only GCC [], only slopcc ['o2_ext']"]),
+    ("o2-folded", None, "o2:O2_FOLDED", ["local objects differ", "o2_name"]),
+    ("o2-moved", None, "o2:O2_MOVED", ["block-scope statics", "('rodata', 72)"]),
+    ("o2-removed", None, "o2:O2_REMOVED", ["block-scope statics", "('data', 8)"]),
 ]
 
 
@@ -113,6 +121,16 @@ def make_builds(t, mut, change):
                      "-o", out, main_obj, archive])
     if change == "no-gcc-archive":
         os.remove(os.path.join(t, "lib", LIBS[1]))
+    if change and change.startswith("o2:"):
+        # One more object, from the same source and macro in both builds, in no archive.
+        src = os.path.join(t, "o2.c")
+        shutil.copy2(os.path.join(ROOT, SRC, "o2.c.in"), src)
+        gcc_obj = os.path.join(t, "obj", "sloplibc", "src", "o2.o")
+        slop_obj = os.path.join(t, "slop", "obj", "sloplibc", "src", "o2.o")
+        macro = "-D" + change[3:]
+        run([CC] + CFLAGS + [macro, "-c", "-o", gcc_obj, src])
+        run([os.path.join(BIN, "slopcc"), "-S", macro, "-o", slop_obj[:-2] + ".s", src])
+        run([os.path.join(BIN, "slopas"), "-o", slop_obj, slop_obj[:-2] + ".s"])
     if change == "extra-program":
         for suffix in ("", ".map"):
             shutil.copy2(os.path.join(t, "slop", "bin", PROGS[0][0] + suffix),
