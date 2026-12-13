@@ -677,7 +677,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   the two programs runs outside. Every later use first runs `slopcc-build.py verify`
   against the hashes in `build/slop/.built`. `slopcc-build-check-test`
   (`tests/slopcc/slopcc_build_check_test.py`) runs 36 small builds of
-  `tests/slopcc/buildcheck/` through the same driver: the honest ones must pass, every
+  `tests/slopcc/buildcheck/` through the same driver, each in a source tree of its own
+  below `build/` (the fixtures are `NAME.c.in` and `s.S.in`, copied there as `.c` and
+  `.S`): the honest ones must pass, every
   attempt to beat the check (among them each of PR #212's review) must fail with the
   message meant for it, and each test checks the attempt really ran.
   `slopcc-libc-test` runs `scripts/tests/libc-test.sh` with `LIBC_TEST_SUITES` naming
@@ -690,7 +692,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   local functions each accounted for; the archives' members and per-member indexes;
   the programs' linked members and global symbols (README §15 lists what is not
   compared and why). `slopcc-libc-compare-test` (`tests/slopcc/libc_compare_test.py`)
-  runs it on 13 pairs of small builds of `tests/slopcc/libccompare/` with one
+  runs it on 13 pairs of small builds of `tests/slopcc/libccompare/NAME.c.in` with one
   difference each and requires a FAIL naming it (and no traceback). `repro-check`
   compares the slopcc build's outputs across two directories.
   Since Stage 8 #14j (D-147, docs/slopcc/README.md §17) the same build, check and

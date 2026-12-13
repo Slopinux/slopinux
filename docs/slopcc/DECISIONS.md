@@ -1623,7 +1623,10 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       `tests/slopcc/buildcheck/`, among them every attempt of the review, each
       required to fail with the message of the check meant for it and checked to have
       really run) and `slopcc-libc-compare-test` (13 pairs of small builds of
-      `tests/slopcc/libccompare/`, one difference each). With each check of
+      `tests/slopcc/libccompare/`, one difference each). Their C fixtures are `NAME.c.in`
+      (and `s.S.in`), like the run-test corpus, so the analyzer and the every-source
+      suites (`slopcc-diff`, `slopcc-parse`, `slopcc-sema`, `slopcc-codegen-sources`) do
+      not take them for project sources. With each check of
       `slopcc-build.py` disabled in turn (15 mutants) the first test fails; it did not
       notice two of them until two cases were added (a command substitution inside a
       `-D` option, slopas on assembly no recorded slopcc wrote). Alternatives: (a) as
