@@ -30,7 +30,9 @@ passed the plan row's acceptance (libc-test of both slopcc builds on the host an
 QEMU, the comparison and the reproducibility check; §15), and the maintainer's review
 of that head changed the check and the comparison, which the next CI run must pass.
 14j (§17, D-149) builds every other C component and C test program the same way,
-implemented and not yet accepted. **14k is next (§7).**
+implemented: CI on `96bae894` passed `make check` and `make run-tests` with its QEMU
+suites and the maintainer approved it, but it is not accepted, two component suites
+failing on the slopcc build (§2). **14k is next (§7).**
 
 ## 1. Owner decisions (2026-12-06, D-095)
 
@@ -184,11 +186,17 @@ questions A and B decided and merged, all three jobs passed, `slopcc-libc-test`,
 `slopcc-libc-compare` and `slopcc-libc-repro` among them (§15). 14j is implemented on its branch
 (`stage8-14j-slopcc-components`, §17, D-149), stacked on 14i, and not accepted: every
 other C component and C test program in the same build, its suites and QEMU boots
-(§17). Its acceptance (every component suite and the QEMU suites passing on the slopcc
-build) is not met: `slopsh-test` and `slopcrypto-test` fail on the slopcc build (D-149
-open question A, choice 4), the five QEMU suites have passed in CI once (run 49063165771 on
-`62e4bd6c`, before the move to 14i's driver) but `make check` has not passed there, and `slopcc-components-test` is in no CI
-job. 14k to 14n have not started.
+(§17). CI run 49096622584 on `96bae894` passed all three jobs: `make check` with
+`slopas-diff`, `slopcc-libc`, the slopcc libc-tests, `slopcc-libc-compare` and
+`slopcc-libc-repro` (the components' programs and images included), and `make
+run-tests` with the seven slopcc QEMU suites (14i's two and 14j's five); the
+maintainer approved PR #217 at that head ("merge after its base, #212"). Its
+acceptance (every component suite and the QEMU suites passing on the slopcc build) is
+still not met: `slopsh-test` (its three small-stack tests) and `slopcrypto-test` (the
+constant-time branch audit) fail on the slopcc build (D-149 open question A, choice 4),
+and `slopcc-components-test`, which runs the component suites on the slopcc build, is
+in no CI job (choice 1). The branch has since merged 14i at `8abbcb82` with the review
+fixes of 14g and 14i. 14k to 14n have not started.
 
 ## 3. Design
 
@@ -945,12 +953,19 @@ suites (`run-test-*-slopcc`) are in `make run-tests`, after every default-build 
 **Not met for acceptance:** `slopsh-test` (three small-stack tests, open question A)
 and `slopcrypto-test` (the constant-time branch audit, choice 4) fail on the slopcc
 build (`journal-fuzz` passes since the copy change of D-144 choice 15, choice 6;
-`slopsh-fault-test` is linked with 14i's `--wrap` form and its tests pass); no CI run
-has yet passed `make check` on the branch: until the owners decided D-145's questions A
-and B (2026-12-13) it stopped at `slopas-diff`, which passes since their implementations
-were merged here (14i at `c71a9d34`), so the next CI run is the first that can reach the
-slopcc targets; `slopcc-components-test` is in no CI job, so the slopcc build's host
-suites run only locally (choice 1). **For 14k** (UBSan builds with
+`slopsh-fault-test` is linked with 14i's `--wrap` form and its tests pass);
+`slopcc-components-test` is in no CI job, so the slopcc build's host suites run only
+locally (choice 1). What CI has shown: run 49096622584 on `96bae894` passed `make
+check` (`slopas-diff`, `slopcc-libc`, the slopcc libc-tests, `slopcc-libc-compare`,
+`slopcc-libc-repro` with the components) and `make run-tests` with the seven slopcc QEMU
+suites, and the maintainer approved PR #217 there. Since then 14i is merged at
+`8abbcb82`, and 14j carries the maintainer-review fixes of 14g and 14i: 14g's slopas
+refuses a section's name used as a symbol or label and no longer writes unreferenced
+undefined `.weak` symbols; 14i's comparison compares initial contents over both sides'
+named objects (`b002531d`; on 14j's objects that needed D-149 choice 8's contents rule
+for the 9 `FOLDED_GLOBAL` statics); 14i's driver hashes only the source directories and
+replays from a copy in `build/slop.src` (`bcda9582`), so `SLOPB_SOURCE_DIRS` names every
+directory the components' build reads (choice 10). **For 14k** (UBSan builds with
 slopcc's instrumentation): the slopcc build has no UBSan programs yet; the suites that
 check both builds take the list of builds from an environment variable
 (`JOURNAL_FUZZ_BINS`, `SLOPCRYPTO_TEST_BINS`/`SLOPCRYPTO_TEST_ARCHIVES`,
@@ -4023,14 +4038,28 @@ every audit stamp, the slopcc build's included), `slopcc-build-check-test` (52),
 `slopcc-libc-compare-test` (19), `run-tests-order-test` and `run-test-images-test` (45)
 PASS.
 
+After the merge of 14i at `8abbcb82` (the maintainer's review of `c71a9d34`: the driver
+hashes only `--source-dirs` and replays from a copy of them in `build/slop.src`; the
+comparison checks initial contents over both sides' named objects), `SLOPB_SOURCE_DIRS`
+also names the 16 directories the components' recorded commands read (every compiled
+source's directory and every `-I` directory, by top directory; D-149 choice 10): with
+14i's five alone the replay failed with 135 "No such file or directory". From an empty
+`build/slop/`: the same 849 commands, 486 files hashed and copied for the replay, all
+589 files reproduced, 43 forbidden names probed and none found (1 min 27 s); every one
+of the 596 files of `build/slop/` byte-identical to the build before the merge. One at
+a time with `build/test` on a tmpfs: `slopcc-libc-compare` (380 named objects with the
+same initial contents and the 9 `FOLDED_GLOBAL` statics counted apart, D-149 choice 8),
+`slopcc-libc-compare-test` (30), `slopcc-build-check-test` (56), `slopcc-libc`,
+`decisions-check`, `run-test-images-test` PASS.
+
 ### Tests
 
 | Target | What | In |
 |---|---|---|
 | `slopcc-libc` | §15's build and check, now of every component | `make check` |
-| `slopcc-libc-compare` | §15's comparison, now of all 257 objects, 3 archives and 34 programs (32 of them components'; the parser and resolver tests: objects only, against GCC's UBSan objects); GCC `-O2` effects allowed only by name, object by object (D-149 choice 8) | `make check` |
-| `slopcc-build-check-test` | §15's builds, 52 now (14i's 48, 12 of them its `--wrap` cases, and 4 for 14j's paths: (a GCC object linked into a program; a link naming a GCC-made archive; a GCC archive copied over `lib/libbc.a`; a GCC-linked program copied into `bin/`, each failing with its message) | `make check` |
-| `slopcc-libc-compare-test` | §15's comparison negatives, 19 now: a test program copied into `bin/` ("no GCC-built link map"), and one per named GCC `-O2` list (`o2-call`, `o2-dropped`, `o2-folded`, `o2-moved`, `o2-removed`, from `tests/slopcc/libccompare/o2.c.in`): the same effect outside its list must fail | `make check` |
+| `slopcc-libc-compare` | §15's comparison, now of all 257 objects, 3 archives and 34 programs (32 of them components'; the parser and resolver tests: objects only, against GCC's UBSan objects); GCC `-O2` effects allowed only by name, object by object, and `FOLDED_GLOBAL`'s statics, only in slopcc's object, left out of the initial-contents check and counted apart (D-149 choice 8) | `make check` |
+| `slopcc-build-check-test` | §15's builds, 56 now (14i's, its `--wrap` cases among them, and 4 for 14j's paths: a GCC object linked into a program; a link naming a GCC-made archive; a GCC archive copied over `lib/libbc.a`; a GCC-linked program copied into `bin/`, each failing with its message) | `make check` |
+| `slopcc-libc-compare-test` | §15's comparison negatives, 30 now: a test program copied into `bin/` ("no GCC-built link map"); one per named GCC `-O2` list (`o2-call`, `o2-dropped`, `o2-folded`, `o2-moved`, `o2-removed`, from `tests/slopcc/libccompare/o2.c.in`): the same effect outside its list must fail; and 8 for `FOLDED_GLOBAL` (the fixture compiled as `slopuser/main.o` where needed): a listed static passes and is counted apart (`folded-listed`), while an unlisted one only on GCC's side, a listed name in another object, of another section kind or size, on both sides, on GCC's side only or missing must fail | `make check` |
 | `slopcc-components-test` | every host suite below, in `build/slop-run/` | separate (D-149 choice 1) |
 | `run-test-slopcc`, `run-test-slopinit-slopcc`, `run-test-login-slopcc`, `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc` | the GCC suites' QEMU boots of images made by the same image scripts from `build/slop/bin` (`build/slopcc-initramfs.cpio`, `slopcc-slopinit-`, `slopcc-login-`, `slopcc-slopnet-initramfs.cpio`, `slopcc-stage6-root.img`), with the same deadlines (D-149 choice 5), after every default-build suite (choice 11) | `make run-tests` |
 | `run-login-slopcc` | interactive boot of the login image (choice 14) | by hand |
@@ -4147,8 +4176,11 @@ All together: GCC about 141 s, slopcc about 969 s (16 min).
   `slopcc-components-test` (D-149 choice 1, with the alternatives).
 - **Comparison** (`slopcc-libc-compare` PASS): 257 objects, every one equal to GNU
   `as`'s from the same assembly; against GCC's objects the same 1,105 global symbols
-  defined, 4,393 undefined, 44 global objects of the same sizes, 208 named objects with
-  the same contents, 282 block-scope statics of the same sizes; 3 archives with GCC's
+  defined, 4,393 undefined, 44 global objects of the same sizes, 380 named objects with
+  the same initial contents over both sides' names (since the merge of 14i at
+  `8abbcb82`; 208 before, when only slopcc's names with GCC's counterparts were
+  compared) and the 9 `FOLDED_GLOBAL` statics only in slopcc's object counted apart,
+  282 block-scope statics of the same sizes; 3 archives with GCC's
   142 members and 901 index entries; 34 programs linking the same 762 archive members
   and defining the same 6,272 global symbols (`slopsh-fault-test`'s `__wrap_` and
   `__real_` symbols included). Explained differences: 6 constant statics
@@ -4157,6 +4189,14 @@ All together: GCC about 141 s, slopcc about 969 s (16 min).
   choice 8 (`memset` calls 5, file-scope statics 9, moved 1, removed 1, references
   only from removed functions 25; the 2 UBSan-only objects). Relocations:
   `R_X86_64_64` 53,584, `R_X86_64_PC32` 18,492, `R_X86_64_PLT32` 16,088.
+- **CI on `96bae894`** (run 49096622584, before the merge of 14i at `8abbcb82`): all
+  three jobs passed. `make check` printed `slopas-diff: PASS`, `libc-test: PASS (slopcc,
+  slopcc-debug)`, `slopcc-libc-compare: PASS`, `slopcc-libc-repro: PASS` (the
+  components' programs and images included) and `run-test-images-test: PASS (45 run-*
+  images, each made by a prerequisite; no make warning, no audit stamp with %)`; `make
+  run-tests` passed with the seven slopcc QEMU suites (`run-test-libc-slopcc`, `-debug`
+  and the five of 14j, the login suite in 129 s of its 360). The maintainer approved PR
+  #217 at that head ("merge after its base, #212").
 - **The QEMU suites** were not booted locally. CI run 49063165771 on `62e4bd6c` (the
   first version, before the move to 14i's driver) ran them for the first time in `make
   run-tests`, which passed: `run-test-slopcc` PASS, `run-test-slopinit-slopcc` PASS
@@ -4194,12 +4234,9 @@ scripts, 1,808 slopcrypto API iterations) found no output difference.
 - D-149's open question A (slopsh with a small stack) and choice 4:
   `slopsh-test-slopcc` and `slopcrypto-test-slopcc` fail on the slopcc build until they
   are decided, so `slopcc-components-test` fails as a whole.
-- `slopcc-libc-repro` with the components has not run (two clean builds and the stage
-  6 image, which needs `fakeroot`, absent from the dev container); CI's `make check`
-  runs it last.
-- The QEMU suites have not been booted on the current version (driver build) by the
-  agent or by CI; no CI run has yet passed `make check` on the branch (the first that
-  can is the run on the head with D-145 A and B merged, `c71a9d34` and later);
-  `slopcc-components-test` is in no CI job, so the slopcc build's host suites run only
-  locally (D-149 choice 1).
+- `slopcc-libc-repro` with the components and the QEMU suites have not run locally
+  (`fakeroot` for the stage 6 image is absent from the dev container); CI ran and passed
+  both on `96bae894`, before the merge of 14i at `8abbcb82`; the next CI run is the first
+  on the merged head. `slopcc-components-test` is in no CI job, so the slopcc build's
+  host suites run only locally (D-149 choice 1).
 - The UBSan builds (14k) and the Rust programs (SPAM, out of 14's scope).

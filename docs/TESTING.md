@@ -716,11 +716,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   component images, so it needs `fakeroot`; rules in
   `scripts/slopcc-libc.mk`; the ELF audits and, for `slopuser`, `login` and `passwd`,
   `scripts/check-no-test-hooks.sh` run outside the restricted build, D-149 choice 7).
-  14j's negative cases: `slopcc-build-check-test` has 52 with 14i's 48 (a GCC object linked into a
+  14j's negative cases: `slopcc-build-check-test` has 56 with 14i's 52 (a GCC object linked into a
   program, a link naming a GCC-made archive, a GCC archive and a GCC-linked program
-  copied into the tree), `slopcc-libc-compare-test` 19 (a test program copied into
-  `bin/`, and one for each of the comparison's named GCC `-O2` lists, built from
-  `tests/slopcc/libccompare/o2.c.in`: an effect outside its list must fail).
+  copied into the tree), `slopcc-libc-compare-test` 30 with 14i's 16 (a test program
+  copied into `bin/`; one for each of the comparison's named GCC `-O2` lists, built from
+  `tests/slopcc/libccompare/o2.c.in`: an effect outside its list must fail; and 8 for
+  `FOLDED_GLOBAL`, whose statics only in slopcc's object the initial-contents check
+  leaves out and counts apart, D-149 choice 8: a listed static passes, counted apart,
+  and must fail as an unlisted one on GCC's side only, in another object, of another
+  section kind or size, on both sides, on GCC's side only or missing). Since the merge
+  of 14i's source directories, `SLOPB_SOURCE_DIRS` names every directory the components'
+  recorded commands read (D-149 choice 10).
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
   Makefile's `run-tests` recipe and fails if a slopcc QEMU suite runs before the last
   default-build suite (all seven, 14i's `run-test-libc-slopcc` and `-debug` included;

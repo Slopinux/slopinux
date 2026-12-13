@@ -1852,6 +1852,10 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   from `repro-check`): open question B resolved, choices 9, 11 and 13 updated.
   Renumbered from D-147 and merged with 14i at `c71a9d34` (D-145's questions A and B
   decided; `slopas-diff` passes, so CI's `make check` can reach the slopcc targets).
+  Merged with 14i at `8abbcb82`, after the maintainer's review of `c71a9d34` (14i's
+  stricter comparison and its source directories, 14g's review fixes): choice 8
+  rewritten (the reasons of the 9 `FOLDED_GLOBAL` statics, which carry their section
+  kind and size now, and the contents check), choice 10 gains the source directories.
 - **Problem:** sub-item 14j must build slopbox, slopsh, slopinit, sloplog, slopcrypto,
   slopuser, slopnet, slophello and the C test programs with slopcc's tools only, and
   show that each component's suite, and the QEMU suites that boot them, pass with those
@@ -1941,15 +1945,54 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      (`O2_CALLS`, 5 slopsh objects whose sources call no `memset`), symbols only
      slopcc's objects reference from local functions GCC removed (`DROPPED_REFS`:
      `sh_options` from the header's static inline `sh_option` in 23 slopsh objects,
-     `chown` from the dead `undo_home` path in the two slopuser test builds), constant
-     file-scope statics GCC folded (`FOLDED_GLOBAL`, 9 named statics, each `const` in
-     its source), and block-scope statics moved to read-only data or removed
-     (`MOVED_STATICS`, `REMOVED_STATICS`, one each in `tests/slopuser/auth-test.o`). An
-     effect in another object, or with another name, fails; an entry no compared
-     object uses fails too. `tests/slopcc/libc_compare_test.py` has a negative case
-     for each list. Alternatives: (a) as now; (b) general rules (the first version:
-     any `memset` only GCC calls, any extra static); (c) compare only what 14i
-     compared and leave the components to their suites.
+     `chown` from the dead `undo_home` path in the two slopuser test builds), file-scope
+     statics only slopcc's objects keep (`FOLDED_GLOBAL`, 9 named statics in 6 objects,
+     each with its section kind and size in slopcc's object), and block-scope statics
+     moved to read-only data or removed (`MOVED_STATICS`, `REMOVED_STATICS`, one each in
+     `tests/slopuser/auth-test.o`). Why GCC `-O2` keeps none of the 9:
+     `static const char *program` (`slopuser/main.o`, `login.o`, `passwd.o`,
+     `slopuser-test/main.o`, `passwd-test/passwd.o`; data, 8 bytes) is never written, so
+     GCC puts the string's address into each use and drops the pointer;
+     `static int standard_fd_guard[3]` (`slopuser/passwd.o`, `passwd-test/passwd.o`;
+     data, 12 bytes) is written (`passwd.c` line 124) and never read, so GCC removes it
+     and its stores; `static const struct rfc5903_case rfc5903_p256` and `rfc5903_p384`
+     (`tests/slopcrypto/slopcrypto-test-pubkey-ec.o`; read-only data, 56 bytes each,
+     seven string pointers) are read only member by member, so GCC puts each member's
+     string address into its use and drops the structures. (The first version of this
+     choice called all 9 "`const` in its source"; `standard_fd_guard` is not, and
+     `program` is a pointer to `const`, not a constant.) An effect in another object,
+     with another name, or for `FOLDED_GLOBAL` of another section kind or size or on
+     GCC's side, fails; an entry no compared object uses fails too, so a listed static
+     that GCC keeps again, or that slopcc no longer has, fails as an entry that no
+     longer applies. `tests/slopcc/libc_compare_test.py` has a negative case for each
+     list and, for `FOLDED_GLOBAL`, the cases below. Alternatives: (a) as now; (b)
+     general rules (the first version: any `memset` only GCC calls, any extra static);
+     (c) compare only what 14i compared and leave the components to their suites.
+
+     **The initial-contents check skips `FOLDED_GLOBAL`'s statics** (since the merge of
+     14i at `8abbcb82`; the agent's choice, awaiting the owners). 14i's stricter
+     comparison (`b002531d`, from the maintainer's review of `c71a9d34`) compares the
+     initial contents of named objects over the names of both sides, so an object on
+     one side only is a difference. On 14j's objects it failed exactly on the 9 statics
+     above in their 6 objects: each is in slopcc's object only, so there is nothing to
+     compare its contents with. The check now leaves out a static that `FOLDED_GLOBAL`
+     took out of the same object (listed for that object, with that section kind and
+     size, in slopcc's object only) and counts it apart: 380 named objects with the same
+     initial contents and 9 more only in slopcc's object (2026-12-13). This is the same
+     list applied to the new check, no new allowance, as 14i treats its own constant
+     block-scope statics (`FOLDED`): those are not named objects, so the contents check
+     never sees them, and they are matched by section kind, size and count, an unused
+     or changed entry failing. Cases in `libc_compare_test.py` (written and run before
+     the change, which made `folded-listed` pass and kept the others failing):
+     `folded-listed` (passes, the static counted apart), `o2-folded` and
+     `folded-unlisted-gcc` (an unlisted static only in slopcc's object, only in GCC's),
+     `folded-wrong-object` (a listed name in an object the list does not name it for),
+     `folded-kind` and `folded-size` (the listed name as read-only data, as 16 bytes:
+     before the change these failed only through the contents check, so skipping by name
+     alone would have let them through), `folded-both-sides`, `folded-gcc-side` and
+     `folded-missing` (a stale entry). Alternatives: (a) as now; (b) compare slopcc's
+     contents of each listed static with its initialiser in the source (a new
+     mechanism).
   9. **More than the plan's list is built:** slopgfx and its test, the stage 6 test
      programs, `resolv-test` and the slopnet parser test, because they are the
      remaining C programs of the build and the boots of choice 5 need some of them.
@@ -1961,7 +2004,15 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       passed to it as make variables (`SLOPB_PROGRAMS`, `SLOPB_LINK_<name>`), so
       `slopcc-build.py` checks every command against its six forms and replays the
       whole build. The inner make is serial (about 1.5 minutes for all 849 commands on
-      the last run). Alternatives: (a) as now; (b) a second driver run for the
+      the last run). Since 14i hashes only its source directories and replays from a
+      copy of them (D-145 choice 4, `bcda9582`), 14j adds every directory its recorded
+      commands read to `SLOPB_SOURCE_DIRS`: each compiled source's directory and each
+      `-I` directory, by top directory (`slophello slopcrypto slopuser slopbox slopgfx
+      slopnet slopsh` and `tests/slopcrypto tests/slopuser tests/stage6 tests/slopinit
+      tests/sloplog tests/slopbox tests/slopgfx tests/slopnet tests/slopsh`, besides
+      14i's five). With 14i's five alone the replay failed (135 "No such file or
+      directory"); with all of them it reproduced the 589 files from 486 hashed and
+      copied files. Alternatives: (a) as now; (b) a second driver run for the
       components.
   11. **The slopcc QEMU suites run after every default-build suite in `make
       run-tests`.** `run-tests` is serial and stops at the first failure; a slopcc
