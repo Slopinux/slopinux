@@ -963,9 +963,9 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
   generation change (§13 gives the encodings of the x87 register forms, whose AT&T
   operand order is a trap). slopcc's floating compares are `ucomiss`, `ucomisd` and
   `fucomip` only: it emits no SSE compare with a fixed predicate (`cmpltsd`, ...) and no
-  `fnstsw`. The run-test corpus (@PROGS@ programs since 14f, `float`, `floatabi`, `floatinit`
+  `fnstsw`. The run-test corpus (25 programs since 14f, `float`, `floatabi`, `floatinit`
   and `libcfloat` among them), the IR cases, `slopcc-codegen-sources` (every real source
-  compiled since 14f: @RUNS@ runs, @LINES@ lines of assembly), `slopcc-codegen-fuzz` (100
+  compiled since 14f: 320 runs, 2,044,933 lines of assembly), `slopcc-codegen-fuzz` (100
   translation units of 100 programs, with floating code since 14e and structures,
   variadic calls and `__int128` since 14f), `slopcc-abi-matrix` and
   `slopcc-float-consts` (static floating data) are ready-made inputs to compare `slopas`
@@ -2474,7 +2474,7 @@ Every 14f row of §10 "The border" is gone. Still refused, as not supported yet:
 | `slopcc-libc-math` | `tests/slopcc/libc_math.py`: 14e's second acceptance test. sloplibc's maths and number formatting (every `sloplibc/src/math*.c`, `intmath.c`, `printf.c`, `printf-float.c`: 13 sources) compiled by slopcc replace GCC's objects in a copy of `libsloplibc.a`; libc-test is linked against it twice (its own objects by GCC, and with its float, math, mtrans and printf parts compiled by slopcc too) and must pass like `libc-test.sh`'s default run |
 | `slopcc-codegen-test` | gains `ir-abi`; the lifted refusals are replaced by the remaining ones (`struct-aligned-32-by-value`, `overflow-builtin-int128`, `asm-operands`) |
 | `slopcc-codegen-fuzz` | gains an ABI section per program (below) |
-| `slopcc-sema-test` | the `__builtin_memcpy` and ctz cases of the 14c branch |
+| `slopcc-sema-test` | unchanged: the `__builtin_memcpy` and ctz cases are the 14c branch's, which 14f's branch first took over by cherry-pick and now has through the merge of the 14e branch |
 
 **The fuzzer's ABI section** (`tests/slopcc/codegen_fuzz.py`, class `AbiSection`, its
 docstring): after each program, a program text of its own from its own random stream
@@ -2491,14 +2491,18 @@ uses plain reference implementations of these operations (`#ifndef RUNTEST_SLOPC
 
 ### Real sources
 
-`slopcc-codegen-sources` before 14f (at `2130584f`, on the 14e base): 302 runs, 86
-compiled and assembled, 216 refused, 0 failed; the refusals were calls to variadic
-functions (188 runs, 888 items), structures returned by value (24, 228), variadic
-definitions (21, 37), structures passed by value (14, 65), `__asm__` (12, 14),
-`__int128` arithmetic (3, 6) and objects (1, 2), and one run each for `__builtin_bswap16`,
-`bswap32`, `clzl`, `mul_overflow`, `unreachable`, `va_arg` and `va_copy`. After 14f:
-306 runs (slopcc's four new sources added), 306 compiled and assembled (1,984,412 lines
-of assembly), 0 refused, 0 failed.
+`slopcc-codegen-sources` before 14f (on the 14e base at `c3b0099d`, which carries
+`main`'s new allocator): 316 runs, 92 compiled and assembled, 224 refused, 0 failed; the
+refusals were calls to variadic functions (192 runs, 923 items), structures returned by
+value (24, 228), variadic definitions (21, 37), structures passed by value (14, 65),
+`__asm__` (12, 14), `__builtin_clzl` (5, 5), `__builtin_ctzl` (4, 4),
+`__builtin_memcpy` (4, 10), `__int128` arithmetic (3, 6), `__builtin_bswap16` (1, 2),
+`__builtin_bswap32` (1, 2), `__int128` objects (1, 2), and one run with one item each
+for `__builtin_mul_overflow`, `__builtin_unreachable`, `__builtin_va_arg` and
+`__builtin_va_copy`. After 14f: 320 runs (slopcc's four new sources added), 320
+compiled and assembled (2,044,933 lines of assembly), 0 refused, 0 failed. No refusal
+remains in the sources; the remaining refusals of the compiler are listed in "The border
+after 14f".
 
 ### Mutation check
 
