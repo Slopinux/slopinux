@@ -346,6 +346,7 @@ void h6(void) { extern int f6(void); f6(); }
 void asm1(void) { __asm__(""); __asm__("nop\\n\\n\\tpause\\n  mfence\\n"); }
 void cp8(void *d, const void *s) { __builtin_memcpy(d, s, 8); }
 void cp15(void *d, const void *s) { __builtin_memcpy(d, s, 15); }
+void cp14(void *d, const void *s) { __builtin_memcpy(d, s, 14); }
 void cp17(void *d, const void *s) { __builtin_memcpy(d, s, 17); }
 void cpn(void *d, const void *s, unsigned long n) { __builtin_memcpy(d, s, n); }
 struct s16 { char c[16]; }; struct s17 { char c[17]; };
@@ -448,6 +449,10 @@ def choices(binary, d):
           "\tmovzwl\t12(%rcx), %eax\n\tmovw\t%ax, 12(%rdi)\n"
           "\tmovzbl\t14(%rcx), %eax\n\tmovb\t%al, 14(%rdi)\n" in cp15,
           "%s choices: __builtin_memcpy of 15 bytes is 8 + 4 + 2 + 1" % b, cp15)
+    cp14 = asm_body(t, "cp14")
+    check("rep movsb" not in cp14 and "\tmovl\t8(%rcx), %eax\n\tmovl\t%eax, 8(%rdi)\n"
+          "\tmovzwl\t12(%rcx), %eax\n\tmovw\t%ax, 12(%rdi)\n" in cp14 and "movzbl" not in cp14,
+          "%s choices: __builtin_memcpy of 14 bytes is 8 + 4 + 2" % b, cp14)
     check("rep movsb" in cp17 and "rep movsb" in asm_body(t, "cpn"),
           "%s choices: __builtin_memcpy above 16 bytes or of a run-time size is rep movsb" % b,
           cp17)
