@@ -2173,6 +2173,15 @@ run-test program `asm.c.in` on the 14i branch use. `fnstsw` without an operand, 
   labels that go into the
   symbol table only when a relocation needs them (in a mergeable section with a
   non-zero addend, as GNU `as` does).
+- A section's name is not a symbol (D-142 choice 25, the fix the maintainer requested in
+  the review of 2026-12-13): `jmp .text`, `.quad .data`, `leaq .rodata(%rip)`, `.globl
+  .data.a`, `.set x, .bss` and a label `.text:` are refused ("section name .text used as
+  a symbol (not supported)", "… used as a label …"), where GNU `as` would take the
+  section. The check runs after the last line, so a name used before its `.section`
+  line is refused too, at the line of its first use or definition. A name that never
+  names a section of the file (`.quad .foo` with no `.section .foo`) is an ordinary
+  undefined symbol, as in GNU `as`; `.comment` names a section only after `.ident`, and
+  `.note.gnu.property` never does.
 - Expressions (64-bit two's complement, GNU precedence): unary `-` `~` `+`; `*` `/`
   `%` `<<` `>>`; `|` `&` `^`; `+` `-`; numbers in decimal, `0x`, `0b` and octal; `.`;
   parentheses. `>>` is a logical shift and `/` and `%` are signed, as in GNU `as`. A value is `symbol - symbol + constant` with at most one of each; only
@@ -2219,7 +2228,7 @@ operand class or marked `XMM`, whatever the operands (`cvttsd2si (%rax), %eax` s
 |---|---|
 | `.text`, `.data`, `.bss` | no argument (subsections refused) |
 | `.section` | `NAME`, `NAME,"FLAGS"`, `NAME,"FLAGS",@TYPE`, `NAME,"FLAGS",@TYPE,ENTSIZE` with flags `a w x M S` (`S` only with `M`, an entry size only with `M`) and types `@progbits @nobits @note`; a name without flags only for `.text*`, `.data*`, `.rodata*`, `.bss*` and `.note.GNU-stack`, with GNU's default attributes; names GNU treats specially only as "Section names" below says |
-| `.globl`/`.global`, `.weak`, `.local`, `.hidden`, `.protected`, `.internal` | a list of names |
+| `.globl`/`.global`, `.weak`, `.local`, `.hidden`, `.protected`, `.internal` | a list of names; an undefined `.weak` name that nothing refers to is not written (an undefined `.globl` one is), as in GNU `as` |
 | `.type` | `NAME, @function`, `@object`, `@notype` |
 | `.size` | `NAME, EXPRESSION` (once per symbol) |
 | `.comm` | `NAME, SIZE, ALIGNMENT`; after `.local` the symbol is allocated at the end of `.bss` |
@@ -2299,7 +2308,9 @@ more than 2 GiB away is an error. Alignment fill in code is GNU's NOP sequences,
 ### Objects
 
 Section order, symbol order, local commons, `.comment`, `.note.gnu.property` and the
-omitted symbol table follow GNU `as` (D-142, "Objects"). The ELF definitions are
+omitted symbol table follow GNU `as` (D-142, "Objects"); so does leaving out an undefined
+`.weak` symbol that nothing refers to, also with `.type` or a visibility (`obj/weak-unused.s`;
+review of 2026-12-13). The ELF definitions are
 slopld's `slopcc/elf.h` (the same file as on the 14h branch, unchanged), slopas's
 additions are in `slopcc/aself.h` (`R_X86_64_16`, `R_X86_64_8` and the GNU property
 note constants).
@@ -2378,9 +2389,9 @@ diagnostics are cut at 1,024 bytes.
 
 | Target | What |
 |---|---|
-| `slopas-test` | `tests/slopcc/test_slopas.py`, on `slopas` and `slopas-ubsan`: `tests/slopcc/as/encode.txt` (instructions with their exact bytes, written by hand from the manuals: every instruction class, operand size, register class including REX-only and high-byte registers, every addressing form and ModRM/SIB special case, immediate selection, x87, SSE); `as/rows.txt` (2,446 instances of all 423 table rows, in table order, with the bytes and `.note.gnu.property` bits GNU `as` 2.47 gave once: written by `tests/slopcc/slopas_rows_gen.py`, which builds a copy of slopas that reports the row it used, tries operand forms for every row, size and condition spelling and keeps those on which slopas and GNU agree; rerun it after a table change); `as/obj/*.s` (whole objects against dumps checked by hand or written once from GNU `as`: sections and flags, special section names, data and strings, alignment and NOP fill including long padding, symbols, `.set` aliases and visibility, every relocation kind, relaxation, its order and the jump range edges, numeric labels, operators at 64-bit edges, the property note, every instruction form of slopcc's floating-point code); `as/err/*.s` (every diagnostic with its exact text and line); generated limit cases; bounds (time ratios: a 100,000-jump chain against a 21,000-jump one; 20,000 jumps each spanning the next two; 200,000 section switches among 3,990 sections against one); inputs inside the limits that must not reach the memory limit (20,000 strings, 20,000 `.section` lines with flags, 3,990 sections, a 256 MiB section); operands with a 60,000-byte symbol name; lines of any length (`long_line`: the `longnames` shape with names of 65,527, 65,529, 70,000 bytes and 1 MiB, compared with GNU's object; lines at the edges of the old 65,536-byte limit; 1 MiB lines of a string, `.string`, `.byte` and `.quad` lists, a comment, `;`-separated statements and a long sum; one 64 MiB line that is the whole input; an input over 64 MiB still refused); the option parser; the output rules (`-o` naming the input by name, hard and symbolic link; a stale object kept; a FIFO and a directory refused; modes under umask 022, 000 and 077; a write failure through `RLIMIT_FSIZE` with a new and an existing file). With `SLOPAS_TEST_GAS=1` the encodings and objects are also checked against GNU `as` |
+| `slopas-test` | `tests/slopcc/test_slopas.py`, on `slopas` and `slopas-ubsan`: `tests/slopcc/as/encode.txt` (instructions with their exact bytes, written by hand from the manuals: every instruction class, operand size, register class including REX-only and high-byte registers, every addressing form and ModRM/SIB special case, immediate selection, x87, SSE); `as/rows.txt` (2,446 instances of all 423 table rows, in table order, with the bytes and `.note.gnu.property` bits GNU `as` 2.47 gave once: written by `tests/slopcc/slopas_rows_gen.py`, which builds a copy of slopas that reports the row it used, tries operand forms for every row, size and condition spelling and keeps those on which slopas and GNU agree; rerun it after a table change); `as/obj/*.s` (whole objects against dumps checked by hand or written once from GNU `as`: sections and flags, special section names, data and strings, alignment and NOP fill including long padding, symbols, `.set` aliases and visibility, every relocation kind, relaxation, its order and the jump range edges, numeric labels, operators at 64-bit edges, the property note, every instruction form of slopcc's floating-point code, undefined `.weak` symbols with and without references, section-like names that name no section); `as/err/*.s` (every diagnostic with its exact text and line); generated limit cases; bounds (time ratios: a 100,000-jump chain against a 21,000-jump one; 20,000 jumps each spanning the next two; 200,000 section switches among 3,990 sections against one); inputs inside the limits that must not reach the memory limit (20,000 strings, 20,000 `.section` lines with flags, 3,990 sections, a 256 MiB section); operands with a 60,000-byte symbol name; lines of any length (`long_line`: the `longnames` shape with names of 65,527, 65,529, 70,000 bytes and 1 MiB, compared with GNU's object; lines at the edges of the old 65,536-byte limit; 1 MiB lines of a string, `.string`, `.byte` and `.quad` lists, a comment, `;`-separated statements and a long sum; one 64 MiB line that is the whole input; an input over 64 MiB still refused); the option parser; the output rules (`-o` naming the input by name, hard and symbolic link; a stale object kept; a FIFO and a directory refused; modes under umask 022, 000 and 077; a write failure through `RLIMIT_FSIZE` with a new and an existing file). With `SLOPAS_TEST_GAS=1` the encodings and objects are also checked against GNU `as` |
 | `slopas-diff` | `tests/slopcc/slopas_diff.py`: `gcc -S` of every compile command of the build (as `slopcc-diff` finds them) and sloplibc's `.S` files through `slopcc -E -P`, each assembled by GNU `as` and `slopas`, objects compared with `tests/slopcc/as_elf.py`; also the code generator's run-test programs when `tests/slopcc/run/` exists. Reports files, instructions and bytes; exceptions only for deliberately refused constructs (none) |
-| `slopas-fuzz` | `tests/slopcc/slopas_fuzz_gas.py`: 10,000 grammar-directed programs from the instruction table (every row with operands of its classes in every size it allows, every addressing form, immediates at the edges of their classes and symbolic ones, labels, jumps over random distances, calls, alignment with fill and maximum skip, data with symbols and differences, several sections, `.set`, `.comm`, `.local`, `.weak`, visibility) assembled by both and compared; it reports and requires every table row and every addressing form used. Then `build/bin/slopas-fuzz` (`tests/slopcc/as-fuzz.c`, UBSan traps, slopas in-process with a 64 MiB arena): the object cases unchanged without error, then 12,000 generated inputs (near-valid programs, token soup with deep nesting, control bytes, NUL bytes and long lines, mutated cases); checked: success exactly when no error was reported, a well-formed ELF object, every diagnostic located and their number equal to the error count, under 20 s per input, every 97th input the same again, every 40th through the real binary with the same status, diagnostics and object |
+| `slopas-fuzz` | `tests/slopcc/slopas_fuzz_gas.py`: 10,000 grammar-directed programs from the instruction table (every row with operands of its classes in every size it allows, every addressing form, immediates at the edges of their classes and symbolic ones, labels, jumps over random distances, calls, alignment with fill and maximum skip, data with symbols and differences, several sections, `.set`, `.comm`, `.local`, `.weak` (also undefined names nothing refers to, with and without `.type`), visibility) assembled by both and compared; it reports and requires every table row and every addressing form used. Then `build/bin/slopas-fuzz` (`tests/slopcc/as-fuzz.c`, UBSan traps, slopas in-process with a 64 MiB arena): the object cases unchanged without error, then 12,000 generated inputs (near-valid programs, token soup with deep nesting, control bytes, NUL bytes and long lines, mutated cases); checked: success exactly when no error was reported, a well-formed ELF object, every diagnostic located and their number equal to the error count, under 20 s per input, every 97th input the same again, every 40th through the real binary with the same status, diagnostics and object |
 
 Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
 - `slopas-test` PASS: 674 checks, 0 failures (15 s): 273 instruction lines of
@@ -2392,6 +2403,9 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   bound, memory, long-name and output-file cases. After the merge with `main` through
   14c (head `25981d4e`): 6,004 checks, 0 failures. With `fnstsw` (`c3c7f298`): 6,034
   checks, 0 failures. Without the line limit (`2b79f02f`): 6,090 checks, 0 failures (34 s).
+  After the maintainer's review of 2026-12-13 (`3afb2191`, with `err/secname.s`,
+  `err/secname-label.s`, `obj/weak-unused.s` and `obj/secname-never.s`): 6,106 checks, 0
+  failures (36 s).
 - `slopas-diff` PASS (70 s): 513 inputs (511 `gcc -S` runs, the 2 `.S` files), 513
   objects the same, 475,640 instructions, 8,062,922 bytes of section contents (after the
   merge of the final 14c head: 475,806 instructions, 8,063,626 bytes, 73 s). At
@@ -2401,7 +2415,8 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   `malloc.c`); at `25981d4e`, with `rep bsf` accepted: 539 inputs (537 `gcc -S` runs,
   the 2 `.S` files), all the same, 515,547 instructions, 8,263,402 bytes (63 s); at
   `c3c7f298` (with `fnstsw`): 539 inputs, all the same, 515,571 instructions, 8,263,542
-  bytes; at `2b79f02f`: 539 inputs, all the same, 515,639 instructions, 8,263,696 bytes. With the 14i branch's run-test corpus and `slopcc` (`4314bf6b`, scratch copy):
+  bytes; at `2b79f02f`: 539 inputs, all the same, 515,639 instructions, 8,263,696 bytes; at
+  `3afb2191`: 539 inputs, all the same, 515,948 instructions, 8,265,278 bytes (241 s). With the 14i branch's run-test corpus and `slopcc` (`4314bf6b`, scratch copy):
   567 inputs (28 code generator programs), 565 the same, 639,951 instructions, 8,991,017
   bytes; the two others were the questions A and B of the handoff. After the owners'
   decision on A (no line limit, `f5bca6d2`): 567 inputs, 566 the same, 640,844
@@ -2427,7 +2442,11 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   accepted, 11,085 rejected). At `2b79f02f`, with long names and lines in the generator:
   10,000 of 10,000 the same (45,267,828 bytes), 289 programs with a name over 65,535
   bytes and 323 with a longer line; 12,000 inputs (915 accepted, 11,085 rejected; peak
-  arena 64 MiB, so the memory limit is still reached) (235 s).
+  arena 64 MiB, so the memory limit is still reached) (235 s). At `3afb2191`, with
+  unreferenced `.weak` names in the generator: 10,000 of 10,000 the same (37,794,933
+  bytes), 420 of 420 rows, 12 of 12 forms, 311 programs with a long name and 276 with a
+  long line; 28 files and 12,000 inputs (937 accepted, 11,063 rejected; peak arena
+  47,045,056 bytes, so this run did not reach the memory limit) (360 s).
 - 14d's own suites with `AS` set to a wrapper that also assembles every file with
   `slopas` and compares the objects (14d branch at `18b1a2c1`, scratch checkout):
   `slopcc-run-test` (14 assemblies, 58,470 lines) and `slopcc-codegen-sources` (83 real
@@ -2581,8 +2600,10 @@ a hand-written case: with 2,000 programs N19 differed on 44, N20 on 888 and N25 
   `make check` only from then on. The contract of 14d's §10 and its real output agreed
   on 2026-12-12 (every mnemonic, directive and register of the 83 compiled sources is
   in the contract; no index registers). Do not rely on `@PLT`, `.cfi_*`, `.loc`, `.L`
-  symbols that stay undefined, or values that do not fit their field; `.balign` above
-  65,536 is accepted by slopas but not by slopld (D-142 choice 8).
+  symbols that stay undefined, values that do not fit their field, or a section's name
+  as a symbol or label (D-142 choice 25; refer to a place in a section through a label
+  of its own); `.balign` above 65,536 is accepted by slopas but not by slopld (D-142
+  choice 8).
 - **Against what slopcc emits on the later branches (2026-12-13).** Every assembly file of
   the 14i branch (`4314bf6b`: its 28 run-test programs and its `slopcc-codegen-sources`,
   347 runs) and of the 14k branch (`c5b932c2`: the assemblies of `slopcc-ubsan-test`, 34,

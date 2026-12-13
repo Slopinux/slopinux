@@ -1304,6 +1304,17 @@ corpus 567 inputs, 566 the same: `longnames` now equal, `asm.c.in` still refused
 `leal 1(%ecx), %eax` until the compiler's change), `slopas-fuzz` PASS (10,000 programs,
 289 with a name and 323 with a line over 65,535 bytes; 12,000 UBSan inputs); the
 analyzer clean on `slopcc/asparse.c` and `slopcc/asopnd.c`.
+The maintainer's review of `c3619285` (2026-12-13), cases first each time: a section's
+name used as a symbol or a label (`jmp .text`, `.quad .foo` before `.section .foo`,
+`.text:`) is now refused after the last line, at its first use (D-142 choice 25, the
+fix the maintainer asked for; a name that never names a section stays an undefined
+symbol; no input of `slopas-diff`, `.S` file or captured 14i/14k assembly uses one);
+an undefined `.weak` symbol that nothing refers to is no longer written, as in GNU
+`as` (`obj/weak-unused.s`; the fuzz generator now makes such names). On `3afb2191`:
+`slopas-test` PASS (6,106 checks), `slopas-diff` PASS (539 inputs, all the same),
+`slopas-fuzz` PASS (10,000 programs the same as GNU, 420 of 420 rows; 12,000 UBSan
+inputs); the analyzer clean on `slopcc/assym.c`, `slopcc/asparse.c` and
+`slopcc/asobj.c`.
 Not run: `make check`, `make analyze`, `repro-check`, `make run-tests`; libc-test does
 not run in the emulated container for any build; CI runs them.
 **Stage 8 #14 part 8 (slopcc 14h, D-141, [docs/slopcc/README.md](slopcc/README.md) §12):** the

@@ -256,6 +256,10 @@ static int symbols(struct as *as, struct esym **out, size_t *count, size_t *nloc
             }
             if (s->name[0] == '\0')
                 continue;
+            /* an undefined .weak symbol that nothing refers to is not written (GNU as);
+               an undefined .globl one is */
+            if (s->kind == SK_UNDEF && s->bind == BIND_WEAK && !s->referenced)
+                continue;
             global = s->bind == BIND_GLOBAL || s->bind == BIND_WEAK ||
                      (s->bind == BIND_NONE && (s->kind == SK_UNDEF || s->kind == SK_COMMON));
             if (s->temp && !global && !s->kept)
