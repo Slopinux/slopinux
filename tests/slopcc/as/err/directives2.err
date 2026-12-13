@@ -1,0 +1,15 @@
+FILE:2: error: unterminated string literal
+FILE:3: error: \x escape with more than two hexadecimal digits (not supported)
+FILE:4: error: unknown escape sequence \q in a string
+FILE:5: error: octal escape \400 is larger than a byte
+FILE:6: error: expected a symbol name
+FILE:7: error: symbol type gnu_indirect_function is not supported
+FILE:8: error: expected , and a size
+FILE:9: error: .uleb128 value must be a constant
+FILE:10: error: invalid base64 data
+FILE:12: error: non-zero data in section .bss, which has no contents
+FILE:13: error: symbol value in section .bss, which has no contents
+FILE:14: error: instruction in section .bss, which has no contents
+FILE:16: error: expected a string literal
+FILE:17: error: fill value 300 does not fit in a byte
+FILE:18: error: directive .macro is not supported

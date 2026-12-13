@@ -1,0 +1,51 @@
+/* A source of the comparison's negative test (tests/slopcc/libc_compare_test.py, Stage 8
+ * #14j, D-147): each O2_* macro gives one GCC -O2 effect that libc_compare.py accepts only
+ * where a named list expects it. This object is in no list, so each must fail. Both
+ * compilers get the same macro; the difference is what GCC -O2 makes of it. */
+
+#if defined(O2_CALL)
+/* GCC clears the large structure with a call to memset (O2_CALLS); slopcc never calls
+ * it by itself. */
+struct o2_big {
+    long a[128];
+};
+void o2_clear(struct o2_big *p)
+{
+    struct o2_big z = {0};
+    *p = z;
+}
+#elif defined(O2_DROPPED)
+/* slopcc keeps the unused static function and its reference; GCC drops both
+ * (DROPPED_REFS). */
+extern int o2_ext;
+static inline int o2_unused(void)
+{
+    return o2_ext;
+}
+#elif defined(O2_FOLDED)
+/* GCC folds the never-written file-scope pointer into its use (FOLDED_GLOBAL). */
+static const char *o2_name = "o2";
+int o2_first(void)
+{
+    return o2_name[0];
+}
+#elif defined(O2_MOVED)
+/* GCC puts the never-written block-scope array in read-only data (MOVED_STATICS). */
+int o2_pick(int i)
+{
+    static const char *t[9] = {"a", "b", "c", "d", "e", "f", "g", "h", "i"};
+    return t[i][0];
+}
+#elif defined(O2_REMOVED)
+/* GCC removes the never-written block-scope pointer (REMOVED_STATICS). */
+int o2_part(void)
+{
+    static const char *p = "x";
+    return p[0];
+}
+#endif
+
+int o2_always(void)
+{
+    return 0;
+}
