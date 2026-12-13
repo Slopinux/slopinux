@@ -3695,6 +3695,7 @@ the inner make is serial, D-147 choice 10).
 | `slopcc-components-test` | every host suite below with `BUILD=build/slop` | separate (D-147 choice 1) |
 | `run-test-slopcc`, `run-test-slopinit-slopcc`, `run-test-login-slopcc`, `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc` | the GCC suites' QEMU boots of images made by the same image scripts from `build/slop/bin` (`build/slopcc-initramfs.cpio`, `slopcc-slopinit-`, `slopcc-login-`, `slopcc-slopnet-initramfs.cpio`, `slopcc-stage6-root.img`), with the same deadlines (D-147 choice 5) | `make run-tests` |
 | `repro-check` | also `libslopcrypto.a`, every program of `build/slop/bin` and the five images above | `make repro-check` |
+| `run-test-images-test` | every `run-*` rule's `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` is non-empty and made by one of its prerequisites (from make's database, `make -pq`; boots nothing) | `make check` |
 
 The host suites, one target each (`make slopcc-components-test` runs them all):
 `slophello-test-slopcc`, `slopbox-test-slopcc`, `slopsh-test-slopcc`,
@@ -3763,8 +3764,23 @@ builds share is the container's.
 - **The QEMU suites** (`run-test-slopcc`, `run-test-slopinit-slopcc`,
   `run-test-login-slopcc`, `run-test-slopnet-slopcc`,
   `run-test-stage6-system-slopcc`) were not booted locally; CI runs them in `make
-  run-tests`. Four of their five images were built locally; the stage 6 disk image
-  needs `fakeroot`, which this container lacks.
+  run-tests`. Four of their five images were built locally through
+  `slopcc-components-images`, not through the suites' own targets; the stage 6 disk
+  image needs `fakeroot`, which this container lacks.
+- **A defect CI found (2026-12-13, run 49061844335 at `c56c77ec`).** The first of
+  these suites, `run-test-slopcc`, booted without building its image ("initramfs not
+  found"), and `make run-tests` stopped there, so none of the five has run in CI yet.
+  Cause: the five image variables were defined with `:=` further down the Makefile
+  than the `run-*` rules that list them as prerequisites; make expands a rule's
+  prerequisites when it reads the rule, so those prerequisites were empty. Locally the
+  images already existed, so nothing showed it. Fixed by defining them with 14i's
+  images, before the rules; the new `run-test-images-test` (in `make check`) reads make's
+  database and fails if any `run-*` rule's `INITRAMFS` or `IMAGE` is empty or not made
+  by one of its prerequisites (it failed on the six slopcc `run-*` rules before the fix,
+  passes on all 45 after). Dry runs (`make -n`) of each of the five suites and of `make
+  run-tests` against an empty build directory now show the restricted build, then the
+  image's recipe, then the boot; before the fix the dry run of `run-test-slopcc` was
+  only the boot command. No other rule of 14j uses a variable before its definition.
 - **Comparison** (`slopcc-libc-compare` PASS): 257 objects, every one equal to GNU
   `as`'s from the same assembly; against GCC's objects the same 1,105 global symbols
   defined, 4,393 undefined, 44 global objects of the same sizes, 281 block-scope
@@ -3792,5 +3808,6 @@ every difference between the two builds above is explained by the missing optimi
 - D-147's open question (slopsh with a small stack) and choices 4 and 6:
   `slopsh-test-slopcc`, `slopcrypto-test-slopcc` and `journal-fuzz-slopcc` fail on the
   slopcc build until they are decided, so `slopcc-components-test` fails as a whole.
-- The QEMU suites have not been booted on the slopcc build by the agent; that is CI's.
+- The QEMU suites have not been booted on the slopcc build by the agent, and none has
+  run in CI yet (the first stopped on the defect above); that is CI's.
 - The UBSan builds (14k) and the Rust programs (SPAM, out of 14's scope).

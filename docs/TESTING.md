@@ -682,6 +682,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   comparison cover every other C component and C test program (257 objects, 3 archives,
   36 programs; the restricted `PATH` also holds `grep` and `tr` for
   `scripts/check-no-test-hooks.sh`), with GCC `-O2` effects counted by the comparison.
+- `make run-test-images-test` (part of `make check`; Stage 8 #14j) — reads make's
+  database (`make -pq`, which runs no recipe) and fails if any `run-*` rule passes an
+  `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` that is empty or that no target reachable
+  from its prerequisites makes. It catches an image variable defined with `:=` below
+  the rule that lists it as a prerequisite (make expands prerequisites when it reads a
+  rule), which a tree with the image already built hides.
 - `make slopcc-components-test` (not part of `make check`: about 18 minutes in the
   emulated dev container; Stage 8 #14j, D-147 choice 1) — every component's host suite
   run unchanged with `BUILD=build/slop` on the slopcc-built programs, one target each:

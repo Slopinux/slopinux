@@ -1433,8 +1433,16 @@ under Rosetta) except: three slopsh tests with a
 constant-time branch audit (GCC `-O2` counts) and `journal-fuzz-debug` (175 s against
 its 90 s limit) — D-147. Times per suite in README §17 (slower up to 17× in the
 PBKDF2-bound passwd suite). Not run locally: `make check`, `make run-tests` (the five
-QEMU suites built, not booted; the stage 6 image needs `fakeroot`), `repro-check`, the
-full `analyze`. No C file changed. Bugs found in 14d–14h: none; no component source
+QEMU suites not booted; four of their images built through `slopcc-components-images`,
+the stage 6 image needs `fakeroot`), `repro-check`, the full `analyze`. CI at
+`c56c77ec` (run 49061844335) stopped `make run-tests` at the first of them,
+`run-test-slopcc`, which booted without building its image: the image variables were
+defined below the `run-*` rules naming them as prerequisites, so make read those
+prerequisites as empty. Fixed; the new `run-test-images-test` in `make check` catches
+it from make's database (failed on the six slopcc `run-*` rules before the fix, 45
+images pass after), and `make -n` of each suite against an empty build directory shows
+the image built before the boot. None of the five suites has run in CI yet. No C file
+changed. Bugs found in 14d–14h: none; no component source
 needed a change.
 
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
