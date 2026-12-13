@@ -22,6 +22,10 @@
  * block it is live into or out of (liveness by the usual backward data flow, computed
  * only for the vregs that are referenced in more than one block or read in a block
  * before being written there). The interval has no holes, which is conservative.
+ * The data flow visits the blocks in postorder from the entry (a block after the
+ * blocks it can reach, except along back edges), so one pass carries liveness along
+ * any chain of jumps, whatever their order in the layout, and the passes are bounded
+ * by the loop nesting, not by the number of blocks.
  *
  * A vreg live across a call (defined before the call's position, read after it) gets
  * a callee-saved register or its home. A vreg defined before the last IR_PARAM is
@@ -245,13 +249,54 @@ static void live_def(void *ctx, struct ir_ins *i, unsigned *def)
     set_of(w->s->def, w->s, w->b)[gi / 64] |= (uint64_t)1 << (gi % 64);
 }
 
+/* The layout indices of the blocks in postorder from the entry (block 0), then the
+ * blocks it does not reach in reverse layout order: the order in which the backward
+ * data flow converges quickly. An explicit stack, since jump chains can be thousands
+ * of blocks deep. 0 or -1 (no memory). */
+static int flow_order(struct ra *r, const unsigned *index_of_id, unsigned *order)
+{
+    unsigned *stack = ir_alloc(r->g, (size_t)r->nblocks * sizeof *stack);
+    unsigned char *next = ir_alloc(r->g, r->nblocks);  /* successors visited, + 1 */
+    unsigned depth = 0, n = 0, b;
+
+    if (stack == NULL || next == NULL)
+        return -1;
+    memset(next, 0, r->nblocks);
+    stack[depth++] = 0;
+    next[0] = 1;
+    while (depth > 0) {
+        struct ir_block *succ[2];
+        unsigned ns;
+
+        b = stack[depth - 1];
+        ir_successors(r->blocks[b]->tail, succ, &ns);
+        if (next[b] <= ns) {
+            unsigned c = index_of_id[succ[next[b] - 1]->id];
+
+            next[b]++;
+            if (next[c] == 0) {
+                next[c] = 1;
+                stack[depth++] = c;
+            }
+            continue;
+        }
+        order[n++] = b;
+        depth--;
+    }
+    for (b = r->nblocks; b-- > 0;) {
+        if (next[b] == 0)
+            order[n++] = b;
+    }
+    return 0;
+}
+
 /* Block index of b (its position in the layout), by its label number. */
 static int liveness(struct ra *r, unsigned *index_of_id, unsigned maxid)
 {
     struct sets s;
     struct lwalk w;
     size_t total;
-    unsigned b, v, *tracked;
+    unsigned b, k, v, *tracked, *order;
     int changed;
 
     (void)maxid;
@@ -266,7 +311,9 @@ static int liveness(struct ra *r, unsigned *index_of_id, unsigned maxid)
     s.in = ir_alloc(r->g, total * sizeof *s.in);
     s.out = ir_alloc(r->g, total * sizeof *s.out);
     tracked = ir_alloc(r->g, ((size_t)r->ng + 1) * sizeof *tracked);
-    if (s.use == NULL || s.def == NULL || s.in == NULL || s.out == NULL || tracked == NULL)
+    order = ir_alloc(r->g, (size_t)r->nblocks * sizeof *order);
+    if (s.use == NULL || s.def == NULL || s.in == NULL || s.out == NULL || tracked == NULL ||
+        order == NULL || flow_order(r, index_of_id, order) < 0)
         return -1;
     w.r = r;
     w.s = &s;
@@ -281,16 +328,21 @@ static int liveness(struct ra *r, unsigned *index_of_id, unsigned maxid)
     }
     do {
         changed = 0;
-        for (b = r->nblocks; b-- > 0;) {
+        for (k = 0; k < r->nblocks; k++) {
             struct ir_block *succ[2];
-            unsigned ns, k;
+            unsigned ns, m;
             size_t j;
-            uint64_t *out = set_of(s.out, &s, b), *in = set_of(s.in, &s, b);
-            uint64_t *use = set_of(s.use, &s, b), *def = set_of(s.def, &s, b);
+            uint64_t *out, *in, *use, *def;
+
+            b = order[k];
+            out = set_of(s.out, &s, b);
+            in = set_of(s.in, &s, b);
+            use = set_of(s.use, &s, b);
+            def = set_of(s.def, &s, b);
 
             ir_successors(r->blocks[b]->tail, succ, &ns);
-            for (k = 0; k < ns; k++) {
-                const uint64_t *sin = set_of(s.in, &s, index_of_id[succ[k]->id]);
+            for (m = 0; m < ns; m++) {
+                const uint64_t *sin = set_of(s.in, &s, index_of_id[succ[m]->id]);
 
                 for (j = 0; j < s.words; j++)
                     out[j] |= sin[j];

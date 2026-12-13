@@ -10,7 +10,12 @@ docs/slopcc/README.md §18).
     a program that cannot start gives the emulator's status 1 and the count 0;
   - the count is deterministic: slopcc compiling one of its own sources, in a fixed
     environment and with its output file removed first, gives the same count on three
-    runs.
+    runs;
+  - liveness (slopcc/ra.c) does not take a pass per block: on a function whose 2000
+    blocks jump backwards in the layout, each to the one before it, with 1500
+    variables live along the chain, slopcc -S -O1 executes fewer than 4 times the
+    instructions of -O0 (2.45 times with the postorder; 19 times when the passes ran
+    in reverse layout order and one pass carried liveness one block back).
 
 Needs qemu-x86_64 (QEMU_USER) with plugin support.
 """
@@ -70,6 +75,20 @@ def counted(argv, env=None):
     return rc, o, n, e
 
 
+def chain_source(blocks, nvars):
+    """A function whose blocks jump backwards in the layout, each to the one before it,
+    with every variable live along the whole chain."""
+    out = ["long id(long);", "long f(void)", "{", "    long s = 0;"]
+    out += ["    long v%d = id(%d);" % (k, k) for k in range(nvars)]
+    out += ["    goto L%d;" % (blocks - 1), "L0:"]
+    out += ["    s += v%d;" % k for k in range(nvars)]
+    out.append("    return s;")
+    for k in range(1, blocks):
+        out += ["L%d:" % k, "    v%d += v%d;" % (k % nvars, k * 7 % nvars),
+                "    goto L%d;" % (k - 1)]
+    return "\n".join(out + ["}", ""])
+
+
 def main():
     os.makedirs(SCRATCH, exist_ok=True)
     probe = os.path.join(SCRATCH, "probe")
@@ -123,12 +142,27 @@ def main():
         counts.append(n)
     check(len(set(counts)) == 1 and counts[0] is not None,
           "the count is the same on every run", repr(counts))
+    # the liveness of a chain of backward jumps: a bounded number of passes
+    chain = os.path.join(SCRATCH, "chain.c")
+    with open(chain, "w") as f:
+        f.write(chain_source(2000, 1500))
+    work = []
+    for level in ("-O0", "-O1"):
+        asm = os.path.join(SCRATCH, "chain.s")
+        if os.path.exists(asm):
+            os.remove(asm)
+        rc, o, n, e = counted([SLOPCC, "-S", level, "-o", asm, chain], env)
+        check(rc == 0 and n is not None, "slopcc -S %s on the jump chain: counted" % level, e)
+        work.append(n or 0)
+    check(work[0] > 0 and work[1] < 4 * work[0],
+          "liveness of 2000 blocks jumping backwards: -O1 under 4 times -O0's instructions",
+          "-O0 %d, -O1 %d" % tuple(work))
     if failures:
         print("qemu-insn-count-test: FAIL (%d of %d checks)" % (failures, checks))
         return 1
     print("qemu-insn-count-test: PASS (%d checks; the probe counts 2006 and 2010 "
-          "instructions; slopcc -S -O1 %s: %d instructions on each of 3 runs)" %
-          (checks, src, counts[0]))
+          "instructions; slopcc -S -O1 %s: %d instructions on each of 3 runs; the jump "
+          "chain: %d at -O0, %d at -O1)" % (checks, src, counts[0], work[0], work[1]))
     return 0
 
 
