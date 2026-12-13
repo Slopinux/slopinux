@@ -90,7 +90,8 @@ the changed public files again. Do not upload the private keys: they are only re
 2027-12-31T00:00:00Z or clients will refuse it; the root stays valid until 2036.
 The TLS anchor is pinned to GTS Root R4: if the certificate is reissued by
 another CA, update the `--ca` file and tell clients to run `spam repo set-ca main
-NEW-CA.pem`; the repository's own Ed25519 trust is unchanged.
+NEW-CA.pem`; the repository's own Ed25519 trust is unchanged. The current
+certificate expires 2027-02-20; renewing it is outside the repository's control.
 
 ## Verified install
 
@@ -104,6 +105,22 @@ then ran the same binary as `alice`; `scripts/run-qemu.sh test` reported
 `PASS` (banner `spam-live-repo: alice: PASS`, clean poweroff, no kernel panic)
 in 62 s under KVM. The QEMU build and log are under
 `build/test/spam-install-image` and `build/spam-live-repo` (not committed).
+
+## Security model
+
+- The server holds only public repository files. The private role and package
+  keys are kept by the publisher only, never uploaded and never in git.
+- Clients verify the Ed25519 root, targets and package signatures and apply the
+  repository rollback rules (D-091). A compromised server can deny service or
+  serve stale or undeleted bytes, but cannot forge a package without the private
+  keys. TLS protects transport privacy and authenticity only; it is not the
+  package trust anchor.
+- The repository is test infrastructure. Its keys were generated for this test,
+  Slopinux crypto has had no independent review, and the repository must not be
+  used as a production trust root. Back the key directory up offline: losing it
+  means clients must add a new root fingerprint instead of renewing in place.
+- The upload excludes the publisher's `.lock`. The key directory is mode 0700
+  and no raw seed copy is kept.
 
 ## Package signing key format (fixed by D-140)
 
