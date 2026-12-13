@@ -2188,7 +2188,10 @@ D-149 14j's).*
       instruction (`ud2` in `objdump -d`) has one in slopcc's assembly (an object
       compiled without the flags has the same symbols as an instrumented one), and, per
       program, that the same objects are linked (the maps' `LOAD` lines, relative to
-      each build), so a plain object linked where GCC links the UBSan one fails;
+      each build), so a plain object linked where GCC links the UBSan one fails (of the
+      232 UBSan objects GCC instruments 196, all of them instrumented by slopcc too;
+      slopcc instruments 28 more, whose checks GCC's optimiser removes or never emits,
+      README §16 "Which UBSan objects carry checks"; 8 have none in either);
       `ubsan-trap` also checks `slopnet-parser-test` and `resolv-test` (choice 15).
       Alternatives: (a) as now; (b) separate, written-out lists for the UBSan objects;
       (c) compare only the plain objects; (d) for the traps, compare per function

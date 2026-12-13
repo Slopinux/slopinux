@@ -1739,7 +1739,8 @@ D-150 choice 14. Evidence, 2026-12-13, dev container under Rosetta, a load avera
 the two new ones failed before the fix), `slopcc-libc-compare-test` PASS (22; the two
 new failing cases passed the comparison before the fix), `slopcc-libc` PASS (5 min 40 s
 loaded), `slopcc-libc-compare` PASS (196 UBSan objects with traps in both builds, 36
-GCC does not instrument, 478 objects linked; 2 min 15 s loaded), `ubsan-trap-run` and
+GCC does not instrument: 28 that only slopcc's build instruments and 8 that neither
+does, settled in the merge round below; 478 objects linked; 2 min 15 s loaded), `ubsan-trap-run` and
 `ubsan-trap-slopcc` PASS (19.8 s and 22.6 s; on a planted copy with a plain-linked
 parser test the old script passed, the new one fails); `userdb-fuzz-ubsan-slopcc` PASS
 (8.7 s; GCC's UBSan build alone 5.3 s), `config-fuzz-ubsan-slopcc` PASS (5.6 s; 4.9 s);
@@ -1748,6 +1749,24 @@ slopcc at 2,619, of 12,288; D-150's second open question); `userdb-fuzz` with al
 builds on the slopcc build FAIL (the plain `libc-test-debug` exceeds its 90 s),
 `config-fuzz` with all three PASS (6.5 s). Not run: `make check`, `make run-tests`,
 `repro-check`, `slopcc-libc-repro`, the full `analyze`, any boot.
+Merge round (2026-12-13): the branch merges 14j at `96bae894` (`a4104eb9`; with it the
+owners' decisions of D-145's questions A and B, the static audit-stamp pattern rule,
+`run-test-images-test`'s check for make warnings and `%` stamps, the removal of 14i's
+first build script and check, and 14j's renumbering to D-149). 14k's record is
+renumbered D-146 to D-150 (`d9536876`; PR #214 holds D-146). The UBSan object count is
+settled (README §16 "Which UBSan objects carry checks"): of 232, 196 instrumented by
+both builds, 28 only by slopcc's, 8 by neither, none only by GCC's. Evidence on the
+merged head, dev container under Rosetta, run directories on a tmpfs, one at a time
+(load average 3 to 6): `slopcc-libc` PASS (1,585 commands, 1,092 files replayed, as
+before: the merge added no source or rule to the slopcc build; 216 s),
+`decisions-check`, `run-test-images-test` (50 images, no make warning, no `%` stamp),
+`run-tests-order-test` (42 suites) PASS, `slopcc-libc-compare` PASS (64 s),
+`slopcc-build-check-test` PASS (66), `slopcc-libc-compare-test` PASS (22),
+`ubsan-trap-slopcc` PASS, `slopas-diff` PASS (628 inputs, 628 objects the same),
+`slopld-diff` PASS (76 links), `slopcc-ubsan-test` PASS (4,103 checks). Not run:
+`make check`, `make run-tests`, `repro-check`, `slopcc-libc-repro`, the full `analyze`,
+any boot; CI must still show `make check` with the slopcc targets, the UBSan QEMU
+suites and their deadlines, and whether `slopsh-fuzz`'s budget holds there.
 
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
@@ -4611,14 +4630,14 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   `slopsh-test-slopcc`) and `slopcrypto-test-ubsan-slopcc` (the branch audit, as 14j's
   `slopcrypto-test-slopcc`), so that part of 14k's acceptance row is not met. The four
   UBSan QEMU suites have not been booted (their deadlines rest on indirect evidence)
-  and libc-test's UBSan modes have not run natively; CI gives both.
+  and libc-test's UBSan modes have not run natively; CI gives both. Not part of `make
+  check`; awaiting the owners (D-149 choice 1).
 - **slopcc 14k, time budgets on the slopcc build (D-150, second open question,
   2026-12-13):** `slopsh-fuzz` exceeds its fixed 90 s on both builds under Rosetta (so
   `slopsh-fuzz-ubsan-slopcc` fails here; slopcc's `slopsh-ubsan` is about 1.5 times
   slower per input), and `userdb-fuzz` with the slopcc plain `libc-test-debug` exceeds
   its 90 s (not part of the UBSan target, D-150 choice 20). Whether CI meets them is
-  unknown; no budget was changed; awaiting the owners. Not part of `make check`; awaiting the owners (D-149
-  choice 1).
+  unknown; no budget was changed; awaiting the owners.
 - **slopcc 14k, the `return` case program of the acceptance row (D-150, open
   question):** the owners' row asks for a case program for "return from a
   value-returning function without a value" that traps; in C that is undefined only if

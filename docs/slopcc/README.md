@@ -30,7 +30,8 @@ run has yet reached the host run of libc-test and the comparison (§15). Their w
 open since the owners decided D-145's questions A and B (2026-12-13) and `slopas-diff`
 passes; the first CI run on that head can accept it. 14j (§17, D-149) builds every other C
 component and C test program the same way, also implemented and not yet accepted.
-**14k is next (§7).**
+14k (§16, D-150) adds slopcc's trap-on-undefined-behaviour instrumentation and the
+UBSan builds of the same build; implemented, not yet accepted. **14l is next (§7).**
 
 ## 1. Owner decisions (2026-12-06, D-095)
 
@@ -194,8 +195,9 @@ job. 14k is implemented on its branch (`stage8-14k-slopcc-ubsan`, which merges 1
 runs without it, as GCC's `UBSAN_FLAGS` build does; every real source compiles with the
 checks; libc-test's UBSan build compiled by slopcc behaves like GCC's. Two parts of its
 acceptance test are not met: on the UBSan builds the slopcc build now makes, slopsh's
-small-stack tests and slopcrypto's branch audit fail as on 14j's plain build, and
-libc-test's UBSan modes and the UBSan QEMU suites have not run on x86-64 (§16); the
+small-stack tests and slopcrypto's branch audit fail as on 14j's plain build,
+`slopsh-fuzz` exceeds its 90 s budget on both builds under Rosetta, and libc-test's UBSan
+modes and the UBSan QEMU suites have not run on x86-64 (§16); the
 `return` case program waits for the owners' answer (the check cannot be exact in C:
 D-150's open question). 14l to 14n have not started.
 
@@ -4310,8 +4312,7 @@ under its `ubsan/` path, except three GCC's instrumented code does not have
 57 s with the GCC side up to date. Since the review of this part, two more checks
 (choice 18): every UBSan object whose GCC build has a `ud2` (in `objdump -d`) must
 have one in slopcc's assembly, because an object compiled without the flags has the
-same symbols as an instrumented one (196 objects with traps in both builds, 36 that
-GCC's build does not instrument, e.g. `sloplibc/src/at.o`); and each program must link
+same symbols as an instrumented one; and each program must link
 the same objects as GCC's (the maps' `LOAD` lines, relative to each build: 478), so a
 plain object linked where GCC links the UBSan one fails. `slopcc-libc-compare-test` has
 a passing UBSan case and one failing case for each (22 cases; both failing cases passed
@@ -4321,6 +4322,36 @@ whose parser test's map names the plain sloplibc, the old script passed and the 
 fails). `slopcc-libc-repro` (choice 19) compares the UBSan files of two clean builds
 too, and the programs of `build/slop/bin` must be exactly the Makefile's
 `SLOPB_ALL_PROGRAMS` (not run here; CI runs it).
+
+**Which UBSan objects carry checks** (settled 2026-12-13 in the merge round; counted with
+`objdump -d` over every object of `build/obj/ubsan/` and the same path under
+`build/slop/obj/ubsan/`, a `ud2` mnemonic in any executable section; no object has the
+bytes `0f 0b` without that mnemonic, and `ud2` is the only trap form in GCC's UBSan
+objects). Of the slopcc build's 232 UBSan objects, 196 have traps in both builds, 28
+only in slopcc's, 8 in neither (`start.o`, `syscall.o`, `abort.o`, `libc-test-file.o`
+and `libc-test-signal.o` in both libc-test builds, `tests/slopsh/fd-faults.o`), and none
+only in GCC's; GCC's build has 53 more UBSan objects, the toolchain's own, which the
+slopcc build does not make (choice 14). The comparison's check covers the 196: every
+object GCC instruments. The independent review's "224 instrumented by GCC" is slopcc's
+count (196 + 28); its 8 match. In the 28, GCC's object has no trap because it never
+needs the check, slopcc (no optimiser, no inlining before 14l) keeps it:
+  - 19 objects (`at.o`, `fcntl.o`, `fs.o`, `identity.o`, `ioctl.o`, `klog.o`, `memfd.o`,
+    `mman.o`, `module.o`, `namespace.o`, `prctl.o`, `process.o`, `random.o`,
+    `resource.o`, `stat.o`, `statfs.o`, `sync.o`, `sysinfo.o`, `unistd.o`): their only
+    check is the overflow of `-ret` after `slop_syscall_failed(ret)`, which holds only
+    for `-4095 <= ret < 0`; GCC inlines that test and its range analysis removes the
+    check (read in `at.o`: `at_result`'s `negq` and `jo` in slopcc's assembly, nothing
+    in GCC's object);
+  - `netif.o` and `slopsh/terminal.o`: checks only in static inline functions of a
+    header the file does not call (`slop_cmsg_firsthdr`, `slop_cmsg_nxthdr`,
+    `sh_unwinding`), which slopcc emits and GCC does not; `socket.o` has those and the
+    `-ret` check;
+  - `ctype.o`: `c - 'A' + 'a'` in `tolower`/`toupper`, behind `isupper(c)`;
+  - `math-consts.o`, `math-pow.o`, `math-root.o`: checks in static helpers (`xp_split`,
+    `ld_pow2`, `ld_exponent`, ...) that GCC inlines and folds, and on exponents GCC
+    bounds;
+  - `libc-test-sandbox.o` (both builds): bounds and overflow checks in `prctl_child`,
+    which GCC inlines with constant indices.
 
 **The suites.** One target per suite, `*-ubsan-slopcc`, each running the GCC build's
 suite unchanged on the slopcc build's UBSan programs in `build/slop-run/` and told
