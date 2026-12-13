@@ -27,8 +27,14 @@ for binary in "$@"; do
     # One stage at a time, without pipefail in POSIX sh: grep exits 0 on a match and
     # 1 on none; anything else (2, or 127 when it cannot be run) is an error, and so is
     # any failure of sort or tr, which run on every file. Never "no hooks" on an error.
+    # grep reads an operand "-" as standard input even after "--", so a relative name
+    # that starts with "-" is passed as ./NAME.
+    case "$binary" in
+        -*) operand=./$binary ;;
+        *) operand=$binary ;;
+    esac
     matches=$(LC_ALL=C grep -a -o -e 'SLOPUSER_TEST_[A-Z_]*' -e '--euid' -e '--fail-drop' \
-        -- "$binary")
+        -- "$operand")
     searched=$?
     if [ "$searched" -gt 1 ]; then
         echo "check-no-test-hooks: $binary: grep failed (status $searched)" >&2
