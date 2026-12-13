@@ -1516,3 +1516,108 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   Mac; 5.2 s against 2.3 s for the default build), the cost of code without
   optimisation (14l). The UBSan builds stay on GCC (14k), and so does every other
   component (14j).
+
+## D-147 — Every other C component and the C test programs built by slopcc's tools (Stage 8 #14j)
+
+*The number was given by the managing agent (D-146 is 14k's).*
+
+- **Date:** 2026-12-13 · **Status:** agent decision inside the owners' decisions of
+  D-095 (criterion 12, §1 item 24, batch 8 answer 292.a) and of D-140 to D-145 as
+  they stand (inline structure copies, no `_Thread_local`, function sizes unchanged,
+  "built with slopcc alone" shown by the restricted tool list and the check of the
+  recorded commands); the numbered choices below are the agent's and await the owners.
+- **Problem:** sub-item 14j must build slopbox, slopsh, slopinit, sloplog, slopcrypto,
+  slopuser, slopnet, slophello and the C test programs with slopcc's tools only, and
+  show that each component's suite, and the QEMU suites that boot them, pass with those
+  binaries.
+- **Choice:** as README §17 describes: 14i's build (`scripts/slopcc-build.sh`,
+  `scripts/slopcc-record.sh`, `tests/slopcc/slopcc_build_check.py`, `build/slop/`)
+  extended, not a new one; the GCC build and every image stay as they were and stay
+  the default. The agent's choices:
+  1. **The components' suites are not part of `make check`.** Run once more on the
+     slopcc build they take about 18 minutes in the emulated dev container (README §17
+     "Results"), against the managing agent's limit of about 10. So they are a
+     separate target, `make slopcc-components-test` (one `*-slopcc` target per suite);
+     `make check` keeps 14i's `slopcc-libc`, which now builds and checks every
+     component, and `slopcc-libc-compare`, which now compares every component; the five
+     QEMU suites are in `make run-tests`. Alternatives: (a) as now; (b) all of them in
+     `make check`; (c) a fast subset in `make check` (slopbox, slopinit, logfwd,
+     slopnet, the parser and resolver tests, slopgfx: about 30 s together) and the rest
+     separately; (d) a CI job of its own running `slopcc-components-test`.
+  2. **The suites are reused as they are, pointed at `BUILD=build/slop`.** Four needed
+     the smallest parametrising change, each an environment variable whose default is
+     the old behaviour: `SLOPSH_SPAM` (`tests/slopsh/test_slopsh.py`: the real `spam`
+     for one completion test, a Rust program that 14j does not build, taken from the
+     GCC build), `JOURNAL_FUZZ_BINS`, `SLOPCRYPTO_TEST_BINS` with
+     `SLOPCRYPTO_TEST_ARCHIVES`, and `SLOPUSER_AUTH_TEST_BUILDS` (each names which of
+     the normal and UBSan builds to check; the slopcc build has no UBSan builds until
+     14k). Alternatives: (a) as now; (b) copies of the suites for the slopcc build.
+  3. **`slopnet-parser-test` and `resolv-test` are built as normal programs.** The GCC
+     build makes them only with UBSan traps; the slopcc build compiles the same sources
+     with the same `-I`/`-D` options without instrumentation (14k), so the comparison
+     compares their objects with GCC's UBSan objects (symbols and statics only) and not
+     the programs. Alternatives: (a) as now; (b) leave them out until 14k.
+  4. **slopcrypto's constant-time branch audit fails on the slopcc build and is
+     reported, not changed.** `scripts/tests/slopcrypto-test.sh` checks the branches
+     and calls of the secret-handling functions against a table of GCC `-O2` counts.
+     slopcc does not inline (`load_le32`, `cmov`, `add_round_key`, `mix_columns`,
+     `ge25519_identity`, `load_le64`, `store_le64` appear as unlisted calls), does not
+     unroll (`fe25519_mul`: 12 branches against 0) and compiles `?:` to a branch (32
+     problems in all). The `?:` uses in the audited functions that the agent read are
+     on public values (`bignum.c`: an overflow flag's final result and a loop index;
+     `p256.c`: a result code), but this is not verified function by function.
+     Alternatives: (a) as now: the audit fails on the slopcc build, which matters only
+     when the slopcc build replaces GCC's; (b) a second, reviewed table for the slopcc
+     build; (c) the audit for the GCC build only; (d) wait for 14l.
+  5. **The QEMU suites keep the GCC suites' deadlines.** They boot images made by the
+     GCC build's image scripts from `build/slop/bin`: `run-test-slopcc` (as
+     `run-test`), `run-test-slopinit-slopcc` (120 s), `run-test-login-slopcc` (360 s),
+     `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc` (180 s). The managing
+     agent ruled that deadlines stay. Alternatives: (a) as now; (b) longer deadlines for
+     the slopcc builds.
+  6. **`journal-fuzz-debug`'s 90-second limit stays.** The slopcc build of that program
+     needs about 175 s for the suite's 10,000 cases (GCC's 13 s), so
+     `journal-fuzz-slopcc` fails on time. Alternatives as choice 5.
+  7. **`grep` and `tr` joined the restricted tool list.** The GCC build runs
+     `scripts/check-no-test-hooks.sh` on `slopuser`, `login` and `passwd` (they must
+     not contain the test hooks); the slopcc build runs it the same way, and it uses
+     `grep` and `tr`. The check allows that script as a build step with one program
+     under `build/slop/`. Neither is a compiler, assembler, linker or archiver.
+     Alternatives: (a) as now; (b) the hook check outside the restricted build.
+  8. **The comparison counts GCC `-O2` effects instead of failing on them.** Besides
+     14i's allowed differences: calls to `memset`, `memcpy` or `memmove` that only GCC's
+     objects make (GCC turns loops and copies into them), symbols that only slopcc's
+     objects reference and only from local functions GCC removed, constant or never
+     written statics GCC folded, removed or moved to read-only data. Each is counted on
+     the summary line "GCC -O2 effects (14j)". Alternatives: (a) as now; (b) compare
+     only what 14i compared and leave the components to their suites.
+  9. **More than the plan's list is built:** slopgfx and its test, the stage 6 test
+     programs, `resolv-test` and the slopnet parser test, because they are the
+     remaining C programs of the build and the boots of choice 5 need some of them.
+     Alternatives: (a) as now; (b) only the list of the plan's row.
+  10. **The inner build stays serial.** `env -i` drops make's jobserver, so the
+      restricted build runs one command at a time (about 2 to 3.5 minutes for all 976
+      commands). Alternatives: (a) as now; (b) pass `-jN` to the inner make.
+- **Open question for the owners (not decided):**
+  - **slopsh's nesting limits with a small stack.** Three slopsh tests run the shell
+    with a 1 MiB stack and expect its documented nesting limits to be reached with a
+    diagnostic; the slopcc-built slopsh overflows the stack first (`SIGSEGV`):
+    slopcc gives every value a frame slot of its own (no slot reuse, no register
+    allocation until 14l), so slopsh's recursive parser and evaluator frames are 5 to
+    10 times GCC's (`sh_p_compound` 1,200 bytes against 104). The 97-level `if` case
+    passes with a 4 MiB stack and the `eval` nesting case with 8 MiB, Linux's default.
+    It is not a miscompilation. Options: (a) wait for 14l; (b) frame-slot reuse in the
+    code generator now (a 14d change); (c) accept it as a known limit of the slopcc
+    build until 14l.
+- **Why:** extending 14i's build keeps one mechanism and one check for "built with
+  slopcc alone"; reusing the suites unchanged is the only way the result means "the
+  suite passes"; keeping the long runs out of `make check` follows the limit the
+  managing agent set and leaves the trade to the owners.
+- **Consequences:** `make check` builds every C component a second time with slopcc's
+  tools and compares it with the GCC build (2 min 14 s together on the last run in the
+  emulated container, about 5 min on an earlier one, against 14i's 40 s plus about a
+  minute); `make run-tests` boots five more images; `make slopcc-components-test` runs
+  every host suite on the slopcc build. On 2026-12-13 every suite gave the same result
+  on both builds except the four points above (choices 4 and 6, the slopsh question)
+  and the timings; no bug of 14d to 14h was found and no component source needed a
+  change.

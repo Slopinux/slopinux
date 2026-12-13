@@ -262,6 +262,11 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-libc-slopcc`, `make run-test-libc-slopcc-debug` (Stage 8 #14i, D-145)
   — the same inside QEMU for the libc-test built by slopcc, slopas, sloparc and slopld
   (`make slopcc-libc`), default and debug allocator.
+- `make run-test-slopcc`, `make run-test-slopinit-slopcc`, `make run-test-login-slopcc`,
+  `make run-test-slopnet-slopcc`, `make run-test-stage6-system-slopcc` (part of `make
+  run-tests`; Stage 8 #14j, D-147) — `run-test`, `run-test-slopinit`, `run-test-login`,
+  `run-test-slopnet` and `run-test-stage6-system` with the same deadlines on images made
+  by the same scripts from the slopcc-built programs in `build/slop/bin`.
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
@@ -673,6 +678,22 @@ never end up in a runtime image, and the ELF audit enforces that.
   file-scope and block-scope static objects; the archives' members and indexes; the
   programs' linked members and global symbols (README §15 lists what is not compared
   and why). `repro-check` compares the slopcc build's outputs across two directories.
+  Since Stage 8 #14j (D-147, docs/slopcc/README.md §17) the same build, check and
+  comparison cover every other C component and C test program (257 objects, 3 archives,
+  36 programs; the restricted `PATH` also holds `grep` and `tr` for
+  `scripts/check-no-test-hooks.sh`), with GCC `-O2` effects counted by the comparison.
+- `make slopcc-components-test` (not part of `make check`: about 18 minutes in the
+  emulated dev container; Stage 8 #14j, D-147 choice 1) — every component's host suite
+  run unchanged with `BUILD=build/slop` on the slopcc-built programs, one target each:
+  `slophello-test-slopcc`, `slopbox-test-slopcc`, `slopsh-test-slopcc`,
+  `sloplog-test-slopcc`, `slopinit-test-slopcc`, `logfwd-test-slopcc`,
+  `journal-fuzz-slopcc`, `slopcrypto-test-slopcc`, `slopuser-test-slopcc`,
+  `slopuser-auth-test-slopcc`, `passwd-test-slopcc`, `slopnet-test-slopcc`,
+  `slopnet-unit-slopcc`, `slopnet-fuzz-slopcc`, `resolv-unit-slopcc`,
+  `resolv-fuzz-slopcc`, `resolv-host-test-slopcc`, `slopgfx-test-slopcc`. Known
+  failures on the slopcc build until the owners decide (README §17): three slopsh tests
+  with a 1 MiB stack, slopcrypto's constant-time branch audit, `journal-fuzz-debug`'s
+  90 s limit.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.
