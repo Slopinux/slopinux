@@ -589,6 +589,31 @@ never end up in a runtime image, and the ELF audit enforces that.
   (structures by value, variadic calls, `__int128`). Locally on the arm64 Mac,
   libc-test (also the plain GCC build) crashes under Rosetta; under `qemu-x86_64` the
   slopcc builds give exactly the GCC build's output.
+- `make slopas-test`, `make slopas-diff`, `make slopas-fuzz` (all part of `make check`;
+  Stage 8 #14g, D-142, docs/slopcc/README.md §11) — the assembler `slopas`.
+  `slopas-test` runs, on `slopas` and `slopas-ubsan`, the instructions of
+  `tests/slopcc/as/encode.txt` against their exact bytes (written from the Intel and AMD
+  manuals), the whole objects of `tests/slopcc/as/obj/*.s` against hand-checked dumps,
+  the diagnostics of `tests/slopcc/as/err/*.s` with exact text and line, every row of
+  the instruction table with the bytes and `.note.gnu.property` bits GNU `as` gave once
+  (`tests/slopcc/as/rows.txt`, written by `tests/slopcc/slopas_rows_gen.py` after a
+  table change), generated limit cases, bounds on the time of relaxing chains of
+  jumps and of switching among many sections (as ratios of two runs), inputs inside
+  the limits that must not reach the memory limit, operands with a 60,000-byte name,
+  the option parser and the output file rules (`-o` naming the input, what a failed
+  run leaves, modes under three umasks); `SLOPAS_TEST_GAS=1` also checks every
+  encoding and object against GNU `as`. `slopas-diff` assembles `gcc -S` of every compile command of
+  the build (the runs of `slopcc-diff`) and sloplibc's `.S` files (through
+  `slopcc -E -P`) with GNU `as` and with `slopas` and compares the objects
+  (`tests/slopcc/as_elf.py`: headers, sections, contents, symbols and relocations in
+  order; not file offsets and string-table layout); the code generator's run-test
+  programs are included when `tests/slopcc/run/` exists. `slopas-fuzz` compares 10,000
+  grammar-directed programs built from the instruction table with GNU `as` (every table
+  row and addressing form must be used), then runs `slopas-fuzz` (UBSan traps, slopas
+  in-process, 64 MiB arena) on 12,000 generated, mutated and garbage inputs: success
+  exactly when no error was reported, a well-formed ELF object, every diagnostic
+  located, their number equal to the error count, 20 s per input, a repeat every 97th
+  input and every 40th through the real binary; a hang fails by `timeout`.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.

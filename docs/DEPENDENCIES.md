@@ -34,6 +34,7 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | GCC | 16.2.1 20260810 | C compiler | yes | yes 2026-12-01 |
 | GNU ld | 2.47 (binutils) | Linker | yes | yes 2026-12-01 |
 | GNU make | 4.4.1 | Build orchestration | yes | yes 2026-12-01 |
+| GNU as | 2.47 (binutils) | Assembler of the GCC build (GCC's driver calls it); the reference `slopas-test` (`SLOPAS_TEST_GAS=1`), `slopas-diff` and `slopas-fuzz` compare slopas with (D-142) | yes | yes 2026-12-01; as reference 2026-12-12 |
 | Python 3 | 3.14.10 | Build/test scripts | yes | yes 2026-12-01 |
 | binutils (`ar`, `readelf`, `objdump`, `nm`) | 2.47 | Static archives and ELF audit | yes | yes 2026-12-01 |
 | git | 2.56.1 | Version control | yes | yes 2026-12-01 |
