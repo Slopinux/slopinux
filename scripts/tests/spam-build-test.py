@@ -412,7 +412,9 @@ def http_sources():
     nothing_left(out2, "http: wrong SHA-256")
     (served / "web-2.0.tar.gz").unlink()
     res = spam(["build", r, "--sign-key", key, "--output", out2, "--no-cache"], status=1)
-    check("downloading" in err(res) and "404" in err(res), f"http: a missing file is refused {err(res)}")
+    sys.path.insert(0, str(root / "tests/spam"))
+    import httpfixture
+    check("downloading" in err(res) and httpfixture.answered_status(err(res), 404), f"http: a missing file is refused {err(res)}")
     nothing_left(out2, "http: missing file")
     # Nothing listens: refused.
     s = socket.socket()

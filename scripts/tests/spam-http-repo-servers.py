@@ -236,7 +236,7 @@ def messages(v):
     while s.now() <= expires + 1:
         time.sleep(0.5)
     error = s.error(st, "update")
-    assert "expired" in error["message"] and "404" not in error["message"], error
+    assert "expired" in error["message"] and not v["httpfixture"].answered_status(error["message"], 404), error
     assert s.value(st, "repo", "list")[0]["last_update"] == "expired:root", s.value(st, "repo", "list")
     # A server that answers every root version with a valid-looking file that is
     # not the pinned one: 1,024 versions at most, then the error says so.
