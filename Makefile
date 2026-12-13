@@ -3207,11 +3207,6 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-libc-ubsan
 	@$(MAKE) --no-print-directory run-test-libc-slopcc
 	@$(MAKE) --no-print-directory run-test-libc-slopcc-debug
-	@$(MAKE) --no-print-directory run-test-slopcc
-	@$(MAKE) --no-print-directory run-test-slopinit-slopcc
-	@$(MAKE) --no-print-directory run-test-login-slopcc
-	@$(MAKE) --no-print-directory run-test-slopnet-slopcc
-	@$(MAKE) --no-print-directory run-test-stage6-system-slopcc
 	@$(MAKE) --no-print-directory run-test-slopinit
 	@$(MAKE) --no-print-directory run-test-slopinit-reboot
 	@$(MAKE) --no-print-directory run-test-slopinit-sigterm
@@ -3240,6 +3235,11 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
 	@$(MAKE) --no-print-directory run-test-login-ubsan
 	@$(MAKE) --no-print-directory run-test-stage6-system-ubsan
+	@$(MAKE) --no-print-directory run-test-slopcc
+	@$(MAKE) --no-print-directory run-test-slopinit-slopcc
+	@$(MAKE) --no-print-directory run-test-login-slopcc
+	@$(MAKE) --no-print-directory run-test-slopnet-slopcc
+	@$(MAKE) --no-print-directory run-test-stage6-system-slopcc
 
 # ---------------------------------------------------------------------------
 # Tests
