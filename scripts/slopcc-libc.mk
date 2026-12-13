@@ -9,10 +9,10 @@
 # $(shell ...).
 #
 # Variables from the main Makefile (its rule for build/slop/.built): SLOPB (the build's
-# directory), SLOPB_CPPFLAGS (the GCC build's -I, -D and -U options), SLOPB_LIBC_OBJS,
-# SLOPB_LIBC_DEBUG_OBJS, SLOPB_LIBC_TEST_OBJS and SLOPB_LIBC_TEST_DEBUG_OBJS (the
-# objects, under SLOPB/obj); for 14j SLOPB_PROGRAMS (the components' programs, by name),
-# SLOPB_LINK_NAME for each (its link inputs, NAME with - as _) and SLOPB_CRYPTO_OBJS (the
+# directory), SLOPB_OPT (empty or -O1), SLOPB_CPPFLAGS (the GCC build's -I, -D and -U
+# options), SLOPB_LIBC_OBJS, SLOPB_LIBC_DEBUG_OBJS, SLOPB_LIBC_TEST_OBJS and
+# SLOPB_LIBC_TEST_DEBUG_OBJS (the objects, under SLOPB/obj); for 14j SLOPB_PROGRAMS
+# (the components' programs, by name), SLOPB_LINK_NAME for each (its link inputs, NAME with - as _) and SLOPB_CRYPTO_OBJS (the
 # members of libslopcrypto.a). Each C file is compiled by `slopcc -S` and assembled by
 # slopas; a .S file is preprocessed by `slopcc -E -P` first.
 O     := $(SLOPB)/obj
@@ -22,10 +22,12 @@ DLIB  := $(SLOPB)/lib/libsloplibc-debug.a
 
 all: $(SLOPB)/bin/libc-test $(SLOPB)/bin/libc-test-debug
 
-# $(call COMPILE,MODE,OPTIONS): MODE is -S for C, -E -P for a .S file.
+# $(call COMPILE,MODE,OPTIONS): MODE is -S for C, -E -P for a .S file. SLOPB_OPT (14l,
+# D-148): empty, or -O1 for the optimised build (the word is left out when empty, so the
+# unoptimised build's commands are those of 14i and 14j).
 define COMPILE
 @mkdir -p $(@D)
-@slopcc $(1) $(SLOPB_CPPFLAGS) $(2) -o $(@:.o=.s) $<
+@slopcc $(1)$(if $(filter -S,$(1)),$(if $(SLOPB_OPT), $(SLOPB_OPT))) $(SLOPB_CPPFLAGS) $(2) -o $(@:.o=.s) $<
 @slopas -o $@ $(@:.o=.s)
 endef
 
