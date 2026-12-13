@@ -748,7 +748,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopas slopas-test slopas-diff slopas-fuzz \
         slopld-diff slopld-test sloparc-test slopld-fuzz \
         slopcc-libc slopcc-libc-build slopcc-libc-test slopcc-libc-compare \
-        slopcc-build-check-test \
+        slopcc-build-check-test slopcc-libc-compare-test \
         slopcc-libc-initramfs run-test-libc-slopcc run-test-libc-slopcc-debug
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
@@ -3368,6 +3368,11 @@ slopcc-build-check-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/
                          $(BUILD)/.audit-sloparc
 	@BUILD="$(BUILD)" CC="$(CC)" $(PYTHON) tests/slopcc/slopcc_build_check_test.py
 
+# The comparison against pairs of small builds that differ in one property each (14i).
+slopcc-libc-compare-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
+                          $(BUILD)/.audit-sloparc
+	@BUILD="$(BUILD)" CC="$(CC)" AR="$(AR)" $(PYTHON) tests/slopcc/libc_compare_test.py
+
 slopcc-libc-initramfs: $(SLOPCC_LIBC_TEST_INITRAMFS) $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)
 
 $(SLOPCC_LIBC_TEST_INITRAMFS): $(SLOPB_STAMP) scripts/make-initramfs.sh scripts/mkcpio.py
@@ -3507,7 +3512,8 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        slopcc-float-consts slopcc-abi-matrix slopcc-libc-math \
        slopas-test slopas-diff slopas-fuzz \
        slopld-diff slopld-test sloparc-test slopld-fuzz \
-       slopcc-libc slopcc-libc-test slopcc-libc-compare slopcc-build-check-test
+       slopcc-libc slopcc-libc-test slopcc-libc-compare slopcc-build-check-test \
+       slopcc-libc-compare-test
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
