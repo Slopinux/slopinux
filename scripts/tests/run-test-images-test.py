@@ -6,7 +6,7 @@ IMAGE="$(VAR)" and must list that image (or a target that makes it) as a
 prerequisite. make expands a rule's prerequisites when it reads the rule, so a
 prerequisite whose `:=` variable is defined further down the Makefile is empty:
 the rule then boots whatever image happens to exist, and in a fresh tree the
-boot fails with "initramfs not found" (Stage 8 #14j, D-147). A dry run in a
+boot fails with "initramfs not found" (Stage 8 #14j, D-149). A dry run in a
 tree where the images already exist does not show this.
 
 This test reads make's database once (`make -pq`, which runs no recipe) and

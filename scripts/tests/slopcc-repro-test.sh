@@ -2,7 +2,7 @@
 # ARCHITECTURE.md §8 for the slopcc build of sloplibc (Stage 8 #14i, D-145): two clean
 # builds of `make slopcc-libc slopcc-libc-initramfs` in build directories with different
 # names must give byte-identical start.o, libraries, programs and initramfs archives.
-# Since Stage 8 #14j (D-147 choice 13) the same build holds every other C component and
+# Since Stage 8 #14j (D-149 choice 13) the same build holds every other C component and
 # C test program: libslopcrypto.a, every program of slop/bin (not the link maps, which
 # name the build directory) and the five images made from them
 # (`slopcc-components-images`; the stage 6 root image needs fakeroot, like the default
@@ -79,7 +79,7 @@ for p in "$B1"/slop/bin/*; do
     compare_pair "$f" "$B1/$f" "$B2/$f"
     slop_programs=$((slop_programs + 1))
 done
-# The 34 programs of the components (D-147); fewer means the build lost some.
+# The 34 programs of the components (D-149); fewer means the build lost some.
 [ "$slop_programs" -ge 34 ] || fail "only $slop_programs component programs in $B1/slop/bin"
 for f in slopcc-initramfs.cpio slopcc-slopinit-initramfs.cpio slopcc-login-initramfs.cpio \
          slopcc-slopnet-initramfs.cpio slopcc-stage6-root.img; do

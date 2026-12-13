@@ -1777,9 +1777,11 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   The UBSan builds stay on GCC (14k), and so does every other
   component (14j).
 
-## D-147 — Every other C component and the C test programs built by slopcc's tools (Stage 8 #14j)
+## D-149 — Every other C component and the C test programs built by slopcc's tools (Stage 8 #14j)
 
-*The number was given by the managing agent (D-146 is 14k's).*
+*The number was given by the managing agent: first D-147, renumbered D-149 on
+2026-12-13 because PR #219 had already taken D-147 (D-146 is PR #214's, D-148 PR
+#220's).*
 
 - **Date:** 2026-12-13 · **Status:** agent decision inside the owners' decisions of
   D-095 (criterion 12, §1 item 24, batch 8 answer 292.a) and of D-140 to D-145 as

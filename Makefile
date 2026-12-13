@@ -625,7 +625,7 @@ SLOPB_LIBC_TEST_DEBUG_OBJS := $(patsubst tests/%.c,$(SLOPB_OBJ)/tests-debug/%.o,
 SLOPB_AUDITS   := $(BUILD)/.audit-slopb-libc-test $(BUILD)/.audit-slopb-libc-test-debug
 # Run first by every target that uses SLOPB's files: they must still be the checked ones.
 SLOPB_VERIFY   := $(PYTHON) scripts/slopcc-build.py verify $(SLOPB) --name slopcc-libc
-# 14j (D-147, README §17): every other C component and the C test programs of their
+# 14j (D-149, README §17): every other C component and the C test programs of their
 # suites in the same build, run by the same scripts/slopcc-build.py from
 # scripts/slopcc-libc.mk; each object from the source and with the -I/-D options of the
 # GCC build's object of the same path (UBSan builds excepted: 14k). $(call slopb,X) maps
@@ -642,7 +642,7 @@ SLOPB_SRCS     += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS),$(wildcard $(d)/*.c
                   tests/sloplibc/resolv-test.c
 SLOPB_CRYPTO_LIB := $(SLOPB)/lib/libslopcrypto.a
 # The C test programs the GCC build builds only with UBSan traps (slopnet-parser-test,
-# resolv-test) are built here from plain objects of the same sources (D-147 choice 3).
+# resolv-test) are built here from plain objects of the same sources (D-149 choice 3).
 SLOPB_PARSER_TEST_OBJS = $(patsubst $(OBJ)/ubsan/%,$(OBJ)/%,$(SLOPNET_PARSER_TEST_OBJS))
 SLOPB_RESOLV_TEST_OBJ  = $(patsubst $(OBJ)/ubsan/%,$(OBJ)/%,$(RESOLV_TEST_OBJ))
 # The programs of the 14j part, by name (each has a GCC-built twin $(BUILD)/.audit-NAME),
@@ -716,7 +716,7 @@ SLOPB_RUN_SETUP = $(SLOPB_VERIFY) && mkdir -p $(SLOPB_RUN) && \
                   ln -sfn $(SLOPB)/obj $(SLOPB_RUN)/obj
 SLOPCC_LIBC_TEST_INITRAMFS       := $(BUILD)/slopcc-libc-test-initramfs.cpio
 SLOPCC_LIBC_TEST_DEBUG_INITRAMFS := $(BUILD)/slopcc-libc-test-debug-initramfs.cpio
-# The images of the components' QEMU suites (14j, D-147). They must be defined before
+# The images of the components' QEMU suites (14j, D-149). They must be defined before
 # the run-* rules: make expands a rule's prerequisites when it reads the rule
 # (run-test-images-test checks it).
 SLOPCC_INITRAMFS          := $(BUILD)/slopcc-initramfs.cpio
@@ -3048,7 +3048,7 @@ run-test-libc-slopcc-debug: $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)
 	    LABEL="QEMU boot (libc-test-debug, slopcc build)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
-# 14j (D-147): the GCC suites' QEMU boots on images of the slopcc build (README §17).
+# 14j (D-149): the GCC suites' QEMU boots on images of the slopcc build (README §17).
 run-test-slopcc: $(SLOPCC_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPCC_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slophello, slopcc build)" scripts/run-qemu.sh test
@@ -3441,7 +3441,7 @@ slopcc-libc-math: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC
 	    LIBC_TEST_OBJS="$(LIBC_TEST_OBJS)" $(PYTHON) tests/slopcc/libc_math.py
 
 # The slopcc build of sloplibc and libc-test (14i, D-145, README §15) and of every other
-# C component (14j, D-147, README §17; variables SLOPB_*):
+# C component (14j, D-149, README §17; variables SLOPB_*):
 # scripts/slopcc-libc.mk run and checked by scripts/slopcc-build.py, which writes
 # SLOPB_STAMP (SLOPB/.built, the hashes of the checked files) only when the check passes.
 $(SLOPB_STAMP): $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
@@ -3530,14 +3530,14 @@ $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh s
 	    scripts/make-initramfs.sh $(SLOPB_LIBC_TEST_DEBUG) $@ \
 	    $(BUILD)/rootfs-slopcc-libc-test-debug
 
-# 14j (D-147, README §17): each component's host suite, unchanged, on the slopcc build:
+# 14j (D-149, README §17): each component's host suite, unchanged, on the slopcc build:
 # BUILD is build/slop-run, whose bin/, lib/ and obj/ link to build/slop (the slop-built
 # programs under their usual names), so the suites' own files stay out of the verified
-# tree (D-147 choice 12).
+# tree (D-149 choice 12).
 # A suite that also runs a UBSan build (GCC's until 14k) or a Rust program is told the
 # builds to run (JOURNAL_FUZZ_BINS, SLOPCRYPTO_TEST_BINS, SLOPUSER_AUTH_TEST_BUILDS) or
 # where the program is (SLOPSH_SPAM). slopnet-parser-test and resolv-test, UBSan builds
-# in the GCC build, are plain builds here (D-147 choice 3).
+# in the GCC build, are plain builds here (D-149 choice 3).
 SLOPCC_HOST_SUITES := slophello-test-slopcc slopbox-test-slopcc slopsh-test-slopcc \
                       sloplog-test-slopcc slopinit-test-slopcc logfwd-test-slopcc \
                       journal-fuzz-slopcc slopcrypto-test-slopcc slopuser-test-slopcc \
@@ -3624,7 +3624,7 @@ slopgfx-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN)/bin/slopgfx-test
 
 # The images the QEMU suites of the components boot (run-test-*-slopcc), made from
-# build/slop/bin by the GCC build's image scripts (D-147 choice 5); their variables are
+# build/slop/bin by the GCC build's image scripts (D-149 choice 5); their variables are
 # defined with the other slopcc images above, before the run-* rules that name them.
 
 $(SLOPCC_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh scripts/mkcpio.py

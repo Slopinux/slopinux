@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check that `make run-tests` runs the QEMU suites of the slopcc build after those of
-the default build (Stage 8 #14j, D-147).
+the default build (Stage 8 #14j, D-149).
 
 run-tests stops at the first failing suite. A suite of the slopcc build (a target whose
 name has the part -slopcc) placed before a suite of the default (GCC) build would hide
