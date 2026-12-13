@@ -9,7 +9,8 @@ anywhere in a message that carries the server's random port, and failed in CI on
 port with 404 in it could pass it). Both now use `answered_status()` in
 `tests/spam/httpfixture.py`, which matches SPAM's two wordings ("server answered 404",
 "the server answered HTTP status 404"), unit-tested by the new `make httpfixture-test`
-(in `make check`). (2) `out[below(n)] ^= (uint8_t)(1 + below(255))` in the slopnet and
+(in `make check`), which also fails if any Python test under `scripts/tests/` or
+`tests/` looks for a bare registered HTTP status code as a substring (`"404" in`). (2) `out[below(n)] ^= (uint8_t)(1 + below(255))` in the slopnet and
 resolver fuzz tests, and the same shape in `gfx-test.c`'s PPM fuzz, left the order of
 the two draws to the compiler; each is now two statements, value first, which an
 experiment showed is GCC's order (index first gives netlink 6566, DHCP 3836, DNS 4398).
@@ -18,12 +19,22 @@ stated count stays (netlink 6562, DHCP 3862, DNS 4367). No cheap automated check
 this pattern exists: `-Wall` (with `-Wsequence-point`) and `-Werror` compiled the old
 lines without a warning. (3) `scripts/check-no-test-hooks.sh` reported "no test-only
 hooks" with status 0 when `grep`, `sort` or `tr` was missing or failed, and passed a
-hooked file whose name starts with `-` (grep read the name as options); it now checks
-each stage and exits 2 naming the tool, and passes `--` to grep. Evidence (Docker
+hooked file whose name starts with `-` (grep read the name as options, or a name of
+exactly `-` as standard input); it now checks each stage and exits 2 naming the tool,
+passes `--` to grep, and passes a relative name starting with `-` as `./NAME`, so
+every such name, `-` included, is read as the file. Known limit: a broken `grep` that
+prints a match but exits 1 still gives "no test-only hooks" (only a missing or failing
+tool is caught). Review round (P3-1, P3-2, P3-3): the auth suite's unreadable-file
+case is skipped, with a counted SKIP line, only when `chmod 000` leaves the file
+readable (root, or the Docker Desktop bind mount); on a tmpfs it runs. Evidence (Docker
 `slopinux-dev`, x86_64 under emulation, uid 1000): `httpfixture-test` 25 checks FAIL
 before (no helper), PASS after; the servers module of `spam-http-repo-test.py` PASS
 287 commands and `spam-build-test.py` PASS 2,360 checks after the fix;
-`slopuser-auth-test.sh` FAIL with 25 problems before the fix, PASS after;
+`slopuser-auth-test.sh` FAIL with 25 problems before the fix, PASS after; after the
+review round, the two cases for a file named `-` FAIL (2 problems) before their fix
+and the suite PASS after: on a tmpfs 0 skipped, on the bind mount 1 skipped (it had
+failed there with 1 problem); `httpfixture-test` PASS 103 checks, FAIL 1 with one call
+site put back to `"404" not in`;
 `slopnet-parser-test unit`/`fuzz 12000`, `resolv-test unit`/`fuzz 12000`,
 `slopgfx-test` and `slopgfx-test-ubsan` output byte-identical before and after;
 `-fanalyzer` PASS on the three C files. **Not run locally:** the full
