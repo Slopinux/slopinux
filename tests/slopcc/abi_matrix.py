@@ -12,7 +12,8 @@ every return class:
       a float pair sharing an eightbyte with an int, X87 (long double members, always
       memory as arguments, %st0 as a result), MEMORY by size, by an unaligned
       (packed) member and by X87UP without X87, __int128 members, arrays, nested
-      structures, bit-fields, unions merging classes, over-aligned structures;
+      structures, bit-fields, unions merging classes (among them INTEGER with X87 and
+      X87UP, which gives INTEGER), over-aligned structures;
   the signatures, for each type T: `T f(T)`; T after five integer arguments (one
       general register left: a two-register T goes to the stack) and after six;
       T after seven doubles and after eight; T as the only variadic argument, after
@@ -22,8 +23,9 @@ every return class:
   the directions: each signature twice, once called from A and defined in B and once
       the other way round.
 
-Each callee compares every argument it receives (every named member) with the value
-the caller passed and each caller compares the result; a mismatch prints the test,
+Each callee compares every argument it receives (every named member of a structure;
+of a union, the member listed in UNION_CHECK, which covers every byte but a long
+double's padding) with the value the caller passed and each caller compares the result; a mismatch prints the test,
 the argument and the direction. The pair is linked four times like the project's
 programs (sloplibc's start.o and libsloplibc.a): A by slopcc and B by GCC, A by GCC
 and B by slopcc (so slopcc code calls and is called by GCC code, both ways, in both
@@ -153,7 +155,19 @@ AGGS = {
     "UL": ("union", [("L", "a", None, None), ("l", "b", None, None)], ""),
     "Udd": ("union", [("Sdd", "a", None, None), ("d", "b", None, None)], ""),
     "Ufi": ("union", [("Sff", "a", None, None), ("l", "b", None, None)], ""),
+    # INTEGER merged with X87 and X87UP gives INTEGER (3.2.3 rule (4)(c) before (4)(d)):
+    # two INTEGER eightbytes, in registers
+    "ULc16": ("union", [("L", "a", None, None), ("uc", "b", 16, None)], ""),
+    "ULl2": ("union", [("L", "a", None, None), ("l", "b", 2, None)], ""),
+    # and their neighbours: X87 with SSE (MEMORY), X87 with a 4-byte INTEGER (the
+    # second eightbyte X87UP alone: MEMORY)
+    "ULd": ("union", [("L", "a", None, None), ("d", "b", None, None)], ""),
+    "ULi": ("union", [("L", "a", None, None), ("i", "b", None, None)], ""),
 }
+
+# the member of a union that is set and checked: one that covers every byte of the
+# union except a long double's padding (the first member when not listed)
+UNION_CHECK = {"Ufd": "b", "Uc12": "a", "ULc16": "b", "ULl2": "b"}
 
 # the variadic argument types: those default argument promotions leave alone
 VARIADIC = ["i", "u", "l", "ul", "ll", "ull", "p", "d", "L", "q", "uq"] + list(AGGS)
@@ -231,7 +245,11 @@ class Value:
             return v, [(path, v)]
         kw, members, attr = AGGS[t]
         inits, checks = [], []
-        chosen = members[:1] if kw == "union" else members
+        if kw == "union":
+            want = UNION_CHECK.get(t, members[0][1])
+            chosen = [x for x in members if x[1] == want]
+        else:
+            chosen = members
         for mt, m, count, bits in chosen:
             if count:
                 parts = []
@@ -248,6 +266,8 @@ class Value:
                 i, c = self.make(rng, mt, "%s.%s" % (path, m))
                 inits.append(i)
                 checks += c
+        if kw == "union":
+            return "{ .%s = %s }" % (chosen[0][1], inits[0]), checks
         return "{ %s }" % ", ".join(inits), checks
 
     def decl(self, var):

@@ -8,7 +8,10 @@
  * general register, "m" inputs and outputs (also a structure member and an array
  * element), named operands %[name], %% in the template, several template lines,
  * float operands in SSE registers, a float on the x87 stack, the "memory" and "cc"
- * clobbers and caller-saved register clobbers, and asm with no operands. */
+ * clobbers and caller-saved register clobbers, and asm with no operands; and three
+ * cases from the review: an "r" operand beside a clobbered register the template
+ * writes, an "m" operand through a pointer beside a "c" input, and an input-only "t"
+ * operand run more times than the x87 stack has registers. */
 #include "runtest.h"
 
 static inline long double xp_ld_sqrt(long double x)
@@ -46,6 +49,22 @@ static volatile int vi = 41;
 static volatile long vlg = 0x123456789l;
 
 struct holder { int pad; unsigned short cw; long arr[3]; };
+
+static int mem_target;
+
+/* The x87 stack top (the status word's TOP field), read in a function of its own: the
+ * System V ABI has the x87 stack empty at every call, so two reads differ only when an
+ * __asm__ statement left something on it. Called through a volatile pointer so that no
+ * compiler inlines it into code holding x87 values. */
+static unsigned x87_top(void)
+{
+    unsigned short sw;
+
+    __asm__ volatile("fnstsw %0" : "=m"(sw));
+    return (sw >> 11) & 7u;
+}
+
+static unsigned (*volatile x87_top_p)(void) = x87_top;
 
 int main(void)
 {
@@ -140,6 +159,35 @@ int main(void)
         __asm__ volatile("xorl %%r8d, %%r8d\n\txorl %%r10d, %%r10d" : : : "r8", "r10", "xmm3", "cc");
         __asm__("");
         p_i("nothing clobbered that was not named", keep);
+    }
+    {
+        long a = 0, b = vlg & 0xff;
+
+        /* a clobbered register the template really writes is not given to an "r"
+         * operand */
+        __asm__("xorl %%eax, %%eax\n\tmovq %1, %0" : "=d"(a) : "r"(b) : "rax");
+        p_i("r operand beside a written clobber", a);
+    }
+    {
+        int *ip = &mem_target, n = vi + 1;
+
+        /* an "m" operand through a pointer next to a "c" input: the address is not
+         * formed in %rcx */
+        __asm__("movl %1, %0" : "=m"(*ip) : "c"(n));
+        p_i("m through a pointer beside a c input", mem_target);
+    }
+    {
+        float fs = 0;
+        long double lx = vl;
+        unsigned top = x87_top_p();
+        int k;
+
+        /* an input-only "t" operand, 12 times (more than the 8 x87 registers): each
+         * statement must leave the x87 stack as it found it */
+        for (k = 0; k < 12; k++)
+            __asm__("fsts %0" : "=m"(fs) : "t"(lx + k));
+        p_i("t input only, last value stored", (int)fs);
+        p_i("x87 stack as before after 12 input-only t operands", x87_top_p() == top);
     }
     return 0;
 }

@@ -25,3 +25,7 @@ x float=250
 +x double=100
 t float input=725
 nothing clobbered that was not named=5
+r operand beside a written clobber=137
+m through a pointer beside a c input=42
+t input only, last value stored=13
+x87 stack as before after 12 input-only t operands=1

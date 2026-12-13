@@ -572,10 +572,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   Stage 8 #14f, D-144, docs/slopcc/README.md §14). `slopcc-abi-matrix`
   (`tests/slopcc/abi_matrix.py`) generates two translation units of calls covering
   every argument and result class of the System V x86-64 ABI, by value and through
-  `...` (every scalar type and 60 structures and unions chosen to reach each
-  classification rule, alone, after the integer and the vector registers are used up,
+  `...` (every scalar type and 64 structures and unions chosen to reach each
+  classification rule, among them INTEGER merged with X87 and X87UP, alone, after the integer and the vector registers are used up,
   and in random signatures of up to 16 arguments), each signature called in both
-  directions, every argument and result member checked at run time; the pair is linked
+  directions, every argument and result member checked at run time (of a union, the
+  member that covers every byte but a `long double`'s padding); the pair is linked
   with A by slopcc and B by GCC, the reverse, both by GCC and both by slopcc, and every
   build must run every call without a mismatch. `slopcc-libc-math`
   (`tests/slopcc/libc_math.py`, 14e's second acceptance test) compiles sloplibc's
@@ -584,9 +585,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   against it (once with libc-test's own objects from GCC, once with its float, math,
   mtrans and printf parts also compiled by slopcc) and requires the default run of
   `scripts/tests/libc-test.sh` to pass (status 0, no standard error, the exact
-  standard output). The run tests gain `int128`, `gnubuiltins`, `variadic`,
-  `structval` and `asm`, and `slopcc-codegen-fuzz` an ABI section per program
-  (structures by value, variadic calls, `__int128`). Locally on the arm64 Mac,
+  standard output). The run tests gain `int128` (with `switch` on `__int128` and a
+  zero divisor faulting in a child process), `gnubuiltins` (with every constant copy
+  size from 0 to 17 at odd alignments), `variadic`, `structval` and `asm`, and
+  `slopcc-codegen-fuzz` an ABI section per program (structures by value, variadic
+  calls, `__int128`). Locally on the arm64 Mac,
   libc-test (also the plain GCC build) crashes under Rosetta; under `qemu-x86_64` the
   slopcc builds give exactly the GCC build's output.
 - `make slopcc-ubsan-test`, `slopcc-ubsan-fuzz`, `slopcc-ubsan-sources` and

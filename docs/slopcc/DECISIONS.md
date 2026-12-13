@@ -945,8 +945,9 @@ reserved for the compiler; D-113 explains).*
   3. **The overflow builtins with a 128-bit operand or result are refused** (not
      supported yet; no source has one). Alternatives: (a) as now; (b) implement them
      with 256-bit intermediate values.
-  4. **`__builtin_memcpy` is an inline `rep movsb`**, never a call of `memcpy`, in line
-     with D-140's rule for structure copies (GCC calls `memcpy` for a variable size).
+  4. **`__builtin_memcpy` is inline**, never a call of `memcpy`, in line with D-140's
+     rule for structure copies (GCC calls `memcpy` for a variable size): `rep movsb`,
+     or for a constant size up to 16 the loads and stores of choice 15.
      Alternatives: (a) as now; (b) call `memcpy` (smaller code; a call introduced by
      the compiler, against the owners' rule).
   5. **`__builtin_unreachable` emits nothing** (control does not reach it; with
@@ -965,13 +966,26 @@ reserved for the compiler; D-113 explains).*
      MEMORY arguments into temporaries while evaluating them (one more copy); (c) pass
      the destination as the hidden pointer when it cannot alias (fewer copies, needs
      alias analysis, 14l).
+     *Added in the review round:* the reasoning above covers an argument that is an
+     lvalue (or a comma or `?:` result naming one), where either value is allowed. It
+     does not cover an assignment expression: in `f(x = mk(1), g())`, where `g` writes
+     `x.a[0] = 999`, the argument's value is the value stored (C17 6.5.16p3), so it is 1
+     whichever way the calls are ordered, but slopcc passes `x`'s address and copies at
+     the call, after `g`, and passes 999. Measured (2026-12-13, GCC 16.2.1 `-O0` and
+     `-O2`, the same values): `f(x = mk(1), g())` slopcc 999, GCC 1 (GCC evaluates the
+     arguments from right to left, so `g` runs first); `h(g(), x = mk(2))` slopcc 2,
+     GCC 999 (GCC defers the copy the same way); `f(x, g())`, `f((0, x), g())` and
+     `f(c ? x : y, g())` both 999 (either value allowed). The standard fixes no
+     evaluation order in any of these, and GCC has the same deferral in the mirrored
+     order, so the code is unchanged; alternative (b) is the fix if the owners want the
+     assignment case to give the stored value.
   8. **The `__asm__` subset** of README §14: the constraints `a c d S D r x t m`, a
      matching digit, `= + &`; the clobbers `memory`, `cc`, caller-saved registers;
      `%N`, `%[name]`, `%%`; operands written by size; no `#APP` comments; an empty
      template line writes nothing. Refused: other constraints and alternatives, operand
-     modifiers, callee-saved clobbers (slopcc saves only `%rbp`), bit-field and
-     `__int128` operands, more operands than free registers. Alternatives: (a) as now;
-     (b) a larger subset when a source needs it.
+     modifiers, callee-saved clobbers (slopcc saves only `%rbp`), x87 stack clobbers
+     (choice 16), bit-field and `__int128` operands, more operands than free registers.
+     Alternatives: (a) as now; (b) a larger subset when a source needs it.
   9. **A variadic function always saves `%xmm0`-`%xmm7`** in its register save area
      (8 bytes each, `movsd`), without GCC's `testb %al, %al` guard. Alternatives: (a) as
      now (one code path, no new instruction; costs eight stores per call); (b) the
@@ -997,6 +1011,64 @@ reserved for the compiler; D-113 explains).*
       does not generate these operations. Alternatives: (a) as now; (b) a test-only
       link of GCC builds with libgcc (outside the ELF audit; a host binary never put in
       an image).
+
+  *Added in the review round (2026-12-13): choices the code made that this record did
+  not list, and two new ones.*
+
+  15. **Copies of a constant size up to 16 bytes are loads and stores** of 8, 4, 2 and
+      1 bytes through `%rax` at increasing offsets (structure copies, and a
+      `__builtin_memcpy` whose size is a constant expression); larger ones, sizes known
+      only at run time and copies from or to a volatile structure stay `rep movsb`
+      (D-140 choice 17 unchanged). Cause: libc-test's debug-allocator build compiled by
+      slopcc took 141 s under `qemu-x86_64` against 35 s for `gcc -O0`, the 8-byte
+      `__builtin_memcpy` in `debug_poison_check` being a `rep movsb` of 8 bytes (the
+      14i review). 16 is the largest register-class aggregate, so every structure
+      passed or returned in registers and every 8-byte word copy is covered, while a
+      copy grows by at most 8 instructions (15 bytes: 8 + 4 + 2 + 1); only forms of §10
+      are used. The real sources grow by 2,098 lines of assembly (0.10%). Alternatives:
+      (a) as now; (b) 8 bytes only (just the word copies); (c) 32 or 64 bytes (more
+      code for fewer `rep` starts); (d) leave everything to 14l's optimizer.
+  16. **`__asm__` clobbers of the x87 stack (`"st"`, `"st(1)"`-`"st(7)"`) are refused**
+      as not supported yet. With `"st"` GCC treats a `t` input as popped by the
+      template; slopcc pops such an input itself after the template, so it would pop
+      twice (a stack underflow, the invalid and stack-fault flags set). No source has
+      such a clobber. Alternatives: (a) as now; (b) honour `"st"`: no pop after the
+      template when an input-only `t` operand is clobbered, and the `st(N)` names
+      accepted as no-ops (before the review round they were accepted and ignored).
+  17. **The builtins of 14f are never folded:** `__builtin_clz`, `ctz`, `bswap` and the
+      overflow builtins of constants are calls, not constant expressions, so a context
+      that needs one (`static int z = __builtin_clz(16);`, an array size,
+      `_Static_assert`) refuses them as not a constant expression; GCC folds them. C17
+      does not require folding (a call is not an integer constant expression), and the
+      owners decided this for `clz`/`ctz` already (README §1 item 14). Alternatives:
+      (a) as now; (b) fold them like GCC.
+  18. **A basic `__asm__` (no colon) follows the extended-template rules:** `%` must be
+      written `%%`, so `__asm__("movq %rsp, %rax")` is refused (a template operand
+      form not supported) where GCC copies basic asm text literally. The four
+      statements of the sources are extended ones; no basic statement in the sources
+      reaches this. Alternatives: (a) as now; (b) copy basic asm text literally.
+  19. **Several letters in one constraint** (`"rm"`, `"rx"`, `"+rm"`) are accepted and
+      resolved by the fixed order `a c d S D`, `r`, `x`, `t`, `m`: the first letter
+      that applies wins (`"rm"` is always a register). Alternatives with commas (GCC's
+      multiple alternatives) stay refused. Alternatives: (a) as now; (b) refuse several
+      letters too; (c) prefer `m` when no register is free.
+  20. **`r` operands get `%rax %rcx %rdx %rsi %rdi %r8 %r9` only** (never `%r10` or
+      `%r11`, which the code generator uses as scratch), each register held by at most
+      one operand: an output never shares a register with an input (GCC may), so eight
+      `r` operands are refused (GCC accepts them). Alternatives: (a) as now; (b) let
+      an output share a dead input's register (as GCC, without `&`); (c) add `%r10`
+      and `%r11`.
+  21. **An `__int128` shift count is reduced modulo 128** (a count of 128 or more, or
+      a negative one, is undefined behaviour, C17 6.5.7p3; this gives a defined result
+      from three code paths instead of four). Alternatives: (a) as now; (b) no
+      reduction (a count of 128 or more takes the path for 64 and above and gives 0 or
+      the sign).
+  22. **A zero `__int128` divisor divides by zero in `div`** (SIGFPE), whatever the
+      dividend: the division sends a divisor with a zero high half and a zero low half
+      to the 64-bit path, where `div` faults, as for the other integer types (undefined
+      behaviour, C17 6.5.5p5; `run/int128` checks it in a child process). Alternatives:
+      (a) as now; (b) let a zero divisor run the long division (a quotient of all
+      ones, no fault).
 - **Why:** lowering `__int128` at once keeps the back end and the assembler contract
   almost unchanged (one new instruction for `__int128`, four for the builtins, one
   addressing form), and inline code keeps programs free of helper dependencies; frame

@@ -9,6 +9,9 @@
  *
  * The operands come from volatile objects, so nothing is folded at compile time;
  * a few constant expressions check the folded path too. */
+#include <signal.h>
+#include <sys/wait.h>
+
 #include "runtest.h"
 
 typedef __int128 i128;
@@ -477,6 +480,127 @@ static void objects(void)
     }
 }
 
+/* switch on __int128 and unsigned __int128: labels beyond 64 bits, labels equal in
+ * the low half, unsigned labels in [2^63, 2^64), the extremes, enough labels for the
+ * binary search; each value is passed through a volatile object. */
+#define I128_MAX ((i128)(~(u128)0 >> 1))
+#define I128_MIN (-I128_MAX - 1)
+
+static int sw_s(i128 v)
+{
+    switch (v) {
+    case (i128)1 << 64: return 1;
+    case 0: return 2;
+    case (i128)0x8000000000000000ull: return 3;
+    case -(i128)0x8000000000000000ull: return 4;
+    case -1: return 5;
+    case I128_MIN: return 6;
+    case I128_MAX: return 7;
+    case ((i128)1 << 64) + 5: return 8;
+    case 5: return 9;
+    case -((i128)1 << 64): return 10;
+    case (i128)0xffffffffffffffffull: return 11;
+    case -(i128)0xffffffffffffffffull: return 12;
+    default: return 99;
+    }
+}
+
+static int sw_u(u128 v)
+{
+    switch (v) {
+    case 0xffffffffffffffffull: return 1;
+    case 2: return 2;
+    case 0x8000000000000000ull: return 3;
+    case (u128)1 << 64: return 4;
+    case ((u128)2 << 64) | 2: return 5;
+    case ~(u128)0: return 6;
+    case (u128)1 << 127: return 7;
+    case ~(u128)0 - 0xffffffffffffffffull: return 8;
+    case 0: return 9;
+    default: return 99;
+    }
+}
+
+/* few labels: compared one by one */
+static int sw_few(i128 v)
+{
+    switch (v) {
+    case (i128)1 << 64: return 1;
+    case 0: return 2;
+    default: return 9;
+    }
+}
+
+static volatile i128 sw_sv[] = {
+    (i128)1 << 64, 0, (i128)0x8000000000000000ull, -(i128)0x8000000000000000ull, -1,
+    I128_MIN, I128_MAX, ((i128)1 << 64) + 5, 5, -((i128)1 << 64),
+    (i128)0xffffffffffffffffull, -(i128)0xffffffffffffffffull,
+    ((i128)1 << 65), (i128)0x7fffffffffffffffull, ((i128)3 << 64) + 5, I128_MIN + 1,
+};
+static volatile u128 sw_uv[] = {
+    0xffffffffffffffffull, 2, 0x8000000000000000ull, (u128)1 << 64, ((u128)2 << 64) | 2,
+    ~(u128)0, (u128)1 << 127, ~(u128)0 - 0xffffffffffffffffull, 0,
+    ((u128)1 << 64) | 2, ((u128)0xffffffffffffffffull << 64) | 2, (u128)3 << 64,
+    ~(u128)0 - 1,
+};
+
+static void switches(void)
+{
+    unsigned k;
+
+    for (k = 0; k < sizeof sw_sv / sizeof sw_sv[0]; k++) {
+        p_i("switch s", sw_s(sw_sv[k]));
+        p_i("switch few", sw_few(sw_sv[k]));
+    }
+    for (k = 0; k < sizeof sw_uv / sizeof sw_uv[0]; k++)
+        p_i("switch u", sw_u(sw_uv[k]));
+}
+
+/* A zero divisor divides by zero in the processor's `div` (README §14): a child
+ * process dividing by zero must die of SIGFPE, with a dividend below 2^64 (the 64-bit
+ * fast path), one of 2^64 or more and a signed remainder. Division by zero is
+ * undefined behaviour; this checks slopcc's documented code shape. The GCC build has
+ * no inline 128-bit division (see above), so its child divides 64-bit values by zero
+ * instead, the same instruction slopcc's code reaches. */
+static volatile u128 zero_u;
+
+static int div0_faults(int which)
+{
+    pid_t pid = fork();
+    int st = 0;
+
+    if (pid < 0)
+        return -1;
+    if (pid == 0) {
+#ifdef RUNTEST_SLOPCC
+        volatile u128 q;
+
+        if (which == 0)
+            q = vu[2] / zero_u;
+        else if (which == 1)
+            q = vu[4] / zero_u;
+        else
+            q = (u128)((i128)vu[5] % (i128)zero_u);
+#else
+        volatile unsigned long long q, n = 5, z = (unsigned long long)zero_u;
+
+        q = n / z + (unsigned)which;
+#endif
+        (void)q;
+        _exit(0);
+    }
+    if (waitpid(pid, &st, 0) != pid)
+        return -1;
+    return WIFSIGNALED(st) && WTERMSIG(st) == SIGFPE;
+}
+
+static void div_zero(void)
+{
+    p_i("zero divisor, dividend below 2^64: SIGFPE", div0_faults(0));
+    p_i("zero divisor, dividend of 2^64 or more: SIGFPE", div0_faults(1));
+    p_i("zero divisor, signed remainder: SIGFPE", div0_faults(2));
+}
+
 int main(void)
 {
     arith();
@@ -485,5 +609,7 @@ int main(void)
     from_int();
     floats();
     objects();
+    switches();
+    div_zero();
     return 0;
 }

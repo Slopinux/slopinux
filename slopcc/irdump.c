@@ -162,7 +162,7 @@ static void instruction(struct cg *g, const struct ir_func *f, const struct ir_i
         out_fmt(g, ", %lld\n", (long long)i->imm);
         return;
     case IR_COPYMEM:
-        out_str(g, "copymem ");
+        out_str(g, i->is_volatile ? "copymem volatile " : "copymem ");
         mem(g, &i->mem);
         out_fmt(g, ", [v%u], %lld\n", i->b, (long long)i->imm);
         return;
