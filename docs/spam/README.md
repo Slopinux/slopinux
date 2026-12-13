@@ -1149,7 +1149,7 @@ or an `https://` one since D-120):
 | `metadata/root/N.json` | root version N = 1, 2, …: identity, role keys and thresholds | `metadata/` |
 | `metadata/snapshot/N.json` | snapshot version N: the exact targets file of this repository version | `metadata/` |
 | `metadata/targets/N.json` | targets version N: packages, versions, architectures, download locations, checksums, publisher keys, dependency information | `packages.json` |
-| anywhere a targets entry points | `.slpkg` archives (relative path or HTTP(S) URL; may be hosted separately) | — |
+| anywhere a targets entry points | `.slpkg` archives (a relative path below the repository root; a full URL is refused, D-118) | — |
 
 Signatures are embedded in every file instead of a separate `signatures/` directory,
 so a file and its signatures can never be read from two different repository
@@ -3849,7 +3849,10 @@ repository/
 ```
 
 
-Package archives can be hosted separately from repository metadata.
+Package archives can be hosted separately from repository metadata. (The owners'
+later answer 171.b, implemented since D-118, refuses a full URL as an archive
+location: archives come only from the repository's own servers; see §11's
+implementation notes above.)
 
 Repository metadata must include:
 
