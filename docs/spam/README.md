@@ -1729,7 +1729,7 @@ spam repo create /srv/repo --name main \
 # The archives are prepared trees packaged and signed with the package key:
 spam package ./hello-1.0.0 --sign-key ~/keys/packages
 spam package ./libgreet-1.0.0 --sign-key ~/keys/packages
-spam repo publish /srv/repo hello-1.0.0.slpkg libgreet-1.0.0.slpkg --root-sha256 HEX \
+spam repo publish /srv/repo hello-1.0.0-x86_64.slpkg libgreet-1.0.0-x86_64.slpkg --root-sha256 HEX \
     --publisher-key ~/keys/packages.pub \
     --expires targets=2027-06-01T00:00:00Z --expires snapshot=2027-01-01T00:00:00Z \
     --expires timestamp=2026-12-31T00:00:00Z \
