@@ -6172,7 +6172,7 @@ raised, its exit status and its class are unchanged. Host case
   only copy of an archive that a repository no longer serves? (6) For build caches:
   the scope lock for a whole build, or the separate build lock proposed above?
 
-## D-140 — `spam build` and `spam package` accept the `spam key generate` key file
+## D-146 — `spam build` and `spam package` accept the `spam key generate` key file
 
 - **Date:** 2026-12-13 · **Status:** implemented on `spam-package-keyfile`, stacked
   on the live-repository documentation PR #213. The owner did not answer this

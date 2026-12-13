@@ -1029,7 +1029,7 @@ and, with `--install`, `install`); the text answer adds one line per dependency,
 **Signing key.** A file of the user's own (single link, no group or other access) with
 the 32-byte Ed25519 seed: 32 raw bytes, 64 lowercase hex digits and an optional
 newline, or the 97-byte private key file `spam key generate` writes (the same file
-that signs repository roles; D-140). The 64-hex form is also the public key file's
+that signs repository roles; D-146). The 64-hex form is also the public key file's
 text, so never pass a `.pub` file as `--sign-key`, even after changing its mode:
 use the generated key file, whose header makes the two unambiguous. SPAM reads it
 outside the sandbox, keeps the seed in memory only while it derives the public key
@@ -1759,7 +1759,7 @@ public key their signature must verify with.
   exclusively with mode 0600 (never replaced, never widened), `FILE.pub` (0644).
   Prints the paths and the public key, never the private key. The private file is
   accepted wherever SPAM reads a private key: repository roles, `spam build
-  --sign-key` and `spam package --sign-key` (D-116, D-140). Refuses a directory on
+  --sign-key` and `spam package --sign-key` (D-116, D-146). Refuses a directory on
   the path that others can write, a symbolic link in the path, and a repository or
   SPAM state directory on the path (below).
 - `repo create DIR --name NAME --role-key ROLE=FILE.pub … [--threshold ROLE=M …]

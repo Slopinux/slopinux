@@ -183,7 +183,7 @@ fn read_in(dir: &Fd, path: &str, max: usize, what: &str) -> Result<Vec<u8>> {
 
 /// The 32-byte Ed25519 seed in a signing key file: 32 raw bytes, 64 lowercase
 /// hex digits with an optional final newline (the format of `--key`), or the
-/// 97-byte private key file `spam key generate` writes (D-116, D-140). The
+/// 97-byte private key file `spam key generate` writes (D-116, D-146). The
 /// key file format is the one a publisher already has; accepting it here means
 /// the same file signs repository roles and packages, and its header keeps a
 /// public key file from being mistaken for a seed.

@@ -731,7 +731,7 @@ def package_cmd():
     meta, files = read_slpkg(out / "tool-0.1-x86_64.slpkg")
     check(meta == (p / "package.toml").read_text() and files == {"bin": ("dir", 0o755, None), "bin/tool": ("file", 0o755, b"tool\n")}, f"package: {files}")
     check("[local-build]" not in meta and j["cached"] is False, "package: not marked as built locally")
-    # D-140: the 97-byte private key file `spam key generate` writes signs a
+    # D-146: the 97-byte private key file `spam key generate` writes signs a
     # package directly, as it already signs repository roles.
     keyfile = role_key("package-keyfile")
     out_keyfile = d / "out-keyfile"

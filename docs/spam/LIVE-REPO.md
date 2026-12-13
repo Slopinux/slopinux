@@ -122,16 +122,16 @@ in 62 s under KVM. The QEMU build and log are under
 - The upload excludes the publisher's `.lock`. The key directory is mode 0700
   and no raw seed copy is kept.
 
-## Package signing key format (fixed by D-140)
+## Package signing key format (fixed by D-146)
 
 When this repository was first published, `spam key generate` wrote the 97-byte
 role-key file (`slopinux-ed25519-private-key-v1\n` plus 64 hex digits and LF),
 while `spam package --sign-key` and `spam build --sign-key` read only a raw
 32-byte Ed25519 seed or 64 lowercase hex digits. The first package therefore
 used a seed extracted from the generated key file; that raw copy was removed
-after D-140 because the key file rebuilds the same archive.
+after D-146 because the key file rebuilds the same archive.
 
-D-140 makes `--sign-key` accept the 97-byte key file directly, so new packages
+D-146 makes `--sign-key` accept the 97-byte key file directly, so new packages
 use `KEYS/packages` and no conversion:
 
 ```sh

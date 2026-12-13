@@ -14,7 +14,7 @@ bytes), made from `build/bin/slophello` with `spam package` and published with
 `7e8b80d078d3dd77d3ed2108dd2b33412c12d7d72cb0965741c70708691776a2`) and the
 root SHA above. Targets, snapshot and timestamp expire 2027-12-31; root
 2036-12-31. The role and package test keys are backed up outside the tree
-(0700). Details, update procedure and the package signing-key rule (D-140) are
+(0700). Details, update procedure and the package signing-key rule (D-146) are
 in [docs/spam/LIVE-REPO.md](spam/LIVE-REPO.md). Evidence this session: locally,
 `repo add https://… --ca`, `update`, `install hello`, running the installed
 binary and `check` PASS in a scratch state; a QEMU Slopinux image (slopinit,
@@ -25,7 +25,7 @@ over HTTPS, installed `hello`, ran it as root and then as `alice`, and
 `build/spam-live-repo/reports/qemu-test-20261213T024548Z-320286.txt`. This is
 test infrastructure, not a production trust root.
 
-**Package signing keys accept `spam key generate` files (D-140, 2026-12-13).**
+**Package signing keys accept `spam key generate` files (D-146, 2026-12-13).**
 `spam build --sign-key` and `spam package --sign-key` now also read the 97-byte
 private key file `spam key generate` writes, so one generated key file signs
 repository roles and packages; the README walkthrough generates
