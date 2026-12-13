@@ -100,6 +100,19 @@ CASE(ubitfield_max, trap, same, ok) { struct bf s; s.u3 = vd(8.0); return s.u3; 
 CASE(ubitfield_max_ok, ok, same, ok) { struct bf s; s.u3 = vd(7.9); return s.u3; }
 CASE(ubitfield_neg, trap, same, ok) { struct bf s; s.u3 = vd(-1.0); return s.u3; }
 CASE(boolfield_ok, ok, same, ok) { struct bf s; s.b = vd(5.0); return s.b; }
+/* a signed 1-bit field holds -1 and 0: its bounds are -2 and 1 (exclusive) */
+struct bf1 { int s1 : 1; };
+CASE(bitfield1_f_m1_ok, ok, same, ok) { struct bf1 s; s.s1 = vf(-1.0f); return s.s1; }
+CASE(bitfield1_f_m19_ok, ok, same, ok) { struct bf1 s; s.s1 = vf(-1.9f); return s.s1; }
+CASE(bitfield1_f_m2, trap, same, ok) { struct bf1 s; s.s1 = vf(-2.0f); return s.s1; }
+CASE(bitfield1_d_m1_ok, ok, same, ok) { struct bf1 s; s.s1 = vd(-1.0); return s.s1; }
+CASE(bitfield1_d_m19_ok, ok, same, ok) { struct bf1 s; s.s1 = vd(-1.9); return s.s1; }
+CASE(bitfield1_d_m2, trap, same, ok) { struct bf1 s; s.s1 = vd(-2.0); return s.s1; }
+CASE(bitfield1_ld_m1_ok, ok, same, ok) { struct bf1 s; s.s1 = vld(-1.0L); return s.s1; }
+CASE(bitfield1_ld_m19_ok, ok, same, ok) { struct bf1 s; s.s1 = vld(-1.9L); return s.s1; }
+CASE(bitfield1_ld_m2, trap, same, ok) { struct bf1 s; s.s1 = vld(-2.0L); return s.s1; }
+CASE(bitfield1_d_09_ok, ok, same, ok) { struct bf1 s; s.s1 = vd(0.9); return s.s1; }
+CASE(bitfield1_d_1, trap, same, ok) { struct bf1 s; s.s1 = vd(1.0); return s.s1; }
 CASE(bitfield32, trap, same, ok) { struct bf s; s.s32 = vd(2147483648.0); return s.s32; }
 CASE(bitfield_compound, trap, same, ok) { struct bf s; s.s3 = vi(1); s.s3 += vd(3.0); return s.s3; }
 CASE(bitfield_compound_ok, ok, same, ok)
