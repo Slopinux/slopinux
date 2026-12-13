@@ -39,8 +39,9 @@ import os
 import re
 import shlex
 import shutil
-import subprocess
 import sys
+
+import childrun
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -64,10 +65,11 @@ INCLUDES = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64", "-I", CASES]
 TIMEOUT = 120
 CASE_RE = re.compile(r"^CASE\((\w+), (trap|ok|sigsegv|sigfpe), (same|trap|ok|sigsegv|sigfpe|skip), "
                      r"(ok|sigsegv|sigfpe|trap)\)", re.M)
-SIGNALS = {-4: "trap", -8: "sigfpe", -11: "sigsegv"}
+CASE_TIMEOUT = 30
 
 checks = 0
 failures = 0
+timing = childrun.Timing()
 
 
 def check(ok, what, detail=""):
@@ -82,13 +84,11 @@ def check(ok, what, detail=""):
 
 
 def run(args, timeout=TIMEOUT, cwd=ROOT):
-    try:
-        p = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return -1000, "", "timeout"
-    return (p.returncode, p.stdout.decode("utf-8", "replace"),
-            p.stderr.decode("utf-8", "replace"))
+    """A build command: (status, stdout, stderr); childrun.TIMED_OUT on a timeout."""
+    rc, out, err, secs = childrun.run_program(args, timeout, cwd=cwd)
+    if rc is None:
+        return childrun.TIMED_OUT, "", "timed out after %.1f s (limit %d s)" % (secs, timeout)
+    return rc, out, err
 
 
 def read(path):
@@ -205,7 +205,7 @@ def program_text(src_text, names):
             "struct ubcase_entry { const char *name; long (*fn)(void); };\n"
             "static const struct ubcase_entry ubcase_table[] = {\n" + table + "\n};\n"
             "int main(int argc, char **argv)\n{\n    unsigned long i;\n\n"
-            "    if (argc != 2)\n        return 2;\n"
+            "    if (argc != 2 || ubcase_no_core() != 0)\n        return 2;\n"
             "    for (i = 0; i < sizeof ubcase_table / sizeof ubcase_table[0]; i++)\n"
             "        if (strcmp(ubcase_table[i].name, argv[1]) == 0)\n"
             "            return ubcase_sink(ubcase_table[i].fn());\n"
@@ -242,10 +242,10 @@ def build_gcc(src, base):
 
 
 def outcome(exe, name):
-    rc, out, err = run([exe, name], timeout=30)
-    if rc == 0:
-        return "ok"
-    return SIGNALS.get(rc, "status %d" % rc)
+    """Run one case in its own process (childrun: no core dump); its outcome."""
+    rc, out, err, secs = childrun.run_program([exe, name], CASE_TIMEOUT, cwd=ROOT)
+    timing.add(secs)
+    return childrun.outcome(rc, secs)
 
 
 def case_program(name, d, counts):
@@ -316,6 +316,7 @@ def main():
             continue
         ncases += case_program(p, d, counts) or 0
     summary = ", ".join("%d %s" % (counts[k], k) for k in sorted(counts))
+    print("slopcc-ubsan-test: case runs: %s; %s" % (timing.summary(), childrun.core_note()))
     if failures:
         print("slopcc-ubsan-test: FAIL (%d of %d checks)" % (failures, checks))
         return 1

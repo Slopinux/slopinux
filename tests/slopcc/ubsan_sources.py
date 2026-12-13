@@ -14,12 +14,14 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import diff_gcc  # noqa: E402
 import parse_sources  # noqa: E402
+import childrun  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
@@ -33,8 +35,14 @@ TIMEOUT = 300
 
 
 def run(argv):
-    p = subprocess.run(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                       timeout=TIMEOUT)
+    """(status, stdout bytes, stderr); a timeout is a failed status with its time."""
+    start = time.monotonic()
+    try:
+        p = subprocess.run(argv, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return childrun.TIMED_OUT, b"", "timed out after %.1f s (limit %d s)" % (
+            time.monotonic() - start, TIMEOUT)
     return p.returncode, p.stdout, p.stderr.decode("utf-8", "replace")
 
 

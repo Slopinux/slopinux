@@ -25,8 +25,9 @@ import os
 import random
 import shlex
 import struct
-import subprocess
 import sys
+
+import childrun
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -48,7 +49,8 @@ SCRATCH = os.path.join(BUILD, "test", "slopcc", "ubsan-fuzz")
 SEED = int(os.environ.get("FUZZ_SEED", "1"))
 PROGRAMS = int(os.environ.get("FUZZ_PROGRAMS", "24"))
 NCASES = int(os.environ.get("FUZZ_CASES", "48"))
-SIGNALS = {-4: "trap", -8: "sigfpe", -11: "sigsegv"}
+CASE_TIMEOUT = 30
+timing = childrun.Timing()
 
 # integer types: name, bits, signed, helper that reads a value at run time
 INTS = {
@@ -284,7 +286,7 @@ def program(rng, nc):
     body.append("struct ubcase_entry { const char *name; long (*fn)(void); };\n"
                 "static const struct ubcase_entry ubcase_table[] = {\n" + table + "\n};\n"
                 "int main(int argc, char **argv)\n{\n    unsigned long i;\n\n"
-                "    if (argc != 2)\n        return 2;\n"
+                "    if (argc != 2 || ubcase_no_core() != 0)\n        return 2;\n"
                 "    for (i = 0; i < sizeof ubcase_table / sizeof ubcase_table[0]; i++)\n"
                 "        if (strcmp(ubcase_table[i].name, argv[1]) == 0)\n"
                 "            return ubcase_sink(ubcase_table[i].fn());\n"
@@ -293,12 +295,11 @@ def program(rng, nc):
 
 
 def run(args, timeout=120):
-    try:
-        p = subprocess.run(args, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return -1000, "", "timeout"
-    return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+    """A build command: (status, stdout, stderr); childrun.TIMED_OUT on a timeout."""
+    rc, out, err, secs = childrun.run_program(args, timeout, cwd=ROOT)
+    if rc is None:
+        return childrun.TIMED_OUT, "", "timed out after %.1f s (limit %d s)" % (secs, timeout)
+    return rc, out, err
 
 
 def link(obj, exe):
@@ -324,8 +325,10 @@ def build_gcc(src, base):
 
 
 def outcome(exe, name):
-    rc, out, err = run([exe, name], timeout=30)
-    return "ok" if rc == 0 else SIGNALS.get(rc, "status %d" % rc)
+    """Run one case in its own process (childrun: no core dump); its outcome."""
+    rc, out, err, secs = childrun.run_program([exe, name], CASE_TIMEOUT, cwd=ROOT)
+    timing.add(secs)
+    return childrun.outcome(rc, secs)
 
 
 def main():
@@ -367,6 +370,7 @@ def main():
             for suffix in ("-slopcc", "-slopcc.s", "-slopcc.o", "-gcc", "-gcc.o", ".c"):
                 if os.path.exists(base + suffix):
                     os.unlink(base + suffix)
+    print("slopcc-ubsan-fuzz: case runs: %s; %s" % (timing.summary(), childrun.core_note()))
     if failures:
         print("slopcc-ubsan-fuzz: FAIL (%d failures in %d cases, seed %d)" % (failures, total, SEED))
         return 1
