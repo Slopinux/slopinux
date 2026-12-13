@@ -651,6 +651,14 @@ SLOPB_COMPONENT_PROGRAMS := slophello slopcrypto-test slopuser slopuser-test get
     slopgfx-test slopnet slopnet-parser-test resolv-test slopsh slopsh-fault-test
 SLOPCC_LIBC_TEST_INITRAMFS       := $(BUILD)/slopcc-libc-test-initramfs.cpio
 SLOPCC_LIBC_TEST_DEBUG_INITRAMFS := $(BUILD)/slopcc-libc-test-debug-initramfs.cpio
+# The images of the components' QEMU suites (14j, D-147). They must be defined before
+# the run-* rules: make expands a rule's prerequisites when it reads the rule
+# (run-test-images-test checks it).
+SLOPCC_INITRAMFS          := $(BUILD)/slopcc-initramfs.cpio
+SLOPCC_SLOPINIT_INITRAMFS := $(BUILD)/slopcc-slopinit-initramfs.cpio
+SLOPCC_LOGIN_INITRAMFS    := $(BUILD)/slopcc-login-initramfs.cpio
+SLOPCC_SLOPNET_INITRAMFS  := $(BUILD)/slopcc-slopnet-initramfs.cpio
+SLOPCC_STAGE6_ROOT_IMAGE  := $(BUILD)/slopcc-stage6-root.img
 
 # Allocator scaling and differential tests (D-121): malloc.c rebuilt with the test-only
 # instrumentation (-DSLOP_MALLOC_TEST=1) for each of the four library variants and linked
@@ -3686,13 +3694,9 @@ resolv-host-test-slopcc: $(SLOPB_STAMP)
 slopgfx-test-slopcc: $(SLOPB_STAMP)
 	@$(SLOPB)/bin/slopgfx-test
 
-# The QEMU suites that boot the components, on images made from build/slop/bin by the
-# GCC build's image scripts, with the GCC suites' deadlines (D-147 choice 5).
-SLOPCC_INITRAMFS          := $(BUILD)/slopcc-initramfs.cpio
-SLOPCC_SLOPINIT_INITRAMFS := $(BUILD)/slopcc-slopinit-initramfs.cpio
-SLOPCC_LOGIN_INITRAMFS    := $(BUILD)/slopcc-login-initramfs.cpio
-SLOPCC_SLOPNET_INITRAMFS  := $(BUILD)/slopcc-slopnet-initramfs.cpio
-SLOPCC_STAGE6_ROOT_IMAGE  := $(BUILD)/slopcc-stage6-root.img
+# The images the QEMU suites of the components boot (run-test-*-slopcc), made from
+# build/slop/bin by the GCC build's image scripts (D-147 choice 5); their variables are
+# defined with the other slopcc images above, before the run-* rules that name them.
 
 $(SLOPCC_INITRAMFS): $(SLOPB_STAMP) scripts/make-initramfs.sh scripts/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-slopcc-slophello.log \
