@@ -921,7 +921,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         malloc-debug-ubsan-slopcc sloplog-test-ubsan-slopcc slopbox-test-ubsan-slopcc \
         slopsh-test-ubsan-slopcc slopuser-test-ubsan-slopcc passwd-test-ubsan-slopcc \
         slopuser-auth-test-ubsan-slopcc slopcrypto-test-ubsan-slopcc \
-        journal-fuzz-ubsan-slopcc slopgfx-test-ubsan-slopcc \
+        journal-fuzz-ubsan-slopcc slopgfx-test-ubsan-slopcc slopsh-fuzz-ubsan-slopcc \
+        userdb-fuzz-ubsan-slopcc config-fuzz-ubsan-slopcc \
         slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources \
         slopcc-ubsan-libc
 
@@ -3782,7 +3783,8 @@ SLOPCC_UBSAN_HOST_SUITES := ubsan-trap-slopcc libc-test-ubsan-slopcc malloc-debu
                             slopsh-test-ubsan-slopcc slopuser-test-ubsan-slopcc \
                             passwd-test-ubsan-slopcc slopuser-auth-test-ubsan-slopcc \
                             slopcrypto-test-ubsan-slopcc journal-fuzz-ubsan-slopcc \
-                            slopgfx-test-ubsan-slopcc
+                            slopgfx-test-ubsan-slopcc slopsh-fuzz-ubsan-slopcc \
+                            userdb-fuzz-ubsan-slopcc config-fuzz-ubsan-slopcc
 
 slopcc-components-ubsan-test: $(SLOPCC_UBSAN_HOST_SUITES)
 
@@ -3845,6 +3847,23 @@ journal-fuzz-ubsan-slopcc: $(SLOPB_AUDITS)
 slopgfx-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@$(SLOPB_RUN)/bin/slopgfx-test-ubsan
+
+# slopsh-fuzz reads $(BUILD)/bin/slopsh-ubsan and $(BUILD)/obj/ubsan/slopsh/ (the
+# slop-run links); userdb-fuzz and config-fuzz run only the UBSan libc-test here
+# (D-146 choice 20). Their time budgets are the GCC targets' (90 s each).
+slopsh-fuzz-ubsan-slopcc: $(SLOPB_AUDITS)
+	@$(SLOPB_RUN_SETUP)
+	@BUILD="$(SLOPB_RUN)" $(PYTHON) tests/slopsh/fuzz_slopsh.py
+
+userdb-fuzz-ubsan-slopcc: $(SLOPB_AUDITS)
+	@$(SLOPB_RUN_SETUP)
+	@BUILD="$(SLOPB_RUN)" PYTHON="$(PYTHON)" USERDB_FUZZ_BINS=libc-test-ubsan \
+	    scripts/tests/userdb-fuzz-test.sh
+
+config-fuzz-ubsan-slopcc: $(SLOPB_AUDITS)
+	@$(SLOPB_RUN_SETUP)
+	@BUILD="$(SLOPB_RUN)" PYTHON="$(PYTHON)" CONFIG_FUZZ_BINS=libc-test-ubsan \
+	    scripts/tests/config-fuzz-test.sh
 
 # The images the QEMU suites of the components boot (run-test-*-slopcc), made from
 # build/slop/bin by the GCC build's image scripts (D-147 choice 5); their variables are
