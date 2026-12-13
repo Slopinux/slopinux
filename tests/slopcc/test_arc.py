@@ -29,12 +29,15 @@ import elfread  # noqa: E402
 import elfwrite as ew  # noqa: E402
 
 BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
 MAKE = os.environ.get("MAKE", "make")
 AR = os.environ.get("AR", "ar")
 LIBS = os.environ.get("SLOPARC_LIBS", "").split()
-SLOPARC = os.path.join(BUILD, "bin", "sloparc")
+SLOPARC = os.path.join(TOOLS_DIR, "sloparc")
 SLOPARC_UBSAN = os.path.join(BUILD, "bin", "sloparc-ubsan")
-SLOPLD = os.path.join(BUILD, "bin", "slopld")
+SLOPLD = os.path.join(TOOLS_DIR, "slopld")
 # Modes and times matter here: work outside the (possibly bind-mounted) build tree.
 WORK = os.path.join(os.environ.get("TMPDIR", "/tmp"), "sloparc-test-%d" % os.getpid())
 USAGE = "usage: sloparc rcs ARCHIVE OBJECT...\n"

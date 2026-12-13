@@ -28,10 +28,13 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
 AS = os.environ.get("AS", "as")
 LD = os.environ.get("LD", "ld")
 PLUGIN = os.environ.get("QEMU_INSN_COUNT", os.path.join(BUILD, "tools", "qemu-insn-count.so"))
-SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+SLOPCC = os.path.join(TOOLS_DIR, "slopcc")
 SCRIPT = os.path.join(ROOT, "scripts", "count-insns.sh")
 SCRATCH = os.path.join(BUILD, "test", "insn-count")
 TIMEOUT = 600

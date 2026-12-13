@@ -25,7 +25,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
-BIN = os.path.join(BUILD, "bin")
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
 CC = os.environ.get("CC", "gcc")
 AR = os.environ.get("AR", "ar")
 WORK = os.path.join(BUILD, "test", "slopcc", "libc-compare-test")
@@ -101,8 +103,8 @@ def make_builds(t, mut, change):
         os.makedirs(os.path.dirname(slop_obj), exist_ok=True)
         run([CC] + CFLAGS + ["-c", "-o", gcc_obj, src])
         defs = ["-D" + mut] if mut and name == "m1" else []
-        run([os.path.join(BIN, "slopcc"), "-S"] + defs + ["-o", slop_obj[:-2] + ".s", src])
-        run([os.path.join(BIN, "slopas"), "-o", slop_obj, slop_obj[:-2] + ".s"])
+        run([os.path.join(TOOLS_DIR, "slopcc"), "-S"] + defs + ["-o", slop_obj[:-2] + ".s", src])
+        run([os.path.join(TOOLS_DIR, "slopas"), "-o", slop_obj, slop_obj[:-2] + ".s"])
         if change == "asm-changed" and name == "m1":
             with open(slop_obj[:-2] + ".s", "a") as f:
                 f.write("\t.text\n\tnop\n")
@@ -110,7 +112,7 @@ def make_builds(t, mut, change):
     slop_members = members[::-1] if change == "member-order" else members
     for lib in LIBS:
         for side, tool, objs in (("", [AR, "rcs"], members),
-                                 ("slop", [os.path.join(BIN, "sloparc"), "rcs"],
+                                 ("slop", [os.path.join(TOOLS_DIR, "sloparc"), "rcs"],
                                   slop_members)):
             path = os.path.join(t, side, "lib", lib)
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -129,7 +131,7 @@ def make_builds(t, mut, change):
                 run([CC] + LDFLAGS + ["-Wl,-Map=" + out + ".map", "-o", out, main_obj] +
                     extra + [archive])
             else:
-                run([os.path.join(BIN, "slopld"), "-static", "-Map=" + out + ".map",
+                run([os.path.join(TOOLS_DIR, "slopld"), "-static", "-Map=" + out + ".map",
                      "-o", out, main_obj, archive])
     if change == "no-gcc-archive":
         os.remove(os.path.join(t, "lib", LIBS[1]))
@@ -141,8 +143,8 @@ def make_builds(t, mut, change):
         slop_obj = os.path.join(t, "slop", "obj", "sloplibc", "src", "o2.o")
         macro = "-D" + change[3:]
         run([CC] + CFLAGS + [macro, "-c", "-o", gcc_obj, src])
-        run([os.path.join(BIN, "slopcc"), "-S", macro, "-o", slop_obj[:-2] + ".s", src])
-        run([os.path.join(BIN, "slopas"), "-o", slop_obj, slop_obj[:-2] + ".s"])
+        run([os.path.join(TOOLS_DIR, "slopcc"), "-S", macro, "-o", slop_obj[:-2] + ".s", src])
+        run([os.path.join(TOOLS_DIR, "slopas"), "-o", slop_obj, slop_obj[:-2] + ".s"])
     if change and change.startswith("ubsan"):
         for name, rel in OBJECTS[1:]:
             src = "%s/%s.c" % (SRC, name)
@@ -152,9 +154,9 @@ def make_builds(t, mut, change):
             os.makedirs(os.path.dirname(slop_obj), exist_ok=True)
             run([CC] + CFLAGS + UBSAN + ["-c", "-o", gcc_obj, src])
             flags = [] if change == "ubsan-unchecked" and name == "m2" else UBSAN
-            run([os.path.join(BIN, "slopcc"), "-S"] + flags +
+            run([os.path.join(TOOLS_DIR, "slopcc"), "-S"] + flags +
                 ["-o", slop_obj[:-2] + ".s", src])
-            run([os.path.join(BIN, "slopas"), "-o", slop_obj, slop_obj[:-2] + ".s"])
+            run([os.path.join(TOOLS_DIR, "slopas"), "-o", slop_obj, slop_obj[:-2] + ".s"])
         prog, lib = PROGS[0]
         main_rel = OBJECTS[2][1]
         for side in ("", "slop"):
@@ -166,7 +168,7 @@ def make_builds(t, mut, change):
                 run([CC] + LDFLAGS + ["-Wl,-Map=" + out + ".map", "-o", out, main_obj,
                                       archive])
             else:
-                run([os.path.join(BIN, "slopld"), "-static", "-Map=" + out + ".map",
+                run([os.path.join(TOOLS_DIR, "slopld"), "-static", "-Map=" + out + ".map",
                      "-o", out, main_obj, archive])
     if change == "extra-program":
         for suffix in ("", ".map"):

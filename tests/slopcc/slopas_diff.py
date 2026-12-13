@@ -37,10 +37,13 @@ import as_run  # noqa: E402
 import diff_gcc  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
 CC = os.environ.get("CC", "gcc")
 AS = os.environ.get("AS", "as")
-SLOPAS = os.path.join(BUILD, "bin", "slopas")
-SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+SLOPAS = os.path.join(TOOLS_DIR, "slopas")
+SLOPCC = os.path.join(TOOLS_DIR, "slopcc")
 RUN_SLOPCC = os.environ.get("SLOPAS_RUN_SLOPCC", SLOPCC)
 RUN_DIR = os.environ.get("SLOPAS_RUN_DIR", os.path.join(ROOT, "tests", "slopcc", "run"))
 SCRATCH = os.path.join(BUILD, "test", "slopas", "diff")

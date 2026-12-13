@@ -40,9 +40,12 @@ sys.path.insert(0, HERE)
 import pptokens  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
 CC = os.environ.get("CC", "gcc")
 MAKE = os.environ.get("MAKE", "make")
-SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+SLOPCC = os.path.join(TOOLS_DIR, "slopcc")
 TIMEOUT = 300
 
 # Directories whose C sources must all be compiled by some audited binary. The four

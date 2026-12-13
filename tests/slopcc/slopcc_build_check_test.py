@@ -31,6 +31,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
 CC = os.environ.get("CC", "gcc")
 AR = os.environ.get("AR", "ar")
 WORK = os.path.join(BUILD, "test", "slopcc", "buildcheck")
@@ -233,7 +236,7 @@ def build_and_check(case, d, sources):
             "--outputs", os.path.join(d, "bin", "prog") + " " +
             os.path.join(d, "lib", "libbc.a")]
     for tool in ("slopcc", "slopas", "sloparc", "slopld"):
-        shutil.copy2(os.path.join(BUILD, "bin", tool), os.path.join(TOOLS, tool))
+        shutil.copy2(os.path.join(TOOLS_DIR, tool), os.path.join(TOOLS, tool))
         argv += ["--tool", "%s=%s" % (tool, os.path.join(TOOLS, tool))]
     status, out = run(argv + ["CASE=" + case, "D=" + d, "FOREIGN=" + FOREIGN,
                               "TOOLS=" + TOOLS])
