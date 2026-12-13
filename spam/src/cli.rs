@@ -65,7 +65,8 @@ Build: build DIR --sign-key FILE [--output DIR] [--option NAME=VALUE]... [--no-c
        [--time-limit SECONDS] [--install [--profile NAME]]; package DIR --sign-key FILE [--output DIR].
 build runs DIR/package.toml's recipe in the build sandbox and writes NAME-VERSION-ARCH.slpkg;
 package signs DIR/payload/ with DIR/package.toml. Neither runs as root. --sign-key FILE is a
-private Ed25519 seed (32 raw bytes or 64 lowercase hex digits, mode 0600).
+private Ed25519 seed (32 raw bytes, 64 lowercase hex digits, or a 97-byte key file from
+spam key generate; mode 0600).
 Publishing (a repository directory and key files; no scope, profile or state):
           key generate FILE (FILE mode 0600 and FILE.pub),
           repo create DIR --name NAME --role-key ROLE=FILE.pub ... [--threshold ROLE=M]
