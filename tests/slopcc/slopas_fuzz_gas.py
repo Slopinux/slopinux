@@ -170,6 +170,8 @@ class Gen:
             return r.choice(REGS[sz])
         if cls == "cl":
             return "%cl"
+        if cls == "ax":
+            return "%ax"
         if cls == "1":
             return "$1"
         if cls in ("i", "i8s", "i8", "u8", "i64"):

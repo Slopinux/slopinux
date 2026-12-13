@@ -16,7 +16,7 @@
 #include "astab.h"
 
 enum {
-    K_NONE, K_R, K_RM, K_M, K_ACC, K_CL, K_ONE, K_I, K_I8S, K_I8, K_U8, K_I64,
+    K_NONE, K_R, K_RM, K_M, K_ACC, K_AX, K_CL, K_ONE, K_I, K_I8S, K_I8, K_U8, K_I64,
     K_R8, K_R16, K_R32, K_R64, K_RM8, K_RM16, K_RM32, K_RM64,
     K_X, K_XM, K_ST0, K_STI, K_REL, K_IND
 };
@@ -25,7 +25,7 @@ static const struct {
     const char *name;
     unsigned char cls;
 } class_names[] = {
-    { "r", K_R }, { "rm", K_RM }, { "m", K_M }, { "a", K_ACC }, { "cl", K_CL },
+    { "r", K_R }, { "rm", K_RM }, { "m", K_M }, { "a", K_ACC }, { "ax", K_AX }, { "cl", K_CL },
     { "1", K_ONE }, { "i", K_I }, { "i8s", K_I8S }, { "i8", K_I8 }, { "u8", K_U8 },
     { "i64", K_I64 },
     { "r8", K_R8 }, { "r16", K_R16 }, { "r32", K_R32 }, { "r64", K_R64 },
@@ -294,6 +294,7 @@ static int match_op(unsigned char cls, const struct opnd *op, unsigned size)
     case K_RM: return is_gpr(op, size) || is_mem(op);
     case K_M: return is_mem(op);
     case K_ACC: return is_gpr(op, size) && op->reg.num == 0;
+    case K_AX: return is_gpr(op, 2) && op->reg.num == 0;
     case K_CL: return is_gpr(op, 1) && op->reg.num == 1 && !(op->reg.flags & RF_HIGH);
     case K_ONE: return op->kind == O_IMM && as_value_const(&op->v) && op->v.c == 1;
     case K_I: return op->kind == O_IMM && imm_fits(op, size);
