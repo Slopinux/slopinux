@@ -183,10 +183,11 @@ decisions in `DECISIONS.md`), named after its top-level source directory.
 | `docs/TESTING.md` | Test categories, how tests are run, quality gates |
 | `docs/STATUS.md` | Real state of every component, claims, known issues, next tasks |
 | `docs/DECISIONS.md` | Project-wide decision records (date, problem, options, choice, why) and the index of every decision number |
-| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit, sloplog, slopbox, slopsh, slopuser, slopcrypto, slopnet, spam) |
+| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit, sloplog, slopbox, slopsh, slopuser, slopcrypto, slopnet, spam, slopfetch) |
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
 | `docs/slopsh/README.md` | Slopsh language reference and per-phase implementation reports |
 | `docs/slopnet/README.md` | slopnet commands, output formats, configuration files and limits |
+| `docs/slopfetch/README.md` | slopfetch user reference: flags, fields, sources, limits and the published package |
 | `docs/spam/README.md` | SPAM package manager: the owners' specification and the implementation notes |
 | `docs/sloptls/README.md` | sloptls TLS library: API for the handshake and `spam`, limits, accepted algorithms, the RFC 5280 path-validation table, host names, trust-anchor files |
 | `docs/spam/HANDOFF.md` | Current SPAM session handoff: PR stack, CI blocker, next-item entry points and validation workflow |
