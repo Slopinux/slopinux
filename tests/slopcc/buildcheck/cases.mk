@@ -23,6 +23,14 @@ ifeq ($(CASE),link-gcc-library)
 LINK_EXTRA := $(FOREIGN)/libgcc.a
 endif
 
+# 14l (D-148): -O0 and -O1 are allowed options; any other optimisation option is not.
+ifeq ($(CASE),good-opt)
+EXTRA_CPPFLAGS := -O1 -O0 -O1
+endif
+ifeq ($(CASE),opt-other)
+EXTRA_CPPFLAGS := -O2
+endif
+
 # Headers from outside the source tree.
 ifeq ($(CASE),include-outside)
 EXTRA_CPPFLAGS := -I/usr/include
@@ -48,6 +56,14 @@ endif
 # Directory and option words that are names of forbidden tools must not be taken for a
 # call of one (review P3-1).
 ifeq ($(CASE),good-paths)
+evil: ;
+endif
+
+ifeq ($(CASE),good-opt)
+evil: ;
+endif
+
+ifeq ($(CASE),opt-other)
 evil: ;
 endif
 

@@ -102,6 +102,9 @@ CASES = [
      "a slopcc command added to the record"),
     ("include-outside", "fail", ["is not -I DIR (in the source tree)"], None, False,
      "slopcc -I/usr/include"),
+    # 14l (D-148): the optimisation options of the stage-2 build.
+    ("good-opt", "pass", [], None, False, "slopcc -O1 -O0 -O1"),
+    ("opt-other", "fail", ["option -O2 is not -I DIR"], None, False, "slopcc -O2"),
     ("written-twice", "fail", ["is written twice"], None, False,
      "a well-formed slopas command writing a.o again"),
     ("toolbin-relinked", "fail", ["is no longer the link"], None, False,

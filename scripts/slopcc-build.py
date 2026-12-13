@@ -26,7 +26,8 @@ build, in this order; any failure fails the build and nothing is written to DIR/
   6. Every recorded command is one of the fixed FORMS, read as shell words: only the
      characters of SAFE, so no quoting, expansion, glob, redirection, pipe or second
      command; a program by its bare name; paths below DIR, or relative paths into the
-     source tree. Each output is written by one command, and every input below DIR is
+     source tree. slopcc's options are -I DIR (in the source tree), -D, -U, and -O0 or
+     -O1 (14l, D-148: the stage-2 compiler of scripts/slopcc-stage2.mk). Each output is written by one command, and every input below DIR is
      the output of an earlier command (slopas reads slopcc's assembly, sloparc
      slopas's objects, slopld those objects and sloparc's archives). Every source of
      --sources is compiled and every file of --outputs is written.
@@ -220,7 +221,7 @@ class Build:
                 bad = [o for o in opts if not self.option_ok(o)]
                 if bad:
                     fail("slopcc option %s is not -I DIR (in the source tree), -D NAME"
-                         "[=VALUE] or -U NAME: %s" % (bad[0], cmd[:300]))
+                         "[=VALUE], -U NAME, -O0 or -O1: %s" % (bad[0], cmd[:300]))
                     return None
                 if not (in_dir(out, d) and out.endswith(".s")):
                     fail("slopcc writes %s, not a .s file below %s: %s" % (out, d, cmd[:300]))
@@ -268,6 +269,8 @@ class Build:
 
     @staticmethod
     def option_ok(o):
+        if o in ("-O0", "-O1"):
+            return True
         if o.startswith("-I"):
             return in_tree(o[2:], True)
         if o.startswith("-D"):
