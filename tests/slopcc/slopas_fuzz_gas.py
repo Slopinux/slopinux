@@ -66,6 +66,8 @@ class Gen:
         self.rows = set()
         self.lines = []
         self.nlabel = 0
+        self.long_names = 0
+        self.long_lines = 0
 
     def edge(self, lo, hi):
         r = self.r
@@ -278,6 +280,30 @@ class Gen:
         for j in range(nlab + 1, nlab + 4):
             out.append(".Lj%d:" % j)
             out.append("\tnop")
+        # lines of any length (D-142 choice 22): a long symbol name, a long data line
+        if r.random() < 0.03:
+            self.long_names += 1
+            ln = "l" + r.choice("nqz_") * r.randint(65530, 300000)
+            out += ["\t.globl\t" + ln, "\t.type\t%s, @function" % ln, ln + ":", "\tnop",
+                    "\tcall\t" + ln, "\tleaq\t%s+8(%%rip), %%rax" % ln, "\tret",
+                    "\t.size\t%s, .-%s" % (ln, ln)]
+        if r.random() < 0.03:
+            k = r.randrange(4)
+            n = r.randint(70000, 200000)
+            if k == 0:
+                line = "\t.byte\t" + ",".join(str(r.randint(-128, 255)) for _ in range(n // 2))
+            elif k == 1:
+                line = ("\t.ascii\t\"" + "".join(r.choice("abc\\101 ") for _ in range(n))
+                        .replace("\\", "\\\\") + "\"")
+            elif k == 2:
+                line = "\t.quad\t" + ",".join(r.choice(["gfun", ".Lb0-.La0", "ext+8",
+                                                         str(r.randint(0, 2 ** 40))])
+                                               for _ in range(n // 4))
+            else:
+                line = "\tnop" + "; nop" * (n // 10) + " # " + "c" * n
+            out.append(line)
+            if len(line) > 65535:
+                self.long_lines += 1
         out += ["lfun:", "gfun:", "\tret", "wk:", "\tret", "\t.size\tgfun, .-gfun",
                 "\t.type\tgfun, @function"]
         # data
@@ -353,6 +379,11 @@ def main():
           "data); table rows used: %d of %d (+ %d branch rows by the jumps); addressing "
           "forms: %d of %d" % (count, compared, nbytes, len(ROWS) - nrel - len(missing_rows),
                                len(ROWS) - nrel, nrel, len(forms) - len(missing_forms), len(forms)))
+    print("slopas-fuzz: programs with a symbol name over 65,535 bytes: %d; with a data or "
+          "statement line over 65,535 bytes: %d" % (gen.long_names, gen.long_lines))
+    if count >= 1000 and (gen.long_names == 0 or gen.long_lines == 0):
+        failures += 1
+        print("slopas-fuzz: FAIL: no long names or no long lines generated")
     if missing_rows:
         failures += 1
         print("slopas-fuzz: FAIL: rows never used: %s" % [ROWS[i][:3] for i in missing_rows][:10])
