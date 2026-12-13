@@ -1223,10 +1223,10 @@ assembler `slopas` on branch `stage8-14g-slopas` (stacked on the 14c branch, res
 from `ca5c8dc7`; the final 14c head `037f1b1d` merged in). `slopas [--64] -o OUT.o IN.s` assembles the GNU `as` AT&T subset
 of a survey (sloplibc's two `.S` files, `gcc -S` of every C source of the build, the 14d
 contract and output) into ELF64 objects with GNU `as` 2.47's section contents, symbols
-and relocations: a 421-row instruction table written from the Intel and AMD manuals,
+and relocations: a 423-row instruction table written from the Intel and AMD manuals,
 GNU's encoding choices, its relaxation algorithm and NOP padding; everything else is
-refused with `FILE:LINE`. Twenty-three choices await the owners (D-142, README §8; twelve
-added in the review round), among them five differences from what slopld accepts (`R_X86_64_8`/`16`, alignments above 65,536,
+refused with `FILE:LINE`. Twenty-four choices await the owners (D-142, README §8; twelve
+added in the review round, one on 2026-12-13), among them five differences from what slopld accepts (`R_X86_64_8`/`16`, alignments above 65,536,
 sections outside its whitelist). Local evidence, 2026-12-12, in the
 `slopinux-dev:latest` container: `slopas-test` PASS (674 checks on `slopas` and
 `slopas-ubsan`; 971 with every case also checked against GNU `as`); `slopas-diff` PASS
@@ -1283,6 +1283,27 @@ PASS (317 runs of 280 sources, 63,900 declaration types equal to GCC's), `slopcc
 PASS (317 runs, 6,946 items of the sources and 446 of the cases equal to GCC's, 194
 wrong and 29 valid programs), `decisions-check` PASS; the analyzer clean on
 `slopcc/asinsn.c`.
+Against the later branches (2026-12-13): every assembly of the 14i branch's run-test
+corpus and real sources and of the 14k branch's UBSan cases and instrumented sources
+(1,051 files, 7.2 million lines) through slopas, refused lines blanked, then compared
+with GNU `as`: all the same. Refused: `fnstsw` (now accepted with a memory operand and
+`%ax`, cases first), and two questions for the owners, decided since: lines over 65,536
+bytes (`longnames`, A) and 32-bit address registers (`leal 1(%ecx), %eax`, B). On `c3c7f298`:
+`slopas-test` PASS (6,034 checks), `slopas-diff` PASS (539 inputs; with 14i's run-test
+corpus 567 inputs, 565 the same, the two others A and B), `slopas-fuzz` PASS (10,000
+programs, 420 of 420 rows; 12,000 UBSan inputs); the analyzer clean on
+`slopcc/asinsn.c` and `slopcc/astab.c`.
+The owners decided on 2026-12-13: slopas accepts lines of any length up to its input
+limit (no line limit; D-142 choice 22), and 32-bit address registers stay refused in
+slopas while slopcc refuses them in `__asm__`. Cases first (`064f9307`), then the change
+(`f5bca6d2`: the line and operand buffers take the longest line of the input); the fuzz
+generator now makes long names and lines (`2b79f02f`). A 16 MiB line of any kind takes
+at most 0.43 s, a 64 MiB one-line input peaks at about 400 MiB. On `2b79f02f`:
+`slopas-test` PASS (6,090 checks), `slopas-diff` PASS (539 inputs; with 14i's run-test
+corpus 567 inputs, 566 the same: `longnames` now equal, `asm.c.in` still refused on
+`leal 1(%ecx), %eax` until the compiler's change), `slopas-fuzz` PASS (10,000 programs,
+289 with a name and 323 with a line over 65,535 bytes; 12,000 UBSan inputs); the
+analyzer clean on `slopcc/asparse.c` and `slopcc/asopnd.c`.
 Not run: `make check`, `make analyze`, `repro-check`, `make run-tests`; libc-test does
 not run in the emulated container for any build; CI runs them.
 **Stage 8 #14 part 8 (slopcc 14h, D-141, [docs/slopcc/README.md](slopcc/README.md) §12):** the

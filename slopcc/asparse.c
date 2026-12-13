@@ -214,7 +214,19 @@ int as_assemble(struct as *as, const char *file, const char *text, size_t len)
 
     as->file = file;
     as->line = 0;
-    buf = as_alloc(as, AS_MAX_LINE + 1u);
+    /* No line limit (D-142 choice 22): the buffers for one line and one operand take
+     * the longest line, which the input limit bounds. */
+    as->maxline = 0;
+    while (start < len) {
+        const char *nl = memchr(text + start, '\n', len - start);
+        size_t end = nl != NULL ? (size_t)(nl - text) : len;
+
+        if (end - start > as->maxline)
+            as->maxline = end - start;
+        start = end + 1;
+    }
+    start = 0;
+    buf = as_alloc(as, as->maxline + 1u);
     if (buf == NULL)
         return -1;
     /* .text, .data and .bss exist in every object, in this order; input starts in .text. */
@@ -227,11 +239,6 @@ int as_assemble(struct as *as, const char *file, const char *text, size_t len)
         size_t end = nl != NULL ? (size_t)(nl - text) : len;
 
         as->line++;
-        if (end - start > AS_MAX_LINE) {
-            as_error(as, "line longer than %u bytes", AS_MAX_LINE);
-            as->stop = 1;
-            break;
-        }
         if (memchr(text + start, '\0', end - start) != NULL) {
             as_error(as, "NUL byte in the input");
         } else {

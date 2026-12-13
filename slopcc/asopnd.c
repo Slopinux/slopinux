@@ -126,17 +126,17 @@ static int reg_operand(struct as *as, const char **pp, struct reg *r)
     return 0;
 }
 
-/* Expression from text [s, e), a part of one line (so at most AS_MAX_LINE bytes). */
+/* Expression from text [s, e), a part of one line (so at most as->maxline bytes). */
 static int sub_expr(struct as *as, const char *s, const char *e, struct as_value *v)
 {
     const char *p;
     size_t len = (size_t)(e - s);
 
     if (as->exprbuf == NULL)
-        as->exprbuf = as_alloc(as, AS_MAX_LINE + 1u);
+        as->exprbuf = as_alloc(as, as->maxline + 1u);
     if (as->exprbuf == NULL)
         return -1;
-    if (len > AS_MAX_LINE) {
+    if (len > as->maxline) {
         as_error(as, "operand longer than a line");
         return -1;
     }

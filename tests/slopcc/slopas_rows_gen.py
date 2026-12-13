@@ -61,6 +61,7 @@ def cands(cls, s):
     if cls == "m": return MEM
     if cls == "a": return [ACC.get(s, "%rax")]
     if cls == "cl": return ["%cl"]
+    if cls == "ax": return ["%ax"]
     if cls == "1": return ["$1"]
     if cls == "i": return {1: ["$0x12"], 2: ["$0x1234", "$0x12"]}.get(s, ["$0x12345678", "$-0x12345678", "$0x12"])
     if cls == "i8s": return ["$-2", "$0x7f"]

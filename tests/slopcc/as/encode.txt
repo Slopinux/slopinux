@@ -294,6 +294,15 @@ fabs                         | d9 e1
 fsqrt                        | d9 fa
 frndint                      | d9 fc
 fnstcw (%rax)                | d9 38
+# fnstsw: what __asm__("fnstsw %0" : "=m"(sw)) and the %ax form give (bytes from GNU as 2.47)
+fnstsw -2(%rbp)              | dd 7d fe
+fnstsw (%r12)                | 41 dd 3c 24
+fnstsw 8(%rax,%r9,4)         | 42 dd 7c 88 08
+fnstsw (%rsp)                | dd 3c 24
+fnstsw 0x12345678(%rbx)      | dd bb 78 56 34 12
+fnstsw (%r13)                | 41 dd 7d 00
+fnstsw (%rax,%rbx)           | dd 3c 18
+fnstsw %ax                   | df e0
 fldcw (%rax)                 | d9 28
 faddp %st, %st(1)            | de c1
 faddp                        | de c1
