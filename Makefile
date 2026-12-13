@@ -846,7 +846,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopas slopas-test slopas-diff slopas-fuzz \
         slopld-diff slopld-test sloparc-test slopld-fuzz \
         slopcc-libc slopcc-libc-test slopcc-libc-compare \
-        slopcc-build-check-test slopcc-libc-compare-test \
+        slopcc-build-check-test slopcc-libc-compare-test slopcc-libc-repro \
         slopcc-libc-initramfs run-test-libc-slopcc run-test-libc-slopcc-debug \
         slopcc-components slopcc-components-test slopcc-components-images \
         slophello-test-slopcc slopbox-test-slopcc slopsh-test-slopcc sloplog-test-slopcc \
@@ -3201,12 +3201,12 @@ run-test-stage6-crash: stage6-root-image
 	    TIMEOUT="$(call qemu_timeout,480)" $(PYTHON) scripts/tests/stage6-crash-test.py
 
 # Every QEMU suite. Fails if any suite fails; new suites are added here.
+# The slopcc build's suites come last (D-145 choice 13): run-tests stops at the first
+# failure, and a failure of the slopcc build must not hide a result of the default build.
 run-tests:
 	@$(MAKE) --no-print-directory run-test
 	@$(MAKE) --no-print-directory run-test-libc
 	@$(MAKE) --no-print-directory run-test-libc-ubsan
-	@$(MAKE) --no-print-directory run-test-libc-slopcc
-	@$(MAKE) --no-print-directory run-test-libc-slopcc-debug
 	@$(MAKE) --no-print-directory run-test-slopinit
 	@$(MAKE) --no-print-directory run-test-slopinit-reboot
 	@$(MAKE) --no-print-directory run-test-slopinit-sigterm
@@ -3235,6 +3235,8 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
 	@$(MAKE) --no-print-directory run-test-login-ubsan
 	@$(MAKE) --no-print-directory run-test-stage6-system-ubsan
+	@$(MAKE) --no-print-directory run-test-libc-slopcc
+	@$(MAKE) --no-print-directory run-test-libc-slopcc-debug
 	@$(MAKE) --no-print-directory run-test-slopcc
 	@$(MAKE) --no-print-directory run-test-slopinit-slopcc
 	@$(MAKE) --no-print-directory run-test-login-slopcc
@@ -3500,6 +3502,12 @@ slopcc-build-check-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/
 slopcc-libc-compare-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
                           $(BUILD)/.audit-sloparc
 	@BUILD="$(BUILD)" CC="$(CC)" AR="$(AR)" $(PYTHON) tests/slopcc/libc_compare_test.py
+
+# Two clean slopcc builds of sloplibc byte-identical; apart from repro-check and last in
+# make check, so that a failure of the slopcc build hides no default-build result (14i,
+# D-145 choice 13).
+slopcc-libc-repro:
+	@BUILD="$(BUILD)" scripts/tests/slopcc-repro-test.sh
 
 slopcc-libc-initramfs: $(SLOPCC_LIBC_TEST_INITRAMFS) $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)
 
@@ -3797,7 +3805,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        slopas-test slopas-diff slopas-fuzz \
        slopld-diff slopld-test sloparc-test slopld-fuzz \
        slopcc-libc slopcc-libc-test slopcc-libc-compare slopcc-build-check-test \
-       slopcc-libc-compare-test
+       slopcc-libc-compare-test slopcc-libc-repro
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check

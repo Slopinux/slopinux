@@ -972,9 +972,10 @@ tools by bare name, plain arguments, no other program, no shell syntax, no
 `$(SLOPB_STAMP)` rule, add their sources to `--sources` and their programs and
 archives to `--outputs`, and give each program an ELF audit outside, like
 `build/.audit-slopb-%`, run after `$(SLOPB_VERIFY)`. Links that need `--wrap=SYMBOL`
-need a seventh form: add it to `check_command` in `scripts/slopcc-build.py`, with a
-case in `tests/slopcc/buildcheck/cases.mk` that a malformed one fails. The replay and
-the comparison of the files then cover them without change. Two open questions (D-145
+write `slopld -static -Map=FILE.map --wrap=SYMBOL... -o FILE INPUTS` (the `slopld` form
+takes `--wrap=NAME` there and nowhere else, D-145 choice 4). The replay and the
+comparison of the files then cover them without change. New suites of the slopcc
+build go after every default-build suite in `run-tests` and `check` (choice 13). Two open questions (D-145
 A and B) keep `slopas-diff` failing on two run-test inputs; nothing in the real
 sources reaches them.
 
@@ -3642,7 +3643,7 @@ slopcc-libc`:
    | `slopcc -E -P OPTION... -o FILE.s SOURCE.S` | the same for a `.S` file |
    | `slopas -o FILE.o FILE.s` | the `.s` written by an earlier `slopcc` command |
    | `sloparc rcs FILE.a FILE.o...` | objects written by earlier `slopas` commands |
-   | `slopld -static -Map=FILE.map -o FILE INPUT...` | objects of `slopas`, archives of `sloparc` |
+   | `slopld -static -Map=FILE.map [--wrap=NAME]... -o FILE INPUT...` | objects of `slopas`, archives of `sloparc`; `NAME` a C identifier, `--wrap` in no other spelling or position |
 
    Each output is written by one command; every source is compiled, and `start.o`, the
    two libraries and the two programs are written;
@@ -3698,12 +3699,12 @@ number depends on the host); 24 s for the build, the replay and the audits.
 | Target | What |
 |---|---|
 | `slopcc-libc` | the restricted build, its check and replay (above), then the ELF audit of both programs |
-| `slopcc-build-check-test` | `tests/slopcc/slopcc_build_check_test.py`: 36 small builds (`tests/slopcc/buildcheck/cases.mk`) made and checked by `scripts/slopcc-build.py`, each in a source tree of its own below `build/` (copies of the driver, the recorder, the makefiles and the sources, which are kept as `NAME.c.in` and `s.S.in`, never `NAME.c`, because `make analyze` and `slopcc-diff` take every `*.c` in the tree as a project source): 2 must pass (one with objects under `obj/as/ld/` and `-DMODE=as -DLD=ld`), 34 must fail, each with the message of the check meant for it: the review's attempts EV01–EV19 (for each, the test checks the attempt really ran), EV14 and EV17 with their record entries deleted, an object from outside linked in, an object no recorded command wrote, `gcc` added to `toolbin`, a `toolbin` link changed, an uncompiled source, a program changed after the check (caught by `verify`), slopcc overwritten during the build, a command added to the record, `-I/usr/include`, an output written twice, a command substitution inside a `-D` option, slopas on assembly no recorded slopcc wrote |
+| `slopcc-build-check-test` | `tests/slopcc/slopcc_build_check_test.py`: 48 small builds (`tests/slopcc/buildcheck/cases.mk`) made and checked by `scripts/slopcc-build.py`, each in a source tree of its own below `build/` (copies of the driver, the recorder, the makefiles and the sources, which are kept as `NAME.c.in` and `s.S.in`, never `NAME.c`, because `make analyze` and `slopcc-diff` take every `*.c` in the tree as a project source): 3 must pass (one with objects under `obj/as/ld/` and `-DMODE=as -DLD=ld`), 45 must fail, each with the message of the check meant for it: the review's attempts EV01–EV19 (for each, the test checks the attempt really ran), EV14 and EV17 with their record entries deleted, an object from outside linked in, an object no recorded command wrote, `gcc` added to `toolbin`, a `toolbin` link changed, an uncompiled source, a program changed after the check (caught by `verify`), slopcc overwritten during the build, a command added to the record, `-I/usr/include`, an output written twice, a command substitution inside a `-D` option, slopas on assembly no recorded slopcc wrote; and the `--wrap` cases: a program whose link needs `--wrap=bc_get` must pass and, run, exit with 42 (41 without the wrap), and slopld commands with `--wrap=` empty, a name that is not a C identifier, two names joined by a comma, `--wrap NAME` as two words, `-wrap=`, `-Wl,--wrap=`, `--wrap=` before `-Map=`, after `-o FILE`, after the inputs, followed by `-static` or by a bare word must fail (in five of them slopld itself accepts the spelling, and the test checks the program was linked) |
 | `slopcc-libc-test` | `scripts/tests/libc-test.sh` on `build/slop/bin/libc-test` and `libc-test-debug`, every run the GCC builds get (no arguments, one and three arguments, the memory-limited run, standard error order, the direct standard-input read, termination); must pass completely |
 | `slopcc-libc-compare` | `tests/slopcc/libc_compare.py`: each of the 104 objects assembled again by GNU `as` from slopcc's assembly (equal to slopas's under `as_elf.py`'s comparison: sections, contents, symbols, relocations, not byte identity) and compared with the GCC-built object of the same source and options; the archives and programs compared with GCC's (D-145 choice 7) |
 | `slopcc-libc-compare-test` | `tests/slopcc/libc_compare_test.py`: 13 pairs of small builds (`tests/slopcc/libccompare/NAME.c.in`, copied to `NAME.c` below `build/`), one good, each other with one difference the comparison must report with its message: an undefined symbol, slopas's object unlike GNU `as`'s (and not counted as equal), archive members, a global object's size, a binding, a block-scope static's size, a local function GCC keeps, an initial value, a relocation target, an unlisted constant static, the linked members and globals, a missing GCC archive (a FAIL line, not a traceback) |
 | `run-test-libc-slopcc`, `run-test-libc-slopcc-debug` | QEMU boots of `build/slopcc-libc-test-initramfs.cpio` and `-debug-`: the slopcc-built libc-test as `/init`, `libc-test: PASS` on the console |
-| `repro-check` | `start.o`, both libraries, both programs and both images byte-identical in two build directories |
+| `slopcc-libc-repro` | `scripts/tests/slopcc-repro-test.sh`: `start.o`, both libraries, both programs and both images byte-identical in two clean build directories; last in `make check`, apart from `repro-check` (D-145 choice 13) |
 
 ### Results (2026-12-13)
 
@@ -3718,7 +3719,8 @@ hardware. 14i is accepted once a CI run has run them and they passed.
 Local results, dev container, on the final head (after the merge of 14f's review
 round):
 
-- `slopcc-libc` PASS (above); `slopcc-build-check-test` PASS (36 cases);
+- `slopcc-libc` PASS (above); `slopcc-build-check-test` PASS (48 cases since the
+  `--wrap` form; 36 before);
   `slopcc-libc-compare-test` PASS (13 cases).
 - `slopcc-libc-compare` PASS: 104 objects, every one equal to GNU `as`'s from the same
   assembly under `as_elf.py`'s comparison; against GCC's objects the same 454 global

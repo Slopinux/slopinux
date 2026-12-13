@@ -46,8 +46,14 @@ TREE_FILES = {"scripts/slopcc-build.py": "scripts/slopcc-build.py",
               BC + "/a.c": BC + "/a.c.in",
               BC + "/b.c": BC + "/b.c.in",
               BC + "/c.c": BC + "/c.c.in",
-              BC + "/s.S": BC + "/s.S.in"}
+              BC + "/s.S": BC + "/s.S.in",
+              BC + "/w.c": BC + "/w.c.in",
+              BC + "/wd.c": BC + "/wd.c.in",
+              BC + "/sys.S": BC + "/sys.S.in"}
 SOURCES = ["%s/a.c" % BC, "%s/b.c" % BC, "%s/s.S" % BC]
+# The "wrap" cases' program; "wrap" runs it and it must exit with WRAP_STATUS.
+WRAP_SOURCES = ["%s/w.c" % BC, "%s/wd.c" % BC, "%s/sys.S" % BC]
+WRAP_STATUS = 42
 
 # (case, what the check must say, the messages it must print, the file showing that the
 # attempt ran (relative to the build's directory) or (file, the foreign file it must
@@ -56,6 +62,7 @@ SOURCES = ["%s/a.c" % BC, "%s/b.c" % BC, "%s/s.S" % BC]
 FORMS = "none of the allowed forms"
 UNRECORDED = "was not written by a recorded"
 DIFFERS = "differs from what the recorded commands make"
+WRAP_NAME = "is not a C identifier"
 CASES = [
     ("good", "pass", [], None, False, "the good build"),
     ("good-paths", "pass", [], None, False,
@@ -120,6 +127,24 @@ CASES = [
      "a GCC-built library copied over sloparc's"),
     ("gcc-program-copied", "fail", [UNRECORDED], ("bin/extra-test", "prog"), False,
      "a GCC-linked test program copied into bin/"),
+    # In the five with "bin/wrapped" slopld itself takes the spelling and links the
+    # program; in the others it refuses it, and the record alone shows the attempt.
+    ("wrap", "pass", [], "bin/wrapped", False,
+     "slopld --wrap=bc_get in the form; the program runs"),
+    ("wrap-empty", "fail", [WRAP_NAME], None, False, "slopld --wrap= (no name)"),
+    ("wrap-not-identifier", "fail", [WRAP_NAME], None, False, "slopld --wrap=bc-get"),
+    ("wrap-comma", "fail", [WRAP_NAME], None, False,
+     "slopld --wrap=bc_get,--wrap=bc_sys1"),
+    ("wrap-separate", "fail", [FORMS], "bin/wrapped", False, "slopld --wrap bc_get (two words)"),
+    ("wrap-single-dash", "fail", [FORMS], None, False, "slopld -wrap=bc_get"),
+    ("wrap-wl", "fail", [FORMS], None, False, "slopld -Wl,--wrap=bc_get"),
+    ("wrap-before-map", "fail", [FORMS], "bin/wrapped", False, "slopld --wrap=bc_get before -Map="),
+    ("wrap-after-output", "fail", [FORMS], "bin/wrapped", False, "slopld --wrap=bc_get after -o FILE"),
+    ("wrap-last", "fail", [FORMS], "bin/wrapped", False, "slopld --wrap=bc_get after the inputs"),
+    ("wrap-then-other", "fail", [FORMS], "bin/wrapped", False,
+     "slopld --wrap=bc_get followed by -static"),
+    ("wrap-then-word", "fail", [FORMS], None, False,
+     "slopld --wrap=bc_get followed by a bare word"),
 ]
 
 
@@ -208,7 +233,8 @@ def main():
             continue
         make_tree()
         d = os.path.join(TREE, "build", case)
-        sources = SOURCES + (["%s/c.c" % BC] if case == "uncompiled-source" else [])
+        sources = SOURCES + (["%s/c.c" % BC] if case == "uncompiled-source" else []) + \
+            (WRAP_SOURCES if case.startswith("wrap") else [])
         passed, out = build_and_check(case, d, sources)
         verdict = "PASS" if passed else "FAIL"
         if expect == "fail-later" and passed:
@@ -226,6 +252,11 @@ def main():
             missing = [m for m in messages if m not in out]
             if missing:
                 problem = "does not say \"%s\"" % "\", \"".join(missing)
+        if case == "wrap" and passed:
+            status = subprocess.run([os.path.join(d, "bin", "wrapped")]).returncode
+            verdict += ", program exits with %d" % status
+            if status != WRAP_STATUS:
+                problem = "the wrapped program must exit with %d" % WRAP_STATUS
         if evidence is not None and not ran(d, evidence):
             if not may_not_run:
                 problem = "the attempt did not run, so the case shows nothing"
