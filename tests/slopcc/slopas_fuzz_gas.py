@@ -327,6 +327,12 @@ class Gen:
                 "\tjmp\t.Lj1", "\t.section\t.note.GNU-stack,\"\",@progbits"]
         if r.random() < 0.3:
             out.insert(3, "\t.hidden\tgfun")
+        # undefined .weak names that nothing refers to: not written (GNU as)
+        if r.random() < 0.2:
+            w = r.randrange(1000)
+            out.insert(3, "\t.weak\tuw%d" % w)
+            if r.random() < 0.5:
+                out.insert(4, "\t.type\tuw%d, @%s" % (w, r.choice(["function", "object"])))
         return "\n".join(out) + "\n", k
 
 

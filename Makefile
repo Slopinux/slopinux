@@ -623,6 +623,9 @@ SLOPB          := $(abspath $(BUILD))/slop$(SLOPB_OPT)
 SLOPB_OBJ      := $(SLOPB)/obj
 SLOPB_STAMP    := $(SLOPB)/.built
 SLOPB_CPPFLAGS := $(filter -I% -D% -U%,$(CFLAGS))
+# The directories the slopcc build reads (its sources, headers and makefile); the check
+# hashes them before and after the build and fails on a read anywhere else (D-145).
+SLOPB_SOURCE_DIRS := sloplibc slopinit sloplog tests/sloplibc scripts
 SLOPB_HEADERS  := $(sort $(wildcard sloplibc/include/*.h sloplibc/include/*/*.h \
                     sloplibc/arch/x86_64/*.h sloplibc/src/*.h slopinit/*.h sloplog/*.h \
                     tests/sloplibc/*.h))
@@ -652,6 +655,13 @@ SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser 
                         tests/stage6 slopinit sloplog tests/sloplog tests/slopinit slopbox \
                         tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
                         tests/slopsh
+# 14j (D-149): the components' sources, the headers their -I options reach and their
+# test programs' sources (the directories the recorded commands read: every source's
+# directory and every -I directory, by top directory; slopcrypto for src/ and
+# include/). The driver copies them for its replay, so one left out fails the replay.
+SLOPB_SOURCE_DIRS += slophello slopcrypto slopuser slopbox slopgfx slopnet slopsh \
+                     tests/slopcrypto tests/slopuser tests/stage6 tests/slopinit \
+                     tests/sloplog tests/slopbox tests/slopgfx tests/slopnet tests/slopsh
 SLOPB_HEADERS  += $(sort $(wildcard slopbox/*.h slopsh/*.h slopuser/*.h slopnet/*.h \
                     slopgfx/*.h slopcrypto/include/*.h slopcrypto/src/*.h \
                     tests/slopcrypto/*.h))
@@ -3665,7 +3675,7 @@ $(SLOPB_STAMP): $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-sl
                 $(SLOPB_SRCS) $(SLOPB_HEADERS) Makefile \
                 scripts/slopcc-libc.mk scripts/slopcc-build.py scripts/slopcc-record.sh
 	@$(PYTHON) scripts/slopcc-build.py build $(SLOPB) scripts/slopcc-libc.mk all \
-	    --name slopcc-libc --sources "$(SLOPB_SRCS)" \
+	    --name slopcc-libc --sources "$(SLOPB_SRCS)" --source-dirs "$(SLOPB_SOURCE_DIRS)" \
 	    --outputs "$(SLOPB_START) $(SLOPB_LIB) $(SLOPB_DEBUG_LIB) $(SLOPB_LIBC_TEST) $(SLOPB_LIBC_TEST_DEBUG) $(SLOPB_CRYPTO_LIB) $(SLOPB_UBSAN_START) $(SLOPB_UBSAN_LIBS) $(addprefix $(SLOPB)/bin/,$(SLOPB_ALL_PROGRAMS))" \
 	    $(foreach t,slopcc slopas sloparc slopld,--tool $(t)=$(SLOPB_TOOLS)/$(t)) \
 	    SLOPB=$(SLOPB) SLOPB_OPT=$(SLOPB_OPT) \
@@ -3764,6 +3774,12 @@ SLOPCC2_SRCS := $(foreach o,$(patsubst $(OBJ)/%.o,%,$(SLOPCC2_OBJS)),\
                   $(firstword $(wildcard $(o).c $(o).S)))
 SLOPCC2_HEADERS := $(sort $(wildcard sloplibc/include/*.h sloplibc/include/*/*.h \
                      sloplibc/arch/x86_64/*.h sloplibc/src/*.h slopcc/*.h))
+# The directories the stage-2 builds read (D-151 choice 24), by 14j's rule: the top
+# directories of their sources (slopcc, sloplibc) and of their -I options (sloplibc,
+# slopinit, sloplog; no stage-2 source reads a header of the last two), and scripts
+# for the makefile. The driver replays from a copy of them, so one left out fails the
+# replay.
+SLOPCC2_SOURCE_DIRS := slopcc sloplibc slopinit sloplog scripts
 # The outputs and the make variables of a stage tree: $(call slopcc2_vars,DIR,LEVEL).
 slopcc_tools = $(addprefix $(1)/bin/,slopcc slopas slopld sloparc)
 slopcc2_vars = SLOPB=$(1) SLOPB_OPT=-$(2) SLOPB_CPPFLAGS="$(SLOPB_CPPFLAGS)" \
@@ -3778,6 +3794,7 @@ $(SLOPCC2)-%/.built: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.aud
                      scripts/slopcc-stage2.mk scripts/slopcc-build.py scripts/slopcc-record.sh
 	@$(PYTHON) scripts/slopcc-build.py build $(SLOPCC2)-$* scripts/slopcc-stage2.mk all \
 	    --name slopcc-stage2-$* --sources "$(SLOPCC2_SRCS)" \
+	    --source-dirs "$(SLOPCC2_SOURCE_DIRS)" \
 	    --outputs "$(call slopcc_tools,$(SLOPCC2)-$*)" \
 	    --tool slopcc=$(SLOPCC) --tool slopas=$(SLOPAS) --tool sloparc=$(SLOPARC) \
 	    --tool slopld=$(SLOPLD) $(call slopcc2_vars,$(SLOPCC2)-$*,$*)
@@ -3798,6 +3815,7 @@ $(SLOPCC3)-%/.built: $(SLOPCC2)-%/.built $(SLOPCC2_SRCS) $(SLOPCC2_HEADERS) Make
 	@$(PYTHON) scripts/slopcc-build.py verify $(SLOPCC2)-$* --name slopcc-stage3-$*
 	@$(PYTHON) scripts/slopcc-build.py build $(SLOPCC3)-$* scripts/slopcc-stage2.mk all \
 	    --name slopcc-stage3-$* --sources "$(SLOPCC2_SRCS)" \
+	    --source-dirs "$(SLOPCC2_SOURCE_DIRS)" \
 	    --outputs "$(call slopcc_tools,$(SLOPCC3)-$*)" \
 	    $(foreach t,slopcc slopas sloparc slopld,--tool $(t)=$(SLOPCC2)-$*/bin/$(t)) \
 	    $(call slopcc2_vars,$(SLOPCC3)-$*,$*)

@@ -234,6 +234,7 @@ unsigned char as_bytes_at(const struct as_bytes *b, uint64_t i);
 /* assym.c */
 struct as_sym *as_sym_get(struct as *as, const char *name, size_t len);
 struct as_sym *as_sym_lookup(struct as *as, const char *name, size_t len);
+int as_check_section_names(struct as *as);
 struct as_sym *as_sym_anon(struct as *as);
 struct as_sec *as_sec(const struct as *as, uint32_t i);
 int as_section(struct as *as, const char *name, size_t len, int have_attrs, uint32_t type,

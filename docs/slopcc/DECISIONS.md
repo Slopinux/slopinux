@@ -981,8 +981,8 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   for `__builtin_ctz`, added when the merge with `main` brought the allocator), `.cfi_*`, `.loc`, `.file N`,
   relocation operators (`@PLT`, `@GOTPCREL`, …), section groups (`G`, COMDAT), TLS and
   other section flags and types, subsections, character constants, comparison and
-  logical operators, adding two symbols, and a `.set` of a difference that is not known
-  when it is read.
+  logical operators, adding two symbols, a `.set` of a difference that is not known
+  when it is read, and a section's name used as a symbol or a label (choice 25).
 - **Encoding:** byte-identical to GNU `as` 2.47 for every accepted form, including its
   choices where the manuals allow several encodings: the shortest immediate and
   displacement, `rbp`/`r13` bases with a zero `disp8`, `rsp`/`r12` bases with a SIB,
@@ -1024,7 +1024,11 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   x86 ISA and feature bits GNU writes, then `.symtab`, `.strtab`, `.shstrtab`; no symbol
   table when there are no symbols), symbols in GNU's order (file, locals by creation,
   the section symbols that relocations use, the `.L` symbols that must be kept, then
-  globals), local commons at the end of `.bss`, `.ident` in `.comment`. The header
+  globals), local commons at the end of `.bss`, `.ident` in `.comment`. An undefined
+  `.weak` symbol that nothing refers to is not written, also with `.type` or a
+  visibility, while an undefined `.globl` one is written as a global undefined symbol,
+  as GNU `as` does (the maintainer's review of 2026-12-13; before, slopas wrote the weak
+  one as well). The header
   definitions are slopld's `slopcc/elf.h` (the same file as on the 14h branch); slopas's
   own additions are in `slopcc/aself.h`.
 - **Comparison rule (`tests/slopcc/as_elf.py`):** two objects are the same when their
@@ -1167,6 +1171,25 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       compiler's `__asm__` uses); refused where GNU `as` accepts: `fnstsw` without an
       operand (GNU assumes `%ax`), the `w` suffix (`fnstsww`, as `fnstcww` already was)
       and the waiting forms `fstsw`/`fstcw`. Alternative: GNU's behaviour.
+  25. (new, 2026-12-13; follows the fix the maintainer requested in the review of
+      2026-12-13, which offered resolving the name to the section as GNU `as` does, or
+      refusing it) A section's name used as a symbol is refused: in every operand
+      (data directives, immediates, memory displacements, RIP-relative operands, branch
+      targets) and in `.set`, `.size`, `.type`, `.globl`, `.weak`, `.local`, the
+      visibility directives and `.comm`; so is a label named like a section. Before,
+      slopas made it an ordinary symbol of that name, where GNU `as` relocates against
+      the section (a label `.text:`, `.set .data, 1` and `.comm` of a section's name
+      GNU refuses too). The check runs after the last line, when every section is
+      known, so a name used before its `.section` line is refused as well; the error
+      names the line of the name's first use or definition ("section name .text used
+      as a symbol (not supported)", "… used as a label …"). A name that never names a
+      section of the file (`.quad .foo` with no `.section .foo`) stays an ordinary
+      undefined symbol, as before and as in GNU `as`. Sections slopas creates itself
+      count only when they exist: `.comment` is a section of the file only with
+      `.ident`, so `.quad .comment` without `.ident` is an undefined symbol (as in GNU),
+      and with it an error; `.note.gnu.property`, written after the last line, is never
+      one (an undefined symbol, as in GNU). No input of `slopas-diff`, no `.S` file of
+      the tree and none of the captured 14i/14k assembly uses a section name this way.
 - **Consequences:** `make check` gains `slopas-test`, `slopas-diff` and `slopas-fuzz`;
   14i can assemble sloplibc with `slopas`; the code generator must keep to the
   accepted subset (README §11 handoff).
@@ -1588,8 +1611,8 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      own, run with make's built-in rules off, `env -i`, a `PATH` of symbolic links to
      `mkdir` and the four tools only, in a process group of its own (killed when make
      ends), with every command make hands to a shell recorded through
-     `SHELL=scripts/slopcc-record.sh`. The check then (a) hashes the source tree and the
-     tools before and after; (b) requires `toolbin` unchanged and finds no forbidden
+     `SHELL=scripts/slopcc-record.sh`. The check then (a) hashes the source directories
+     (below) and the tools before and after; (b) requires `toolbin` unchanged and finds no forbidden
      name through it; (c) holds every recorded command to six fixed forms (README §15;
      since 14j asked for it, 2026-12-13, the `slopld` form takes zero or more
      `--wrap=NAME`, `NAME` a C identifier, between `-Map=FILE.map` and `-o`, for links
@@ -1602,7 +1625,30 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      recorded tool commands itself into a fresh directory and requires every file
      below `build/slop/` to be byte-identical to the replay's, and nothing more or
      less. (d) carries the guarantee (choice 8); (a)-(c) make the record mean what it
-     says. The ELF audit runs outside the restricted build (it compiles nothing; it
+     says. **Which files are hashed** (since the maintainer's review of `c71a9d34`,
+     2026-12-13, following the fix they asked for: hash only the repository's own files,
+     by "`git ls-files` plus untracked non-ignored files, or the source directories"):
+     the source directories, `SLOPB_SOURCE_DIRS` = `sloplibc slopinit sloplog
+     tests/sloplibc scripts` (the build's sources, headers, makefile and check; 296
+     files on 2026-12-13), passed as `--source-dirs`. Until then (a) hashed every file
+     of the tree but `build/` and `.git/`, ignored directories included, so a write
+     into another agent's worktree below `.claude/worktrees/` during the build failed
+     the check. To keep the check's purpose (nothing the build can read changes
+     unnoticed), the replay (d) now runs from `build/slop.src`, a copy of the files
+     below the source directories and nothing else: a file the build read anywhere
+     else, by a relative path, an `-I` path or an `#include` (a header with only
+     macros leaves no trace in `slopcc -E`'s line markers, so those cannot show it), is
+     missing there and the replayed command fails; the makefile, which make reads and
+     the replay does not, must be below a source directory; a symbolic link below one
+     fails the check. Why not `git ls-files`: it needs git and a `.git` (a source tarball
+     has none; in a worktree `.git` is a file naming the main checkout's, so in a
+     container that does not mount that one at its own path git fails), it leaves out ignored files the build may read (an
+     `-I` into `external/` passes the forms' path rule), and what it lists depends on
+     local excludes (`.claude/worktrees/` is ignored only through the main checkout's
+     `.git/info/exclude`). The source directories need nothing but the tree, and the
+     copy makes "read" and "hashed" the same set. Left outside (choice 8): a source
+     that names a file by an absolute path (`#include "/..."`), which the replay reads
+     as the build did. The ELF audit runs outside the restricted build (it compiles nothing; it
      is Python and `readelf`). slopcc, slopas, slopld and sloparc themselves are built
      by GCC before, outside it (self-hosting is 14m). Alternatives: (a) as now; (b) the
      first version (the main Makefile under the restricted `PATH`, each word of each
@@ -1632,8 +1678,14 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      build). Alternatives: (a) as now; (b) the default build only, like the GCC suites.
   7. **What the comparison with the GCC build compares** (`slopcc-libc-compare`,
      README §15): per object the global symbols and their kinds, the undefined symbols,
-     the sizes of global, file-scope and block-scope static objects, the initial
-     contents of every named object in data and read-only data (bytes, and at each
+     the sizes of global and block-scope static objects, file-scope static objects by
+     name as their section's kind (data, read-only data, `.bss`) and size, the initial
+     contents of every named object in data, read-only data and `.bss` (a `.bss` object
+     as that many zero bytes without relocations, so `static int x = 0;` in `.bss`
+     equals `static int x = 0;` in `.data`; over the names of both sides, so an object
+     on one side only is a difference; since the maintainer's review of `c71a9d34`,
+     2026-12-13: until then `static int x = 7;` against `static int x;` compared equal,
+     the sizes being the same and `.bss` objects not compared) (bytes, and at each
      relocation its type and its target read as the named object and offset it points
      into or, for an unnamed constant such as a string, its bytes), GCC's local
      functions; per archive the members in order and an index listing the members in
@@ -1664,7 +1716,9 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      and every recorded command is one of the six forms. Where the line is: the check
      runs in the same account as the build, so a build can still run a foreign tool
      whose output does not reach `build/slop/` (undetected and without effect on what
-     is used), change and restore a source between the hashes so that no output shows
+     is used), read a file outside the tree named by an absolute path in a source
+     (`#include "/..."`: the forms keep absolute paths out of commands, and the replay
+     from the copy of the source directories reads the same file), change and restore a source between the hashes so that no output shows
      it, leave a process outside make's process group that changes files after the
      check (`verify`, choice 10, catches that before use unless `.built` is rewritten
      to match), and, with root's rights (CI's `make check (root)` job), change the
@@ -1684,11 +1738,13 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       images and the ELF audits first run `scripts/slopcc-build.py verify`, which fails
       if any file below `build/slop/` changed, appeared or went away. Alternatives: (a)
       as now; (b) rerun the whole check before each use (twice the time per target).
-  11. **Negative tests in `make check`.** `slopcc-build-check-test` (48 small builds of
-      `tests/slopcc/buildcheck/`, among them every attempt of the review and 12
-      `--wrap` cases, each
+  11. **Negative tests in `make check`.** `slopcc-build-check-test` (52 small builds of
+      `tests/slopcc/buildcheck/`, among them every attempt of the review, 12
+      `--wrap` cases and four of the source directories (a write below an ignored
+      directory passes; a source changed, a header read outside the source
+      directories, and that header changed by the build fail), each
       required to fail with the message of the check meant for it and checked to have
-      really run) and `slopcc-libc-compare-test` (13 pairs of small builds of
+      really run) and `slopcc-libc-compare-test` (16 pairs of small builds of
       `tests/slopcc/libccompare/`, one difference each). Their C fixtures are `NAME.c.in`
       (and `s.S.in`), like the run-test corpus, so the analyzer and the every-source
       suites (`slopcc-diff`, `slopcc-parse`, `slopcc-sema`, `slopcc-codegen-sources`) do
@@ -1796,6 +1852,10 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   from `repro-check`): open question B resolved, choices 9, 11 and 13 updated.
   Renumbered from D-147 and merged with 14i at `c71a9d34` (D-145's questions A and B
   decided; `slopas-diff` passes, so CI's `make check` can reach the slopcc targets).
+  Merged with 14i at `8abbcb82`, after the maintainer's review of `c71a9d34` (14i's
+  stricter comparison and its source directories, 14g's review fixes): choice 8
+  rewritten (the reasons of the 9 `FOLDED_GLOBAL` statics, which carry their section
+  kind and size now, and the contents check), choice 10 gains the source directories.
 - **Problem:** sub-item 14j must build slopbox, slopsh, slopinit, sloplog, slopcrypto,
   slopuser, slopnet, slophello and the C test programs with slopcc's tools only, and
   show that each component's suite, and the QEMU suites that boot them, pass with those
@@ -1900,15 +1960,54 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      (`O2_CALLS`, 5 slopsh objects whose sources call no `memset`), symbols only
      slopcc's objects reference from local functions GCC removed (`DROPPED_REFS`:
      `sh_options` from the header's static inline `sh_option` in 23 slopsh objects,
-     `chown` from the dead `undo_home` path in the two slopuser test builds), constant
-     file-scope statics GCC folded (`FOLDED_GLOBAL`, 9 named statics, each `const` in
-     its source), and block-scope statics moved to read-only data or removed
-     (`MOVED_STATICS`, `REMOVED_STATICS`, one each in `tests/slopuser/auth-test.o`). An
-     effect in another object, or with another name, fails; an entry no compared
-     object uses fails too. `tests/slopcc/libc_compare_test.py` has a negative case
-     for each list. Alternatives: (a) as now; (b) general rules (the first version:
-     any `memset` only GCC calls, any extra static); (c) compare only what 14i
-     compared and leave the components to their suites.
+     `chown` from the dead `undo_home` path in the two slopuser test builds), file-scope
+     statics only slopcc's objects keep (`FOLDED_GLOBAL`, 9 named statics in 6 objects,
+     each with its section kind and size in slopcc's object), and block-scope statics
+     moved to read-only data or removed (`MOVED_STATICS`, `REMOVED_STATICS`, one each in
+     `tests/slopuser/auth-test.o`). Why GCC `-O2` keeps none of the 9:
+     `static const char *program` (`slopuser/main.o`, `login.o`, `passwd.o`,
+     `slopuser-test/main.o`, `passwd-test/passwd.o`; data, 8 bytes) is never written, so
+     GCC puts the string's address into each use and drops the pointer;
+     `static int standard_fd_guard[3]` (`slopuser/passwd.o`, `passwd-test/passwd.o`;
+     data, 12 bytes) is written (`passwd.c` line 124) and never read, so GCC removes it
+     and its stores; `static const struct rfc5903_case rfc5903_p256` and `rfc5903_p384`
+     (`tests/slopcrypto/slopcrypto-test-pubkey-ec.o`; read-only data, 56 bytes each,
+     seven string pointers) are read only member by member, so GCC puts each member's
+     string address into its use and drops the structures. (The first version of this
+     choice called all 9 "`const` in its source"; `standard_fd_guard` is not, and
+     `program` is a pointer to `const`, not a constant.) An effect in another object,
+     with another name, or for `FOLDED_GLOBAL` of another section kind or size or on
+     GCC's side, fails; an entry no compared object uses fails too, so a listed static
+     that GCC keeps again, or that slopcc no longer has, fails as an entry that no
+     longer applies. `tests/slopcc/libc_compare_test.py` has a negative case for each
+     list and, for `FOLDED_GLOBAL`, the cases below. Alternatives: (a) as now; (b)
+     general rules (the first version: any `memset` only GCC calls, any extra static);
+     (c) compare only what 14i compared and leave the components to their suites.
+
+     **The initial-contents check skips `FOLDED_GLOBAL`'s statics** (since the merge of
+     14i at `8abbcb82`; the agent's choice, awaiting the owners). 14i's stricter
+     comparison (`b002531d`, from the maintainer's review of `c71a9d34`) compares the
+     initial contents of named objects over the names of both sides, so an object on
+     one side only is a difference. On 14j's objects it failed exactly on the 9 statics
+     above in their 6 objects: each is in slopcc's object only, so there is nothing to
+     compare its contents with. The check now leaves out a static that `FOLDED_GLOBAL`
+     took out of the same object (listed for that object, with that section kind and
+     size, in slopcc's object only) and counts it apart: 380 named objects with the same
+     initial contents and 9 more only in slopcc's object (2026-12-13). This is the same
+     list applied to the new check, no new allowance, as 14i treats its own constant
+     block-scope statics (`FOLDED`): those are not named objects, so the contents check
+     never sees them, and they are matched by section kind, size and count, an unused
+     or changed entry failing. Cases in `libc_compare_test.py` (written and run before
+     the change, which made `folded-listed` pass and kept the others failing):
+     `folded-listed` (passes, the static counted apart), `o2-folded` and
+     `folded-unlisted-gcc` (an unlisted static only in slopcc's object, only in GCC's),
+     `folded-wrong-object` (a listed name in an object the list does not name it for),
+     `folded-kind` and `folded-size` (the listed name as read-only data, as 16 bytes:
+     before the change these failed only through the contents check, so skipping by name
+     alone would have let them through), `folded-both-sides`, `folded-gcc-side` and
+     `folded-missing` (a stale entry). Alternatives: (a) as now; (b) compare slopcc's
+     contents of each listed static with its initialiser in the source (a new
+     mechanism).
   9. **More than the plan's list is built:** slopgfx and its test, the stage 6 test
      programs, `resolv-test` and the slopnet parser test, because they are the
      remaining C programs of the build and the boots of choice 5 need some of them.
@@ -1920,7 +2019,15 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       passed to it as make variables (`SLOPB_PROGRAMS`, `SLOPB_LINK_<name>`), so
       `slopcc-build.py` checks every command against its six forms and replays the
       whole build. The inner make is serial (about 1.5 minutes for all 849 commands on
-      the last run). Alternatives: (a) as now; (b) a second driver run for the
+      the last run). Since 14i hashes only its source directories and replays from a
+      copy of them (D-145 choice 4, `bcda9582`), 14j adds every directory its recorded
+      commands read to `SLOPB_SOURCE_DIRS`: each compiled source's directory and each
+      `-I` directory, by top directory (`slophello slopcrypto slopuser slopbox slopgfx
+      slopnet slopsh` and `tests/slopcrypto tests/slopuser tests/stage6 tests/slopinit
+      tests/sloplog tests/slopbox tests/slopgfx tests/slopnet tests/slopsh`, besides
+      14i's five). With 14i's five alone the replay failed (135 "No such file or
+      directory"); with all of them it reproduced the 589 files from 486 hashed and
+      copied files. Alternatives: (a) as now; (b) a second driver run for the
       components.
   11. **The slopcc QEMU suites run after every default-build suite in `make
       run-tests`.** `run-tests` is serial and stops at the first failure; a slopcc
@@ -2134,7 +2241,10 @@ D-149 14j's).*
       (b) the two words anywhere among the options; (c) any sanitizer options slopcc
       accepts; (d) a second driver run for the UBSan builds with a form of its own;
       (e) the form without the path rule, leaving the swap to the comparison (choice
-      18) alone.
+      18) alone. Since the merge of 14j at `b242a074` the rule holds with 14i's replay
+      from a copy of the source directories: the case `ubsan-read-outside` (a UBSan
+      compile below `obj/ubsan/` that reads a header outside them) fails through the
+      replay; 71 cases.
   13. **`.S` files are preprocessed without the sanitizer options.** The GCC build
       passes `UBSAN_FLAGS` when it assembles sloplibc's `.S` files for the UBSan
       library, where they change nothing; the slopcc build's `-E -P` form takes no
@@ -2178,7 +2288,10 @@ D-149 14j's).*
       boot images made by the GCC build's image scripts from `build/slop-bin-ubsan/`,
       the slopcc build's counterpart of `build/bin-ubsan/` (outside `build/slop/`,
       which `verify` checks); they are the last four suites of `make run-tests`.
-      Alternatives: (a) as now; (b) longer deadlines.
+      CI run 49100100593 on `195c207e` booted all four under KVM far inside these deadlines
+      (libc-test 1 s of 60 s, slopinit 13 s of 120 s, the console login's whole run
+      109.31 s of 660 s, the two-boot suite 21.90 s and 62.06 s of 270 s); no TCG run
+      of them exists yet. Alternatives: (a) as now; (b) longer deadlines.
   18. **The comparison accepts GCC's `-O2` effects in the UBSan objects by name, as
       in the plain objects.** 14j's lists (D-149 choice 8) are extended with each entry
       under its `ubsan/` path, except three effects GCC's UBSan objects do not show
@@ -2193,6 +2306,11 @@ D-149 14j's).*
       slopcc instruments 28 more, whose checks GCC's optimiser removes or never emits,
       README §16 "Which UBSan objects carry checks"; 8 have none in either);
       `ubsan-trap` also checks `slopnet-parser-test` and `resolv-test` (choice 15).
+      After the merge of 14j at `b242a074` the copied `FOLDED_GLOBAL` entries also
+      take 7 statics of the UBSan twins out of the initial-contents check, by object,
+      section kind and size, as D-149 choice 8 does for the 9 of the plain objects; the
+      comparison passed unchanged, and three cases (`folded-ubsan-listed`, `-kind`,
+      `-size`) show the twin entries hold (36 cases).
       Alternatives: (a) as now; (b) separate, written-out lists for the UBSan objects;
       (c) compare only the plain objects; (d) for the traps, compare per function
       (GCC inlines checked helpers, so 57 functions have a check only in GCC's object,
@@ -2233,7 +2351,9 @@ D-149 14j's).*
   9,015 and 6,040), and with the budget raised both pass, slopcc about 1.5 times slower
   per input. `userdb-fuzz` gives each build 90 s; the slopcc plain `libc-test-debug`
   exceeds it (GCC's: 17 s), which choice 20 leaves out of the UBSan target. Whether
-  CI's x86-64 runner meets either budget is unknown. Options if it does not: (a) raise
+  an x86-64 host meets either budget with the slopcc build is unknown: CI run 49100100593 on `195c207e`
+  passed `make check`, GCC's `slopsh-fuzz` among its targets, but the slopcc build's
+  host suites run in no CI job. Options if it does not: (a) raise
   the budget for the slopcc targets; (b) a smaller input count there; (c) leave the
   suites failing on the slopcc build until 14l (optimisation); (d) run them in a CI
   job of their own (D-149 choice 1). No budget was changed.
@@ -2258,9 +2378,11 @@ D-149 14j's).*
   build's results except slopsh's three small-stack tests and slopcrypto's branch
   audit, which fail exactly as on 14j's plain slopcc build, and no check trapped where
   GCC's did not; `slopsh-fuzz`, added in the review round, exceeds its 90 s budget on
-  both builds under Rosetta. So that part of 14k's acceptance test is not met;
-  libc-test's UBSan modes natively, `slopsh-fuzz`'s budget and the four UBSan QEMU
-  suites (whose deadlines rest on indirect evidence) have results only CI can give.
+  both builds under Rosetta. So that part of 14k's acceptance test is not met.
+  CI run 49100100593 on `195c207e` passed libc-test's UBSan modes natively (`slopcc-ubsan-libc`)
+  and the four UBSan QEMU suites under KVM far inside their deadlines (the largest
+  share: 62.06 of 270 s); the budgets of `slopsh-fuzz` and `userdb-fuzz` on the slopcc
+  build stay open, because the slopcc build's host suites run in no CI job.
 
 ## D-151 — slopcc's basic optimisation and its measured gain (Stage 8 #14l)
 
@@ -2376,7 +2498,10 @@ D-149 14j's).*
       programs), `slopcc-opt-suites` (eleven slopcc suites again with `SLOPCC_OPT=-O1`),
       `qemu-insn-count-test` and `slopcc-opt-gain`, which fails below either threshold.
       Golden files stay `-O0`. Alternatives: (a) as now; (b) the `-O1` suites and the
-      gain in a CI job of their own.
+      gain in a CI job of their own. Measured cost: on CI (`6857a2b1`, 2026-12-13) the
+      `make check` job took 83 minutes (11:28:18 to 12:51:49 UTC; the root job 62),
+      against 43 minutes on 14i and 14j and 62 on 14k. Which of 14l's targets belong in
+      `make check` is a point for the owners; none was moved.
   14. **The dev container definition** is not in this branch (only
       `experiments/rust-rewrite` has one), so `qemu-user` went into CI's package list
       only; where the definition should live is the owners' question.
@@ -2459,13 +2584,26 @@ D-149 14j's).*
       GCC-built tools, so an optimisation that changed the generated code would fail
       the gain check, not only the other suites. Alternatives: (a) as now; (b) the
       thresholds only.
+  24. **The stage-2 builds' source directories.** Since 14i's review the driver hashes
+      and copies only the directories named by `--source-dirs` and replays the build
+      from that copy (D-145). Each driver run names its own set, so the two stage-2
+      trees get `SLOPCC2_SOURCE_DIRS` (`slopcc sloplibc slopinit sloplog scripts`) and
+      the slopcc build, also with `SLOPB_OPT=-O1`, keeps 14j's `SLOPB_SOURCE_DIRS`. The
+      set is derived from the recorded commands by 14j's rule: the top directory of
+      every source (`slopcc`, `sloplibc`) and of every `-I` option (`sloplibc`,
+      `slopinit`, `sloplog`), and `scripts` for the makefile. The replay shows the set
+      is enough: without `sloplibc` it fails (127 problems). `slopinit` and `sloplog`
+      are named by the `-I` options, but no stage-2 source reads a header there (the
+      replay passes without either); they are kept, as 14j's rule asks. Alternatives:
+      (a) as now; (b) only the directories the replay needs (`slopcc sloplibc
+      scripts`).
 - **Why:** the most conservative reading of every point the owners left open: one
   level, off by default; only what the measurements need (integers in registers, the
   three listed transformations); every transformation exact (no folding that could
   change a result, a trap or an exception flag); the existing builds, golden files and
   suites unchanged; the gain measured on exactly the owners' workload and checked by
   `make check`.
-- **Consequences:** the stage-2 slopcc built with `-O1` executes 2.968 times fewer
+- **Consequences:** the stage-2 slopcc built with `-O1` executes 2.973 times fewer
   instructions on the workload than built with `-O0` and its `.text` is 64.1% smaller
   (README §18); both thresholds are met. `make check` takes longer (the `-O1` suites,
   the 10,000-program fuzz, two stage-2 builds and 236 counted runs under

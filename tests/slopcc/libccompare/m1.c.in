@@ -27,6 +27,24 @@ int bc_flag;
 #ifdef MUT_UNDEF
 int bc_missing(void);
 #endif
+/* An initialiser lost (MUT_BSS), one gained (MUT_INIT), a global one lost (MUT_GBSS);
+ * bc_zero, explicitly zero, must compare equal although GCC puts it in .bss. */
+#ifdef MUT_BSS
+static int bc_s;
+#else
+static int bc_s = 7;
+#endif
+#ifdef MUT_INIT
+static int bc_z = 3;
+#else
+static int bc_z;
+#endif
+#ifdef MUT_GBSS
+int bc_g;
+#else
+int bc_g = 9;
+#endif
+static int bc_zero = 0;
 
 #ifdef MUT_LOCAL
 static int bc_helper2(int x)
@@ -58,5 +76,6 @@ int bc_one(int x)
     x += bc_missing();
 #endif
     calls[x & 1]++;
-    return bc_fp(x) + bc_flag + bc_table[x & 3] + *bc_ptr + bc_b;
+    return bc_fp(x) + bc_flag + bc_table[x & 3] + *bc_ptr + bc_b + bc_s++ + bc_z++ + bc_g +
+           bc_zero++;
 }

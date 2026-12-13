@@ -360,8 +360,10 @@ def memory_cases(binary, tag):
     cases = [
         ("strings", "\t.ascii \"x\"\n" * 20000, {".text": b"x" * 20000}),
         ("flags", "\t.section .x,\"a\"\n\t.byte 7\n" * 20000, {".x": b"\x07" * 20000}),
-        ("sections", "".join("\t.section .s%d,\"a\"\n\t.byte %d\n\t.quad .s%d\n" %
-                             (i, i % 256, i) for i in range(3990)), None),
+        # each section refers to its own start through a local label (a section's name
+        # is not a symbol, D-142); GNU as relocates that against the section symbol
+        ("sections", "".join("\t.section .s%d,\"a\"\n.Ls%d:\n\t.byte %d\n\t.quad .Ls%d\n" %
+                             (i, i, i % 256, i) for i in range(3990)), None),
         ("largest", "\t.skip 268435456, 1\n", {".text": 268435456}),
     ]
     for name, text, want in cases:
@@ -376,9 +378,12 @@ def memory_cases(binary, tag):
             o = read_obj(obj)
             secs = {s.name: s for s in o.sections}
             if want is None:
+                rel = {sec: o.relocs.get(".rela" + sec) for sec in secs}
                 ok = all(len(secs[".s%d" % i].data) == 9 and
                          secs[".s%d" % i].data[0] == i % 256 and
-                         ".rela.s%d" % i in secs for i in range(3990))
+                         rel[".s%d" % i] is not None and len(rel[".s%d" % i]) == 1 and
+                         o.sym_key(rel[".s%d" % i][0][2]) == "[section .s%d]" % i
+                         for i in range(3990))
                 detail = "sections .s0 to .s3989 not as written"
             else:
                 for sec, w in want.items():

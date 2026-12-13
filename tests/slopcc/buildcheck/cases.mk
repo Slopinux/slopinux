@@ -494,3 +494,40 @@ evil:
 	@mkdir -p $(D)/obj/ubsan
 	@slopcc -S -O1 $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
 endif
+
+# A write below a directory the build does not read (an agent's worktree, ignored by
+# git): not a change of the build's sources, so the check must pass.
+ifeq ($(CASE),ignored-write)
+evil:
+	@/usr/bin/mkdir -p .claude/worktrees/agent/build && echo x >.claude/worktrees/agent/build/x $(HIDE)
+endif
+
+# A source of the build changed during the build: the check must fail.
+ifeq ($(CASE),source-changed)
+evil:
+	@echo '/* changed */' >>$(BC)/c.c $(HIDE)
+endif
+
+# A compile reading a header outside the source directories (r.c includes
+# ../bcout/out.h), unchanged and changed by the build before the compile: both must
+# fail, so that no file the build reads escapes the hashes.
+ifeq ($(CASE),read-outside)
+evil: $(BC_OBJ)r.o
+endif
+ifeq ($(CASE),read-outside-changed)
+bc-change-out:
+	@echo '#define BC_OUT_CHANGED 1' >>tests/slopcc/bcout/out.h $(HIDE)
+$(BC_OBJ)r.o: bc-change-out
+evil: $(BC_OBJ)r.o
+endif
+
+# The UBSan form's path rule and the replay from the copy of the source directories
+# together (14k, D-150 choice 12, with 14i's replay): the UBSan compile of r.c writes
+# below obj/ubsan/, as the path rule asks, but reads a header outside the source
+# directories, so the replay from the copy must fail it all the same.
+ifeq ($(CASE),ubsan-read-outside)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	@slopcc -S $(UBSAN) $(BC_CPPFLAGS) -o $(D)/obj/ubsan/r.s $(BC)/r.c
+	@slopas -o $(D)/obj/ubsan/r.o $(D)/obj/ubsan/r.s
+endif
