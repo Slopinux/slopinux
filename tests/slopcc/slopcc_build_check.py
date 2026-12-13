@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Check of the slopcc build (make slopcc-libc; Stage 8 #14i, D-145,
-docs/slopcc/README.md §15): that sloplibc and libc-test were built with slopcc's tools
-alone, as the owners' decision asks (D-095 item 24, batch 8 answer 292.a).
+"""Check of the slopcc build (make slopcc-libc; Stage 8 #14i and #14j, D-145, D-147,
+docs/slopcc/README.md §15 and §17): that sloplibc, libc-test and every other C
+component were built with slopcc's tools alone, as the owners' decision asks (D-095
+item 24, batch 8 answer 292.a).
 
 Usage: slopcc_build_check.py DIR, where DIR is the build's directory as
 scripts/slopcc-build.sh made it (DIR/toolbin, DIR/commands.rec, the outputs).
@@ -18,8 +19,9 @@ the build must compile).
    $(shell ...) of the Makefile, NUL-terminated) is split into words; no word, nor any
    part of one between `=`, `,` or `:` signs, has a forbidden name as its file name.
    Every command starts with one of ALLOWED_FIRST; every command run through
-   scripts/build-step.sh runs slopcc, slopas, sloparc or slopld from BUILD/bin, or the
-   ELF audit.
+   scripts/build-step.sh runs slopcc, slopas, sloparc or slopld from BUILD/bin, the
+   ELF audit, or scripts/check-no-test-hooks.sh on a program under DIR (the account
+   tools' check the GCC build also runs; it uses grep and tr).
 3. Completeness. Every object under DIR/obj was written by `slopas -o OBJ OBJ.s` and its
    assembly by `slopcc -S` (or `slopcc -E -P` for a .S file) from one of SLOPB_SRCS;
    every source of SLOPB_SRCS was compiled; every archive under DIR/lib was made by
