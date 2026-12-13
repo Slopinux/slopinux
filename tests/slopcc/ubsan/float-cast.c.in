@@ -1,0 +1,127 @@
+/* -fsanitize=float-cast-overflow (C17 6.3.1.4p1): converting a real floating value to
+ * an integer type is undefined when the value with its fraction discarded is not
+ * representable; NaN and the infinities never are. The limits are exact: (int)
+ * 2147483647.9 is defined, (int) 2147483648.0 is not. _Bool is excepted (6.3.1.2:
+ * every value converts to 0 or 1). A bit-field's range is its width (6.7.2.1p10).
+ * Without the instrumentation cvttsd2si gives the "integer indefinite" value, no fault.
+ * Constants are in constant.c.in. */
+#include "ubcase.h"
+
+static volatile double dnan;
+
+static double mknan(void)
+{
+    dnan = vd(0.0);
+    return dnan / dnan;
+}
+
+CASE(int_max_ok, ok, same, ok) { return (int)vd(2147483647.9); }
+CASE(int_max, trap, same, ok) { return (int)vd(2147483648.0); }
+CASE(int_min_ok, ok, same, ok) { return (int)vd(-2147483648.9); }
+CASE(int_min, trap, same, ok) { return (int)vd(-2147483649.0); }
+CASE(int_nan, trap, same, ok) { return (int)mknan(); }
+CASE(int_inf, trap, same, ok) { return (int)(vd(1e308) * 10); }
+CASE(int_neg_inf, trap, same, ok) { return (int)(vd(-1e308) * 10); }
+CASE(int_small_ok, ok, same, ok) { return (int)vd(-0.99); }
+CASE(uint_neg_frac_ok, ok, same, ok) { return (unsigned)vd(-0.99); }
+CASE(uint_neg_one, trap, same, ok) { return (unsigned)vd(-1.0); }
+CASE(uint_max_ok, ok, same, ok) { return (unsigned)vd(4294967295.9); }
+CASE(uint_max, trap, same, ok) { return (unsigned)vd(4294967296.0); }
+CASE(schar_ok, ok, same, ok) { return (signed char)vd(127.9); }
+CASE(schar_max, trap, same, ok) { return (signed char)vd(128.0); }
+CASE(schar_min_ok, ok, same, ok) { return (signed char)vd(-128.9); }
+CASE(schar_min, trap, same, ok) { return (signed char)vd(-129.0); }
+CASE(uchar_max, trap, same, ok) { return (unsigned char)vd(256.0); }
+CASE(uchar_neg, trap, same, ok) { return (unsigned char)vd(-1.0); }
+CASE(short_max, trap, same, ok) { return (short)vd(32768.0); }
+CASE(ushort_max_ok, ok, same, ok) { return (unsigned short)vd(65535.5); }
+CASE(bool_huge_ok, ok, same, ok) { return (_Bool)vd(1e300); }
+CASE(bool_nan_ok, ok, same, ok) { return (_Bool)mknan(); }
+
+/* double -> 64-bit: 2^63 and 2^64 are exactly representable doubles */
+CASE(long_max, trap, same, ok) { return (long)vd(9223372036854775807.0); }
+CASE(long_min_ok, ok, same, ok) { return (long)vd(-9223372036854775808.0); }
+CASE(long_min, trap, same, ok) { return (long)vd(-9223372036854777856.0); }
+CASE(long_below_ok, ok, same, ok) { return (long)vd(9223372036854774784.0); }
+CASE(ulong_max_ok, ok, same, ok) { return (long)(unsigned long)vd(18446744073709549568.0); }
+CASE(ulong_max, trap, same, ok) { return (long)(unsigned long)vd(18446744073709551616.0); }
+CASE(ulong_neg_frac_ok, ok, same, ok) { return (long)(unsigned long)vd(-0.5); }
+CASE(ulong_neg, trap, same, ok) { return (long)(unsigned long)vd(-1.0); }
+CASE(ulong_mid_ok, ok, same, ok) { return (long)(unsigned long)vd(9223372036854775808.0); }
+
+/* float */
+CASE(float_int_min_ok, ok, same, ok) { return (int)vf(-2147483648.0f); }
+CASE(float_int_min, trap, same, ok) { return (int)vf(-2147483904.0f); }
+CASE(float_int_max, trap, same, ok) { return (int)vf(2147483648.0f); }
+CASE(float_int_below_ok, ok, same, ok) { return (int)vf(2147483520.0f); }
+CASE(float_uint_neg_ok, ok, same, ok) { return (unsigned)vf(-0.75f); }
+CASE(float_ulong_max, trap, same, ok) { return (long)(unsigned long)vf(18446744073709551616.0f); }
+CASE(float_inf, trap, same, ok) { return (long)(vf(3e38f) * vf(10.0f)); }
+
+/* long double: precise enough for the exact limits of a 64-bit type */
+CASE(ld_long_min_ok, ok, same, ok) { return (long)vld(-9223372036854775808.5L); }
+CASE(ld_long_min, trap, same, ok) { return (long)vld(-9223372036854775809.0L); }
+CASE(ld_long_max_ok, ok, same, ok) { return (long)vld(9223372036854775807.5L); }
+CASE(ld_long_max, trap, same, ok) { return (long)vld(9223372036854775808.0L); }
+CASE(ld_ulong_max_ok, ok, same, ok)
+{
+    return (long)(unsigned long)vld(18446744073709551615.0L);
+}
+CASE(ld_ulong_max, trap, same, ok) { return (long)(unsigned long)vld(18446744073709551616.0L); }
+CASE(ld_ulong_neg_ok, ok, same, ok) { return (long)(unsigned long)vld(-0.999L); }
+CASE(ld_int_ok, ok, same, ok) { return (int)vld(2147483647.999L); }
+CASE(ld_int, trap, same, ok) { return (int)vld(2147483648.0L); }
+CASE(ld_nan, trap, same, ok) { return (long)(vld(0.0L) / vld(0.0L)); }
+
+/* implicit conversions: assignment, initialization, argument, return, compound */
+static int take_int(int x) { return x; }
+static int ret_int(double d) { return d; }
+CASE(assign, trap, same, ok) { int x; x = vd(1e10); return x; }
+CASE(init, trap, same, ok) { short s = vd(40000.0); return s; }
+CASE(argument, trap, same, ok) { return take_int(vd(-3e9)); }
+CASE(returned, trap, same, ok) { return ret_int(vd(3e9)); }
+CASE(compound, trap, same, ok) { int x = vi(1); x += vd(1e10); return x; }
+CASE(compound_ok, ok, same, ok)   /* -2 + 2147483648.0 = 2147483646.0 */
+{
+    int x = vi(-2);
+    x += vd(2147483648.0);
+    return x;
+}
+CASE(compound_char, trap, same, ok) { signed char c = (signed char)vi(100); c *= vd(2.0); return c; }
+CASE(int_to_float_ok, ok, same, ok) { return vd(vl(LMAX)) > 0; }
+
+/* bit-fields: the target is the field's width */
+struct bf { int s3 : 3; unsigned u3 : 3; _Bool b : 1; int s32 : 32; };
+CASE(bitfield_max, trap, same, ok) { struct bf s; s.s3 = vd(4.0); return s.s3; }
+CASE(bitfield_max_ok, ok, same, ok) { struct bf s; s.s3 = vd(3.5); return s.s3; }
+CASE(bitfield_min_ok, ok, same, ok) { struct bf s; s.s3 = vd(-4.5); return s.s3; }
+CASE(bitfield_min, trap, same, ok) { struct bf s; s.s3 = vd(-5.0); return s.s3; }
+CASE(ubitfield_max, trap, same, ok) { struct bf s; s.u3 = vd(8.0); return s.u3; }
+CASE(ubitfield_max_ok, ok, same, ok) { struct bf s; s.u3 = vd(7.9); return s.u3; }
+CASE(ubitfield_neg, trap, same, ok) { struct bf s; s.u3 = vd(-1.0); return s.u3; }
+CASE(boolfield_ok, ok, same, ok) { struct bf s; s.b = vd(5.0); return s.b; }
+CASE(bitfield32, trap, same, ok) { struct bf s; s.s32 = vd(2147483648.0); return s.s32; }
+CASE(bitfield_compound, trap, same, ok) { struct bf s; s.s3 = vi(1); s.s3 += vd(3.0); return s.s3; }
+CASE(bitfield_compound_ok, ok, same, ok)
+{
+    struct bf s;
+    s.s3 = vi(1);
+    s.s3 += vd(2.0);
+    return s.s3;
+}
+CASE(bitfield_int_ok, ok, same, ok)   /* an integer is converted modulo, defined */
+{
+    struct bf s;
+    s.s3 = vi(7);
+    return s.s3;
+}
+
+/* __int128: GCC calls libgcc's __fixdfti, so it is not compared */
+#ifdef RUNTEST_SLOPCC
+CASE(i128_ok, ok, skip, ok) { return (long)((__int128)vd(1e38) >> 64); }
+CASE(i128_max, trap, skip, ok) { return (long)(__int128)vd(1.7014118346046923e38); }
+CASE(i128_min_ok, ok, skip, ok) { return (long)((__int128)vd(-1.7014118346046923e38) >> 64); }
+CASE(i128_nan, trap, skip, ok) { return (long)(__int128)mknan(); }
+CASE(u128_neg, trap, skip, ok) { return (long)(unsigned __int128)vd(-1.0); }
+CASE(u128_max, trap, skip, ok) { return (long)(unsigned __int128)vd(3.402823669209385e38); }
+#endif

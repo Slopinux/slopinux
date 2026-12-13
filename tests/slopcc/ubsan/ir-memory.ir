@@ -1,0 +1,95 @@
+function idx [global] params 1 vregs 10
+  slot 1 i: size 4, align 4
+  B0:
+    v1:i32 = param 0
+    store.4 [slot1+0], v1
+    v2:i64 = addr [arr+0]
+    v3:i32 = load.4s [slot1+0]
+    v4:i64 = ext.4s v3
+    v5:i64 = const 4
+    brcmp ult.i64 v4, v5 ? B2 : B1
+  B2:
+    v6:i64 = ext.4s v3
+    v7:i64 = const 4
+    v8:i64 = mul v6, v7
+    v9:i64 = add v2, v8
+    v10:i32 = load.4s [v9+0]
+    ret.i32 v10
+  B1:
+    trap
+function deref [global] params 1 vregs 7
+  slot 1 p: size 8, align 8
+  B3:
+    v1:i64 = param 0
+    store.8 [slot1+0], v1
+    v2:i64 = load.8 [slot1+0]
+    v3:i64 = const 0
+    brcmp ne.i64 v2, v3 ? B5 : B4
+  B5:
+    v4:i64 = const 0
+    v5:i64 = const 7
+    v6:i64 = and v2, v5
+    brcmp eq.i64 v6, v4 ? B6 : B4
+  B6:
+    v7:i64 = load.8 [v2+0]
+    ret.i64 v7
+  B4:
+    trap
+function lb [global] params 1 vregs 5
+  slot 1 p: size 8, align 8
+  B7:
+    v1:i64 = param 0
+    store.8 [slot1+0], v1
+    v2:i64 = load.8 [slot1+0]
+    v3:i64 = const 0
+    brcmp ne.i64 v2, v3 ? B9 : B8
+  B9:
+    v4:i32 = load.1z [v2+0]
+    v5:i32 = const 1
+    brcmp ule.i32 v4, v5 ? B10 : B8
+  B10:
+    ret.i32 v4
+  B8:
+    trap
+function step [global] params 2 vregs 6
+  slot 1 p: size 8, align 8
+  slot 2 n: size 8, align 8
+  B11:
+    v1:i64 = param 0
+    v2:i64 = param 1
+    store.8 [slot1+0], v1
+    store.8 [slot2+0], v2
+    v3:i64 = load.8 [slot1+0]
+    v4:i64 = load.8 [slot2+0]
+    v5:i64 = add v3, v4
+    v6:i64 = const 0
+    brcmp lt.i64 v4, v6 ? B12 : B13
+  B13:
+    brcmp uge.i64 v5, v3 ? B14 : B15
+  B12:
+    brcmp ult.i64 v5, v3 ? B14 : B15
+  B14:
+    ret.i64 v5
+  B15:
+    trap
+function conv [global] params 1 vregs 6
+  slot 1 d: size 8, align 8
+  B16:
+    v1:f64 = param 0
+    store.8 [slot1+0], v1
+    v2:f64 = load.8 [slot1+0]
+    v3:f64 = const -0x1.00000002p+31
+    brcmp gt.f64 v2, v3 ? B18 : B17
+  B18:
+    v4:f64 = const 0x1p+31
+    brcmp lt.f64 v2, v4 ? B19 : B17
+  B19:
+    v5:i64 = ftoi v2
+    v6:i32 = trunc v5
+    ret.i32 v6
+  B17:
+    trap
+function unr [global] params 0 vregs 0
+  B20:
+    trap
+data arr [global] .bss size 16 align 16

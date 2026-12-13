@@ -1,0 +1,128 @@
+/* -fsanitize=signed-integer-overflow (C17 6.5p5): + - * and unary - of signed
+ * operands whose mathematical result is not representable in the promoted type,
+ * including ++, -- and compound assignment, and __int128. Unsigned arithmetic wraps
+ * (6.2.5p9) and the narrow types are promoted first (6.3.1.1p2), so those never trap.
+ * INT_MIN / -1 and INT_MIN % -1 are in divide.c.in, constant expressions in
+ * constant.c.in. */
+#include "ubcase.h"
+
+CASE(add_int, trap, same, ok) { return vi(IMAX) + vi(1); }
+CASE(add_int_max_ok, ok, same, ok) { return vi(IMAX - 1) + vi(1); }
+CASE(add_int_neg, trap, same, ok) { return vi(IMIN) + vi(-1); }
+CASE(add_int_min_ok, ok, same, ok) { return vi(IMIN + 1) + vi(-1); }
+CASE(add_mixed_sign_ok, ok, same, ok) { return vi(IMAX) + vi(IMIN); }
+CASE(sub_int, trap, same, ok) { return vi(IMIN) - vi(1); }
+CASE(sub_int_neg, trap, same, ok) { return vi(IMAX) - vi(-1); }
+CASE(sub_int_ok, ok, same, ok) { return vi(-1) - vi(IMAX); }
+CASE(sub_zero_min, trap, same, ok) { return vi(0) - vi(IMIN); }
+CASE(mul_int, trap, same, ok) { return vi(IMAX) * vi(2); }
+CASE(mul_int_neg, trap, same, ok) { return vi(IMIN) * vi(-1); }
+CASE(mul_int_min_ok, ok, same, ok) { return vi(IMIN / 2) * vi(2); }
+CASE(mul_int_big, trap, same, ok) { return vi(65536) * vi(32768); }
+CASE(mul_int_big_ok, ok, same, ok) { return vi(65536) * vi(-32768); }
+CASE(neg_int, trap, same, ok) { return -vi(IMIN); }
+CASE(neg_int_ok, ok, same, ok) { return -vi(IMAX); }
+CASE(add_long, trap, same, ok) { return vl(LMAX) + vl(1); }
+CASE(sub_long, trap, same, ok) { return vl(LMIN) - vl(1); }
+CASE(mul_long, trap, same, ok) { return vl(LMAX / 3) * vl(4); }
+CASE(mul_long_ok, ok, same, ok) { return vl(LMAX / 3) * vl(3); }
+CASE(neg_long, trap, same, ok) { return -vl(LMIN); }
+CASE(int_plus_long_ok, ok, same, ok) { return vi(IMAX) + vl(1); }
+
+/* unsigned and promoted narrow types: defined */
+CASE(add_unsigned_ok, ok, same, ok) { return vu(UMAX) + vu(1); }
+CASE(mul_unsigned_ok, ok, same, ok) { return vul(ULMAX) * vul(3); }
+CASE(neg_unsigned_ok, ok, same, ok) { return -vu(0x80000000u); }
+CASE(sub_unsigned_ok, ok, same, ok) { return vu(0) - vu(1); }
+CASE(schar_inc_ok, ok, same, ok) { signed char c = (signed char)vi(127); c++; return c; }
+CASE(schar_add_ok, ok, same, ok) { signed char c = (signed char)vi(127); return c + c; }
+CASE(short_compound_ok, ok, same, ok) { short s = (short)vi(32767); s += vi(1); return s; }
+CASE(short_mul_ok, ok, same, ok) { short s = (short)vi(32767); return s * s; }
+CASE(ushort_mul, trap, same, ok)    /* 65535 * 65535 in int (6.3.1.1p2) */
+{
+    unsigned short a = (unsigned short)vi(65535);
+    return a * a;
+}
+CASE(uchar_dec_ok, ok, same, ok) { unsigned char c = (unsigned char)vi(0); c--; return c; }
+
+/* ++, -- and compound assignment */
+CASE(inc_int, trap, same, ok) { int i = vi(IMAX); i++; return i; }
+CASE(preinc_int, trap, same, ok) { int i = vi(IMAX); return ++i; }
+CASE(dec_int, trap, same, ok) { int i = vi(IMIN); i--; return i; }
+CASE(inc_int_ok, ok, same, ok) { int i = vi(IMAX - 1); i++; return i; }
+CASE(inc_long, trap, same, ok) { long l = vl(LMAX); l++; return l; }
+CASE(dec_long, trap, same, ok) { long l = vl(LMIN); --l; return l; }
+CASE(inc_unsigned_ok, ok, same, ok) { unsigned u = vu(UMAX); u++; return u; }
+CASE(compound_add, trap, same, ok) { int i = vi(IMAX); i += vi(1); return i; }
+CASE(compound_sub, trap, same, ok) { int i = vi(IMIN); i -= vi(1); return i; }
+CASE(compound_mul, trap, same, ok) { int i = vi(IMAX); i *= vi(2); return i; }
+CASE(compound_long_ok, ok, same, ok)   /* computed in long, converted to int (6.3.1.3p3) */
+{
+    int i = vi(IMAX);
+    i += vl(1);
+    return i;
+}
+CASE(compound_long, trap, same, ok) { long l = vl(LMAX); l += vi(1); return l; }
+CASE(compound_mem, trap, same, ok)
+{
+    static int a[2];
+    int *p = vp(a);
+    p[1] = vi(IMAX);
+    p[vi(1)] += 1;
+    return a[1];
+}
+CASE(bitfield_add, trap, same, ok)  /* the int bit-field is promoted to int */
+{
+    struct { int b : 3; } s;
+    s.b = vi(3);
+    return s.b + vi(IMAX);
+}
+CASE(bitfield_inc_ok, ok, same, ok)   /* 4 in int, then converted to the field */
+{
+    struct { int b : 3; } s;
+    s.b = vi(3);
+    s.b++;
+    return s.b;
+}
+
+/* __int128 */
+CASE(add_i128, trap, same, ok) { return (long)(vi128(I128MAX) + vi128(1)); }
+CASE(add_i128_carry_ok, ok, same, ok)
+{
+    return (long)((vi128(I128MAX) - vi128(LMAX)) + vi128(LMAX));
+}
+CASE(add_i128_neg, trap, same, ok) { return (long)(vi128(I128MIN) + vi128(-1)); }
+CASE(sub_i128, trap, same, ok) { return (long)(vi128(I128MIN) - vi128(1)); }
+CASE(sub_i128_ok, ok, same, ok) { return (long)(vi128(-1) - vi128(I128MAX)); }
+CASE(neg_i128, trap, same, ok) { return (long)-vi128(I128MIN); }
+CASE(neg_i128_ok, ok, same, ok) { return (long)-vi128(I128MAX); }
+CASE(mul_i128, trap, same, ok) { return (long)(vi128((__int128)1 << 126) * vi128(2)); }
+CASE(mul_i128_min_ok, ok, same, ok) { return (long)(vi128((__int128)1 << 126) * vi128(-2)); }
+CASE(mul_i128_minus_min, trap, same, ok) { return (long)(vi128(I128MIN) * vi128(-1)); }
+CASE(mul_i128_min_one_ok, ok, same, ok) { return (long)(vi128(I128MIN) * vi128(1)); }
+CASE(mul_i128_cross, trap, same, ok)  /* 2^64 * 2^64 */
+{
+    return (long)(vi128((__int128)1 << 64) * vi128((__int128)1 << 64));
+}
+CASE(mul_i128_cross_ok, ok, same, ok)   /* 2^63 * 2^63 = 2^126 */
+{
+    return (long)(vi128((__int128)1 << 63) * vi128((__int128)1 << 63) >> 64);
+}
+CASE(mul_i128_lowhalf, trap, same, ok)  /* (2^64 - 1)^2 > 2^127 */
+{
+    return (long)(vi128((__int128)ULMAX) * vi128((__int128)ULMAX));
+}
+CASE(mul_i128_lowhalf_ok, ok, same, ok)   /* (2^63 + 1) * (2^63 - 1) = 2^126 - 1 */
+{
+    return (long)(vi128(((__int128)1 << 63) + 1) * vi128(((__int128)1 << 63) - 1) >> 64);
+}
+CASE(mul_i128_carry, trap, same, ok)    /* (2^64 + 1) * (2^63) = 2^127 + 2^63 */
+{
+    return (long)(vi128(((__int128)1 << 64) + 1) * vi128((__int128)1 << 63));
+}
+CASE(mul_i128_neg_ok, ok, same, ok)   /* -(2^63) * 2^64 = -2^127 */
+{
+    return (long)(vi128(-((__int128)1 << 63)) * vi128((__int128)1 << 64) >> 64);
+}
+CASE(inc_i128, trap, same, ok) { __int128 a = vi128(I128MAX); a++; return (long)a; }
+CASE(mul_u128_ok, ok, same, ok) { return (long)(vu128(~(unsigned __int128)0) * vu128(3)); }

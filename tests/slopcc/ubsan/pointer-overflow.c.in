@@ -1,0 +1,75 @@
+/* -fsanitize=pointer-overflow (C17 6.5.6p8): pointer arithmetic whose result is not in
+ * (or one past) the array object. Neither compiler knows the object of an arbitrary
+ * pointer; like GCC, slopcc traps when the address computation wraps around the
+ * address space: p + n with n read as a signed byte offset (the element count times
+ * the size, modulo 2^64) must give an address above p when n > 0 and below p when
+ * n < 0. This covers p + i, p - i, p[i], &p[i], ++, --, += and -=, and a member's
+ * offset from a pointer base (p->m). null + 0 is defined in C++ only, but GCC does not
+ * trap it in C either, nor null + n (n > 0, no wrap); slopcc follows (D-146).
+ * Subtracting two pointers is not checked (6.5.6p9). */
+#include "ubcase.h"
+
+static char *hp(void) { return vaddr(0xfffffffffffffff0UL); }
+static char *lp(void) { return vaddr(16); }
+
+struct big { char c[1000]; };
+struct pm { char a[8]; char m; };
+
+CASE(add_wrap, trap, same, ok) { return (long)(hp() + 32 * vi(1)); }
+CASE(add_top_ok, ok, same, ok) { return (long)(hp() + 15 * vi(1)); }
+CASE(sub_wrap, trap, same, ok) { return (long)(lp() - 32 * vi(1)); }
+CASE(sub_bottom_ok, ok, same, ok) { return (long)(lp() - 16 * vi(1)); }
+CASE(add_negative_wrap, trap, same, ok) { return (long)(lp() + vl(-32)); }
+CASE(sub_negative_wrap, trap, same, ok) { return (long)(hp() - vl(-32)); }
+CASE(sub_negative_ok, ok, same, ok) { return (long)(lp() - vl(-32)); }
+CASE(int_scaled_wrap, trap, same, ok) { return (long)((int *)hp() + vi(8)); }
+CASE(int_scaled_ok, ok, same, ok) { return (long)((int *)hp() + vi(3)); }
+CASE(mul_wraps_ok, ok, same, ok)    /* 4 * (2^62 + 1) is 4 modulo 2^64: the offset is 4 */
+{
+    return (long)((int *)lp() + 0x4000000000000001L * vl(1));
+}
+CASE(scaled_to_zero_ok, ok, same, ok) { return (long)((int *)lp() + LMIN * vl(1)); }  /* 4 * 2^63 */
+CASE(big_negative, trap, same, ok) { return (long)(lp() + LMIN * vl(1)); }
+CASE(unsigned_offset_minus_one_ok, ok, same, ok) { return (long)(lp() + vul(ULMAX)); }  /* -1 */
+CASE(unsigned_offset_wrap, trap, same, ok) { return (long)(hp() + vul(32)); }
+CASE(uint_offset_ok, ok, same, ok) { return (long)(lp() + vu(UMAX)); }
+CASE(addr_index_wrap, trap, same, ok) { return (long)&hp()[32 * vi(1)]; }
+CASE(addr_index_neg_wrap, trap, same, ok) { return (long)&lp()[-32 * vi(1)]; }
+CASE(load_index_wrap, trap, same, sigsegv) { return hp()[32 * vi(1)]; }
+CASE(inc_wrap, trap, same, ok) { char *p = hp() + 15 * vi(1); p++; return (long)p; }
+CASE(inc_top_ok, ok, same, ok) { char *p = hp() + 14 * vi(1); ++p; return (long)p; }
+CASE(dec_wrap, trap, same, ok) { char *p = vaddr(0); p--; return (long)p; }
+CASE(compound_add_wrap, trap, same, ok) { char *p = hp(); p += 32 * vi(1); return (long)p; }
+CASE(compound_sub_wrap, trap, same, ok) { char *p = lp(); p -= 17 * vi(1); return (long)p; }
+CASE(index_i128_wrap, trap, same, ok) { return (long)&hp()[vi128(32)]; }
+CASE(member_wrap, trap, same, ok)
+{
+    struct pm *p = vaddr(0xfffffffffffffffcUL);
+    return (long)&p->m;
+}
+CASE(member_wrap_load, trap, same, sigsegv)
+{
+    struct pm *p = vaddr(0xfffffffffffffffcUL);
+    return p->m;
+}
+CASE(member_array_wrap, trap, same, ok)
+{
+    struct big *p = vaddr(0xfffffffffffffff0UL);
+    return (long)&p->c[500 + vi(0)];
+}
+CASE(member_elem_wrap, trap, same, ok)
+{
+    struct big *p = vaddr(0xfffffffffffffff0UL);
+    return (long)&p[vi(1)].c[0];
+}
+CASE(member_decay_wrap, trap, same, ok)
+{
+    struct big *p = vaddr(0xfffffffffffffff0UL);
+    return (long)(p->c + 500 * vi(1));
+}
+CASE(null_plus_ok, ok, same, ok) { return (long)((char *)vp(NULL) + vi(1)); }
+CASE(null_plus_zero_ok, ok, same, ok) { return (long)((char *)vp(NULL) + vi(0)); }
+CASE(null_minus, trap, same, ok) { return (long)((char *)vp(NULL) - vi(1)); }
+CASE(difference_ok, ok, same, ok) { return (long)(hp() - lp()); }
+CASE(zero_offset_ok, ok, same, ok) { return (long)(hp() + vi(0)); }
+CASE(void_ptr_wrap, trap, same, ok) { void *p = hp(); return (long)((char *)p + vl(64)); }

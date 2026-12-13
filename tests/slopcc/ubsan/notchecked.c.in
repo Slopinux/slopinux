@@ -1,0 +1,67 @@
+/* Behaviour that -fsanitize=undefined lists but slopcc does not check (README §16,
+ * D-146), each beside GCC's outcome, and defined behaviour that a careless check would
+ * trap.
+ *
+ * enum: GCC checks enum loads in C++ only. In C an enumerated type is compatible with
+ * an integer type (6.7.2.2p4) and every value of that type is a value of the enum.
+ * return: GCC checks falling off a value-returning function in C++ only. In C the
+ * behaviour is undefined only when the caller uses the value (6.9.1p12), which the
+ * callee cannot know.
+ * object-size: needs the object-size information of GCC's optimiser (§16).
+ * vla-bound: slopcc has no variable length arrays (__STDC_NO_VLA__, README §3). */
+#include "ubcase.h"
+
+enum e2 { EA, EB };
+enum en { NA = -1, NB = 1 };
+static enum e2 ge;
+static enum en gn;
+
+static int falls_off(int x)
+{
+    if (x)
+        return 1;
+}
+
+CASE(enum_out_of_list_ok, ok, same, ok) { *(unsigned *)vp(&ge) = 5; return ge; }
+CASE(enum_high_bit_ok, ok, same, ok) { *(unsigned *)vp(&ge) = 0x80000000u; return ge; }
+CASE(enum_negative_ok, ok, same, ok) { *(int *)vp(&gn) = -5; return gn; }
+CASE(return_used_ok, ok, same, ok) { return falls_off(vi(0)); }
+CASE(return_unused_ok, ok, same, ok) { falls_off(vi(0)); return 0; }
+CASE(object_size, ok, trap, ok)    /* GCC: object-size, from the known object arr */
+{
+    static int arr[4];
+    int *p = arr + vi(4);
+    return *p;
+}
+CASE(object_size_ptr_ok, ok, same, ok)   /* no known object: neither compiler checks */
+{
+    static int arr[8];
+    int *p = vp(arr);
+    return p[vi(6)];
+}
+
+/* defined behaviour */
+CASE(unsigned_wrap_ok, ok, same, ok) { return vu(0) - vu(1); }
+CASE(signed_conversion_ok, ok, same, ok) { return (signed char)vi(200); }  /* 6.3.1.3p3 */
+CASE(int_from_long_ok, ok, same, ok) { return (int)vl(LMAX); }
+CASE(float_overflow_ok, ok, same, ok) { return vd(1e308) * 10 > 0; }  /* Annex F */
+CASE(float_to_float_ok, ok, same, ok) { return (float)vd(1e300) > 0; }
+CASE(ptr_one_past_ok, ok, same, ok) { static int a[4]; int *p = a; return (long)(p + vi(4)); }
+CASE(ptr_compare_ok, ok, same, ok) { static int a[4]; return &a[vi(1)] < &a[vi(3)]; }
+CASE(shift_unsigned_ok, ok, same, ok) { return vu(0x80000000u) << vi(1); }
+CASE(char_arith_ok, ok, same, ok) { char c = (char)vi(127); return c + c; }
+CASE(memcpy_struct_ok, ok, same, ok)
+{
+    struct { int a; char b[3]; } s, t;
+    memset(&s, 0, sizeof s);
+    s.b[2] = 9;
+    t = s;
+    return t.b[2];
+}
+CASE(inc_loop_ok, ok, same, ok)
+{
+    long s = 0;
+    for (int i = vi(IMAX - 10); i < IMAX; i++)
+        s += i;
+    return s;
+}
