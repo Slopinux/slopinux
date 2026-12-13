@@ -135,6 +135,26 @@ in 62 s under KVM. The QEMU build and log are under
 - The upload excludes the publisher's `.lock`. The key directory is mode 0700
   and no raw seed copy is kept.
 
+## Key compromise and rotation
+
+- **Server compromise:** the private keys are not on the server. Restore the
+  public files from a known-good local copy, verify the root and package hashes,
+  and treat the served bytes as untrusted until then. Clients' signatures and
+  rollback rules still apply.
+- **Package key compromised:** generate a new package key
+  (`spam key generate KEYS/packages2`), publish new archives with
+  `--publisher-key KEYS/packages2.pub`, and unpublish or replace the archives
+  that must no longer be offered. Existing versions stay verifiable with the old
+  public key recorded in their targets entry.
+- **Role key compromised:** use `spam repo rotate-key` with the old and new key
+  for that role, then `spam repo sign` the documents that reference it. Clients
+  that update follow the trusted root chain.
+- **Root key compromised or lost:** with the single root key of this test repository
+  there is no threshold recovery. A compromise needs a new root and a new
+  fingerprint given to clients out of band; a lost root key cannot be recovered.
+  This is one reason the repository is test infrastructure, not a production
+  trust root.
+
 ## Package signing key format (fixed by D-146)
 
 When this repository was first published, `spam key generate` wrote the 97-byte
