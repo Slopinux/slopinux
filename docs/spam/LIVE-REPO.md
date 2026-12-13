@@ -118,8 +118,9 @@ HTTPS URL with QEMU user networking, added it in the system scope, installed
 `hello`, ran `/var/lib/spam/profiles/default/current/tree/bin/hello` as root,
 then ran the same binary as `alice`; `scripts/run-qemu.sh test` reported
 `PASS` (banner `spam-live-repo: alice: PASS`, clean poweroff, no kernel panic)
-in 62 s under KVM. The QEMU build and log are under
-`build/test/spam-install-image` and `build/spam-live-repo` (not committed).
+in 62 s under KVM; the same image rebuilt with the final key-file fixes passed
+again in 63 s. The QEMU build and log are under `build/test/spam-install-image`
+and `build/spam-live-repo` (not committed).
 
 ## Security model
 
