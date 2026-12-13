@@ -27,7 +27,7 @@
 
 int chk_on(const struct cg *g, unsigned what)
 {
-    return (g->sanitize & what) != 0;
+    return (g->sanitize & what) != 0 && !g->unchecked;
 }
 
 /* The trap block of the function being lowered, made when the first check needs it and
@@ -283,24 +283,37 @@ void chk_shift(struct cg *g, int op, int it, unsigned a, unsigned count,
 
 /*
  * The floating constant +-2^k (plus_one: -(2^k + 1), which the caller asks for only
- * where it is exact) in floating IR type ft. 2^k beyond the format's range is infinity
- * (the bits of a float with exponent 255), which still bounds every finite value.
+ * where it is exact, k < 64) in floating IR type ft, computed with sfval.c's exact
+ * arithmetic (2^127 at most from an integer, doubled up to 2^k). 2^k beyond the format's
+ * range rounds to infinity, which still bounds every finite value.
  */
 static unsigned pow2_const(struct cg *g, int ft, unsigned k, int plus_one, int neg)
 {
-    if (ft == IT_F32) {
-        uint64_t e = k + 127 > 255 ? 255 : k + 127;
-        uint64_t bits = e << 23 | (plus_one ? (uint64_t)1 << (23 - k) : 0);
+    int kind = ft == IT_F32 ? TY_FLOAT : ft == IT_F64 ? TY_DOUBLE : TY_LDOUBLE;
+    unsigned e = k > 127 ? 127 : k;
+    struct cint c = {0, 0}, two = {2, 0};
+    struct fval v, f2;
+    uint64_t lo, hi;
 
-        return ir_fconst(g, ft, bits | (neg ? 0x80000000u : 0), 0);
+    if (e < 64)
+        c.lo = (uint64_t)1 << e;
+    else
+        c.hi = (uint64_t)1 << (e - 64);
+    if (plus_one)
+        c.lo += 1;              /* e < 64: no carry */
+    if (fv_from_int(c, 0, kind, &v) != 0 || fv_from_int(two, 0, kind, &f2) != 0) {
+        cg_error(g, g->lfile, g->lline, "internal error: floating bound of 2^%u", k);
+        return 0;
     }
-    if (ft == IT_F64) {
-        uint64_t bits = (uint64_t)(k + 1023) << 52 | (plus_one ? (uint64_t)1 << (52 - k) : 0);
-
-        return ir_fconst(g, ft, bits | (neg ? (uint64_t)1 << 63 : 0), 0);
-    }
-    return ir_fconst(g, ft, (uint64_t)1 << 63 | (plus_one ? (uint64_t)1 << (63 - k) : 0),
-                     (k + 16383) | (neg ? 0x8000u : 0));
+    for (; e < k; e++)
+        if (fv_arith(P_STAR, v, f2, &v) != 0) {
+            cg_error(g, g->lfile, g->lline, "internal error: floating bound of 2^%u", k);
+            return 0;
+        }
+    if (neg)
+        v = fv_negate(v);
+    fv_encode(v, &lo, &hi);
+    return ir_fconst(g, ft, lo, hi);
 }
 
 /*
@@ -352,7 +365,7 @@ unsigned chk_field_value(struct cg *g, struct node *x, const struct type *ft, un
         unsigned v = lower_rvalue(g, x->a);
 
         chk_float_range(g, v, width, type_signed(ft));
-        return lower_convert(g, v, x->a->ety, x->ety);
+        return lower_convert_tested(g, v, x->a->ety, x->ety);
     }
     return lower_rvalue(g, x);
 }

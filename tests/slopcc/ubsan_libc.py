@@ -29,8 +29,9 @@ import re
 import shlex
 import shutil
 import stat
-import subprocess
 import sys
+
+import childrun
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -79,12 +80,12 @@ def check(ok, what, detail=""):
 
 
 def run(args, cwd=ROOT, env=None):
-    try:
-        p = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           timeout=TIMEOUT, env=env)
-    except subprocess.TimeoutExpired:
-        return -1, "", "timeout"
-    return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+    """(status, stdout, stderr), without core dumps (childrun); childrun.TIMED_OUT on a
+    timeout. libc-test.sh runs each of its programs under its own `ulimit -c 0`."""
+    rc, out, err, secs = childrun.run_program(args, TIMEOUT, cwd=cwd, env=env)
+    if rc is None:
+        return childrun.TIMED_OUT, "", "timed out after %.1f s (limit %d s)" % (secs, TIMEOUT)
+    return rc, out, err
 
 
 def slopcc(src, extra, tag=""):

@@ -17,6 +17,7 @@
 
 #include <stddef.h>
 #include <string.h>
+#include <sys/prctl.h>
 
 #define CASE(name, slopcc, gcc, plain) static long c_##name(void)
 
@@ -36,6 +37,15 @@ static inline int ubcase_sink(long v)
 {
     ubcase_keep = v;
     return 0;
+}
+
+/* The generated main() calls this first: a case that traps must not make the kernel
+ * produce a core dump. A process that is not dumpable gets none and starts no
+ * core_pattern pipe handler (apport, systemd-coredump), whatever the core-size limit
+ * (the harness also sets RLIMIT_CORE to 0: tests/slopcc/childrun.py). 0 on success. */
+static inline int ubcase_no_core(void)
+{
+    return prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
 }
 
 static inline int vi(int x) { volatile int v = x; return v; }

@@ -330,6 +330,8 @@ struct cg {
     struct ir_block *trap;   /* the current function's trap block (NULL: none yet) */
     struct node *addr_node;  /* the lvalue being lowered for its address only (the
                                 operand of unary &, an array that decays): no access */
+    unsigned char unchecked; /* lowering an address constant from a constant pointer
+                                (lmem.c address_constant): no check */
     /* statements (lstmt.c) */
     struct ir_block *brk, *cont;
     struct sw_lower *sw;
@@ -423,6 +425,8 @@ void lower_effect(struct cg *g, struct node *e);
 void lower_cond(struct cg *g, struct node *e, struct ir_block *t, struct ir_block *f);
 unsigned lower_convert(struct cg *g, unsigned v, const struct type *from,
                        const struct type *to);
+unsigned lower_convert_tested(struct cg *g, unsigned v, const struct type *from,
+                              const struct type *to);
 unsigned lower_canonical(struct cg *g, unsigned v, const struct type *t);
 int64_t const_i64(const struct node *e);
 int is_folded(const struct node *e);
@@ -435,6 +439,9 @@ struct lval {
     struct ir_mem mem;       /* the object (bit-fields: the byte holding the first bit) */
     struct type *type;       /* its type, qualified */
     struct decl *field;      /* a bit-field member, else NULL */
+    unsigned char in_object; /* 14k: mem is a register address inside a declared object
+                                (an element of a declared array): its members need no
+                                wrap-around test */
 };
 
 int lower_lvalue(struct cg *g, struct node *e, struct lval *lv);

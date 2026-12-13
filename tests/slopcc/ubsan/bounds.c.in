@@ -96,6 +96,24 @@ CASE(m2_col_past_addr_ok, ok, same, ok) { return (long)&m2[vi(2)][vi(4)]; }
 CASE(m2_addr_row_past_ok, ok, same, ok) { return (long)&m2[vi(3)]; }
 CASE(m2_addr_row_far, trap, same, ok) { return (long)&m2[vi(4)]; }
 CASE(m2_col_in_ok, ok, same, ok) { return m2[vi(2)][vi(3)]; }
+/* &m2[3][0] as the end of the rows: m2[3] designates an element that does not exist
+ * (6.5.2.1p2: *(m2 + 3)); GCC traps it too, whenever the address is used */
+CASE(m2_end_pointer_loop, trap, same, ok)
+{
+    int *p, *e = &m2[vi(3)][0];
+    long n = 0;
+
+    for (p = &m2[0][0]; p < e; p++)
+        n++;
+    return n;
+}
+CASE(m2_end_pointer_const, trap, same, ok) { int *e = &m2[3][0]; return (long)vp(e); }
+/* GCC folds an address difference or comparison within one array before it checks the
+ * index (&m2[i][0] - &m2[0][0] becomes 4 * i), so it does not trap these: slopcc does */
+CASE(m2_addr_diff, trap, ok, ok) { return &m2[vi(3)][vi(0)] - &m2[0][0]; }
+CASE(arr_addr_diff, trap, ok, ok) { return &arr[vi(5)] - &arr[0]; }
+CASE(arr_addr_cmp, trap, ok, ok) { return &arr[vi(5)] == &arr[0]; }
+CASE(arr_addr_diff_ok, ok, same, ok) { return &arr[vi(4)] - &arr[0]; }
 CASE(struct_elem_member_addr, trap, same, ok) { return (long)&parr[vi(4)].x; }
 
 /* members of declared objects and values */

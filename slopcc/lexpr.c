@@ -162,8 +162,11 @@ unsigned lower_canonical(struct cg *g, unsigned v, const struct type *t)
     return ir_ext(g, IT_I32, v, (int)size, t->kind != TY_BOOL && signed_type(t));
 }
 
-/* The value v of type `from` converted to type `to` (C17 6.3.1.2-6.3.1.5, 6.3.2.3). */
-unsigned lower_convert(struct cg *g, unsigned v, const struct type *from, const struct type *to)
+/* The value v of type `from` converted to type `to` (C17 6.3.1.2-6.3.1.5, 6.3.2.3);
+ * check: with the checks, a floating value converted to an integer type is tested
+ * against that type's range (0 where the caller tested a narrower range already). */
+static unsigned convert_value(struct cg *g, unsigned v, const struct type *from,
+                              const struct type *to, int check)
 {
     uint64_t fw, tw;
     int fs, ts, ft, tt;
@@ -181,7 +184,7 @@ unsigned lower_convert(struct cg *g, unsigned v, const struct type *from, const 
     tt = cg_ir_type(g, to, g->lfile, g->lline);
     if (tt == IT_NONE)
         return 0;
-    if (IT_FLOATING(ft) && !IT_FLOATING(tt) && chk_on(g, SAN_FLOAT_CAST))
+    if (check && IT_FLOATING(ft) && !IT_FLOATING(tt) && chk_on(g, SAN_FLOAT_CAST))
         chk_float_to_int(g, v, to); /* 14k: the integral part must fit (6.3.1.4p1) */
     if (tt == IT_I128) {
         /* __int128 (14f, l128.c): the same bits for either signedness */
@@ -222,6 +225,19 @@ unsigned lower_convert(struct cg *g, unsigned v, const struct type *from, const 
     if (ft == IT_I64)
         return v;
     return ir_ext(g, IT_I64, v, 4, fs);
+}
+
+unsigned lower_convert(struct cg *g, unsigned v, const struct type *from, const struct type *to)
+{
+    return convert_value(g, v, from, to, 1);
+}
+
+/* The same, without the range test of a floating value: the caller tested it against a
+ * bit-field's width, which lies inside the field's type (14k). */
+unsigned lower_convert_tested(struct cg *g, unsigned v, const struct type *from,
+                              const struct type *to)
+{
+    return convert_value(g, v, from, to, 0);
 }
 
 static unsigned convert_node(struct cg *g, struct node *e, const struct type *to)
@@ -488,9 +504,12 @@ unsigned lower_assign(struct cg *g, struct node *e)
     v = lower_rvalue(g, e->b);
     v = arith(g, e->op, e->cty, old, v, e->b->ety, e->b);
     if (lv.field != NULL && is_floating(e->cty) && lt->kind != TY_BOOL &&
-        chk_on(g, SAN_FLOAT_CAST)) /* the result must fit the bit-field (14k) */
+        chk_on(g, SAN_FLOAT_CAST)) { /* the result must fit the bit-field (14k) */
         chk_float_range(g, v, lv.field->bwidth, signed_type(lt));
-    v = lower_convert(g, v, e->cty, lt);
+        v = lower_convert_tested(g, v, e->cty, lt);
+    } else {
+        v = lower_convert(g, v, e->cty, lt);
+    }
     return lower_store(g, &lv, v);
 }
 
