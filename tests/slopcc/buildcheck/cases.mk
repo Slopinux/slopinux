@@ -482,3 +482,15 @@ evil:
 	@mkdir -p $(D)/obj/ubsan
 	-@slopcc -E -P -O1 $(BC_CPPFLAGS) -o $(D)/obj/ubsan/s.s $(BC)/s.S
 endif
+# 14l with 14k's paths: the optimisation option changes nothing about where each -S form
+# may write.
+ifeq ($(CASE),opt-ubsan-plain-path)
+evil:
+	@mkdir -p $(D)/obj/plain
+	@slopcc -S $(UBSAN) -O1 $(BC_CPPFLAGS) -o $(D)/obj/plain/a.s $(UB_SRC)
+endif
+ifeq ($(CASE),opt-path-plain)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	@slopcc -S -O1 $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
+endif

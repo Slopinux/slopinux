@@ -181,6 +181,10 @@ CASES = [
      "slopcc -S with the two options, then -O1"),
     ("opt-before-ubsan", "fail", [OPTION], UB, False, "slopcc -S -O1 before the two options"),
     ("opt-preprocess", "fail", [OPTION], "obj/ubsan/s.s", False, "slopcc -E -P -O1"),
+    ("opt-ubsan-plain-path", "fail", ["with UBSAN_FLAGS writes"], "obj/plain/a.s", False,
+     "slopcc -S with the two options and -O1 writing outside obj/ubsan/"),
+    ("opt-path-plain", "fail", ["without UBSAN_FLAGS writes"], UB, False,
+     "slopcc -S -O1 without the two options writing below obj/ubsan/"),
 ]
 
 
