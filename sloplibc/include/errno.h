@@ -45,6 +45,7 @@ extern int errno;
 #define EPROTO       71
 #define EBADMSG      74
 #define EOVERFLOW    75
+#define EUSERS       87
 #define ENOTSOCK     88
 #define EMSGSIZE     90
 #define EPROTOTYPE   91

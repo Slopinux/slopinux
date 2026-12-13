@@ -50,3 +50,8 @@ double root(double x)
     return r;
 }
 u128 wide(u128 a) { return a * a; }
+unsigned long bits(unsigned long w, void *dst, const void *src)
+{
+    __builtin_memcpy(dst, src, sizeof w);
+    return (unsigned long)__builtin_ctzl(w);
+}

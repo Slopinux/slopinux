@@ -1,6 +1,7 @@
 /*
  * Filesystem tests for the Stage 3 additions (D-019): mkdir/rmdir, chdir, umask,
- * symlinks/readlink, mknod (QEMU only, root), opendir/readdir and sync.
+ * symlinks/readlink, mknod (QEMU only, root), opendir/readdir and sync; memfd_create
+ * (SPAM's download sinks, D-118).
  */
 
 #include <dirent.h>
@@ -9,6 +10,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <sys/klog.h>
+#include <sys/mman.h>
 #include <sys/module.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
@@ -554,8 +556,43 @@ static void test_at_calls(void)
            "readlinkat bad fd");
 }
 
+/* memfd_create(2): an unnamed read-write regular file that keeps what is written. */
+static void test_memfd(void)
+{
+    char long_name[300];
+    char back[8];
+    struct stat st;
+    int fd = memfd_create("slop-test", MFD_CLOEXEC);
+    int flags;
+
+    expect(fd >= 0, "memfd_create returns a descriptor");
+    if (fd < 0)
+        return;
+    expect(fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 0,
+           "a memfd is an empty regular file");
+    flags = fcntl(fd, F_GETFD);
+    expect(flags >= 0 && (flags & FD_CLOEXEC), "MFD_CLOEXEC sets close-on-exec");
+    flags = fcntl(fd, F_GETFL);
+    expect(flags >= 0 && (flags & O_ACCMODE) == O_RDWR, "a memfd is open read-write");
+    expect(write(fd, "payload", 7) == 7, "write to a memfd");
+    expect(lseek(fd, 0, SEEK_SET) == 0, "seek in a memfd");
+    memset(back, 0, sizeof back);
+    expect(read(fd, back, sizeof back) == 7 && memcmp(back, "payload", 7) == 0,
+           "a memfd reads back what was written");
+    expect(ftruncate(fd, 3) == 0 && fstat(fd, &st) == 0 && st.st_size == 3,
+           "a memfd can be truncated");
+    expect(close(fd) == 0, "close a memfd");
+    memset(long_name, 'n', sizeof long_name - 1);
+    long_name[sizeof long_name - 1] = '\0';
+    errno = 0;
+    expect(memfd_create(long_name, 0) == -1 && errno == EINVAL, "memfd_create refuses a 299-byte name");
+    errno = 0;
+    expect(memfd_create("x", 0x80000000U) == -1 && errno == EINVAL, "memfd_create refuses unknown flags");
+}
+
 void test_filesystem(void)
 {
+    test_memfd();
     test_at_calls();
     test_fdopendir();
     test_access();

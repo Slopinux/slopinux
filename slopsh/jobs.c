@@ -144,7 +144,8 @@ pid_t sh_fork(struct sh_state *shell, struct sh_launch *launch)
     sigset_t all, saved;
     (void)sigfillset(&all);
     if (sigprocmask(SIG_BLOCK, &all, &saved) < 0) {
-        (void)fprintf(stderr, "slopsh: sigprocmask: %s\n", strerror(errno));
+        if (!launch->quiet)
+            (void)fprintf(stderr, "slopsh: sigprocmask: %s\n", strerror(errno));
         return -1;
     }
     pid_t pid = fork();
@@ -153,7 +154,8 @@ pid_t sh_fork(struct sh_state *shell, struct sh_launch *launch)
     if (pid != 0)
         (void)sigprocmask(SIG_SETMASK, &saved, NULL);
     if (pid < 0) {
-        (void)fprintf(stderr, "slopsh: fork: %s\n", strerror(error));
+        if (!launch->quiet)
+            (void)fprintf(stderr, "slopsh: fork: %s\n", strerror(error));
         return -1;
     }
     if (pid == 0) {

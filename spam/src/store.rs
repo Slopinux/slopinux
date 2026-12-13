@@ -1,8 +1,10 @@
 //! One profile of a scope, backed by the scope's shared store objects and the
 //! profile's own atomic generations (Stage 8 #8, D-093: `STATE/store/` is shared,
 //! `STATE/profiles/NAME/{current,generations}` belong to one profile). Prepared
-//! objects/generations are never active until current is renamed. Old and
-//! abandoned objects are retained; cleanup/history policy belongs to later items.
+//! objects/generations are never active until current is renamed. Each new
+//! generation records the one it replaced in `previous.json` (D-131); history,
+//! rollback and the cleanup of old generations are in history.rs. Store objects
+//! and abandoned generations are retained.
 use crate::{
     aliases,
     database::{self, Database, File, Record, Tree},
@@ -32,7 +34,7 @@ pub struct Store {
     /// `STATE/profiles/NAME`: the profile's `current`, `generations/` and,
     /// for the integrated default profile, the link record.
     home: Fd,
-    generations: Fd,
+    pub(crate) generations: Fd,
     _lock: Option<Fd>,
 }
 /// An ordinary user using the system scope: read-only, without the lock.
@@ -164,6 +166,39 @@ pub fn no_profile(name: &str) -> Error {
         name, name
     ))
 }
+/// A profile's pending generation pointer (`current.next`), left by a running
+/// or interrupted operation: None when there is none. Refused when it is not one
+/// SPAM writes (another link text, another owner, not a symbolic link).
+pub fn pending(home: &Fd, policy: Policy) -> Result<Option<String>> {
+    match home.readlink("current.next") {
+        Ok(s) => {
+            if !s
+                .strip_prefix("generations/")
+                .is_some_and(database::generation)
+            {
+                return Err(Error::Invalid("unexpected pending pointer"));
+            }
+            let st = lstat(home, "current.next")?;
+            if st.st_uid != policy.owner() {
+                return Err(Error::Invalid("foreign pending pointer"));
+            }
+            Ok(Some(s))
+        }
+        Err(Error::Io(ffi::ENOENT)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+/// Remove a checked pending pointer under the scope lock (every writer does it
+/// before planning; the pointer rename never happened, so nothing is lost).
+/// Returns whether there was one.
+pub fn recover_pointer(home: &Fd, policy: Policy) -> Result<bool> {
+    if pending(home, policy)?.is_none() {
+        return Ok(false);
+    }
+    home.unlink("current.next")?;
+    home.sync()?;
+    Ok(true)
+}
 /// Read a profile's active database (empty when it has no `current`).
 pub fn load(home: &Fd, generations: &Fd, policy: Policy) -> Result<Database> {
     let target = match home.readlink("current") {
@@ -179,12 +214,115 @@ pub fn load(home: &Fd, generations: &Fd, policy: Policy) -> Result<Database> {
     if st.st_uid != policy.owner() || st.st_nlink != 1 {
         return Err(Error::Invalid("unsafe generation pointer owner"));
     }
+    read_generation(generations, id, policy)
+}
+/// Read the database of generation `id` (a checked managed directory) and
+/// check that it names itself.
+pub fn read_generation(generations: &Fd, id: &str, policy: Policy) -> Result<Database> {
     let dir = generations.managed_dir(id, false, policy)?;
     let db = Database::parse(&dir.read("database.json", database::MAX_DATABASE, true)?)?;
     if db.id != id {
         return Err(Error::Invalid("generation/database identity mismatch"));
     }
     Ok(db)
+}
+/// A scope opened for work that also needs the scope's repositories (Stage 8
+/// #9 part 2, D-114): its root, its lock and, when the profile is active, the
+/// profile's store. One process takes the scope lock once (a second `flock` on
+/// another descriptor of the same file would see it as held), so the lock is
+/// kept here until a store takes it over.
+pub struct Opened {
+    /// The profile's store when it is active (it then holds the lock).
+    pub store: Option<Store>,
+    /// Another descriptor of the scope root; None when the root does not exist.
+    pub root: Option<Fd>,
+    /// The scope lock while no store holds it (None for a lockless reader).
+    pub lock: Option<Fd>,
+}
+impl Opened {
+    /// Hand the held root and lock to a store of the (now existing) profile.
+    pub fn into_store(self, target: &Target, access: Access) -> Result<Store> {
+        if let Some(s) = self.store {
+            return Ok(s);
+        }
+        match self.root {
+            Some(root) => Store::locked(target, root, self.lock, access),
+            None => Store::open(target, access)?.ok_or(Error::Invalid("missing writable store")),
+        }
+    }
+}
+/// `Store::open` that keeps the root and the lock (see `Opened`). Nothing is
+/// created unless `access` is Create; with Write an existing scope is locked.
+pub fn open_scope(target: &Target, access: Access) -> Result<Opened> {
+    let create = access == Access::Create;
+    let write = access != Access::Read;
+    let policy = target.policy();
+    let named = target.profile != scope::DEFAULT;
+    let Some(root) = open_root(&target.state, policy, create && !named, target.public)? else {
+        return if named {
+            Err(no_profile(&target.profile))
+        } else {
+            Ok(Opened { store: None, root: None, lock: None })
+        };
+    };
+    let lock = if reader(policy) {
+        if write {
+            return Err(Error::Permission(
+                "the system scope can only be changed by root".to_string(),
+            ));
+        }
+        None
+    } else {
+        Some(lock(&root, write)?)
+    };
+    // Decided under the lock: another process may have installed meanwhile.
+    let presence = presence(&root, &target.profile)?;
+    if presence == Presence::Absent && named {
+        return Err(no_profile(&target.profile));
+    }
+    let shared = root.dir(".")?;
+    if presence == Presence::Active || create {
+        let store = Store::locked(target, root, lock, access)?;
+        Ok(Opened { store: Some(store), root: Some(shared), lock: None })
+    } else {
+        Ok(Opened { store: None, root: Some(shared), lock })
+    }
+}
+/// The directory of a profile that has no `Store` (no generation yet), for
+/// its lockfile (D-135, review P3-3): the lockfile is seen whether or not the
+/// profile has a generation. `root` is the scope root when the caller holds
+/// it; otherwise the root is opened here, read only. None when the scope or
+/// the profile directory does not exist.
+pub fn bare_home(target: &Target, root: Option<&Fd>) -> Result<Option<Fd>> {
+    let policy = target.policy();
+    let opened;
+    let root = match root {
+        Some(r) => r,
+        None => match open_root(&target.state, policy, false, target.public)? {
+            Some(r) => {
+                opened = r;
+                &opened
+            }
+            None => return Ok(None),
+        },
+    };
+    let profiles = match root.managed_dir("profiles", false, policy) {
+        Ok(d) => d,
+        Err(Error::Io(ffi::ENOENT)) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    match profiles.managed_dir(&target.profile, false, policy) {
+        Ok(d) => Ok(Some(d)),
+        Err(Error::Io(ffi::ENOENT)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+/// The lockfile of a profile without a generation (see `bare_home`).
+pub fn bare_lockfile(target: &Target, root: Option<&Fd>) -> Result<Option<crate::lockfile::Lock>> {
+    match bare_home(target, root)? {
+        Some(home) => crate::lockfile::read(&home, target.policy(), &crate::lockfile::shown(&target.shown_profile())),
+        None => Ok(None),
+    }
 }
 impl Store {
     /// A missing or inactive default profile returns None unless `access` is
@@ -278,6 +416,18 @@ impl Store {
     fn policy(&self) -> Policy {
         self.target.policy()
     }
+    /// The profile directory (`STATE/profiles/NAME`), for the lockfile.
+    pub fn home(&self) -> &Fd {
+        &self.home
+    }
+    /// The shown path of the profile's lockfile (D-135).
+    pub fn lock_path(&self) -> String {
+        crate::lockfile::shown(&self.target.shown_profile())
+    }
+    /// The profile's lockfile (D-135); None when it has none.
+    pub fn lockfile(&self) -> Result<Option<crate::lockfile::Lock>> {
+        crate::lockfile::read(&self.home, self.policy(), &self.lock_path())
+    }
     /// A new descriptor for the state root (profile create/remove).
     pub fn root_dir(&self) -> Result<Fd> {
         self.root.dir(".")
@@ -292,24 +442,12 @@ impl Store {
         }
     }
     fn recover_pointer(&self) -> Result<()> {
-        match self.home.readlink("current.next") {
-            Ok(s) => {
-                if !s
-                    .strip_prefix("generations/")
-                    .is_some_and(database::generation)
-                {
-                    return Err(Error::Invalid("unexpected pending pointer"));
-                }
-                let st = lstat(&self.home, "current.next")?;
-                if st.st_uid != self.policy().owner() {
-                    return Err(Error::Invalid("foreign pending pointer"));
-                }
-                self.home.unlink("current.next")?;
-                self.home.sync()
-            }
-            Err(Error::Io(ffi::ENOENT)) => Ok(()),
-            Err(e) => Err(e),
-        }
+        recover_pointer(&self.home, self.policy()).map(|_| ())
+    }
+    /// Fails when the profile's `current.next` is not a pending pointer SPAM
+    /// writes (as `pending` checks it); a valid one changes nothing active.
+    pub fn check_pending(&self) -> Result<()> {
+        pending(&self.home, self.policy()).map(|_| ())
     }
     pub fn object(&self, digest: &str) -> Result<Fd> {
         database::unhex32(digest)?;
@@ -349,22 +487,7 @@ impl Store {
         resolver::graph(&self.packages(db)?)
     }
     pub fn audit_record(&self, record: &Record) -> Result<()> {
-        let object = self.object(&record.archive)?;
-        let raw = object.read("package.slpkg", package::MAX_PACKAGE, true)?;
-        if database::hex(&package::sha256(&raw)) != record.archive {
-            return Err(Error::Dirty(format!("archive checksum: {}", record.identity())));
-        }
-        let verified = package::verify(&raw, &database::unhex32(&record.key)?)?;
-        let expected = Record::from_package(&verified, &record.archive, &record.key)?;
-        if expected.name != record.name
-            || expected.version != record.version
-            || expected.files != record.files
-        {
-            return Err(Error::Dirty(format!("database manifest: {}", record.identity())));
-        }
-        let root = object.managed_dir("root", false, self.policy())?;
-        audit_directory(&root, &record.files, self.policy().owner())?;
-        Ok(())
+        audit_object(&self.objects, self.policy(), record)
     }
     /// Audit every record, then (with an active generation) validate the expected
     /// alias trees' link graphs and compare `tree/` and `aliases/` exactly.
@@ -426,35 +549,16 @@ impl Store {
         record: &Record,
         hook: Hook,
     ) -> Result<()> {
-        hook("locked")?;
-        match self.object(&record.archive) {
-            Ok(_) => {
-                self.audit_record(record)?;
-                return Ok(());
-            }
-            Err(Error::Io(ffi::ENOENT)) => {}
-            Err(e) => return Err(e),
-        }
-        let name = fs::random_name("stage-")?;
-        let dir = self.objects.mkdir_mode(&name, self.policy().dir_mode())?;
-        hook("store-created")?;
-        p.extract_at(dir.0, "root")
-            .map_err(|e| Error::Dirty(format!("extraction: {:?}", e)))?;
-        // Extraction leaves the package root 0700; a system store object must
-        // be searchable by every user (its entries keep their package modes).
-        dir.dir("root")?.mode(self.policy().dir_mode())?;
-        hook("store-extracted")?;
-        dir.write_new_mode("package.slpkg", raw, self.policy().file_mode())?;
-        hook("archive-written")?;
-        dir.sync()?;
-        self.objects.rename(&name, &self.objects, &record.archive)?;
-        self.objects.sync()?;
-        hook("store-published")?;
-        Ok(())
+        stage_object(&self.objects, self.policy(), raw, p, record, hook)
     }
     pub fn publish(&mut self, mut db: Database, hook: Hook) -> Result<()> {
+        // The lock rule (D-135) at the one place every change commits.
+        crate::lockfile::guard(&self.home, self.policy(), &self.lock_path(), &self.db, &db)?;
         db.owners()?;
         db.check_limits()?;
+        // The state this generation replaces (D-131): the active one, read
+        // under the lock; none for a profile's first state.
+        let previous = (!self.db.id.is_empty()).then(|| self.db.id.clone());
         db.id = fs::random_name("g-")?;
         let encoded = db.encode()?;
         Database::parse(&encoded)?;
@@ -470,6 +574,11 @@ impl Store {
         let generation = self.generations.mkdir_mode(&db.id, policy.dir_mode())?;
         hook("generation-created")?;
         generation.write_new_mode("database.json", &encoded, policy.file_mode())?;
+        generation.write_new_mode(
+            crate::history::PREVIOUS,
+            &crate::history::encode_previous(previous.as_deref()),
+            policy.file_mode(),
+        )?;
         hook("database-written")?;
         let tree = generation.mkdir_mode("tree", policy.dir_mode())?;
         build_tree(&tree, &owners, &self.path)?;
@@ -529,19 +638,89 @@ impl Store {
         let current = links::desired(&self.db)?;
         LinkSync::plan(&directory, &self.path, loaded, &current, db, check).map(Some)
     }
-    /// `check`: bring ~/.local/bin to the active generation after an
+    /// The repair `check` makes in ~/.local/bin, planned and not applied (None
+    /// without integration): bring the links to the active generation after an
     /// interrupted operation, release names another entry took, adopt SPAM's
     /// exact links missing from the record and rebuild a damaged record.
-    pub fn repair_links(&self) -> Result<links::Report> {
-        let Some(sync) = self.links_for(&self.db, true)? else {
-            return Ok(links::Report::default());
-        };
+    pub fn link_check(&self) -> Result<Option<LinkSync>> {
+        self.links_for(&self.db, true)
+    }
+    /// Apply a `link_check` plan: the record ahead, then the links, as after a
+    /// generation switch (checkpoints `links-intent`, `links-removed`,
+    /// `links-added`, `links-recorded`).
+    pub fn apply_link_repair(&self, sync: &LinkSync, hook: Hook) -> Result<()> {
         if sync.pending_work() {
             sync.record_intent(&self.home, self.policy())?;
-            sync.apply(&self.home, self.policy(), no_fault)?;
+            hook("links-intent")?;
+            sync.apply(&self.home, self.policy(), hook)?;
         }
+        Ok(())
+    }
+    /// `check`: `link_check` applied.
+    pub fn repair_links(&self) -> Result<links::Report> {
+        let Some(sync) = self.link_check()? else {
+            return Ok(links::Report::default());
+        };
+        self.apply_link_repair(&sync, no_fault)?;
         Ok(sync.report())
     }
+}
+/// Check the store object of `record` in `objects` (`STATE/store`): its archive's
+/// digest and signature, its manifest and its unpacked `root/`.
+pub fn audit_object(objects: &Fd, policy: Policy, record: &Record) -> Result<()> {
+    database::unhex32(&record.archive)?;
+    let object = objects.managed_dir(&record.archive, false, policy)?;
+    let raw = object.read("package.slpkg", package::MAX_PACKAGE, true)?;
+    if database::hex(&package::sha256(&raw)) != record.archive {
+        return Err(Error::Dirty(format!("archive checksum: {}", record.identity())));
+    }
+    let verified = package::verify(&raw, &database::unhex32(&record.key)?)?;
+    let expected = Record::from_package(&verified, &record.archive, &record.key)?;
+    if expected.name != record.name
+        || expected.version != record.version
+        || expected.files != record.files
+    {
+        return Err(Error::Dirty(format!("database manifest: {}", record.identity())));
+    }
+    let root = object.managed_dir("root", false, policy)?;
+    audit_directory(&root, &record.files, policy.owner())?;
+    Ok(())
+}
+/// Prepare the store object of `record` in `objects` (`STATE/store`) privately
+/// and publish it under its digest; an existing object is audited instead. The
+/// caller holds the scope lock. A kill leaves an unused staging object, never a
+/// partially valid object at its content-addressed final name.
+pub fn stage_object(
+    objects: &Fd,
+    policy: Policy,
+    raw: &[u8],
+    p: &VerifiedPackage,
+    record: &Record,
+    hook: Hook,
+) -> Result<()> {
+    hook("locked")?;
+    database::unhex32(&record.archive)?;
+    match objects.managed_dir(&record.archive, false, policy) {
+        Ok(_) => return audit_object(objects, policy, record),
+        Err(Error::Io(ffi::ENOENT)) => {}
+        Err(e) => return Err(e),
+    }
+    let name = fs::random_name("stage-")?;
+    let dir = objects.mkdir_mode(&name, policy.dir_mode())?;
+    hook("store-created")?;
+    p.extract_at(dir.0, "root")
+        .map_err(|e| Error::Dirty(format!("extraction: {:?}", e)))?;
+    // Extraction leaves the package root 0700; a system store object must
+    // be searchable by every user (its entries keep their package modes).
+    dir.dir("root")?.mode(policy.dir_mode())?;
+    hook("store-extracted")?;
+    dir.write_new_mode("package.slpkg", raw, policy.file_mode())?;
+    hook("archive-written")?;
+    dir.sync()?;
+    objects.rename(&name, objects, &record.archive)?;
+    objects.sync()?;
+    hook("store-published")?;
+    Ok(())
 }
 fn commit_error(e: Error) -> Error {
     match e {

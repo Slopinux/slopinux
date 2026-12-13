@@ -31,6 +31,8 @@ int misc(double d, unsigned long ul, unsigned u)
     r = __builtin_isnan(d) + __builtin_isinf(d) + __builtin_signbit(d) +
         __builtin_fpclassify(0, 1, 2, 3, 4, d);
     r += __builtin_clzl(ul) + __builtin_clz(u) + (int)__builtin_bswap32(u);
+    r += __builtin_ctzl(ul) + __builtin_ctz(u) + __builtin_ctzll(u) + __builtin_clzll(ul);
+    (void)__builtin_memcpy(&out, &r, 4);
     r += __builtin_bswap16(u) + __builtin_add_overflow(r, u, &out);
     r += _Generic(r, int: 1, default: 2) + _Generic(&r, const int *: 1, int *: 3);
     r += _Generic(d, float: 1, double: 5) + _Generic("s", char *: 7, default: 0);
