@@ -6230,5 +6230,7 @@ raised, its exit status and its class are unchanged. Host case
 - **Question for the owners:** is accepting the generated key file in `--sign-key`
   the wanted compatibility rule, or should there be a separate publisher-key
   generation mode (for example `spam key generate --format seed FILE`) and a
-  deprecation of the raw/hex form? The current choice changes no existing file and
-  no existing signature.
+  deprecation of the raw/hex form? A bare 32-byte or 64-hex public key renamed away
+  from `.pub` and chmodded 600 is still accepted as a seed; should a future
+  `--sign-key` require the 97-byte file (or an explicit legacy flag) to close that
+  ambiguity? The current choice changes no existing file and no existing signature.
