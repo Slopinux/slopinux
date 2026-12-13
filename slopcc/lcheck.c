@@ -330,12 +330,11 @@ void chk_float_range(struct cg *g, unsigned v, unsigned bits, int is_signed)
     }
 }
 
-/* Before the floating value v is converted to the integer type `to` (not _Bool, which
- * takes every value: 6.3.1.2). */
+/* Before the floating value v is converted to the integer type `to`. Never _Bool, which
+ * takes every value (6.3.1.2): lower_convert() makes that conversion a comparison
+ * before it gets here. */
 void chk_float_to_int(struct cg *g, unsigned v, const struct type *to)
 {
-    if (to->kind == TY_BOOL)
-        return;
     chk_float_range(g, v, (unsigned)cg_size(to) * 8, type_signed(to));
 }
 
