@@ -594,8 +594,8 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   for `__builtin_ctz`, added when the merge with `main` brought the allocator), `.cfi_*`, `.loc`, `.file N`,
   relocation operators (`@PLT`, `@GOTPCREL`, …), section groups (`G`, COMDAT), TLS and
   other section flags and types, subsections, character constants, comparison and
-  logical operators, adding two symbols, and a `.set` of a difference that is not known
-  when it is read.
+  logical operators, adding two symbols, a `.set` of a difference that is not known
+  when it is read, and a section's name used as a symbol or a label (choice 25).
 - **Encoding:** byte-identical to GNU `as` 2.47 for every accepted form, including its
   choices where the manuals allow several encodings: the shortest immediate and
   displacement, `rbp`/`r13` bases with a zero `disp8`, `rsp`/`r12` bases with a SIB,
@@ -637,7 +637,11 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   x86 ISA and feature bits GNU writes, then `.symtab`, `.strtab`, `.shstrtab`; no symbol
   table when there are no symbols), symbols in GNU's order (file, locals by creation,
   the section symbols that relocations use, the `.L` symbols that must be kept, then
-  globals), local commons at the end of `.bss`, `.ident` in `.comment`. The header
+  globals), local commons at the end of `.bss`, `.ident` in `.comment`. An undefined
+  `.weak` symbol that nothing refers to is not written, also with `.type` or a
+  visibility, while an undefined `.globl` one is written as a global undefined symbol,
+  as GNU `as` does (the maintainer's review of 2026-12-13; before, slopas wrote the weak
+  one as well). The header
   definitions are slopld's `slopcc/elf.h` (the same file as on the 14h branch); slopas's
   own additions are in `slopcc/aself.h`.
 - **Comparison rule (`tests/slopcc/as_elf.py`):** two objects are the same when their
@@ -780,6 +784,25 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       compiler's `__asm__` uses); refused where GNU `as` accepts: `fnstsw` without an
       operand (GNU assumes `%ax`), the `w` suffix (`fnstsww`, as `fnstcww` already was)
       and the waiting forms `fstsw`/`fstcw`. Alternative: GNU's behaviour.
+  25. (new, 2026-12-13; follows the fix the maintainer requested in the review of
+      2026-12-13, which offered resolving the name to the section as GNU `as` does, or
+      refusing it) A section's name used as a symbol is refused: in every operand
+      (data directives, immediates, memory displacements, RIP-relative operands, branch
+      targets) and in `.set`, `.size`, `.type`, `.globl`, `.weak`, `.local`, the
+      visibility directives and `.comm`; so is a label named like a section. Before,
+      slopas made it an ordinary symbol of that name, where GNU `as` relocates against
+      the section (a label `.text:`, `.set .data, 1` and `.comm` of a section's name
+      GNU refuses too). The check runs after the last line, when every section is
+      known, so a name used before its `.section` line is refused as well; the error
+      names the line of the name's first use or definition ("section name .text used
+      as a symbol (not supported)", "… used as a label …"). A name that never names a
+      section of the file (`.quad .foo` with no `.section .foo`) stays an ordinary
+      undefined symbol, as before and as in GNU `as`. Sections slopas creates itself
+      count only when they exist: `.comment` is a section of the file only with
+      `.ident`, so `.quad .comment` without `.ident` is an undefined symbol (as in GNU),
+      and with it an error; `.note.gnu.property`, written after the last line, is never
+      one (an undefined symbol, as in GNU). No input of `slopas-diff`, no `.S` file of
+      the tree and none of the captured 14i/14k assembly uses a section name this way.
 - **Consequences:** `make check` gains `slopas-test`, `slopas-diff` and `slopas-fuzz`;
   14i can assemble sloplibc with `slopas`; the code generator must keep to the
   accepted subset (README §11 handoff).
