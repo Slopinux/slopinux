@@ -93,6 +93,15 @@ int main(void)
         p_i("&r two lines", out);
         __asm__("shlq %%cl, %0" : "=r"(lout) : "0"(g), "c"(4));
         p_x("c and a matching digit", (unsigned long)lout);
+        {
+            int x = vi, y = vi * 3, a, b2;
+
+            /* two matching pairs: each input must be in its own output's register */
+            __asm__("addl %4, %0\n\tsubl %4, %1" : "=r"(a), "=r"(b2) : "0"(x), "1"(y),
+                    "r"(1000));
+            p_i("matching pair 0", a);
+            p_i("matching pair 1", b2);
+        }
         __asm__("movq %[src], %[dst]" : [dst] "=r"(lout) : [src] "r"(-77L));
         p_i("named operands", lout);
         __asm__("xchgl %%eax, %%edx" : "=a"(out), "=d"(i) : "a"(1), "d"(2));

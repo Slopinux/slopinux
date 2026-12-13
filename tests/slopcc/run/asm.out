@@ -12,6 +12,8 @@ r int=42
 ointer
 &r two lines=1041
 c and a matching digit=0x1234567b20
+matching pair 0=1041
+matching pair 1=-877
 named operands=-77
 a after xchg=2
 d after xchg=1
