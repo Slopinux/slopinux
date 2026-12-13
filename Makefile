@@ -3517,7 +3517,9 @@ $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh s
 	    $(BUILD)/rootfs-slopcc-libc-test-debug
 
 # 14j (D-147, README §17): each component's host suite, unchanged, on the slopcc build:
-# BUILD is build/slop, whose bin/ holds the slop-built programs under their usual names.
+# BUILD is build/slop-run, whose bin/, lib/ and obj/ link to build/slop (the slop-built
+# programs under their usual names), so the suites' own files stay out of the verified
+# tree (D-147 choice 12).
 # A suite that also runs a UBSan build (GCC's until 14k) or a Rust program is told the
 # builds to run (JOURNAL_FUZZ_BINS, SLOPCRYPTO_TEST_BINS, SLOPUSER_AUTH_TEST_BUILDS) or
 # where the program is (SLOPSH_SPAM). slopnet-parser-test and resolv-test, UBSan builds
