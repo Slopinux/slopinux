@@ -22,8 +22,9 @@ on 2026-12-12** with the second review rounds of 14a (the `-E` spelling of liter
 which a line splice leaves a trigraph, and the reserved uses of `__VA_ARGS__`; §4, §6,
 D-095), 14b (a static assertion as a `for` statement's declaration; §5, D-111) and 14c
 (§9, D-113); 14d followed (§10, D-140), then 14e (§13, D-143) and 14f (§14, D-144).
-In parallel, sub-item 14g — the assembler `slopas` (§11, D-142) — was implemented and
-tested against GNU `as`.
+In parallel, sub-items 14g — the assembler `slopas` (§11, D-142) — and 14h — the static
+linker `slopld` and the archiver `sloparc` (§12, D-141) — were implemented and tested
+against GNU `as`, GNU ld and GNU ar.
 
 ## 1. Owner decisions (2026-12-06, D-095)
 
@@ -248,7 +249,7 @@ CFLAGS, static, ELF-audited, `-fanalyzer` clean, part of `repro-check`).
 | `slopcc/sinit.c`, `sdecl.c`, `sstmt.c` | initializers; declarations, linkage, tentative definitions; statements and function definitions |
 | `slopcc/tdump.c` | the `--dump-types` text |
 | `slopcc/as.h`, `asmain.c`, `asutil.c`, `assym.c`, `asexpr.c`, `asparse.c`, `asdir.c`, `astab.c`, `astab.h`, `asinsn.c`, `aslayout.c`, `asobj.c`, `aself.h` | the assembler `slopas` (14g, §11): central header and limits; command line; diagnostics, arena helpers and growable arrays; sections and symbols; expressions; lines, labels and statements; directives; the instruction table; operand parsing and encoding; relaxation, addresses and fixups; the object writer; slopas's ELF additions to `elf.h` |
-| `slopcc/elf.h` | ELF64 definitions shared with slopld (14h; the same file on both branches) |
+| `slopcc/elf.h`, `tool.c`, `elfobj.c`, `arread.c`, `arwrite.c`, `ld*.c`, `arcmain.c` (and their headers) | the static linker `slopld` and the archiver `sloparc` (14h); one row each in §12, "Files" |
 | `tests/slopcc/` | case runners and cases (`cases/` preprocessor, `parse/` parser, `sema/` semantic analysis), differential tests, whole-source tests, the GCC oracle (`oracle.py`), fuzz drivers |
 
 ## 4. The preprocessor (14a)
@@ -726,6 +727,9 @@ parameters LINE)` or `(scope: statement LINE)`.
 The assembler suites (`slopas-test`, `slopas-diff`, `slopas-fuzz`, 14g) are described
 in §11, "Tests".
 
+The linker and archiver suites (`slopld-test`, `slopld-diff`, `sloparc-test`,
+`slopld-fuzz`, 14h) are described in §12, "Tests".
+
 **Naming rule for test inputs.** A C file that is test data (a case, a parser or
 code-generator input, deliberately invalid code) is named `NAME.c.in`, never `NAME.c`:
 `make analyze` (`scripts/analyze.sh`) compiles every `*.c` in the tree with the project's
@@ -1174,6 +1178,45 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
   done and tested against GNU `as` on the assembly of every C source of the build, the
   `.S` files and the 14d run-test programs; nothing in the build uses it yet. §11
   "Handoff" says what the code generator must keep to and how 14i assembles with it.
+- **14h, the linker and the archiver (§12, D-141), for 14g and 14i.** `slopld` and
+  `sloparc` are done and tested against GNU ld and GNU ar on every link and archive of
+  the build; nothing in the build uses them yet.
+  - **What `slopas` (14g) must produce so that slopld links it** (slopld refuses
+    anything else, naming the file and the feature): ELF64, little endian, version 1,
+    **OS/ABI 0** with ABI version 0 (GNU `as` writes 3, "GNU", when a source uses
+    `gnu_indirect_function` or `gnu_unique_object`; slopas must not), `ET_REL`,
+    `EM_X86_64`, flags 0, header and section-header sizes 64, no program headers, no
+    extended section numbering (symbols can name sections below 0xff00 only); section 0 all zero, every alignment 0 or a power of two up to
+    65,536, every name in `.shstrtab`, every section's contents inside the file.
+    Sections: `.text`/`.text.*` PROGBITS with flags exactly alloc+exec; `.rodata*` alloc,
+    alloc+merge or alloc+merge+strings; `.data*` exactly alloc+write; `.bss*` NOBITS
+    exactly alloc+write; `.note.GNU-stack` PROGBITS with flags 0 (emit it; any
+    flag is refused); `.comment` (not allocated) and
+    `.note.gnu.property` (NOTE, alloc) are accepted and dropped, so slopas need not
+    write them; one `.symtab` (entry size 24, `sh_link` its `.strtab`, which ends in a
+    NUL byte, `sh_info` the first global), `.strtab`, `.shstrtab`; relocations only in
+    `SHT_RELA` sections (entry size 24, not allocated, `sh_link` the symbol
+    table, `sh_info` the section relocated; at most one per section, none for `.bss`
+    or a dropped section). No `SHT_REL`, groups, TLS, `.eh_frame`, `.init_array`,
+    debug sections. Symbols: the null symbol first, locals before `sh_info`, globals
+    after; local types untyped, object, function, section, file (file symbols
+    absolute), never undefined or common; globals `STB_GLOBAL` or `STB_WEAK`, untyped,
+    object or function, named; common symbols global with a power-of-two alignment up
+    to 65,536 in `st_value`; `st_other` only the visibility bits; a defined symbol's
+    value at most its section's size. Relocations: the five types of §12, field inside
+    its section, symbol index valid and not 0; references to local labels through
+    section symbols (as GNU `as` writes them) are fine. GNU `as` output already meets
+    all this (the survey); `slopld-diff` linking slopas-built objects is a ready check.
+  - **What 14i changes to build with them:** the link rules become `$(SLOPLD) -static
+    -Map=$@.map [--wrap=SYMBOL ...] -o $@ INPUTS` with the inputs in today's order
+    (`start.o`, the objects, `libslopcrypto.a`, `libsloplibc.a`); GCC's driver options
+    (`-no-pie`, `-nostdlib`, `-nostartfiles`, `-nodefaultlibs`, `-Wl,`) are dropped,
+    since slopld refuses them. The archive rules become `$(SLOPARC) rcs $@ OBJECTS`;
+    they already remove the archive first, which sloparc requires. The ELF audit reads
+    slopld's map as it is; `slopld` and `sloparc` must be built (with GCC) before
+    anything they link. `slopld-diff` stays useful as the comparison with GNU ld.
+    Under Rosetta, slopld's outputs run where GNU ld's `.bss`-only layout does not
+    (`slophello`).
 - **Build and test on the owner's Mac:** build and run in the x86-64
   `slopinux-dev:latest` container (the `:issues` tag no longer exists): `docker run --rm
   --platform linux/amd64 --user 1000:1000 -v "$PWD":"$PWD" -w "$PWD" slopinux-dev:latest
@@ -1218,6 +1261,29 @@ most conservative reading and recorded with its alternatives; none blocks 14f:
   the attributes GNU keeps; unsigned shift counts; octal escapes with 8 or 9 refused;
   fifteen more refusals where GNU accepts; the limit values; which line an error
   after the last line names.
+
+- 14h (D-141, 35 numbered choices with alternatives; 23 to 35 added in the fix round
+  after the independent review): two separate binaries in
+  `slopcc/`; the fixed three-segment layout at 0x400000 with a page per segment and a
+  `.bss`-only segment whose offset may lie past the end of the file; mergeable sections
+  not merged, no garbage collection, `.comment` and the property note dropped, debug
+  sections refused; an executable-stack note refused, a missing note accepted; an
+  undefined weak reference is an error; GNU ld's archive rule without `--start-group`,
+  an archive needs an index; exactly the options `-static`, `-Map`, `--wrap`, `-o`
+  (required); entry `_start` in `.text`; no linker-defined symbols; hidden symbols
+  made local; the output symbol table's contents; the section whitelist; the limits;
+  relocation values modulo 2^64; control bytes escaped in diagnostics but not in the
+  map; output files written only after success; `sloparc` only creates (`rcs`) and is
+  deterministic. Added: `--wrap` twice is an error; no empty archive; output and map
+  may not be an input or each other (new behaviour); `STT_COMMON` and weak commons
+  refused; an empty `.text` refused; a stack note with any flag refused; a hidden
+  global keeps its definition's visibility bits; sloparc refuses unknown bindings (new
+  behaviour); names starting with `-` are options; a definition replacing a common
+  symbol keeps its own size and type (GNU ld keeps the common's for a size-0
+  definition); empty output sections with a symbol get a header; the rescans' memory;
+  no warnings. Item 10 (now GNU ld's observed rule for common symbols too), 20 (usage
+  messages escaped, long diagnostics cut with a mark) and 21 (non-atomic writes; the
+  temporary-name-and-rename alternative) changed.
 
 - 14a (D-095): the `-E` spelling `\?` of a `?` that a line splice leaves before a
   trigraph character in a literal (GCC writes it unchanged); a `##` result spelling
@@ -2457,6 +2523,367 @@ a hand-written case: with 2,000 programs N19 differed on 44, N20 on 888 and N25 
   string-table layout (names stored once, suffixes not merged).
 - **For 14h/slopld (§12):** see "Against what `slopld` accepts" above; the three differences
   are open owners' questions (D-142).
+
+## 12. The static linker `slopld` and the archiver `sloparc` (14h)
+
+```
+slopld [-static] [--wrap=SYMBOL]... [-Map=FILE] -o OUTPUT INPUT...
+sloparc rcs ARCHIVE OBJECT...
+```
+
+`slopld` links ELF64 x86-64 relocatable objects and System V / GNU archives into a static
+`ET_EXEC` executable with no `PT_INTERP`, no `PT_DYNAMIC` and no dynamic section; `-Map`
+also writes the link map the ELF audit reads. `sloparc` makes an archive with a symbol
+index from objects. Both are separate binaries (`build/bin/slopld`, `build/bin/sloparc`),
+compiled and linked like every C component (static, sloplibc, ELF-audited), with UBSan
+trap builds `slopld-ubsan` and `sloparc-ubsan`. Exit status: 0 success; 1 errors
+(diagnostics `slopld: error: ...` on standard error, nothing written); 2 usage errors.
+Decision D-141 (`docs/slopcc/DECISIONS.md`) records the design and the agent's choices
+awaiting the owners (also listed in §8).
+
+### Survey: what the build's links use (2026-12-12)
+
+From `make -n -B` (a dry run, nothing executed) of every ELF-audit stamp and the
+toolchain probe on the 14h branch, merged with the final 14c branch:
+
+- **Link commands:** 68, each `$(CC) -static -no-pie -nostdlib -nostartfiles
+  -nodefaultlibs -Wl,-Map=MAP -o OUT INPUTS`; two of them (slopsh's fault-injection
+  tests) add `-Wl,--wrap=close,--wrap=sh_dup`. The options that concern the linker are
+  `-static`, `-Map`, `--wrap` and `-o`, which slopld accepts (14i passes them to it
+  directly); `-no-pie`, `-nostdlib`, `-nostartfiles` and `-nodefaultlibs` tell GCC to
+  add no start files, libraries or PIE options. No linker script, no `-e`, no `-L`/`-l`,
+  no `--gc-sections`, no `--start-group`. Inputs: 416 objects and 6 archives
+  (`libsloplibc.a` and its debug, UBSan and UBSan-debug builds, 56 members and 385
+  index entries each; `libslopcrypto.a` and its UBSan build, 22 members, 107 index
+  entries, member names longer than 15 bytes, so a long-name table). In all, 684
+  objects (archive members included), every one `ET_REL`, OS/ABI 0, from GCC or GNU
+  `as`.
+- **Relocations:** `R_X86_64_64` 111,902, `R_X86_64_PLT32` 41,074, `R_X86_64_32`
+  30,617, `R_X86_64_PC32` 14,634, `R_X86_64_32S` 3,159; no other type. All in
+  `SHT_RELA` sections.
+- **Sections** (type, flags): `.text` (684) and `.text.*` (90: `.text.startup`,
+  `.text.unlikely`) PROGBITS alloc+exec; `.rodata` (299) PROGBITS alloc; `.rodata.str1.*` and
+  `.rodata.cst*` PROGBITS alloc+merge(+strings) (978); `.data` PROGBITS alloc+write and
+  `.bss` NOBITS alloc+write (684 each, often empty); `.comment` PROGBITS merge+strings,
+  not allocated (677); `.note.GNU-stack` PROGBITS, no flags (684); `.note.gnu.property`
+  NOTE alloc (684; GNU `as` adds it to every object); `.symtab`, `.strtab`,
+  `.shstrtab`; `.rela.*` (951). No groups (COMDAT), TLS, `.init_array`/`.ctors`,
+  `.eh_frame` (the build uses `-fno-asynchronous-unwind-tables`), debug sections or
+  compressed sections.
+- **Symbols:** local untyped, object, function, section and file symbols; global
+  undefined references (10,110) and global functions and objects defined in sections.
+  No weak or common symbol, no absolute global, no hidden or protected visibility, no
+  TLS or indirect function in the build. Weak and common symbols are implemented anyway
+  (the sub-item asks for them), hidden visibility too (one rule: made local).
+- **Archives:** the Makefile makes each of the 6 archives with `$(AR) rcs` after
+  removing it; GNU ld reads them through their index; members are pulled by undefined
+  references only.
+
+Everything listed is supported completely. Anything else is refused with a diagnostic
+that names the file (and archive member), the section or symbol and the feature: other
+relocation types, `SHT_REL`, groups, TLS, indirect functions, constructors and
+destructors, unwind tables, debug sections, other notes, other allocated sections,
+writable and executable sections, a stack note with any flag (an executable stack, or
+other flags, each named), unsupported symbol bindings, types and section indexes.
+
+### Inputs and symbol resolution
+
+- Inputs are read in command-line order; an object is always linked, an archive member
+  when the archive's index (read in index order) names a symbol that at that moment is
+  either undefined and referenced by a non-weak reference, or common while the member
+  defines it strongly (in a section or absolute; a member that defines it only weakly or
+  as another common symbol is not linked for it). The index is scanned again as long as
+  a pass linked a member (a member linked late can need one listed earlier in the same
+  archive); archives before the current one are not scanned again. That is GNU ld's
+  rule without `--start-group` as observed with GNU ld 2.47 (the common-symbol part
+  case by case: a member defining the symbol in `.data`, in `.bss`, as absolute or
+  smaller than the common symbol is linked, also from a later archive or in a rescan; a
+  common or weak definition is not; `slopld-test` runs each case against GNU ld). The
+  build's link order relies on it (objects, then `libslopcrypto.a`, then
+  `libsloplibc.a`), so slopld links the same members as GNU ld on every real link
+  (`slopld-diff` compares the sets). An archive without an index is refused (sloparc
+  and `ar rcs` always write one).
+- The rescans are bounded (`ldscan.c`): the index entries are grouped by name, and an
+  entry is examined again only after an object linked since its last examination made
+  its name wanted; an entry that can never link its member again (the member is linked,
+  or the name is common and the member does not define it strongly) is forgotten. The
+  members linked and their order are those of scanning the whole index in every pass
+  (checked once, 2026-12-12, against the earlier full-scan code: 23,000 random links of
+  one to three archives with shuffled, repeated and false index entries, 10,133 of them
+  successful, gave the same status, diagnostics, output and map); the work is
+  proportional to the index entries and the linked members' global symbols, not to the
+  number of passes (a 30,000-member chain with 3,000,000 unwanted index entries links in
+  seconds, and `slopld-test` allows 60; scanning the whole index in every pass makes
+  9×10^10 entry visits there, about 5 minutes at the rate measured in the dev container,
+  where 4×10^9 visits took 14.9 s).
+- Resolution (the gABI's "Symbol Table" rules): a strong definition beats a weak one
+  and a common symbol; two strong definitions are an error naming both objects; a
+  common symbol beats a weak definition; common symbols of one name are one object with
+  the larger size and the larger alignment, placed in `.bss` after the input `.bss`
+  sections; between weak definitions the first wins. A reference left undefined is an
+  error, a weak one too (the ELF audit allows no undefined symbol). When a strong
+  definition replaces a common symbol, the output symbol gets the definition's size and
+  type, even a size 0 and no type (GNU ld 2.47 keeps the common symbol's size and type
+  when the definition has size 0; D-141).
+- `--wrap=S`: an undefined reference to `S` resolves to `__wrap_S`, one to `__real_S`
+  to `S`; definitions are not renamed.
+- Hidden or internal visibility on any reference or definition makes the global symbol
+  local in the output; protected visibility is kept in the output and resolved like
+  default (a static link has no preemption).
+- The entry point is `_start`, which must be defined in a `.text` input section. slopld
+  defines no symbols of its own (no `__bss_start`, `_edata`, `_end`, no
+  `_GLOBAL_OFFSET_TABLE_`; a reference to them is undefined).
+
+### Output file
+
+```
+address 0x400000, file offset 0   ELF header, program headers  \ LOAD R
+                                   .rodata                      /
+next page                          .text                          LOAD R X
+next page                          .data, then .bss               LOAD R W (if either is not empty)
+                                                                  GNU_STACK R W, align 16
+after the loaded part              .symtab, .strtab, .shstrtab, section headers
+```
+
+Each input section goes into its output section (`.text*` → `.text`, `.rodata*` →
+`.rodata`, `.data*` → `.data`, `.bss*` → `.bss`) in link order, at its alignment;
+mergeable sections are copied, not merged; nothing is garbage-collected. Each segment
+starts on a page of its own in memory and in the file (file offset = address −
+0x400000), so no page has two sets of permissions and none is writable and
+executable; a segment's `p_align` is the page size or its largest section alignment if
+larger. When `.data` is empty the RW segment holds only `.bss`: its file size is 0 and
+its `p_offset` (address − 0x400000) may lie past the end of the file, which the ELF
+specification allows for a segment without file bytes. An empty `.rodata`, `.text` or
+`.data` that still has a section header (because a symbol is defined in it) gets the
+file offset of the end of the loaded part if its own would lie past it, so every
+section header points inside the file; `.bss` always gets a header when common symbols
+exist, even of size 0. Every address stays below 2 GiB
+(the small code model of the inputs). `.comment` and `.note.gnu.property` are dropped
+(listed in the map); there is no `.note.gnu.build-id`, no `.comment` of slopld's own.
+
+Section headers: the null one, `.rodata`, `.text`, `.data`, `.bss` (those not empty),
+`.symtab`, `.strtab`, `.shstrtab`. The symbol table holds the null symbol; for each
+linked object in link order its file symbols and its local function, object and
+untyped symbols (section symbols are not copied, nor symbols of dropped sections); the
+hidden globals, made local; then every global symbol in the order it was first seen,
+with its type, binding (weak stays weak), size and output section. The same inputs and
+options give the same bytes: nothing depends on time, user, host paths or hash order.
+
+### Relocations
+
+| Type | Field | Value | Checked |
+|---|---|---|---|
+| `R_X86_64_64` | 64 bits | S + A | — |
+| `R_X86_64_PC32` | 32 bits | S + A − P | signed: −2^31 ≤ v < 2^31 |
+| `R_X86_64_PLT32` | 32 bits | S + A − P (no PLT in a static link: L = S) | signed |
+| `R_X86_64_32` | 32 bits | S + A | unsigned: v < 2^32 |
+| `R_X86_64_32S` | 32 bits | S + A | signed |
+
+Values are computed modulo 2^64, as the psABI's address arithmetic does and as GNU ld
+and lld do; a 32-bit field must hold the 64-bit result read as unsigned (`32`) or
+signed (the others). A value that does not fit is an error naming the file, section,
+offset, type and symbol, never truncated. The relocation's field must lie inside its
+section, its symbol index inside the symbol table; a relocation against a symbol of a
+dropped section (`.comment`, debug, …) is an error. Every other type is refused.
+
+### Link map
+
+`-Map=FILE` (or `-Map FILE`) writes the map in the layout GNU ld uses, because
+`scripts/elf-audit.py` reads it (ARCHITECTURE.md §4.1): the archive members linked, each
+with the object and symbol that caused it; the dropped input sections; one `LOAD PATH`
+line per input; then under each output section its input sections (address, size,
+file or `ARCHIVE(MEMBER)`) each followed by the global symbols it defines. The audit
+passes on every output of every test. Names are written as they are in the input.
+
+### `sloparc`
+
+`sloparc rcs ARCHIVE OBJECT...` — the one operation the build uses. The letters `r`,
+`c`, `s` may come in any order, with or without `-`. Members are the objects in
+command-line order, named by the last path component; the index (`/`) lists every
+global or weak symbol an object defines (common ones included), in member order and
+each member's symbol-table order; names longer than 15 bytes go into the long-name
+table (`//`). An object whose global part has a symbol binding other than global or weak
+(gABI reserved or OS-specific, 3 to 15) is refused, naming the symbol and the binding
+(slopld refuses it too; GNU ar would index binding 10, GNU_UNIQUE, and leave the others
+out). Every header has date 0, uid 0, gid 0 and mode 644, so the archive depends only
+on the names and bytes of its inputs: on the build's objects it is byte-identical to
+GNU `ar rcsD`. Left out: replacing or adding members of an existing archive (an
+existing ARCHIVE is an error; the Makefile removes it first), every other operation
+(`t`, `x`, `d`, `q`, `m`, `p`), modifiers, thin archives, BSD format and 64-bit
+indexes. Inputs must be ELF64 x86-64 relocatable objects with distinct, non-empty
+member names.
+
+### Diagnostics, files and memory
+
+Diagnostics about an input are `slopld: error: WHERE: MESSAGE` (`sloparc: error: …`),
+WHERE being the file or `ARCHIVE(MEMBER)`, with the section, symbol, offset or
+relocation concerned. The others have no WHERE because no single input is concerned:
+those about the whole link (`the entry point _start is not defined` or `is not in
+.text`, `no code: the output's .text section would be empty`, `the output does not fit
+below address 0x80000000`, `the output symbol table is too large`, sloparc's `the
+symbol index would exceed …` and `the archive would exceed … bytes`, `more than 4096
+input files`, `more than 256 --wrap options`, `--wrap=S given twice`, the memory limit,
+`too many errors`); `multiple definition of S: in A and in B`, which names both inputs;
+and those about reading or writing a file, which name it in the message (`cannot read
+F: …`, `cannot write F: …`, `F already exists`, `cannot remove …`). Control bytes (below
+0x20 and 0x7f) in a diagnostic or a usage message are written as `\xNN`, so a name
+taken from an input or the command line can neither end the line nor drive a terminal
+(found by `slopld-fuzz`: a mutated string table put a new-line into a symbol name). A
+diagnostic longer than 1023 bytes (a long file name) is cut there and ends in `...
+[cut at 1023 of N bytes]`. After 20 errors the tool stops.
+
+Output (and map) are written only after a link without errors, created with mode 0777
+(sloparc 0666) less the umask; an existing output is unlinked first (a symlink is
+replaced, not followed). The output and the map may not be an input or each other:
+slopld refuses, before it writes or unlinks anything, an output or map that names an
+input file (by name, or as another name of the same file: `./x.o`, `dir/../x.o`, a hard
+link, a symbolic link to it), and a map that names the output (`cannot write F: it is the
+input G`, `cannot write F: it is also the output G`; GNU ld refuses an output that is an
+input too). Writing is not atomic: the file is created under its final name and written
+in place. If a write fails (a full disk, a file-size limit), the diagnostic names the
+file and the partly written file is removed (`slopld-test` checks this under a
+file-size limit); if the map cannot be written, the output is removed again; a failed
+removal is reported (`cannot remove …`), never silent. If slopld or sloparc is killed
+while writing, a partly written file is left under the final name, with the final mode
+(0777 or 0666 less the umask) — an executable that may be truncated. GNU ld behaves the
+same; writing to a temporary name and renaming it is the alternative (D-141, item 21).
+
+**Limits** (each a diagnostic, each tested at the boundary): 4096 input files, 256
+`--wrap` options, 65,536 objects linked (archive members included), 1,000,000 symbols
+per object, section alignment 65,536, 64 MiB per input file, every address below
+2 GiB, archives below 4 GiB (32-bit offsets). All memory comes from one arena capped
+at 256 MiB (`TOOL_ARENA_LIMIT`; the inputs are read whole into it, and the output and
+map are built in it), so a link needs at most that much plus the C library's
+overhead. An archive's symbol index takes 16 bytes per entry when it is read and at
+most 33 more for the bounded rescans (8 per entry when the names repeat), so an index
+of several million entries reaches the arena limit before the 64 MiB file limit.
+
+### Files
+
+The tools live in `slopcc/` because they are commands of the compiler component (D-095
+item 13; one SPAM package, 14n) and share its arena (`arena.c`). Each file has one job:
+
+| File | Contents |
+|---|---|
+| `slopcc/elf.h` | ELF64 and x86-64 definitions (below), written from the gABI and psABI |
+| `slopcc/tool.c`, `tool.h` | diagnostics, the capped arena, overflow-checked sizes, growing buffers, reading and writing whole files |
+| `slopcc/elfobj.c`, `elfobj.h` | structural reading of a relocatable object: header, sections, symbols, relocation tables, every offset bounds-checked |
+| `slopcc/arfile.h`, `arread.c`, `arwrite.c` | the archive format: reading (slopld), writing (sloparc) |
+| `slopcc/ld.h` | slopld's data structures and limits |
+| `slopcc/ldinput.c` | what slopld supports in an object; archive extraction |
+| `slopcc/ldscan.c` | which archive index entries the archive rule examines, and in which order (bounded rescans) |
+| `slopcc/ldsym.c` | the global symbol table, resolution, `--wrap` |
+| `slopcc/ldlayout.c` | output sections, segments, addresses |
+| `slopcc/ldreloc.c` | relocations with overflow checks |
+| `slopcc/ldwrite.c` | the output file and its symbol table |
+| `slopcc/ldmap.c` | the link map |
+| `slopcc/ldlink.c`, `ldmain.c` | the whole link; slopld's command line (and the check that the output and the map are not inputs) |
+| `slopcc/arcmain.c` | sloparc's command line |
+
+**The ELF header and the assembler (14g, D-142).** `slopcc/elf.h` holds slopld's and
+sloparc's ELF definitions. It defines no structs (no structure is overlaid on file
+bytes): the sizes of the ELF header (64), program header (56), section header (64),
+symbol (24) and `Elf64_Rela` (24); the `e_ident` indexes and values; the byte offset of
+every field of the ELF header (`EH_*`), section header (`SH_*`), symbol (`ST_*`),
+program header (`PH_*`) and RELA entry (`RA_*`); `ET_REL`, `ET_EXEC`, `EM_X86_64`; the
+section types, flags, special section indexes, symbol bindings, types and visibilities;
+`PT_LOAD`, `PT_GNU_STACK`, `PF_X/W/R`; the five relocation types; and the little-endian
+accessors `elf_rd16/32/64` and `elf_wr16/32/64` (`static inline`). The assembler's
+branch (`stage8-14g-slopas`) already carries a byte-identical copy of this `elf.h` and
+keeps its own additions in `slopcc/aself.h` (`R_X86_64_16`, `R_X86_64_8` and the GNU
+property note constants), so the two branches define no name twice and merge without a
+conflict in `elf.h`. slopld refuses `R_X86_64_16` and `R_X86_64_8`; the assembler must
+not emit them for the build's sources.
+
+### Tests
+
+| Target | What |
+|---|---|
+| `slopld-test` | `tests/slopcc/test_ld.py`: the 84 cases of `tests/slopcc/ld/*.cases` (`relocs` 15, `layout` 18, `symbols` 32, `policy` 19; objects from GNU `as` and from `$(CC)` with the project's flags, C test data named `NAME.c.in`), each with its exact expected result (status and diagnostics, or entry point, every program and section header, symbols, values at labels, the whole map) — every relocation type at its boundaries and one past them, both directions, every symbol rule, archives (rescan, link order, weak references, common symbols against GNU ld's observed rule, an index entry for a linked member, a later entry in the same pass, members from sloparc and from GNU ar), size-0 common symbols and symbols in empty output sections, alignment after odd sizes, layout with and without each output section, alignment, the bss-only segment, `--wrap`, every refused feature; every successful link also passes the ELF audit, the relocation model of `slopld-diff` (464 relocations), `readelf -lSsW` without a warning, the layout check and a second link with the same bytes, and those with `--- run` run, as does the same link by GNU ld, with the same status and output (a result must not depend on an address: the two layouts differ); for those GNU ld's link must also, compared from the bytes without running, have linked the same archive members (the maps' lists) and defined the same global symbols (name, type, binding, size, undefined, absolute or in a section; GNU ld's `__bss_start`, `_edata`, `_end` and D-141 #32's common type and size apart). A GNU-linked program that cannot run in the environment (Rosetta refuses GNU ld's `.bss`-only writable segment: `bss-only`, `archive-common-member-common`, `archive-common-weak-definition`) is a counted `SKIP` line naming the case, and only CI compares its run. Generated: 141 malformed objects and 37 malformed archives (one per structural diagnostic of the readers, from `tests/slopcc/elfwrite.py`; also name offsets equal to the table size, an index offset inside a member, a stack note with other flags, control bytes in a name and the 0x1f/0x20 boundary), 54 command-line cases (also control bytes in a usage message), 27 file cases (missing, directory, FIFO, too large, unreadable, output directory missing, output is a directory, map failure removes the output, read-only output and symlink replaced, modes under umask 022, the memory limit, a diagnostic cut at 1023 bytes, a write failing under a file-size limit removes the output; the output or map naming an input or each other by name, `./`, `dir/..`, hard link and symlink, with every input left unchanged), 10 limit cases at and past each boundary (also the bounded rescans: a 30,000-member chain with 3,000,000 unwanted index entries within 60 s). Cases may be filtered with `SLOPLD_TEST_CASES` while working on them. All on `slopld` and `slopld-ubsan`, which must agree byte for byte (621 checks; as root 619 and 2 counted `SKIP`s, the unreadable-input case on each tool, since root reads a file of mode 0) |
+| `slopld-diff` | `tests/slopcc/ld_diff.py`: every C link of the build (73 since the merge with `main` through 14c on 2026-12-13, 68 before; from `make -n -B` of every audit stamp; at least `MIN_LINKS`) linked by GNU ld with its recorded command and by slopld with the same inputs; both outputs pass the ELF audit; the same archive members and input sections; the same global symbols (but GNU ld's own `__bss_start`, `_edata`, `_end`) and local ones; every byte of every input section checked in both outputs against the psABI model for that output's layout (slopld: 277,860 relocations exact, 17,379,393 bytes; GNU ld: 125,002 exact, 152,858 checked by content where it merged strings); slopld's layout rules; 26 runs of harmless programs that only compute and print (`slophello`, the toolchain probe, the slopcrypto, ratelimit, slopnet-parser and resolver tests, `slopcc -E` and `slopcc --dump-types` of five sources, `slopcc-ubsan --dump-types` of the same) from both binaries with the same output and status. Under Rosetta the GNU-linked `slophello` (a bss-only segment) does not start, a counted `SKIP` line, so 25 runs are compared there; CI compares all 26. What it proves: slopld places, resolves and relocates every real link as the psABI demands and as GNU ld does, and the outputs pass the audit and behave the same in those runs. What it does not prove: the whole component suites with slopld-linked binaries (14i, 14j) |
+| `sloparc-test` | `tests/slopcc/test_arc.py`: the build's 6 archives (found from the Makefile's `$(AR) rcs` rules, 284 members since the merge with `main`, 268 before) made again by sloparc on the same objects: byte-identical to `ar rcsD`; 5 hand-made archives (names of 15, 16 and more bytes, odd sizes, an object without symbols, weak, common and absolute symbols) byte-identical to `ar rcsD` and read back by `ar t`, `nm -s`, the independent reader `elfread.py`, GNU ld and slopld; a second run, other file times and modes give the same bytes; every header field constant; 28 diagnostic and usage cases with no archive left behind (also symbol bindings 3, 10 and 13, control bytes in usage messages). On `sloparc` and `sloparc-ubsan` (133 checks) |
+| `slopld-fuzz` | `build/bin/slopld-fuzz` (`tests/slopcc/ld-fuzz.c`, UBSan traps, slopld's and sloparc's code in-process, 64 MiB arena): first an interface check (`ar_parse` must not read the byte after the size it is given, placed there on purpose); then 12,000 inputs — 9/20 generated links (one to five objects written from the gABI layouts with every section and symbol kind, one section in eight empty and one common symbol in eight of size 0, relocations of every supported type against every symbol kind with boundary addends, archives, `--wrap`; a third of them damaged in a header, section, symbol or relocation field or a byte), 7/20 mutated seeds (the build's `start.o`, `libsloplibc.a`, `libslopcrypto.a` and slopld's objects with byte-level mutations, linked after a generated object that refers to their symbols), 2/20 garbage, 2/20 archive round trips through `ar_build` and `ar_parse`. Checked: no crash, trap or hang (`timeout 900`, 20 s per input); success exactly without errors; every diagnostic line `slopld: error: …`; every accepted output a well-formed static executable (headers, page-aligned segments inside the file, none W+X, entry in RX, every section in a segment with its permissions, symbol table); every 97th input linked again gives the same bytes; archives read back with the same members and index and rebuilt identically. The first 400 accepted generated links are saved and `tests/slopcc/ld_fuzz_check.py` checks each against the relocation model and the layout rules, with `readelf` and the ELF audit. The generator has a fixed seed, so every run makes the same inputs and saves the same 400 links: a regression corpus, not a search that grows from run to run. On 2026-12-12 (fix round): 10,800 links (3,094 accepted), 3,726 archives (3,004 accepted), 0 failures (after the merge with `main` on 2026-12-13, whose larger sloplibc is among the seeds: 3,090 links accepted, the rest unchanged); 400 saved links, 8,219 relocations exact, 417,972 bytes compared. With the empty sections and size-0 commons it now finds the fix round's size-0 common bug when it is put back (44 failing inputs) and the review's mutant M30 (185); before, it found neither |
+
+Every expected result in `tests/slopcc/ld/*.cases` was produced by slopld and then
+checked by hand: addresses from the instruction sizes and alignments, relocation
+values from S + A − P, table sizes counted, exit statuses from the programs.
+
+### Mutation check
+
+Deliberate bugs, one at a time in the working tree (never committed), each rebuilt and
+run against the suites named (2026-12-12, dev container). 22 of 23 were caught; the
+other is equivalent.
+
+| Mutant (file) | Caught by |
+|---|---|
+| PC-relative value without − P (`ldreloc.c`) | `slopld-test` (programs crash, unlike their GNU-linked twins); `slopld-fuzz` (the model check of the saved links) |
+| addend subtracted instead of added (`ldreloc.c`) | `slopld-test` |
+| signed range check: upper bound one too high; lower bound one too low (`ldreloc.c`, two mutants) | `slopld-test` (`reloc-32s-too-large`, `reloc-32s`) |
+| unsigned range check one too low (`ldreloc.c`) | `slopld-test` (`reloc-32`) |
+| `R_X86_64_32S` range check removed (`ldreloc.c`) | `slopld-test` |
+| relocation field bounds check off by one (`ldreloc.c`) | `slopld-test` (`reloc-field-outside`); not by `slopld-fuzz`: the one byte written past a section stays inside the output buffer, which UBSan does not see, and only undamaged links are saved for the model check |
+| a weak reference pulls an archive member (`ldinput.c`) | `slopld-test` (`archive-weak-reference`) |
+| the archive index is not scanned again (`ldinput.c`) | `slopld-test` (`c-program-with-sloplibc`), `slopld-diff` (real links fail with undefined symbols) |
+| `.text` segment writable (`ldwrite.c`) | `slopld-test`; `slopld-fuzz` (every accepted link fails the W+X check) |
+| data segment executable; stack executable (`ldwrite.c`, two mutants) | `slopld-test` |
+| input section alignment ignored (`ldlayout.c`) | `slopld-test` (`layout`) |
+| a weak definition replaces a strong one (`ldsym.c`) | `slopld-test` (`weak-and-strong`, `multiple-definition`) |
+| two strong definitions accepted (`ldsym.c`) | `slopld-test` |
+| common symbols take the smaller size; the smaller alignment (`ldsym.c`, two mutants) | `slopld-test` (`common-symbols`) |
+| archive index count check off by one (`arread.c`) | `slopld-test` (malformed archive `index-count`); not by `slopld-fuzz` |
+| section contents bounds check removed (`elfobj.c`) | `slopld-test` (malformed `contents`, `contents-wrap`); `slopld-fuzz` (the run ends in an error before its summary line) |
+| sloparc indexes undefined symbols (`arwrite.c`) | `sloparc-test` (the build's archives differ from `ar rcsD`) |
+| sloparc leaves weak symbols out of the index (`arwrite.c`) | `sloparc-test` (`symbol-kinds` differs from `ar rcsD`) |
+| diagnostics do not escape 0x7f (`tool.c`) | `slopld-test` (`control-bytes`) |
+| sloparc indexes local symbols (`arwrite.c`) | first claimed equivalent, which was **wrong**: the independent review showed that an OS/ABI-0 object with binding 10 (GNU_UNIQUE) tells them apart. Since the fix round sloparc refuses every binding but local, global and weak before it builds the index, which makes this mutant equivalent now (review mutant M23 below) |
+
+`slopld-fuzz` was run on five of them (the PC-relative, field-bounds, `.text`-flags,
+index-count and contents-bounds mutants) and caught three; `slopld-diff` was run on
+the rescan mutant. The hand-written cases are what guards the boundaries; the fuzz run
+guards against crashes, traps and malformed outputs.
+
+**Fix round (2026-12-12, after the independent review).** The review ran 31 mutants of
+its own; 10 survived (M6, M16, M17, M19, M20, M23, M24, M25, M30, M31). Each was applied
+again to the code of the fix round (M31 in two forms, because the common-symbol rule it
+mutated was rewritten) together with 8 mutants of the new bounded rescans, and run
+against the suites named, stopping at the first failure:
+
+| Mutant (file) | Killed by |
+|---|---|
+| M6: common symbols placed without their alignment (`ldlayout.c`) | `slopld-test` (`common-after-odd-bss`) |
+| M16: section name offset check `>` for `>=` (`elfobj.c`) | `slopld-test` (malformed `secname-at-end`) |
+| M17: symbol name offset check `>` for `>=` (`elfobj.c`) | `slopld-test` (malformed `symname-at-end`) |
+| M19: odd member's padding check reads the byte after the archive (`arread.c`) | `slopld-fuzz` (the interface check `check_parse_bounds`: `ar_parse` is given a size one byte short of a buffer whose next byte is the missing new-line). `slopld-test` cannot see it: slopld's input buffers end in a byte `tool_read_file` reads but does not give to the parser, and UBSan does not check heap bounds |
+| M20: an index offset inside a member resolved to the next member (`arread.c`) | `slopld-test` (malformed archive `index-offset-inside`) |
+| M23: sloparc indexes every non-local binding (`arwrite.c`) | **equivalent now**: bindings other than global and weak are refused before the index is built (`sloparc-test`'s binding 3, 10 and 13 cases test the refusal) |
+| M24: `u64_align` treats alignment 2 as 1 (`tool.c`) | `slopld-test` (`data-align-2`) |
+| M25: byte 0x1f not escaped (`tool.c`) | `slopld-test` (malformed `control-bytes-boundary`: 0x1f escaped, 0x20 not) |
+| M30: a symbol does not give its empty output section a header (`ldwrite.c`) | `slopld-test` (`symbols-in-empty-sections`) |
+| M31a: a common symbol links any member indexed for it (`ldinput.c`) | `slopld-test` (`archive-common-member-common`) |
+| M31b: a common symbol links no member (`ldinput.c`) | `slopld-test` (`archive-common`, against GNU ld's run) |
+| S1: after linking at entry k, a name becomes due from entry k instead of k + 1 (`ldscan.c`) | **equivalent**: entry k's member is linked, so examining it again only forgets it |
+| S2: due from entry k + 2 (`ldscan.c`) | `slopld-test` (`archive-later-entry-same-pass`) |
+| S3: a name made wanted is not scanned again in the next pass (`ldscan.c`) | `slopld-test` (`c-program-with-sloplibc`) |
+| S4: a name made wanted is not made due in the current pass (`ldscan.c`) | `slopld-test` (`archive-later-entry-same-pass`) |
+| S5: an entry examined while its name is not wanted is forgotten (`ldinput.c`) | `slopld-test` (`c-program-with-sloplibc`) |
+| S6: an entry whose member is linked ends its name's scan (`ldinput.c`) | `slopld-test` (`archive-common-entry-of-linked-member`) |
+| S7: the heap's order reversed (`ldscan.c`) | `slopld-test` (`archive-link-order`) |
+| S8: after forgetting slot j the group continues from j instead of j + 1 (`ldscan.c`) | **equivalent**: slot j is no longer live, so the search for the next live slot skips it |
+
+S2, S4, S6 and S7 first survived all three of `slopld-test`, `slopld-fuzz` and
+`slopld-diff` (nothing pinned the order of linked members, and no case had an index
+entry for a member already linked); the last three cases above were added for them. A
+one-off differential run against the earlier full-scan code (23,000 random links,
+identical results; not a suite) checked the rescans as a whole.
+
+### Not done in 14h
+
+- Linking with slopld in the build (14i swaps the tools; until then every binary is
+  linked by GNU ld and slopld is tested against it).
+- Rust links (out of scope for 14h).
+- Merging of mergeable sections, `--gc-sections`, linker scripts, other options, shared
+  objects and dynamic linking, and every feature listed as refused above.
+
 ## 13. Floating point (14e)
 
 `float`, `double` and `long double` are compiled everywhere the integer types are:

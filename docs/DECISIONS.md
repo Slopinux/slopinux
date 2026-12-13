@@ -154,6 +154,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-138 | `spam cache clean` (Stage 8 #12 part 7) | [spam](spam/DECISIONS.md) |
 | D-139 | Build dependencies from repositories (Stage 8 #11 part 4) | [spam](spam/DECISIONS.md) |
 | D-140 | slopcc's code generation for integer and pointer code (Stage 8 #14d) | [slopcc](slopcc/DECISIONS.md) |
+| D-141 | slopld, the static linker, and sloparc, the archiver (Stage 8 #14h) | [slopcc](slopcc/DECISIONS.md) |
 | D-142 | slopcc's assembler `slopas`: GNU as syntax to ELF64 objects equal to GNU as's (Stage 8 #14g) | [slopcc](slopcc/DECISIONS.md) |
 | D-143 | slopcc's floating point: constant expressions and code generation (Stage 8 #14e) | [slopcc](slopcc/DECISIONS.md) |
 | D-144 | slopcc's variadic functions, structures by value, the rest of the ABI, `__int128`, builtins and `__asm__` (Stage 8 #14f) | [slopcc](slopcc/DECISIONS.md) |
