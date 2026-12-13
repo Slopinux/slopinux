@@ -615,8 +615,14 @@ static size_t mutate(const uint8_t *seed, size_t len, uint8_t *out, size_t cap)
             out[i] = (uint8_t)next_rand();
         break;
     case 1: /* flip a few bytes */
-        for (int k = 1 + (int)below(8); k > 0 && n > 0; k--)
-            out[below(n)] ^= (uint8_t)(1 + below(255));
+        for (int k = 1 + (int)below(8); k > 0 && n > 0; k--) {
+            /* Two statements: C leaves the order of two draws in one expression
+             * unspecified. The value is drawn first, as GCC did before, so the
+             * inputs and the counts they give stay the same. */
+            uint8_t flip = (uint8_t)(1 + below(255));
+
+            out[below(n)] ^= flip;
+        }
         break;
     case 2: /* cut */
         n = below(n + 1);
