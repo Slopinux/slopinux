@@ -1531,7 +1531,13 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      ends), with every command make hands to a shell recorded through
      `SHELL=scripts/slopcc-record.sh`. The check then (a) hashes the source tree and the
      tools before and after; (b) requires `toolbin` unchanged and finds no forbidden
-     name through it; (c) holds every recorded command to six fixed forms, read as
+     name through it; (c) holds every recorded command to six fixed forms (README §15;
+     since 14j asked for it, 2026-12-13, the `slopld` form takes zero or more
+     `--wrap=NAME`, `NAME` a C identifier, between `-Map=FILE.map` and `-o`, for links
+     such as `slopsh-fault-test` that the GCC build makes with `-Wl,--wrap=...`; this
+     does not widen the guarantee: `--wrap` changes only which symbol a reference
+     resolves to inside a slopld link of recorded inputs, and the replay runs the same
+     words, so the program is still exactly what slopld makes of them), read as
      shell words over a character set without quoting, expansion, globs or operators,
      with outputs below `build/slop/` and inputs from earlier commands; (d) replays the
      recorded tool commands itself into a fresh directory and requires every file
@@ -1619,8 +1625,9 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       images and the ELF audits first run `scripts/slopcc-build.py verify`, which fails
       if any file below `build/slop/` changed, appeared or went away. Alternatives: (a)
       as now; (b) rerun the whole check before each use (twice the time per target).
-  11. **Negative tests in `make check`.** `slopcc-build-check-test` (36 small builds of
-      `tests/slopcc/buildcheck/`, among them every attempt of the review, each
+  11. **Negative tests in `make check`.** `slopcc-build-check-test` (48 small builds of
+      `tests/slopcc/buildcheck/`, among them every attempt of the review and 12
+      `--wrap` cases, each
       required to fail with the message of the check meant for it and checked to have
       really run) and `slopcc-libc-compare-test` (13 pairs of small builds of
       `tests/slopcc/libccompare/`, one difference each). Their C fixtures are `NAME.c.in`
@@ -1635,6 +1642,25 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       after `slopas-diff`, so CI does not reach them until questions A and B are
       decided, like `slopcc-libc-test` and `slopcc-libc-compare`. Alternatives: (a) as
       now; (b) before `slopas-diff`, so CI runs them now.
+  13. **The slopcc build after every default-build target** (asked by the managing
+      agent from 14j, 2026-12-13): `make run-tests` and `make check` stop at the first
+      failure, so a failure of the slopcc build must not stand before a result of the
+      default (GCC) build. `make run-tests`: `run-test-libc-slopcc` and
+      `run-test-libc-slopcc-debug` were 4th and 5th of 33 suites, before 28 suites of
+      the default build; they are now 32nd and 33rd, after the last UBSan suite. `make
+      check`: of its 115 targets the slopcc build's are the last six, 110th to 115th (`slopcc-libc`,
+      `slopcc-libc-test`, `slopcc-libc-compare`, `slopcc-build-check-test`,
+      `slopcc-libc-compare-test`, `slopcc-libc-repro`), after `slopas-diff`,
+      `slopas-fuzz`, `slopld-diff`, `slopld-test`, `sloparc-test` and `slopld-fuzz`,
+      which test the tools rather than the slopcc build; but `repro-check`, 54th, also
+      built and compared the slopcc build (since the first round), so a failure there
+      would have stopped `make check` before the 55 targets between it and the slopcc
+      build's own. Its slopcc
+      part is now `slopcc-libc-repro` (`scripts/tests/slopcc-repro-test.sh`: two clean
+      slopcc builds of sloplibc, byte-identical), last in `make check`; `repro-check` is
+      again the default build's alone. Alternatives: (a) as now; (b) the slopcc part
+      kept in `repro-check` (one pair of builds instead of two, about five minutes less
+      in the emulated container, but a slopcc failure stops `make check` early).
 - **Observations about slopcc's code (14d, 14f), not changed here:**
   - O1. slopcc emits every static function of the headers a file includes, called or
     not: 188 such functions in the 104 objects, 138 of them `slop_syscall0` to

@@ -669,7 +669,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   makes in a fresh directory (an extra or missing file fails too); the ELF audit of
   the two programs runs outside. Every later use first runs `slopcc-build.py verify`
   against the hashes in `build/slop/.built`. `slopcc-build-check-test`
-  (`tests/slopcc/slopcc_build_check_test.py`) runs 36 small builds of
+  (`tests/slopcc/slopcc_build_check_test.py`) runs 48 small builds of
   `tests/slopcc/buildcheck/` through the same driver, each in a source tree of its own
   below `build/` (the fixtures are `NAME.c.in` and `s.S.in`, copied there as `.c` and
   `.S`): the honest ones must pass, every
@@ -686,8 +686,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   the programs' linked members and global symbols (README §15 lists what is not
   compared and why). `slopcc-libc-compare-test` (`tests/slopcc/libc_compare_test.py`)
   runs it on 13 pairs of small builds of `tests/slopcc/libccompare/NAME.c.in` with one
-  difference each and requires a FAIL naming it (and no traceback). `repro-check`
-  compares the slopcc build's outputs across two directories.
+  difference each and requires a FAIL naming it (and no traceback).
+  `slopcc-libc-repro` (`scripts/tests/slopcc-repro-test.sh`) builds the slopcc build
+  twice from clean directories and compares `start.o`, both libraries, both programs
+  and both initramfs images byte for byte; it is apart from `repro-check` and these
+  targets are the last of `make check`, so that a failure of the slopcc build stops no
+  default-build target (D-145 choice 13). The `slopld` form takes `--wrap=NAME`
+  (a C identifier) between `-Map=FILE.map` and `-o` only; 12 of the 48 cases cover it.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.
@@ -1347,16 +1352,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
 - `make run-tests` — runs every QEMU suite (thirty-three: `run-test`,
-  `run-test-libc`, `run-test-libc-ubsan`, `run-test-libc-slopcc`,
-  `run-test-libc-slopcc-debug`, the five slopinit suites, `run-test-slopsh`,
+  `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
-  `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish` and the three
-  UBSan images); it fails
-  if any suite fails.
+  `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish`, the three
+  UBSan images, and last the slopcc build's `run-test-libc-slopcc` and
+  `run-test-libc-slopcc-debug`, so that their failure hides no default-build suite,
+  D-145 choice 13); it stops at the first suite that fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)
