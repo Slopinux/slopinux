@@ -727,8 +727,11 @@ static int try_rows(struct as *as, const char *name, size_t nlen, int want_cc, i
         *known = 1;
         if (!row_matches(c, ops, nops, suffix, &size, nosize))
             continue;
-        if (rep && !(as_name_eq(name, nlen, "movs") || as_name_eq(name, nlen, "stos"))) {
-            as_error(as, "rep is only supported with movs and stos");
+        /* rep bsf is the tzcnt encoding (f3 0f bc), which GCC writes for __builtin_ctz:
+         * CPUs without tzcnt run it as bsf */
+        if (rep && !(as_name_eq(name, nlen, "movs") || as_name_eq(name, nlen, "stos") ||
+                     as_name_eq(name, nlen, "bsf"))) {
+            as_error(as, "rep is only supported with movs, stos and bsf");
             return -1;
         }
         if (c->ops[0] == K_REL && nops == 1 && c->opc[0] != 0xe8)
