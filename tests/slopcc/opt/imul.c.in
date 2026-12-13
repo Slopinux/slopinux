@@ -1,0 +1,13 @@
+/* A multiplication by a constant: the two-operand imul has no immediate form, so the
+ * constant goes into %ecx (README §18, D-148 choice 12); no three-operand imul. */
+//! asm times5 -O1 has \timull\t%ecx,
+//! asm times5 -O1 lacks \timul[lq]\t\$
+int times5(int a)
+{
+    return a * 5;
+}
+
+int main(void)
+{
+    return times5(7) == 35 ? 0 : 1;
+}
