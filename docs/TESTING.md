@@ -654,28 +654,38 @@ never end up in a runtime image, and the ELF audit enforces that.
   `tests/slopcc/ld_fuzz_check.py` checks 400 saved accepted links with the relocation
   model, `readelf` and the ELF audit (the seed is fixed: the same 400 links every run, a
   regression corpus).
-- `make slopcc-libc`, `make slopcc-libc-test`, `make slopcc-libc-compare` (all part of
-  `make check`; Stage 8 #14i, D-145, docs/slopcc/README.md §15) — sloplibc and libc-test
-  built by slopcc's tools alone. `slopcc-libc` builds `start.o`, `libsloplibc.a`,
-  `libsloplibc-debug.a`, `libc-test` and `libc-test-debug` in `build/slop/` (`slopcc -S`
-  or `slopcc -E -P`, `slopas`, `sloparc`, `slopld`, the ELF audit) through
-  `scripts/slopcc-build.sh`, in an empty environment whose `PATH` holds only `sh make
-  python3 readelf mkdir rm touch sed dirname find sort`, every command make runs
-  recorded by `SHELL=scripts/slopcc-record.sh`; then
-  `tests/slopcc/slopcc_build_check.py` fails if that `PATH` finds any compiler,
-  preprocessor, assembler, linker or archiver name (the owners' `gcc`, `cc`, `cpp`,
-  `as`, `ld`, `ar`, other spellings, and every prefixed or versioned one on the host's
-  `PATH`), if any recorded command names one, if a command is not one of the expected
-  kinds, or if an object, archive or program of the build was not made by a recorded
-  slop tool from the build's own sources and objects. `slopcc-libc-test` runs
-  `scripts/tests/libc-test.sh` with `LIBC_TEST_SUITES` naming the two slopcc-built
-  programs (every run the GCC builds get). `slopcc-libc-compare`
-  (`tests/slopcc/libc_compare.py`) assembles slopcc's assembly of every object again
-  with GNU `as` (the same object as slopas's) and compares each object with the GCC
-  build's: global symbols and their kinds, undefined symbols, the sizes of global,
-  file-scope and block-scope static objects; the archives' members and indexes; the
-  programs' linked members and global symbols (README §15 lists what is not compared
-  and why). `repro-check` compares the slopcc build's outputs across two directories.
+- `make slopcc-libc`, `make slopcc-build-check-test`, `make slopcc-libc-test`,
+  `make slopcc-libc-compare`, `make slopcc-libc-compare-test` (all part of `make check`;
+  Stage 8 #14i, D-145, docs/slopcc/README.md §15) — sloplibc and libc-test built by
+  slopcc's tools alone. `slopcc-libc` has `scripts/slopcc-build.py` run
+  `scripts/slopcc-libc.mk` (`slopcc -S` or `slopcc -E -P`, `slopas`, `sloparc`,
+  `slopld`) into `build/slop/` with `env -i`, a `PATH` of `mkdir` and the four tools
+  only, every command recorded by `SHELL=scripts/slopcc-record.sh`; it then fails if
+  the source tree or a tool changed during the build, if that `PATH` finds a compiler,
+  preprocessor, assembler, linker or archiver name (D-145 choice 5), if a recorded
+  command is not one of six fixed forms (read as shell words, no shell syntax, outputs
+  below `build/slop/`, inputs made by earlier commands), or if any file below
+  `build/slop/` differs from what the driver's own replay of the recorded commands
+  makes in a fresh directory (an extra or missing file fails too); the ELF audit of
+  the two programs runs outside. Every later use first runs `slopcc-build.py verify`
+  against the hashes in `build/slop/.built`. `slopcc-build-check-test`
+  (`tests/slopcc/slopcc_build_check_test.py`) runs 36 small builds of
+  `tests/slopcc/buildcheck/` through the same driver: the honest ones must pass, every
+  attempt to beat the check (among them each of PR #212's review) must fail with the
+  message meant for it, and each test checks the attempt really ran.
+  `slopcc-libc-test` runs `scripts/tests/libc-test.sh` with `LIBC_TEST_SUITES` naming
+  the two slopcc-built programs (every run the GCC builds get).
+  `slopcc-libc-compare` (`tests/slopcc/libc_compare.py`) assembles slopcc's assembly of
+  every object again with GNU `as` (`as_elf.py`'s structural comparison with slopas's
+  object) and compares each object with the GCC build's: global symbols and their
+  kinds, undefined symbols, the sizes of global, file-scope and block-scope static
+  objects, the initial contents of named objects with relocation targets resolved,
+  local functions each accounted for; the archives' members and per-member indexes;
+  the programs' linked members and global symbols (README §15 lists what is not
+  compared and why). `slopcc-libc-compare-test` (`tests/slopcc/libc_compare_test.py`)
+  runs it on 13 pairs of small builds of `tests/slopcc/libccompare/` with one
+  difference each and requires a FAIL naming it (and no traceback). `repro-check`
+  compares the slopcc build's outputs across two directories.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.

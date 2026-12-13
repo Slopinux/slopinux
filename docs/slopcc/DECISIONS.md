@@ -1486,7 +1486,10 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   alone" is shown) and of D-140 to D-144 (inline structure copies, no `_Thread_local`,
   function sizes unchanged, slopas as D-142 and slopld and sloparc as D-141 record);
   the numbered choices below are the agent's and await the owners. Two design questions
-  found here are open and not decided (end of this entry).
+  found here are open and not decided (end of this entry). Revised the same day after
+  the review of PR #212, which beat the first check 15 ways: choice 4 rewritten (fixed
+  command forms and a replay of the build instead of a word-by-word search of the
+  record), choices 5 and 7 revised, choices 8 to 12 and the observations added.
 - **Problem:** sub-item 14i must build sloplibc's `start.o` and `libsloplibc.a`, in the
   default and the debug-allocator build, and libc-test against them, with slopcc's tools
   only, show that no other compiler, assembler, linker or archiver took part, run
@@ -1497,8 +1500,9 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
 - **Choice:** as README §15 describes, with these choices of the agent:
   1. **A second, parallel build.** D-095 and README §1 do not say how the slopcc build
      sits beside the GCC build. The conservative reading: its own tree `build/slop/`
-     (`make slopcc-libc`), wired into `make check` (`slopcc-libc`, `slopcc-libc-test`,
-     `slopcc-libc-compare`) and `make run-tests` (`run-test-libc-slopcc`,
+     (`make slopcc-libc`), wired into `make check` (`slopcc-libc`,
+     `slopcc-build-check-test`, `slopcc-libc-test`, `slopcc-libc-compare`,
+     `slopcc-libc-compare-test`) and `make run-tests` (`run-test-libc-slopcc`,
      `run-test-libc-slopcc-debug`); the default GCC build, every existing target and
      every image stay as they were. Alternatives: (a) as now; (b) replace the GCC
      build of sloplibc, so that every component links the slopcc-built library (only
@@ -1520,43 +1524,136 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      Without `-MMD` an object depends on every header of sloplibc, slopinit, sloplog
      and libc-test and on `slopcc` and `slopas`. Alternatives: (a) as now; (b) slopcc
      accepts GCC's options and ignores them; (c) slopcc writes make dependencies.
-  4. **How the restriction is made.** `scripts/slopcc-build.sh` empties `build/slop/`
-     and runs `make slopcc-libc-build` with `env -i` and a `PATH` of one directory of
-     symbolic links to `sh make python3 readelf mkdir rm touch sed dirname find sort`
-     (the ELF audit is Python and reads with `readelf`, an inspection tool of binutils,
-     neither compiler, assembler, linker nor archiver; `find` and `sort` are the
-     Makefile's parse-time `$(shell)` calls). Every command make runs goes through
-     `SHELL=scripts/slopcc-record.sh`, which appends it to `build/slop/commands.rec`.
-     The build starts from an empty tree each time, so the record covers all of it.
-     The rules of `build/slop/` exist only in that environment (`ifneq
-     ($(SLOPCC_BUILD_RECORD),)`). slopcc, slopas, slopld and sloparc themselves are
-     built by GCC before, outside it (self-hosting is 14m). Alternatives: (a) as now;
-     (b) a container or test VM without GCC (D-095 item 24's first wording; answer
-     292.a chose the container); (c) the ELF audit outside the restricted environment.
-  5. **What counts as a forbidden name** (`tests/slopcc/slopcc_build_check.py`): the
-     owners' list (`gcc`, `cc`, `cpp`, `as`, `ld`, `ar`), the other spellings of those
-     tools (`c89`, `c99`, `gas`, `ranlib`, `ld.bfd`, `ld.gold`, `ld.lld`, `lld`, `gold`,
-     `gcc-ar`, `gcc-ranlib`, `clang`, `clang-cpp`, `tcc`, `g++`, `c++`, `cc1`,
-     `collect2`), each also with a target prefix (`x86_64-linux-gnu-gcc`) or a version
-     (`gcc-16`); the check probes these and every such name on the host's `PATH` (32
-     there in the dev container, among them `llvm-ar`, `llvm-as` and `wasm-ld`), and
-     rejects a recorded command any of whose words, or parts of a word between `=`,
-     `,` and `:`, has such a file name. Alternatives: (a) as now; (b) the owners' six
-     names only.
+  4. **How the restriction is made and shown** (`scripts/slopcc-build.py`,
+     `scripts/slopcc-libc.mk`, README §15 steps 1-9). The build has a makefile of its
+     own, run with make's built-in rules off, `env -i`, a `PATH` of symbolic links to
+     `mkdir` and the four tools only, in a process group of its own (killed when make
+     ends), with every command make hands to a shell recorded through
+     `SHELL=scripts/slopcc-record.sh`. The check then (a) hashes the source tree and the
+     tools before and after; (b) requires `toolbin` unchanged and finds no forbidden
+     name through it; (c) holds every recorded command to six fixed forms, read as
+     shell words over a character set without quoting, expansion, globs or operators,
+     with outputs below `build/slop/` and inputs from earlier commands; (d) replays the
+     recorded tool commands itself into a fresh directory and requires every file
+     below `build/slop/` to be byte-identical to the replay's, and nothing more or
+     less. (d) carries the guarantee (choice 8); (a)-(c) make the record mean what it
+     says. The ELF audit runs outside the restricted build (it compiles nothing; it
+     is Python and `readelf`). slopcc, slopas, slopld and sloparc themselves are built
+     by GCC before, outside it (self-hosting is 14m). Alternatives: (a) as now; (b) the
+     first version (the main Makefile under the restricted `PATH`, each word of each
+     recorded command matched against forbidden names, outputs checked by path): the
+     review beat it 15 ways; (c) the recorder hashes each output right after its slop
+     command (simpler, but a later write before the hash, or a command the record does
+     not show, goes unseen); (d) a container or test VM without GCC (D-095 item 24's
+     first wording; answer 292.a chose the container).
+  5. **What counts as a forbidden name.** The rule: every name under which GCC,
+     binutils or LLVM install a C compiler or preprocessor, an assembler, a linker, an
+     archiver or a program that writes object files, with any target prefix
+     (`x86_64-linux-gnu-`, `llvm-`) and any version suffix (`-16`): `gcc`, `cc`,
+     `c89`, `c99`, `cpp`, `as`, `gas`, `ld`, `ar`, `ranlib`, `ld.bfd`, `ld.gold`,
+     `ld.lld`, `lld`, `gold`, `gcc-ar`, `gcc-ranlib`, `clang`, `clang-cpp`, `tcc`, `g++`,
+     `c++`, `cc1`, `collect2`, `llvm-mc`, `llc`, `objcopy` (27; `llvm-objcopy`,
+     `llvm-ar` and `llvm-as` by the prefix). With the fixed forms of choice 4 these are
+     a second net only: no recorded command can name any program but the six forms'.
+     They are used where the forms do not reach: `toolbin` must hold none, and `command
+     -v` through the build's `PATH` must find none of them nor any program of this
+     host's `PATH` with such a name (43 probed in the dev container on 2026-12-13; the
+     number depends on the host). They are no longer matched against the words of
+     commands, which flagged paths such as `tests/slopcc/as/` and options such as
+     `-DMODE=as`. Alternatives: (a) as now; (b) the owners' six names only.
   6. **The QEMU suites boot libc-test of both slopcc builds** (two initramfs images,
      `build/slopcc-libc-test-initramfs.cpio` and `-debug-`), since the plan's row asks
      for both builds in QEMU; the GCC build boots only the default one (and its UBSan
      build). Alternatives: (a) as now; (b) the default build only, like the GCC suites.
   7. **What the comparison with the GCC build compares** (`slopcc-libc-compare`,
-     README §15): per object the global symbols and their kinds, the undefined
-     symbols, the sizes of global, file-scope and block-scope static objects, the
-     archives' members and indexes, the programs' linked members and global symbols;
-     slopas against GNU as on slopcc's own assembly. Not compared: function sizes
-     (slopcc writes none; the owners keep it so), code and read-only data (no
-     optimisation yet), the totals of `.data` and `.bss` (GCC `-O2` aligns arrays
-     above 16 bytes to 32, slopcc to the ABI's 16; the padding differs). Allowed
-     differences, counted: GCC's switch tables, its clones of local functions, local
-     functions it inlined away and constant statics it folded away.
+     README §15): per object the global symbols and their kinds, the undefined symbols,
+     the sizes of global, file-scope and block-scope static objects, the initial
+     contents of every named object in data and read-only data (bytes, and at each
+     relocation its type and its target read as the named object and offset it points
+     into or, for an unnamed constant such as a string, its bytes), GCC's local
+     functions; per archive the members in order and an index listing the members in
+     the same order with the same symbols each; per program the linked members and the
+     global symbols; slopas against GNU as on slopcc's own assembly (`as_elf.py`'s
+     comparison: sections, contents, symbols, relocations, not byte identity; an object
+     with a difference is not counted as equal). Not compared: function sizes (slopcc
+     writes none; the owners keep it so), code and unnamed read-only data (no
+     optimisation yet), the contents of block-scope statics (the names do not pair
+     GCC's `NAME.N` with slopcc's `.LsN`), the order of one member's symbols in an
+     archive index (each object's symbol table order), the totals of `.data` and
+     `.bss` (GCC `-O2` aligns arrays above 16 bytes to 32, slopcc to the ABI's 16).
+     Allowed differences, each counted or listed: GCC's switch tables and clones of
+     local functions; slopcc's read-only block-scope statics GCC folds away, only as
+     the list `FOLDED` names them (2 today); slopcc's local functions GCC lacks, as
+     either never referenced in slopcc's assembly (observation O1) or called there and
+     inlined by GCC (which the comparison cannot tell from a function the source lacks,
+     code not being compared). Alternatives: (a) as now; (b) compare code too (only
+     meaningful once slopcc optimises, 14l); (c) pair block-scope statics by their
+     order in the source and compare their contents.
+  8. **What the record sees and what the check guarantees.** The record holds what
+     make hands to a shell: every recipe line and every `$(shell ...)`. It does not
+     hold the programs those commands start (the six forms start none but the tools,
+     which start nothing) nor make's built-ins (`$(file ...)`, `$(info ...)`), nor
+     anything a command hides from it. The guarantee rests on the replay: when the check
+     passes, every file below `build/slop/` is exactly what the hashed slopcc, slopas,
+     sloparc and slopld make from the unchanged source tree with the recorded commands,
+     and every recorded command is one of the six forms. Where the line is: the check
+     runs in the same account as the build, so a build can still run a foreign tool
+     whose output does not reach `build/slop/` (undetected and without effect on what
+     is used), change and restore a source between the hashes so that no output shows
+     it, leave a process outside make's process group that changes files after the
+     check (`verify`, choice 10, catches that before use unless `.built` is rewritten
+     to match), and, with root's rights (CI's `make check (root)` job), change the
+     host's own programs or the check itself. A build that controls its own make
+     process cannot be proven honest from inside beyond its outputs. Alternatives: (a)
+     as now; (b) run the build as a separate, unprivileged user, or in a container
+     whose only programs are the tools (D-095 item 24's first wording), which moves
+     the line further.
+  9. **The inner build runs serially with none of the outer make's options**
+     (`env -i` drops `MAKEFLAGS`: no `-j`, `-k`, `-n`, no `V=1`), so the record is in
+     make's serial order; the replay compiles and assembles in parallel itself. On
+     2026-12-13 the build, replay and audits took 24 s in the dev container.
+     Alternatives: (a) as now; (b) pass the outer `-jN` on (the jobserver's descriptors
+     do not survive `env -i`; an explicit `-j` count would have to be chosen).
+  10. **No target trusts a stale stamp.** `build/slop/.built` holds the SHA-256 of
+      every checked file; `slopcc-libc-test`, `slopcc-libc-compare`, the two initramfs
+      images and the ELF audits first run `scripts/slopcc-build.py verify`, which fails
+      if any file below `build/slop/` changed, appeared or went away. Alternatives: (a)
+      as now; (b) rerun the whole check before each use (twice the time per target).
+  11. **Negative tests in `make check`.** `slopcc-build-check-test` (36 small builds of
+      `tests/slopcc/buildcheck/`, among them every attempt of the review, each
+      required to fail with the message of the check meant for it and checked to have
+      really run) and `slopcc-libc-compare-test` (13 pairs of small builds of
+      `tests/slopcc/libccompare/`, one difference each). With each check of
+      `slopcc-build.py` disabled in turn (15 mutants) the first test fails; it did not
+      notice two of them until two cases were added (a command substitution inside a
+      `-D` option, slopas on assembly no recorded slopcc wrote). Alternatives: (a) as
+      now; (b) only the matcher's self-test, as before the review.
+  12. **The new targets' place in `make check`:** beside the other slopcc build targets,
+      after `slopas-diff`, so CI does not reach them until questions A and B are
+      decided, like `slopcc-libc-test` and `slopcc-libc-compare`. Alternatives: (a) as
+      now; (b) before `slopas-diff`, so CI runs them now.
+- **Observations about slopcc's code (14d, 14f), not changed here:**
+  - O1. slopcc emits every static function of the headers a file includes, called or
+    not: 188 such functions in the 104 objects, 138 of them `slop_syscall0` to
+    `slop_syscall5` (`sloplibc/arch/x86_64/slop_syscall.h`). The cost is object size;
+    the comparison counts them apart from the functions GCC inlined.
+  - O2. Until 14f's review round a copy of a small constant size (a structure copy, a
+    `__builtin_memcpy`) was a `rep movsb`. In the debug allocator's
+    `debug_poison_check` (`sloplibc/src/malloc-debug.h`), which reads every word of
+    every freed block on every allocator call, each 8-byte word cost about 43
+    instructions and a `rep movsb` of 8: one default run of the debug-allocator
+    libc-test took 71.9 s under `qemu-x86_64` against 14.5 s for GCC `-O0` and 6.7 s
+    for GCC `-O2` (the default builds: 4.5 s, 2.6 s, 2.0 s). D-144 choice 15 made such
+    copies up to 16 bytes plain loads and stores; after the merge of that round the
+    slopcc debug run takes 33.2 s (GCC `-O0` 14.4 s, GCC `-O2` 6.6 s). **Open point:**
+    CI booted the debug build in QEMU in 34 s of its 60 s limit before that change; it
+    has not been measured on CI since, and the host runs of `libc-test.sh` (60 s per
+    run) have never run on CI.
+  - O3. An intermittent failure of the local environment, not of slopcc: in 2 of 9
+    debug-allocator runs under `qemu-x86_64` in the dev container (one slopcc, one GCC
+    `-O0`) and in 1 of the reviewer's 5, three `getcwd` checks of libc-test failed;
+    reruns of the same binary in the same directory passed. `getcwd` is a direct
+    system call.
 - **Open design questions (not decided; the agent stopped on them):**
   A. **Line length.** slopas refuses lines over 65,536 bytes (D-142 choice 22) and
      slopcc writes names of any length (D-140): `slopas-diff`, which assembles the
@@ -1571,20 +1668,27 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      supported", D-142's subset); `tests/slopcc/run/asm.c.in` (14f) has `leal 1(%1),
      %0` with an `int` operand, so slopcc writes `leal 1(%ecx), %eax`, which GNU `as`
      accepts (address-size prefix): `slopas-diff` fails on it. No real source has it.
-     Options: (a) slopas accepts 32-bit address registers; (b) the 14f test passes a
-     64-bit operand there (slopcc has no operand modifiers such as `%q1`); (c) an
+     Options on the assembler's side: (a) slopas accepts 32-bit address registers.
+     On the test's side: (b) the 14f test passes a 64-bit operand there; (c) an
      exception of `slopas-diff` for `asm.c.in` (it would hide that file's other forms,
-     `fsqrt`, `sqrtsd`, `fnstcw`, `syscall`, from the comparison).
+     `fsqrt`, `sqrtsd`, `fnstcw`, `syscall`, from the comparison). On the compiler's
+     side: (d) slopcc implements GCC's operand modifiers (`%q1` names the 64-bit
+     register of an operand), so the template can say which register size it wants;
+     (e) slopcc refuses a template that substitutes a register narrower than 64 bits
+     inside a memory operand (GCC accepts it).
   Until they are decided `slopas-diff` fails on these two inputs and on nothing else
   (on the final branch 624 of its 626 inputs give GNU `as`'s objects).
 - **Why:** the parallel build proves criterion 12.4 for sloplibc without touching the
   build every image depends on; an empty environment with an explicit list of tools is
-  what the owners chose, and recording through make's own `SHELL` sees every command
-  of every rule, including ones a future change might add.
+  what the owners chose. The review showed that a record can be trusted only as far as
+  each command in it is understood, and that a build can always hide a command from
+  its own record; so the record is held to forms whose effect is known, and the
+  guarantee rests on the outputs: every file must be what slopcc's tools make of the
+  sources when the check runs them itself.
 - **Consequences:** `make check` builds sloplibc and libc-test a second time with
-  slopcc's tools (about 40 seconds in the emulated container) and runs libc-test on
-  them; `make run-tests` boots two more images. The slopcc-built debug libc-test is
-  about ten times slower than GCC's (82 s against 8 s under `qemu-x86_64` on the arm64
-  Mac; 5.2 s against 2.3 s for the default build), the cost of code without
-  optimisation (14l). The UBSan builds stay on GCC (14k), and so does every other
+  slopcc's tools and replays that build (24 s in the emulated container), runs the two
+  negative tests, runs libc-test on the slopcc build and compares it with the GCC
+  build; `make run-tests` boots two more images. 14i counts as accepted only once a CI
+  run has run `slopcc-libc-test` and `slopcc-libc-compare`, which needs questions A
+  and B decided first. The UBSan builds stay on GCC (14k), and so does every other
   component (14j).

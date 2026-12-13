@@ -566,7 +566,7 @@ acceptance test in full. The scope comes from the owner's answers (D-095).
 | 14f | Variadics, structs by value, rest of the ABI, `__int128`, builtins, `__asm__` subset | ABI matrix against GCC; each builtin and `__asm__` use in a run test | planned |
 | 14g | Assembler `slopas` (ELF64 objects), sloplibc's `.S` files as they are | same sections, symbols, relocations as GNU `as`; ≥ 10,000 inputs | in review (stacked on 14c) |
 | 14h | Static linker `slopld` and the archiver `sloparc` | ELF audit passes; programs run; ≥ 10,000 inputs | in review (stacked on 14c) |
-| 14i | `libsloplibc.a` built by slopcc's tools | libc-test passes (host, QEMU) | in review (branch `stage8-14i-slopcc-libc`, on 14f with 14g and 14h merged; D-145) |
+| 14i | `libsloplibc.a` built by slopcc's tools | libc-test passes (host, QEMU) | implemented, not yet accepted (branch `stage8-14i-slopcc-libc`, PR #212, on 14f with 14g and 14h merged; D-145): CI ran the host and QEMU libc-test suites of the slopcc build, but has not reached `slopcc-libc-test` and `slopcc-libc-compare` in `make check`, which stops on `slopas-diff` until questions A and B of D-145 are decided |
 | 14j | Every other C component and the C test programs built by slopcc's tools | every component suite and the QEMU suites | planned |
 | 14k | Trap-on-undefined-behaviour instrumentation | a case per check; every UBSan suite with slopcc-built UBSan binaries | planned |
 | 14l | Basic optimisation | criterion 12.6 | planned |
