@@ -680,7 +680,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopcc slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
         slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
         slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-fuzz-opt slopcc-codegen-sources \
-        slopcc-opt-test slopcc-run-test slopcc-float-consts slopcc-abi-matrix slopcc-libc-math \
+        slopcc-opt-test slopcc-opt-suites slopcc-run-test slopcc-float-consts slopcc-abi-matrix slopcc-libc-math \
         slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources \
         slopcc-ubsan-libc
 
@@ -3121,6 +3121,20 @@ slopcc-opt-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_
 	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
 	    $(PYTHON) tests/slopcc/test_opt.py
 
+# Every slopcc suite again with -O1 (14l, README §18): SLOPCC_OPT adds the option to
+# each slopcc compile the suites make, except those that pin unoptimised output. The
+# plain runs are prerequisites, so the two never share a scratch directory under -j.
+SLOPCC_OPT_SUITES := slopcc-run-test slopcc-abi-matrix slopcc-codegen-test \
+                     slopcc-codegen-sources slopcc-float-consts slopcc-codegen-fuzz \
+                     slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources \
+                     slopcc-libc-math slopcc-ubsan-libc
+slopcc-opt-suites: $(SLOPCC_OPT_SUITES)
+	@for t in $(SLOPCC_OPT_SUITES); do \
+	    echo "slopcc-opt-suites: $$t with SLOPCC_OPT=-O1"; \
+	    SLOPCC_OPT=-O1 $(MAKE) --no-print-directory $$t || exit 1; \
+	done
+	@echo "slopcc-opt-suites: PASS ($(words $(SLOPCC_OPT_SUITES)) suites with -O1)"
+
 # The same generated programs built by slopcc -O1 and by slopcc unoptimised, the results
 # compared (14l, README §18); slopcc-ubsan -O1 must give the same assembly as slopcc -O1.
 slopcc-codegen-fuzz-opt: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_START) $(SLOPLIBC_LIB)
@@ -3258,7 +3272,8 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse slopcc-parse-fuzz \
        slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
        slopcc-run-test slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
-       slopcc-float-consts slopcc-abi-matrix slopcc-libc-math slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources slopcc-ubsan-libc
+       slopcc-float-consts slopcc-abi-matrix slopcc-libc-math slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources slopcc-ubsan-libc \
+       slopcc-opt-test slopcc-codegen-fuzz-opt slopcc-opt-suites
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
