@@ -344,6 +344,13 @@ void g6(void) { extern int f6(void); f6(); }
 inline int f6(void) { return 1; }
 void h6(void) { extern int f6(void); f6(); }
 void asm1(void) { __asm__(""); __asm__("nop\\n\\n\\tpause\\n  mfence\\n"); }
+void cp8(void *d, const void *s) { __builtin_memcpy(d, s, 8); }
+void cp15(void *d, const void *s) { __builtin_memcpy(d, s, 15); }
+void cp17(void *d, const void *s) { __builtin_memcpy(d, s, 17); }
+void cpn(void *d, const void *s, unsigned long n) { __builtin_memcpy(d, s, n); }
+struct s16 { char c[16]; }; struct s17 { char c[17]; };
+void sc16(struct s16 *d, struct s16 *s) { *d = *s; }
+void sc17(struct s17 *d, struct s17 *s) { *d = *s; }
 """
 
 
@@ -430,6 +437,25 @@ def choices(binary, d):
           "\n\n" not in body,
           "%s choices: __asm__ template lines are written as a tab and the line without its "
           "leading blanks, empty ones not at all (D-144 choice 8)" % b, body)
+    # small copies of a constant size (D-144 choice 15): loads and stores of 8, 4, 2 and
+    # 1 bytes through %rax, the source address in %rcx and the destination's in %rdi;
+    # above 16 bytes and for a size known only at run time, rep movsb
+    cp8, cp15, cp17 = asm_body(t, "cp8"), asm_body(t, "cp15"), asm_body(t, "cp17")
+    check("rep movsb" not in cp8 and "\tmovq\t(%rcx), %rax\n\tmovq\t%rax, (%rdi)\n" in cp8,
+          "%s choices: __builtin_memcpy of 8 bytes is one load and one store" % b, cp8)
+    check("rep movsb" not in cp15 and "\tmovq\t(%rcx), %rax\n\tmovq\t%rax, (%rdi)\n"
+          "\tmovl\t8(%rcx), %eax\n\tmovl\t%eax, 8(%rdi)\n"
+          "\tmovzwl\t12(%rcx), %eax\n\tmovw\t%ax, 12(%rdi)\n"
+          "\tmovzbl\t14(%rcx), %eax\n\tmovb\t%al, 14(%rdi)\n" in cp15,
+          "%s choices: __builtin_memcpy of 15 bytes is 8 + 4 + 2 + 1" % b, cp15)
+    check("rep movsb" in cp17 and "rep movsb" in asm_body(t, "cpn"),
+          "%s choices: __builtin_memcpy above 16 bytes or of a run-time size is rep movsb" % b,
+          cp17)
+    sc16, sc17 = asm_body(t, "sc16"), asm_body(t, "sc17")
+    check("rep movsb" not in sc16 and "\tmovq\t8(%rcx), %rax\n\tmovq\t%rax, 8(%rdi)\n" in sc16
+          and "rep movsb" in sc17,
+          "%s choices: a structure copy of up to 16 bytes is loads and stores, above that "
+          "rep movsb" % b, sc16 + sc17)
     # -o - names a file called "-", not standard output
     dash = os.path.join(d, "-")
     rc, o, e = run([binary, "-S", "-o", "-", "choices.c"], cwd=os.path.join(ROOT, d))
