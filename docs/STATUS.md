@@ -38,9 +38,19 @@ the store masks, only through an assembly-text assertion: equivalent in behaviou
 P3): liveness iterates in postorder (a 9,000-label backward chain 15.2 s → 0.84 s), the
 build check takes one `-O0`/`-O1` in one fixed place, opt-test assembles with slopas
 too, three new cases, D-151 choices 15–23; its claim that the byte-store mutant is not
-equivalent was checked and does not hold (README §18). `analyze.sh` on the 11 changed C files PASS. Not run: `make
-check`, `make run-tests`, any QEMU boot, `repro-check`, the full `analyze`; CI has not
-run the branch.
+equivalent was checked and does not hold (README §18). `analyze.sh` on the 11 changed C files PASS. Merged with 14k
+at `195c207e` (the owners' decisions on D-145 A and B, D-149/D-150 renumbering); 14l's
+record renumbered D-151. On the merged head, one suite at a time: `decisions-check`,
+`run-test-images-test` (50 images, no make warning, no `%` stamp), `run-tests-order-test`
+(42 suites), `slopcc-test` (340), `slopas-diff` (640 of 640 inputs: 14k's 628 plus 14l's
+six new slopcc sources in both builds), `slopcc-build-check-test` (76 cases, the `-O`
+cases with 14k's UBSan output paths), `slopcc-libc-compare-test` (22),
+`slopcc-opt-test` (1,151, under `qemu-x86_64`), `slopcc-ubsan-test` with and without
+`-O1` (4,103 checks, 702 traps each), `slopcc-libc` (1,585 commands, 1,092 files
+replayed, the same as 14k: 14l adds no component) PASS. Not run: `make check`, `make
+run-tests`, any QEMU boot, `repro-check`, `slopcc-libc-repro`, the full `analyze`. CI ran
+`ad2dd0b1` and stopped at `slopas-diff` before the slopcc targets; it has not run the
+merged head.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
@@ -4644,9 +4654,12 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 ## Known issues
 
-- **slopcc 14l not run on CI yet:** `make check` now builds two stage-2 compilers, runs
+- **slopcc 14l's targets not run on CI yet:** on `ad2dd0b1` both check jobs stopped at
+  `slopas-diff` (D-145 A and B), before the slopcc targets; the owners' decisions came in
+  with the merge of 14k at `195c207e`. `make check` now builds two stage-2 compilers, runs
   eleven slopcc suites again with `-O1`, a 10,000-program fuzz and 236 counted runs under
-  `qemu-x86_64`; its time on CI is not known, and `qemu-user` is new in CI's package list.
+  `qemu-x86_64`; its time on CI is not known, `qemu-user` is new in CI's package list, and
+  the exact counts depend on its version (the gain check enforces the thresholds).
 
 - **The slopcc-built debug libc-test is slower (14i, D-145 O2):** under `qemu-x86_64`
   one run took 71.9 s before 14f's review round and 33.2 s after it (GCC `-O0` 14.4 s,

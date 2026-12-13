@@ -3736,7 +3736,7 @@ slopcc-libc`:
    | Form | Arguments |
    |---|---|
    | `mkdir -p DIR...` | directories below `build/slop/` |
-   | `slopcc -S [UBSAN_FLAGS] OPTION... -o FILE.s SOURCE.c` | `OPTION` is `-IDIR`, `-DNAME[=VALUE]` or `-UNAME`, and since 14l `-O0` or `-O1` (D-151 choice 10: the stage-2 build and `SLOPB_OPT=-O1`; any other `-O` option fails the check, case `opt-other`); `SOURCE` one of the build's sources; since 14k the two words `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`, both, in that order, directly after `-S`, for the UBSan builds (D-150 choice 12) |
+   | `slopcc -S [UBSAN_FLAGS] OPTION... -o FILE.s SOURCE.c` | `OPTION` is `-IDIR`, `-DNAME[=VALUE]` or `-UNAME`; `SOURCE` one of the build's sources; since 14k the two words `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`, both, in that order, directly after `-S`, for the UBSan builds (D-150 choice 12); since 14l one `-O0` or `-O1` directly after `-S` and those two words, `slopcc -S [UBSAN_FLAGS] [-O0\|-O1] OPTION...` (D-151 choice 10: the stage-2 build and `SLOPB_OPT=-O1`; another level, a second `-O`, an `-O` elsewhere and an `-O` in the `-E -P` form fail the check) |
    | `slopcc -E -P OPTION... -o FILE.s SOURCE.S` | the same for a `.S` file |
    | `slopas -o FILE.o FILE.s` | the `.s` written by an earlier `slopcc` command |
    | `sloparc rcs FILE.a FILE.o...` | objects written by earlier `slopas` commands |
@@ -5063,10 +5063,18 @@ to 14k.
 
 ### Not done in 14l
 
-- The owners' answers to D-151's choices, and to where the dev container definition
-  lives (choice 14): only CI installs `qemu-user`.
-- CI has not run the branch: `make check` with the new targets (the `-O1` suites, the
-  10,000-program fuzz, the two stage-2 builds and the gain) has not run on x86-64
-  hardware, and its time there is not known.
-- The slopcc build stays unoptimised by default; the components' suites at `-O1`
-  (`SLOPB_OPT=-O1`) are run by hand only (D-151 choice 11).
+- The owners' answers to D-151's 23 numbered choices, among them where the dev
+  container definition lives (choice 14: only CI installs `qemu-user`) and the
+  instruction selector's share of the gain, which is not measured (choice 15).
+- Optimisation is off by default (choice 1): every build, suite and golden file stays
+  `-O0`, and the slopcc build is optimised only with `SLOPB_OPT=-O1`, which is not in
+  `make check`; the components' suites at `-O1` are run by hand only (choice 11).
+- The exact instruction counts are QEMU 11.1.4's; CI installs a rolling `qemu-user`,
+  and `slopcc-opt-gain` checks the thresholds only (choice 22).
+- CI: on `ad2dd0b1` both check jobs stopped at `slopas-diff` (D-145's questions A and B,
+  before the slopcc targets). The owners decided both, and the merge of 14k at
+  `195c207e` brings the decisions in, so `make check` can now reach 14l's targets
+  (`slopcc-opt-test`, the 10,000-program fuzz, the `-O1` suites, the two stage-2 builds
+  and the gain), which have not run on CI yet; their time there is not known.
+- Liveness has no time bound (choice 20): a function with deep loop nesting and many
+  live variables can still take long at `-O1`.
