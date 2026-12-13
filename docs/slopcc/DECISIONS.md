@@ -1844,6 +1844,69 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       with or without the checks; GCC warns (`-Woverflow`) and stores a saturated
       value. No trap is possible either way. Alternatives: (a) as now; (b) accept it
       and store what GCC stores (an undefined conversion folded to a value).
+
+  Choices 12 to 19 (added 2026-12-13 with the UBSan builds of the slopcc build, after
+  14j was merged; README §16 "The UBSan builds and suites of the slopcc build"):
+
+  12. **The `slopcc -S` form of 14i's driver takes `UBSAN_FLAGS`, and only there.**
+      `scripts/slopcc-build.py` accepts the two words
+      `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`, both, in that
+      order, directly after `-S`, and no other `-f` word; it counts those commands as
+      `slopcc -S UBSAN_FLAGS`. The words are fixed in the driver: a change of the
+      Makefile's `UBSAN_FLAGS` makes the slopcc build fail until the driver follows.
+      `slopcc-build-check-test` has one passing and eleven failing cases for it.
+      Alternatives: (a) as now; (b) the two words anywhere among the options; (c) any
+      sanitizer options slopcc accepts; (d) a second driver run for the UBSan builds
+      with a form of its own.
+  13. **`.S` files are preprocessed without the sanitizer options.** The GCC build
+      passes `UBSAN_FLAGS` when it assembles sloplibc's `.S` files for the UBSan
+      library, where they change nothing; the slopcc build's `-E -P` form takes no
+      sanitizer option, so the UBSan `start.o` and the other `.S` members are
+      preprocessed as the plain ones are. Alternatives: (a) as now; (b) the two words
+      on the `-E -P` form too (a second widening that changes no output).
+  14. **What is not built.** The UBSan builds and fuzzers of the toolchain
+      (`slopcc-ubsan`, `slopas-ubsan`, `slopld-ubsan`, `sloparc-ubsan`, the slopcc,
+      slopas and slopld fuzzers): 14j builds none of the toolchain. The Rust programs
+      linked with the UBSan libraries (`sloptls-test-ubsan`, `sloptls-trace-ubsan`,
+      `spam-https-test-ubsan`): rustc, not slopcc, compiles them. `malloc-test-ubsan`
+      and `malloc-test-ubsan-debug`: `malloc-test.sh` checks its four builds and the
+      Rust program as one, the plain builds are in neither 14i nor 14j, and running the
+      UBSan pair alone needs a larger change of that suite. So `ubsan-trap` on the
+      slopcc build checks the 20 C UBSan programs it has. Alternatives: (a) as now;
+      (b) also the malloc-test pair, with a builds variable in `malloc-test.sh`;
+      (c) also the toolchain.
+  15. **`slopnet-parser-test` and `resolv-test` become UBSan programs in the slopcc
+      build, as in the GCC build.** D-147 choice 3 built them from plain objects until
+      14k; now they are compiled with `UBSAN_FLAGS` and linked with
+      `libsloplibc-ubsan.a`, as the GCC build does, so 14j's suites that run them run
+      what the GCC targets run, and the comparison compares their programs too (its
+      `UBSAN_ONLY` exception is gone). This changes a choice of 14j's that awaits the
+      owners. Alternatives: (a) as now; (b) keep 14j's plain builds and add UBSan builds
+      under other names; (c) keep 14j's plain builds only.
+  16. **The UBSan suites follow 14j's arrangement.** One `*-ubsan-slopcc` target per
+      suite, run in `build/slop-run/` and told the slopcc build's programs through the
+      suites' existing variables (one added: `MALLOC_DEBUG_BUILDS` in
+      `malloc-debug-test.sh`, default `plain ubsan`); `make
+      slopcc-components-ubsan-test` runs them and is not part of `make check` (about
+      19 minutes in the dev container; D-147 choice 1, which is with the owners);
+      `make check` keeps building, verifying and comparing everything (`slopcc-libc`,
+      `slopcc-libc-compare`). Alternatives: as D-147 choice 1.
+  17. **The UBSan QEMU suites keep the GCC UBSan suites' deadlines** (libc-test
+      `TIMEOUT`, slopinit 120 s, login 660 s, stage 6 270 s; D-147 choice 5's rule) and
+      boot images made by the GCC build's image scripts from `build/slop-bin-ubsan/`,
+      the slopcc build's counterpart of `build/bin-ubsan/` (outside `build/slop/`,
+      which `verify` checks); they are the last four suites of `make run-tests`.
+      Alternatives: (a) as now; (b) longer deadlines.
+  18. **The comparison accepts GCC's `-O2` effects in the UBSan objects by name, as
+      in the plain objects.** 14j's lists (D-147 choice 8) are extended with each entry
+      under its `ubsan/` path, except three effects GCC's UBSan objects do not show
+      (the array `four_p` folded in `fe25519.o` and `standard_fd_guard` in both builds of
+      `passwd.c`); an unused entry still fails. Alternatives: (a) as now; (b) separate,
+      written-out lists for the UBSan objects; (c) compare only the plain objects.
+  19. **`slopcc-libc-repro` covers the UBSan files**: the UBSan `start.o`, the three
+      UBSan archives, the UBSan programs (at least 54 programs in all) and the four
+      UBSan images of two clean builds. Alternatives: (a) as now; (b) the plain files
+      only.
 - **Open question for the owners (14k's acceptance row and `return`):** the row asks
   for a case program for "return from a value-returning function without a value"
   that traps with the instrumentation. C17 6.9.1p12 makes reaching the `}` of a
@@ -1874,8 +1937,12 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
 - **Consequences:** every real source compiles with the checks (321 runs) and the
   instrumented assembly is larger than the plain one by the figures of README §16
   "Real sources and size"; libc-test's UBSan build compiled by slopcc behaves
-  like GCC's. Building the project's UBSan suites with slopcc needs slopcc to build the
-  components first (14i, 14j): that part of 14k's acceptance test is open.
+  like GCC's. Since choices 12 to 19 the slopcc build also makes the UBSan builds of
+  sloplibc and every C component; on 2026-12-13 their host suites gave the GCC
+  build's results except slopsh's three small-stack tests and slopcrypto's branch
+  audit, which fail exactly as on 14j's plain slopcc build, and no check trapped where
+  GCC's did not. So that part of 14k's acceptance test is not met; libc-test's UBSan
+  modes natively and the four UBSan QEMU suites have results only CI can give.
 
 ## D-147 — Every other C component and the C test programs built by slopcc's tools (Stage 8 #14j)
 
@@ -1909,6 +1976,18 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      of them in `make check`; (c) a fast subset in `make check` (slopbox, slopinit,
      logfwd, slopnet, the parser and resolver tests, slopgfx: about 30 s together) and
      the rest separately; (d) a CI job of its own running `slopcc-components-test`.
+     *14k's numbers (2026-12-13, the same dev container, recorded by 14k's agent; not
+     a decision):* the UBSan host suites on the slopcc build, `make
+     slopcc-components-ubsan-test`, take about 1,151 s (19 minutes; the GCC build's
+     same suites about 192 s), most of it `passwd-test` (534 s), libc-test's two UBSan
+     modes under `qemu-x86_64` (185 s), `slopuser-auth-test` (148 s),
+     `slopcrypto-test` (100 s) and `slopuser-test` (85 s); with 14j's suites both
+     targets together take about 35 minutes. What `make check` gains with 14k: the
+     slopcc build grows from 849 to 1,585 recorded commands and took 172 s in all
+     (driver, replay and audits), `slopcc-libc-compare` 57 s with the GCC side up to
+     date; `make run-tests` gains four boots with the GCC UBSan suites' deadlines
+     (D-146 choices 16, 17). CI runs natively on x86-64, where these times will be
+     shorter; none was measured there.
   2. **The suites are reused as they are.** Four needed the smallest parametrising
      change, each an environment variable whose default is the old behaviour:
      `SLOPSH_SPAM` (`tests/slopsh/test_slopsh.py`: the real `spam` for one completion
