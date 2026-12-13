@@ -57,6 +57,9 @@ CASES = [
     ("linked", None, "gnu-pulls-m1", ["linked archive members differ",
                                       "global symbols differ"]),
     ("no-gcc-archive", None, "no-gcc-archive", ["no GCC-built archive"]),
+    ("bss", "MUT_BSS", None, ["initial contents of named objects differ"]),
+    ("initialised", "MUT_INIT", None, ["initial contents of named objects differ"]),
+    ("global-bss", "MUT_GBSS", None, ["defined symbols differ"]),
 ]
 
 
