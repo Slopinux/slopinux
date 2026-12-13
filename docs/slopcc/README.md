@@ -5077,10 +5077,16 @@ to 14k.
   `make check`; the components' suites at `-O1` are run by hand only (choice 11).
 - The exact instruction counts are QEMU 11.1.4's; CI installs a rolling `qemu-user`,
   and `slopcc-opt-gain` checks the thresholds only (choice 22).
-- CI: on `ad2dd0b1` both check jobs stopped at `slopas-diff` (D-145's questions A and B,
-  before the slopcc targets). The owners decided both, and the merge of 14k at
-  `195c207e` brings the decisions in, so `make check` can now reach 14l's targets
-  (`slopcc-opt-test`, the 10,000-program fuzz, the `-O1` suites, the two stage-2 builds
-  and the gain), which have not run on CI yet; their time there is not known.
+- CI passed on `6857a2b1` (2026-12-13, all three jobs, the first full run for 14l):
+  `slopcc-opt-test` PASS (1,151 checks, 26 case programs each built six ways),
+  `slopcc-codegen-fuzz` with `FUZZ_OPT_DIFF` PASS (10,000 programs), `slopcc-opt-suites`
+  PASS (11 suites with `-O1`), `qemu-insn-count-test` PASS (17 checks; `slopcc -S -O1
+  slopcc/ofold.c` 34,326,254 instructions on each of 3 runs; the jump chain 201,469,715 at
+  `-O0`, 494,175,100 at `-O1`), `slopcc-stage2-O0` and `-O1` PASS (390 recorded commands,
+  261 files replayed each), `slopcc-opt-gain` PASS (both thresholds met with CI's
+  `qemu-user`; its exact counts there are in a report inside the CI job, not quoted here).
+  The `make check` job took 83 minutes (11:28:18 to 12:51:49 UTC; the root job 62),
+  against 43 on 14i and 14j and 62 on 14k: which of 14l's targets belong in `make check`
+  is for the owners (D-151 choice 13).
 - Liveness has no time bound (choice 20): a function with deep loop nesting and many
   live variables can still take long at `-O1`.

@@ -2376,7 +2376,10 @@ D-149 14j's).*
       programs), `slopcc-opt-suites` (eleven slopcc suites again with `SLOPCC_OPT=-O1`),
       `qemu-insn-count-test` and `slopcc-opt-gain`, which fails below either threshold.
       Golden files stay `-O0`. Alternatives: (a) as now; (b) the `-O1` suites and the
-      gain in a CI job of their own.
+      gain in a CI job of their own. Measured cost: on CI (`6857a2b1`, 2026-12-13) the
+      `make check` job took 83 minutes (11:28:18 to 12:51:49 UTC; the root job 62),
+      against 43 minutes on 14i and 14j and 62 on 14k. Which of 14l's targets belong in
+      `make check` is a point for the owners; none was moved.
   14. **The dev container definition** is not in this branch (only
       `experiments/rust-rewrite` has one), so `qemu-user` went into CI's package list
       only; where the definition should live is the owners' question.
