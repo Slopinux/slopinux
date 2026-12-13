@@ -6175,8 +6175,10 @@ raised, its exit status and its class are unchanged. Host case
 ## D-146 — `spam build` and `spam package` accept the `spam key generate` key file
 
 - **Date:** 2026-12-13 · **Status:** implemented on `spam-package-keyfile`, stacked
-  on the live-repository documentation PR #213. The owner did not answer this
-  question yet; the choice below is the agent's, awaiting the owners.
+  on the live-repository documentation PR #213, at the owner's instruction of
+  2026-12-13 to fix the problems found while publishing. The exact compatibility
+  rule is the agent's choice, awaiting confirmation; the owner's question is at the
+  end of this entry.
 - **Problem:** D-116's `spam key generate FILE` writes one private key format: the
   32-byte header `slopinux-ed25519-private-key-v1\n`, 64 lowercase hex digits and
   LF (97 bytes). D-133's `--sign-key` read a different set: 32 raw bytes or 64
