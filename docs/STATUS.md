@@ -1242,10 +1242,13 @@ environment check the wrapper disturbs), except that the all-slopcc debug-alloca
 build exceeds `libc-test.sh`'s 60 s per run under the emulator (133 s against GCC's
 32 s; run directly its output is GCC's byte for byte), and in one of three such runs it
 also failed "getcwd with a short buffer sets ERANGE", not reproduced in three later runs
-(see Known issues); `slopcc-test` 340, `slopcc-parse-test` 400, `slopcc-sema-test` 684,
-`slopcc-codegen-test` 243, `slopcc-run-test` 25 programs (392 checks),
+(see Known issues). After merging the 14f branch at `032f1840` (its review round):
+`slopcc-ubsan-test`, `slopcc-ubsan-sources` and `slopcc-ubsan-fuzz` (seed 1) PASS again
+with the same counts, the plain output again byte for byte the 14f compiler's on all 321
+runs, `slopcc-test` 340, `slopcc-parse-test` 400, `slopcc-sema-test` 688,
+`slopcc-codegen-test` 261, `slopcc-run-test` 25 programs (392 checks),
 `slopcc-codegen-sources` 321 runs, `slopcc-codegen-fuzz` 10,000 programs (seed 14, the 2
-listed GCC `-O2` disagreements), `slopcc-abi-matrix` 763 signatures, all PASS;
+listed GCC `-O2` disagreements), `slopcc-abi-matrix` 795 signatures, all PASS;
 `analyze.sh` on every changed C file PASS; `decisions-check` PASS. Not run: `make check`,
 `make run-tests`, the full `analyze`; CI runs them.
 

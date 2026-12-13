@@ -2751,14 +2751,14 @@ instrumented assembly. The instrumented output is larger by:
 
 | Measure | Plain | Instrumented | Cost |
 |---|---|---|---|
-| lines of assembly | 2,052,070 | 2,585,454 | +26.0% |
-| bytes of `.text` (GNU `as`) | 4,669,885 | 7,690,996 | +64.7% |
+| lines of assembly | 2,054,157 | 2,588,830 | +26.0% |
+| bytes of `.text` (GNU `as`) | 4,677,626 | 7,706,335 | +64.7% |
 
 The bytes grow faster than the lines because most checks jump to the trap block at the
 end of the function, too far for `jcc rel8` in large functions, and a 64-bit limit
 needs a `movabsq`. The largest growth is in `sloplibc/src/lines.c` (+222.9%),
 `slopcc/sstmt.c` (+221.0%), `slopcc/cgen.c` (+205.3%), `slopcc/type.c` (+189.8%) and
-`slopcc/irdump.c` (+188.2%): code made of small accesses through pointers.
+`slopcc/irdump.c` (+188.1%): code made of small accesses through pointers.
 
 ### libc-test's UBSan build
 
@@ -2781,7 +2781,9 @@ and with both allocators. One result does not compare under the emulator: the se
 pair's debug-allocator build (all of sloplibc compiled by slopcc, unoptimised, with
 every check) runs 133 s under `qemu-x86_64` against 32 s for GCC's, beyond
 `libc-test.sh`'s 60-second limit per run; run directly, its standard output and error
-are byte for byte GCC's. On x86-64 (CI) no emulator is
+are byte for byte GCC's. In one of those timed-out runs that build also failed
+"getcwd with a short buffer sets ERANGE"; three later runs (one direct, two through
+the wrapper) did not show it, and its cause is unknown. On x86-64 (CI) no emulator is
 involved and the script must pass outright. How a trap shows: SIGILL is status 132 (signal 4) under both Rosetta and
 qemu-user; a SIGSEGV makes `qemu-x86_64` hang under Rosetta, so the case programs and
 the fuzzer run directly under Rosetta, where SIGSEGV is status 139.
