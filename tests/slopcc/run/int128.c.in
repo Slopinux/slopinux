@@ -410,6 +410,16 @@ static void objects(void)
     un.w = MK(0x4000000000000000ull, 0x3ff0000000000000ull);
     p_x("un low as double bits", un.w == MK(0x4000000000000000ull, 0x3ff0000000000000ull));
     p_i("un.d==1", un.d == 1.0);
+    {
+        /* an __int128 index and pointer offset (were an internal error before 14k) */
+        volatile i128 vix = 2;
+        volatile u128 vux = 3;
+
+        p128("arr[i128]", arr[vix]);
+        p128("ptr+u128", *((u128 *)arr + vux));
+        p128("ptr[i128]", ((u128 *)arr)[vix]);
+        p128("ptr-i128", *(&arr[3] - vix));
+    }
     a++;
     p128("a++", (u128)a);
     --a;

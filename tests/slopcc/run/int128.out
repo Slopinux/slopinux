@@ -2716,6 +2716,10 @@ s.x=1
 s.y=2
 un low as double bits=0x1
 un.d==1=1
+arr[i128]=0x0:0x2000000000000000
+ptr+u128=0xc000000:0x0
+ptr[i128]=0x0:0x2000000000000000
+ptr-i128=0x0:0x40000000
 a++=0xffffffffffffffff:0xfffffffffffffffc
 --a=0xffffffffffffffff:0xfffffffffffffffb
 a*=3=0xffffffffffffffff:0xfffffffffffffff1

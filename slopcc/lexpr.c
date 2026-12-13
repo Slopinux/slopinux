@@ -273,14 +273,19 @@ static uint64_t elem_size(const struct type *p)
     return cg_size(p->base);
 }
 
-/* An integer index of type t scaled to a byte offset for pointer arithmetic (I64). */
+/* An integer index of type t scaled to a byte offset for pointer arithmetic (I64). An
+ * __int128 index is reduced to its low half: an offset beyond 64 bits leaves every
+ * object anyway (C17 6.5.6p8). */
 static unsigned scaled_index(struct cg *g, unsigned i, const struct type *t, uint64_t size)
 {
     unsigned v;
 
     if (i == 0)
         return 0;
-    v = ir_type_of(g, i) == IT_I64 ? i : ir_ext(g, IT_I64, i, 4, signed_type(t));
+    if (ir_type_of(g, i) == IT_I128)
+        v = l128_lo(g, i);
+    else
+        v = ir_type_of(g, i) == IT_I64 ? i : ir_ext(g, IT_I64, i, 4, signed_type(t));
     if (size == 1)
         return v;
     return ir_binop(g, IR_MUL, IT_I64, v, ir_const(g, IT_I64, (int64_t)size));

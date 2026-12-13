@@ -269,7 +269,9 @@ int lower_lvalue(struct cg *g, struct node *e, struct lval *lv)
         i = lower_rvalue(g, idx);
         if (i == 0)
             return -1;
-        if (ir_type_of(g, i) != IT_I64)
+        if (ir_type_of(g, i) == IT_I128)
+            i = l128_lo(g, i);
+        else if (ir_type_of(g, i) != IT_I64)
             i = ir_ext(g, IT_I64, i, 4, is_signed_kind(int_kind(idx->ety)));
         if (size != 1)
             i = ir_binop(g, IR_MUL, IT_I64, i, ir_const(g, IT_I64, (int64_t)size));
