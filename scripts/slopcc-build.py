@@ -25,8 +25,9 @@ build, in this order; any failure fails the build and nothing is written to DIR/
      this host's PATH with such a name, while it does find slopcc.
   6. Every recorded command is one of the fixed FORMS, read as shell words (the -S
      form with or without UBSAN, the two words of the project's UBSAN_FLAGS, directly
-     after -S, for the instrumented builds of 14k): only the characters of SAFE, so no quoting, expansion, glob, redirection, pipe or second
-     command; a program by its bare name; paths below DIR, or relative paths into the
+     after -S, for the instrumented builds of 14k; the form with them writes below
+     DIR/obj/ubsan/ and only there, the form without never there): only the characters
+     of SAFE, so no quoting, expansion, glob, redirection, pipe or second command; a program by its bare name; paths below DIR, or relative paths into the
      source tree. Each output is written by one command, and every input below DIR is
      the output of an earlier command (slopas reads slopcc's assembly, sloparc
      slopas's objects, slopld those objects and sloparc's archives). Every source of
@@ -231,6 +232,17 @@ class Build:
                     return None
                 if not (in_dir(out, d) and out.endswith(".s")):
                     fail("slopcc writes %s, not a .s file below %s: %s" % (out, d, cmd[:300]))
+                    return None
+                # The UBSan objects are those below obj/ubsan/ (D-146 choice 12): the
+                # form with UBSAN_FLAGS writes only there, the form without never does.
+                below_ubsan = out.startswith(d + "/obj/ubsan/")
+                if mode == "slopcc -S UBSAN_FLAGS" and not below_ubsan:
+                    fail("slopcc -S with UBSAN_FLAGS writes %s, which is not below "
+                         "%s/obj/ubsan/: %s" % (out, d, cmd[:300]))
+                    return None
+                if mode == "slopcc -S" and below_ubsan:
+                    fail("slopcc -S without UBSAN_FLAGS writes %s below %s/obj/ubsan/, "
+                         "where only the UBSan form writes: %s" % (out, d, cmd[:300]))
                     return None
                 if not (src.endswith(ext) and src in self.sources and in_tree(src, False)):
                     fail("slopcc compiles %s, which is not a %s source of the build: %s" %
