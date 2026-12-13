@@ -1590,11 +1590,7 @@ line 478; a defect of `main`, left to the owners). Times in README §17. CI run
 first run of the five slopcc QEMU suites, all passing; `make check (root)` failed only
 on `slopas-diff` (D-145 A and B), after `run-test-images-test` passed. Not run locally:
 `make check`, `make run-tests`, any QEMU boot, `repro-check`, `slopcc-libc-repro`, the
-full `analyze`. No C file of a component changed; no bug of 14d-14h found. Leftovers of
-the merge with 14i at `0f36abe8`: `scripts/slopcc-build.sh` and
-`tests/slopcc/slopcc_build_check.py`, which 14i deleted, are still in this branch,
-unused and referenced by nothing; their removal waits for the project member (known
-issues).
+full `analyze`. No C file of a component changed; no bug of 14d-14h found.
 
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
@@ -4452,12 +4448,6 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   branch on the secret). `journal-fuzz-slopcc`, which failed on time in the first
   version, passes since D-144 choice 15 (`journal-fuzz-debug` 38 s of its 90 s). Not
   part of `make check`; awaiting the owners.
-- **Two leftover files on the 14j branch (2026-12-13):** `scripts/slopcc-build.sh` and
-  `tests/slopcc/slopcc_build_check.py`, 14i's first build script and check, were
-  deleted on 14i but kept by the merge into `stage8-14j-slopcc-components` (the agent's
-  removal was stopped by a permission check). Unused: the Makefile and every script
-  reach 14i's `scripts/slopcc-build.py` instead. Their removal waits for the project
-  member; they must not reach `main`.
 
 - **PID 1 allocates (D-121, owner rule of 2026-12-07):** code running as PID 1 must not
   allocate, because the allocator ends the process on detected heap corruption, but
