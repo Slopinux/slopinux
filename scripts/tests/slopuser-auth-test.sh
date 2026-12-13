@@ -128,6 +128,80 @@ for name in slopuser-test passwd-test slopuser-test-ubsan passwd-test-ubsan; do
     fi
 done
 
+# The check itself fails closed: a search tool that is missing or fails must not
+# pass as "no test-only hooks". Small crafted files stand in for the binaries.
+hooks=$BUILD/test/slopuser-auth/hooks
+rm -rf "$hooks"
+mkdir -p "$hooks/bin" || exit 1
+printf 'plain\000binary\n' >"$hooks/clean"
+printf 'x\000SLOPUSER_TEST_KILL_AT\000--fail-drop\000' >"$hooks/hooked"
+cp "$hooks/clean" "$hooks/-clean name" && cp "$hooks/hooked" "$hooks/-hooked name" || exit 1
+
+# expect_hooks STATUS LABEL FILE...: run the check in $hooks, so that a relative name
+# can start with "-"; STATUS is its expected exit status. Only a status of 0 may print
+# "no test-only hooks".
+expect_hooks() {
+    want=$1
+    label=$2
+    shift 2
+    out=$(cd "$hooks" && "$root/scripts/check-no-test-hooks.sh" "$@" </dev/null 2>&1)
+    got=$?
+    printf '%s (status %s):\n%s\n' "$label" "$got" "$out" >>"$log"
+    if [ "$got" -ne "$want" ]; then
+        fail "test-hook check, $label: status $got, expected $want"
+    elif [ "$want" -ne 0 ] && printf '%s\n' "$out" | grep -q 'no test-only hooks'; then
+        fail "test-hook check, $label: reported no test-only hooks"
+    fi
+}
+
+expect_hooks 0 "a clean file" "$hooks/clean"
+expect_hooks 1 "a file with hooks" "$hooks/hooked"
+expect_hooks 0 "a clean file named with a leading dash and a space" "-clean name"
+expect_hooks 1 "a file with hooks named with a leading dash and a space" "-hooked name"
+expect_hooks 2 "a missing file" "$hooks/missing"
+if [ "$(id -u)" -ne 0 ]; then
+    cp "$hooks/clean" "$hooks/unreadable" && chmod 000 "$hooks/unreadable" || exit 1
+    expect_hooks 2 "an unreadable file" "$hooks/unreadable"
+fi
+
+# Each case gets a PATH with only the search tools it names, as links to the real ones
+# or as a stand-in that fails with status 2.
+real_grep=$(command -v grep) && real_sort=$(command -v sort) && real_tr=$(command -v tr) || {
+    fail "test-hook check: grep, sort or tr is not on PATH"
+    real_grep=
+}
+if [ -n "$real_grep" ]; then
+    for case in no-grep failing-grep no-sort failing-sort no-tr failing-tr; do
+        dir=$hooks/bin/$case
+        mkdir -p "$dir" || exit 1
+        for tool in grep sort tr; do
+            case "$case" in
+                no-$tool) ;;
+                failing-$tool) printf '#!/bin/sh\nexit 2\n' >"$dir/$tool" && chmod 755 "$dir/$tool" || exit 1 ;;
+                *)
+                    case "$tool" in
+                        grep) real=$real_grep ;;
+                        sort) real=$real_sort ;;
+                        *) real=$real_tr ;;
+                    esac
+                    ln -s "$real" "$dir/$tool" || exit 1
+                    ;;
+            esac
+        done
+        for file in clean hooked; do
+            out=$(PATH=$dir scripts/check-no-test-hooks.sh "$hooks/$file" </dev/null 2>&1)
+            got=$?
+            printf '%s, %s file (status %s):\n%s\n' "$case" "$file" "$got" "$out" >>"$log"
+            if [ "$got" -ne 2 ]; then
+                fail "test-hook check with $case, $file file: status $got, expected 2"
+            fi
+            case "$out" in
+                *"no test-only hooks"*) fail "test-hook check with $case, $file file: reported no test-only hooks" ;;
+            esac
+        done
+    done
+fi
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -138,7 +212,7 @@ fi
     echo "test: password hash and lock convention (Stage 6 #5b)"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, slop_wipe calls in login/passwd/slopuser (regular and UBSan), no test-only hooks in them and the hooks found in the test builds"
+    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, slop_wipe calls in login/passwd/slopuser (regular and UBSan), no test-only hooks in them and the hooks found in the test builds, the test-hook check failing closed when grep, sort or tr is missing or fails"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
