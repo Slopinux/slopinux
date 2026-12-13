@@ -584,7 +584,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   emits for every C source of every audited binary with the build's real options (511
   `gcc -S` runs, 2026-12-12: 475,640 instructions, 242 mnemonic spellings, 22
   directives) and (3) the 14d code generator emits (its contract "What slopcc emits"
-  and its run-test programs). The instruction table (`slopcc/astab.c`, 421 rows) was
+  and its run-test programs). The instruction table (`slopcc/astab.c`, 423 rows) was
   written from the Intel SDM Vol. 2 and the AMD APM Vol. 3 for exactly the mnemonics of
   that survey, plus the forms of the same instructions with other operand sizes and
   addressing; no table or code of another assembler was copied. Anything else is
@@ -752,6 +752,10 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       expressions (GNU warns), juxtaposed strings in `.ascii`, label differences across
       sections (`.quad g - .`, GNU writes `R_X86_64_PC64`). Alternative for each: GNU's
       behaviour.
+  24. (new, 2026-12-13) `fnstsw` is accepted only with a memory operand or `%ax` (what the
+      compiler's `__asm__` uses); refused where GNU `as` accepts: `fnstsw` without an
+      operand (GNU assumes `%ax`), the `w` suffix (`fnstsww`, as `fnstcww` already was)
+      and the waiting forms `fstsw`/`fstcw`. Alternative: GNU's behaviour.
   22. (new) The limit values of README §11 "Limits" (64 MiB input, 65,536-byte lines,
       4,000 sections, 256 MiB of section bytes, 2,000,000 symbols, nesting 64, `.set`
       chains 64, alignment 2^28, 400,000,000 relaxation evaluations, 1 GiB of memory, 20

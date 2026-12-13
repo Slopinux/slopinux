@@ -1003,8 +1003,8 @@ build). Nothing of 14d exists yet: no IR, no code generator, no `tests/slopcc/ru
 **Choices awaiting the owners (review rounds of 2026-12-12).** Each is implemented in its
 most conservative reading and recorded with its alternatives; none blocks 14d:
 
-- 14g (D-142, 23 numbered choices with alternatives; 12-23 added by the review round
-  of 2026-12-12): `.cfi_*` and debug directives and sections refused (no `.eh_frame`,
+- 14g (D-142, 24 numbered choices with alternatives; 12-23 added by the review round
+  of 2026-12-12, 24 on 2026-12-13): `.cfi_*` and debug directives and sections refused (no `.eh_frame`,
   no DWARF); `-o` required, one input file, standard input not read; values that do
   not fit their field are errors, `.fill` values included (GNU `as` warns and
   truncates); a symbol defined twice and an undefined `.L` symbol are errors; numeric
@@ -1017,7 +1017,10 @@ most conservative reading and recorded with its alternatives; none blocks 14d:
   cut at 1,024 bytes as slopld's; section names GNU treats specially accepted only with
   the attributes GNU keeps; unsigned shift counts; octal escapes with 8 or 9 refused;
   fifteen more refusals where GNU accepts; the limit values; which line an error
-  after the last line names.
+  after the last line names; (new) `fnstsw` only with a memory operand or `%ax`.
+  With the owners as well (raised by the managing agent, 2026-12-13): the 65,536-byte
+  line limit against slopcc's long symbol names (A) and 32-bit address registers in
+  `__asm__` templates (B).
 
 - 14a (D-095): the `-E` spelling `\?` of a `?` that a line splice leaves before a
   trigraph character in a literal (GCC writes it unchanged); a `##` result spelling
@@ -1428,10 +1431,14 @@ GCC's code for `__builtin_ctz`), now accepted with GNU's bytes (`encode.txt`). T
 inputs then held 244 mnemonic spellings (`rep` forms counted with their instruction)
 and the same 22 directives.
 
-The instruction table (`slopcc/astab.c`, 421 rows: mnemonic, sizes, operand classes,
+The instruction table (`slopcc/astab.c`, 423 rows: mnemonic, sizes, operand classes,
 encoding) was written from the Intel SDM Vol. 2 and the AMD APM Vol. 3 for exactly the
 mnemonics of the survey, with every operand size and addressing form those
-instructions have; it was not taken from any other assembler.
+instructions have; it was not taken from any other assembler. Two rows came later from
+the compiler's own output (2026-12-13): `fnstsw` with a 16-bit memory operand (`dd /7`)
+and with `%ax` (`df e0`, the operand class `ax`), which the `__asm__` statements of the
+run-test program `asm.c.in` on the 14i branch use. `fnstsw` without an operand, with a
+`w` suffix and the waiting form `fstsw` are refused, as for `fnstcw` (D-142 choice 24).
 
 ### Syntax
 
@@ -1641,7 +1648,7 @@ the memory limit; that error names no line (D-142 choice 22).
 
 | Target | What |
 |---|---|
-| `slopas-test` | `tests/slopcc/test_slopas.py`, on `slopas` and `slopas-ubsan`: `tests/slopcc/as/encode.txt` (instructions with their exact bytes, written by hand from the manuals: every instruction class, operand size, register class including REX-only and high-byte registers, every addressing form and ModRM/SIB special case, immediate selection, x87, SSE); `as/rows.txt` (2,443 instances of all 421 table rows, in table order, with the bytes and `.note.gnu.property` bits GNU `as` 2.47 gave once: written by `tests/slopcc/slopas_rows_gen.py`, which builds a copy of slopas that reports the row it used, tries operand forms for every row, size and condition spelling and keeps those on which slopas and GNU agree; rerun it after a table change); `as/obj/*.s` (whole objects against dumps checked by hand or written once from GNU `as`: sections and flags, special section names, data and strings, alignment and NOP fill including long padding, symbols, `.set` aliases and visibility, every relocation kind, relaxation, its order and the jump range edges, numeric labels, operators at 64-bit edges, the property note, every instruction form of slopcc's floating-point code); `as/err/*.s` (every diagnostic with its exact text and line); generated limit cases; bounds (time ratios: a 100,000-jump chain against a 21,000-jump one; 20,000 jumps each spanning the next two; 200,000 section switches among 3,990 sections against one); inputs inside the limits that must not reach the memory limit (20,000 strings, 20,000 `.section` lines with flags, 3,990 sections, a 256 MiB section); operands with a 60,000-byte symbol name; the option parser; the output rules (`-o` naming the input by name, hard and symbolic link; a stale object kept; a FIFO and a directory refused; modes under umask 022, 000 and 077; a write failure through `RLIMIT_FSIZE` with a new and an existing file). With `SLOPAS_TEST_GAS=1` the encodings and objects are also checked against GNU `as` |
+| `slopas-test` | `tests/slopcc/test_slopas.py`, on `slopas` and `slopas-ubsan`: `tests/slopcc/as/encode.txt` (instructions with their exact bytes, written by hand from the manuals: every instruction class, operand size, register class including REX-only and high-byte registers, every addressing form and ModRM/SIB special case, immediate selection, x87, SSE); `as/rows.txt` (2,446 instances of all 423 table rows, in table order, with the bytes and `.note.gnu.property` bits GNU `as` 2.47 gave once: written by `tests/slopcc/slopas_rows_gen.py`, which builds a copy of slopas that reports the row it used, tries operand forms for every row, size and condition spelling and keeps those on which slopas and GNU agree; rerun it after a table change); `as/obj/*.s` (whole objects against dumps checked by hand or written once from GNU `as`: sections and flags, special section names, data and strings, alignment and NOP fill including long padding, symbols, `.set` aliases and visibility, every relocation kind, relaxation, its order and the jump range edges, numeric labels, operators at 64-bit edges, the property note, every instruction form of slopcc's floating-point code); `as/err/*.s` (every diagnostic with its exact text and line); generated limit cases; bounds (time ratios: a 100,000-jump chain against a 21,000-jump one; 20,000 jumps each spanning the next two; 200,000 section switches among 3,990 sections against one); inputs inside the limits that must not reach the memory limit (20,000 strings, 20,000 `.section` lines with flags, 3,990 sections, a 256 MiB section); operands with a 60,000-byte symbol name; the option parser; the output rules (`-o` naming the input by name, hard and symbolic link; a stale object kept; a FIFO and a directory refused; modes under umask 022, 000 and 077; a write failure through `RLIMIT_FSIZE` with a new and an existing file). With `SLOPAS_TEST_GAS=1` the encodings and objects are also checked against GNU `as` |
 | `slopas-diff` | `tests/slopcc/slopas_diff.py`: `gcc -S` of every compile command of the build (as `slopcc-diff` finds them) and sloplibc's `.S` files through `slopcc -E -P`, each assembled by GNU `as` and `slopas`, objects compared with `tests/slopcc/as_elf.py`; also the code generator's run-test programs when `tests/slopcc/run/` exists. Reports files, instructions and bytes; exceptions only for deliberately refused constructs (none) |
 | `slopas-fuzz` | `tests/slopcc/slopas_fuzz_gas.py`: 10,000 grammar-directed programs from the instruction table (every row with operands of its classes in every size it allows, every addressing form, immediates at the edges of their classes and symbolic ones, labels, jumps over random distances, calls, alignment with fill and maximum skip, data with symbols and differences, several sections, `.set`, `.comm`, `.local`, `.weak`, visibility) assembled by both and compared; it reports and requires every table row and every addressing form used. Then `build/bin/slopas-fuzz` (`tests/slopcc/as-fuzz.c`, UBSan traps, slopas in-process with a 64 MiB arena): the object cases unchanged without error, then 12,000 generated inputs (near-valid programs, token soup with deep nesting, control bytes, NUL bytes and long lines, mutated cases); checked: success exactly when no error was reported, a well-formed ELF object, every diagnostic located and their number equal to the error count, under 20 s per input, every 97th input the same again, every 40th through the real binary with the same status, diagnostics and object |
 
@@ -1653,7 +1660,8 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   object also agrees with GNU `as`. After the review round (head `d0468436`): 5,988
   checks, 0 failures (38 s with the build), with `rows.txt`, 26 object cases, the
   bound, memory, long-name and output-file cases. After the merge with `main` through
-  14c (head `25981d4e`): 6,004 checks, 0 failures.
+  14c (head `25981d4e`): 6,004 checks, 0 failures. With `fnstsw` (`c3c7f298`): 6,034
+  checks, 0 failures.
 - `slopas-diff` PASS (70 s): 513 inputs (511 `gcc -S` runs, the 2 `.S` files), 513
   objects the same, 475,640 instructions, 8,062,922 bytes of section contents (after the
   merge of the final 14c head: 475,806 instructions, 8,063,626 bytes, 73 s). At
@@ -1661,7 +1669,11 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   2 `.S` files), all the same, 481,296 instructions, 8,091,309 bytes (75 s). After the
   merge with `main` through 14c, at `a411367b`: 539 inputs, 8 refused (`rep bsfq` in
   `malloc.c`); at `25981d4e`, with `rep bsf` accepted: 539 inputs (537 `gcc -S` runs,
-  the 2 `.S` files), all the same, 515,547 instructions, 8,263,402 bytes (63 s). The
+  the 2 `.S` files), all the same, 515,547 instructions, 8,263,402 bytes (63 s); at
+  `c3c7f298` (with `fnstsw`): 539 inputs, all the same, 515,571 instructions, 8,263,542
+  bytes. With the 14i branch's run-test corpus and `slopcc` (`4314bf6b`, scratch copy):
+  567 inputs (28 code generator programs), 565 the same, 639,951 instructions, 8,991,017
+  bytes; the two others are the open questions A and B of the handoff. The
   counts are those of the build's own sources at the commit measured, so they change
   with every commit that changes a C source: the review's 475,657 instructions and
   8,062,996 bytes against 475,640 and 8,062,922 came from seven slopcc sources the 14c
@@ -1677,7 +1689,9 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   twice, 300 through the binary; peak arena 64 MiB, so the memory limit is reached). At
   `d0468436`: 10,000 of 10,000 the same (6,104,193 bytes), 418 of 418 rows, 12 of 12
   forms; 25 files and 12,000 inputs (946 accepted, 11,054 rejected) (83 s). At
-  `25981d4e`: the same counts (202 s).
+  `25981d4e`: the same counts (202 s). At `c3c7f298`: 10,000 of 10,000 the same
+  (6,075,978 bytes), 420 of 420 rows, 12 of 12 forms; 26 files and 12,000 inputs (915
+  accepted, 11,085 rejected).
 - 14d's own suites with `AS` set to a wrapper that also assembles every file with
   `slopas` and compares the objects (14d branch at `18b1a2c1`, scratch checkout):
   `slopcc-run-test` (14 assemblies, 58,470 lines) and `slopcc-codegen-sources` (83 real
@@ -1819,7 +1833,8 @@ a hand-written case: with 2,000 programs N19 differed on 44, N20 on 888 and N25 
   `sti`, `st0`, `x`, `xm` or none; `+i` opcodes; `/n` extensions), plus the generator
   run, which also tells which of them GNU marks X87. Two need a small addition to the
   notation: the SSE compare pseudo-ops (`cmpltsd` and the like) a fixed predicate byte
-  after the ModRM and displacement, and `fnstsw %ax` a fixed `%ax` operand class. On this branch the code
+  after the ModRM and displacement (`fnstsw %ax`, which needed a fixed `%ax` operand class,
+  was added on 2026-12-13). On this branch the code
   generator's output was tested from a scratch checkout of the 14d branch (its
   `slopcc` built there; the branches are not merged): `slopas-diff` with
   `SLOPAS_RUN_DIR`/`SLOPAS_RUN_SLOPCC`, and 14d's `slopcc-run-test`,
@@ -1832,6 +1847,19 @@ a hand-written case: with 2,000 programs N19 differed on 44, N20 on 888 and N25 
   in the contract; no index registers). Do not rely on `@PLT`, `.cfi_*`, `.loc`, `.L`
   symbols that stay undefined, or values that do not fit their field; `.balign` above
   65,536 is accepted by slopas but not by slopld (D-142 choice 8).
+- **Against what slopcc emits on the later branches (2026-12-13).** Every assembly file of
+  the 14i branch (`4314bf6b`: its 28 run-test programs and its `slopcc-codegen-sources`,
+  347 runs) and of the 14k branch (`c5b932c2`: the assemblies of `slopcc-ubsan-test`, 34,
+  and of `slopcc-ubsan-sources`, 321 sources plain and with `UBSAN_FLAGS`), 1,051 files and
+  7,198,621 lines, went through slopas with every refused line blanked and retried, then
+  compared with GNU `as` on the same stripped file: every object the same. Refused:
+  `fnstsw -2(%rbp)` (`asm.c.in`, now accepted, both forms), and two constructs whose
+  answer is with the owners: **A** lines over 65,536 bytes (`longnames.c.in`: 13 lines
+  of up to 70,008 bytes with long symbol names) and **B** 32-bit address registers
+  (`leal 1(%ecx), %eax` from an `__asm__` template in `asm.c.in`; GNU writes it with the
+  `67` prefix). The UBSan instrumentation adds only `ud2` and `jo .LBn` as new mnemonics
+  (and many more of the existing compares, branches and moves); every `__asm__` template
+  mnemonic of `asm.c.in` was also checked in more general operand forms against GNU.
 - **For 14i (building sloplibc with slopcc's tools):** assemble with `$(SLOPAS) -o X.o
   X.s` (the `--64` GCC's driver passes is accepted); `.S` files go through `slopcc -E -P`
   with their `-I`/`-D` options first. The objects already equal GNU `as`'s, so the

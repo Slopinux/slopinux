@@ -528,7 +528,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   the limits that must not reach the memory limit, operands with a 60,000-byte name,
   the option parser and the output file rules (`-o` naming the input, what a failed
   run leaves, modes under three umasks); `SLOPAS_TEST_GAS=1` also checks every
-  encoding and object against GNU `as`. `slopas-diff` assembles `gcc -S` of every compile command of
+  encoding and object against GNU `as`. Before 14g is joined with the code generator's branches, their
+  output is checked by hand: every assembly their suites write (an `AS` wrapper keeps
+  a copy) through slopas and GNU `as`, refused lines blanked and retried so that one
+  refusal does not hide the next (docs/slopcc/README.md §11, handoff). `slopas-diff` assembles `gcc -S` of every compile command of
   the build (the runs of `slopcc-diff`) and sloplibc's `.S` files (through
   `slopcc -E -P`) with GNU `as` and with `slopas` and compares the objects
   (`tests/slopcc/as_elf.py`: headers, sections, contents, symbols and relocations in
