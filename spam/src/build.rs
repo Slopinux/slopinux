@@ -188,12 +188,27 @@ fn read_in(dir: &Fd, path: &str, max: usize, what: &str) -> Result<Vec<u8>> {
 /// the same file signs repository roles and packages, and its header keeps a
 /// public key file from being mistaken for a seed.
 fn read_seed(path: &str) -> Result<[u8; 32]> {
+    if path.ends_with(".pub") {
+        return Err(Error::Invalid(
+            "the signing key file is named like a public key (.pub); a public key cannot sign a package (use the 97-byte private key file from spam key generate)",
+        ));
+    }
+    // The same key-hygiene rule as the publisher commands: no key inside a
+    // repository or a SPAM state directory (D-091, D-146).
+    let (parts, _) = keyfile::split(path)?;
+    drop(keyfile::key_directory(&parts, None)?);
     let mut raw = fs::read_secret(path, SIGNING_KEY_MAX).map_err(|e| match e {
         Error::Io(2) => fail(format!("the signing key file {} does not exist", path)),
         Error::Io(40) => fail(format!("the signing key file {} is a symbolic link, which spam does not follow", path)),
         Error::Io(n) => fail(format!("the signing key file {} could not be read (errno {})", path, n)),
         e => e,
     })?;
+    if raw == keyfile::PRIVATE_HEADER {
+        fs::wipe(&mut raw);
+        return Err(Error::Invalid(
+            "the signing key is the 32-byte key-file header, not a seed; the key file is truncated or incomplete (use the 97-byte file from spam key generate)",
+        ));
+    }
     let mut seed = [0u8; 32];
     let ok = if raw.len() == 32 {
         seed.copy_from_slice(&raw);

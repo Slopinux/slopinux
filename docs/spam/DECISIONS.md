@@ -6203,15 +6203,26 @@ raised, its exit status and its class are unchanged. Host case
   second seed format for no security gain, because the header already prevents a
   public key file from being mistaken for a seed.
 - **Why safe:** the header and exact length are checked before any hex is parsed;
-  a `.pub` file is 65 bytes and cannot satisfy the 97-byte branch. A file that is
-  97 bytes but not a key file falls through to the hex branch only if its length is
-  64 after stripping a newline, which 97 bytes cannot be; it is refused. Key
-  material is still read only through `fs::read_secret` (single-link regular file,
-  owner, 0600/0400, trusted path) and wiped after parsing.
+  a `.pub` file is 65 bytes and cannot satisfy the 97-byte branch, and a path whose
+  leaf ends in `.pub` is refused before anything is read. A 32-byte file that is
+  exactly the generated key file's header is refused as a truncated key file
+  instead of becoming the public header bytes as a seed. A file that is 97 bytes
+  but not a key file falls through to the hex branch only if its length is 64 after
+  stripping a newline, which 97 bytes cannot be; it is refused. The existing
+  32-byte and 64-hex forms are also the public key shapes; that ambiguity predates
+  this decision. The key-file header is the unambiguous form, and the README now
+  says a public key, raw or `.pub`, must never be passed as `--sign-key`. Key
+  material is read only through `fs::read_secret` (single-link regular file, owner,
+  0600/0400, trusted path), the key directory is checked with the publisher
+  command's `keyfile::key_directory` rule (no key inside a repository or SPAM
+  state), and the bytes are wiped after parsing.
 - **Tests:** `scripts/tests/spam-build-test.py` packages a tree with a real
   `spam key generate` file and checks that the public key equals `FILE.pub`; a
   97-byte file with a corrupt header is a refused signing key with no output and no
-  cache entry. The script passes 2,368 checks through a short `BUILD` path (the
+  cache entry. A 32-byte header-only file is refused as truncated, a `.pub` path is
+  refused even at mode 600, and a key inside a repository directory is refused with
+  the publisher key-hygiene message. The script passes 2,380 checks through a short
+  `BUILD` path (the
   Makefile wrapper hit this worktree's AF_UNIX path limit in the unchanged
   `hostile_destdir` socket case); `spam-unit-run` passes 7,446 checks;
   `clippy-spam-library`, `clippy-spam` and `clippy-spam-build-fixture` are clean;

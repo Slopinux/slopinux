@@ -509,6 +509,7 @@ def refusals():
         ("short", b"x" * 31, 0o600, "32-byte Ed25519 seed"),
         ("upper", (SEED.hex().upper() + "\n").encode(), 0o600, "32-byte Ed25519 seed"),
         ("keyfile-header", b"x" * 32 + SEED.hex().encode() + b"\n", 0o600, "32-byte Ed25519 seed"),
+        ("header-only", b"slopinux-ed25519-private-key-v1\n", 0o600, "key-file header"),
         ("group-readable", SEED, 0o640, "readable by nobody else"),
         ("large", b"0" * 200, 0o600, "too large"),
     ]:
@@ -519,6 +520,24 @@ def refusals():
         res = spam(["build", r, "--sign-key", p, "--output", out], status=1)
         check(message in err(res) and "stand-in:" not in err(res), f"key {label}: {err(res)}")
         nothing_left(out, "key " + label)
+    # A public key file renamed to .pub must not become a seed after chmod 600.
+    public = bad / "key.pub"
+    public.write_bytes((SEED.hex() + "\n").encode())
+    public.chmod(0o600)
+    d, r, out = recipe("key-public-suffix", [("file", "hello-1.0.tar", good, [], None)])
+    res = spam(["build", r, "--sign-key", public, "--output", out], status=1)
+    check("public key" in err(res) and "stand-in:" not in err(res), f"key public suffix: {err(res)}")
+    nothing_left(out, "key public suffix")
+    # The publisher commands refuse a key inside a repository; build/package
+    # must use the same key-hygiene rule.
+    repo_key = bad / "key-in-repo"
+    repo_key.mkdir()
+    shutil.copy2(role_key("package-keyfile"), repo_key / "key")
+    (repo_key / "repository.json").write_text("{}")
+    d, r, out = recipe("key-in-repo", [("file", "hello-1.0.tar", good, [], None)])
+    res = spam(["build", r, "--sign-key", repo_key / "key", "--output", out], status=1)
+    check("repository directory" in err(res) and "stand-in:" not in err(res), f"key in repo: {err(res)}")
+    nothing_left(out, "key in repo")
     link = bad / "link"
     link.symlink_to(key)
     d, r, out = recipe("key-link", [("file", "hello-1.0.tar", good, [], None)])

@@ -1835,7 +1835,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   SHA-256 local and downloaded, 404, nothing listening), patch (missing, wrong
   order), archive (two top directories, the same top directory twice, an escaping
   link, mislabelled compression), key (format, size, group-readable, symbolic link,
-  the generated 97-byte keyfile accepted and a corrupt one of that length refused)
+  the generated 97-byte keyfile accepted, a corrupt 97-byte file refused, a
+  32-byte header-only file refused as truncated, a `.pub` path refused and a key
+  inside a repository directory refused)
   and output (already there), each with its message, with nothing run, nothing
   written to the output directory and no build directory left; `http://` sources
   from a loopback server; patch order; the fixed environment; byte-identical builds;
