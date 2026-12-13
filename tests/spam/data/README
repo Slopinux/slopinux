@@ -1,0 +1,18 @@
+format3-database.json: a profile database (format 3, D-090) written by the release
+before Stage 8 #9 part 2, used by scripts/tests/spam-repo-rules-test.py (format3)
+to show that format 3 is still read and is written back as format 4 (D-114).
+
+Produced on 2026-12-07 from `origin/stage8-8-profiles` at f8b5bc6 (`git archive`,
+`make all` in the slopinux-dev:issues container, x86_64 under Rosetta), as uid 1000:
+
+    spam-core-fixture key > key.pub
+    spam-core-fixture build alpha 1.0.0 bin/alpha "" beta < format3-payload.txt > alpha.slpkg
+    spam-core-fixture build beta 1.0.0 bin/beta "" "" < format3-payload.txt > beta.slpkg
+    spam install ./alpha.slpkg --with ./beta.slpkg --key ./key.pub --root STATE
+    cp STATE/profiles/default/current/database.json format3-database.json
+
+Archive SHA-256 then: alpha fe0f6f1a0e5a69683eb6af0e96a3c6e7611711d0fe68231a80596544f186cdd4,
+beta 67607e2c9e48b2736958805022b69de9b125e94d3c5296501fee13d10eeb5dca. The fixture
+seed and the package writer are deterministic, so the test rebuilds the same
+archives; if the package writer ever changes, the test says so and this file
+must be produced again the same way from the last release that wrote format 3.

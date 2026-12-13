@@ -125,6 +125,33 @@ definition 26 misc: function(d: double, ul: unsigned long, u: unsigned int) retu
       assign += in int: int
         name r@28: int lvalue
         binary +: int
+          binary +: int
+            binary +: int
+              builtin __builtin_ctzl: int
+                name ul@26: unsigned long lvalue
+              builtin __builtin_ctz: int
+                name u@26: unsigned int lvalue
+            builtin __builtin_ctzll: int
+              convert assign: unsigned long long
+                name u@26: unsigned int lvalue
+          builtin __builtin_clzll: int
+            convert assign: unsigned long long
+              name ul@26: unsigned long lvalue
+    expr 35
+      cast: void
+        builtin __builtin_memcpy: pointer to void
+          convert assign: pointer to void
+            address: pointer to long
+              name out@29: long lvalue
+          convert assign: pointer to const void
+            address: pointer to int
+              name r@28: int lvalue
+          convert assign: unsigned long = 4
+            int 4: int = 4
+    expr 36
+      assign += in int: int
+        name r@28: int lvalue
+        binary +: int
           convert arith: int
             builtin __builtin_bswap16: unsigned short
               convert assign: unsigned short
@@ -135,7 +162,7 @@ definition 26 misc: function(d: double, ul: unsigned long, u: unsigned int) retu
               name u@26: unsigned int lvalue
               address: pointer to long
                 name out@29: long lvalue
-    expr 35
+    expr 37
       assign += in int: int
         name r@28: int lvalue
         binary +: int = 4
@@ -148,7 +175,7 @@ definition 26 misc: function(d: double, ul: unsigned long, u: unsigned int) retu
               name r@28: int lvalue
             selected:
               int 3: int = 3
-    expr 36
+    expr 38
       assign += in int: int
         name r@28: int lvalue
         binary +: int = 12
@@ -161,24 +188,24 @@ definition 26 misc: function(d: double, ul: unsigned long, u: unsigned int) retu
               string "s": array[2] of char lvalue
             selected:
               int 7: int = 7
-    if 37
+    if 39
       binary <: int
         name r@28: int lvalue
         int 0: int = 0
       then:
-        expr 38
+        expr 40
           builtin __builtin_unreachable: void
-    if 39
+    if 41
       binary ==: int
         name r@28: int lvalue
         int 1: int = 1
       then:
-        expr 40
+        expr 42
           call: void
             convert function: pointer to function(int) returning void
               name die@5: function(int) returning void
             name r@28: int lvalue
-    return 41
+    return 43
       binary +: int
         binary +: int
           name r@28: int lvalue

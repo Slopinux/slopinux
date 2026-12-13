@@ -20,6 +20,14 @@ extern char **environ;
 ssize_t read(int fd, void *buf, size_t count);
 ssize_t write(int fd, const void *buf, size_t count);
 int close(int fd);
+/*
+ * Closes every descriptor from `first` to `last` inclusive (close_range(2)); with
+ * CLOSE_RANGE_CLOEXEC it marks them close-on-exec instead. Returns 0, or -1 with
+ * errno set (EINVAL when first > last or for an unknown flag).
+ */
+#define CLOSE_RANGE_UNSHARE 2U
+#define CLOSE_RANGE_CLOEXEC 4U
+int close_range(unsigned int first, unsigned int last, unsigned int flags);
 off_t lseek(int fd, off_t offset, int whence);
 int unlink(const char *path);
 int unlinkat(int dirfd, const char *path, int flags);
@@ -31,6 +39,10 @@ int link(const char *oldpath, const char *newpath);
 int chown(const char *path, uid_t owner, gid_t group);
 int fchown(int fd, uid_t owner, gid_t group);
 int chdir(const char *path);
+/* Changes the root directory (chroot(2)); needs CAP_SYS_CHROOT. */
+int chroot(const char *path);
+/* Sets the UTS namespace's host name; `len` at most 64 (sethostname(2)). */
+int sethostname(const char *name, size_t len);
 char *getcwd(char *buf, size_t size);
 uid_t getuid(void);
 gid_t getgid(void);
