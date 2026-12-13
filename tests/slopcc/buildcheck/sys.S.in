@@ -1,0 +1,11 @@
+/* A preprocessed assembly source of the slopcc build check's test build: a system call
+ * with one argument, bc_sys1(number, argument), for the program of the "wrap" cases.
+ * No immediates: slopcc -E refuses a $ next to an identifier character. */
+	.text
+	.globl	bc_sys1
+	.type	bc_sys1, @function
+bc_sys1:
+	movl	%edi, %eax
+	movl	%esi, %edi
+	syscall
+	ret
