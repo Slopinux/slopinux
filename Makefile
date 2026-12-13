@@ -602,7 +602,7 @@ MALLOC_DEBUG_AUDIT := $(BUILD)/.audit-malloc-debug
 # build, which is unchanged. `make slopcc-libc` runs it through scripts/slopcc-build.sh
 # (an empty environment whose PATH has no compiler, assembler, linker or archiver; every
 # command recorded) and checks the record. The same -I/-D/-U options as the GCC build.
-SLOPB          := $(BUILD)/slop
+SLOPB          := $(abspath $(BUILD))/slop
 SLOPB_OBJ      := $(SLOPB)/obj
 SLOPB_STAMP    := $(SLOPB)/.built
 SLOPB_CPPFLAGS := $(filter -I% -D% -U%,$(CFLAGS))

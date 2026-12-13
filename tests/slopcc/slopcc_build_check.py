@@ -156,6 +156,8 @@ def main():
             counts["other"] += 1
             continue
         prog, args = w[2], w[3:]
+        if "/" in prog:
+            prog = os.path.abspath(prog)
         if prog == TOOLS["slopcc"]:
             if args[:1] == ["-S"] or args[:2] == ["-E", "-P"]:
                 mode = "slopcc -S" if args[0] == "-S" else "slopcc -E -P"
