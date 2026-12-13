@@ -368,6 +368,18 @@ static void branch(struct cg *g, int cc, const struct ir_block *t, const struct 
         ins(g, "jmp", lf);
 }
 
+/* After an add, sub, imul or neg marked trapv (14k): to the trap block when the signed
+ * result overflowed (the processor's overflow flag). */
+static void trap_on_overflow(struct cg *g, const struct ir_ins *i)
+{
+    char l[32];
+
+    if (!i->trapv)
+        return;
+    label_ref(l, sizeof l, i->t);
+    ins(g, "jo", l);
+}
+
 static void imm64(struct cg *g, int64_t v, const char *reg)
 {
     if (v >= INT32_MIN && v <= INT32_MAX)
@@ -403,6 +415,7 @@ static void binary(const struct frame *fr, const struct ir_ins *i)
     default:
         (void)snprintf(mn, sizeof mn, "%s%c", ops[i->op - IR_ADD], w ? 'q' : 'l');
         ins_fmt(g, mn, "%s, %s", cx, ax);
+        trap_on_overflow(g, i);
         break;
     }
     if (i->op == IR_SREM || i->op == IR_UREM)
@@ -1101,6 +1114,7 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
             ins(g, i->op == IR_NEG ? "negq" : "notq", "%rax");
         else
             ins(g, i->op == IR_NEG ? "negl" : "notl", "%eax");
+        trap_on_overflow(g, i);
         store_reg(fr, i->dst, "%eax", "%rax");
         return;
     case IR_SETCC:
@@ -1246,6 +1260,9 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
         }
         ins(g, "leave", NULL);
         ins(g, "ret", NULL);
+        return;
+    case IR_TRAP:
+        ins(g, "ud2", NULL);
         return;
     default:
         return;

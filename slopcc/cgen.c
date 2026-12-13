@@ -459,6 +459,8 @@ static void lower_function(struct cg *g, struct node *n)
         g->fdecl = d;
         g->ret = ft->base;
         g->sret_slot = 0;
+        g->trap = NULL;
+        g->addr_node = NULL;
         ir_located(g, d->file, d->line);
         if (cg_check_func_type(g, ft, d->file, d->line, 0) == 0) {
             lower_params(g, ft);
@@ -473,6 +475,7 @@ static void lower_function(struct cg *g, struct node *n)
                 if (i != NULL)
                     i->a = v;
             }
+            chk_finish(g); /* the trap block after the last block (14k) */
             if (!g->failed && ir_check(g, f) == 0 && x86_frame(g, f) == 0 && g->emit) {
                 if (g->dump_ir)
                     dump_function(g, f);
@@ -550,7 +553,7 @@ static void pass(struct cg *g)
  * the IR as text, handed to flush(ctx, data, len) in pieces built in `out`. 0, or -1
  * after errors (reported, nothing written) or a failed flush.
  */
-int cc_codegen(struct sema *s, int dump_ir, struct cc_buf *out,
+int cc_codegen(struct sema *s, int dump_ir, unsigned sanitize, struct cc_buf *out,
                int (*flush)(void *ctx, const char *data, size_t len), void *ctx)
 {
     struct cg *g = salloc(s, sizeof *g);
@@ -563,6 +566,7 @@ int cc_codegen(struct sema *s, int dump_ir, struct cc_buf *out,
     g->s = s;
     g->pp = s->pp;
     g->dump_ir = dump_ir;
+    g->sanitize = sanitize;
     g->out = out;
     g->flush = flush;
     g->ctx = ctx;

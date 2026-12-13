@@ -322,6 +322,8 @@ unsigned lower_builtin(struct cg *g, struct node *e)
         v = lower_rvalue(g, e->a);
         if (v == 0 || g->failed)
             return 0;
+        if (chk_on(g, SAN_UNDEFINED)) /* 14k: undefined for 0 (GCC -fsanitize=builtin) */
+            chk_require(g, CC_NE, v, ir_const(g, ir_type_of(g, v), 0));
         return ir_unop(g, e->builtin <= B_CLZLL ? IR_CLZ : IR_CTZ, IT_I32, v);
     case B_BSWAP16:
         v = lower_rvalue(g, e->a);
@@ -351,6 +353,8 @@ unsigned lower_builtin(struct cg *g, struct node *e)
         return d;
     }
     case B_UNREACHABLE:
+        if (chk_on(g, SAN_UNDEFINED)) /* 14k: reaching it traps */
+            chk_trap_here(g);
         return 0;
     default:
         cg_error(g, e->file, e->line, "internal error: builtin %s",

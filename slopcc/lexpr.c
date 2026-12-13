@@ -181,6 +181,8 @@ unsigned lower_convert(struct cg *g, unsigned v, const struct type *from, const 
     tt = cg_ir_type(g, to, g->lfile, g->lline);
     if (tt == IT_NONE)
         return 0;
+    if (IT_FLOATING(ft) && !IT_FLOATING(tt) && chk_on(g, SAN_FLOAT_CAST))
+        chk_float_to_int(g, v, to); /* 14k: the integral part must fit (6.3.1.4p1) */
     if (tt == IT_I128) {
         /* __int128 (14f, l128.c): the same bits for either signedness */
         if (IT_FLOATING(ft))
@@ -291,33 +293,57 @@ static unsigned scaled_index(struct cg *g, unsigned i, const struct type *t, uin
     return ir_binop(g, IR_MUL, IT_I64, v, ir_const(g, IT_I64, (int64_t)size));
 }
 
-/* p + i or p - i: p a pointer value, i an integer value of type it. */
+/* p + i or p - i: p a pointer value, i an integer value of type it (its node in, for
+ * a constant's sign). With the checks (14k) the sum must not wrap around. */
 static unsigned pointer_step(struct cg *g, int op, unsigned p, const struct type *pt,
-                             unsigned i, const struct type *it)
+                             unsigned i, const struct type *it, const struct node *in)
 {
     unsigned off = scaled_index(g, i, it, elem_size(pt));
+    int sign = 0;
 
     if (off == 0)
         return 0;
-    return ir_binop(g, op, IT_I64, p, off);
+    if (!chk_on(g, SAN_UNDEFINED))
+        return ir_binop(g, op, IT_I64, p, off);
+    if (in != NULL && is_folded(in)) {
+        /* the byte offset as the sum takes it: modulo 2^64, read as signed */
+        uint64_t o = node_value(in).lo * elem_size(pt);
+
+        if (op == IR_SUB)
+            o = 0 - o;
+        sign = (int64_t)o < 0 ? -1 : 1;
+    }
+    if (op == IR_SUB) /* p - x is p + -x, as GCC checks it */
+        off = ir_unop(g, IR_NEG, IT_I64, off);
+    return chk_ptr_add(g, p, off, sign);
 }
 
 /* An arithmetic, bitwise or shift operation on two values of type t (shifts: b has
  * its own promoted type bt and is converted to a's IR type; the count's value is what
- * matters, C17 6.5.7p3). */
+ * matters, C17 6.5.7p3). bn is b's node. With the checks (14k): signed overflow,
+ * division by zero and MIN / -1, shift counts and signed left shifts trap. */
 static unsigned arith(struct cg *g, int punct, const struct type *t, unsigned a, unsigned b,
-                      const struct type *bt)
+                      const struct type *bt, const struct node *bn)
 {
     int it = ir_type_of(g, a);
-    int op = arith_op(punct, signed_type(t));
+    int sgn = signed_type(t);
+    int op = arith_op(punct, sgn);
+    int san = chk_on(g, SAN_UNDEFINED) && !IT_FLOATING(it);
 
     if (a == 0 || b == 0)
         return 0;
     if (IT_FLOATING(it) && (op == IR_SDIV || op == IR_UDIV))
         op = IR_FDIV;
-    if (op == IR_SHL || op == IR_SAR || op == IR_SHR)
+    if (op == IR_SHL || op == IR_SAR || op == IR_SHR) {
+        if (san)
+            chk_shift(g, op, it, a, b, bt, bn, sgn);
         b = lower_convert(g, b, bt, it == IT_I128 ? g->s->basic[TY_UINT128]
                                  : it == IT_I64 ? g->s->basic[TY_ULONG] : g->s->basic[TY_UINT]);
+    } else if (san && (op == IR_SDIV || op == IR_UDIV || op == IR_SREM || op == IR_UREM)) {
+        chk_divide(g, op, a, b);
+    } else if (san && sgn && (op == IR_ADD || op == IR_SUB || op == IR_MUL)) {
+        return chk_signed_op(g, op, it, a, b);
+    }
     return ir_binop(g, op, it, a, b);
 }
 
@@ -360,16 +386,16 @@ static unsigned binary(struct cg *g, struct node *e)
     if (is_pointer(ta)) {
         va = lower_rvalue(g, a);
         vb = lower_rvalue(g, b);
-        return pointer_step(g, e->op == P_MINUS ? IR_SUB : IR_ADD, va, ta, vb, tb);
+        return pointer_step(g, e->op == P_MINUS ? IR_SUB : IR_ADD, va, ta, vb, tb, b);
     }
     if (is_pointer(tb)) { /* i + p */
         va = lower_rvalue(g, a);
         vb = lower_rvalue(g, b);
-        return pointer_step(g, IR_ADD, vb, tb, va, ta);
+        return pointer_step(g, IR_ADD, vb, tb, va, ta, a);
     }
     va = lower_rvalue(g, a);
     vb = lower_rvalue(g, b);
-    return arith(g, e->op, e->ety, va, vb, tb);
+    return arith(g, e->op, e->ety, va, vb, tb, b);
 }
 
 /* ------------------------------------------------------------- conditions */
@@ -439,7 +465,11 @@ unsigned lower_assign(struct cg *g, struct node *e)
         return ir_addr(g, &lv.mem);
     }
     if (e->op == P_ASSIGN) {
-        v = lower_rvalue(g, e->b);
+        struct decl *f = e->a->kind == N_MEMBER && e->a->decl != NULL &&
+                         e->a->decl->bitfield ? e->a->decl : NULL;
+
+        /* a floating value stored into a bit-field must fit its width (14k) */
+        v = f != NULL ? chk_field_value(g, e->b, f->type, f->bwidth) : lower_rvalue(g, e->b);
         if (lower_lvalue(g, e->a, &lv) < 0)
             return 0;
         return lower_store(g, &lv, v);
@@ -449,12 +479,16 @@ unsigned lower_assign(struct cg *g, struct node *e)
     old = lower_load(g, &lv);
     if (is_pointer(lt)) { /* p += i, p -= i */
         v = lower_rvalue(g, e->b);
-        v = pointer_step(g, e->op == P_SUB_ASSIGN ? IR_SUB : IR_ADD, old, lt, v, e->b->ety);
+        v = pointer_step(g, e->op == P_SUB_ASSIGN ? IR_SUB : IR_ADD, old, lt, v, e->b->ety,
+                         e->b);
         return lower_store(g, &lv, v);
     }
     old = lower_convert(g, old, lt, e->cty);
     v = lower_rvalue(g, e->b);
-    v = arith(g, e->op, e->cty, old, v, e->b->ety);
+    v = arith(g, e->op, e->cty, old, v, e->b->ety, e->b);
+    if (lv.field != NULL && is_floating(e->cty) && lt->kind != TY_BOOL &&
+        chk_on(g, SAN_FLOAT_CAST)) /* the result must fit the bit-field (14k) */
+        chk_float_range(g, v, lv.field->bwidth, signed_type(lt));
     v = lower_convert(g, v, e->cty, lt);
     return lower_store(g, &lv, v);
 }
@@ -470,16 +504,26 @@ static unsigned incdec(struct cg *g, struct node *e, int punct, int postfix)
         return 0;
     old = lower_load(g, &lv);
     if (is_pointer(t)) {
-        v = ir_binop(g, punct == P_INC ? IR_ADD : IR_SUB, IT_I64, old,
-                     ir_const(g, IT_I64, (int64_t)elem_size(t)));
+        int64_t size = (int64_t)elem_size(t);
+
+        if (chk_on(g, SAN_UNDEFINED)) /* 14k: the pointer must not wrap around */
+            v = chk_ptr_add(g, old, ir_const(g, IT_I64, punct == P_INC ? size : -size),
+                            punct == P_INC || size == 0 ? 1 : -1);
+        else
+            v = ir_binop(g, punct == P_INC ? IR_ADD : IR_SUB, IT_I64, old,
+                         ir_const(g, IT_I64, size));
     } else {
         /* computed in the promoted type, converted back (a _Bool becomes 0 or 1) */
         struct type *pt = promoted(g->s, unqual(g->s, t));
         unsigned w = lower_convert(g, old, t, pt);
         int wt = ir_type_of(g, w);
+        int op = punct == P_INC ? IR_ADD : IR_SUB;
+        unsigned one = IT_FLOATING(wt) ? float_k(g, wt, FK_ONE, 0) : ir_const(g, wt, 1);
 
-        v = ir_binop(g, punct == P_INC ? IR_ADD : IR_SUB, wt, w,
-                     IT_FLOATING(wt) ? float_k(g, wt, FK_ONE, 0) : ir_const(g, wt, 1));
+        if (!IT_FLOATING(wt) && signed_type(pt) && chk_on(g, SAN_UNDEFINED))
+            v = chk_signed_op(g, op, wt, w, one); /* 14k: INT_MAX + 1 traps */
+        else
+            v = ir_binop(g, op, wt, w, one);
         v = lower_convert(g, v, pt, t);
     }
     v = lower_store(g, &lv, v);
@@ -682,6 +726,7 @@ static unsigned conversion(struct cg *g, struct node *e)
 {
     switch (e->op) {
     case CV_DECAY: case CV_FUNC:
+        g->addr_node = e->a; /* an address, no access (14k: no access check) */
         return lower_address(g, e->a);
     default:
         if (is_struct_union(e->ety))
@@ -809,6 +854,7 @@ static unsigned unary(struct cg *g, struct node *e)
 
     switch (e->op) {
     case P_AMP:
+        g->addr_node = e->a; /* an address, no access (14k: no access check) */
         return lower_address(g, e->a);
     case P_STAR: {
         struct lval lv;
@@ -826,6 +872,9 @@ static unsigned unary(struct cg *g, struct node *e)
         t = ir_type_of(g, v);
         if (v == 0 || t == IT_NONE)
             return 0;
+        if (e->op == P_MINUS && !IT_FLOATING(t) && signed_type(e->ety) &&
+            chk_on(g, SAN_UNDEFINED))
+            return chk_signed_op(g, IR_NEG, t, v, 0); /* 14k: -INT_MIN traps */
         return ir_unop(g, e->op == P_MINUS ? IR_NEG : IR_NOT, t, v);
     case P_NOT:
         v = lower_rvalue(g, e->a);
@@ -967,6 +1016,7 @@ void lower_effect(struct cg *g, struct node *e)
         return;
     }
     if (e->ety != NULL && (is_struct_union(e->ety) || e->ety->kind == TY_ARRAY)) {
+        g->addr_node = e; /* nothing is read (14k: no access check) */
         (void)lower_address(g, e);
         return;
     }

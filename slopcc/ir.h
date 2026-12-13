@@ -19,6 +19,7 @@
  * abi.c     the System V classification of aggregates passed by value (14f)
  * lbuiltin.c the __builtin_* calls other than the floating ones, va_arg (14f)
  * lasm.c    __asm__ statements (14f)
+ * lcheck.c  the checks that trap on undefined behaviour (14k, README §16)
  * x86.c     instruction selection and frame layout for x86-64 (System V ABI)
  * asmout.c  the assembly text: sections, symbols, data directives
  *
@@ -112,6 +113,8 @@ enum ir_op {
     IR_BR,         /* a != 0 ? t : f */
     IR_BRCMP,      /* a cc b ? t : f */
     IR_RET,        /* return a (or nothing) */
+    IR_TRAP,       /* stop the program: undefined behaviour was about to happen (14k:
+                      ud2, SIGILL, as GCC's -fsanitize-trap) */
     IR_OP_COUNT
 };
 
@@ -192,6 +195,8 @@ struct ir_ins {
     unsigned char sign;      /* load, ext: sign extension (else zero extension) */
     unsigned char cc;        /* setcc, brcmp: enum ir_cc */
     unsigned char is_volatile; /* load, store: a volatile access (14l keeps it) */
+    unsigned char trapv;     /* add, sub, mul, neg of I32 or I64 (14k): jump to t, the
+                                function's trap block, when the signed result overflows */
     unsigned short imm_hi;   /* const of an F80: sign and exponent */
     unsigned dst, a, b, c;   /* vregs (0: none) */
     int64_t imm;
@@ -203,7 +208,7 @@ struct ir_ins {
     const struct ir_agg *agg;/* param, ret, call result: an aggregate in registers or
                                 %st0, at mem (a frame slot padded to eightbytes) */
     struct ir_asm *asm_;     /* asm */
-    struct ir_block *t, *f;  /* branch targets */
+    struct ir_block *t, *f;  /* branch targets; trapv: the trap block */
     const char *file;        /* source location (diagnostics, 14k trap messages) */
     unsigned line;
 };
@@ -271,6 +276,7 @@ struct cg {
     struct cc_arena arena;   /* the current function's IR */
     int emit;                /* pass 2: write text (pass 1 only finds the errors) */
     int dump_ir;             /* write the IR instead of assembly */
+    unsigned sanitize;       /* SAN_UNDEFINED, SAN_FLOAT_CAST: the checks that trap (14k) */
     int failed;              /* an error was reported in the current item: stop it */
     struct ir_func *fn;      /* the function being lowered */
     struct decl *fdecl;
@@ -286,6 +292,10 @@ struct cg {
     unsigned symbols;        /* generated data labels so far */
     struct ir_data **pending;/* static data found in the function, written after it */
     size_t npending, cappending;
+    /* the checks (14k, lcheck.c) */
+    struct ir_block *trap;   /* the current function's trap block (NULL: none yet) */
+    struct node *addr_node;  /* the lvalue being lowered for its address only (the
+                                operand of unary &, an array that decays): no access */
     /* statements (lstmt.c) */
     struct ir_block *brk, *cont;
     struct sw_lower *sw;
@@ -333,7 +343,7 @@ const char *ir_op_name(int op);
 const char *ir_cc_name(int cc);
 
 /* cgen.c */
-int cc_codegen(struct sema *s, int dump_ir, struct cc_buf *out,
+int cc_codegen(struct sema *s, int dump_ir, unsigned sanitize, struct cc_buf *out,
                int (*flush)(void *ctx, const char *data, size_t len), void *ctx);
 void cg_error(struct cg *g, const char *file, unsigned line, const char *fmt, ...);
 void cg_unsupported(struct cg *g, const char *file, unsigned line, const char *what);
@@ -422,6 +432,25 @@ const char *asm_reg_name(unsigned reg, unsigned size);
 /* lbuiltin.c */
 unsigned lower_builtin(struct cg *g, struct node *e);
 unsigned lower_va_arg(struct cg *g, struct node *e);
+
+/* lcheck.c (14k): each check continues where the operation is defined and branches to
+ * the function's trap block where it is not */
+int chk_on(const struct cg *g, unsigned what);
+void chk_require(struct cg *g, int cc, unsigned a, unsigned b);
+void chk_trap_here(struct cg *g);
+void chk_finish(struct cg *g);
+unsigned chk_signed_op(struct cg *g, int op, int it, unsigned a, unsigned b);
+void chk_divide(struct cg *g, int op, unsigned a, unsigned b);
+void chk_shift(struct cg *g, int op, int it, unsigned a, unsigned count,
+               const struct type *ct, const struct node *cn, int left_signed);
+void chk_float_range(struct cg *g, unsigned v, unsigned bits, int is_signed);
+void chk_float_to_int(struct cg *g, unsigned v, const struct type *to);
+unsigned chk_field_value(struct cg *g, struct node *x, const struct type *ft, unsigned width);
+void chk_deref(struct cg *g, unsigned p, const struct type *t);
+void chk_bool(struct cg *g, unsigned v);
+unsigned chk_ptr_add(struct cg *g, unsigned p, unsigned off, int sign);
+void chk_index(struct cg *g, unsigned i, const struct type *it, uint64_t n, int lenient);
+int chk_flexible(const struct node *a);
 
 /* x86.c */
 int x86_frame(struct cg *g, struct ir_func *f);
