@@ -937,8 +937,10 @@ compiled by slopcc, §2) waits for 14f.
 - **For the assembler agent (14g).** §10 "What slopcc emits" and §13 "What slopcc emits:
   the additions of 14e" are together the exact contract, kept up to date by every code
   generation change (§13 gives the encodings of the x87 register forms, whose AT&T
-  operand order is a trap). The run-test corpus (15 programs, `float` and `floatabi`
-  among them), the IR cases, `slopcc-codegen-sources` (86 real sources compiled, 117,233
+  operand order is a trap). slopcc's floating compares are `ucomiss`, `ucomisd` and
+  `fucomip` only: it emits no SSE compare with a fixed predicate (`cmpltsd`, ...) and no
+  `fnstsw`. The run-test corpus (20 programs, `float`, `floatabi`, `floatinit` and
+  `libcfloat` among them), the IR cases, `slopcc-codegen-sources` (86 real sources compiled, 117,233
   lines of assembly), `slopcc-codegen-fuzz` (with floating code since 14e) and
   `slopcc-float-consts` (static floating data) are ready-made inputs to compare `slopas`
   with GNU `as` on. Relocations
@@ -981,10 +983,13 @@ compiled by slopcc, §2) waits for 14f.
   code generator knows"; 14e computes it (1; `tests/slopcc/run/float.c.in`, `si`). The
   three limits of §9 "Not done in 14c" that waited for floating values are gone (§13).
 - **GCC faults found in 14e** (not slopcc's bugs; §13 "Tests"): GCC 16.2.1 rewrites
-  `0.0 - x` into `-x` even at `-O0`, giving `-0.0` for `x == +0.0` against C17 F.9.2
-  (the fuzzer makes a zero's sign unobservable); and its `-O2` computes three generated
-  floating programs unlike its own `-O0` and `-O1` (the fuzzer checks such a
-  disagreement with GCC `-O0` and the sanitizer, D-143 choice 12).
+  `0.0 - x` into `-x` even at `-O0` when `x` comes from an integer, giving `-0.0` for
+  `x == +0.0` against C17 F.9.2 (confirmed from the assembly; the fuzzer routes a
+  subtraction with a constant left operand through a volatile helper and otherwise
+  sees a zero's sign); and its `-O2` computes generated floating programs unlike its
+  own `-O0`: seed 7 program 303 is a confirmed GCC bug with a 12-line reproducer, seed
+  14 programs 629 (high confidence) and 4570 (undetermined) are the two the fuzzer
+  lists as known (D-143 choice 12); any other such disagreement fails it.
 - **A bug of 14e found and fixed in 14e:** a hexadecimal `long double` constant at the
   top of the range whose first hex digit has fewer than four significant bits
   (`0x1.fffffffffffffffep16383L`, the largest value, or `0x1p16383L`) was taken as
@@ -1981,7 +1986,9 @@ These remove three limits 14c left to 14e (§9 "Not done in 14c"; D-113).
 ### IR
 
 The IR types `f32`, `f64` and `f80` join `i32` and `i64`; a floating vreg holds a value
-of its type, `long double` in a 16-byte home. New instructions: `fdiv` (division; `add`,
+of its type. In a function with an `f80` vreg every home is 16 bytes (integer vregs and
+the scratch home included), elsewhere 8 bytes; a function that only copies `long double`
+objects in memory has no `f80` vreg and keeps 8-byte homes. New instructions: `fdiv` (division; `add`,
 `sub`, `mul`, `neg` take floating types too), `itof` (a signed `i64` to a floating type,
 rounded to nearest), `ftoi` (a floating value to a signed `i64`, truncated toward zero),
 `fconv` (between the floating types). A floating constant is `const` with its exact value
@@ -2020,8 +2027,10 @@ between two IR instructions.
   (`-0.0`, infinities and NaNs included).
 - **`long double`:** `fldt` the operands (the second first), the operation as `fOP
   %st(1), %st` (`%st(0) = a OP b`), `fstpt` to the result's home, `fstp %st(0)` to empty
-  the stack. Loads and stores of a `long double` object go through the x87 too (`fldt
-  M`, `fstpt M`, which move the 10 bytes unchanged; D-143 choice 10). Conversions:
+  the stack. Loads and stores of a `long double` object between memory and a home go
+  through the x87 too (`fldt M`, `fstpt M`, which move the 10 bytes unchanged; D-143
+  choice 10); a copy from one vreg's home to another's moves its 16 bytes with two
+  `movq` through `%rax`. Conversions:
   `fildq`, `flds`, `fldl`, `fstps`, `fstpl`. To an integer: the control word is saved
   with `fnstcw` in a scratch home, a copy with rounding toward zero loaded with `fldcw`,
   the value stored with `fistpq`, and the saved word loaded again (D-143 choice 6).
@@ -2102,10 +2111,10 @@ feature of C17)"), and `__STDC_NO_COMPLEX__` is now defined as 1 (§4).
 
 | Suite | What it checks |
 |---|---|
-| `slopcc-float-consts` | `tests/slopcc/float_consts.py`: 100 generated translation units (seed 14) of static floating objects, about 112,000 values — halfway points between adjacent values of each type written exactly in decimal (up to 11,500 digits) and just above and below them, random decimal and hexadecimal constants of every exponent range, the extremes and overflow of each type (the top values also in hexadecimal with leading digits of 1 to 4 bits), random constant expressions of every operator, conversions and builtins; the bytes of every object must equal GCC's (`gcc -O2`, MPFR) |
-| `slopcc-run-test` | gains `float` (233 lines: arithmetic, rounding, subnormals, infinities, NaNs and their comparisons, every conversion at its boundaries, compound assignment, `++`/`--`, the builtins at the boundaries of each class, members, arrays, static initializers) and `floatabi` with `floatabi.gcc.c.in` (59 lines, calls in both directions); both `.out` files were checked by hand |
-| `slopcc-codegen-test` | gains `ir-float` and the refusals `nan-with-payload` and `complex` |
-| `slopcc-codegen-fuzz` | generates floating code too (below) |
+| `slopcc-float-consts` | `tests/slopcc/float_consts.py`: 100 generated translation units (seed 14) of static floating objects, about 112,000 values — halfway points between adjacent values of each type written exactly in decimal (up to 11,500 digits) and just above and below them, random decimal and hexadecimal constants of every exponent range, the extremes and overflow of each type (the top values also in hexadecimal with leading digits of 1 to 4 bits), random constant expressions of every operator, conversions and builtins; the first unit also has, for each type, two halfway points followed by 12,000 zeros and a 1, past the 12,000 significant digits slopcc keeps, so only the sticky digit rounds them up; the bytes of every object must equal GCC's (`gcc -O2`, MPFR) |
+| `slopcc-run-test` | gains `float` (233 lines: arithmetic, rounding, subnormals, infinities, NaNs and their comparisons, every conversion at its boundaries, compound assignment, `++`/`--`, the builtins at the boundaries of each class, members, arrays, static initializers, `unsigned long` 0 and 2^63 converted at run time to each type, a function whose only vreg is a `long double` and one where it is the last vreg), `floatabi` with `floatabi.gcc.c.in` (59 lines, calls in both directions) and `libcfloat` (29 lines: sloplibc's `printf-float.c` and `time.c`, included as the second and third translation units, so the slopcc build runs slopcc's compilation of `slop_format_double` and `difftime` in place of libsloplibc.a's); every `.out` file was checked by hand |
+| `slopcc-codegen-test` | gains `ir-float`, the refusals `nan-with-payload` and `complex`, and an assembly check of `%al` before calls without a prototype (0, 1, 2, 8 and, through a pointer, 2 vector registers; no run test can see it) |
+| `slopcc-codegen-fuzz` | generates floating code too (below); `codegen_fuzz_selftest.py` first checks with scripted results that a GCC `-O2` disagreement outside the known table fails |
 | `slopcc-sema-test`, `slopcc-sema-fuzz` | the floating constant expressions of 14c's cases now carry values; the GCC check knows the new message |
 
 **The fuzzer's floating code** (`tests/slopcc/codegen_fuzz.py`, its docstring): each
@@ -2113,30 +2122,73 @@ program gets floating globals, a structure with floating members, and functions 
 and returning `float`, `double` and `long double` (up to 12 parameters, so the stack is
 used), with every operator, compound assignment, the builtins and conversions between
 all types. It keeps the oracle sound under Annex F: a floating value reaches the output
-only through a hash of its bits in which every NaN counts as one value and both zeros as
-one; a division goes through a helper that skips a zero divisor; a conversion to an
+only through a hash of its bits in which every NaN counts as one value (zeros keep their
+sign); a division goes through a helper that skips a zero divisor; a conversion to an
 integer type is guarded by a range test so that it is always defined; `signbit` is only
-asked of a nonzero non-NaN value. The zero-sign rule is needed because **GCC 16.2.1
-rewrites `0.0 - x` into `-x` even at `-O0`**, which gives `-0.0` for `x == +0.0` where C17
-F.9.2 and IEEE 754 require `+0.0` (slopcc gives `+0.0`; found by seed 7, program 1630).
-The NaN rule is needed because IEEE 754 leaves the sign and payload of a NaN result
-open, and GCC's `-O2` folds differently from the processor.
+asked of a value that is not a NaN. **GCC 16.2.1 rewrites `0.0 - x` into `-x` even at
+`-O0`** when `x` is converted from an integer, which gives `-0.0` for `x == +0.0` where
+C17 F.9.2 and IEEE 754 require `+0.0` (slopcc gives `+0.0`; found by seed 7, program 1630;
+confirmed from GCC's `-O0` assembly, an `xorpd` sign flip, for `float`, `double` and
+`long double`, while `0.0 - x` with a `double` parameter is right). It does so also when
+the zero is a constant expression (`-(double)-0.0L - k`, seen in the same program). So a
+subtraction whose left operand is a constant expression (no identifier but type names
+and builtins) goes through a helper, `fsub_f`, `fsub_d` or `fsub_l`, that reads it back
+from a volatile object, which GCC cannot fold. Until the second review round zeros were
+hashed as one value and `signbit` was not asked of a zero, which hid every zero-sign
+error: a mutant whose `double` negation of ±0 gives +0 passes 1,000 programs (seed 14)
+with the old rules and fails 9 of their 10 units with the new ones. The NaN rule is
+needed because IEEE 754 leaves the sign and payload of a NaN result open, and GCC's
+`-O2` folds differently from the processor.
 
-**GCC `-O2` disagreements.** GCC 16.2.1 `-O2` computes three generated programs
-differently from GCC `-O0`, `-O1`, GCC with the undefined-behaviour sanitizer (at `-O0`
-and `-O2`) and slopcc: seed 7 program 303 (in its function `p303_ff1`, GCC reads a
-`long double` member that is never written, 3.0, as minus infinity on a branch that is
-never taken; `-fno-tree-vrp` removes it) and seed 14 programs 629 and 4570 (the latter
-only together with the other programs of its unit; `-fno-thread-jumps` removes both).
-No undefined behaviour was found in them (sanitizer, `-Werror=uninitialized`,
-`-Werror=maybe-uninitialized`, `-Werror=return-type`, the generator's sequencing rules),
-so they are taken as GCC faults in its floating-point range tracking; a reduction to a
-small reproducer was not reached (256 lines). The fuzzer therefore builds a unit whose
-outputs differ again with GCC `-O0 -fsanitize=undefined,float-cast-overflow
--fsanitize-undefined-trap-on-error`: if that agrees with slopcc in every line, the
-programs are printed as "GCC -O2 disagreement" and do not fail the run; anything else
-fails it (D-143 choice 12). The programs are reproduced with `python3
-tests/slopcc/codegen_fuzz.py PROGRAMS SEED`, which writes the failing unit to
+**GCC `-O2` disagreements.** When slopcc and GCC `-O2` differ, the fuzzer builds the
+unit again with GCC `-O0 -fsanitize=undefined,float-cast-overflow
+-fsanitize-undefined-trap-on-error` (only that build; plain `-O0` and `-O1` are not
+built by the fuzzer). If that build traps or differs from slopcc, the unit fails. If it
+agrees with slopcc in every line, each differing program must be in `KNOWN_GCC_O2`, a
+table of (seed, program) pairs with what is known of each; any other program fails the
+unit (D-143 choice 12). A sanitizer misses some undefined behaviour (unsequenced side
+effects, uninitialised reads, aliasing), which `-O2` can expose while slopcc and `-O0`
+agree, so a new disagreement has to be looked into before it is listed. What is known,
+from this session's runs (GCC 16.2.1, the dev container: x86-64 code under Rosetta on an
+arm64 Mac) and from the independent review of the first round:
+
+| Program | Flags that remove it (others do not) | Verdict |
+|---|---|---|
+| seed 14 program 629 | `-O1`, `-O2 -fno-inline`; not `-fno-tree-vrp`, `-fno-thread-jumps` or both together, in its unit or alone | GCC fault, high confidence (review): the correct value is a NaN, derived by hand and given by slopcc and GCC `-O0`; `-O2` gives a finite value. Seen at run time under Rosetta only. Listed |
+| seed 14 program 4570 | `-fno-thread-jumps`, `-fno-inline`; not `-fno-tree-vrp`. Differs only inside its unit of 100 programs | undetermined (review: probably GCC); the value was not derived by hand. Seen under Rosetta only. Listed |
+| seed 7 program 303 | `-fno-tree-vrp`, `-fno-thread-jumps`, `-fno-inline`; `-O1` | GCC bug, confirmed (review, and the reproducer below, from GCC's assembly, so not a Rosetta effect). Since its two subtractions with a constant left operand go through `fsub_l` (above), it no longer disagrees and is not listed |
+
+The first round's account was partly wrong and is corrected here: `-fno-thread-jumps`
+does not remove program 629's disagreement (so GCC `-O2 -fno-tree-vrp -fno-thread-jumps`
+as the oracle would not make seed 14 pass); program 303's wrong code is on the path that
+runs, not on a branch never taken (its output differs, so the wrong code ran); a small
+reproducer exists; and the statement that CI's seed 14 run fails without the check
+build was never seen in CI (the only CI run of this branch so far stopped earlier, at
+`slopcc-sema-fuzz`): it is an expectation from local runs, where 10,000 programs of
+seed 14 give the two listed disagreements. The reproducer, written in this session from
+the review's description of program 303:
+
+```c
+long double a = 3.0L;
+int sink;
+__attribute__((noipa)) double f(unsigned n)
+{
+    long double v = (a + __builtin_huge_vall()) * n;   /* n == 0: inf * 0 is a NaN */
+    if (v > -1.0L) sink = 1;
+    double r = a;
+    if (r != r)
+        return 1;
+    return r;
+}
+int main(void) { return f(0) > 0.0; }
+```
+
+`gcc -std=c17` exits with 1 at `-O0`, `-O1` and `-O2 -fno-tree-vrp` (or
+`-fno-thread-jumps`), and with 0 at `-O2` (`-O2 -fno-inline` too). In the `-O2` assembly
+the edge on which `v > -1.0L` is false, the one taken since `v` is a NaN, returns the
+constant `0xfff0000000000000` (minus infinity) whenever `r` is not a NaN: GCC treats the
+false edge as `v <= -1`, forgetting the unordered case. A failing unit is reproduced with
+`python3 tests/slopcc/codegen_fuzz.py PROGRAMS SEED`, which writes it to
 `build/test/slopcc/codegen-fuzz/`.
 
 **Mutation check** (2026-12-12): eighteen deliberate bugs, each built and run against
@@ -2167,3 +2219,14 @@ caught:
 
 The surviving `isnormal` mutation led to the class-boundary checks in `run/float.c.in`,
 which then found the hexadecimal `long double` bug of §7.
+
+**The review's surviving mutants** (second round, 2026-12-13), each applied to a copy of
+the tree with slopcc rebuilt from scratch, now caught:
+
+| Mutation | Caught by |
+|---|---|
+| G9: the 16-byte home stride skips the last vreg, so a lone `long double` vreg gets an 8-byte home and `fstpt -8(%rbp)` overwrites the saved `%rbp` | run-test (`float`: the slopcc build dies with SIGSEGV) |
+| C4: the sticky digit of a constant longer than 12,000 digits is 0 | float-consts (6 values, one per new constant) |
+| G10: `%al` one less than the vector registers used | codegen-test (the `%al` check) |
+| G1: `unsigned long` 0 to `long double` takes the "add 2^64" path | run-test (`float`, `ull2l0`; before, only the fuzzer) |
+| Z1: the `double` negation of ±0 gives +0 | codegen-fuzz (9 of 10 units of 1,000 programs, seed 14; with the old zero rules all 10 passed) |

@@ -793,8 +793,9 @@ reserved for the compiler; D-113 explains).*
     has its exact value.
   - IR: types `f32`, `f64` and `f80`; `itof` (from a signed 64-bit integer), `ftoi` (to
     a signed 64-bit integer, truncating), `fconv`, `fdiv`; every other conversion is
-    built from these in `lexpr.c` (README §13). Floating vregs in a function with a
-    `long double` get 16-byte homes.
+    built from these in `lexpr.c` (README §13). In a function with an `f80` vreg every
+    vreg, integer ones too, and the scratch home get 16-byte homes; other functions keep
+    8-byte homes.
   - Back end: `float` and `double` in SSE2 registers through memory homes; `long double`
     on the x87 stack, loaded and stored with `fldt`/`fstpt`, never kept there between
     two IR instructions. Calling convention: the System V classification for scalars
@@ -833,7 +834,8 @@ reserved for the compiler; D-113 explains).*
   5. **`__builtin_signbit` gives 0 or 1** (C17 7.12.3.6 asks only for a nonzero value
      for a negative sign; GCC 16.2.1 `-O2` gives 1 for a `double`, the sign bit in place
      for a `float`, -2147483648, and 512 for a `long double`). Alternatives: (a) as now;
-     (b) GCC's values, which differ by type and optimisation level.
+     (b) GCC's values, which depend only on the type (the same at `-O0` and `-O2`; 1
+     when GCC folds a constant operand).
   6. **`long double` to an integer switches the x87 rounding mode** (`fnstcw`, `fldcw`
      with rounding toward zero, `fistpq`, `fldcw` back), as GCC does for the x86-64
      baseline. Alternatives: (a) as now; (b) `fisttpq`, one instruction but SSE3, which
@@ -844,17 +846,21 @@ reserved for the compiler; D-113 explains).*
      the cost of an extension. Alternatives: (a) as now; (b) the 32-bit forms as well, as
      GCC uses.
   8. **`%al` holds the number of SSE registers used** for a call through a function
-     type without a prototype (extending D-140 choice 4, where it was always 0).
+     type without a prototype (extending D-140 choice 4, where it was always 0);
+     `slopcc-codegen-test` checks the count in the assembly.
      Alternatives: (a) as now; (b) always 8, the upper bound; (c) set it for no call.
   9. **Floating constants in code are immediates**: a known value is written into its
      home with integer moves of its bit pattern (`movl`, `movq`, `movabsq`; `movw` for
      the sign and exponent of a `long double`), not loaded from a `.rodata` constant as
      GCC does. No new directive or data label. Alternatives: (a) as now; (b) a `.rodata`
      constant pool.
-  10. **`long double` copies go through the x87** (`fldt M` then `fstpt M`), not through
-      two integer moves of 8 and 2 bytes: one load and one store form for the assembler,
-      the same bytes for every value (an 80-bit load converts nothing). Alternatives:
-      (a) as now; (b) integer moves.
+  10. **`long double` loads and stores between memory and a home go through the x87**
+      (`fldt M` then `fstpt` to the home, `fldt` from the home then `fstpt M`), not
+      through two integer moves of 8 and 2 bytes: one load and one store form for the
+      assembler, the same bytes for every value (an 80-bit load converts nothing). A
+      copy from one vreg's 16-byte home to another's (`IR_COPY`) is two `movq` through
+      `%rax`, as for any 16 bytes. Alternatives: (a) as now; (b) integer moves for the
+      loads and stores too.
   11. **An evaluated floating conversion out of range is an error in every required
       constant expression** ("floating value out of the range of the integer type in a
       constant expression"), now also for a floating expression that is not a constant
@@ -862,22 +868,32 @@ reserved for the compiler; D-113 explains).*
       these and only warns in some places; the GCC check of `slopcc-sema-fuzz` counts the
       rest in the strict class of D-113. Alternatives: (a) as now; (b) accept with GCC
       where it only warns.
-  12. **A GCC `-O2` disagreement in the code generation fuzzer is checked, then
-      reported, not failed.** When slopcc's and GCC `-O2`'s outputs differ, the unit is
-      built again by GCC at `-O0` with the undefined-behaviour sanitizer trapping; if
-      that build runs and gives exactly slopcc's output, the differing programs are
-      printed as "GCC -O2 disagreement" and the unit does not fail; otherwise it fails as
-      before. GCC 16.2.1 `-O2` computes three generated floating programs unlike its own
-      `-O0` and `-O1`, both sanitized builds and slopcc (seed 7 program 303, removed by
-      `-fno-tree-vrp`; seed 14 programs 629 and 4570, the latter only inside its unit,
-      removed by `-fno-thread-jumps`; the passes that track floating-point value
-      ranges), with no undefined behaviour found by the sanitizer, the `-Wuninitialized`
-      and `-Wreturn-type` checks, or a review of the generator's sequencing. Without
-      this, CI's run (seed 14) fails on GCC. A slopcc bug still fails the run, because
-      slopcc must then also differ from GCC `-O0`. Alternatives: (a) as now; (b) GCC
-      `-O2 -fno-tree-vrp -fno-thread-jumps` for the oracle (hides only the known passes,
-      but also future ones of theirs); (c) GCC `-O0` or `-O1` as the oracle (loses
-      `-O2`'s sensitivity to undefined behaviour in the generator, which found a
+  12. **A GCC `-O2` disagreement in the code generation fuzzer passes only for a listed
+      program.** When slopcc's and GCC `-O2`'s outputs differ, the unit is built again
+      by GCC at `-O0` with the undefined-behaviour sanitizer trapping (that build only).
+      If it traps or differs from slopcc, the unit fails. If it gives exactly slopcc's
+      output, every differing program must be in the fuzzer's table `KNOWN_GCC_O2`
+      (seed, program, what is known), or the unit fails; `codegen_fuzz_selftest.py`
+      checks this. The table lists seed 14 programs 629 and 4570, the two disagreements
+      that 10,000 programs of seed 14 (CI's run) give locally. What is known (GCC
+      16.2.1; run-time results from the dev container, x86-64 under Rosetta):
+      - program 629: removed by `-O1` or `-O2 -fno-inline`, not by `-fno-tree-vrp`,
+        `-fno-thread-jumps` or both; the independent review derived the correct value
+        (a NaN, which slopcc and `-O0` give) by hand and calls it a GCC fault with high
+        confidence;
+      - program 4570: differs only inside its unit of 100 programs; removed by
+        `-fno-thread-jumps` or `-fno-inline`, not by `-fno-tree-vrp`; undetermined;
+      - seed 7 program 303 (no longer generated in its old form, so not listed): a GCC
+        bug, confirmed from GCC's assembly by the review and by a 12-line reproducer
+        (README §13) whose `-O2` code returns minus infinity, on the edge that runs, for
+        any value that is not a NaN; removed by `-fno-tree-vrp`, `-fno-thread-jumps` or
+        `-fno-inline`.
+      That CI's seed 14 run would fail without the check build is an expectation from
+      these local runs; CI has not reached `slopcc-codegen-fuzz` on this branch yet.
+      Alternatives: (a) as now; (b) GCC `-O2` with optimisation flags turned off for the
+      oracle: `-fno-tree-vrp -fno-thread-jumps` does not remove program 629, only
+      `-fno-inline` (or `-O1`) removes all three; (c) GCC `-O0` or `-O1` as the oracle
+      (loses `-O2`'s sensitivity to undefined behaviour in the generator, which found a
       generator bug in 14d); (d) leave the run failing until GCC is fixed.
 - **Why:** exact arithmetic is the only way to match GCC's constants bit for bit without
   floating point in slopcc; SSE2 for `float` and `double` is what the ABI and GCC use, so
@@ -886,5 +902,8 @@ reserved for the compiler; D-113 explains).*
 - **Consequences:** no real source is refused for floating point any more (README §10
   "Real sources"); the code is as slow as the integer code of D-140 (every value through
   memory), which 14l is to improve. One GCC deviation from C17 was found and is avoided
-  by the fuzzer, not imitated: GCC 16.2.1 turns `0.0 - x` into `-x` even at `-O0`, which
-  gives `-0.0` for `x == 0` where C17 F.9.2 requires `+0.0` (README §13 "Tests").
+  by the fuzzer, not imitated: GCC 16.2.1 turns `0.0 - x` into `-x` even at `-O0` when `x`
+  comes from an integer (also when the zero is a constant expression), which gives `-0.0`
+  for `x == 0` where C17 F.9.2 requires `+0.0`; the fuzzer sends a subtraction with a
+  constant left operand through a volatile helper and otherwise observes the sign of
+  zeros (README §13 "Tests").
