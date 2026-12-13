@@ -917,16 +917,18 @@ compiled by slopcc, §2) waits for 14f.
   returning a structure), `builtin()` (`lexpr.c`; the floating builtins are 14e's and
   done), the `N_ASM` case of `lower_stmt()` (`lstmt.c`), `cg_ir_type()`,
   `cg_auto_object()` and `make_piece()` (`__int128`). What the sources use
-  (`slopcc-codegen-sources`, §10 "Real sources"): calls to variadic functions in 190 of
-  314 runs (`printf` and the like; the largest group by far), variadic definitions in 21,
-  structures returned by value in 23 and passed by value in 10, `__int128` arithmetic
+  (`slopcc-codegen-sources`, §10 "Real sources", after 14e): calls to variadic functions
+  in 192 of 316 runs (`printf` and the like; the largest group by far), variadic
+  definitions in 21, structures returned by value in 24 and passed by value in 14
+  (sloplibc's maths returns and passes `double` pairs, `sloplibc/src/xpair.h`), `__int128` arithmetic
   in 3 (one of them, `tests/toolchain/audit/static-libgcc.c`, also has the run counted
   for `__int128` static objects; one refusal per function hides the others, so
   these are lower bounds),
-  `__asm__` in 3 (`sloplibc/src/math.c`, `sloplibc/src/xpair.h`,
-  `tests/sloplibc/libc-test-mtrans.c`), and the builtins `__builtin_bswap16`,
-  `__builtin_bswap32`, `__builtin_clzl`, `__builtin_ctzl` and `__builtin_memcpy` (4 runs
-  each since `main`'s allocator came in, `sloplibc/src/malloc.c` and `malloc-debug.h`), `__builtin_add_overflow`,
+  `__asm__` in 12 (`sloplibc/src/math.c` and every maths file through `xpair.h`'s
+  `fsqrt`; `tests/sloplibc/libc-test-mtrans.c`), and the builtins `__builtin_bswap16`,
+  `__builtin_bswap32`, `__builtin_clzl` (5 runs), `__builtin_ctzl` and `__builtin_memcpy`
+  (4 runs each since `main`'s allocator came in, `sloplibc/src/malloc.c` and
+  `malloc-debug.h`), `__builtin_add_overflow`,
   `__builtin_sub_overflow`, `__builtin_mul_overflow`, `__builtin_unreachable` and the
   `__builtin_va_*` family. The floating parts of 14f:
   - Variadic calls: `%al` already holds the number of vector registers used for a call
@@ -954,7 +956,7 @@ compiled by slopcc, §2) waits for 14f.
   operand order is a trap). slopcc's floating compares are `ucomiss`, `ucomisd` and
   `fucomip` only: it emits no SSE compare with a fixed predicate (`cmpltsd`, ...) and no
   `fnstsw`. The run-test corpus (20 programs, `float`, `floatabi`, `floatinit` and
-  `libcfloat` among them), the IR cases, `slopcc-codegen-sources` (86 real sources compiled, 117,233
+  `libcfloat` among them), the IR cases, `slopcc-codegen-sources` (92 real source runs compiled, 137,422
   lines of assembly), `slopcc-codegen-fuzz` (100 translation units of 100 programs, with floating code
   since 14e) and
   `slopcc-float-consts` (static floating data) are ready-made inputs to compare `slopas`
@@ -1214,10 +1216,11 @@ most conservative reading and recorded with its alternatives; none blocks 14f:
   payload refused, quiet comparisons, `signbit` giving 0 or 1, the x87 rounding mode
   switched around a `long double` to integer conversion, only the 64-bit conversion
   forms, `%al` = the number of SSE registers for calls without a prototype, floating
-  constants as immediates, `long double` copies through the x87, an evaluated
+  constants as immediates, `long double` loads and stores through the x87, an evaluated
   out-of-range floating conversion an error in every required constant expression, and
-  the code generation fuzzer reporting a GCC `-O2` disagreement instead of failing when
-  GCC `-O0` with the undefined-behaviour sanitizer agrees with slopcc.
+  the code generation fuzzer passing a GCC `-O2` disagreement only for a program in its
+  table of known ones, and only when GCC `-O0` with the undefined-behaviour sanitizer
+  agrees with slopcc.
 
 **No other question is open.** The owner's answers of 2026-12-07 settled the three questions of the 14c
 review (§1 items 20-22) and approved every proposal the agents had made to make the
@@ -1917,29 +1920,33 @@ buffer have tests (`slopcc-codegen-test`, `tests/slopcc/run/longnames.c.in`).
 | `slopcc-run-test` | `tests/slopcc/run/`: 16 programs (`abi`, `arith`, `basic`, `bitfields`, `calls`, `conversions`, `deep`, `fallthrough`, `initializers`, `longnames` (names of 153 to 100,000 characters), `mainend` (`main` reaching its closing brace after a call that left 7 in `%eax`), `misc` with two translation units, `overrides` (overriding initializers and zero-fill elements, static and automatic), `pointers` (also run-time indexes on elements of 3, 5, 6 and 7 bytes), `statements`, `structs`), each built twice: by slopcc (`-S`, slopcc-ubsan must give the same text, GNU `as`) and by GCC with the project's CFLAGS, both linked against sloplibc like the project's programs and checked by the ELF audit; both must print exactly `NAME.out` (checked by hand where it can be: the boundary values, layouts and byte dumps; GCC's agreement shows the rest) and exit with the status the first line states. `abi.gcc.c.in` is always compiled by GCC, so calls cross between the compilers both ways; the test checks on GCC's assembly that `g_keep` really keeps values in every callee-saved register |
 | `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`; a refusal creates no output file and leaves an existing one as it was), the driver (default output name and directory, `-o`, `-o -`, `-c`, the output equal to the input by any name, unwritable output, a symbolic link as output, a write error part way through a created and an existing file), the frame limit (also with `--dump-ir`, and found before anything is written to a pipe), the memory limit (near it a run either compiles or writes nothing; slopcc only), static `_Bool` objects from address constants, what is compiled although floating or `__int128` types are involved, the agent's choices of D-140 that a program can observe ("choices": order of evaluation, sections, `.L` names, volatile accesses, bit-field widths, ...), the same output on every run; on slopcc and slopcc-ubsan |
 | `slopcc-codegen-fuzz` | 10,000 generated programs (`tests/slopcc/codegen_fuzz.py`, seed 14) free of undefined behaviour by construction (its docstring lists how), in units of 100, built by slopcc (and slopcc-ubsan, which must give the same text) and by GCC `-O2`; the outputs must agree |
-| `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set, 314 runs) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`) or is refused with "not supported yet" only, counted by reason; anything else fails |
+| `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set, 316 runs) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`) or is refused with "not supported yet" only, counted by reason; anything else fails |
 
 ### Real sources
 
-`make slopcc-codegen-sources` (2026-12-12, after 14e, x86-64 container, 42 s): of the
-302 runs of the `slopcc-diff` set, 86 compile and assemble (117,233 lines of assembly),
-216 are refused, none fails, and none is refused for floating point any more (before 14e:
-83 of 300 compiled, 25 runs refused for floating-point code and 2 for floating
-initializers). A refused run reports every construct it meets, one per function; the
-reasons (runs, then constructs):
+`make slopcc-codegen-sources` (2026-12-13, after 14e and the merge of the 14d branch
+with `main`, x86-64 container, 38 s): of the 316 runs of the `slopcc-diff` set, 92
+compile and assemble (137,422 lines of assembly), 224 are refused, none fails, and none
+is refused for floating point (14d on the same sources: 25 runs refused for
+floating-point code and 2 for floating initializers). Of the compiled runs, only those of
+`sloplibc/src/printf-float.c` and `sloplibc/src/time.c` contain floating instructions;
+`run/libcfloat` runs both. A refused run reports every construct it meets, one per
+function; the reasons (runs, then constructs):
 
 | Runs | Constructs | Reason (sub-item) |
 |---|---|---|
-| 188 | 881 | call of a variadic function (14f) |
-| 23 | 224 | structure or union returned by value (14f) |
+| 192 | 923 | call of a variadic function (14f) |
+| 24 | 228 | structure or union returned by value (14f) |
 | 21 | 37 | definition of a variadic function (14f) |
-| 13 | 54 | structure or union passed by value (14f) |
+| 14 | 65 | structure or union passed by value (14f) |
 | 12 | 14 | `__asm__` (14f) |
+| 5 | 5 | `__builtin_clzl` (14f) |
+| 4 | 4 | `__builtin_ctzl` (14f) |
+| 4 | 10 | `__builtin_memcpy` (14f) |
 | 3 | 6 | `__int128` arithmetic (14f) |
 | 1 | 2 | `__int128` object (14f) |
 | 1 | 2 | `__builtin_bswap16` (14f) |
 | 1 | 2 | `__builtin_bswap32` (14f) |
-| 1 | 1 | `__builtin_clzl` (14f) |
 | 1 | 1 | `__builtin_mul_overflow` (14f) |
 | 1 | 1 | `__builtin_unreachable` (14f) |
 | 1 | 1 | `__builtin_va_arg` (14f) |
