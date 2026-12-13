@@ -64,7 +64,11 @@ where a named list expects it, each counted:
     loops and copies into calls; slopcc never calls them by itself, D-140 choice 3);
   - DROPPED_REFS: an undefined symbol only in slopcc's object that only local functions
     GCC does not keep refer to (checked through the relocations of .text);
-  - FOLDED_GLOBAL: a file-scope static GCC folded into its uses or removed;
+  - FOLDED_GLOBAL: a file-scope static only in slopcc's object, by object and name with
+    its section kind and size there, that GCC folded into its uses or removed. It has no
+    counterpart whose initial contents could be compared, so the contents check skips it
+    (counted apart); a listed static found anywhere else (on both sides, on GCC's side,
+    nowhere, or of another kind or size) fails as an entry that no longer applies;
   - MOVED_STATICS and REMOVED_STATICS: a block-scope static GCC put in read-only data
     because nothing writes it (matched by one of slopcc's in data of the same size), or
     removed.
@@ -145,16 +149,22 @@ DROPPED_REFS = {
     ("passwd-test/db.o", "chown"): 1,
     ("slopuser-test/db.o", "chown"): 1,
 }
-# `static const char *program` of the account tools and the `standard_fd_guard` of
-# passwd, both builds; the RFC 5903 test keys of slopcrypto's EC test.
-FOLDED_GLOBAL = {("slopuser/main.o", "program"): 1, ("slopuser/login.o", "program"): 1,
-                 ("slopuser/passwd.o", "program"): 1,
-                 ("slopuser/passwd.o", "standard_fd_guard"): 1,
-                 ("slopuser-test/main.o", "program"): 1,
-                 ("passwd-test/passwd.o", "program"): 1,
-                 ("passwd-test/passwd.o", "standard_fd_guard"): 1,
-                 ("tests/slopcrypto/slopcrypto-test-pubkey-ec.o", "rfc5903_p256"): 1,
-                 ("tests/slopcrypto/slopcrypto-test-pubkey-ec.o", "rfc5903_p384"): 1}
+# File-scope statics only in slopcc's object, with their (section kind, size) there:
+# `static const char *program` of the account tools (never written; GCC folds the pointer
+# into its uses) and passwd's `static int standard_fd_guard[3]` (written, never read; GCC
+# removes it), both builds; the RFC 5903 test keys of slopcrypto's EC test (`static const`
+# structures GCC reads at compile time and does not keep).
+FOLDED_GLOBAL = {("slopuser/main.o", "program"): ("data", 8),
+                 ("slopuser/login.o", "program"): ("data", 8),
+                 ("slopuser/passwd.o", "program"): ("data", 8),
+                 ("slopuser/passwd.o", "standard_fd_guard"): ("data", 12),
+                 ("slopuser-test/main.o", "program"): ("data", 8),
+                 ("passwd-test/passwd.o", "program"): ("data", 8),
+                 ("passwd-test/passwd.o", "standard_fd_guard"): ("data", 12),
+                 ("tests/slopcrypto/slopcrypto-test-pubkey-ec.o", "rfc5903_p256"):
+                     ("rodata", 56),
+                 ("tests/slopcrypto/slopcrypto-test-pubkey-ec.o", "rfc5903_p384"):
+                     ("rodata", 56)}
 # slopuser's auth test: `static const char *unusable[]` (9 pointers nothing writes, read-only
 # data in GCC's object) and `static const char *system_part` (removed by GCC).
 MOVED_STATICS = {("tests/slopuser/auth-test.o", 72): 1}
@@ -342,18 +352,22 @@ USED = collections.Counter()
 COMPARED = set()
 
 
-def allowed(table, key, n, what, counts):
-    """Whether TABLE (one of the named lists of GCC -O2 effects) expects N of KEY."""
+def allowed(table, key, n, what, counts, count=None):
+    """Whether TABLE (one of the named lists of GCC -O2 effects) expects N of KEY (for
+    FOLDED_GLOBAL: N is the static's section kind and size; COUNT is how many to count,
+    N if not given)."""
     if table.get(key, 0) != n:
         return False
     USED[(id(table), key)] += 1
-    counts[what] += n
+    counts[what] += n if count is None else count
     return True
 
 
 def o2_effects(label, a, b, slop, slop_statics, counts):
     """Take the GCC -O2 effects the named lists expect for LABEL out of the summaries
-    a (GCC) and b (slopcc) and of slop_statics, so that the checks after see none."""
+    a (GCC) and b (slopcc) and of slop_statics, so that the checks after see none.
+    Returns the names of the file-scope statics FOLDED_GLOBAL took out."""
+    folded = set()
     dropped = {n for n in b["lfunc"] if n not in a["lfunc"]}
     for n in sorted(a["undef"] - b["undef"]):
         if n in ("memset", "memcpy", "memmove") and \
@@ -366,9 +380,10 @@ def o2_effects(label, a, b, slop, slop_statics, counts):
                         "references only from functions GCC dropped", counts):
             b["undef"].discard(n)
     for n in sorted(set(b["lobj"]) - set(a["lobj"])):
-        if allowed(FOLDED_GLOBAL, (label, n), 1, "file-scope statics GCC folded or removed",
-                   counts):
+        if allowed(FOLDED_GLOBAL, (label, n), b["lobj"][n],
+                   "file-scope statics GCC folded or removed", counts, 1):
             del b["lobj"][n]
+            folded.add(n)
     for (k, size), n in sorted(a["statics"].items()):
         if k == "rodata" and slop_statics[("data", size)] >= n and \
                 allowed(MOVED_STATICS, (label, size), n,
@@ -381,6 +396,7 @@ def o2_effects(label, a, b, slop, slop_statics, counts):
                                    "unread or constant statics GCC removed", counts):
             slop_statics[(k, size)] -= n
     slop_statics += collections.Counter()
+    return folded
 
 
 def unused_entries():
@@ -397,7 +413,7 @@ def compare_with_gcc(label, gcc, slop, slop_asm, counts):
     COMPARED.add(label)
     a, b = summary(gcc), summary(slop)
     slop_statics = block_statics(slop_asm)
-    o2_effects(label, a, b, slop, slop_statics, counts)
+    folded = o2_effects(label, a, b, slop, slop_statics, counts)
     if a["def"] != b["def"]:
         ka, kb = set(a["def"]), set(b["def"])
         fail("%s: defined symbols differ: only GCC %s, only slopcc %s, different %s" %
@@ -432,6 +448,11 @@ def compare_with_gcc(label, gcc, slop, slop_asm, counts):
     counts["block-scope statics matched"] += sum((a["statics"] & slop_statics).values())
     counts["constant statics GCC folded away"] += sum(extra.values())
     ca, cb = named_contents(gcc), named_contents(slop)
+    # A static FOLDED_GLOBAL took out is in slopcc's object only: nothing to compare.
+    for n in sorted(folded):
+        if n in cb and n not in ca:
+            del cb[n]
+            counts["file-scope statics only in slopcc's object"] += 1
     differ = [n for n in sorted(set(ca) | set(cb)) if ca.get(n) != cb.get(n)]
     if differ:
         fail("%s: initial contents of named objects differ (or the object is on one side "
@@ -612,11 +633,12 @@ def main():
     print("slopcc-libc-compare: %d objects: %d equal to GNU as's from the same assembly "
           "(as_elf.py: sections, contents, symbols, relocations); against GCC's objects "
           "the same %d global symbols defined, %d undefined, %d global objects of the same "
-          "sizes, %d named objects of the same initial contents, %d block-scope statics of "
-          "the same sizes" %
+          "sizes, %d named objects of the same initial contents (%d more only in slopcc's "
+          "object, by FOLDED_GLOBAL), %d block-scope statics of the same sizes" %
           (len(objs), counts["objects equal to GNU as's"],
            counts["global symbols defined"], counts["undefined symbols"],
            counts["global objects"], counts["named objects with the same initial contents"],
+           counts["file-scope statics only in slopcc's object"],
            counts["block-scope statics matched"]))
     print("slopcc-libc-compare: expected differences: %d constant statics GCC folded "
           "away (FOLDED), %d GCC switch tables, %d GCC clones of local functions, %d local "
