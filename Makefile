@@ -680,7 +680,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopcc slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
         slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
         slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-fuzz-opt slopcc-codegen-sources \
-        slopcc-opt-test slopcc-opt-suites slopcc-run-test slopcc-float-consts slopcc-abi-matrix slopcc-libc-math \
+        slopcc-opt-test slopcc-opt-suites qemu-insn-count qemu-insn-count-check \
+        qemu-insn-count-test slopcc-run-test slopcc-float-consts slopcc-abi-matrix slopcc-libc-math \
         slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources \
         slopcc-ubsan-libc
 
@@ -3135,6 +3136,24 @@ slopcc-opt-suites: $(SLOPCC_OPT_SUITES)
 	done
 	@echo "slopcc-opt-suites: PASS ($(words $(SLOPCC_OPT_SUITES)) suites with -O1)"
 
+# The instruction-counting QEMU plugin and its test (14l, README §18): a build-time
+# tool for slopcc's measured gain. qemu-insn-count-check compiles the plugin with QEMU's
+# installed qemu-plugin.h to check its own declarations of the API against it.
+QEMU_INSN_COUNT := $(BUILD)/tools/qemu-insn-count.so
+QEMU_PLUGIN_CFLAGS ?= -I/usr/include/glib-2.0 -I/usr/lib/glib-2.0/include
+qemu-insn-count: $(QEMU_INSN_COUNT)
+$(QEMU_INSN_COUNT): scripts/qemu-insn-count.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=c17 -O2 -Wall -Wextra -Werror -fPIC -shared -fvisibility=hidden \
+	    -fno-stack-protector -nostdlib -o $@ $<
+qemu-insn-count-check: scripts/qemu-insn-count.c
+	@$(CC) -std=c17 -Wall -Wextra -Werror -DQIC_CHECK_HEADER $(QEMU_PLUGIN_CFLAGS) \
+	    -fsyntax-only $<
+	@echo "qemu-insn-count-check: PASS (the plugin's API declarations match qemu-plugin.h)"
+qemu-insn-count-test: $(QEMU_INSN_COUNT) qemu-insn-count-check $(BUILD)/.audit-slopcc
+	@BUILD="$(BUILD)" AS="$(AS)" LD="$(LD)" QEMU_INSN_COUNT="$(QEMU_INSN_COUNT)" \
+	    $(PYTHON) tests/slopcc/insn_count_test.py
+
 # The same generated programs built by slopcc -O1 and by slopcc unoptimised, the results
 # compared (14l, README §18); slopcc-ubsan -O1 must give the same assembly as slopcc -O1.
 slopcc-codegen-fuzz-opt: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_START) $(SLOPLIBC_LIB)
@@ -3273,7 +3292,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
        slopcc-run-test slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
        slopcc-float-consts slopcc-abi-matrix slopcc-libc-math slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources slopcc-ubsan-libc \
-       slopcc-opt-test slopcc-codegen-fuzz-opt slopcc-opt-suites
+       slopcc-opt-test slopcc-codegen-fuzz-opt slopcc-opt-suites qemu-insn-count-test
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
