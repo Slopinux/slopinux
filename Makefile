@@ -679,7 +679,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
         slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
         slopcc-run-test slopcc-float-consts slopcc-abi-matrix slopcc-libc-math \
-        slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources
+        slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources \
+        slopcc-ubsan-libc
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -3147,6 +3148,17 @@ slopcc-ubsan-sources: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" UBSAN_FLAGS="$(UBSAN_FLAGS)" \
 	    $(PYTHON) tests/slopcc/ubsan_sources.py
 
+# 14k: libc-test's UBSan build compiled by slopcc, linked against GCC's UBSan sloplibc
+# and against one whose C members are slopcc's too; run by scripts/tests/libc-test.sh
+# beside GCC's UBSan builds, which it must behave like.
+slopcc-ubsan-libc: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(LIBC_TEST_UBSAN_AUDIT) \
+                   $(LIBC_TEST_UBSAN_DEBUG_AUDIT) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB) \
+                   $(SLOPLIBC_UBSAN_DEBUG_LIB)
+	@BUILD="$(BUILD)" CC="$(CC)" AR="$(AR)" UBSAN_FLAGS="$(UBSAN_FLAGS)" LDFLAGS="$(LDFLAGS)" \
+	    SLOPLIBC_UBSAN_START="$(SLOPLIBC_UBSAN_START)" SLOPLIBC_UBSAN_LIB="$(SLOPLIBC_UBSAN_LIB)" \
+	    SLOPLIBC_UBSAN_DEBUG_LIB="$(SLOPLIBC_UBSAN_DEBUG_LIB)" LIBC_TEST_SRCS="$(LIBC_TEST_SRCS)" \
+	    $(PYTHON) tests/slopcc/ubsan_libc.py
+
 # 14k's differential fuzzer: generated programs whose undefined behaviour is known by
 # construction (or which have none), slopcc's trap or no trap compared with GCC's.
 slopcc-ubsan-fuzz: $(BUILD)/.audit-slopcc $(SLOPLIBC_START) $(SLOPLIBC_LIB)
@@ -3230,7 +3242,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse slopcc-parse-fuzz \
        slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
        slopcc-run-test slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
-       slopcc-float-consts slopcc-abi-matrix slopcc-libc-math slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources
+       slopcc-float-consts slopcc-abi-matrix slopcc-libc-math slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources slopcc-ubsan-libc
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
