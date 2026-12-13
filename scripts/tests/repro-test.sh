@@ -191,7 +191,7 @@ for p in "$B1"/slop/bin/*; do
     compare_pair "slopcc build $f" "$B1/slop/$f" "$B2/slop/$f"
     slop_programs=$((slop_programs + 1))
 done
-[ "$slop_programs" -ge 34 ] || fail "only $slop_programs programs in $B1/slop/bin"
+[ "$slop_programs" -ge 33 ] || fail "only $slop_programs programs in $B1/slop/bin"
 for f in slopcc-initramfs.cpio slopcc-slopinit-initramfs.cpio slopcc-login-initramfs.cpio \
          slopcc-slopnet-initramfs.cpio slopcc-stage6-root.img; do
     compare_pair "$f" "$B1/$f" "$B2/$f"

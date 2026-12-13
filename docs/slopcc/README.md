@@ -25,8 +25,11 @@ D-095), 14b (a static assertion as a `for` statement's declaration; §5, D-111) 
 In parallel, sub-items 14g — the assembler `slopas` (§11, D-142) — and 14h — the static
 linker `slopld` and the archiver `sloparc` (§12, D-141) — were implemented and tested
 against GNU `as`, GNU ld and GNU ar. 14i (§15, D-145) joins the four: sloplibc and
-libc-test built by slopcc's tools alone; 14j (§17, D-147) builds every other C
-component and C test program the same way. **14k is next (§7).**
+libc-test built by slopcc's tools alone; it is implemented and not yet accepted, because
+CI's `make check` stops at `slopas-diff` (D-145's open questions A and B) before it
+reaches the host run of libc-test and the comparison (§15). 14j (§17, D-147) builds every
+other C component and C test program the same way, also implemented and not yet
+accepted. **14k is next (§7).**
 
 ## 1. Owner decisions (2026-12-06, D-095)
 
@@ -169,17 +172,18 @@ needed 14f and runs on 14f's branch (`slopcc-libc-math`, §14). 14f is done on i
 (`stage8-14f-slopcc-abi`, §14, D-144): variadic functions, structures by value, the rest
 of the ABI, `__int128`, the builtins and the `__asm__` subset; every real source
 compiles. 14g (`slopas`, §11, D-142) and 14h (`slopld`, `sloparc`, §12, D-141) are done
-on their branches, each tested against the GNU tool it replaces. 14i is done on its
-branch (`stage8-14i-slopcc-libc`, §15, D-145), which merges 14f, 14g and 14h:
-sloplibc's `start.o`, both libraries and libc-test built by slopcc, slopas, sloparc
-and slopld in a restricted environment whose record is checked; under `qemu-x86_64`
-the slopcc-built libc-test gives exactly the GCC build's output (its host and QEMU runs
-on x86-64 are CI's). 14j is done on its branch (`stage8-14j-slopcc-components`, §17,
-D-147), stacked on 14i: every other C component and C test program built by the same
-restricted build and compared with the GCC build; each component's suite gives the GCC
-build's result on the slopcc build except three slopsh small-stack tests, slopcrypto's
-constant-time branch audit and `journal-fuzz-debug`'s time limit (D-147), and its QEMU
-suites are in `make run-tests` (CI's). 14k to 14n have not started.
+on their branches, each tested against the GNU tool it replaces. 14i is implemented on
+its branch (`stage8-14i-slopcc-libc`, §15, D-145), which merges 14f, 14g and 14h, and
+is not yet accepted: sloplibc's `start.o`, both libraries and libc-test built by
+slopcc, slopas, sloparc and slopld in a restricted environment, every recorded command
+held to fixed forms and every file reproduced by a replay; under `qemu-x86_64` the
+slopcc-built libc-test gives exactly the GCC build's output. CI booted both
+slopcc-built libc-tests in QEMU and passed `slopcc-libc`, but its `make check` stops at
+`slopas-diff` (open questions A and B) before `slopcc-libc-test` and
+`slopcc-libc-compare`, which have not run on x86-64. 14j is implemented on its branch
+(`stage8-14j-slopcc-components`, §17, D-147), stacked on 14i: every other C component
+and C test program in the same build, its suites and QEMU boots (§17). 14k to 14n have
+not started.
 
 ## 3. Design
 
@@ -940,20 +944,26 @@ choice 3). **For 14l**: the slopcc build's open points are all its speed and fra
 sizes (§17 "Results": slopsh's nesting with a 1 MiB stack, `journal-fuzz-debug`'s
 90 s limit, slopcrypto's branch audit against GCC `-O2` counts).
 
-**14i is done** (2026-12-13, branch `stage8-14i-slopcc-libc`; §15, D-145): `make
-slopcc-libc` builds sloplibc and libc-test with slopcc, slopas, sloparc and slopld in
-`build/slop/`, in an empty environment whose `PATH` has no compiler, assembler, linker
-or archiver, and checks the recorded commands. **For 14j** (every other C component and
-the C test programs): extend the same build rather than starting another — add the
-components' objects, archives and programs to the rules inside `ifneq
-($(SLOPCC_BUILD_RECORD),)` (one `$(call SLOPB_COMPILE,...)` per source pattern, with
-the component's `-I`/`-D` options; `$(SLOPLD) -static [--wrap=SYMBOL ...] -Map=$@.map`
-for the links, which `slopld` accepts as GCC's driver passed them, README §12), add
-their audit stamps to `slopcc-libc-build`'s prerequisites (or a new target run through
-`scripts/slopcc-build.sh` the same way), and their sources to what
-`tests/slopcc/slopcc_build_check.py` must find compiled. The check then covers them
-without change. Two open questions (D-145 A and B) keep `slopas-diff` failing on two
-run-test inputs; nothing in the real sources reaches them.
+**14i is implemented, not yet accepted** (2026-12-13, branch `stage8-14i-slopcc-libc`;
+§15, D-145): `make slopcc-libc` builds sloplibc and libc-test with slopcc, slopas,
+sloparc and slopld in `build/slop/` through `scripts/slopcc-build.py`, in an empty
+environment whose `PATH` holds `mkdir` and those four tools; every recorded command must
+be one of six fixed forms, and a replay of the recorded commands must reproduce every
+file. It is accepted once CI has run `slopcc-libc-test`, `slopcc-libc-compare` and the
+two negative tests, which `make check` reaches only after `slopas-diff` (open questions
+A and B). **For 14j** (every other C component and the C test programs): extend the
+same build rather than starting another. Add the components' rules to
+`scripts/slopcc-libc.mk` (or a sibling makefile run the same way) in the fixed forms:
+tools by bare name, plain arguments, no other program, no shell syntax, no
+`$(shell ...)`; pass their objects as variables from the main Makefile's
+`$(SLOPB_STAMP)` rule, add their sources to `--sources` and their programs and
+archives to `--outputs`, and give each program an ELF audit outside, like
+`build/.audit-slopb-%`, run after `$(SLOPB_VERIFY)`. Links that need `--wrap=SYMBOL`
+need a seventh form: add it to `check_command` in `scripts/slopcc-build.py`, with a
+case in `tests/slopcc/buildcheck/cases.mk` that a malformed one fails. The replay and
+the comparison of the files then cover them without change. Two open questions (D-145
+A and B) keep `slopas-diff` failing on two run-test inputs; nothing in the real
+sources reaches them.
 
 The earlier handoffs follow.
 
@@ -1022,7 +1032,7 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
   `fucomip` only: it emits no SSE compare with a fixed predicate (`cmpltsd`, ...) and no
   `fnstsw`. The run-test corpus (25 programs since 14f, `float`, `floatabi`, `floatinit`
   and `libcfloat` among them), the IR cases, `slopcc-codegen-sources` (every real source
-  compiled since 14f: 320 runs, 2,044,933 lines of assembly), `slopcc-codegen-fuzz` (100
+  compiled since 14f: 320 runs, 2,047,031 lines of assembly), `slopcc-codegen-fuzz` (100
   translation units of 100 programs, with floating code since 14e and structures,
   variadic calls and `__int128` since 14f), `slopcc-abi-matrix` and
   `slopcc-float-consts` (static floating data) are ready-made inputs to compare `slopas`
@@ -3271,6 +3281,14 @@ structure aligned to more than 16 bytes is refused (no source has one).
   `s = f(s)` and a callee that reads the destination through a pointer see the old
   value (`run/structval`).
 - Copies stay inline (the owners' decision of D-140: no `memcpy` call by the compiler).
+  Since the review round, a copy of a constant size up to 16 bytes (a structure
+  assignment or initialization, the copy of a register-class argument into its slot, a
+  register-class result, a constant-size `__builtin_memcpy`; a MEMORY argument's copy
+  to the stack stays `rep movsb`) is loads and stores of 8, 4, 2 and 1 bytes through `%rax` at
+  increasing offsets, the source address in `%rcx` and the destination's in `%rdi`;
+  larger copies, sizes known only at run time and every copy from or to a volatile
+  structure (D-140 choice 17) stay `rep movsb` (D-144 choice 15). An exact overlap (a
+  structure assigned to itself) copies each byte onto itself.
 
 ### Variadic functions (System V ABI 3.5.7)
 
@@ -3312,15 +3330,20 @@ value apart, `pair` puts it together):
 
 - `+` and `-` with the carry (`set ult`), `*` with the new 64 x 64 -> 128 instruction
   `umulw` (`mulq`) plus the two cross products, `& | ^ ~`, unary `-`;
-- shifts: the count reduced modulo 128, then three cases (0, below 64, 64 and above);
+- shifts: the count reduced modulo 128 (D-144 choice 21), then three cases (0, below
+  64, 64 and above);
   `>>` of a signed value is arithmetic;
 - comparisons: equality by `xor` and `or` of the halves, order by the high halves
   (signed or not) and then the low halves unsigned; a value as a condition is compared
-  with 0;
+  with 0; a `switch` on an `__int128` takes every case label's full 128-bit value from
+  the analysis and sorts and compares on all 128 bits (fixed in the review round: the
+  labels had gone through 64 bits);
 - `/` and `%`: a 64-bit `div` when the divisor and the high half of the dividend allow
   it, otherwise restoring long division in 128 steps; signed ones on the magnitudes,
-  with the sign applied after; a zero divisor divides by zero in `div` (SIGFPE, like
-  the other integer types). No helper function is called (D-144 choice 1);
+  with the sign applied after; a zero divisor always takes the 64-bit path, whatever
+  the dividend, and divides by zero in `div` (SIGFPE, like the other integer types;
+  D-144 choice 22, `run/int128` checks all three cases). No helper function is called
+  (D-144 choice 1);
 - conversions to and from every integer type (sign or zero extension, truncation);
   to `float`, `double` and `long double` by rounding the magnitude to 24, 53 or 64 bits
   to nearest with ties to even in integer arithmetic, converting that exactly and
@@ -3337,10 +3360,14 @@ value apart, `pair` puts it together):
 | `__builtin_ctz`, `ctzl`, `ctzll` | `bsfl`/`bsfq`; undefined for 0 |
 | `__builtin_bswap16`, `bswap32`, `bswap64` | `bswapl` (and a shift right by 16 for `bswap16`), `bswapq` |
 | `__builtin_add_overflow`, `sub_overflow`, `mul_overflow` | the exact result as a sign and a 128-bit magnitude (a 128-bit sum, or the product of the magnitudes by `umulw`), stored modulo 2^N, and whether it fits the result's type; any combination of signed and unsigned operands and results up to 64 bits; 128-bit operands or results refused (D-144 choice 3) |
-| `__builtin_memcpy` | an inline `rep movsb` (IR `copyn`), returning the destination; no call (D-144 choice 4) |
+| `__builtin_memcpy` | a constant size up to 16: loads and stores as for a small structure copy (IR `copymem`, D-144 choice 15); otherwise an inline `rep movsb` (IR `copyn`); returns the destination; no call (D-144 choice 4) |
 | `__builtin_unreachable` | nothing (D-144 choice 5; 14k is to make it trap) |
 | `__builtin_va_start`, `va_arg`, `va_copy`, `va_end` | above |
 | `__builtin_offsetof` and the floating builtins | as before (14c, 14e) |
+
+None of the builtins of 14f is folded: in a context that needs a constant expression
+(`static int z = __builtin_clz(16);`, an array size, `_Static_assert`) slopcc refuses
+it as not a constant expression, where GCC folds it (D-144 choice 17).
 
 `__builtin_memcpy` and the `__builtin_ctz` family are what `main`'s new allocator
 (`sloplibc/src/malloc.c`, D-121) uses; their parsing and analysis were taken from the
@@ -3363,7 +3390,14 @@ The subset (`slopcc/lasm.c`, GCC's "Extended Asm" rules for x86-64): the constra
 operand there), `m` (the lvalue in memory), a matching digit, and the modifiers `=`,
 `+` and `&`; the clobbers `memory`, `cc`, the caller-saved general registers and
 `%xmm0`-`%xmm15` (no operand is placed in a clobbered register); the template's `%N`,
-`%[name]` and `%%`. An operand in a general register is written with the name of its
+`%[name]` and `%%`. Several letters in one constraint (`"rm"`, `"+rm"`) take the first
+that applies in the fixed order `a c d S D`, `r`, `x`, `t`, `m` (D-144 choice 19). An
+`r` operand gets one of the seven registers above that no other operand and no clobber
+holds: an output never shares a register with an input (GCC may), and eight `r`
+operands are refused (D-144 choice 20). A basic `__asm__` (no colon) goes through the
+same template rules, so a `%` in it must be written `%%` and `"movq %rsp, %rax"` is
+refused, where GCC takes basic asm text literally (D-144 choice 18; the sources' four
+statements are all extended ones). An operand in a general register is written with the name of its
 size (`%al`, `%ax`, `%eax`, `%rax`, `%r8d`, ...). The back end loads the inputs into
 their registers, writes the template, then stores the outputs, which are assigned to
 their lvalues; nothing is kept in a register across the statement, so `memory` needs
@@ -3371,8 +3405,11 @@ nothing more. Each template line is written as a tab and the line's text without
 leading blanks (so `"movl %1, %0\n\taddl %2, %0"` gives two ordinary lines), an empty
 line not at all, and there are no `#APP`/`#NO_APP` comments. Refused as not
 supported yet (no source uses them, D-144 choice 8): other constraints and several
-alternatives, operand modifiers (`%k0`), clobbers of callee-saved registers, a
-bit-field or an `__int128` as an operand, more operands than free registers, a memory
+alternatives, operand modifiers (`%k0`), clobbers of callee-saved registers, clobbers
+of the x87 stack (`"st"`, `"st(1)"`-`"st(7)"`: with `"st"` GCC takes a `t` input as
+popped by the template, which slopcc does not model, so it would pop it a second time;
+refused since the review round, D-144 choice 16), a bit-field or an `__int128` as an
+operand, more operands than free registers, a memory
 operand when `%rcx` and `%rdi` are both operands. An unknown clobber is an error, as
 in GCC.
 
@@ -3398,6 +3435,11 @@ These are added to §10 "What slopcc emits" and §13's additions; nothing else i
 | `bsrq`, `bsfq` | `%rax, %rax` |
 | `bswapl` | `%eax` |
 | `bswapq` | `%rax` |
+
+Small copies (D-144 choice 15) use only forms of §10: `movq M, %rax` and `movq %rax, M`,
+`movl M, %eax` and `movl %eax, M`, `movzwl M, %eax` with `movw %ax, M`, `movzbl M, %eax`
+with `movb %al, M`, with `M` one of `(%rcx)`, `D(%rcx)`, `(%rdi)`, `D(%rdi)`, after
+`leaq M, %rdi` and `movq D(%rbp), %rcx`.
 
 Already in the contract and now used in more places: `movsd`/`movss` with `%xmm0`-`%xmm7`
 in both directions (register save area, structure eightbytes, `%xmm1` results),
@@ -3429,12 +3471,12 @@ Every 14f row of §10 "The border" is gone. Still refused, as not supported yet:
 
 | Suite | What it checks |
 |---|---|
-| `slopcc-run-test` | gains `int128` (2,737 lines: every operator on ten values in every pair, the shifts at 0, 1, 63, 64, 65, 100 and 127, every conversion, rounding at the precision boundaries, static initializers, members, compound assignment, loops and `switch`), `gnubuiltins` (1,064 lines: every builtin, the overflow builtins on 16 values in every pair and signedness against 19 result types), `variadic` with `variadic.gcc.c.in` (254 lines: every argument class through `...`, the register save area and the overflow area in both directions, `va_copy`, `printf`, `snprintf`, `vsnprintf`), `structval` (semantics of structures by value, sizes 1 to 40) and `asm` (the four statements of the sources and the rest of the subset). Every line of `int128.out` and `gnubuiltins.out` was also computed independently in Python; `variadic.out`, `structval.out` and `asm.out` were checked by hand |
-| `slopcc-abi-matrix` | `tests/slopcc/abi_matrix.py`: 763 generated signatures, each called in both directions (1,526 calls), over 78 types — every scalar type and 60 structures and unions chosen to reach each classification rule (INTEGER, SSE, both orders, X87, MEMORY by size, by a packed member and by X87UP without X87, `__int128` members, arrays, nested structures, bit-fields, unions merging classes, 16-aligned ones with a NO_CLASS eightbyte); every type alone, after five and six integer arguments, after seven and eight doubles, through `...` alone, after five longs and after seven doubles, and 160 random signatures of up to 16 arguments; every fourth call through a function pointer. Callees check every argument member and callers every result member; the pair of translation units is linked four times (A by slopcc and B by GCC, the reverse, both GCC, both slopcc) and every build must run every call without a mismatch |
+| `slopcc-run-test` | gains `int128` (2,737 lines: every operator on ten values in every pair, the shifts at 0, 1, 63, 64, 65, 100 and 127, every conversion, rounding at the precision boundaries, static initializers, members, compound assignment and loops; since the review round also `switch` on `__int128` and `unsigned __int128` with labels of 2^64 and more, labels equal in the low half, unsigned labels in [2^63, 2^64), the extremes and enough labels for the binary search, and a zero divisor dying of SIGFPE in a child process for a dividend below 2^64, one of 2^64 or more and a signed remainder), `gnubuiltins` (1,064 lines: every builtin, the overflow builtins on 16 values in every pair and signedness against 19 result types; since the review round also every constant `__builtin_memcpy` size from 0 to 17 and every structure copy from 1 to 17 bytes at odd alignments of both ends, with the bytes around the destination checked, and structures assigned to themselves), `variadic` with `variadic.gcc.c.in` (254 lines: every argument class through `...`, the register save area and the overflow area in both directions, `va_copy`, `printf`, `snprintf`, `vsnprintf`), `structval` (semantics of structures by value, sizes 1 to 40; since the review round also a function returning in memory called through a pointer to a function returning the hidden pointer, which sees `%rax`) and `asm` (the four statements of the sources and the rest of the subset; since the review round also an `r` operand beside a clobbered register the template writes, an `m` operand through a pointer beside a `c` input, and an input-only `t` operand run 12 times with the x87 stack top compared before and after). Every line of `int128.out` and `gnubuiltins.out` was also computed independently in Python; `variadic.out`, `structval.out` and `asm.out` were checked by hand |
+| `slopcc-abi-matrix` | `tests/slopcc/abi_matrix.py`: 795 generated signatures, each called in both directions (1,590 calls), over 82 types — every scalar type and 64 structures and unions chosen to reach each classification rule (INTEGER, SSE, both orders, X87, MEMORY by size, by a packed member and by X87UP without X87, INTEGER merged with X87 and X87UP giving INTEGER — `union { long double; unsigned char[16]; }` and `union { long double; long[2]; }`, added in the review round with two neighbours — `__int128` members, arrays, nested structures, bit-fields, unions merging classes, 16-aligned ones with a NO_CLASS eightbyte); every type alone, after five and six integer arguments, after seven and eight doubles, through `...` alone, after five longs and after seven doubles, and 160 random signatures of up to 16 arguments; every fourth call through a function pointer. Callees check every argument member and callers every result member (of a union, the member that covers every byte but a `long double`'s padding: `UNION_CHECK`; before the review round only the first member was set and checked); the pair of translation units is linked four times (A by slopcc and B by GCC, the reverse, both GCC, both slopcc) and every build must run every call without a mismatch |
 | `slopcc-libc-math` | `tests/slopcc/libc_math.py`: 14e's second acceptance test. sloplibc's maths and number formatting (every `sloplibc/src/math*.c`, `intmath.c`, `printf.c`, `printf-float.c`: 13 sources) compiled by slopcc replace GCC's objects in a copy of `libsloplibc.a`; libc-test is linked against it twice (its own objects by GCC, and with its float, math, mtrans and printf parts compiled by slopcc too) and must pass like `libc-test.sh`'s default run |
-| `slopcc-codegen-test` | gains `ir-abi`; the lifted refusals are replaced by the remaining ones (`struct-aligned-32-by-value`, `overflow-builtin-int128`, `asm-operands`) |
+| `slopcc-codegen-test` | gains `ir-abi`; the lifted refusals are replaced by the remaining ones (`struct-aligned-32-by-value`, `overflow-builtin-int128`, `asm-operands`, and since the review round `asm-x87-clobbers`); the choice checks pin the template lines and the small copies (8, 14, 15 and 17 bytes, a variable size, structures of 16 and 17 bytes) |
 | `slopcc-codegen-fuzz` | gains an ABI section per program (below) |
-| `slopcc-sema-test` | unchanged: the `__builtin_memcpy` and ctz cases are the 14c branch's, which 14f's branch first took over by cherry-pick and now has through the merge of the 14e branch |
+| `slopcc-sema-test` | the `__builtin_memcpy` and ctz cases are the 14c branch's, which 14f's branch first took over by cherry-pick and now has through the merge of the 14e branch; the review round adds `switch-duplicates-int128` (duplicate labels found on all 128 bits, labels equal in the low half accepted; 14c's analysis already did this, no change to it) |
 
 **The fuzzer's ABI section** (`tests/slopcc/codegen_fuzz.py`, class `AbiSection`, its
 docstring): after each program, a program text of its own from its own random stream
@@ -3460,7 +3502,8 @@ value (24, 228), variadic definitions (21, 37), structures passed by value (14, 
 `__builtin_bswap32` (1, 2), `__int128` objects (1, 2), and one run with one item each
 for `__builtin_mul_overflow`, `__builtin_unreachable`, `__builtin_va_arg` and
 `__builtin_va_copy`. After 14f: 320 runs (slopcc's four new sources added), 320
-compiled and assembled (2,044,933 lines of assembly), 0 refused, 0 failed. No refusal
+compiled and assembled (2,044,933 lines of assembly; 2,047,031 after the review round's
+small copies, +2,098 lines or 0.10%), 0 refused, 0 failed. No refusal
 remains in the sources; the remaining refusals of the compiler are listed in "The border
 after 14f".
 
@@ -3505,6 +3548,23 @@ outside the tree; three first versions did not compile (an unused variable under
 | asm: two `r` operands sharing a register | run tests |
 | return: a MEMORY result not copied through the hidden pointer | run tests |
 
+**The review round's mutants** (the independent review's survivors and three new ones
+for the small copies), each applied alone with slopcc rebuilt, from
+`build/scratch/mut3.py` and `eqmut.sh` (outside the tree):
+
+| Mutant | Fate |
+|---|---|
+| A1: abi, X87/X87UP with INTEGER gives MEMORY (the merge rules swapped) | killed by the ABI matrix (test 780, `ULc16`); it survived before the new unions |
+| S1: lasm, clobbered registers no longer kept out of the `r` picks | killed by `run/asm` (`r operand beside a written clobber`) |
+| S3: lasm, a memory operand's base always `%rcx` | killed by `run/asm` (`m through a pointer beside a c input`: SIGSEGV) |
+| S2b: x86, an input-only x87 operand never popped | killed by `run/asm` (12 statements: under Rosetta the value and the stack top differ; under `qemu-x86_64`, which does not model x87 stack faults, the stack-top check) |
+| L1: l128, a zero divisor with a dividend of 2^64 or more runs the long division | killed by `run/int128` (`zero divisor, dividend of 2^64 or more: SIGFPE`) |
+| R1: lstmt, a MEMORY return does not name the hidden pointer as the `ret` value | **equivalent** in the code slopcc emits: it only removes a reload of `%rax` before `leave`; at all 127 removed reloads (the ABI matrix and four run tests) `%rax` already holds that slot's value, stored there just before the copy, which does not touch `%rax`. Caught by the IR file `ir-abi.ir`; `run/structval` now also reads `%rax` after such a call, so a later copy that uses `%rax` (a small copy does, but MEMORY results are over 16 bytes) would be seen |
+| C1: cgen, a register aggregate's parameter slot not padded to eightbytes | **equivalent**: every slot before it is aligned to 8 or 16, so rounding the next offset gives the padding anyway; the assembly of the ABI matrix and five run tests is identical with the mutant |
+| K1: small copy, a 2-byte piece loaded with `movzbl` | killed by `run/gnubuiltins` and `run/structval` |
+| K2: small copy, 2 remaining bytes copied as two 1-byte pieces | equivalent in behaviour; killed by `slopcc-codegen-test` (the 14-byte check, added for it) |
+| K3: small copy also for volatile structures | killed by `slopcc-codegen-test` (D-140 choice 17's checks) |
+
 ## 15. sloplibc and libc-test built by slopcc's tools alone (14i)
 
 `make slopcc-libc` builds sloplibc's `start.o`, `libsloplibc.a` and
@@ -3516,14 +3576,14 @@ and two open design questions.
 
 ### The build
 
-| Step | Command (the variables are `build/bin/...`) |
+| Step | Command (`scripts/slopcc-libc.mk`; each tool by its bare name) |
 |---|---|
 | a C file of sloplibc | `slopcc -S OPTS -o X.s X.c`, then `slopas -o X.o X.s` |
 | `start.S`, `syscall.S` | `slopcc -E -P OPTS -o X.s X.S`, then `slopas -o X.o X.s` |
 | `malloc-debug.o` | as a C file, from `malloc.c` with `-DSLOP_MALLOC_DEBUG=1` |
 | a libc-test part | as a C file with `-Isloplibc/src` (and `-DSLOP_MALLOC_DEBUG=1` for the debug build) |
-| `libsloplibc.a`, `libsloplibc-debug.a` | `sloparc rcs LIB OBJECTS` (removed first), the GCC build's members in its order |
-| `libc-test`, `libc-test-debug` | `slopld -static -Map=P.map -o P OBJECTS start.o LIB`, then the ELF audit with the map |
+| `libsloplibc.a`, `libsloplibc-debug.a` | `sloparc rcs LIB OBJECTS`, the GCC build's members in its order |
+| `libc-test`, `libc-test-debug` | `slopld -static -Map=P.map -o P OBJECTS start.o LIB`; the ELF audit with the map follows outside the restricted build |
 
 `OPTS` are the GCC build's `-I`, `-D` and `-U` options (`-Isloplibc/include
 -Isloplibc/arch/x86_64 -Islopinit -Isloplog -U_FORTIFY_SOURCE`); slopcc refuses GCC's
@@ -3535,36 +3595,80 @@ other options, whose effects are its fixed behaviour or features it does not hav
 
 The owners' rule (D-095 item 24, batch 8 answer 292.a): the build runs in the normal
 build container with a tool list restricted to the slop tools and the non-compiler
-build tools, plus a check of the recorded compile and link commands.
+build tools, plus a check of the recorded compile and link commands. The check was
+rewritten after the review of PR #212, which beat the first version (a word-by-word
+search of the record) in 15 ways (D-145 choice 4).
 
-- `scripts/slopcc-build.sh build/slop slopcc-libc-build` empties `build/slop/`, makes
-  `build/slop/toolbin/` with symbolic links to `sh make python3 readelf mkdir rm touch
-  sed dirname find sort` and runs make with `env -i PATH=build/slop/toolbin` (and
-  `HOME`, `LC_ALL=C`). slopcc's tools are named by absolute path; nothing else can be
-  found. The rules of `build/slop/` exist only when `SLOPCC_BUILD_RECORD` is set, which
-  only that script does.
-- Every command make runs (every recipe line and every `$(shell ...)` of the Makefile)
-  goes through `SHELL=scripts/slopcc-record.sh`, which appends it, NUL-terminated, to
-  `build/slop/commands.rec` and runs it with `/bin/sh` (its name must not begin with a
-  shell's name, or GNU make would run simple commands without it).
-- `tests/slopcc/slopcc_build_check.py` then checks: the matcher of forbidden names on
-  fixed cases; `toolbin` holds exactly those tools; in that environment `command -v`
-  finds none of the forbidden names (D-145 choice 5) nor any program on the host's
-  `PATH` whose name is one of them with a prefix or a version, and does find `make`;
-  no word of a recorded command names one; every command starts with `mkdir`, `rm`,
-  `touch`, `echo`, `find`, `rustc` (the Makefile's `rustc --print sysroot` at parse
-  time, which fails there: there is no `rustc`) or `scripts/build-step.sh`, and every
-  build step runs slopcc, slopas, sloparc, slopld or the ELF audit; every object was
-  written by a recorded `slopas` from slopcc's assembly of a source of the build, every
-  source was compiled, every archive was made by `sloparc` from those objects, every
-  program was linked by `slopld` from inputs under `build/slop/` and its map loads
-  nothing else.
+`scripts/slopcc-build.py build build/slop scripts/slopcc-libc.mk all ...`, run by `make
+slopcc-libc`:
 
-On 2026-12-13 in the dev container: 338 recorded commands (102 `slopcc -S`, 2 `slopcc
--E -P`, 104 `slopas`, 2 `sloparc`, 2 `slopld`, 2 ELF audits, 124 others: 108 `mkdir`,
-the Makefile's 9 `find` and 1 `rustc`, 2 each of `rm`, `touch` and `echo`); 104
-objects, 2 archives, 2 programs; 37 forbidden names probed, 32 of which exist on the
-container's `PATH`, none found in the build's; about 40 s.
+1. hashes every file of the source tree (the repository without `build/` and `.git`)
+   and the four tools;
+2. removes `build/slop/` and makes `build/slop/toolbin/`, symbolic links to `mkdir` and
+   `slopcc`, `slopas`, `sloparc`, `slopld`: the build's whole `PATH`;
+3. runs `make -r -f scripts/slopcc-libc.mk all` (a makefile of its own, so no parse-time
+   `$(shell ...)` of the main Makefile runs) with `env -i PATH=build/slop/toolbin`
+   (and `HOME`, `LC_ALL=C`) in a process group of its own, with
+   `SHELL=scripts/slopcc-record.sh`, which appends every command make hands to a shell
+   to `build/slop/commands.rec` before it runs (its name must not begin with a shell's
+   name, or GNU make would run simple commands without it); whatever is left of the
+   process group when make ends is killed;
+4. hashes the source tree and the tools again: the build changed neither;
+5. checks `toolbin` is unchanged and that `command -v` finds there none of the forbidden
+   names (D-145 choice 5) nor any program on this host's `PATH` with such a name, and
+   does find `slopcc`;
+6. holds every recorded command to one of six fixed forms, read as shell words: only the
+   characters `A-Z a-z 0-9 _ . / = + , : @ % -` (no quoting, expansion, glob,
+   redirection, pipe or second command), a program by its bare name, outputs below
+   `build/slop/`, sources and `-I` directories as relative paths into the source tree:
+
+   | Form | Arguments |
+   |---|---|
+   | `mkdir -p DIR...` | directories below `build/slop/` |
+   | `slopcc -S OPTION... -o FILE.s SOURCE.c` | `OPTION` is `-IDIR`, `-DNAME[=VALUE]` or `-UNAME`; `SOURCE` one of the build's sources |
+   | `slopcc -E -P OPTION... -o FILE.s SOURCE.S` | the same for a `.S` file |
+   | `slopas -o FILE.o FILE.s` | the `.s` written by an earlier `slopcc` command |
+   | `sloparc rcs FILE.a FILE.o...` | objects written by earlier `slopas` commands |
+   | `slopld -static -Map=FILE.map -o FILE INPUT...` | objects of `slopas`, archives of `sloparc` |
+
+   Each output is written by one command; every source is compiled, and `start.o`, the
+   two libraries and the two programs are written;
+7. **replays** the build: runs the recorded `slopcc`, `slopas`, `sloparc` and `slopld`
+   commands itself (not through make or a shell; compiles and assemblies in parallel),
+   with the tools hashed in step 1, from the source tree into `build/slop.replay/`;
+8. requires every file below `build/slop/` but `commands.rec` and `toolbin/` to be a
+   regular file the replay wrote, byte for byte (a link map after the directory name),
+   and the replay to have written nothing `build/slop/` lacks;
+9. writes `build/slop/.built`, the SHA-256 of each of those files, and removes the
+   replay.
+
+Every target that uses the build (`slopcc-libc-test`, `slopcc-libc-compare`, the two
+initramfs images, the ELF audits `build/.audit-slopb-*`) first runs
+`scripts/slopcc-build.py verify build/slop`: the files must still be those of
+`.built`.
+
+**What the check guarantees** (D-145 choice 8): when it passes, every file below
+`build/slop/` is exactly what slopcc, slopas, sloparc and slopld (as hashed before the
+build) make from the source tree (as it was before and after the build) with the
+recorded commands, and every recorded command is one of the six forms. Steps 7 and 8
+carry this: an object or assembly swapped in, a record entry deleted or added, a file
+written by make itself (`$(file ...)`) or by a program the record does not show, a
+command hidden in any way, all leave `build/slop/` different from the replay.
+**What it does not see:** the record holds only the commands make hands to a shell,
+not programs those commands start nor make's built-ins; a foreign tool run during the
+build whose output does not reach `build/slop/` (it is not detected, and it changes
+nothing that is used); a source changed and restored between the two hashes in a way
+that leaves no trace in the outputs; processes that leave make's process group and
+change files after the check (`verify` catches a change before use unless `.built` is
+rewritten to match); and anything done with the rights to change the host's own
+programs or the check itself (root, as in CI's `make check (root)` job). A build that
+runs inside the checking process's own account cannot be proven honest beyond that.
+
+On 2026-12-13 in the dev container, after the merge of the final 14f head: 320
+recorded commands (108 `mkdir`, 102 `slopcc -S`, 2 `slopcc -E -P`, 104 `slopas`, 2
+`sloparc`, 2 `slopld`); 214 files below `build/slop/` reproduced by the replay; 43
+forbidden names probed (the list's 27 and this host's programs of those names; the
+number depends on the host); 24 s for the build, the replay and the audits.
 
 ### What runs where
 
@@ -3580,33 +3684,57 @@ container's `PATH`, none found in the build's; about 40 s.
 
 | Target | What |
 |---|---|
-| `slopcc-libc` | the restricted build and its check (above) |
+| `slopcc-libc` | the restricted build, its check and replay (above), then the ELF audit of both programs |
+| `slopcc-build-check-test` | `tests/slopcc/slopcc_build_check_test.py`: 36 small builds (`tests/slopcc/buildcheck/cases.mk`) made and checked by `scripts/slopcc-build.py`: 2 must pass (one with objects under `obj/as/ld/` and `-DMODE=as -DLD=ld`), 34 must fail, each with the message of the check meant for it: the review's attempts EV01–EV19 (for each, the test checks the attempt really ran), EV14 and EV17 with their record entries deleted, an object from outside linked in, an object no recorded command wrote, `gcc` added to `toolbin`, a `toolbin` link changed, an uncompiled source, a program changed after the check (caught by `verify`), slopcc overwritten during the build, a command added to the record, `-I/usr/include`, an output written twice, a command substitution inside a `-D` option, slopas on assembly no recorded slopcc wrote |
 | `slopcc-libc-test` | `scripts/tests/libc-test.sh` on `build/slop/bin/libc-test` and `libc-test-debug`, every run the GCC builds get (no arguments, one and three arguments, the memory-limited run, standard error order, the direct standard-input read, termination); must pass completely |
-| `slopcc-libc-compare` | `tests/slopcc/libc_compare.py`: each of the 104 objects assembled again by GNU `as` from slopcc's assembly (the same object as slopas's, `as_elf.py`) and compared with the GCC-built object of the same source and options; the archives and programs compared with GCC's (D-145 choice 7) |
+| `slopcc-libc-compare` | `tests/slopcc/libc_compare.py`: each of the 104 objects assembled again by GNU `as` from slopcc's assembly (equal to slopas's under `as_elf.py`'s comparison: sections, contents, symbols, relocations, not byte identity) and compared with the GCC-built object of the same source and options; the archives and programs compared with GCC's (D-145 choice 7) |
+| `slopcc-libc-compare-test` | `tests/slopcc/libc_compare_test.py`: 13 pairs of small builds (`tests/slopcc/libccompare/`), one good, each other with one difference the comparison must report with its message: an undefined symbol, slopas's object unlike GNU `as`'s (and not counted as equal), archive members, a global object's size, a binding, a block-scope static's size, a local function GCC keeps, an initial value, a relocation target, an unlisted constant static, the linked members and globals, a missing GCC archive (a FAIL line, not a traceback) |
 | `run-test-libc-slopcc`, `run-test-libc-slopcc-debug` | QEMU boots of `build/slopcc-libc-test-initramfs.cpio` and `-debug-`: the slopcc-built libc-test as `/init`, `libc-test: PASS` on the console |
 | `repro-check` | `start.o`, both libraries, both programs and both images byte-identical in two build directories |
 
 ### Results (2026-12-13)
 
-- `slopcc-libc` PASS (above).
+**State: implemented, not yet accepted.** The plan's criterion is libc-test passing on
+the host and in QEMU. CI on `745bfbd4` (run 49055413309) booted both slopcc-built
+libc-tests in QEMU (`run-test-libc-slopcc` PASS in 2 s, `run-test-libc-slopcc-debug`
+PASS in 34 s of its 60 s limit) and ran `slopcc-libc` (PASS); its two `make check`
+jobs stopped at `slopas-diff` (open questions A and B) before `slopcc-libc-test`,
+`slopcc-libc-compare` and the negative tests, which have therefore never run on x86-64
+hardware. 14i is accepted once a CI run has run them and they passed.
+
+Local results, dev container, on the final head (after the merge of 14f's review
+round):
+
+- `slopcc-libc` PASS (above); `slopcc-build-check-test` PASS (36 cases);
+  `slopcc-libc-compare-test` PASS (13 cases).
 - `slopcc-libc-compare` PASS: 104 objects, every one equal to GNU `as`'s from the same
-  assembly; against GCC's objects the same 454 global symbols defined (name, binding,
-  type, kind of section), the same 1,486 undefined, 32 global objects of the same
-  sizes, file-scope statics of the same names and sizes, 130 block-scope statics of the
-  same sizes and sections. Differences, all of them explained: 2 constant statics GCC
-  folded away (`static const char *const fmt` in `libc-test-time.c`, in both test
-  builds), 1 GCC switch table (`CSWTCH.41`, `resolv.c`), 25 GCC clones of local
-  functions (`.isra`, `.part`, ...), 954 local functions GCC inlined away; function
-  sizes (0 in slopcc's objects), code, read-only data and padding not compared. The 2
-  archives have GCC's 120 members in GCC's order and its 794 index entries; the 2
-  programs link the same 108 archive members and define the same 790 global symbols.
+  assembly under `as_elf.py`'s comparison; against GCC's objects the same 454 global
+  symbols defined (name, binding, type, kind of section), the same 1,486 undefined, 32
+  global objects of the same sizes, file-scope statics of the same names and sizes, 99
+  named objects in data and read-only data with the same initial contents (bytes and
+  relocation targets), 130 block-scope statics of the same sizes and sections.
+  Differences, each accounted for: 2 constant statics GCC folds away (`static const char
+  *const fmt` in `libc-test-time.c`, in both test builds; the list `FOLDED` names them,
+  any other fails), 1 GCC switch table (`CSWTCH.41`, `resolv.c`), 25 GCC clones of
+  local functions (`.isra`, `.part`, ...), 766 local functions GCC inlined (called in
+  slopcc's code, absent from GCC's object; the comparison cannot tell these from a
+  function the source lacks, as code is not compared), 188 static functions slopcc
+  emits from headers and never references in the file (138 of them `slop_syscall0` to
+  `slop_syscall5`); not compared: function sizes (0 in slopcc's objects), code,
+  unnamed read-only data, the contents of block-scope statics, padding. The 2 archives
+  have GCC's 120 members in GCC's order, and indexes of 794 entries that list the
+  members in the same order with the same symbols each (within one member the order
+  follows that object's symbol table and differs, for example `errno.o`: GCC
+  `strerror, errno`, slopcc `errno, strerror`); the 2 programs link the same 108
+  archive members and define the same 790 global symbols. The merge of 14f's review
+  round changed none of these numbers.
 - What the real objects reach of the points D-141 and D-142 left open: relocations
   `R_X86_64_64` (49,866), `R_X86_64_PC32` (9,100), `R_X86_64_PLT32` (8,133), no
   `R_X86_64_8` or `R_X86_64_16`; largest alignment 16; sections `.text`, `.data`,
   `.bss`, `.rodata`, `.note.GNU-stack`, `.note.gnu.property` only. None of slopld's
   refusals is reached.
 - 14f's instruction forms the assembler had not been compared on, in this assembly
-  (all equal to GNU `as`'s bytes): `leaq N(%rsp)` 321, `fucomip` 146, `ucomisd` 106,
+  (all equal to GNU `as`'s): `leaq N(%rsp)` 321, `fucomip` 146, `ucomisd` 106,
   `ucomiss` 48, `fsqrt` 10, `bsrq`/`bsfq` 6, `bswapl` 4, `fnstcw` 3, `sqrtsd` 1,
   `syscall` 1; `mulq`, `bsrl`/`bsfl` and `bswapq` do not occur in sloplibc or
   libc-test.
@@ -3616,29 +3744,61 @@ container's `PATH`, none found in the build's; about 40 s.
   each build: the GCC build and the slopcc build fail exactly the same 7 checks, the
   artefacts of qemu-user (four `access` permission checks, `finit_module`,
   `getrlimit`/`setrlimit`, `close_range`), with byte-identical standard output and
-  error, in both the default and the debug-allocator build. Through
-  `scripts/tests/libc-test.sh` (every run; a copy with a 600 s run limit, because the
-  slopcc debug build takes 82 s there) each run of both builds gives byte-identical
-  output, 24 problems for each pair of builds, all from those 7 checks plus the
-  environment-count check that the wrapper shell running `qemu-x86_64` trips (it adds
-  `PWD`); the memory-limited run is skipped for both (`ulimit -v` fails in that
-  shell). CI (x86-64) runs `slopcc-libc-test` and the QEMU suites, which must pass
-  completely; they were not booted locally.
-- Reproducibility: two builds in different directories (`build/14i/r1`, `build/14i/rr2`,
-  relative `BUILD`) gave byte-identical `start.o`, libraries, programs and images, and
-  the same as `build/slop/`.
+  error, in both the default and the debug-allocator build. Before the 14f merge,
+  through `scripts/tests/libc-test.sh` (every run; a copy with a 600 s run limit) each
+  run of both builds gave byte-identical output, 24 problems for each pair of builds,
+  all from those 7 checks plus the environment-count check that the wrapper shell
+  running `qemu-x86_64` trips (it adds `PWD`); the memory-limited run is skipped for
+  both (`ulimit -v` fails in that shell).
+- **Time of one default run** under `qemu-x86_64`, each binary alone, the same session
+  (D-145 observation O2):
+
+  | Build | before the 14f merge | after it |
+  |---|---|---|
+  | GCC `-O2` | 2.0 s | 2.0 s |
+  | GCC `-O0` (same sources and options otherwise) | 2.6 s | 2.7 s |
+  | slopcc | 4.5 s | 4.5 s |
+  | GCC `-O2`, debug allocator | 6.7 s | 6.6 s |
+  | GCC `-O0`, debug allocator | 14.5 s | 14.4 s |
+  | slopcc, debug allocator | 71.9 s | 33.2 s |
+
+  The slopcc debug build was 5 times slower than GCC `-O0`'s because each 8-byte
+  `__builtin_memcpy` in the debug allocator's poison check (`debug_poison_check`,
+  `sloplibc/src/malloc-debug.h`, run over every freed block on every allocator call)
+  was a `rep movsb` with a count of 8 inside about 43 instructions per word; 14f's
+  review round made constant-size copies up to 16 bytes plain loads and stores (D-144
+  choice 15), and it is now 2.3 times GCC `-O0`'s. The CI margin before that change was
+  34 s of 60 s for the QEMU boot of the debug build; it has not been measured on CI
+  since (an open point, D-145).
+- **An intermittent failure of the environment:** in 2 of the 9 debug-allocator runs
+  timed for this round under `qemu-x86_64` (and once in the reviewer's five), three
+  `getcwd` checks
+  failed (`getcwd returns the buffer`, `... contains the directory name`, `... with a
+  short buffer sets ERANGE`): once in the slopcc build and once in the GCC `-O0` build,
+  never in a rerun of the same binary in the same directory. `getcwd` is a direct
+  system-call wrapper, so the error comes from qemu-user or the bind mount, not from
+  the compiled code.
+- Reproducibility: before this round, two builds in different directories
+  (`build/14i/r1`, `build/14i/rr2`, relative `BUILD`) gave byte-identical `start.o`,
+  libraries, programs and images, and the same as `build/slop/`; the replay now repeats
+  that comparison on every build.
 
 ### Bugs found in 14d to 14h
 
 None in the build of sloplibc and libc-test. When the branches met, `slopas-diff`
 (14g's comparison, which assembles the run-test corpus of 14d–14f once it exists)
-failed on 2 of its 626 inputs (624 objects equal to GNU `as`'s), both an interface question between D-140/D-144 and
-D-142 rather than a defect of one side: `longnames` (a line longer than slopas's
-65,536 bytes) and `asm` (a 32-bit address register in an `__asm__` template). They are
-D-145's open questions A and B; nothing was changed for them.
+failed on 2 of its 626 inputs (624 objects equal to GNU `as`'s), both an interface
+question between D-140/D-144 and D-142 rather than a defect of one side: `longnames` (a
+line longer than slopas's 65,536 bytes) and `asm` (a 32-bit address register in an
+`__asm__` template). They are D-145's open questions A and B; nothing was changed for
+them. One limit of a test tool was seen: `tests/slopcc/linkmap.py` (14h) cannot parse a
+GNU ld map of a link with `-u SYMBOL` (the member line names the symbol alone); no
+build uses `-u`, and the negative test avoids it.
 
 ### Not done in 14i
 
+- Acceptance: CI has not yet run `slopcc-libc-test`, `slopcc-libc-compare` and the
+  negative tests (they come after `slopas-diff` in `make check`).
 - The open questions A and B; `slopas-diff` fails on those two inputs until they are
   decided.
 - `slopcc -c` running `slopas` (D-145 choice 2).

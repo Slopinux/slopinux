@@ -63,6 +63,11 @@
 #define IR_MAX_LABELS    2000000000u  /* code labels of one translation unit */
 #define IR_MAX_SYMBOLS   2000000000u  /* generated data labels of one translation unit */
 
+/* Copies of a constant size up to this many bytes (structure copies and
+ * __builtin_memcpy) are written as loads and stores of 8, 4, 2 and 1 bytes, larger
+ * ones as rep movsb (D-144 choice 15, the agent's choice awaiting the owners). */
+#define IR_SMALL_COPY    16
+
 /* IR types. I128 (14f, README §14) is __int128 and unsigned __int128: it is only
  * loaded, stored, copied, passed and returned as a whole; every operation on it is
  * lowered to I64 operations on its halves (l128.c), joined by pair, hi and trunc. */
@@ -91,7 +96,8 @@ enum ir_op {
     IR_TRUNC,      /* dst(I32) = a(I64)'s low 32 bits */
     IR_CALL,       /* dst (or none) = call: `sym` directly, else through vreg a */
     IR_ZERO,       /* imm bytes at mem set to zero */
-    IR_COPYMEM,    /* imm bytes copied from the address in vreg b to mem */
+    IR_COPYMEM,    /* imm bytes copied from the address in vreg b to mem; up to
+                    * IR_SMALL_COPY bytes as loads and stores, more with rep movsb */
     IR_FDIV,       /* dst = a / b, floating */
     IR_ITOF,       /* dst (floating) = a (I64, signed) */
     IR_FTOI,       /* dst (I64) = a (floating) truncated toward zero */
@@ -191,7 +197,7 @@ struct ir_ins {
     unsigned char size;      /* load, store, ext: bytes */
     unsigned char sign;      /* load, ext: sign extension (else zero extension) */
     unsigned char cc;        /* setcc, brcmp: enum ir_cc */
-    unsigned char is_volatile; /* load, store: a volatile access (14l keeps it) */
+    unsigned char is_volatile; /* load, store, copymem: a volatile access (14l keeps it) */
     unsigned short imm_hi;   /* const of an F80: sign and exponent */
     unsigned dst, a, b, c;   /* vregs (0: none) */
     int64_t imm;
@@ -376,6 +382,9 @@ unsigned lower_load(struct cg *g, const struct lval *lv);
 unsigned lower_store(struct cg *g, const struct lval *lv, unsigned v);
 void lower_mem_offset(struct cg *g, struct ir_mem *m, int64_t off);
 void lower_copy(struct cg *g, const struct ir_mem *dst, unsigned src_addr, uint64_t size);
+void lower_copy_vol(struct cg *g, const struct ir_mem *dst, unsigned src_addr, uint64_t size,
+                    int vol);
+int lower_is_volatile(const struct type *t);
 void lower_zero(struct cg *g, const struct ir_mem *dst, uint64_t size);
 unsigned lower_struct_value(struct cg *g, struct node *e);
 void mem_of_vreg(struct ir_mem *m, unsigned v);

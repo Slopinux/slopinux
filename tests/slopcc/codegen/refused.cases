@@ -30,6 +30,14 @@ FILE:3: error: unknown register name in an asm clobber
 FILE:4: error: not supported yet: this __asm__ template operand form (the sources use only %N and %%)
 FILE:5: error: not supported yet: an __int128 __asm__ operand
 FILE:6: error: not supported yet: a non-integer __asm__ operand in a general register
+### asm-x87-clobbers
+void f(long double x) { float r; __asm__("fstps %0" : "=m"(r) : "t"(x) : "st"); }
+void g(void) { __asm__ volatile("fninit" : : : "st(1)"); }
+void h(void) { __asm__ volatile("" : : : "%st(7)", "memory"); }
+>>>
+FILE:1: error: not supported yet: an __asm__ clobber of the x87 stack ("st" or "st(N)"; no Slopinux source has one)
+FILE:2: error: not supported yet: an __asm__ clobber of the x87 stack ("st" or "st(N)"; no Slopinux source has one)
+FILE:3: error: not supported yet: an __asm__ clobber of the x87 stack ("st" or "st(N)"; no Slopinux source has one)
 ### thread-local-file-scope
 _Thread_local int t;
 int f(void) { return t; }

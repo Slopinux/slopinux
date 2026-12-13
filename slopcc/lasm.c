@@ -153,13 +153,16 @@ static int operand_type(struct cg *g, const struct node *op, struct ir_asmop *o,
 }
 
 /* The register a clobber names: 0-8 (general), 100 + N (%xmmN), 200 (no register:
- * memory, cc, the x87 stack); -1 for a callee-saved register, -2 for an unknown name. */
+ * memory, cc); -1 for a callee-saved register, -2 for an unknown name, -3 for the x87
+ * stack ("st", "st(N)": refused, D-144; with "st" GCC takes a "t" input as popped by
+ * the template, which slopcc does not model). */
 static int clobber_reg(const struct strlit *s)
 {
     static const char *const callee[] = { "rbx", "ebx", "bx", "bl", "rbp", "ebp", "rsp",
                                           "esp", "r12", "r13", "r14", "r15" };
-    static const char *const free_names[] = { "memory", "cc", "st", "st(1)", "st(2)",
-                                              "st(3)", "st(4)", "st(5)", "st(6)", "st(7)" };
+    static const char *const free_names[] = { "memory", "cc" };
+    static const char *const x87_names[] = { "st", "st(1)", "st(2)", "st(3)", "st(4)",
+                                             "st(5)", "st(6)", "st(7)" };
     static const char *const alias[][4] = {
         { "rax", "eax", "ax", "al" }, { "rcx", "ecx", "cx", "cl" },
         { "rdx", "edx", "dx", "dl" }, { "rsi", "esi", "si", "sil" },
@@ -187,6 +190,9 @@ static int clobber_reg(const struct strlit *s)
     for (j = 0; j < sizeof free_names / sizeof free_names[0]; j++)
         if (strcmp(name, free_names[j]) == 0)
             return 200;
+    for (j = 0; j < sizeof x87_names / sizeof x87_names[0]; j++)
+        if (strcmp(name, x87_names[j]) == 0)
+            return -3;
     for (j = 0; j < NGP; j++) {
         unsigned w;
 
@@ -317,6 +323,11 @@ void lower_asm(struct cg *g, struct node *n)
         }
         if (r == -2) {
             cg_error(g, c->file, c->line, "unknown register name in an asm clobber");
+            return;
+        }
+        if (r == -3) {
+            cg_unsupported(g, c->file, c->line, "an __asm__ clobber of the x87 stack (\"st\" "
+                           "or \"st(N)\"; no Slopinux source has one)");
             return;
         }
         if (r < NGP)

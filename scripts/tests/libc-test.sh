@@ -31,7 +31,9 @@ mkdir -p "$TMP" "$REPORTS" "$LOGS" || exit 1
 STDIN_FILE=$TMP/stdin.txt
 
 # A hung test (for example a stream list turned into a cycle) must fail, not stall
-# make check. One run takes well under a second.
+# make check. On x86-64 hardware one run of the GCC builds takes well under a second;
+# the debug-allocator builds take longest (under qemu-x86_64 on the arm64 dev machine,
+# 2026-12-13: GCC 6.6 s, slopcc 33.2 s), which this limit must keep covering.
 RUN_TIMEOUT=60
 printf 'slop-stdin\nline 2\n' >"$STDIN_FILE" || exit 1
 
