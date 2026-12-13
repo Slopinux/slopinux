@@ -1,7 +1,10 @@
 /* A source of the comparison's negative test (tests/slopcc/libc_compare_test.py, Stage 8
  * #14j, D-149): each O2_* macro gives one GCC -O2 effect that libc_compare.py accepts only
  * where a named list expects it. This object is in no list, so each must fail. Both
- * compilers get the same macro; the difference is what GCC -O2 makes of it. */
+ * compilers get the same macro; the difference is what GCC -O2 makes of it. The O2_PROGRAM*
+ * and O2_GCC_ONLY blocks test FOLDED_GLOBAL; the test compiles some of them as
+ * slopuser/main.o, for which the list expects `program` as an 8-byte data object only in
+ * slopcc's object. O2_GCC is defined for GCC only. */
 
 #if defined(O2_CALL)
 /* GCC clears the large structure with a call to memset (O2_CALLS); slopcc never calls
@@ -42,6 +45,73 @@ int o2_part(void)
 {
     static const char *p = "x";
     return p[0];
+}
+#elif defined(O2_PROGRAM)
+/* As slopuser's `static const char *program`: GCC folds the never-written pointer into
+ * its use. */
+static const char *program = "o2";
+int o2_first(void)
+{
+    return program[0];
+}
+#elif defined(O2_PROGRAM_CONST)
+/* The same name as a constant pointer, in read-only data in slopcc's object. */
+static const char *const program = "o2";
+int o2_first(void)
+{
+    return program[0];
+}
+#elif defined(O2_PROGRAM_PAIR)
+/* The same name, 16 bytes. */
+static const char *program[2] = {"o2", "x"};
+int o2_first(void)
+{
+    return program[1][0];
+}
+#elif defined(O2_PROGRAM_KEPT)
+/* The same name, written, so GCC keeps it too. */
+static const char *program = "o2";
+void o2_set(const char *p)
+{
+    program = p;
+}
+int o2_first(void)
+{
+    return program[0];
+}
+#elif defined(O2_PROGRAM_GCC)
+/* The same name, in GCC's object only. */
+#if defined(O2_GCC)
+static const char *program;
+#endif
+void o2_set(const char *p)
+{
+#if defined(O2_GCC)
+    program = p;
+#else
+    (void)p;
+#endif
+}
+int o2_first(void)
+{
+#if defined(O2_GCC)
+    return program ? program[0] : 0;
+#else
+    return 0;
+#endif
+}
+#elif defined(O2_GCC_ONLY)
+/* A written file-scope static in GCC's object only. */
+#if defined(O2_GCC)
+static int o2_count;
+#endif
+int o2_tick(void)
+{
+#if defined(O2_GCC)
+    return ++o2_count;
+#else
+    return 1;
+#endif
 }
 #endif
 

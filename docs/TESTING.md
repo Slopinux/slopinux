@@ -680,15 +680,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   `scripts/slopcc-libc.mk` (`slopcc -S` or `slopcc -E -P`, `slopas`, `sloparc`,
   `slopld`) into `build/slop/` with `env -i`, a `PATH` of `mkdir` and the four tools
   only, every command recorded by `SHELL=scripts/slopcc-record.sh`; it then fails if
-  the source tree or a tool changed during the build, if that `PATH` finds a compiler,
+  a file below the source directories (`SLOPB_SOURCE_DIRS`) or a tool changed during
+  the build, if that `PATH` finds a compiler,
   preprocessor, assembler, linker or archiver name (D-145 choice 5), if a recorded
   command is not one of six fixed forms (read as shell words, no shell syntax, outputs
   below `build/slop/`, inputs made by earlier commands), or if any file below
   `build/slop/` differs from what the driver's own replay of the recorded commands
-  makes in a fresh directory (an extra or missing file fails too); the ELF audit of
+  makes in a fresh directory, from a copy of the source directories alone, so that a
+  read anywhere else fails (an extra or missing file fails too); the ELF audit of
   the two programs runs outside. Every later use first runs `slopcc-build.py verify`
   against the hashes in `build/slop/.built`. `slopcc-build-check-test`
-  (`tests/slopcc/slopcc_build_check_test.py`) runs 48 small builds of
+  (`tests/slopcc/slopcc_build_check_test.py`) runs 52 small builds of
   `tests/slopcc/buildcheck/` through the same driver, each in a source tree of its own
   below `build/` (the fixtures are `NAME.c.in` and `s.S.in`, copied there as `.c` and
   `.S`): the honest ones must pass, every
@@ -699,12 +701,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopcc-libc-compare` (`tests/slopcc/libc_compare.py`) assembles slopcc's assembly of
   every object again with GNU `as` (`as_elf.py`'s structural comparison with slopas's
   object) and compares each object with the GCC build's: global symbols and their
-  kinds, undefined symbols, the sizes of global, file-scope and block-scope static
-  objects, the initial contents of named objects with relocation targets resolved,
+  kinds, undefined symbols, the sizes of global and block-scope static objects,
+  file-scope statics by section kind and size, the initial contents of named objects
+  (`.bss` as zeros, over both sides' names) with relocation targets resolved,
   local functions each accounted for; the archives' members and per-member indexes;
   the programs' linked members and global symbols (README §15 lists what is not
   compared and why). `slopcc-libc-compare-test` (`tests/slopcc/libc_compare_test.py`)
-  runs it on 13 pairs of small builds of `tests/slopcc/libccompare/NAME.c.in` with one
+  runs it on 16 pairs of small builds of `tests/slopcc/libccompare/NAME.c.in` with one
   difference each and requires a FAIL naming it (and no traceback).
   `slopcc-libc-repro` (`scripts/tests/slopcc-repro-test.sh`) builds the slopcc build
   twice from clean directories and compares `start.o`, both libraries, both programs
@@ -718,18 +721,28 @@ never end up in a runtime image, and the ELF audit enforces that.
   component images, so it needs `fakeroot`; rules in
   `scripts/slopcc-libc.mk`; the ELF audits and, for `slopuser`, `login` and `passwd`,
   `scripts/check-no-test-hooks.sh` run outside the restricted build, D-149 choice 7).
-  14j's negative cases: `slopcc-build-check-test` has 52 with 14i's 48 (a GCC object linked into a
+  14j's negative cases: `slopcc-build-check-test` has 56 with 14i's 52 (a GCC object linked into a
   program, a link naming a GCC-made archive, a GCC archive and a GCC-linked program
-  copied into the tree), `slopcc-libc-compare-test` 19 (a test program copied into
-  `bin/`, and one for each of the comparison's named GCC `-O2` lists, built from
-  `tests/slopcc/libccompare/o2.c.in`: an effect outside its list must fail).
+  copied into the tree), `slopcc-libc-compare-test` 30 with 14i's 16 (a test program
+  copied into `bin/`; one for each of the comparison's named GCC `-O2` lists, built from
+  `tests/slopcc/libccompare/o2.c.in`: an effect outside its list must fail; and 8 for
+  `FOLDED_GLOBAL`, whose statics only in slopcc's object the initial-contents check
+  leaves out and counts apart, D-149 choice 8: a listed static passes, counted apart,
+  and must fail as an unlisted one on GCC's side only, in another object, of another
+  section kind or size, on both sides, on GCC's side only or missing). Since the merge
+  of 14i's source directories, `SLOPB_SOURCE_DIRS` names every directory the components'
+  recorded commands read (D-149 choice 10).
   Since Stage 8 #14k (D-150 choices 12-20) the build also makes the UBSan builds, and:
   the `-S` form takes `UBSAN_FLAGS` directly after `-S` and writes below
-  `build/slop/obj/ubsan/` exactly when it does (`slopcc-build-check-test` 66 cases);
+  `build/slop/obj/ubsan/` exactly when it does, also with the replay from the copy of
+  the source directories (`ubsan-read-outside`: a UBSan compile reading a header
+  outside them fails; `slopcc-build-check-test` 71 cases);
   the comparison requires a `ud2` in slopcc's assembly of every UBSan object whose GCC
   build has one and the same linked objects (map `LOAD` lines) in every program
-  (`slopcc-libc-compare-test` 22 cases: a UBSan pair that passes, an object compiled
-  without the flags, a program linking the plain object); `slopcc-libc-repro` requires
+  (`slopcc-libc-compare-test` 36 cases: a UBSan pair that passes, an object compiled
+  without the flags, a program linking the plain object, and `FOLDED_GLOBAL`'s entries
+  copied to the UBSan twin of their object: listed passes, another section kind or size
+  fails); `slopcc-libc-repro` requires
   the programs of `build/slop/bin` to be exactly the Makefile's `SLOPB_ALL_PROGRAMS`.
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
   Makefile's `run-tests` recipe and fails if a slopcc QEMU suite runs before the last

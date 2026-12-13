@@ -616,6 +616,9 @@ SLOPB          := $(abspath $(BUILD))/slop$(SLOPB_OPT)
 SLOPB_OBJ      := $(SLOPB)/obj
 SLOPB_STAMP    := $(SLOPB)/.built
 SLOPB_CPPFLAGS := $(filter -I% -D% -U%,$(CFLAGS))
+# The directories the slopcc build reads (its sources, headers and makefile); the check
+# hashes them before and after the build and fails on a read anywhere else (D-145).
+SLOPB_SOURCE_DIRS := sloplibc slopinit sloplog tests/sloplibc scripts
 SLOPB_HEADERS  := $(sort $(wildcard sloplibc/include/*.h sloplibc/include/*/*.h \
                     sloplibc/arch/x86_64/*.h sloplibc/src/*.h slopinit/*.h sloplog/*.h \
                     tests/sloplibc/*.h))
@@ -645,6 +648,13 @@ SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser 
                         tests/stage6 slopinit sloplog tests/sloplog tests/slopinit slopbox \
                         tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
                         tests/slopsh
+# 14j (D-149): the components' sources, the headers their -I options reach and their
+# test programs' sources (the directories the recorded commands read: every source's
+# directory and every -I directory, by top directory; slopcrypto for src/ and
+# include/). The driver copies them for its replay, so one left out fails the replay.
+SLOPB_SOURCE_DIRS += slophello slopcrypto slopuser slopbox slopgfx slopnet slopsh \
+                     tests/slopcrypto tests/slopuser tests/stage6 tests/slopinit \
+                     tests/sloplog tests/slopbox tests/slopgfx tests/slopnet tests/slopsh
 SLOPB_HEADERS  += $(sort $(wildcard slopbox/*.h slopsh/*.h slopuser/*.h slopnet/*.h \
                     slopgfx/*.h slopcrypto/include/*.h slopcrypto/src/*.h \
                     tests/slopcrypto/*.h))
@@ -3656,7 +3666,7 @@ $(SLOPB_STAMP): $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-sl
                 $(BUILD)/.audit-sloparc $(SLOPB_SRCS) $(SLOPB_HEADERS) Makefile \
                 scripts/slopcc-libc.mk scripts/slopcc-build.py scripts/slopcc-record.sh
 	@$(PYTHON) scripts/slopcc-build.py build $(SLOPB) scripts/slopcc-libc.mk all \
-	    --name slopcc-libc --sources "$(SLOPB_SRCS)" \
+	    --name slopcc-libc --sources "$(SLOPB_SRCS)" --source-dirs "$(SLOPB_SOURCE_DIRS)" \
 	    --outputs "$(SLOPB_START) $(SLOPB_LIB) $(SLOPB_DEBUG_LIB) $(SLOPB_LIBC_TEST) $(SLOPB_LIBC_TEST_DEBUG) $(SLOPB_CRYPTO_LIB) $(SLOPB_UBSAN_START) $(SLOPB_UBSAN_LIBS) $(addprefix $(SLOPB)/bin/,$(SLOPB_ALL_PROGRAMS))" \
 	    --tool slopcc=$(SLOPCC) --tool slopas=$(SLOPAS) --tool sloparc=$(SLOPARC) \
 	    --tool slopld=$(SLOPLD) SLOPB=$(SLOPB) SLOPB_OPT=$(SLOPB_OPT) \
