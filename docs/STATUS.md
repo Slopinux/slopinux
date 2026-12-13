@@ -25,7 +25,7 @@ disagreements); with and without `-O1`: `slopcc-codegen-test` 261, `slopcc-run-t
 signatures), `slopcc-codegen-sources` (327 runs) PASS; `slopcc-libc-math` and
 `slopcc-ubsan-libc` (396 checks) at `-O1` under `qemu-x86_64` give GCC's output;
 `qemu-insn-count-test` 14 checks, `qemu-insn-count-check`, `slopcc-build-check-test` 54
-cases, `slopcc-libc` at `-O0` and `-O1` (849 commands, 589 files replayed) PASS; the
+cases, `slopcc-libc` at `-O0` and `-O1` (after the merge of 14k at `e1be90f5`, with its UBSan builds: 1,585 commands, 1,092 files replayed, each level) PASS; the
 770 slopcc-built assembly files of both levels assemble to GNU `as`'s objects. On the
 `-O1` build `slopsh-test` fails only the GCC build's 6 tests (the 3 small-stack tests of
 D-147 question A pass), `slopcrypto-test` fails its constant-time audit with the same
