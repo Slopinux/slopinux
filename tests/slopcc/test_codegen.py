@@ -280,6 +280,23 @@ def generated(binary, d):
               "status %d, %r, after: %r" % (p.returncode, e, None if after is None else
                                             after[:80]))
 
+    # near the 256 MiB memory limit: the first pass checks that the writing pass will
+    # have its memory, so a run either succeeds or writes nothing (51,000 functions with
+    # a block-scope static each land, as of 2026-12-13, where the first pass fits and
+    # the second would not: without the check slopcc wrote 2 MiB to the pipe and then
+    # failed); slopcc only, slopcc-ubsan is too slow for it
+    if b == "slopcc":
+        mem = os.path.join(d, "memlimit.c")
+        write(mem, "".join("int f%d(void){static int s=%d;return s;}\n" % (k, k)
+                           for k in range(51000)))
+        rc, o, e = run([binary, "-S", "-o", "/dev/stdout", mem])
+        check((rc == 0 and e == "" and o.endswith("@progbits\n")) or
+              (rc == 1 and o == "" and e == "slopcc: error: memory limit of 268435456 bytes "
+               "exceeded\n"),
+              "%s near the memory limit a run succeeds or writes nothing" % b,
+              "status %d, %d bytes written, %r" % (rc, len(o), e[:200]))
+        os.remove(os.path.join(ROOT, mem))
+
     # 1 MiB of assembly (written in chunks of 1 MiB) sends nothing to a pipe, and comes
     # with the refusals after it
     late = os.path.join(d, "lateframe.c")

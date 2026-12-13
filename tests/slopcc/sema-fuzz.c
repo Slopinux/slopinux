@@ -644,7 +644,8 @@ static void program(void)
     emit("L0: L1: L2: return li;\n}\n");
     emit("double g(int n, ...)\n{\n    __builtin_va_list ap;\n    double r;\n"
          "    __builtin_va_start(ap, n);\n    r = __builtin_va_arg(ap, double);\n"
-         "    __builtin_va_end(ap);\n    return r + __builtin_isnan(r) + __builtin_clz(n);\n}\n");
+         "    __builtin_va_end(ap);\n    (void)__builtin_memcpy(&r, &n, sizeof n);\n"
+         "    return r + __builtin_isnan(r) + __builtin_clz(n) + __builtin_ctzl(n);\n}\n");
 }
 
 /* ------------------------------------------------------------- mutations */

@@ -9,7 +9,10 @@
  * Constant classes: __builtin_offsetof is an integer constant expression when its
  * array designators are; __builtin_huge_val*, __builtin_inf* and __builtin_nan* with a
  * string literal are arithmetic constant expressions (C17 7.12p4-5 require INFINITY
- * and NAN to be constant expressions); every other builtin is a call.
+ * and NAN to be constant expressions); every other builtin is a call. GCC folds
+ * __builtin_clz* and __builtin_ctz* of a constant into an integer constant expression;
+ * C17 does not require that and no source needs it, so slopcc does not (owner decision
+ * of 2026-12-06, docs/slopcc/README.md §1 item 14).
  */
 
 #include "sema.h"
@@ -182,7 +185,8 @@ static int result_kind(unsigned id)
     case B_HUGE_VAL: case B_INF: case B_NAN: return TY_DOUBLE;
     case B_HUGE_VALF: case B_INFF: case B_NANF: return TY_FLOAT;
     case B_HUGE_VALL: case B_INFL: case B_NANL: return TY_LDOUBLE;
-    case B_CLZ: case B_CLZL: case B_CLZLL: case B_ISNAN: case B_ISINF: case B_ISFINITE:
+    case B_CLZ: case B_CLZL: case B_CLZLL: case B_CTZ: case B_CTZL: case B_CTZLL:
+    case B_ISNAN: case B_ISINF: case B_ISFINITE:
     case B_ISNORMAL: case B_SIGNBIT: case B_FPCLASSIFY:
         return TY_INT;
     case B_BSWAP16: return TY_USHORT;
@@ -196,9 +200,9 @@ static int result_kind(unsigned id)
 static int param_kind(unsigned id)
 {
     switch (id) {
-    case B_CLZ: case B_BSWAP32: return TY_UINT;
-    case B_CLZL: case B_BSWAP64: return TY_ULONG;
-    case B_CLZLL: return TY_ULLONG;
+    case B_CLZ: case B_CTZ: case B_BSWAP32: return TY_UINT;
+    case B_CLZL: case B_CTZL: case B_BSWAP64: return TY_ULONG;
+    case B_CLZLL: case B_CTZLL: return TY_ULLONG;
     case B_BSWAP16: return TY_USHORT;
     default: return TY_VOID;
     }
@@ -277,7 +281,8 @@ struct node *builtin_call(struct sema *s, struct node *n)
                 return bad(s, n);
         }
         return n;
-    case B_CLZ: case B_CLZL: case B_CLZLL: case B_BSWAP16: case B_BSWAP32: case B_BSWAP64:
+    case B_CLZ: case B_CLZL: case B_CLZLL: case B_CTZ: case B_CTZL: case B_CTZLL:
+    case B_BSWAP16: case B_BSWAP32: case B_BSWAP64:
         n->a = integer_arg(s, a, n, 1);
         if (is_error(n->a->ety))
             return bad(s, n);
@@ -301,9 +306,28 @@ struct node *builtin_call(struct sema *s, struct node *n)
         }
         return n;
     }
+    case B_MEMCPY: {
+        /* void *__builtin_memcpy(void *, const void *, size_t), as memcpy (C17 7.24.2.1) */
+        struct type *params[3];
+
+        params[0] = pointer_to(s, basic_type(s, TY_VOID));
+        params[1] = pointer_to(s, with_quals(s, basic_type(s, TY_VOID), Q_CONST));
+        params[2] = s->size_t_type;
+        n->ety = params[0];
+        for (link = &n->a, i = 0; i < 3 && *link != NULL; link = &(*link)->next, i++) {
+            char what[32];
+
+            (void)snprintf(what, sizeof what, "passing argument %u of", i + 1);
+            *link = assign_conv(s, expr(s, *link), params[i], what, *link);
+            if (is_error((*link)->ety))
+                return bad(s, n);
+        }
+        return n;
+    }
     case B_UNREACHABLE:
         return n;
     default:
+        serr(s, n, "internal error: no semantics for '%s'", n->name->name);
         return bad(s, n);
     }
 }

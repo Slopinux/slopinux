@@ -661,3 +661,16 @@ struct S { int a; int b : 5; };
 static struct S s = { 0,
                       -17.0 };
 >>> 3
+### memcpy-in-static-initializer
+static char d[4], c[4];
+static void *p = __builtin_memcpy(d, c, 4);
+>>> 2
+### memcpy-to-const-destination
+void g(const char *cs, char *q) { __builtin_memcpy(cs, q, 1); }
+>>> 1
+### memcpy-from-integer
+void h(char *q) { __builtin_memcpy(q, 1, 1); }
+>>> 1
+### memcpy-with-pointer-size
+void k(char *q) { __builtin_memcpy(q, q, q); }
+>>> 1

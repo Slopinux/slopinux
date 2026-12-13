@@ -1,6 +1,8 @@
 //! Stage 8 #3: hand-made cases for SPAM's JSON, TOML-subset and version parsers.
 //!
-//! Stage 8 #4 adds gzip/DEFLATE, signed containers and scratch-root extraction.
+//! Stage 8 #4 adds gzip/DEFLATE, signed containers and scratch-root extraction;
+//! Stage 8 #11 part 2 adds tar archives, pax records and patches (D-129); part 3
+//! adds build recipes, options and cache keys (D-133).
 //! Run via the test runner, which confines host writes to build/test/spam-unit.
 //!
 //! Every malformed input must give its defined error, and the line and column where
@@ -41,10 +43,48 @@ mod versions_cases;
 mod scope_cases;
 #[path = "alias-cases.rs"]
 mod alias_cases;
+#[path = "history-cases.rs"]
+mod history_cases;
 #[path = "http-fixture.rs"]
 mod http_fixture;
 #[path = "http-cases.rs"]
 mod http_cases;
+#[path = "tar-fixture.rs"]
+mod tar_fixture;
+#[path = "tar-cases.rs"]
+mod tar_cases;
+#[path = "patch-cases.rs"]
+mod patch_cases;
+#[path = "recipe-cases.rs"]
+mod recipe_cases;
+#[path = "repo-fixture.rs"]
+mod repo_fixture;
+#[path = "repo-cases.rs"]
+mod repo_cases;
+#[path = "repo-config-cases.rs"]
+mod repo_config_cases;
+#[path = "publish-fixture.rs"]
+mod publish_fixture;
+#[path = "publish-cases.rs"]
+mod publish_cases;
+#[path = "http-repo-cases.rs"]
+mod http_repo_cases;
+#[path = "https-repo-cases.rs"]
+mod https_repo_cases;
+#[path = "unpublish-cases.rs"]
+mod unpublish_cases;
+#[path = "upgrade-cases.rs"]
+mod upgrade_cases;
+#[path = "lock-cases.rs"]
+mod lock_cases;
+#[path = "env-cases.rs"]
+mod env_cases;
+#[path = "completion-cases.rs"]
+mod completion_cases;
+#[path = "cache-clean-cases.rs"]
+mod cache_clean_cases;
+#[path = "config-cases.rs"]
+mod config_cases;
 
 struct Checks {
     run: u32,
@@ -70,7 +110,23 @@ fn spam_unit(_args: sloplibc::args::Args) -> i32 {
     versions_cases::run(&mut c);
     scope_cases::run(&mut c);
     alias_cases::run(&mut c);
+    history_cases::run(&mut c);
     http_cases::run(&mut c);
+    tar_cases::run(&mut c);
+    patch_cases::run(&mut c);
+    recipe_cases::run(&mut c);
+    repo_cases::run(&mut c);
+    repo_config_cases::run(&mut c);
+    publish_cases::run(&mut c);
+    http_repo_cases::run(&mut c);
+    https_repo_cases::run(&mut c);
+    unpublish_cases::run(&mut c);
+    upgrade_cases::run(&mut c);
+    lock_cases::run(&mut c);
+    env_cases::run(&mut c);
+    completion_cases::run(&mut c);
+    cache_clean_cases::run(&mut c);
+    config_cases::run(&mut c);
     json_cases(&mut c);
     toml_cases(&mut c);
     version_cases(&mut c);

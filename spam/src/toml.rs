@@ -102,8 +102,13 @@ pub struct Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "line {}, column {}: ", self.line, self.column)?;
-        match self.kind {
+        write!(f, "line {}, column {}: {}", self.line, self.column, self.kind)
+    }
+}
+
+impl fmt::Display for ErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
             ErrorKind::NotUtf8 => f.write_str("not valid UTF-8"),
             ErrorKind::UnexpectedEnd => f.write_str("unexpected end of input"),
             ErrorKind::Unexpected(c) if c.is_control() => {
@@ -127,6 +132,23 @@ impl fmt::Display for Error {
 
 /// Parses a whole document into its root table.
 pub fn parse(input: &[u8]) -> Result<Table, Error> {
+    parse_into(input, None)
+}
+
+/// Where each statement of a document is: the full key path a `key = value` line
+/// defines (the current table's path plus the key) or a `[header]` names, and its
+/// line (from 1), in document order. Used to name the line of a value that parses
+/// but a caller refuses (configuration files, D-132).
+pub type Located = Vec<(Vec<String>, u32)>;
+
+/// [`parse`], also returning where each statement is.
+pub fn parse_located(input: &[u8]) -> Result<(Table, Located), Error> {
+    let mut located = Vec::new();
+    let table = parse_into(input, Some(&mut located))?;
+    Ok((table, located))
+}
+
+fn parse_into(input: &[u8], located: Option<&mut Located>) -> Result<Table, Error> {
     let text = match core::str::from_utf8(input) {
         Ok(text) => text,
         Err(e) => {
@@ -139,7 +161,7 @@ pub fn parse(input: &[u8]) -> Result<Table, Error> {
         }
     };
     let mut parser = Parser::new(text);
-    parser.document()
+    parser.document(located)
 }
 
 // ------------------------------------------------------------------ table building
@@ -334,9 +356,13 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn document(&mut self) -> Result<Table, Error> {
+    fn document(&mut self, mut located: Option<&mut Located>) -> Result<Table, Error> {
         let mut root = TableNode::new(Kind::Explicit);
         let mut current: Vec<String> = Vec::new();
+        // The line of the last recorded statement, counted onwards from there
+        // (statements only move forward; rescanning from the start for each one
+        // made a file of thousands of statements quadratic).
+        let mut counted = (0usize, 1u32);
         loop {
             self.skip_spaces();
             match self.peek() {
@@ -349,12 +375,21 @@ impl<'a> Parser<'a> {
                     self.newline()?;
                 }
                 Some('[') => {
+                    let at = self.pos;
                     current = self.header(&mut root)?;
+                    if let Some(list) = located.as_deref_mut() {
+                        list.push((current.clone(), self.line_from(&mut counted, at)));
+                    }
                     self.end_of_line()?;
                 }
                 Some(_) => {
                     let at = self.pos;
                     let (key, value) = self.key_value(0)?;
+                    if let Some(list) = located.as_deref_mut() {
+                        let mut path = current.clone();
+                        path.extend(key.iter().cloned());
+                        list.push((path, self.line_from(&mut counted, at)));
+                    }
                     let table = descend(&mut root, &current).map_err(|k| self.error_at(at, k))?;
                     insert_dotted(table, key, value).map_err(|k| self.error_at(at, k))?;
                     self.end_of_line()?;
@@ -362,6 +397,21 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(root.into_table())
+    }
+
+    /// The line (from 1) of the byte position `at`, given `counted`: an earlier
+    /// position and its line, which becomes `at` and its line.
+    fn line_from(&self, counted: &mut (usize, u32), at: usize) -> u32 {
+        let (from, line) = *counted;
+        let line = match self.text.get(from..at) {
+            Some(between) => {
+                let breaks = between.bytes().filter(|b| *b == b'\n').count();
+                line.saturating_add(u32::try_from(breaks).unwrap_or(u32::MAX))
+            }
+            None => self.error_at(at, ErrorKind::UnexpectedEnd).line,
+        };
+        *counted = (at, line);
+        line
     }
 
     fn error_at(&self, at: usize, kind: ErrorKind) -> Error {

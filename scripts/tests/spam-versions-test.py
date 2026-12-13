@@ -353,7 +353,7 @@ def test(c):
     before = db_path.read_bytes()
     for args in [("list",), ("check",), ("install", lib2, "--key", key), ("remove", "app-one")]:
         error = json.loads(run(*args, status=1).stderr)["error"]
-        assert error == {"code": "invalid", "message": "unsupported database format: only format 3 is read; older development formats are not converted"}, error
+        assert error == {"code": "invalid", "message": "unsupported database format: only formats 3 and 4 are read; older development formats are not converted"}, error
     assert db_path.read_bytes() == before
     reset()
 
