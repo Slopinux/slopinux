@@ -302,6 +302,8 @@ struct cg {
     struct ir_block *trap;   /* the current function's trap block (NULL: none yet) */
     struct node *addr_node;  /* the lvalue being lowered for its address only (the
                                 operand of unary &, an array that decays): no access */
+    unsigned char unchecked; /* lowering an address constant from a constant pointer
+                                (lmem.c address_constant): no check */
     /* statements (lstmt.c) */
     struct ir_block *brk, *cont;
     struct sw_lower *sw;

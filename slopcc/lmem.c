@@ -286,11 +286,72 @@ static int index_checked(struct cg *g, struct node *e, struct lval *lv, int addr
     return g->failed ? -1 : 0;
 }
 
+/* Whether e is an integer constant converted to a pointer type: (T *)0, (T *)(void *)8. */
+static int const_pointer(const struct node *e)
+{
+    if (e->ety == NULL || !is_pointer(e->ety) ||
+        (e->kind != N_CAST && (e->kind != N_CONV || e->op == CV_DECAY || e->op == CV_FUNC)))
+        return 0;
+    return is_folded(e->a) || const_pointer(e->a);
+}
+
+/*
+ * Whether lvalue e designates an object at an address constant (C17 6.6p9) computed from
+ * a constant pointer with members and constant indexes only: ((T *)0)->m,
+ * (*(T *)0).a[2].b, the offsetof idiom. GCC folds such an address and checks none of
+ * its parts; where only its address is taken, slopcc does not either (14k).
+ */
+static int address_constant(const struct node *e)
+{
+    for (;;) {
+        const struct node *ptr, *idx;
+
+        switch (e->kind) {
+        case N_MEMBER:
+            if (e->op == P_ARROW)
+                return const_pointer(e->a);
+            e = e->a;
+            break;
+        case N_UNARY:
+            return e->op == P_STAR && const_pointer(e->a);
+        case N_INDEX:
+            ptr = is_pointer(e->a->ety) ? e->a : e->b;
+            idx = ptr == e->a ? e->b : e->a;
+            if (!is_folded(idx))
+                return 0;
+            if (const_pointer(ptr))
+                return 1;
+            if (ptr->kind != N_CONV || ptr->op != CV_DECAY)
+                return 0;
+            e = ptr->a;
+            break;
+        default:
+            return 0;
+        }
+    }
+}
+
+static int lvalue(struct cg *g, struct node *e, struct lval *lv);
+
 /* The location of lvalue e (or of a structure value, lower_struct_value). 0, or -1
  * after an error. With the checks (14k), an object reached through a pointer is
  * checked where it is accessed or a member of it is designated, not where only its
- * address is taken (g->addr_node, set by unary & and array decay). */
+ * address is taken (g->addr_node, set by unary & and array decay), and nothing is
+ * checked in an address constant whose address only is taken (address_constant). */
 int lower_lvalue(struct cg *g, struct node *e, struct lval *lv)
+{
+    int r;
+
+    if (e != g->addr_node || g->unchecked || !chk_on(g, SAN_UNDEFINED) ||
+        !address_constant(e))
+        return lvalue(g, e, lv);
+    g->unchecked = 1;
+    r = lvalue(g, e, lv);
+    g->unchecked = 0;
+    return r;
+}
+
+static int lvalue(struct cg *g, struct node *e, struct lval *lv)
 {
     unsigned p, i;
     int addr_only = e == g->addr_node, san = chk_on(g, SAN_UNDEFINED);

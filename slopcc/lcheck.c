@@ -27,7 +27,7 @@
 
 int chk_on(const struct cg *g, unsigned what)
 {
-    return (g->sanitize & what) != 0;
+    return (g->sanitize & what) != 0 && !g->unchecked;
 }
 
 /* The trap block of the function being lowered, made when the first check needs it and

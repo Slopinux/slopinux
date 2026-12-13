@@ -461,6 +461,7 @@ static void lower_function(struct cg *g, struct node *n)
         g->sret_slot = 0;
         g->trap = NULL;
         g->addr_node = NULL;
+        g->unchecked = 0;
         ir_located(g, d->file, d->line);
         if (cg_check_func_type(g, ft, d->file, d->line, 0) == 0) {
             lower_params(g, ft);
