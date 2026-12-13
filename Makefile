@@ -751,7 +751,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopas slopas-test slopas-diff slopas-fuzz \
         slopld-diff slopld-test sloparc-test slopld-fuzz \
         slopcc-libc slopcc-libc-test slopcc-libc-compare \
-        slopcc-build-check-test slopcc-libc-compare-test \
+        slopcc-build-check-test slopcc-libc-compare-test slopcc-libc-repro \
         slopcc-libc-initramfs run-test-libc-slopcc run-test-libc-slopcc-debug
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
@@ -3328,6 +3328,12 @@ slopcc-libc-compare-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)
                           $(BUILD)/.audit-sloparc
 	@BUILD="$(BUILD)" CC="$(CC)" AR="$(AR)" $(PYTHON) tests/slopcc/libc_compare_test.py
 
+# Two clean slopcc builds of sloplibc byte-identical; apart from repro-check and last in
+# make check, so that a failure of the slopcc build hides no default-build result (14i,
+# D-145 choice 13).
+slopcc-libc-repro:
+	@BUILD="$(BUILD)" scripts/tests/slopcc-repro-test.sh
+
 slopcc-libc-initramfs: $(SLOPCC_LIBC_TEST_INITRAMFS) $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)
 
 $(SLOPCC_LIBC_TEST_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh scripts/mkcpio.py
@@ -3470,7 +3476,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        slopas-test slopas-diff slopas-fuzz \
        slopld-diff slopld-test sloparc-test slopld-fuzz \
        slopcc-libc slopcc-libc-test slopcc-libc-compare slopcc-build-check-test \
-       slopcc-libc-compare-test
+       slopcc-libc-compare-test slopcc-libc-repro
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
