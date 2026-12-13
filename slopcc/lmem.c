@@ -367,6 +367,14 @@ unsigned lower_store(struct cg *g, const struct lval *lv, unsigned v)
  * C17 6.5.16.1p3). */
 void lower_copy(struct cg *g, const struct ir_mem *dst, unsigned src_addr, uint64_t size)
 {
+    lower_copy_vol(g, dst, src_addr, size, 0);
+}
+
+/* The same, marked volatile when vol (a copy from or to a volatile structure, which
+ * stays byte accesses with rep movsb whatever its size: D-140 choice 17). */
+void lower_copy_vol(struct cg *g, const struct ir_mem *dst, unsigned src_addr, uint64_t size,
+                    int vol)
+{
     struct ir_ins *i;
 
     if (size == 0 || src_addr == 0)
@@ -377,6 +385,13 @@ void lower_copy(struct cg *g, const struct ir_mem *dst, unsigned src_addr, uint6
     i->mem = *dst;
     i->b = src_addr;
     i->imm = (int64_t)size;
+    i->is_volatile = (unsigned char)(vol != 0);
+}
+
+/* Whether type t is volatile-qualified. */
+int lower_is_volatile(const struct type *t)
+{
+    return is_volatile_type(t);
 }
 
 void lower_zero(struct cg *g, const struct ir_mem *dst, uint64_t size)

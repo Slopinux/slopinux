@@ -1046,6 +1046,41 @@ static void count_to_rcx(struct cg *g, int64_t n)
     imm64(g, n, "%rcx");
 }
 
+/* n bytes (at most IR_SMALL_COPY) from the address in %rcx to the one in %rdi, in
+ * loads and stores of 8, 4, 2 and 1 bytes through %rax, at increasing offsets (so an
+ * exact overlap, a structure assigned to itself, copies each byte onto itself). */
+static void small_copy(struct cg *g, int64_t n)
+{
+    int64_t off = 0;
+
+    while (off < n) {
+        int64_t k = n - off >= 8 ? 8 : n - off >= 4 ? 4 : n - off >= 2 ? 2 : 1;
+        char src[32], dst[32];
+
+        if (off == 0) {
+            (void)snprintf(src, sizeof src, "(%%rcx)");
+            (void)snprintf(dst, sizeof dst, "(%%rdi)");
+        } else {
+            (void)snprintf(src, sizeof src, "%lld(%%rcx)", (long long)off);
+            (void)snprintf(dst, sizeof dst, "%lld(%%rdi)", (long long)off);
+        }
+        if (k == 8) {
+            ins_fmt(g, "movq", "%s, %%rax", src);
+            ins_fmt(g, "movq", "%%rax, %s", dst);
+        } else if (k == 4) {
+            ins_fmt(g, "movl", "%s, %%eax", src);
+            ins_fmt(g, "movl", "%%eax, %s", dst);
+        } else if (k == 2) {
+            ins_fmt(g, "movzwl", "%s, %%eax", src);
+            ins_fmt(g, "movw", "%%ax, %s", dst);
+        } else {
+            ins_fmt(g, "movzbl", "%s, %%eax", src);
+            ins_fmt(g, "movb", "%%al, %s", dst);
+        }
+        off += k;
+    }
+}
+
 static void instruction(const struct frame *fr, const struct ir_ins *i,
                         const struct ir_block *next)
 {
@@ -1192,6 +1227,11 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
     case IR_COPYMEM:
         ins_fmt(g, "leaq", "%s, %%rdi", mem_text(fr, &i->mem, "%rdi", buf));
         home(fr, i->b, h, sizeof h);
+        if (i->imm <= IR_SMALL_COPY && !i->is_volatile) {
+            ins_fmt(g, "movq", "%s, %%rcx", h);
+            small_copy(g, i->imm);
+            return;
+        }
         ins_fmt(g, "movq", "%s, %%rsi", h);
         count_to_rcx(g, i->imm);
         ins(g, "rep movsb", NULL);
