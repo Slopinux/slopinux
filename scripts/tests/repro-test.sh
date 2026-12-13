@@ -44,6 +44,7 @@ if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
         login-initramfs slopsh-ubsan ubsan-components \
         stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs spam-repo-initramfs spam-publish-initramfs spam-http-initramfs spam-https-initramfs slopnet-parser-test resolv-test spam-sandbox-initramfs spam-build-initramfs \
+        slopcc-libc slopcc-libc-initramfs slopcc-components-images \
         >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
@@ -55,6 +56,7 @@ if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
         login-initramfs slopsh-ubsan ubsan-components \
         stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs spam-repo-initramfs spam-publish-initramfs spam-http-initramfs spam-https-initramfs slopnet-parser-test resolv-test spam-sandbox-initramfs spam-build-initramfs \
+        slopcc-libc slopcc-libc-initramfs slopcc-components-images \
         >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
@@ -161,6 +163,43 @@ compare_pair "slopcc-ubsan" "$B1/bin/slopcc-ubsan" "$B2/bin/slopcc-ubsan"
 compare_pair "slopcc-pp-fuzz" "$B1/bin/slopcc-pp-fuzz" "$B2/bin/slopcc-pp-fuzz"
 compare_pair "slopcc-parse-fuzz" "$B1/bin/slopcc-parse-fuzz" "$B2/bin/slopcc-parse-fuzz"
 compare_pair "slopcc-sema-fuzz" "$B1/bin/slopcc-sema-fuzz" "$B2/bin/slopcc-sema-fuzz"
+compare_pair "slopas" "$B1/bin/slopas" "$B2/bin/slopas"
+compare_pair "slopas-ubsan" "$B1/bin/slopas-ubsan" "$B2/bin/slopas-ubsan"
+compare_pair "slopas-fuzz" "$B1/bin/slopas-fuzz" "$B2/bin/slopas-fuzz"
+compare_pair "slopld" "$B1/bin/slopld" "$B2/bin/slopld"
+compare_pair "slopld-ubsan" "$B1/bin/slopld-ubsan" "$B2/bin/slopld-ubsan"
+compare_pair "sloparc" "$B1/bin/sloparc" "$B2/bin/sloparc"
+compare_pair "sloparc-ubsan" "$B1/bin/sloparc-ubsan" "$B2/bin/sloparc-ubsan"
+compare_pair "slopld-fuzz" "$B1/bin/slopld-fuzz" "$B2/bin/slopld-fuzz"
+# The slopcc build (Stage 8 #14i, D-145): sloplibc and libc-test built by slopcc,
+# slopas, sloparc and slopld alone, in directories with different names.
+for f in obj/sloplibc/arch/x86_64/start.o lib/libsloplibc.a lib/libsloplibc-debug.a \
+         bin/libc-test bin/libc-test-debug; do
+    compare_pair "slopcc build $f" "$B1/slop/$f" "$B2/slop/$f"
+done
+# Since 14j (D-147) the same build holds every other C component and the C test
+# programs: libslopcrypto.a and every program of build/slop/bin (not the link maps,
+# which name the build directory), and the images made from them.
+compare_pair "slopcc build lib/libslopcrypto.a" "$B1/slop/lib/libslopcrypto.a" \
+    "$B2/slop/lib/libslopcrypto.a"
+slop_programs=0
+for p in "$B1"/slop/bin/*; do
+    f=bin/${p##*/}
+    case "$f" in
+        *.map|bin/libc-test|bin/libc-test-debug) continue ;;
+    esac
+    compare_pair "slopcc build $f" "$B1/slop/$f" "$B2/slop/$f"
+    slop_programs=$((slop_programs + 1))
+done
+[ "$slop_programs" -ge 33 ] || fail "only $slop_programs programs in $B1/slop/bin"
+for f in slopcc-initramfs.cpio slopcc-slopinit-initramfs.cpio slopcc-login-initramfs.cpio \
+         slopcc-slopnet-initramfs.cpio slopcc-stage6-root.img; do
+    compare_pair "$f" "$B1/$f" "$B2/$f"
+done
+compare_pair "slopcc-libc-test-initramfs.cpio" "$B1/slopcc-libc-test-initramfs.cpio" \
+    "$B2/slopcc-libc-test-initramfs.cpio"
+compare_pair "slopcc-libc-test-debug-initramfs.cpio" \
+    "$B1/slopcc-libc-test-debug-initramfs.cpio" "$B2/slopcc-libc-test-debug-initramfs.cpio"
 compare_pair "spam-unit" "$B1/bin/spam-unit" "$B2/bin/spam-unit"
 compare_pair "spam-fuzz" "$B1/bin/spam-fuzz" "$B2/bin/spam-fuzz"
 compare_pair "spam-codec" "$B1/bin/spam-codec" "$B2/bin/spam-codec"
@@ -211,7 +250,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, the malloc-test programs (four allocator builds and malloc-scale-rust), ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, ratelimit-test (default/UBSan), journal-fuzz (default/debug/UBSan), the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopinit/slopctl/sloplogd/slopbox/slopuser/login/passwd and the slopuser/passwd test builds with UBSan traps, stage6-disk-test, stage6-journal-record, stage6-crash-writer, slopnet, slopnet-parser-test, resolv-test, the Stage 6 disk and root images (the root image with its ext4 journal), rust-test (Stage 8 #1), spam-unit, spam-fuzz, spam-codec and spam-package (Stage 8 #3/#4), the spam CLI/core test programs, spam-http-test (Stage 8 #10), spam-http-selftest (Stage 8 #10 part 2), spam-https-selftest (Stage 8 #13 part 6), spam-https-test and spam-https-test-ubsan (Stage 8 #13 part 5), sloptls-test, sloptls-test-ubsan and sloptls-fuzz (Stage 8 #13 part 3), sloptls-trace, sloptls-trace-ubsan and sloptls-loopback (part 4), spam-archive (Stage 8 #11 part 2), spam-build-fixture and spam-build-selftest (part 3), slopcc, slopcc-ubsan, slopcc-pp-fuzz, slopcc-parse-fuzz and slopcc-sema-fuzz (Stage 8 #14) and all nineteen initramfs archives are byte-identical"
+    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, the malloc-test programs (four allocator builds and malloc-scale-rust), ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, ratelimit-test (default/UBSan), journal-fuzz (default/debug/UBSan), the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopinit/slopctl/sloplogd/slopbox/slopuser/login/passwd and the slopuser/passwd test builds with UBSan traps, stage6-disk-test, stage6-journal-record, stage6-crash-writer, slopnet, slopnet-parser-test, resolv-test, the Stage 6 disk and root images (the root image with its ext4 journal), rust-test (Stage 8 #1), spam-unit, spam-fuzz, spam-codec and spam-package (Stage 8 #3/#4), the spam CLI/core test programs, spam-http-test (Stage 8 #10), spam-http-selftest (Stage 8 #10 part 2), spam-https-selftest (Stage 8 #13 part 6), spam-https-test and spam-https-test-ubsan (Stage 8 #13 part 5), sloptls-test, sloptls-test-ubsan and sloptls-fuzz (Stage 8 #13 part 3), sloptls-trace, sloptls-trace-ubsan and sloptls-loopback (part 4), spam-archive (Stage 8 #11 part 2), spam-build-fixture and spam-build-selftest (part 3), slopcc, slopcc-ubsan, slopcc-pp-fuzz, slopcc-parse-fuzz, slopcc-sema-fuzz, slopas, slopas-ubsan, slopas-fuzz, slopld, slopld-ubsan, sloparc, sloparc-ubsan and slopld-fuzz (Stage 8 #14), the slopcc build of sloplibc (start.o, libsloplibc.a, libsloplibc-debug.a) and of libc-test and libc-test-debug (Stage 8 #14i), of libslopcrypto.a and every other program of build/slop/bin (Stage 8 #14j) and all nineteen initramfs archives, the six of the slopcc build and its Stage 6 root image are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

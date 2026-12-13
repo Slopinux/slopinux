@@ -1,0 +1,559 @@
+#!/usr/bin/env python3
+"""The slopcc build and its check (Stage 8 #14i, D-145, docs/slopcc/README.md §15): a build
+made with slopcc, slopas, sloparc and slopld alone, as the owners' decision asks (D-095
+item 24, batch 8 answer 292.a), and the proof of it taken from the build's outputs.
+
+Usage:
+  slopcc-build.py build DIR MAKEFILE TARGET --sources "SRC ..." --outputs "FILE ..."
+                  --tool slopcc=PATH --tool slopas=PATH --tool sloparc=PATH
+                  --tool slopld=PATH [--name NAME] [VARIABLE=VALUE ...]
+  slopcc-build.py verify DIR [--name NAME]
+
+build, in this order; any failure fails the build and nothing is written to DIR/.built:
+  1. Hashes of every file of the source tree (the repository without build/ and .git)
+     and of the four tools.
+  2. DIR (an absolute path below build/) and DIR.replay are removed. DIR/toolbin gets
+     symbolic links to mkdir and the four tools: the build's whole PATH.
+  3. make runs MAKEFILE's TARGET with its built-in rules off (-r), in an empty
+     environment (PATH=DIR/toolbin, HOME=DIR, LC_ALL=C), in its own process group,
+     with SHELL=scripts/slopcc-record.sh: every command make hands to a shell (every
+     recipe line, every $(shell ...)) is appended to DIR/commands.rec before it runs.
+     When make ends, whatever is left of its process group is killed.
+  4. The same hashes again: the build changed no source and no tool.
+  5. DIR/toolbin is as step 2 made it, and from it `command -v` finds none of the
+     forbidden names (FORBIDDEN, with a target prefix or a version) nor any program on
+     this host's PATH with such a name, while it does find slopcc.
+  6. Every recorded command is one of the fixed FORMS, read as shell words: only the
+     characters of SAFE, so no quoting, expansion, glob, redirection, pipe or second
+     command; a program by its bare name; paths below DIR, or relative paths into the
+     source tree. Each output is written by one command, and every input below DIR is
+     the output of an earlier command (slopas reads slopcc's assembly, sloparc
+     slopas's objects, slopld those objects and sloparc's archives). Every source of
+     --sources is compiled and every file of --outputs is written.
+  7. The replay: this program runs the recorded slopcc, slopas, sloparc and slopld
+     commands itself (not through make or a shell), with the tools hashed in step 1,
+     from the source tree into DIR.replay.
+  8. Every file below DIR but commands.rec and toolbin/ is a regular file the replay
+     wrote, with the same bytes (a link map after DIR.replay is read as DIR), and the
+     replay wrote nothing DIR lacks. This is what carries the guarantee: an object
+     swapped in, foreign assembly, a record entry deleted or added, a file written by
+     make itself or by a program the record does not show, all leave DIR different
+     from what slopcc's tools make from the sources.
+  9. DIR/.built is written: the SHA-256 of every file of step 8. DIR.replay is
+     removed.
+
+verify: the files below DIR (as in step 8) are still those of DIR/.built, so that a
+target using the build never trusts a stamp left from an earlier check.
+
+What the check cannot see is recorded in D-145: changes to a source made and undone
+during the build that do not reach DIR, processes that leave make's process group,
+and anything done with the rights to change the host's own programs (root).
+"""
+
+import argparse
+import concurrent.futures
+import hashlib
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+RECORDER = os.path.join(HERE, "slopcc-record.sh")
+SLOP_TOOLS = ("slopcc", "slopas", "sloparc", "slopld")
+HOST_TOOLS = ("mkdir",)
+# The rule: every name under which GCC, binutils or LLVM install a C compiler or
+# preprocessor, an assembler, a linker, an archiver, or a program that writes object
+# files, with any target prefix (x86_64-linux-gnu-, llvm-) and any version suffix (-16).
+# The fixed forms of step 6 are the guard; these names are a second net for the PATH.
+FORBIDDEN = ["gcc", "cc", "c89", "c99", "cpp", "as", "gas", "ld", "ar", "ranlib",
+             "ld.bfd", "ld.gold", "ld.lld", "lld", "gold", "gcc-ar", "gcc-ranlib",
+             "clang", "clang-cpp", "tcc", "g++", "c++", "cc1", "collect2", "llvm-mc",
+             "llc", "objcopy"]
+FORBIDDEN_RE = re.compile(r"^(?:[A-Za-z0-9_.+]+-)*(?:%s)(?:-[0-9][0-9.]*)?$" %
+                          "|".join(re.escape(n) for n in FORBIDDEN))
+SAFE = re.compile(r"^[A-Za-z0-9_./=+,:@%-]+$")
+NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# The fixed forms (step 6); see check_command for each one's arguments.
+FORMS = ("mkdir -p DIR...",
+         "slopcc -S OPTION... -o FILE.s SOURCE.c",
+         "slopcc -E -P OPTION... -o FILE.s SOURCE.S",
+         "slopas -o FILE.o FILE.s",
+         "sloparc rcs FILE.a FILE.o...",
+         "slopld -static -Map=FILE.map -o FILE INPUT.o|INPUT.a...")
+
+failures = []
+NAME_PREFIX = ["slopcc-build"]
+
+
+def say(msg):
+    print("%s: %s" % (NAME_PREFIX[0], msg))
+
+
+def fail(msg):
+    failures.append(msg)
+    say("FAIL: " + msg)
+
+
+def forbidden(name):
+    return bool(name) and FORBIDDEN_RE.match(name) is not None
+
+
+def self_test():
+    """The name matcher on names it must and must not take for a forbidden tool."""
+    bad = ["gcc", "cc", "cpp", "as", "ld", "ar", "x86_64-linux-gnu-gcc-15",
+           "x86_64-pc-linux-gnu-as", "ld.bfd", "llvm-ar", "gcc-ar", "cc1", "c99",
+           "llvm-mc", "llc", "objcopy", "llvm-objcopy", "x86_64-linux-gnu-objcopy"]
+    good = ["slopcc", "slopas", "sloparc", "slopld", "mkdir", "python3", "sh", "make",
+            "readelf", "class", "alias", "ldd", "mc", "llvm-config"]
+    for n in bad:
+        if not forbidden(n):
+            fail("self-test: the matcher misses %s" % n)
+    for n in good:
+        if forbidden(n):
+            fail("self-test: the matcher takes %s for a forbidden tool" % n)
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def tree_hashes(tools):
+    """Step 1 and 4: every file of the source tree and the tools, by content."""
+    out = {}
+    skip = {os.path.join(ROOT, "build"), os.path.join(ROOT, ".git")}
+    for top, dirs, files in os.walk(ROOT):
+        dirs[:] = sorted(d for d in dirs if os.path.join(top, d) not in skip)
+        for f in files:
+            p = os.path.join(top, f)
+            if p in skip:
+                continue
+            rel = os.path.relpath(p, ROOT)
+            if os.path.islink(p):
+                out[rel] = "link:" + os.readlink(p)
+            elif os.path.isfile(p):
+                out[rel] = sha256(p)
+            else:
+                out[rel] = "special"
+    for name, path in sorted(tools.items()):
+        out["tool:" + name] = sha256(path)
+    return out
+
+
+def in_dir(p, d):
+    return p.startswith(d + "/") and os.path.normpath(p) == p
+
+
+def in_tree(p, want_dir):
+    """A relative path into the source tree (not below build/ or .git), with no link."""
+    if os.path.isabs(p) or os.path.normpath(p) != p or p.startswith(".."):
+        return False
+    top = p.split("/", 1)[0]
+    if top in ("build", ".git"):
+        return False
+    full = os.path.join(ROOT, p)
+    if os.path.realpath(full) != full:
+        return False
+    return os.path.isdir(full) if want_dir else os.path.isfile(full)
+
+
+def shell_words(cmd):
+    """The words of a recorded command, or None with the reason it is no plain command."""
+    text = cmd.replace("\\\n", "")  # make passes a recipe's backslash-new-lines on
+    for ch in text:
+        if not (ch in " \t" or SAFE.match(ch)):
+            return None, ("it holds %r, which is shell syntax, quoting, a glob, an "
+                          "expansion or a second line" % ch)
+    words = text.replace("\t", " ").split(" ")
+    words = [w for w in words if w]
+    if not words:
+        return None, "it is empty"
+    return words, None
+
+
+class Build:
+    def __init__(self, d, sources):
+        self.d = d
+        self.sources = set(sources)
+        self.cmds = []          # (form, words, outputs, inputs)
+        self.written = {}       # output -> producing form
+        self.compiled = set()
+
+    def output(self, path, form, cmd):
+        if path in self.written:
+            fail("%s is written twice: %s" % (path, cmd[:300]))
+        self.written[path] = form
+
+    def need(self, path, forms, cmd):
+        if self.written.get(path) not in forms:
+            fail("%s is not the output of an earlier %s command: %s" %
+                 (path, " or ".join(forms), cmd[:300]))
+
+    def check_command(self, cmd):
+        """Step 6 for one recorded command; returns its form or None."""
+        w, why = shell_words(cmd)
+        if w is None:
+            fail("a recorded command is none of the allowed forms (%s): %s" % (why, cmd[:300]))
+            return None
+        prog, args = w[0], w[1:]
+        d = self.d
+        if prog == "mkdir":
+            if len(args) >= 2 and args[0] == "-p" and all(in_dir(a, d) for a in args[1:]):
+                self.cmds.append(("mkdir", w))
+                return "mkdir"
+        elif prog == "slopcc":
+            if args[:1] == ["-S"]:
+                mode, rest, ext = "slopcc -S", args[1:], ".c"
+            elif args[:2] == ["-E", "-P"]:
+                mode, rest, ext = "slopcc -E -P", args[2:], ".S"
+            else:
+                mode = None
+            if mode and len(rest) >= 3 and rest[-3] == "-o":
+                opts, out, src = rest[:-3], rest[-2], rest[-1]
+                bad = [o for o in opts if not self.option_ok(o)]
+                if bad:
+                    fail("slopcc option %s is not -I DIR (in the source tree), -D NAME"
+                         "[=VALUE] or -U NAME: %s" % (bad[0], cmd[:300]))
+                    return None
+                if not (in_dir(out, d) and out.endswith(".s")):
+                    fail("slopcc writes %s, not a .s file below %s: %s" % (out, d, cmd[:300]))
+                    return None
+                if not (src.endswith(ext) and src in self.sources and in_tree(src, False)):
+                    fail("slopcc compiles %s, which is not a %s source of the build: %s" %
+                         (src, ext, cmd[:300]))
+                    return None
+                self.output(out, "slopcc", cmd)
+                self.compiled.add(src)
+                self.cmds.append(("slopcc", w))
+                return mode
+        elif prog == "slopas":
+            if len(args) == 3 and args[0] == "-o" and in_dir(args[1], d) and \
+                    args[1].endswith(".o") and in_dir(args[2], d) and args[2].endswith(".s"):
+                self.need(args[2], ["slopcc"], cmd)
+                self.output(args[1], "slopas", cmd)
+                self.cmds.append(("slopas", w))
+                return "slopas"
+        elif prog == "sloparc":
+            if len(args) >= 3 and args[0] == "rcs" and in_dir(args[1], d) and \
+                    args[1].endswith(".a") and \
+                    all(in_dir(a, d) and a.endswith(".o") for a in args[2:]):
+                for a in args[2:]:
+                    self.need(a, ["slopas"], cmd)
+                self.output(args[1], "sloparc", cmd)
+                self.cmds.append(("sloparc", w))
+                return "sloparc"
+        elif prog == "slopld":
+            if len(args) >= 5 and args[0] == "-static" and args[1].startswith("-Map=") and \
+                    args[2] == "-o":
+                mp, out, ins = args[1][5:], args[3], args[4:]
+                if in_dir(mp, d) and mp.endswith(".map") and in_dir(out, d) and \
+                        all(in_dir(i, d) and i.endswith((".o", ".a")) for i in ins):
+                    for i in ins:
+                        self.need(i, ["slopas"] if i.endswith(".o") else ["sloparc"], cmd)
+                    self.output(out, "slopld", cmd)
+                    self.output(mp, "slopld", cmd)
+                    self.cmds.append(("slopld", w))
+                    return "slopld"
+        note = " (%s is a forbidden name)" % prog if forbidden(os.path.basename(prog)) else ""
+        fail("a recorded command is none of the allowed forms %s%s: %s" %
+             ("; ".join(FORMS), note, cmd[:300]))
+        return None
+
+    @staticmethod
+    def option_ok(o):
+        if o.startswith("-I"):
+            return in_tree(o[2:], True)
+        if o.startswith("-D"):
+            return NAME.match(o[2:].split("=", 1)[0]) is not None
+        if o.startswith("-U"):
+            return NAME.match(o[2:]) is not None
+        return False
+
+
+def probe(toolbin, name):
+    p = subprocess.run(["/bin/sh", "-c", 'command -v "$1"', "sh", name],
+                       env={"PATH": toolbin}, stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL)
+    return p.returncode == 0, p.stdout.decode("utf-8", "replace").strip()
+
+
+def check_environment(d, links):
+    """Step 5."""
+    toolbin = os.path.join(d, "toolbin")
+    try:
+        names = set(os.listdir(toolbin))
+    except OSError as e:
+        fail("cannot read %s: %s" % (toolbin, e))
+        return
+    if names != set(links):
+        fail("toolbin holds %s, expected %s" % (sorted(names), sorted(links)))
+    for n in sorted(names & set(links)):
+        p = os.path.join(toolbin, n)
+        if not os.path.islink(p) or os.readlink(p) != links[n]:
+            fail("toolbin/%s is no longer the link to %s" % (n, links[n]))
+        elif forbidden(os.path.basename(os.path.realpath(p))):
+            fail("toolbin/%s leads to a forbidden tool %s" % (n, os.path.realpath(p)))
+    candidates = set(FORBIDDEN)
+    for p in os.environ.get("PATH", "").split(":"):
+        if p and os.path.isdir(p):
+            candidates.update(n for n in os.listdir(p) if forbidden(n))
+    for n in sorted(candidates):
+        ok, where = probe(toolbin, n)
+        if ok:
+            fail("the build's PATH finds %s (%s)" % (n, where))
+    if not probe(toolbin, "slopcc")[0]:
+        fail("the build's PATH does not find slopcc: the probe means nothing")
+    say("environment: the build's PATH held only %s; %d forbidden names probed (the "
+        "list and this host's programs of those names), none found there" %
+        (" ".join(sorted(links)), len(candidates)))
+
+
+def read_record(d):
+    try:
+        with open(os.path.join(d, "commands.rec"), "rb") as f:
+            data = f.read()
+    except OSError as e:
+        fail("cannot read the record: %s" % e)
+        return []
+    if data and not data.endswith(b"\0"):
+        fail("commands.rec does not end with a NUL byte")
+    return [c.decode("utf-8", "replace") for c in data.split(b"\0")[:-1]]
+
+
+def replay(b, tools, rd):
+    """Step 7: the recorded tool commands again, run by this program, into rd."""
+    def mapped(words):
+        return [x.replace(b.d + "/", rd + "/") for x in words]
+
+    def run(words):
+        argv = [tools[words[0]]] + mapped(words[1:])
+        for a in argv[1:]:
+            path = a[5:] if a.startswith("-Map=") else a
+            if path.startswith(rd + "/"):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+        p = subprocess.run(argv, cwd=ROOT, env={"PATH": "/nonexistent", "LC_ALL": "C"},
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if p.returncode != 0:
+            return "%s failed in the replay: %s" % (" ".join(words)[:300],
+                                                    p.stdout.decode("utf-8", "replace")[:300])
+        return None
+
+    os.makedirs(rd)
+    jobs = os.cpu_count() or 1
+    for phase in ("slopcc", "slopas"):
+        todo = [w for form, w in b.cmds if form == phase]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            for err in pool.map(run, todo):
+                if err:
+                    fail(err)
+        if failures:
+            return
+    for form, w in b.cmds:
+        if form in ("sloparc", "slopld"):
+            err = run(w)
+            if err:
+                fail(err)
+                return
+
+
+def files_below(d, skip):
+    """Every file below d but those of skip, as relative paths; links and other
+    non-regular files fail."""
+    out = []
+    for top, dirs, files in os.walk(d):
+        rtop = os.path.relpath(top, d)
+        for x in sorted(dirs):
+            rel = os.path.normpath(os.path.join(rtop, x))
+            if os.path.islink(os.path.join(top, x)) and rel not in skip:
+                fail("%s/%s is a symbolic link" % (d, rel))
+        dirs[:] = sorted(x for x in dirs
+                         if os.path.normpath(os.path.join(rtop, x)) not in skip and
+                         not os.path.islink(os.path.join(top, x)))
+        for f in sorted(files):
+            rel = os.path.normpath(os.path.join(rtop, f))
+            if rel in skip:
+                continue
+            p = os.path.join(top, f)
+            if os.path.islink(p) or not os.path.isfile(p):
+                fail("%s is not a regular file" % p)
+                continue
+            out.append(rel)
+    return out
+
+
+SKIP = {"commands.rec", "toolbin", ".built"}
+
+
+def compare_trees(d, rd):
+    """Step 8."""
+    have = files_below(d, SKIP)
+    made = set(files_below(rd, set()))
+    for rel in have:
+        if rel not in made:
+            fail("%s/%s was not written by a recorded slopcc, slopas, sloparc or slopld "
+                 "command (the replay does not make it)" % (d, rel))
+            continue
+        with open(os.path.join(d, rel), "rb") as f:
+            mine = f.read()
+        with open(os.path.join(rd, rel), "rb") as f:
+            theirs = f.read()
+        if rel.endswith(".map"):
+            theirs = theirs.replace(rd.encode() + b"/", d.encode() + b"/")
+        if mine != theirs:
+            fail("%s/%s differs from what the recorded commands make of the sources" %
+                 (d, rel))
+    for rel in sorted(made - set(have)):
+        fail("the replay makes %s, which the build's directory lacks" % rel)
+    return have
+
+
+def manifest(d, files):
+    return "".join("%s  %s\n" % (sha256(os.path.join(d, rel)), rel) for rel in sorted(files))
+
+
+def make_toolbin(d, tools):
+    toolbin = os.path.join(d, "toolbin")
+    os.makedirs(toolbin)
+    links = {}
+    for name in HOST_TOOLS:
+        path = shutil.which(name)
+        if not path or not os.path.isabs(path):
+            raise SystemExit("%s: FAIL: build tool %s not found" % (NAME_PREFIX[0], name))
+        links[name] = path
+    links.update(tools)
+    for name, path in links.items():
+        os.symlink(path, os.path.join(toolbin, name))
+    return links
+
+
+def run_make(d, makefile, target, variables):
+    """Step 3; returns make's exit status."""
+    make = shutil.which("make")
+    if not make:
+        raise SystemExit("%s: FAIL: make not found" % NAME_PREFIX[0])
+    rec = os.path.join(d, "commands.rec")
+    open(rec, "wb").close()
+    env = {"PATH": os.path.join(d, "toolbin"), "HOME": d, "LC_ALL": "C",
+           "SLOPCC_BUILD_RECORD": rec}
+    p = subprocess.Popen([make, "--no-print-directory", "-r", "-f", makefile,
+                          "SHELL=" + RECORDER] + variables + [target],
+                         cwd=ROOT, env=env, start_new_session=True)
+    status = p.wait()
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    return status
+
+
+def cmd_build(a):
+    d = os.path.abspath(a.dir)
+    if not d.startswith(os.path.join(ROOT, "build") + "/") or os.path.normpath(d) != d:
+        print("%s: DIR must be a path below %s/build, got %s" % (NAME_PREFIX[0], ROOT, a.dir))
+        return 2
+    tools = {}
+    for t in a.tool:
+        name, _, path = t.partition("=")
+        if name not in SLOP_TOOLS or not os.path.isfile(path):
+            print("%s: bad --tool %s" % (NAME_PREFIX[0], t))
+            return 2
+        tools[name] = os.path.abspath(path)
+    if set(tools) != set(SLOP_TOOLS):
+        print("%s: need --tool for each of %s" % (NAME_PREFIX[0], " ".join(SLOP_TOOLS)))
+        return 2
+    for v in a.variables:
+        if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", v):
+            print("%s: not VARIABLE=VALUE: %s" % (NAME_PREFIX[0], v))
+            return 2
+    sources = a.sources.split()
+    outputs = [os.path.abspath(o) for o in a.outputs.split()]
+    rd = d + ".replay"
+    self_test()
+    before = tree_hashes(tools)
+    shutil.rmtree(d, ignore_errors=True)
+    shutil.rmtree(rd, ignore_errors=True)
+    links = make_toolbin(d, tools)
+    status = run_make(d, os.path.abspath(a.makefile), a.target, a.variables)
+    if status != 0:
+        fail("make ended with status %d" % status)
+    after = tree_hashes(tools)
+    for rel in sorted(set(before) | set(after)):
+        if before.get(rel) != after.get(rel):
+            fail("the build changed %s" % rel)
+    check_environment(d, links)
+    cmds = read_record(d)
+    b = Build(d, sources)
+    counts = {}
+    for c in cmds:
+        form = b.check_command(c)
+        if form:
+            counts[form] = counts.get(form, 0) + 1
+    for s in sorted(b.sources - b.compiled):
+        fail("%s was not compiled" % s)
+    for o in outputs:
+        if o not in b.written:
+            fail("%s was not written by a recorded command" % o)
+    say("%d recorded commands: %s" %
+        (len(cmds), ", ".join("%d %s" % (counts.get(f, 0), f) for f in
+                              ("mkdir", "slopcc -S", "slopcc -E -P", "slopas", "sloparc",
+                               "slopld"))))
+    if not failures:
+        replay(b, tools, rd)
+    if not failures:
+        files = compare_trees(d, rd)
+        if not failures:
+            say("replay: all %d files below %s are what the recorded commands make of "
+                "the sources, byte for byte" % (len(files), d))
+    if failures:
+        say("FAIL (%d problems)" % len(failures))
+        return 1
+    with open(os.path.join(d, ".built"), "w") as f:
+        f.write(manifest(d, files))
+    shutil.rmtree(rd)
+    say("PASS (built by slopcc, slopas, sloparc and slopld only: every command one of "
+        "the fixed forms, every file reproduced by the replay)")
+    return 0
+
+
+def cmd_verify(a):
+    d = os.path.abspath(a.dir)
+    try:
+        with open(os.path.join(d, ".built")) as f:
+            want = f.read()
+    except OSError:
+        fail("%s/.built is missing: run the build and its check first" % d)
+        return 1
+    files = files_below(d, SKIP)
+    if not failures and manifest(d, files) != want:
+        fail("the files below %s are no longer those the check passed (%s/.built)" % (d, d))
+    return 1 if failures else 0
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in ("build", "verify"):
+        print(__doc__.split("\n\n")[1])
+        return 2
+    ap = argparse.ArgumentParser(prog="slopcc-build.py " + sys.argv[1])
+    ap.add_argument("dir")
+    ap.add_argument("--name", default="slopcc-build")
+    if sys.argv[1] == "build":
+        ap.add_argument("makefile")
+        ap.add_argument("target")
+        ap.add_argument("--sources", required=True)
+        ap.add_argument("--outputs", required=True)
+        ap.add_argument("--tool", action="append", default=[])
+        ap.add_argument("variables", nargs="*")
+    a = ap.parse_intermixed_args(sys.argv[2:])
+    NAME_PREFIX[0] = a.name
+    return cmd_build(a) if sys.argv[1] == "build" else cmd_verify(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

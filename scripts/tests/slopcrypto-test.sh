@@ -27,7 +27,13 @@ fail() {
     failures=$((failures + 1))
 }
 
-for bin in "$BUILD/bin/slopcrypto-test" "$BUILD/bin/slopcrypto-test-ubsan"; do
+# SLOPCRYPTO_TEST_BINS and SLOPCRYPTO_TEST_ARCHIVES name the builds under $BUILD/bin and
+# $BUILD/lib to check (the slopcc build, Stage 8 #14j, has no UBSan build: those stay
+# with GCC until 14k).
+bins=${SLOPCRYPTO_TEST_BINS:-slopcrypto-test slopcrypto-test-ubsan}
+archives=${SLOPCRYPTO_TEST_ARCHIVES:-libslopcrypto.a libslopcrypto-ubsan.a}
+for name in $bins; do
+    bin=$BUILD/bin/$name
     if [ ! -x "$bin" ]; then
         fail "missing binary: $bin"
         continue
@@ -249,7 +255,8 @@ rm -f "$scan"
 # D-110 (the owners' answer 1): the test-only RSA entry with the 1024-bit minimum is
 # linked into the test binaries only. The production archives must not define or
 # reference it, and the public header must not declare it.
-for archive in "$BUILD/lib/libslopcrypto.a" "$BUILD/lib/libslopcrypto-ubsan.a"; do
+for name in $archives; do
+    archive=$BUILD/lib/$name
     if [ ! -f "$archive" ]; then
         fail "missing archive $archive"
     elif ! symbols=$(nm "$archive" 2>>"$log"); then
@@ -274,7 +281,8 @@ fi
 {
     echo "test: slopcrypto vectors (SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, SHA-512, Ed25519, SHA-384, HKDF-SHA256, ChaCha20-Poly1305, AES-128-GCM, X25519, P-256 ECDH, ECDSA P-256/P-384 and RSA PKCS#1 v1.5/PSS verification) and branch checks"
     echo "when: $stamp"
-    echo "binaries: slopcrypto-test, slopcrypto-test-ubsan"
+    echo "binaries: $bins"
+    echo "archives: $archives"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

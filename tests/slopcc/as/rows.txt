@@ -1,0 +1,3290 @@
+# slopas: instances of every row of slopcc/astab.c, written by
+# tests/slopcc/slopas_rows_gen.py from GNU as 2.47 (do not edit by hand; rerun it
+# after changing the table). "#= ROW" lines give the row as written in astab.c and
+# the .note.gnu.property features GNU as sets for it (x86, x87, xmm); the lines
+# under them are instances the row encodes, with their bytes.
+
+#= "add" "b" "i,a" "04" | x86
+addb $0x12, %al                          | 04 12
+add $0x12, %al                           | 04 12
+
+#= "add" "b" "i,rm" "80 /0" | x86
+addb $0x12, %cl                          | 80 c1 12
+addb $0x12, %r9b                         | 41 80 c1 12
+addb $0x12, (%rax)                       | 80 00 12
+add $0x12, %cl                           | 80 c1 12
+add $0x12, %r9b                          | 41 80 c1 12
+
+#= "add" "b" "r,rm" "00 /r" | x86
+addb %cl, %cl                            | 00 c9
+addb %cl, %r9b                           | 41 00 c9
+addb %cl, (%rax)                         | 00 08
+add %cl, %cl                             | 00 c9
+add %cl, %r9b                            | 41 00 c9
+add %cl, (%rax)                          | 00 08
+
+#= "add" "b" "rm,r" "02 /r" | x86
+addb (%rax), %cl                         | 02 08
+addb (%rax), %r9b                        | 44 02 08
+add (%rax), %cl                          | 02 08
+add (%rax), %r9b                         | 44 02 08
+
+#= "add" "wlq" "i8s,rm" "83 /0" | x86
+addw $-2, %cx                            | 66 83 c1 fe
+addw $-2, %r9w                           | 66 41 83 c1 fe
+addw $-2, (%rax)                         | 66 83 00 fe
+addl $-2, %ecx                           | 83 c1 fe
+addl $-2, %r9d                           | 41 83 c1 fe
+addl $-2, (%rax)                         | 83 00 fe
+addq $-2, %rcx                           | 48 83 c1 fe
+addq $-2, %r9                            | 49 83 c1 fe
+addq $-2, (%rax)                         | 48 83 00 fe
+add $-2, %rcx                            | 48 83 c1 fe
+add $-2, %r9                             | 49 83 c1 fe
+
+#= "add" "wlq" "i,a" "05" | x86
+addw $0x1234, %ax                        | 66 05 34 12
+addl $0x12345678, %eax                   | 05 78 56 34 12
+addq $0x12345678, %rax                   | 48 05 78 56 34 12
+add $0x12345678, %rax                    | 48 05 78 56 34 12
+
+#= "add" "wlq" "i,rm" "81 /0" | x86
+addw $0x1234, %cx                        | 66 81 c1 34 12
+addw $0x1234, %r9w                       | 66 41 81 c1 34 12
+addw $0x1234, (%rax)                     | 66 81 00 34 12
+addl $0x12345678, %ecx                   | 81 c1 78 56 34 12
+addl $0x12345678, %r9d                   | 41 81 c1 78 56 34 12
+addl $0x12345678, (%rax)                 | 81 00 78 56 34 12
+addq $0x12345678, %rcx                   | 48 81 c1 78 56 34 12
+addq $0x12345678, %r9                    | 49 81 c1 78 56 34 12
+addq $0x12345678, (%rax)                 | 48 81 00 78 56 34 12
+add $0x12345678, %rcx                    | 48 81 c1 78 56 34 12
+add $0x12345678, %r9                     | 49 81 c1 78 56 34 12
+
+#= "add" "wlq" "r,rm" "01 /r" | x86
+addw %cx, %cx                            | 66 01 c9
+addw %cx, %r9w                           | 66 41 01 c9
+addw %cx, (%rax)                         | 66 01 08
+addl %ecx, %ecx                          | 01 c9
+addl %ecx, %r9d                          | 41 01 c9
+addl %ecx, (%rax)                        | 01 08
+addq %rcx, %rcx                          | 48 01 c9
+addq %rcx, %r9                           | 49 01 c9
+addq %rcx, (%rax)                        | 48 01 08
+add %rcx, %rcx                           | 48 01 c9
+add %rcx, %r9                            | 49 01 c9
+add %rcx, (%rax)                         | 48 01 08
+
+#= "add" "wlq" "rm,r" "03 /r" | x86
+addw (%rax), %cx                         | 66 03 08
+addw (%rax), %r9w                        | 66 44 03 08
+addl (%rax), %ecx                        | 03 08
+addl (%rax), %r9d                        | 44 03 08
+addq (%rax), %rcx                        | 48 03 08
+addq (%rax), %r9                         | 4c 03 08
+add (%rax), %rcx                         | 48 03 08
+add (%rax), %r9                          | 4c 03 08
+
+#= "or" "b" "i,a" "0c" | x86
+orb $0x12, %al                           | 0c 12
+or $0x12, %al                            | 0c 12
+
+#= "or" "b" "i,rm" "80 /1" | x86
+orb $0x12, %cl                           | 80 c9 12
+orb $0x12, %r9b                          | 41 80 c9 12
+orb $0x12, (%rax)                        | 80 08 12
+or $0x12, %cl                            | 80 c9 12
+or $0x12, %r9b                           | 41 80 c9 12
+
+#= "or" "b" "r,rm" "08 /r" | x86
+orb %cl, %cl                             | 08 c9
+orb %cl, %r9b                            | 41 08 c9
+orb %cl, (%rax)                          | 08 08
+or %cl, %cl                              | 08 c9
+or %cl, %r9b                             | 41 08 c9
+or %cl, (%rax)                           | 08 08
+
+#= "or" "b" "rm,r" "0a /r" | x86
+orb (%rax), %cl                          | 0a 08
+orb (%rax), %r9b                         | 44 0a 08
+or (%rax), %cl                           | 0a 08
+or (%rax), %r9b                          | 44 0a 08
+
+#= "or" "wlq" "i8s,rm" "83 /1" | x86
+orw $-2, %cx                             | 66 83 c9 fe
+orw $-2, %r9w                            | 66 41 83 c9 fe
+orw $-2, (%rax)                          | 66 83 08 fe
+orl $-2, %ecx                            | 83 c9 fe
+orl $-2, %r9d                            | 41 83 c9 fe
+orl $-2, (%rax)                          | 83 08 fe
+orq $-2, %rcx                            | 48 83 c9 fe
+orq $-2, %r9                             | 49 83 c9 fe
+orq $-2, (%rax)                          | 48 83 08 fe
+or $-2, %rcx                             | 48 83 c9 fe
+or $-2, %r9                              | 49 83 c9 fe
+
+#= "or" "wlq" "i,a" "0d" | x86
+orw $0x1234, %ax                         | 66 0d 34 12
+orl $0x12345678, %eax                    | 0d 78 56 34 12
+orq $0x12345678, %rax                    | 48 0d 78 56 34 12
+or $0x12345678, %rax                     | 48 0d 78 56 34 12
+
+#= "or" "wlq" "i,rm" "81 /1" | x86
+orw $0x1234, %cx                         | 66 81 c9 34 12
+orw $0x1234, %r9w                        | 66 41 81 c9 34 12
+orw $0x1234, (%rax)                      | 66 81 08 34 12
+orl $0x12345678, %ecx                    | 81 c9 78 56 34 12
+orl $0x12345678, %r9d                    | 41 81 c9 78 56 34 12
+orl $0x12345678, (%rax)                  | 81 08 78 56 34 12
+orq $0x12345678, %rcx                    | 48 81 c9 78 56 34 12
+orq $0x12345678, %r9                     | 49 81 c9 78 56 34 12
+orq $0x12345678, (%rax)                  | 48 81 08 78 56 34 12
+or $0x12345678, %rcx                     | 48 81 c9 78 56 34 12
+or $0x12345678, %r9                      | 49 81 c9 78 56 34 12
+
+#= "or" "wlq" "r,rm" "09 /r" | x86
+orw %cx, %cx                             | 66 09 c9
+orw %cx, %r9w                            | 66 41 09 c9
+orw %cx, (%rax)                          | 66 09 08
+orl %ecx, %ecx                           | 09 c9
+orl %ecx, %r9d                           | 41 09 c9
+orl %ecx, (%rax)                         | 09 08
+orq %rcx, %rcx                           | 48 09 c9
+orq %rcx, %r9                            | 49 09 c9
+orq %rcx, (%rax)                         | 48 09 08
+or %rcx, %rcx                            | 48 09 c9
+or %rcx, %r9                             | 49 09 c9
+or %rcx, (%rax)                          | 48 09 08
+
+#= "or" "wlq" "rm,r" "0b /r" | x86
+orw (%rax), %cx                          | 66 0b 08
+orw (%rax), %r9w                         | 66 44 0b 08
+orl (%rax), %ecx                         | 0b 08
+orl (%rax), %r9d                         | 44 0b 08
+orq (%rax), %rcx                         | 48 0b 08
+orq (%rax), %r9                          | 4c 0b 08
+or (%rax), %rcx                          | 48 0b 08
+or (%rax), %r9                           | 4c 0b 08
+
+#= "adc" "b" "i,a" "14" | x86
+adcb $0x12, %al                          | 14 12
+adc $0x12, %al                           | 14 12
+
+#= "adc" "b" "i,rm" "80 /2" | x86
+adcb $0x12, %cl                          | 80 d1 12
+adcb $0x12, %r9b                         | 41 80 d1 12
+adcb $0x12, (%rax)                       | 80 10 12
+adc $0x12, %cl                           | 80 d1 12
+adc $0x12, %r9b                          | 41 80 d1 12
+
+#= "adc" "b" "r,rm" "10 /r" | x86
+adcb %cl, %cl                            | 10 c9
+adcb %cl, %r9b                           | 41 10 c9
+adcb %cl, (%rax)                         | 10 08
+adc %cl, %cl                             | 10 c9
+adc %cl, %r9b                            | 41 10 c9
+adc %cl, (%rax)                          | 10 08
+
+#= "adc" "b" "rm,r" "12 /r" | x86
+adcb (%rax), %cl                         | 12 08
+adcb (%rax), %r9b                        | 44 12 08
+adc (%rax), %cl                          | 12 08
+adc (%rax), %r9b                         | 44 12 08
+
+#= "adc" "wlq" "i8s,rm" "83 /2" | x86
+adcw $-2, %cx                            | 66 83 d1 fe
+adcw $-2, %r9w                           | 66 41 83 d1 fe
+adcw $-2, (%rax)                         | 66 83 10 fe
+adcl $-2, %ecx                           | 83 d1 fe
+adcl $-2, %r9d                           | 41 83 d1 fe
+adcl $-2, (%rax)                         | 83 10 fe
+adcq $-2, %rcx                           | 48 83 d1 fe
+adcq $-2, %r9                            | 49 83 d1 fe
+adcq $-2, (%rax)                         | 48 83 10 fe
+adc $-2, %rcx                            | 48 83 d1 fe
+adc $-2, %r9                             | 49 83 d1 fe
+
+#= "adc" "wlq" "i,a" "15" | x86
+adcw $0x1234, %ax                        | 66 15 34 12
+adcl $0x12345678, %eax                   | 15 78 56 34 12
+adcq $0x12345678, %rax                   | 48 15 78 56 34 12
+adc $0x12345678, %rax                    | 48 15 78 56 34 12
+
+#= "adc" "wlq" "i,rm" "81 /2" | x86
+adcw $0x1234, %cx                        | 66 81 d1 34 12
+adcw $0x1234, %r9w                       | 66 41 81 d1 34 12
+adcw $0x1234, (%rax)                     | 66 81 10 34 12
+adcl $0x12345678, %ecx                   | 81 d1 78 56 34 12
+adcl $0x12345678, %r9d                   | 41 81 d1 78 56 34 12
+adcl $0x12345678, (%rax)                 | 81 10 78 56 34 12
+adcq $0x12345678, %rcx                   | 48 81 d1 78 56 34 12
+adcq $0x12345678, %r9                    | 49 81 d1 78 56 34 12
+adcq $0x12345678, (%rax)                 | 48 81 10 78 56 34 12
+adc $0x12345678, %rcx                    | 48 81 d1 78 56 34 12
+adc $0x12345678, %r9                     | 49 81 d1 78 56 34 12
+
+#= "adc" "wlq" "r,rm" "11 /r" | x86
+adcw %cx, %cx                            | 66 11 c9
+adcw %cx, %r9w                           | 66 41 11 c9
+adcw %cx, (%rax)                         | 66 11 08
+adcl %ecx, %ecx                          | 11 c9
+adcl %ecx, %r9d                          | 41 11 c9
+adcl %ecx, (%rax)                        | 11 08
+adcq %rcx, %rcx                          | 48 11 c9
+adcq %rcx, %r9                           | 49 11 c9
+adcq %rcx, (%rax)                        | 48 11 08
+adc %rcx, %rcx                           | 48 11 c9
+adc %rcx, %r9                            | 49 11 c9
+adc %rcx, (%rax)                         | 48 11 08
+
+#= "adc" "wlq" "rm,r" "13 /r" | x86
+adcw (%rax), %cx                         | 66 13 08
+adcw (%rax), %r9w                        | 66 44 13 08
+adcl (%rax), %ecx                        | 13 08
+adcl (%rax), %r9d                        | 44 13 08
+adcq (%rax), %rcx                        | 48 13 08
+adcq (%rax), %r9                         | 4c 13 08
+adc (%rax), %rcx                         | 48 13 08
+adc (%rax), %r9                          | 4c 13 08
+
+#= "sbb" "b" "i,a" "1c" | x86
+sbbb $0x12, %al                          | 1c 12
+sbb $0x12, %al                           | 1c 12
+
+#= "sbb" "b" "i,rm" "80 /3" | x86
+sbbb $0x12, %cl                          | 80 d9 12
+sbbb $0x12, %r9b                         | 41 80 d9 12
+sbbb $0x12, (%rax)                       | 80 18 12
+sbb $0x12, %cl                           | 80 d9 12
+sbb $0x12, %r9b                          | 41 80 d9 12
+
+#= "sbb" "b" "r,rm" "18 /r" | x86
+sbbb %cl, %cl                            | 18 c9
+sbbb %cl, %r9b                           | 41 18 c9
+sbbb %cl, (%rax)                         | 18 08
+sbb %cl, %cl                             | 18 c9
+sbb %cl, %r9b                            | 41 18 c9
+sbb %cl, (%rax)                          | 18 08
+
+#= "sbb" "b" "rm,r" "1a /r" | x86
+sbbb (%rax), %cl                         | 1a 08
+sbbb (%rax), %r9b                        | 44 1a 08
+sbb (%rax), %cl                          | 1a 08
+sbb (%rax), %r9b                         | 44 1a 08
+
+#= "sbb" "wlq" "i8s,rm" "83 /3" | x86
+sbbw $-2, %cx                            | 66 83 d9 fe
+sbbw $-2, %r9w                           | 66 41 83 d9 fe
+sbbw $-2, (%rax)                         | 66 83 18 fe
+sbbl $-2, %ecx                           | 83 d9 fe
+sbbl $-2, %r9d                           | 41 83 d9 fe
+sbbl $-2, (%rax)                         | 83 18 fe
+sbbq $-2, %rcx                           | 48 83 d9 fe
+sbbq $-2, %r9                            | 49 83 d9 fe
+sbbq $-2, (%rax)                         | 48 83 18 fe
+sbb $-2, %rcx                            | 48 83 d9 fe
+sbb $-2, %r9                             | 49 83 d9 fe
+
+#= "sbb" "wlq" "i,a" "1d" | x86
+sbbw $0x1234, %ax                        | 66 1d 34 12
+sbbl $0x12345678, %eax                   | 1d 78 56 34 12
+sbbq $0x12345678, %rax                   | 48 1d 78 56 34 12
+sbb $0x12345678, %rax                    | 48 1d 78 56 34 12
+
+#= "sbb" "wlq" "i,rm" "81 /3" | x86
+sbbw $0x1234, %cx                        | 66 81 d9 34 12
+sbbw $0x1234, %r9w                       | 66 41 81 d9 34 12
+sbbw $0x1234, (%rax)                     | 66 81 18 34 12
+sbbl $0x12345678, %ecx                   | 81 d9 78 56 34 12
+sbbl $0x12345678, %r9d                   | 41 81 d9 78 56 34 12
+sbbl $0x12345678, (%rax)                 | 81 18 78 56 34 12
+sbbq $0x12345678, %rcx                   | 48 81 d9 78 56 34 12
+sbbq $0x12345678, %r9                    | 49 81 d9 78 56 34 12
+sbbq $0x12345678, (%rax)                 | 48 81 18 78 56 34 12
+sbb $0x12345678, %rcx                    | 48 81 d9 78 56 34 12
+sbb $0x12345678, %r9                     | 49 81 d9 78 56 34 12
+
+#= "sbb" "wlq" "r,rm" "19 /r" | x86
+sbbw %cx, %cx                            | 66 19 c9
+sbbw %cx, %r9w                           | 66 41 19 c9
+sbbw %cx, (%rax)                         | 66 19 08
+sbbl %ecx, %ecx                          | 19 c9
+sbbl %ecx, %r9d                          | 41 19 c9
+sbbl %ecx, (%rax)                        | 19 08
+sbbq %rcx, %rcx                          | 48 19 c9
+sbbq %rcx, %r9                           | 49 19 c9
+sbbq %rcx, (%rax)                        | 48 19 08
+sbb %rcx, %rcx                           | 48 19 c9
+sbb %rcx, %r9                            | 49 19 c9
+sbb %rcx, (%rax)                         | 48 19 08
+
+#= "sbb" "wlq" "rm,r" "1b /r" | x86
+sbbw (%rax), %cx                         | 66 1b 08
+sbbw (%rax), %r9w                        | 66 44 1b 08
+sbbl (%rax), %ecx                        | 1b 08
+sbbl (%rax), %r9d                        | 44 1b 08
+sbbq (%rax), %rcx                        | 48 1b 08
+sbbq (%rax), %r9                         | 4c 1b 08
+sbb (%rax), %rcx                         | 48 1b 08
+sbb (%rax), %r9                          | 4c 1b 08
+
+#= "and" "b" "i,a" "24" | x86
+andb $0x12, %al                          | 24 12
+and $0x12, %al                           | 24 12
+
+#= "and" "b" "i,rm" "80 /4" | x86
+andb $0x12, %cl                          | 80 e1 12
+andb $0x12, %r9b                         | 41 80 e1 12
+andb $0x12, (%rax)                       | 80 20 12
+and $0x12, %cl                           | 80 e1 12
+and $0x12, %r9b                          | 41 80 e1 12
+
+#= "and" "b" "r,rm" "20 /r" | x86
+andb %cl, %cl                            | 20 c9
+andb %cl, %r9b                           | 41 20 c9
+andb %cl, (%rax)                         | 20 08
+and %cl, %cl                             | 20 c9
+and %cl, %r9b                            | 41 20 c9
+and %cl, (%rax)                          | 20 08
+
+#= "and" "b" "rm,r" "22 /r" | x86
+andb (%rax), %cl                         | 22 08
+andb (%rax), %r9b                        | 44 22 08
+and (%rax), %cl                          | 22 08
+and (%rax), %r9b                         | 44 22 08
+
+#= "and" "wlq" "i8s,rm" "83 /4" | x86
+andw $-2, %cx                            | 66 83 e1 fe
+andw $-2, %r9w                           | 66 41 83 e1 fe
+andw $-2, (%rax)                         | 66 83 20 fe
+andl $-2, %ecx                           | 83 e1 fe
+andl $-2, %r9d                           | 41 83 e1 fe
+andl $-2, (%rax)                         | 83 20 fe
+andq $-2, %rcx                           | 48 83 e1 fe
+andq $-2, %r9                            | 49 83 e1 fe
+andq $-2, (%rax)                         | 48 83 20 fe
+and $-2, %rcx                            | 48 83 e1 fe
+and $-2, %r9                             | 49 83 e1 fe
+
+#= "and" "wlq" "i,a" "25" | x86
+andw $0x1234, %ax                        | 66 25 34 12
+andl $0x12345678, %eax                   | 25 78 56 34 12
+andq $0x12345678, %rax                   | 48 25 78 56 34 12
+and $0x12345678, %rax                    | 48 25 78 56 34 12
+
+#= "and" "wlq" "i,rm" "81 /4" | x86
+andw $0x1234, %cx                        | 66 81 e1 34 12
+andw $0x1234, %r9w                       | 66 41 81 e1 34 12
+andw $0x1234, (%rax)                     | 66 81 20 34 12
+andl $0x12345678, %ecx                   | 81 e1 78 56 34 12
+andl $0x12345678, %r9d                   | 41 81 e1 78 56 34 12
+andl $0x12345678, (%rax)                 | 81 20 78 56 34 12
+andq $0x12345678, %rcx                   | 48 81 e1 78 56 34 12
+andq $0x12345678, %r9                    | 49 81 e1 78 56 34 12
+andq $0x12345678, (%rax)                 | 48 81 20 78 56 34 12
+and $0x12345678, %rcx                    | 48 81 e1 78 56 34 12
+and $0x12345678, %r9                     | 49 81 e1 78 56 34 12
+
+#= "and" "wlq" "r,rm" "21 /r" | x86
+andw %cx, %cx                            | 66 21 c9
+andw %cx, %r9w                           | 66 41 21 c9
+andw %cx, (%rax)                         | 66 21 08
+andl %ecx, %ecx                          | 21 c9
+andl %ecx, %r9d                          | 41 21 c9
+andl %ecx, (%rax)                        | 21 08
+andq %rcx, %rcx                          | 48 21 c9
+andq %rcx, %r9                           | 49 21 c9
+andq %rcx, (%rax)                        | 48 21 08
+and %rcx, %rcx                           | 48 21 c9
+and %rcx, %r9                            | 49 21 c9
+and %rcx, (%rax)                         | 48 21 08
+
+#= "and" "wlq" "rm,r" "23 /r" | x86
+andw (%rax), %cx                         | 66 23 08
+andw (%rax), %r9w                        | 66 44 23 08
+andl (%rax), %ecx                        | 23 08
+andl (%rax), %r9d                        | 44 23 08
+andq (%rax), %rcx                        | 48 23 08
+andq (%rax), %r9                         | 4c 23 08
+and (%rax), %rcx                         | 48 23 08
+and (%rax), %r9                          | 4c 23 08
+
+#= "sub" "b" "i,a" "2c" | x86
+subb $0x12, %al                          | 2c 12
+sub $0x12, %al                           | 2c 12
+
+#= "sub" "b" "i,rm" "80 /5" | x86
+subb $0x12, %cl                          | 80 e9 12
+subb $0x12, %r9b                         | 41 80 e9 12
+subb $0x12, (%rax)                       | 80 28 12
+sub $0x12, %cl                           | 80 e9 12
+sub $0x12, %r9b                          | 41 80 e9 12
+
+#= "sub" "b" "r,rm" "28 /r" | x86
+subb %cl, %cl                            | 28 c9
+subb %cl, %r9b                           | 41 28 c9
+subb %cl, (%rax)                         | 28 08
+sub %cl, %cl                             | 28 c9
+sub %cl, %r9b                            | 41 28 c9
+sub %cl, (%rax)                          | 28 08
+
+#= "sub" "b" "rm,r" "2a /r" | x86
+subb (%rax), %cl                         | 2a 08
+subb (%rax), %r9b                        | 44 2a 08
+sub (%rax), %cl                          | 2a 08
+sub (%rax), %r9b                         | 44 2a 08
+
+#= "sub" "wlq" "i8s,rm" "83 /5" | x86
+subw $-2, %cx                            | 66 83 e9 fe
+subw $-2, %r9w                           | 66 41 83 e9 fe
+subw $-2, (%rax)                         | 66 83 28 fe
+subl $-2, %ecx                           | 83 e9 fe
+subl $-2, %r9d                           | 41 83 e9 fe
+subl $-2, (%rax)                         | 83 28 fe
+subq $-2, %rcx                           | 48 83 e9 fe
+subq $-2, %r9                            | 49 83 e9 fe
+subq $-2, (%rax)                         | 48 83 28 fe
+sub $-2, %rcx                            | 48 83 e9 fe
+sub $-2, %r9                             | 49 83 e9 fe
+
+#= "sub" "wlq" "i,a" "2d" | x86
+subw $0x1234, %ax                        | 66 2d 34 12
+subl $0x12345678, %eax                   | 2d 78 56 34 12
+subq $0x12345678, %rax                   | 48 2d 78 56 34 12
+sub $0x12345678, %rax                    | 48 2d 78 56 34 12
+
+#= "sub" "wlq" "i,rm" "81 /5" | x86
+subw $0x1234, %cx                        | 66 81 e9 34 12
+subw $0x1234, %r9w                       | 66 41 81 e9 34 12
+subw $0x1234, (%rax)                     | 66 81 28 34 12
+subl $0x12345678, %ecx                   | 81 e9 78 56 34 12
+subl $0x12345678, %r9d                   | 41 81 e9 78 56 34 12
+subl $0x12345678, (%rax)                 | 81 28 78 56 34 12
+subq $0x12345678, %rcx                   | 48 81 e9 78 56 34 12
+subq $0x12345678, %r9                    | 49 81 e9 78 56 34 12
+subq $0x12345678, (%rax)                 | 48 81 28 78 56 34 12
+sub $0x12345678, %rcx                    | 48 81 e9 78 56 34 12
+sub $0x12345678, %r9                     | 49 81 e9 78 56 34 12
+
+#= "sub" "wlq" "r,rm" "29 /r" | x86
+subw %cx, %cx                            | 66 29 c9
+subw %cx, %r9w                           | 66 41 29 c9
+subw %cx, (%rax)                         | 66 29 08
+subl %ecx, %ecx                          | 29 c9
+subl %ecx, %r9d                          | 41 29 c9
+subl %ecx, (%rax)                        | 29 08
+subq %rcx, %rcx                          | 48 29 c9
+subq %rcx, %r9                           | 49 29 c9
+subq %rcx, (%rax)                        | 48 29 08
+sub %rcx, %rcx                           | 48 29 c9
+sub %rcx, %r9                            | 49 29 c9
+sub %rcx, (%rax)                         | 48 29 08
+
+#= "sub" "wlq" "rm,r" "2b /r" | x86
+subw (%rax), %cx                         | 66 2b 08
+subw (%rax), %r9w                        | 66 44 2b 08
+subl (%rax), %ecx                        | 2b 08
+subl (%rax), %r9d                        | 44 2b 08
+subq (%rax), %rcx                        | 48 2b 08
+subq (%rax), %r9                         | 4c 2b 08
+sub (%rax), %rcx                         | 48 2b 08
+sub (%rax), %r9                          | 4c 2b 08
+
+#= "xor" "b" "i,a" "34" | x86
+xorb $0x12, %al                          | 34 12
+xor $0x12, %al                           | 34 12
+
+#= "xor" "b" "i,rm" "80 /6" | x86
+xorb $0x12, %cl                          | 80 f1 12
+xorb $0x12, %r9b                         | 41 80 f1 12
+xorb $0x12, (%rax)                       | 80 30 12
+xor $0x12, %cl                           | 80 f1 12
+xor $0x12, %r9b                          | 41 80 f1 12
+
+#= "xor" "b" "r,rm" "30 /r" | x86
+xorb %cl, %cl                            | 30 c9
+xorb %cl, %r9b                           | 41 30 c9
+xorb %cl, (%rax)                         | 30 08
+xor %cl, %cl                             | 30 c9
+xor %cl, %r9b                            | 41 30 c9
+xor %cl, (%rax)                          | 30 08
+
+#= "xor" "b" "rm,r" "32 /r" | x86
+xorb (%rax), %cl                         | 32 08
+xorb (%rax), %r9b                        | 44 32 08
+xor (%rax), %cl                          | 32 08
+xor (%rax), %r9b                         | 44 32 08
+
+#= "xor" "wlq" "i8s,rm" "83 /6" | x86
+xorw $-2, %cx                            | 66 83 f1 fe
+xorw $-2, %r9w                           | 66 41 83 f1 fe
+xorw $-2, (%rax)                         | 66 83 30 fe
+xorl $-2, %ecx                           | 83 f1 fe
+xorl $-2, %r9d                           | 41 83 f1 fe
+xorl $-2, (%rax)                         | 83 30 fe
+xorq $-2, %rcx                           | 48 83 f1 fe
+xorq $-2, %r9                            | 49 83 f1 fe
+xorq $-2, (%rax)                         | 48 83 30 fe
+xor $-2, %rcx                            | 48 83 f1 fe
+xor $-2, %r9                             | 49 83 f1 fe
+
+#= "xor" "wlq" "i,a" "35" | x86
+xorw $0x1234, %ax                        | 66 35 34 12
+xorl $0x12345678, %eax                   | 35 78 56 34 12
+xorq $0x12345678, %rax                   | 48 35 78 56 34 12
+xor $0x12345678, %rax                    | 48 35 78 56 34 12
+
+#= "xor" "wlq" "i,rm" "81 /6" | x86
+xorw $0x1234, %cx                        | 66 81 f1 34 12
+xorw $0x1234, %r9w                       | 66 41 81 f1 34 12
+xorw $0x1234, (%rax)                     | 66 81 30 34 12
+xorl $0x12345678, %ecx                   | 81 f1 78 56 34 12
+xorl $0x12345678, %r9d                   | 41 81 f1 78 56 34 12
+xorl $0x12345678, (%rax)                 | 81 30 78 56 34 12
+xorq $0x12345678, %rcx                   | 48 81 f1 78 56 34 12
+xorq $0x12345678, %r9                    | 49 81 f1 78 56 34 12
+xorq $0x12345678, (%rax)                 | 48 81 30 78 56 34 12
+xor $0x12345678, %rcx                    | 48 81 f1 78 56 34 12
+xor $0x12345678, %r9                     | 49 81 f1 78 56 34 12
+
+#= "xor" "wlq" "r,rm" "31 /r" | x86
+xorw %cx, %cx                            | 66 31 c9
+xorw %cx, %r9w                           | 66 41 31 c9
+xorw %cx, (%rax)                         | 66 31 08
+xorl %ecx, %ecx                          | 31 c9
+xorl %ecx, %r9d                          | 41 31 c9
+xorl %ecx, (%rax)                        | 31 08
+xorq %rcx, %rcx                          | 48 31 c9
+xorq %rcx, %r9                           | 49 31 c9
+xorq %rcx, (%rax)                        | 48 31 08
+xor %rcx, %rcx                           | 48 31 c9
+xor %rcx, %r9                            | 49 31 c9
+xor %rcx, (%rax)                         | 48 31 08
+
+#= "xor" "wlq" "rm,r" "33 /r" | x86
+xorw (%rax), %cx                         | 66 33 08
+xorw (%rax), %r9w                        | 66 44 33 08
+xorl (%rax), %ecx                        | 33 08
+xorl (%rax), %r9d                        | 44 33 08
+xorq (%rax), %rcx                        | 48 33 08
+xorq (%rax), %r9                         | 4c 33 08
+xor (%rax), %rcx                         | 48 33 08
+xor (%rax), %r9                          | 4c 33 08
+
+#= "cmp" "b" "i,a" "3c" | x86
+cmpb $0x12, %al                          | 3c 12
+cmp $0x12, %al                           | 3c 12
+
+#= "cmp" "b" "i,rm" "80 /7" | x86
+cmpb $0x12, %cl                          | 80 f9 12
+cmpb $0x12, %r9b                         | 41 80 f9 12
+cmpb $0x12, (%rax)                       | 80 38 12
+cmp $0x12, %cl                           | 80 f9 12
+cmp $0x12, %r9b                          | 41 80 f9 12
+
+#= "cmp" "b" "r,rm" "38 /r" | x86
+cmpb %cl, %cl                            | 38 c9
+cmpb %cl, %r9b                           | 41 38 c9
+cmpb %cl, (%rax)                         | 38 08
+cmp %cl, %cl                             | 38 c9
+cmp %cl, %r9b                            | 41 38 c9
+cmp %cl, (%rax)                          | 38 08
+
+#= "cmp" "b" "rm,r" "3a /r" | x86
+cmpb (%rax), %cl                         | 3a 08
+cmpb (%rax), %r9b                        | 44 3a 08
+cmp (%rax), %cl                          | 3a 08
+cmp (%rax), %r9b                         | 44 3a 08
+
+#= "cmp" "wlq" "i8s,rm" "83 /7" | x86
+cmpw $-2, %cx                            | 66 83 f9 fe
+cmpw $-2, %r9w                           | 66 41 83 f9 fe
+cmpw $-2, (%rax)                         | 66 83 38 fe
+cmpl $-2, %ecx                           | 83 f9 fe
+cmpl $-2, %r9d                           | 41 83 f9 fe
+cmpl $-2, (%rax)                         | 83 38 fe
+cmpq $-2, %rcx                           | 48 83 f9 fe
+cmpq $-2, %r9                            | 49 83 f9 fe
+cmpq $-2, (%rax)                         | 48 83 38 fe
+cmp $-2, %rcx                            | 48 83 f9 fe
+cmp $-2, %r9                             | 49 83 f9 fe
+
+#= "cmp" "wlq" "i,a" "3d" | x86
+cmpw $0x1234, %ax                        | 66 3d 34 12
+cmpl $0x12345678, %eax                   | 3d 78 56 34 12
+cmpq $0x12345678, %rax                   | 48 3d 78 56 34 12
+cmp $0x12345678, %rax                    | 48 3d 78 56 34 12
+
+#= "cmp" "wlq" "i,rm" "81 /7" | x86
+cmpw $0x1234, %cx                        | 66 81 f9 34 12
+cmpw $0x1234, %r9w                       | 66 41 81 f9 34 12
+cmpw $0x1234, (%rax)                     | 66 81 38 34 12
+cmpl $0x12345678, %ecx                   | 81 f9 78 56 34 12
+cmpl $0x12345678, %r9d                   | 41 81 f9 78 56 34 12
+cmpl $0x12345678, (%rax)                 | 81 38 78 56 34 12
+cmpq $0x12345678, %rcx                   | 48 81 f9 78 56 34 12
+cmpq $0x12345678, %r9                    | 49 81 f9 78 56 34 12
+cmpq $0x12345678, (%rax)                 | 48 81 38 78 56 34 12
+cmp $0x12345678, %rcx                    | 48 81 f9 78 56 34 12
+cmp $0x12345678, %r9                     | 49 81 f9 78 56 34 12
+
+#= "cmp" "wlq" "r,rm" "39 /r" | x86
+cmpw %cx, %cx                            | 66 39 c9
+cmpw %cx, %r9w                           | 66 41 39 c9
+cmpw %cx, (%rax)                         | 66 39 08
+cmpl %ecx, %ecx                          | 39 c9
+cmpl %ecx, %r9d                          | 41 39 c9
+cmpl %ecx, (%rax)                        | 39 08
+cmpq %rcx, %rcx                          | 48 39 c9
+cmpq %rcx, %r9                           | 49 39 c9
+cmpq %rcx, (%rax)                        | 48 39 08
+cmp %rcx, %rcx                           | 48 39 c9
+cmp %rcx, %r9                            | 49 39 c9
+cmp %rcx, (%rax)                         | 48 39 08
+
+#= "cmp" "wlq" "rm,r" "3b /r" | x86
+cmpw (%rax), %cx                         | 66 3b 08
+cmpw (%rax), %r9w                        | 66 44 3b 08
+cmpl (%rax), %ecx                        | 3b 08
+cmpl (%rax), %r9d                        | 44 3b 08
+cmpq (%rax), %rcx                        | 48 3b 08
+cmpq (%rax), %r9                         | 4c 3b 08
+cmp (%rax), %rcx                         | 48 3b 08
+cmp (%rax), %r9                          | 4c 3b 08
+
+#= "test" "b" "i,a" "a8" | x86
+testb $0x12, %al                         | a8 12
+test $0x12, %al                          | a8 12
+
+#= "test" "b" "i,rm" "f6 /0" | x86
+testb $0x12, %cl                         | f6 c1 12
+testb $0x12, %r9b                        | 41 f6 c1 12
+testb $0x12, (%rax)                      | f6 00 12
+test $0x12, %cl                          | f6 c1 12
+test $0x12, %r9b                         | 41 f6 c1 12
+
+#= "test" "b" "r,rm" "84 /r" | x86
+testb %cl, %cl                           | 84 c9
+testb %cl, %r9b                          | 41 84 c9
+testb %cl, (%rax)                        | 84 08
+test %cl, %cl                            | 84 c9
+test %cl, %r9b                           | 41 84 c9
+test %cl, (%rax)                         | 84 08
+
+#= "test" "b" "rm,r" "84 /r" | x86
+testb (%rax), %cl                        | 84 08
+testb (%rax), %r9b                       | 44 84 08
+test (%rax), %cl                         | 84 08
+test (%rax), %r9b                        | 44 84 08
+
+#= "test" "wlq" "i,a" "a9" | x86
+testw $0x1234, %ax                       | 66 a9 34 12
+testl $0x12345678, %eax                  | a9 78 56 34 12
+testq $0x12345678, %rax                  | 48 a9 78 56 34 12
+test $0x12345678, %rax                   | 48 a9 78 56 34 12
+
+#= "test" "wlq" "i,rm" "f7 /0" | x86
+testw $0x1234, %cx                       | 66 f7 c1 34 12
+testw $0x1234, %r9w                      | 66 41 f7 c1 34 12
+testw $0x1234, (%rax)                    | 66 f7 00 34 12
+testl $0x12345678, %ecx                  | f7 c1 78 56 34 12
+testl $0x12345678, %r9d                  | 41 f7 c1 78 56 34 12
+testl $0x12345678, (%rax)                | f7 00 78 56 34 12
+testq $0x12345678, %rcx                  | 48 f7 c1 78 56 34 12
+testq $0x12345678, %r9                   | 49 f7 c1 78 56 34 12
+testq $0x12345678, (%rax)                | 48 f7 00 78 56 34 12
+test $0x12345678, %rcx                   | 48 f7 c1 78 56 34 12
+test $0x12345678, %r9                    | 49 f7 c1 78 56 34 12
+
+#= "test" "wlq" "r,rm" "85 /r" | x86
+testw %cx, %cx                           | 66 85 c9
+testw %cx, %r9w                          | 66 41 85 c9
+testw %cx, (%rax)                        | 66 85 08
+testl %ecx, %ecx                         | 85 c9
+testl %ecx, %r9d                         | 41 85 c9
+testl %ecx, (%rax)                       | 85 08
+testq %rcx, %rcx                         | 48 85 c9
+testq %rcx, %r9                          | 49 85 c9
+testq %rcx, (%rax)                       | 48 85 08
+test %rcx, %rcx                          | 48 85 c9
+test %rcx, %r9                           | 49 85 c9
+test %rcx, (%rax)                        | 48 85 08
+
+#= "test" "wlq" "rm,r" "85 /r" | x86
+testw (%rax), %cx                        | 66 85 08
+testw (%rax), %r9w                       | 66 44 85 08
+testl (%rax), %ecx                       | 85 08
+testl (%rax), %r9d                       | 44 85 08
+testq (%rax), %rcx                       | 48 85 08
+testq (%rax), %r9                        | 4c 85 08
+test (%rax), %rcx                        | 48 85 08
+test (%rax), %r9                         | 4c 85 08
+
+#= "mov" "b" "r,rm" "88 /r" | x86
+movb %cl, %cl                            | 88 c9
+movb %cl, %r9b                           | 41 88 c9
+movb %cl, (%rax)                         | 88 08
+mov %cl, %cl                             | 88 c9
+mov %cl, %r9b                            | 41 88 c9
+mov %cl, (%rax)                          | 88 08
+
+#= "mov" "b" "rm,r" "8a /r" | x86
+movb (%rax), %cl                         | 8a 08
+movb (%rax), %r9b                        | 44 8a 08
+mov (%rax), %cl                          | 8a 08
+mov (%rax), %r9b                         | 44 8a 08
+
+#= "mov" "b" "i,r" "b0+r" | x86
+movb $0x12, %cl                          | b1 12
+movb $0x12, %r9b                         | 41 b1 12
+mov $0x12, %cl                           | b1 12
+mov $0x12, %r9b                          | 41 b1 12
+
+#= "mov" "b" "i,rm" "c6 /0" | x86
+movb $0x12, (%rax)                       | c6 00 12
+movb $0x12, 0x12(%r12,%r9,8)             | 43 c6 44 cc 12 12
+
+#= "mov" "wlq" "r,rm" "89 /r" | x86
+movw %cx, %cx                            | 66 89 c9
+movw %cx, %r9w                           | 66 41 89 c9
+movw %cx, (%rax)                         | 66 89 08
+movl %ecx, %ecx                          | 89 c9
+movl %ecx, %r9d                          | 41 89 c9
+movl %ecx, (%rax)                        | 89 08
+movq %rcx, %rcx                          | 48 89 c9
+movq %rcx, %r9                           | 49 89 c9
+movq %rcx, (%rax)                        | 48 89 08
+mov %rcx, %rcx                           | 48 89 c9
+mov %rcx, %r9                            | 49 89 c9
+mov %rcx, (%rax)                         | 48 89 08
+
+#= "mov" "wlq" "rm,r" "8b /r" | x86
+movw (%rax), %cx                         | 66 8b 08
+movw (%rax), %r9w                        | 66 44 8b 08
+movl (%rax), %ecx                        | 8b 08
+movl (%rax), %r9d                        | 44 8b 08
+movq (%rax), %rcx                        | 48 8b 08
+movq (%rax), %r9                         | 4c 8b 08
+mov (%rax), %rcx                         | 48 8b 08
+mov (%rax), %r9                          | 4c 8b 08
+
+#= "mov" "wl" "i,r" "b8+r" | x86
+movw $0x1234, %cx                        | 66 b9 34 12
+movw $0x1234, %r9w                       | 66 41 b9 34 12
+movl $0x12345678, %ecx                   | b9 78 56 34 12
+movl $0x12345678, %r9d                   | 41 b9 78 56 34 12
+mov $0x12345678, %ecx                    | b9 78 56 34 12
+mov $0x12345678, %r9d                    | 41 b9 78 56 34 12
+
+#= "mov" "wlq" "i,rm" "c7 /0" | x86
+movw $0x1234, (%rax)                     | 66 c7 00 34 12
+movw $0x1234, 0x12(%r12,%r9,8)           | 66 43 c7 44 cc 12 34 12
+movl $0x12345678, (%rax)                 | c7 00 78 56 34 12
+movl $0x12345678, 0x12(%r12,%r9,8)       | 43 c7 44 cc 12 78 56 34 12
+movq $0x12345678, %rcx                   | 48 c7 c1 78 56 34 12
+movq $0x12345678, %r9                    | 49 c7 c1 78 56 34 12
+movq $0x12345678, (%rax)                 | 48 c7 00 78 56 34 12
+mov $0x12345678, %rcx                    | 48 c7 c1 78 56 34 12
+mov $0x12345678, %r9                     | 49 c7 c1 78 56 34 12
+
+#= "mov" "q" "i64,r" "b8+r" | x86
+movq $0x123456789abcdef0, %rcx           | 48 b9 f0 de bc 9a 78 56 34 12
+movq $0x123456789abcdef0, %r9            | 49 b9 f0 de bc 9a 78 56 34 12
+mov $0x123456789abcdef0, %rcx            | 48 b9 f0 de bc 9a 78 56 34 12
+mov $0x123456789abcdef0, %r9             | 49 b9 f0 de bc 9a 78 56 34 12
+
+#= "movabs" "q" "i64,r" "b8+r" | x86
+movabsq $0x123456789abcdef0, %rcx        | 48 b9 f0 de bc 9a 78 56 34 12
+movabsq $0x123456789abcdef0, %r9         | 49 b9 f0 de bc 9a 78 56 34 12
+movabs $0x123456789abcdef0, %rcx         | 48 b9 f0 de bc 9a 78 56 34 12
+movabs $0x123456789abcdef0, %r9          | 49 b9 f0 de bc 9a 78 56 34 12
+
+#= "lea" "wlq" "m,r" "8d /r" | x86
+leaw (%rax), %cx                         | 66 8d 08
+leaw (%rax), %r9w                        | 66 44 8d 08
+leal (%rax), %ecx                        | 8d 08
+leal (%rax), %r9d                        | 44 8d 08
+leaq (%rax), %rcx                        | 48 8d 08
+leaq (%rax), %r9                         | 4c 8d 08
+lea (%rax), %rcx                         | 48 8d 08
+lea (%rax), %r9                          | 4c 8d 08
+
+#= "xchg" "b" "r,rm" "86 /r" | x86
+xchgb %cl, %cl                           | 86 c9
+xchgb %cl, %r9b                          | 41 86 c9
+xchgb %cl, (%rax)                        | 86 08
+xchg %cl, %cl                            | 86 c9
+xchg %cl, %r9b                           | 41 86 c9
+xchg %cl, (%rax)                         | 86 08
+
+#= "xchg" "b" "rm,r" "86 /r" | x86
+xchgb (%rax), %cl                        | 86 08
+xchgb (%rax), %r9b                       | 44 86 08
+xchg (%rax), %cl                         | 86 08
+xchg (%rax), %r9b                        | 44 86 08
+
+#= "xchg" "wlq" "r,a" "90+r" | x86
+xchgw %cx, %ax                           | 66 91
+xchgw %r9w, %ax                          | 66 41 91
+xchgl %ecx, %eax                         | 91
+xchgl %r9d, %eax                         | 41 91
+xchgq %rcx, %rax                         | 48 91
+xchgq %r9, %rax                          | 49 91
+xchg %rcx, %rax                          | 48 91
+xchg %r9, %rax                           | 49 91
+
+#= "xchg" "wlq" "a,r" "90+r" | x86
+xchgw %ax, %cx                           | 66 91
+xchgw %ax, %r9w                          | 66 41 91
+xchgl %eax, %ecx                         | 91
+xchgl %eax, %r9d                         | 41 91
+xchgq %rax, %rcx                         | 48 91
+xchgq %rax, %r9                          | 49 91
+xchg %rax, %rcx                          | 48 91
+xchg %rax, %r9                           | 49 91
+
+#= "xchg" "wlq" "r,rm" "87 /r" | x86
+xchgw %cx, %cx                           | 66 87 c9
+xchgw %cx, %r9w                          | 66 41 87 c9
+xchgw %cx, (%rax)                        | 66 87 08
+xchgl %ecx, %ecx                         | 87 c9
+xchgl %ecx, %r9d                         | 41 87 c9
+xchgl %ecx, (%rax)                       | 87 08
+xchgq %rcx, %rcx                         | 48 87 c9
+xchgq %rcx, %r9                          | 49 87 c9
+xchgq %rcx, (%rax)                       | 48 87 08
+xchg %rcx, %rcx                          | 48 87 c9
+xchg %rcx, %r9                           | 49 87 c9
+xchg %rcx, (%rax)                        | 48 87 08
+
+#= "xchg" "wlq" "rm,r" "87 /r" | x86
+xchgw (%rax), %cx                        | 66 87 08
+xchgw (%rax), %r9w                       | 66 44 87 08
+xchgl (%rax), %ecx                       | 87 08
+xchgl (%rax), %r9d                       | 44 87 08
+xchgq (%rax), %rcx                       | 48 87 08
+xchgq (%rax), %r9                        | 4c 87 08
+xchg (%rax), %rcx                        | 48 87 08
+xchg (%rax), %r9                         | 4c 87 08
+
+#= "push" "wqD" "r" "50+r" | x86
+pushw %cx                                | 66 51
+pushw %r9w                               | 66 41 51
+pushq %rcx                               | 51
+pushq %r9                                | 41 51
+push %rcx                                | 51
+push %r9                                 | 41 51
+
+#= "push" "wqD" "i8s" "6a" | x86
+pushw $-2                                | 66 6a fe
+pushq $-2                                | 6a fe
+push $-2                                 | 6a fe
+
+#= "push" "wqD" "i" "68" | x86
+pushw $0x1234                            | 66 68 34 12
+pushq $0x12345678                        | 68 78 56 34 12
+push $0x12345678                         | 68 78 56 34 12
+
+#= "push" "wqD" "m" "ff /6" | x86
+pushw (%rax)                             | 66 ff 30
+pushw 0x12(%r12,%r9,8)                   | 66 43 ff 74 cc 12
+pushq (%rax)                             | ff 30
+pushq 0x12(%r12,%r9,8)                   | 43 ff 74 cc 12
+push (%rax)                              | ff 30
+push 0x12(%r12,%r9,8)                    | 43 ff 74 cc 12
+
+#= "pop" "wqD" "r" "58+r" | x86
+popw %cx                                 | 66 59
+popw %r9w                                | 66 41 59
+popq %rcx                                | 59
+popq %r9                                 | 41 59
+pop %rcx                                 | 59
+pop %r9                                  | 41 59
+
+#= "pop" "wqD" "m" "8f /0" | x86
+popw (%rax)                              | 66 8f 00
+popw 0x12(%r12,%r9,8)                    | 66 43 8f 44 cc 12
+popq (%rax)                              | 8f 00
+popq 0x12(%r12,%r9,8)                    | 43 8f 44 cc 12
+pop (%rax)                               | 8f 00
+pop 0x12(%r12,%r9,8)                     | 43 8f 44 cc 12
+
+#= "call" "qD" "rel" "e8" | x86
+callq .+0x10                             | e8 0b 00 00 00
+call .+0x10                              | e8 0b 00 00 00
+
+#= "call" "qD" "*rm64" "ff /2" | x86
+callq *%rax                              | ff d0
+callq *%r11                              | 41 ff d3
+callq *(%rax)                            | ff 10
+call *%rax                               | ff d0
+call *%r11                               | 41 ff d3
+call *(%rax)                             | ff 10
+
+#= "jmp" "D" "rel" "eb" | x86
+jmp .+0x10                               | eb 0e
+
+#= "jmp" "qD" "*rm64" "ff /4" | x86
+jmpq *%rax                               | ff e0
+jmpq *%r11                               | 41 ff e3
+jmpq *(%rax)                             | ff 20
+jmp *%rax                                | ff e0
+jmp *%r11                                | 41 ff e3
+jmp *(%rax)                              | ff 20
+
+#= "j" "c" "rel" "70+cc" | x86
+jo .+0x10                                | 70 0e
+jno .+0x10                               | 71 0e
+jb .+0x10                                | 72 0e
+jc .+0x10                                | 72 0e
+jnae .+0x10                              | 72 0e
+jnb .+0x10                               | 73 0e
+jnc .+0x10                               | 73 0e
+jae .+0x10                               | 73 0e
+je .+0x10                                | 74 0e
+jz .+0x10                                | 74 0e
+jne .+0x10                               | 75 0e
+jnz .+0x10                               | 75 0e
+jbe .+0x10                               | 76 0e
+jna .+0x10                               | 76 0e
+ja .+0x10                                | 77 0e
+jnbe .+0x10                              | 77 0e
+js .+0x10                                | 78 0e
+jns .+0x10                               | 79 0e
+jp .+0x10                                | 7a 0e
+jpe .+0x10                               | 7a 0e
+jnp .+0x10                               | 7b 0e
+jpo .+0x10                               | 7b 0e
+jl .+0x10                                | 7c 0e
+jnge .+0x10                              | 7c 0e
+jge .+0x10                               | 7d 0e
+jnl .+0x10                               | 7d 0e
+jle .+0x10                               | 7e 0e
+jng .+0x10                               | 7e 0e
+jg .+0x10                                | 7f 0e
+jnle .+0x10                              | 7f 0e
+
+#= "ret" "qD" "" "c3" | x86
+retq                                     | c3
+ret                                      | c3
+
+#= "leave" "qD" "" "c9" | x86
+leaveq                                   | c9
+leave                                    | c9
+
+#= "set" "c" "rm8" "0f 90+cc /0" | x86
+seto %cl                                 | 0f 90 c1
+seto %r9b                                | 41 0f 90 c1
+seto (%rax)                              | 0f 90 00
+setno %cl                                | 0f 91 c1
+setno %r9b                               | 41 0f 91 c1
+setno (%rax)                             | 0f 91 00
+setb %cl                                 | 0f 92 c1
+setb %r9b                                | 41 0f 92 c1
+setb (%rax)                              | 0f 92 00
+setc %cl                                 | 0f 92 c1
+setc %r9b                                | 41 0f 92 c1
+setc (%rax)                              | 0f 92 00
+setnae %cl                               | 0f 92 c1
+setnae %r9b                              | 41 0f 92 c1
+setnae (%rax)                            | 0f 92 00
+setnb %cl                                | 0f 93 c1
+setnb %r9b                               | 41 0f 93 c1
+setnb (%rax)                             | 0f 93 00
+setnc %cl                                | 0f 93 c1
+setnc %r9b                               | 41 0f 93 c1
+setnc (%rax)                             | 0f 93 00
+setae %cl                                | 0f 93 c1
+setae %r9b                               | 41 0f 93 c1
+setae (%rax)                             | 0f 93 00
+sete %cl                                 | 0f 94 c1
+sete %r9b                                | 41 0f 94 c1
+sete (%rax)                              | 0f 94 00
+setz %cl                                 | 0f 94 c1
+setz %r9b                                | 41 0f 94 c1
+setz (%rax)                              | 0f 94 00
+setne %cl                                | 0f 95 c1
+setne %r9b                               | 41 0f 95 c1
+setne (%rax)                             | 0f 95 00
+setnz %cl                                | 0f 95 c1
+setnz %r9b                               | 41 0f 95 c1
+setnz (%rax)                             | 0f 95 00
+setbe %cl                                | 0f 96 c1
+setbe %r9b                               | 41 0f 96 c1
+setbe (%rax)                             | 0f 96 00
+setna %cl                                | 0f 96 c1
+setna %r9b                               | 41 0f 96 c1
+setna (%rax)                             | 0f 96 00
+seta %cl                                 | 0f 97 c1
+seta %r9b                                | 41 0f 97 c1
+seta (%rax)                              | 0f 97 00
+setnbe %cl                               | 0f 97 c1
+setnbe %r9b                              | 41 0f 97 c1
+setnbe (%rax)                            | 0f 97 00
+sets %cl                                 | 0f 98 c1
+sets %r9b                                | 41 0f 98 c1
+sets (%rax)                              | 0f 98 00
+setns %cl                                | 0f 99 c1
+setns %r9b                               | 41 0f 99 c1
+setns (%rax)                             | 0f 99 00
+setp %cl                                 | 0f 9a c1
+setp %r9b                                | 41 0f 9a c1
+setp (%rax)                              | 0f 9a 00
+setpe %cl                                | 0f 9a c1
+setpe %r9b                               | 41 0f 9a c1
+setpe (%rax)                             | 0f 9a 00
+setnp %cl                                | 0f 9b c1
+setnp %r9b                               | 41 0f 9b c1
+setnp (%rax)                             | 0f 9b 00
+setpo %cl                                | 0f 9b c1
+setpo %r9b                               | 41 0f 9b c1
+setpo (%rax)                             | 0f 9b 00
+setl %cl                                 | 0f 9c c1
+setl %r9b                                | 41 0f 9c c1
+setl (%rax)                              | 0f 9c 00
+setnge %cl                               | 0f 9c c1
+setnge %r9b                              | 41 0f 9c c1
+setnge (%rax)                            | 0f 9c 00
+setge %cl                                | 0f 9d c1
+setge %r9b                               | 41 0f 9d c1
+setge (%rax)                             | 0f 9d 00
+setnl %cl                                | 0f 9d c1
+setnl %r9b                               | 41 0f 9d c1
+setnl (%rax)                             | 0f 9d 00
+setle %cl                                | 0f 9e c1
+setle %r9b                               | 41 0f 9e c1
+setle (%rax)                             | 0f 9e 00
+setng %cl                                | 0f 9e c1
+setng %r9b                               | 41 0f 9e c1
+setng (%rax)                             | 0f 9e 00
+setg %cl                                 | 0f 9f c1
+setg %r9b                                | 41 0f 9f c1
+setg (%rax)                              | 0f 9f 00
+setnle %cl                               | 0f 9f c1
+setnle %r9b                              | 41 0f 9f c1
+setnle (%rax)                            | 0f 9f 00
+
+#= "cmov" "wlqc" "rm,r" "0f 40+cc /r" | x86
+cmovow %cx, %cx                          | 66 0f 40 c9
+cmovow %cx, %r9w                         | 66 44 0f 40 c9
+cmovow (%rax), %cx                       | 66 0f 40 08
+cmovol %ecx, %ecx                        | 0f 40 c9
+cmovol %ecx, %r9d                        | 44 0f 40 c9
+cmovol (%rax), %ecx                      | 0f 40 08
+cmovoq %rcx, %rcx                        | 48 0f 40 c9
+cmovoq %rcx, %r9                         | 4c 0f 40 c9
+cmovoq (%rax), %rcx                      | 48 0f 40 08
+cmovo %rcx, %rcx                         | 48 0f 40 c9
+cmovo %rcx, %r9                          | 4c 0f 40 c9
+cmovo (%rax), %rcx                       | 48 0f 40 08
+cmovnow %cx, %cx                         | 66 0f 41 c9
+cmovnow %cx, %r9w                        | 66 44 0f 41 c9
+cmovnow (%rax), %cx                      | 66 0f 41 08
+cmovnol %ecx, %ecx                       | 0f 41 c9
+cmovnol %ecx, %r9d                       | 44 0f 41 c9
+cmovnol (%rax), %ecx                     | 0f 41 08
+cmovnoq %rcx, %rcx                       | 48 0f 41 c9
+cmovnoq %rcx, %r9                        | 4c 0f 41 c9
+cmovnoq (%rax), %rcx                     | 48 0f 41 08
+cmovno %rcx, %rcx                        | 48 0f 41 c9
+cmovno %rcx, %r9                         | 4c 0f 41 c9
+cmovno (%rax), %rcx                      | 48 0f 41 08
+cmovbw %cx, %cx                          | 66 0f 42 c9
+cmovbw %cx, %r9w                         | 66 44 0f 42 c9
+cmovbw (%rax), %cx                       | 66 0f 42 08
+cmovbl %ecx, %ecx                        | 0f 42 c9
+cmovbl %ecx, %r9d                        | 44 0f 42 c9
+cmovbl (%rax), %ecx                      | 0f 42 08
+cmovbq %rcx, %rcx                        | 48 0f 42 c9
+cmovbq %rcx, %r9                         | 4c 0f 42 c9
+cmovbq (%rax), %rcx                      | 48 0f 42 08
+cmovb %rcx, %rcx                         | 48 0f 42 c9
+cmovb %rcx, %r9                          | 4c 0f 42 c9
+cmovb (%rax), %rcx                       | 48 0f 42 08
+cmovcw %cx, %cx                          | 66 0f 42 c9
+cmovcw %cx, %r9w                         | 66 44 0f 42 c9
+cmovcw (%rax), %cx                       | 66 0f 42 08
+cmovcl %ecx, %ecx                        | 0f 42 c9
+cmovcl %ecx, %r9d                        | 44 0f 42 c9
+cmovcl (%rax), %ecx                      | 0f 42 08
+cmovcq %rcx, %rcx                        | 48 0f 42 c9
+cmovcq %rcx, %r9                         | 4c 0f 42 c9
+cmovcq (%rax), %rcx                      | 48 0f 42 08
+cmovc %rcx, %rcx                         | 48 0f 42 c9
+cmovc %rcx, %r9                          | 4c 0f 42 c9
+cmovc (%rax), %rcx                       | 48 0f 42 08
+cmovnaew %cx, %cx                        | 66 0f 42 c9
+cmovnaew %cx, %r9w                       | 66 44 0f 42 c9
+cmovnaew (%rax), %cx                     | 66 0f 42 08
+cmovnael %ecx, %ecx                      | 0f 42 c9
+cmovnael %ecx, %r9d                      | 44 0f 42 c9
+cmovnael (%rax), %ecx                    | 0f 42 08
+cmovnaeq %rcx, %rcx                      | 48 0f 42 c9
+cmovnaeq %rcx, %r9                       | 4c 0f 42 c9
+cmovnaeq (%rax), %rcx                    | 48 0f 42 08
+cmovnae %rcx, %rcx                       | 48 0f 42 c9
+cmovnae %rcx, %r9                        | 4c 0f 42 c9
+cmovnae (%rax), %rcx                     | 48 0f 42 08
+cmovnbw %cx, %cx                         | 66 0f 43 c9
+cmovnbw %cx, %r9w                        | 66 44 0f 43 c9
+cmovnbw (%rax), %cx                      | 66 0f 43 08
+cmovnbl %ecx, %ecx                       | 0f 43 c9
+cmovnbl %ecx, %r9d                       | 44 0f 43 c9
+cmovnbl (%rax), %ecx                     | 0f 43 08
+cmovnbq %rcx, %rcx                       | 48 0f 43 c9
+cmovnbq %rcx, %r9                        | 4c 0f 43 c9
+cmovnbq (%rax), %rcx                     | 48 0f 43 08
+cmovnb %rcx, %rcx                        | 48 0f 43 c9
+cmovnb %rcx, %r9                         | 4c 0f 43 c9
+cmovnb (%rax), %rcx                      | 48 0f 43 08
+cmovncw %cx, %cx                         | 66 0f 43 c9
+cmovncw %cx, %r9w                        | 66 44 0f 43 c9
+cmovncw (%rax), %cx                      | 66 0f 43 08
+cmovncl %ecx, %ecx                       | 0f 43 c9
+cmovncl %ecx, %r9d                       | 44 0f 43 c9
+cmovncl (%rax), %ecx                     | 0f 43 08
+cmovncq %rcx, %rcx                       | 48 0f 43 c9
+cmovncq %rcx, %r9                        | 4c 0f 43 c9
+cmovncq (%rax), %rcx                     | 48 0f 43 08
+cmovnc %rcx, %rcx                        | 48 0f 43 c9
+cmovnc %rcx, %r9                         | 4c 0f 43 c9
+cmovnc (%rax), %rcx                      | 48 0f 43 08
+cmovaew %cx, %cx                         | 66 0f 43 c9
+cmovaew %cx, %r9w                        | 66 44 0f 43 c9
+cmovaew (%rax), %cx                      | 66 0f 43 08
+cmovael %ecx, %ecx                       | 0f 43 c9
+cmovael %ecx, %r9d                       | 44 0f 43 c9
+cmovael (%rax), %ecx                     | 0f 43 08
+cmovaeq %rcx, %rcx                       | 48 0f 43 c9
+cmovaeq %rcx, %r9                        | 4c 0f 43 c9
+cmovaeq (%rax), %rcx                     | 48 0f 43 08
+cmovae %rcx, %rcx                        | 48 0f 43 c9
+cmovae %rcx, %r9                         | 4c 0f 43 c9
+cmovae (%rax), %rcx                      | 48 0f 43 08
+cmovew %cx, %cx                          | 66 0f 44 c9
+cmovew %cx, %r9w                         | 66 44 0f 44 c9
+cmovew (%rax), %cx                       | 66 0f 44 08
+cmovel %ecx, %ecx                        | 0f 44 c9
+cmovel %ecx, %r9d                        | 44 0f 44 c9
+cmovel (%rax), %ecx                      | 0f 44 08
+cmoveq %rcx, %rcx                        | 48 0f 44 c9
+cmoveq %rcx, %r9                         | 4c 0f 44 c9
+cmoveq (%rax), %rcx                      | 48 0f 44 08
+cmove %rcx, %rcx                         | 48 0f 44 c9
+cmove %rcx, %r9                          | 4c 0f 44 c9
+cmove (%rax), %rcx                       | 48 0f 44 08
+cmovzw %cx, %cx                          | 66 0f 44 c9
+cmovzw %cx, %r9w                         | 66 44 0f 44 c9
+cmovzw (%rax), %cx                       | 66 0f 44 08
+cmovzl %ecx, %ecx                        | 0f 44 c9
+cmovzl %ecx, %r9d                        | 44 0f 44 c9
+cmovzl (%rax), %ecx                      | 0f 44 08
+cmovzq %rcx, %rcx                        | 48 0f 44 c9
+cmovzq %rcx, %r9                         | 4c 0f 44 c9
+cmovzq (%rax), %rcx                      | 48 0f 44 08
+cmovz %rcx, %rcx                         | 48 0f 44 c9
+cmovz %rcx, %r9                          | 4c 0f 44 c9
+cmovz (%rax), %rcx                       | 48 0f 44 08
+cmovnew %cx, %cx                         | 66 0f 45 c9
+cmovnew %cx, %r9w                        | 66 44 0f 45 c9
+cmovnew (%rax), %cx                      | 66 0f 45 08
+cmovnel %ecx, %ecx                       | 0f 45 c9
+cmovnel %ecx, %r9d                       | 44 0f 45 c9
+cmovnel (%rax), %ecx                     | 0f 45 08
+cmovneq %rcx, %rcx                       | 48 0f 45 c9
+cmovneq %rcx, %r9                        | 4c 0f 45 c9
+cmovneq (%rax), %rcx                     | 48 0f 45 08
+cmovne %rcx, %rcx                        | 48 0f 45 c9
+cmovne %rcx, %r9                         | 4c 0f 45 c9
+cmovne (%rax), %rcx                      | 48 0f 45 08
+cmovnzw %cx, %cx                         | 66 0f 45 c9
+cmovnzw %cx, %r9w                        | 66 44 0f 45 c9
+cmovnzw (%rax), %cx                      | 66 0f 45 08
+cmovnzl %ecx, %ecx                       | 0f 45 c9
+cmovnzl %ecx, %r9d                       | 44 0f 45 c9
+cmovnzl (%rax), %ecx                     | 0f 45 08
+cmovnzq %rcx, %rcx                       | 48 0f 45 c9
+cmovnzq %rcx, %r9                        | 4c 0f 45 c9
+cmovnzq (%rax), %rcx                     | 48 0f 45 08
+cmovnz %rcx, %rcx                        | 48 0f 45 c9
+cmovnz %rcx, %r9                         | 4c 0f 45 c9
+cmovnz (%rax), %rcx                      | 48 0f 45 08
+cmovbew %cx, %cx                         | 66 0f 46 c9
+cmovbew %cx, %r9w                        | 66 44 0f 46 c9
+cmovbew (%rax), %cx                      | 66 0f 46 08
+cmovbel %ecx, %ecx                       | 0f 46 c9
+cmovbel %ecx, %r9d                       | 44 0f 46 c9
+cmovbel (%rax), %ecx                     | 0f 46 08
+cmovbeq %rcx, %rcx                       | 48 0f 46 c9
+cmovbeq %rcx, %r9                        | 4c 0f 46 c9
+cmovbeq (%rax), %rcx                     | 48 0f 46 08
+cmovbe %rcx, %rcx                        | 48 0f 46 c9
+cmovbe %rcx, %r9                         | 4c 0f 46 c9
+cmovbe (%rax), %rcx                      | 48 0f 46 08
+cmovnaw %cx, %cx                         | 66 0f 46 c9
+cmovnaw %cx, %r9w                        | 66 44 0f 46 c9
+cmovnaw (%rax), %cx                      | 66 0f 46 08
+cmovnal %ecx, %ecx                       | 0f 46 c9
+cmovnal %ecx, %r9d                       | 44 0f 46 c9
+cmovnal (%rax), %ecx                     | 0f 46 08
+cmovnaq %rcx, %rcx                       | 48 0f 46 c9
+cmovnaq %rcx, %r9                        | 4c 0f 46 c9
+cmovnaq (%rax), %rcx                     | 48 0f 46 08
+cmovna %rcx, %rcx                        | 48 0f 46 c9
+cmovna %rcx, %r9                         | 4c 0f 46 c9
+cmovna (%rax), %rcx                      | 48 0f 46 08
+cmovaw %cx, %cx                          | 66 0f 47 c9
+cmovaw %cx, %r9w                         | 66 44 0f 47 c9
+cmovaw (%rax), %cx                       | 66 0f 47 08
+cmoval %ecx, %ecx                        | 0f 47 c9
+cmoval %ecx, %r9d                        | 44 0f 47 c9
+cmoval (%rax), %ecx                      | 0f 47 08
+cmovaq %rcx, %rcx                        | 48 0f 47 c9
+cmovaq %rcx, %r9                         | 4c 0f 47 c9
+cmovaq (%rax), %rcx                      | 48 0f 47 08
+cmova %rcx, %rcx                         | 48 0f 47 c9
+cmova %rcx, %r9                          | 4c 0f 47 c9
+cmova (%rax), %rcx                       | 48 0f 47 08
+cmovnbew %cx, %cx                        | 66 0f 47 c9
+cmovnbew %cx, %r9w                       | 66 44 0f 47 c9
+cmovnbew (%rax), %cx                     | 66 0f 47 08
+cmovnbel %ecx, %ecx                      | 0f 47 c9
+cmovnbel %ecx, %r9d                      | 44 0f 47 c9
+cmovnbel (%rax), %ecx                    | 0f 47 08
+cmovnbeq %rcx, %rcx                      | 48 0f 47 c9
+cmovnbeq %rcx, %r9                       | 4c 0f 47 c9
+cmovnbeq (%rax), %rcx                    | 48 0f 47 08
+cmovnbe %rcx, %rcx                       | 48 0f 47 c9
+cmovnbe %rcx, %r9                        | 4c 0f 47 c9
+cmovnbe (%rax), %rcx                     | 48 0f 47 08
+cmovsw %cx, %cx                          | 66 0f 48 c9
+cmovsw %cx, %r9w                         | 66 44 0f 48 c9
+cmovsw (%rax), %cx                       | 66 0f 48 08
+cmovsl %ecx, %ecx                        | 0f 48 c9
+cmovsl %ecx, %r9d                        | 44 0f 48 c9
+cmovsl (%rax), %ecx                      | 0f 48 08
+cmovsq %rcx, %rcx                        | 48 0f 48 c9
+cmovsq %rcx, %r9                         | 4c 0f 48 c9
+cmovsq (%rax), %rcx                      | 48 0f 48 08
+cmovs %rcx, %rcx                         | 48 0f 48 c9
+cmovs %rcx, %r9                          | 4c 0f 48 c9
+cmovs (%rax), %rcx                       | 48 0f 48 08
+cmovnsw %cx, %cx                         | 66 0f 49 c9
+cmovnsw %cx, %r9w                        | 66 44 0f 49 c9
+cmovnsw (%rax), %cx                      | 66 0f 49 08
+cmovnsl %ecx, %ecx                       | 0f 49 c9
+cmovnsl %ecx, %r9d                       | 44 0f 49 c9
+cmovnsl (%rax), %ecx                     | 0f 49 08
+cmovnsq %rcx, %rcx                       | 48 0f 49 c9
+cmovnsq %rcx, %r9                        | 4c 0f 49 c9
+cmovnsq (%rax), %rcx                     | 48 0f 49 08
+cmovns %rcx, %rcx                        | 48 0f 49 c9
+cmovns %rcx, %r9                         | 4c 0f 49 c9
+cmovns (%rax), %rcx                      | 48 0f 49 08
+cmovpw %cx, %cx                          | 66 0f 4a c9
+cmovpw %cx, %r9w                         | 66 44 0f 4a c9
+cmovpw (%rax), %cx                       | 66 0f 4a 08
+cmovpl %ecx, %ecx                        | 0f 4a c9
+cmovpl %ecx, %r9d                        | 44 0f 4a c9
+cmovpl (%rax), %ecx                      | 0f 4a 08
+cmovpq %rcx, %rcx                        | 48 0f 4a c9
+cmovpq %rcx, %r9                         | 4c 0f 4a c9
+cmovpq (%rax), %rcx                      | 48 0f 4a 08
+cmovp %rcx, %rcx                         | 48 0f 4a c9
+cmovp %rcx, %r9                          | 4c 0f 4a c9
+cmovp (%rax), %rcx                       | 48 0f 4a 08
+cmovpew %cx, %cx                         | 66 0f 4a c9
+cmovpew %cx, %r9w                        | 66 44 0f 4a c9
+cmovpew (%rax), %cx                      | 66 0f 4a 08
+cmovpel %ecx, %ecx                       | 0f 4a c9
+cmovpel %ecx, %r9d                       | 44 0f 4a c9
+cmovpel (%rax), %ecx                     | 0f 4a 08
+cmovpeq %rcx, %rcx                       | 48 0f 4a c9
+cmovpeq %rcx, %r9                        | 4c 0f 4a c9
+cmovpeq (%rax), %rcx                     | 48 0f 4a 08
+cmovpe %rcx, %rcx                        | 48 0f 4a c9
+cmovpe %rcx, %r9                         | 4c 0f 4a c9
+cmovpe (%rax), %rcx                      | 48 0f 4a 08
+cmovnpw %cx, %cx                         | 66 0f 4b c9
+cmovnpw %cx, %r9w                        | 66 44 0f 4b c9
+cmovnpw (%rax), %cx                      | 66 0f 4b 08
+cmovnpl %ecx, %ecx                       | 0f 4b c9
+cmovnpl %ecx, %r9d                       | 44 0f 4b c9
+cmovnpl (%rax), %ecx                     | 0f 4b 08
+cmovnpq %rcx, %rcx                       | 48 0f 4b c9
+cmovnpq %rcx, %r9                        | 4c 0f 4b c9
+cmovnpq (%rax), %rcx                     | 48 0f 4b 08
+cmovnp %rcx, %rcx                        | 48 0f 4b c9
+cmovnp %rcx, %r9                         | 4c 0f 4b c9
+cmovnp (%rax), %rcx                      | 48 0f 4b 08
+cmovpow %cx, %cx                         | 66 0f 4b c9
+cmovpow %cx, %r9w                        | 66 44 0f 4b c9
+cmovpow (%rax), %cx                      | 66 0f 4b 08
+cmovpol %ecx, %ecx                       | 0f 4b c9
+cmovpol %ecx, %r9d                       | 44 0f 4b c9
+cmovpol (%rax), %ecx                     | 0f 4b 08
+cmovpoq %rcx, %rcx                       | 48 0f 4b c9
+cmovpoq %rcx, %r9                        | 4c 0f 4b c9
+cmovpoq (%rax), %rcx                     | 48 0f 4b 08
+cmovpo %rcx, %rcx                        | 48 0f 4b c9
+cmovpo %rcx, %r9                         | 4c 0f 4b c9
+cmovpo (%rax), %rcx                      | 48 0f 4b 08
+cmovlw %cx, %cx                          | 66 0f 4c c9
+cmovlw %cx, %r9w                         | 66 44 0f 4c c9
+cmovlw (%rax), %cx                       | 66 0f 4c 08
+cmovll %ecx, %ecx                        | 0f 4c c9
+cmovll %ecx, %r9d                        | 44 0f 4c c9
+cmovll (%rax), %ecx                      | 0f 4c 08
+cmovlq %rcx, %rcx                        | 48 0f 4c c9
+cmovlq %rcx, %r9                         | 4c 0f 4c c9
+cmovlq (%rax), %rcx                      | 48 0f 4c 08
+cmovl %rcx, %rcx                         | 48 0f 4c c9
+cmovl %rcx, %r9                          | 4c 0f 4c c9
+cmovl (%rax), %rcx                       | 48 0f 4c 08
+cmovngew %cx, %cx                        | 66 0f 4c c9
+cmovngew %cx, %r9w                       | 66 44 0f 4c c9
+cmovngew (%rax), %cx                     | 66 0f 4c 08
+cmovngel %ecx, %ecx                      | 0f 4c c9
+cmovngel %ecx, %r9d                      | 44 0f 4c c9
+cmovngel (%rax), %ecx                    | 0f 4c 08
+cmovngeq %rcx, %rcx                      | 48 0f 4c c9
+cmovngeq %rcx, %r9                       | 4c 0f 4c c9
+cmovngeq (%rax), %rcx                    | 48 0f 4c 08
+cmovnge %rcx, %rcx                       | 48 0f 4c c9
+cmovnge %rcx, %r9                        | 4c 0f 4c c9
+cmovnge (%rax), %rcx                     | 48 0f 4c 08
+cmovgew %cx, %cx                         | 66 0f 4d c9
+cmovgew %cx, %r9w                        | 66 44 0f 4d c9
+cmovgew (%rax), %cx                      | 66 0f 4d 08
+cmovgel %ecx, %ecx                       | 0f 4d c9
+cmovgel %ecx, %r9d                       | 44 0f 4d c9
+cmovgel (%rax), %ecx                     | 0f 4d 08
+cmovgeq %rcx, %rcx                       | 48 0f 4d c9
+cmovgeq %rcx, %r9                        | 4c 0f 4d c9
+cmovgeq (%rax), %rcx                     | 48 0f 4d 08
+cmovge %rcx, %rcx                        | 48 0f 4d c9
+cmovge %rcx, %r9                         | 4c 0f 4d c9
+cmovge (%rax), %rcx                      | 48 0f 4d 08
+cmovnlw %cx, %cx                         | 66 0f 4d c9
+cmovnlw %cx, %r9w                        | 66 44 0f 4d c9
+cmovnlw (%rax), %cx                      | 66 0f 4d 08
+cmovnll %ecx, %ecx                       | 0f 4d c9
+cmovnll %ecx, %r9d                       | 44 0f 4d c9
+cmovnll (%rax), %ecx                     | 0f 4d 08
+cmovnlq %rcx, %rcx                       | 48 0f 4d c9
+cmovnlq %rcx, %r9                        | 4c 0f 4d c9
+cmovnlq (%rax), %rcx                     | 48 0f 4d 08
+cmovnl %rcx, %rcx                        | 48 0f 4d c9
+cmovnl %rcx, %r9                         | 4c 0f 4d c9
+cmovnl (%rax), %rcx                      | 48 0f 4d 08
+cmovlew %cx, %cx                         | 66 0f 4e c9
+cmovlew %cx, %r9w                        | 66 44 0f 4e c9
+cmovlew (%rax), %cx                      | 66 0f 4e 08
+cmovlel %ecx, %ecx                       | 0f 4e c9
+cmovlel %ecx, %r9d                       | 44 0f 4e c9
+cmovlel (%rax), %ecx                     | 0f 4e 08
+cmovleq %rcx, %rcx                       | 48 0f 4e c9
+cmovleq %rcx, %r9                        | 4c 0f 4e c9
+cmovleq (%rax), %rcx                     | 48 0f 4e 08
+cmovle %rcx, %rcx                        | 48 0f 4e c9
+cmovle %rcx, %r9                         | 4c 0f 4e c9
+cmovle (%rax), %rcx                      | 48 0f 4e 08
+cmovngw %cx, %cx                         | 66 0f 4e c9
+cmovngw %cx, %r9w                        | 66 44 0f 4e c9
+cmovngw (%rax), %cx                      | 66 0f 4e 08
+cmovngl %ecx, %ecx                       | 0f 4e c9
+cmovngl %ecx, %r9d                       | 44 0f 4e c9
+cmovngl (%rax), %ecx                     | 0f 4e 08
+cmovngq %rcx, %rcx                       | 48 0f 4e c9
+cmovngq %rcx, %r9                        | 4c 0f 4e c9
+cmovngq (%rax), %rcx                     | 48 0f 4e 08
+cmovng %rcx, %rcx                        | 48 0f 4e c9
+cmovng %rcx, %r9                         | 4c 0f 4e c9
+cmovng (%rax), %rcx                      | 48 0f 4e 08
+cmovgw %cx, %cx                          | 66 0f 4f c9
+cmovgw %cx, %r9w                         | 66 44 0f 4f c9
+cmovgw (%rax), %cx                       | 66 0f 4f 08
+cmovgl %ecx, %ecx                        | 0f 4f c9
+cmovgl %ecx, %r9d                        | 44 0f 4f c9
+cmovgl (%rax), %ecx                      | 0f 4f 08
+cmovgq %rcx, %rcx                        | 48 0f 4f c9
+cmovgq %rcx, %r9                         | 4c 0f 4f c9
+cmovgq (%rax), %rcx                      | 48 0f 4f 08
+cmovg %rcx, %rcx                         | 48 0f 4f c9
+cmovg %rcx, %r9                          | 4c 0f 4f c9
+cmovg (%rax), %rcx                       | 48 0f 4f 08
+cmovnlew %cx, %cx                        | 66 0f 4f c9
+cmovnlew %cx, %r9w                       | 66 44 0f 4f c9
+cmovnlew (%rax), %cx                     | 66 0f 4f 08
+cmovnlel %ecx, %ecx                      | 0f 4f c9
+cmovnlel %ecx, %r9d                      | 44 0f 4f c9
+cmovnlel (%rax), %ecx                    | 0f 4f 08
+cmovnleq %rcx, %rcx                      | 48 0f 4f c9
+cmovnleq %rcx, %r9                       | 4c 0f 4f c9
+cmovnleq (%rax), %rcx                    | 48 0f 4f 08
+cmovnle %rcx, %rcx                       | 48 0f 4f c9
+cmovnle %rcx, %r9                        | 4c 0f 4f c9
+cmovnle (%rax), %rcx                     | 48 0f 4f 08
+
+#= "rol" "b" "1,rm" "d0 /0" | x86
+rolb $1, %cl                             | d0 c1
+rolb $1, %r9b                            | 41 d0 c1
+rolb $1, (%rax)                          | d0 00
+rol $1, %cl                              | d0 c1
+rol $1, %r9b                             | 41 d0 c1
+
+#= "rol" "b" "cl,rm" "d2 /0" | x86
+rolb %cl, %cl                            | d2 c1
+rolb %cl, %r9b                           | 41 d2 c1
+rolb %cl, (%rax)                         | d2 00
+rol %cl, %cl                             | d2 c1
+rol %cl, %r9b                            | 41 d2 c1
+
+#= "rol" "b" "i8,rm" "c0 /0" | x86
+rolb $3, %cl                             | c0 c1 03
+rolb $3, %r9b                            | 41 c0 c1 03
+rolb $3, (%rax)                          | c0 00 03
+rol $3, %cl                              | c0 c1 03
+rol $3, %r9b                             | 41 c0 c1 03
+
+#= "rol" "b" "rm" "d0 /0" | x86
+rolb %cl                                 | d0 c1
+rolb %r9b                                | 41 d0 c1
+rolb (%rax)                              | d0 00
+rol %cl                                  | d0 c1
+rol %r9b                                 | 41 d0 c1
+
+#= "rol" "wlq" "1,rm" "d1 /0" | x86
+rolw $1, %cx                             | 66 d1 c1
+rolw $1, %r9w                            | 66 41 d1 c1
+rolw $1, (%rax)                          | 66 d1 00
+roll $1, %ecx                            | d1 c1
+roll $1, %r9d                            | 41 d1 c1
+roll $1, (%rax)                          | d1 00
+rolq $1, %rcx                            | 48 d1 c1
+rolq $1, %r9                             | 49 d1 c1
+rolq $1, (%rax)                          | 48 d1 00
+rol $1, %rcx                             | 48 d1 c1
+rol $1, %r9                              | 49 d1 c1
+
+#= "rol" "wlq" "cl,rm" "d3 /0" | x86
+rolw %cl, %cx                            | 66 d3 c1
+rolw %cl, %r9w                           | 66 41 d3 c1
+rolw %cl, (%rax)                         | 66 d3 00
+roll %cl, %ecx                           | d3 c1
+roll %cl, %r9d                           | 41 d3 c1
+roll %cl, (%rax)                         | d3 00
+rolq %cl, %rcx                           | 48 d3 c1
+rolq %cl, %r9                            | 49 d3 c1
+rolq %cl, (%rax)                         | 48 d3 00
+rol %cl, %rcx                            | 48 d3 c1
+rol %cl, %r9                             | 49 d3 c1
+
+#= "rol" "wlq" "u8,rm" "c1 /0" | x86
+rolw $3, %cx                             | 66 c1 c1 03
+rolw $3, %r9w                            | 66 41 c1 c1 03
+rolw $3, (%rax)                          | 66 c1 00 03
+roll $3, %ecx                            | c1 c1 03
+roll $3, %r9d                            | 41 c1 c1 03
+roll $3, (%rax)                          | c1 00 03
+rolq $3, %rcx                            | 48 c1 c1 03
+rolq $3, %r9                             | 49 c1 c1 03
+rolq $3, (%rax)                          | 48 c1 00 03
+rol $3, %rcx                             | 48 c1 c1 03
+rol $3, %r9                              | 49 c1 c1 03
+
+#= "rol" "wlq" "rm" "d1 /0" | x86
+rolw %cx                                 | 66 d1 c1
+rolw %r9w                                | 66 41 d1 c1
+rolw (%rax)                              | 66 d1 00
+roll %ecx                                | d1 c1
+roll %r9d                                | 41 d1 c1
+roll (%rax)                              | d1 00
+rolq %rcx                                | 48 d1 c1
+rolq %r9                                 | 49 d1 c1
+rolq (%rax)                              | 48 d1 00
+rol %rcx                                 | 48 d1 c1
+rol %r9                                  | 49 d1 c1
+
+#= "ror" "b" "1,rm" "d0 /1" | x86
+rorb $1, %cl                             | d0 c9
+rorb $1, %r9b                            | 41 d0 c9
+rorb $1, (%rax)                          | d0 08
+ror $1, %cl                              | d0 c9
+ror $1, %r9b                             | 41 d0 c9
+
+#= "ror" "b" "cl,rm" "d2 /1" | x86
+rorb %cl, %cl                            | d2 c9
+rorb %cl, %r9b                           | 41 d2 c9
+rorb %cl, (%rax)                         | d2 08
+ror %cl, %cl                             | d2 c9
+ror %cl, %r9b                            | 41 d2 c9
+
+#= "ror" "b" "i8,rm" "c0 /1" | x86
+rorb $3, %cl                             | c0 c9 03
+rorb $3, %r9b                            | 41 c0 c9 03
+rorb $3, (%rax)                          | c0 08 03
+ror $3, %cl                              | c0 c9 03
+ror $3, %r9b                             | 41 c0 c9 03
+
+#= "ror" "b" "rm" "d0 /1" | x86
+rorb %cl                                 | d0 c9
+rorb %r9b                                | 41 d0 c9
+rorb (%rax)                              | d0 08
+ror %cl                                  | d0 c9
+ror %r9b                                 | 41 d0 c9
+
+#= "ror" "wlq" "1,rm" "d1 /1" | x86
+rorw $1, %cx                             | 66 d1 c9
+rorw $1, %r9w                            | 66 41 d1 c9
+rorw $1, (%rax)                          | 66 d1 08
+rorl $1, %ecx                            | d1 c9
+rorl $1, %r9d                            | 41 d1 c9
+rorl $1, (%rax)                          | d1 08
+rorq $1, %rcx                            | 48 d1 c9
+rorq $1, %r9                             | 49 d1 c9
+rorq $1, (%rax)                          | 48 d1 08
+ror $1, %rcx                             | 48 d1 c9
+ror $1, %r9                              | 49 d1 c9
+
+#= "ror" "wlq" "cl,rm" "d3 /1" | x86
+rorw %cl, %cx                            | 66 d3 c9
+rorw %cl, %r9w                           | 66 41 d3 c9
+rorw %cl, (%rax)                         | 66 d3 08
+rorl %cl, %ecx                           | d3 c9
+rorl %cl, %r9d                           | 41 d3 c9
+rorl %cl, (%rax)                         | d3 08
+rorq %cl, %rcx                           | 48 d3 c9
+rorq %cl, %r9                            | 49 d3 c9
+rorq %cl, (%rax)                         | 48 d3 08
+ror %cl, %rcx                            | 48 d3 c9
+ror %cl, %r9                             | 49 d3 c9
+
+#= "ror" "wlq" "u8,rm" "c1 /1" | x86
+rorw $3, %cx                             | 66 c1 c9 03
+rorw $3, %r9w                            | 66 41 c1 c9 03
+rorw $3, (%rax)                          | 66 c1 08 03
+rorl $3, %ecx                            | c1 c9 03
+rorl $3, %r9d                            | 41 c1 c9 03
+rorl $3, (%rax)                          | c1 08 03
+rorq $3, %rcx                            | 48 c1 c9 03
+rorq $3, %r9                             | 49 c1 c9 03
+rorq $3, (%rax)                          | 48 c1 08 03
+ror $3, %rcx                             | 48 c1 c9 03
+ror $3, %r9                              | 49 c1 c9 03
+
+#= "ror" "wlq" "rm" "d1 /1" | x86
+rorw %cx                                 | 66 d1 c9
+rorw %r9w                                | 66 41 d1 c9
+rorw (%rax)                              | 66 d1 08
+rorl %ecx                                | d1 c9
+rorl %r9d                                | 41 d1 c9
+rorl (%rax)                              | d1 08
+rorq %rcx                                | 48 d1 c9
+rorq %r9                                 | 49 d1 c9
+rorq (%rax)                              | 48 d1 08
+ror %rcx                                 | 48 d1 c9
+ror %r9                                  | 49 d1 c9
+
+#= "shl" "b" "1,rm" "d0 /4" | x86
+shlb $1, %cl                             | d0 e1
+shlb $1, %r9b                            | 41 d0 e1
+shlb $1, (%rax)                          | d0 20
+shl $1, %cl                              | d0 e1
+shl $1, %r9b                             | 41 d0 e1
+
+#= "shl" "b" "cl,rm" "d2 /4" | x86
+shlb %cl, %cl                            | d2 e1
+shlb %cl, %r9b                           | 41 d2 e1
+shlb %cl, (%rax)                         | d2 20
+shl %cl, %cl                             | d2 e1
+shl %cl, %r9b                            | 41 d2 e1
+
+#= "shl" "b" "i8,rm" "c0 /4" | x86
+shlb $3, %cl                             | c0 e1 03
+shlb $3, %r9b                            | 41 c0 e1 03
+shlb $3, (%rax)                          | c0 20 03
+shl $3, %cl                              | c0 e1 03
+shl $3, %r9b                             | 41 c0 e1 03
+
+#= "shl" "b" "rm" "d0 /4" | x86
+shlb %cl                                 | d0 e1
+shlb %r9b                                | 41 d0 e1
+shlb (%rax)                              | d0 20
+shl %cl                                  | d0 e1
+shl %r9b                                 | 41 d0 e1
+
+#= "shl" "wlq" "1,rm" "d1 /4" | x86
+shlw $1, %cx                             | 66 d1 e1
+shlw $1, %r9w                            | 66 41 d1 e1
+shlw $1, (%rax)                          | 66 d1 20
+shll $1, %ecx                            | d1 e1
+shll $1, %r9d                            | 41 d1 e1
+shll $1, (%rax)                          | d1 20
+shlq $1, %rcx                            | 48 d1 e1
+shlq $1, %r9                             | 49 d1 e1
+shlq $1, (%rax)                          | 48 d1 20
+shl $1, %rcx                             | 48 d1 e1
+shl $1, %r9                              | 49 d1 e1
+
+#= "shl" "wlq" "cl,rm" "d3 /4" | x86
+shlw %cl, %cx                            | 66 d3 e1
+shlw %cl, %r9w                           | 66 41 d3 e1
+shlw %cl, (%rax)                         | 66 d3 20
+shll %cl, %ecx                           | d3 e1
+shll %cl, %r9d                           | 41 d3 e1
+shll %cl, (%rax)                         | d3 20
+shlq %cl, %rcx                           | 48 d3 e1
+shlq %cl, %r9                            | 49 d3 e1
+shlq %cl, (%rax)                         | 48 d3 20
+shl %cl, %rcx                            | 48 d3 e1
+shl %cl, %r9                             | 49 d3 e1
+
+#= "shl" "wlq" "u8,rm" "c1 /4" | x86
+shlw $3, %cx                             | 66 c1 e1 03
+shlw $3, %r9w                            | 66 41 c1 e1 03
+shlw $3, (%rax)                          | 66 c1 20 03
+shll $3, %ecx                            | c1 e1 03
+shll $3, %r9d                            | 41 c1 e1 03
+shll $3, (%rax)                          | c1 20 03
+shlq $3, %rcx                            | 48 c1 e1 03
+shlq $3, %r9                             | 49 c1 e1 03
+shlq $3, (%rax)                          | 48 c1 20 03
+shl $3, %rcx                             | 48 c1 e1 03
+shl $3, %r9                              | 49 c1 e1 03
+
+#= "shl" "wlq" "rm" "d1 /4" | x86
+shlw %cx                                 | 66 d1 e1
+shlw %r9w                                | 66 41 d1 e1
+shlw (%rax)                              | 66 d1 20
+shll %ecx                                | d1 e1
+shll %r9d                                | 41 d1 e1
+shll (%rax)                              | d1 20
+shlq %rcx                                | 48 d1 e1
+shlq %r9                                 | 49 d1 e1
+shlq (%rax)                              | 48 d1 20
+shl %rcx                                 | 48 d1 e1
+shl %r9                                  | 49 d1 e1
+
+#= "sal" "b" "1,rm" "d0 /4" | x86
+salb $1, %cl                             | d0 e1
+salb $1, %r9b                            | 41 d0 e1
+salb $1, (%rax)                          | d0 20
+sal $1, %cl                              | d0 e1
+sal $1, %r9b                             | 41 d0 e1
+
+#= "sal" "b" "cl,rm" "d2 /4" | x86
+salb %cl, %cl                            | d2 e1
+salb %cl, %r9b                           | 41 d2 e1
+salb %cl, (%rax)                         | d2 20
+sal %cl, %cl                             | d2 e1
+sal %cl, %r9b                            | 41 d2 e1
+
+#= "sal" "b" "i8,rm" "c0 /4" | x86
+salb $3, %cl                             | c0 e1 03
+salb $3, %r9b                            | 41 c0 e1 03
+salb $3, (%rax)                          | c0 20 03
+sal $3, %cl                              | c0 e1 03
+sal $3, %r9b                             | 41 c0 e1 03
+
+#= "sal" "b" "rm" "d0 /4" | x86
+salb %cl                                 | d0 e1
+salb %r9b                                | 41 d0 e1
+salb (%rax)                              | d0 20
+sal %cl                                  | d0 e1
+sal %r9b                                 | 41 d0 e1
+
+#= "sal" "wlq" "1,rm" "d1 /4" | x86
+salw $1, %cx                             | 66 d1 e1
+salw $1, %r9w                            | 66 41 d1 e1
+salw $1, (%rax)                          | 66 d1 20
+sall $1, %ecx                            | d1 e1
+sall $1, %r9d                            | 41 d1 e1
+sall $1, (%rax)                          | d1 20
+salq $1, %rcx                            | 48 d1 e1
+salq $1, %r9                             | 49 d1 e1
+salq $1, (%rax)                          | 48 d1 20
+sal $1, %rcx                             | 48 d1 e1
+sal $1, %r9                              | 49 d1 e1
+
+#= "sal" "wlq" "cl,rm" "d3 /4" | x86
+salw %cl, %cx                            | 66 d3 e1
+salw %cl, %r9w                           | 66 41 d3 e1
+salw %cl, (%rax)                         | 66 d3 20
+sall %cl, %ecx                           | d3 e1
+sall %cl, %r9d                           | 41 d3 e1
+sall %cl, (%rax)                         | d3 20
+salq %cl, %rcx                           | 48 d3 e1
+salq %cl, %r9                            | 49 d3 e1
+salq %cl, (%rax)                         | 48 d3 20
+sal %cl, %rcx                            | 48 d3 e1
+sal %cl, %r9                             | 49 d3 e1
+
+#= "sal" "wlq" "u8,rm" "c1 /4" | x86
+salw $3, %cx                             | 66 c1 e1 03
+salw $3, %r9w                            | 66 41 c1 e1 03
+salw $3, (%rax)                          | 66 c1 20 03
+sall $3, %ecx                            | c1 e1 03
+sall $3, %r9d                            | 41 c1 e1 03
+sall $3, (%rax)                          | c1 20 03
+salq $3, %rcx                            | 48 c1 e1 03
+salq $3, %r9                             | 49 c1 e1 03
+salq $3, (%rax)                          | 48 c1 20 03
+sal $3, %rcx                             | 48 c1 e1 03
+sal $3, %r9                              | 49 c1 e1 03
+
+#= "sal" "wlq" "rm" "d1 /4" | x86
+salw %cx                                 | 66 d1 e1
+salw %r9w                                | 66 41 d1 e1
+salw (%rax)                              | 66 d1 20
+sall %ecx                                | d1 e1
+sall %r9d                                | 41 d1 e1
+sall (%rax)                              | d1 20
+salq %rcx                                | 48 d1 e1
+salq %r9                                 | 49 d1 e1
+salq (%rax)                              | 48 d1 20
+sal %rcx                                 | 48 d1 e1
+sal %r9                                  | 49 d1 e1
+
+#= "shr" "b" "1,rm" "d0 /5" | x86
+shrb $1, %cl                             | d0 e9
+shrb $1, %r9b                            | 41 d0 e9
+shrb $1, (%rax)                          | d0 28
+shr $1, %cl                              | d0 e9
+shr $1, %r9b                             | 41 d0 e9
+
+#= "shr" "b" "cl,rm" "d2 /5" | x86
+shrb %cl, %cl                            | d2 e9
+shrb %cl, %r9b                           | 41 d2 e9
+shrb %cl, (%rax)                         | d2 28
+shr %cl, %cl                             | d2 e9
+shr %cl, %r9b                            | 41 d2 e9
+
+#= "shr" "b" "i8,rm" "c0 /5" | x86
+shrb $3, %cl                             | c0 e9 03
+shrb $3, %r9b                            | 41 c0 e9 03
+shrb $3, (%rax)                          | c0 28 03
+shr $3, %cl                              | c0 e9 03
+shr $3, %r9b                             | 41 c0 e9 03
+
+#= "shr" "b" "rm" "d0 /5" | x86
+shrb %cl                                 | d0 e9
+shrb %r9b                                | 41 d0 e9
+shrb (%rax)                              | d0 28
+shr %cl                                  | d0 e9
+shr %r9b                                 | 41 d0 e9
+
+#= "shr" "wlq" "1,rm" "d1 /5" | x86
+shrw $1, %cx                             | 66 d1 e9
+shrw $1, %r9w                            | 66 41 d1 e9
+shrw $1, (%rax)                          | 66 d1 28
+shrl $1, %ecx                            | d1 e9
+shrl $1, %r9d                            | 41 d1 e9
+shrl $1, (%rax)                          | d1 28
+shrq $1, %rcx                            | 48 d1 e9
+shrq $1, %r9                             | 49 d1 e9
+shrq $1, (%rax)                          | 48 d1 28
+shr $1, %rcx                             | 48 d1 e9
+shr $1, %r9                              | 49 d1 e9
+
+#= "shr" "wlq" "cl,rm" "d3 /5" | x86
+shrw %cl, %cx                            | 66 d3 e9
+shrw %cl, %r9w                           | 66 41 d3 e9
+shrw %cl, (%rax)                         | 66 d3 28
+shrl %cl, %ecx                           | d3 e9
+shrl %cl, %r9d                           | 41 d3 e9
+shrl %cl, (%rax)                         | d3 28
+shrq %cl, %rcx                           | 48 d3 e9
+shrq %cl, %r9                            | 49 d3 e9
+shrq %cl, (%rax)                         | 48 d3 28
+shr %cl, %rcx                            | 48 d3 e9
+shr %cl, %r9                             | 49 d3 e9
+
+#= "shr" "wlq" "u8,rm" "c1 /5" | x86
+shrw $3, %cx                             | 66 c1 e9 03
+shrw $3, %r9w                            | 66 41 c1 e9 03
+shrw $3, (%rax)                          | 66 c1 28 03
+shrl $3, %ecx                            | c1 e9 03
+shrl $3, %r9d                            | 41 c1 e9 03
+shrl $3, (%rax)                          | c1 28 03
+shrq $3, %rcx                            | 48 c1 e9 03
+shrq $3, %r9                             | 49 c1 e9 03
+shrq $3, (%rax)                          | 48 c1 28 03
+shr $3, %rcx                             | 48 c1 e9 03
+shr $3, %r9                              | 49 c1 e9 03
+
+#= "shr" "wlq" "rm" "d1 /5" | x86
+shrw %cx                                 | 66 d1 e9
+shrw %r9w                                | 66 41 d1 e9
+shrw (%rax)                              | 66 d1 28
+shrl %ecx                                | d1 e9
+shrl %r9d                                | 41 d1 e9
+shrl (%rax)                              | d1 28
+shrq %rcx                                | 48 d1 e9
+shrq %r9                                 | 49 d1 e9
+shrq (%rax)                              | 48 d1 28
+shr %rcx                                 | 48 d1 e9
+shr %r9                                  | 49 d1 e9
+
+#= "sar" "b" "1,rm" "d0 /7" | x86
+sarb $1, %cl                             | d0 f9
+sarb $1, %r9b                            | 41 d0 f9
+sarb $1, (%rax)                          | d0 38
+sar $1, %cl                              | d0 f9
+sar $1, %r9b                             | 41 d0 f9
+
+#= "sar" "b" "cl,rm" "d2 /7" | x86
+sarb %cl, %cl                            | d2 f9
+sarb %cl, %r9b                           | 41 d2 f9
+sarb %cl, (%rax)                         | d2 38
+sar %cl, %cl                             | d2 f9
+sar %cl, %r9b                            | 41 d2 f9
+
+#= "sar" "b" "i8,rm" "c0 /7" | x86
+sarb $3, %cl                             | c0 f9 03
+sarb $3, %r9b                            | 41 c0 f9 03
+sarb $3, (%rax)                          | c0 38 03
+sar $3, %cl                              | c0 f9 03
+sar $3, %r9b                             | 41 c0 f9 03
+
+#= "sar" "b" "rm" "d0 /7" | x86
+sarb %cl                                 | d0 f9
+sarb %r9b                                | 41 d0 f9
+sarb (%rax)                              | d0 38
+sar %cl                                  | d0 f9
+sar %r9b                                 | 41 d0 f9
+
+#= "sar" "wlq" "1,rm" "d1 /7" | x86
+sarw $1, %cx                             | 66 d1 f9
+sarw $1, %r9w                            | 66 41 d1 f9
+sarw $1, (%rax)                          | 66 d1 38
+sarl $1, %ecx                            | d1 f9
+sarl $1, %r9d                            | 41 d1 f9
+sarl $1, (%rax)                          | d1 38
+sarq $1, %rcx                            | 48 d1 f9
+sarq $1, %r9                             | 49 d1 f9
+sarq $1, (%rax)                          | 48 d1 38
+sar $1, %rcx                             | 48 d1 f9
+sar $1, %r9                              | 49 d1 f9
+
+#= "sar" "wlq" "cl,rm" "d3 /7" | x86
+sarw %cl, %cx                            | 66 d3 f9
+sarw %cl, %r9w                           | 66 41 d3 f9
+sarw %cl, (%rax)                         | 66 d3 38
+sarl %cl, %ecx                           | d3 f9
+sarl %cl, %r9d                           | 41 d3 f9
+sarl %cl, (%rax)                         | d3 38
+sarq %cl, %rcx                           | 48 d3 f9
+sarq %cl, %r9                            | 49 d3 f9
+sarq %cl, (%rax)                         | 48 d3 38
+sar %cl, %rcx                            | 48 d3 f9
+sar %cl, %r9                             | 49 d3 f9
+
+#= "sar" "wlq" "u8,rm" "c1 /7" | x86
+sarw $3, %cx                             | 66 c1 f9 03
+sarw $3, %r9w                            | 66 41 c1 f9 03
+sarw $3, (%rax)                          | 66 c1 38 03
+sarl $3, %ecx                            | c1 f9 03
+sarl $3, %r9d                            | 41 c1 f9 03
+sarl $3, (%rax)                          | c1 38 03
+sarq $3, %rcx                            | 48 c1 f9 03
+sarq $3, %r9                             | 49 c1 f9 03
+sarq $3, (%rax)                          | 48 c1 38 03
+sar $3, %rcx                             | 48 c1 f9 03
+sar $3, %r9                              | 49 c1 f9 03
+
+#= "sar" "wlq" "rm" "d1 /7" | x86
+sarw %cx                                 | 66 d1 f9
+sarw %r9w                                | 66 41 d1 f9
+sarw (%rax)                              | 66 d1 38
+sarl %ecx                                | d1 f9
+sarl %r9d                                | 41 d1 f9
+sarl (%rax)                              | d1 38
+sarq %rcx                                | 48 d1 f9
+sarq %r9                                 | 49 d1 f9
+sarq (%rax)                              | 48 d1 38
+sar %rcx                                 | 48 d1 f9
+sar %r9                                  | 49 d1 f9
+
+#= "shld" "wlq" "u8,r,rm" "0f a4 /r" | x86
+shldw $3, %cx, %cx                       | 66 0f a4 c9 03
+shldw $3, %cx, %r9w                      | 66 41 0f a4 c9 03
+shldw $3, %cx, (%rax)                    | 66 0f a4 08 03
+shldl $3, %ecx, %ecx                     | 0f a4 c9 03
+shldl $3, %ecx, %r9d                     | 41 0f a4 c9 03
+shldl $3, %ecx, (%rax)                   | 0f a4 08 03
+shldq $3, %rcx, %rcx                     | 48 0f a4 c9 03
+shldq $3, %rcx, %r9                      | 49 0f a4 c9 03
+shldq $3, %rcx, (%rax)                   | 48 0f a4 08 03
+shld $3, %rcx, %rcx                      | 48 0f a4 c9 03
+shld $3, %rcx, %r9                       | 49 0f a4 c9 03
+shld $3, %rcx, (%rax)                    | 48 0f a4 08 03
+
+#= "shld" "wlq" "cl,r,rm" "0f a5 /r" | x86
+shldw %cl, %cx, %cx                      | 66 0f a5 c9
+shldw %cl, %cx, %r9w                     | 66 41 0f a5 c9
+shldw %cl, %cx, (%rax)                   | 66 0f a5 08
+shldl %cl, %ecx, %ecx                    | 0f a5 c9
+shldl %cl, %ecx, %r9d                    | 41 0f a5 c9
+shldl %cl, %ecx, (%rax)                  | 0f a5 08
+shldq %cl, %rcx, %rcx                    | 48 0f a5 c9
+shldq %cl, %rcx, %r9                     | 49 0f a5 c9
+shldq %cl, %rcx, (%rax)                  | 48 0f a5 08
+shld %cl, %rcx, %rcx                     | 48 0f a5 c9
+shld %cl, %rcx, %r9                      | 49 0f a5 c9
+shld %cl, %rcx, (%rax)                   | 48 0f a5 08
+
+#= "shrd" "wlq" "u8,r,rm" "0f ac /r" | x86
+shrdw $3, %cx, %cx                       | 66 0f ac c9 03
+shrdw $3, %cx, %r9w                      | 66 41 0f ac c9 03
+shrdw $3, %cx, (%rax)                    | 66 0f ac 08 03
+shrdl $3, %ecx, %ecx                     | 0f ac c9 03
+shrdl $3, %ecx, %r9d                     | 41 0f ac c9 03
+shrdl $3, %ecx, (%rax)                   | 0f ac 08 03
+shrdq $3, %rcx, %rcx                     | 48 0f ac c9 03
+shrdq $3, %rcx, %r9                      | 49 0f ac c9 03
+shrdq $3, %rcx, (%rax)                   | 48 0f ac 08 03
+shrd $3, %rcx, %rcx                      | 48 0f ac c9 03
+shrd $3, %rcx, %r9                       | 49 0f ac c9 03
+shrd $3, %rcx, (%rax)                    | 48 0f ac 08 03
+
+#= "shrd" "wlq" "cl,r,rm" "0f ad /r" | x86
+shrdw %cl, %cx, %cx                      | 66 0f ad c9
+shrdw %cl, %cx, %r9w                     | 66 41 0f ad c9
+shrdw %cl, %cx, (%rax)                   | 66 0f ad 08
+shrdl %cl, %ecx, %ecx                    | 0f ad c9
+shrdl %cl, %ecx, %r9d                    | 41 0f ad c9
+shrdl %cl, %ecx, (%rax)                  | 0f ad 08
+shrdq %cl, %rcx, %rcx                    | 48 0f ad c9
+shrdq %cl, %rcx, %r9                     | 49 0f ad c9
+shrdq %cl, %rcx, (%rax)                  | 48 0f ad 08
+shrd %cl, %rcx, %rcx                     | 48 0f ad c9
+shrd %cl, %rcx, %r9                      | 49 0f ad c9
+shrd %cl, %rcx, (%rax)                   | 48 0f ad 08
+
+#= "not" "b" "rm" "f6 /2" | x86
+notb %cl                                 | f6 d1
+notb %r9b                                | 41 f6 d1
+notb (%rax)                              | f6 10
+not %cl                                  | f6 d1
+not %r9b                                 | 41 f6 d1
+
+#= "not" "wlq" "rm" "f7 /2" | x86
+notw %cx                                 | 66 f7 d1
+notw %r9w                                | 66 41 f7 d1
+notw (%rax)                              | 66 f7 10
+notl %ecx                                | f7 d1
+notl %r9d                                | 41 f7 d1
+notl (%rax)                              | f7 10
+notq %rcx                                | 48 f7 d1
+notq %r9                                 | 49 f7 d1
+notq (%rax)                              | 48 f7 10
+not %rcx                                 | 48 f7 d1
+not %r9                                  | 49 f7 d1
+
+#= "neg" "b" "rm" "f6 /3" | x86
+negb %cl                                 | f6 d9
+negb %r9b                                | 41 f6 d9
+negb (%rax)                              | f6 18
+neg %cl                                  | f6 d9
+neg %r9b                                 | 41 f6 d9
+
+#= "neg" "wlq" "rm" "f7 /3" | x86
+negw %cx                                 | 66 f7 d9
+negw %r9w                                | 66 41 f7 d9
+negw (%rax)                              | 66 f7 18
+negl %ecx                                | f7 d9
+negl %r9d                                | 41 f7 d9
+negl (%rax)                              | f7 18
+negq %rcx                                | 48 f7 d9
+negq %r9                                 | 49 f7 d9
+negq (%rax)                              | 48 f7 18
+neg %rcx                                 | 48 f7 d9
+neg %r9                                  | 49 f7 d9
+
+#= "mul" "b" "rm" "f6 /4" | x86
+mulb %cl                                 | f6 e1
+mulb %r9b                                | 41 f6 e1
+mulb (%rax)                              | f6 20
+mul %cl                                  | f6 e1
+mul %r9b                                 | 41 f6 e1
+
+#= "mul" "wlq" "rm" "f7 /4" | x86
+mulw %cx                                 | 66 f7 e1
+mulw %r9w                                | 66 41 f7 e1
+mulw (%rax)                              | 66 f7 20
+mull %ecx                                | f7 e1
+mull %r9d                                | 41 f7 e1
+mull (%rax)                              | f7 20
+mulq %rcx                                | 48 f7 e1
+mulq %r9                                 | 49 f7 e1
+mulq (%rax)                              | 48 f7 20
+mul %rcx                                 | 48 f7 e1
+mul %r9                                  | 49 f7 e1
+
+#= "imul" "b" "rm" "f6 /5" | x86
+imulb %cl                                | f6 e9
+imulb %r9b                               | 41 f6 e9
+imulb (%rax)                             | f6 28
+imul %cl                                 | f6 e9
+imul %r9b                                | 41 f6 e9
+
+#= "imul" "wlq" "rm" "f7 /5" | x86
+imulw %cx                                | 66 f7 e9
+imulw %r9w                               | 66 41 f7 e9
+imulw (%rax)                             | 66 f7 28
+imull %ecx                               | f7 e9
+imull %r9d                               | 41 f7 e9
+imull (%rax)                             | f7 28
+imulq %rcx                               | 48 f7 e9
+imulq %r9                                | 49 f7 e9
+imulq (%rax)                             | 48 f7 28
+imul %rcx                                | 48 f7 e9
+imul %r9                                 | 49 f7 e9
+
+#= "div" "b" "rm" "f6 /6" | x86
+divb %cl                                 | f6 f1
+divb %r9b                                | 41 f6 f1
+divb (%rax)                              | f6 30
+div %cl                                  | f6 f1
+div %r9b                                 | 41 f6 f1
+
+#= "div" "wlq" "rm" "f7 /6" | x86
+divw %cx                                 | 66 f7 f1
+divw %r9w                                | 66 41 f7 f1
+divw (%rax)                              | 66 f7 30
+divl %ecx                                | f7 f1
+divl %r9d                                | 41 f7 f1
+divl (%rax)                              | f7 30
+divq %rcx                                | 48 f7 f1
+divq %r9                                 | 49 f7 f1
+divq (%rax)                              | 48 f7 30
+div %rcx                                 | 48 f7 f1
+div %r9                                  | 49 f7 f1
+
+#= "idiv" "b" "rm" "f6 /7" | x86
+idivb %cl                                | f6 f9
+idivb %r9b                               | 41 f6 f9
+idivb (%rax)                             | f6 38
+idiv %cl                                 | f6 f9
+idiv %r9b                                | 41 f6 f9
+
+#= "idiv" "wlq" "rm" "f7 /7" | x86
+idivw %cx                                | 66 f7 f9
+idivw %r9w                               | 66 41 f7 f9
+idivw (%rax)                             | 66 f7 38
+idivl %ecx                               | f7 f9
+idivl %r9d                               | 41 f7 f9
+idivl (%rax)                             | f7 38
+idivq %rcx                               | 48 f7 f9
+idivq %r9                                | 49 f7 f9
+idivq (%rax)                             | 48 f7 38
+idiv %rcx                                | 48 f7 f9
+idiv %r9                                 | 49 f7 f9
+
+#= "inc" "b" "rm" "fe /0" | x86
+incb %cl                                 | fe c1
+incb %r9b                                | 41 fe c1
+incb (%rax)                              | fe 00
+inc %cl                                  | fe c1
+inc %r9b                                 | 41 fe c1
+
+#= "inc" "wlq" "rm" "ff /0" | x86
+incw %cx                                 | 66 ff c1
+incw %r9w                                | 66 41 ff c1
+incw (%rax)                              | 66 ff 00
+incl %ecx                                | ff c1
+incl %r9d                                | 41 ff c1
+incl (%rax)                              | ff 00
+incq %rcx                                | 48 ff c1
+incq %r9                                 | 49 ff c1
+incq (%rax)                              | 48 ff 00
+inc %rcx                                 | 48 ff c1
+inc %r9                                  | 49 ff c1
+
+#= "dec" "b" "rm" "fe /1" | x86
+decb %cl                                 | fe c9
+decb %r9b                                | 41 fe c9
+decb (%rax)                              | fe 08
+dec %cl                                  | fe c9
+dec %r9b                                 | 41 fe c9
+
+#= "dec" "wlq" "rm" "ff /1" | x86
+decw %cx                                 | 66 ff c9
+decw %r9w                                | 66 41 ff c9
+decw (%rax)                              | 66 ff 08
+decl %ecx                                | ff c9
+decl %r9d                                | 41 ff c9
+decl (%rax)                              | ff 08
+decq %rcx                                | 48 ff c9
+decq %r9                                 | 49 ff c9
+decq (%rax)                              | 48 ff 08
+dec %rcx                                 | 48 ff c9
+dec %r9                                  | 49 ff c9
+
+#= "imul" "wlq" "rm,r" "0f af /r" | x86
+imulw %cx, %cx                           | 66 0f af c9
+imulw %cx, %r9w                          | 66 44 0f af c9
+imulw (%rax), %cx                        | 66 0f af 08
+imull %ecx, %ecx                         | 0f af c9
+imull %ecx, %r9d                         | 44 0f af c9
+imull (%rax), %ecx                       | 0f af 08
+imulq %rcx, %rcx                         | 48 0f af c9
+imulq %rcx, %r9                          | 4c 0f af c9
+imulq (%rax), %rcx                       | 48 0f af 08
+imul %rcx, %rcx                          | 48 0f af c9
+imul %rcx, %r9                           | 4c 0f af c9
+imul (%rax), %rcx                        | 48 0f af 08
+
+#= "imul" "wlq" "i8s,rm,r" "6b /r" | x86
+imulw $-2, %cx, %cx                      | 66 6b c9 fe
+imulw $-2, %cx, %r9w                     | 66 44 6b c9 fe
+imulw $-2, (%rax), %cx                   | 66 6b 08 fe
+imull $-2, %ecx, %ecx                    | 6b c9 fe
+imull $-2, %ecx, %r9d                    | 44 6b c9 fe
+imull $-2, (%rax), %ecx                  | 6b 08 fe
+imulq $-2, %rcx, %rcx                    | 48 6b c9 fe
+imulq $-2, %rcx, %r9                     | 4c 6b c9 fe
+imulq $-2, (%rax), %rcx                  | 48 6b 08 fe
+imul $-2, %rcx, %rcx                     | 48 6b c9 fe
+imul $-2, %rcx, %r9                      | 4c 6b c9 fe
+imul $-2, (%rax), %rcx                   | 48 6b 08 fe
+
+#= "imul" "wlq" "i,rm,r" "69 /r" | x86
+imulw $0x1234, %cx, %cx                  | 66 69 c9 34 12
+imulw $0x1234, %cx, %r9w                 | 66 44 69 c9 34 12
+imulw $0x1234, (%rax), %cx               | 66 69 08 34 12
+imull $0x12345678, %ecx, %ecx            | 69 c9 78 56 34 12
+imull $0x12345678, %ecx, %r9d            | 44 69 c9 78 56 34 12
+imull $0x12345678, (%rax), %ecx          | 69 08 78 56 34 12
+imulq $0x12345678, %rcx, %rcx            | 48 69 c9 78 56 34 12
+imulq $0x12345678, %rcx, %r9             | 4c 69 c9 78 56 34 12
+imulq $0x12345678, (%rax), %rcx          | 48 69 08 78 56 34 12
+imul $0x12345678, %rcx, %rcx             | 48 69 c9 78 56 34 12
+imul $0x12345678, %rcx, %r9              | 4c 69 c9 78 56 34 12
+imul $0x12345678, (%rax), %rcx           | 48 69 08 78 56 34 12
+
+#= "imul" "wlq" "i8s,r" "6b /rr" | x86
+imulw $-2, %cx                           | 66 6b c9 fe
+imulw $-2, %r9w                          | 66 45 6b c9 fe
+imull $-2, %ecx                          | 6b c9 fe
+imull $-2, %r9d                          | 45 6b c9 fe
+imulq $-2, %rcx                          | 48 6b c9 fe
+imulq $-2, %r9                           | 4d 6b c9 fe
+imul $-2, %rcx                           | 48 6b c9 fe
+imul $-2, %r9                            | 4d 6b c9 fe
+
+#= "imul" "wlq" "i,r" "69 /rr" | x86
+imulw $0x1234, %cx                       | 66 69 c9 34 12
+imulw $0x1234, %r9w                      | 66 45 69 c9 34 12
+imull $0x12345678, %ecx                  | 69 c9 78 56 34 12
+imull $0x12345678, %r9d                  | 45 69 c9 78 56 34 12
+imulq $0x12345678, %rcx                  | 48 69 c9 78 56 34 12
+imulq $0x12345678, %r9                   | 4d 69 c9 78 56 34 12
+imul $0x12345678, %rcx                   | 48 69 c9 78 56 34 12
+imul $0x12345678, %r9                    | 4d 69 c9 78 56 34 12
+
+#= "movzbw" "" "rm8,r16" "66 0f b6 /r" | x86
+movzbw %cl, %cx                          | 66 0f b6 c9
+movzbw %cl, %r9w                         | 66 44 0f b6 c9
+movzbw (%rax), %cx                       | 66 0f b6 08
+
+#= "movzbl" "" "rm8,r32" "0f b6 /r" | x86
+movzbl %cl, %ecx                         | 0f b6 c9
+movzbl %cl, %r9d                         | 44 0f b6 c9
+movzbl (%rax), %ecx                      | 0f b6 08
+
+#= "movzbq" "" "rm8,r64" "W 0f b6 /r" | x86
+movzbq %cl, %rcx                         | 48 0f b6 c9
+movzbq %cl, %r9                          | 4c 0f b6 c9
+movzbq (%rax), %rcx                      | 48 0f b6 08
+
+#= "movzwl" "" "rm16,r32" "0f b7 /r" | x86
+movzwl %cx, %ecx                         | 0f b7 c9
+movzwl %cx, %r9d                         | 44 0f b7 c9
+movzwl (%rax), %ecx                      | 0f b7 08
+
+#= "movzwq" "" "rm16,r64" "W 0f b7 /r" | x86
+movzwq %cx, %rcx                         | 48 0f b7 c9
+movzwq %cx, %r9                          | 4c 0f b7 c9
+movzwq (%rax), %rcx                      | 48 0f b7 08
+
+#= "movsbw" "" "rm8,r16" "66 0f be /r" | x86
+movsbw %cl, %cx                          | 66 0f be c9
+movsbw %cl, %r9w                         | 66 44 0f be c9
+movsbw (%rax), %cx                       | 66 0f be 08
+
+#= "movsbl" "" "rm8,r32" "0f be /r" | x86
+movsbl %cl, %ecx                         | 0f be c9
+movsbl %cl, %r9d                         | 44 0f be c9
+movsbl (%rax), %ecx                      | 0f be 08
+
+#= "movsbq" "" "rm8,r64" "W 0f be /r" | x86
+movsbq %cl, %rcx                         | 48 0f be c9
+movsbq %cl, %r9                          | 4c 0f be c9
+movsbq (%rax), %rcx                      | 48 0f be 08
+
+#= "movswl" "" "rm16,r32" "0f bf /r" | x86
+movswl %cx, %ecx                         | 0f bf c9
+movswl %cx, %r9d                         | 44 0f bf c9
+movswl (%rax), %ecx                      | 0f bf 08
+
+#= "movswq" "" "rm16,r64" "W 0f bf /r" | x86
+movswq %cx, %rcx                         | 48 0f bf c9
+movswq %cx, %r9                          | 4c 0f bf c9
+movswq (%rax), %rcx                      | 48 0f bf 08
+
+#= "movslq" "" "rm32,r64" "W 63 /r" | x86
+movslq %ecx, %rcx                        | 48 63 c9
+movslq %ecx, %r9                         | 4c 63 c9
+movslq (%rax), %rcx                      | 48 63 08
+
+#= "cbtw" "" "" "66 98" | x86
+cbtw                                     | 66 98
+
+#= "cwtl" "" "" "98" | x86
+cwtl                                     | 98
+
+#= "cltq" "" "" "W 98" | x86
+cltq                                     | 48 98
+
+#= "cwtd" "" "" "66 99" | x86
+cwtd                                     | 66 99
+
+#= "cltd" "" "" "99" | x86
+cltd                                     | 99
+
+#= "cqto" "" "" "W 99" | x86
+cqto                                     | 48 99
+
+#= "bt" "wlq" "r,rm" "0f a3 /r" | x86
+btw %cx, %cx                             | 66 0f a3 c9
+btw %cx, %r9w                            | 66 41 0f a3 c9
+btw %cx, (%rax)                          | 66 0f a3 08
+btl %ecx, %ecx                           | 0f a3 c9
+btl %ecx, %r9d                           | 41 0f a3 c9
+btl %ecx, (%rax)                         | 0f a3 08
+btq %rcx, %rcx                           | 48 0f a3 c9
+btq %rcx, %r9                            | 49 0f a3 c9
+btq %rcx, (%rax)                         | 48 0f a3 08
+bt %rcx, %rcx                            | 48 0f a3 c9
+bt %rcx, %r9                             | 49 0f a3 c9
+bt %rcx, (%rax)                          | 48 0f a3 08
+
+#= "bt" "wlq" "u8,rm" "0f ba /4" | x86
+btw $3, %cx                              | 66 0f ba e1 03
+btw $3, %r9w                             | 66 41 0f ba e1 03
+btw $3, (%rax)                           | 66 0f ba 20 03
+btl $3, %ecx                             | 0f ba e1 03
+btl $3, %r9d                             | 41 0f ba e1 03
+btl $3, (%rax)                           | 0f ba 20 03
+btq $3, %rcx                             | 48 0f ba e1 03
+btq $3, %r9                              | 49 0f ba e1 03
+btq $3, (%rax)                           | 48 0f ba 20 03
+bt $3, %rcx                              | 48 0f ba e1 03
+bt $3, %r9                               | 49 0f ba e1 03
+
+#= "bts" "wlq" "r,rm" "0f ab /r" | x86
+btsw %cx, %cx                            | 66 0f ab c9
+btsw %cx, %r9w                           | 66 41 0f ab c9
+btsw %cx, (%rax)                         | 66 0f ab 08
+btsl %ecx, %ecx                          | 0f ab c9
+btsl %ecx, %r9d                          | 41 0f ab c9
+btsl %ecx, (%rax)                        | 0f ab 08
+btsq %rcx, %rcx                          | 48 0f ab c9
+btsq %rcx, %r9                           | 49 0f ab c9
+btsq %rcx, (%rax)                        | 48 0f ab 08
+bts %rcx, %rcx                           | 48 0f ab c9
+bts %rcx, %r9                            | 49 0f ab c9
+bts %rcx, (%rax)                         | 48 0f ab 08
+
+#= "bts" "wlq" "u8,rm" "0f ba /5" | x86
+btsw $3, %cx                             | 66 0f ba e9 03
+btsw $3, %r9w                            | 66 41 0f ba e9 03
+btsw $3, (%rax)                          | 66 0f ba 28 03
+btsl $3, %ecx                            | 0f ba e9 03
+btsl $3, %r9d                            | 41 0f ba e9 03
+btsl $3, (%rax)                          | 0f ba 28 03
+btsq $3, %rcx                            | 48 0f ba e9 03
+btsq $3, %r9                             | 49 0f ba e9 03
+btsq $3, (%rax)                          | 48 0f ba 28 03
+bts $3, %rcx                             | 48 0f ba e9 03
+bts $3, %r9                              | 49 0f ba e9 03
+
+#= "btr" "wlq" "r,rm" "0f b3 /r" | x86
+btrw %cx, %cx                            | 66 0f b3 c9
+btrw %cx, %r9w                           | 66 41 0f b3 c9
+btrw %cx, (%rax)                         | 66 0f b3 08
+btrl %ecx, %ecx                          | 0f b3 c9
+btrl %ecx, %r9d                          | 41 0f b3 c9
+btrl %ecx, (%rax)                        | 0f b3 08
+btrq %rcx, %rcx                          | 48 0f b3 c9
+btrq %rcx, %r9                           | 49 0f b3 c9
+btrq %rcx, (%rax)                        | 48 0f b3 08
+btr %rcx, %rcx                           | 48 0f b3 c9
+btr %rcx, %r9                            | 49 0f b3 c9
+btr %rcx, (%rax)                         | 48 0f b3 08
+
+#= "btr" "wlq" "u8,rm" "0f ba /6" | x86
+btrw $3, %cx                             | 66 0f ba f1 03
+btrw $3, %r9w                            | 66 41 0f ba f1 03
+btrw $3, (%rax)                          | 66 0f ba 30 03
+btrl $3, %ecx                            | 0f ba f1 03
+btrl $3, %r9d                            | 41 0f ba f1 03
+btrl $3, (%rax)                          | 0f ba 30 03
+btrq $3, %rcx                            | 48 0f ba f1 03
+btrq $3, %r9                             | 49 0f ba f1 03
+btrq $3, (%rax)                          | 48 0f ba 30 03
+btr $3, %rcx                             | 48 0f ba f1 03
+btr $3, %r9                              | 49 0f ba f1 03
+
+#= "btc" "wlq" "r,rm" "0f bb /r" | x86
+btcw %cx, %cx                            | 66 0f bb c9
+btcw %cx, %r9w                           | 66 41 0f bb c9
+btcw %cx, (%rax)                         | 66 0f bb 08
+btcl %ecx, %ecx                          | 0f bb c9
+btcl %ecx, %r9d                          | 41 0f bb c9
+btcl %ecx, (%rax)                        | 0f bb 08
+btcq %rcx, %rcx                          | 48 0f bb c9
+btcq %rcx, %r9                           | 49 0f bb c9
+btcq %rcx, (%rax)                        | 48 0f bb 08
+btc %rcx, %rcx                           | 48 0f bb c9
+btc %rcx, %r9                            | 49 0f bb c9
+btc %rcx, (%rax)                         | 48 0f bb 08
+
+#= "btc" "wlq" "u8,rm" "0f ba /7" | x86
+btcw $3, %cx                             | 66 0f ba f9 03
+btcw $3, %r9w                            | 66 41 0f ba f9 03
+btcw $3, (%rax)                          | 66 0f ba 38 03
+btcl $3, %ecx                            | 0f ba f9 03
+btcl $3, %r9d                            | 41 0f ba f9 03
+btcl $3, (%rax)                          | 0f ba 38 03
+btcq $3, %rcx                            | 48 0f ba f9 03
+btcq $3, %r9                             | 49 0f ba f9 03
+btcq $3, (%rax)                          | 48 0f ba 38 03
+btc $3, %rcx                             | 48 0f ba f9 03
+btc $3, %r9                              | 49 0f ba f9 03
+
+#= "bsf" "wlq" "rm,r" "0f bc /r" | x86
+bsfw %cx, %cx                            | 66 0f bc c9
+bsfw %cx, %r9w                           | 66 44 0f bc c9
+bsfw (%rax), %cx                         | 66 0f bc 08
+bsfl %ecx, %ecx                          | 0f bc c9
+bsfl %ecx, %r9d                          | 44 0f bc c9
+bsfl (%rax), %ecx                        | 0f bc 08
+bsfq %rcx, %rcx                          | 48 0f bc c9
+bsfq %rcx, %r9                           | 4c 0f bc c9
+bsfq (%rax), %rcx                        | 48 0f bc 08
+bsf %rcx, %rcx                           | 48 0f bc c9
+bsf %rcx, %r9                            | 4c 0f bc c9
+bsf (%rax), %rcx                         | 48 0f bc 08
+
+#= "bsr" "wlq" "rm,r" "0f bd /r" | x86
+bsrw %cx, %cx                            | 66 0f bd c9
+bsrw %cx, %r9w                           | 66 44 0f bd c9
+bsrw (%rax), %cx                         | 66 0f bd 08
+bsrl %ecx, %ecx                          | 0f bd c9
+bsrl %ecx, %r9d                          | 44 0f bd c9
+bsrl (%rax), %ecx                        | 0f bd 08
+bsrq %rcx, %rcx                          | 48 0f bd c9
+bsrq %rcx, %r9                           | 4c 0f bd c9
+bsrq (%rax), %rcx                        | 48 0f bd 08
+bsr %rcx, %rcx                           | 48 0f bd c9
+bsr %rcx, %r9                            | 4c 0f bd c9
+bsr (%rax), %rcx                         | 48 0f bd 08
+
+#= "bswap" "lq" "r" "0f c8+r" | x86
+bswapl %ecx                              | 0f c9
+bswapl %r9d                              | 41 0f c9
+bswapq %rcx                              | 48 0f c9
+bswapq %r9                               | 49 0f c9
+bswap %rcx                               | 48 0f c9
+bswap %r9                                | 49 0f c9
+
+#= "movs" "b" "" "a4" | x86
+movsb                                    | a4
+
+#= "movs" "wlq" "" "a5" | x86
+movsw                                    | 66 a5
+movsl                                    | a5
+movsq                                    | 48 a5
+
+#= "stos" "b" "" "aa" | x86
+stosb                                    | aa
+
+#= "stos" "wlq" "" "ab" | x86
+stosw                                    | 66 ab
+stosl                                    | ab
+stosq                                    | 48 ab
+
+#= "nop" "" "" "90" | x86
+nop                                      | 90
+
+#= "hlt" "" "" "f4" | x86
+hlt                                      | f4
+
+#= "ud2" "" "" "0f 0b" | x86
+ud2                                      | 0f 0b
+
+#= "int3" "" "" "cc" | x86
+int3                                     | cc
+
+#= "syscall" "" "" "0f 05" | x86
+syscall                                  | 0f 05
+
+#= "cld" "" "" "fc" | x86
+cld                                      | fc
+
+#= "movaps" "" "xm,x" "0f 28 /r" | x86 xmm
+movaps %xmm2, %xmm1                      | 0f 28 ca
+movaps %xmm2, %xmm9                      | 44 0f 28 ca
+movaps (%rax), %xmm1                     | 0f 28 08
+
+#= "movaps" "" "x,m" "0f 29 /r" | x86 xmm
+movaps %xmm1, (%rax)                     | 0f 29 08
+movaps %xmm1, 0x12(%r12,%r9,8)           | 43 0f 29 4c cc 12
+
+#= "movapd" "" "xm,x" "66 0f 28 /r" | x86 xmm
+movapd %xmm2, %xmm1                      | 66 0f 28 ca
+movapd %xmm2, %xmm9                      | 66 44 0f 28 ca
+movapd (%rax), %xmm1                     | 66 0f 28 08
+
+#= "movapd" "" "x,m" "66 0f 29 /r" | x86 xmm
+movapd %xmm1, (%rax)                     | 66 0f 29 08
+movapd %xmm1, 0x12(%r12,%r9,8)           | 66 43 0f 29 4c cc 12
+
+#= "movups" "" "xm,x" "0f 10 /r" | x86 xmm
+movups %xmm2, %xmm1                      | 0f 10 ca
+movups %xmm2, %xmm9                      | 44 0f 10 ca
+movups (%rax), %xmm1                     | 0f 10 08
+
+#= "movups" "" "x,m" "0f 11 /r" | x86 xmm
+movups %xmm1, (%rax)                     | 0f 11 08
+movups %xmm1, 0x12(%r12,%r9,8)           | 43 0f 11 4c cc 12
+
+#= "movupd" "" "xm,x" "66 0f 10 /r" | x86 xmm
+movupd %xmm2, %xmm1                      | 66 0f 10 ca
+movupd %xmm2, %xmm9                      | 66 44 0f 10 ca
+movupd (%rax), %xmm1                     | 66 0f 10 08
+
+#= "movupd" "" "x,m" "66 0f 11 /r" | x86 xmm
+movupd %xmm1, (%rax)                     | 66 0f 11 08
+movupd %xmm1, 0x12(%r12,%r9,8)           | 66 43 0f 11 4c cc 12
+
+#= "movdqa" "" "xm,x" "66 0f 6f /r" | x86 xmm
+movdqa %xmm2, %xmm1                      | 66 0f 6f ca
+movdqa %xmm2, %xmm9                      | 66 44 0f 6f ca
+movdqa (%rax), %xmm1                     | 66 0f 6f 08
+
+#= "movdqa" "" "x,m" "66 0f 7f /r" | x86 xmm
+movdqa %xmm1, (%rax)                     | 66 0f 7f 08
+movdqa %xmm1, 0x12(%r12,%r9,8)           | 66 43 0f 7f 4c cc 12
+
+#= "movdqu" "" "xm,x" "f3 0f 6f /r" | x86 xmm
+movdqu %xmm2, %xmm1                      | f3 0f 6f ca
+movdqu %xmm2, %xmm9                      | f3 44 0f 6f ca
+movdqu (%rax), %xmm1                     | f3 0f 6f 08
+
+#= "movdqu" "" "x,m" "f3 0f 7f /r" | x86 xmm
+movdqu %xmm1, (%rax)                     | f3 0f 7f 08
+movdqu %xmm1, 0x12(%r12,%r9,8)           | f3 43 0f 7f 4c cc 12
+
+#= "movss" "" "xm,x" "f3 0f 10 /r" | x86 xmm
+movss %xmm2, %xmm1                       | f3 0f 10 ca
+movss %xmm2, %xmm9                       | f3 44 0f 10 ca
+movss (%rax), %xmm1                      | f3 0f 10 08
+
+#= "movss" "" "x,m" "f3 0f 11 /r" | x86 xmm
+movss %xmm1, (%rax)                      | f3 0f 11 08
+movss %xmm1, 0x12(%r12,%r9,8)            | f3 43 0f 11 4c cc 12
+
+#= "movsd" "" "xm,x" "f2 0f 10 /r" | x86 xmm
+movsd %xmm2, %xmm1                       | f2 0f 10 ca
+movsd %xmm2, %xmm9                       | f2 44 0f 10 ca
+movsd (%rax), %xmm1                      | f2 0f 10 08
+
+#= "movsd" "" "x,m" "f2 0f 11 /r" | x86 xmm
+movsd %xmm1, (%rax)                      | f2 0f 11 08
+movsd %xmm1, 0x12(%r12,%r9,8)            | f2 43 0f 11 4c cc 12
+
+#= "movd" "" "rm32,x" "66 0f 6e /r" | x86 xmm
+movd %ecx, %xmm1                         | 66 0f 6e c9
+movd %ecx, %xmm9                         | 66 44 0f 6e c9
+movd (%rax), %xmm1                       | 66 0f 6e 08
+
+#= "movd" "" "x,rm32" "66 0f 7e /r" | x86 xmm
+movd %xmm1, %ecx                         | 66 0f 7e c9
+movd %xmm1, %r9d                         | 66 41 0f 7e c9
+movd %xmm1, (%rax)                       | 66 0f 7e 08
+
+#= "movq" "" "m,x" "f3 0f 7e /r" | x86 xmm
+movq (%rax), %xmm1                       | f3 0f 7e 08
+movq (%rax), %xmm9                       | f3 44 0f 7e 08
+
+#= "movq" "" "x,x" "f3 0f 7e /r" | x86 xmm
+movq %xmm1, %xmm1                        | f3 0f 7e c9
+movq %xmm1, %xmm9                        | f3 44 0f 7e c9
+
+#= "movq" "" "r64,x" "66 W 0f 6e /r" | x86 xmm
+movq %rcx, %xmm1                         | 66 48 0f 6e c9
+movq %rcx, %xmm9                         | 66 4c 0f 6e c9
+
+#= "movq" "" "x,m" "66 0f d6 /r" | x86 xmm
+movq %xmm1, (%rax)                       | 66 0f d6 08
+movq %xmm1, 0x12(%r12,%r9,8)             | 66 43 0f d6 4c cc 12
+
+#= "movq" "" "x,rm64" "66 W 0f 7e /r" | x86 xmm
+movq %xmm1, %rcx                         | 66 48 0f 7e c9
+movq %xmm1, %r9                          | 66 49 0f 7e c9
+
+#= "movhps" "" "m,x" "0f 16 /r" | x86 xmm
+movhps (%rax), %xmm1                     | 0f 16 08
+movhps (%rax), %xmm9                     | 44 0f 16 08
+
+#= "movhps" "" "x,m" "0f 17 /r" | x86 xmm
+movhps %xmm1, (%rax)                     | 0f 17 08
+movhps %xmm1, 0x12(%r12,%r9,8)           | 43 0f 17 4c cc 12
+
+#= "movlps" "" "m,x" "0f 12 /r" | x86 xmm
+movlps (%rax), %xmm1                     | 0f 12 08
+movlps (%rax), %xmm9                     | 44 0f 12 08
+
+#= "movlps" "" "x,m" "0f 13 /r" | x86 xmm
+movlps %xmm1, (%rax)                     | 0f 13 08
+movlps %xmm1, 0x12(%r12,%r9,8)           | 43 0f 13 4c cc 12
+
+#= "movhpd" "" "m,x" "66 0f 16 /r" | x86 xmm
+movhpd (%rax), %xmm1                     | 66 0f 16 08
+movhpd (%rax), %xmm9                     | 66 44 0f 16 08
+
+#= "movhpd" "" "x,m" "66 0f 17 /r" | x86 xmm
+movhpd %xmm1, (%rax)                     | 66 0f 17 08
+movhpd %xmm1, 0x12(%r12,%r9,8)           | 66 43 0f 17 4c cc 12
+
+#= "movlpd" "" "m,x" "66 0f 12 /r" | x86 xmm
+movlpd (%rax), %xmm1                     | 66 0f 12 08
+movlpd (%rax), %xmm9                     | 66 44 0f 12 08
+
+#= "movlpd" "" "x,m" "66 0f 13 /r" | x86 xmm
+movlpd %xmm1, (%rax)                     | 66 0f 13 08
+movlpd %xmm1, 0x12(%r12,%r9,8)           | 66 43 0f 13 4c cc 12
+
+#= "movhlps" "" "x,x" "0f 12 /r" | x86 xmm
+movhlps %xmm1, %xmm1                     | 0f 12 c9
+movhlps %xmm1, %xmm9                     | 44 0f 12 c9
+
+#= "movlhps" "" "x,x" "0f 16 /r" | x86 xmm
+movlhps %xmm1, %xmm1                     | 0f 16 c9
+movlhps %xmm1, %xmm9                     | 44 0f 16 c9
+
+#= "movmskps" "" "x,r32" "0f 50 /r" | x86 xmm
+movmskps %xmm1, %ecx                     | 0f 50 c9
+movmskps %xmm1, %r9d                     | 44 0f 50 c9
+
+#= "movmskpd" "" "x,r32" "66 0f 50 /r" | x86 xmm
+movmskpd %xmm1, %ecx                     | 66 0f 50 c9
+movmskpd %xmm1, %r9d                     | 66 44 0f 50 c9
+
+#= "pmovmskb" "" "x,r32" "66 0f d7 /r" | x86 xmm
+pmovmskb %xmm1, %ecx                     | 66 0f d7 c9
+pmovmskb %xmm1, %r9d                     | 66 44 0f d7 c9
+
+#= "addss" "" "xm,x" "f3 0f 58 /r" | x86 xmm
+addss %xmm2, %xmm1                       | f3 0f 58 ca
+addss %xmm2, %xmm9                       | f3 44 0f 58 ca
+addss (%rax), %xmm1                      | f3 0f 58 08
+
+#= "addsd" "" "xm,x" "f2 0f 58 /r" | x86 xmm
+addsd %xmm2, %xmm1                       | f2 0f 58 ca
+addsd %xmm2, %xmm9                       | f2 44 0f 58 ca
+addsd (%rax), %xmm1                      | f2 0f 58 08
+
+#= "mulss" "" "xm,x" "f3 0f 59 /r" | x86 xmm
+mulss %xmm2, %xmm1                       | f3 0f 59 ca
+mulss %xmm2, %xmm9                       | f3 44 0f 59 ca
+mulss (%rax), %xmm1                      | f3 0f 59 08
+
+#= "mulsd" "" "xm,x" "f2 0f 59 /r" | x86 xmm
+mulsd %xmm2, %xmm1                       | f2 0f 59 ca
+mulsd %xmm2, %xmm9                       | f2 44 0f 59 ca
+mulsd (%rax), %xmm1                      | f2 0f 59 08
+
+#= "subss" "" "xm,x" "f3 0f 5c /r" | x86 xmm
+subss %xmm2, %xmm1                       | f3 0f 5c ca
+subss %xmm2, %xmm9                       | f3 44 0f 5c ca
+subss (%rax), %xmm1                      | f3 0f 5c 08
+
+#= "subsd" "" "xm,x" "f2 0f 5c /r" | x86 xmm
+subsd %xmm2, %xmm1                       | f2 0f 5c ca
+subsd %xmm2, %xmm9                       | f2 44 0f 5c ca
+subsd (%rax), %xmm1                      | f2 0f 5c 08
+
+#= "minss" "" "xm,x" "f3 0f 5d /r" | x86 xmm
+minss %xmm2, %xmm1                       | f3 0f 5d ca
+minss %xmm2, %xmm9                       | f3 44 0f 5d ca
+minss (%rax), %xmm1                      | f3 0f 5d 08
+
+#= "minsd" "" "xm,x" "f2 0f 5d /r" | x86 xmm
+minsd %xmm2, %xmm1                       | f2 0f 5d ca
+minsd %xmm2, %xmm9                       | f2 44 0f 5d ca
+minsd (%rax), %xmm1                      | f2 0f 5d 08
+
+#= "divss" "" "xm,x" "f3 0f 5e /r" | x86 xmm
+divss %xmm2, %xmm1                       | f3 0f 5e ca
+divss %xmm2, %xmm9                       | f3 44 0f 5e ca
+divss (%rax), %xmm1                      | f3 0f 5e 08
+
+#= "divsd" "" "xm,x" "f2 0f 5e /r" | x86 xmm
+divsd %xmm2, %xmm1                       | f2 0f 5e ca
+divsd %xmm2, %xmm9                       | f2 44 0f 5e ca
+divsd (%rax), %xmm1                      | f2 0f 5e 08
+
+#= "maxss" "" "xm,x" "f3 0f 5f /r" | x86 xmm
+maxss %xmm2, %xmm1                       | f3 0f 5f ca
+maxss %xmm2, %xmm9                       | f3 44 0f 5f ca
+maxss (%rax), %xmm1                      | f3 0f 5f 08
+
+#= "maxsd" "" "xm,x" "f2 0f 5f /r" | x86 xmm
+maxsd %xmm2, %xmm1                       | f2 0f 5f ca
+maxsd %xmm2, %xmm9                       | f2 44 0f 5f ca
+maxsd (%rax), %xmm1                      | f2 0f 5f 08
+
+#= "sqrtss" "" "xm,x" "f3 0f 51 /r" | x86 xmm
+sqrtss %xmm2, %xmm1                      | f3 0f 51 ca
+sqrtss %xmm2, %xmm9                      | f3 44 0f 51 ca
+sqrtss (%rax), %xmm1                     | f3 0f 51 08
+
+#= "sqrtsd" "" "xm,x" "f2 0f 51 /r" | x86 xmm
+sqrtsd %xmm2, %xmm1                      | f2 0f 51 ca
+sqrtsd %xmm2, %xmm9                      | f2 44 0f 51 ca
+sqrtsd (%rax), %xmm1                     | f2 0f 51 08
+
+#= "andps" "" "xm,x" "0f 54 /r" | x86 xmm
+andps %xmm2, %xmm1                       | 0f 54 ca
+andps %xmm2, %xmm9                       | 44 0f 54 ca
+andps (%rax), %xmm1                      | 0f 54 08
+
+#= "andpd" "" "xm,x" "66 0f 54 /r" | x86 xmm
+andpd %xmm2, %xmm1                       | 66 0f 54 ca
+andpd %xmm2, %xmm9                       | 66 44 0f 54 ca
+andpd (%rax), %xmm1                      | 66 0f 54 08
+
+#= "andnps" "" "xm,x" "0f 55 /r" | x86 xmm
+andnps %xmm2, %xmm1                      | 0f 55 ca
+andnps %xmm2, %xmm9                      | 44 0f 55 ca
+andnps (%rax), %xmm1                     | 0f 55 08
+
+#= "andnpd" "" "xm,x" "66 0f 55 /r" | x86 xmm
+andnpd %xmm2, %xmm1                      | 66 0f 55 ca
+andnpd %xmm2, %xmm9                      | 66 44 0f 55 ca
+andnpd (%rax), %xmm1                     | 66 0f 55 08
+
+#= "orps" "" "xm,x" "0f 56 /r" | x86 xmm
+orps %xmm2, %xmm1                        | 0f 56 ca
+orps %xmm2, %xmm9                        | 44 0f 56 ca
+orps (%rax), %xmm1                       | 0f 56 08
+
+#= "orpd" "" "xm,x" "66 0f 56 /r" | x86 xmm
+orpd %xmm2, %xmm1                        | 66 0f 56 ca
+orpd %xmm2, %xmm9                        | 66 44 0f 56 ca
+orpd (%rax), %xmm1                       | 66 0f 56 08
+
+#= "xorps" "" "xm,x" "0f 57 /r" | x86 xmm
+xorps %xmm2, %xmm1                       | 0f 57 ca
+xorps %xmm2, %xmm9                       | 44 0f 57 ca
+xorps (%rax), %xmm1                      | 0f 57 08
+
+#= "xorpd" "" "xm,x" "66 0f 57 /r" | x86 xmm
+xorpd %xmm2, %xmm1                       | 66 0f 57 ca
+xorpd %xmm2, %xmm9                       | 66 44 0f 57 ca
+xorpd (%rax), %xmm1                      | 66 0f 57 08
+
+#= "comiss" "" "xm,x" "0f 2f /r" | x86 xmm
+comiss %xmm2, %xmm1                      | 0f 2f ca
+comiss %xmm2, %xmm9                      | 44 0f 2f ca
+comiss (%rax), %xmm1                     | 0f 2f 08
+
+#= "comisd" "" "xm,x" "66 0f 2f /r" | x86 xmm
+comisd %xmm2, %xmm1                      | 66 0f 2f ca
+comisd %xmm2, %xmm9                      | 66 44 0f 2f ca
+comisd (%rax), %xmm1                     | 66 0f 2f 08
+
+#= "ucomiss" "" "xm,x" "0f 2e /r" | x86 xmm
+ucomiss %xmm2, %xmm1                     | 0f 2e ca
+ucomiss %xmm2, %xmm9                     | 44 0f 2e ca
+ucomiss (%rax), %xmm1                    | 0f 2e 08
+
+#= "ucomisd" "" "xm,x" "66 0f 2e /r" | x86 xmm
+ucomisd %xmm2, %xmm1                     | 66 0f 2e ca
+ucomisd %xmm2, %xmm9                     | 66 44 0f 2e ca
+ucomisd (%rax), %xmm1                    | 66 0f 2e 08
+
+#= "cvtss2sd" "" "xm,x" "f3 0f 5a /r" | x86 xmm
+cvtss2sd %xmm2, %xmm1                    | f3 0f 5a ca
+cvtss2sd %xmm2, %xmm9                    | f3 44 0f 5a ca
+cvtss2sd (%rax), %xmm1                   | f3 0f 5a 08
+
+#= "cvtsd2ss" "" "xm,x" "f2 0f 5a /r" | x86 xmm
+cvtsd2ss %xmm2, %xmm1                    | f2 0f 5a ca
+cvtsd2ss %xmm2, %xmm9                    | f2 44 0f 5a ca
+cvtsd2ss (%rax), %xmm1                   | f2 0f 5a 08
+
+#= "cvtsi2ss" "lq" "rm,x" "f3 0f 2a /r" | x86 xmm
+cvtsi2ssl %ecx, %xmm1                    | f3 0f 2a c9
+cvtsi2ssl %ecx, %xmm9                    | f3 44 0f 2a c9
+cvtsi2ssl (%rax), %xmm1                  | f3 0f 2a 08
+cvtsi2ssq %rcx, %xmm1                    | f3 48 0f 2a c9
+cvtsi2ssq %rcx, %xmm9                    | f3 4c 0f 2a c9
+cvtsi2ssq (%rax), %xmm1                  | f3 48 0f 2a 08
+cvtsi2ss %rcx, %xmm1                     | f3 48 0f 2a c9
+cvtsi2ss %rcx, %xmm9                     | f3 4c 0f 2a c9
+
+#= "cvtsi2sd" "lq" "rm,x" "f2 0f 2a /r" | x86 xmm
+cvtsi2sdl %ecx, %xmm1                    | f2 0f 2a c9
+cvtsi2sdl %ecx, %xmm9                    | f2 44 0f 2a c9
+cvtsi2sdl (%rax), %xmm1                  | f2 0f 2a 08
+cvtsi2sdq %rcx, %xmm1                    | f2 48 0f 2a c9
+cvtsi2sdq %rcx, %xmm9                    | f2 4c 0f 2a c9
+cvtsi2sdq (%rax), %xmm1                  | f2 48 0f 2a 08
+cvtsi2sd %rcx, %xmm1                     | f2 48 0f 2a c9
+cvtsi2sd %rcx, %xmm9                     | f2 4c 0f 2a c9
+
+#= "cvttss2si" "lq" "xm,r" "f3 0f 2c /r" | x86 xmm
+cvttss2sil %xmm2, %ecx                   | f3 0f 2c ca
+cvttss2sil %xmm2, %r9d                   | f3 44 0f 2c ca
+cvttss2sil (%rax), %ecx                  | f3 0f 2c 08
+cvttss2siq %xmm2, %rcx                   | f3 48 0f 2c ca
+cvttss2siq %xmm2, %r9                    | f3 4c 0f 2c ca
+cvttss2siq (%rax), %rcx                  | f3 48 0f 2c 08
+cvttss2si %xmm2, %rcx                    | f3 48 0f 2c ca
+cvttss2si %xmm2, %r9                     | f3 4c 0f 2c ca
+cvttss2si (%rax), %rcx                   | f3 48 0f 2c 08
+
+#= "cvttsd2si" "lq" "xm,r" "f2 0f 2c /r" | x86 xmm
+cvttsd2sil %xmm2, %ecx                   | f2 0f 2c ca
+cvttsd2sil %xmm2, %r9d                   | f2 44 0f 2c ca
+cvttsd2sil (%rax), %ecx                  | f2 0f 2c 08
+cvttsd2siq %xmm2, %rcx                   | f2 48 0f 2c ca
+cvttsd2siq %xmm2, %r9                    | f2 4c 0f 2c ca
+cvttsd2siq (%rax), %rcx                  | f2 48 0f 2c 08
+cvttsd2si %xmm2, %rcx                    | f2 48 0f 2c ca
+cvttsd2si %xmm2, %r9                     | f2 4c 0f 2c ca
+cvttsd2si (%rax), %rcx                   | f2 48 0f 2c 08
+
+#= "cvtss2si" "lq" "xm,r" "f3 0f 2d /r" | x86 xmm
+cvtss2sil %xmm2, %ecx                    | f3 0f 2d ca
+cvtss2sil %xmm2, %r9d                    | f3 44 0f 2d ca
+cvtss2sil (%rax), %ecx                   | f3 0f 2d 08
+cvtss2siq %xmm2, %rcx                    | f3 48 0f 2d ca
+cvtss2siq %xmm2, %r9                     | f3 4c 0f 2d ca
+cvtss2siq (%rax), %rcx                   | f3 48 0f 2d 08
+cvtss2si %xmm2, %rcx                     | f3 48 0f 2d ca
+cvtss2si %xmm2, %r9                      | f3 4c 0f 2d ca
+cvtss2si (%rax), %rcx                    | f3 48 0f 2d 08
+
+#= "cvtsd2si" "lq" "xm,r" "f2 0f 2d /r" | x86 xmm
+cvtsd2sil %xmm2, %ecx                    | f2 0f 2d ca
+cvtsd2sil %xmm2, %r9d                    | f2 44 0f 2d ca
+cvtsd2sil (%rax), %ecx                   | f2 0f 2d 08
+cvtsd2siq %xmm2, %rcx                    | f2 48 0f 2d ca
+cvtsd2siq %xmm2, %r9                     | f2 4c 0f 2d ca
+cvtsd2siq (%rax), %rcx                   | f2 48 0f 2d 08
+cvtsd2si %xmm2, %rcx                     | f2 48 0f 2d ca
+cvtsd2si %xmm2, %r9                      | f2 4c 0f 2d ca
+cvtsd2si (%rax), %rcx                    | f2 48 0f 2d 08
+
+#= "shufps" "" "i8,xm,x" "0f c6 /r" | x86 xmm
+shufps $3, %xmm2, %xmm1                  | 0f c6 ca 03
+shufps $3, %xmm2, %xmm9                  | 44 0f c6 ca 03
+shufps $3, (%rax), %xmm1                 | 0f c6 08 03
+
+#= "shufpd" "" "i8,xm,x" "66 0f c6 /r" | x86 xmm
+shufpd $3, %xmm2, %xmm1                  | 66 0f c6 ca 03
+shufpd $3, %xmm2, %xmm9                  | 66 44 0f c6 ca 03
+shufpd $3, (%rax), %xmm1                 | 66 0f c6 08 03
+
+#= "pxor" "" "xm,x" "66 0f ef /r" | x86 xmm
+pxor %xmm2, %xmm1                        | 66 0f ef ca
+pxor %xmm2, %xmm9                        | 66 44 0f ef ca
+pxor (%rax), %xmm1                       | 66 0f ef 08
+
+#= "por" "" "xm,x" "66 0f eb /r" | x86 xmm
+por %xmm2, %xmm1                         | 66 0f eb ca
+por %xmm2, %xmm9                         | 66 44 0f eb ca
+por (%rax), %xmm1                        | 66 0f eb 08
+
+#= "pand" "" "xm,x" "66 0f db /r" | x86 xmm
+pand %xmm2, %xmm1                        | 66 0f db ca
+pand %xmm2, %xmm9                        | 66 44 0f db ca
+pand (%rax), %xmm1                       | 66 0f db 08
+
+#= "pandn" "" "xm,x" "66 0f df /r" | x86 xmm
+pandn %xmm2, %xmm1                       | 66 0f df ca
+pandn %xmm2, %xmm9                       | 66 44 0f df ca
+pandn (%rax), %xmm1                      | 66 0f df 08
+
+#= "paddb" "" "xm,x" "66 0f fc /r" | x86 xmm
+paddb %xmm2, %xmm1                       | 66 0f fc ca
+paddb %xmm2, %xmm9                       | 66 44 0f fc ca
+paddb (%rax), %xmm1                      | 66 0f fc 08
+
+#= "paddw" "" "xm,x" "66 0f fd /r" | x86 xmm
+paddw %xmm2, %xmm1                       | 66 0f fd ca
+paddw %xmm2, %xmm9                       | 66 44 0f fd ca
+paddw (%rax), %xmm1                      | 66 0f fd 08
+
+#= "paddd" "" "xm,x" "66 0f fe /r" | x86 xmm
+paddd %xmm2, %xmm1                       | 66 0f fe ca
+paddd %xmm2, %xmm9                       | 66 44 0f fe ca
+paddd (%rax), %xmm1                      | 66 0f fe 08
+
+#= "paddq" "" "xm,x" "66 0f d4 /r" | x86 xmm
+paddq %xmm2, %xmm1                       | 66 0f d4 ca
+paddq %xmm2, %xmm9                       | 66 44 0f d4 ca
+paddq (%rax), %xmm1                      | 66 0f d4 08
+
+#= "psubb" "" "xm,x" "66 0f f8 /r" | x86 xmm
+psubb %xmm2, %xmm1                       | 66 0f f8 ca
+psubb %xmm2, %xmm9                       | 66 44 0f f8 ca
+psubb (%rax), %xmm1                      | 66 0f f8 08
+
+#= "psubw" "" "xm,x" "66 0f f9 /r" | x86 xmm
+psubw %xmm2, %xmm1                       | 66 0f f9 ca
+psubw %xmm2, %xmm9                       | 66 44 0f f9 ca
+psubw (%rax), %xmm1                      | 66 0f f9 08
+
+#= "psubd" "" "xm,x" "66 0f fa /r" | x86 xmm
+psubd %xmm2, %xmm1                       | 66 0f fa ca
+psubd %xmm2, %xmm9                       | 66 44 0f fa ca
+psubd (%rax), %xmm1                      | 66 0f fa 08
+
+#= "psubq" "" "xm,x" "66 0f fb /r" | x86 xmm
+psubq %xmm2, %xmm1                       | 66 0f fb ca
+psubq %xmm2, %xmm9                       | 66 44 0f fb ca
+psubq (%rax), %xmm1                      | 66 0f fb 08
+
+#= "psubusb" "" "xm,x" "66 0f d8 /r" | x86 xmm
+psubusb %xmm2, %xmm1                     | 66 0f d8 ca
+psubusb %xmm2, %xmm9                     | 66 44 0f d8 ca
+psubusb (%rax), %xmm1                    | 66 0f d8 08
+
+#= "psubusw" "" "xm,x" "66 0f d9 /r" | x86 xmm
+psubusw %xmm2, %xmm1                     | 66 0f d9 ca
+psubusw %xmm2, %xmm9                     | 66 44 0f d9 ca
+psubusw (%rax), %xmm1                    | 66 0f d9 08
+
+#= "pcmpeqb" "" "xm,x" "66 0f 74 /r" | x86 xmm
+pcmpeqb %xmm2, %xmm1                     | 66 0f 74 ca
+pcmpeqb %xmm2, %xmm9                     | 66 44 0f 74 ca
+pcmpeqb (%rax), %xmm1                    | 66 0f 74 08
+
+#= "pcmpeqw" "" "xm,x" "66 0f 75 /r" | x86 xmm
+pcmpeqw %xmm2, %xmm1                     | 66 0f 75 ca
+pcmpeqw %xmm2, %xmm9                     | 66 44 0f 75 ca
+pcmpeqw (%rax), %xmm1                    | 66 0f 75 08
+
+#= "pcmpeqd" "" "xm,x" "66 0f 76 /r" | x86 xmm
+pcmpeqd %xmm2, %xmm1                     | 66 0f 76 ca
+pcmpeqd %xmm2, %xmm9                     | 66 44 0f 76 ca
+pcmpeqd (%rax), %xmm1                    | 66 0f 76 08
+
+#= "pcmpgtb" "" "xm,x" "66 0f 64 /r" | x86 xmm
+pcmpgtb %xmm2, %xmm1                     | 66 0f 64 ca
+pcmpgtb %xmm2, %xmm9                     | 66 44 0f 64 ca
+pcmpgtb (%rax), %xmm1                    | 66 0f 64 08
+
+#= "pcmpgtw" "" "xm,x" "66 0f 65 /r" | x86 xmm
+pcmpgtw %xmm2, %xmm1                     | 66 0f 65 ca
+pcmpgtw %xmm2, %xmm9                     | 66 44 0f 65 ca
+pcmpgtw (%rax), %xmm1                    | 66 0f 65 08
+
+#= "pcmpgtd" "" "xm,x" "66 0f 66 /r" | x86 xmm
+pcmpgtd %xmm2, %xmm1                     | 66 0f 66 ca
+pcmpgtd %xmm2, %xmm9                     | 66 44 0f 66 ca
+pcmpgtd (%rax), %xmm1                    | 66 0f 66 08
+
+#= "pmuludq" "" "xm,x" "66 0f f4 /r" | x86 xmm
+pmuludq %xmm2, %xmm1                     | 66 0f f4 ca
+pmuludq %xmm2, %xmm9                     | 66 44 0f f4 ca
+pmuludq (%rax), %xmm1                    | 66 0f f4 08
+
+#= "packsswb" "" "xm,x" "66 0f 63 /r" | x86 xmm
+packsswb %xmm2, %xmm1                    | 66 0f 63 ca
+packsswb %xmm2, %xmm9                    | 66 44 0f 63 ca
+packsswb (%rax), %xmm1                   | 66 0f 63 08
+
+#= "packuswb" "" "xm,x" "66 0f 67 /r" | x86 xmm
+packuswb %xmm2, %xmm1                    | 66 0f 67 ca
+packuswb %xmm2, %xmm9                    | 66 44 0f 67 ca
+packuswb (%rax), %xmm1                   | 66 0f 67 08
+
+#= "packssdw" "" "xm,x" "66 0f 6b /r" | x86 xmm
+packssdw %xmm2, %xmm1                    | 66 0f 6b ca
+packssdw %xmm2, %xmm9                    | 66 44 0f 6b ca
+packssdw (%rax), %xmm1                   | 66 0f 6b 08
+
+#= "punpcklbw" "" "xm,x" "66 0f 60 /r" | x86 xmm
+punpcklbw %xmm2, %xmm1                   | 66 0f 60 ca
+punpcklbw %xmm2, %xmm9                   | 66 44 0f 60 ca
+punpcklbw (%rax), %xmm1                  | 66 0f 60 08
+
+#= "punpcklwd" "" "xm,x" "66 0f 61 /r" | x86 xmm
+punpcklwd %xmm2, %xmm1                   | 66 0f 61 ca
+punpcklwd %xmm2, %xmm9                   | 66 44 0f 61 ca
+punpcklwd (%rax), %xmm1                  | 66 0f 61 08
+
+#= "punpckldq" "" "xm,x" "66 0f 62 /r" | x86 xmm
+punpckldq %xmm2, %xmm1                   | 66 0f 62 ca
+punpckldq %xmm2, %xmm9                   | 66 44 0f 62 ca
+punpckldq (%rax), %xmm1                  | 66 0f 62 08
+
+#= "punpcklqdq" "" "xm,x" "66 0f 6c /r" | x86 xmm
+punpcklqdq %xmm2, %xmm1                  | 66 0f 6c ca
+punpcklqdq %xmm2, %xmm9                  | 66 44 0f 6c ca
+punpcklqdq (%rax), %xmm1                 | 66 0f 6c 08
+
+#= "punpckhbw" "" "xm,x" "66 0f 68 /r" | x86 xmm
+punpckhbw %xmm2, %xmm1                   | 66 0f 68 ca
+punpckhbw %xmm2, %xmm9                   | 66 44 0f 68 ca
+punpckhbw (%rax), %xmm1                  | 66 0f 68 08
+
+#= "punpckhwd" "" "xm,x" "66 0f 69 /r" | x86 xmm
+punpckhwd %xmm2, %xmm1                   | 66 0f 69 ca
+punpckhwd %xmm2, %xmm9                   | 66 44 0f 69 ca
+punpckhwd (%rax), %xmm1                  | 66 0f 69 08
+
+#= "punpckhdq" "" "xm,x" "66 0f 6a /r" | x86 xmm
+punpckhdq %xmm2, %xmm1                   | 66 0f 6a ca
+punpckhdq %xmm2, %xmm9                   | 66 44 0f 6a ca
+punpckhdq (%rax), %xmm1                  | 66 0f 6a 08
+
+#= "punpckhqdq" "" "xm,x" "66 0f 6d /r" | x86 xmm
+punpckhqdq %xmm2, %xmm1                  | 66 0f 6d ca
+punpckhqdq %xmm2, %xmm9                  | 66 44 0f 6d ca
+punpckhqdq (%rax), %xmm1                 | 66 0f 6d 08
+
+#= "pshufd" "" "i8,xm,x" "66 0f 70 /r" | x86 xmm
+pshufd $3, %xmm2, %xmm1                  | 66 0f 70 ca 03
+pshufd $3, %xmm2, %xmm9                  | 66 44 0f 70 ca 03
+pshufd $3, (%rax), %xmm1                 | 66 0f 70 08 03
+
+#= "psrlw" "" "u8,x" "66 0f 71 /2" | x86 xmm
+psrlw $3, %xmm1                          | 66 0f 71 d1 03
+psrlw $3, %xmm9                          | 66 41 0f 71 d1 03
+
+#= "psraw" "" "u8,x" "66 0f 71 /4" | x86 xmm
+psraw $3, %xmm1                          | 66 0f 71 e1 03
+psraw $3, %xmm9                          | 66 41 0f 71 e1 03
+
+#= "psllw" "" "u8,x" "66 0f 71 /6" | x86 xmm
+psllw $3, %xmm1                          | 66 0f 71 f1 03
+psllw $3, %xmm9                          | 66 41 0f 71 f1 03
+
+#= "psrld" "" "u8,x" "66 0f 72 /2" | x86 xmm
+psrld $3, %xmm1                          | 66 0f 72 d1 03
+psrld $3, %xmm9                          | 66 41 0f 72 d1 03
+
+#= "psrad" "" "u8,x" "66 0f 72 /4" | x86 xmm
+psrad $3, %xmm1                          | 66 0f 72 e1 03
+psrad $3, %xmm9                          | 66 41 0f 72 e1 03
+
+#= "pslld" "" "u8,x" "66 0f 72 /6" | x86 xmm
+pslld $3, %xmm1                          | 66 0f 72 f1 03
+pslld $3, %xmm9                          | 66 41 0f 72 f1 03
+
+#= "psrlq" "" "u8,x" "66 0f 73 /2" | x86 xmm
+psrlq $3, %xmm1                          | 66 0f 73 d1 03
+psrlq $3, %xmm9                          | 66 41 0f 73 d1 03
+
+#= "psrldq" "" "u8,x" "66 0f 73 /3" | x86 xmm
+psrldq $3, %xmm1                         | 66 0f 73 d9 03
+psrldq $3, %xmm9                         | 66 41 0f 73 d9 03
+
+#= "psllq" "" "u8,x" "66 0f 73 /6" | x86 xmm
+psllq $3, %xmm1                          | 66 0f 73 f1 03
+psllq $3, %xmm9                          | 66 41 0f 73 f1 03
+
+#= "pslldq" "" "u8,x" "66 0f 73 /7" | x86 xmm
+pslldq $3, %xmm1                         | 66 0f 73 f9 03
+pslldq $3, %xmm9                         | 66 41 0f 73 f9 03
+
+#= "fld" "" "sti" "d9 c0+i" | x86
+fld %st(3)                               | d9 c3
+
+#= "flds" "" "m" "d9 /0" | x86
+flds (%rax)                              | d9 00
+flds 0x12(%r12,%r9,8)                    | 43 d9 44 cc 12
+
+#= "fldl" "" "m" "dd /0" | x86
+fldl (%rax)                              | dd 00
+fldl 0x12(%r12,%r9,8)                    | 43 dd 44 cc 12
+
+#= "fldt" "" "m" "db /5" | x86
+fldt (%rax)                              | db 28
+fldt 0x12(%r12,%r9,8)                    | 43 db 6c cc 12
+
+#= "fst" "" "sti" "dd d0+i" | x86
+fst %st(3)                               | dd d3
+
+#= "fsts" "" "m" "d9 /2" | x86
+fsts (%rax)                              | d9 10
+fsts 0x12(%r12,%r9,8)                    | 43 d9 54 cc 12
+
+#= "fstl" "" "m" "dd /2" | x86
+fstl (%rax)                              | dd 10
+fstl 0x12(%r12,%r9,8)                    | 43 dd 54 cc 12
+
+#= "fstp" "" "sti" "dd d8+i" | x86
+fstp %st(3)                              | dd db
+
+#= "fstps" "" "m" "d9 /3" | x86
+fstps (%rax)                             | d9 18
+fstps 0x12(%r12,%r9,8)                   | 43 d9 5c cc 12
+
+#= "fstpl" "" "m" "dd /3" | x86
+fstpl (%rax)                             | dd 18
+fstpl 0x12(%r12,%r9,8)                   | 43 dd 5c cc 12
+
+#= "fstpt" "" "m" "db /7" | x86
+fstpt (%rax)                             | db 38
+fstpt 0x12(%r12,%r9,8)                   | 43 db 7c cc 12
+
+#= "filds" "" "m" "df /0" | x86
+filds (%rax)                             | df 00
+filds 0x12(%r12,%r9,8)                   | 43 df 44 cc 12
+
+#= "fildl" "" "m" "db /0" | x86
+fildl (%rax)                             | db 00
+fildl 0x12(%r12,%r9,8)                   | 43 db 44 cc 12
+
+#= "fildq" "" "m" "df /5" | x86
+fildq (%rax)                             | df 28
+fildq 0x12(%r12,%r9,8)                   | 43 df 6c cc 12
+
+#= "fildll" "" "m" "df /5" | x86
+fildll (%rax)                            | df 28
+fildll 0x12(%r12,%r9,8)                  | 43 df 6c cc 12
+
+#= "fists" "" "m" "df /2" | x86
+fists (%rax)                             | df 10
+fists 0x12(%r12,%r9,8)                   | 43 df 54 cc 12
+
+#= "fistl" "" "m" "db /2" | x86
+fistl (%rax)                             | db 10
+fistl 0x12(%r12,%r9,8)                   | 43 db 54 cc 12
+
+#= "fistps" "" "m" "df /3" | x86
+fistps (%rax)                            | df 18
+fistps 0x12(%r12,%r9,8)                  | 43 df 5c cc 12
+
+#= "fistpl" "" "m" "db /3" | x86
+fistpl (%rax)                            | db 18
+fistpl 0x12(%r12,%r9,8)                  | 43 db 5c cc 12
+
+#= "fistpq" "" "m" "df /7" | x86
+fistpq (%rax)                            | df 38
+fistpq 0x12(%r12,%r9,8)                  | 43 df 7c cc 12
+
+#= "fistpll" "" "m" "df /7" | x86
+fistpll (%rax)                           | df 38
+fistpll 0x12(%r12,%r9,8)                 | 43 df 7c cc 12
+
+#= "fxch" "" "sti" "d9 c8+i" | x86
+fxch %st(3)                              | d9 cb
+
+#= "fxch" "" "" "d9 c9" | x86
+fxch                                     | d9 c9
+
+#= "fld1" "" "" "d9 e8" | x86
+fld1                                     | d9 e8
+
+#= "fldz" "" "" "d9 ee" | x86
+fldz                                     | d9 ee
+
+#= "fchs" "" "" "d9 e0" | x86
+fchs                                     | d9 e0
+
+#= "fabs" "" "" "d9 e1" | x86
+fabs                                     | d9 e1
+
+#= "fsqrt" "" "" "d9 fa" | x86
+fsqrt                                    | d9 fa
+
+#= "frndint" "" "" "d9 fc" | x86
+frndint                                  | d9 fc
+
+#= "fnstcw" "" "m" "d9 /7" | x86
+fnstcw (%rax)                            | d9 38
+fnstcw 0x12(%r12,%r9,8)                  | 43 d9 7c cc 12
+
+#= "fldcw" "" "m" "d9 /5" | x86
+fldcw (%rax)                             | d9 28
+fldcw 0x12(%r12,%r9,8)                   | 43 d9 6c cc 12
+
+#= "fadd" "" "sti,st0" "d8 c0+i" | x86
+fadd %st(3), %st                         | d8 c3
+
+#= "fadd" "" "st0,sti" "dc c0+i" | x86
+fadd %st, %st(3)                         | dc c3
+
+#= "fadds" "" "m" "d8 /0" | x86
+fadds (%rax)                             | d8 00
+fadds 0x12(%r12,%r9,8)                   | 43 d8 44 cc 12
+
+#= "faddl" "" "m" "dc /0" | x86
+faddl (%rax)                             | dc 00
+faddl 0x12(%r12,%r9,8)                   | 43 dc 44 cc 12
+
+#= "faddp" "" "st0,sti" "de c0+i" | x86
+faddp %st, %st(3)                        | de c3
+
+#= "faddp" "" "" "de c1" | x86
+faddp                                    | de c1
+
+#= "fmul" "" "sti,st0" "d8 c8+i" | x86
+fmul %st(3), %st                         | d8 cb
+
+#= "fmul" "" "st0,sti" "dc c8+i" | x86
+fmul %st, %st(3)                         | dc cb
+
+#= "fmuls" "" "m" "d8 /1" | x86
+fmuls (%rax)                             | d8 08
+fmuls 0x12(%r12,%r9,8)                   | 43 d8 4c cc 12
+
+#= "fmull" "" "m" "dc /1" | x86
+fmull (%rax)                             | dc 08
+fmull 0x12(%r12,%r9,8)                   | 43 dc 4c cc 12
+
+#= "fmulp" "" "st0,sti" "de c8+i" | x86
+fmulp %st, %st(3)                        | de cb
+
+#= "fmulp" "" "" "de c9" | x86
+fmulp                                    | de c9
+
+#= "fsub" "" "sti,st0" "d8 e0+i" | x86
+fsub %st(3), %st                         | d8 e3
+
+#= "fsub" "" "st0,sti" "dc e0+i" | x86
+fsub %st, %st(3)                         | dc e3
+
+#= "fsubs" "" "m" "d8 /4" | x86
+fsubs (%rax)                             | d8 20
+fsubs 0x12(%r12,%r9,8)                   | 43 d8 64 cc 12
+
+#= "fsubl" "" "m" "dc /4" | x86
+fsubl (%rax)                             | dc 20
+fsubl 0x12(%r12,%r9,8)                   | 43 dc 64 cc 12
+
+#= "fsubp" "" "st0,sti" "de e0+i" | x86
+fsubp %st, %st(3)                        | de e3
+
+#= "fsubp" "" "" "de e1" | x86
+fsubp                                    | de e1
+
+#= "fsubr" "" "sti,st0" "d8 e8+i" | x86
+fsubr %st(3), %st                        | d8 eb
+
+#= "fsubr" "" "st0,sti" "dc e8+i" | x86
+fsubr %st, %st(3)                        | dc eb
+
+#= "fsubrs" "" "m" "d8 /5" | x86
+fsubrs (%rax)                            | d8 28
+fsubrs 0x12(%r12,%r9,8)                  | 43 d8 6c cc 12
+
+#= "fsubrl" "" "m" "dc /5" | x86
+fsubrl (%rax)                            | dc 28
+fsubrl 0x12(%r12,%r9,8)                  | 43 dc 6c cc 12
+
+#= "fsubrp" "" "st0,sti" "de e8+i" | x86
+fsubrp %st, %st(3)                       | de eb
+
+#= "fsubrp" "" "" "de e9" | x86
+fsubrp                                   | de e9
+
+#= "fdiv" "" "sti,st0" "d8 f0+i" | x86
+fdiv %st(3), %st                         | d8 f3
+
+#= "fdiv" "" "st0,sti" "dc f0+i" | x86
+fdiv %st, %st(3)                         | dc f3
+
+#= "fdivs" "" "m" "d8 /6" | x86
+fdivs (%rax)                             | d8 30
+fdivs 0x12(%r12,%r9,8)                   | 43 d8 74 cc 12
+
+#= "fdivl" "" "m" "dc /6" | x86
+fdivl (%rax)                             | dc 30
+fdivl 0x12(%r12,%r9,8)                   | 43 dc 74 cc 12
+
+#= "fdivp" "" "st0,sti" "de f0+i" | x86
+fdivp %st, %st(3)                        | de f3
+
+#= "fdivp" "" "" "de f1" | x86
+fdivp                                    | de f1
+
+#= "fdivr" "" "sti,st0" "d8 f8+i" | x86
+fdivr %st(3), %st                        | d8 fb
+
+#= "fdivr" "" "st0,sti" "dc f8+i" | x86
+fdivr %st, %st(3)                        | dc fb
+
+#= "fdivrs" "" "m" "d8 /7" | x86
+fdivrs (%rax)                            | d8 38
+fdivrs 0x12(%r12,%r9,8)                  | 43 d8 7c cc 12
+
+#= "fdivrl" "" "m" "dc /7" | x86
+fdivrl (%rax)                            | dc 38
+fdivrl 0x12(%r12,%r9,8)                  | 43 dc 7c cc 12
+
+#= "fdivrp" "" "st0,sti" "de f8+i" | x86
+fdivrp %st, %st(3)                       | de fb
+
+#= "fdivrp" "" "" "de f9" | x86
+fdivrp                                   | de f9
+
+#= "fcomi" "" "sti,st0" "X87 db f0+i" | x86 x87
+fcomi %st(3), %st                        | db f3
+
+#= "fcomi" "" "sti" "X87 db f0+i" | x86 x87
+fcomi %st(3)                             | db f3
+
+#= "fcomip" "" "sti,st0" "X87 df f0+i" | x86 x87
+fcomip %st(3), %st                       | df f3
+
+#= "fcomip" "" "sti" "X87 df f0+i" | x86 x87
+fcomip %st(3)                            | df f3
+
+#= "fucomi" "" "sti,st0" "X87 db e8+i" | x86 x87
+fucomi %st(3), %st                       | db eb
+
+#= "fucomi" "" "sti" "X87 db e8+i" | x86 x87
+fucomi %st(3)                            | db eb
+
+#= "fucomip" "" "sti,st0" "X87 df e8+i" | x86 x87
+fucomip %st(3), %st                      | df eb
+
+#= "fucomip" "" "sti" "X87 df e8+i" | x86 x87
+fucomip %st(3)                           | df eb
+
+#= "fcmovb" "" "sti,st0" "X87 da c0+i" | x86 x87
+fcmovb %st(3), %st                       | da c3
+
+#= "fcmove" "" "sti,st0" "X87 da c8+i" | x86 x87
+fcmove %st(3), %st                       | da cb
+
+#= "fcmovbe" "" "sti,st0" "X87 da d0+i" | x86 x87
+fcmovbe %st(3), %st                      | da d3
+
+#= "fcmovu" "" "sti,st0" "X87 da d8+i" | x86 x87
+fcmovu %st(3), %st                       | da db
+
+#= "fcmovnb" "" "sti,st0" "X87 db c0+i" | x86 x87
+fcmovnb %st(3), %st                      | db c3
+
+#= "fcmovne" "" "sti,st0" "X87 db c8+i" | x86 x87
+fcmovne %st(3), %st                      | db cb
+
+#= "fcmovnbe" "" "sti,st0" "X87 db d0+i" | x86 x87
+fcmovnbe %st(3), %st                     | db d3
+
+#= "fcmovnu" "" "sti,st0" "X87 db d8+i" | x86 x87
+fcmovnu %st(3), %st                      | db db
