@@ -1582,7 +1582,12 @@ merge of `c71a9d34`, one at a time with `build/test` on a tmpfs: `decisions-chec
 `slopas-diff` (626 of 626), `slopld-diff` (76 links), `slopcc-libc` from scratch (the
 same 849 commands and 589 files), `slopcc-libc-compare` (the same counts),
 `slopcc-build-check-test` (52), `slopcc-libc-compare-test` (19), `run-tests-order-test`
-and `run-test-images-test` PASS. On the
+and `run-test-images-test` PASS. The merge gave the three account tools' audit stamps
+two recipes (14i's static audit rule and 14j's account rule; make warned "overriding
+recipe"); fixed by leaving them out of the general rule, and `run-test-images-test` now
+fails on any make warning and on an `.audit-*` stamp with `%` (it fails on the tree
+before that fix with the six warnings, and on 14i's tree before its static-rule fix
+with the `%` stamp; it passes on the head). On the
 slopcc build every host suite gives the GCC build's result except `slopsh-test` (three
 small-stack tests, open question A; the five `slopsh-fault-test` tests pass) and
 `slopcrypto-test` (the constant-time branch audit, choice 4: 128-bit shift expansion,

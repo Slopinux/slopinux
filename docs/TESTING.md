@@ -727,7 +727,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` that is empty or that no target reachable
   from its prerequisites makes. It catches an image variable defined with `:=` below
   the rule that lists it as a prerequisite (make expands prerequisites when it reads a
-  rule), which a tree with the image already built hides.
+  rule), which a tree with the image already built hides. The same read also fails on
+  any `warning:` make prints while reading the makefiles (such as "overriding recipe
+  for target", which two rules giving the slopcc build's account-tool audit stamps a
+  recipe caused after a merge) and on an `.audit-*` stamp listed with a `%` (a pattern
+  rule that `make -pq` shows like a target, which `slopcc-diff` and `slopld-diff` would
+  try to build); it failed on both trees before their fixes (D-149).
 - `make slopcc-components-test` (not part of `make check`: about 16 minutes in the
   emulated dev container; Stage 8 #14j, D-149 choice 1) — every component's host suite
   run unchanged on the slopcc-built programs, with `BUILD=build/slop-run` (its `bin/`, `lib/`
