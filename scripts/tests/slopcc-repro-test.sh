@@ -3,8 +3,9 @@
 # builds of `make slopcc-libc slopcc-libc-initramfs` in build directories with different
 # names must give byte-identical start.o, libraries, programs and initramfs archives.
 # Since Stage 8 #14j (D-147 choice 13) the same build holds every other C component and
-# C test program: libslopcrypto.a, every program of slop/bin (not the link maps, which
-# name the build directory) and the five images made from them
+# C test program: libslopcrypto.a, every program of slop/bin, which must be exactly those
+# of the Makefile's SLOPB_ALL_PROGRAMS since 14k (not the link maps, which name the build
+# directory) and the five images made from them
 # (`slopcc-components-images`; the stage 6 root image needs fakeroot, like the default
 # build's in repro-check). Since Stage 8 #14k (D-146) also the UBSan builds: their start.o
 # and three archives, their programs (in slop/bin with the others) and the four UBSan
@@ -75,18 +76,25 @@ for f in slop/lib/libslopcrypto.a slop/obj/ubsan/sloplibc/arch/x86_64/start.o \
          slop/lib/libslopcrypto-ubsan.a; do
     compare_pair "$f" "$B1/$f" "$B2/$f"
 done
+# SLOPCC_REPRO_PROGRAMS (from the Makefile's SLOPB_ALL_PROGRAMS) names the programs of
+# the components (D-147) and the UBSan programs (D-146); slop/bin must hold exactly
+# those besides libc-test and libc-test-debug, each byte-identical in both builds.
 slop_programs=0
-for p in "$B1"/slop/bin/*; do
-    f=slop/bin/${p##*/}
-    case "$f" in
-        *.map|slop/bin/libc-test|slop/bin/libc-test-debug) continue ;;
-    esac
-    compare_pair "$f" "$B1/$f" "$B2/$f"
+for name in ${SLOPCC_REPRO_PROGRAMS:-}; do
+    compare_pair "slop/bin/$name" "$B1/slop/bin/$name" "$B2/slop/bin/$name"
     slop_programs=$((slop_programs + 1))
 done
-# The 34 programs of the components (D-147) and the 20 UBSan programs (D-146); fewer
-# means the build lost some.
-[ "$slop_programs" -ge 54 ] || fail "only $slop_programs component programs in $B1/slop/bin"
+[ "$slop_programs" -gt 0 ] || fail "SLOPCC_REPRO_PROGRAMS names no program"
+for p in "$B1"/slop/bin/*; do
+    name=${p##*/}
+    case " $name " in
+        *".map "|" libc-test "|" libc-test-debug ") continue ;;
+    esac
+    case " ${SLOPCC_REPRO_PROGRAMS:-} " in
+        *" $name "*) ;;
+        *) fail "slop/bin/$name is not one of SLOPCC_REPRO_PROGRAMS" ;;
+    esac
+done
 for f in slopcc-initramfs.cpio slopcc-slopinit-initramfs.cpio slopcc-login-initramfs.cpio \
          slopcc-slopnet-initramfs.cpio slopcc-stage6-root.img \
          slopcc-libc-test-ubsan-initramfs.cpio slopcc-slopinit-ubsan-initramfs.cpio \

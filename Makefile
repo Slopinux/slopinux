@@ -3659,7 +3659,8 @@ slopcc-libc-compare-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)
 # make check, so that a failure of the slopcc build hides no default-build result (14i,
 # D-145 choice 13).
 slopcc-libc-repro:
-	@BUILD="$(BUILD)" scripts/tests/slopcc-repro-test.sh
+	@BUILD="$(BUILD)" SLOPCC_REPRO_PROGRAMS="$(sort $(SLOPB_ALL_PROGRAMS))" \
+	    scripts/tests/slopcc-repro-test.sh
 
 slopcc-libc-initramfs: $(SLOPCC_LIBC_TEST_INITRAMFS) $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)
 
