@@ -12,9 +12,10 @@
 # directory), SLOPB_OPT (empty or -O1), SLOPB_CPPFLAGS (the GCC build's -I, -D and -U
 # options), SLOPB_LIBC_OBJS, SLOPB_LIBC_DEBUG_OBJS, SLOPB_LIBC_TEST_OBJS and
 # SLOPB_LIBC_TEST_DEBUG_OBJS (the objects, under SLOPB/obj); for 14j SLOPB_PROGRAMS
-# (the components' programs, by name), SLOPB_LINK_NAME for each (its link inputs, NAME with - as _) and SLOPB_CRYPTO_OBJS (the
-# members of libslopcrypto.a). Each C file is compiled by `slopcc -S` and assembled by
-# slopas; a .S file is preprocessed by `slopcc -E -P` first.
+# (the components' programs, by name), SLOPB_LINK_NAME for each (its link inputs, NAME
+# with - as _) and SLOPB_CRYPTO_OBJS (the members of libslopcrypto.a). Each C file is
+# compiled by `slopcc -S` and assembled by slopas; a .S file is preprocessed by
+# `slopcc -E -P` first.
 O     := $(SLOPB)/obj
 START := $(O)/sloplibc/arch/x86_64/start.o
 LIB   := $(SLOPB)/lib/libsloplibc.a
