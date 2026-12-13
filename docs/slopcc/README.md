@@ -4416,3 +4416,205 @@ scripts, 1,808 slopcrypto API iterations) found no output difference.
   agent or by CI; CI's `make check` has not passed on the branch (`slopas-diff`, D-145
   A and B); `slopcc-components-test` is in no CI job.
 - The UBSan builds (14k) and the Rust programs (SPAM, out of 14's scope).
+
+## 18. Basic optimisation and the measured gain (14l)
+
+**State (2026-12-13):** done on its branch (`stage8-14l-slopcc-opt`, stacked on 14k,
+which merges 14i and 14j; D-148), both thresholds of criterion 12.6 met. The agent's
+choices of D-148 await the owners.
+
+The owners' fixed list (§1 item 8): constant folding and propagation, dead-code
+elimination and register allocation, each with tests, plus the measured gain. Nothing
+else (no inlining, no loop transformations, no vectorisation).
+
+### Options
+
+| Option | slopcc |
+|---|---|
+| none, or `-O0` | no optimisation (the default; every build and suite before 14l is unchanged, byte for byte) |
+| `-O1`, `-O` | the three transformations; the last `-O` option counts |
+| `-O2`, `-O3`, `-Os`, `-Oz`, `-Ofast`, `-Og`, `-O01`, `-O1x`, ... | usage error, status 2: `slopcc: optimisation level not supported: slopcc has -O0 (the default) and -O1 (or -O; docs/slopcc/README.md §18)` |
+| `--opt-passes=LIST` | with `-O1` only: run the listed transformations (`fold`, `dce`, `regalloc`, comma-separated, each at most once); without `-O1`, or with another name, a usage error |
+
+The options act on `-S` and `--dump-ir`; `-E`, `-fsyntax-only` and the dumps of the
+tree and types accept and ignore them.
+
+### The transformations
+
+`opt_function()` (`slopcc/opt.c`) runs on each checked IR function, after 14k's checks
+are in it: promotion, folding, coalescing, dead-code elimination (folding and
+elimination once more when a branch was folded), allocation. `ir_check()` runs after
+them: a pass that broke the IR is an internal error, never wrong code.
+
+- **Constant folding and propagation** (`slopcc/ofold.c`). A vreg with one
+  definition, an `IR_CONST`, is a constant wherever it is read; an instruction whose
+  operands are all constants becomes an `IR_CONST` of its result, computed as the
+  processor computes it (two's complement in 32 or 64 bits), a branch on constants a
+  jump; repeated until nothing changes, so constants flow through copies, conversions
+  and promoted variables. Never folded: division or remainder by 0 and `MIN / -1`
+  (they raise SIGFPE), shifts by a count outside 0 to width − 1, a trapv operation
+  (14k) whose result overflows (its trap must still happen; one that does not
+  overflow is folded, and its trap edge goes with it), `clz`/`ctz` of 0, anything on
+  `__int128`, and floating operations unless exact (D-148 choice 7). The front end
+  already folds C constant expressions; what this adds is folding of 14k's checks
+  and of values held in variables.
+- **Dead-code elimination** (`slopcc/odce.c`). Blocks no path reaches are removed
+  (the order of the others is kept, so the trap block stays last); an instruction
+  whose result nobody reads is removed when that changes nothing but time (D-148
+  choice 6), to a fixed point. Never removed: stores, calls, block operations,
+  `va_start`, `__asm__`, volatile loads, terminators, trapv operations, a division by
+  a divisor that is not a known constant other than 0 (and −1 when signed),
+  floating arithmetic and conversions.
+- **Register allocation** (`slopcc/opromote.c`, `slopcc/ra.c`, `slopcc/x86reg.c`).
+  *Promotion*: a scalar automatic object whose every access is a whole load or store
+  of one IR type, none volatile, never address-taken, never a block operand, an
+  aggregate argument or the register save area of `va_start`, becomes a vreg (a store
+  of a narrow value becomes an extension, as the load would read it). `long double`
+  and `__int128` objects and every object of a function with `__asm__` stay in
+  memory. *Coalescing*: within a block, a read of a copy reads its source while
+  neither changed, and `t = OP ...; d = copy t` becomes `d = OP ...` when nothing reads
+  `d` in between. *Linear scan* (Poletto and Sarkar, 1999) over intervals without
+  holes, extended over the blocks a vreg is live into or out of: every integer vreg
+  gets a register of the pool (`%r8`, `%r9`, `%r10` if it is not live across a call;
+  `%rbx`, `%r12`–`%r15`, saved and restored when used), its frame home, or, for a
+  vreg whose only definition is a constant, no storage at all (each use takes the
+  constant). *Instruction selection*: `x86reg.c` writes the integer instructions with
+  their operands where they are (register, memory or immediate); everything else
+  goes through x86.c's uniform sequences, whose operand helpers know the locations.
+
+`volatile`: a volatile object is never promoted, a volatile load never removed, two
+volatile accesses never merged; no pass moves an instruction, so none is reordered.
+Structure copies stay inline, no function's size or frame layout of 14d changes
+without `-O1`, and nothing introduces calls (`memcpy`, `memset`) or `_Thread_local`.
+
+**14k's traps with `-O1`.** A check is a `brcmp` to the trap block, or an operation
+marked trapv that jumps there on overflow. Folding removes a check only when its
+operands are constants and it cannot fail; an operation that overflows on constants
+keeps its trap; dead-code elimination never removes a trapv operation or a branch.
+So no trap is lost; and since nothing is added to the IR but constants and jumps, none
+is introduced. `slopcc-opt-test` checks both with case programs that trap
+(`trap_kept`, `shift_trap`, `div_trap`), the IR dumps of `fold_checks`, and every
+`-fsanitize` case program and fuzz case of 14k again with `-O1`.
+
+### What slopcc emits with -O1
+
+Registers new with `-O1`: `%rbx` and `%r12`–`%r15` in all four widths, the 8 and 16-bit
+names of `%r8`–`%r10`, and `%r10d`. The forms `x86reg.c` writes beyond x86.c's
+sequences, by the code that writes them (L is `l` or `q`, r a register, m a memory
+operand, i an immediate; some of them, such as `addq i, r` for the stack pointer,
+already appear without `-O1`):
+
+| Code | Forms |
+|---|---|
+| binary operations | `addL`, `subL`, `andL`, `orL`, `xorL` with `i, r` and `m, r`; `imulL m, r` (no immediate form, D-148 choice 12) |
+| division | `divL m`, `idivL m` (the divisor in its home) |
+| shifts | `shlL`, `sarL`, `shrL` with `i, r` |
+| compares | `cmpL i, r`, `cmpL m, r`, `cmpL r, m`, `cmpL i, m`; `seta` (an unsigned `>` after the operands were swapped to put a constant second) |
+| stores | `movb i, m`, `movw i, m` (a constant stored in a byte or word) |
+| extension | `movslq m, r` |
+| callee-saved registers | `movq %rbx, N(%rbp)` and back, the forms 14d already writes for other registers |
+
+Measured (2026-12-13): the assembly files of the slopcc build (`build/slop` and
+`build/slop-O1`, 257 each) and of the stage-2 trees (`build/slop-stage2-O0` and `-O1`,
+128 each) have 117 distinct forms (mnemonic and operand kinds) at `-O0` and 156 at
+`-O1`. The 39 that appear only at `-O1`: `addl i/m, r32`, `addq m, r64`, `andL i/m, r`,
+`orl i, r32`, `orq i/m, r64`, `subl i/m, r32`, `subq m, r64`, `xorL i/m, r`, the eight
+`cmpL` forms of the table, `divq m`, `idivq m`, `imulL m, r`, `movb i, m`, `movw i, m`,
+`movslq m, r64`, the six shifts with an immediate and `seta`; no `-O0` form disappears.
+slopas assembles them as GNU `as` does: all 770 of those files give objects equal to
+GNU `as`'s under `tests/slopcc/as_elf.py`'s comparison.
+
+### Tests
+
+| Target | What it checks |
+|---|---|
+| `slopcc-opt-test` (`tests/slopcc/test_opt.py`) | 16 case programs (`tests/slopcc/opt/*.c.in`), each built six ways (`-O0`, `-O1`, and `-O1 --opt-passes=` `fold`, `dce`, `regalloc`, `fold,dce`) and run: output and status must be the `.out` file's and the `status:` directive's every way; `ir` and `asm` directives check the IR dump and the assembly of a function in a given build (`has`/`lacks` a regular expression); four golden IR dumps (`fold.ir`, `fold_checks.ir`, `dce.ir`, `regalloc.ir`) show before and after for each transformation; slopcc-ubsan `-O1` must write slopcc `-O1`'s assembly. The negative cases: `volatile`, `address` (address-taken variables), `across_calls` (more values live across calls than callee-saved registers, with a callee that clobbers `%r8`–`%r11`), `asm`, `variadic`, `x87`, `int128`, `bitfield`, `narrow`, the traps (`trap_kept`, `shift_trap`, `div_trap`). Then the options (the default is `-O0`, `-O` is `-O1`, the last counts, eight other levels refused, bad `--opt-passes` refused), a folding table of 6,535 integer expressions without undefined behaviour (every C operator on the edge values of `int`, `unsigned`, `long`, `unsigned long` and the narrow types; each in its own function, its variables promoted so that only `-O1` folds them; values printed and compared with the `-O0` build's) and two floating tables: 19 expressions that must fold (no floating instruction left) and 15 that must not (the operation named stays) |
+| `slopcc-codegen-fuzz-opt` | 14d's code generator fuzzer in a mode of its own: each of 10,000 programs (seed 14) built with slopcc `-O0` and `-O1`, both run; output and status must agree; slopcc-ubsan `-O1` must give slopcc `-O1`'s assembly |
+| `slopcc-opt-suites` | eleven slopcc suites again with `SLOPCC_OPT=-O1` (added to every slopcc compile they make, except where they pin `-O0` output: golden dumps and the register-choice checks): `slopcc-run-test`, `slopcc-abi-matrix`, `slopcc-codegen-test`, `slopcc-codegen-sources`, `slopcc-float-consts`, `slopcc-codegen-fuzz` (10,000 programs, GCC's output the oracle), `slopcc-ubsan-test`, `slopcc-ubsan-fuzz`, `slopcc-ubsan-sources`, `slopcc-libc-math`, `slopcc-ubsan-libc` |
+| `qemu-insn-count-test` (`tests/slopcc/insn_count_test.py`) | the counter on a probe in assembly (`tests/slopcc/insn-count/probe.s`) whose instruction count is known by construction: 2,006 instructions, 2,010 with one argument (a `rep movsb` counts as one); the program's status passes through; error cases; three runs equal |
+| `qemu-insn-count-check` | the plugin compiled against QEMU's real `qemu-plugin.h` with static assertions on what it declares itself (needs the glib headers) |
+| `slopcc-opt-gain` | criterion 12.6 (below); fails below either threshold |
+| `slopcc-build-check-test` | two cases more: `-O1` accepted, `-O2` refused |
+
+All are in `make check`.
+
+### The instruction counter
+
+`scripts/qemu-insn-count.c` is a QEMU TCG plugin (API version 7), original Slopinux
+code and a build-time tool: it declares the few API functions it uses itself (no
+glib, no libc), adds 1 to a counter inline for every guest instruction translated, and
+at exit writes `insns: N`. `scripts/count-insns.sh [-o FILE] COMMAND...` runs a command
+under `qemu-x86_64 -plugin` and prints the count (to FILE, or to standard error); the
+command's input, output and status pass through; status 125 when the emulator or the
+plugin fails. User mode only, so only user-space instructions are counted. A program
+that forks gives one count per process and is refused (libc-test, for example); the
+workload's programs do not fork.
+
+Deterministic: the count depends only on the program, its arguments, its environment
+and the files it reads. Each counted run gets a fixed environment (`env -i` plus what
+the shell adds: `PWD`, `SHLVL`, `_`) and a fresh output path (slopcc runs 74
+instructions more when its output file already exists). Demonstrated on 2026-12-13:
+`slopcc -S sloplibc/... ofold.c` counted 34,250,052 instructions on three runs in one
+container; three fresh containers counted 34,250,046 each with the output created, two
+counted 34,250,120 with it existing (the difference is the environment's `PWD` and the
+existing file); `-seed` and `-B` options of QEMU change nothing.
+
+Dependencies: `qemu-user` (`qemu-x86_64`) at test time; the plugin header is not needed
+to build the plugin (only for `qemu-insn-count-check`). CI installs `qemu-user`.
+
+### The measured gain (criterion 12.6)
+
+`make slopcc-stage2` builds the stage-2 compiler and assembler twice
+(`build/slop-stage2-O0` and `-O1`): slopcc's and slopas's sources, and a sloplibc,
+compiled by the GCC-built slopcc with `-O0` or `-O1`, assembled by slopas, linked by
+slopld, through 14i's driver (every command one of the fixed forms, the replay
+reproducing every file; D-148 choices 9 and 10). `make slopcc-opt-gain`
+(`tests/slopcc/opt_gain.py`) runs the owners' workload on both: the stage-2 slopcc
+compiles each of the 59 C sources of `libsloplibc.a` with the slopcc build's options
+(no `-O`, the default), the stage-2 slopas assembles the output; each of the 236 runs
+is counted on its own, the counts are added. Before the numbers count, both trees must
+verify, and every assembly file and object must be the same from both stage-2 builds
+and from the GCC-built tools.
+
+| | `-O0` build | `-O1` build | |
+|---|---|---|---|
+| slopcc runs | 4,351,426,881 instructions | 1,439,992,816 | 3.022× fewer |
+| slopas runs | 4,190,691,095 | 1,437,943,457 | 2.914× fewer |
+| **together** | **8,542,117,976** | **2,877,936,273** | **2.968× fewer** (threshold 2×: met) |
+| **`.text` of slopcc** | **1,352,252 bytes** | **485,866 bytes** | **64.1% smaller** (threshold 25%: met) |
+| `.text` of slopas | 351,895 bytes | 119,906 bytes | 65.9% smaller |
+
+For comparison, the GCC `-O2` build of slopcc has a `.text` of 327,135 bytes. Every
+count per source is in `build/reports/slopcc-opt-gain.txt`.
+
+### Context: what -O1 changes elsewhere
+
+Measured 2026-12-13 in the dev container (Rosetta 2 unless `qemu-x86_64` is named), on
+the slopcc build at `-O0` (`build/slop`) and `-O1` (`SLOPB_OPT=-O1`, `build/slop-O1`):
+
+- **Frames.** `sh_p_compound` 1,208 → 56 bytes (GCC `-O2`: 104), `sh_eval` 1,224 →
+  104, `parse_top` 7,096 → 6,232; all 3,786 functions: 17,421,888 → 16,012,880 bytes.
+  The three slopsh tests that overflow a 1 MiB stack at `-O0` (D-147 open question A)
+  pass at `-O1`.
+- **`slopsh-test-slopcc`** (183 tests; after the merge of 14k at `77dfc3b9`, which
+  builds `slopsh-fault-test`): at `-O0` 13 failures with subtests, the 6 of the GCC
+  build (`dot_errors`, `editor_completion`, `glob_wildcards_brackets_and_order`,
+  `pipeline_setup_failure...`, `script_source_is_not_a_user_descriptor`, `test_files`,
+  which fail on the GCC build too in this container) and the 7 small-stack subtests (`deep_recursion_through_nested_bodies` ×3,
+  `eval_and_dot_nesting_with_a_small_stack` ×3, `nesting_limits_with_a_small_stack`);
+  at `-O1` the GCC build's 6 only. 44.5 s and 39.7 s (measured while the mutation check
+  ran; before the merge, alone, with five tests erroring on the missing
+  `slopsh-fault-test`: 96 s and 40 s, and the GCC build 73 s).
+- **libc-test** under `qemu-x86_64`: `libc-test-debug` 32.7 s → 17.1 s (GCC's
+  `libc-test-ubsan-debug`, the GCC build's nearest program, 15.6 s); `libc-test` 4.4 s →
+  3.9 s (GCC 1.9 s); the same output and status from all.
+- **journal-fuzz** (`journal-fuzz-debug` and `journal-fuzz`, 10,000 cases each): 41 s →
+  20 s (the GCC build's three builds: 24 s); PASS on all.
+- **slopcrypto.** No constant-time claim is made. The optimiser cannot turn a
+  branch-free construct into a branch: `x86reg.c` writes a conditional jump only for
+  an IR `br` or `brcmp`, which exist before optimisation, and folding only turns a
+  branch into a jump. Measured: no function of the build has more conditional jumps at
+  `-O1` than at `-O0`; slopcrypto's 190 functions have 360 at both. The constant-time
+  audit (`slopcrypto-test-slopcc`) fails at both levels with the same 32 problems
+  (D-147 choice 4: the 128-bit shift expansion, no inlining, `?:` as branches).
+  Throughput: AES-GCM 0.3 → 2.8 MB/s, ChaCha20-Poly1305 5.0 → 63.6 MB/s.

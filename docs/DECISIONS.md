@@ -161,6 +161,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-145 | sloplibc and libc-test built by slopcc, slopas, sloparc and slopld alone (Stage 8 #14i) | [slopcc](slopcc/DECISIONS.md) |
 | D-146 | slopcc's trap-on-undefined-behaviour instrumentation (Stage 8 #14k) | [slopcc](slopcc/DECISIONS.md) |
 | D-147 | Every other C component and the C test programs built by slopcc's tools (Stage 8 #14j) | [slopcc](slopcc/DECISIONS.md) |
+| D-148 | slopcc's basic optimisation and its measured gain (Stage 8 #14l) | [slopcc](slopcc/DECISIONS.md) |
 
 ---
 
