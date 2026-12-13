@@ -3540,7 +3540,8 @@ slopcc-codegen-fuzz: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPL
 
 # The transformations of -O1 on the IR and the emitted code, the cases they leave
 # alone, the options and a table of folded expressions (14l, README §18).
-slopcc-opt-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+slopcc-opt-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(BUILD)/.audit-slopas \
+                 $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@BUILD="$(BUILD)" CC="$(CC)" LDFLAGS="$(LDFLAGS)" \
 	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
 	    $(PYTHON) tests/slopcc/test_opt.py

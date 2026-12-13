@@ -19,8 +19,9 @@ tests/slopcc/opt/NAME.c.in holds a program and lines starting with `//! `:
   //! status: N             the program's exit status (negative: killed by signal -N)
 
 Every program is built by slopcc without optimisation, with -O1 and with -O1 and each
-transformation alone (--opt-passes=fold, dce, regalloc, fold,dce), assembled by GNU as,
-linked like the project's programs (sloplibc's start.o and libsloplibc.a) and run: each
+transformation alone (--opt-passes=fold, dce, regalloc, fold,dce), assembled by GNU as
+and by slopas (whose object must match GNU as's, compared like slopas-diff does, through
+as_elf.py; GNU as takes some operands slopas rejects, e.g. $300 for movb), linked like the project's programs (sloplibc's start.o and libsloplibc.a) and run: each
 build must exit with the stated status and write exactly NAME.out. slopcc-ubsan -O1
 must give the same assembly as slopcc -O1. RUNNER (e.g. `qemu-x86_64`) runs every
 program through an emulator, for hosts that cannot run them directly.
@@ -41,11 +42,14 @@ import shlex
 import subprocess
 import sys
 
+import as_elf
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
+SLOPAS = os.path.join(BUILD, "bin", "slopas")
 CC = os.environ.get("CC", "gcc")
 LDFLAGS = shlex.split(os.environ.get("LDFLAGS", "-static -no-pie -nostdlib -nostartfiles "
                                      "-nodefaultlibs"))
@@ -130,6 +134,13 @@ def build_and_run(name, src, opts, tag, d):
     rc, o, e = run([AS, "--64", "-o", base + ".o", base + ".s"])
     if not check(rc == 0 and e == "", "%s %s: assembled" % (name, " ".join(opts)), e):
         return None
+    rc, o, e = run([SLOPAS, "--64", "-o", base + ".slopas.o", base + ".s"])
+    if check(rc == 0 and e == "", "%s %s: assembled by slopas" % (name, " ".join(opts)),
+             "status %d\n%s" % (rc, e)):
+        diffs = as_elf.compare_files(os.path.join(ROOT, base + ".o"),
+                                     os.path.join(ROOT, base + ".slopas.o"))
+        check(not diffs, "%s %s: slopas's object is GNU as's" % (name, " ".join(opts)),
+              "\n".join(diffs))
     rc, o, e = run([CC] + LDFLAGS + ["-o", base, START, base + ".o", LIBC])
     if not check(rc == 0, "%s %s: linked" % (name, " ".join(opts)), e):
         return None
@@ -421,7 +432,7 @@ def table(name, src_text, d, nfuncs, prefix, keep=()):
 
 
 def main():
-    for b in (SLOPCC, SLOPCC_UBSAN):
+    for b in (SLOPCC, SLOPCC_UBSAN, SLOPAS):
         if not os.access(b, os.X_OK):
             print("slopcc-opt-test: FAIL: %s is missing; run make slopcc" % b)
             return 1
