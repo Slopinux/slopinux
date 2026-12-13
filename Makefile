@@ -622,6 +622,26 @@ SLOPB_LIBC_TEST_DEBUG := $(SLOPB)/bin/libc-test-debug
 SLOPB_LIBC_TEST_DEBUG_OBJS := $(patsubst tests/%.c,$(SLOPB_OBJ)/tests-debug/%.o,\
                                 $(LIBC_TEST_SRCS))
 SLOPB_AUDITS   := $(SLOPB)/.audit-libc-test $(SLOPB)/.audit-libc-test-debug
+# 14j (D-147, README §17): every other C component and the C test programs of their
+# suites in the same build, each object from the source and with the -I/-D options of
+# the GCC build's object of the same path (UBSan builds excepted: 14k). $(call slopb,X)
+# maps the GCC build's objects and archives to the slopcc build's.
+slopb = $(patsubst $(LIBDIR)/%,$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$(SLOPB_OBJ)/%,$(1)))
+SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser slophello \
+                        tests/stage6 slopinit sloplog tests/sloplog tests/slopinit slopbox \
+                        tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
+                        tests/slopsh
+SLOPB_HEADERS  += $(sort $(wildcard slopbox/*.h slopsh/*.h slopuser/*.h slopnet/*.h \
+                    slopgfx/*.h slopcrypto/include/*.h slopcrypto/src/*.h \
+                    tests/slopcrypto/*.h))
+SLOPB_SRCS     += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS),$(wildcard $(d)/*.c))) \
+                  tests/sloplibc/resolv-test.c
+SLOPB_CRYPTO_LIB := $(SLOPB)/lib/libslopcrypto.a
+# The C test programs the GCC build builds only with UBSan traps (slopnet-parser-test,
+# resolv-test) are built here from plain objects of the same sources (D-147 choice 3).
+SLOPB_PARSER_TEST_OBJS := $(patsubst $(OBJ)/ubsan/%,$(OBJ)/%,$(SLOPNET_PARSER_TEST_OBJS))
+SLOPB_RESOLV_TEST_OBJ  := $(patsubst $(OBJ)/ubsan/%,$(OBJ)/%,$(RESOLV_TEST_OBJ))
+SLOPB_ACCOUNT_AUDITS := $(SLOPB)/.audit-slopuser $(SLOPB)/.audit-login $(SLOPB)/.audit-passwd
 SLOPCC_LIBC_TEST_INITRAMFS       := $(BUILD)/slopcc-libc-test-initramfs.cpio
 SLOPCC_LIBC_TEST_DEBUG_INITRAMFS := $(BUILD)/slopcc-libc-test-debug-initramfs.cpio
 
@@ -3334,14 +3354,162 @@ $(SLOPB)/.audit-%: $(SLOPB)/bin/% scripts/elf-audit.py
 	@touch $@
 	@echo "slopcc build: $*: audited"
 
-slopcc-libc-build: $(SLOPB_AUDITS)
+# 14j (D-147, README §17): the other components and their C test programs. Each rule
+# has the -I/-D options of the GCC build's rule for the object of the same path.
+$(SLOPB_OBJ)/slopcrypto/%.o: slopcrypto/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-Islopcrypto/include -Isloplibc/arch/x86_64)
+
+$(SLOPB_OBJ)/tests/slopcrypto/%.o: tests/slopcrypto/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-Islopcrypto/include)
+
+$(SLOPB_OBJ)/tests/slopcrypto/rsa-test-entry.o: slopcrypto/src/rsa.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-DSLOPCRYPTO_RSA_TEST_ENTRY -Islopcrypto/include \
+	    -Isloplibc/arch/x86_64)
+
+$(SLOPB_OBJ)/slopuser/%.o: slopuser/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-Islopuser -Islopcrypto/include)
+
+$(SLOPB_OBJ)/slopuser-test/%.o: slopuser/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-DSLOPUSER_TEST=1 -Islopuser -Islopcrypto/include)
+
+$(SLOPB_OBJ)/passwd-test/%.o: slopuser/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-DSLOPPASSWD_TEST=1 -Islopuser -Islopcrypto/include \
+	    -Isloplibc/src)
+
+$(SLOPB_OBJ)/tests/slopuser/%.o: tests/slopuser/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-Islopuser)
+
+$(SLOPB_OBJ)/slophello/%.o: slophello/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,)
+
+$(SLOPB_OBJ)/tests/stage6/%.o: tests/stage6/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,)
+
+$(SLOPB_OBJ)/slopinit/%.o: slopinit/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-Islopinit -Isloplog)
+
+$(SLOPB_OBJ)/sloplog/%.o: sloplog/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-Isloplog)
+
+$(SLOPB_OBJ)/tests/sloplog/%.o: tests/sloplog/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-DSLOPLOG_TEST -Isloplog)
+
+$(SLOPB_OBJ)/tests/sloplog/journal-test-impl.o: sloplog/journal.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-DSLOPLOG_TEST -Isloplog)
+
+$(SLOPB_OBJ)/tests-debug/sloplog/%.o: tests/sloplog/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-DSLOP_MALLOC_DEBUG=1 -DSLOPLOG_TEST -Isloplog)
+
+$(SLOPB_OBJ)/tests-debug/sloplog/journal-test-impl.o: sloplog/journal.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-DSLOP_MALLOC_DEBUG=1 -DSLOPLOG_TEST -Isloplog)
+
+$(SLOPB_OBJ)/tests/slopinit/%.o: tests/slopinit/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-Islopinit)
+
+$(SLOPB_OBJ)/tests/slopinit/logfwd-test-impl.o: slopinit/logfwd.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-DSLOPLOG_TEST -Isloplibc/src -Isloplog)
+
+$(SLOPB_OBJ)/slopbox/%.o: slopbox/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-Islopbox)
+
+$(SLOPB_OBJ)/tests/slopbox/%.o: tests/slopbox/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-Islopbox)
+
+$(SLOPB_OBJ)/slopgfx/%.o: slopgfx/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-Islopgfx)
+
+$(SLOPB_OBJ)/tests/slopgfx/%.o: tests/slopgfx/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-Islopgfx)
+
+$(SLOPB_OBJ)/slopnet/%.o: slopnet/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-Islopnet)
+
+$(SLOPB_OBJ)/tests/slopnet/%.o: tests/slopnet/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,-Islopnet)
+
+$(SLOPB_OBJ)/slopsh/%.o: slopsh/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,)
+
+$(SLOPB_OBJ)/tests/slopsh/%.o: tests/slopsh/%.c $(SLOPB_DEPS)
+	$(call SLOPB_COMPILE,-S,)
+
+$(SLOPB_CRYPTO_LIB): $(call slopb,$(SLOPCRYPTO_OBJS)) $(SLOPARC)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	@$(BUILD_STEP) $(SLOPB)/logs/archive-libslopcrypto.log \
+	    $(SLOPARC) rcs $@ $(call slopb,$(SLOPCRYPTO_OBJS))
+
+# $(call SLOPB_PROGRAM,NAME,INPUTS,SLOPLD-OPTIONS): INPUTS are the GCC build's link
+# inputs in its order, mapped to the slopcc build's by slopb.
+define SLOPB_PROGRAM
+$(SLOPB)/bin/$(1): $(call slopb,$(2)) $(SLOPLD)
+	@mkdir -p $$(dir $$@)
+	@$$(BUILD_STEP) $(SLOPB)/logs/link-$(1).log \
+	    $$(SLOPLD) -static -Map=$$@.map $(3) -o $$@ $(call slopb,$(2))
+SLOPB_COMPONENT_AUDITS += $(SLOPB)/.audit-$(1)
+endef
+
+SLOPB_SL := $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+SLOPB_CSL := $(SLOPCRYPTO_LIB) $(SLOPB_SL)
+$(eval $(call SLOPB_PROGRAM,slophello,$(SLOPHELLO_OBJ) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,slopcrypto-test,$(SLOPCRYPTO_TEST_OBJ) $(SLOPB_CSL)))
+$(eval $(call SLOPB_PROGRAM,slopuser,$(SLOPUSER_OBJS) $(SLOPB_CSL)))
+$(eval $(call SLOPB_PROGRAM,slopuser-test,$(SLOPUSER_TEST_OBJS) $(SLOPB_CSL)))
+$(eval $(call SLOPB_PROGRAM,getty,$(GETTY_OBJS) $(SLOPB_CSL)))
+$(eval $(call SLOPB_PROGRAM,login,$(LOGIN_OBJS) $(SLOPB_CSL)))
+$(eval $(call SLOPB_PROGRAM,passwd,$(PASSWD_OBJS) $(SLOPB_CSL)))
+$(eval $(call SLOPB_PROGRAM,passwd-test,$(PASSWD_TEST_OBJS) $(SLOPB_CSL)))
+$(eval $(call SLOPB_PROGRAM,slopuser-auth-test,$(SLOPUSER_AUTH_TEST_OBJ) \
+    $(SLOPUSER_AUTH_OBJ) $(SLOPB_CSL)))
+$(eval $(call SLOPB_PROGRAM,stage6-disk-test,$(STAGE6_DISK_TEST_OBJ) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,stage6-journal-record,$(STAGE6_JOURNAL_RECORD_OBJ) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,stage6-crash-writer,$(STAGE6_CRASH_WRITER_OBJ) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,slopinit,$(SLOPINIT_OBJS) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,slopctl,$(SLOPCTL_OBJ) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,sloplogd,$(SLOPLOGD_OBJ) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,sloplog,$(SLOPLOG_OBJ) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,journal-test,$(JOURNAL_TEST_OBJ) $(JOURNAL_TEST_IMPL) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,ratelimit-test,$(RATELIMIT_TEST_OBJS) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,journal-fuzz,$(JOURNAL_FUZZ_OBJ) $(JOURNAL_TEST_IMPL) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,journal-fuzz-debug,$(JOURNAL_FUZZ_DEBUG_OBJ) \
+    $(JOURNAL_FUZZ_DEBUG_IMPL) $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)))
+$(eval $(call SLOPB_PROGRAM,slopinit-test,$(SLOPINIT_TEST_OBJS) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,logfwd-test,$(LOGFWD_TEST_OBJ) $(LOGFWD_TEST_IMPL) \
+    $(OBJ)/slopinit/util.o $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,slopinit-selftest,$(SLOPINIT_SELFTEST_OBJ) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,slopinit-test-service,$(SLOPINIT_SERVICE_OBJ) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,slopbox,$(SLOPBOX_OBJS) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,slopbox-guard-test,$(SLOPBOX_GUARD_TEST_OBJ) \
+    $(OBJ)/slopbox/common.o $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,slopbox-ps-race-test,$(SLOPBOX_PS_RACE_TEST_OBJ) \
+    $(OBJ)/slopbox/proc.o $(OBJ)/slopbox/common.o $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,slopgfx,$(SLOPGFX_OBJS) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,slopgfx-test,$(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o \
+    $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,slopnet,$(SLOPNET_OBJS) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,slopnet-parser-test,$(SLOPB_PARSER_TEST_OBJS) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,resolv-test,$(SLOPB_RESOLV_TEST_OBJ) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,slopsh,$(SLOPSH_OBJS) $(SLOPB_SL)))
+$(eval $(call SLOPB_PROGRAM,slopsh-fault-test,$(SLOPSH_OBJS) $(SLOPSH_FAULT_OBJ) \
+    $(SLOPB_SL),--wrap=close --wrap=sh_dup --wrap=setsid --wrap=fork))
+
+# The account tools that go into images: no test-only hook (D-083), as in the GCC build.
+$(SLOPB_ACCOUNT_AUDITS): $(SLOPB)/.audit-%: $(SLOPB)/bin/% scripts/elf-audit.py \
+                         scripts/check-no-test-hooks.sh
+	@$(BUILD_STEP) $(SLOPB)/logs/audit-$*.log \
+	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
+	@$(BUILD_STEP) $(SLOPB)/logs/test-hooks-$*.log scripts/check-no-test-hooks.sh $<
+	@touch $@
+	@echo "slopcc build: $*: audited"
+
+slopcc-libc-build: $(SLOPB_AUDITS) $(SLOPB_COMPONENT_AUDITS)
 endif
 
 # The restricted build itself, then the check of its record and of its environment.
 $(SLOPB_STAMP): $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
                 $(BUILD)/.audit-sloparc $(SLOPB_SRCS) $(SLOPB_HEADERS) Makefile \
                 scripts/slopcc-build.sh scripts/slopcc-record.sh scripts/elf-audit.py \
-                tests/slopcc/slopcc_build_check.py
+                scripts/check-no-test-hooks.sh tests/slopcc/slopcc_build_check.py
 	@scripts/slopcc-build.sh $(SLOPB) slopcc-libc-build BUILD="$(BUILD)"
 	@BUILD="$(BUILD)" SLOPB_SRCS="$(SLOPB_SRCS)" $(PYTHON) tests/slopcc/slopcc_build_check.py \
 	    $(SLOPB)

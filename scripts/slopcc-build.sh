@@ -17,9 +17,10 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root" || exit 1
 
 # The only programs the build may find by name: the shell, make, Python (the ELF audit),
-# readelf (used by the audit), the file utilities the recipes and build-step.sh use, and
-# find and sort (the Makefile's own $(shell ...) calls at parse time).
-TOOLS="sh make python3 readelf mkdir rm touch sed dirname find sort"
+# readelf (used by the audit), the file utilities the recipes and build-step.sh use,
+# find and sort (the Makefile's own $(shell ...) calls at parse time), and grep and tr
+# (scripts/check-no-test-hooks.sh, run on the account tools as the GCC build does; 14j).
+TOOLS="sh make python3 readelf mkdir rm touch sed dirname find sort grep tr"
 
 if [ "$#" -lt 2 ]; then
     echo "usage: $0 DIR TARGET [VARIABLE=VALUE ...]" >&2

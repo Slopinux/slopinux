@@ -41,7 +41,7 @@ BIN = os.path.join(BUILD, "bin")
 TOOLS = {"slopcc": os.path.join(BIN, "slopcc"), "slopas": os.path.join(BIN, "slopas"),
          "sloparc": os.path.join(BIN, "sloparc"), "slopld": os.path.join(BIN, "slopld")}
 BUILD_TOOLS = {"sh", "make", "python3", "readelf", "mkdir", "rm", "touch", "sed",
-               "dirname", "find", "sort"}
+               "dirname", "find", "sort", "grep", "tr"}
 # Names whose use would mean a tool other than slopcc's compiled, preprocessed,
 # assembled, linked or archived: the owners' list (gcc, cc, cpp, as, ld, ar) and the
 # other spellings of the same tools.
@@ -51,6 +51,7 @@ FORBIDDEN = ["gcc", "cc", "c89", "c99", "cpp", "as", "gas", "ld", "ar", "ranlib"
 FORBIDDEN_RE = re.compile(r"^(?:[A-Za-z0-9_.+]+-)*(?:%s)(?:-[0-9][0-9.]*)?$" %
                           "|".join(re.escape(n) for n in FORBIDDEN))
 BUILD_STEP = os.path.join(ROOT, "scripts", "build-step.sh")
+NO_TEST_HOOKS = os.path.join(ROOT, "scripts", "check-no-test-hooks.sh")
 ALLOWED_FIRST = {"mkdir", "rm", "touch", "echo", BUILD_STEP, "find", "rustc"}
 
 failures = []
@@ -152,12 +153,15 @@ def main():
     cmds = read_record(d)
     if not cmds:
         fail("no command was recorded")
+    def under(p):
+        return os.path.abspath(p).startswith(d + os.sep)
+
     asm_from = {}      # X.s -> source
     obj_from = {}      # X.o -> X.s
     archives = {}      # archive -> members
     links = {}         # program -> inputs
     counts = {"slopcc -S": 0, "slopcc -E -P": 0, "slopas": 0, "sloparc": 0, "slopld": 0,
-              "audit": 0, "other": 0}
+              "audit": 0, "test-hook checks": 0, "other": 0}
     for cmd in cmds:
         w = words_of(cmd)
         if not w:
@@ -206,11 +210,10 @@ def main():
                 fail("slopld command without -o: %s" % cmd)
         elif prog == "python3" and args[:1] == ["scripts/elf-audit.py"]:
             counts["audit"] += 1
+        elif prog == NO_TEST_HOOKS and len(args) == 1 and under(args[0]):
+            counts["test-hook checks"] += 1
         else:
             fail("build-step runs %s, which is none of slopcc's tools: %s" % (prog, cmd))
-
-    def under(p):
-        return os.path.abspath(p).startswith(d + os.sep)
 
     objs = []
     for top, _dirs, files in os.walk(os.path.join(d, "obj")):
@@ -254,11 +257,12 @@ def main():
         if not loads or not all(under(os.path.join(ROOT, l)) for l in loads):
             fail("%s.map loads inputs outside %s: %s" % (p, d, loads))
     print("slopcc-libc: %d recorded commands: %d slopcc -S, %d slopcc -E -P, %d slopas, "
-          "%d sloparc, %d slopld, %d ELF audits, %d others (mkdir, rm, touch, echo, and "
-          "the Makefile's $(shell) calls); %d objects, %d archives, %d programs" %
+          "%d sloparc, %d slopld, %d ELF audits, %d test-hook checks, %d others (mkdir, "
+          "rm, touch, echo, and the Makefile's $(shell) calls); %d objects, %d archives, "
+          "%d programs" %
           (len(cmds), counts["slopcc -S"], counts["slopcc -E -P"], counts["slopas"],
-           counts["sloparc"], counts["slopld"], counts["audit"], counts["other"],
-           len(objs), len(archives), len(progs)))
+           counts["sloparc"], counts["slopld"], counts["audit"], counts["test-hook checks"],
+           counts["other"], len(objs), len(archives), len(progs)))
     if failures:
         print("slopcc-libc: FAIL (%d problems)" % len(failures))
         return 1
