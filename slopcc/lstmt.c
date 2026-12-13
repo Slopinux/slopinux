@@ -285,7 +285,7 @@ static void ret_aggregate(struct cg *g, struct node *e)
         m.v = g->sret_slot;
         dst = ir_load(g, IT_I64, &m, 8, 0, 0);
         mem_of_vreg(&m, dst);
-        lower_copy(g, &m, src, a->size);
+        lower_copy_vol(g, &m, src, a->size, lower_is_volatile(e->ety));
         ir_located(g, e->file, e->line);
         i = ir_ins(g, IR_RET, IT_I64);
         if (i != NULL)
@@ -296,7 +296,7 @@ static void ret_aggregate(struct cg *g, struct node *e)
     m.v = ir_slot(g, abi_padded(a), 16, NULL);
     if (m.v == 0)
         return;
-    lower_copy(g, &m, src, a->size);
+    lower_copy_vol(g, &m, src, a->size, lower_is_volatile(e->ety));
     i = ir_ins(g, IR_RET, IT_NONE);
     if (i != NULL) {
         i->agg = a;
@@ -467,12 +467,13 @@ void lower_auto_init(struct cg *g, const struct ir_mem *obj, struct decl *d,
                 sm.sym = s;
                 sm.v = 0;
                 sm.off = 0;
-                lower_copy(g, &m, ir_addr(g, &sm), len);
+                lower_copy_vol(g, &m, ir_addr(g, &sm), len, lower_is_volatile(e->type));
             }
         } else if (is_struct_union(e->type)) {
             unsigned src = lower_struct_value(g, x);
 
-            lower_copy(g, &m, src, cg_size(e->type));
+            lower_copy_vol(g, &m, src, cg_size(e->type),
+                           lower_is_volatile(e->type) || lower_is_volatile(x->ety));
         } else {
             unsigned v = lower_rvalue(g, x);
             struct lval lv;

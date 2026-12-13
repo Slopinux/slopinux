@@ -342,6 +342,15 @@ unsigned lower_builtin(struct cg *g, struct node *e)
 
         if (d == 0 || s == 0 || n == 0 || g->failed)
             return 0;
+        if (is_folded(e->a->next->next) && node_value(e->a->next->next).hi == 0 &&
+            node_value(e->a->next->next).lo <= IR_SMALL_COPY) {
+            /* a small constant size: loads and stores (D-144 choice 15) */
+            struct ir_mem m;
+
+            mem_of_vreg(&m, d);
+            lower_copy(g, &m, s, node_value(e->a->next->next).lo);
+            return d;
+        }
         i = ir_ins(g, IR_COPYN, IT_NONE);
         if (i == NULL)
             return 0;

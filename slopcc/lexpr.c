@@ -430,7 +430,8 @@ unsigned lower_assign(struct cg *g, struct node *e)
         if (lower_lvalue(g, e->a, &lv) < 0)
             return 0;
         if (src != 0 && size != 0)
-            lower_copy(g, &lv.mem, src, size);
+            lower_copy_vol(g, &lv.mem, src, size,
+                           lower_is_volatile(lt) || lower_is_volatile(e->b->ety));
         return ir_addr(g, &lv.mem);
     }
     if (e->op == P_ASSIGN) {
@@ -580,7 +581,7 @@ static unsigned call_value(struct cg *g, struct node *e, unsigned *agg_addr)
             m.off = 0;
             if (m.v == 0)
                 return 0;
-            lower_copy(g, &m, src, a->size);
+            lower_copy_vol(g, &m, src, a->size, lower_is_volatile(arg->ety));
             aggs[k].slot = m.v;
             args[k] = 0;
         }
