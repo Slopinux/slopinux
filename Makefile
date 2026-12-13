@@ -3762,6 +3762,12 @@ SLOPCC2_SRCS := $(foreach o,$(patsubst $(OBJ)/%.o,%,$(SLOPCC2_OBJS)),\
                   $(firstword $(wildcard $(o).c $(o).S)))
 SLOPCC2_HEADERS := $(sort $(wildcard sloplibc/include/*.h sloplibc/include/*/*.h \
                      sloplibc/arch/x86_64/*.h sloplibc/src/*.h slopcc/*.h))
+# The directories the stage-2 builds read (D-151 choice 24), by 14j's rule: the top
+# directories of their sources (slopcc, sloplibc) and of their -I options (sloplibc,
+# slopinit, sloplog; no stage-2 source reads a header of the last two), and scripts
+# for the makefile. The driver replays from a copy of them, so one left out fails the
+# replay.
+SLOPCC2_SOURCE_DIRS := slopcc sloplibc slopinit sloplog scripts
 slopcc2 = $(patsubst $(OBJ)/%,$(SLOPCC2)-$(1)/obj/%,$(2))
 
 $(SLOPCC2)-%/.built: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
@@ -3769,6 +3775,7 @@ $(SLOPCC2)-%/.built: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.aud
                      scripts/slopcc-stage2.mk scripts/slopcc-build.py scripts/slopcc-record.sh
 	@$(PYTHON) scripts/slopcc-build.py build $(SLOPCC2)-$* scripts/slopcc-stage2.mk all \
 	    --name slopcc-stage2-$* --sources "$(SLOPCC2_SRCS)" \
+	    --source-dirs "$(SLOPCC2_SOURCE_DIRS)" \
 	    --outputs "$(SLOPCC2)-$*/bin/slopcc $(SLOPCC2)-$*/bin/slopas" \
 	    --tool slopcc=$(SLOPCC) --tool slopas=$(SLOPAS) --tool sloparc=$(SLOPARC) \
 	    --tool slopld=$(SLOPLD) SLOPB=$(SLOPCC2)-$* SLOPB_OPT=-$* \
