@@ -731,7 +731,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test hostcaps-test decisions-check decisions-check-test \
+        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test run-test-images-test hostcaps-test decisions-check decisions-check-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -3231,6 +3231,10 @@ mkcpio-test:
 initramfs-deps-test:
 	@$(PYTHON) scripts/tests/initramfs-deps-test.py "$(MAKE)"
 
+# Every run-* rule's INITRAMFS/IMAGE is made by one of its prerequisites (Stage 8 #14j).
+run-test-images-test:
+	@$(PYTHON) scripts/tests/run-test-images-test.py "$(MAKE)"
+
 # The guard that keeps "refused without privilege" cases off a privileged host (#84).
 hostcaps-test:
 	@$(PYTHON) scripts/tests/hostcaps-test.py
@@ -3846,6 +3850,7 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 check: check-env rust-version-test kernel-module-test all toolchain-check slophello-test libc-test-run malloc-debug-run \
        malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test \
+       run-test-images-test \
        hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
