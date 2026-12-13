@@ -638,6 +638,13 @@ SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser 
                         tests/stage6 slopinit sloplog tests/sloplog tests/slopinit slopbox \
                         tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
                         tests/slopsh
+# 14j (D-149): the components' sources, the headers their -I options reach and their
+# test programs' sources (the directories the recorded commands read: every source's
+# directory and every -I directory, by top directory; slopcrypto for src/ and
+# include/). The driver copies them for its replay, so one left out fails the replay.
+SLOPB_SOURCE_DIRS += slophello slopcrypto slopuser slopbox slopgfx slopnet slopsh \
+                     tests/slopcrypto tests/slopuser tests/stage6 tests/slopinit \
+                     tests/sloplog tests/slopbox tests/slopgfx tests/slopnet tests/slopsh
 SLOPB_HEADERS  += $(sort $(wildcard slopbox/*.h slopsh/*.h slopuser/*.h slopnet/*.h \
                     slopgfx/*.h slopcrypto/include/*.h slopcrypto/src/*.h \
                     tests/slopcrypto/*.h))
