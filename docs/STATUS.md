@@ -12,27 +12,33 @@ kept. The instruction counter (`scripts/qemu-insn-count.c`, a QEMU user-mode plu
 and `scripts/count-insns.sh`; `qemu-user` added to CI) and `make slopcc-opt-gain` on
 two stage-2 builds through 14i's driver: the `-O1` stage-2 compiler and assembler
 execute 2,877,936,273 instructions on the owners' workload against 8,542,117,976 at
-`-O0` (2.968×, threshold 2×) and slopcc's `.text` is 485,866 bytes against 1,352,252
+`-O0` (2.968×, threshold 2×) and slopcc's `.text` is 486,622 bytes against 1,355,377
 (64.1% smaller, threshold 25%); both met; all 236 counts identical in a second run in a
-fresh container. `SLOPB_OPT=-O1` builds the whole slopcc build at `-O1`. Evidence,
-2026-12-13, dev container, one suite at a time: `slopcc-opt-test` PASS (740 checks, 23
-case programs each built six ways, 6,535 integer and 19 floating expressions folded,
-15 not; under `qemu-x86_64`); `slopcc-codegen-fuzz-opt` 10,000 programs PASS;
+fresh container and again after the review round (QEMU 11.1.4; the check enforces the
+thresholds, not the exact counts, which can change with CI's rolling `qemu-user`). `SLOPB_OPT=-O1` builds the whole slopcc build at `-O1`. Evidence,
+2026-12-13, dev container, one suite at a time: `slopcc-opt-test` PASS (1,151 checks,
+26 case programs each built six ways and assembled by both GNU `as` and slopas, 6,535
+integer and 19 floating expressions folded, 15 not; under `qemu-x86_64`); `slopcc-codegen-fuzz-opt` 10,000 programs PASS;
 `slopcc-codegen-fuzz` with `-O1` 10,000 programs PASS (the 2 known GCC `-O2`
 disagreements); with and without `-O1`: `slopcc-codegen-test` 261, `slopcc-run-test`
 (25 programs), `slopcc-ubsan-test` 4,103 checks (the same 702 traps), `slopcc-float-consts`
 100 units, PASS; `slopcc-ubsan-fuzz`, `slopcc-ubsan-sources`, `slopcc-abi-matrix` (795
 signatures), `slopcc-codegen-sources` (327 runs) PASS; `slopcc-libc-math` and
 `slopcc-ubsan-libc` (396 checks) at `-O1` under `qemu-x86_64` give GCC's output;
-`qemu-insn-count-test` 14 checks, `qemu-insn-count-check`, `slopcc-build-check-test` 54
-cases, `slopcc-libc` at `-O0` and `-O1` (after the merge of 14k at `e1be90f5`, with its UBSan builds: 1,585 commands, 1,092 files replayed, each level) PASS; the
+`qemu-insn-count-test` 17 checks (with the liveness work bound), `qemu-insn-count-check`,
+`slopcc-build-check-test` 72 cases, `slopcc-libc` at `-O0` and `-O1` (after the merge of 14k at `e1be90f5`, with its UBSan builds: 1,585 commands, 1,092 files replayed, each level) PASS; the
 770 slopcc-built assembly files of both levels assemble to GNU `as`'s objects. On the
 `-O1` build `slopsh-test` fails only the GCC build's 6 tests (the 3 small-stack tests of
 D-147 question A pass), `slopcrypto-test` fails its constant-time audit with the same
 32 problems as at `-O0` (no function gains a conditional jump at `-O1`; no
 constant-time claim), `journal-fuzz` 41 s → 20 s, `libc-test-debug` under
-`qemu-x86_64` 32.7 s → 17.1 s. Mutation check: 45 mutants, 40 killed, 5 survivors
-explained (README §18). `analyze.sh` on the 11 changed C files PASS. Not run: `make
+`qemu-x86_64` 32.7 s → 17.1 s. Mutation check: 48 mutants, 44 fail a suite (two of them,
+the store masks, only through an assembly-text assertion: equivalent in behaviour),
+4 survivors explained (README §18). Independent review of `58f766ba` (0 P1, 2 P2, 6
+P3): liveness iterates in postorder (a 9,000-label backward chain 15.2 s → 0.84 s), the
+build check takes one `-O0`/`-O1` in one fixed place, opt-test assembles with slopas
+too, three new cases, D-148 choices 15–23; its claim that the byte-store mutant is not
+equivalent was checked and does not hold (README §18). `analyze.sh` on the 11 changed C files PASS. Not run: `make
 check`, `make run-tests`, any QEMU boot, `repro-check`, the full `analyze`; CI has not
 run the branch.
 
