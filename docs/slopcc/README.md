@@ -966,7 +966,7 @@ that carry a name are internal errors no program reaches.
 elimination (`odce.c`) and register allocation (`opromote.c`, `ra.c`, `x86reg.c`),
 driven by `opt.c`; off by default. `make slopcc-opt-gain` measures criterion 12.6 on
 two stage-2 builds (`make slopcc-stage2`) with the instruction counter
-(`scripts/count-insns.sh`, `scripts/qemu-insn-count.c`, needs `qemu-x86_64`): 2.968×
+(`scripts/count-insns.sh`, `scripts/qemu-insn-count.c`, needs `qemu-x86_64`): 2.973×
 fewer instructions, `.text` 64.1% smaller (QEMU 11.1.4; the check enforces the
 thresholds). The independent review of `58f766ba` is answered (liveness in postorder,
 one fixed `-O` place in the build check, slopas in `slopcc-opt-test`, D-151 choices
@@ -5045,7 +5045,8 @@ to build the plugin (only for `qemu-insn-count-check`). CI installs `qemu-user`.
 (`build/slop-stage2-O0` and `-O1`): slopcc's and slopas's sources, and a sloplibc,
 compiled by the GCC-built slopcc with `-O0` or `-O1`, assembled by slopas, linked by
 slopld, through 14i's driver (every command one of the fixed forms, the replay
-reproducing every file; D-151 choices 9 and 10). `make slopcc-opt-gain`
+reproducing every file from a copy of the directories `slopcc sloplibc slopinit
+sloplog scripts`; D-151 choices 9, 10 and 24). `make slopcc-opt-gain`
 (`tests/slopcc/opt_gain.py`) runs the owners' workload on both: the stage-2 slopcc
 compiles each of the 59 C sources of `libsloplibc.a` with the slopcc build's options
 (no `-O`, the default), the stage-2 slopas assembles the output; each of the 236 runs
@@ -5055,19 +5056,29 @@ and from the GCC-built tools.
 
 | | `-O0` build | `-O1` build | |
 |---|---|---|---|
-| slopcc runs | 4,351,426,881 instructions | 1,439,992,816 | 3.022× fewer |
-| slopas runs | 4,190,691,095 | 1,437,943,457 | 2.914× fewer |
-| **together** | **8,542,117,976** | **2,877,936,273** | **2.968× fewer** (threshold 2×: met) |
-| **`.text` of slopcc** | **1,355,377 bytes** | **486,622 bytes** | **64.1% smaller** (threshold 25%: met) |
-| `.text` of slopas | 351,895 bytes | 119,906 bytes | 65.9% smaller |
+| slopcc runs | 4,351,440,255 instructions | 1,439,997,532 | 3.022× fewer |
+| slopas runs | 4,275,607,730 | 1,462,003,868 | 2.924× fewer |
+| **together** | **8,627,047,985** | **2,902,001,400** | **2.973× fewer** (threshold 2×: met) |
+| **`.text` of slopcc** | **1,357,197 bytes** | **487,172 bytes** | **64.1% smaller** (threshold 25%: met) |
+| `.text` of slopas | 354,419 bytes | 120,659 bytes | 66.0% smaller |
 
-For comparison, the GCC `-O2` build of slopcc has a `.text` of 327,711 bytes. Every
+For comparison, the GCC `-O2` build of slopcc has a `.text` of 328,159 bytes. Every
 count per source is in `build/reports/slopcc-opt-gain.txt`. Repeated in a fresh
 container after the merge of 14k (the stage-2 trees rebuilt, 1 min 49 s for the whole
 target): all 236 counts identical to the first run's. Repeated after the liveness change
 of the review round (1 min 19 s): the same 236 counts (the workload runs the stage-2
 slopcc without `-O`, so liveness does not run), and the sizes above, which grew with
-slopcc's code (before: 1,352,252 and 485,866 bytes, GCC `-O2` 327,135).
+slopcc's code (before: 1,352,252 and 485,866 bytes, GCC `-O2` 327,135). Repeated after
+the merge of 14k at `d971c03f`, which brings the maintainer-review fixes of slopas (14g:
+a section name used as a symbol is refused, checked after the last line; unreferenced
+undefined `.weak` symbols are not written) and of the build driver (14i: the replay
+from a copy of the source directories) (45 s): the slopas runs execute more
+instructions (−O0 4,190,691,095 → 4,275,607,730; −O1 1,437,943,457 → 1,462,003,868),
+slopcc's nearly the same (4,351,426,881 → 4,351,440,255; 1,439,992,816 →
+1,439,997,532); together 8,542,117,976 → 8,627,047,985 and 2,877,936,273 →
+2,902,001,400, 2.968× → 2.973×; `.text` of slopcc 1,355,377 → 1,357,197 and 486,622 →
+487,172 (64.1% both), GCC `-O2` 327,711 → 328,159. The table shows the current
+numbers.
 
 All counts here are from QEMU 11.1.4 (the dev image, `slopinux-dev:qemu-user`). CI
 installs Arch's current `qemu-user`, a rolling release, so the exact counts can differ
@@ -5204,7 +5215,7 @@ to 14k.
 
 ### Not done in 14l
 
-- The owners' answers to D-151's 23 numbered choices, among them where the dev
+- The owners' answers to D-151's 24 numbered choices, among them where the dev
   container definition lives (choice 14: only CI installs `qemu-user`) and the
   instruction selector's share of the gain, which is not measured (choice 15).
 - Optimisation is off by default (choice 1): every build, suite and golden file stays

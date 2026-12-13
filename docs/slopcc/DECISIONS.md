@@ -2584,13 +2584,26 @@ D-149 14j's).*
       GCC-built tools, so an optimisation that changed the generated code would fail
       the gain check, not only the other suites. Alternatives: (a) as now; (b) the
       thresholds only.
+  24. **The stage-2 builds' source directories.** Since 14i's review the driver hashes
+      and copies only the directories named by `--source-dirs` and replays the build
+      from that copy (D-145). Each driver run names its own set, so the two stage-2
+      trees get `SLOPCC2_SOURCE_DIRS` (`slopcc sloplibc slopinit sloplog scripts`) and
+      the slopcc build, also with `SLOPB_OPT=-O1`, keeps 14j's `SLOPB_SOURCE_DIRS`. The
+      set is derived from the recorded commands by 14j's rule: the top directory of
+      every source (`slopcc`, `sloplibc`) and of every `-I` option (`sloplibc`,
+      `slopinit`, `sloplog`), and `scripts` for the makefile. The replay shows the set
+      is enough: without `sloplibc` it fails (127 problems). `slopinit` and `sloplog`
+      are named by the `-I` options, but no stage-2 source reads a header there (the
+      replay passes without either); they are kept, as 14j's rule asks. Alternatives:
+      (a) as now; (b) only the directories the replay needs (`slopcc sloplibc
+      scripts`).
 - **Why:** the most conservative reading of every point the owners left open: one
   level, off by default; only what the measurements need (integers in registers, the
   three listed transformations); every transformation exact (no folding that could
   change a result, a trap or an exception flag); the existing builds, golden files and
   suites unchanged; the gain measured on exactly the owners' workload and checked by
   `make check`.
-- **Consequences:** the stage-2 slopcc built with `-O1` executes 2.968 times fewer
+- **Consequences:** the stage-2 slopcc built with `-O1` executes 2.973 times fewer
   instructions on the workload than built with `-O0` and its `.text` is 64.1% smaller
   (README §18); both thresholds are met. `make check` takes longer (the `-O1` suites,
   the 10,000-program fuzz, two stage-2 builds and 236 counted runs under
