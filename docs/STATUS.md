@@ -1552,7 +1552,8 @@ head is the first that can.
 
 **Stage 8 #14 part 10 (slopcc 14j, D-149, [docs/slopcc/README.md](slopcc/README.md) §17):**
 every other C component and C test program built by slopcc's tools, on branch
-`stage8-14j-slopcc-components` (stacked on 14i, merged with 14i at `a31fba92`).
+`stage8-14j-slopcc-components` (stacked on 14i, merged with 14i at `c71a9d34`, which
+brings the owners' decisions of D-145's questions A and B).
 Implemented, not accepted. 14i's driver is extended, not duplicated: `make slopcc-libc`
 now builds slophello, slopbox, slopsh, slopinit, sloplog, slopcrypto, slopuser, slopnet,
 slopgfx and the stage 6, parser and resolver test programs in `build/slop/` (34
@@ -1576,7 +1577,12 @@ files identical; 43 forbidden names probed, none on the build's `PATH`);
 32 of them components'); `slopcc-build-check-test` PASS (52 cases),
 `slopcc-libc-compare-test` PASS (19), `run-test-images-test` PASS (45),
 `run-tests-order-test` PASS (all seven slopcc suites after the default build's); `make
--n run-tests` from an empty build directory shows the boots in that order. On the
+-n run-tests` from an empty build directory shows the boots in that order. After the
+merge of `c71a9d34`, one at a time with `build/test` on a tmpfs: `decisions-check`,
+`slopas-diff` (626 of 626), `slopld-diff` (76 links), `slopcc-libc` from scratch (the
+same 849 commands and 589 files), `slopcc-libc-compare` (the same counts),
+`slopcc-build-check-test` (52), `slopcc-libc-compare-test` (19), `run-tests-order-test`
+and `run-test-images-test` PASS. On the
 slopcc build every host suite gives the GCC build's result except `slopsh-test` (three
 small-stack tests, open question A; the five `slopsh-fault-test` tests pass) and
 `slopcrypto-test` (the constant-time branch audit, choice 4: 128-bit shift expansion,
@@ -1588,7 +1594,11 @@ unspecified (`tests/slopnet/parser-test.c` line 619, `tests/sloplibc/resolv-test
 line 478; a defect of `main`, left to the owners). Times in README §17. CI run
 49063165771 on `62e4bd6c` (before the move to 14i's driver): `make run-tests` PASS, the
 first run of the five slopcc QEMU suites, all passing; `make check (root)` failed only
-on `slopas-diff` (D-145 A and B), after `run-test-images-test` passed. Not run locally:
+on `slopas-diff` (D-145 A and B, decided since; `slopas-diff` passes on this head), after
+`run-test-images-test` passed. No CI run has yet passed `make check` on the branch; the
+run on this head is the first that can reach the slopcc targets. 14j stays implemented,
+not yet accepted, until one has. `slopcc-components-test` is in no CI job (choice 1).
+Not run locally:
 `make check`, `make run-tests`, any QEMU boot, `repro-check`, `slopcc-libc-repro`, the
 full `analyze`. No C file of a component changed; no bug of 14d-14h found.
 

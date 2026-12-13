@@ -946,9 +946,12 @@ suites (`run-test-*-slopcc`) are in `make run-tests`, after every default-build 
 **Not met for acceptance:** `slopsh-test` (three small-stack tests, open question A)
 and `slopcrypto-test` (the constant-time branch audit, choice 4) fail on the slopcc
 build (`journal-fuzz` passes since the copy change of D-144 choice 15, choice 6;
-`slopsh-fault-test` is linked with 14i's `--wrap` form and its tests pass); CI's `make check` has
-not passed on the branch (it stops at `slopas-diff`, D-145 A and B, before the slopcc
-targets); `slopcc-components-test` is in no CI job. **For 14k** (UBSan builds with
+`slopsh-fault-test` is linked with 14i's `--wrap` form and its tests pass); no CI run
+has yet passed `make check` on the branch: until the owners decided D-145's questions A
+and B (2026-12-13) it stopped at `slopas-diff`, which passes since their implementations
+were merged here (14i at `c71a9d34`), so the next CI run is the first that can reach the
+slopcc targets; `slopcc-components-test` is in no CI job, so the slopcc build's host
+suites run only locally (choice 1). **For 14k** (UBSan builds with
 slopcc's instrumentation): the slopcc build has no UBSan programs yet; the suites that
 check both builds take the list of builds from an environment variable
 (`JOURNAL_FUZZ_BINS`, `SLOPCRYPTO_TEST_BINS`/`SLOPCRYPTO_TEST_ARCHIVES`,
@@ -3936,14 +3939,24 @@ Makefile as `SLOPB_LINK_<name>`, and the GCC link's wrapped symbols as
 between `-Map=` and `-o` since D-145 choice 4 was widened); the ELF audit with the map and, for `slopuser`, `login` and
 `passwd`, the test-hook check run afterwards outside the restricted build, on the
 verified files (D-149 choice 7). Every real source compiled and linked as it is: no
-component source was changed, no slopcc, slopas or slopld refusal was reached, and
-neither of D-145's open questions A and B was met.
+component source was changed, no slopcc, slopas or slopld refusal was reached, and no
+source reaches the constructs of D-145's questions A and B (decided 2026-12-13: long
+assembly lines, a 32-bit address register in `__asm__`).
 
 On 2026-12-13 in the dev container, from an empty `build/slop/` (after the merge of 14i
 at `a31fba92`): 849 recorded commands (296 `mkdir`, 255 `slopcc -S`, 2 `slopcc -E -P`,
 257 `slopas`, 3 `sloparc`, 36 `slopld`), the replay reproduced all 589 files byte for
 byte, 43 forbidden names were probed and none was on the build's `PATH` (`mkdir` and
-the four tools); 1 min 34 s with the 36 audits and the 3 test-hook checks.
+the four tools); 1 min 34 s with the 36 audits and the 3 test-hook checks. After the
+merge of 14i at `c71a9d34` (D-145's questions A and B decided and implemented), from an
+empty `build/slop/` again: the same 849 commands and 589 files (3 min 8 s), and
+`slopcc-libc-compare` gives the same counts: the merge changed no component source and
+no rule of the build, and no source reaches the two decided constructs. The same day,
+one at a time with `build/test` on a tmpfs: `decisions-check`, `slopas-diff` (626
+inputs, 626 objects the same), `slopld-diff` (76 links, 25 runs identical; it builds
+every audit stamp, the slopcc build's included), `slopcc-build-check-test` (52),
+`slopcc-libc-compare-test` (19), `run-tests-order-test` and `run-test-images-test` (45)
+PASS.
 
 ### Tests
 
@@ -4085,8 +4098,9 @@ All together: GCC about 141 s, slopcc about 969 s (16 min).
   (13 s of 120 s), `run-test-login-slopcc` PASS (47 checks), `run-test-slopnet-slopcc`
   PASS, `run-test-stage6-system-slopcc` its checks passing; 36 slopcc programs audited;
   14i's slopcc debug libc-test booted in 28 s of 60 s. The same run's `make check
-  (root)` failed only on `slopas-diff` (D-145 A and B); `run-test-images-test` passed
-  before it (45 rules) and nothing after `slopas-diff` ran. `make -n` of each of the
+  (root)` failed only on `slopas-diff` (D-145 A and B, decided since; `slopas-diff`
+  passes after the merge of 14i at `c71a9d34`); `run-test-images-test` passed before it
+  (45 rules) and nothing after `slopas-diff` ran. `make -n` of each of the
   five suites from an empty build directory (2026-12-13, after the move) shows
   `slopcc-build.py build`, the `verify` steps, the three test-hook checks, the audits,
   then the image recipe (`make-initramfs.sh`, or `make-stage6-root-image.sh`) and the
@@ -4119,6 +4133,8 @@ scripts, 1,808 slopcrypto API iterations) found no output difference.
   6 image, which needs `fakeroot`, absent from the dev container); CI's `make check`
   runs it last.
 - The QEMU suites have not been booted on the current version (driver build) by the
-  agent or by CI; CI's `make check` has not passed on the branch (`slopas-diff`, D-145
-  A and B); `slopcc-components-test` is in no CI job.
+  agent or by CI; no CI run has yet passed `make check` on the branch (the first that
+  can is the run on the head with D-145 A and B merged, `c71a9d34` and later);
+  `slopcc-components-test` is in no CI job, so the slopcc build's host suites run only
+  locally (D-149 choice 1).
 - The UBSan builds (14k) and the Rust programs (SPAM, out of 14's scope).

@@ -1794,6 +1794,8 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   measured stack sizes. Revised again after 14i's `a31fba92` (the `slopld` form takes
   `--wrap=NAME`; 14i's QEMU suites after the default build's; `slopcc-libc-repro` apart
   from `repro-check`): open question B resolved, choices 9, 11 and 13 updated.
+  Renumbered from D-147 and merged with 14i at `c71a9d34` (D-145's questions A and B
+  decided; `slopas-diff` passes, so CI's `make check` can reach the slopcc targets).
 - **Problem:** sub-item 14j must build slopbox, slopsh, slopinit, sloplog, slopcrypto,
   slopuser, slopnet, slophello and the C test programs with slopcc's tools only, and
   show that each component's suite, and the QEMU suites that boot them, pass with those
