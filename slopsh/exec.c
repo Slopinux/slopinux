@@ -201,7 +201,7 @@ static int execute_compound(struct sh_state *shell, const struct sh_command *com
     if (command->kind == SH_SUBSHELL) {
         if (child)
             return run_subshell(shell, command);
-        struct sh_launch launch = {0, 1, 0, 1};
+        struct sh_launch launch = {0, 1, 0, 1, 0};
         pid_t pid = sh_fork(shell, &launch);
         if (pid < 0)
             return 1;

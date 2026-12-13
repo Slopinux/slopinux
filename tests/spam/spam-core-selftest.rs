@@ -413,6 +413,7 @@ fn test(c: &mut Checks) -> Result<()> {
     );
     versions(c, &digests)?;
     alias_trees(c, &engines)?;
+    env_shell(c)?;
     let path = fs::cstr("/var/lib/spam")?;
     let mut stat = core::mem::MaybeUninit::uninit();
     // SAFETY: fixed read-only lookup in the disposable guest.
@@ -426,6 +427,80 @@ fn test(c: &mut Checks) -> Result<()> {
     setuid_copies(c)?;
     foreign_homes(c)?;
     Ok(())
+}
+/// Stage 8 #12 part 5 (D-136): `spam env shell NAME` as uid/gid 1000 replaces
+/// itself with the real slopsh, whose PATH has the profile's programs first and
+/// whose SPAM_ENV names the profile; the shell's exit status is spam's.
+fn env_shell(c: &mut Checks) -> Result<()> {
+    let key = "/input/key.pub";
+    command(c, &["profile", "create", "envwork"], 0, "env shell: create a named profile");
+    command(
+        c,
+        &["install", "/input/package.slpkg", "--key", key, "--profile", "envwork"],
+        0,
+        "env shell: install a program into it",
+    );
+    let script = "hello || exit 9\n\
+case $SPAM_ENV:$PATH in envwork:/home/guest/state/profiles/envwork/current/tree/bin:/bin) exit 5 ;; esac\n\
+exit 6\n";
+    let input = fs::absolute("/input", false)?;
+    input.write_new("env-shell.sh", script.as_bytes())?;
+    let env = ["HOME=/home/guest", "PATH=/bin", "SHELL=/bin/slopsh"];
+    let args = ["env", "shell", "envwork", "--root", "/home/guest/state"];
+    let got = spawn_stdin(1000, "/bin/spam", &args, &env, "/input/env-shell.sh")?;
+    c.check(
+        got & 0x7f == 0 && (got >> 8) & 255 == 5,
+        "env shell: slopsh runs the profile's program through PATH, sees SPAM_ENV, and its status is spam's",
+    );
+    if got & 0x7f != 0 || (got >> 8) & 255 != 5 {
+        let _ = errln!("spam-core-selftest: env shell status {}", got);
+    }
+    let nested = ["HOME=/home/guest", "PATH=/bin", "SHELL=/bin/slopsh", "SPAM_ENV=envwork"];
+    let got = spawn_stdin(1000, "/bin/spam", &args, &nested, "/input/env-shell.sh")?;
+    c.check(got & 0x7f == 0 && (got >> 8) & 255 == 1, "env shell: refused inside another env shell");
+    Ok(())
+}
+/// Run `program` as `uid` with stdin read from `stdin` (opened as root first).
+fn spawn_stdin(uid: u32, program: &str, arguments: &[&str], environment: &[&str], stdin: &str) -> Result<i32> {
+    let input = fs::cstr(stdin)?;
+    let mut strings: Vec<CString> = alloc::vec![fs::cstr(program)?];
+    for arg in arguments {
+        strings.push(fs::cstr(arg)?);
+    }
+    let mut pointers: Vec<*const ffi::c_char> = strings.iter().map(|s| s.as_ptr()).collect();
+    pointers.push(core::ptr::null());
+    let environment: Vec<CString> = environment.iter().map(|e| fs::cstr(e)).collect::<Result<_>>()?;
+    let mut env: Vec<*const ffi::c_char> = environment.iter().map(|s| s.as_ptr()).collect();
+    env.push(core::ptr::null());
+    // SAFETY: single-threaded test process; argv/env allocations stay alive in both processes.
+    let pid = unsafe { ffi::fork() };
+    if pid < 0 {
+        return Err(Error::Io(ffi::errno()));
+    }
+    if pid == 0 {
+        // SAFETY: a disposable QEMU child: the lowest free descriptor after
+        // closing 0 becomes stdin; then drop group and user before exec.
+        unsafe {
+            ffi::close(0);
+            if ffi::openat(ffi::AT_FDCWD, input.as_ptr(), 0) != 0 || ffi::setgid(uid) != 0 || ffi::setuid(uid) != 0 {
+                ffi::_exit(126);
+            }
+            ffi::execve(strings[0].as_ptr(), pointers.as_ptr(), env.as_ptr());
+            ffi::_exit(127);
+        }
+    }
+    let mut status = 0;
+    loop {
+        // SAFETY: wait only for our child; status points to writable memory.
+        let waited = unsafe { ffi::waitpid(pid, &mut status, 0) };
+        if waited == pid {
+            return Ok(status);
+        }
+        if waited < 0 && ffi::errno() == ffi::EINTR {
+            continue;
+        }
+        return Err(Error::Io(ffi::errno()));
+    }
 }
 /// The active tree's link for bin/hello, read as root without following it.
 fn active_hello() -> Option<alloc::string::String> {
@@ -636,6 +711,7 @@ fn system(c: &mut Checks) -> Result<()> {
         ("/var/lib/spam/profiles/default/current/tree", (0, 0o755)),
         ("/var/lib/spam/profiles/default/current/aliases", (0, 0o755)),
         ("/var/lib/spam/profiles/default/current/database.json", (0, 0o644)),
+        ("/var/lib/spam/profiles/default/current/previous.json", (0, 0o644)),
     ] {
         c.check(mode_of(path) == Some(expected), "system state is root-owned, readable, writable only by root");
     }
@@ -715,6 +791,42 @@ fn system(c: &mut Checks) -> Result<()> {
     c.check(snapshot_var()? == before, "nothing in /var/lib/spam changed during the user's operations");
     system_reader(c)?;
     system_aliases(c)?;
+    system_history(c)?;
+    Ok(())
+}
+/// Stage 8 #12 part 1 (D-131) in the system scope: an ordinary user reads the
+/// history without the lock and cannot roll back or clean; root rolls back,
+/// undoes the rollback and cleans, and the state stays consistent.
+fn system_history(c: &mut Checks) -> Result<()> {
+    let before = snapshot_var()?;
+    spam_as(c, Some(1000), &["history", "--system", "--json"], 0, "an ordinary user reads the system history");
+    spam_as(c, Some(1000), &["transaction", "list", "--system"], 0, "an ordinary user reads the system transaction list");
+    spam_as(c, Some(1000), &["rollback", "--system"], 1, "an ordinary user cannot roll the system scope back");
+    spam_as(c, Some(1000), &["rollback", "--system", "--dry-run"], 1, "nor preview a system rollback");
+    spam_as(c, Some(1000), &["clean", "--system", "--yes"], 1, "an ordinary user cannot clean the system scope");
+    c.check(snapshot_var()? == before, "the user's history commands change nothing in /var/lib/spam");
+    spam_as(c, None, &["rollback", "--system"], 0, "root rolls the system scope back one step");
+    spam_as(c, None, &["check", "--system"], 0, "the system state is consistent after the rollback");
+    spam_as(c, None, &["rollback"], 0, "root undoes the rollback (root without a flag: system scope)");
+    spam_as(c, None, &["clean", "--system"], 1, "clean without --yes is refused");
+    let generations = "/var/lib/spam/profiles/default/generations";
+    let count = || fs::absolute(generations, false).and_then(|d| d.children()).map(|n| n.len()).ok();
+    let before_clean = count();
+    spam_as(c, None, &["clean", "--system", "--yes"], 0, "root cleans the system scope's old states");
+    let after_clean = count();
+    c.check(
+        matches!((before_clean, after_clean), (Some(b), Some(a)) if a < b),
+        "clean removed at least one of the system scope's old states",
+    );
+    if !matches!((before_clean, after_clean), (Some(b), Some(a)) if a < b) {
+        let _ = errln!("spam-core-selftest: generations before clean {:?}, after {:?}", before_clean, after_clean);
+    }
+    spam_as(c, None, &["check", "--system"], 0, "the system state is consistent after clean");
+    spam_as(c, None, &["verify", "launch@1.0.0", "--system"], 0, "a kept package still verifies after clean");
+    c.check(
+        mode_of("/var/lib/spam/profiles/default/generations") == Some((0, 0o755)),
+        "clean leaves the system generations directory root-owned 0755",
+    );
     Ok(())
 }
 /// D-090 alias trees in the system scope (D-093): root installs the PR #106

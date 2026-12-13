@@ -39,6 +39,7 @@ fn record(name: &str, version: &str) -> Record {
         protected: false,
         with_optional: false,
         files: Vec::new(),
+        repository: None,
     }
 }
 fn records(list: &[(&str, &str)]) -> Vec<Record> {

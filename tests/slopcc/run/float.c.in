@@ -57,7 +57,8 @@ static volatile long long vll[] = { 7, -7, 9007199254740993LL, -9223372036854775
 static volatile unsigned long long vull[] = { 7, 9223372036854775808ULL,
                                               18446744073709551615ULL,
                                               9223372036854777856ULL,
-                                              9223372036854776833ULL, 0x8000000000000401ULL };
+                                              9223372036854776833ULL, 0x8000000000000401ULL,
+                                              0 };
 static volatile signed char vsc = -100;
 static volatile unsigned char vuc = 200;
 static volatile short vs = -30000;
@@ -139,6 +140,11 @@ static void conversions(void)
     p_d("ull2dsmall", (double)vull[0]);
     p_ld("ull2l", vull[2]);
     p_ld("ull2lbig", vull[3]);
+    p_f("ull2f0", (float)vull[6]);
+    p_d("ull2d0", (double)vull[6]);
+    p_ld("ull2l0", vull[6]);
+    p_d("ull2d63", (double)vull[1]);
+    p_ld("ull2l63", vull[1]);
     p_f("sc2f", vsc);
     p_d("uc2d", vuc);
     p_ld("s2l", vs);
@@ -377,6 +383,27 @@ static void builtins(void)
     p_d("nan", __builtin_nan(""));
 }
 
+/* frame homes are 16 bytes in a function with a long double vreg: here the only one,
+ * and the last one after integer vregs (a 10-byte fstpt into an 8-byte home at -8(%rbp)
+ * would overwrite the saved %rbp) */
+static long double l_only(void)
+{
+    static long double s = -1.25L;
+
+    return s;
+}
+
+static long double l_last(int n)
+{
+    return vl[(n * 3 + 1) & 3];
+}
+
+static void homes(void)
+{
+    p_ld("lonly", l_only());
+    p_ld("llast", l_last(vi[0]));
+}
+
 int main(void)
 {
     arithmetic();
@@ -385,5 +412,6 @@ int main(void)
     assignments();
     memory();
     builtins();
+    homes();
     return 0;
 }

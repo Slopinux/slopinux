@@ -9,10 +9,11 @@
  * Constant classes: __builtin_offsetof is an integer constant expression when its
  * array designators are; __builtin_huge_val*, __builtin_inf* and __builtin_nan* with a
  * string literal are arithmetic constant expressions (C17 7.12p4-5 require INFINITY
- * and NAN to be constant expressions); every other builtin is a call.
+ * and NAN to be constant expressions); every other builtin is a call. GCC folds
+ * __builtin_clz* and __builtin_ctz* of a constant into an integer constant expression;
+ * C17 does not require that and no source needs it, so slopcc does not (owner decision
+ * of 2026-12-06, docs/slopcc/README.md §1 item 14).
  */
-
-#include <stdio.h>
 
 #include "sema.h"
 
@@ -185,8 +186,8 @@ static int result_kind(unsigned id)
     case B_HUGE_VALF: case B_INFF: case B_NANF: return TY_FLOAT;
     case B_HUGE_VALL: case B_INFL: case B_NANL: return TY_LDOUBLE;
     case B_CLZ: case B_CLZL: case B_CLZLL: case B_CTZ: case B_CTZL: case B_CTZLL:
-    case B_ISNAN: case B_ISINF: case B_ISFINITE: case B_ISNORMAL: case B_SIGNBIT:
-    case B_FPCLASSIFY:
+    case B_ISNAN: case B_ISINF: case B_ISFINITE:
+    case B_ISNORMAL: case B_SIGNBIT: case B_FPCLASSIFY:
         return TY_INT;
     case B_BSWAP16: return TY_USHORT;
     case B_BSWAP32: return TY_UINT;
@@ -306,32 +307,27 @@ struct node *builtin_call(struct sema *s, struct node *n)
         return n;
     }
     case B_MEMCPY: {
-        /* void *__builtin_memcpy(void *, const void *, unsigned long), arguments
-         * converted as by assignment, like a call through that prototype */
-        struct type *vt = basic_type(s, TY_VOID);
-        struct type *pt[3];
-        struct node **arg = &n->a;
+        /* void *__builtin_memcpy(void *, const void *, size_t), as memcpy (C17 7.24.2.1) */
+        struct type *params[3];
 
-        pt[0] = pointer_to(s, vt);
-        pt[1] = pointer_to(s, with_quals(s, vt, Q_CONST));
-        pt[2] = s->size_t_type;
-        n->ety = pt[0];
-        for (i = 0; i < 3 && *arg != NULL; i++) {
-            struct node *next = (*arg)->next;
-            char text[32];
+        params[0] = pointer_to(s, basic_type(s, TY_VOID));
+        params[1] = pointer_to(s, with_quals(s, basic_type(s, TY_VOID), Q_CONST));
+        params[2] = s->size_t_type;
+        n->ety = params[0];
+        for (link = &n->a, i = 0; i < 3 && *link != NULL; link = &(*link)->next, i++) {
+            char what[32];
 
-            (void)snprintf(text, sizeof text, "passing argument %u of", i + 1);
-            *arg = assign_conv(s, expr(s, *arg), pt[i], text, *arg);
-            (*arg)->next = next;
-            if (is_error((*arg)->ety))
+            (void)snprintf(what, sizeof what, "passing argument %u of", i + 1);
+            *link = assign_conv(s, expr(s, *link), params[i], what, *link);
+            if (is_error((*link)->ety))
                 return bad(s, n);
-            arg = &(*arg)->next;
         }
         return n;
     }
     case B_UNREACHABLE:
         return n;
     default:
+        serr(s, n, "internal error: no semantics for '%s'", n->name->name);
         return bad(s, n);
     }
 }

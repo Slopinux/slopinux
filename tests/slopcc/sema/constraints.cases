@@ -651,16 +651,28 @@ FILE:13: error: 'struct s@11' has no member named 'c'
 FILE:14: error: the first argument of 'offsetof' has type 'int', not a complete struct or union (C17 7.19p3)
 FILE:15: error: argument 3 of '__builtin_add_overflow' is not a pointer to a non-const integer type other than _Bool and enum (has 'pointer to const int')
 FILE:16: error: argument 3 of '__builtin_add_overflow' is not a pointer to a non-const integer type other than _Bool and enum (has 'pointer to _Bool')
-### builtin-errors-2
-int f(double d, int *ip, const char *s) {
-    char *q = __builtin_memcpy(s, ip, 4);
-    return __builtin_ctz(d) + __builtin_ctzl(ip) + (q != 0) + (__builtin_memcpy(ip, 1, 2) != 0);
-}
+### builtin-bit-counts-and-memcpy
+_Static_assert(__builtin_ctz(8) == 3, "");
+static int a = __builtin_ctzl(16);
+int arr[__builtin_ctzll(4)];
+_Static_assert(__builtin_clz(1) == 31, "");
+static int b = __builtin_clzl(1);
+static void *p = __builtin_memcpy(0, 0, 0);
+int f(double d) { return __builtin_ctz(d); }
+void g(const char *cs, char *q) { __builtin_memcpy(cs, q, 1); }
+void h(char *q) { __builtin_memcpy(q, 1, 1); }
+void k(char *q) { __builtin_memcpy(q, q, q); }
 >>>
-FILE:2: error: passing argument 1 of 'pointer to void' from 'pointer to const char' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
-FILE:3: error: argument 1 of '__builtin_ctz' does not have an integer type (has 'double')
-FILE:3: error: argument 1 of '__builtin_ctzl' does not have an integer type (has 'pointer to int')
-FILE:3: error: incompatible types passing argument 2 of 'pointer to const void' from 'int' (C17 6.5.16.1p1)
+FILE:1: error: expression in static assertion is not an integer constant expression (C17 6.7.10p3)
+FILE:2: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:3: error: array size is not an integer constant expression (variable length arrays are not supported)
+FILE:4: error: expression in static assertion is not an integer constant expression (C17 6.7.10p3)
+FILE:5: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:6: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:7: error: argument 1 of '__builtin_ctz' does not have an integer type (has 'double')
+FILE:8: error: passing argument 1 of 'pointer to void' from 'pointer to const char' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:9: error: incompatible types passing argument 2 of 'pointer to const void' from 'int' (C17 6.5.16.1p1)
+FILE:10: error: incompatible types passing argument 3 of 'unsigned long' from 'pointer to char' (C17 6.5.16.1p1)
 ### asm-errors
 void f(int x) { __asm__("" : "r"(x)); __asm__("" : "=r"(x + 1)); __asm__("" : : "=r"(x)); }
 >>>

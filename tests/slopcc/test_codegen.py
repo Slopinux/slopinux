@@ -12,7 +12,7 @@ On both builds (slopcc and slopcc-ubsan):
       yet: ...` with status 1, with -S and with --dump-ir; an existing output file is
       left as it was and none is created;
 
-and generated cases: the driver (-S writes BASE.s in the current directory, -o, -c
+and generated cases: %al before calls without a prototype, the driver (-S writes BASE.s in the current directory, -o, -c
 refused, -S with --dump-ir, the output file equal to the input, an output that cannot
 be written), a frame larger than the limit, and the same output on every run.
 
@@ -280,6 +280,23 @@ def generated(binary, d):
               "status %d, %r, after: %r" % (p.returncode, e, None if after is None else
                                             after[:80]))
 
+    # near the 256 MiB memory limit: the first pass checks that the writing pass will
+    # have its memory, so a run either succeeds or writes nothing (51,000 functions with
+    # a block-scope static each land, as of 2026-12-13, where the first pass fits and
+    # the second would not: without the check slopcc wrote 2 MiB to the pipe and then
+    # failed); slopcc only, slopcc-ubsan is too slow for it
+    if b == "slopcc":
+        mem = os.path.join(d, "memlimit.c")
+        write(mem, "".join("int f%d(void){static int s=%d;return s;}\n" % (k, k)
+                           for k in range(51000)))
+        rc, o, e = run([binary, "-S", "-o", "/dev/stdout", mem])
+        check((rc == 0 and e == "" and o.endswith("@progbits\n")) or
+              (rc == 1 and o == "" and e == "slopcc: error: memory limit of 268435456 bytes "
+               "exceeded\n"),
+              "%s near the memory limit a run succeeds or writes nothing" % b,
+              "status %d, %d bytes written, %r" % (rc, len(o), e[:200]))
+        os.remove(os.path.join(ROOT, mem))
+
     # 1 MiB of assembly (written in chunks of 1 MiB) sends nothing to a pipe, and comes
     # with the refusals after it
     late = os.path.join(d, "lateframe.c")
@@ -420,6 +437,38 @@ def choices(binary, d):
           read(dash) == t, "%s choices: -o - writes a file named -" % b, e)
 
 
+AL_SRC = """double oldf();
+void al(double x, float y, long double z, int n, void (*fp)())
+{
+    oldf();
+    oldf(x);
+    oldf(n, y, z, x);
+    oldf(x, x, x, x, x, x, x, x, x, x);
+    fp(y, n, x);
+}
+"""
+
+
+def al_counts(binary, d):
+    """A call without a prototype sets %al to the number of vector registers its
+    arguments use (the callee may be variadic; SysV ABI 3.5.7): a float argument is
+    promoted to double, a long double goes on the stack, at most 8. No run test can see
+    this (calling a variadic function without a prototype is undefined behaviour)."""
+    b = os.path.basename(binary)
+    src = os.path.join(d, "al.c")
+    out = os.path.join(d, "al.s")
+    write(src, AL_SRC)
+    rc, o, e = run([binary, "-S", "-o", out, src])
+    if not check(rc == 0 and o == "" and e == "", "%s %%al: compiled" % b, e):
+        return
+    body = asm_body(read(out), "al")
+    got = re.findall(r"^\tmovl\t\$([0-9]+), %eax\n\tcall\t(\S+)\n", body, re.M)
+    want = [("0", "oldf"), ("1", "oldf"), ("2", "oldf"), ("8", "oldf"), ("2", "*%r11")]
+    check(got == want and body.count("\tcall\t") == len(want),
+          "%s %%al: the vector registers of calls without a prototype" % b,
+          "%r\n%s" % (got, body))
+
+
 def main():
     for b in BINARIES:
         if not os.access(b, os.X_OK):
@@ -439,6 +488,7 @@ def main():
         refused(b, d, cases)
         generated(b, d)
         choices(b, d)
+        al_counts(b, d)
     if failures:
         print("slopcc-codegen-test: FAIL (%d of %d checks)" % (failures, checks))
         return 1

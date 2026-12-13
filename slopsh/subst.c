@@ -76,7 +76,7 @@ int sh_substitute(struct sh_state *shell, const char *inner, struct sh_space *sp
         return -1;
     }
     /* Not a job: it stays in the shell's process group (D-030). */
-    struct sh_launch launch = {0, 0, 0, 0};
+    struct sh_launch launch = {0, 0, 0, 0, 0};
     pid_t pid = sh_fork(shell, &launch);
     if (pid < 0) {
         (void)sh_close(output[0]);

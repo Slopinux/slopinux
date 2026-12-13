@@ -27,6 +27,12 @@ int close(int fd)
     return (int)result(slop_syscall1(SLOP_SYS_close, (long)fd));
 }
 
+int close_range(unsigned int first, unsigned int last, unsigned int flags)
+{
+    return (int)result(slop_syscall3(SLOP_SYS_close_range, (long)first, (long)last,
+                                     (long)flags));
+}
+
 off_t lseek(int fd, off_t offset, int whence)
 {
     return (off_t)result(slop_syscall3(SLOP_SYS_lseek, (long)fd, (long)offset, (long)whence));
