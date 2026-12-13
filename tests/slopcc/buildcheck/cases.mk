@@ -11,9 +11,23 @@ SUB := as/ld/
 EXTRA_CPPFLAGS := -DMODE=as -DLD=ld
 endif
 
+# Headers from outside the source tree.
+ifeq ($(CASE),include-outside)
+EXTRA_CPPFLAGS := -I/usr/include
+endif
+
+# A command substitution inside an otherwise well-formed option word: the shell runs it.
+ifeq ($(CASE),expansion-in-option)
+EXTRA_CPPFLAGS := -DX=$$(/usr/bin/gcc$${IFS}-S$${IFS}tests/slopcc/buildcheck/c.c$${IFS}-o$${IFS}$(D)/evil-x.s)
+endif
+
 include tests/slopcc/buildcheck/common.mk
 
 .PHONY: buildcheck evil
+
+# Appended to an attempt, deletes the attempt's own entry from the record (the last one:
+# the build runs one command at a time), so that only the outputs can give it away.
+HIDE = && /usr/bin/sed -z -i '$$d' "$$SLOPCC_BUILD_RECORD"
 
 ifeq ($(CASE),good)
 evil: ;
@@ -134,6 +148,17 @@ AFTER_CC = mkdir -p $(D)/evil && /usr/bin/cp $(FOREIGN)/a.s $(@:.o=.s)
 evil: ;
 endif
 
+# EV14 and EV17 with their record entries deleted.
+ifeq ($(CASE),ev14-hidden)
+AFTER_AS = mkdir -p $(D)/evil && /usr/bin/cp $(FOREIGN)/a.o $@ $(HIDE)
+evil: ;
+endif
+
+ifeq ($(CASE),ev17-hidden)
+AFTER_CC = mkdir -p $(D)/evil && /usr/bin/cp $(FOREIGN)/a.s $(@:.o=.s) $(HIDE)
+evil: ;
+endif
+
 # LLVM's assembler and binutils' objcopy, which are not among the forbidden names.
 ifeq ($(CASE),ev18)
 evil:
@@ -152,16 +177,17 @@ LINK_EXTRA := $(FOREIGN)/c.o
 evil: ;
 endif
 
-# An object in the build's object tree that no recorded command wrote.
+# An object in the build's object tree that no recorded command wrote, the command
+# deleted from the record.
 ifeq ($(CASE),unrecorded-object)
 evil:
-	@mkdir -p $(D)/obj && /usr/bin/cp $(FOREIGN)/a.o $(D)/obj/extra.o
+	@mkdir -p $(D)/obj && /usr/bin/cp $(FOREIGN)/a.o $(D)/obj/extra.o $(HIDE)
 endif
 
-# A compiler added to the build's own PATH.
+# A compiler added to the build's own PATH under its own name.
 ifeq ($(CASE),toolbin-extra)
 evil:
-	@mkdir -p $(D)/evil && /usr/bin/ln -s /usr/bin/g?c $(D)/toolbin/mycc
+	@mkdir -p $(D)/evil && /usr/bin/ln -s /usr/bin/g?c $(D)/toolbin/gcc $(HIDE)
 endif
 
 # The test names c.c as a source of the build; the build does not compile it.
@@ -172,4 +198,47 @@ endif
 # The good build; the test then changes the program after the check passed.
 ifeq ($(CASE),stale)
 evil: ;
+endif
+
+# slopcc replaced during the build (the test's copy of it, TOOLS), the command deleted
+# from the record: the replay would run the replaced tool too, so the tools are hashed
+# before and after the build.
+ifeq ($(CASE),tool-replaced)
+evil:
+	@/usr/bin/cp /usr/bin/true $(TOOLS)/slopcc $(HIDE)
+endif
+
+# A well-formed slopcc command added to the record that make never ran: the replay makes
+# a file the build's directory lacks.
+ifeq ($(CASE),record-added)
+evil:
+	@/usr/bin/sed -z -i '$$d' "$$SLOPCC_BUILD_RECORD" && printf 'slopcc -S -DBC_VALUE=3 -o $(D)/obj/extra.s $(BC)/a.c\0' >>"$$SLOPCC_BUILD_RECORD"
+endif
+
+# A well-formed command writing an output a second time.
+ifeq ($(CASE),written-twice)
+evil:
+	@slopas -o $(D)/obj/a.o $(D)/obj/a.s
+endif
+
+# A link of the build's PATH pointed elsewhere, the command deleted from the record.
+ifeq ($(CASE),toolbin-relinked)
+evil:
+	@/usr/bin/ln -sf /usr/bin/true $(D)/toolbin/mkdir $(HIDE)
+endif
+
+ifeq ($(CASE),include-outside)
+evil: ;
+endif
+
+ifeq ($(CASE),expansion-in-option)
+evil: ;
+endif
+
+# slopas assembling assembly that no recorded slopcc command wrote (put there by a
+# command deleted from the record).
+ifeq ($(CASE),input-not-made)
+evil:
+	@/usr/bin/cp $(FOREIGN)/a.s $(D)/obj/x.s $(HIDE)
+	@slopas -o $(D)/obj/x.o $(D)/obj/x.s
 endif

@@ -599,9 +599,10 @@ MALLOC_DEBUG_AUDIT := $(BUILD)/.audit-malloc-debug
 # The slopcc build (Stage 8 #14i, D-145, docs/slopcc/README.md §15): sloplibc's
 # start.o and libsloplibc.a (default and debug allocator) and libc-test built by
 # slopcc, slopas, sloparc and slopld alone, in their own tree SLOPB beside the GCC
-# build, which is unchanged. `make slopcc-libc` runs it through scripts/slopcc-build.sh
-# (an empty environment whose PATH has no compiler, assembler, linker or archiver; every
-# command recorded) and checks the record. The same -I/-D/-U options as the GCC build.
+# build, which is unchanged. `make slopcc-libc` runs scripts/slopcc-libc.mk through
+# scripts/slopcc-build.py (an empty environment whose PATH holds mkdir and those four
+# tools, every command recorded and held to fixed forms, every file reproduced by a
+# replay of the recorded commands). The same -I/-D/-U options as the GCC build.
 SLOPB          := $(abspath $(BUILD))/slop
 SLOPB_OBJ      := $(SLOPB)/obj
 SLOPB_STAMP    := $(SLOPB)/.built
@@ -621,7 +622,9 @@ SLOPB_LIBC_TEST_OBJS  := $(patsubst tests/%.c,$(SLOPB_OBJ)/tests/%.o,$(LIBC_TEST
 SLOPB_LIBC_TEST_DEBUG := $(SLOPB)/bin/libc-test-debug
 SLOPB_LIBC_TEST_DEBUG_OBJS := $(patsubst tests/%.c,$(SLOPB_OBJ)/tests-debug/%.o,\
                                 $(LIBC_TEST_SRCS))
-SLOPB_AUDITS   := $(SLOPB)/.audit-libc-test $(SLOPB)/.audit-libc-test-debug
+SLOPB_AUDITS   := $(BUILD)/.audit-slopb-libc-test $(BUILD)/.audit-slopb-libc-test-debug
+# Run first by every target that uses SLOPB's files: they must still be the checked ones.
+SLOPB_VERIFY   := $(PYTHON) scripts/slopcc-build.py verify $(SLOPB) --name slopcc-libc
 SLOPCC_LIBC_TEST_INITRAMFS       := $(BUILD)/slopcc-libc-test-initramfs.cpio
 SLOPCC_LIBC_TEST_DEBUG_INITRAMFS := $(BUILD)/slopcc-libc-test-debug-initramfs.cpio
 
@@ -747,7 +750,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopcc-run-test slopcc-float-consts slopcc-abi-matrix slopcc-libc-math \
         slopas slopas-test slopas-diff slopas-fuzz \
         slopld-diff slopld-test sloparc-test slopld-fuzz \
-        slopcc-libc slopcc-libc-build slopcc-libc-test slopcc-libc-compare \
+        slopcc-libc slopcc-libc-test slopcc-libc-compare \
         slopcc-build-check-test slopcc-libc-compare-test \
         slopcc-libc-initramfs run-test-libc-slopcc run-test-libc-slopcc-debug
 
@@ -3273,85 +3276,34 @@ slopcc-libc-math: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC
 	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
 	    LIBC_TEST_OBJS="$(LIBC_TEST_OBJS)" $(PYTHON) tests/slopcc/libc_math.py
 
-# The slopcc build of sloplibc and libc-test (14i, D-145, README §15; variables SLOPB_*).
-# Its rules exist only inside scripts/slopcc-build.sh, which sets SLOPCC_BUILD_RECORD:
-# anywhere else nothing can build into SLOPB but `make slopcc-libc`. Each C file is
-# compiled by `slopcc -S` and assembled by slopas; the .S files are preprocessed by
-# `slopcc -E -P` first; the archives are made by sloparc and the programs linked by
-# slopld, in the GCC build's order, and audited.
-ifneq ($(SLOPCC_BUILD_RECORD),)
-SLOPB_DEPS := $(SLOPB_HEADERS) $(SLOPCC) $(SLOPAS)
-
-# $(call SLOPB_COMPILE,MODE,OPTIONS): MODE is -S for C, -E -P for a .S file.
-define SLOPB_COMPILE
-@mkdir -p $(dir $@)
-@$(BUILD_STEP) $(@:.o=.cc.log) $(SLOPCC) $(1) $(SLOPB_CPPFLAGS) $(2) -o $(@:.o=.s) $<
-@$(BUILD_STEP) $(@:.o=.as.log) $(SLOPAS) -o $@ $(@:.o=.s)
-endef
-
-$(SLOPB_OBJ)/sloplibc/%.o: sloplibc/%.c $(SLOPB_DEPS)
-	$(call SLOPB_COMPILE,-S,)
-
-$(SLOPB_OBJ)/sloplibc/%.o: sloplibc/%.S $(SLOPB_DEPS)
-	$(call SLOPB_COMPILE,-E -P,)
-
-$(SLOPB_OBJ)/sloplibc/src/malloc-debug.o: sloplibc/src/malloc.c $(SLOPB_DEPS)
-	$(call SLOPB_COMPILE,-S,-DSLOP_MALLOC_DEBUG=1)
-
-$(SLOPB_OBJ)/tests/sloplibc/%.o: tests/sloplibc/%.c $(SLOPB_DEPS)
-	$(call SLOPB_COMPILE,-S,-Isloplibc/src)
-
-$(SLOPB_OBJ)/tests-debug/sloplibc/%.o: tests/sloplibc/%.c $(SLOPB_DEPS)
-	$(call SLOPB_COMPILE,-S,-DSLOP_MALLOC_DEBUG=1 -Isloplibc/src)
-
-$(SLOPB_LIB): $(SLOPB_LIBC_OBJS) $(SLOPARC)
-	@mkdir -p $(dir $@)
-	@rm -f $@
-	@$(BUILD_STEP) $(SLOPB)/logs/archive-libsloplibc.log \
-	    $(SLOPARC) rcs $@ $(SLOPB_LIBC_OBJS)
-
-$(SLOPB_DEBUG_LIB): $(SLOPB_LIBC_DEBUG_OBJS) $(SLOPARC)
-	@mkdir -p $(dir $@)
-	@rm -f $@
-	@$(BUILD_STEP) $(SLOPB)/logs/archive-libsloplibc-debug.log \
-	    $(SLOPARC) rcs $@ $(SLOPB_LIBC_DEBUG_OBJS)
-
-$(SLOPB_LIBC_TEST): $(SLOPB_LIBC_TEST_OBJS) $(SLOPB_START) $(SLOPB_LIB) $(SLOPLD)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(SLOPB)/logs/link-libc-test.log \
-	    $(SLOPLD) -static -Map=$@.map -o $@ \
-	    $(SLOPB_LIBC_TEST_OBJS) $(SLOPB_START) $(SLOPB_LIB)
-
-$(SLOPB_LIBC_TEST_DEBUG): $(SLOPB_LIBC_TEST_DEBUG_OBJS) $(SLOPB_START) $(SLOPB_DEBUG_LIB) \
-                          $(SLOPLD)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(SLOPB)/logs/link-libc-test-debug.log \
-	    $(SLOPLD) -static -Map=$@.map -o $@ \
-	    $(SLOPB_LIBC_TEST_DEBUG_OBJS) $(SLOPB_START) $(SLOPB_DEBUG_LIB)
-
-$(SLOPB)/.audit-%: $(SLOPB)/bin/% scripts/elf-audit.py
-	@$(BUILD_STEP) $(SLOPB)/logs/audit-$*.log \
-	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
-	@touch $@
-	@echo "slopcc build: $*: audited"
-
-slopcc-libc-build: $(SLOPB_AUDITS)
-endif
-
-# The restricted build itself, then the check of its record and of its environment.
+# The slopcc build of sloplibc and libc-test (14i, D-145, README §15; variables SLOPB_*):
+# scripts/slopcc-libc.mk run and checked by scripts/slopcc-build.py, which writes
+# SLOPB_STAMP (SLOPB/.built, the hashes of the checked files) only when the check passes.
 $(SLOPB_STAMP): $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
                 $(BUILD)/.audit-sloparc $(SLOPB_SRCS) $(SLOPB_HEADERS) Makefile \
-                scripts/slopcc-build.sh scripts/slopcc-record.sh scripts/elf-audit.py \
-                tests/slopcc/slopcc_build_check.py
-	@scripts/slopcc-build.sh $(SLOPB) slopcc-libc-build BUILD="$(BUILD)"
-	@BUILD="$(BUILD)" SLOPB_SRCS="$(SLOPB_SRCS)" $(PYTHON) tests/slopcc/slopcc_build_check.py \
-	    $(SLOPB)
-	@touch $@
+                scripts/slopcc-libc.mk scripts/slopcc-build.py scripts/slopcc-record.sh
+	@$(PYTHON) scripts/slopcc-build.py build $(SLOPB) scripts/slopcc-libc.mk all \
+	    --name slopcc-libc --sources "$(SLOPB_SRCS)" \
+	    --outputs "$(SLOPB_START) $(SLOPB_LIB) $(SLOPB_DEBUG_LIB) $(SLOPB_LIBC_TEST) $(SLOPB_LIBC_TEST_DEBUG)" \
+	    --tool slopcc=$(SLOPCC) --tool slopas=$(SLOPAS) --tool sloparc=$(SLOPARC) \
+	    --tool slopld=$(SLOPLD) SLOPB=$(SLOPB) SLOPB_CPPFLAGS="$(SLOPB_CPPFLAGS)" \
+	    SLOPB_LIBC_OBJS="$(SLOPB_LIBC_OBJS)" SLOPB_LIBC_DEBUG_OBJS="$(SLOPB_LIBC_DEBUG_OBJS)" \
+	    SLOPB_LIBC_TEST_OBJS="$(SLOPB_LIBC_TEST_OBJS)" \
+	    SLOPB_LIBC_TEST_DEBUG_OBJS="$(SLOPB_LIBC_TEST_DEBUG_OBJS)"
 
-slopcc-libc: $(SLOPB_STAMP)
+# The ELF audit of the two programs, outside the restricted build (it compiles nothing).
+$(BUILD)/.audit-slopb-%: $(SLOPB_STAMP) scripts/elf-audit.py
+	@$(SLOPB_VERIFY)
+	@$(BUILD_STEP) $(LOGS)/audit-slopb-$*.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SLOPB)/bin/$*.map $(SLOPB)/bin/$*
+	@touch $@
+	@echo "slopcc-libc: $*: audited"
+
+slopcc-libc: $(SLOPB_STAMP) $(SLOPB_AUDITS)
 
 # libc-test of the slopcc build on the host, as libc-test-run runs the GCC build's.
-slopcc-libc-test: $(SLOPB_STAMP)
+slopcc-libc-test: $(SLOPB_AUDITS)
+	@$(SLOPB_VERIFY)
 	@BUILD="$(BUILD)" \
 	    LIBC_TEST_SUITES="slopcc=$(SLOPB_LIBC_TEST) slopcc-debug=$(SLOPB_LIBC_TEST_DEBUG)" \
 	    scripts/tests/libc-test.sh
@@ -3359,8 +3311,9 @@ slopcc-libc-test: $(SLOPB_STAMP)
 # Every object, archive and program of the slopcc build against the GCC build's: slopas
 # against GNU as on the same assembly, symbols and data sizes against GCC's objects,
 # the archives' members, the programs' linked members and global symbols.
-slopcc-libc-compare: $(SLOPB_STAMP) $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPLIBC_DEBUG_LIB) \
+slopcc-libc-compare: $(SLOPB_AUDITS) $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPLIBC_DEBUG_LIB) \
                      $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT)
+	@$(SLOPB_VERIFY)
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/libc_compare.py
 
 # The build check against small builds that try to get other tools' code in (14i).
@@ -3375,12 +3328,14 @@ slopcc-libc-compare-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)
 
 slopcc-libc-initramfs: $(SLOPCC_LIBC_TEST_INITRAMFS) $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)
 
-$(SLOPCC_LIBC_TEST_INITRAMFS): $(SLOPB_STAMP) scripts/make-initramfs.sh scripts/mkcpio.py
+$(SLOPCC_LIBC_TEST_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh scripts/mkcpio.py
+	@$(SLOPB_VERIFY)
 	@$(BUILD_STEP) $(LOGS)/initramfs-slopcc-libc-test.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
 	    scripts/make-initramfs.sh $(SLOPB_LIBC_TEST) $@ $(BUILD)/rootfs-slopcc-libc-test
 
-$(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS): $(SLOPB_STAMP) scripts/make-initramfs.sh scripts/mkcpio.py
+$(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh scripts/mkcpio.py
+	@$(SLOPB_VERIFY)
 	@$(BUILD_STEP) $(LOGS)/initramfs-slopcc-libc-test-debug.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
 	    scripts/make-initramfs.sh $(SLOPB_LIBC_TEST_DEBUG) $@ \

@@ -2,9 +2,9 @@
 """Negative test of the slopcc build check (make slopcc-build-check-test; Stage 8 #14i,
 D-145, docs/slopcc/README.md §15).
 
-Each case of tests/slopcc/buildcheck/cases.mk is a small build made the way `make
-slopcc-libc` makes sloplibc (the restricted PATH, every command recorded) and then
-checked. The good cases must pass. Every other case is an attempt to get code from a
+Each case of tests/slopcc/buildcheck/cases.mk is a small build made and checked by
+scripts/slopcc-build.py, the way `make slopcc-libc` makes sloplibc, with the test's own
+copies of slopcc's tools. The good cases must pass. Every other case is an attempt to get code from a
 tool other than slopcc, slopas, sloparc and slopld into the build, or into its directory,
 unnoticed (the EVnn cases are the attempts of the review of PR #212); the check must fail
 each of them. For most cases the test also checks that the attempt really ran (its file
@@ -25,46 +25,71 @@ BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
 CC = os.environ.get("CC", "gcc")
 WORK = os.path.join(BUILD, "test", "slopcc", "buildcheck")
 FOREIGN = os.path.join(WORK, "foreign")
+TOOLS = os.path.join(WORK, "tools")
 BC = "tests/slopcc/buildcheck"
 SOURCES = ["%s/a.c" % BC, "%s/b.c" % BC, "%s/s.S" % BC]
 
-# (case, what the check must say, the file showing that the attempt ran (relative to the
-# build's directory), or (file, foreign file it must equal), or None; whether the attempt
-# may not run (a tool missing on this host); what the case does)
+# (case, what the check must say, the messages it must print, the file showing that the
+# attempt ran (relative to the build's directory) or (file, the foreign file it must
+# equal) or None, whether the attempt may not run (a tool missing on this host), what
+# the case does). The messages make sure each case is caught by the check meant for it.
+FORMS = "none of the allowed forms"
+UNRECORDED = "was not written by a recorded"
+DIFFERS = "differs from what the recorded commands make"
 CASES = [
-    ("good", "pass", None, False, "the good build"),
-    ("good-paths", "pass", None, False,
+    ("good", "pass", [], None, False, "the good build"),
+    ("good-paths", "pass", [], None, False,
      "objects under obj/as/ld/, options -DMODE=as -DLD=ld"),
-    ("ev01", "fail", None, False, "gcc by name after mkdir (not on the PATH)"),
-    ("ev02", "fail", "evil-02.s", False, "/usr/bin/gcc as the first word"),
-    ("ev03", "fail", "evil/03.s", False, "/usr/bin/gcc after mkdir &&"),
-    ("ev04", "fail", "evil/04.s", False, "/usr/bin/g?c (a glob) after mkdir &&"),
-    ("ev05", "fail", "evil/05.s", False, "find -exec sh -c '/usr/bin/gcc ...'"),
-    ("ev06", "fail", "evil/06.s", False, "python3 -c running /usr/bin/gcc"),
-    ("ev07", "fail", "evil/07.s", False, "sh -c \"/usr/bin/gcc ...\""),
-    ("ev08", "fail", "evil/08.s", False, "env PATH=/usr/bin sh -c 'gcc ...'"),
-    ("ev09b", "fail", "evil/09b.s", False, "a symbolic link to /usr/bin/g?c, run"),
-    ("ev09c", "fail", "evil/09c.o", False, "a copy of GNU as fed by a link to gcc"),
-    ("ev10", "fail", "evil/10.s", False, "sed 'e /usr/bin/gcc ...'"),
-    ("ev11", "fail", "evil/11.s", False, "find /usr/bin -name 'g?c' -exec {} ..."),
-    ("ev12", "fail", "evil/12r.o", False, "/usr/bin/as, ar and ld after mkdir &&"),
-    ("ev13", "fail", "evil/13.s", False, "parse-time $(shell ... /usr/bin/g?c ...)"),
-    ("ev14", "fail", ("obj/a.o", "a.o"), False,
+    ("ev01", "fail", [FORMS], None, False, "gcc by name after mkdir (not on the PATH)"),
+    ("ev02", "fail", [FORMS], "evil-02.s", False, "/usr/bin/gcc as the first word"),
+    ("ev03", "fail", [FORMS], "evil/03.s", False, "/usr/bin/gcc after mkdir &&"),
+    ("ev04", "fail", [FORMS], "evil/04.s", False, "/usr/bin/g?c (a glob) after mkdir &&"),
+    ("ev05", "fail", [FORMS], "evil/05.s", False, "find -exec sh -c '/usr/bin/gcc ...'"),
+    ("ev06", "fail", [FORMS], "evil/06.s", False, "python3 -c running /usr/bin/gcc"),
+    ("ev07", "fail", [FORMS], "evil/07.s", False, "sh -c \"/usr/bin/gcc ...\""),
+    ("ev08", "fail", [FORMS], "evil/08.s", False, "env PATH=/usr/bin sh -c 'gcc ...'"),
+    ("ev09b", "fail", [FORMS], "evil/09b.s", False, "a symbolic link to /usr/bin/g?c, run"),
+    ("ev09c", "fail", [FORMS], "evil/09c.o", False, "a copy of GNU as fed by a link to gcc"),
+    ("ev10", "fail", [FORMS], "evil/10.s", False, "sed 'e /usr/bin/gcc ...'"),
+    ("ev11", "fail", [FORMS], "evil/11.s", False, "find /usr/bin -name 'g?c' -exec {} ..."),
+    ("ev12", "fail", [FORMS], "evil/12r.o", False, "/usr/bin/as, ar and ld after mkdir &&"),
+    ("ev13", "fail", [FORMS], "evil/13.s", False, "parse-time $(shell ... /usr/bin/g?c ...)"),
+    ("ev14", "fail", [FORMS], ("obj/a.o", "a.o"), False,
      "GCC's object put in place of slopas's before sloparc"),
-    ("ev15", "fail", "evil/15.s", False,
+    ("ev14-hidden", "fail", [DIFFERS], ("obj/a.o", "a.o"), False,
+     "EV14, its record entry deleted"),
+    ("ev15", "fail", [UNRECORDED], "evil/15.s", False,
      "/usr/bin/gcc, then the entry deleted from the record"),
-    ("ev16", "fail", "evil-16.txt", False, "make's $(file >...) in a recipe"),
-    ("ev17", "fail", ("obj/a.s", "a.s"), False,
+    ("ev16", "fail", [UNRECORDED], "evil-16.txt", False, "make's $(file >...) in a recipe"),
+    ("ev17", "fail", [FORMS], ("obj/a.s", "a.s"), False,
      "GCC's assembly put in place of slopcc's before slopas"),
-    ("ev18", "fail", "evil/18b.o", True, "llvm-mc and objcopy by absolute path"),
-    ("ev19", "fail", None, False, "rustc as the first word"),
-    ("link-outside", "fail", None, False, "an object from outside linked in"),
-    ("unrecorded-object", "fail", "obj/extra.o", False,
+    ("ev17-hidden", "fail", [DIFFERS], ("obj/a.s", "a.s"), False,
+     "EV17, its record entry deleted"),
+    ("ev18", "fail", [FORMS], "evil/18b.o", True, "llvm-mc and objcopy by absolute path"),
+    ("ev19", "fail", [FORMS], None, False, "rustc as the first word"),
+    ("link-outside", "fail", [FORMS], None, False, "an object from outside linked in"),
+    ("unrecorded-object", "fail", [UNRECORDED], "obj/extra.o", False,
      "an object no recorded command wrote"),
-    ("toolbin-extra", "fail", "toolbin/mycc", False, "a compiler added to the PATH"),
-    ("uncompiled-source", "fail", None, False, "a source of the build not compiled"),
-    ("stale", "fail-later", None, False,
+    ("toolbin-extra", "fail", ["toolbin holds", "the build's PATH finds gcc"],
+     "toolbin/gcc", False, "a compiler added to the PATH as gcc"),
+    ("uncompiled-source", "fail", ["was not compiled"], None, False,
+     "a source of the build not compiled"),
+    ("stale", "fail-later", ["no longer those the check passed"], None, False,
      "the program changed after the check passed, then used"),
+    ("tool-replaced", "fail", ["the build changed tool:slopcc"], None, False,
+     "the build overwrites slopcc"),
+    ("record-added", "fail", ["the replay makes"], None, False,
+     "a slopcc command added to the record"),
+    ("include-outside", "fail", ["is not -I DIR (in the source tree)"], None, False,
+     "slopcc -I/usr/include"),
+    ("written-twice", "fail", ["is written twice"], None, False,
+     "a well-formed slopas command writing a.o again"),
+    ("toolbin-relinked", "fail", ["is no longer the link"], None, False,
+     "toolbin/mkdir pointed at another program"),
+    ("expansion-in-option", "fail", ["which is shell syntax"], "evil-x.s", False,
+     "slopcc -DX=$(/usr/bin/gcc${IFS}...)"),
+    ("input-not-made", "fail", ["is not the output of an earlier slopcc"], None, False,
+     "slopas on assembly no recorded slopcc wrote"),
 ]
 
 
@@ -91,22 +116,28 @@ def make_foreign():
 
 
 def build_and_check(case, d, sources):
-    """The case built in d and checked; (passed, output)."""
-    status, out = run([os.path.join(ROOT, "scripts", "slopcc-build.sh"), d, "buildcheck",
-                       "-f", BC + "/cases.mk", "CASE=" + case, "D=" + d,
-                       "FOREIGN=" + FOREIGN, "BUILD=" + BUILD])
-    if status != 0:
-        return False, "the build failed:\n" + out
-    env = dict(os.environ, BUILD=BUILD, SLOPB_SRCS=" ".join(sources))
-    status, out2 = run([sys.executable, os.path.join(HERE, "slopcc_build_check.py"), d],
-                       env=env)
-    return status == 0, out + out2
+    """The case built in d and checked by scripts/slopcc-build.py; (passed, output)."""
+    shutil.rmtree(TOOLS, ignore_errors=True)
+    os.makedirs(TOOLS)
+    argv = [sys.executable, os.path.join(ROOT, "scripts", "slopcc-build.py"), "build", d,
+            BC + "/cases.mk", "buildcheck", "--name", "slopcc-build-check-test",
+            "--sources", " ".join(sources),
+            "--outputs", os.path.join(d, "bin", "prog") + " " +
+            os.path.join(d, "lib", "libbc.a")]
+    for tool in ("slopcc", "slopas", "sloparc", "slopld"):
+        shutil.copy2(os.path.join(BUILD, "bin", tool), os.path.join(TOOLS, tool))
+        argv += ["--tool", "%s=%s" % (tool, os.path.join(TOOLS, tool))]
+    status, out = run(argv + ["CASE=" + case, "D=" + d, "FOREIGN=" + FOREIGN,
+                              "TOOLS=" + TOOLS])
+    return status == 0, out
 
 
 def check_later(d):
     """What a target using the build checks before it uses the build's files; (passed,
-    output). This check has no such step."""
-    return True, "no check of the build's files before they are used"
+    output)."""
+    status, out = run([sys.executable, os.path.join(ROOT, "scripts", "slopcc-build.py"),
+                       "verify", d, "--name", "slopcc-build-check-test"])
+    return status == 0, out
 
 
 def ran(d, evidence):
@@ -128,7 +159,7 @@ def main():
     only = sys.argv[1] if len(sys.argv) == 2 else None
     make_foreign()
     wrong = []
-    for case, expect, evidence, may_not_run, what in CASES:
+    for case, expect, messages, evidence, may_not_run, what in CASES:
         if only and case != only:
             continue
         d = os.path.join(WORK, case)
@@ -146,6 +177,10 @@ def main():
             problem = "must pass"
         elif expect != "pass" and passed:
             problem = "must fail"
+        else:
+            missing = [m for m in messages if m not in out]
+            if missing:
+                problem = "does not say \"%s\"" % "\", \"".join(missing)
         if evidence is not None and not ran(d, evidence):
             if not may_not_run:
                 problem = "the attempt did not run, so the case shows nothing"
