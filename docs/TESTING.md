@@ -266,7 +266,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `make run-test-slopnet-slopcc`, `make run-test-stage6-system-slopcc` (part of `make
   run-tests`; Stage 8 #14j, D-147) — `run-test`, `run-test-slopinit`, `run-test-login`,
   `run-test-slopnet` and `run-test-stage6-system` with the same deadlines on images made
-  by the same scripts from the slopcc-built programs in `build/slop/bin`.
+  by the same scripts from the slopcc-built programs in `build/slop/bin`. They run after
+  every default-build suite of `make run-tests` (D-147 choice 11), so a slopcc failure
+  cannot hide a GCC result.
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
@@ -694,14 +696,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   Since Stage 8 #14j (D-147, docs/slopcc/README.md §17) the same build, check and
   comparison cover every other C component and C test program (rules in
   `scripts/slopcc-libc.mk`; the ELF audits and, for `slopuser`, `login` and `passwd`,
-  `scripts/check-no-test-hooks.sh` run outside the restricted build).
+  `scripts/check-no-test-hooks.sh` run outside the restricted build, D-147 choice 7).
+  14j's negative cases: `slopcc-build-check-test` has 40 (a GCC object linked into a
+  program, a link naming a GCC-made archive, a GCC archive and a GCC-linked program
+  copied into the tree), `slopcc-libc-compare-test` 19 (a test program copied into
+  `bin/`, and one for each of the comparison's named GCC `-O2` lists, built from
+  `tests/slopcc/libccompare/o2.c.in`: an effect outside its list must fail).
+- `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
+  Makefile's `run-tests` recipe and fails if a slopcc QEMU suite runs before the last
+  default-build suite (14i's `run-test-libc-slopcc` and `-debug` are reported, not
+  failed; D-147 choice 11).
 - `make run-test-images-test` (part of `make check`; Stage 8 #14j) — reads make's
   database (`make -pq`, which runs no recipe) and fails if any `run-*` rule passes an
   `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` that is empty or that no target reachable
   from its prerequisites makes. It catches an image variable defined with `:=` below
   the rule that lists it as a prerequisite (make expands prerequisites when it reads a
   rule), which a tree with the image already built hides.
-- `make slopcc-components-test` (not part of `make check`: about 18 minutes in the
+- `make slopcc-components-test` (not part of `make check`: about 16 minutes in the
   emulated dev container; Stage 8 #14j, D-147 choice 1) — every component's host suite
   run unchanged on the slopcc-built programs, with `BUILD=build/slop-run` (its `bin/`, `lib/`
   and `obj/` are links into `build/slop/`, so the suites' own files stay out of the
@@ -711,10 +722,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   `journal-fuzz-slopcc`, `slopcrypto-test-slopcc`, `slopuser-test-slopcc`,
   `slopuser-auth-test-slopcc`, `passwd-test-slopcc`, `slopnet-test-slopcc`,
   `slopnet-unit-slopcc`, `slopnet-fuzz-slopcc`, `resolv-unit-slopcc`,
-  `resolv-fuzz-slopcc`, `resolv-host-test-slopcc`, `slopgfx-test-slopcc`. Known
-  failures on the slopcc build until the owners decide (README §17): three slopsh tests
-  with a 1 MiB stack, slopcrypto's constant-time branch audit, `journal-fuzz-debug`'s
-  90 s limit.
+  `resolv-fuzz-slopcc`, `resolv-host-test-slopcc`, `slopgfx-test-slopcc`. Each first
+  runs `slopcc-build.py verify`. Known failures on the slopcc build until the owners
+  decide (README §17): three slopsh tests with a 1 MiB stack and the slopsh tests of
+  `slopsh-fault-test`, which the slopcc build does not make (D-147 open questions A and
+  B), slopcrypto's constant-time branch audit.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.
