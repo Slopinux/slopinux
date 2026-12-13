@@ -47,7 +47,7 @@ BUILD_TOOLS = {"sh", "make", "python3", "readelf", "mkdir", "rm", "touch", "sed"
 # other spellings of the same tools.
 FORBIDDEN = ["gcc", "cc", "c89", "c99", "cpp", "as", "gas", "ld", "ar", "ranlib",
              "ld.bfd", "ld.gold", "ld.lld", "lld", "gold", "gcc-ar", "gcc-ranlib",
-             "clang", "clang-cpp", "tcc", "g++", "c++"]
+             "clang", "clang-cpp", "tcc", "g++", "c++", "cc1", "collect2"]
 FORBIDDEN_RE = re.compile(r"^(?:[A-Za-z0-9_.+]+-)*(?:%s)(?:-[0-9][0-9.]*)?$" %
                           "|".join(re.escape(n) for n in FORBIDDEN))
 BUILD_STEP = os.path.join(ROOT, "scripts", "build-step.sh")
@@ -67,6 +67,22 @@ def forbidden_word(word):
         if name and FORBIDDEN_RE.match(name):
             return name
     return None
+
+
+def self_test():
+    """The matcher on words it must and must not take for a forbidden tool."""
+    bad = ["gcc", "cc", "cpp", "as", "ld", "ar", "/usr/bin/gcc", "x86_64-linux-gnu-gcc-15",
+           "x86_64-pc-linux-gnu-as", "ld.bfd", "CC=gcc", "-Wl,ld", "llvm-ar", "gcc-ar",
+           "/usr/libexec/gcc/x86_64-linux-gnu/15/cc1", "c99"]
+    good = ["slopcc", "slopas", "sloparc", "slopld", "-c", "-o", "python3", "sh", "make",
+            "readelf", "slopcc/asinsn.c", "libsloplibc.a", "-static", "-Map=x.map", "rcs",
+            "class", "alias", "ldd.c"]
+    for w in bad:
+        if not forbidden_word(w):
+            fail("self-test: the matcher misses %s" % w)
+    for w in good:
+        if forbidden_word(w):
+            fail("self-test: the matcher takes %s for a forbidden tool" % w)
 
 
 def probe(toolbin, name):
@@ -130,6 +146,7 @@ def main():
     if not srcs:
         print("slopcc-libc: FAIL: SLOPB_SRCS is empty (run through make)")
         return 1
+    self_test()
     check_environment(d)
 
     cmds = read_record(d)
