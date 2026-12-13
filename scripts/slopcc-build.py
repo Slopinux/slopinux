@@ -84,7 +84,7 @@ FORMS = ("mkdir -p DIR...",
          "slopcc -E -P OPTION... -o FILE.s SOURCE.S",
          "slopas -o FILE.o FILE.s",
          "sloparc rcs FILE.a FILE.o...",
-         "slopld -static -Map=FILE.map -o FILE INPUT.o|INPUT.a...")
+         "slopld -static -Map=FILE.map [--wrap=NAME]... -o FILE INPUT.o|INPUT.a...")
 
 failures = []
 NAME_PREFIX = ["slopcc-build"]
@@ -251,9 +251,17 @@ class Build:
                 self.cmds.append(("sloparc", w))
                 return "sloparc"
         elif prog == "slopld":
-            if len(args) >= 5 and args[0] == "-static" and args[1].startswith("-Map=") and \
-                    args[2] == "-o":
-                mp, out, ins = args[1][5:], args[3], args[4:]
+            # --wrap=NAME arguments only between -Map= and -o, NAME a C identifier.
+            n = 2
+            while n < len(args) and args[n].startswith("--wrap="):
+                if NAME.match(args[n][len("--wrap="):]) is None:
+                    fail("slopld option %s: the name is not a C identifier: %s" %
+                         (args[n], cmd[:300]))
+                    return None
+                n += 1
+            if len(args) >= n + 3 and args[0] == "-static" and \
+                    args[1].startswith("-Map=") and args[n] == "-o":
+                mp, out, ins = args[1][5:], args[n + 1], args[n + 2:]
                 if in_dir(mp, d) and mp.endswith(".map") and in_dir(out, d) and \
                         all(in_dir(i, d) and i.endswith((".o", ".a")) for i in ins):
                     for i in ins:

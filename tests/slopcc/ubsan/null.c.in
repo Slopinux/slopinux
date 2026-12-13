@@ -76,3 +76,4 @@ CASE(offsetof_difference, ok, same, ok) { return (char *)&((struct off *)0)->l -
 CASE(offsetof_wrap, ok, same, ok) { return (long)&((struct off *)-8)->in.x; }
 CASE(const_null_access, trap, same, sigsegv) { return ((struct off *)0)->l; }
 CASE(const_null_var_index, trap, ok, ok) { return (long)&((struct off *)0)->a[vi(1)]; }
+CASE(cast_null_member_addr, trap, same, ok) { return (long)&((struct off *)vp(0))->l; }

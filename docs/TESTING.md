@@ -602,25 +602,6 @@ never end up in a runtime image, and the ELF audit enforces that.
   calls, `__int128`). Locally on the arm64 Mac,
   libc-test (also the plain GCC build) crashes under Rosetta; under `qemu-x86_64` the
   slopcc builds give exactly the GCC build's output.
-- `make slopcc-ubsan-test`, `slopcc-ubsan-fuzz`, `slopcc-ubsan-sources` and
-  `slopcc-ubsan-libc` (all part of `make check`; Stage 8 #14k, D-146,
-  docs/slopcc/README.md §16) — slopcc's trap-on-undefined-behaviour instrumentation
-  (`UBSAN_FLAGS`). `slopcc-ubsan-test` (`tests/slopcc/test_ubsan.py`): the accepted and
-  refused sanitizer options, two IR dump cases, and one case program per check
-  (`tests/slopcc/ubsan/*.c.in`: `CASE(name, slopcc, gcc, plain)` gives each case's
-  outcome with the checks, GCC's with `UBSAN_FLAGS` — the oracle — and slopcc's without
-  them), each case run in its own process in all three builds. `slopcc-ubsan-fuzz`
-  (`tests/slopcc/ubsan_fuzz.py`): generated cases whose undefined behaviour is known by
-  construction (computed in Python from the operand values), slopcc's and GCC's builds
-  must trap exactly on those (seed 1 and 24 programs by default; `FUZZ_SEED`,
-  `FUZZ_PROGRAMS`, `FUZZ_CASES`). `slopcc-ubsan-sources`
-  (`tests/slopcc/ubsan_sources.py`): every real source compiled with and without the
-  flags and assembled, with the size cost printed. `slopcc-ubsan-libc`
-  (`tests/slopcc/ubsan_libc.py`): libc-test's UBSan build compiled by slopcc, linked
-  against GCC's UBSan sloplibc and against one whose C members are slopcc's too, run by
-  `scripts/tests/libc-test.sh` beside GCC's UBSan builds; every run's standard output and
-  error must be byte for byte GCC's (`RUNNER=qemu-x86_64` runs the binaries through an
-  emulator on hosts that cannot run them).
 - `make slopas-test`, `make slopas-diff`, `make slopas-fuzz` (all part of `make check`;
   Stage 8 #14g, D-142, docs/slopcc/README.md §11) — the assembler `slopas`.
   `slopas-test` runs, on `slopas` and `slopas-ubsan`, the instructions of
@@ -695,7 +676,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   makes in a fresh directory (an extra or missing file fails too); the ELF audit of
   the two programs runs outside. Every later use first runs `slopcc-build.py verify`
   against the hashes in `build/slop/.built`. `slopcc-build-check-test`
-  (`tests/slopcc/slopcc_build_check_test.py`) runs 36 small builds of
+  (`tests/slopcc/slopcc_build_check_test.py`) runs 48 small builds of
   `tests/slopcc/buildcheck/` through the same driver, each in a source tree of its own
   below `build/` (the fixtures are `NAME.c.in` and `s.S.in`, copied there as `.c` and
   `.S`): the honest ones must pass, every
@@ -712,21 +693,28 @@ never end up in a runtime image, and the ELF audit enforces that.
   the programs' linked members and global symbols (README §15 lists what is not
   compared and why). `slopcc-libc-compare-test` (`tests/slopcc/libc_compare_test.py`)
   runs it on 13 pairs of small builds of `tests/slopcc/libccompare/NAME.c.in` with one
-  difference each and requires a FAIL naming it (and no traceback). `repro-check`
-  compares the slopcc build's outputs across two directories.
-  Since Stage 8 #14j (D-147, docs/slopcc/README.md §17) the same build, check and
-  comparison cover every other C component and C test program (rules in
+  difference each and requires a FAIL naming it (and no traceback).
+  `slopcc-libc-repro` (`scripts/tests/slopcc-repro-test.sh`) builds the slopcc build
+  twice from clean directories and compares `start.o`, both libraries, both programs
+  and both initramfs images byte for byte; it is apart from `repro-check` and these
+  targets are the last of `make check`, so that a failure of the slopcc build stops no
+  default-build target (D-145 choice 13). The `slopld` form takes `--wrap=NAME`
+  (a C identifier) between `-Map=FILE.map` and `-o` only; 12 of the 48 cases cover it.
+  Since Stage 8 #14j (D-147, docs/slopcc/README.md §17) the same build, check,
+  comparison and `slopcc-libc-repro` cover every other C component and C test program
+  (`slopsh-fault-test` with the `--wrap` form; `slopcc-libc-repro` also the five slopcc
+  component images, so it needs `fakeroot`; rules in
   `scripts/slopcc-libc.mk`; the ELF audits and, for `slopuser`, `login` and `passwd`,
   `scripts/check-no-test-hooks.sh` run outside the restricted build, D-147 choice 7).
-  14j's negative cases: `slopcc-build-check-test` has 40 (a GCC object linked into a
+  14j's negative cases: `slopcc-build-check-test` has 52 with 14i's 48 (a GCC object linked into a
   program, a link naming a GCC-made archive, a GCC archive and a GCC-linked program
   copied into the tree), `slopcc-libc-compare-test` 19 (a test program copied into
   `bin/`, and one for each of the comparison's named GCC `-O2` lists, built from
   `tests/slopcc/libccompare/o2.c.in`: an effect outside its list must fail).
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
   Makefile's `run-tests` recipe and fails if a slopcc QEMU suite runs before the last
-  default-build suite (14i's `run-test-libc-slopcc` and `-debug` are reported, not
-  failed; D-147 choice 11).
+  default-build suite (all seven, 14i's `run-test-libc-slopcc` and `-debug` included;
+  D-147 choice 11).
 - `make run-test-images-test` (part of `make check`; Stage 8 #14j) — reads make's
   database (`make -pq`, which runs no recipe) and fails if any `run-*` rule passes an
   `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` that is empty or that no target reachable
@@ -745,9 +733,32 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopnet-unit-slopcc`, `slopnet-fuzz-slopcc`, `resolv-unit-slopcc`,
   `resolv-fuzz-slopcc`, `resolv-host-test-slopcc`, `slopgfx-test-slopcc`. Each first
   runs `slopcc-build.py verify`. Known failures on the slopcc build until the owners
-  decide (README §17): three slopsh tests with a 1 MiB stack and the slopsh tests of
-  `slopsh-fault-test`, which the slopcc build does not make (D-147 open questions A and
-  B), slopcrypto's constant-time branch audit.
+  decide (README §17): three slopsh tests with a 1 MiB stack (D-147 open question A),
+  slopcrypto's constant-time branch audit.
+- `make slopcc-ubsan-test`, `slopcc-ubsan-fuzz`, `slopcc-ubsan-sources` and
+  `slopcc-ubsan-libc` (all part of `make check`; Stage 8 #14k, D-146,
+  docs/slopcc/README.md §16) — slopcc's trap-on-undefined-behaviour instrumentation
+  (`UBSAN_FLAGS`). `slopcc-ubsan-test` (`tests/slopcc/test_ubsan.py`): the accepted and
+  refused sanitizer options, four IR dump cases, one case program per check
+  (`tests/slopcc/ubsan/*.c.in`: `CASE(name, slopcc, gcc, plain)` gives each case's
+  outcome with the checks, GCC's with `UBSAN_FLAGS` — the oracle — and slopcc's without
+  them) and a generated one of every exact float-to-integer bound, each case run in its
+  own process in all three builds. `slopcc-ubsan-fuzz`
+  (`tests/slopcc/ubsan_fuzz.py`): generated cases whose undefined behaviour is known by
+  construction (computed in Python from the operand values), slopcc's and GCC's builds
+  must trap exactly on those (seed 1 and 24 programs by default; `FUZZ_SEED`,
+  `FUZZ_PROGRAMS`, `FUZZ_CASES`). `slopcc-ubsan-sources`
+  (`tests/slopcc/ubsan_sources.py`): every real source compiled with and without the
+  flags and assembled, with the size cost printed. `slopcc-ubsan-libc`
+  (`tests/slopcc/ubsan_libc.py`): libc-test's UBSan build compiled by slopcc, linked
+  against GCC's UBSan sloplibc and against one whose C members are slopcc's too, run by
+  `scripts/tests/libc-test.sh` beside GCC's UBSan builds; every run's standard output and
+  error must be byte for byte GCC's (`RUNNER=qemu-x86_64` runs the binaries through an
+  emulator on hosts that cannot run them). The programs meant to trap run without core
+  dumps, as the shell suites' `ulimit -c 0` does (`tests/slopcc/childrun.py`: the case
+  programs make themselves non-dumpable, the child gets `RLIMIT_CORE` 0), with a
+  per-run timeout reported as a timeout with its elapsed time; each suite prints its
+  number of runs, their time and the host's `core_pattern`.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.
@@ -1407,16 +1418,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
 - `make run-tests` — runs every QEMU suite (thirty-three: `run-test`,
-  `run-test-libc`, `run-test-libc-ubsan`, `run-test-libc-slopcc`,
-  `run-test-libc-slopcc-debug`, the five slopinit suites, `run-test-slopsh`,
+  `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
-  `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish` and the three
-  UBSan images); it fails
-  if any suite fails.
+  `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish`, the three
+  UBSan images, and last the slopcc build's `run-test-libc-slopcc` and
+  `run-test-libc-slopcc-debug`, so that their failure hides no default-build suite,
+  D-145 choice 13); it stops at the first suite that fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)

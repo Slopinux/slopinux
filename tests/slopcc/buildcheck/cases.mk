@@ -291,3 +291,71 @@ endif
 ifeq ($(CASE),link-gcc-library)
 evil: ;
 endif
+
+# The "wrap" cases: a program (w.c, wd.c, sys.S) whose link needs --wrap=bc_get. slopld's
+# fixed form takes --wrap=NAME arguments, NAME a C identifier, between -Map=FILE.map and
+# -o, and nothing else; "wrap" must pass and its program must exit with 42 (the test
+# runs it). In the others the link is recorded but not in the form (each with `-` so
+# that make goes on when slopld refuses it too): the check must fail it.
+WRAP_OBJS := $(BC_OBJ)w.o $(BC_OBJ)wd.o $(BC_OBJ)sys.o
+WRAPPED   := $(D)/bin/wrapped
+ifeq ($(CASE),wrap)
+evil: $(WRAP_OBJS)
+	@mkdir -p $(D)/bin
+	@slopld -static -Map=$(WRAPPED).map --wrap=bc_get -o $(WRAPPED) $(WRAP_OBJS)
+endif
+ifeq ($(CASE),wrap-empty)
+evil: $(WRAP_OBJS)
+	@mkdir -p $(D)/bin
+	-@slopld -static -Map=$(WRAPPED).map --wrap= -o $(WRAPPED) $(WRAP_OBJS)
+endif
+ifeq ($(CASE),wrap-not-identifier)
+evil: $(WRAP_OBJS)
+	@mkdir -p $(D)/bin
+	-@slopld -static -Map=$(WRAPPED).map --wrap=bc-get -o $(WRAPPED) $(WRAP_OBJS)
+endif
+ifeq ($(CASE),wrap-comma)
+evil: $(WRAP_OBJS)
+	@mkdir -p $(D)/bin
+	-@slopld -static -Map=$(WRAPPED).map --wrap=bc_get,--wrap=bc_sys1 -o $(WRAPPED) $(WRAP_OBJS)
+endif
+ifeq ($(CASE),wrap-separate)
+evil: $(WRAP_OBJS)
+	@mkdir -p $(D)/bin
+	-@slopld -static -Map=$(WRAPPED).map --wrap bc_get -o $(WRAPPED) $(WRAP_OBJS)
+endif
+ifeq ($(CASE),wrap-single-dash)
+evil: $(WRAP_OBJS)
+	@mkdir -p $(D)/bin
+	-@slopld -static -Map=$(WRAPPED).map -wrap=bc_get -o $(WRAPPED) $(WRAP_OBJS)
+endif
+ifeq ($(CASE),wrap-wl)
+evil: $(WRAP_OBJS)
+	@mkdir -p $(D)/bin
+	-@slopld -static -Map=$(WRAPPED).map -Wl,--wrap=bc_get -o $(WRAPPED) $(WRAP_OBJS)
+endif
+ifeq ($(CASE),wrap-before-map)
+evil: $(WRAP_OBJS)
+	@mkdir -p $(D)/bin
+	-@slopld -static --wrap=bc_get -Map=$(WRAPPED).map -o $(WRAPPED) $(WRAP_OBJS)
+endif
+ifeq ($(CASE),wrap-after-output)
+evil: $(WRAP_OBJS)
+	@mkdir -p $(D)/bin
+	-@slopld -static -Map=$(WRAPPED).map -o $(WRAPPED) --wrap=bc_get $(WRAP_OBJS)
+endif
+ifeq ($(CASE),wrap-last)
+evil: $(WRAP_OBJS)
+	@mkdir -p $(D)/bin
+	-@slopld -static -Map=$(WRAPPED).map -o $(WRAPPED) $(WRAP_OBJS) --wrap=bc_get
+endif
+ifeq ($(CASE),wrap-then-other)
+evil: $(WRAP_OBJS)
+	@mkdir -p $(D)/bin
+	-@slopld -static -Map=$(WRAPPED).map --wrap=bc_get -static -o $(WRAPPED) $(WRAP_OBJS)
+endif
+ifeq ($(CASE),wrap-then-word)
+evil: $(WRAP_OBJS)
+	@mkdir -p $(D)/bin
+	-@slopld -static -Map=$(WRAPPED).map --wrap=bc_get bc_sys1 -o $(WRAPPED) $(WRAP_OBJS)
+endif

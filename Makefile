@@ -648,10 +648,7 @@ SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser 
 SLOPB_HEADERS  += $(sort $(wildcard slopbox/*.h slopsh/*.h slopuser/*.h slopnet/*.h \
                     slopgfx/*.h slopcrypto/include/*.h slopcrypto/src/*.h \
                     tests/slopcrypto/*.h))
-# slopsh-fault-test is not built here: its link needs slopld's --wrap, which the fixed
-# command forms of slopcc-build.py do not allow (D-147 open question B).
-SLOPB_SRCS     += $(filter-out tests/slopsh/fd-faults.c,\
-                    $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS),$(wildcard $(d)/*.c)))) \
+SLOPB_SRCS     += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS),$(wildcard $(d)/*.c))) \
                   tests/sloplibc/resolv-test.c
 SLOPB_CRYPTO_LIB := $(SLOPB)/lib/libslopcrypto.a
 # The C test programs the GCC build builds only with UBSan traps (slopnet-parser-test,
@@ -666,7 +663,7 @@ SLOPB_COMPONENT_PROGRAMS := slophello slopcrypto-test slopuser slopuser-test get
     stage6-crash-writer slopinit slopctl sloplogd sloplog journal-test ratelimit-test \
     journal-fuzz journal-fuzz-debug slopinit-test logfwd-test slopinit-selftest \
     slopinit-test-service slopbox slopbox-guard-test slopbox-ps-race-test slopgfx \
-    slopgfx-test slopnet slopnet-parser-test resolv-test slopsh
+    slopgfx-test slopnet slopnet-parser-test resolv-test slopsh slopsh-fault-test
 SLOPB_SL  = $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 SLOPB_CSL = $(SLOPCRYPTO_LIB) $(SLOPB_SL)
 SLOPB_LINK_slophello = $(SLOPHELLO_OBJ) $(SLOPB_SL)
@@ -706,12 +703,17 @@ SLOPB_LINK_slopnet = $(SLOPNET_OBJS) $(SLOPB_SL)
 SLOPB_LINK_slopnet_parser_test = $(SLOPB_PARSER_TEST_OBJS) $(SLOPB_SL)
 SLOPB_LINK_resolv_test = $(SLOPB_RESOLV_TEST_OBJ) $(SLOPB_SL)
 SLOPB_LINK_slopsh = $(SLOPSH_OBJS) $(SLOPB_SL)
+SLOPB_LINK_slopsh_fault_test = $(SLOPSH_OBJS) $(SLOPSH_FAULT_OBJ) $(SLOPB_SL)
+# The symbols a link wraps (slopld's --wrap=NAME, which the slopld form of slopcc-build.py
+# takes since 14i's D-145 choice 4): the four the GCC link of slopsh-fault-test wraps.
+SLOPB_WRAP_slopsh_fault_test := close sh_dup setsid fork
 slopb_var = SLOPB_LINK_$(subst -,_,$(1))
 # What slopcc-libc.mk gets for the components: the programs, each one's inputs, the
 # objects of libslopcrypto.a.
 SLOPB_COMPONENT_VARS = SLOPB_PROGRAMS="$(SLOPB_COMPONENT_PROGRAMS)" \
     SLOPB_CRYPTO_OBJS="$(call slopb,$(SLOPCRYPTO_OBJS))" \
-    $(foreach p,$(SLOPB_COMPONENT_PROGRAMS),$(call slopb_var,$(p))="$(call slopb,$($(call slopb_var,$(p))))")
+    $(foreach p,$(SLOPB_COMPONENT_PROGRAMS),$(call slopb_var,$(p))="$(call slopb,$($(call slopb_var,$(p))))") \
+    SLOPB_WRAP_slopsh_fault_test="$(SLOPB_WRAP_slopsh_fault_test)"
 SLOPB_AUDITS   += $(addprefix $(BUILD)/.audit-slopb$(SLOPB_OPT)-,$(SLOPB_COMPONENT_PROGRAMS))
 SLOPB_ACCOUNT_AUDITS := $(addprefix $(BUILD)/.audit-slopb$(SLOPB_OPT)-,slopuser login passwd)
 # Where the components' suites run: BUILD for them, whose bin/, lib/ and obj/ are links
@@ -853,13 +855,12 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
         slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-fuzz-opt slopcc-codegen-sources \
         slopcc-opt-test slopcc-opt-suites qemu-insn-count qemu-insn-count-check \
-        qemu-insn-count-test slopcc-stage2 slopcc-opt-gain slopcc-run-test slopcc-float-consts slopcc-abi-matrix slopcc-libc-math \
-        slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources \
-        slopcc-ubsan-libc \
+        qemu-insn-count-test slopcc-stage2 slopcc-opt-gain \
+        slopcc-run-test slopcc-float-consts slopcc-abi-matrix slopcc-libc-math \
         slopas slopas-test slopas-diff slopas-fuzz \
         slopld-diff slopld-test sloparc-test slopld-fuzz \
         slopcc-libc slopcc-libc-test slopcc-libc-compare \
-        slopcc-build-check-test slopcc-libc-compare-test \
+        slopcc-build-check-test slopcc-libc-compare-test slopcc-libc-repro \
         slopcc-libc-initramfs run-test-libc-slopcc run-test-libc-slopcc-debug \
         slopcc-components slopcc-components-test slopcc-components-images \
         slophello-test-slopcc slopbox-test-slopcc slopsh-test-slopcc sloplog-test-slopcc \
@@ -868,7 +869,9 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopnet-test-slopcc slopnet-unit-slopcc slopnet-fuzz-slopcc resolv-unit-slopcc \
         resolv-fuzz-slopcc resolv-host-test-slopcc slopgfx-test-slopcc run-test-slopcc \
         run-test-slopinit-slopcc run-login-slopcc run-test-login-slopcc \
-        run-test-slopnet-slopcc run-test-stage6-system-slopcc
+        run-test-slopnet-slopcc run-test-stage6-system-slopcc \
+        slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources \
+        slopcc-ubsan-libc
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -3214,12 +3217,12 @@ run-test-stage6-crash: stage6-root-image
 	    TIMEOUT="$(call qemu_timeout,480)" $(PYTHON) scripts/tests/stage6-crash-test.py
 
 # Every QEMU suite. Fails if any suite fails; new suites are added here.
+# The slopcc build's suites come last (D-145 choice 13): run-tests stops at the first
+# failure, and a failure of the slopcc build must not hide a result of the default build.
 run-tests:
 	@$(MAKE) --no-print-directory run-test
 	@$(MAKE) --no-print-directory run-test-libc
 	@$(MAKE) --no-print-directory run-test-libc-ubsan
-	@$(MAKE) --no-print-directory run-test-libc-slopcc
-	@$(MAKE) --no-print-directory run-test-libc-slopcc-debug
 	@$(MAKE) --no-print-directory run-test-slopinit
 	@$(MAKE) --no-print-directory run-test-slopinit-reboot
 	@$(MAKE) --no-print-directory run-test-slopinit-sigterm
@@ -3248,6 +3251,8 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
 	@$(MAKE) --no-print-directory run-test-login-ubsan
 	@$(MAKE) --no-print-directory run-test-stage6-system-ubsan
+	@$(MAKE) --no-print-directory run-test-libc-slopcc
+	@$(MAKE) --no-print-directory run-test-libc-slopcc-debug
 	@$(MAKE) --no-print-directory run-test-slopcc
 	@$(MAKE) --no-print-directory run-test-slopinit-slopcc
 	@$(MAKE) --no-print-directory run-test-login-slopcc
@@ -3593,6 +3598,12 @@ slopcc-libc-compare-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)
                           $(BUILD)/.audit-sloparc
 	@BUILD="$(BUILD)" CC="$(CC)" AR="$(AR)" $(PYTHON) tests/slopcc/libc_compare_test.py
 
+# Two clean slopcc builds of sloplibc byte-identical; apart from repro-check and last in
+# make check, so that a failure of the slopcc build hides no default-build result (14i,
+# D-145 choice 13).
+slopcc-libc-repro:
+	@BUILD="$(BUILD)" scripts/tests/slopcc-repro-test.sh
+
 slopcc-libc-initramfs: $(SLOPCC_LIBC_TEST_INITRAMFS) $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)
 
 $(SLOPCC_LIBC_TEST_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh scripts/mkcpio.py
@@ -3921,11 +3932,12 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse slopcc-parse-fuzz \
        slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
        slopcc-run-test slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
-       slopcc-float-consts slopcc-abi-matrix slopcc-libc-math slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources slopcc-ubsan-libc \
+       slopcc-float-consts slopcc-abi-matrix slopcc-libc-math \
        slopas-test slopas-diff slopas-fuzz \
        slopld-diff slopld-test sloparc-test slopld-fuzz \
        slopcc-libc slopcc-libc-test slopcc-libc-compare slopcc-build-check-test \
-       slopcc-libc-compare-test \
+       slopcc-libc-compare-test slopcc-libc-repro \
+       slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources slopcc-ubsan-libc \
        slopcc-opt-test slopcc-codegen-fuzz-opt slopcc-opt-suites qemu-insn-count-test \
        slopcc-opt-gain
 	@echo "check: PASS"

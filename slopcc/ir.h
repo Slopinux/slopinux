@@ -221,7 +221,7 @@ struct ir_ins {
                                 %st0, at mem (a frame slot padded to eightbytes) */
     struct ir_asm *asm_;     /* asm */
     struct ir_block *t, *f;  /* branch targets; trapv: the trap block */
-    const char *file;        /* source location (diagnostics, 14k trap messages) */
+    const char *file;        /* source location (diagnostics) */
     unsigned line;
 };
 

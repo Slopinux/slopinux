@@ -1531,7 +1531,13 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      ends), with every command make hands to a shell recorded through
      `SHELL=scripts/slopcc-record.sh`. The check then (a) hashes the source tree and the
      tools before and after; (b) requires `toolbin` unchanged and finds no forbidden
-     name through it; (c) holds every recorded command to six fixed forms, read as
+     name through it; (c) holds every recorded command to six fixed forms (README §15;
+     since 14j asked for it, 2026-12-13, the `slopld` form takes zero or more
+     `--wrap=NAME`, `NAME` a C identifier, between `-Map=FILE.map` and `-o`, for links
+     such as `slopsh-fault-test` that the GCC build makes with `-Wl,--wrap=...`; this
+     does not widen the guarantee: `--wrap` changes only which symbol a reference
+     resolves to inside a slopld link of recorded inputs, and the replay runs the same
+     words, so the program is still exactly what slopld makes of them), read as
      shell words over a character set without quoting, expansion, globs or operators,
      with outputs below `build/slop/` and inputs from earlier commands; (d) replays the
      recorded tool commands itself into a fresh directory and requires every file
@@ -1619,8 +1625,9 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       images and the ELF audits first run `scripts/slopcc-build.py verify`, which fails
       if any file below `build/slop/` changed, appeared or went away. Alternatives: (a)
       as now; (b) rerun the whole check before each use (twice the time per target).
-  11. **Negative tests in `make check`.** `slopcc-build-check-test` (36 small builds of
-      `tests/slopcc/buildcheck/`, among them every attempt of the review, each
+  11. **Negative tests in `make check`.** `slopcc-build-check-test` (48 small builds of
+      `tests/slopcc/buildcheck/`, among them every attempt of the review and 12
+      `--wrap` cases, each
       required to fail with the message of the check meant for it and checked to have
       really run) and `slopcc-libc-compare-test` (13 pairs of small builds of
       `tests/slopcc/libccompare/`, one difference each). Their C fixtures are `NAME.c.in`
@@ -1635,6 +1642,25 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       after `slopas-diff`, so CI does not reach them until questions A and B are
       decided, like `slopcc-libc-test` and `slopcc-libc-compare`. Alternatives: (a) as
       now; (b) before `slopas-diff`, so CI runs them now.
+  13. **The slopcc build after every default-build target** (asked by the managing
+      agent from 14j, 2026-12-13): `make run-tests` and `make check` stop at the first
+      failure, so a failure of the slopcc build must not stand before a result of the
+      default (GCC) build. `make run-tests`: `run-test-libc-slopcc` and
+      `run-test-libc-slopcc-debug` were 4th and 5th of 33 suites, before 28 suites of
+      the default build; they are now 32nd and 33rd, after the last UBSan suite. `make
+      check`: of its 115 targets the slopcc build's are the last six, 110th to 115th (`slopcc-libc`,
+      `slopcc-libc-test`, `slopcc-libc-compare`, `slopcc-build-check-test`,
+      `slopcc-libc-compare-test`, `slopcc-libc-repro`), after `slopas-diff`,
+      `slopas-fuzz`, `slopld-diff`, `slopld-test`, `sloparc-test` and `slopld-fuzz`,
+      which test the tools rather than the slopcc build; but `repro-check`, 54th, also
+      built and compared the slopcc build (since the first round), so a failure there
+      would have stopped `make check` before the 55 targets between it and the slopcc
+      build's own. Its slopcc
+      part is now `slopcc-libc-repro` (`scripts/tests/slopcc-repro-test.sh`: two clean
+      slopcc builds of sloplibc, byte-identical), last in `make check`; `repro-check` is
+      again the default build's alone. Alternatives: (a) as now; (b) the slopcc part
+      kept in `repro-check` (one pair of builds instead of two, about five minutes less
+      in the emulated container, but a slopcc failure stops `make check` early).
 - **Observations about slopcc's code (14d, 14f), not changed here:**
   - O1. slopcc emits every static function of the headers a file includes, called or
     not: 188 such functions in the 104 objects, 138 of them `slop_syscall0` to
@@ -1741,9 +1767,11 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      Alternatives: (a) as now; (b) check every array of known size (strictest by C17,
      which never allows indexing past a declared bound, but traps code GCC accepts);
      (c) never check trailing members (misses `gtr.a[4]`).
-  3. **The options are accepted as GCC spells them and nothing else.**
-     `-fsanitize=` takes a comma-separated list of the items `undefined` and
-     `float-cast-overflow` (also as separate options); `-fsanitize-trap=all` is
+  3. **The options are accepted as GCC spells them, for the two items of `UBSAN_FLAGS`
+     only.** `-fsanitize=` takes a comma-separated list of the items `undefined` and
+     `float-cast-overflow` (also as separate options); each item also works alone and
+     selects its own checks (`-fsanitize=float-cast-overflow -fsanitize-trap=all`
+     gives the float-to-integer checks only, as with GCC); `-fsanitize-trap=all` is
      required with any of them (slopcc has no runtime library); every other
      `-fsanitize=` item and every other sanitizer option (`-fno-sanitize=...`,
      `-fsanitize-recover`, `-fsanitize-trap=undefined`, `-fsanitize-coverage`,
@@ -1785,14 +1813,67 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      `vla-bound` (no variable length arrays, `__STDC_NO_VLA__`), `nonnull-attribute`
      and `returns-nonnull-attribute` (slopcc refuses those attributes and no source
      uses them), `vptr` (C++). Alternatives: (a) as now; (b) `object-size` after 14l.
+     The owners' acceptance row for 14k (README §2, fixed by §1 item 29) asks for a
+     case program for `return`; that conflict is the open question below.
+  9. **Address differences and comparisons are checked like any other use of an
+     address.** `&m[i][0] - &m[0][0]`, `&a[i] - &a[0]` and `&a[i] == &a[0]` trap
+     when the index is out of the range `&` allows (`&m[3][0]` with `int m[3][4]`:
+     `m[3]` designates an element that does not exist). GCC traps the same addresses
+     wherever they are used as values (stored, compared with another pointer, passed,
+     the end pointer of a loop), but its front end folds a difference or comparison of
+     two addresses within one array into a number before it checks the index, so
+     there it does not trap. Alternatives: (a) as now (one rule, exact by C17
+     6.5.2.1p2 and 6.5.6p8); (b) leave the index of an address that is subtracted or
+     compared unchecked, like GCC's folding (misses undefined behaviour, and depends
+     on the expression's form).
+  10. **An address constant from a constant pointer is not checked.** Where only the
+      address is taken (`&`, an array that decays) of a designator built from an
+      integer constant converted to a pointer with members and constant indexes only
+      (`&((struct s *)0)->m`, `&((struct s *)0)->a[5].x`, `(*(struct s *)1).m`: an
+      address constant, C17 6.6p9, the `offsetof` idiom), nothing in it is checked
+      (null, alignment, bounds, wrap-around), as GCC folds it. An access through such
+      a pointer is still checked, and so is a designator with a variable index
+      (`&((struct s *)0)->a[i]` traps; GCC does not). Alternatives: (a) as now; (b)
+      check it (C17: `->` on a null pointer is undefined, but GCC accepts the idiom
+      and sloplibc's `offsetof` is `__builtin_offsetof`); (c) also leave designators
+      with variable indexes unchecked, as GCC does (needs a notion of "folded by
+      GCC" that slopcc does not have).
+  11. **Static initializers are constant expressions.** A floating constant out of
+      the range of a bit-field or an integer object in a static initializer is a
+      compile-time error in slopcc (D-113: an undefined operation is not a constant),
+      with or without the checks; GCC warns (`-Woverflow`) and stores a saturated
+      value. No trap is possible either way. Alternatives: (a) as now; (b) accept it
+      and store what GCC stores (an undefined conversion folded to a value).
+- **Open question for the owners (14k's acceptance row and `return`):** the row asks
+  for a case program for "return from a value-returning function without a value"
+  that traps with the instrumentation. C17 6.9.1p12 makes reaching the `}` of a
+  value-returning function undefined only if the caller uses the value; the callee
+  cannot know whether it will. GCC checks `-fsanitize=return` in C++ only (where
+  reaching the `}` is itself undefined). slopcc does not implement it (choice 8).
+  Options: (a) amend the acceptance row: no `return` check in C, as GCC (exact, the
+  agent's recommendation); (b) a trap at the `}` of a value-returning function that
+  is reached (fires on defined programs whose callers ignore the value: a false trap
+  by C17, against the exactness 14k requires); (c) a trap at the call site
+  when the value of a call that fell off the `}` is used (exact, but needs a way for
+  the callee to tell the caller, e.g. a register or flag the calling convention does
+  not have: an ABI change, against D-140's System V ABI). Until the owners decide,
+  14k is unfinished in this point, and README §16, STATUS and the pull request say so.
+- **Review round (2026-12-13):** an independent review found a false trap (a floating
+  value stored to a signed 1-bit bit-field: the bound -(2^k + 1) was built by setting
+  a bit of the encoding, which for k = 0 was already set; now computed with sfval.c's
+  exact arithmetic, and every float-to-integer bound of every width and format is a
+  generated case), a missed trap (the bit-field width in initializers and compound
+  literals), needless checks (a member of a declared array element, a floating value
+  stored to a bit-field tested twice) and two differences from GCC, now choices 9 and
+  10; each fix is test first (README §16 "The review round").
 - **Why:** checks in the lowering cost one compare and one conditional jump each on
   the path where nothing is wrong, need two new instruction forms only (`ud2`, `jo`),
   and leave the uninstrumented output byte for byte unchanged; following GCC wherever
   C17 leaves a choice keeps slopcc's UBSan builds interchangeable with GCC's, which the
   case programs and the fuzzer compare directly.
 - **Consequences:** every real source compiles with the checks (321 runs) and the
-  instrumented assembly is 26.0% more lines and 64.7% more `.text` bytes than the
-  plain one (README §16 "Size"); libc-test's UBSan build compiled by slopcc behaves
+  instrumented assembly is larger than the plain one by the figures of README §16
+  "Real sources and size"; libc-test's UBSan build compiled by slopcc behaves
   like GCC's. Building the project's UBSan suites with slopcc needs slopcc to build the
   components first (14i, 14j): that part of 14k's acceptance test is open.
 
@@ -1808,7 +1889,9 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   below are the agent's and await the owners. Revised the same day after the review of
   PR #217 and after 14i moved to `scripts/slopcc-build.py`: choices 3, 4, 7, 8 and 10
   rewritten, choices 11 to 14 and open question B added, open question A given the
-  measured stack sizes.
+  measured stack sizes. Revised again after 14i's `a31fba92` (the `slopld` form takes
+  `--wrap=NAME`; 14i's QEMU suites after the default build's; `slopcc-libc-repro` apart
+  from `repro-check`): open question B resolved, choices 9, 11 and 13 updated.
 - **Problem:** sub-item 14j must build slopbox, slopsh, slopinit, sloplog, slopcrypto,
   slopuser, slopnet, slophello and the C test programs with slopcc's tools only, and
   show that each component's suite, and the QEMU suites that boot them, pass with those
@@ -1910,36 +1993,42 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   9. **More than the plan's list is built:** slopgfx and its test, the stage 6 test
      programs, `resolv-test` and the slopnet parser test, because they are the
      remaining C programs of the build and the boots of choice 5 need some of them.
-     `slopsh-fault-test` is not built (open question B). Alternatives: (a) as now;
-     (b) only the list of the plan's row.
+     `slopsh-fault-test` is built with the GCC link's four `--wrap` symbols (open
+     question B, resolved). Alternatives: (a) as now; (b) only the list of the plan's
+     row.
   10. **The build is 14i's driver, not a build of 14j's own.** The components' compile
       rules and links are added to `scripts/slopcc-libc.mk` and the programs' inputs
       passed to it as make variables (`SLOPB_PROGRAMS`, `SLOPB_LINK_<name>`), so
       `slopcc-build.py` checks every command against its six forms and replays the
-      whole build. The inner make is serial (about 1.5 minutes for all 844 commands on
+      whole build. The inner make is serial (about 1.5 minutes for all 849 commands on
       the last run). Alternatives: (a) as now; (b) a second driver run for the
       components.
   11. **The slopcc QEMU suites run after every default-build suite in `make
       run-tests`.** `run-tests` is serial and stops at the first failure; a slopcc
       failure placed early would hide the GCC results, as CI run 49061844335 showed.
-      `scripts/tests/run-tests-order-test.py` (in `make check`) checks the order. 14i's
-      `run-test-libc-slopcc` and `run-test-libc-slopcc-debug` run earlier (positions 4
-      and 5); they are 14i's and are reported, not moved. Alternatives: (a) as now;
-      (b) the slopcc suites in a target of their own.
+      `scripts/tests/run-tests-order-test.py` (in `make check`) checks the order for
+      all seven slopcc suites: 14i moved its `run-test-libc-slopcc` and `-debug` there
+      too (`73fead34`), so the test has no exception. Alternatives: (a) as now; (b) the
+      slopcc suites in a target of their own.
   12. **The suites run in `build/slop-run/`, not in `build/slop/`.** The suites write
       reports, logs and scratch files below `$BUILD`; inside `build/slop/` that would
       change the files the driver verified, and `slopcc-build.py verify` would fail
       afterwards. `build/slop-run/` links `bin`, `lib` and `obj` to `build/slop/`, and
       every suite's target runs `verify` first. Alternatives: (a) as now; (b) the
       suites write into `build/slop/` and verify ignores their files.
-  13. **`repro-check` covers the slopcc build.** It compares `libslopcrypto.a`, every
-      program of `build/slop/bin` (at least 33 besides libc-test) and the five images,
-      so it needs `fakeroot` for the stage 6 image like the GCC one. Alternatives:
-      (a) as now; (b) the programs only.
+  13. **The components' reproducibility is checked by 14i's `slopcc-libc-repro`, not
+      by `repro-check`.** Following 14i's arrangement (D-145 choice 13),
+      `scripts/tests/slopcc-repro-test.sh` builds the slopcc build twice, now with
+      `slopcc-components-images`, and compares `libslopcrypto.a`, every program of
+      `slop/bin` (at least 34 besides libc-test) and the five images; it is the last
+      target of `make check`, so a failure of the slopcc build stops no default-build
+      check, and `repro-check` is the default build's only. It needs `fakeroot` for the
+      stage 6 image, like `repro-check`. Alternatives: (a) as now; (b) the programs
+      only.
   14. **`run-login-slopcc`**, an interactive boot of the login image like the GCC
       build's `run-login`, because `run-test-login-slopcc` uses the same image.
       Alternatives: (a) as now; (b) no interactive target.
-- **Open questions for the owners (not decided):**
+- **Open question for the owners (not decided), and one resolved:**
   - **A. slopsh's nesting limits with a small stack.** Three slopsh tests run the shell
     with a 1 MiB stack and expect its documented nesting limits to be reached with a
     diagnostic; the slopcc-built slopsh overflows the stack first (`SIGSEGV`). Not a
@@ -1956,7 +2045,10 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
     8 MiB default. Options: (a)
     wait for 14l; (b) frame-slot reuse in the code generator now (a 14d change); (c)
     accept it as a known limit of the slopcc build until 14l.
-  - **B. `slopsh-fault-test` needs `--wrap`.** The GCC build links it with
+  - **B. `slopsh-fault-test` needs `--wrap` (resolved).** *Resolved by 14i's widened
+    `slopld` form (`a31fba92`, D-145 choice 4): the slopcc build links it with
+    `--wrap=close --wrap=sh_dup --wrap=setsid --wrap=fork` and compiles
+    `fd-faults.c`; its five slopsh tests pass on the slopcc build. As first recorded:* The GCC build links it with
     `--wrap=close --wrap=sh_dup --wrap=setsid --wrap=fork` (the fault-injection
     wrappers in `tests/slopsh/fd-faults.c`). D-145's fixed `slopld` form has no
     `--wrap`, and widening the forms is not the agent's to decide, so the slopcc build
@@ -1976,7 +2068,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   tools and compares it with the GCC build; `make run-tests` boots five more images
   after all the others; `make slopcc-components-test` runs every host suite on the
   slopcc build. On 2026-12-13 every suite gave the same result on both builds except
-  two (choice 4, open question A), the five tests of open question B, the
+  two (choice 4, open question A), the
   parser and resolver fuzz counts (the tests' unspecified evaluation order, README
   §17) and the timings; no bug of 14d to 14h was found and no component source
   needed a change.
