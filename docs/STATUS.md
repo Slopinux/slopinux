@@ -1600,7 +1600,15 @@ analyzer's compile line PASS on `m1.c.in` (plain and the three new `MUT_` macros
 it was not run; the Makefile change was exercised by `make slopcc-libc`. Not run
 locally: `make check`, `make run-tests`, `repro-check`, `slopcc-libc-repro`, the full
 `analyze`; CI runs them. No assembly of the corpus (slopcc's 104 `.s` files of the
-build, `start.S`, `syscall.S`) uses a section name as a symbol operand.
+build, `start.S`, `syscall.S`) uses a section name as a symbol operand. After the review round 14g's review fixes were merged (`stage8-14g-slopas` at
+`903ecfcc`, merge `3463ffda`, no conflicts, no line of either side lost): slopas refuses
+a section's name used as a symbol or label (D-142 choice 25) and leaves out undefined
+`.weak` symbols nothing refers to; then `slopas-test` PASS (6,106 checks), `slopas-diff`
+PASS (626 of 626 objects the same), `slopcc-libc` PASS (320 commands, 214 files, every
+file byte-identical to the build before the merge: none of the 104 `.s` files uses
+`.weak` or a section name as a symbol), `slopcc-libc-compare` PASS (104 objects equal to
+GNU as's, the same counts, 160 named objects), `slopcc-libc-compare-test` PASS (16),
+`slopcc-build-check-test` PASS (52), `decisions-check` PASS.
 
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded

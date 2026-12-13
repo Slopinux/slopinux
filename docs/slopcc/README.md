@@ -3805,7 +3805,10 @@ passed and `read-outside-changed` failed only as a changed file), `slopcc-libc` 
 (320 commands, 296 files hashed below the source directories and copied, 214 files
 replayed), `decisions-check` PASS. The analyzer's compile line PASS on `m1.c.in` (plain
 and with `-DMUT_BSS`, `-DMUT_INIT`, `-DMUT_GBSS`) and on the new fixture `r.c.in` (with
-`out.h.in` laid out as the test does).
+`out.h.in` laid out as the test does). 14i then carries 14g's review fixes (merge of `stage8-14g-slopas` at
+`903ecfcc`: section names refused as symbols, unreferenced undefined `.weak` symbols left
+out); every file of the slopcc build stayed byte-identical and every suite above passed
+again.
 
 Local results after the merges of A and B's implementations (2026-12-13, `8bf65b36`
 and `b0c3c971`), from a clean `build/`, each target as `make check` reaches it, one at
