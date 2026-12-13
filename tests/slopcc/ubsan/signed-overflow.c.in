@@ -120,6 +120,10 @@ CASE(mul_i128_carry, trap, same, ok)    /* (2^64 + 1) * (2^63) = 2^127 + 2^63 */
 {
     return (long)(vi128(((__int128)1 << 64) + 1) * vi128((__int128)1 << 63));
 }
+CASE(mul_i128_carry_wraps, trap, same, ok)  /* (2^65 - 1) * (2^63 + 1) > 2^128: the sum of */
+{                                           /* the partial products carries out of 128 bits */
+    return (long)(vi128(((__int128)1 << 65) - 1) * vi128(((__int128)1 << 63) + 1));
+}
 CASE(mul_i128_neg_ok, ok, same, ok)   /* -(2^63) * 2^64 = -2^127 */
 {
     return (long)(vi128(-((__int128)1 << 63)) * vi128((__int128)1 << 64) >> 64);
