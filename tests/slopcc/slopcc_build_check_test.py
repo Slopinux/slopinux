@@ -184,7 +184,7 @@ def build_and_check(case, d, sources):
     os.makedirs(TOOLS)
     argv = [sys.executable, os.path.join(TREE, "scripts", "slopcc-build.py"), "build", d,
             BC + "/cases.mk", "buildcheck", "--name", "slopcc-build-check-test",
-            "--sources", " ".join(sources),
+            "--sources", " ".join(sources), "--source-dirs", BC + " scripts",
             "--outputs", os.path.join(d, "bin", "prog") + " " +
             os.path.join(d, "lib", "libbc.a")]
     for tool in ("slopcc", "slopas", "sloparc", "slopld"):

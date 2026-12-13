@@ -5,21 +5,25 @@ item 24, batch 8 answer 292.a), and the proof of it taken from the build's outpu
 
 Usage:
   slopcc-build.py build DIR MAKEFILE TARGET --sources "SRC ..." --outputs "FILE ..."
-                  --tool slopcc=PATH --tool slopas=PATH --tool sloparc=PATH
+                  --source-dirs "DIR ..." --tool slopcc=PATH --tool slopas=PATH --tool sloparc=PATH
                   --tool slopld=PATH [--name NAME] [VARIABLE=VALUE ...]
   slopcc-build.py verify DIR [--name NAME]
 
 build, in this order; any failure fails the build and nothing is written to DIR/.built:
-  1. Hashes of every file of the source tree (the repository without build/ and .git)
-     and of the four tools.
-  2. DIR (an absolute path below build/) and DIR.replay are removed. DIR/toolbin gets
+  1. Hashes of every file below the source directories (--source-dirs: the directories
+     of the repository the build reads, such as sloplibc/; not the rest of the tree, so
+     that a write elsewhere, in an agent's worktree for instance, is no change of the
+     build's sources; step 7 shows that the build reads nothing else) and of the four
+     tools.
+  2. DIR (an absolute path below build/), DIR.replay and DIR.src are removed. DIR/toolbin gets
      symbolic links to mkdir and the four tools: the build's whole PATH.
   3. make runs MAKEFILE's TARGET with its built-in rules off (-r), in an empty
      environment (PATH=DIR/toolbin, HOME=DIR, LC_ALL=C), in its own process group,
      with SHELL=scripts/slopcc-record.sh: every command make hands to a shell (every
      recipe line, every $(shell ...)) is appended to DIR/commands.rec before it runs.
      When make ends, whatever is left of its process group is killed.
-  4. The same hashes again: the build changed no source and no tool.
+  4. The same hashes again: the build changed no file of the source directories and no
+     tool.
   5. DIR/toolbin is as step 2 made it, and from it `command -v` finds none of the
      forbidden names (FORBIDDEN, with a target prefix or a version) nor any program on
      this host's PATH with such a name, while it does find slopcc.
@@ -32,22 +36,29 @@ build, in this order; any failure fails the build and nothing is written to DIR/
      --sources is compiled and every file of --outputs is written.
   7. The replay: this program runs the recorded slopcc, slopas, sloparc and slopld
      commands itself (not through make or a shell), with the tools hashed in step 1,
-     from the source tree into DIR.replay.
+     into DIR.replay, from DIR.src: a copy of the files below the source directories
+     and of nothing else (a symbolic link below them fails the check). A file the
+     build read anywhere else, by a relative path, an -I path or an #include, is not
+     there, and the command fails; so every file the build reads is one steps 1 and 4
+     hash. The makefile, read by make and not replayed, must be below a source
+     directory too.
   8. Every file below DIR but commands.rec and toolbin/ is a regular file the replay
      wrote, with the same bytes (a link map after DIR.replay is read as DIR), and the
      replay wrote nothing DIR lacks. This is what carries the guarantee: an object
      swapped in, foreign assembly, a record entry deleted or added, a file written by
      make itself or by a program the record does not show, all leave DIR different
      from what slopcc's tools make from the sources.
-  9. DIR/.built is written: the SHA-256 of every file of step 8. DIR.replay is
-     removed.
+  9. DIR/.built is written: the SHA-256 of every file of step 8. DIR.replay and DIR.src
+     are removed.
 
 verify: the files below DIR (as in step 8) are still those of DIR/.built, so that a
 target using the build never trusts a stamp left from an earlier check.
 
 What the check cannot see is recorded in D-145: changes to a source made and undone
 during the build that do not reach DIR, processes that leave make's process group,
-and anything done with the rights to change the host's own programs (root).
+a source that names a file outside the tree by an absolute path (#include "/...",
+which the replay reads as the build did), and anything done with the rights to change
+the host's own programs (root).
 """
 
 import argparse
@@ -125,26 +136,30 @@ def sha256(path):
     return h.hexdigest()
 
 
-def tree_hashes(tools):
-    """Step 1 and 4: every file of the source tree and the tools, by content."""
+def tree_hashes(tools, source_dirs):
+    """Step 1 and 4: every file below the source directories and the tools, by content."""
     out = {}
-    skip = {os.path.join(ROOT, "build"), os.path.join(ROOT, ".git")}
-    for top, dirs, files in os.walk(ROOT):
-        dirs[:] = sorted(d for d in dirs if os.path.join(top, d) not in skip)
-        for f in files:
-            p = os.path.join(top, f)
-            if p in skip:
-                continue
-            rel = os.path.relpath(p, ROOT)
-            if os.path.islink(p):
-                out[rel] = "link:" + os.readlink(p)
-            elif os.path.isfile(p):
-                out[rel] = sha256(p)
-            else:
-                out[rel] = "special"
+    for sd in source_dirs:
+        for top, dirs, files in os.walk(os.path.join(ROOT, sd)):
+            dirs.sort()
+            for f in files:
+                p = os.path.join(top, f)
+                rel = os.path.relpath(p, ROOT)
+                out[rel] = file_hash(p)
     for name, path in sorted(tools.items()):
         out["tool:" + name] = sha256(path)
     return out
+
+
+def file_hash(p):
+    try:
+        if os.path.islink(p):
+            return "link:" + os.readlink(p)
+        if os.path.isfile(p):
+            return sha256(p)
+        return "special"
+    except OSError as e:
+        return "unreadable: %s" % e.strerror
 
 
 def in_dir(p, d):
@@ -335,8 +350,36 @@ def read_record(d):
     return [c.decode("utf-8", "replace") for c in data.split(b"\0")[:-1]]
 
 
-def replay(b, tools, rd):
-    """Step 7: the recorded tool commands again, run by this program, into rd."""
+def in_source_dirs(path, source_dirs):
+    """A relative path into a source directory, or None."""
+    full = os.path.normpath(path if os.path.isabs(path) else os.path.join(ROOT, path))
+    rel = os.path.relpath(full, ROOT)
+    if not in_tree(rel, False) or not any(rel.startswith(sd + "/") for sd in source_dirs):
+        return None
+    return rel
+
+
+def source_copy(source_dirs, dst):
+    """Step 7's source tree: a copy of the files below the source directories alone."""
+    for sd in source_dirs:
+        for top, dirs, files in os.walk(os.path.join(ROOT, sd)):
+            for x in dirs + files:
+                p = os.path.join(top, x)
+                if os.path.islink(p):
+                    fail("%s is a symbolic link below a source directory" %
+                         os.path.relpath(p, ROOT))
+            for f in files:
+                p = os.path.join(top, f)
+                if os.path.isfile(p) and not os.path.islink(p):
+                    q = os.path.join(dst, os.path.relpath(p, ROOT))
+                    os.makedirs(os.path.dirname(q), exist_ok=True)
+                    shutil.copyfile(p, q)
+
+
+def replay(b, tools, rd, src):
+    """Step 7: the recorded tool commands again, run by this program, into rd, from src
+    (a copy of the source directories alone), so a file the build read anywhere else is
+    missing there and the command fails."""
     def mapped(words):
         return [x.replace(b.d + "/", rd + "/") for x in words]
 
@@ -346,11 +389,13 @@ def replay(b, tools, rd):
             path = a[5:] if a.startswith("-Map=") else a
             if path.startswith(rd + "/"):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
-        p = subprocess.run(argv, cwd=ROOT, env={"PATH": "/nonexistent", "LC_ALL": "C"},
+        p = subprocess.run(argv, cwd=src, env={"PATH": "/nonexistent", "LC_ALL": "C"},
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if p.returncode != 0:
-            return "%s failed in the replay: %s" % (" ".join(words)[:300],
-                                                    p.stdout.decode("utf-8", "replace")[:300])
+            return ("%s failed in the replay, which reads only a copy of the source "
+                    "directories (a file read outside the source directories?): %s" %
+                    (" ".join(words)[:300],
+                     p.stdout.decode("utf-8", "replace")[:300]))
         return None
 
     os.makedirs(rd)
@@ -482,16 +527,29 @@ def cmd_build(a):
             return 2
     sources = a.sources.split()
     outputs = [os.path.abspath(o) for o in a.outputs.split()]
+    source_dirs = sorted(set(a.source_dirs.split()))
+    for sd in source_dirs:
+        if not in_tree(sd, True):
+            print("%s: --source-dirs: %s is not a directory of the source tree" %
+                  (NAME_PREFIX[0], sd))
+            return 2
+    makefile = os.path.relpath(os.path.abspath(a.makefile), ROOT)
+    if in_source_dirs(makefile, source_dirs) is None:
+        print("%s: the makefile %s is not below a source directory (%s)" %
+              (NAME_PREFIX[0], a.makefile, " ".join(source_dirs)))
+        return 2
     rd = d + ".replay"
+    src = d + ".src"
     self_test()
-    before = tree_hashes(tools)
+    before = tree_hashes(tools, source_dirs)
     shutil.rmtree(d, ignore_errors=True)
     shutil.rmtree(rd, ignore_errors=True)
+    shutil.rmtree(src, ignore_errors=True)
     links = make_toolbin(d, tools)
     status = run_make(d, os.path.abspath(a.makefile), a.target, a.variables)
     if status != 0:
         fail("make ended with status %d" % status)
-    after = tree_hashes(tools)
+    after = tree_hashes(tools, source_dirs)
     for rel in sorted(set(before) | set(after)):
         if before.get(rel) != after.get(rel):
             fail("the build changed %s" % rel)
@@ -512,8 +570,12 @@ def cmd_build(a):
         (len(cmds), ", ".join("%d %s" % (counts.get(f, 0), f) for f in
                               ("mkdir", "slopcc -S", "slopcc -E -P", "slopas", "sloparc",
                                "slopld"))))
+    say("source directories %s: %d files hashed and copied for the replay" %
+        (" ".join(source_dirs), sum(1 for k in before if not k.startswith("tool:"))))
     if not failures:
-        replay(b, tools, rd)
+        source_copy(source_dirs, src)
+    if not failures:
+        replay(b, tools, rd, src)
     if not failures:
         files = compare_trees(d, rd)
         if not failures:
@@ -525,6 +587,7 @@ def cmd_build(a):
     with open(os.path.join(d, ".built"), "w") as f:
         f.write(manifest(d, files))
     shutil.rmtree(rd)
+    shutil.rmtree(src)
     say("PASS (built by slopcc, slopas, sloparc and slopld only: every command one of "
         "the fixed forms, every file reproduced by the replay)")
     return 0
@@ -556,6 +619,7 @@ def main():
         ap.add_argument("target")
         ap.add_argument("--sources", required=True)
         ap.add_argument("--outputs", required=True)
+        ap.add_argument("--source-dirs", required=True)
         ap.add_argument("--tool", action="append", default=[])
         ap.add_argument("variables", nargs="*")
     a = ap.parse_intermixed_args(sys.argv[2:])
