@@ -313,6 +313,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopuser` and their UBSan builds still calls `slop_wipe` (D-082); and
   `scripts/check-no-test-hooks.sh`, which the audit of those six binaries runs, passing
   on them and failing on `slopuser-test`, `passwd-test` and their UBSan builds (D-083).
+  The check itself is tested on small crafted files: clean (status 0), with hooks (1),
+  missing or unreadable (2), and names that start with `-` and contain a space; and it
+  must fail closed with status 2, never printing "no test-only hooks", when `grep`,
+  `sort` or `tr` is missing from `PATH` or exits with status 2 (twelve cases).
   Report in `build/reports/slopuser-auth-*.txt` (#5b).
 - `make passwd-test-run` (part of `make check`) — `passwd` on a scratch `/etc`: the
   production binary's setuid refusal, wrong and correct old passwords, old-password
