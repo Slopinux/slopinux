@@ -3825,6 +3825,7 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| Claude Opus 5.5 | 2026-12-13 | Stage 8 #14j: every other C component and the C test programs built with slopcc's tools (branch `stage8-14j-slopcc-components`, D-147, docs/slopcc/README.md §17) |
 
 ## Components
 
