@@ -1029,8 +1029,11 @@ and, with `--install`, `install`); the text answer adds one line per dependency,
 **Signing key.** A file of the user's own (single link, no group or other access) with
 the 32-byte Ed25519 seed: 32 raw bytes, 64 lowercase hex digits and an optional
 newline, or the 97-byte private key file `spam key generate` writes (the same file
-that signs repository roles; D-140). SPAM reads it outside the sandbox, keeps the
-seed in memory only while it derives the public key or signs, and wipes it.
+that signs repository roles; D-140). The 64-hex form is also the public key file's
+text, so never pass a `.pub` file as `--sign-key`, even after changing its mode:
+use the generated key file, whose header makes the two unambiguous. SPAM reads it
+outside the sandbox, keeps the seed in memory only while it derives the public key
+or signs, and wipes it.
 
 **Build cache.** `STATE/build-cache/KEY.slpkg`, where KEY is the SHA-256 over
 `package.toml`, the script, every patch in order, the resolved options, the target

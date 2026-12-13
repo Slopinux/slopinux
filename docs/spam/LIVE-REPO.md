@@ -108,7 +108,8 @@ When this repository was first published, `spam key generate` wrote the 97-byte
 role-key file (`slopinux-ed25519-private-key-v1\n` plus 64 hex digits and LF),
 while `spam package --sign-key` and `spam build --sign-key` read only a raw
 32-byte Ed25519 seed or 64 lowercase hex digits. The first package therefore
-used a seed extracted from the generated key file (kept as `packages.seed`).
+used a seed extracted from the generated key file; that raw copy was removed
+after D-140 because the key file rebuilds the same archive.
 
 D-140 makes `--sign-key` accept the 97-byte key file directly, so new packages
 use `KEYS/packages` and no conversion:
@@ -117,7 +118,7 @@ use `KEYS/packages` and no conversion:
 spam package TREE --sign-key KEYS/packages --output OUT
 ```
 
-The existing `hello` archive keeps the same publisher key and signature format;
-`packages.seed` is retained only so that the exact published archive can be
-reproduced. The real `spam package` with `KEYS/packages` rebuilt that archive
-byte-identically (SHA-256 `a4cddee0…821d74`), so the two seeds are the same key.
+The existing `hello` archive keeps the same publisher key and signature format.
+The real `spam package` with `KEYS/packages` rebuilt that archive
+byte-identically (SHA-256 `a4cddee0…821d74`), so the key file alone reproduces
+the published package and no raw seed copy is kept.
