@@ -605,7 +605,7 @@ MALLOC_DEBUG_AUDIT := $(BUILD)/.audit-malloc-debug
 # scripts/slopcc-build.py (an empty environment whose PATH holds mkdir and those four
 # tools, every command recorded and held to fixed forms, every file reproduced by a
 # replay of the recorded commands). The same -I/-D/-U options as the GCC build.
-# SLOPB_OPT=-O1 (14l, D-148) makes the same build with slopcc -O1 in its own tree
+# SLOPB_OPT=-O1 (14l, D-151) makes the same build with slopcc -O1 in its own tree
 # build/slop-O1, with its own run tree, audit stamps and images (each name gets -O1);
 # empty, the default, is the unoptimised build of 14i and 14j.
 SLOPB_OPT      ?=
@@ -3741,7 +3741,7 @@ $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh s
 	    scripts/make-initramfs.sh $(SLOPB_LIBC_TEST_DEBUG) $@ \
 	    $(BUILD)/rootfs-slopcc$(SLOPB_OPT)-libc-test-debug
 
-# 14l (D-148, README §18): the stage-2 compiler and assembler, slopcc and slopas compiled
+# 14l (D-151, README §18): the stage-2 compiler and assembler, slopcc and slopas compiled
 # by slopcc with -O0 and with -O1 (and linked against a sloplibc built the same way),
 # each in its own tree SLOPCC2-O0 and SLOPCC2-O1, made and checked by the same
 # scripts/slopcc-build.py from scripts/slopcc-stage2.mk; make slopcc-opt-gain measures

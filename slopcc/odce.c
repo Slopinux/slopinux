@@ -1,5 +1,5 @@
 /*
- * Dead-code elimination (14l, docs/slopcc/README.md §18, D-148).
+ * Dead-code elimination (14l, docs/slopcc/README.md §18, D-151).
  *
  * 1. Blocks that no path from the entry reaches (code after a return, the other arm of
  *    a folded branch, a trap block whose every check folded away) are removed from the

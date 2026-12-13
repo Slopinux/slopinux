@@ -569,7 +569,7 @@ acceptance test in full. The scope comes from the owner's answers (D-095).
 | 14i | `libsloplibc.a` built by slopcc's tools | libc-test passes (host, QEMU) | implemented, not yet accepted (branch `stage8-14i-slopcc-libc`, PR #212, on 14f with 14g and 14h merged; D-145): CI booted the slopcc-built libc-tests in QEMU, but no CI run has yet run `slopcc-libc-test` and `slopcc-libc-compare`; since the owners decided D-145's questions A and B (2026-12-13) and their implementations are merged, `slopas-diff` passes and the next CI run reaches them |
 | 14j | Every other C component and the C test programs built by slopcc's tools | every component suite and the QEMU suites | implemented, not yet accepted (branch `stage8-14j-slopcc-components`, PR #217, on 14i; D-149) |
 | 14k | Trap-on-undefined-behaviour instrumentation | a case per check; every UBSan suite with slopcc-built UBSan binaries | implemented, not yet accepted (branch `stage8-14k-slopcc-ubsan`, PR #218, on 14j; D-150) |
-| 14l | Basic optimisation | criterion 12.6 | done on its branch (`stage8-14l-slopcc-opt`, on 14k; D-148): 2.968× fewer instructions on the workload, `.text` 64.1% smaller; both thresholds met |
+| 14l | Basic optimisation | criterion 12.6 | done on its branch (`stage8-14l-slopcc-opt`, on 14k; D-151): 2.968× fewer instructions on the workload, `.text` 64.1% smaller; both thresholds met |
 | 14m | Self-hosting | stage 2 = stage 3 byte for byte | planned |
 | 14n | SPAM package | `spam build` recipe with slopcc as build dependency, in QEMU (needs item 11) | planned |
 

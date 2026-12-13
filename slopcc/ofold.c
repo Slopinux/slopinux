@@ -1,5 +1,5 @@
 /*
- * Constant folding and propagation (14l, docs/slopcc/README.md §18, D-148).
+ * Constant folding and propagation (14l, docs/slopcc/README.md §18, D-151).
  *
  * A vreg with exactly one definition, an IR_CONST, is a known constant wherever it is
  * used (a use before that definition reads an indeterminate value, which may be any

@@ -1,5 +1,5 @@
 /*
- * Register allocation (14l, docs/slopcc/README.md §18, D-148): linear scan over live
+ * Register allocation (14l, docs/slopcc/README.md §18, D-151): linear scan over live
  * intervals (Poletto and Sarkar's algorithm, "Linear scan register allocation", 1999),
  * after the IR side of the allocation (opromote.c) has turned scalar locals into vregs.
  *

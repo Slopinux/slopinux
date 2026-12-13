@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The measured gain of -O1 (make slopcc-opt-gain; Stage 8 criterion 12.6, 14l, D-148,
+"""The measured gain of -O1 (make slopcc-opt-gain; Stage 8 criterion 12.6, 14l, D-151,
 docs/slopcc/README.md §18).
 
 The owners' workload: the stage-2 compiler (slopcc compiled by slopcc, make

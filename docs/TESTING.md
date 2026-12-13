@@ -802,7 +802,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   number of runs, their time and the host's `core_pattern`.
 - `make slopcc-opt-test`, `slopcc-codegen-fuzz-opt`, `slopcc-opt-suites`,
   `qemu-insn-count-test` and `slopcc-opt-gain` (all part of `make check`; Stage 8 #14l,
-  D-148, docs/slopcc/README.md §18) — slopcc's `-O1`. `slopcc-opt-test`
+  D-151, docs/slopcc/README.md §18) — slopcc's `-O1`. `slopcc-opt-test`
   (`tests/slopcc/test_opt.py`): case programs (`tests/slopcc/opt/*.c.in`) built with
   `-O0`, `-O1` and each `--opt-passes=` subset, assembled by GNU `as` and by slopas
   (objects compared through `tests/slopcc/as_elf.py`) and run (output and status fixed

@@ -1,5 +1,5 @@
 /*
- * Instruction selection with allocated vregs (14l, docs/slopcc/README.md §18, D-148):
+ * Instruction selection with allocated vregs (14l, docs/slopcc/README.md §18, D-151):
  * after register allocation (ra.c) a vreg is in a register, in its frame home, or a
  * constant with no storage. The integer instructions that matter for speed and size
  * are written here with their operands where they are: a register, a memory operand

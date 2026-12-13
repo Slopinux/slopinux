@@ -27,7 +27,7 @@ DLIB  := $(SLOPB)/lib/libsloplibc-debug.a
 all: $(SLOPB)/bin/libc-test $(SLOPB)/bin/libc-test-debug
 
 # $(call COMPILE,MODE,OPTIONS): MODE is -S for C, -E -P for a .S file. SLOPB_OPT (14l,
-# D-148): empty, or -O1 for the optimised build (the word is left out when empty, so the
+# D-151): empty, or -O1 for the optimised build (the word is left out when empty, so the
 # unoptimised build's commands are those of 14i and 14j).
 define COMPILE
 @mkdir -p $(@D)

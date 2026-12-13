@@ -2,7 +2,7 @@
  * qemu-insn-count: a QEMU TCG plugin that counts the guest instructions a program
  * executes under QEMU's user-mode emulator (qemu-x86_64). A build-time tool, never part
  * of an image: it measures slopcc's optimisation gain (14l, docs/slopcc/README.md §18,
- * D-148), built and run by scripts/count-insns.sh.
+ * D-151), built and run by scripts/count-insns.sh.
  *
  * Every translated instruction gets an inline "add 1" on a per-vCPU counter, so an
  * instruction is counted each time it executes, also when a block is left part way.

@@ -111,7 +111,7 @@ CASES = [
      "a slopcc command added to the record"),
     ("include-outside", "fail", ["is not -I DIR (in the source tree)"], None, False,
      "slopcc -I/usr/include"),
-    # 14l (D-148): the optimisation option of the stage-2 build, one -O0 or -O1 directly
+    # 14l (D-151): the optimisation option of the stage-2 build, one -O0 or -O1 directly
     # after -S (and after the sanitizer options).
     ("good-opt", "pass", [], None, False, "slopcc -S -O1"),
     ("good-opt0", "pass", [], None, False, "slopcc -S -O0"),

@@ -1,5 +1,5 @@
 /*
- * The optimiser (Stage 8 #14l, docs/slopcc/README.md §18, D-148): the driver that runs
+ * The optimiser (Stage 8 #14l, docs/slopcc/README.md §18, D-151): the driver that runs
  * the transformations the owners fixed (D-095 item 8) on one checked IR function, and
  * the walks over an instruction's operands that they and the register allocator share.
  *

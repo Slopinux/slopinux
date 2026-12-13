@@ -1,5 +1,5 @@
 /*
- * The IR side of register allocation (14l, docs/slopcc/README.md §18, D-148): scalar
+ * The IR side of register allocation (14l, docs/slopcc/README.md §18, D-151): scalar
  * automatic objects promoted to vregs, so that the allocator (ra.c) can keep C
  * variables in registers, and copies coalesced, so that a value is computed into the
  * vreg that keeps it instead of being copied there.

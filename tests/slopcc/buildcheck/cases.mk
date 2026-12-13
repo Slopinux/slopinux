@@ -23,7 +23,7 @@ ifeq ($(CASE),link-gcc-library)
 LINK_EXTRA := $(FOREIGN)/libgcc.a
 endif
 
-# 14l (D-148): the -S form takes one -O0 or -O1, directly after -S (and after the
+# 14l (D-151): the -S form takes one -O0 or -O1, directly after -S (and after the
 # sanitizer options); not twice, not among the other options, no other level.
 ifeq ($(CASE),good-opt)
 BC_OPT := -O1

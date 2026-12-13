@@ -2262,10 +2262,11 @@ D-149 14j's).*
   libc-test's UBSan modes natively, `slopsh-fuzz`'s budget and the four UBSan QEMU
   suites (whose deadlines rest on indirect evidence) have results only CI can give.
 
-## D-148 — slopcc's basic optimisation and its measured gain (Stage 8 #14l)
+## D-151 — slopcc's basic optimisation and its measured gain (Stage 8 #14l)
 
-*The number was given by the managing agent. Open pull request #220 (slopfetch) uses
-D-148 too; one of the two must be renumbered before both merge.*
+*The number was given by the managing agent: first D-148, renumbered D-151 on
+2026-12-13 because PR #220 (slopfetch) had already taken D-148 (D-149 is 14j's, D-150
+14k's).*
 
 - **Date:** 2026-12-13 · **Status:** agent decision inside the owners' decisions of
   D-095 (§1 item 8: the fixed list, each with tests, plus a measured gain; item 26: the

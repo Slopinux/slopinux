@@ -159,9 +159,9 @@ one and mark the old one `Superseded by D-NNN`.
 | D-143 | slopcc's floating point: constant expressions and code generation (Stage 8 #14e) | [slopcc](slopcc/DECISIONS.md) |
 | D-144 | slopcc's variadic functions, structures by value, the rest of the ABI, `__int128`, builtins and `__asm__` (Stage 8 #14f) | [slopcc](slopcc/DECISIONS.md) |
 | D-145 | sloplibc and libc-test built by slopcc, slopas, sloparc and slopld alone (Stage 8 #14i) | [slopcc](slopcc/DECISIONS.md) |
-| D-148 | slopcc's basic optimisation and its measured gain (Stage 8 #14l) | [slopcc](slopcc/DECISIONS.md) |
 | D-149 | Every other C component and the C test programs built by slopcc's tools (Stage 8 #14j) | [slopcc](slopcc/DECISIONS.md) |
 | D-150 | slopcc's trap-on-undefined-behaviour instrumentation (Stage 8 #14k) | [slopcc](slopcc/DECISIONS.md) |
+| D-151 | slopcc's basic optimisation and its measured gain (Stage 8 #14l) | [slopcc](slopcc/DECISIONS.md) |
 
 ---
 

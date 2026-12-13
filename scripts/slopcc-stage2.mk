@@ -1,4 +1,4 @@
-# The stage-2 slopcc and slopas (Stage 8 #14l, D-148, docs/slopcc/README.md §18): the
+# The stage-2 slopcc and slopas (Stage 8 #14l, D-151, docs/slopcc/README.md §18): the
 # compiler and the assembler compiled by slopcc with SLOPB_OPT (-O0 or -O1), assembled
 # by slopas and linked by slopld against a libsloplibc.a (and start.o) built the same
 # way, for the measured gain of -O1 (make slopcc-opt-gain). Only scripts/slopcc-build.py

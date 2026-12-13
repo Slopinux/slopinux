@@ -1,4 +1,4 @@
-/* A function with __asm__ is neither promoted nor allocated (D-148): its operands and
+/* A function with __asm__ is neither promoted nor allocated (D-151): its operands and
  * clobbers keep the unoptimised code's registers; folding and dce still run. */
 //! ir withop -O1 lacks promoted|locations
 //! ir clob -O1 lacks promoted|locations

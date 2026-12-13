@@ -30,7 +30,7 @@ build, in this order; any failure fails the build and nothing is written to DIR/
      of SAFE, so no quoting, expansion, glob, redirection, pipe or second command; a
      program by its bare name; paths below DIR, or relative paths into the source tree.
      slopcc's options are -I DIR (in the source tree), -D and -U; the -S form may also
-     take one -O0 or -O1, after -S and the UBSAN words (14l, D-148: the stage-2
+     take one -O0 or -O1, after -S and the UBSAN words (14l, D-151: the stage-2
      compiler of scripts/slopcc-stage2.mk, SLOPB_OPT=-O1). Each output is written by
      one command, and every input below DIR is
      the output of an earlier command (slopas reads slopcc's assembly, sloparc
