@@ -6,7 +6,9 @@
    the runs of `make slopcc-diff` (tests/slopcc/diff_gcc.py, derived from `make -n -B`
    of every ELF-audit stamp), plus the sources no audited binary compiles
    (diff_gcc.NOT_BUILT) with their own options. Each run must exit 0 with nothing on
-   standard error; there must be at least diff_gcc.MIN_RUNS + 4 runs. A source in
+   standard error, and its dump must have no node typed <error> or <none> (an
+   expression the analysis gave up on without a diagnostic, or never reached); there
+   must be at least diff_gcc.MIN_RUNS + 4 runs. A source in
    EXCEPTIONS must fail with exactly the listed diagnostics (for an open question for
    the owner), so the exception cannot hide anything else; there is none now.
 
@@ -36,6 +38,9 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# a dump line whose node is typed <error> or <none>; a string literal's text (in quotes)
+# never matches
+UNTYPED = re.compile(r'^ *[^"\n]*: <(?:error|none)>(?: |$)', re.M)
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import diff_gcc  # noqa: E402
@@ -148,6 +153,12 @@ def main():
         analysed += 1
         with open(out, encoding="utf-8", errors="replace") as f:
             dump = f.read()
+        bad = UNTYPED.search(dump)
+        if bad is not None:
+            print("slopcc-sema: FAIL %s: status 0 without diagnostics, but the dump has an "
+                  "untyped node:\n%s" % (label, bad.group(0).strip()))
+            failures += 1
+            continue
         c, s, problems = check_with_gcc(src, gcc_opts, dump, done, n)
         checked += c
         skipped.update(s)

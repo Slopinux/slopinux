@@ -204,6 +204,10 @@ FILE:1: error: expected an assembler template (a string literal) before '1'
 int x = __builtin_clzl(1, 2);
 >>>
 FILE:1: error: '__builtin_clzl' takes 1 argument
+### builtin-memcpy-arguments
+void f(void *d, const void *s) { __builtin_memcpy(d, s); }
+>>>
+FILE:1: error: '__builtin_memcpy' takes 3 arguments
 ### builtin-not-called
 double (*p)(void) = __builtin_huge_val;
 >>>
