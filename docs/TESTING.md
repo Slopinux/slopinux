@@ -269,6 +269,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   by the same scripts from the slopcc-built programs in `build/slop/bin`. They run after
   every default-build suite of `make run-tests` (D-147 choice 11), so a slopcc failure
   cannot hide a GCC result.
+- `make run-test-libc-ubsan-slopcc`, `make run-test-slopinit-ubsan-slopcc`,
+  `make run-test-login-ubsan-slopcc`, `make run-test-stage6-system-ubsan-slopcc` (part
+  of `make run-tests`, its last four suites; Stage 8 #14k, D-146 choice 17) — the GCC
+  build's UBSan QEMU suites with the same deadlines on images made by the same scripts
+  from the slopcc build's UBSan programs (`build/slop-bin-ubsan/`).
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
@@ -735,6 +740,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   runs `slopcc-build.py verify`. Known failures on the slopcc build until the owners
   decide (README §17): three slopsh tests with a 1 MiB stack (D-147 open question A),
   slopcrypto's constant-time branch audit.
+- `make slopcc-components-ubsan-test` (not part of `make check`: about 19 minutes in
+  the emulated dev container; Stage 8 #14k, D-146 choice 16) — the UBSan host suites run
+  the same way on the slopcc build's UBSan programs, one target each:
+  `ubsan-trap-slopcc`, `libc-test-ubsan-slopcc`, `malloc-debug-ubsan-slopcc`,
+  `sloplog-test-ubsan-slopcc`, `slopbox-test-ubsan-slopcc`, `slopsh-test-ubsan-slopcc`,
+  `slopuser-test-ubsan-slopcc`, `passwd-test-ubsan-slopcc`,
+  `slopuser-auth-test-ubsan-slopcc`, `slopcrypto-test-ubsan-slopcc`,
+  `journal-fuzz-ubsan-slopcc`, `slopgfx-test-ubsan-slopcc` (slopnet's UBSan programs,
+  the parser and resolver tests, run in 14j's targets above). `MALLOC_DEBUG_BUILDS`
+  (`plain ubsan` by default) selects the builds `malloc-debug-test.sh` runs. The same
+  two suites fail as on the plain slopcc build.
 - `make slopcc-ubsan-test`, `slopcc-ubsan-fuzz`, `slopcc-ubsan-sources` and
   `slopcc-ubsan-libc` (all part of `make check`; Stage 8 #14k, D-146,
   docs/slopcc/README.md §16) — slopcc's trap-on-undefined-behaviour instrumentation
@@ -1440,7 +1456,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (thirty-three: `run-test`,
+- `make run-tests` — runs every QEMU suite (forty-two: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
   slopnet suites, `run-test-stage6-disk`,
@@ -1448,9 +1464,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
   `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish`, the three
-  UBSan images, and last the slopcc build's `run-test-libc-slopcc` and
-  `run-test-libc-slopcc-debug`, so that their failure hides no default-build suite,
-  D-145 choice 13); it stops at the first suite that fails.
+  UBSan images, and last the slopcc build's eleven: `run-test-libc-slopcc` and
+  `run-test-libc-slopcc-debug` (D-145 choice 13), 14j's five (D-147 choice 11) and
+  14k's four UBSan suites (D-146 choice 17), so that their failure hides no
+  default-build suite); it stops at the first suite that fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)

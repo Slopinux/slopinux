@@ -28,8 +28,8 @@ fail() {
 }
 
 # SLOPCRYPTO_TEST_BINS and SLOPCRYPTO_TEST_ARCHIVES name the builds under $BUILD/bin and
-# $BUILD/lib to check (the slopcc build, Stage 8 #14j, has no UBSan build: those stay
-# with GCC until 14k).
+# $BUILD/lib to check (the slopcc build checks each separately: Stage 8 #14j, D-147; its
+# UBSan builds since 14k, D-146).
 bins=${SLOPCRYPTO_TEST_BINS:-slopcrypto-test slopcrypto-test-ubsan}
 archives=${SLOPCRYPTO_TEST_ARCHIVES:-libslopcrypto.a libslopcrypto-ubsan.a}
 for name in $bins; do

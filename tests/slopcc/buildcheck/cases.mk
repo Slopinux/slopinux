@@ -359,3 +359,73 @@ evil: $(WRAP_OBJS)
 	@mkdir -p $(D)/bin
 	-@slopld -static -Map=$(WRAPPED).map --wrap=bc_get bc_sys1 -o $(WRAPPED) $(WRAP_OBJS)
 endif
+
+# The "ubsan" cases (14k, D-146): the instrumented builds compile with the project's
+# UBSAN_FLAGS. slopcc's -S form takes exactly those two words, in that order, directly
+# after -S, and nothing else of the kind; the -E -P form takes neither. "ubsan" must pass;
+# in the others the command is recorded but not in the form (each with `-` so that make
+# goes on when slopcc refuses it too), and the check must fail it.
+UBSAN    := -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all
+UB_OUT   := $(D)/obj/ubsan/a.s
+UB_SRC   := $(BC)/a.c
+ifeq ($(CASE),ubsan)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	@slopcc -S $(UBSAN) $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
+	@slopas -o $(D)/obj/ubsan/a.o $(UB_OUT)
+endif
+ifeq ($(CASE),ubsan-sanitize-only)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	-@slopcc -S -fsanitize=undefined,float-cast-overflow $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
+endif
+ifeq ($(CASE),ubsan-trap-only)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	-@slopcc -S -fsanitize-trap=all $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
+endif
+ifeq ($(CASE),ubsan-swapped)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	-@slopcc -S -fsanitize-trap=all -fsanitize=undefined,float-cast-overflow $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
+endif
+ifeq ($(CASE),ubsan-after-options)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	-@slopcc -S $(BC_CPPFLAGS) $(UBSAN) -o $(UB_OUT) $(UB_SRC)
+endif
+ifeq ($(CASE),ubsan-split)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	-@slopcc -S -fsanitize=undefined,float-cast-overflow $(BC_CPPFLAGS) -fsanitize-trap=all -o $(UB_OUT) $(UB_SRC)
+endif
+ifeq ($(CASE),ubsan-twice)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	-@slopcc -S $(UBSAN) $(UBSAN) $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
+endif
+ifeq ($(CASE),ubsan-subset)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	-@slopcc -S -fsanitize=undefined -fsanitize-trap=all $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
+endif
+ifeq ($(CASE),ubsan-other)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	-@slopcc -S -fsanitize=address -fsanitize-trap=all $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
+endif
+ifeq ($(CASE),ubsan-one-word)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	-@slopcc -S -fsanitize=undefined,float-cast-overflow,-fsanitize-trap=all $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
+endif
+ifeq ($(CASE),ubsan-more)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	-@slopcc -S $(UBSAN) -fno-sanitize-recover=all $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
+endif
+ifeq ($(CASE),ubsan-preprocess)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	-@slopcc -E -P $(UBSAN) $(BC_CPPFLAGS) -o $(D)/obj/ubsan/s.s $(BC)/s.S
+endif
