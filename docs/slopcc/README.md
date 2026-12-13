@@ -5043,12 +5043,18 @@ and each failing it through a case added for it (`sub_trap`, `memcpy_size`,
 The review of PR #221 called the byte-store mutant not equivalent: folding would give
 a byte store of `x + 1` with `x = 299` the immediate 300, which GNU `as` truncates with a
 warning and slopas rejects. Checked with both masks removed: the review's probe gets
-`movb $44`, `movb $24`, `movw $4763`, the same as with the masks. The front end converts
-a value to the object's type before a narrow store, and folding keeps the result in the
-range of its type, so the stored constant is always between −128 and 127 (−32,768 and
-32,767): an immediate both assemblers take and encode as the same bytes. With the
-mutants, every `slopcc-opt-test` build was assembled by slopas and every object was
-GNU `as`'s.
+`movb $44`, `movb $24`, `movw $4763`, the same as with the masks. An independent
+re-check (2026-12-13) built both mutants on `58f766ba` and `6857a2b1` and confirmed
+this: 600 random programs with 1,531 narrow stores and hand probes gave no immediate
+outside what slopas accepts and no byte difference, so the review's claim was wrong.
+The front end converts a value to the object's type before a narrow store, and folding
+keeps the result in the range of that type, so the stored constant is a value of the
+object's type, always between −128 and 255 (−32,768 and 65,535): the range slopas
+accepts for `movb` (`movw`), in which both assemblers encode a value as its low 8 (16)
+bits. (This sentence first said −128 to 127 and −32,768 to 32,767, which was wrong:
+without the masks `narrow_store` itself gets `movb $255` and `movw $65535`; the
+re-check pointed it out.) With the mutants, every `slopcc-opt-test` build was
+assembled by slopas and every object was GNU `as`'s.
 
 48 mutants. 44 fail a suite, two of them (the store masks) only through an assertion
 on the assembly text. Of the 4 survivors, one is equivalent, one cannot be reached
