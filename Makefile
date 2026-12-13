@@ -638,10 +638,7 @@ SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser 
 SLOPB_HEADERS  += $(sort $(wildcard slopbox/*.h slopsh/*.h slopuser/*.h slopnet/*.h \
                     slopgfx/*.h slopcrypto/include/*.h slopcrypto/src/*.h \
                     tests/slopcrypto/*.h))
-# slopsh-fault-test is not built here: its link needs slopld's --wrap, which the fixed
-# command forms of slopcc-build.py do not allow (D-147 open question B).
-SLOPB_SRCS     += $(filter-out tests/slopsh/fd-faults.c,\
-                    $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS),$(wildcard $(d)/*.c)))) \
+SLOPB_SRCS     += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS),$(wildcard $(d)/*.c))) \
                   tests/sloplibc/resolv-test.c
 SLOPB_CRYPTO_LIB := $(SLOPB)/lib/libslopcrypto.a
 # The C test programs the GCC build builds only with UBSan traps (slopnet-parser-test,
@@ -656,7 +653,7 @@ SLOPB_COMPONENT_PROGRAMS := slophello slopcrypto-test slopuser slopuser-test get
     stage6-crash-writer slopinit slopctl sloplogd sloplog journal-test ratelimit-test \
     journal-fuzz journal-fuzz-debug slopinit-test logfwd-test slopinit-selftest \
     slopinit-test-service slopbox slopbox-guard-test slopbox-ps-race-test slopgfx \
-    slopgfx-test slopnet slopnet-parser-test resolv-test slopsh
+    slopgfx-test slopnet slopnet-parser-test resolv-test slopsh slopsh-fault-test
 SLOPB_SL  = $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 SLOPB_CSL = $(SLOPCRYPTO_LIB) $(SLOPB_SL)
 SLOPB_LINK_slophello = $(SLOPHELLO_OBJ) $(SLOPB_SL)
@@ -696,12 +693,17 @@ SLOPB_LINK_slopnet = $(SLOPNET_OBJS) $(SLOPB_SL)
 SLOPB_LINK_slopnet_parser_test = $(SLOPB_PARSER_TEST_OBJS) $(SLOPB_SL)
 SLOPB_LINK_resolv_test = $(SLOPB_RESOLV_TEST_OBJ) $(SLOPB_SL)
 SLOPB_LINK_slopsh = $(SLOPSH_OBJS) $(SLOPB_SL)
+SLOPB_LINK_slopsh_fault_test = $(SLOPSH_OBJS) $(SLOPSH_FAULT_OBJ) $(SLOPB_SL)
+# The symbols a link wraps (slopld's --wrap=NAME, which the slopld form of slopcc-build.py
+# takes since 14i's D-145 choice 4): the four the GCC link of slopsh-fault-test wraps.
+SLOPB_WRAP_slopsh_fault_test := close sh_dup setsid fork
 slopb_var = SLOPB_LINK_$(subst -,_,$(1))
 # What slopcc-libc.mk gets for the components: the programs, each one's inputs, the
 # objects of libslopcrypto.a.
 SLOPB_COMPONENT_VARS = SLOPB_PROGRAMS="$(SLOPB_COMPONENT_PROGRAMS)" \
     SLOPB_CRYPTO_OBJS="$(call slopb,$(SLOPCRYPTO_OBJS))" \
-    $(foreach p,$(SLOPB_COMPONENT_PROGRAMS),$(call slopb_var,$(p))="$(call slopb,$($(call slopb_var,$(p))))")
+    $(foreach p,$(SLOPB_COMPONENT_PROGRAMS),$(call slopb_var,$(p))="$(call slopb,$($(call slopb_var,$(p))))") \
+    SLOPB_WRAP_slopsh_fault_test="$(SLOPB_WRAP_slopsh_fault_test)"
 SLOPB_AUDITS   += $(addprefix $(BUILD)/.audit-slopb-,$(SLOPB_COMPONENT_PROGRAMS))
 SLOPB_ACCOUNT_AUDITS := $(addprefix $(BUILD)/.audit-slopb-,slopuser login passwd)
 # Where the components' suites run: BUILD for them, whose bin/, lib/ and obj/ are links

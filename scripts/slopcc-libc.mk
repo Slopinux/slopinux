@@ -12,9 +12,10 @@
 # directory), SLOPB_CPPFLAGS (the GCC build's -I, -D and -U options), SLOPB_LIBC_OBJS,
 # SLOPB_LIBC_DEBUG_OBJS, SLOPB_LIBC_TEST_OBJS and SLOPB_LIBC_TEST_DEBUG_OBJS (the
 # objects, under SLOPB/obj); for 14j SLOPB_PROGRAMS (the components' programs, by name),
-# SLOPB_LINK_NAME for each (its link inputs, NAME with - as _) and SLOPB_CRYPTO_OBJS (the
-# members of libslopcrypto.a). Each C file is compiled by `slopcc -S` and assembled by
-# slopas; a .S file is preprocessed by `slopcc -E -P` first.
+# SLOPB_LINK_NAME for each (its link inputs, NAME with - as _), SLOPB_WRAP_NAME (the
+# symbols its link wraps, if any) and SLOPB_CRYPTO_OBJS (the members of libslopcrypto.a).
+# Each C file is compiled by `slopcc -S` and assembled by slopas; a .S file is
+# preprocessed by `slopcc -E -P` first.
 O     := $(SLOPB)/obj
 START := $(O)/sloplibc/arch/x86_64/start.o
 LIB   := $(SLOPB)/lib/libsloplibc.a
@@ -144,10 +145,11 @@ $(SLOPB)/lib/libslopcrypto.a: $(SLOPB_CRYPTO_OBJS)
 	@sloparc rcs $@ $(SLOPB_CRYPTO_OBJS)
 
 # $(call PROGRAM,NAME): NAME linked from SLOPB_LINK_NAME, the GCC build's link inputs in
-# its order, mapped to this build's.
+# its order, mapped to this build's, with --wrap=SYM for each SYM of SLOPB_WRAP_NAME (the
+# symbols the GCC link wraps; slopsh-fault-test's only).
 define PROGRAM
 $(SLOPB)/bin/$(1): $(SLOPB_LINK_$(subst -,_,$(1)))
 	@mkdir -p $$(@D)
-	@slopld -static -Map=$$@.map -o $$@ $(SLOPB_LINK_$(subst -,_,$(1)))
+	@slopld -static -Map=$$@.map $(addprefix --wrap=,$(SLOPB_WRAP_$(subst -,_,$(1)))) -o $$@ $(SLOPB_LINK_$(subst -,_,$(1)))
 endef
 $(foreach p,$(SLOPB_PROGRAMS),$(eval $(call PROGRAM,$(p))))
