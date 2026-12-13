@@ -10,6 +10,14 @@ unnoticed (the EVnn cases are the attempts of the review of PR #212); the check 
 each of them. For most cases the test also checks that the attempt really ran (its file
 is there), so that a case cannot pass only because its command broke.
 
+The fixtures are kept as NAME.c.in and s.S.in, never NAME.c: `make analyze` and
+`slopcc-diff` take every *.c in the tree as a project source. The driver checks that the
+build's sources lie in its own source tree (the directory above its scripts/), so each
+case runs in a tree of its own below build/: byte-identical copies of
+scripts/slopcc-build.py and scripts/slopcc-record.sh, the case makefiles, and the
+fixtures under their .c and .S names, with the case's build directory in the tree's
+build/. The driver run is that copy, so a change to scripts/slopcc-build.py is tested.
+
 Environment: BUILD (where bin/slopcc and the other tools are), CC (the host compiler
 that makes the foreign object and assembly of a.c the cases put into the build).
 """
@@ -26,7 +34,17 @@ CC = os.environ.get("CC", "gcc")
 WORK = os.path.join(BUILD, "test", "slopcc", "buildcheck")
 FOREIGN = os.path.join(WORK, "foreign")
 TOOLS = os.path.join(WORK, "tools")
+TREE = os.path.join(WORK, "tree")
 BC = "tests/slopcc/buildcheck"
+# tree path -> repository path; the makefiles as they are, the sources without .in.
+TREE_FILES = {"scripts/slopcc-build.py": "scripts/slopcc-build.py",
+              "scripts/slopcc-record.sh": "scripts/slopcc-record.sh",
+              BC + "/cases.mk": BC + "/cases.mk",
+              BC + "/common.mk": BC + "/common.mk",
+              BC + "/a.c": BC + "/a.c.in",
+              BC + "/b.c": BC + "/b.c.in",
+              BC + "/c.c": BC + "/c.c.in",
+              BC + "/s.S": BC + "/s.S.in"}
 SOURCES = ["%s/a.c" % BC, "%s/b.c" % BC, "%s/s.S" % BC]
 
 # (case, what the check must say, the messages it must print, the file showing that the
@@ -93,8 +111,17 @@ CASES = [
 ]
 
 
+def make_tree():
+    """A fresh source tree for one case (the module docstring says why)."""
+    shutil.rmtree(TREE, ignore_errors=True)
+    for dst, src in sorted(TREE_FILES.items()):
+        os.makedirs(os.path.dirname(os.path.join(TREE, dst)), exist_ok=True)
+        shutil.copy2(os.path.join(ROOT, src), os.path.join(TREE, dst))
+    os.makedirs(os.path.join(TREE, "build"))
+
+
 def run(argv, env=None):
-    p = subprocess.run(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE,
+    p = subprocess.run(argv, cwd=TREE, env=env, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT)
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
@@ -119,7 +146,7 @@ def build_and_check(case, d, sources):
     """The case built in d and checked by scripts/slopcc-build.py; (passed, output)."""
     shutil.rmtree(TOOLS, ignore_errors=True)
     os.makedirs(TOOLS)
-    argv = [sys.executable, os.path.join(ROOT, "scripts", "slopcc-build.py"), "build", d,
+    argv = [sys.executable, os.path.join(TREE, "scripts", "slopcc-build.py"), "build", d,
             BC + "/cases.mk", "buildcheck", "--name", "slopcc-build-check-test",
             "--sources", " ".join(sources),
             "--outputs", os.path.join(d, "bin", "prog") + " " +
@@ -135,7 +162,7 @@ def build_and_check(case, d, sources):
 def check_later(d):
     """What a target using the build checks before it uses the build's files; (passed,
     output)."""
-    status, out = run([sys.executable, os.path.join(ROOT, "scripts", "slopcc-build.py"),
+    status, out = run([sys.executable, os.path.join(TREE, "scripts", "slopcc-build.py"),
                        "verify", d, "--name", "slopcc-build-check-test"])
     return status == 0, out
 
@@ -157,12 +184,14 @@ def main():
         print("usage: slopcc_build_check_test.py [CASE]")
         return 2
     only = sys.argv[1] if len(sys.argv) == 2 else None
+    make_tree()
     make_foreign()
     wrong = []
     for case, expect, messages, evidence, may_not_run, what in CASES:
         if only and case != only:
             continue
-        d = os.path.join(WORK, case)
+        make_tree()
+        d = os.path.join(TREE, "build", case)
         sources = SOURCES + (["%s/c.c" % BC] if case == "uncompiled-source" else [])
         passed, out = build_and_check(case, d, sources)
         verdict = "PASS" if passed else "FAIL"

@@ -4,8 +4,9 @@ slopcc-libc-compare-test; Stage 8 #14i, D-145, docs/slopcc/README.md §15).
 
 Each case makes a small pair of builds in the layout tests/slopcc/libc_compare.py reads
 (BUILD/obj, lib, bin from GCC, binutils' as and ar, and GNU ld through gcc; BUILD/slop
-from slopcc, slopas, sloparc and slopld): three objects (m1.c, m2.c, main.c of
-tests/slopcc/libccompare), the two archives of m1.o and m2.o, the two programs. "good"
+from slopcc, slopas, sloparc and slopld): three objects (m1.c, m2.c, main.c: copies of
+tests/slopcc/libccompare/NAME.c.in, kept as .c.in because `make analyze` and
+`slopcc-diff` take every *.c in the tree as a project source), the two archives of m1.o and m2.o, the two programs. "good"
 must pass. Every other case puts one difference into the slopcc build (a MUT_ macro for
 slopcc, a changed archive, a changed link) or leaves out a GCC file, and the comparison
 must fail it and say why (the messages of the case); a case that a disabled check would
@@ -28,7 +29,8 @@ BIN = os.path.join(BUILD, "bin")
 CC = os.environ.get("CC", "gcc")
 AR = os.environ.get("AR", "ar")
 WORK = os.path.join(BUILD, "test", "slopcc", "libc-compare-test")
-SRC = "tests/slopcc/libccompare"
+FIXTURES = os.path.join(ROOT, "tests", "slopcc", "libccompare")
+SRC = os.path.join(WORK, "src")
 CFLAGS = ["-std=c17", "-O2", "-ffreestanding", "-fno-builtin", "-nostdinc",
           "-fno-stack-protector", "-fno-pie", "-fno-asynchronous-unwind-tables"]
 LDFLAGS = ["-static", "-no-pie", "-nostdlib", "-nostartfiles", "-nodefaultlibs"]
@@ -112,7 +114,17 @@ def make_builds(t, mut, change):
         os.remove(os.path.join(t, "lib", LIBS[1]))
 
 
+def copy_sources():
+    """The fixtures under their .c names, so both compilers see NAME.c."""
+    shutil.rmtree(SRC, ignore_errors=True)
+    os.makedirs(SRC)
+    for name in ("m1", "m2", "main", "pull"):
+        shutil.copyfile(os.path.join(FIXTURES, name + ".c.in"),
+                        os.path.join(SRC, name + ".c"))
+
+
 def main():
+    copy_sources()
     wrong = []
     for case, mut, change, messages in CASES:
         t = os.path.join(WORK, case)
