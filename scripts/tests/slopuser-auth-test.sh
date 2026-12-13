@@ -136,15 +136,21 @@ mkdir -p "$hooks/bin" || exit 1
 printf 'plain\000binary\n' >"$hooks/clean"
 printf 'x\000SLOPUSER_TEST_KILL_AT\000--fail-drop\000' >"$hooks/hooked"
 cp "$hooks/clean" "$hooks/-clean name" && cp "$hooks/hooked" "$hooks/-hooked name" || exit 1
+# A file named exactly "-", which grep reads as standard input even after "--".
+mkdir -p "$hooks/dash-clean" || exit 1
+cp "$hooks/hooked" "$hooks/-" && cp "$hooks/clean" "$hooks/dash-clean/-" || exit 1
 
-# expect_hooks STATUS LABEL FILE...: run the check in $hooks, so that a relative name
-# can start with "-"; STATUS is its expected exit status. Only a status of 0 may print
+# expect_hooks STATUS LABEL FILE...: run the check in $hooks_dir (default $hooks), so
+# that a relative name can start with "-", with standard input from $hooks_input
+# (default /dev/null); STATUS is its expected exit status. Only a status of 0 may print
 # "no test-only hooks".
+hooks_dir=$hooks
+hooks_input=/dev/null
 expect_hooks() {
     want=$1
     label=$2
     shift 2
-    out=$(cd "$hooks" && "$root/scripts/check-no-test-hooks.sh" "$@" </dev/null 2>&1)
+    out=$(cd "$hooks_dir" && "$root/scripts/check-no-test-hooks.sh" "$@" <"$hooks_input" 2>&1)
     got=$?
     printf '%s (status %s):\n%s\n' "$label" "$got" "$out" >>"$log"
     if [ "$got" -ne "$want" ]; then
@@ -158,6 +164,13 @@ expect_hooks 0 "a clean file" "$hooks/clean"
 expect_hooks 1 "a file with hooks" "$hooks/hooked"
 expect_hooks 0 "a clean file named with a leading dash and a space" "-clean name"
 expect_hooks 1 "a file with hooks named with a leading dash and a space" "-hooked name"
+expect_hooks 1 "a file with hooks named -" "-"
+# A clean file named "-" while standard input carries hooks: the file is checked.
+hooks_dir=$hooks/dash-clean
+hooks_input=$hooks/hooked
+expect_hooks 0 "a clean file named - with hooks on standard input" "-"
+hooks_dir=$hooks
+hooks_input=/dev/null
 expect_hooks 2 "a missing file" "$hooks/missing"
 if [ "$(id -u)" -ne 0 ]; then
     cp "$hooks/clean" "$hooks/unreadable" && chmod 000 "$hooks/unreadable" || exit 1
