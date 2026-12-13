@@ -1012,6 +1012,19 @@ this round's own fail `slopas-test` (one review mutant is equivalent). On head
 declaration types equal to GCC's), `slopcc-sema` PASS (303 runs, 6,720 items of the
 sources and 446 of the cases equal to GCC's), the analyzer clean on the 11 slopas
 sources and `as-fuzz.c`.
+Merge with `main` through 14c (2026-12-13, 14c at `76338e85`, which carries `main` at
+`4ab90c05`): conflicts in the `Makefile` audit and check lists, the decisions index and
+STATUS, resolved by keeping both sides. `slopas-diff` then refused 8 of 539 inputs: GCC
+writes `rep bsfq` (the `tzcnt` encoding) for `__builtin_ctz` in the new
+`sloplibc/src/malloc.c`; slopas now accepts `rep bsf` with GNU's bytes (cases first).
+No other new instruction or directive. On `25981d4e`, one suite at a time:
+`slopas-test` PASS (6,004 checks), `slopas-diff` PASS (539 inputs, 515,547
+instructions, 8,263,402 bytes, all the same), `slopas-fuzz` PASS (10,000 programs the
+same as GNU `as`; 12,000 UBSan inputs), `slopcc-test` PASS (340 checks), `slopcc-parse`
+PASS (317 runs of 280 sources, 63,900 declaration types equal to GCC's), `slopcc-sema`
+PASS (317 runs, 6,946 items of the sources and 446 of the cases equal to GCC's, 194
+wrong and 29 valid programs), `decisions-check` PASS; the analyzer clean on
+`slopcc/asinsn.c`.
 Not run: `make check`, `make analyze`, `repro-check`, `make run-tests`; libc-test does
 not run in the emulated container for any build; CI runs them.
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.

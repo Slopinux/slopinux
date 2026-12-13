@@ -590,7 +590,8 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   addressing; no table or code of another assembler was copied. Anything else is
   refused with `FILE:LINE: error:` naming the construct, never assembled differently:
   other mnemonics and operand combinations, segment registers and overrides, 32-bit
-  addressing, prefixes other than `rep` with `movs`/`stos`, `.cfi_*`, `.loc`, `.file N`,
+  addressing, prefixes other than `rep` with `movs`/`stos` and `bsf` (the `tzcnt` encoding GCC writes
+  for `__builtin_ctz`, added when the merge with `main` brought the allocator), `.cfi_*`, `.loc`, `.file N`,
   relocation operators (`@PLT`, `@GOTPCREL`, …), section groups (`G`, COMDAT), TLS and
   other section flags and types, subsections, character constants, comparison and
   logical operators, adding two symbols, and a `.set` of a difference that is not known

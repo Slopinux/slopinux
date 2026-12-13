@@ -1422,6 +1422,12 @@ container (GCC 16.2.1, GNU as 2.47):
    in a scratch build: a subset of 2 plus `.balign` up to 2^28 and `rep movsb`/`rep
    stosb`.
 
+After the merge with `main` through 14c (2026-12-13), `slopas-diff` met one construct
+more in the build's own sources: `rep bsfq` (20 uses, all in `sloplibc/src/malloc.c`,
+GCC's code for `__builtin_ctz`), now accepted with GNU's bytes (`encode.txt`). The
+inputs then held 244 mnemonic spellings (`rep` forms counted with their instruction)
+and the same 22 directives.
+
 The instruction table (`slopcc/astab.c`, 421 rows: mnemonic, sizes, operand classes,
 encoding) was written from the Intel SDM Vol. 2 and the AMD APM Vol. 3 for exactly the
 mnemonics of the survey, with every operand size and addressing form those
@@ -1468,7 +1474,8 @@ suffix and no register operand"). Conditional families take every GNU spelling o
 `setnbe`, `cmovpe`, …). The encodings and the choices among equivalent ones are GNU's
 (D-142, "Encoding"). Refused: other mnemonics and operand combinations, segment
 registers and overrides, 32-bit and 16-bit addressing, `lock` and other prefixes
-(only `rep` with `movs`/`stos`), a jump to an absolute address, `call`/`jmp` targets
+(only `rep`, `repe` or `repz` with `movs`/`stos` and with `bsf`, which GCC writes for
+`__builtin_ctz`: `f3 0f bc` is `tzcnt`, which CPUs without it run as `bsf`), a jump to an absolute address, `call`/`jmp` targets
 other than `symbol ± constant`, `jmpq` with a direct target (GNU `as` refuses it too;
 `callq` and `jmpq *` are accepted).
 
@@ -1645,12 +1652,16 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   With `SLOPAS_TEST_GAS=1`, 971 checks, 0 failures: every hand-written encoding and
   object also agrees with GNU `as`. After the review round (head `d0468436`): 5,988
   checks, 0 failures (38 s with the build), with `rows.txt`, 26 object cases, the
-  bound, memory, long-name and output-file cases.
+  bound, memory, long-name and output-file cases. After the merge with `main` through
+  14c (head `25981d4e`): 6,004 checks, 0 failures.
 - `slopas-diff` PASS (70 s): 513 inputs (511 `gcc -S` runs, the 2 `.S` files), 513
   objects the same, 475,640 instructions, 8,062,922 bytes of section contents (after the
   merge of the final 14c head: 475,806 instructions, 8,063,626 bytes, 73 s). At
   `d0468436` (after the merge of 14c at `edd17e5d`): 515 inputs (513 `gcc -S` runs, the
-  2 `.S` files), all the same, 481,296 instructions, 8,091,309 bytes (75 s). The
+  2 `.S` files), all the same, 481,296 instructions, 8,091,309 bytes (75 s). After the
+  merge with `main` through 14c, at `a411367b`: 539 inputs, 8 refused (`rep bsfq` in
+  `malloc.c`); at `25981d4e`, with `rep bsf` accepted: 539 inputs (537 `gcc -S` runs,
+  the 2 `.S` files), all the same, 515,547 instructions, 8,263,402 bytes (63 s). The
   counts are those of the build's own sources at the commit measured, so they change
   with every commit that changes a C source: the review's 475,657 instructions and
   8,062,996 bytes against 475,640 and 8,062,922 came from seven slopcc sources the 14c
@@ -1665,7 +1676,8 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   all 12 addressing forms); 12,000 UBSan inputs (951 accepted, 11,049 rejected; 124 run
   twice, 300 through the binary; peak arena 64 MiB, so the memory limit is reached). At
   `d0468436`: 10,000 of 10,000 the same (6,104,193 bytes), 418 of 418 rows, 12 of 12
-  forms; 25 files and 12,000 inputs (946 accepted, 11,054 rejected) (83 s).
+  forms; 25 files and 12,000 inputs (946 accepted, 11,054 rejected) (83 s). At
+  `25981d4e`: the same counts (202 s).
 - 14d's own suites with `AS` set to a wrapper that also assembles every file with
   `slopas` and compares the objects (14d branch at `18b1a2c1`, scratch checkout):
   `slopcc-run-test` (14 assemblies, 58,470 lines) and `slopcc-codegen-sources` (83 real
