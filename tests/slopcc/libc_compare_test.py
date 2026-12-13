@@ -68,9 +68,38 @@ CASES = [
     ("o2-call", None, "o2:O2_CALL", ["undefined symbols differ: only GCC ['memset']"]),
     ("o2-dropped", None, "o2:O2_DROPPED",
      ["undefined symbols differ: only GCC [], only slopcc ['o2_ext']"]),
-    ("o2-folded", None, "o2:O2_FOLDED", ["local objects differ", "o2_name"]),
+    ("o2-folded", None, "o2:O2_FOLDED",
+     ["local objects differ", "o2_name",
+      "initial contents of named objects differ (or the object is on one side only): "
+      "['o2_name']"]),
     ("o2-moved", None, "o2:O2_MOVED", ["block-scope statics", "('rodata', 72)"]),
     ("o2-removed", None, "o2:O2_REMOVED", ["block-scope statics", "('data', 8)"]),
+    # 14j (D-149 choice 8): a file-scope static only in slopcc's object passes, and has
+    # no initial contents to compare, only where FOLDED_GLOBAL names it for that object
+    # with its section kind and size (`program`, ('data', 8), for slopuser/main.o). One
+    # change after the colon-separated label compiles o2.c.in as that object.
+    ("folded-listed", None, "o2:O2_PROGRAM:slopuser/main.o", None),
+    ("folded-unlisted-gcc", None, "o2:O2_GCC_ONLY",
+     ["local objects differ", "o2_count",
+      "initial contents of named objects differ (or the object is on one side only): "
+      "['o2_count']"]),
+    ("folded-wrong-object", None, "o2:O2_PROGRAM",
+     ["local objects differ", "('program', None, ('data', 8))",
+      "initial contents of named objects differ (or the object is on one side only): "
+      "['program']"]),
+    ("folded-kind", None, "o2:O2_PROGRAM_CONST:slopuser/main.o",
+     ["local objects differ", "('program', None, ('rodata', 8))",
+      "FOLDED_GLOBAL expects ('slopuser/main.o', 'program'), which no longer applies"]),
+    ("folded-size", None, "o2:O2_PROGRAM_PAIR:slopuser/main.o",
+     ["local objects differ", "('program', None, ('data', 16))",
+      "FOLDED_GLOBAL expects ('slopuser/main.o', 'program'), which no longer applies"]),
+    ("folded-both-sides", None, "o2:O2_PROGRAM_KEPT:slopuser/main.o",
+     ["FOLDED_GLOBAL expects ('slopuser/main.o', 'program'), which no longer applies"]),
+    ("folded-gcc-side", None, "o2:O2_PROGRAM_GCC:slopuser/main.o",
+     ["local objects differ", "('program', ('bss', 8), None)",
+      "FOLDED_GLOBAL expects ('slopuser/main.o', 'program'), which no longer applies"]),
+    ("folded-missing", None, "o2:O2_NONE:slopuser/main.o",
+     ["FOLDED_GLOBAL expects ('slopuser/main.o', 'program'), which no longer applies"]),
 ]
 
 
@@ -127,13 +156,18 @@ def make_builds(t, mut, change):
     if change == "no-gcc-archive":
         os.remove(os.path.join(t, "lib", LIBS[1]))
     if change and change.startswith("o2:"):
-        # One more object, from the same source and macro in both builds, in no archive.
+        # One more object, from the same source and macro in both builds (O2_GCC for GCC
+        # only), in no archive; sloplibc/src/o2.o unless the change names the object.
+        _o2, name, *label = change.split(":")
+        label = label[0] if label else "sloplibc/src/o2.o"
         src = os.path.join(t, "o2.c")
         shutil.copy2(os.path.join(FIXTURES, "o2.c.in"), src)
-        gcc_obj = os.path.join(t, "obj", "sloplibc", "src", "o2.o")
-        slop_obj = os.path.join(t, "slop", "obj", "sloplibc", "src", "o2.o")
-        macro = "-D" + change[3:]
-        run([CC] + CFLAGS + [macro, "-c", "-o", gcc_obj, src])
+        gcc_obj = os.path.join(t, "obj", label)
+        slop_obj = os.path.join(t, "slop", "obj", label)
+        for o in (gcc_obj, slop_obj):
+            os.makedirs(os.path.dirname(o), exist_ok=True)
+        macro = "-D" + name
+        run([CC] + CFLAGS + [macro, "-DO2_GCC", "-c", "-o", gcc_obj, src])
         run([os.path.join(BIN, "slopcc"), "-S", macro, "-o", slop_obj[:-2] + ".s", src])
         run([os.path.join(BIN, "slopas"), "-o", slop_obj, slop_obj[:-2] + ".s"])
     if change == "extra-program":
@@ -169,12 +203,15 @@ def main():
             problems += ["does not say \"%s\"" % m for m in messages if m not in out]
         if "Traceback" in out:
             problems.append("crashes instead of reporting")
+        if case == "folded-listed" and \
+                "(1 more only in slopcc's object, by FOLDED_GLOBAL)" not in out:
+            problems.append("does not count the listed static apart")
         if change == "asm-changed":
             m = re.search(r"(\d+) objects: (\d+) equal", out)
             if not m or int(m.group(2)) != int(m.group(1)) - 1:
                 problems.append("counts the differing object as equal to GNU as's (%s)" %
                                 (m.group(0) if m else "no count"))
-        print("slopcc-libc-compare-test: %-16s %s%s" %
+        print("slopcc-libc-compare-test: %-20s %s%s" %
               (case, "PASS" if status == 0 else "FAIL",
                "" if not problems else "  <-- WRONG: " + "; ".join(problems)))
         if problems:
