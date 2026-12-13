@@ -2895,6 +2895,7 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| Claude Opus 5.5 | 2026-12-13 | Three test defects (owners' approval 2026-12-13): the flaky 404 assertion in the SPAM HTTP repository test, the unspecified generator call order in the slopnet and resolver fuzz tests, `check-no-test-hooks.sh` failing open |
 
 ## Components
 
