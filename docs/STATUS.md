@@ -3605,6 +3605,7 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| Claude Opus 5.5 | 2026-12-13 | slopcc 14k: trap-on-undefined-behaviour instrumentation (`-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`), branch `stage8-14k-slopcc-ubsan` |
 
 ## Components
 
