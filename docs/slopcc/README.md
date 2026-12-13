@@ -937,7 +937,20 @@ survivors are not reached by any test: without the recorded longest name the wri
 moves where a memory limit would be reported; and the only code generator diagnostics
 that carry a name are internal errors no program reaches.
 
-## 7. Handoff (for 14k and later sub-items)
+## 7. Handoff (for 14m and later sub-items)
+
+**14l is done on its branch** (2026-12-13, branch `stage8-14l-slopcc-opt`, stacked on
+14k; §18, D-148): `-O1` adds constant folding and propagation (`ofold.c`), dead-code
+elimination (`odce.c`) and register allocation (`opromote.c`, `ra.c`, `x86reg.c`),
+driven by `opt.c`; off by default. `make slopcc-opt-gain` measures criterion 12.6 on
+two stage-2 builds (`make slopcc-stage2`) with the instruction counter
+(`scripts/count-insns.sh`, `scripts/qemu-insn-count.c`, needs `qemu-x86_64`): 2.968×
+fewer instructions, `.text` 64.1% smaller. **For 14m** (self-hosting): the stage-2
+build already exists (`scripts/slopcc-stage2.mk` through 14i's driver, one tree per
+`-O` level); stage 3 is the same makefile run with the stage-2 tools, and the
+comparison of stage 2 and stage 3 a byte comparison of the two trees. Whether the
+fixed point is taken at `-O0` or `-O1` is for the owners (D-148 choice 1 keeps `-O0`
+the default). `SLOPB_OPT=-O1` builds every component at `-O1` in `build/slop-O1`.
 
 **14j is implemented, not accepted** (2026-12-13, branch
 `stage8-14j-slopcc-components`, stacked on 14i; §17, D-147): `make slopcc-libc` builds
@@ -4528,7 +4541,7 @@ GNU `as`'s under `tests/slopcc/as_elf.py`'s comparison.
 
 | Target | What it checks |
 |---|---|
-| `slopcc-opt-test` (`tests/slopcc/test_opt.py`) | 16 case programs (`tests/slopcc/opt/*.c.in`), each built six ways (`-O0`, `-O1`, and `-O1 --opt-passes=` `fold`, `dce`, `regalloc`, `fold,dce`) and run: output and status must be the `.out` file's and the `status:` directive's every way; `ir` and `asm` directives check the IR dump and the assembly of a function in a given build (`has`/`lacks` a regular expression); four golden IR dumps (`fold.ir`, `fold_checks.ir`, `dce.ir`, `regalloc.ir`) show before and after for each transformation; slopcc-ubsan `-O1` must write slopcc `-O1`'s assembly. The negative cases: `volatile`, `address` (address-taken variables), `across_calls` (more values live across calls than callee-saved registers, with a callee that clobbers `%r8`–`%r11`), `asm`, `variadic`, `x87`, `int128`, `bitfield`, `narrow`, the traps (`trap_kept`, `shift_trap`, `div_trap`). Then the options (the default is `-O0`, `-O` is `-O1`, the last counts, eight other levels refused, bad `--opt-passes` refused), a folding table of 6,535 integer expressions without undefined behaviour (every C operator on the edge values of `int`, `unsigned`, `long`, `unsigned long` and the narrow types; each in its own function, its variables promoted so that only `-O1` folds them; values printed and compared with the `-O0` build's) and two floating tables: 19 expressions that must fold (no floating instruction left) and 15 that must not (the operation named stays) |
+| `slopcc-opt-test` (`tests/slopcc/test_opt.py`) | 21 case programs (`tests/slopcc/opt/*.c.in`), each built six ways (`-O0`, `-O1`, and `-O1 --opt-passes=` `fold`, `dce`, `regalloc`, `fold,dce`) and run: output and status must be the `.out` file's and the `status:` directive's every way; `ir` and `asm` directives check the IR dump and the assembly of a function in a given build (`has`/`lacks` a regular expression); four golden IR dumps (`fold.ir`, `fold_checks.ir`, `dce.ir`, `regalloc.ir`) show before and after for each transformation; slopcc-ubsan `-O1` must write slopcc `-O1`'s assembly. The negative cases: `volatile`, `address` (address-taken variables), `across_calls` (more values live across calls than callee-saved registers, with a callee that clobbers `%r8`–`%r11`), `asm`, `variadic`, `x87`, `int128`, `bitfield`, `narrow`, `pun` (a byte read both signed and unsigned), the traps (`trap_kept`, `shift_trap`, `div_trap`, `dead_trap`: an unused overflowing addition), `nofold` (shifts by the width or more, division by 0, `MIN / -1`, `clz`/`ctz` of 0: never folded), `dce_float` (unused floating arithmetic kept), `imul` (no immediate form). Then the options (the default is `-O0`, `-O` is `-O1`, the last counts, eight other levels refused, bad `--opt-passes` refused), a folding table of 6,535 integer expressions without undefined behaviour (every C operator on the edge values of `int`, `unsigned`, `long`, `unsigned long` and the narrow types; each in its own function, its variables promoted so that only `-O1` folds them; values printed and compared with the `-O0` build's) and two floating tables: 19 expressions that must fold (no floating instruction left) and 15 that must not (the operation named stays) |
 | `slopcc-codegen-fuzz-opt` | 14d's code generator fuzzer in a mode of its own: each of 10,000 programs (seed 14) built with slopcc `-O0` and `-O1`, both run; output and status must agree; slopcc-ubsan `-O1` must give slopcc `-O1`'s assembly |
 | `slopcc-opt-suites` | eleven slopcc suites again with `SLOPCC_OPT=-O1` (added to every slopcc compile they make, except where they pin `-O0` output: golden dumps and the register-choice checks): `slopcc-run-test`, `slopcc-abi-matrix`, `slopcc-codegen-test`, `slopcc-codegen-sources`, `slopcc-float-consts`, `slopcc-codegen-fuzz` (10,000 programs, GCC's output the oracle), `slopcc-ubsan-test`, `slopcc-ubsan-fuzz`, `slopcc-ubsan-sources`, `slopcc-libc-math`, `slopcc-ubsan-libc` |
 | `qemu-insn-count-test` (`tests/slopcc/insn_count_test.py`) | the counter on a probe in assembly (`tests/slopcc/insn-count/probe.s`) whose instruction count is known by construction: 2,006 instructions, 2,010 with one argument (a `rep movsb` counts as one); the program's status passes through; error cases; three runs equal |
@@ -4585,7 +4598,9 @@ and from the GCC-built tools.
 | `.text` of slopas | 351,895 bytes | 119,906 bytes | 65.9% smaller |
 
 For comparison, the GCC `-O2` build of slopcc has a `.text` of 327,135 bytes. Every
-count per source is in `build/reports/slopcc-opt-gain.txt`.
+count per source is in `build/reports/slopcc-opt-gain.txt`. Repeated in a fresh
+container after the merge of 14k (the stage-2 trees rebuilt, 1 min 49 s for the whole
+target): all 236 counts identical to the first run's.
 
 ### Context: what -O1 changes elsewhere
 
@@ -4618,3 +4633,86 @@ the slopcc build at `-O0` (`build/slop`) and `-O1` (`SLOPB_OPT=-O1`, `build/slop
   audit (`slopcrypto-test-slopcc`) fails at both levels with the same 32 problems
   (D-147 choice 4: the 128-bit shift expansion, no inlining, `?:` as branches).
   Throughput: AES-GCM 0.3 → 2.8 MB/s, ChaCha20-Poly1305 5.0 → 63.6 MB/s.
+
+### Mutation check
+
+45 mutants of 14l's files (2026-12-13, x86-64 dev container), each in an isolated copy
+of the tree under `build/` (never committed): one exact change, slopcc and
+slopcc-ubsan rebuilt, then `slopcc-codegen-test` with `-O1`, `slopcc-codegen-fuzz-opt`
+(1,000 programs), `slopcc-run-test` with `-O1` and `slopcc-opt-test`, cheapest first,
+until one fails. Seven mutants did not compile at first (an unused variable or
+function under `-Werror`) and were rewritten to keep the same fault. Ten survived the
+first round: five of them got a case that fails with the mutant and passes without it
+(`nofold`, `dead_trap`, `dce_float`, `pun`, `imul`), and so did two of the rewritten
+mutants, which survived the second round (`fold_chain`, `mul_trap`). The fates, with
+the first suite that failed:
+
+| Mutant | File | Killed by |
+|---|---|---|
+| a trapv addition folded even when it overflows | `ofold.c` | opt-test, `fold_checks.ir` |
+| `INT_MIN / -1` folded | `ofold.c` | opt-test, `div_trap` |
+| a shift by the width folded | `ofold.c` | opt-test, `nofold` (added) |
+| unsigned `<` folded as signed | `ofold.c` | opt-test, the 6,535-value folding table |
+| an `int` result kept zero-extended | `ofold.c` | opt-test, `fold_chain` (added) |
+| `>>` of a negative value folded as a logical shift | `ofold.c` | fuzz-opt |
+| a vreg with several definitions taken as a constant | `ofold.c` | fuzz-opt |
+| a double NaN compared at compile time | `ofold.c` | opt-test, the floating tables |
+| an inexact integer-to-floating conversion folded | `ofold.c` | opt-test, the floating tables |
+| `double` narrowed to `float` at compile time | `ofold.c` | opt-test, the floating tables |
+| a folded branch goes the wrong way | `ofold.c` | fuzz-opt |
+| a trapv product of exactly `INT_MAX + 1` folded | `ofold.c` | opt-test, `mul_trap` (added) |
+| `clz` of a 32-bit value counted in 64 bits | `ofold.c` | run-test, `gnubuiltins` |
+| an unused volatile load removed | `odce.c` | opt-test, `volatile` |
+| an unused trapv operation removed | `odce.c` | opt-test, `dead_trap` (added) |
+| an unused division by an unknown divisor removed | `odce.c` | opt-test, `div_trap` |
+| an unused signed division by −1 removed | `odce.c` | opt-test, `div_trap` |
+| trap edges not followed (the trap block counted unreachable) | `odce.c` | opt-test, `fold_checks.ir` |
+| unused floating `+ - *` removed | `odce.c` | opt-test, `dce_float` (added) |
+| an address-taken object promoted | `opromote.c` | fuzz-opt |
+| a volatile object promoted | `opromote.c` | opt-test, `volatile` |
+| a byte read both signed and unsigned promoted | `opromote.c` | opt-test, `pun` (added) |
+| a copy's source read after it changed | `opromote.c` | fuzz-opt |
+| a caller-saved register across a call | `ra.c` | fuzz-opt |
+| intervals not extended over the blocks they are live out of | `ra.c` | fuzz-opt |
+| a call argument in `%r8` or `%r9` | `ra.c` | fuzz-opt |
+| `%r8` or `%r9` taken before the parameters are read | `ra.c` | fuzz-opt |
+| a callee-saved register used without saving it | `ra.c` | fuzz-opt |
+| a spilled interval left among the active ones | `ra.c` | fuzz-opt |
+| the operand of `itof` given a register | `ra.c` | fuzz-opt |
+| no function gets registers (the liveness cap at 0) | `ra.c` | opt-test, `across_calls` |
+| `imul` with an immediate | `x86reg.c` | opt-test, `imul` (added) |
+| `sub` with its operands swapped | `x86reg.c` | fuzz-opt |
+| a swapped compare keeps its condition | `x86reg.c` | fuzz-opt |
+| `test` on a memory operand | `x86reg.c` | fuzz-opt |
+| `int` to `long` extension with the wrong sign | `x86reg.c` | fuzz-opt |
+| callee-saved registers not restored | `x86reg.c` | fuzz-opt |
+| a negative 64-bit constant loaded with `movl` | `x86reg.c` | fuzz-opt |
+| unsigned division with a sign-extended dividend | `x86reg.c` | fuzz-opt |
+| a branch on a 64-bit home tests 32 bits | `x86reg.c` | fuzz-opt |
+| a binary result not stored | `x86reg.c` | fuzz-opt |
+| objects promoted in a function with `__asm__` | `opt.c` | opt-test, `asm` |
+| a store made removable | `odce.c` | **survives**: equivalent (only an instruction with a result is ever considered, and a store has none) |
+| a constant stored into a `char` object taken as already narrowed | `opromote.c` | **survives**: not reachable from C (the front end converts a constant to the object's type before the store, so it is always in range) |
+| a value of another width stored into a narrow object taken as already extended | `opromote.c` | **survives**: not reachable from C found (the front end writes an extension of the object's own width before a narrow store) |
+| a value computed into its copy's destination while that is still read | `opromote.c` | **survives**: no C program found that reaches the guard (copy propagation runs first and removes the pattern in every form tried); kept as a safety condition |
+| a byte store of a constant not masked to 0-255 | `x86reg.c` | **survives**: equivalent (`movb $-56` and `movb $200` encode the same byte) |
+
+40 of 45 killed. Of the 5 survivors, two are equivalent, one cannot be reached from C,
+and two were not reached by any program the agent could write.
+
+### Bugs found in earlier sub-items
+
+None. The `-O1` runs of every slopcc suite, the component suites on `build/slop-O1`
+and the stage-2 builds found no miscompilation, assembler or linker difference in 14a
+to 14k.
+
+### Not done in 14l
+
+- The owners' answers to D-148's choices, and to where the dev container definition
+  lives (choice 14): only CI installs `qemu-user`.
+- D-148's number is also used by open pull request #220 (slopfetch).
+- CI has not run the branch: `make check` with the new targets (the `-O1` suites, the
+  10,000-program fuzz, the two stage-2 builds and the gain) has not run on x86-64
+  hardware, and its time there is not known.
+- The slopcc build stays unoptimised by default; the components' suites at `-O1`
+  (`SLOPB_OPT=-O1`) are run by hand only (D-148 choice 11).
