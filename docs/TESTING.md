@@ -668,15 +668,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   `scripts/slopcc-libc.mk` (`slopcc -S` or `slopcc -E -P`, `slopas`, `sloparc`,
   `slopld`) into `build/slop/` with `env -i`, a `PATH` of `mkdir` and the four tools
   only, every command recorded by `SHELL=scripts/slopcc-record.sh`; it then fails if
-  the source tree or a tool changed during the build, if that `PATH` finds a compiler,
+  a file below the source directories (`SLOPB_SOURCE_DIRS`) or a tool changed during
+  the build, if that `PATH` finds a compiler,
   preprocessor, assembler, linker or archiver name (D-145 choice 5), if a recorded
   command is not one of six fixed forms (read as shell words, no shell syntax, outputs
   below `build/slop/`, inputs made by earlier commands), or if any file below
   `build/slop/` differs from what the driver's own replay of the recorded commands
-  makes in a fresh directory (an extra or missing file fails too); the ELF audit of
+  makes in a fresh directory, from a copy of the source directories alone, so that a
+  read anywhere else fails (an extra or missing file fails too); the ELF audit of
   the two programs runs outside. Every later use first runs `slopcc-build.py verify`
   against the hashes in `build/slop/.built`. `slopcc-build-check-test`
-  (`tests/slopcc/slopcc_build_check_test.py`) runs 48 small builds of
+  (`tests/slopcc/slopcc_build_check_test.py`) runs 52 small builds of
   `tests/slopcc/buildcheck/` through the same driver, each in a source tree of its own
   below `build/` (the fixtures are `NAME.c.in` and `s.S.in`, copied there as `.c` and
   `.S`): the honest ones must pass, every
@@ -687,12 +689,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopcc-libc-compare` (`tests/slopcc/libc_compare.py`) assembles slopcc's assembly of
   every object again with GNU `as` (`as_elf.py`'s structural comparison with slopas's
   object) and compares each object with the GCC build's: global symbols and their
-  kinds, undefined symbols, the sizes of global, file-scope and block-scope static
-  objects, the initial contents of named objects with relocation targets resolved,
+  kinds, undefined symbols, the sizes of global and block-scope static objects,
+  file-scope statics by section kind and size, the initial contents of named objects
+  (`.bss` as zeros, over both sides' names) with relocation targets resolved,
   local functions each accounted for; the archives' members and per-member indexes;
   the programs' linked members and global symbols (README §15 lists what is not
   compared and why). `slopcc-libc-compare-test` (`tests/slopcc/libc_compare_test.py`)
-  runs it on 13 pairs of small builds of `tests/slopcc/libccompare/NAME.c.in` with one
+  runs it on 16 pairs of small builds of `tests/slopcc/libccompare/NAME.c.in` with one
   difference each and requires a FAIL naming it (and no traceback).
   `slopcc-libc-repro` (`scripts/tests/slopcc-repro-test.sh`) builds the slopcc build
   twice from clean directories and compares `start.o`, both libraries, both programs

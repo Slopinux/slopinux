@@ -25,10 +25,11 @@ D-095), 14b (a static assertion as a `for` statement's declaration; §5, D-111) 
 In parallel, sub-items 14g — the assembler `slopas` (§11, D-142) — and 14h — the static
 linker `slopld` and the archiver `sloparc` (§12, D-141) — were implemented and tested
 against GNU `as`, GNU ld and GNU ar. 14i (§15, D-145) joins the four: sloplibc and
-libc-test built by slopcc's tools alone; it is implemented and not yet accepted: no CI
-run has yet reached the host run of libc-test and the comparison (§15). Their way is
-open since the owners decided D-145's questions A and B (2026-12-13) and `slopas-diff`
-passes; the first CI run on that head can accept it. **14j is next (§7).**
+libc-test built by slopcc's tools alone; it is done on its branch: CI on `c71a9d34`
+passed the plan row's acceptance (libc-test of both slopcc builds on the host and in
+QEMU, the comparison and the reproducibility check; §15), and the maintainer's review
+of that head changed the check and the comparison, which the next CI run must pass.
+**14j is next (§7).**
 
 ## 1. Owner decisions (2026-12-06, D-095)
 
@@ -173,14 +174,14 @@ of the ABI, `__int128`, the builtins and the `__asm__` subset; every real source
 compiles. 14g (`slopas`, §11, D-142) and 14h (`slopld`, `sloparc`, §12, D-141) are done
 on their branches, each tested against the GNU tool it replaces. 14i is implemented on
 its branch (`stage8-14i-slopcc-libc`, §15, D-145), which merges 14f, 14g and 14h, and
-is not yet accepted: sloplibc's `start.o`, both libraries and libc-test built by
+is done there: sloplibc's `start.o`, both libraries and libc-test built by
 slopcc, slopas, sloparc and slopld in a restricted environment, every recorded command
 held to fixed forms and every file reproduced by a replay; under `qemu-x86_64` the
 slopcc-built libc-test gives exactly the GCC build's output. CI booted both
-slopcc-built libc-tests in QEMU and passed `slopcc-libc`; `slopcc-libc-test` and
-`slopcc-libc-compare` have not yet run in CI. With D-145's questions A and B decided
-and merged (2026-12-13) `slopas-diff` passes and `make check` reaches them; the next CI
-run is the one that can accept 14i. 14j to 14n have not started.
+slopcc-built libc-tests in QEMU and passed `slopcc-libc`; on `c71a9d34`, with D-145's
+questions A and B decided and merged, all three jobs passed, `slopcc-libc-test`,
+`slopcc-libc-compare` and `slopcc-libc-repro` among them (§15). 14j to 14n have not
+started.
 
 ## 3. Design
 
@@ -926,19 +927,19 @@ that carry a name are internal errors no program reaches.
 
 ## 7. Handoff (for 14j and later sub-items)
 
-**14i is implemented, not yet accepted** (2026-12-13, branch `stage8-14i-slopcc-libc`;
+**14i is done on its branch** (2026-12-13, branch `stage8-14i-slopcc-libc`;
 §15, D-145): `make slopcc-libc` builds sloplibc and libc-test with slopcc, slopas,
 sloparc and slopld in `build/slop/` through `scripts/slopcc-build.py`, in an empty
 environment whose `PATH` holds `mkdir` and those four tools; every recorded command must
 be one of six fixed forms, and a replay of the recorded commands must reproduce every
-file. It is accepted once CI has run `slopcc-libc-test`, `slopcc-libc-compare` and the
-two negative tests and they passed; `make check` reaches them after `slopas-diff`, which
-passes since D-145's questions A and B were decided and merged. **For 14j** (every other C component and the C test programs): extend the
+file, run from a copy of the source directories alone. CI on `c71a9d34` passed its
+acceptance (§15). **For 14j** (every other C component and the C test programs): extend the
 same build rather than starting another. Add the components' rules to
 `scripts/slopcc-libc.mk` (or a sibling makefile run the same way) in the fixed forms:
 tools by bare name, plain arguments, no other program, no shell syntax, no
 `$(shell ...)`; pass their objects as variables from the main Makefile's
-`$(SLOPB_STAMP)` rule, add their sources to `--sources` and their programs and
+`$(SLOPB_STAMP)` rule, add their sources to `--sources`, their directories (every one
+whose files the build reads: sources, headers) to `SLOPB_SOURCE_DIRS`, and their programs and
 archives to `--outputs`, and give each program an ELF audit outside, like
 `build/.audit-slopb-%`, run after `$(SLOPB_VERIFY)`. Links that need `--wrap=SYMBOL`
 write `slopld -static -Map=FILE.map --wrap=SYMBOL... -o FILE INPUTS` (the `slopld` form
@@ -3642,9 +3643,14 @@ search of the record) in 15 ways (D-145 choice 4).
 `scripts/slopcc-build.py build build/slop scripts/slopcc-libc.mk all ...`, run by `make
 slopcc-libc`:
 
-1. hashes every file of the source tree (the repository without `build/` and `.git`)
-   and the four tools;
-2. removes `build/slop/` and makes `build/slop/toolbin/`, symbolic links to `mkdir` and
+1. hashes every file below the source directories (`--source-dirs`; for this build
+   `SLOPB_SOURCE_DIRS` = `sloplibc slopinit sloplog tests/sloplibc scripts`, 296 files,
+   among them the makefile, which must be there) and the four tools. Not the rest of the
+   tree: a write elsewhere during the build (into another agent's worktree below an
+   ignored directory, say) is no change of what the build reads, and step 7 shows the
+   build read nothing else (D-145 choice 4, since the maintainer's review of
+   `c71a9d34`);
+2. removes `build/slop/`, `build/slop.replay/` and `build/slop.src/` and makes `build/slop/toolbin/`, symbolic links to `mkdir` and
    `slopcc`, `slopas`, `sloparc`, `slopld`: the build's whole `PATH`;
 3. runs `make -r -f scripts/slopcc-libc.mk all` (a makefile of its own, so no parse-time
    `$(shell ...)` of the main Makefile runs) with `env -i PATH=build/slop/toolbin`
@@ -3653,7 +3659,7 @@ slopcc-libc`:
    to `build/slop/commands.rec` before it runs (its name must not begin with a shell's
    name, or GNU make would run simple commands without it); whatever is left of the
    process group when make ends is killed;
-4. hashes the source tree and the tools again: the build changed neither;
+4. hashes the source directories and the tools again: the build changed neither;
 5. checks `toolbin` is unchanged and that `command -v` finds there none of the forbidden
    names (D-145 choice 5) nor any program on this host's `PATH` with such a name, and
    does find `slopcc`;
@@ -3675,12 +3681,18 @@ slopcc-libc`:
    two libraries and the two programs are written;
 7. **replays** the build: runs the recorded `slopcc`, `slopas`, `sloparc` and `slopld`
    commands itself (not through make or a shell; compiles and assemblies in parallel),
-   with the tools hashed in step 1, from the source tree into `build/slop.replay/`;
+   with the tools hashed in step 1, into `build/slop.replay/`, from `build/slop.src/`: a
+   copy of the files below the source directories and nothing else (a symbolic link
+   below them fails the check). A file the build read anywhere else, by a relative
+   path, an `-I` path or an `#include`, is missing there, and the replayed command
+   fails ("... failed in the replay, which reads only a copy of the source directories
+   (a file read outside the source directories?)"), so every file the build reads is
+   one steps 1 and 4 hash;
 8. requires every file below `build/slop/` but `commands.rec` and `toolbin/` to be a
    regular file the replay wrote, byte for byte (a link map after the directory name),
    and the replay to have written nothing `build/slop/` lacks;
 9. writes `build/slop/.built`, the SHA-256 of each of those files, and removes the
-   replay.
+   replay and the copy.
 
 Every target that uses the build (`slopcc-libc-test`, `slopcc-libc-compare`, the two
 initramfs images, the ELF audits `build/.audit-slopb-*`) first runs
@@ -3689,7 +3701,7 @@ initramfs images, the ELF audits `build/.audit-slopb-*`) first runs
 
 **What the check guarantees** (D-145 choice 8): when it passes, every file below
 `build/slop/` is exactly what slopcc, slopas, sloparc and slopld (as hashed before the
-build) make from the source tree (as it was before and after the build) with the
+build) make from the source directories (as they were before and after the build) with the
 recorded commands, and every recorded command is one of the six forms. Steps 7 and 8
 carry this: an object or assembly swapped in, a record entry deleted or added, a file
 written by make itself (`$(file ...)`) or by a program the record does not show, a
@@ -3697,7 +3709,9 @@ command hidden in any way, all leave `build/slop/` different from the replay.
 **What it does not see:** the record holds only the commands make hands to a shell,
 not programs those commands start nor make's built-ins; a foreign tool run during the
 build whose output does not reach `build/slop/` (it is not detected, and it changes
-nothing that is used); a source changed and restored between the two hashes in a way
+nothing that is used); a file outside the tree named by an absolute path in a source
+(`#include "/..."`, which the replay reads as the build did; the forms keep absolute
+paths out of the commands); a source changed and restored between the two hashes in a way
 that leaves no trace in the outputs; processes that leave make's process group and
 change files after the check (`verify` catches a change before use unless `.built` is
 rewritten to match); and anything done with the rights to change the host's own
@@ -3708,7 +3722,9 @@ On 2026-12-13 in the dev container, after the merge of the final 14f head: 320
 recorded commands (108 `mkdir`, 102 `slopcc -S`, 2 `slopcc -E -P`, 104 `slopas`, 2
 `sloparc`, 2 `slopld`); 214 files below `build/slop/` reproduced by the replay; 43
 forbidden names probed (the list's 27 and this host's programs of those names; the
-number depends on the host); 24 s for the build, the replay and the audits.
+number depends on the host); 24 s for the build, the replay and the audits. Since the
+review of `c71a9d34`: 296 files hashed below the source directories and copied for the
+replay, the other counts unchanged.
 
 ### What runs where
 
@@ -3725,24 +3741,50 @@ number depends on the host); 24 s for the build, the replay and the audits.
 | Target | What |
 |---|---|
 | `slopcc-libc` | the restricted build, its check and replay (above), then the ELF audit of both programs |
-| `slopcc-build-check-test` | `tests/slopcc/slopcc_build_check_test.py`: 48 small builds (`tests/slopcc/buildcheck/cases.mk`) made and checked by `scripts/slopcc-build.py`, each in a source tree of its own below `build/` (copies of the driver, the recorder, the makefiles and the sources, which are kept as `NAME.c.in` and `s.S.in`, never `NAME.c`, because `make analyze` and `slopcc-diff` take every `*.c` in the tree as a project source): 3 must pass (one with objects under `obj/as/ld/` and `-DMODE=as -DLD=ld`), 45 must fail, each with the message of the check meant for it: the review's attempts EV01–EV19 (for each, the test checks the attempt really ran), EV14 and EV17 with their record entries deleted, an object from outside linked in, an object no recorded command wrote, `gcc` added to `toolbin`, a `toolbin` link changed, an uncompiled source, a program changed after the check (caught by `verify`), slopcc overwritten during the build, a command added to the record, `-I/usr/include`, an output written twice, a command substitution inside a `-D` option, slopas on assembly no recorded slopcc wrote; and the `--wrap` cases: a program whose link needs `--wrap=bc_get` must pass and, run, exit with 42 (41 without the wrap), and slopld commands with `--wrap=` empty, a name that is not a C identifier, two names joined by a comma, `--wrap NAME` as two words, `-wrap=`, `-Wl,--wrap=`, `--wrap=` before `-Map=`, after `-o FILE`, after the inputs, followed by `-static` or by a bare word must fail (in five of them slopld itself accepts the spelling, and the test checks the program was linked) |
+| `slopcc-build-check-test` | `tests/slopcc/slopcc_build_check_test.py`: 52 small builds (`tests/slopcc/buildcheck/cases.mk`) made and checked by `scripts/slopcc-build.py`, each in a source tree of its own below `build/` (copies of the driver, the recorder, the makefiles and the sources, which are kept as `NAME.c.in` and `s.S.in`, never `NAME.c`, because `make analyze` and `slopcc-diff` take every `*.c` in the tree as a project source; the source directories are the fixtures' directory and `scripts`): 4 must pass (one with objects under `obj/as/ld/` and `-DMODE=as -DLD=ld`, one that writes below `.claude/worktrees/`, outside the source directories, during the build), 48 must fail, each with the message of the check meant for it: the review's attempts EV01–EV19 (for each, the test checks the attempt really ran), EV14 and EV17 with their record entries deleted, an object from outside linked in, an object no recorded command wrote, `gcc` added to `toolbin`, a `toolbin` link changed, an uncompiled source, a program changed after the check (caught by `verify`), slopcc overwritten during the build, a command added to the record, `-I/usr/include`, an output written twice, a command substitution inside a `-D` option, slopas on assembly no recorded slopcc wrote; and the `--wrap` cases: a program whose link needs `--wrap=bc_get` must pass and, run, exit with 42 (41 without the wrap), and slopld commands with `--wrap=` empty, a name that is not a C identifier, two names joined by a comma, `--wrap NAME` as two words, `-wrap=`, `-Wl,--wrap=`, `--wrap=` before `-Map=`, after `-o FILE`, after the inputs, followed by `-static` or by a bare word must fail (in five of them slopld itself accepts the spelling, and the test checks the program was linked); and a source changed during the build, a compile that reads a macro-only header outside the source directories (`tests/slopcc/bcout/out.h`), and that header changed by the build before the compile |
 | `slopcc-libc-test` | `scripts/tests/libc-test.sh` on `build/slop/bin/libc-test` and `libc-test-debug`, every run the GCC builds get (no arguments, one and three arguments, the memory-limited run, standard error order, the direct standard-input read, termination); must pass completely |
 | `slopcc-libc-compare` | `tests/slopcc/libc_compare.py`: each of the 104 objects assembled again by GNU `as` from slopcc's assembly (equal to slopas's under `as_elf.py`'s comparison: sections, contents, symbols, relocations, not byte identity) and compared with the GCC-built object of the same source and options; the archives and programs compared with GCC's (D-145 choice 7) |
-| `slopcc-libc-compare-test` | `tests/slopcc/libc_compare_test.py`: 13 pairs of small builds (`tests/slopcc/libccompare/NAME.c.in`, copied to `NAME.c` below `build/`), one good, each other with one difference the comparison must report with its message: an undefined symbol, slopas's object unlike GNU `as`'s (and not counted as equal), archive members, a global object's size, a binding, a block-scope static's size, a local function GCC keeps, an initial value, a relocation target, an unlisted constant static, the linked members and globals, a missing GCC archive (a FAIL line, not a traceback) |
+| `slopcc-libc-compare-test` | `tests/slopcc/libc_compare_test.py`: 16 pairs of small builds (`tests/slopcc/libccompare/NAME.c.in`, copied to `NAME.c` below `build/`), one good, each other with one difference the comparison must report with its message: an undefined symbol, slopas's object unlike GNU `as`'s (and not counted as equal), archive members, a global object's size, a binding, a block-scope static's size, a local function GCC keeps, an initial value, a relocation target, an unlisted constant static, the linked members and globals, a missing GCC archive (a FAIL line, not a traceback), a file-scope static's initialiser lost (`static int bc_s = 7;` against `static int bc_s;`) and one gained, a global's initialiser lost; the good pair holds `static int bc_zero = 0;`, which must compare equal |
 | `run-test-libc-slopcc`, `run-test-libc-slopcc-debug` | QEMU boots of `build/slopcc-libc-test-initramfs.cpio` and `-debug-`: the slopcc-built libc-test as `/init`, `libc-test: PASS` on the console |
 | `slopcc-libc-repro` | `scripts/tests/slopcc-repro-test.sh`: `start.o`, both libraries, both programs and both images byte-identical in two clean build directories; last in `make check`, apart from `repro-check` (D-145 choice 13) |
 
 ### Results (2026-12-13)
 
-**State: implemented, not yet accepted.** The plan's criterion is libc-test passing on
-the host and in QEMU. CI on `745bfbd4` (run 49055413309) booted both slopcc-built
+**State: done on its branch; the plan row's acceptance was met by CI on `c71a9d34`**
+(run 49093300899, 2026-12-13): all three jobs passed (`make run-tests` with the QEMU
+boots of both slopcc builds, `make check`, `make check (root)`); in the `make check`
+jobs `slopas-diff: PASS`, `libc-test: PASS (slopcc, slopcc-debug)`,
+`slopcc-libc-compare: PASS` (104 objects equal to GNU as's), `slopcc-libc-compare-test:
+PASS (13 cases)`, `slopcc-libc-repro: PASS` (two clean builds of the slopcc build are
+byte-identical). The root job's first attempt failed on the flaky 404 test that PR #222
+fixes, outside 14i; its rerun passed; the job took 43 minutes. The row asks for
+libc-test passing, default and debug-allocator builds, built by slopcc's tools, on the
+host and in QEMU: nothing of it is missing. The maintainer's review of `c71a9d34`
+changed the check and the comparison only (the source directories, `.bss` statics;
+below); the next CI run must pass them again. The component slopcc stays UNIT-TESTED:
+14j to 14n are open.
+
+Before (kept for the record): CI on `745bfbd4` (run 49055413309) booted both slopcc-built
 libc-tests in QEMU (`run-test-libc-slopcc` PASS in 2 s, `run-test-libc-slopcc-debug`
 PASS in 34 s of its 60 s limit) and ran `slopcc-libc` (PASS); its two `make check`
 jobs stopped at `slopas-diff` before `slopcc-libc-test`, `slopcc-libc-compare` and the
 negative tests, which have therefore never run on x86-64 hardware. The owners decided
 D-145's questions A and B on 2026-12-13; with 14f and 14g's implementations merged,
-`slopas-diff` passes (626 of 626 inputs) and the next CI run reaches them. 14i is
-accepted once a CI run has run them and they passed.
+`slopas-diff` passes (626 of 626 inputs) and the next CI run reaches them; it did, on
+`c71a9d34` (above).
+
+Local results after the maintainer's review of `c71a9d34` (2026-12-13, dev container,
+one at a time): `slopcc-libc-compare-test` PASS (16 cases; against the old comparison
+`bss` and `initialised` passed wrongly, `global-bss` already failed, through the kind
+of section of the defined symbol), `slopcc-libc-compare` PASS with no new allowance,
+every count as before but **160 named objects with the same initial contents (99
+before: the 61 file-scope statics in `.bss` now compared too)**; `slopcc-build-check-test`
+PASS (52 cases; against the old driver `ignored-write` failed wrongly, `read-outside`
+passed and `read-outside-changed` failed only as a changed file), `slopcc-libc` PASS
+(320 commands, 296 files hashed below the source directories and copied, 214 files
+replayed), `decisions-check` PASS. The analyzer's compile line PASS on `m1.c.in` (plain
+and with `-DMUT_BSS`, `-DMUT_INIT`, `-DMUT_GBSS`) and on the new fixture `r.c.in` (with
+`out.h.in` laid out as the test does).
 
 Local results after the merges of A and B's implementations (2026-12-13, `8bf65b36`
 and `b0c3c971`), from a clean `build/`, each target as `make check` reaches it, one at
@@ -3776,7 +3818,8 @@ Local results, dev container, on the head after the merge of 14f's review round:
   symbols defined (name, binding, type, kind of section), the same 1,486 undefined, 32
   global objects of the same sizes, file-scope statics of the same names and sizes, 99
   named objects in data and read-only data with the same initial contents (bytes and
-  relocation targets), 130 block-scope statics of the same sizes and sections.
+  relocation targets; since the review of `c71a9d34` file-scope statics also by
+  section kind, and 160 named objects with `.bss` counted as zeros), 130 block-scope statics of the same sizes and sections.
   Differences, each accounted for: 2 constant statics GCC folds away (`static const char
   *const fmt` in `libc-test-time.c`, in both test builds; the list `FOLDED` names them,
   any other fails), 1 GCC switch table (`CSWTCH.41`, `resolv.c`), 25 GCC clones of
