@@ -775,7 +775,15 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopas slopas-test slopas-diff slopas-fuzz \
         slopld-diff slopld-test sloparc-test slopld-fuzz \
         slopcc-libc slopcc-libc-build slopcc-libc-test slopcc-libc-compare \
-        slopcc-libc-initramfs run-test-libc-slopcc run-test-libc-slopcc-debug
+        slopcc-libc-initramfs run-test-libc-slopcc run-test-libc-slopcc-debug \
+        slopcc-components slopcc-components-test slopcc-components-images \
+        slophello-test-slopcc slopbox-test-slopcc slopsh-test-slopcc sloplog-test-slopcc \
+        slopinit-test-slopcc logfwd-test-slopcc journal-fuzz-slopcc slopcrypto-test-slopcc \
+        slopuser-test-slopcc slopuser-auth-test-slopcc passwd-test-slopcc \
+        slopnet-test-slopcc slopnet-unit-slopcc slopnet-fuzz-slopcc resolv-unit-slopcc \
+        resolv-fuzz-slopcc resolv-host-test-slopcc slopgfx-test-slopcc run-test-slopcc \
+        run-test-slopinit-slopcc run-login-slopcc run-test-login-slopcc \
+        run-test-slopnet-slopcc run-test-stage6-system-slopcc
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -2966,6 +2974,50 @@ run-test-libc-slopcc-debug: $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)
 	    LABEL="QEMU boot (libc-test-debug, slopcc build)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
+# 14j (D-147): the GCC suites' QEMU boots on images of the slopcc build (README §17).
+run-test-slopcc: $(SLOPCC_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPCC_INITRAMFS)" \
+	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slophello, slopcc build)" scripts/run-qemu.sh test
+
+run-test-slopinit-slopcc: $(SLOPCC_SLOPINIT_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
+	    INITRAMFS="$(SLOPCC_SLOPINIT_INITRAMFS)" TIMEOUT="$(call qemu_timeout,120)" \
+	    LABEL="QEMU boot (slopinit, slopcc build)" \
+	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
+	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    scripts/run-qemu.sh test
+
+# The console-login image of the slopcc build; its own target, as run-login-ubsan (#101).
+run-login-slopcc: $(SLOPCC_LOGIN_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
+	    INITRAMFS="$(SLOPCC_LOGIN_INITRAMFS)" QEMU_DISPLAY= QEMU_QMP= APPEND_EXTRA= \
+	    scripts/run-qemu.sh run
+
+run-test-login-slopcc: $(SLOPCC_LOGIN_INITRAMFS)
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-login-slopcc: KERNEL is not set (make run-test-login-slopcc KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(SLOPCC_LOGIN_INITRAMFS)" \
+	    RUN_TARGET=run-login-slopcc TIMEOUT="$(call qemu_timeout,360)" \
+	    LABEL="console login on ttyS0, slopcc build (make run-test-login-slopcc)" \
+	    $(PYTHON) scripts/tests/login-console-test.py "$(MAKE_COMMAND)"
+
+run-test-slopnet-slopcc: $(SLOPCC_SLOPNET_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
+	    INITRAMFS="$(SLOPCC_SLOPNET_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    LABEL="QEMU boot (slopnet, slopcc build)" $(PYTHON) scripts/tests/slopnet-qemu-test.py
+
+run-test-stage6-system-slopcc: $(SLOPCC_STAGE6_ROOT_IMAGE)
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-stage6-system-slopcc: KERNEL is not set (make run-test-stage6-system-slopcc KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(SLOPCC_STAGE6_ROOT_IMAGE)" \
+	    TIMEOUT="$(call qemu_timeout,180)" \
+	    LABEL="Stage 6 #9 two-boot system integration (slopcc build)" \
+	    $(PYTHON) scripts/tests/stage6-system-test.py
+
 # Dual-console acceptance: serial login, the VGA login prompt in /dev/vcs1, a real
 # login and command on tty1 through QMP send-key, a screenshot, and a clean poweroff.
 run-test-vga: $(VGA_LOGIN_INITRAMFS)
@@ -3083,6 +3135,11 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-libc-ubsan
 	@$(MAKE) --no-print-directory run-test-libc-slopcc
 	@$(MAKE) --no-print-directory run-test-libc-slopcc-debug
+	@$(MAKE) --no-print-directory run-test-slopcc
+	@$(MAKE) --no-print-directory run-test-slopinit-slopcc
+	@$(MAKE) --no-print-directory run-test-login-slopcc
+	@$(MAKE) --no-print-directory run-test-slopnet-slopcc
+	@$(MAKE) --no-print-directory run-test-stage6-system-slopcc
 	@$(MAKE) --no-print-directory run-test-slopinit
 	@$(MAKE) --no-print-directory run-test-slopinit-reboot
 	@$(MAKE) --no-print-directory run-test-slopinit-sigterm
@@ -3551,6 +3608,138 @@ $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS): $(SLOPB_STAMP) scripts/make-initramfs.sh sc
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
 	    scripts/make-initramfs.sh $(SLOPB_LIBC_TEST_DEBUG) $@ \
 	    $(BUILD)/rootfs-slopcc-libc-test-debug
+
+# 14j (D-147, README §17): each component's host suite, unchanged, on the slopcc build:
+# BUILD is build/slop, whose bin/ holds the slop-built programs under their usual names.
+# A suite that also runs a UBSan build (GCC's until 14k) or a Rust program is told the
+# builds to run (JOURNAL_FUZZ_BINS, SLOPCRYPTO_TEST_BINS, SLOPUSER_AUTH_TEST_BUILDS) or
+# where the program is (SLOPSH_SPAM). slopnet-parser-test and resolv-test, UBSan builds
+# in the GCC build, are plain builds here (D-147 choice 3).
+SLOPCC_HOST_SUITES := slophello-test-slopcc slopbox-test-slopcc slopsh-test-slopcc \
+                      sloplog-test-slopcc slopinit-test-slopcc logfwd-test-slopcc \
+                      journal-fuzz-slopcc slopcrypto-test-slopcc slopuser-test-slopcc \
+                      slopuser-auth-test-slopcc passwd-test-slopcc slopnet-test-slopcc \
+                      slopnet-unit-slopcc slopnet-fuzz-slopcc resolv-unit-slopcc \
+                      resolv-fuzz-slopcc resolv-host-test-slopcc slopgfx-test-slopcc
+
+slopcc-components: $(SLOPB_STAMP)
+
+slopcc-components-test: $(SLOPCC_HOST_SUITES)
+
+slophello-test-slopcc: $(SLOPB_STAMP)
+	@BUILD="$(SLOPB)" scripts/tests/slophello-test.sh
+
+slopbox-test-slopcc: $(SLOPB_STAMP)
+	@BUILD="$(SLOPB)" PYTHON="$(PYTHON)" scripts/tests/slopbox-test.sh
+
+slopsh-test-slopcc: $(SLOPB_STAMP) $(BUILD)/.audit-spam
+	@BUILD="$(SLOPB)" SLOPSH_SPAM="$(BIN)/spam" $(PYTHON) tests/slopsh/test_slopsh.py
+
+sloplog-test-slopcc: $(SLOPB_STAMP)
+	@BUILD="$(SLOPB)" $(PYTHON) scripts/tests/sloplog-test.py
+
+slopinit-test-slopcc: $(SLOPB_STAMP)
+	@BUILD="$(SLOPB)" scripts/tests/slopinit-test.sh
+
+logfwd-test-slopcc: $(SLOPB_STAMP)
+	@BUILD="$(SLOPB)" $(PYTHON) scripts/tests/logfwd-test.py
+
+journal-fuzz-slopcc: $(SLOPB_STAMP)
+	@BUILD="$(SLOPB)" PYTHON="$(PYTHON)" JOURNAL_FUZZ_BINS="journal-fuzz-debug journal-fuzz" \
+	    scripts/tests/journal-fuzz-test.sh
+
+slopcrypto-test-slopcc: $(SLOPB_STAMP)
+	@BUILD="$(SLOPB)" SLOPCRYPTO_TEST_BINS=slopcrypto-test \
+	    SLOPCRYPTO_TEST_ARCHIVES=libslopcrypto.a scripts/tests/slopcrypto-test.sh
+
+slopuser-test-slopcc: $(SLOPB_STAMP)
+	@BUILD="$(SLOPB)" scripts/tests/slopuser-test.sh
+
+slopuser-auth-test-slopcc: $(SLOPB_STAMP)
+	@BUILD="$(SLOPB)" SLOPUSER_AUTH_TEST_BUILDS=regular scripts/tests/slopuser-auth-test.sh
+
+passwd-test-slopcc: $(SLOPB_STAMP)
+	@BUILD="$(SLOPB)" scripts/tests/passwd-test.sh
+
+slopnet-test-slopcc: $(SLOPB_STAMP)
+	@BUILD="$(SLOPB)" $(PYTHON) tests/slopnet/test_slopnet.py
+
+slopnet-unit-slopcc: $(SLOPB_STAMP)
+	@$(SLOPB)/bin/slopnet-parser-test unit
+
+slopnet-fuzz-slopcc: $(SLOPB_STAMP)
+	@timeout 600 $(SLOPB)/bin/slopnet-parser-test fuzz $(SLOPNET_FUZZ_CASES)
+
+resolv-unit-slopcc: $(SLOPB_STAMP)
+	@$(SLOPB)/bin/resolv-test unit
+
+resolv-fuzz-slopcc: $(SLOPB_STAMP)
+	@timeout 600 $(SLOPB)/bin/resolv-test fuzz $(SLOPNET_FUZZ_CASES)
+
+resolv-host-test-slopcc: $(SLOPB_STAMP)
+	@BUILD="$(SLOPB)" $(PYTHON) tests/sloplibc/resolv_test.py
+
+slopgfx-test-slopcc: $(SLOPB_STAMP)
+	@$(SLOPB)/bin/slopgfx-test
+
+# The QEMU suites that boot the components, on images made from build/slop/bin by the
+# GCC build's image scripts, with the GCC suites' deadlines (D-147 choice 5).
+SLOPCC_INITRAMFS          := $(BUILD)/slopcc-initramfs.cpio
+SLOPCC_SLOPINIT_INITRAMFS := $(BUILD)/slopcc-slopinit-initramfs.cpio
+SLOPCC_LOGIN_INITRAMFS    := $(BUILD)/slopcc-login-initramfs.cpio
+SLOPCC_SLOPNET_INITRAMFS  := $(BUILD)/slopcc-slopnet-initramfs.cpio
+SLOPCC_STAGE6_ROOT_IMAGE  := $(BUILD)/slopcc-stage6-root.img
+
+$(SLOPCC_INITRAMFS): $(SLOPB_STAMP) scripts/make-initramfs.sh scripts/mkcpio.py
+	@$(BUILD_STEP) $(LOGS)/initramfs-slopcc-slophello.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    scripts/make-initramfs.sh $(SLOPB)/bin/slophello $@ $(BUILD)/rootfs-slopcc
+
+$(SLOPCC_SLOPINIT_INITRAMFS): $(SLOPB_STAMP) $(SLOPSH_SMOKE) scripts/make-slopinit-initramfs.sh \
+                              $(SLOPINIT_IDENTITY) scripts/mkcpio.py \
+                              $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
+                              $(wildcard $(SLOPINIT_CONFIG)/enabled/*.conf)
+	@$(BUILD_STEP) $(LOGS)/initramfs-slopcc-slopinit.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    scripts/make-slopinit-initramfs.sh $(SLOPB)/bin $(SLOPINIT_CONFIG) $@ \
+	    $(BUILD)/rootfs-slopcc-slopinit
+
+$(SLOPCC_LOGIN_INITRAMFS): $(SLOPB_STAMP) $(SLOPSH_SMOKE) scripts/make-slopinit-initramfs.sh \
+                           scripts/mkcpio.py $(wildcard $(LOGIN_CONFIG)/available/*.conf) \
+                           $(wildcard $(LOGIN_CONFIG)/enabled/*.conf) \
+                           $(shell find $(LOGIN_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+	@$(BUILD_STEP) $(LOGS)/initramfs-slopcc-login.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
+	    scripts/make-slopinit-initramfs.sh $(SLOPB)/bin $(LOGIN_CONFIG) $@ \
+	    $(BUILD)/rootfs-slopcc-login
+
+$(SLOPCC_SLOPNET_INITRAMFS): $(SLOPB_STAMP) $(SLOPSH_SMOKE) $(SLOPINIT_IDENTITY) \
+                             $(NET_KMODS)/load-order scripts/make-slopinit-initramfs.sh \
+                             scripts/mkcpio.py $(wildcard $(SLOPNET_CONFIG)/available/*.conf) \
+                             $(wildcard $(SLOPNET_CONFIG)/enabled/*.conf) \
+                             $(shell find $(SLOPNET_GUEST) $(SLOPNET_GUEST)-static -type f 2>/dev/null)
+	@$(BUILD_STEP) $(LOGS)/initramfs-slopcc-slopnet.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    SLOPINIT_EXTRA_BINS=slopnet \
+	    SLOPINIT_OVERLAY="$(SLOPNET_GUEST) $(SLOPNET_GUEST)-static" \
+	    SLOPINIT_KMODS=$(NET_KMODS) \
+	    scripts/make-slopinit-initramfs.sh $(SLOPB)/bin $(SLOPNET_CONFIG) $@ \
+	    $(BUILD)/rootfs-slopcc-slopnet
+
+$(SLOPCC_STAGE6_ROOT_IMAGE): $(SLOPB_STAMP) scripts/make-stage6-root-image.sh \
+                             scripts/make-disk-image.sh \
+                             $(wildcard $(STAGE6_CONFIG)/available/*.conf) \
+                             $(wildcard $(STAGE6_CONFIG)/enabled/*.conf) \
+                             $(shell find $(STAGE6_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+	@$(BUILD_STEP) $(LOGS)/stage6-root-image-slopcc.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	    scripts/make-stage6-root-image.sh $(SLOPB)/bin $(STAGE6_CONFIG) \
+	    $(STAGE6_OVERLAY) $@ $(BUILD)/rootfs-stage6-slopcc
+
+slopcc-components-images: $(SLOPCC_INITRAMFS) $(SLOPCC_SLOPINIT_INITRAMFS) \
+                          $(SLOPCC_LOGIN_INITRAMFS) $(SLOPCC_SLOPNET_INITRAMFS) \
+                          $(SLOPCC_STAGE6_ROOT_IMAGE)
 
 # slopld against GNU ld on every C link of the build (14h, D-141): both binaries audited,
 # the same members, sections and symbols, every relocation checked against the psABI,
