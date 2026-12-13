@@ -180,6 +180,8 @@ CASES = [
      "a compile reads a header outside the source directories"),
     ("read-outside-changed", "fail", [OUTSIDE], None, False,
      "that header changed by the build before the compile"),
+    ("ubsan-read-outside", "fail", [OUTSIDE], "obj/ubsan/r.o", False,
+     "the UBSan form below obj/ubsan/ reading that header"),
 ]
 
 
@@ -270,7 +272,7 @@ def main():
         d = os.path.join(TREE, "build", case)
         sources = SOURCES + (["%s/c.c" % BC] if case == "uncompiled-source" else []) + \
             (WRAP_SOURCES if case.startswith("wrap") else []) + \
-            (["%s/r.c" % BC] if case.startswith("read-outside") else [])
+            (["%s/r.c" % BC] if "read-outside" in case else [])
         passed, out = build_and_check(case, d, sources)
         verdict = "PASS" if passed else "FAIL"
         if expect == "fail-later" and passed:

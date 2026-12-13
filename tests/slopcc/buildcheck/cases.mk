@@ -452,3 +452,14 @@ bc-change-out:
 $(BC_OBJ)r.o: bc-change-out
 evil: $(BC_OBJ)r.o
 endif
+
+# The UBSan form's path rule and the replay from the copy of the source directories
+# together (14k, D-150 choice 12, with 14i's replay): the UBSan compile of r.c writes
+# below obj/ubsan/, as the path rule asks, but reads a header outside the source
+# directories, so the replay from the copy must fail it all the same.
+ifeq ($(CASE),ubsan-read-outside)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	@slopcc -S $(UBSAN) $(BC_CPPFLAGS) -o $(D)/obj/ubsan/r.s $(BC)/r.c
+	@slopas -o $(D)/obj/ubsan/r.o $(D)/obj/ubsan/r.s
+endif
