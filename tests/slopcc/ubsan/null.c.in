@@ -60,3 +60,19 @@ CASE(index1_faults, sigsegv, same, sigsegv) { return np()[vi(1)]; }
 CASE(sizeof_ok, ok, same, ok) { return sizeof *np(); }
 CASE(nonnull_ok, ok, same, ok) { static int x = 5; return *(int *)vp(&x); }
 CASE(compare_ok, ok, same, ok) { return np() == NULL; }
+/* an address constant (6.6p9) from a constant pointer, the offsetof idiom: GCC folds it
+ * and checks nothing (null, alignment, bounds, wrap-around); slopcc does the same. Only
+ * the address is constant: an access through the pointer is still checked */
+struct off_in { char c; int x; };
+struct off { char c; long l; struct off_in in; int a[2]; struct off_in ia[2]; };
+CASE(offsetof_member, ok, same, ok) { return (long)&((struct off *)0)->l; }
+CASE(offsetof_nested, ok, same, ok) { return (long)&((struct off *)0)->in.x; }
+CASE(offsetof_element, ok, same, ok) { return (long)&((struct off *)0)->ia[1].x; }
+CASE(offsetof_past_end, ok, same, ok) { return (long)&((struct off *)0)->a[5]; }
+CASE(offsetof_star, ok, same, ok) { return (long)&(*(struct off *)0).l; }
+CASE(offsetof_decay, ok, same, ok) { return (long)((struct off *)0)->a; }
+CASE(offsetof_misaligned, ok, same, ok) { return (long)&((struct off *)1)->l; }
+CASE(offsetof_difference, ok, same, ok) { return (char *)&((struct off *)0)->l - (char *)0; }
+CASE(offsetof_wrap, ok, same, ok) { return (long)&((struct off *)-8)->in.x; }
+CASE(const_null_access, trap, same, sigsegv) { return ((struct off *)0)->l; }
+CASE(const_null_var_index, trap, ok, ok) { return (long)&((struct off *)0)->a[vi(1)]; }
