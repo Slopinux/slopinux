@@ -986,6 +986,25 @@ reserved for the compiler; D-113 explains).*
      modifiers, callee-saved clobbers (slopcc saves only `%rbp`), x87 stack clobbers
      (choice 16), bit-field and `__int128` operands, more operands than free registers.
      Alternatives: (a) as now; (b) a larger subset when a source needs it.
+     **Decided by the owners (2026-12-13, relayed by the project member who forwards
+     their decisions):** "In `__asm__`, slopcc refuses a 32-bit register used as an
+     address register, with a clear error; the run test that does it is changed to a
+     64-bit operand. The assembler is not taught 32-bit addressing." Built as: a
+     general-register operand substituted inside parentheses of the template (a base
+     or index register of a memory reference: `1(%1)`, `(%1,%2,4)`, `(,%1,1)`,
+     `%[name]` there) whose register is narrower than 64 bits (32, 16 or 8) is an error
+     at the operand, "__asm__ operand N, a register of W bits, is a base or index
+     register of a memory reference in the template (decided: only 64-bit address
+     registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)". The
+     template's parentheses are counted on each line (a newline or `;` ends one);
+     nothing else of its text is parsed. A narrow register operand outside
+     parentheses (`movl %1, %0`) and an `m` operand (an address slopcc forms itself,
+     always with 64-bit registers) are unchanged. Text the template writes literally,
+     such as `(%%ecx)`, is passed through as before and is the assembler's to refuse.
+     `run/asm`'s `leal 1(%1), %0` now has a `long` operand (`leal 1(%rcx), %eax`). No
+     source uses a narrow address register; after the change no memory reference in
+     the emitted assembly of the run tests, the ABI matrix or the real sources has a
+     narrow base or index register (README §14).
   9. **A variadic function always saves `%xmm0`-`%xmm7`** in its register save area
      (8 bytes each, `movsd`), without GCC's `testb %al, %al` guard. Alternatives: (a) as
      now (one code path, no new instruction; costs eight stores per call); (b) the
@@ -1069,6 +1088,29 @@ reserved for the compiler; D-113 explains).*
       behaviour, C17 6.5.5p5; `run/int128` checks it in a child process). Alternatives:
       (a) as now; (b) let a zero divisor run the long division (a quotient of all
       ones, no fault).
+
+  *Known property and open question for the owners (recorded 2026-12-13, from the
+  review of the later sub-items; no code change):* **a 128-bit shift branches on its
+  count.** `shift128` (`slopcc/l128.c`) compares the count with 0 and with 64 and
+  takes one of three paths, also when the count is a constant: two conditional jumps
+  per shift. Measured: `fe25519_mul` in `slopcrypto/src/fe25519.c` has six `u128 >> 51`
+  and slopcc's code for it has 12 conditional jumps (6 `jne`, 6 `jae`), where GCC 16.2.1
+  (`-O0` and `-O2`) has none (`shrdq` with an immediate count). Every 128-bit shift in
+  the sources has a constant count, so no branch depends on data today; a shift by a
+  secret count would branch on the secret, and slopcrypto's constant-time branch audit
+  (whose table holds GCC `-O2` counts) reports these branches on a slopcc build. Other
+  128-bit operations also branch on their operands' values: division (the 64-bit fast
+  path, then a compare in each of the 128 steps) and the conversions to floating types.
+  Nothing here makes slopcc-built code constant-time, and no document may say so.
+  Options: (a) leave it, with constant counts only in the sources; (b) fold a constant
+  count at compile time (the path is chosen by slopcc: no branch, fewer instructions;
+  no new instruction forms); (c) make every 128-bit shift branch-free: with s = n & 63
+  and m = -(n >> 6) (all ones for 64 and above), `lo' = (lo >> s) | ((hi << 1) << (63 -
+  s))`, `hi' = hi >> s`, then `lo = (lo' & ~m) | (hi' & m)` and `hi = hi' & ~m` (or the
+  sign for `>>` of a signed value), and the mirror for `<<`; this needs only forms the
+  assembler already has (`shlq`/`shrq`/`sarq %cl, %rax`, `andq`/`orq`/`xorq %rcx, %rax`,
+  `notq`/`negq %rax`), about twice the IR operations of the taken path today, where
+  GCC's `shrdq`/`shldq` with `cmov` would need forms the assembler does not have.
 - **Why:** lowering `__int128` at once keeps the back end and the assembler contract
   almost unchanged (one new instruction for `__int128`, four for the builtins, one
   addressing form), and inline code keeps programs free of helper dependencies; frame
