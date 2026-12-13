@@ -981,8 +981,8 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   for `__builtin_ctz`, added when the merge with `main` brought the allocator), `.cfi_*`, `.loc`, `.file N`,
   relocation operators (`@PLT`, `@GOTPCREL`, …), section groups (`G`, COMDAT), TLS and
   other section flags and types, subsections, character constants, comparison and
-  logical operators, adding two symbols, and a `.set` of a difference that is not known
-  when it is read.
+  logical operators, adding two symbols, a `.set` of a difference that is not known
+  when it is read, and a section's name used as a symbol or a label (choice 25).
 - **Encoding:** byte-identical to GNU `as` 2.47 for every accepted form, including its
   choices where the manuals allow several encodings: the shortest immediate and
   displacement, `rbp`/`r13` bases with a zero `disp8`, `rsp`/`r12` bases with a SIB,
@@ -1024,7 +1024,11 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   x86 ISA and feature bits GNU writes, then `.symtab`, `.strtab`, `.shstrtab`; no symbol
   table when there are no symbols), symbols in GNU's order (file, locals by creation,
   the section symbols that relocations use, the `.L` symbols that must be kept, then
-  globals), local commons at the end of `.bss`, `.ident` in `.comment`. The header
+  globals), local commons at the end of `.bss`, `.ident` in `.comment`. An undefined
+  `.weak` symbol that nothing refers to is not written, also with `.type` or a
+  visibility, while an undefined `.globl` one is written as a global undefined symbol,
+  as GNU `as` does (the maintainer's review of 2026-12-13; before, slopas wrote the weak
+  one as well). The header
   definitions are slopld's `slopcc/elf.h` (the same file as on the 14h branch); slopas's
   own additions are in `slopcc/aself.h`.
 - **Comparison rule (`tests/slopcc/as_elf.py`):** two objects are the same when their
@@ -1167,6 +1171,25 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       compiler's `__asm__` uses); refused where GNU `as` accepts: `fnstsw` without an
       operand (GNU assumes `%ax`), the `w` suffix (`fnstsww`, as `fnstcww` already was)
       and the waiting forms `fstsw`/`fstcw`. Alternative: GNU's behaviour.
+  25. (new, 2026-12-13; follows the fix the maintainer requested in the review of
+      2026-12-13, which offered resolving the name to the section as GNU `as` does, or
+      refusing it) A section's name used as a symbol is refused: in every operand
+      (data directives, immediates, memory displacements, RIP-relative operands, branch
+      targets) and in `.set`, `.size`, `.type`, `.globl`, `.weak`, `.local`, the
+      visibility directives and `.comm`; so is a label named like a section. Before,
+      slopas made it an ordinary symbol of that name, where GNU `as` relocates against
+      the section (a label `.text:`, `.set .data, 1` and `.comm` of a section's name
+      GNU refuses too). The check runs after the last line, when every section is
+      known, so a name used before its `.section` line is refused as well; the error
+      names the line of the name's first use or definition ("section name .text used
+      as a symbol (not supported)", "… used as a label …"). A name that never names a
+      section of the file (`.quad .foo` with no `.section .foo`) stays an ordinary
+      undefined symbol, as before and as in GNU `as`. Sections slopas creates itself
+      count only when they exist: `.comment` is a section of the file only with
+      `.ident`, so `.quad .comment` without `.ident` is an undefined symbol (as in GNU),
+      and with it an error; `.note.gnu.property`, written after the last line, is never
+      one (an undefined symbol, as in GNU). No input of `slopas-diff`, no `.S` file of
+      the tree and none of the captured 14i/14k assembly uses a section name this way.
 - **Consequences:** `make check` gains `slopas-test`, `slopas-diff` and `slopas-fuzz`;
   14i can assemble sloplibc with `slopas`; the code generator must keep to the
   accepted subset (README §11 handoff).
@@ -1588,8 +1611,8 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      own, run with make's built-in rules off, `env -i`, a `PATH` of symbolic links to
      `mkdir` and the four tools only, in a process group of its own (killed when make
      ends), with every command make hands to a shell recorded through
-     `SHELL=scripts/slopcc-record.sh`. The check then (a) hashes the source tree and the
-     tools before and after; (b) requires `toolbin` unchanged and finds no forbidden
+     `SHELL=scripts/slopcc-record.sh`. The check then (a) hashes the source directories
+     (below) and the tools before and after; (b) requires `toolbin` unchanged and finds no forbidden
      name through it; (c) holds every recorded command to six fixed forms (README §15;
      since 14j asked for it, 2026-12-13, the `slopld` form takes zero or more
      `--wrap=NAME`, `NAME` a C identifier, between `-Map=FILE.map` and `-o`, for links
@@ -1602,7 +1625,30 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      recorded tool commands itself into a fresh directory and requires every file
      below `build/slop/` to be byte-identical to the replay's, and nothing more or
      less. (d) carries the guarantee (choice 8); (a)-(c) make the record mean what it
-     says. The ELF audit runs outside the restricted build (it compiles nothing; it
+     says. **Which files are hashed** (since the maintainer's review of `c71a9d34`,
+     2026-12-13, following the fix they asked for: hash only the repository's own files,
+     by "`git ls-files` plus untracked non-ignored files, or the source directories"):
+     the source directories, `SLOPB_SOURCE_DIRS` = `sloplibc slopinit sloplog
+     tests/sloplibc scripts` (the build's sources, headers, makefile and check; 296
+     files on 2026-12-13), passed as `--source-dirs`. Until then (a) hashed every file
+     of the tree but `build/` and `.git/`, ignored directories included, so a write
+     into another agent's worktree below `.claude/worktrees/` during the build failed
+     the check. To keep the check's purpose (nothing the build can read changes
+     unnoticed), the replay (d) now runs from `build/slop.src`, a copy of the files
+     below the source directories and nothing else: a file the build read anywhere
+     else, by a relative path, an `-I` path or an `#include` (a header with only
+     macros leaves no trace in `slopcc -E`'s line markers, so those cannot show it), is
+     missing there and the replayed command fails; the makefile, which make reads and
+     the replay does not, must be below a source directory; a symbolic link below one
+     fails the check. Why not `git ls-files`: it needs git and a `.git` (a source tarball
+     has none; in a worktree `.git` is a file naming the main checkout's, so in a
+     container that does not mount that one at its own path git fails), it leaves out ignored files the build may read (an
+     `-I` into `external/` passes the forms' path rule), and what it lists depends on
+     local excludes (`.claude/worktrees/` is ignored only through the main checkout's
+     `.git/info/exclude`). The source directories need nothing but the tree, and the
+     copy makes "read" and "hashed" the same set. Left outside (choice 8): a source
+     that names a file by an absolute path (`#include "/..."`), which the replay reads
+     as the build did. The ELF audit runs outside the restricted build (it compiles nothing; it
      is Python and `readelf`). slopcc, slopas, slopld and sloparc themselves are built
      by GCC before, outside it (self-hosting is 14m). Alternatives: (a) as now; (b) the
      first version (the main Makefile under the restricted `PATH`, each word of each
@@ -1632,8 +1678,14 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      build). Alternatives: (a) as now; (b) the default build only, like the GCC suites.
   7. **What the comparison with the GCC build compares** (`slopcc-libc-compare`,
      README §15): per object the global symbols and their kinds, the undefined symbols,
-     the sizes of global, file-scope and block-scope static objects, the initial
-     contents of every named object in data and read-only data (bytes, and at each
+     the sizes of global and block-scope static objects, file-scope static objects by
+     name as their section's kind (data, read-only data, `.bss`) and size, the initial
+     contents of every named object in data, read-only data and `.bss` (a `.bss` object
+     as that many zero bytes without relocations, so `static int x = 0;` in `.bss`
+     equals `static int x = 0;` in `.data`; over the names of both sides, so an object
+     on one side only is a difference; since the maintainer's review of `c71a9d34`,
+     2026-12-13: until then `static int x = 7;` against `static int x;` compared equal,
+     the sizes being the same and `.bss` objects not compared) (bytes, and at each
      relocation its type and its target read as the named object and offset it points
      into or, for an unnamed constant such as a string, its bytes), GCC's local
      functions; per archive the members in order and an index listing the members in
@@ -1664,7 +1716,9 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      and every recorded command is one of the six forms. Where the line is: the check
      runs in the same account as the build, so a build can still run a foreign tool
      whose output does not reach `build/slop/` (undetected and without effect on what
-     is used), change and restore a source between the hashes so that no output shows
+     is used), read a file outside the tree named by an absolute path in a source
+     (`#include "/..."`: the forms keep absolute paths out of commands, and the replay
+     from the copy of the source directories reads the same file), change and restore a source between the hashes so that no output shows
      it, leave a process outside make's process group that changes files after the
      check (`verify`, choice 10, catches that before use unless `.built` is rewritten
      to match), and, with root's rights (CI's `make check (root)` job), change the
@@ -1684,11 +1738,13 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       images and the ELF audits first run `scripts/slopcc-build.py verify`, which fails
       if any file below `build/slop/` changed, appeared or went away. Alternatives: (a)
       as now; (b) rerun the whole check before each use (twice the time per target).
-  11. **Negative tests in `make check`.** `slopcc-build-check-test` (48 small builds of
-      `tests/slopcc/buildcheck/`, among them every attempt of the review and 12
-      `--wrap` cases, each
+  11. **Negative tests in `make check`.** `slopcc-build-check-test` (52 small builds of
+      `tests/slopcc/buildcheck/`, among them every attempt of the review, 12
+      `--wrap` cases and four of the source directories (a write below an ignored
+      directory passes; a source changed, a header read outside the source
+      directories, and that header changed by the build fail), each
       required to fail with the message of the check meant for it and checked to have
-      really run) and `slopcc-libc-compare-test` (13 pairs of small builds of
+      really run) and `slopcc-libc-compare-test` (16 pairs of small builds of
       `tests/slopcc/libccompare/`, one difference each). Their C fixtures are `NAME.c.in`
       (and `s.S.in`), like the run-test corpus, so the analyzer and the every-source
       suites (`slopcc-diff`, `slopcc-parse`, `slopcc-sema`, `slopcc-codegen-sources`) do

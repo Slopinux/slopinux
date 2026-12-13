@@ -235,6 +235,36 @@ int as_section(struct as *as, const char *name, size_t len, int have_attrs, uint
     return 0;
 }
 
+/* A section's name is not a symbol: GNU as would take it as the section, slopas refuses
+ * it (D-142, the maintainer's review of 2026-12-13). Checked after the last line, when
+ * every section is known, at the line where the name was first used or defined. A
+ * name that never names a section stays an ordinary symbol. */
+int as_check_section_names(struct as *as)
+{
+    size_t i;
+    int rc = 0;
+
+    for (i = 0; i < as->syms.count; i++) {
+        const struct as_sym *s = *(struct as_sym **)as_vec_at(&as->syms, i);
+        size_t h;
+
+        if (s->is_section || s->len == 0 || as->sechash == NULL)
+            continue;
+        for (h = hash(s->name, s->len) & (AS_SEC_HASH - 1u); as->sechash[h] != 0;
+             h = (h + 1u) & (AS_SEC_HASH - 1u)) {
+            const struct as_sec *sec = as_sec(as, as->sechash[h] - 1u);
+
+            if (strlen(sec->name) == s->len && memcmp(sec->name, s->name, s->len) == 0) {
+                as_error_at(as, s->line, "section name %s used as a %s (not supported)",
+                            s->name, s->kind == SK_LABEL ? "label" : "symbol");
+                rc = -1;
+                break;
+            }
+        }
+    }
+    return rc;
+}
+
 void as_here(struct as *as, struct as_pos *pos)
 {
     struct as_sec *sec = as_sec(as, as->cur);

@@ -15,11 +15,15 @@ files (BUILD/obj, BUILD/lib, BUILD/bin). For every object of the slopcc build:
          common),
        - the same undefined symbols,
        - the same sizes of the global objects,
-       - the same local objects with the same sizes, except GCC's names for
-         block-scope statics (NAME.N) and GCC's switch tables (CSWTCH.N, an
-         optimisation slopcc does not make, counted);
-       - the same initial contents of every named object in data and read-only data
-         (global and local, block-scope statics apart): the same bytes where no
+       - the same local objects with the same section kind (data, read-only data,
+         bss) and the same sizes, except GCC's names for block-scope statics (NAME.N)
+         and GCC's switch tables (CSWTCH.N, an optimisation slopcc does not make,
+         counted);
+       - the same initial contents of every named object in data, read-only data and
+         bss, over the objects of both sides (global and local, block-scope statics
+         apart; an object in bss counts as zero bytes without relocations, so an
+         explicit `= 0` compares equal in either section and a lost or gained
+         initialiser does not): the same bytes where no
          relocation applies, and at each relocation the same type and the same target,
          read as the named object it points into (and the offset in it) or, for an
          unnamed constant such as a string literal, as the bytes up to its NUL;
@@ -199,7 +203,7 @@ def summary(o):
             if sym["type"] == 1:
                 s["gobj"][sym["name"]] = sym["size"]
         elif sym["type"] == 1:
-            s["lobj"][sym["name"]] = sym["size"]
+            s["lobj"][sym["name"]] = (kind(sec), sym["size"])
             if re.match(r"^[A-Za-z_]\w*\.\d+$", sym["name"]) and \
                     not sym["name"].startswith("CSWTCH."):
                 s["statics"][(kind(sec), sym["size"])] += 1
@@ -226,8 +230,11 @@ def reloc_target(o, symidx, addend):
 
 
 def named_contents(o):
-    """name -> (section kind, bytes with relocated fields zeroed, relocations) of every
-    named object in data or read-only data, block-scope statics and switch tables apart."""
+    """name -> (bytes with relocated fields zeroed, relocations) of every named object in
+    data, read-only data or .bss, block-scope statics and switch tables apart. An object
+    in .bss is that many zero bytes without relocations, so `static int x = 0;` compares
+    equal whichever section a compiler puts it in, and a lost or gained initialiser
+    shows as different bytes."""
     out = {}
     for sym in o.symbols[1:]:
         if sym["type"] != 1 or not sym["name"] or \
@@ -236,6 +243,9 @@ def named_contents(o):
             continue
         sec = o.sections[sym["shndx"]]
         k = kind(sec.name)
+        if k == "bss":
+            out[sym["name"]] = (bytes(sym["size"]), [])
+            continue
         if k not in ("data", "rodata"):
             continue
         lo, hi = sym["value"], sym["value"] + sym["size"]
@@ -246,7 +256,7 @@ def named_contents(o):
                 width = 8 if rtype in (1, 24) else 4  # R_X86_64_64, R_X86_64_PC64
                 data[off - lo:off - lo + width] = bytes(width)
                 rels.append((off - lo, rtype, reloc_target(o, symidx, addend)))
-        out[sym["name"]] = (k, bytes(data), sorted(rels))
+        out[sym["name"]] = (bytes(data), sorted(rels))
     return out
 
 
@@ -422,10 +432,11 @@ def compare_with_gcc(label, gcc, slop, slop_asm, counts):
     counts["block-scope statics matched"] += sum((a["statics"] & slop_statics).values())
     counts["constant statics GCC folded away"] += sum(extra.values())
     ca, cb = named_contents(gcc), named_contents(slop)
-    differ = [n for n in sorted(set(ca) & set(cb)) if ca[n] != cb[n]]
+    differ = [n for n in sorted(set(ca) | set(cb)) if ca.get(n) != cb.get(n)]
     if differ:
-        fail("%s: initial contents of named objects differ: %s" % (label, differ[:8]))
-    counts["named objects with the same initial contents"] += len(set(ca) & set(cb)) - \
+        fail("%s: initial contents of named objects differ (or the object is on one side "
+             "only): %s" % (label, differ[:8]))
+    counts["named objects with the same initial contents"] += len(set(ca) | set(cb)) - \
         len(differ)
     gl = {}
     for n, size in a["lobj"].items():
@@ -434,7 +445,7 @@ def compare_with_gcc(label, gcc, slop, slop_asm, counts):
         elif not re.match(r"^[A-Za-z_]\w*\.\d+$", n):
             gl[n] = size
     if gl != b["lobj"]:
-        fail("%s: local objects differ: %s" %
+        fail("%s: local objects differ (name: section kind, size): %s" %
              (label, [(k, gl.get(k), b["lobj"].get(k)) for k in sorted(set(gl) | set(b["lobj"]))
                       if gl.get(k) != b["lobj"].get(k)][:8]))
     for n in a["lfunc"]:
