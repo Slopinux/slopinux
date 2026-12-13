@@ -3675,6 +3675,7 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| Claude Opus 5.5 | 2026-12-13 | slopcc 14l: basic optimisation (constant folding and propagation, dead-code elimination, register allocation) and the measured gain (branch `stage8-14l-slopcc-opt`, stacked on 14k) |
 
 ## Components
 
