@@ -160,7 +160,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-144 | slopcc's variadic functions, structures by value, the rest of the ABI, `__int128`, builtins and `__asm__` (Stage 8 #14f) | [slopcc](slopcc/DECISIONS.md) |
 | D-145 | sloplibc and libc-test built by slopcc, slopas, sloparc and slopld alone (Stage 8 #14i) | [slopcc](slopcc/DECISIONS.md) |
 | D-146 | slopcc's trap-on-undefined-behaviour instrumentation (Stage 8 #14k) | [slopcc](slopcc/DECISIONS.md) |
-| D-147 | Every other C component and the C test programs built by slopcc's tools (Stage 8 #14j) | [slopcc](slopcc/DECISIONS.md) |
+| D-149 | Every other C component and the C test programs built by slopcc's tools (Stage 8 #14j) | [slopcc](slopcc/DECISIONS.md) |
 
 ---
 

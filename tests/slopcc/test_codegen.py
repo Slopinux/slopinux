@@ -344,6 +344,12 @@ void g6(void) { extern int f6(void); f6(); }
 inline int f6(void) { return 1; }
 void h6(void) { extern int f6(void); f6(); }
 void asm1(void) { __asm__(""); __asm__("nop\\n\\n\\tpause\\n  mfence\\n"); }
+void an1(long i, long *out) { __asm__("leaq 1(%1), %0" : "=r"(*out) : "r"(i)); }
+void an2(long *p, long i, long *out) { __asm__("movq (%1,%2,8), %0" : "=r"(*out) : "r"(p), "r"(i)); }
+void an3(char *p, long *out) { __asm__("leaq 4(%[base]), %0" : "=r"(*out) : [base] "r"(p)); }
+void an4(int i, int *out) { __asm__("movl %1, %0\\n\\taddl %2, %0" : "=&r"(*out) : "r"(i), "r"(i)); }
+void an5(int *p, int *out) { __asm__("movl %1, %0" : "=r"(*out) : "m"(*p)); }
+void an6(void) { __asm__ volatile("movl (%%ecx), %%eax" : : : "rax", "memory"); }
 void cp8(void *d, const void *s) { __builtin_memcpy(d, s, 8); }
 void cp15(void *d, const void *s) { __builtin_memcpy(d, s, 15); }
 void cp14(void *d, const void *s) { __builtin_memcpy(d, s, 14); }
@@ -438,6 +444,19 @@ def choices(binary, d):
           "\n\n" not in body,
           "%s choices: __asm__ template lines are written as a tab and the line without its "
           "leading blanks, empty ones not at all (D-144 choice 8)" % b, body)
+    # a register operand in a base or index position of a memory reference must be 64-bit
+    # (the owners' decision of 2026-12-13, D-144; narrow ones are refused cases): 64-bit
+    # ones, narrow operands outside parentheses, "m" operands and literal template text
+    # are written as before
+    for fn, want in (("an1", "\tleaq 1(%rcx), %rax\n"), ("an2", "\tmovq (%rcx,%rdx,8), %rax\n"),
+                     ("an3", "\tleaq 4(%rcx), %rax\n"),
+                     ("an4", "\tmovl %ecx, %eax\n\taddl %edx, %eax\n"),
+                     ("an6", "\tmovl (%ecx), %eax\n")):
+        check(want in asm_body(t, fn), "%s choices: __asm__ %s written as %r" % (b, fn, want),
+              asm_body(t, fn))
+    check(re.search(r"\tmovl (-?[0-9]+\(%rbp\)|\(%r[a-z0-9]+\)|-?[0-9]+\(%r[a-z0-9]+\)), %eax\n",
+                    asm_body(t, "an5")) is not None,
+          "%s choices: an \"m\" operand is an address slopcc forms itself" % b, asm_body(t, "an5"))
     # small copies of a constant size (D-144 choice 15): loads and stores of 8, 4, 2 and
     # 1 bytes through %rax, the source address in %rcx and the destination's in %rdi;
     # above 16 bytes and for a size known only at run time, rep movsb

@@ -15,6 +15,10 @@
  * registers, "i", "g", "q", "f", "u", several alternatives, operand modifiers such as
  * %k0) is refused as not supported yet: no source uses it.
  *
+ * A register operand written inside parentheses in the template (a base or index
+ * register of a memory reference) must be 64-bit: a narrower one is refused with an
+ * error (the owners' decision of 2026-12-13, D-144).
+ *
  * Clobbers: "memory" and "cc" need nothing (no value is kept in a register or in the
  * flags between IR instructions); %rax %rcx %rdx %rsi %rdi %r8-%r11 and %xmm0-%xmm15
  * are caller-saved and hold nothing either, but an operand is never placed in a
@@ -213,13 +217,17 @@ static int clobber_reg(const struct strlit *s)
 }
 
 /* The template with %N, %[name] and %% resolved: "\1" and the operand's index (as
- * one byte, plus one) for an operand, "%" for "%%". 0, or -1 after a refusal. */
+ * one byte, plus one) for an operand, "%" for "%%". addr[N] is set for an operand
+ * written inside parentheses (a base or index register of a memory reference): the
+ * parentheses of the template's own text are counted on each line (a newline or `;`
+ * ends one); nothing else in the text is parsed. 0, or -1 after a refusal. */
 static int template_text(struct cg *g, struct node *n, struct opinfo *info, unsigned nops,
-                         struct ir_asm *a)
+                         struct ir_asm *a, unsigned char *addr)
 {
     const struct strlit *s = n->b->str;
     char *out = ir_alloc(g, s->count * 2 + 1);
     size_t k, len = 0;
+    unsigned depth = 0;
 
     if (out == NULL)
         return -1;
@@ -233,6 +241,12 @@ static int template_text(struct cg *g, struct node *n, struct opinfo *info, unsi
             return -1;
         }
         if (c != '%') {
+            if (c == '(')
+                depth++;
+            else if (c == ')' && depth > 0)
+                depth--;
+            else if (c == '\n' || c == ';')
+                depth = 0;
             out[len++] = (char)c;
             continue;
         }
@@ -278,6 +292,8 @@ static int template_text(struct cg *g, struct node *n, struct opinfo *info, unsi
             cg_error(g, n->file, n->line, "operand number out of range in an asm template");
             return -1;
         }
+        if (depth > 0)
+            addr[idx] = 1;
         out[len++] = '\1';
         out[len++] = (char)(idx + 1);
     }
@@ -294,6 +310,7 @@ void lower_asm(struct cg *g, struct node *n)
     struct ir_asm *a;
     struct opinfo *info;
     struct ir_ins *i;
+    unsigned char *addr;
 
     for (op = n->a; op != NULL; op = op->next)
         nout++;
@@ -429,7 +446,11 @@ void lower_asm(struct cg *g, struct node *n)
         }
     }
     /* a memory operand reached through a register needs %rcx or %rdi for its base */
-    if (template_text(g, n, info, nops, a) < 0)
+    addr = ir_alloc(g, nops + 1);
+    if (addr == NULL)
+        return;
+    memset(addr, 0, nops + 1);
+    if (template_text(g, n, info, nops, a, addr) < 0)
         return;
     /* the operands' lvalues and values, outputs first, in order */
     for (k = 0; k < nops && !g->failed; k++) {
@@ -474,6 +495,20 @@ void lower_asm(struct cg *g, struct node *n)
     }
     if (g->failed)
         return;
+    /* a register operand written as a base or index register must be a 64-bit one: the
+     * owners' decision of 2026-12-13 (D-144); a narrow one would need 32-bit addressing,
+     * which the assembler is not taught. Text the template writes itself is not checked
+     * (it is the assembler's to refuse). */
+    for (k = 0; k < nops; k++) {
+        if (addr[k] && a->ops[k].kind == AO_REG && a->ops[k].size < 8) {
+            cg_error(g, info[k].n->file, info[k].n->line, "__asm__ operand %u, a register "
+                     "of %u bits, is a base or index register of a memory reference in the "
+                     "template (decided: only 64-bit address registers, D-144); use a 64-bit "
+                     "operand (long, unsigned long or a pointer)", k,
+                     (unsigned)a->ops[k].size * 8);
+            return;
+        }
+    }
     ir_located(g, n->file, n->line);
     i = ir_ins(g, IR_ASM, IT_NONE);
     if (i == NULL)

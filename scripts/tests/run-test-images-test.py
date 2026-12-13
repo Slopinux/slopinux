@@ -6,7 +6,7 @@ IMAGE="$(VAR)" and must list that image (or a target that makes it) as a
 prerequisite. make expands a rule's prerequisites when it reads the rule, so a
 prerequisite whose `:=` variable is defined further down the Makefile is empty:
 the rule then boots whatever image happens to exist, and in a fresh tree the
-boot fails with "initramfs not found" (Stage 8 #14j, D-147). A dry run in a
+boot fails with "initramfs not found" (Stage 8 #14j, D-149). A dry run in a
 tree where the images already exist does not show this.
 
 This test reads make's database once (`make -pq`, which runs no recipe) and
@@ -16,6 +16,13 @@ checks, for every `run-*` rule whose recipe names an image that way:
    either the image path itself is a target with a recipe, or a reachable
    target's recipe names the same variable (the phony `stage6-root-image`
    style).
+
+The same read of the database also fails on two Makefile defects that a build does
+not stop on: any `warning:` make prints while reading the makefiles (for example
+"overriding recipe for target" when two rules give one target a recipe, as the slopcc
+build's account-tool audit stamps had after a merge, D-149), and an ELF-audit stamp
+(`.audit-*`) listed with a `%` in its name (a pattern rule that `make -pq` shows like a
+target, which slopcc-diff and slopld-diff then try to build, D-145).
 
 Usage: run-test-images-test.py MAKE
 """
@@ -30,6 +37,17 @@ IMAGE_RE = re.compile(r'\b(?:INITRAMFS|IMAGE)="\$\(([A-Za-z0-9_]+)\)"')
 PROBE = ".run-test-images-probe"
 
 
+def makefile_problems(result):
+    """make's warnings while reading the makefiles, and `.audit-*` stamps with a `%`."""
+    problems = [line.strip() for line in result.stderr.splitlines()
+                if re.search(r"(^|:\d+: )warning: ", line)]
+    for line in result.stdout.splitlines():
+        match = re.match(r"^(\S*/\.audit-[^:\s]*%[^:\s]*):", line)
+        if match:
+            problems.append(f"{match.group(1)}: an audit stamp with % (a pattern rule)")
+    return problems
+
+
 def read_database(make):
     """make's database: variables, rules' prerequisites and recipes."""
     result = subprocess.run(
@@ -38,6 +56,7 @@ def read_database(make):
     if "# Variables" not in result.stdout or "# Files" not in result.stdout:
         sys.exit("run-test-images-test: make printed no database\n"
                  + result.stderr.strip())
+    problems = makefile_problems(result)
     variables = {}
     prereqs = {}
     recipes = {}
@@ -74,7 +93,7 @@ def read_database(make):
             target = match.group(1).strip()
             deps = match.group(2).split("|")[0].split()
             prereqs.setdefault(target, []).extend(deps)
-    return variables, prereqs, recipes
+    return variables, prereqs, recipes, problems
 
 
 def expand(value, variables, depth=0):
@@ -108,9 +127,11 @@ def provides(start, image, var, prereqs, recipes):
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: run-test-images-test.py MAKE")
-    variables, prereqs, recipes = read_database(sys.argv[1])
+    variables, prereqs, recipes, problems = read_database(sys.argv[1])
+    for problem in problems:
+        print(f"run-test-images-test: FAIL: Makefile: {problem}")
     checks = 0
-    failures = 0
+    failures = len(problems)
     for target in sorted(recipes):
         if not target.startswith("run-"):
             continue
@@ -130,9 +151,11 @@ def main():
         print(f"run-test-images-test: FAIL: only {checks} images found in run-* rules")
         return 1
     if failures:
-        print(f"run-test-images-test: FAIL ({failures} of {checks} run-* images)")
+        print(f"run-test-images-test: FAIL ({failures} problem(s): {len(problems)} in the "
+              f"Makefile, {failures - len(problems)} of {checks} run-* images)")
         return 1
-    print(f"run-test-images-test: PASS ({checks} run-* images, each made by a prerequisite)")
+    print(f"run-test-images-test: PASS ({checks} run-* images, each made by a prerequisite; "
+          f"no make warning, no audit stamp with %)")
     return 0
 
 

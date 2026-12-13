@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The slopcc build of sloplibc and libc-test against the GCC build (make
 slopcc-libc-compare; Stage 8 #14i, D-145, docs/slopcc/README.md §15), and since 14j
-(D-147, README §17) of every other C component and C test program.
+(D-149, README §17) of every other C component and C test program.
 
 Run after `make slopcc-libc` (the objects under BUILD/slop) and the GCC build of the same
 files (BUILD/obj, BUILD/lib, BUILD/bin). For every object of the slopcc build:
@@ -107,7 +107,7 @@ FOLDED = {("tests/sloplibc/libc-test-time.o", 8): 1,
           ("slopcrypto/src/fe25519.o", 40): 1,
           ("tests/slopcrypto/slopcrypto-test-ed25519.o", 8): 1,
           ("tests/slopgfx/gfx-test.o", 8): 1}
-# GCC -O2 effects of the components (14j, D-147 choice 8), each by object; filled from
+# GCC -O2 effects of the components (14j, D-149 choice 8), each by object; filled from
 # the comparison of 2026-12-13 and checked both ways (an entry that no longer applies
 # fails too).
 # GCC's own calls to memset, in slopsh's line editor, input, parser and scripts.

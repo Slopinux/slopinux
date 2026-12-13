@@ -1,5 +1,5 @@
 /* A source of the comparison's negative test (tests/slopcc/libc_compare_test.py, Stage 8
- * #14j, D-147): each O2_* macro gives one GCC -O2 effect that libc_compare.py accepts only
+ * #14j, D-149): each O2_* macro gives one GCC -O2 effect that libc_compare.py accepts only
  * where a named list expects it. This object is in no list, so each must fail. Both
  * compilers get the same macro; the difference is what GCC -O2 makes of it. */
 

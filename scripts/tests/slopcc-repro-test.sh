@@ -2,7 +2,7 @@
 # ARCHITECTURE.md §8 for the slopcc build of sloplibc (Stage 8 #14i, D-145): two clean
 # builds of `make slopcc-libc slopcc-libc-initramfs` in build directories with different
 # names must give byte-identical start.o, libraries, programs and initramfs archives.
-# Since Stage 8 #14j (D-147 choice 13) the same build holds every other C component and
+# Since Stage 8 #14j (D-149 choice 13) the same build holds every other C component and
 # C test program: libslopcrypto.a, every program of slop/bin, which must be exactly those
 # of the Makefile's SLOPB_ALL_PROGRAMS since 14k (not the link maps, which name the build
 # directory) and the five images made from them

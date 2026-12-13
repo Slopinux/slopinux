@@ -60,7 +60,7 @@ CASES = [
     # 14j: every program of the slopcc build is compared, so one without a GCC-built
     # twin (a test program copied in) fails.
     ("extra-program", None, "extra-program", ["no GCC-built link map"]),
-    # 14j (D-147 choice 8): each GCC -O2 effect the comparison accepts only from a named
+    # 14j (D-149 choice 8): each GCC -O2 effect the comparison accepts only from a named
     # list, in an object (o2.c.in) that no list names, must fail.
     ("o2-call", None, "o2:O2_CALL", ["undefined symbols differ: only GCC ['memset']"]),
     ("o2-dropped", None, "o2:O2_DROPPED",

@@ -119,7 +119,7 @@ CASES = [
      "slopcc -DX=$(/usr/bin/gcc${IFS}...)"),
     ("input-not-made", "fail", ["is not the output of an earlier slopcc"], None, False,
      "slopas on assembly no recorded slopcc wrote"),
-    # 14j (D-147): the paths the components' build adds, each with its record entry
+    # 14j (D-149): the paths the components' build adds, each with its record entry
     # deleted where the attempt is a command of its own.
     ("gcc-object-linked", "fail", ["is not the output of an earlier slopas"],
      ("obj/gcc/c.o", "c.o"), False, "a GCC-built object copied in and linked"),

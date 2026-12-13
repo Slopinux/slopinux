@@ -97,7 +97,10 @@ int main(void)
         int out;
         long lout;
 
-        __asm__("leal 1(%1), %0" : "=r"(out) : "r"(i));
+        /* an int result from a register operand inside a memory reference: the address
+         * register is 64-bit (a narrower one is refused: D-144, the owners' decision of
+         * 2026-12-13) */
+        __asm__("leal 1(%1), %0" : "=r"(out) : "r"((long)i));
         p_i("r int", out);
         __asm__("addq %1, %0" : "+r"(g) : "r"((long)i));
         p_i("+r long", g);
