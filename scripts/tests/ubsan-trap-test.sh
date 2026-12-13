@@ -126,6 +126,10 @@ for b in "$BUILD"/bin/*-ubsan; do
 done
 check_binary "$SUITE_DEBUG"
 check_binary "$BIN"
+# The slopnet parser and resolver tests are UBSan builds whose names do not end in -ubsan
+# (Stage 8 #14k, D-146 choice 15).
+check_binary "$BUILD/bin/slopnet-parser-test"
+check_binary "$BUILD/bin/resolv-test"
 
 # The libraries themselves must be instrumented, independent of the test objects.
 for l in "$LIB" "$LIB_DEBUG" "$CRYPTO_LIB"; do
@@ -160,7 +164,7 @@ fi
 {
     echo "test: UBSan trap build"
     echo "when: $stamp"
-    echo "binaries: every $BUILD/bin/*-ubsan, $SUITE_DEBUG and $BIN; libraries: $LIB, $LIB_DEBUG, $CRYPTO_LIB"
+    echo "binaries: every $BUILD/bin/*-ubsan, $SUITE_DEBUG, $BIN, slopnet-parser-test and resolv-test; libraries: $LIB, $LIB_DEBUG, $CRYPTO_LIB"
     echo "checks: probe 'none' passes; $MODES each end with SIGILL (132); no sanitizer runtime symbols (nm status checked); every UBSan binary and library contains ud2 traps; every UBSan binary links a UBSan sloplibc and no plain sloplibc/slopcrypto"
     echo "result: $result"
     echo "log: $log"
