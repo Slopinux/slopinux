@@ -9,6 +9,9 @@
  *
  * The operands come from volatile objects, so nothing is folded at compile time;
  * a few constant expressions check the folded path too. */
+#include <signal.h>
+#include <sys/wait.h>
+
 #include "runtest.h"
 
 typedef __int128 i128;
@@ -543,6 +546,51 @@ static void switches(void)
         p_i("switch u", sw_u(sw_uv[k]));
 }
 
+/* A zero divisor divides by zero in the processor's `div` (README §14): a child
+ * process dividing by zero must die of SIGFPE, with a dividend below 2^64 (the 64-bit
+ * fast path), one of 2^64 or more and a signed remainder. Division by zero is
+ * undefined behaviour; this checks slopcc's documented code shape. The GCC build has
+ * no inline 128-bit division (see above), so its child divides 64-bit values by zero
+ * instead, the same instruction slopcc's code reaches. */
+static volatile u128 zero_u;
+
+static int div0_faults(int which)
+{
+    pid_t pid = fork();
+    int st = 0;
+
+    if (pid < 0)
+        return -1;
+    if (pid == 0) {
+#ifdef RUNTEST_SLOPCC
+        volatile u128 q;
+
+        if (which == 0)
+            q = vu[2] / zero_u;
+        else if (which == 1)
+            q = vu[4] / zero_u;
+        else
+            q = (u128)((i128)vu[5] % (i128)zero_u);
+#else
+        volatile unsigned long long q, n = 5, z = (unsigned long long)zero_u;
+
+        q = n / z + (unsigned)which;
+#endif
+        (void)q;
+        _exit(0);
+    }
+    if (waitpid(pid, &st, 0) != pid)
+        return -1;
+    return WIFSIGNALED(st) && WTERMSIG(st) == SIGFPE;
+}
+
+static void div_zero(void)
+{
+    p_i("zero divisor, dividend below 2^64: SIGFPE", div0_faults(0));
+    p_i("zero divisor, dividend of 2^64 or more: SIGFPE", div0_faults(1));
+    p_i("zero divisor, signed remainder: SIGFPE", div0_faults(2));
+}
+
 int main(void)
 {
     arith();
@@ -552,5 +600,6 @@ int main(void)
     floats();
     objects();
     switches();
+    div_zero();
     return 0;
 }
