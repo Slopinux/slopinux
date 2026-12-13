@@ -1543,8 +1543,9 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   D-095 (criterion 12, §1 item 24 and batch 8 answer 292.a on how "built with slopcc
   alone" is shown) and of D-140 to D-144 (inline structure copies, no `_Thread_local`,
   function sizes unchanged, slopas as D-142 and slopld and sloparc as D-141 record);
-  the numbered choices below are the agent's and await the owners. Two design questions
-  found here are open and not decided (end of this entry). Revised the same day after
+  the numbered choices below are the agent's and await the owners. The two design
+  questions found here (A and B, end of this entry) were decided by the owners on
+  2026-12-13 and implemented below this branch (14g and 14f). Revised the same day after
   the review of PR #212, which beat the first check 15 ways: choice 4 rewritten (fixed
   command forms and a replay of the build instead of a word-by-word search of the
   record), choices 5 and 7 revised, choices 8 to 12 and the observations added.
@@ -1697,9 +1698,9 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       `-D` option, slopas on assembly no recorded slopcc wrote). Alternatives: (a) as
       now; (b) only the matcher's self-test, as before the review.
   12. **The new targets' place in `make check`:** beside the other slopcc build targets,
-      after `slopas-diff`, so CI does not reach them until questions A and B are
-      decided, like `slopcc-libc-test` and `slopcc-libc-compare`. Alternatives: (a) as
-      now; (b) before `slopas-diff`, so CI runs them now.
+      after `slopas-diff`, like `slopcc-libc-test` and `slopcc-libc-compare` (while
+      questions A and B were open CI did not reach them; since their decision
+      `slopas-diff` passes). Alternatives: (a) as now; (b) before `slopas-diff`.
   13. **The slopcc build after every default-build target** (asked by the managing
       agent from 14j, 2026-12-13): `make run-tests` and `make check` stop at the first
       failure, so a failure of the slopcc build must not stand before a result of the
@@ -1741,30 +1742,25 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
     `-O0`) and in 1 of the reviewer's 5, three `getcwd` checks of libc-test failed;
     reruns of the same binary in the same directory passed. `getcwd` is a direct
     system call.
-- **Open design questions (not decided; the agent stopped on them):**
-  A. **Line length.** slopas refuses lines over 65,536 bytes (D-142 choice 22) and
-     slopcc writes names of any length (D-140): `slopas-diff`, which assembles the
-     run-test corpus since 14d and 14g meet on this branch, fails on
-     `tests/slopcc/run/longnames.c.in` (a 70,008-byte `.globl` line). No real source
-     comes near (the longest line of the slopcc build of sloplibc and libc-test is 70
-     bytes). Options: (a) slopas accepts lines up to its input limit (64 MiB); (b) a
-     larger fixed line limit in slopas and a matching limit on names in slopcc; (c)
-     both stay and `longnames` is an exception of `slopas-diff` (its run test keeps
-     GNU `as`).
-  B. **32-bit address registers.** slopas refuses them ("32-bit addressing is not
-     supported", D-142's subset); `tests/slopcc/run/asm.c.in` (14f) has `leal 1(%1),
-     %0` with an `int` operand, so slopcc writes `leal 1(%ecx), %eax`, which GNU `as`
-     accepts (address-size prefix): `slopas-diff` fails on it. No real source has it.
-     Options on the assembler's side: (a) slopas accepts 32-bit address registers.
-     On the test's side: (b) the 14f test passes a 64-bit operand there; (c) an
-     exception of `slopas-diff` for `asm.c.in` (it would hide that file's other forms,
-     `fsqrt`, `sqrtsd`, `fnstcw`, `syscall`, from the comparison). On the compiler's
-     side: (d) slopcc implements GCC's operand modifiers (`%q1` names the 64-bit
-     register of an operand), so the template can say which register size it wants;
-     (e) slopcc refuses a template that substitutes a register narrower than 64 bits
-     inside a memory operand (GCC accepts it).
-  Until they are decided `slopas-diff` fails on these two inputs and on nothing else
-  (on the final branch 624 of its 626 inputs give GNU `as`'s objects).
+- **Design questions A and B, decided by the owners (relayed 2026-12-13):** both came
+  up when the run-test corpus of 14d and 14f met slopas on this branch: `slopas-diff`
+  refused two of its 626 inputs; no real source reaches either.
+  A. **Line length** (`tests/slopcc/run/longnames.c.in`, a 70,008-byte `.globl` line;
+     slopas refused lines over 65,536 bytes, D-142 choice 22, while slopcc writes names
+     of any length, D-140). Decision: "slopas accepts lines of any length up to its
+     existing input size limit; there is no separate line limit." Implemented on
+     `stage8-14g-slopas` (`064f9307` tests, `f5bca6d2` fix: `AS_MAX_LINE` removed,
+     buffers sized from the longest line; D-142), merged here in `b0c3c971`.
+  B. **32-bit address registers** (`tests/slopcc/run/asm.c.in`: `leal 1(%1), %0` with
+     an `int` operand made slopcc write `leal 1(%ecx), %eax`, which slopas refused).
+     Decision: "in `__asm__`, slopcc refuses a register narrower than 64 bits used as
+     an address register, with a clear error; the run test uses a 64-bit operand;
+     slopas gets no 32-bit addressing." Implemented on `stage8-14f-slopcc-abi`
+     (`5a8a9e06` tests, `3fa50a55` fix in `slopcc/lasm.c`; `run/asm` passes
+     `"r"((long)i)` and gets `leal 1(%rcx), %eax`; D-144), merged here in `8bf65b36`.
+  With both merged `slopas-diff` passes on all 626 inputs (2026-12-13, dev container:
+  "626 inputs (596 from gcc -S, 2 .S files, 28 code generator programs): 626 objects
+  the same"), so the targets after it in `make check` (choice 12) are reachable.
 - **Why:** the parallel build proves criterion 12.4 for sloplibc without touching the
   build every image depends on; an empty environment with an explicit list of tools is
   what the owners chose. The review showed that a record can be trusted only as far as
@@ -1776,6 +1772,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   slopcc's tools and replays that build (24 s in the emulated container), runs the two
   negative tests, runs libc-test on the slopcc build and compares it with the GCC
   build; `make run-tests` boots two more images. 14i counts as accepted only once a CI
-  run has run `slopcc-libc-test` and `slopcc-libc-compare`, which needs questions A
-  and B decided first. The UBSan builds stay on GCC (14k), and so does every other
+  run has run `slopcc-libc-test` and `slopcc-libc-compare` and they passed; the first
+  CI run on the head that merges the decisions of A and B is the one that can show it.
+  The UBSan builds stay on GCC (14k), and so does every other
   component (14j).

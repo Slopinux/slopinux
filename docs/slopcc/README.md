@@ -25,9 +25,10 @@ D-095), 14b (a static assertion as a `for` statement's declaration; §5, D-111) 
 In parallel, sub-items 14g — the assembler `slopas` (§11, D-142) — and 14h — the static
 linker `slopld` and the archiver `sloparc` (§12, D-141) — were implemented and tested
 against GNU `as`, GNU ld and GNU ar. 14i (§15, D-145) joins the four: sloplibc and
-libc-test built by slopcc's tools alone; it is implemented and not yet accepted, because
-CI's `make check` stops at `slopas-diff` (D-145's open questions A and B) before it
-reaches the host run of libc-test and the comparison (§15). **14j is next (§7).**
+libc-test built by slopcc's tools alone; it is implemented and not yet accepted: no CI
+run has yet reached the host run of libc-test and the comparison (§15). Their way is
+open since the owners decided D-145's questions A and B (2026-12-13) and `slopas-diff`
+passes; the first CI run on that head can accept it. **14j is next (§7).**
 
 ## 1. Owner decisions (2026-12-06, D-095)
 
@@ -176,9 +177,10 @@ is not yet accepted: sloplibc's `start.o`, both libraries and libc-test built by
 slopcc, slopas, sloparc and slopld in a restricted environment, every recorded command
 held to fixed forms and every file reproduced by a replay; under `qemu-x86_64` the
 slopcc-built libc-test gives exactly the GCC build's output. CI booted both
-slopcc-built libc-tests in QEMU and passed `slopcc-libc`, but its `make check` stops at
-`slopas-diff` (open questions A and B) before `slopcc-libc-test` and
-`slopcc-libc-compare`, which have not run on x86-64. 14j to 14n have not started.
+slopcc-built libc-tests in QEMU and passed `slopcc-libc`; `slopcc-libc-test` and
+`slopcc-libc-compare` have not yet run in CI. With D-145's questions A and B decided
+and merged (2026-12-13) `slopas-diff` passes and `make check` reaches them; the next CI
+run is the one that can accept 14i. 14j to 14n have not started.
 
 ## 3. Design
 
@@ -930,8 +932,8 @@ sloparc and slopld in `build/slop/` through `scripts/slopcc-build.py`, in an emp
 environment whose `PATH` holds `mkdir` and those four tools; every recorded command must
 be one of six fixed forms, and a replay of the recorded commands must reproduce every
 file. It is accepted once CI has run `slopcc-libc-test`, `slopcc-libc-compare` and the
-two negative tests, which `make check` reaches only after `slopas-diff` (open questions
-A and B). **For 14j** (every other C component and the C test programs): extend the
+two negative tests and they passed; `make check` reaches them after `slopas-diff`, which
+passes since D-145's questions A and B were decided and merged. **For 14j** (every other C component and the C test programs): extend the
 same build rather than starting another. Add the components' rules to
 `scripts/slopcc-libc.mk` (or a sibling makefile run the same way) in the fixed forms:
 tools by bare name, plain arguments, no other program, no shell syntax, no
@@ -942,9 +944,7 @@ archives to `--outputs`, and give each program an ELF audit outside, like
 write `slopld -static -Map=FILE.map --wrap=SYMBOL... -o FILE INPUTS` (the `slopld` form
 takes `--wrap=NAME` there and nowhere else, D-145 choice 4). The replay and the
 comparison of the files then cover them without change. New suites of the slopcc
-build go after every default-build suite in `run-tests` and `check` (choice 13). Two open questions (D-145
-A and B) keep `slopas-diff` failing on two run-test inputs; nothing in the real
-sources reaches them.
+build go after every default-build suite in `run-tests` and `check` (choice 13).
 
 The earlier handoffs follow.
 
@@ -3738,12 +3738,35 @@ number depends on the host); 24 s for the build, the replay and the audits.
 the host and in QEMU. CI on `745bfbd4` (run 49055413309) booted both slopcc-built
 libc-tests in QEMU (`run-test-libc-slopcc` PASS in 2 s, `run-test-libc-slopcc-debug`
 PASS in 34 s of its 60 s limit) and ran `slopcc-libc` (PASS); its two `make check`
-jobs stopped at `slopas-diff` (open questions A and B) before `slopcc-libc-test`,
-`slopcc-libc-compare` and the negative tests, which have therefore never run on x86-64
-hardware. 14i is accepted once a CI run has run them and they passed.
+jobs stopped at `slopas-diff` before `slopcc-libc-test`, `slopcc-libc-compare` and the
+negative tests, which have therefore never run on x86-64 hardware. The owners decided
+D-145's questions A and B on 2026-12-13; with 14f and 14g's implementations merged,
+`slopas-diff` passes (626 of 626 inputs) and the next CI run reaches them. 14i is
+accepted once a CI run has run them and they passed.
 
-Local results, dev container, on the final head (after the merge of 14f's review
-round):
+Local results after the merges of A and B's implementations (2026-12-13, `8bf65b36`
+and `b0c3c971`), from a clean `build/`, each target as `make check` reaches it, one at
+a time, in the dev container (`slopinux-dev:latest`, `build/test` on a tmpfs) unless
+said otherwise:
+
+| Target | Result |
+|---|---|
+| `slopas-diff` | PASS: 626 inputs (596 from `gcc -S`, 2 `.S` files, 28 code generator programs), 626 objects the same |
+| `slopas-fuzz` | PASS: 12,000 inputs (915 accepted) |
+| `slopld-diff` | first FAIL: it builds every `.audit-*` target of `make -pq`, and this branch's pattern rule `$(BUILD)/.audit-slopb-%` (since the review round) was taken for one, so the ELF audit ran on `build/slop/bin/%`; fixed by a static pattern rule over the two stamps (`9b89f0f7`); then PASS: 76 links, 25 runs identical (one GNU-linked run a counted SKIP under Rosetta, compared only in CI) |
+| `slopld-test` | PASS: 621 checks (3 GNU-linked runs skipped under Rosetta) |
+| `sloparc-test` | PASS: 133 checks |
+| `slopld-fuzz` | PASS: 400 accepted links |
+| `slopcc-libc` | PASS: 320 commands, 214 files replayed, 43 names probed |
+| `slopcc-libc-test` | in `slopinux-dev:latest` FAIL, as expected: Rosetta crashes every Slopinux binary (the GCC builds too); in `slopinux-dev:qemu-user` with `LIBC_TEST_SUITES` naming wrappers that run each program under `qemu-x86_64`: the slopcc pair and the GCC pair give the same `libc-test.sh` output apart from the build names (24 problems each, all from the qemu-user checks below; 112 s and 23 s); run directly, all four programs print the same five FAIL lines (`finit_module`, `getrlimit`/`setrlimit`, `close_range` and the two zone-file checks of a run from `/tmp`, whose parent is not writable) |
+| `slopcc-libc-compare` | PASS, every count as before the merges |
+| `slopcc-build-check-test` | PASS: 48 cases |
+| `slopcc-libc-compare-test` | PASS: 13 cases |
+
+Also rerun because the stamp rule changed: `slopcc-diff` PASS (343 runs, 306 sources),
+`slopcc-codegen-sources` PASS. `slopcc-libc-repro` is left to CI.
+
+Local results, dev container, on the head after the merge of 14f's review round:
 
 - `slopcc-libc` PASS (above); `slopcc-build-check-test` PASS (48 cases since the
   `--wrap` form; 36 before);
@@ -3831,16 +3854,16 @@ None in the build of sloplibc and libc-test. When the branches met, `slopas-diff
 failed on 2 of its 626 inputs (624 objects equal to GNU `as`'s), both an interface
 question between D-140/D-144 and D-142 rather than a defect of one side: `longnames` (a
 line longer than slopas's 65,536 bytes) and `asm` (a 32-bit address register in an
-`__asm__` template). They are D-145's open questions A and B; nothing was changed for
-them. One limit of a test tool was seen: `tests/slopcc/linkmap.py` (14h) cannot parse a
+`__asm__` template). They were D-145's questions A and B; the owners decided them on
+2026-12-13 (slopas without a line limit; slopcc refuses a narrow address register in
+`__asm__` and the run test uses a 64-bit one), implemented on 14g and 14f and merged
+here, and `slopas-diff` passes on all 626 inputs. One limit of a test tool was seen: `tests/slopcc/linkmap.py` (14h) cannot parse a
 GNU ld map of a link with `-u SYMBOL` (the member line names the symbol alone); no
 build uses `-u`, and the negative test avoids it.
 
 ### Not done in 14i
 
 - Acceptance: CI has not yet run `slopcc-libc-test`, `slopcc-libc-compare` and the
-  negative tests (they come after `slopas-diff` in `make check`).
-- The open questions A and B; `slopas-diff` fails on those two inputs until they are
-  decided.
+  negative tests; the first CI run on the head with A and B merged can.
 - `slopcc -c` running `slopas` (D-145 choice 2).
 - Every other component and the UBSan builds with slopcc's tools (14j, 14k).
