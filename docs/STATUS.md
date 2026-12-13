@@ -4241,6 +4241,7 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| Claude Opus 5.5 | 2026-12-13 | Stage 8 #14m: slopcc self-hosting, stage 2 equals stage 3 (branch `stage8-14m-slopcc-selfhost`, on 14l) |
 
 ## Components
 
