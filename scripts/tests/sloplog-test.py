@@ -248,6 +248,18 @@ def main():
           unit.returncode == 0,
           (unit.stdout + unit.stderr).decode(errors="replace")[-2000:])
 
+    # D-147: sloplogd runs with umask 077 for its files, but a missing /var or
+    # /var/log must still be created 0755; otherwise a system-scope SPAM state
+    # under /var/lib/spam is correctly refused as unsearchable.
+    deep = WORK / "deep" / "log" / "slop"
+    deep_logd = start_logd(overrides=env(journal=deep))
+    try:
+        check("journal parents are created 0755 under umask 077",
+              all((path.stat().st_mode & 0o777) == 0o755
+                  for path in (WORK / "deep", WORK / "deep" / "log", deep)))
+    finally:
+        stop_logd(deep_logd)
+
     logd = start_logd()
     ingest_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     ingest_sock.connect(str(WORK / "log.sock"))

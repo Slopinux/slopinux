@@ -176,3 +176,38 @@ decision file; the rules and the index of all decisions are in
   - There is no committed end-to-end test with more than 64 real uids, because forging credentials needs root.
   - The rate table is still volatile across a daemon restart.
   - #58 (SIGPIPE from a query client that hangs up) was already fixed by `d16d573`; its regression test now covers both a client that closes mid-answer (the daemon's write fails with `ECONNRESET`, no signal) and one that closes before reading (`EPIPE` and SIGPIPE). Only the second can catch a SIGPIPE regression: with `SIG_IGN` reverted it failed with exit status -13 (PR #90 branch, 2026-12-05). The host suite now polls for journal records instead of sleeping a fixed time.
+
+## D-147 — sloplogd creates missing journal parent directories 0755
+
+- **Date:** 2026-12-13 · **Status:** implemented on `sloplog-journal-parent-modes`.
+  A bug found while testing the interactive QEMU image; no owner decision is
+  needed for the fix, and no existing on-disk format changes.
+- **Problem:** `sloplogd` sets `umask(077)` before `journal_open`, so
+  `ensure_directory`'s `mkdir(..., 0755)` created `/var` and `/var/log` with mode
+  0700 whenever they were missing (an initramfs has no `/var`). A system-scope
+  SPAM state at `/var/lib/spam` then correctly failed with "system state path must
+  be searchable by every user", even though SPAM creates `/var/lib/spam` itself
+  with 0755. The daemon intended 0755 for these parents.
+- **Choice:** after a successful `mkdir`, call `chmod(path, 0755)`; leave an
+  existing directory's mode untouched. The journal file itself is still opened
+  0600 under the daemon's umask 077, so its contents stay private.
+- **Alternatives:** temporarily set `umask(022)` around `ensure_directory` (a
+  process-wide state change that is easy to leak); `chmod` existing directories
+  (changing system directories behind the administrator's back); require `/var`
+  and `/var/log` to exist (works for the test image only, not for a minimal
+  root).
+- **Why:** `/var` and `/var/log` are searchable on a normal Linux system, and a
+  system-scope SPAM state under `/var/lib/spam` must be reachable by every user.
+  Only the journal's files need the daemon's private umask.
+- **Tests:** a host case starts `sloplogd` with a nested journal directory that
+  does not exist and checks `/…/deep`, `/…/deep/log` and `/…/deep/log/slop` are
+  0755. Before the fix it failed 1 of 57 checks; after it passes 57 in the normal
+  and UBSan builds (`sloplog-test`, `sloplog-test-ubsan`). A QEMU interactive
+  image with no pre-created `/var` and the fixed daemon then showed `/var`,
+  `/var/log` and `/var/log/slop` at 0755, logged in, reached `slopnet check
+  result=ok`, added the live HTTPS repository in the system scope, installed
+  `hello` and ran it.
+- **Limits:** a `/var` or `/var/log` already created 0700 by an older daemon on a
+  running system is not repaired; the administrator must fix it. The journal
+  directory `/var/log/slop` is 0755, as the code already intended; the files in
+  it remain 0600.

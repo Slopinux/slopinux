@@ -1,6 +1,22 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-13. Only verified facts go here (see AGENTS.md §5).
+
+**sloplogd journal parent modes (D-147, 2026-12-13).** `sloplogd` sets `umask(077)`
+before opening the journal, so `ensure_directory`'s `mkdir(..., 0755)` created a
+missing `/var` and `/var/log` with mode 0700. In an initramfs without `/var`, a
+system-scope SPAM state at `/var/lib/spam` then correctly failed with "system
+state path must be searchable by every user" — even though SPAM creates
+`/var/lib/spam` itself with 0755. `ensure_directory` now `chmod`s each directory
+it creates to 0755 and leaves existing ones alone; journal files stay 0600 under
+the daemon's umask. Evidence: the new host case `journal parents are created 0755
+under umask 077` failed 1 of 57 checks before the fix and passes 57 in both
+`sloplog-test` and `sloplog-test-ubsan`; a QEMU interactive image with no
+pre-created `/var` and the fixed daemon showed `/var`, `/var/log` and
+`/var/log/slop` at 0755, then `spam --system repo add/update/install hello` over
+the live HTTPS repository succeeded and the program ran. Existing `/var`/`/var/log`
+directories already created 0700 by an older daemon are not repaired; the
+administrator must fix those. D-147 in `docs/sloplog/DECISIONS.md`.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`

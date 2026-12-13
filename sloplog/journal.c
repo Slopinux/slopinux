@@ -205,6 +205,20 @@ static int path_for(const struct journal_store *store, unsigned int suffix,
     return 0;
 }
 
+/* Create one directory with exactly 0755: sloplogd runs with umask 077 so the
+ * journal files are private, but a masked mkdir would make /var or /var/log
+ * unsearchable and break a system-scope SPAM state under /var/lib/spam. */
+static int make_directory(const char *path)
+{
+    if (mkdir(path, 0755) == 0) {
+        if (chmod(path, 0755) != 0)
+            return -1;
+    } else if (errno != EEXIST) {
+        return -1;
+    }
+    return 0;
+}
+
 static int ensure_directory(const char *path)
 {
     char copy[JOURNAL_PATH_MAX];
@@ -220,11 +234,11 @@ static int ensure_directory(const char *path)
         if (*p != '/')
             continue;
         *p = '\0';
-        if (mkdir(copy, 0755) != 0 && errno != EEXIST)
+        if (make_directory(copy) != 0)
             return -1;
         *p = '/';
     }
-    if (mkdir(copy, 0755) != 0 && errno != EEXIST)
+    if (make_directory(copy) != 0)
         return -1;
     return 0;
 }
