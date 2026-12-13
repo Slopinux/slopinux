@@ -22,6 +22,21 @@ struct mixed { float f; int i; double d; };
 
 static int counter;
 
+/* A function returning a structure in memory leaves the hidden result pointer in %rax
+ * (System V ABI 3.2.3). Called through a pointer to a function that takes the hidden
+ * pointer as its first argument and returns a pointer, the caller sees exactly that
+ * register; the pointer is volatile so that no compiler turns the call into a direct
+ * one of the real type. */
+static struct big fill_big(long k)
+{
+    struct big r = { { k, k + 1, k + 2, k + 3, k + 4 } };
+
+    return r;
+}
+
+typedef void *(*sret_view)(void *, long);
+static volatile sret_view fill_view = (sret_view)(void (*)(void))fill_big;
+
 static struct p2 mk(int x, int y)
 {
     struct p2 r = { x, y };
@@ -235,5 +250,12 @@ int main(void)
     test1(); test2(); test3(); test4(); test5(); test6(); test7(); test8(); test9();
     test11(); test12(); test13(); test15(); test16(); test17(); test24(); test25();
     test31(); test32(); test40();
+    {
+        struct big dst = { { 0 } };
+        void *rax = fill_view(&dst, 7);
+
+        p_i("memory result: hidden pointer returned in rax", rax == (void *)&dst);
+        p_i("memory result: stored through it", dst.v[0] * 10000 + dst.v[4]);
+    }
     return 0;
 }

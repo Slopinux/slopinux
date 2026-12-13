@@ -69,3 +69,5 @@ size 32: 60 6e 7c 8a 98 a6 b4 c2 d0 de ec fa 08 16 24 32 40 4e 5c 6a 78 86 94 a2
  kept=249
 size 40: 78 86 94 a2 b0 be cc da e8 f6 04 12 20 2e 3c 4a 58 66 74 82 90 9e ac ba c8 d6 e4 f2 00 0e 1c 2a 38 46 54 62 70 7e 8c 9a
  kept=57
+memory result: hidden pointer returned in rax=1
+memory result: stored through it=70011
