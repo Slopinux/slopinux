@@ -3054,12 +3054,12 @@ run-test-stage6-crash: stage6-root-image
 	    TIMEOUT="$(call qemu_timeout,480)" $(PYTHON) scripts/tests/stage6-crash-test.py
 
 # Every QEMU suite. Fails if any suite fails; new suites are added here.
+# The slopcc build's suites come last (D-145 choice 13): run-tests stops at the first
+# failure, and a failure of the slopcc build must not hide a result of the default build.
 run-tests:
 	@$(MAKE) --no-print-directory run-test
 	@$(MAKE) --no-print-directory run-test-libc
 	@$(MAKE) --no-print-directory run-test-libc-ubsan
-	@$(MAKE) --no-print-directory run-test-libc-slopcc
-	@$(MAKE) --no-print-directory run-test-libc-slopcc-debug
 	@$(MAKE) --no-print-directory run-test-slopinit
 	@$(MAKE) --no-print-directory run-test-slopinit-reboot
 	@$(MAKE) --no-print-directory run-test-slopinit-sigterm
@@ -3088,6 +3088,8 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
 	@$(MAKE) --no-print-directory run-test-login-ubsan
 	@$(MAKE) --no-print-directory run-test-stage6-system-ubsan
+	@$(MAKE) --no-print-directory run-test-libc-slopcc
+	@$(MAKE) --no-print-directory run-test-libc-slopcc-debug
 
 # ---------------------------------------------------------------------------
 # Tests
