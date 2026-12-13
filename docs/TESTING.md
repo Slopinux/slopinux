@@ -588,7 +588,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   against it (once with libc-test's own objects from GCC, once with its float, math,
   mtrans and printf parts also compiled by slopcc) and requires the default run of
   `scripts/tests/libc-test.sh` to pass (status 0, no standard error, the exact
-  standard output). The run tests gain `int128` (with `switch` on `__int128` and a
+  standard output). `slopcc-codegen-test` refuses a narrow register operand used as
+  an `__asm__` address register (the owners' decision of 2026-12-13) and checks the
+  accepted neighbours. The run tests gain `int128` (with `switch` on `__int128` and a
   zero divisor faulting in a child process), `gnubuiltins` (with every constant copy
   size from 0 to 17 at odd alignments), `variadic`, `structval` and `asm`, and
   `slopcc-codegen-fuzz` an ABI section per program (structures by value, variadic

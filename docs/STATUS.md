@@ -1204,6 +1204,19 @@ under `qemu-x86_64`); `slopcc-abi-matrix` PASS (795 signatures, 1,590 calls in e
 4 builds; also under `qemu-x86_64`); `slopcc-codegen-sources` PASS (320 runs, all
 compiled); `slopcc-codegen-fuzz` PASS (10,000 programs, seed 14, 5,606,177 lines, only the 2 listed GCC `-O2` disagreements; 864 s); `analyze.sh` on every changed C file PASS; `decisions-check` PASS.
 Not run: `make check`, `make run-tests`, the full `analyze`; CI runs them.
+Owners' decision of 2026-12-13 (D-144): in `__asm__`, a register operand narrower
+than 64 bits written as a base or index register of a memory reference is refused with
+an error at the operand that says to use a 64-bit operand; `run/asm`'s `leal 1(%1), %0`
+now has a `long` operand; literal template text is not checked (the assembler's to
+refuse). A scan of the emitted assembly finds no memory reference with a narrow base or
+index register: 0 of 1,352,646 in the run tests and the ABI matrix, 0 of 1,211,753 in
+the real sources. Recorded with no code change (D-144): a 128-bit shift branches on its
+count (12 conditional jumps in `fe25519_mul` for six `u128 >> 51`, none with GCC), an
+open question for the owners; nothing in slopcc's output is constant-time. Evidence,
+2026-12-13, dev container, one suite at a time: `slopcc-codegen-test` PASS (281
+checks); `slopcc-run-test` PASS (25 programs, 392 checks); `slopcc-codegen-sources`
+PASS (320 runs, all compiled, 2,047,388 lines); `analyze.sh` on `slopcc/lasm.c` PASS;
+`decisions-check` PASS.
 
 **Stage 8 #14 part 7 (slopcc 14g, D-142, [docs/slopcc/README.md](slopcc/README.md) §11):** the
 assembler `slopas` on branch `stage8-14g-slopas` (stacked on the 14c branch, restarted
