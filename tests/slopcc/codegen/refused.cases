@@ -104,6 +104,22 @@ FILE:1: error: not supported yet: __int128 objects (sub-item 14f)
 unsigned f(unsigned x) { return __builtin_clz(x); }
 >>>
 FILE:1: error: not supported yet: __builtin_clz (sub-item 14f)
+### builtin-ctz-family
+int f(unsigned x) { return __builtin_ctz(x); }
+long g(unsigned long x) { return __builtin_ctzl(x); }
+long long h(unsigned long long x) { return __builtin_ctzll(x); }
+unsigned long k(void) { return sizeof(__builtin_ctz(1)); }
+>>>
+FILE:1: error: not supported yet: __builtin_ctz (sub-item 14f)
+FILE:2: error: not supported yet: __builtin_ctzl (sub-item 14f)
+FILE:3: error: not supported yet: __builtin_ctzll (sub-item 14f)
+### builtin-memcpy
+void f(char *d, const char *s) { __builtin_memcpy(d, s, 4); }
+void *g(void *d, const void *s, unsigned long n) { return __builtin_memcpy(d, s, n); }
+unsigned long k(void) { return sizeof(__builtin_memcpy((char *)0, "", 0)); }
+>>>
+FILE:1: error: not supported yet: __builtin_memcpy (sub-item 14f)
+FILE:2: error: not supported yet: __builtin_memcpy (sub-item 14f)
 ### builtin-14e
 int f(void) { return __builtin_huge_val() > 0; }
 >>>
