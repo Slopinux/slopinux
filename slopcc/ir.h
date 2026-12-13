@@ -20,6 +20,12 @@
  * lbuiltin.c the __builtin_* calls other than the floating ones, va_arg (14f)
  * lasm.c    __asm__ statements (14f)
  * lcheck.c  the checks that trap on undefined behaviour (14k, README §16)
+ * opt.c     the optimiser's driver and the IR walks it shares with ra.c (14l, README §18)
+ * ofold.c   constant folding and propagation (14l)
+ * odce.c    dead-code elimination (14l)
+ * opromote.c scalar frame slots promoted to vregs, copy coalescing (14l, part of
+ *           register allocation)
+ * ra.c      register allocation: liveness, linear scan (14l)
  * x86.c     instruction selection and frame layout for x86-64 (System V ABI)
  * asmout.c  the assembly text: sections, symbols, data directives
  *
@@ -232,7 +238,18 @@ struct ir_slot {
     int64_t frame_off;       /* x86.c: offset from %rbp */
     unsigned incoming;       /* 1 + N: parameter N, an aggregate passed in memory,
                                 which lives where the caller put it (x86.c) */
+    unsigned promoted;       /* the vreg it became (opromote.c, 14l): no frame space */
 };
+
+/* Where register allocation (ra.c, 14l) put a vreg: in its frame home, nowhere (a
+ * constant, written into each instruction that uses it), or in a register (RL_REG + the
+ * register's number, x86.c's numbering: X86_* below). */
+enum { RL_HOME, RL_CONST, RL_REG };
+
+/* x86.c's register numbers: the scratch registers first (as lasm.c numbers them), then
+ * the callee-saved ones. */
+enum { X86_RAX, X86_RCX, X86_RDX, X86_RSI, X86_RDI, X86_R8, X86_R9, X86_R10, X86_R11,
+       X86_RBX, X86_R12, X86_R13, X86_R14, X86_R15, X86_NREGS };
 
 struct ir_func {
     struct ir_sym *sym;
@@ -251,6 +268,16 @@ struct ir_func {
     struct ir_block *cur;    /* where instructions are appended (NULL: unreachable) */
     const char *file;        /* the definition */
     unsigned line;
+    /* register allocation (ra.c, 14l); NULL loc: none, every vreg in its home */
+    unsigned char *loc;      /* per vreg: RL_HOME, RL_CONST or RL_REG + register */
+    int64_t *cval;           /* per vreg: an RL_CONST vreg's value */
+    unsigned *hidx;          /* per vreg: an RL_HOME vreg's home number (1, 2, ...) */
+    unsigned nhomes;         /* homes used; home nhomes + 1 is the scratch home */
+    unsigned saved;          /* bit r set: callee-saved register r is used (saved and
+                                restored) */
+    unsigned char has_asm;   /* an __asm__ statement: no register allocation */
+    unsigned char scratch;   /* after allocation: the scratch home is needed (an ftoi of a
+                                long double) */
 };
 
 /* Static data (ldata.c): an object's contents in order. */
@@ -283,6 +310,7 @@ struct cg {
     int emit;                /* pass 2: write text (pass 1 only finds the errors) */
     int dump_ir;             /* write the IR instead of assembly */
     unsigned sanitize;       /* SAN_UNDEFINED, SAN_FLOAT_CAST: the checks that trap (14k) */
+    unsigned opt;            /* OPT_*: the transformations of -O1 (14l) */
     int failed;              /* an error was reported in the current item: stop it */
     struct ir_func *fn;      /* the function being lowered */
     struct decl *fdecl;
@@ -348,9 +376,32 @@ void ir_located(struct cg *g, const char *file, unsigned line);
 const char *ir_op_name(int op);
 const char *ir_cc_name(int cc);
 
-/* cgen.c */
-int cc_codegen(struct sema *s, int dump_ir, unsigned sanitize, struct cc_buf *out,
-               int (*flush)(void *ctx, const char *data, size_t len), void *ctx);
+/* opt.c: the driver, and the walks over an instruction's operands */
+void opt_function(struct cg *g, struct ir_func *f);
+typedef void (*ir_use_fn)(void *ctx, struct ir_ins *i, unsigned *use);
+void ir_for_uses(struct ir_ins *i, ir_use_fn fn, void *ctx);
+void ir_for_defs(struct ir_ins *i, ir_use_fn fn, void *ctx);
+int ir_is_terminator(int op);
+void ir_successors(const struct ir_ins *t, struct ir_block **s, unsigned *n);
+
+/* the per-function counts the passes share (opt.c) */
+struct vinfo {
+    unsigned *ndef;          /* definitions of each vreg */
+    unsigned *nuse;          /* uses of each vreg */
+    struct ir_ins **def;     /* the definition of a vreg with exactly one */
+};
+int opt_count(struct cg *g, struct ir_func *f, struct vinfo *vi);
+#define IR_DEAD IR_OP_COUNT  /* a removed instruction until opt_sweep() unlinks it */
+void opt_sweep(struct ir_func *f);
+
+/* ofold.c, odce.c, opromote.c, ra.c */
+int opt_fold(struct cg *g, struct ir_func *f);
+int opt_dce(struct cg *g, struct ir_func *f);
+int opt_promote(struct cg *g, struct ir_func *f);
+int opt_coalesce(struct cg *g, struct ir_func *f);
+int ra_allocate(struct cg *g, struct ir_func *f);
+
+/* cgen.c (cc_codegen() is declared in cc.h) */
 void cg_error(struct cg *g, const char *file, unsigned line, const char *fmt, ...);
 void cg_unsupported(struct cg *g, const char *file, unsigned line, const char *what);
 int cg_ir_type(struct cg *g, const struct type *t, const char *file, unsigned line);
