@@ -30,7 +30,6 @@
 /* Limits (each reached by an input gives a located error; README §11 "Limits"). */
 #define AS_ARENA_LIMIT (1024u * 1024u * 1024u) /* all memory of one run */
 #define AS_MAX_INPUT (64u * 1024u * 1024u)     /* input file */
-#define AS_MAX_LINE 65536u                     /* bytes in one line */
 #define AS_MAX_SECTIONS 4000u                  /* sections (ELF needs < 0xff00 with .rela) */
 #define AS_SEC_HASH 8192u                      /* section name hash slots (> 2 x sections) */
 #define AS_MAX_SECTION_SIZE (256u * 1024u * 1024u) /* bytes of one section, and of all */
@@ -195,7 +194,8 @@ struct as {
     int used_x87;         /* an instruction GNU as counts as x87 (fcomi, fcmov, ...) */
     struct as_vec secs;   /* struct as_sec * */
     uint32_t *sechash;    /* AS_SEC_HASH slots: section index + 1, 0 empty */
-    char *exprbuf;        /* AS_MAX_LINE + 1 bytes: one operand's text (asinsn.c) */
+    size_t maxline;       /* bytes in the longest line of the input (no line limit) */
+    char *exprbuf;        /* maxline + 1 bytes: one operand's text (asopnd.c) */
     uint32_t cur;         /* current section */
     struct as_sym **htab;
     size_t hsize;

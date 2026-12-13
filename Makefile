@@ -3457,7 +3457,9 @@ $(SLOPB_STAMP): $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-sl
 	    SLOPB_LIBC_TEST_DEBUG_OBJS="$(SLOPB_LIBC_TEST_DEBUG_OBJS)" $(SLOPB_COMPONENT_VARS)
 
 # The ELF audit of the two programs, outside the restricted build (it compiles nothing).
-$(BUILD)/.audit-slopb-%: $(SLOPB_STAMP) scripts/elf-audit.py
+# A static pattern rule over the two stamps, not a pattern rule: slopcc-diff and
+# slopld-diff take every `.audit-*` target of `make -pq` as a stamp to build.
+$(SLOPB_AUDITS): $(BUILD)/.audit-slopb-%: $(SLOPB_STAMP) scripts/elf-audit.py
 	@$(SLOPB_VERIFY)
 	@$(BUILD_STEP) $(LOGS)/audit-slopb-$*.log \
 	    $(PYTHON) scripts/elf-audit.py --map $(SLOPB)/bin/$*.map $(SLOPB)/bin/$*

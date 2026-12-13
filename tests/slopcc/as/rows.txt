@@ -3117,6 +3117,13 @@ frndint                                  | d9 fc
 fnstcw (%rax)                            | d9 38
 fnstcw 0x12(%r12,%r9,8)                  | 43 d9 7c cc 12
 
+#= "fnstsw" "" "m" "dd /7" | x86
+fnstsw (%rax)                            | dd 38
+fnstsw 0x12(%r12,%r9,8)                  | 43 dd 7c cc 12
+
+#= "fnstsw" "" "ax" "df e0" | x86
+fnstsw %ax                               | df e0
+
 #= "fldcw" "" "m" "d9 /5" | x86
 fldcw (%rax)                             | d9 28
 fldcw 0x12(%r12,%r9,8)                   | 43 d9 6c cc 12
