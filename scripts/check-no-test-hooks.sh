@@ -10,6 +10,7 @@
 # builds and requires it to fail there.
 #
 # usage: check-no-test-hooks.sh BINARY...   exit 0 clean, 1 hook found, 2 usage/IO error
+# (an unreadable file, or grep, sort or tr missing or failing: the check fails closed)
 set -u
 
 if [ "$#" -eq 0 ]; then
@@ -23,9 +24,32 @@ for binary in "$@"; do
         status=2
         continue
     fi
-    found=$(LC_ALL=C grep -a -o -e 'SLOPUSER_TEST_[A-Z_]*' -e '--euid' -e '--fail-drop' \
-        "$binary" | LC_ALL=C sort -u | tr '\n' ' ')
-    if [ -n "$found" ]; then
+    # One stage at a time, without pipefail in POSIX sh: grep exits 0 on a match and
+    # 1 on none; anything else (2, or 127 when it cannot be run) is an error, and so is
+    # any failure of sort or tr, which run on every file. Never "no hooks" on an error.
+    matches=$(LC_ALL=C grep -a -o -e 'SLOPUSER_TEST_[A-Z_]*' -e '--euid' -e '--fail-drop' \
+        -- "$binary")
+    searched=$?
+    if [ "$searched" -gt 1 ]; then
+        echo "check-no-test-hooks: $binary: grep failed (status $searched)" >&2
+        status=2
+        continue
+    fi
+    sorted=$(printf '%s\n' "$matches" | LC_ALL=C sort -u)
+    stage=$?
+    if [ "$stage" -ne 0 ]; then
+        echo "check-no-test-hooks: $binary: sort failed (status $stage)" >&2
+        status=2
+        continue
+    fi
+    found=$(printf '%s' "$sorted" | tr '\n' ' ')
+    stage=$?
+    if [ "$stage" -ne 0 ]; then
+        echo "check-no-test-hooks: $binary: tr failed (status $stage)" >&2
+        status=2
+        continue
+    fi
+    if [ "$searched" -eq 0 ]; then
         echo "check-no-test-hooks: $binary contains test-only hooks: $found" >&2
         [ "$status" -eq 0 ] && status=1
     else
