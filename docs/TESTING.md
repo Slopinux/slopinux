@@ -469,8 +469,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   initializer elements; 50,000 overriding initializers in scattered order) or at the
   parser's lower limit (16,384 enumerators and members, 1024 parameters). `slopcc-sema` analyses every C source of every
   component and test program with its build's options (the `slopcc-diff` runs plus the
-  four `NOT_BUILT` sources), requiring no diagnostic (a listed exception would have to
-  give exactly its listed diagnostics; there is none); GCC (`tests/slopcc/oracle.py`)
+  four `NOT_BUILT` sources), requiring no diagnostic and no node typed `<error>` or
+  `<none>` in the dump (a listed exception would have to give exactly its listed
+  diagnostics; there is none); GCC (`tests/slopcc/oracle.py`)
   checks on the preprocessed sources the layout of every file-scope struct and union
   (sizes, alignments, offsets, bit-field positions read from an object file with
   `objcopy`/`readelf`), every enumerator, every enum's compatible type, every
