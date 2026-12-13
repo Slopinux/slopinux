@@ -3783,6 +3783,7 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| Claude Opus 5.5 | 2026-12-13 | Stage 8 #14i: sloplibc and libc-test built with slopcc, slopas, sloparc and slopld only (branch `stage8-14i-slopcc-libc`, D-145, docs/slopcc/README.md §15) |
 
 ## Components
 
