@@ -165,6 +165,10 @@ CASES = [
      "the two options and -fno-sanitize-recover=all"),
     ("ubsan-preprocess", "fail", [OPTION], "obj/ubsan/s.s", False,
      "slopcc -E -P with the two options"),
+    ("ubsan-plain-path", "fail", ["with UBSAN_FLAGS writes"], "obj/plain/a.s", False,
+     "slopcc -S with the two options writing outside obj/ubsan/"),
+    ("ubsan-path-plain", "fail", ["without UBSAN_FLAGS writes"], UB, False,
+     "slopcc -S without the two options writing below obj/ubsan/"),
 ]
 
 
