@@ -700,19 +700,21 @@ never end up in a runtime image, and the ELF audit enforces that.
   targets are the last of `make check`, so that a failure of the slopcc build stops no
   default-build target (D-145 choice 13). The `slopld` form takes `--wrap=NAME`
   (a C identifier) between `-Map=FILE.map` and `-o` only; 12 of the 48 cases cover it.
-  Since Stage 8 #14j (D-147, docs/slopcc/README.md §17) the same build, check and
-  comparison cover every other C component and C test program (rules in
+  Since Stage 8 #14j (D-147, docs/slopcc/README.md §17) the same build, check,
+  comparison and `slopcc-libc-repro` cover every other C component and C test program
+  (`slopsh-fault-test` with the `--wrap` form; `slopcc-libc-repro` also the five slopcc
+  component images, so it needs `fakeroot`; rules in
   `scripts/slopcc-libc.mk`; the ELF audits and, for `slopuser`, `login` and `passwd`,
   `scripts/check-no-test-hooks.sh` run outside the restricted build, D-147 choice 7).
-  14j's negative cases: `slopcc-build-check-test` has 40 (a GCC object linked into a
+  14j's negative cases: `slopcc-build-check-test` has 52 with 14i's 48 (a GCC object linked into a
   program, a link naming a GCC-made archive, a GCC archive and a GCC-linked program
   copied into the tree), `slopcc-libc-compare-test` 19 (a test program copied into
   `bin/`, and one for each of the comparison's named GCC `-O2` lists, built from
   `tests/slopcc/libccompare/o2.c.in`: an effect outside its list must fail).
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
   Makefile's `run-tests` recipe and fails if a slopcc QEMU suite runs before the last
-  default-build suite (14i's `run-test-libc-slopcc` and `-debug` are reported, not
-  failed; D-147 choice 11).
+  default-build suite (all seven, 14i's `run-test-libc-slopcc` and `-debug` included;
+  D-147 choice 11).
 - `make run-test-images-test` (part of `make check`; Stage 8 #14j) — reads make's
   database (`make -pq`, which runs no recipe) and fails if any `run-*` rule passes an
   `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` that is empty or that no target reachable
@@ -731,9 +733,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopnet-unit-slopcc`, `slopnet-fuzz-slopcc`, `resolv-unit-slopcc`,
   `resolv-fuzz-slopcc`, `resolv-host-test-slopcc`, `slopgfx-test-slopcc`. Each first
   runs `slopcc-build.py verify`. Known failures on the slopcc build until the owners
-  decide (README §17): three slopsh tests with a 1 MiB stack and the slopsh tests of
-  `slopsh-fault-test`, which the slopcc build does not make (D-147 open questions A and
-  B), slopcrypto's constant-time branch audit.
+  decide (README §17): three slopsh tests with a 1 MiB stack (D-147 open question A),
+  slopcrypto's constant-time branch audit.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.

@@ -1493,43 +1493,49 @@ PASS (two clean builds byte-identical, 5 min), `make -n run-tests` from an empty
 
 **Stage 8 #14 part 10 (slopcc 14j, D-147, [docs/slopcc/README.md](slopcc/README.md) §17):**
 every other C component and C test program built by slopcc's tools, on branch
-`stage8-14j-slopcc-components` (stacked on 14i, merged with 14i at `0f36abe8`).
+`stage8-14j-slopcc-components` (stacked on 14i, merged with 14i at `a31fba92`).
 Implemented, not accepted. 14i's driver is extended, not duplicated: `make slopcc-libc`
 now builds slophello, slopbox, slopsh, slopinit, sloplog, slopcrypto, slopuser, slopnet,
-slopgfx and the stage 6, parser and resolver test programs in `build/slop/` (33
+slopgfx and the stage 6, parser and resolver test programs in `build/slop/` (34
 programs and `libslopcrypto.a` more; their rules in `scripts/slopcc-libc.mk`, each
-program's inputs passed as `SLOPB_LINK_<name>`), every command one of 14i's six fixed
-forms and every file reproduced by the replay; the ELF audits and the test-hook check
-of `slopuser`, `login` and `passwd` run outside the restricted build (D-147 choice 7).
-`slopsh-fault-test` is not built: its link needs `--wrap`, which the fixed `slopld`
-form does not have (open question B). `slopcc-libc-compare` compares every component
-with the GCC build, GCC `-O2` effects allowed only by name (choice 8). The GCC build and
-every image are unchanged. New: `make slopcc-components-test` (every component's host
-suite in `build/slop-run/`; not in `make check`, choice 1), five QEMU suites at the end
-of `make run-tests` (choice 11, checked by the new `run-tests-order-test`),
-`run-test-images-test`, the slopcc outputs in `repro-test.sh`. Evidence, 2026-12-13,
-dev container (Rosetta), one suite at a time: `slopcc-libc` from scratch PASS (844
-commands: 294 `mkdir`, 254 `slopcc -S`, 2 `slopcc -E -P`, 256 `slopas`, 3 `sloparc`,
-35 `slopld`; replay: all 585 files identical; 43 forbidden names probed, none on the
-build's `PATH`); `slopcc-libc-compare` PASS (256 objects equal to GNU `as`'s; 3
-archives; 33 programs, 31 of them components'); `slopcc-build-check-test` PASS (40
-cases), `slopcc-libc-compare-test` PASS (19), `run-test-images-test` PASS (45),
-`run-tests-order-test` PASS; `make -n` of each of the five QEMU suites from an empty
-build directory shows the driver, the verify steps, the image recipe and the boot. On
-the slopcc build every host suite gives the GCC build's result except `slopsh-test`
-(three small-stack tests, open question A; five tests error because
-`slopsh-fault-test` is missing, open question B), `slopcrypto-test` (the constant-time
-branch audit, choice 4: 128-bit shift expansion, no inlining, `?:` as branches; no
-branch on a secret found), and the parser and resolver fuzz tests count different rejected inputs in
-the two builds (both PASS): their input generators call `next_random()` twice in one
-expression whose evaluation order C leaves unspecified (`tests/slopnet/parser-test.c`
-line 619, `tests/sloplibc/resolv-test.c` line 478; a defect of `main`, left to the
-owners). Times in README §17. CI run 49063165771 on `62e4bd6c` (before the move to
-14i's driver): `make run-tests` PASS, the first run of the five slopcc QEMU suites, all
-passing; `make check (root)` failed only on `slopas-diff` (D-145 A and B), after
-`run-test-images-test` passed. Not run locally: `make check`, `make run-tests`, any QEMU
-boot, `repro-check`, the full `analyze`. No C file of a component changed; no bug of
-14d-14h found.
+program's inputs passed as `SLOPB_LINK_<name>`), every command one of 14i's fixed forms
+and every file reproduced by the replay; `slopsh-fault-test` is linked with 14i's
+`--wrap` form (the GCC link's four symbols; D-147 open question B, resolved); the ELF
+audits and the test-hook check of `slopuser`, `login` and `passwd` run outside the
+restricted build (choice 7). `slopcc-libc-compare` compares every component with the GCC
+build, GCC `-O2` effects allowed only by name (choice 8). The GCC build and every image
+are unchanged. New: `make slopcc-components-test` (every component's host suite in
+`build/slop-run/`; not in `make check`, choice 1), five QEMU suites in `make run-tests`
+after every default-build suite, like 14i's two (choice 11, checked for all seven by
+the new `run-tests-order-test`), `run-test-images-test`, the components in 14i's
+`slopcc-libc-repro` (last in `make check`; `repro-check` is the default build's only,
+choice 13). Evidence, 2026-12-13, dev container (Rosetta), one suite at a time, after
+the merge of `a31fba92`: `slopcc-libc` from scratch PASS (849 commands: 296 `mkdir`, 255
+`slopcc -S`, 2 `slopcc -E -P`, 257 `slopas`, 3 `sloparc`, 36 `slopld`; replay: all 589
+files identical; 43 forbidden names probed, none on the build's `PATH`);
+`slopcc-libc-compare` PASS (257 objects equal to GNU `as`'s; 3 archives; 34 programs,
+32 of them components'); `slopcc-build-check-test` PASS (52 cases),
+`slopcc-libc-compare-test` PASS (19), `run-test-images-test` PASS (45),
+`run-tests-order-test` PASS (all seven slopcc suites after the default build's); `make
+-n run-tests` from an empty build directory shows the boots in that order. On the
+slopcc build every host suite gives the GCC build's result except `slopsh-test` (three
+small-stack tests, open question A; the five `slopsh-fault-test` tests pass) and
+`slopcrypto-test` (the constant-time branch audit, choice 4: 128-bit shift expansion,
+no inlining, `?:` as branches; no branch on a secret found); `journal-fuzz` passes
+since D-144 choice 15 (`journal-fuzz-debug` 38 s of 90 s); the parser and resolver fuzz
+tests count different rejected inputs in the two builds (both PASS): their input
+generators call `next_random()` twice in one expression whose evaluation order C leaves
+unspecified (`tests/slopnet/parser-test.c` line 619, `tests/sloplibc/resolv-test.c`
+line 478; a defect of `main`, left to the owners). Times in README §17. CI run
+49063165771 on `62e4bd6c` (before the move to 14i's driver): `make run-tests` PASS, the
+first run of the five slopcc QEMU suites, all passing; `make check (root)` failed only
+on `slopas-diff` (D-145 A and B), after `run-test-images-test` passed. Not run locally:
+`make check`, `make run-tests`, any QEMU boot, `repro-check`, `slopcc-libc-repro`, the
+full `analyze`. No C file of a component changed; no bug of 14d-14h found. Leftovers of
+the merge with 14i at `0f36abe8`: `scripts/slopcc-build.sh` and
+`tests/slopcc/slopcc_build_check.py`, which 14i deleted, are still in this branch,
+unused and referenced by nothing; their removal waits for the project member (known
+issues).
 
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
@@ -4389,14 +4395,18 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   (one slopcc, one GCC `-O0`) and passed on rerun.
 - **Two suites fail on the slopcc build of the components (14j, D-147,
   2026-12-13):** `slopsh-test-slopcc` (three tests with a 1 MiB stack overflow it:
-  slopcc gives every value its own frame slot, open question A; five more tests need
-  `slopsh-fault-test`, which the slopcc build cannot link without a `--wrap` form,
-  open question B), `slopcrypto-test-slopcc` (the constant-time branch audit's table
+  slopcc gives every value its own frame slot, open question A), `slopcrypto-test-slopcc` (the constant-time branch audit's table
   holds GCC `-O2` counts; slopcc expands 128-bit shifts into branches on the count, does
   not inline and compiles `?:` to branches; a 128-bit shift by a secret count would
   branch on the secret). `journal-fuzz-slopcc`, which failed on time in the first
   version, passes since D-144 choice 15 (`journal-fuzz-debug` 38 s of its 90 s). Not
   part of `make check`; awaiting the owners.
+- **Two leftover files on the 14j branch (2026-12-13):** `scripts/slopcc-build.sh` and
+  `tests/slopcc/slopcc_build_check.py`, 14i's first build script and check, were
+  deleted on 14i but kept by the merge into `stage8-14j-slopcc-components` (the agent's
+  removal was stopped by a permission check). Unused: the Makefile and every script
+  reach 14i's `scripts/slopcc-build.py` instead. Their removal waits for the project
+  member; they must not reach `main`.
 
 - **PID 1 allocates (D-121, owner rule of 2026-12-07):** code running as PID 1 must not
   allocate, because the allocator ends the process on detected heap corruption, but
@@ -4875,9 +4885,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    to its choices and open questions A and B and for a CI run that reaches its
    `make check` targets; 14j (every other C component and C test program with
    slopcc's tools, D-147, branch `stage8-14j-slopcc-components`, PR #217) is stacked
-   on 14i, implemented and not yet accepted (two suites fail on the slopcc build,
-   `slopsh-fault-test` is not built, and its own choices and open questions A and B
-   await the owners). Next is 14k (the UBSan builds with
+   on 14i, implemented and not yet accepted (two suites fail on the slopcc build, and
+   its own choices and open question A await the owners). Next is 14k (the UBSan builds with
    slopcc's instrumentation); handoff in
    docs/slopcc/README.md §7. The owner answered
    every compiler question on 2026-12-06 and 2026-12-07 (D-095 items 1-29): the
