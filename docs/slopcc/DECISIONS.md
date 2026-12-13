@@ -647,8 +647,8 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   symbol, addend) agree. Not compared: file offsets and the bytes and sizes of the
   string tables (`.strtab`, `.shstrtab`): slopas stores each name once but does not
   merge suffixes as GNU does.
-- **Input and limits:** one input file, read whole (at most 64 MiB, lines at most
-  65,536 bytes); every input-controlled size has a limit (README §11 "Limits": 4,000
+- **Input and limits:** one input file, read whole (at most 64 MiB; lines of any length
+  within it, decided by the owners on 2026-12-13, choice 22); every input-controlled size has a limit (README §11 "Limits": 4,000
   sections, 256 MiB per section, 2,000,000 symbols, expressions 64 deep, `.set` chains
   64 long, alignment 2^28, 400,000,000 relaxation item evaluations, 1 GiB of memory);
   reaching one gives a located error, except the memory limit. Memory grows with what the
@@ -729,7 +729,8 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   17. (new) Diagnostics escape control bytes (below 0x20 and 0x7f) as `\xNN` and are
       cut at 1,024 bytes with `... [cut at 1023 of N bytes]`, as slopld does; bytes from
       0x80 are written as they are. Operands may be as long as a line (before the round
-      at most 511 bytes, which slopcc's long symbol names could exceed).
+      at most 511 bytes, which slopcc's long symbol names could exceed), and a line as
+      long as the input (choice 22).
   18. (new) Section names GNU `as` treats specially (found by experiment with GNU `as`
       2.47, README §11 "Section names"): names whose type or flags GNU changes or
       completes (`.text`, `.data`, `.rodata`, `.bss` and their kin, `.note*`) are
@@ -752,22 +753,33 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       expressions (GNU warns), juxtaposed strings in `.ascii`, label differences across
       sections (`.quad g - .`, GNU writes `R_X86_64_PC64`). Alternative for each: GNU's
       behaviour.
-  24. (new, 2026-12-13) `fnstsw` is accepted only with a memory operand or `%ax` (what the
-      compiler's `__asm__` uses); refused where GNU `as` accepts: `fnstsw` without an
-      operand (GNU assumes `%ax`), the `w` suffix (`fnstsww`, as `fnstcww` already was)
-      and the waiting forms `fstsw`/`fstcw`. Alternative: GNU's behaviour.
-  22. (new) The limit values of README §11 "Limits" (64 MiB input, 65,536-byte lines,
-      4,000 sections, 256 MiB of section bytes, 2,000,000 symbols, nesting 64, `.set`
+  22. (new) The limit values of README §11 "Limits" (64 MiB input, 4,000 sections,
+      256 MiB of section bytes, 2,000,000 symbols, nesting 64, `.set`
       chains 64, alignment 2^28, 400,000,000 relaxation evaluations, 1 GiB of memory, 20
       errors). The relaxation bound can still be reached by valid input in one shape:
       a long chain of jumps that grow one per pass followed by many alignments that pass
       the growth on (each growth re-evaluates the alignments after it); GNU `as` is
       quadratic on every growing chain.
+      **Decided for the line length (the owners, 2026-12-13, relayed by the project
+      member who forwards their decisions):** "slopas accepts lines of any length up to
+      its existing input size limit. There is no separate line limit." Until then a line
+      was at most 65,536 bytes ("line longer than 65536 bytes"), a size chosen to bound
+      the line and operand buffers; slopcc's own output went past it (a `.globl` line of
+      70,008 bytes in the `longnames` run test of the 14i branch). The two buffers now
+      take the longest line of the input, so memory stays proportional to the input
+      (a 64 MiB one-line input peaks at about 400 MiB, inside the 1 GiB arena). The other
+      values of this choice still await the owners. (With the same message the owners
+      settled 32-bit address registers on the compiler's side: slopcc refuses them in
+      `__asm__`, and slopas keeps refusing 32-bit addressing.)
   23. (new) Errors found after the last line name the statement they concern (the value,
       the jump, the alignment or jump that makes the sections too large, the item being
       evaluated when the relaxation bound is reached); "string table too large" and "too
       many sections for ELF", which the other limits make unreachable, name the last
       line.
+  24. (new, 2026-12-13) `fnstsw` is accepted only with a memory operand or `%ax` (what the
+      compiler's `__asm__` uses); refused where GNU `as` accepts: `fnstsw` without an
+      operand (GNU assumes `%ax`), the `w` suffix (`fnstsww`, as `fnstcww` already was)
+      and the waiting forms `fstsw`/`fstcw`. Alternative: GNU's behaviour.
 - **Consequences:** `make check` gains `slopas-test`, `slopas-diff` and `slopas-fuzz`;
   14i can assemble sloplibc with `slopas`; the code generator must keep to the
   accepted subset (README §11 handoff).
