@@ -156,6 +156,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-140 | slopcc's code generation for integer and pointer code (Stage 8 #14d) | [slopcc](slopcc/DECISIONS.md) |
 | D-143 | slopcc's floating point: constant expressions and code generation (Stage 8 #14e) | [slopcc](slopcc/DECISIONS.md) |
 | D-144 | slopcc's variadic functions, structures by value, the rest of the ABI, `__int128`, builtins and `__asm__` (Stage 8 #14f) | [slopcc](slopcc/DECISIONS.md) |
+| D-146 | slopcc's trap-on-undefined-behaviour instrumentation (Stage 8 #14k) | [slopcc](slopcc/DECISIONS.md) |
 
 ---
 

@@ -589,6 +589,25 @@ never end up in a runtime image, and the ELF audit enforces that.
   (structures by value, variadic calls, `__int128`). Locally on the arm64 Mac,
   libc-test (also the plain GCC build) crashes under Rosetta; under `qemu-x86_64` the
   slopcc builds give exactly the GCC build's output.
+- `make slopcc-ubsan-test`, `slopcc-ubsan-fuzz`, `slopcc-ubsan-sources` and
+  `slopcc-ubsan-libc` (all part of `make check`; Stage 8 #14k, D-146,
+  docs/slopcc/README.md §16) — slopcc's trap-on-undefined-behaviour instrumentation
+  (`UBSAN_FLAGS`). `slopcc-ubsan-test` (`tests/slopcc/test_ubsan.py`): the accepted and
+  refused sanitizer options, two IR dump cases, and one case program per check
+  (`tests/slopcc/ubsan/*.c.in`: `CASE(name, slopcc, gcc, plain)` gives each case's
+  outcome with the checks, GCC's with `UBSAN_FLAGS` — the oracle — and slopcc's without
+  them), each case run in its own process in all three builds. `slopcc-ubsan-fuzz`
+  (`tests/slopcc/ubsan_fuzz.py`): generated cases whose undefined behaviour is known by
+  construction (computed in Python from the operand values), slopcc's and GCC's builds
+  must trap exactly on those (seed 1 and 24 programs by default; `FUZZ_SEED`,
+  `FUZZ_PROGRAMS`, `FUZZ_CASES`). `slopcc-ubsan-sources`
+  (`tests/slopcc/ubsan_sources.py`): every real source compiled with and without the
+  flags and assembled, with the size cost printed. `slopcc-ubsan-libc`
+  (`tests/slopcc/ubsan_libc.py`): libc-test's UBSan build compiled by slopcc, linked
+  against GCC's UBSan sloplibc and against one whose C members are slopcc's too, run by
+  `scripts/tests/libc-test.sh` beside GCC's UBSan builds; every run's standard output and
+  error must be byte for byte GCC's (`RUNNER=qemu-x86_64` runs the binaries through an
+  emulator on hosts that cannot run them).
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.

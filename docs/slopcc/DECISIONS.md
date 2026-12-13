@@ -1007,3 +1007,103 @@ reserved for the compiler; D-113 explains).*
   acceptance test runs (`slopcc-libc-math`). The code is large and slow — 128-bit
   division is a loop of 128 steps, every structure goes through memory — which 14l is
   to improve. Unsupported: the refusals of README §14 "The border after 14f".
+
+## D-146 — slopcc's trap-on-undefined-behaviour instrumentation (Stage 8 #14k)
+
+*The number was given by the managing agent (D-145 is 14i's).*
+
+- **Date:** 2026-12-13 · **Status:** agent decision (engineering design inside the
+  owners' decisions of D-095, D-140, D-143 and D-144: no runtime library for the
+  sanitizer, the checks trap; structure copies stay inline; no `_Thread_local`;
+  function sizes in objects unchanged; what slopcc emits stays assemblable by the
+  assembler of 14g); the numbered choices below are the agent's and await the owners.
+- **Problem:** sub-item 14k must give slopcc the checks the project's `UBSAN_FLAGS`
+  (`-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`) ask of GCC, so that
+  the UBSan trap builds can be built with slopcc, exact about C17 (no trap on defined
+  behaviour, no undefined behaviour of a checked kind left untrapped), with every
+  sanitizer option slopcc does not implement refused (README §16).
+- **Options considered:** where to put the checks: in the analysed tree (one more pass
+  over every expression form) against in the lowering to IR, at the operation each
+  check guards (chosen: the lowering already knows each operation's IR type, its
+  operands' values and whether an lvalue is accessed or only its address taken). How
+  to trap: a `ud2` after every check (one per check: larger) against one trap block
+  per function that every failing check jumps to (chosen, choice 6). Signed overflow
+  of 32 and 64 bits: compares on the operands before the operation against the
+  processor's overflow flag after it (chosen: `jo`, exactly the C condition for `+`,
+  `-`, `*` and unary `-` of the promoted type); 128 bits are tested on the halves.
+- **Choice:** as README §16 describes, with these choices of the agent:
+  1. **An undefined operation on constants traps when it is evaluated.** slopcc's sema
+     folds only defined operations; one that is undefined (`0x7fffffff + 1` in an
+     automatic variable's initializer, where no constant expression is required) is
+     evaluated at run time like any other expression (D-113), and the check traps
+     there. GCC folds `+`, `-` and `*` overflow of constants silently (with a warning)
+     and so does not trap, but traps the constant shifts, divisions, negation and
+     conversions (`tests/slopcc/ubsan/constant.c.in` has each beside GCC's outcome).
+     Alternatives: (a) as now (exact by C17 6.5p5: the behaviour is undefined when the
+     expression is evaluated); (b) fold `+`, `-`, `*` with wrap-around like GCC (would
+     need sema to fold an undefined operation, against D-113).
+  2. **GCC's rule for trailing array members.** An index of an array member that is
+     last in its structure (or any member of a union) is not checked when the object
+     holding it is reached through a pointer (`p->a[i]`, `(*p).a[i]`, `p[k].a[i]`, and
+     such a member nested at the end of such an object), where storage may follow it (a
+     pre-C99 "struct hack"); it is checked when the object is declared or is a value
+     (`gtr.a[4]`, `f().a[4]`). This is what GCC 16 does with its default
+     `-fstrict-flex-arrays=0` (GCC's documentation: flexible array members and arrays
+     like them are not instrumented), measured case by case in `bounds.c.in`.
+     Alternatives: (a) as now; (b) check every array of known size (strictest by C17,
+     which never allows indexing past a declared bound, but traps code GCC accepts);
+     (c) never check trailing members (misses `gtr.a[4]`).
+  3. **The options are accepted as GCC spells them and nothing else.**
+     `-fsanitize=` takes a comma-separated list of the items `undefined` and
+     `float-cast-overflow` (also as separate options); `-fsanitize-trap=all` is
+     required with any of them (slopcc has no runtime library); every other
+     `-fsanitize=` item and every other sanitizer option (`-fno-sanitize=...`,
+     `-fsanitize-recover`, `-fsanitize-trap=undefined`, `-fsanitize-coverage`,
+     `-fsanitize-undefined-trap-on-error`, ...) is a usage error naming it.
+     `-fsanitize-trap=all` alone selects nothing, as with GCC. The options are accepted
+     in every mode; only `-S` and `--dump-ir` generate checks. Alternatives: (a) as
+     now; (b) accept the single items (`shift`, `bounds`, ...) and `-fno-sanitize=` to
+     select checks (more to test, no user); (c) accept `-fsanitize=undefined` without
+     `-fsanitize-trap=all` as trapping anyway (silently different from GCC).
+  4. **Pointer overflow is wrap-around of the address.** Neither compiler knows the
+     object an arbitrary pointer points into; like GCC, `p + n` (also `p - n`, `p[n]`,
+     `&p[n]`, `++`, `--`, `+=`, `-=`, and a member's offset from a pointer base) traps
+     when the sum, with n read as a signed byte offset (the element count times the
+     size, modulo 2^64), wraps around the address space. `NULL + n` for n > 0 does not
+     wrap and is not trapped (GCC does not trap it in C either), though C17 6.5.6p8
+     makes it undefined. Alternatives: (a) as now; (b) also trap null plus a nonzero
+     offset (stricter than GCC); (c) treat a scaled offset beyond 2^63 as overflow
+     (GCC does not).
+  5. **A `_Bool` load traps unless the byte is 0 or 1** (GCC's `-fsanitize=bool`). By
+     the System V ABI a `_Bool` holds only 0 or 1, so any other byte is a trap
+     representation (C17 6.2.6.1p5) and reading it as a `_Bool` is undefined; a `_Bool`
+     bit-field holds one bit and is never checked. Alternatives: (a) as now; (b) no
+     check (GCC's `bool` would be missing).
+  6. **One trap block per function.** Every failing check of a function jumps to one
+     block holding `ud2`, laid out after the function's last block; the block after a
+     check is the one where the operation is defined, so the path where nothing is
+     wrong falls through. Alternatives: (a) as now (smaller); (b) a `ud2` right after
+     each check (a failing check is then identified by its address; larger code).
+  7. **An object only located is not checked.** `&*p` (C17 6.5.3.2p3: neither
+     operator is evaluated), the decay of `*p` to a pointer, `&p[i]` (the address
+     `p + i` is still checked for wrap-around) and a structure or array expression whose
+     value is discarded are not null- or alignment-checked; `&p->m` is (the member
+     access needs an object, and GCC checks it). Alternatives: (a) as now; (b) check
+     every lvalue through a pointer (traps `&*p`, which C17 defines).
+  8. **The checks GCC's `-fsanitize=undefined` lists that slopcc does not implement**,
+     each for the reason README §16 gives: `return` and `enum` (GCC checks them in C++
+     only; in C neither is undefined where the callee or the load could tell),
+     `object-size` (needs the object-size analysis of an optimiser; none before 14l),
+     `vla-bound` (no variable length arrays, `__STDC_NO_VLA__`), `nonnull-attribute`
+     and `returns-nonnull-attribute` (slopcc refuses those attributes and no source
+     uses them), `vptr` (C++). Alternatives: (a) as now; (b) `object-size` after 14l.
+- **Why:** checks in the lowering cost one compare and one conditional jump each on
+  the path where nothing is wrong, need two new instruction forms only (`ud2`, `jo`),
+  and leave the uninstrumented output byte for byte unchanged; following GCC wherever
+  C17 leaves a choice keeps slopcc's UBSan builds interchangeable with GCC's, which the
+  case programs and the fuzzer compare directly.
+- **Consequences:** every real source compiles with the checks (321 runs) and the
+  instrumented assembly is 26.0% more lines and 64.7% more `.text` bytes than the
+  plain one (README §16 "Size"); libc-test's UBSan build compiled by slopcc behaves
+  like GCC's. Building the project's UBSan suites with slopcc needs slopcc to build the
+  components first (14i, 14j): that part of 14k's acceptance test is open.
