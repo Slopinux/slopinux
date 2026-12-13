@@ -23,8 +23,9 @@ build, in this order; any failure fails the build and nothing is written to DIR/
   5. DIR/toolbin is as step 2 made it, and from it `command -v` finds none of the
      forbidden names (FORBIDDEN, with a target prefix or a version) nor any program on
      this host's PATH with such a name, while it does find slopcc.
-  6. Every recorded command is one of the fixed FORMS, read as shell words: only the
-     characters of SAFE, so no quoting, expansion, glob, redirection, pipe or second
+  6. Every recorded command is one of the fixed FORMS, read as shell words (the -S
+     form with or without UBSAN, the two words of the project's UBSAN_FLAGS, directly
+     after -S, for the instrumented builds of 14k): only the characters of SAFE, so no quoting, expansion, glob, redirection, pipe or second
      command; a program by its bare name; paths below DIR, or relative paths into the
      source tree. Each output is written by one command, and every input below DIR is
      the output of an earlier command (slopas reads slopcc's assembly, sloparc
@@ -78,8 +79,11 @@ FORBIDDEN_RE = re.compile(r"^(?:[A-Za-z0-9_.+]+-)*(?:%s)(?:-[0-9][0-9.]*)?$" %
 SAFE = re.compile(r"^[A-Za-z0-9_./=+,:@%-]+$")
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # The fixed forms (step 6); see check_command for each one's arguments.
+# The two words of the project's UBSAN_FLAGS, which the -S form takes for the
+# instrumented builds (14k, D-146): both, in this order, directly after -S, or neither.
+UBSAN = ["-fsanitize=undefined,float-cast-overflow", "-fsanitize-trap=all"]
 FORMS = ("mkdir -p DIR...",
-         "slopcc -S OPTION... -o FILE.s SOURCE.c",
+         "slopcc -S [%s] OPTION... -o FILE.s SOURCE.c" % " ".join(UBSAN),
          "slopcc -E -P OPTION... -o FILE.s SOURCE.S",
          "slopas -o FILE.o FILE.s",
          "sloparc rcs FILE.a FILE.o...",
@@ -209,7 +213,9 @@ class Build:
                 self.cmds.append(("mkdir", w))
                 return "mkdir"
         elif prog == "slopcc":
-            if args[:1] == ["-S"]:
+            if args[:1] == ["-S"] and args[1:3] == UBSAN:
+                mode, rest, ext = "slopcc -S UBSAN_FLAGS", args[3:], ".c"
+            elif args[:1] == ["-S"]:
                 mode, rest, ext = "slopcc -S", args[1:], ".c"
             elif args[:2] == ["-E", "-P"]:
                 mode, rest, ext = "slopcc -E -P", args[2:], ".S"
@@ -220,7 +226,8 @@ class Build:
                 bad = [o for o in opts if not self.option_ok(o)]
                 if bad:
                     fail("slopcc option %s is not -I DIR (in the source tree), -D NAME"
-                         "[=VALUE] or -U NAME: %s" % (bad[0], cmd[:300]))
+                         "[=VALUE] or -U NAME (the -S form's sanitizer options are %s, "
+                         "directly after -S): %s" % (bad[0], " ".join(UBSAN), cmd[:300]))
                     return None
                 if not (in_dir(out, d) and out.endswith(".s")):
                     fail("slopcc writes %s, not a .s file below %s: %s" % (out, d, cmd[:300]))
@@ -510,8 +517,8 @@ def cmd_build(a):
             fail("%s was not written by a recorded command" % o)
     say("%d recorded commands: %s" %
         (len(cmds), ", ".join("%d %s" % (counts.get(f, 0), f) for f in
-                              ("mkdir", "slopcc -S", "slopcc -E -P", "slopas", "sloparc",
-                               "slopld"))))
+                              ("mkdir", "slopcc -S", "slopcc -S UBSAN_FLAGS", "slopcc -E -P",
+                               "slopas", "sloparc", "slopld"))))
     if not failures:
         replay(b, tools, rd)
     if not failures:
