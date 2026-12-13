@@ -52,9 +52,9 @@ files (BUILD/obj, BUILD/lib, BUILD/bin). For every object of the slopcc build:
      _edata and _end apart).
 
 Since 14j every archive under BUILD/slop/lib and every program under BUILD/slop/bin is
-compared, but the two test programs the GCC build makes only with UBSan traps
-(UBSAN_ONLY), whose objects are compared with the GCC build's UBSan objects of the same
-sources. The components show GCC -O2 effects libc-test did not; each is accepted only
+compared; since 14k (D-146) that includes the UBSan builds (objects under obj/ubsan/,
+the UBSan archives and programs), each against the GCC build's UBSan file of the same
+path. The components show GCC -O2 effects libc-test did not; each is accepted only
 where a named list expects it, each counted:
   - O2_CALLS: an undefined memset, memcpy or memmove only in GCC's object (GCC turns
     loops and copies into calls; slopcc never calls them by itself, D-140 choice 3);
@@ -88,11 +88,6 @@ BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
 SLOPB = os.path.join(BUILD, "slop")
 AS = os.environ.get("AS", "as")
 WORK = os.path.join(BUILD, "test", "slopcc", "libc-compare")
-# The C test programs the GCC build builds only with UBSan traps (14j, D-147 choice 3):
-# their objects are compared with the GCC build's UBSan objects of the same sources,
-# their programs not at all (the GCC program links the UBSan library).
-UBSAN_ONLY = {"slopnet-parser-test": "tests/slopnet/parser-test.o",
-              "resolv-test": "tests/sloplibc/resolv-test.o"}
 GNU_LD_OWN = {"__bss_start", "_edata", "_end"}
 # slopcc's read-only block-scope statics that GCC folds away, by object, size and count:
 # `static const char *const fmt` in libc-test-time.c (default and debug-allocator build).
@@ -155,6 +150,16 @@ FOLDED_GLOBAL = {("slopuser/main.o", "program"): 1, ("slopuser/login.o", "progra
 # data in GCC's object) and `static const char *system_part` (removed by GCC).
 MOVED_STATICS = {("tests/slopuser/auth-test.o", 72): 1}
 REMOVED_STATICS = {("tests/slopuser/auth-test.o", 8): 1}
+# 14k (D-146): the GCC build's UBSan objects (ubsan/PATH) show the same effects as its
+# objects of the same sources, each listed again under its own path, except those GCC's
+# instrumented code does not have: it keeps fe25519.c's `four_p` and passwd's
+# `standard_fd_guard` in both builds of passwd.c (found 2026-12-13). The slopuser auth
+# test has no UBSan build.
+NOT_IN_UBSAN = {("slopcrypto/src/fe25519.o", 40), ("slopuser/passwd.o", "standard_fd_guard"),
+                ("passwd-test/passwd.o", "standard_fd_guard")}
+for _table in (FOLDED, O2_CALLS, DROPPED_REFS, FOLDED_GLOBAL):
+    _table.update({("ubsan/" + k[0], k[1]): v for k, v in list(_table.items())
+                   if k not in NOT_IN_UBSAN})
 FORMS_14F = [("leaq N(%rsp)", r"\bleaq\s+-?\d+\(%rsp\)"), ("mulq", r"\bmulq\b"),
              ("bsrl/bsfl", r"\bbs[rf]l\b"), ("bsrq/bsfq", r"\bbs[rf]q\b"),
              ("bswapl", r"\bbswapl\b"), ("bswapq", r"\bbswapq\b"), ("fsqrt", r"\bfsqrt\b"),
@@ -532,8 +537,7 @@ def compare_archives(counts):
 
 
 def compare_programs(counts):
-    progs = sorted(n for n in os.listdir(os.path.join(SLOPB, "bin"))
-                   if not n.endswith(".map") and n not in UBSAN_ONLY)
+    progs = sorted(n for n in os.listdir(os.path.join(SLOPB, "bin")) if not n.endswith(".map"))
     for prog in progs:
         maps, syms = [], []
         for d, who in ((os.path.join(BUILD, "bin"), "GCC-built"),
@@ -575,8 +579,7 @@ def main():
     for slop_obj in sorted(objs):
         rel = os.path.relpath(slop_obj, os.path.join(SLOPB, "obj"))
         gcc_obj = os.path.join(BUILD, "obj", rel)
-        if rel in UBSAN_ONLY.values():
-            gcc_obj = os.path.join(BUILD, "obj", "ubsan", rel)
+        if rel.startswith("ubsan/"):
             counts["objects compared with GCC's UBSan object"] += 1
         check_assembler(rel, slop_obj, counts)
         try:
@@ -625,8 +628,6 @@ def main():
                                       "file-scope statics GCC", "objects compared with")))
     print("slopcc-libc-compare: GCC -O2 effects of the components (14j, named lists): %s" %
           ("; ".join("%s %d" % kv for kv in effects) or "none"))
-    print("slopcc-libc-compare: programs not compared (built by GCC only with UBSan "
-          "traps): %s" % " ".join(sorted(UBSAN_ONLY)))
     print("slopcc-libc-compare: open points of D-141/D-142 in these objects: relocations "
           "%s; largest alignment %d; sections %s" %
           (", ".join("%s %d" % kv for kv in sorted(stats["relocs"].items())),

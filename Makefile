@@ -642,9 +642,8 @@ SLOPB_SRCS     += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS),$(wildcard $(d)/*.c
                   tests/sloplibc/resolv-test.c
 SLOPB_CRYPTO_LIB := $(SLOPB)/lib/libslopcrypto.a
 # The C test programs the GCC build builds only with UBSan traps (slopnet-parser-test,
-# resolv-test) are built here from plain objects of the same sources (D-147 choice 3).
-SLOPB_PARSER_TEST_OBJS = $(patsubst $(OBJ)/ubsan/%,$(OBJ)/%,$(SLOPNET_PARSER_TEST_OBJS))
-SLOPB_RESOLV_TEST_OBJ  = $(patsubst $(OBJ)/ubsan/%,$(OBJ)/%,$(RESOLV_TEST_OBJ))
+# resolv-test) were built here from plain objects of the same sources until 14k (D-147
+# choice 3); since 14k they are the GCC build's UBSan programs, as below (D-146).
 # The programs of the 14j part, by name (each has a GCC-built twin $(BUILD)/.audit-NAME),
 # and for each its link inputs: the GCC build's in its order, mapped by slopb. Recursive
 # variables: the GCC build's lists are defined further down.
@@ -690,22 +689,70 @@ SLOPB_LINK_slopgfx = $(SLOPGFX_OBJS) $(SLOPB_SL)
 SLOPB_LINK_slopgfx_test = $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/font.o \
                           $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o $(SLOPB_SL)
 SLOPB_LINK_slopnet = $(SLOPNET_OBJS) $(SLOPB_SL)
-SLOPB_LINK_slopnet_parser_test = $(SLOPB_PARSER_TEST_OBJS) $(SLOPB_SL)
-SLOPB_LINK_resolv_test = $(SLOPB_RESOLV_TEST_OBJ) $(SLOPB_SL)
+SLOPB_LINK_slopnet_parser_test = $(SLOPNET_PARSER_TEST_OBJS) $(SLOPB_USL)
+SLOPB_LINK_resolv_test = $(RESOLV_TEST_OBJ) $(SLOPB_USL)
 SLOPB_LINK_slopsh = $(SLOPSH_OBJS) $(SLOPB_SL)
 SLOPB_LINK_slopsh_fault_test = $(SLOPSH_OBJS) $(SLOPSH_FAULT_OBJ) $(SLOPB_SL)
 # The symbols a link wraps (slopld's --wrap=NAME, which the slopld form of slopcc-build.py
 # takes since 14i's D-145 choice 4): the four the GCC link of slopsh-fault-test wraps.
 SLOPB_WRAP_slopsh_fault_test := close sh_dup setsid fork
+# 14k (D-146, README §16): the UBSan builds of sloplibc and of the components in the same
+# build. Each UBSan object of the GCC build again, from the same source with the same
+# -I/-D options and the project's UBSAN_FLAGS on slopcc's -S form (the only place
+# slopcc-build.py takes them); each UBSan archive and program linked from them as the
+# GCC build links its own, under the same names. Not built (D-146): the UBSan builds and
+# fuzzers of slopcc, slopas, slopld and sloparc themselves (14j builds none of the
+# toolchain), the Rust programs linked with the UBSan libraries, malloc-test-ubsan and
+# malloc-test-ubsan-debug.
+SLOPB_SRCS     += tests/sloplibc/ubsan-trap.c tests/sloplibc/malloc-debug.c
+SLOPB_UBSAN_START     := $(SLOPB_OBJ)/ubsan/sloplibc/arch/x86_64/start.o
+SLOPB_UBSAN_LIBS      := $(SLOPB)/lib/libsloplibc-ubsan.a $(SLOPB)/lib/libsloplibc-ubsan-debug.a \
+                         $(SLOPB)/lib/libslopcrypto-ubsan.a
+SLOPB_UBSAN_PROGRAMS  := libc-test-ubsan libc-test-ubsan-debug malloc-debug-ubsan ubsan-trap \
+    slopcrypto-test-ubsan ratelimit-test-ubsan journal-fuzz-ubsan slopgfx-ubsan \
+    slopgfx-test-ubsan slopsh-ubsan slopsh-fault-test-ubsan slopinit-ubsan slopctl-ubsan \
+    sloplogd-ubsan slopbox-ubsan slopuser-ubsan slopuser-test-ubsan login-ubsan \
+    passwd-ubsan passwd-test-ubsan
+SLOPB_USL  = $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+SLOPB_UDSL = $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_DEBUG_LIB)
+SLOPB_UCSL = $(SLOPCRYPTO_UBSAN_LIB) $(SLOPB_USL)
+SLOPB_LINK_libc_test_ubsan = $(LIBC_TEST_UBSAN_OBJS) $(SLOPB_USL)
+SLOPB_LINK_libc_test_ubsan_debug = $(LIBC_TEST_UBSAN_DEBUG_OBJS) $(SLOPB_UDSL)
+SLOPB_LINK_malloc_debug_ubsan = $(MALLOC_DEBUG_UBSAN_OBJ) $(SLOPB_UDSL)
+SLOPB_LINK_ubsan_trap = $(UBSAN_TRAP_OBJ) $(SLOPB_USL)
+SLOPB_LINK_slopcrypto_test_ubsan = $(SLOPCRYPTO_TEST_UBSAN_OBJ) $(SLOPB_UCSL)
+SLOPB_LINK_ratelimit_test_ubsan = $(RATELIMIT_TEST_UBSAN_OBJS) $(SLOPB_USL)
+SLOPB_LINK_journal_fuzz_ubsan = $(JOURNAL_FUZZ_UBSAN_OBJ) $(JOURNAL_FUZZ_UBSAN_IMPL) $(SLOPB_USL)
+SLOPB_LINK_slopgfx_ubsan = $(SLOPGFX_UBSAN_OBJS) $(SLOPB_USL)
+SLOPB_LINK_slopgfx_test_ubsan = $(SLOPGFX_TEST_UBSAN_OBJS) $(SLOPB_USL)
+SLOPB_LINK_slopsh_ubsan = $(SLOPSH_UBSAN_OBJS) $(SLOPB_USL)
+SLOPB_LINK_slopsh_fault_test_ubsan = $(SLOPSH_UBSAN_OBJS) $(SLOPSH_UBSAN_FAULT_OBJ) $(SLOPB_USL)
+SLOPB_LINK_slopinit_ubsan = $(SLOPINIT_UBSAN_OBJS) $(SLOPB_USL)
+SLOPB_LINK_slopctl_ubsan = $(SLOPCTL_UBSAN_OBJ) $(SLOPB_USL)
+SLOPB_LINK_sloplogd_ubsan = $(SLOPLOGD_UBSAN_OBJS) $(SLOPB_USL)
+SLOPB_LINK_slopbox_ubsan = $(SLOPBOX_UBSAN_OBJS) $(SLOPB_USL)
+SLOPB_LINK_slopuser_ubsan = $(SLOPUSER_UBSAN_OBJS) $(SLOPB_UCSL)
+SLOPB_LINK_slopuser_test_ubsan = $(SLOPUSER_TEST_UBSAN_OBJS) $(SLOPB_UCSL)
+SLOPB_LINK_login_ubsan = $(LOGIN_UBSAN_OBJS) $(SLOPB_UCSL)
+SLOPB_LINK_passwd_ubsan = $(PASSWD_UBSAN_OBJS) $(SLOPB_UCSL)
+SLOPB_LINK_passwd_test_ubsan = $(PASSWD_TEST_UBSAN_OBJS) $(SLOPB_UCSL)
+SLOPB_WRAP_slopsh_fault_test_ubsan := close sh_dup setsid fork
+SLOPB_ALL_PROGRAMS = $(SLOPB_COMPONENT_PROGRAMS) $(SLOPB_UBSAN_PROGRAMS)
 slopb_var = SLOPB_LINK_$(subst -,_,$(1))
 # What slopcc-libc.mk gets for the components: the programs, each one's inputs, the
-# objects of libslopcrypto.a.
-SLOPB_COMPONENT_VARS = SLOPB_PROGRAMS="$(SLOPB_COMPONENT_PROGRAMS)" \
+# objects of libslopcrypto.a; for 14k the objects of the UBSan archives and UBSAN_FLAGS.
+SLOPB_COMPONENT_VARS = SLOPB_PROGRAMS="$(SLOPB_ALL_PROGRAMS)" \
     SLOPB_CRYPTO_OBJS="$(call slopb,$(SLOPCRYPTO_OBJS))" \
-    $(foreach p,$(SLOPB_COMPONENT_PROGRAMS),$(call slopb_var,$(p))="$(call slopb,$($(call slopb_var,$(p))))") \
-    SLOPB_WRAP_slopsh_fault_test="$(SLOPB_WRAP_slopsh_fault_test)"
-SLOPB_AUDITS   += $(addprefix $(BUILD)/.audit-slopb-,$(SLOPB_COMPONENT_PROGRAMS))
-SLOPB_ACCOUNT_AUDITS := $(addprefix $(BUILD)/.audit-slopb-,slopuser login passwd)
+    $(foreach p,$(SLOPB_ALL_PROGRAMS),$(call slopb_var,$(p))="$(call slopb,$($(call slopb_var,$(p))))") \
+    SLOPB_WRAP_slopsh_fault_test="$(SLOPB_WRAP_slopsh_fault_test)" \
+    SLOPB_WRAP_slopsh_fault_test_ubsan="$(SLOPB_WRAP_slopsh_fault_test_ubsan)" \
+    SLOPB_UBSAN_FLAGS="$(UBSAN_FLAGS)" \
+    SLOPB_LIBC_UBSAN_OBJS="$(call slopb,$(SLOPLIBC_UBSAN_OBJS))" \
+    SLOPB_LIBC_UBSAN_DEBUG_OBJS="$(call slopb,$(SLOPLIBC_UBSAN_DEBUG_OBJS))" \
+    SLOPB_CRYPTO_UBSAN_OBJS="$(call slopb,$(SLOPCRYPTO_UBSAN_OBJS))"
+SLOPB_AUDITS   += $(addprefix $(BUILD)/.audit-slopb-,$(SLOPB_ALL_PROGRAMS))
+SLOPB_ACCOUNT_AUDITS := $(addprefix $(BUILD)/.audit-slopb-,slopuser login passwd \
+                          slopuser-ubsan login-ubsan passwd-ubsan)
 # Where the components' suites run: BUILD for them, whose bin/, lib/ and obj/ are links
 # into SLOPB. The suites write their reports, logs and work files below their BUILD;
 # below SLOPB they would be files the replay does not make, and verify would fail.
@@ -3483,7 +3530,7 @@ $(SLOPB_STAMP): $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-sl
                 scripts/slopcc-libc.mk scripts/slopcc-build.py scripts/slopcc-record.sh
 	@$(PYTHON) scripts/slopcc-build.py build $(SLOPB) scripts/slopcc-libc.mk all \
 	    --name slopcc-libc --sources "$(SLOPB_SRCS)" \
-	    --outputs "$(SLOPB_START) $(SLOPB_LIB) $(SLOPB_DEBUG_LIB) $(SLOPB_LIBC_TEST) $(SLOPB_LIBC_TEST_DEBUG) $(SLOPB_CRYPTO_LIB) $(addprefix $(SLOPB)/bin/,$(SLOPB_COMPONENT_PROGRAMS))" \
+	    --outputs "$(SLOPB_START) $(SLOPB_LIB) $(SLOPB_DEBUG_LIB) $(SLOPB_LIBC_TEST) $(SLOPB_LIBC_TEST_DEBUG) $(SLOPB_CRYPTO_LIB) $(SLOPB_UBSAN_START) $(SLOPB_UBSAN_LIBS) $(addprefix $(SLOPB)/bin/,$(SLOPB_ALL_PROGRAMS))" \
 	    --tool slopcc=$(SLOPCC) --tool slopas=$(SLOPAS) --tool sloparc=$(SLOPARC) \
 	    --tool slopld=$(SLOPLD) SLOPB=$(SLOPB) SLOPB_CPPFLAGS="$(SLOPB_CPPFLAGS)" \
 	    SLOPB_LIBC_OBJS="$(SLOPB_LIBC_OBJS)" SLOPB_LIBC_DEBUG_OBJS="$(SLOPB_LIBC_DEBUG_OBJS)" \
@@ -3525,7 +3572,8 @@ slopcc-libc-test: $(SLOPB_AUDITS)
 # the programs' linked members and global symbols.
 slopcc-libc-compare: $(SLOPB_AUDITS) $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPLIBC_DEBUG_LIB) \
                      $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(SLOPCRYPTO_LIB) \
-                     $(addprefix $(BUILD)/.audit-,$(SLOPB_COMPONENT_PROGRAMS))
+                     $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB) $(SLOPLIBC_UBSAN_DEBUG_LIB) \
+                     $(SLOPCRYPTO_UBSAN_LIB) $(addprefix $(BUILD)/.audit-,$(SLOPB_ALL_PROGRAMS))
 	@$(SLOPB_VERIFY)
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/libc_compare.py
 
