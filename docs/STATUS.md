@@ -14,16 +14,21 @@ bytes), made from `build/bin/slophello` with `spam package` and published with
 copy it with `cp -L` to a regular file before `--ca` because SPAM refuses the
 symbolic link at `/etc/ssl/certs/GTS_Root_R4.pem`. Targets, snapshot and
 timestamp expire 2027-12-31; root 2036-12-31. The role and package test keys
-are kept outside the tree (0700; no offline backup has been made). Details,
-update procedure and the package signing-key rule (D-146) are in
-[docs/spam/LIVE-REPO.md](spam/LIVE-REPO.md). Evidence this session: locally,
-`repo add https://… --ca` with a `cp -L` regular copy of the anchor, `update`,
-`install hello`, running the installed binary and `check` PASS in a scratch
-state; the same commands also passed with the anchor copy before the CA symlink
-was found; a QEMU Slopinux image (slopinit, slopnet, virtio-net and `spam`)
-added the live repository in the system scope over HTTPS, installed `hello`,
-ran it as root and then as `alice`, and `scripts/run-qemu.sh test` reported
-PASS (banner, clean poweroff, no panic) in 62 s under KVM; report
+are kept outside the tree (0700; no offline backup has been made). The first
+publishing run briefly kept a copy in the build tree; that copy and the
+extracted raw seed were removed, and a scan of the key directory, `build/` and
+`/tmp/opencode` found only the key files and test-generated keys. No rotation
+was made: there is no evidence the build copy left the publishing environment,
+and this is test infrastructure; a rotation runbook is in the live-repository
+document. Details, update procedure and the package signing-key rule (D-146)
+are in [docs/spam/LIVE-REPO.md](spam/LIVE-REPO.md). Evidence this session:
+locally, `repo add https://… --ca` with a `cp -L` regular copy of the anchor,
+`update`, `install hello`, running the installed binary and `check` PASS in a
+scratch state; the same commands also passed with the anchor copy before the CA
+symlink was found; a QEMU Slopinux image (slopinit, slopnet, virtio-net and
+`spam`) added the live repository in the system scope over HTTPS, installed
+`hello`, ran it as root and then as `alice`, and `scripts/run-qemu.sh test`
+reported PASS (banner, clean poweroff, no panic) in 62 s under KVM; report
 `build/spam-live-repo/reports/qemu-test-20261213T024548Z-320286.txt`. This is
 test infrastructure, not a production trust root.
 
