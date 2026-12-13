@@ -1,58 +1,13 @@
-### variadic-definition
-int f(int n, ...) { return n; }
+### struct-aligned-32-by-value
+struct A32 { _Alignas(32) char c; };
+struct A32 f(void);
+int g(struct A32 v) { return v.c; }
 >>>
-FILE:1: error: not supported yet: variadic function definitions (sub-item 14f)
-### variadic-call
-int printf(const char *fmt, ...);
-void f(void) { printf("x"); }
+FILE:3: error: not supported yet: structures or unions aligned to more than 16 bytes passed or returned by value (no Slopinux source uses them)
+### overflow-builtin-int128
+int f(__int128 a, int b) { int r; return __builtin_add_overflow(a, b, &r); }
 >>>
-FILE:2: error: not supported yet: calls to variadic functions (sub-item 14f)
-### struct-return-definition
-struct s { int a; };
-struct s f(void) { struct s v = { 1 }; return v; }
->>>
-FILE:2: error: not supported yet: structure or union returned by value (sub-item 14f)
-### struct-return-call
-struct s { int a; };
-struct s g(void);
-int f(void) { return g().a; }
->>>
-FILE:3: error: not supported yet: structure or union returned by value (sub-item 14f)
-### struct-parameter-definition
-struct s { int a; };
-int f(struct s v) { return v.a; }
->>>
-FILE:2: error: not supported yet: structure or union passed by value (sub-item 14f)
-### struct-argument
-union u { int a; };
-int g(union u);
-int f(union u v) { return 0; }
-int h(void) { union u v = { 1 }; return g(v); }
->>>
-FILE:3: error: not supported yet: structure or union passed by value (sub-item 14f)
-FILE:4: error: not supported yet: structure or union passed by value (sub-item 14f)
-### int128-arithmetic
-__int128 x;
-void f(void) { x = x + 1; }
->>>
-FILE:2: error: not supported yet: __int128 arithmetic (sub-item 14f)
-### int128-automatic-object-unused
-void n(void) { __int128 x; }
->>>
-FILE:1: error: not supported yet: __int128 arithmetic (sub-item 14f)
-### int128-automatic-union-member
-union U { int i; unsigned __int128 w; };
-int g(void) { return (union U){ 1 }.i; }
->>>
-FILE:2: error: not supported yet: __int128 arithmetic (sub-item 14f)
-### int128-static-init
-__int128 y = 1;
->>>
-FILE:1: error: not supported yet: __int128 objects (sub-item 14f)
-### builtin-14f
-unsigned f(unsigned x) { return __builtin_clz(x); }
->>>
-FILE:1: error: not supported yet: __builtin_clz (sub-item 14f)
+FILE:1: error: not supported yet: __builtin_add_overflow, sub and mul with __int128 operands or results (no Slopinux source uses them)
 ### nan-with-payload
 double f(void) { return __builtin_nan("1"); }
 >>>
@@ -61,14 +16,20 @@ FILE:1: error: not supported yet: a NaN with a payload (__builtin_nan with a non
 double _Complex z;
 >>>
 FILE:1: error: '_Complex' is not supported (an optional feature of C17)
-### builtin-unreachable
-void f(void) { __builtin_unreachable(); }
+### asm-operands
+void f(int x) { __asm__ volatile("" : : "b"(x)); }
+void g(void) { __asm__ volatile("" : : : "rbx"); }
+void h(void) { __asm__ volatile("" : : : "bogus"); }
+void k(int x) { __asm__ volatile("movl %k0, %%eax" : : "r"(x)); }
+void m(__int128 x) { __asm__ volatile("" : : "r"(x)); }
+void n(double x) { __asm__ volatile("" : : "r"(x)); }
 >>>
-FILE:1: error: not supported yet: __builtin_unreachable (sub-item 14f)
-### asm-statement
-void f(void) { __asm__("nop"); }
->>>
-FILE:1: error: not supported yet: __asm__ statements (sub-item 14f)
+FILE:1: error: not supported yet: this __asm__ operand constraint (the sources use only a, c, d, S, D, r, x, t, m and a matching digit)
+FILE:2: error: not supported yet: an __asm__ clobber of a callee-saved register (no Slopinux source has one)
+FILE:3: error: unknown register name in an asm clobber
+FILE:4: error: not supported yet: this __asm__ template operand form (the sources use only %N and %%)
+FILE:5: error: not supported yet: an __int128 __asm__ operand
+FILE:6: error: not supported yet: a non-integer __asm__ operand in a general register
 ### thread-local-file-scope
 _Thread_local int t;
 int f(void) { return t; }
@@ -95,10 +56,9 @@ int f(void) { return (&(struct A32){ 1 })->c; }
 FILE:2: error: not supported yet: automatic objects aligned to more than 16 bytes
 ### one-error-per-function
 int f(unsigned x) { return __builtin_clz(x); }
-int g(int n, ...) { return n; }
+int g(int n, ...) { static _Thread_local int t; return n + t; }
 int h(void) { return 1; }
-long k(void) { __asm__(""); return (long)2.5f + (long)(float)k(); }
+long k(void) { __asm__("" : : "i"(1)); __asm__("" : : : "rbx"); return (long)2.5f + (long)(float)k(); }
 >>>
-FILE:1: error: not supported yet: __builtin_clz (sub-item 14f)
-FILE:2: error: not supported yet: variadic function definitions (sub-item 14f)
-FILE:4: error: not supported yet: __asm__ statements (sub-item 14f)
+FILE:2: error: not supported yet: _Thread_local objects (no Slopinux source uses them)
+FILE:4: error: not supported yet: this __asm__ operand constraint (the sources use only a, c, d, S, D, r, x, t, m and a matching digit)

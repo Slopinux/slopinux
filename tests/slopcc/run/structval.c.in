@@ -1,0 +1,239 @@
+/* status: 0 */
+/* Structures and unions passed and returned by value (sub-item 14f,
+ * docs/slopcc/README.md §14), what C requires of them inside one program: a parameter
+ * is a copy (changing it leaves the argument alone), a result is a value (members of
+ * it, of arrays in it, ?: and comma between results, results ignored), the argument
+ * expressions are evaluated before the call, a result stored into the object passed
+ * as an argument (s = f(s)), into an object the callee reads through a pointer
+ * (the hidden result pointer must not alias it), recursion, calls through function
+ * pointers returning structures, bit-fields, unions, nested structures, arrays of
+ * structures, empty-padding members, and every size from 1 to 40 bytes. The ABI
+ * between slopcc and GCC (every class, both directions) is checked by the ABI matrix
+ * (make slopcc-abi-matrix). */
+#include "runtest.h"
+
+struct p2 { int x, y; };
+struct big { long v[5]; };
+struct bits { unsigned a : 3, b : 7; signed c : 5; };
+union u { double d; unsigned long long q; char c[8]; };
+struct nest { struct p2 a; union u b; char tag; };
+struct odd { char c[3]; };
+struct mixed { float f; int i; double d; };
+
+static int counter;
+
+static struct p2 mk(int x, int y)
+{
+    struct p2 r = { x, y };
+
+    counter++;
+    return r;
+}
+
+static struct p2 swap(struct p2 p)
+{
+    int t = p.x;
+
+    p.x = p.y;
+    p.y = t;
+    return p;
+}
+
+static long bump(struct big b)
+{
+    long s = 0;
+    int k;
+
+    for (k = 0; k < 5; k++) {
+        b.v[k] += 100;
+        s += b.v[k];
+    }
+    return s;
+}
+
+static struct big gb = { { 1, 2, 3, 4, 5 } };
+
+/* reads gb through a pointer after it starts writing its result: the caller's result
+ * object must be a temporary even when the call is assigned to gb */
+static struct big shift_global(void)
+{
+    struct big r;
+    int k;
+
+    for (k = 0; k < 5; k++)
+        r.v[k] = gb.v[(k + 1) % 5] * 10;
+    return r;
+}
+
+static struct big rotate(struct big b)
+{
+    struct big r;
+    int k;
+
+    for (k = 0; k < 5; k++)
+        r.v[k] = b.v[(k + 4) % 5];
+    return r;
+}
+
+static struct p2 fib(int n)
+{
+    struct p2 r;
+
+    if (n == 0)
+        return mk(0, 1);
+    r = fib(n - 1);
+    return mk(r.y, r.x + r.y);
+}
+
+static struct bits flip(struct bits b)
+{
+    b.a = (unsigned)~b.a;
+    b.b ^= 0x55;
+    b.c = (signed)-b.c;
+    return b;
+}
+
+static union u as_bits(double d)
+{
+    union u r;
+
+    r.d = d;
+    return r;
+}
+
+static struct nest wrap(struct p2 a, union u b, char tag)
+{
+    struct nest n;
+
+    n.a = a;
+    n.b = b;
+    n.tag = tag;
+    return n;
+}
+
+static struct odd odd3(struct odd o)
+{
+    o.c[0]++;
+    o.c[2]--;
+    return o;
+}
+
+static struct mixed mix(struct mixed m, float k)
+{
+    m.f *= k;
+    m.i -= 1;
+    m.d /= 4;
+    return m;
+}
+
+static struct p2 (*pick(int k))(int, int)
+{
+    (void)k;
+    return mk;
+}
+
+static int arg_order;
+
+static struct p2 noted(int k)
+{
+    arg_order = arg_order * 10 + k;
+    return mk(k, -k);
+}
+
+static int sum3(struct p2 a, struct p2 b, struct p2 c)
+{
+    return a.x + a.y * 2 + b.x * 3 + b.y * 4 + c.x * 5 + c.y * 6;
+}
+
+#define SIZED(n)                                                     \
+    struct s##n { unsigned char b[n]; };                             \
+    static struct s##n twice##n(struct s##n v, int add)              \
+    {                                                                \
+        int k;                                                       \
+        for (k = 0; k < n; k++)                                      \
+            v.b[k] = (unsigned char)(v.b[k] * 2 + add);              \
+        return v;                                                    \
+    }                                                                \
+    static void test##n(void)                                        \
+    {                                                                \
+        struct s##n a, r;                                            \
+        int k;                                                       \
+        for (k = 0; k < n; k++)                                      \
+            a.b[k] = (unsigned char)(k * 7 + n);                     \
+        r = twice##n(a, n);                                          \
+        p_bytes("size " #n, r.b, n);                                 \
+        p_i(" kept", a.b[n - 1]);                                    \
+    }
+
+SIZED(1) SIZED(2) SIZED(3) SIZED(4) SIZED(5) SIZED(6) SIZED(7) SIZED(8) SIZED(9)
+SIZED(11) SIZED(12) SIZED(13) SIZED(15) SIZED(16) SIZED(17) SIZED(24) SIZED(25)
+SIZED(31) SIZED(32) SIZED(40)
+
+int main(void)
+{
+    struct p2 a = mk(1, 2), b;
+    struct big lb = { { 10, 20, 30, 40, 50 } };
+    struct bits bt = { 5, 100, -9 };
+    struct nest n;
+    struct odd o = { { 'a', 'b', 'c' } };
+    struct mixed m = { 1.5f, 7, 10.0 };
+    struct p2 arr[3];
+    int k;
+
+    b = swap(a);
+    p_i("swap x", b.x);
+    p_i("swap y", b.y);
+    p_i("arg kept", a.x * 10 + a.y);
+    a = swap(a);
+    p_i("a = swap(a)", a.x * 10 + a.y);
+    p_i("member of result", swap(mk(3, 4)).x);
+    p_i("bump", bump(lb));
+    p_i("bump kept", lb.v[0] + lb.v[4]);
+    gb = shift_global();
+    p_bytes("gb = shift_global()", &gb, sizeof gb);
+    lb = rotate(lb);
+    p_i("lb = rotate(lb) v0", lb.v[0]);
+    p_i("lb = rotate(lb) v1", lb.v[1]);
+    p_i("rotate(rotate) v2", rotate(rotate(lb)).v[2]);
+    p_i("fib", fib(20).x);
+    counter = 0;
+    mk(1, 1);
+    (void)rotate(lb);
+    p_i("result ignored", counter);
+    p_i("cond", (counter ? mk(5, 6) : mk(7, 8)).y);
+    p_i("comma", (counter++, mk(9, 10)).x);
+    bt = flip(bt);
+    p_i("bits a", bt.a);
+    p_i("bits b", bt.b);
+    p_i("bits c", bt.c);
+    p_x("union", as_bits(-2.0).q);
+    n = wrap(swap(a), as_bits(0.5), 'T');
+    p_i("nest a", n.a.x * 10 + n.a.y);
+    p_x("nest b", n.b.q);
+    p_i("nest tag", n.tag);
+    o = odd3(odd3(o));
+    put_raw(o.c, 3);
+    put_s("\n");
+    m = mix(m, 4.0f);
+    p_i("mixed f*100", (long)(m.f * 100));
+    p_i("mixed i", m.i);
+    p_i("mixed d*100", (long)(m.d * 100));
+    p_i("pointer", pick(0)(11, 12).y);
+    {
+        struct p2 (*fp)(struct p2) = swap;
+
+        p_i("through pointer", fp(mk(13, 14)).x);
+    }
+    arg_order = 0;
+    p_i("sum3", sum3(noted(1), noted(2), noted(3)));
+    p_i("each argument once", arg_order == 123 || arg_order == 321 || arg_order == 132 ||
+                              arg_order == 213 || arg_order == 231 || arg_order == 312);
+    for (k = 0; k < 3; k++)
+        arr[k] = mk(k, k * k);
+    arr[1] = swap(arr[2]);
+    p_i("array", arr[1].x * 100 + arr[1].y * 10 + arr[0].y);
+    test1(); test2(); test3(); test4(); test5(); test6(); test7(); test8(); test9();
+    test11(); test12(); test13(); test15(); test16(); test17(); test24(); test25();
+    test31(); test32(); test40();
+    return 0;
+}

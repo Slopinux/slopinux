@@ -1,0 +1,136 @@
+/* status: 0 */
+/* __asm__ statements (sub-item 14f, docs/slopcc/README.md §14): the four uses in
+ * Slopinux's sources, each copied exactly (sloplibc/src/xpair.h fsqrt with "=t" and
+ * "0", sloplibc/src/math.c sqrtsd with "=x" and "x", tests/sloplibc/libc-test-mtrans.c
+ * fnstcw with "=m", tests/toolchain/probe.c the write system call with "a", "D", "S",
+ * "d" and clobbers), then every other part of the supported subset: "r" operands of
+ * every integer size and pointers, "+" operands, "&", "c", a matching digit on a
+ * general register, "m" inputs and outputs (also a structure member and an array
+ * element), named operands %[name], %% in the template, several template lines,
+ * float operands in SSE registers, a float on the x87 stack, the "memory" and "cc"
+ * clobbers and caller-saved register clobbers, and asm with no operands. */
+#include "runtest.h"
+
+static inline long double xp_ld_sqrt(long double x)
+{
+    long double r;
+
+    __asm__("fsqrt" : "=t"(r) : "0"(x));
+    return r;
+}
+
+static double my_sqrt(double x)
+{
+    double r;
+
+    __asm__("sqrtsd %1, %0" : "=x"(r) : "x"(x));
+    return r;
+}
+
+typedef unsigned long usize;
+
+static long sys_write(int fd, const void *buf, usize len)
+{
+    long ret;
+    __asm__ volatile ("syscall"
+                      : "=a" (ret)
+                      : "a" (1L), "D" ((long)fd), "S" (buf), "d" (len)
+                      : "rcx", "r11", "memory");
+    return ret;
+}
+
+static volatile long double vl = 2.0L;
+static volatile double vd = 2.0;
+static volatile float vf = 6.25f;
+static volatile int vi = 41;
+static volatile long vlg = 0x123456789l;
+
+struct holder { int pad; unsigned short cw; long arr[3]; };
+
+int main(void)
+{
+    unsigned short cw = 0;
+    long double l = xp_ld_sqrt(vl);
+    double d = my_sqrt(vd);
+    unsigned char lb[10];
+    unsigned long long db;
+    long ret;
+
+    memcpy(lb, &l, 10);
+    p_bytes("fsqrt(2)", lb, 10);
+    memcpy(&db, &d, 8);
+    p_x("sqrtsd(2)", db);
+    p_x("sqrtsd(0.25)", my_sqrt(0.25) == 0.5);
+
+    __asm__ volatile("fnstcw %0" : "=m"(cw));
+    p_i("x87 precision control is 64-bit", ((cw >> 8) & 3) == 3);
+    p_i("x87 rounds to nearest", ((cw >> 10) & 3) == 0);
+
+    ret = sys_write(1, "syscall write\n", 14);
+    p_i("syscall returned", ret);
+
+    {
+        int i = vi;
+        long g = vlg;
+        unsigned char c = 200;
+        short s = -5;
+        char *p = (char *)"pointer";
+        int out;
+        long lout;
+
+        __asm__("leal 1(%1), %0" : "=r"(out) : "r"(i));
+        p_i("r int", out);
+        __asm__("addq %1, %0" : "+r"(g) : "r"((long)i));
+        p_i("+r long", g);
+        __asm__("addb $100, %0" : "+r"(c) : : "cc");
+        p_i("+r unsigned char", c);
+        __asm__("negw %0" : "+r"(s) : : "cc");
+        p_i("+r short", s);
+        __asm__("incq %0" : "+r"(p));
+        put_s(p);
+        put_s("\n");
+        __asm__("movl %1, %0\n\taddl %2, %0" : "=&r"(out) : "r"(i), "r"(1000));
+        p_i("&r two lines", out);
+        __asm__("shlq %%cl, %0" : "=r"(lout) : "0"(g), "c"(4));
+        p_x("c and a matching digit", (unsigned long)lout);
+        __asm__("movq %[src], %[dst]" : [dst] "=r"(lout) : [src] "r"(-77L));
+        p_i("named operands", lout);
+        __asm__("xchgl %%eax, %%edx" : "=a"(out), "=d"(i) : "a"(1), "d"(2));
+        p_i("a after xchg", out);
+        p_i("d after xchg", i);
+    }
+    {
+        struct holder h = { 0, 0, { 5, 6, 7 } };
+        long arr2;
+
+        __asm__ volatile("fnstcw %0" : "=m"(h.cw));
+        p_i("m structure member", h.cw == cw);
+        __asm__("movq %1, %0" : "=r"(arr2) : "m"(h.arr[1]));
+        p_i("m input array element", arr2);
+        __asm__("movq $99, %0" : "=m"(h.arr[2]));
+        p_i("m output array element", h.arr[2]);
+        __asm__("addq $1, %0" : "+m"(h.arr[0]) : : "cc", "memory");
+        p_i("+m", h.arr[0]);
+    }
+    {
+        float f = vf, fr;
+        double x = vd, y = 0.5;
+        long double t;
+
+        __asm__("sqrtss %1, %0" : "=x"(fr) : "x"(f));
+        p_i("x float", (int)(fr * 100));
+        __asm__("mulsd %1, %0" : "+x"(x) : "x"(y));
+        p_i("+x double", (int)(x * 100));
+        __asm__("fld1\n\tfaddp" : "=t"(t) : "0"(f));
+        p_i("t float input", (int)(t * 100));
+    }
+    {
+        long keep = 5;
+
+        __asm__ volatile("" ::: "memory");
+        __asm__ volatile("xorl %%r8d, %%r8d\n\txorl %%r10d, %%r10d" : : : "r8", "r10", "xmm3", "cc");
+        __asm__("");
+        p_i("nothing clobbered that was not named", keep);
+    }
+    return 0;
+}

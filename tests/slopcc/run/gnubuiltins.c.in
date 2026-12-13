@@ -1,0 +1,220 @@
+/* status: 0 */
+/* The integer GNU builtins (sub-item 14f, docs/slopcc/README.md §14): __builtin_clz,
+ * clzl, clzll, ctz, ctzl, ctzll (never with 0, which C leaves undefined), bswap16,
+ * bswap32, bswap64, __builtin_add_overflow, sub_overflow and mul_overflow on every
+ * combination of signed and unsigned operands and results of 8 to 64 bits (the exact
+ * result and whether it fits), __builtin_memcpy (a constant and a variable size, the
+ * value it returns) and __builtin_unreachable after a call that does not return. The
+ * operands come from volatile objects, so nothing is folded; a few constant operands
+ * check the folded path too. */
+#include "runtest.h"
+
+static volatile unsigned vu32[] = { 1, 2, 3, 0x80, 0x8000, 0x10000, 0x7fffffff, 0x80000000u,
+                                    0xffffffffu, 0x00f00000u };
+static volatile unsigned long vu64[] = { 1, 0x100000000ul, 0x8000000000000000ul,
+                                         0xfffffffffffffffful, 0x123400000000ul, 6 };
+static volatile long long vs[] = { 0, 1, -1, 127, -128, 255, 32767, -32768, 65535,
+                                   2147483647, -2147483647 - 1, 4294967295, 0x7fffffffffffffffll,
+                                   -0x7fffffffffffffffll - 1, 100000, -3 };
+static volatile unsigned long long vbig[] = { 0xffffffffffffffffull, 0x8000000000000000ull,
+                                              0x100000000ull };
+#define NS (sizeof vs / sizeof vs[0])
+
+static void bits(void)
+{
+    unsigned i;
+
+    for (i = 0; i < sizeof vu32 / sizeof vu32[0]; i++) {
+        unsigned x = vu32[i];
+
+        put_hex(x);
+        put_s(" clz=");
+        put_dec(__builtin_clz(x));
+        put_s(" ctz=");
+        put_dec(__builtin_ctz(x));
+        put_s(" bswap32=");
+        put_hex(__builtin_bswap32(x));
+        put_s(" bswap16=");
+        put_hex(__builtin_bswap16((unsigned short)x));
+        put_s("\n");
+    }
+    for (i = 0; i < sizeof vu64 / sizeof vu64[0]; i++) {
+        unsigned long x = vu64[i];
+        unsigned long long y = x;
+
+        put_hex(x);
+        put_s(" clzl=");
+        put_dec(__builtin_clzl(x));
+        put_s(" ctzl=");
+        put_dec(__builtin_ctzl(x));
+        put_s(" clzll=");
+        put_dec(__builtin_clzll(y));
+        put_s(" ctzll=");
+        put_dec(__builtin_ctzll(y));
+        put_s(" bswap64=");
+        put_hex(__builtin_bswap64(x));
+        put_s("\n");
+    }
+    p_i("clz const", __builtin_clz(1));
+    p_i("ctzl const", __builtin_ctzl(0x100));
+    p_x("bswap32 const", __builtin_bswap32(0x11223344));
+    p_x("bswap16 promoted", __builtin_bswap16(0xabcd) + 0u);
+    p_i("bswap16 sizeof", sizeof(__builtin_bswap16(1)));
+    p_i("bswap64 sizeof", sizeof(__builtin_bswap64(1)));
+    p_i("clz type is int", _Generic(__builtin_clzl(1ul), int: 1, default: 0));
+}
+
+#define OV(name, op, T, fmt)                                                         \
+    static void name(long long a, long long b, int sa, int sb)                       \
+    {                                                                                \
+        T r;                                                                         \
+        int o;                                                                       \
+        if (sa && sb)                                                                \
+            o = __builtin_##op##_overflow(a, b, &r);                                 \
+        else if (sa)                                                                 \
+            o = __builtin_##op##_overflow(a, (unsigned long long)b, &r);             \
+        else if (sb)                                                                 \
+            o = __builtin_##op##_overflow((unsigned)a, (int)b, &r);                  \
+        else                                                                         \
+            o = __builtin_##op##_overflow((unsigned short)a, (unsigned char)b, &r);  \
+        put_s(" " #op " " #T "=");                                                   \
+        fmt(r);                                                                      \
+        put_s(o ? " o" : " -");                                                      \
+    }
+
+OV(add_sc, add, signed char, put_dec)
+OV(add_uc, add, unsigned char, put_udec)
+OV(add_s, add, short, put_dec)
+OV(add_i, add, int, put_dec)
+OV(add_u, add, unsigned, put_udec)
+OV(add_l, add, long, put_dec)
+OV(add_ul, add, unsigned long, put_udec)
+OV(sub_sc, sub, signed char, put_dec)
+OV(sub_us, sub, unsigned short, put_udec)
+OV(sub_i, sub, int, put_dec)
+OV(sub_u, sub, unsigned, put_udec)
+OV(sub_l, sub, long, put_dec)
+OV(sub_ul, sub, unsigned long long, put_udec)
+OV(mul_sc, mul, signed char, put_dec)
+OV(mul_uc, mul, unsigned char, put_udec)
+OV(mul_i, mul, int, put_dec)
+OV(mul_u, mul, unsigned, put_udec)
+OV(mul_l, mul, long long, put_dec)
+OV(mul_ul, mul, unsigned long, put_udec)
+
+static void (*const ovs[])(long long, long long, int, int) = {
+    add_sc, add_uc, add_s, add_i, add_u, add_l, add_ul, sub_sc, sub_us, sub_i, sub_u,
+    sub_l, sub_ul, mul_sc, mul_uc, mul_i, mul_u, mul_l, mul_ul,
+};
+
+static void overflow(void)
+{
+    unsigned i, j, k, s;
+
+    for (i = 0; i < NS; i++) {
+        for (j = 0; j < NS; j++) {
+            for (s = 0; s < 4; s++) {
+                put_dec(vs[i]);
+                put_s(",");
+                put_dec(vs[j]);
+                put_s(s == 0 ? " ss" : s == 1 ? " su" : s == 2 ? " us" : " uu");
+                for (k = 0; k < sizeof ovs / sizeof ovs[0]; k++)
+                    ovs[k](vs[i], vs[j], !(s & 2), !(s & 1));
+                put_s("\n");
+            }
+        }
+    }
+    for (i = 0; i < sizeof vbig / sizeof vbig[0]; i++) {
+        unsigned long long a = vbig[i], r;
+        long long sr;
+        int o1 = __builtin_mul_overflow(a, a, &r);
+        int o2 = __builtin_add_overflow(a, a, &r);
+        int o3 = __builtin_sub_overflow(0, a, &sr);
+        int o4 = __builtin_mul_overflow(a, -1, &sr);
+        int o5 = __builtin_add_overflow(a, -1LL, &sr);
+
+        put_hex(a);
+        put_s(" ");
+        put_dec(o1);
+        put_dec(o2);
+        put_dec(o3);
+        put_dec(o4);
+        put_dec(o5);
+        put_s(" ");
+        put_hex(r);
+        put_s(" ");
+        put_dec(sr);
+        put_s("\n");
+    }
+    {
+        long r;
+        signed char c;
+        int o = __builtin_mul_overflow(3, 4, &r);
+
+        p_i("const mul", r);
+        p_i("const mul o", o);
+        o = __builtin_add_overflow(100, 28, &c);
+        p_i("const add char", c);
+        p_i("const add char o", o);
+        o = __builtin_sub_overflow(-100, 28, &c);
+        p_i("const sub char o", o);
+    }
+}
+
+static void copies(void)
+{
+    char a[40], b[40];
+    volatile unsigned long n = 13;
+    void *p;
+    unsigned i;
+
+    for (i = 0; i < 40; i++) {
+        a[i] = (char)('a' + i % 26);
+        b[i] = '.';
+    }
+    p = __builtin_memcpy(b + 2, a + 5, 7);
+    p_i("memcpy returns dst", p == b + 2);
+    put_raw(b, 40);
+    put_s("\n");
+    p = __builtin_memcpy(b + 20, a, n);
+    p_i("memcpy variable returns dst", p == b + 20);
+    put_raw(b, 40);
+    put_s("\n");
+    {
+        struct { long x; int y; } s = { 12345678901, -9 }, t;
+
+        __builtin_memcpy(&t, &s, sizeof t);
+        p_i("struct x", t.x);
+        p_i("struct y", t.y);
+    }
+    __builtin_memcpy(b, a, 0);
+    put_raw(b, 4);
+    put_s("\n");
+}
+
+static _Noreturn void finish(int code)
+{
+    _exit(code);
+}
+
+static int classify(int x)
+{
+    switch (x & 3) {
+    case 0: return 10;
+    case 1: return 11;
+    case 2: return 12;
+    case 3: return 13;
+    }
+    __builtin_unreachable();
+}
+
+int main(void)
+{
+    bits();
+    overflow();
+    copies();
+    p_i("classify", classify(7) + classify(8));
+    put_s("end\n");
+    finish(0);
+    __builtin_unreachable();
+}

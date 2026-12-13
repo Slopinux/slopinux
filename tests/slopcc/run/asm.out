@@ -1,0 +1,25 @@
+fsqrt(2): 84 64 de f9 33 f3 04 b5 ff 3f
+sqrtsd(2)=0x3ff6a09e667f3bcd
+sqrtsd(0.25)=0x1
+x87 precision control is 64-bit=1
+x87 rounds to nearest=1
+syscall write
+syscall returned=14
+r int=42
++r long=4886718386
++r unsigned char=44
++r short=5
+ointer
+&r two lines=1041
+c and a matching digit=0x1234567b20
+named operands=-77
+a after xchg=2
+d after xchg=1
+m structure member=1
+m input array element=6
+m output array element=99
++m=6
+x float=250
++x double=100
+t float input=725
+nothing clobbered that was not named=5

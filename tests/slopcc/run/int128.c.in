@@ -1,0 +1,479 @@
+/* status: 0 */
+/* __int128 (sub-item 14f, docs/slopcc/README.md §14): objects (automatic, static,
+ * members of structures and unions, array elements), constants and static
+ * initializers, every arithmetic, bitwise and shift operator, comparisons and
+ * conditions, multiplication, division and remainder (the 64-bit fast path and the
+ * long division), conversions to and from every integer and floating type, the
+ * increment and compound assignment operators, and __int128 arguments and results
+ * (the ABI between slopcc and GCC is in the ABI matrix, make slopcc-abi-matrix).
+ *
+ * The operands come from volatile objects, so nothing is folded at compile time;
+ * a few constant expressions check the folded path too. */
+#include "runtest.h"
+
+typedef __int128 i128;
+typedef unsigned __int128 u128;
+
+static void p128(const char *label, u128 v)
+{
+    put_s(label);
+    put_s("=");
+    put_hex((unsigned long long)(v >> 64));
+    put_s(":");
+    put_hex((unsigned long long)v);
+    put_s("\n");
+}
+
+#define MK(hi, lo) (((u128)(unsigned long long)(hi) << 64) | (unsigned long long)(lo))
+
+static volatile u128 vu[] = {
+    0,
+    1,
+    MK(0, 0xffffffffffffffffull),
+    MK(1, 0),
+    MK(0x0123456789abcdefull, 0xfedcba9876543210ull),
+    MK(0xffffffffffffffffull, 0xffffffffffffffffull),
+    MK(0x8000000000000000ull, 0),
+    MK(0x7fffffffffffffffull, 0xffffffffffffffffull),
+    MK(0x00000000deadbeefull, 0x0123456789abcdefull),
+    MK(0, 7),
+};
+#define NV (sizeof vu / sizeof vu[0])
+
+static i128 st_i = -5;
+static u128 st_u = MK(0x1122334455667788ull, 0x99aabbccddeeff00ull);
+static const u128 st_big = ~(u128)0 - 2;
+static struct { char c; i128 w; } st_s = { 1, (i128)1 << 100 };
+static u128 st_arr[3] = { 1, 2, (u128)3 << 70 };
+static union { u128 w; unsigned long long q[2]; } st_un = { MK(9, 8) };
+
+static volatile int vi[] = { 0, 1, 63, 64, 65, 127, -7, 100 };
+static volatile double vd[] = { 0.0, 1.5, -2.75, 1e30, -1e30, 18446744073709551616.0,
+                                9.2233720368547758e18, 1.7014118346046923e38, -1.7014118346046923e38 };
+static volatile float vf[] = { 3.5f, -1e20f, 3.4e38f };
+static volatile long double vl[] = { 12345.75L, -1e35L, 1.7014118346046923173e38L };
+
+static u128 add(u128 a, u128 b) { return a + b; }
+static i128 negate(i128 a) { return -a; }
+
+/*
+ * GCC compiles __int128 division and the conversions between __int128 and floating
+ * types into calls to libgcc (__udivmodti4, __floattidf, __fixdfti, ...), which no
+ * Slopinux program may link. So the slopcc build uses the operators (slopcc's inline
+ * code, the subject of this test) and the GCC build uses the plain reference
+ * implementations below, written with operations GCC compiles inline (shifts,
+ * subtraction, 64-bit conversions); both must print the same lines, and the expected
+ * values of these lines were also checked with Python's exact integer arithmetic.
+ */
+#ifdef RUNTEST_SLOPCC
+#define UDIV(a, b) ((u128)(a) / (u128)(b))
+#define UREM(a, b) ((u128)(a) % (u128)(b))
+#define SDIV(a, b) ((i128)(a) / (i128)(b))
+#define SREM(a, b) ((i128)(a) % (i128)(b))
+#define U2D(a) ((double)(u128)(a))
+#define I2D(a) ((double)(i128)(a))
+#define U2F(a) ((float)(u128)(a))
+#define I2F(a) ((float)(i128)(a))
+#define U2L(a) ((long double)(u128)(a))
+#define I2L(a) ((long double)(i128)(a))
+#define D2I(x) ((i128)(x))
+#define D2U(x) ((u128)(x))
+#else
+static u128 ref_divmod(u128 a, u128 b, u128 *rem)
+{
+    u128 q = 0, r = 0;
+    int k;
+
+    for (k = 127; k >= 0; k--) {
+        r = (r << 1) | ((a >> k) & 1);
+        if (r >= b) {
+            r -= b;
+            q |= (u128)1 << k;
+        }
+    }
+    *rem = r;
+    return q;
+}
+
+static u128 ref_udiv(u128 a, u128 b) { u128 r; return ref_divmod(a, b, &r); }
+static u128 ref_urem(u128 a, u128 b) { u128 r; ref_divmod(a, b, &r); return r; }
+static u128 mag(i128 a) { return a < 0 ? -(u128)a : (u128)a; }
+static i128 ref_sdiv(i128 a, i128 b)
+{
+    u128 q = ref_udiv(mag(a), mag(b));
+
+    return (a < 0) != (b < 0) ? (i128)-q : (i128)q;
+}
+static i128 ref_srem(i128 a, i128 b)
+{
+    u128 r = ref_urem(mag(a), mag(b));
+
+    return a < 0 ? (i128)-r : (i128)r;
+}
+
+/* a (nonzero) rounded to p bits, to nearest with ties to even: the mantissa (at most
+ * 64 bits) and the power of two that scales it */
+static unsigned long long ref_round(u128 a, int p, int *e)
+{
+    int n = 127;
+    u128 m, half, rest;
+
+    while (!((a >> n) & 1))
+        n--;
+    *e = 0;
+    if (n + 1 <= p)
+        return (unsigned long long)a;
+    *e = n + 1 - p;
+    m = a >> *e;
+    rest = a & (((u128)1 << *e) - 1);
+    half = (u128)1 << (*e - 1);
+    if (rest > half || (rest == half && (m & 1)))
+        m++;
+    if (m >> p) {
+        m >>= 1;
+        ++*e;
+    }
+    return (unsigned long long)m;
+}
+
+static long double ref_scale(long double x, int e)
+{
+    while (e-- > 0)
+        x *= 2;
+    return x;
+}
+
+static long double ref_tofloat(u128 a, int p)
+{
+    int e;
+    unsigned long long m;
+
+    if (a == 0)
+        return 0;
+    m = ref_round(a, p, &e);
+    return ref_scale((long double)m, e);
+}
+
+#define UDIV(a, b) ref_udiv(a, b)
+#define UREM(a, b) ref_urem(a, b)
+#define SDIV(a, b) ref_sdiv(a, b)
+#define SREM(a, b) ref_srem(a, b)
+#define U2D(a) ((double)ref_tofloat(a, 53))
+#define I2D(a) ((i128)(a) < 0 ? -(double)ref_tofloat(mag(a), 53) : (double)ref_tofloat(a, 53))
+#define U2F(a) ((float)ref_tofloat(a, 24))
+#define I2F(a) ((i128)(a) < 0 ? -(float)ref_tofloat(mag(a), 24) : (float)ref_tofloat(a, 24))
+#define U2L(a) ref_tofloat(a, 64)
+#define I2L(a) ((i128)(a) < 0 ? -ref_tofloat(mag(a), 64) : ref_tofloat(a, 64))
+
+/* x truncated toward zero; 2^64 and 2^-64 are exact in every format */
+static u128 ref_fromfloat(long double x)
+{
+    unsigned long long hi, lo;
+
+    if (x < 0)
+        x = -x;
+    hi = (unsigned long long)(x / 18446744073709551616.0L);
+    lo = (unsigned long long)(x - (long double)hi * 18446744073709551616.0L);
+    return ((u128)hi << 64) | lo;
+}
+
+#define D2U(x) ref_fromfloat(x)
+#define D2I(x) ((x) < 0 ? (i128)-ref_fromfloat(x) : (i128)ref_fromfloat(x))
+#endif
+
+static void arith(void)
+{
+    unsigned i, j;
+
+    for (i = 0; i < NV; i++) {
+        for (j = 0; j < NV; j++) {
+            u128 a = vu[i], b = vu[j];
+
+            put_s("pair ");
+            put_udec(i);
+            put_s(",");
+            put_udec(j);
+            put_s("\n");
+            p128(" add", a + b);
+            p128(" sub", a - b);
+            p128(" mul", a * b);
+            p128(" and", a & b);
+            p128(" or", a | b);
+            p128(" xor", a ^ b);
+            p_i(" ult", a < b);
+            p_i(" ule", a <= b);
+            p_i(" ugt", a > b);
+            p_i(" uge", a >= b);
+            p_i(" eq", a == b);
+            p_i(" ne", a != b);
+            p_i(" slt", (i128)a < (i128)b);
+            p_i(" sle", (i128)a <= (i128)b);
+            p_i(" sgt", (i128)a > (i128)b);
+            p_i(" sge", (i128)a >= (i128)b);
+            if (b != 0) {
+                p128(" udiv", UDIV(a, b));
+                p128(" urem", UREM(a, b));
+                if (!((i128)a == (i128)MK(0x8000000000000000ull, 0) && (i128)b == -1)) {
+                    p128(" sdiv", (u128)SDIV(a, b));
+                    p128(" srem", (u128)SREM(a, b));
+                }
+            }
+        }
+    }
+}
+
+static void unary(void)
+{
+    unsigned i;
+
+    for (i = 0; i < NV; i++) {
+        u128 a = vu[i];
+        i128 s = (i128)a;
+
+        put_s("value ");
+        put_udec(i);
+        put_s("\n");
+        p128(" neg", -a);
+        p128(" not", ~a);
+        p_i(" lnot", !a);
+        p_i(" bool", (_Bool)a);
+        p_i(" if", a ? 1 : 2);
+        p128(" plus", +a);
+        if (s != (i128)MK(0x8000000000000000ull, 0))
+            p128(" sneg", (u128)negate(s));
+        p_i(" tochar", (signed char)a);
+        p_u(" touchar", (unsigned char)a);
+        p_i(" toshort", (short)a);
+        p_i(" toint", (int)a);
+        p_u(" touint", (unsigned)a);
+        p_i(" tolong", (long)a);
+        p_u(" toulong", (unsigned long)a);
+        p_i(" tobool", (_Bool)s);
+    }
+}
+
+static void shifts(void)
+{
+    unsigned i, k;
+
+    for (i = 0; i < NV; i++) {
+        for (k = 0; k < sizeof vi / sizeof vi[0]; k++) {
+            int n = vi[k];
+            u128 a = vu[i];
+
+            if (n < 0)
+                continue;
+            put_s("shift ");
+            put_udec(i);
+            put_s(",");
+            put_udec((unsigned)n);
+            put_s("\n");
+            p128(" shl", a << n);
+            p128(" lshr", a >> n);
+            p128(" ashr", (u128)((i128)a >> n));
+        }
+    }
+}
+
+static void from_int(void)
+{
+    int k;
+
+    for (k = 0; k < (int)(sizeof vi / sizeof vi[0]); k++) {
+        int n = vi[k];
+        long l = (long)n * 0x10000001L;
+        unsigned u = (unsigned)n * 0x9e3779b9u;
+        unsigned long ul = (unsigned long)n * 0x9e3779b97f4a7c15ul;
+        signed char sc = (signed char)(n * 37);
+        unsigned short us = (unsigned short)(n * 4099);
+        _Bool b = n != 0;
+
+        p128("from int", (i128)n);
+        p128("from int u", (u128)n);
+        p128("from long", (i128)l);
+        p128("from uint", (i128)u);
+        p128("from ulong", (u128)ul);
+        p128("from ulong s", (i128)ul);
+        p128("from schar", (u128)sc);
+        p128("from ushort", (i128)us);
+        p128("from bool", (u128)b);
+    }
+}
+
+static void floats(void)
+{
+    unsigned k;
+
+    for (k = 0; k < sizeof vd / sizeof vd[0]; k++) {
+        double d = vd[k];
+
+        if (d < 1.7e38)
+            p128("d->i", (u128)D2I(d));
+        if (d >= 0)
+            p128("d->u", D2U(d));
+    }
+    for (k = 0; k < sizeof vf / sizeof vf[0]; k++) {
+        float f = vf[k];
+
+        if (f > -1.7e38f && f < 1.7e38f)
+            p128("f->i", (u128)D2I(f));
+        if (f >= 0)
+            p128("f->u", D2U(f));
+    }
+    for (k = 0; k < sizeof vl / sizeof vl[0]; k++) {
+        long double l = vl[k];
+
+        if (l < 1.7e38L)
+            p128("l->i", (u128)D2I(l));
+        if (l >= 0)
+            p128("l->u", D2U(l));
+    }
+    for (k = 0; k < NV; k++) {
+        u128 a = vu[k];
+        double d = U2D(a), ds = I2D(a);
+        float f = U2F(a), fs = I2F(a);
+        long double l = U2L(a), ls = I2L(a);
+        unsigned long long bd, bds;
+        unsigned bf, bfs;
+        unsigned char bl[10], bls[10];
+
+        memcpy(&bd, &d, 8);
+        memcpy(&bds, &ds, 8);
+        memcpy(&bf, &f, 4);
+        memcpy(&bfs, &fs, 4);
+        memcpy(bl, &l, 10);
+        memcpy(bls, &ls, 10);
+        put_s("tofloat ");
+        put_udec(k);
+        put_s("\n");
+        p_x(" u->d", bd);
+        p_x(" i->d", bds);
+        p_x(" u->f", bf);
+        p_x(" i->f", bfs);
+        p_bytes(" u->l", bl, 10);
+        p_bytes(" i->l", bls, 10);
+    }
+    {
+        /* rounding to nearest even at the precision boundary */
+        static volatile u128 r[] = {
+            MK(0, 0x20000000000001ull), MK(0, 0x20000000000003ull),
+            MK(0, 0x1000001ull), MK(0, 0x1000003ull), MK(0, 0x1000002ull),
+            MK(0x1, 0x8000000000000000ull), MK(0x1, 0x8000000000000001ull),
+            MK(0x1, 0x0000000000000001ull), MK(0x3, 0x0000000000000001ull),
+            MK(0xffffffffffffffffull, 0xffffffffffffffffull),
+            MK(0xffffffffffffff80ull, 0), MK(0xfffffffffffffc00ull, 0),
+            MK(0xfffffffffffffbffull, 0xffffffffffffffffull),
+        };
+        for (k = 0; k < sizeof r / sizeof r[0]; k++) {
+            double d = U2D(r[k]);
+            float f = U2F(r[k]);
+            long double l = U2L(r[k]);
+            unsigned long long bd;
+            unsigned bf;
+            unsigned char bl[10];
+
+            memcpy(&bd, &d, 8);
+            memcpy(&bf, &f, 4);
+            memcpy(bl, &l, 10);
+            p_x("round d", bd);
+            p_x("round f", bf);
+            p_bytes("round l", bl, 10);
+        }
+    }
+}
+
+static void objects(void)
+{
+    i128 a = st_i;
+    u128 arr[4];
+    struct { int x; u128 w; short y; } s = { 1, MK(5, 6), 2 };
+    union { u128 w; double d; } un;
+    int k;
+
+    p128("st_i", (u128)a);
+    p128("st_u", st_u);
+    p128("st_big", st_big);
+    p128("st_s", (u128)st_s.w);
+    p_i("st_s.c", st_s.c);
+    p128("st_arr2", st_arr[2]);
+    p_x("st_un.q0", st_un.q[0]);
+    p_x("st_un.q1", st_un.q[1]);
+    p_bytes("st_u bytes", &st_u, 16);
+    for (k = 0; k < 4; k++)
+        arr[k] = (u128)k << (k * 30);
+    for (k = 0; k < 4; k++)
+        p128("arr", arr[k]);
+    s.w += s.y;
+    p128("s.w", s.w);
+    p_i("s.x", s.x);
+    p_i("s.y", s.y);
+    un.w = MK(0x4000000000000000ull, 0x3ff0000000000000ull);
+    p_x("un low as double bits", un.w == MK(0x4000000000000000ull, 0x3ff0000000000000ull));
+    p_i("un.d==1", un.d == 1.0);
+    a++;
+    p128("a++", (u128)a);
+    --a;
+    p128("--a", (u128)a);
+    a *= 3;
+    p128("a*=3", (u128)a);
+    a <<= 70;
+    p128("a<<=70", (u128)a);
+    a >>= 3;
+    p128("a>>=3", (u128)a);
+#ifdef RUNTEST_SLOPCC
+    a /= -7;
+#else
+    a = SDIV(a, -7);
+#endif
+    p128("a/=-7", (u128)a);
+#ifdef RUNTEST_SLOPCC
+    a %= 1000;
+#else
+    a = SREM(a, 1000);
+#endif
+    p128("a%=1000", (u128)a);
+    a |= MK(1, 0);
+    a &= MK(3, 0xff);
+    a ^= 0x55;
+    p128("a|&^", (u128)a);
+    p128("add()", add(vu[4], vu[2]));
+    p_i("sizeof", sizeof(i128));
+    p_i("alignof", _Alignof(u128));
+    /* folded constants */
+    p128("const mul", (u128)0x123456789abcdefull * 0x1000000000000ull);
+    p128("const div", MK(1, 0) / 3);
+    p128("const neg", (u128)-(i128)1);
+    p_i("const cmp", (i128)-1 < (i128)0);
+    {
+        i128 x = vu[4], y = vu[8];
+        int count = 0;
+
+        while (x > y) {
+            x -= y;
+            count++;
+        }
+        p_i("loop count", count);
+        p128("loop rest", (u128)x);
+        for (x = 0; x != 5; x++)
+            count++;
+        p_i("for count", count);
+        switch ((int)(vu[9] * 2)) {
+        case 14:
+            put_s("switch 14\n");
+            break;
+        default:
+            put_s("switch default\n");
+        }
+    }
+}
+
+int main(void)
+{
+    arith();
+    unary();
+    shifts();
+    from_int();
+    floats();
+    objects();
+    return 0;
+}

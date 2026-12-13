@@ -228,7 +228,7 @@ def generated(binary, d):
     lnk = os.path.join(d, "link.s")
     bad = os.path.join(d, "refused.c")
     write(tgt, "precious\n")
-    write(bad, "int g(int n, ...) { return n; }\n")
+    write(bad, "void g(void) { _Alignas(32) char c = 0; (void)c; }\n")
     if os.path.lexists(os.path.join(ROOT, lnk)):
         os.unlink(os.path.join(ROOT, lnk))
     os.symlink("target.s", os.path.join(ROOT, lnk))
@@ -287,10 +287,10 @@ def generated(binary, d):
                   for k in range(3000))
     write(late, "int sink(char *);\n" + fns +
           "int big(void) { char a[1100000000]; return sink(a); }\n"
-          "int later(int n, ...) { return n; }\n")
+          "int later(void) { _Alignas(32) char c = 0; return c; }\n")
     expect("a late frame error writes nothing to a pipe", ["-S", "-o", "/dev/stdout", late], 1,
            out="", err="%s:3002: error: function frame too large: more than 1073741824 bytes\n"
-                       "%s:3003: error: not supported yet: variadic function definitions (sub-item 14f)\n"
+                       "%s:3003: error: not supported yet: automatic objects aligned to more than 16 bytes\n"
                        % (late, late))
 
 
