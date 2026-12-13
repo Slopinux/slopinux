@@ -26,6 +26,8 @@ As an ordinary user (the user scope):
 
 ```sh
 # SPAM refuses the symlink in /etc/ssl/certs; take a regular copy first.
+# A Slopinux image without ca-certificates needs the same PEM from a trusted
+# host; check its SHA-256 against the table above before using it.
 cp -L /etc/ssl/certs/GTS_Root_R4.pem ~/gts-root-r4.pem
 chmod 0444 ~/gts-root-r4.pem
 spam repo add main https://spam.piwo.ovh \
