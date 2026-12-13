@@ -18,6 +18,7 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 report="$REPORTS/slopuser-auth-$stamp.txt"
 log="$LOGS/slopuser-auth-$stamp.log"
 failures=0
+skips=0
 
 mkdir -p "$REPORTS" "$LOGS" || exit 1
 : >"$log"
@@ -26,6 +27,12 @@ fail() {
     echo "slopuser-auth-test: FAIL: $*" >&2
     echo "FAIL: $*" >>"$log"
     failures=$((failures + 1))
+}
+
+skip() {
+    echo "slopuser-auth-test: SKIP: $*"
+    echo "SKIP: $*" >>"$log"
+    skips=$((skips + 1))
 }
 
 if [ ! -x "$BIN" ]; then
@@ -172,8 +179,12 @@ expect_hooks 0 "a clean file named - with hooks on standard input" "-"
 hooks_dir=$hooks
 hooks_input=/dev/null
 expect_hooks 2 "a missing file" "$hooks/missing"
-if [ "$(id -u)" -ne 0 ]; then
-    cp "$hooks/clean" "$hooks/unreadable" && chmod 000 "$hooks/unreadable" || exit 1
+# Root, and a filesystem that does not enforce modes (the Docker Desktop bind mount),
+# can still read the file after chmod 000; only then is the case skipped.
+cp "$hooks/clean" "$hooks/unreadable" && chmod 000 "$hooks/unreadable" || exit 1
+if [ -r "$hooks/unreadable" ]; then
+    skip "test-hook check, an unreadable file: still readable after chmod 000 (root, or a filesystem that does not enforce file modes)"
+else
     expect_hooks 2 "an unreadable file" "$hooks/unreadable"
 fi
 
@@ -227,6 +238,7 @@ fi
     echo "binary: $BIN"
     echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, slop_wipe calls in login/passwd/slopuser (regular and UBSan), no test-only hooks in them and the hooks found in the test builds, the test-hook check failing closed when grep, sort or tr is missing or fails"
     echo "result: $result"
+    echo "skipped: $skips"
     echo "log: $log"
 } >"$report"
 
@@ -234,5 +246,5 @@ if [ "$failures" -ne 0 ]; then
     echo "slopuser-auth-test: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "slopuser-auth-test: PASS; report: $report"
+echo "slopuser-auth-test: PASS ($skips skipped); report: $report"
 exit 0
