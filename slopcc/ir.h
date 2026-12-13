@@ -388,6 +388,9 @@ struct lval {
     struct ir_mem mem;       /* the object (bit-fields: the byte holding the first bit) */
     struct type *type;       /* its type, qualified */
     struct decl *field;      /* a bit-field member, else NULL */
+    unsigned char in_object; /* 14k: mem is a register address inside a declared object
+                                (an element of a declared array): its members need no
+                                wrap-around test */
 };
 
 int lower_lvalue(struct cg *g, struct node *e, struct lval *lv);

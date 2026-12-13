@@ -228,21 +228,19 @@ static int index_checked(struct cg *g, struct node *e, struct lval *lv, int addr
     const struct type *at = NULL;
     int from_ptr = 1, folded = is_folded(idx);
     int64_t k = 0;
-    unsigned p, i = 0, off;
+    unsigned p = 0, i = 0, off;
+    struct lval alv;
 
     if (ptr->kind == N_CONV && ptr->op == CV_DECAY) {
-        struct lval alv;
-
         if (lower_lvalue(g, ptr->a, &alv) < 0)
             return -1;
         at = ptr->a->ety;
-        from_ptr = alv.mem.base == MB_REG;
-        p = ir_addr(g, &alv.mem);
+        from_ptr = alv.mem.base == MB_REG && !alv.in_object;
     } else {
         p = lower_rvalue(g, ptr);
+        if (p == 0)
+            return -1;
     }
-    if (p == 0)
-        return -1;
     if (folded) {
         k = const_i64(idx);
         if (!is_signed_kind(int_kind(idx->ety)) && cg_size(idx->ety) < 8)
@@ -262,11 +260,15 @@ static int index_checked(struct cg *g, struct node *e, struct lval *lv, int addr
     }
     if (folded && !from_ptr && size <= ((uint64_t)1 << 31) && k > -((int64_t)1 << 31) &&
         k < ((int64_t)1 << 31)) {
-        /* a declared object plus a constant: no address arithmetic to check */
-        mem_of_vreg(&lv->mem, p);
+        /* a declared object plus a constant: no address arithmetic to check, and the
+         * object's own addressing (a symbol or a frame slot) is kept */
+        lv->mem = alv.mem;
+        lv->in_object = alv.in_object;
         lower_mem_offset(g, &lv->mem, k * (int64_t)size);
         return g->failed ? -1 : 0;
     }
+    if (at != NULL && (p = ir_addr(g, &alv.mem)) == 0)
+        return -1;
     if (folded) {
         off = (uint64_t)k * size == 0 ? 0 : ir_const(g, IT_I64, (int64_t)((uint64_t)k * size));
     } else {
@@ -283,6 +285,7 @@ static int index_checked(struct cg *g, struct node *e, struct lval *lv, int addr
     if (at == NULL && !addr_only)
         chk_deref(g, p, e->ety);
     mem_of_vreg(&lv->mem, p);
+    lv->in_object = !from_ptr;
     return g->failed ? -1 : 0;
 }
 
@@ -363,6 +366,7 @@ static int lvalue(struct cg *g, struct node *e, struct lval *lv)
     lv->mem.off = 0;
     lv->type = e->ety;
     lv->field = NULL;
+    lv->in_object = 0;
     if (g->failed)
         return -1;
     ir_located(g, e->file, e->line);
@@ -444,7 +448,8 @@ static int lvalue(struct cg *g, struct node *e, struct lval *lv)
             cg_error(g, e->file, e->line, "internal error: member offset");
             return -1;
         }
-        if (san && lv->mem.base == MB_REG && e->off != 0 && e->off < ((uint64_t)1 << 31)) {
+        if (san && lv->mem.base == MB_REG && !lv->in_object && e->off != 0 &&
+            e->off < ((uint64_t)1 << 31)) {
             /* a member of an object behind a pointer: the address must not wrap */
             p = chk_ptr_add(g, ir_addr(g, &lv->mem), ir_const(g, IT_I64, (int64_t)e->off), 1);
             mem_of_vreg(&lv->mem, p);
