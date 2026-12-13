@@ -395,8 +395,8 @@ void lower_zero(struct cg *g, const struct ir_mem *dst, uint64_t size)
 /*
  * The address of the structure or union value e: an lvalue's own storage, or for the
  * values that are not lvalues the storage they were computed from: the left operand
- * of `=` (after the copy), the operand `?:` selected, the right operand of `,`.
- * Functions returning structures by value are refused (14f).
+ * of `=` (after the copy), the operand `?:` selected, the right operand of `,`, the
+ * frame slot a call returned it in, or va_arg's copy (14f).
  */
 unsigned lower_struct_value(struct cg *g, struct node *e)
 {
@@ -418,9 +418,9 @@ unsigned lower_struct_value(struct cg *g, struct node *e)
     case N_CONV: case N_CAST:
         return lower_struct_value(g, e->a);
     case N_CALL:
-        cg_unsupported(g, e->file, e->line, "structure or union returned by value "
-                       "(sub-item 14f)");
-        return 0;
+        return lower_struct_call(g, e);
+    case N_BUILTIN: /* va_arg of a structure or union type */
+        return lower_va_arg(g, e);
     case N_IDENT: case N_MEMBER: case N_INDEX: case N_COMPOUND: case N_UNARY:
     case N_STRING: {
         struct lval lv;

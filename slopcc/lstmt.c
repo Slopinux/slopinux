@@ -244,11 +244,58 @@ static void for_stmt(struct cg *g, struct node *n)
     ir_place(g, end);
 }
 
+/*
+ * `return` of a structure or union (System V ABI 3.2.3): in memory, it is copied to the
+ * address the caller passed (kept in g->sret_slot), which is returned in %rax; in
+ * registers or %st0, it is copied to a frame slot padded to whole eightbytes, from
+ * which the back end loads the registers.
+ */
+static void ret_aggregate(struct cg *g, struct node *e)
+{
+    const struct ir_agg *a = &g->ret_agg;
+    unsigned src = lower_struct_value(g, e);
+    struct ir_mem m;
+    struct ir_ins *i;
+
+    if (src == 0 || g->failed)
+        return;
+    m.sym = NULL;
+    m.off = 0;
+    if (a->ret_memory) {
+        unsigned dst;
+
+        m.base = MB_FRAME;
+        m.v = g->sret_slot;
+        dst = ir_load(g, IT_I64, &m, 8, 0, 0);
+        mem_of_vreg(&m, dst);
+        lower_copy(g, &m, src, a->size);
+        ir_located(g, e->file, e->line);
+        i = ir_ins(g, IR_RET, IT_I64);
+        if (i != NULL)
+            i->a = dst;
+        return;
+    }
+    m.base = MB_FRAME;
+    m.v = ir_slot(g, abi_padded(a), 16, NULL);
+    if (m.v == 0)
+        return;
+    lower_copy(g, &m, src, a->size);
+    i = ir_ins(g, IR_RET, IT_NONE);
+    if (i != NULL) {
+        i->agg = a;
+        i->mem = m;
+    }
+}
+
 static void ret_stmt(struct cg *g, struct node *n)
 {
     unsigned v = 0;
     struct ir_ins *i;
 
+    if (n->a != NULL && is_struct_union(g->ret)) {
+        ret_aggregate(g, n->a);
+        return;
+    }
     if (n->a != NULL) {
         if (is_void(g->ret)) {
             lower_effect(g, n->a);
@@ -339,7 +386,7 @@ void lower_stmt(struct cg *g, struct node *n)
         ret_stmt(g, n);
         return;
     case N_ASM:
-        cg_unsupported(g, n->file, n->line, "__asm__ statements (sub-item 14f)");
+        lower_asm(g, n);
         return;
     default:
         cg_error(g, n->file, n->line, "internal error: unknown statement");

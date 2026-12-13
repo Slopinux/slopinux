@@ -12,7 +12,7 @@
  *       v3:i32 = load.4s [slot1+0]
  *       v4:i32 = add v2, v3
  *       brcmp lt.i32 v4, v5 ? B4 : B5
- *       v6:i64 = call f(v1, v2)  (noproto: %al set)
+ *       v6:i64 = call f(v1, v2)  (%al set)
  *       ret.i32 v6
  *   data x [global] .data size 16 align 8
  *     bytes 1 0 0 0
@@ -29,9 +29,25 @@
 
 static const char *type_name(int t)
 {
-    static const char *const names[] = { "none", "i32", "i64", "f32", "f64", "f80" };
+    static const char *const names[] = { "none", "i32", "i64", "f32", "f64", "f80", "i128" };
 
-    return t >= IT_NONE && t <= IT_F80 ? names[t] : "?";
+    return t >= IT_NONE && t <= IT_I128 ? names[t] : "?";
+}
+
+/* An aggregate's class: "agg N int,sse", "agg N memory" or "agg N x87". */
+static void agg(struct cg *g, const struct ir_agg *a)
+{
+    static const char *const k[] = { "none", "int", "sse" };
+
+    out_fmt(g, "agg %llu ", (unsigned long long)a->size);
+    if (a->ret_x87)
+        out_str(g, "x87");
+    else if (a->memory)
+        out_str(g, "memory");
+    else if (a->n == 2)
+        out_fmt(g, "%s,%s", k[a->cls[0]], k[a->cls[1]]);
+    else
+        out_str(g, k[a->cls[0]]);
 }
 
 /* A floating constant as an exact hexadecimal floating value (sfval.c). */
@@ -78,6 +94,14 @@ static void instruction(struct cg *g, const struct ir_func *f, const struct ir_i
         out_str(g, "\n");
         return;
     case IR_PARAM:
+        if (i->agg != NULL) {
+            out_str(g, "param ");
+            mem(g, &i->mem);
+            out_fmt(g, ", %lld ", (long long)i->imm);
+            agg(g, i->agg);
+            out_str(g, "\n");
+            return;
+        }
         dst(g, f, i->dst);
         out_fmt(g, "param %lld\n", (long long)i->imm);
         return;
@@ -111,9 +135,26 @@ static void instruction(struct cg *g, const struct ir_func *f, const struct ir_i
         else
             out_fmt(g, "*v%u", i->a);
         out_str(g, "(");
-        for (k = 0; k < i->nargs; k++)
-            out_fmt(g, "%sv%u", k == 0 ? "" : ", ", i->args[k]);
-        out_str(g, i->sign ? ")  (noproto: %al set)\n" : ")\n");
+        for (k = 0; k < i->nargs; k++) {
+            if (i->aggs != NULL && i->aggs[k].cls != NULL) {
+                out_str(g, k == 0 ? "" : ", ");
+                if (i->aggs[k].cls->memory)
+                    out_fmt(g, "[v%u] ", i->args[k]);
+                else
+                    out_fmt(g, "[slot%u] ", i->aggs[k].slot);
+                agg(g, i->aggs[k].cls);
+            } else {
+                out_fmt(g, "%sv%u", k == 0 ? "" : ", ", i->args[k]);
+            }
+        }
+        out_str(g, ")");
+        if (i->agg != NULL) {
+            out_str(g, " -> ");
+            mem(g, &i->mem);
+            out_str(g, " ");
+            agg(g, i->agg);
+        }
+        out_str(g, i->sign ? "  (%al set)\n" : "\n");
         return;
     case IR_ZERO:
         out_str(g, "zero ");
@@ -135,7 +176,55 @@ static void instruction(struct cg *g, const struct ir_func *f, const struct ir_i
         out_fmt(g, "brcmp %s.%s v%u, v%u ? B%u : B%u\n", ir_cc_name(i->cc), type_name(i->type),
                 i->a, i->b, i->t->id, i->f->id);
         return;
+    case IR_COPYN:
+        out_str(g, "copyn ");
+        mem(g, &i->mem);
+        out_fmt(g, ", [v%u], v%u\n", i->b, i->c);
+        return;
+    case IR_VASTART:
+        out_fmt(g, "vastart [v%u]\n", i->a);
+        return;
+    case IR_ASM: {
+        size_t p;
+
+        out_str(g, "asm \"");
+        for (p = 0; p < i->asm_->len; p++) {
+            char c = i->asm_->text[p];
+
+            if (c == '\1' && p + 1 < i->asm_->len)
+                out_fmt(g, "%%%u", (unsigned)(unsigned char)i->asm_->text[++p] - 1u);
+            else if (c == '\n')
+                out_str(g, "\\n");
+            else
+                out_put(g, &c, 1);
+        }
+        out_str(g, "\"");
+        for (k = 0; k < i->asm_->nops; k++) {
+            const struct ir_asmop *o = &i->asm_->ops[k];
+            static const char *const kinds[] = { "reg", "xmm", "x87", "mem" };
+
+            out_fmt(g, " %s%u", kinds[o->kind], (unsigned)o->reg);
+            if (o->kind == AO_MEM) {
+                out_str(g, " ");
+                mem(g, &o->mem);
+            }
+            if (o->in && o->kind != AO_MEM)
+                out_fmt(g, " <- v%u", o->v);
+            if (o->out && o->kind != AO_MEM)
+                out_fmt(g, " -> v%u", o->dst);
+        }
+        out_str(g, "\n");
+        return;
+    }
     case IR_RET:
+        if (i->agg != NULL) {
+            out_str(g, "ret ");
+            mem(g, &i->mem);
+            out_str(g, " ");
+            agg(g, i->agg);
+            out_str(g, "\n");
+            return;
+        }
         if (i->a != 0)
             out_fmt(g, "ret.%s v%u\n", type_name(i->type), i->a);
         else
@@ -156,12 +245,17 @@ void dump_function(struct cg *g, struct ir_func *f)
     const struct ir_block *b;
     unsigned k;
 
-    out_fmt(g, "function %s%s params %u vregs %u\n", f->sym->name, f->global ? " [global]" : "",
-            f->nparams, f->nvregs - 1);
-    for (k = 1; k < f->nslots; k++)
-        out_fmt(g, "  slot %u %s: size %llu, align %llu\n", k,
+    out_fmt(g, "function %s%s params %u vregs %u%s\n", f->sym->name,
+            f->global ? " [global]" : "", f->nparams, f->nvregs - 1,
+            f->variadic ? " variadic" : "");
+    for (k = 1; k < f->nslots; k++) {
+        out_fmt(g, "  slot %u %s: size %llu, align %llu", k,
                 f->slots[k].name != NULL ? f->slots[k].name : "(temporary)",
                 (unsigned long long)f->slots[k].size, (unsigned long long)f->slots[k].align);
+        if (f->slots[k].incoming != 0)
+            out_fmt(g, ", incoming parameter %u", f->slots[k].incoming - 1);
+        out_str(g, "\n");
+    }
     for (b = f->blocks; b != NULL; b = b->next) {
         const struct ir_ins *i;
 

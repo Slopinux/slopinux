@@ -181,6 +181,20 @@ unsigned lower_convert(struct cg *g, unsigned v, const struct type *from, const 
     tt = cg_ir_type(g, to, g->lfile, g->lline);
     if (tt == IT_NONE)
         return 0;
+    if (tt == IT_I128) {
+        /* __int128 (14f, l128.c): the same bits for either signedness */
+        if (IT_FLOATING(ft))
+            return l128_from_float(g, v, signed_type(to));
+        return ft == IT_I128 ? v : l128_from(g, v, signed_type(from));
+    }
+    if (ft == IT_I128) {
+        if (IT_FLOATING(tt))
+            return l128_to_float(g, v, signed_type(from), tt);
+        /* the low 64 bits, then narrowed like a 64-bit value */
+        v = l128_lo(g, v);
+        ft = IT_I64;
+        from = g->s->basic[signed_type(from) ? TY_LONG : TY_ULONG];
+    }
     if (IT_FLOATING(tt)) {
         if (IT_FLOATING(ft))
             return ft == tt ? v : ir_unop(g, IR_FCONV, tt, v);
@@ -297,7 +311,8 @@ static unsigned arith(struct cg *g, int punct, const struct type *t, unsigned a,
     if (IT_FLOATING(it) && (op == IR_SDIV || op == IR_UDIV))
         op = IR_FDIV;
     if (op == IR_SHL || op == IR_SAR || op == IR_SHR)
-        b = lower_convert(g, b, bt, it == IT_I64 ? g->s->basic[TY_ULONG] : g->s->basic[TY_UINT]);
+        b = lower_convert(g, b, bt, it == IT_I128 ? g->s->basic[TY_UINT128]
+                                 : it == IT_I64 ? g->s->basic[TY_ULONG] : g->s->basic[TY_UINT]);
     return ir_binop(g, op, it, a, b);
 }
 
@@ -480,12 +495,28 @@ static struct decl *direct_callee(const struct node *f)
     return NULL;
 }
 
-static unsigned call(struct cg *g, struct node *e)
+/*
+ * A call (C17 6.5.2.2; System V ABI 3.2.3). Arguments are evaluated left to right
+ * after the function designator (D-140 choice 13). An aggregate argument in registers
+ * is copied to a frame slot padded to whole eightbytes, from which the back end loads
+ * the registers; one in memory is copied by the back end from its address to the
+ * stack. An aggregate result in memory goes to a new frame slot whose address is passed
+ * as the hidden first argument; one in registers or %st0 is stored by the back end to a
+ * new padded slot. lower_struct_value() takes the slot's address as the call's value.
+ *
+ * %al gets the number of vector registers used for a call to a variadic function (the
+ * ABI asks for an upper bound) and for a call through a type without a prototype (the
+ * callee may be variadic: undefined, 6.5.2.2p6, but GCC keeps such calls working).
+ */
+static unsigned call_value(struct cg *g, struct node *e, unsigned *agg_addr)
 {
     struct type *pt = e->a->ety, *ft;
     struct decl *callee;
     struct node *arg;
-    unsigned n = 0, k, fv = 0, *args;
+    unsigned n = 0, k, fv = 0, first = 0, *args;
+    struct ir_callagg *aggs = NULL;
+    struct ir_agg *ragg = NULL;
+    unsigned rslot = 0;
     struct ir_ins *i;
     int rt = IT_NONE;
     unsigned dst = 0;
@@ -498,27 +529,72 @@ static unsigned call(struct cg *g, struct node *e)
     if (cg_check_func_type(g, ft, e->file, e->line, 1) < 0)
         return 0;
     for (arg = e->b; arg != NULL; arg = arg->next) {
-        if (is_struct_union(arg->ety)) {
-            cg_unsupported(g, arg->file, arg->line, "structure or union passed by value "
-                           "(sub-item 14f)");
-            return 0;
-        }
-        if (cg_ir_type(g, arg->ety, arg->file, arg->line) == IT_NONE)
+        if (!is_struct_union(arg->ety) &&
+            cg_ir_type(g, arg->ety, arg->file, arg->line) == IT_NONE)
             return 0;
         n++;
+    }
+    if (is_struct_union(ft->base)) {
+        ragg = ir_alloc(g, sizeof *ragg);
+        if (ragg == NULL || abi_classify(g, ft->base, ragg, e->file, e->line) < 0)
+            return 0;
+        rslot = ir_slot(g, ragg->ret_memory ? ragg->size : abi_padded(ragg),
+                        ragg->align < 8 ? 8 : ragg->align, NULL);
+        if (rslot == 0)
+            return 0;
+        first = ragg->ret_memory;
     }
     callee = direct_callee(e->a);
     if (callee == NULL)
         fv = lower_rvalue(g, e->a);
-    args = ir_alloc(g, (n == 0 ? 1 : n) * sizeof *args);
+    args = ir_alloc(g, (n + first == 0 ? 1 : n + first) * sizeof *args);
     if (args == NULL)
         return 0;
-    for (arg = e->b, k = 0; arg != NULL; arg = arg->next, k++) {
-        args[k] = lower_rvalue(g, arg);
-        if (args[k] == 0)
+    for (arg = e->b, k = first; arg != NULL; arg = arg->next, k++) {
+        struct ir_agg *a;
+        unsigned src;
+
+        if (!is_struct_union(arg->ety)) {
+            args[k] = lower_rvalue(g, arg);
+            if (args[k] == 0)
+                return 0;
+            continue;
+        }
+        if (aggs == NULL && (aggs = ir_alloc(g, (n + first) * sizeof *aggs)) == NULL)
             return 0;
+        a = ir_alloc(g, sizeof *a);
+        if (a == NULL || abi_classify(g, arg->ety, a, arg->file, arg->line) < 0)
+            return 0;
+        src = lower_struct_value(g, arg);
+        if (src == 0)
+            return 0;
+        aggs[k].cls = a;
+        if (a->memory) {
+            args[k] = src;
+        } else {
+            struct ir_mem m;
+
+            m.base = MB_FRAME;
+            m.v = ir_slot(g, abi_padded(a), 16, NULL);
+            m.sym = NULL;
+            m.off = 0;
+            if (m.v == 0)
+                return 0;
+            lower_copy(g, &m, src, a->size);
+            aggs[k].slot = m.v;
+            args[k] = 0;
+        }
     }
-    if (!is_void(ft->base)) {
+    if (first) {
+        struct ir_mem m;
+
+        m.base = MB_FRAME;
+        m.v = rslot;
+        m.sym = NULL;
+        m.off = 0;
+        args[0] = ir_addr(g, &m);
+    }
+    if (ragg == NULL && !is_void(ft->base)) {
         rt = cg_ir_type(g, ft->base, e->file, e->line);
         if (rt == IT_NONE)
             return 0;
@@ -530,18 +606,45 @@ static unsigned call(struct cg *g, struct node *e)
         return 0;
     i->dst = dst;
     i->args = args;
-    i->nargs = n;
+    i->nargs = n + first;
+    i->aggs = aggs;
     if (callee != NULL)
         i->sym = cg_decl_sym(g, callee);
     else
         i->a = fv;
-    /* a callee without a prototype may be variadic (the call would be undefined, C17
-     * 6.5.2.2p6, but GCC keeps such calls working): %al gets the number of vector
-     * registers used, 0, as the ABI asks of calls to variadic functions */
-    i->sign = ft->proto != FN_PROTOTYPE;
+    i->sign = ft->proto != FN_PROTOTYPE || ft->variadic;
+    if (ragg != NULL) {
+        struct ir_mem m;
+
+        m.base = MB_FRAME;
+        m.v = rslot;
+        m.sym = NULL;
+        m.off = 0;
+        if (!ragg->ret_memory) {
+            i->agg = ragg;
+            i->mem = m;
+        }
+        if (agg_addr != NULL)
+            *agg_addr = ir_addr(g, &m);
+        return 0;
+    }
     if (dst == 0)
         return 0;
     return lower_canonical(g, dst, ft->base);
+}
+
+static unsigned call(struct cg *g, struct node *e)
+{
+    return call_value(g, e, NULL);
+}
+
+/* The address of the structure or union a call returns (lmem.c). */
+unsigned lower_struct_call(struct cg *g, struct node *e)
+{
+    unsigned a = 0;
+
+    (void)call_value(g, e, &a);
+    return a;
 }
 
 /* ----------------------------------------------------------------- values */
@@ -675,9 +778,6 @@ static unsigned fpclassify(struct cg *g, struct node *e)
 
 static unsigned builtin(struct cg *g, struct node *e)
 {
-    const struct builtin_info *b = builtin_info(e->builtin);
-    char what[96];
-
     switch (e->builtin) {
     case B_ISNAN: case B_ISINF: case B_ISFINITE: case B_ISNORMAL: case B_SIGNBIT: {
         unsigned v = lower_rvalue(g, e->a);
@@ -694,9 +794,7 @@ static unsigned builtin(struct cg *g, struct node *e)
         cg_error(g, e->file, e->line, "internal error: floating builtin without a value");
         return 0;
     }
-    (void)snprintf(what, sizeof what, "%s (sub-item 14f)", b != NULL ? b->name : "builtin");
-    cg_unsupported(g, e->file, e->line, what);
-    return 0;
+    return lower_builtin(g, e);
 }
 
 static unsigned unary(struct cg *g, struct node *e)
@@ -757,6 +855,8 @@ unsigned lower_rvalue(struct cg *g, struct node *e)
         t = cg_ir_type(g, e->ety, e->file, e->line);
         if (IT_FLOATING(t))
             return ir_fconst(g, t, e->ival, e->ihi); /* the value's bits (sconst.c) */
+        if (t == IT_I128)
+            return l128_const(g, node_value(e).lo, node_value(e).hi);
         return t == IT_NONE ? 0 : ir_const(g, t, const_i64(e));
     }
     if (is_struct_union(e->ety))

@@ -29,7 +29,7 @@ struct piece {
     unsigned char kind;      /* PK_* */
     unsigned bit, width;     /* PK_BITS */
     uint64_t value;          /* PK_INT (the low 8 bytes), PK_BITS */
-    uint64_t value_hi;       /* PK_INT of more than 8 bytes (long double): the rest */
+    uint64_t value_hi;       /* PK_INT of more than 8 bytes (long double, __int128): the rest */
     const struct strlit *str;/* PK_STRING */
     unsigned unit;
     struct ir_sym *sym;      /* PK_ADDR */
@@ -201,10 +201,6 @@ static int make_piece(struct cg *g, struct init_elem *e, struct piece *p)
             p->size = (x->str->count + 1) * p->unit;
         return 0;
     }
-    if (t->kind == TY_INT128 || t->kind == TY_UINT128) {
-        cg_unsupported(g, x->file, x->line, "__int128 objects (sub-item 14f)");
-        return -1;
-    }
     if (!is_scalar(t)) {
         cg_error(g, x->file, x->line, "internal error: aggregate static initializer");
         return -1;
@@ -215,7 +211,8 @@ static int make_piece(struct cg *g, struct init_elem *e, struct piece *p)
          * is 10 bytes of value and 6 of padding, written as zeros like GCC does) */
         p->kind = PK_INT;
         p->value = (uint64_t)const_i64(x);
-        p->value_hi = is_floating(t) ? x->ihi : 0;
+        /* a floating value's high bits, or an __int128's high 64 bits (14f) */
+        p->value_hi = is_floating(t) || p->size == 16 ? x->ihi : 0;
         return 0;
     }
     if (is_floating(t)) {

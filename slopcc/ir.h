@@ -15,6 +15,10 @@
  * lmem.c    lvalues: addresses, loads and stores, bit-fields, block copies
  * lstmt.c   statements, switch dispatch, block-scope declarations and initializers
  * ldata.c   objects with static storage duration: initializer images, string literals
+ * l128.c    __int128 operations lowered to operations on 64-bit halves (14f)
+ * abi.c     the System V classification of aggregates passed by value (14f)
+ * lbuiltin.c the __builtin_* calls other than the floating ones, va_arg (14f)
+ * lasm.c    __asm__ statements (14f)
  * x86.c     instruction selection and frame layout for x86-64 (System V ABI)
  * asmout.c  the assembly text: sections, symbols, data directives
  *
@@ -59,8 +63,10 @@
 #define IR_MAX_LABELS    2000000000u  /* code labels of one translation unit */
 #define IR_MAX_SYMBOLS   2000000000u  /* generated data labels of one translation unit */
 
-/* IR types. 14f adds the 128-bit integer. */
-enum ir_type { IT_NONE, IT_I32, IT_I64, IT_F32, IT_F64, IT_F80 };
+/* IR types. I128 (14f, README §14) is __int128 and unsigned __int128: it is only
+ * loaded, stored, copied, passed and returned as a whole; every operation on it is
+ * lowered to I64 operations on its halves (l128.c), joined by pair, hi and trunc. */
+enum ir_type { IT_NONE, IT_I32, IT_I64, IT_F32, IT_F64, IT_F80, IT_I128 };
 
 #define IT_FLOATING(t) ((t) == IT_F32 || (t) == IT_F64 || (t) == IT_F80)
 
@@ -90,6 +96,17 @@ enum ir_op {
     IR_ITOF,       /* dst (floating) = a (I64, signed) */
     IR_FTOI,       /* dst (I64) = a (floating) truncated toward zero */
     IR_FCONV,      /* dst = a, another floating type (rounded to nearest) */
+    /* 14f (README §14) */
+    IR_PAIR,       /* dst(I128) = a(I64) as the low half, b(I64) as the high half */
+    IR_HI,         /* dst(I64) = the high half of a(I128) (trunc gives the low one) */
+    IR_UMULW,      /* dst(I128) = a(I64) * b(I64), the full unsigned product */
+    IR_CLZ,        /* dst(I32) = leading zero bits of a (I32 or I64, not 0) */
+    IR_CTZ,        /* dst(I32) = trailing zero bits of a (I32 or I64, not 0) */
+    IR_BSWAP,      /* dst = a with its 4 or 8 bytes reversed (I32 or I64) */
+    IR_COPYN,      /* c (I64) bytes copied from the address in b to mem (c may be 0) */
+    IR_VASTART,    /* the va_list at the address in a set up for this function's
+                      variable arguments (System V ABI 3.5.7) */
+    IR_ASM,        /* an __asm__ statement (asm: its operands, already in vregs) */
     /* terminators */
     IR_JMP,        /* goto t */
     IR_BR,         /* a != 0 ? t : f */
@@ -116,6 +133,56 @@ struct ir_mem {
 
 struct ir_block;
 
+/*
+ * The System V classification of a structure or union passed or returned by value
+ * (ABI 3.2.3; abi.c). An aggregate of more than 16 bytes, with an unaligned member or
+ * with a MEMORY eightbyte is passed and returned in memory; one of class X87/X87UP (a
+ * long double alone) is passed in memory and returned in %st0; any other has one or
+ * two eightbytes, each INTEGER (the next integer register), SSE (the next %xmm
+ * register) or NONE (only padding: no register).
+ */
+enum { AC_NONE, AC_INT, AC_SSE };
+
+struct ir_agg {
+    uint64_t size, align;
+    unsigned char memory;      /* passed in memory */
+    unsigned char ret_memory;  /* returned in memory: the caller passes the address in
+                                  %rdi (the hidden first argument), %rax returns it */
+    unsigned char ret_x87;     /* returned in %st0 */
+    unsigned char n;           /* eightbytes when in registers: 1 or 2 */
+    unsigned char cls[2];      /* AC_NONE, AC_INT, AC_SSE */
+};
+
+/* An argument of a call that is an aggregate (NULL cls: a scalar in args[k]). */
+struct ir_callagg {
+    const struct ir_agg *cls;
+    unsigned slot;             /* in registers: a frame slot holding the value, padded
+                                  to whole eightbytes (args[k] is 0); in memory: 0, and
+                                  args[k] holds its address */
+};
+
+/* One operand of an __asm__ statement (IR_ASM; lstmt.c, x86.c). */
+enum { AO_REG, AO_XMM, AO_X87, AO_MEM };
+
+struct ir_asmop {
+    unsigned char kind;        /* AO_* */
+    unsigned char reg;         /* AO_REG: the register (x86.c's numbering), AO_XMM: N */
+    unsigned char out;         /* an output (its value in dst after the statement) */
+    unsigned char in;          /* an input (its value in v before the statement) */
+    unsigned char size;        /* bytes of the value (1, 2, 4, 8; a floating type's) */
+    unsigned char ftype;       /* AO_XMM, AO_X87: the IR type of the value */
+    unsigned v, dst;           /* input and output vregs */
+    struct ir_mem mem;         /* AO_MEM: the object */
+};
+
+struct ir_asm {
+    const char *text;          /* the template with each %N, %[name] and %% already
+                                  resolved into operand indexes: '\1' N marks one */
+    size_t len;
+    struct ir_asmop *ops;
+    unsigned nops;
+};
+
 struct ir_ins {
     struct ir_ins *next;
     unsigned short op;       /* enum ir_op */
@@ -126,12 +193,16 @@ struct ir_ins {
     unsigned char cc;        /* setcc, brcmp: enum ir_cc */
     unsigned char is_volatile; /* load, store: a volatile access (14l keeps it) */
     unsigned short imm_hi;   /* const of an F80: sign and exponent */
-    unsigned dst, a, b;      /* vregs (0: none) */
+    unsigned dst, a, b, c;   /* vregs (0: none) */
     int64_t imm;
     struct ir_mem mem;
     struct ir_sym *sym;      /* call: direct target */
     unsigned *args;          /* call: argument vregs, in order */
     unsigned nargs;
+    struct ir_callagg *aggs; /* call: per argument, NULL if none is an aggregate */
+    const struct ir_agg *agg;/* param, ret, call result: an aggregate in registers or
+                                %st0, at mem (a frame slot padded to eightbytes) */
+    struct ir_asm *asm_;     /* asm */
     struct ir_block *t, *f;  /* branch targets */
     const char *file;        /* source location (diagnostics, 14k trap messages) */
     unsigned line;
@@ -148,13 +219,19 @@ struct ir_slot {
     uint64_t size, align;
     const char *name;        /* the declaration's name, for the dump (or NULL) */
     int64_t frame_off;       /* x86.c: offset from %rbp */
+    unsigned incoming;       /* 1 + N: parameter N, an aggregate passed in memory,
+                                which lives where the caller put it (x86.c) */
 };
 
 struct ir_func {
     struct ir_sym *sym;
     unsigned char global;    /* external linkage */
     unsigned nparams;
-    unsigned char *ptype;    /* IR type of each parameter as passed (the ABI's class) */
+    unsigned char *ptype;    /* IR type of each parameter as passed (the ABI's class);
+                                IT_NONE for an aggregate */
+    const struct ir_agg **pagg; /* each parameter's aggregate class, or NULL */
+    unsigned char variadic;  /* has `...`: the register save area is written */
+    unsigned va_slot;        /* variadic: the register save area (176 bytes) */
     unsigned char *vtype;    /* type of each vreg (index 0 unused) */
     unsigned nvregs, capvregs;
     struct ir_slot *slots;
@@ -198,6 +275,8 @@ struct cg {
     struct ir_func *fn;      /* the function being lowered */
     struct decl *fdecl;
     struct type *ret;        /* its return type */
+    struct ir_agg ret_agg;   /* a structure or union returned by value: its class */
+    unsigned sret_slot;      /* returned in memory: the slot holding the address */
     unsigned gen;            /* items lowered so far (decl->cg_gen, node->cg_gen) */
     unsigned pass_gen;       /* gen at the start of this pass: marks what it emitted */
     int errors;              /* an error was reported in the translation unit */
@@ -282,6 +361,7 @@ int64_t const_i64(const struct node *e);
 int is_folded(const struct node *e);
 unsigned lower_assign(struct cg *g, struct node *e);
 unsigned lower_conditional(struct cg *g, struct node *e);
+unsigned lower_struct_call(struct cg *g, struct node *e);
 
 /* lmem.c: an lvalue's location */
 struct lval {
@@ -315,6 +395,33 @@ struct ir_data *data_object(struct cg *g, struct decl *d, struct ir_sym *sym,
                             const struct type *t, int global, uint64_t min_align);
 struct ir_sym *data_string(struct cg *g, const struct node *str, uint64_t size);
 int string_unit_size(const struct strlit *str);
+
+/* abi.c */
+int abi_classify(struct cg *g, const struct type *t, struct ir_agg *out, const char *file,
+                 unsigned line);
+uint64_t abi_padded(const struct ir_agg *a);
+
+/* l128.c (ir.c calls these for every operation on an I128 value) */
+unsigned l128_const(struct cg *g, uint64_t lo, uint64_t hi);
+unsigned l128_lo(struct cg *g, unsigned v);
+unsigned l128_hi(struct cg *g, unsigned v);
+unsigned l128_pair(struct cg *g, unsigned lo, unsigned hi);
+unsigned l128_from(struct cg *g, unsigned v, int sign);
+unsigned l128_binop(struct cg *g, int op, unsigned a, unsigned b);
+unsigned l128_unop(struct cg *g, int op, unsigned a);
+unsigned l128_setcc(struct cg *g, int cc, unsigned a, unsigned b);
+void l128_brcmp(struct cg *g, int cc, unsigned a, unsigned b, struct ir_block *t,
+                struct ir_block *f);
+unsigned l128_to_float(struct cg *g, unsigned v, int sign, int tt);
+unsigned l128_from_float(struct cg *g, unsigned v, int sign);
+
+/* lasm.c */
+void lower_asm(struct cg *g, struct node *n);
+const char *asm_reg_name(unsigned reg, unsigned size);
+
+/* lbuiltin.c */
+unsigned lower_builtin(struct cg *g, struct node *e);
+unsigned lower_va_arg(struct cg *g, struct node *e);
 
 /* x86.c */
 int x86_frame(struct cg *g, struct ir_func *f);
