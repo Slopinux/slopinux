@@ -1,0 +1,522 @@
+#!/usr/bin/env python3
+"""slopcc ABI matrix (make slopcc-abi-matrix; docs/slopcc/README.md §14, sub-item 14f).
+
+Generates calls between two translation units, A and B, that cover every argument
+class of the System V x86-64 ABI (3.2.3) by value and through `...` (3.5.7), and
+every return class:
+
+  the types: every scalar type (_Bool, the character, short, int, long and long long
+      types signed and unsigned, a pointer, float, double, long double, __int128 signed
+      and unsigned) and a catalogue of structures and unions chosen to reach each
+      classification rule: INTEGER, SSE, both in either order, two SSE eightbytes,
+      a float pair sharing an eightbyte with an int, X87 (long double members, always
+      memory as arguments, %st0 as a result), MEMORY by size, by an unaligned
+      (packed) member and by X87UP without X87, __int128 members, arrays, nested
+      structures, bit-fields, unions merging classes, over-aligned structures;
+  the signatures, for each type T: `T f(T)`; T after five integer arguments (one
+      general register left: a two-register T goes to the stack) and after six;
+      T after seven doubles and after eight; T as the only variadic argument, after
+      five longs, after seven doubles; then a fixed set of random signatures of 1 to
+      16 arguments of any types, and random variadic calls; every fourth call goes
+      through a function pointer;
+  the directions: each signature twice, once called from A and defined in B and once
+      the other way round.
+
+Each callee compares every argument it receives (every named member) with the value
+the caller passed and each caller compares the result; a mismatch prints the test,
+the argument and the direction. The pair is linked four times like the project's
+programs (sloplibc's start.o and libsloplibc.a): A by slopcc and B by GCC, A by GCC
+and B by slopcc (so slopcc code calls and is called by GCC code, both ways, in both
+link orders), both by GCC (the generated program itself is right) and both by slopcc;
+every build must run every test with no mismatch. slopcc-ubsan must give the same
+assembly as slopcc.
+
+The generator is deterministic (a fixed seed). Run with N (default 1) to generate N
+independent random parts after the systematic ones.
+"""
+
+import os
+import random
+import shlex
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
+SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
+CC = os.environ.get("CC", "gcc")
+CFLAGS = [f for f in shlex.split(os.environ.get("CFLAGS", "")) if f not in ("-MMD", "-MP")]
+LDFLAGS = shlex.split(os.environ.get("LDFLAGS", "-static -no-pie -nostdlib -nostartfiles "
+                                     "-nodefaultlibs"))
+START = os.environ.get("SLOPLIBC_START", os.path.join(BUILD, "obj", "sloplibc", "arch",
+                                                      "x86_64", "start.o"))
+LIBC = os.environ.get("SLOPLIBC_LIB", os.path.join(BUILD, "lib", "libsloplibc.a"))
+AS = os.environ.get("AS", "as")
+WORK = os.path.join(BUILD, "test", "slopcc", "abi-matrix")
+INCLUDES = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64"]
+TIMEOUT = 600
+
+# ------------------------------------------------------------------ the types
+
+# scalar name -> (C spelling, kind, bits)
+SCALARS = {
+    "B": ("_Bool", "bool", 1),
+    "c": ("char", "int", -8),
+    "sc": ("signed char", "int", -8),
+    "uc": ("unsigned char", "int", 8),
+    "s": ("short", "int", -16),
+    "us": ("unsigned short", "int", 16),
+    "i": ("int", "int", -32),
+    "u": ("unsigned", "int", 32),
+    "l": ("long", "int", -64),
+    "ul": ("unsigned long", "int", 64),
+    "ll": ("long long", "int", -64),
+    "ull": ("unsigned long long", "int", 64),
+    "p": ("char *", "ptr", 64),
+    "f": ("float", "float", 24),
+    "d": ("double", "float", 53),
+    "L": ("long double", "float", 64),
+    "q": ("__int128", "int", -128),
+    "uq": ("unsigned __int128", "int", 128),
+}
+
+# structures and unions: name -> (keyword, [(scalar, member, count or None, bits or
+# None)], attribute text)
+AGGS = {
+    "S1c": ("struct", [("c", "a", None, None)], ""),
+    "S2s": ("struct", [("s", "a", None, None)], ""),
+    "S3c": ("struct", [("uc", "a", 3, None)], ""),
+    "S4i": ("struct", [("i", "a", None, None)], ""),
+    "S5c": ("struct", [("sc", "a", 5, None)], ""),
+    "S6s": ("struct", [("us", "a", 3, None)], ""),
+    "S7c": ("struct", [("uc", "a", 7, None)], ""),
+    "S8l": ("struct", [("l", "a", None, None)], ""),
+    "S8ii": ("struct", [("i", "a", None, None), ("i", "b", None, None)], ""),
+    "S9c": ("struct", [("uc", "a", 9, None)], ""),
+    "S12i": ("struct", [("i", "a", 3, None)], ""),
+    "S16ll": ("struct", [("l", "a", None, None), ("ul", "b", None, None)], ""),
+    "S16icl": ("struct", [("i", "a", None, None), ("c", "b", None, None),
+                          ("l", "c", None, None)], ""),
+    "S16p": ("struct", [("p", "a", None, None), ("s", "b", None, None)], ""),
+    "S17c": ("struct", [("uc", "a", 17, None)], ""),
+    "S24l": ("struct", [("l", "a", 3, None)], ""),
+    "Sf": ("struct", [("f", "a", None, None)], ""),
+    "Sff": ("struct", [("f", "a", None, None), ("f", "b", None, None)], ""),
+    "Sfff": ("struct", [("f", "a", 3, None)], ""),
+    "Sffff": ("struct", [("f", "a", 4, None)], ""),
+    "Sd": ("struct", [("d", "a", None, None)], ""),
+    "Sdd": ("struct", [("d", "a", None, None), ("d", "b", None, None)], ""),
+    "Sddd": ("struct", [("d", "a", 3, None)], ""),
+    "Sfi": ("struct", [("f", "a", None, None), ("i", "b", None, None)], ""),
+    "Sif": ("struct", [("i", "a", None, None), ("f", "b", None, None)], ""),
+    "Sdi": ("struct", [("d", "a", None, None), ("i", "b", None, None)], ""),
+    "Sid": ("struct", [("i", "a", None, None), ("d", "b", None, None)], ""),
+    "Sld": ("struct", [("l", "a", None, None), ("d", "b", None, None)], ""),
+    "Sdl": ("struct", [("d", "a", None, None), ("ul", "b", None, None)], ""),
+    "Sfd": ("struct", [("f", "a", None, None), ("d", "b", None, None)], ""),
+    "Sdf": ("struct", [("d", "a", None, None), ("f", "b", None, None)], ""),
+    "Sffi": ("struct", [("f", "a", None, None), ("f", "b", None, None),
+                        ("i", "c", None, None)], ""),
+    "Sffif": ("struct", [("f", "a", None, None), ("f", "b", None, None),
+                         ("i", "c", None, None), ("f", "d", None, None)], ""),
+    "Scd": ("struct", [("c", "a", None, None), ("d", "b", None, None)], ""),
+    "Spf": ("struct", [("p", "a", None, None), ("f", "b", None, None)], ""),
+    "SL": ("struct", [("L", "a", None, None)], ""),
+    "SLi": ("struct", [("L", "a", None, None), ("i", "b", None, None)], ""),
+    "SiL": ("struct", [("i", "a", None, None), ("L", "b", None, None)], ""),
+    "Sq": ("struct", [("q", "a", None, None)], ""),
+    "Suqc": ("struct", [("c", "a", None, None), ("uq", "b", None, None)], ""),
+    "SA16": ("struct", [("l", "a", None, None)], "__attribute__((aligned(16)))"),
+    "SA16d": ("struct", [("d", "a", None, None)], "__attribute__((aligned(16)))"),
+    "Snest": ("struct", [("Sff", "p", None, None), ("i", "k", None, None)], ""),
+    "Snest2": ("struct", [("S1c", "a", 3, None), ("s", "b", None, None)], ""),
+    "Snest3": ("struct", [("Sd", "a", None, None), ("Sf", "b", 2, None)], ""),
+    "Sbf": ("struct", [("u", "a", None, 3), ("u", "b", None, 13), ("i", "c", None, 16)], ""),
+    "Sbf2": ("struct", [("u", "a", None, 30), ("u", "b", None, 30), ("i", "c", None, 30)], ""),
+    "Sbf3": ("struct", [("c", "a", None, None), ("i", "b", None, 4), ("f", "c", None, None)],
+             ""),
+    "Sbf4": ("struct", [("u", "a", None, 1), ("d", "b", None, None)], ""),
+    "Spk5": ("struct", [("c", "a", None, None), ("i", "b", None, None)],
+             "__attribute__((packed))"),
+    "Spk9": ("struct", [("c", "a", None, None), ("l", "b", None, None)],
+             "__attribute__((packed))"),
+    "Spk8": ("struct", [("i", "a", None, None), ("i", "b", None, None)],
+             "__attribute__((packed))"),
+    "Spkd": ("struct", [("i", "a", None, None), ("d", "b", None, None)],
+             "__attribute__((packed))"),
+    "Uif": ("union", [("i", "a", None, None), ("f", "b", None, None)], ""),
+    "Ufd": ("union", [("f", "a", None, None), ("d", "b", None, None)], ""),
+    "Uld": ("union", [("d", "a", None, None), ("l", "b", None, None)], ""),
+    "Uc12": ("union", [("uc", "a", 12, None), ("i", "b", None, None)], ""),
+    "UL": ("union", [("L", "a", None, None), ("l", "b", None, None)], ""),
+    "Udd": ("union", [("Sdd", "a", None, None), ("d", "b", None, None)], ""),
+    "Ufi": ("union", [("Sff", "a", None, None), ("l", "b", None, None)], ""),
+}
+
+# the variadic argument types: those default argument promotions leave alone
+VARIADIC = ["i", "u", "l", "ul", "ll", "ull", "p", "d", "L", "q", "uq"] + list(AGGS)
+
+
+def cname(t):
+    if t in SCALARS:
+        return SCALARS[t][0]
+    return "%s %s" % (AGGS[t][0], t)
+
+
+def definitions():
+    out = []
+    for name, (kw, members, attr) in AGGS.items():
+        body = []
+        for t, m, count, bits in members:
+            decl = "    %s %s" % (cname(t), m)
+            if count:
+                decl += "[%d]" % count
+            if bits:
+                decl += " : %d" % bits
+            body.append(decl + ";")
+        out.append("%s %s {\n%s\n} %s;" % (kw, name, "\n".join(body), attr))
+    return "\n".join(out)
+
+
+# ----------------------------------------------------------------- the values
+
+def scalar_value(rng, t, bits=None):
+    """(C expression, cast type) for a random value of scalar type t."""
+    spell, kind, width = SCALARS[t]
+    if kind == "bool":
+        return str(rng.randrange(2))
+    if kind == "ptr":
+        return "(pool + %d)" % rng.randrange(64)
+    if kind == "float":
+        if t == "f":
+            m, e = rng.randrange(-(1 << 24) + 1, 1 << 24), rng.randrange(-40, 40)
+            return "%s%sf" % ("-" if m < 0 else "", hexfloat(abs(m), e))
+        if t == "d":
+            m, e = rng.randrange(-(1 << 53) + 1, 1 << 53), rng.randrange(-300, 300)
+            return "%s%s" % ("-" if m < 0 else "", hexfloat(abs(m), e))
+        m, e = rng.randrange(-(1 << 64) + 1, 1 << 64), rng.randrange(-4000, 4000)
+        return "%s%sL" % ("-" if m < 0 else "", hexfloat(abs(m), e))
+    if bits is not None:
+        width = -bits if width < 0 else bits
+    signed = width < 0
+    n = abs(width)
+    v = rng.randrange(-(1 << (n - 1)) + 1, 1 << (n - 1)) if signed else rng.randrange(1 << n)
+    if n <= 64:
+        if t in ("l", "ll", "ul", "ull") or n > 32:
+            return "(%s)%s0x%xull" % (spell, "-" if v < 0 else "", abs(v))
+        return "(%s)%d" % (spell, v)
+    u = v % (1 << 128)
+    return "(%s)(((unsigned __int128)0x%xull << 64) | 0x%xull)" % (spell, u >> 64,
+                                                                  u & ((1 << 64) - 1))
+
+
+def hexfloat(m, e):
+    if m == 0:
+        return "0x0p0"
+    return "0x%xp%d" % (m, e)
+
+
+class Value:
+    """A value of one type: its initializer and the comparisons that check it."""
+
+    def __init__(self, rng, t):
+        self.t = t
+        self.init, self.checks = self.make(rng, t, "")
+
+    def make(self, rng, t, path):
+        if t in SCALARS:
+            v = scalar_value(rng, t)
+            return v, [(path, v)]
+        kw, members, attr = AGGS[t]
+        inits, checks = [], []
+        chosen = members[:1] if kw == "union" else members
+        for mt, m, count, bits in chosen:
+            if count:
+                parts = []
+                for k in range(count):
+                    i, c = self.make(rng, mt, "%s.%s[%d]" % (path, m, k))
+                    parts.append(i)
+                    checks += c
+                inits.append("{ %s }" % ", ".join(parts))
+            elif bits:
+                v = scalar_value(rng, mt, bits)
+                inits.append(v)
+                checks.append(("%s.%s" % (path, m), v))
+            else:
+                i, c = self.make(rng, mt, "%s.%s" % (path, m))
+                inits.append(i)
+                checks += c
+        return "{ %s }" % ", ".join(inits), checks
+
+    def decl(self, var):
+        return "%s %s = %s;" % (cname(self.t), var, self.init)
+
+    def compare(self, var, test, item):
+        return "".join("    if (%s%s != %s) fail(%d, %d);\n" % (var, p, v, test, item)
+                       for p, v in self.checks)
+
+
+# -------------------------------------------------------------- the signatures
+
+class Sig:
+    def __init__(self, ret, params, variadic=None, pointer=False):
+        self.ret = ret            # type name or None (void)
+        self.params = params      # named parameter types
+        self.variadic = variadic  # types passed through ..., or None
+        self.pointer = pointer
+
+
+def systematic():
+    sigs = []
+    every = list(SCALARS) + list(AGGS)
+    for t in every:
+        sigs.append(Sig(t, [t]))
+        sigs.append(Sig(t, ["l"] * 5 + [t, "i"]))
+        sigs.append(Sig(None, ["i"] * 6 + [t, "c"]))
+        sigs.append(Sig("d", ["d"] * 7 + [t, "d"]))
+        sigs.append(Sig(t, ["d"] * 8 + [t, "f", t]))
+    for t in VARIADIC:
+        sigs.append(Sig("i", ["i"], [t]))
+        sigs.append(Sig("i", ["i"], ["l"] * 5 + [t, "i"]))
+        sigs.append(Sig("i", ["i"], ["d"] * 7 + [t, "d", t]))
+    return sigs
+
+
+def randomized(rng, n):
+    every = list(SCALARS) + list(AGGS)
+    sigs = []
+    for k in range(n):
+        ret = rng.choice(every + [None])
+        params = [rng.choice(every) for _ in range(rng.randrange(1, 17))]
+        sigs.append(Sig(ret, params))
+    for k in range(n // 3):
+        # the last named parameter must keep its type under the default argument
+        # promotions (C17 7.16.1.4p4)
+        params = [rng.choice(every) for _ in range(rng.randrange(0, 3))]
+        params.append(rng.choice(VARIADIC))
+        va = [rng.choice(VARIADIC) for _ in range(rng.randrange(1, 13))]
+        sigs.append(Sig(rng.choice(every + [None]), params, va))
+    return sigs
+
+
+# --------------------------------------------------------------- the program
+
+COMMON = """/* generated by tests/slopcc/abi_matrix.py */
+#include <stdarg.h>
+#include <unistd.h>
+
+extern char pool[64];
+void fail(int test, int item);
+"""
+
+
+def gen_test(rng, k, sig):
+    """(callee text, caller text) for test k."""
+    args = [Value(rng, t) for t in sig.params]
+    vas = [Value(rng, t) for t in sig.variadic] if sig.variadic else []
+    ret = Value(rng, sig.ret) if sig.ret else None
+    rspell = cname(sig.ret) if sig.ret else "void"
+    plist = ", ".join("%s p%d" % (cname(t), i) for i, t in enumerate(sig.params))
+    if sig.variadic is not None:
+        plist += ", ..."
+    proto = "%s cal%d(%s)" % (rspell, k, plist)
+    # the callee
+    c = [proto + "\n{\n"]
+    if sig.variadic is not None:
+        c.append("    va_list ap;\n")
+        for i, v in enumerate(vas):
+            c.append("    %s v%d;\n" % (cname(v.t), i))
+        c.append("    va_start(ap, p%d);\n" % (len(sig.params) - 1))
+        for i, v in enumerate(vas):
+            c.append("    v%d = va_arg(ap, %s);\n" % (i, cname(v.t)))
+        c.append("    va_end(ap);\n")
+    for i, a in enumerate(args):
+        c.append(a.compare("p%d" % i, k, i))
+    for i, v in enumerate(vas):
+        c.append(v.compare("v%d" % i, k, 100 + i))
+    if ret:
+        c.append("    {\n        %s\n        return r;\n    }\n" % ret.decl("r"))
+    c.append("}\n")
+    # the caller
+    r = ["%s;\n" % proto, "static void run%d(void)\n{\n" % k]
+    for i, a in enumerate(args):
+        r.append("    %s\n" % a.decl("a%d" % i))
+    for i, v in enumerate(vas):
+        r.append("    %s\n" % v.decl("w%d" % i))
+    callee = "cal%d" % k
+    if sig.pointer:
+        r.append("    %s (*volatile fp)(%s) = cal%d;\n" % (rspell, plist, k))
+        callee = "fp"
+    call = "%s(%s)" % (callee, ", ".join(["a%d" % i for i in range(len(args))] +
+                                        ["w%d" % i for i in range(len(vas))]))
+    if ret:
+        r.append("    %s r = %s;\n" % (cname(sig.ret), call))
+        r.append(ret.compare("r", k, 999))
+    else:
+        r.append("    %s;\n" % call)
+    r.append("}\n")
+    return "".join(c), "".join(r)
+
+
+def generate(parts):
+    rng = random.Random(14)
+    sigs = systematic()
+    for _ in range(parts):
+        sigs += randomized(rng, 120)
+    for k, s in enumerate(sigs):
+        s.pointer = k % 4 == 3
+    a = [COMMON, definitions(), "\n/* initialized: the x86-64 emulation of the arm64 development Mac refuses a "
+         "program\n * without .data (tests/slopcc/run/runtest.h) */\nchar pool[64] = { 1 };\n"
+         "static int failures;\n"]
+    b = [COMMON, definitions(), "\n"]
+    runs_a, runs_b = [], []
+    k = 0
+    for s in sigs:
+        for direction in (0, 1):
+            callee, caller = gen_test(rng, k, s)
+            if direction == 0:
+                b.append(callee)
+                a.append(caller)
+                runs_a.append(k)
+            else:
+                a.append(callee)
+                b.append(caller)
+                runs_b.append(k)
+            k += 1
+    a.append("""
+static void put(const char *s)
+{
+    while (*s)
+        if (write(1, s++, 1) != 1)
+            return;
+}
+
+static void put_num(unsigned long v)
+{
+    char b[24];
+    int i = 24;
+
+    do
+        b[--i] = (char)('0' + v % 10);
+    while ((v /= 10) != 0);
+    while (i < 24)
+        if (write(1, &b[i++], 1) != 1)
+            return;
+}
+
+void fail(int test, int item)
+{
+    failures++;
+    if (failures > 50)
+        return;
+    put("FAIL test ");
+    put_num((unsigned long)test);
+    put(" item ");
+    put_num((unsigned long)item);
+    put("\\n");
+}
+
+void run_b(void);
+
+int main(void)
+{
+""")
+    a += ["    run%d();\n" % k for k in runs_a]
+    a.append("    run_b();\n    put(\"tests \");\n    put_num(%dul);\n    put(\" failures \");\n"
+             "    put_num((unsigned long)failures);\n    put(\"\\n\");\n"
+             "    return failures != 0;\n}\n" % k)
+    b.append("void run_b(void)\n{\n")
+    b += ["    run%d();\n" % k for k in runs_b]
+    b.append("}\n")
+    return "".join(a), "".join(b), len(sigs), k
+
+
+# ------------------------------------------------------------------ building
+
+checks = 0
+failures = 0
+
+
+def check(ok, what, detail=""):
+    global checks, failures
+    checks += 1
+    if not ok:
+        failures += 1
+        print("slopcc-abi-matrix: FAIL: %s" % what)
+        if detail:
+            print("    " + detail.replace("\n", "\n    ")[:4000])
+    return ok
+
+
+def run(args, timeout=TIMEOUT):
+    try:
+        p = subprocess.run(args, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return -1, b"", b"timeout"
+    return p.returncode, p.stdout, p.stderr
+
+
+def slopcc(src, obj):
+    s = obj[:-2] + ".s"
+    rc, _, se = run([SLOPCC, "-S"] + INCLUDES + [src, "-o", s])
+    if not check(rc == 0 and se == b"", "slopcc -S %s" % src, se.decode("utf-8", "replace")):
+        return False
+    rc, _, se = run([SLOPCC_UBSAN, "-S"] + INCLUDES + [src, "-o", s + ".ubsan.s"])
+    with open(os.path.join(ROOT, s), "rb") as f1, \
+            open(os.path.join(ROOT, s + ".ubsan.s"), "rb") as f2:
+        check(rc == 0 and f1.read() == f2.read(), "slopcc-ubsan -S %s: same assembly" % src,
+              se.decode("utf-8", "replace"))
+    rc, _, se = run([AS, "--64", "-o", obj, s])
+    return check(rc == 0, "as %s" % s, se.decode("utf-8", "replace"))
+
+
+def gcc(src, obj):
+    rc, _, se = run([CC] + CFLAGS + ["-Wno-psabi", "-c", "-o", obj, src])
+    return check(rc == 0, "%s -c %s" % (CC, src), se.decode("utf-8", "replace"))
+
+
+def main():
+    parts = int(sys.argv[1]) if len(sys.argv) > 1 else 1
+    os.makedirs(WORK, exist_ok=True)
+    a, b, nsig, ntests = generate(parts)
+    srcs = {}
+    for name, text in (("a", a), ("b", b)):
+        srcs[name] = os.path.join(WORK, name + ".c")
+        with open(srcs[name], "w") as f:
+            f.write(text)
+    objs = {}
+    ok = True
+    for name in ("a", "b"):
+        objs[("slopcc", name)] = os.path.join(WORK, name + "-slopcc.o")
+        objs[("gcc", name)] = os.path.join(WORK, name + "-gcc.o")
+        ok = slopcc(srcs[name], objs[("slopcc", name)]) and ok
+        ok = gcc(srcs[name], objs[("gcc", name)]) and ok
+    if not ok:
+        print("slopcc-abi-matrix: FAIL (%d of %d checks)" % (failures, checks))
+        return 1
+    for ca, cb in (("slopcc", "gcc"), ("gcc", "slopcc"), ("gcc", "gcc"), ("slopcc", "slopcc")):
+        tag = "A by %s, B by %s" % (ca, cb)
+        exe = os.path.join(WORK, "matrix-%s-%s" % (ca, cb))
+        rc, _, se = run([CC] + LDFLAGS + ["-o", exe, START, objs[(ca, "a")], objs[(cb, "b")],
+                                          LIBC])
+        if not check(rc == 0, "%s: link" % tag, se.decode("utf-8", "replace")):
+            continue
+        rc, so, se = run([exe])
+        want = b"tests %d failures 0\n" % ntests
+        check(rc == 0 and so == want, "%s: run" % tag,
+              "status %d\n%s%s" % (rc, so.decode("utf-8", "replace")[-3000:],
+                                   se.decode("utf-8", "replace")[-500:]))
+    if failures:
+        print("slopcc-abi-matrix: FAIL (%d of %d checks)" % (failures, checks))
+        return 1
+    print("slopcc-abi-matrix: PASS (%d signatures, %d calls each run in 4 builds: "
+          "%d types, %d of them variadic; %d checks)" %
+          (nsig, ntests, len(SCALARS) + len(AGGS), len(VARIADIC), checks))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
