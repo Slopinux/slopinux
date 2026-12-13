@@ -23,12 +23,22 @@ ifeq ($(CASE),link-gcc-library)
 LINK_EXTRA := $(FOREIGN)/libgcc.a
 endif
 
-# 14l (D-148): -O0 and -O1 are allowed options; any other optimisation option is not.
+# 14l (D-148): the -S form takes one -O0 or -O1, directly after -S (and after the
+# sanitizer options); not twice, not among the other options, no other level.
 ifeq ($(CASE),good-opt)
-EXTRA_CPPFLAGS := -O1 -O0 -O1
+BC_OPT := -O1
+endif
+ifeq ($(CASE),good-opt0)
+BC_OPT := -O0
 endif
 ifeq ($(CASE),opt-other)
-EXTRA_CPPFLAGS := -O2
+BC_OPT := -O2
+endif
+ifeq ($(CASE),opt-repeated)
+BC_OPT := -O1 -O1
+endif
+ifeq ($(CASE),opt-misplaced)
+EXTRA_CPPFLAGS := -O1
 endif
 
 # Headers from outside the source tree.
@@ -63,7 +73,19 @@ ifeq ($(CASE),good-opt)
 evil: ;
 endif
 
+ifeq ($(CASE),good-opt0)
+evil: ;
+endif
+
 ifeq ($(CASE),opt-other)
+evil: ;
+endif
+
+ifeq ($(CASE),opt-repeated)
+evil: ;
+endif
+
+ifeq ($(CASE),opt-misplaced)
 evil: ;
 endif
 
@@ -428,4 +450,22 @@ ifeq ($(CASE),ubsan-preprocess)
 evil:
 	@mkdir -p $(D)/obj/ubsan
 	-@slopcc -E -P $(UBSAN) $(BC_CPPFLAGS) -o $(D)/obj/ubsan/s.s $(BC)/s.S
+endif
+# 14l: the optimisation option after the sanitizer options, not before them, and not
+# in the -E -P form.
+ifeq ($(CASE),ubsan-opt)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	@slopcc -S $(UBSAN) -O1 $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
+	@slopas -o $(D)/obj/ubsan/a.o $(UB_OUT)
+endif
+ifeq ($(CASE),opt-before-ubsan)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	-@slopcc -S -O1 $(UBSAN) $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
+endif
+ifeq ($(CASE),opt-preprocess)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	-@slopcc -E -P -O1 $(BC_CPPFLAGS) -o $(D)/obj/ubsan/s.s $(BC)/s.S
 endif
