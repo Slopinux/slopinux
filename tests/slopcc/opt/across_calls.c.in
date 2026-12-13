@@ -1,0 +1,29 @@
+/* Values live across calls: more of them than there are callee-saved registers
+ * (rbx, r12-r15), in a loop that calls clobber(), which sets r8-r11 to -1; those
+ * that do not get a callee-saved register live in their frame homes. */
+//! asm many -O1 has %r15
+//! asm many -O1 has ^\tcall\tclobber$
+int clobber(int x)
+{
+    __asm__ volatile("movq $-1, %%r8\n\tmovq $-1, %%r9\n\tmovq $-1, %%r10\n\tmovq $-1, %%r11"
+                     ::: "r8", "r9", "r10", "r11", "memory");
+    return x;
+}
+
+long many(long n)
+{
+    long a = n + 1, b = n + 2, c = n + 3, d = n + 4, e = n + 5, f = n + 6, g = n + 7;
+    long s = 0;
+    for (long i = 0; i < n; i++)
+        s += clobber((int)i) + a + b + c + d + e + f + g;
+    return s + a * b - c * d + e * f - g;
+}
+
+int main(void)
+{
+    long want = 0;
+    for (long i = 0; i < 10; i++)
+        want += i + 11 + 12 + 13 + 14 + 15 + 16 + 17;
+    want += 11 * 12 - 13 * 14 + 15 * 16 - 17;
+    return many(10) == want ? 0 : 1;
+}

@@ -1,0 +1,28 @@
+/* A function with __asm__ is neither promoted nor allocated (D-148): its operands and
+ * clobbers keep the unoptimised code's registers; folding and dce still run. */
+//! ir withop -O1 lacks promoted|locations
+//! ir clob -O1 lacks promoted|locations
+//! ir noasm -O1 has locations
+int withop(int a)
+{
+    int r;
+    __asm__("leal 1(%1), %0" : "=r"(r) : "r"(a));
+    return r + 1;
+}
+
+int clob(int a)
+{
+    int b = a * 2;
+    __asm__ volatile("movq $-1, %%r8\n\tmovq $-1, %%r11" ::: "r8", "r11", "memory");
+    return a + b;
+}
+
+int noasm(int a)
+{
+    return withop(a) + clob(a);
+}
+
+int main(void)
+{
+    return noasm(4) == 18 ? 0 : 1;
+}

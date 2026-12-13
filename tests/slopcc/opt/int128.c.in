@@ -1,0 +1,17 @@
+/* __int128: never promoted, never in registers, never folded; the multiplication and
+ * shifts of a 128-bit value give the unoptimised results. */
+//! ir wide -O1 has ^  slot 2 x: size 16, align 16$
+//! ir wide -O1 has = mul
+unsigned __int128 wide(unsigned long a)
+{
+    unsigned __int128 x = a;
+    x = x * 0x100000001u;
+    return x << 40;
+}
+
+int main(void)
+{
+    unsigned __int128 r = wide(0xffffffffffffffffUL);
+    unsigned long hi = (unsigned long)(r >> 64), lo = (unsigned long)r;
+    return hi == 0xfffffffeffUL && lo == 0xffffff0000000000UL ? 0 : 1;
+}

@@ -1,0 +1,57 @@
+/* volatile accesses are never removed, merged or reordered: a volatile local is not
+ * promoted (its slot stays, every access a volatile load or store), an unused volatile
+ * read stays, two equal volatile stores stay two, a volatile bit-field is read in full. */
+//! ir loc -O1 has ^  slot 1 v: size 4, align 4$
+//! ir loc -O1 has load\.4s volatile \[slot1\+0\][^\n]*\n[^\n]*load\.4s volatile \[slot1\+0\]
+//! ir loc -O1 has store\.4 volatile \[slot1\+0\]
+//! ir unused -O1 has load\.4s volatile \[g\+0\]
+//! ir twice -O1 has store\.4 volatile \[g\+0\](.*\n)+    store\.4 volatile \[g\+0\]
+//! ir order -O1 has load\.4s volatile \[g\+0\][^$]*load\.4s volatile \[h\+0\]
+//! asm unused -O1 has g\(%rip\)
+//! ir bits -O1 has volatile
+volatile int g = 3, h = 4;
+
+struct bf {
+    unsigned a : 3, b : 5;
+};
+volatile struct bf vb = { 5, 17 };
+
+int loc(void)
+{
+    volatile int v = 1;
+    return v + v;
+}
+
+int unused(void)
+{
+    int x = g;
+    return 0;
+}
+
+void twice(void)
+{
+    g = 1;
+    g = 1;
+}
+
+int order(void)
+{
+    int a = g;
+    int b = h;
+    return a - b;
+}
+
+int bits(void)
+{
+    return vb.b;
+}
+
+int main(void)
+{
+    if (loc() != 2 || unused() != 0 || order() != -1)
+        return 1;
+    twice();
+    if (g != 1)
+        return 2;
+    return bits() == 17 ? 0 : 3;
+}
