@@ -1125,9 +1125,11 @@ reserved for the compiler; D-113 explains).*
      Alternatives: (a) as now; (b) check every array of known size (strictest by C17,
      which never allows indexing past a declared bound, but traps code GCC accepts);
      (c) never check trailing members (misses `gtr.a[4]`).
-  3. **The options are accepted as GCC spells them and nothing else.**
-     `-fsanitize=` takes a comma-separated list of the items `undefined` and
-     `float-cast-overflow` (also as separate options); `-fsanitize-trap=all` is
+  3. **The options are accepted as GCC spells them, for the two items of `UBSAN_FLAGS`
+     only.** `-fsanitize=` takes a comma-separated list of the items `undefined` and
+     `float-cast-overflow` (also as separate options); each item also works alone and
+     selects its own checks (`-fsanitize=float-cast-overflow -fsanitize-trap=all`
+     gives the float-to-integer checks only, as with GCC); `-fsanitize-trap=all` is
      required with any of them (slopcc has no runtime library); every other
      `-fsanitize=` item and every other sanitizer option (`-fno-sanitize=...`,
      `-fsanitize-recover`, `-fsanitize-trap=undefined`, `-fsanitize-coverage`,
@@ -1169,13 +1171,66 @@ reserved for the compiler; D-113 explains).*
      `vla-bound` (no variable length arrays, `__STDC_NO_VLA__`), `nonnull-attribute`
      and `returns-nonnull-attribute` (slopcc refuses those attributes and no source
      uses them), `vptr` (C++). Alternatives: (a) as now; (b) `object-size` after 14l.
+     The owners' acceptance row for 14k (README §2, fixed by §1 item 29) asks for a
+     case program for `return`; that conflict is the open question below.
+  9. **Address differences and comparisons are checked like any other use of an
+     address.** `&m[i][0] - &m[0][0]`, `&a[i] - &a[0]` and `&a[i] == &a[0]` trap
+     when the index is out of the range `&` allows (`&m[3][0]` with `int m[3][4]`:
+     `m[3]` designates an element that does not exist). GCC traps the same addresses
+     wherever they are used as values (stored, compared with another pointer, passed,
+     the end pointer of a loop), but its front end folds a difference or comparison of
+     two addresses within one array into a number before it checks the index, so
+     there it does not trap. Alternatives: (a) as now (one rule, exact by C17
+     6.5.2.1p2 and 6.5.6p8); (b) leave the index of an address that is subtracted or
+     compared unchecked, like GCC's folding (misses undefined behaviour, and depends
+     on the expression's form).
+  10. **An address constant from a constant pointer is not checked.** Where only the
+      address is taken (`&`, an array that decays) of a designator built from an
+      integer constant converted to a pointer with members and constant indexes only
+      (`&((struct s *)0)->m`, `&((struct s *)0)->a[5].x`, `(*(struct s *)1).m`: an
+      address constant, C17 6.6p9, the `offsetof` idiom), nothing in it is checked
+      (null, alignment, bounds, wrap-around), as GCC folds it. An access through such
+      a pointer is still checked, and so is a designator with a variable index
+      (`&((struct s *)0)->a[i]` traps; GCC does not). Alternatives: (a) as now; (b)
+      check it (C17: `->` on a null pointer is undefined, but GCC accepts the idiom
+      and sloplibc's `offsetof` is `__builtin_offsetof`); (c) also leave designators
+      with variable indexes unchecked, as GCC does (needs a notion of "folded by
+      GCC" that slopcc does not have).
+  11. **Static initializers are constant expressions.** A floating constant out of
+      the range of a bit-field or an integer object in a static initializer is a
+      compile-time error in slopcc (D-113: an undefined operation is not a constant),
+      with or without the checks; GCC warns (`-Woverflow`) and stores a saturated
+      value. No trap is possible either way. Alternatives: (a) as now; (b) accept it
+      and store what GCC stores (an undefined conversion folded to a value).
+- **Open question for the owners (14k's acceptance row and `return`):** the row asks
+  for a case program for "return from a value-returning function without a value"
+  that traps with the instrumentation. C17 6.9.1p12 makes reaching the `}` of a
+  value-returning function undefined only if the caller uses the value; the callee
+  cannot know whether it will. GCC checks `-fsanitize=return` in C++ only (where
+  reaching the `}` is itself undefined). slopcc does not implement it (choice 8).
+  Options: (a) amend the acceptance row: no `return` check in C, as GCC (exact, the
+  agent's recommendation); (b) a trap at the `}` of a value-returning function that
+  is reached (fires on defined programs whose callers ignore the value: a false trap
+  by C17, against the exactness 14k requires); (c) a trap at the call site
+  when the value of a call that fell off the `}` is used (exact, but needs a way for
+  the callee to tell the caller, e.g. a register or flag the calling convention does
+  not have: an ABI change, against D-140's System V ABI). Until the owners decide,
+  14k is unfinished in this point, and README §16, STATUS and the pull request say so.
+- **Review round (2026-12-13):** an independent review found a false trap (a floating
+  value stored to a signed 1-bit bit-field: the bound -(2^k + 1) was built by setting
+  a bit of the encoding, which for k = 0 was already set; now computed with sfval.c's
+  exact arithmetic, and every float-to-integer bound of every width and format is a
+  generated case), a missed trap (the bit-field width in initializers and compound
+  literals), needless checks (a member of a declared array element, a floating value
+  stored to a bit-field tested twice) and two differences from GCC, now choices 9 and
+  10; each fix is test first (README §16 "The review round").
 - **Why:** checks in the lowering cost one compare and one conditional jump each on
   the path where nothing is wrong, need two new instruction forms only (`ud2`, `jo`),
   and leave the uninstrumented output byte for byte unchanged; following GCC wherever
   C17 leaves a choice keeps slopcc's UBSan builds interchangeable with GCC's, which the
   case programs and the fuzzer compare directly.
 - **Consequences:** every real source compiles with the checks (321 runs) and the
-  instrumented assembly is 26.0% more lines and 64.7% more `.text` bytes than the
-  plain one (README §16 "Size"); libc-test's UBSan build compiled by slopcc behaves
+  instrumented assembly is larger than the plain one by the figures of README §16
+  "Real sources and size"; libc-test's UBSan build compiled by slopcc behaves
   like GCC's. Building the project's UBSan suites with slopcc needs slopcc to build the
   components first (14i, 14j): that part of 14k's acceptance test is open.

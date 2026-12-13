@@ -596,10 +596,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopcc-ubsan-libc` (all part of `make check`; Stage 8 #14k, D-146,
   docs/slopcc/README.md §16) — slopcc's trap-on-undefined-behaviour instrumentation
   (`UBSAN_FLAGS`). `slopcc-ubsan-test` (`tests/slopcc/test_ubsan.py`): the accepted and
-  refused sanitizer options, two IR dump cases, and one case program per check
+  refused sanitizer options, four IR dump cases, one case program per check
   (`tests/slopcc/ubsan/*.c.in`: `CASE(name, slopcc, gcc, plain)` gives each case's
   outcome with the checks, GCC's with `UBSAN_FLAGS` — the oracle — and slopcc's without
-  them), each case run in its own process in all three builds. `slopcc-ubsan-fuzz`
+  them) and a generated one of every exact float-to-integer bound, each case run in its
+  own process in all three builds. `slopcc-ubsan-fuzz`
   (`tests/slopcc/ubsan_fuzz.py`): generated cases whose undefined behaviour is known by
   construction (computed in Python from the operand values), slopcc's and GCC's builds
   must trap exactly on those (seed 1 and 24 programs by default; `FUZZ_SEED`,
@@ -610,7 +611,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   against GCC's UBSan sloplibc and against one whose C members are slopcc's too, run by
   `scripts/tests/libc-test.sh` beside GCC's UBSan builds; every run's standard output and
   error must be byte for byte GCC's (`RUNNER=qemu-x86_64` runs the binaries through an
-  emulator on hosts that cannot run them).
+  emulator on hosts that cannot run them). The programs meant to trap run without core
+  dumps, as the shell suites' `ulimit -c 0` does (`tests/slopcc/childrun.py`: the case
+  programs make themselves non-dumpable, the child gets `RLIMIT_CORE` 0), with a
+  per-run timeout reported as a timeout with its elapsed time; each suite prints its
+  number of runs, their time and the host's `core_pattern`.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.
