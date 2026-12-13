@@ -365,7 +365,7 @@ unsigned chk_field_value(struct cg *g, struct node *x, const struct type *ft, un
         unsigned v = lower_rvalue(g, x->a);
 
         chk_float_range(g, v, width, type_signed(ft));
-        return lower_convert(g, v, x->a->ety, x->ety);
+        return lower_convert_tested(g, v, x->a->ety, x->ety);
     }
     return lower_rvalue(g, x);
 }

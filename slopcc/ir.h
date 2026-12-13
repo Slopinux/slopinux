@@ -372,6 +372,8 @@ void lower_effect(struct cg *g, struct node *e);
 void lower_cond(struct cg *g, struct node *e, struct ir_block *t, struct ir_block *f);
 unsigned lower_convert(struct cg *g, unsigned v, const struct type *from,
                        const struct type *to);
+unsigned lower_convert_tested(struct cg *g, unsigned v, const struct type *from,
+                              const struct type *to);
 unsigned lower_canonical(struct cg *g, unsigned v, const struct type *t);
 int64_t const_i64(const struct node *e);
 int is_folded(const struct node *e);
