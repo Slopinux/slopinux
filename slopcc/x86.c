@@ -1007,17 +1007,30 @@ static void asm_code(const struct frame *fr, const struct ir_ins *i)
         }
         x87_out += o->out && o->kind == AO_X87;
     }
-    out_put(g, "\t", 1);
-    for (p = 0; p < a->len; p++) {
-        if (a->text[p] == '\1' && p + 1 < a->len) {
-            unsigned idx = (unsigned char)a->text[++p] - 1u;
-
-            asm_operand(g, &a->ops[idx], mem[idx]);
-        } else {
-            out_put(g, &a->text[p], 1);
+    /* each template line as a tab and its text without leading blanks; an empty
+     * line writes nothing (D-144 choice 8) */
+    p = 0;
+    while (p < a->len) {
+        while (p < a->len && (a->text[p] == ' ' || a->text[p] == '\t'))
+            p++;
+        if (p == a->len)
+            break;
+        if (a->text[p] == '\n') {
+            p++;
+            continue;
         }
+        out_put(g, "\t", 1);
+        for (; p < a->len && a->text[p] != '\n'; p++) {
+            if (a->text[p] == '\1' && p + 1 < a->len) {
+                unsigned idx = (unsigned char)a->text[++p] - 1u;
+
+                asm_operand(g, &a->ops[idx], mem[idx]);
+            } else {
+                out_put(g, &a->text[p], 1);
+            }
+        }
+        out_put(g, "\n", 1);
     }
-    out_put(g, "\n", 1);
     for (k = 0; k < a->nops; k++) {
         const struct ir_asmop *o = &a->ops[k];
 
