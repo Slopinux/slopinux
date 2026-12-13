@@ -6209,9 +6209,11 @@ raised, its exit status and its class are unchanged. Host case
 - **Tests:** `scripts/tests/spam-build-test.py` packages a tree with a real
   `spam key generate` file and checks that the public key equals `FILE.pub`; a
   97-byte file with a corrupt header is a refused signing key with no output and no
-  cache entry. `spam-build-run` and `spam-unit-run` pass; `clippy-spam-library`,
-  `clippy-spam` and `clippy-spam-build-fixture` are clean; `make decisions-check`
-  passes.
+  cache entry. The script passes 2,368 checks through a short `BUILD` path (the
+  Makefile wrapper hit this worktree's AF_UNIX path limit in the unchanged
+  `hostile_destdir` socket case); `spam-unit-run` passes 7,446 checks;
+  `clippy-spam-library`, `clippy-spam` and `clippy-spam-build-fixture` are clean;
+  `make decisions-check` passes.
 - **Question for the owners:** is accepting the generated key file in `--sign-key`
   the wanted compatibility rule, or should there be a separate publisher-key
   generation mode (for example `spam key generate --format seed FILE`) and a

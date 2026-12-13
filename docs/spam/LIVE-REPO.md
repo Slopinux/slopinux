@@ -88,6 +88,9 @@ archives with `spam repo publish`, renew expiring roles with
 `spam repo sign` (targets also needs snapshot and timestamp dates), and upload
 the changed public files again. Do not upload the private keys: they are only read by the publisher. The metadata must be renewed before
 2027-12-31T00:00:00Z or clients will refuse it; the root stays valid until 2036.
+The TLS anchor is pinned to GTS Root R4: if the certificate is reissued by
+another CA, update the `--ca` file and tell clients to run `spam repo set-ca main
+NEW-CA.pem`; the repository's own Ed25519 trust is unchanged.
 
 ## Verified install
 
