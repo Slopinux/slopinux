@@ -12,3 +12,4 @@
 	btsq	$-1, (%rax)
 	psrlw	$-1, %xmm1
 	pslldq	$-128, %xmm1
+	rep bsrl	%eax, %eax

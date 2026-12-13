@@ -10,3 +10,4 @@ FILE:11: error: invalid or unsupported operands for btl
 FILE:12: error: invalid or unsupported operands for btsq
 FILE:13: error: invalid or unsupported operands for psrlw
 FILE:14: error: invalid or unsupported operands for pslldq
+FILE:15: error: rep is only supported with movs, stos and bsf

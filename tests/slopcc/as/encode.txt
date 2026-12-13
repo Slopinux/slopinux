@@ -194,6 +194,15 @@ rep stosq                    | f3 48 ab
 rep movsq                    | f3 48 a5
 rep movsw                    | 66 f3 a5
 rep stosw                    | 66 f3 ab
+# rep bsf is the tzcnt encoding GCC writes for __builtin_ctz; CPUs without tzcnt run it as bsf
+rep bsfw %cx, %dx            | 66 f3 0f bc d1
+rep bsfl %ecx, %edx          | f3 0f bc d1
+rep bsfq %rax, %r12          | f3 4c 0f bc e0
+rep bsfq %r9, %rax           | f3 49 0f bc c1
+rep bsfl (%rax), %ecx        | f3 0f bc 08
+rep bsfq 8(%r12,%rbx,4), %r15 | f3 4d 0f bc 7c 9c 08
+rep bsfw (%rbp), %r8w        | 66 f3 44 0f bc 45 00
+rep bsf %eax, %eax           | f3 0f bc c0
 movsb                        | a4
 stosw                        | 66 ab
 nop                          | 90
