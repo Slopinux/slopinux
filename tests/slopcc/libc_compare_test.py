@@ -126,7 +126,7 @@ def make_builds(t, mut, change):
     if change and change.startswith("o2:"):
         # One more object, from the same source and macro in both builds, in no archive.
         src = os.path.join(t, "o2.c")
-        shutil.copy2(os.path.join(ROOT, SRC, "o2.c.in"), src)
+        shutil.copy2(os.path.join(FIXTURES, "o2.c.in"), src)
         gcc_obj = os.path.join(t, "obj", "sloplibc", "src", "o2.o")
         slop_obj = os.path.join(t, "slop", "obj", "sloplibc", "src", "o2.o")
         macro = "-D" + change[3:]
