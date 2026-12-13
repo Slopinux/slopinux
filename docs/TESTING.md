@@ -259,6 +259,9 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
   inside QEMU.
 - `make run-test-libc-ubsan` — the same inside QEMU for the UBSan trap build.
+- `make run-test-libc-slopcc`, `make run-test-libc-slopcc-debug` (Stage 8 #14i, D-145)
+  — the same inside QEMU for the libc-test built by slopcc, slopas, sloparc and slopld
+  (`make slopcc-libc`), default and debug allocator.
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
@@ -648,6 +651,28 @@ never end up in a runtime image, and the ELF audit enforces that.
   `tests/slopcc/ld_fuzz_check.py` checks 400 saved accepted links with the relocation
   model, `readelf` and the ELF audit (the seed is fixed: the same 400 links every run, a
   regression corpus).
+- `make slopcc-libc`, `make slopcc-libc-test`, `make slopcc-libc-compare` (all part of
+  `make check`; Stage 8 #14i, D-145, docs/slopcc/README.md §15) — sloplibc and libc-test
+  built by slopcc's tools alone. `slopcc-libc` builds `start.o`, `libsloplibc.a`,
+  `libsloplibc-debug.a`, `libc-test` and `libc-test-debug` in `build/slop/` (`slopcc -S`
+  or `slopcc -E -P`, `slopas`, `sloparc`, `slopld`, the ELF audit) through
+  `scripts/slopcc-build.sh`, in an empty environment whose `PATH` holds only `sh make
+  python3 readelf mkdir rm touch sed dirname find sort`, every command make runs
+  recorded by `SHELL=scripts/slopcc-record.sh`; then
+  `tests/slopcc/slopcc_build_check.py` fails if that `PATH` finds any compiler,
+  preprocessor, assembler, linker or archiver name (the owners' `gcc`, `cc`, `cpp`,
+  `as`, `ld`, `ar`, other spellings, and every prefixed or versioned one on the host's
+  `PATH`), if any recorded command names one, if a command is not one of the expected
+  kinds, or if an object, archive or program of the build was not made by a recorded
+  slop tool from the build's own sources and objects. `slopcc-libc-test` runs
+  `scripts/tests/libc-test.sh` with `LIBC_TEST_SUITES` naming the two slopcc-built
+  programs (every run the GCC builds get). `slopcc-libc-compare`
+  (`tests/slopcc/libc_compare.py`) assembles slopcc's assembly of every object again
+  with GNU `as` (the same object as slopas's) and compares each object with the GCC
+  build's: global symbols and their kinds, undefined symbols, the sizes of global,
+  file-scope and block-scope static objects; the archives' members and indexes; the
+  programs' linked members and global symbols (README §15 lists what is not compared
+  and why). `repro-check` compares the slopcc build's outputs across two directories.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.
@@ -1306,14 +1331,16 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (thirty: `run-test`,
-  `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
+- `make run-tests` — runs every QEMU suite (thirty-three: `run-test`,
+  `run-test-libc`, `run-test-libc-ubsan`, `run-test-libc-slopcc`,
+  `run-test-libc-slopcc-debug`, the five slopinit suites, `run-test-slopsh`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
-  `run-test-spam-http`, `run-test-spam-publish` and the three UBSan images); it fails
+  `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish` and the three
+  UBSan images); it fails
   if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 

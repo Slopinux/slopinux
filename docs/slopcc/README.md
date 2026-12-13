@@ -24,7 +24,8 @@ D-095), 14b (a static assertion as a `for` statement's declaration; §5, D-111) 
 (§9, D-113); 14d followed (§10, D-140), then 14e (§13, D-143) and 14f (§14, D-144).
 In parallel, sub-items 14g — the assembler `slopas` (§11, D-142) — and 14h — the static
 linker `slopld` and the archiver `sloparc` (§12, D-141) — were implemented and tested
-against GNU `as`, GNU ld and GNU ar.
+against GNU `as`, GNU ld and GNU ar. 14i (§15, D-145) joins the four: sloplibc and
+libc-test built by slopcc's tools alone. **14j is next (§7).**
 
 ## 1. Owner decisions (2026-12-06, D-095)
 
@@ -166,7 +167,13 @@ libc-test's float, math and printf-float parts with sloplibc's maths compiled by
 needed 14f and runs on 14f's branch (`slopcc-libc-math`, §14). 14f is done on its branch
 (`stage8-14f-slopcc-abi`, §14, D-144): variadic functions, structures by value, the rest
 of the ABI, `__int128`, the builtins and the `__asm__` subset; every real source
-compiles. 14g to 14n have not started.
+compiles. 14g (`slopas`, §11, D-142) and 14h (`slopld`, `sloparc`, §12, D-141) are done
+on their branches, each tested against the GNU tool it replaces. 14i is done on its
+branch (`stage8-14i-slopcc-libc`, §15, D-145), which merges 14f, 14g and 14h:
+sloplibc's `start.o`, both libraries and libc-test built by slopcc, slopas, sloparc
+and slopld in a restricted environment whose record is checked; under `qemu-x86_64`
+the slopcc-built libc-test gives exactly the GCC build's output (its host and QEMU runs
+on x86-64 are CI's). 14j to 14n have not started.
 
 ## 3. Design
 
@@ -910,7 +917,25 @@ survivors are not reached by any test: without the recorded longest name the wri
 moves where a memory limit would be reported; and the only code generator diagnostics
 that carry a name are internal errors no program reaches.
 
-## 7. Handoff (for 14f and the assembler agent)
+## 7. Handoff (for 14j and later sub-items)
+
+**14i is done** (2026-12-13, branch `stage8-14i-slopcc-libc`; §15, D-145): `make
+slopcc-libc` builds sloplibc and libc-test with slopcc, slopas, sloparc and slopld in
+`build/slop/`, in an empty environment whose `PATH` has no compiler, assembler, linker
+or archiver, and checks the recorded commands. **For 14j** (every other C component and
+the C test programs): extend the same build rather than starting another — add the
+components' objects, archives and programs to the rules inside `ifneq
+($(SLOPCC_BUILD_RECORD),)` (one `$(call SLOPB_COMPILE,...)` per source pattern, with
+the component's `-I`/`-D` options; `$(SLOPLD) -static [--wrap=SYMBOL ...] -Map=$@.map`
+for the links, which `slopld` accepts as GCC's driver passed them, README §12), add
+their audit stamps to `slopcc-libc-build`'s prerequisites (or a new target run through
+`scripts/slopcc-build.sh` the same way), and their sources to what
+`tests/slopcc/slopcc_build_check.py` must find compiled. The check then covers them
+without change. Two open questions (D-145 A and B) keep `slopas-diff` failing on two
+run-test inputs; nothing in the real sources reaches them.
+
+The earlier handoffs follow.
+
 
 **14e is done** (2026-12-12, branch `stage8-14e-slopcc-float`, stacked on 14d; §13,
 D-143): `float`, `double` and `long double` compile everywhere integers do, floating
@@ -3458,3 +3483,142 @@ outside the tree; three first versions did not compile (an unused variable under
 | asm: a matching input placed in another register | run tests (after a new case: it first **survived**, because the value was still in `%rax`; `run/asm` now has two matching pairs in one statement) |
 | asm: two `r` operands sharing a register | run tests |
 | return: a MEMORY result not copied through the hidden pointer | run tests |
+
+## 15. sloplibc and libc-test built by slopcc's tools alone (14i)
+
+`make slopcc-libc` builds sloplibc's `start.o`, `libsloplibc.a` and
+`libsloplibc-debug.a` (the debug allocator) and libc-test against each with `slopcc`,
+`slopas`, `sloparc` and `slopld` only, in its own tree `build/slop/`, beside the GCC
+build, which is unchanged (D-145 choice 1). Design decision: D-145
+(docs/slopcc/DECISIONS.md), which also lists the agent's choices awaiting the owners
+and two open design questions.
+
+### The build
+
+| Step | Command (the variables are `build/bin/...`) |
+|---|---|
+| a C file of sloplibc | `slopcc -S OPTS -o X.s X.c`, then `slopas -o X.o X.s` |
+| `start.S`, `syscall.S` | `slopcc -E -P OPTS -o X.s X.S`, then `slopas -o X.o X.s` |
+| `malloc-debug.o` | as a C file, from `malloc.c` with `-DSLOP_MALLOC_DEBUG=1` |
+| a libc-test part | as a C file with `-Isloplibc/src` (and `-DSLOP_MALLOC_DEBUG=1` for the debug build) |
+| `libsloplibc.a`, `libsloplibc-debug.a` | `sloparc rcs LIB OBJECTS` (removed first), the GCC build's members in its order |
+| `libc-test`, `libc-test-debug` | `slopld -static -Map=P.map -o P OBJECTS start.o LIB`, then the ELF audit with the map |
+
+`OPTS` are the GCC build's `-I`, `-D` and `-U` options (`-Isloplibc/include
+-Isloplibc/arch/x86_64 -Islopinit -Isloplog -U_FORTIFY_SOURCE`); slopcc refuses GCC's
+other options, whose effects are its fixed behaviour or features it does not have
+(D-145 choice 3). `slopcc -c` is still refused, so each C file is two commands (choice
+2). An object depends on every header and on the tools (no `-MMD`).
+
+### Built with slopcc alone (criterion 12.4)
+
+The owners' rule (D-095 item 24, batch 8 answer 292.a): the build runs in the normal
+build container with a tool list restricted to the slop tools and the non-compiler
+build tools, plus a check of the recorded compile and link commands.
+
+- `scripts/slopcc-build.sh build/slop slopcc-libc-build` empties `build/slop/`, makes
+  `build/slop/toolbin/` with symbolic links to `sh make python3 readelf mkdir rm touch
+  sed dirname find sort` and runs make with `env -i PATH=build/slop/toolbin` (and
+  `HOME`, `LC_ALL=C`). slopcc's tools are named by absolute path; nothing else can be
+  found. The rules of `build/slop/` exist only when `SLOPCC_BUILD_RECORD` is set, which
+  only that script does.
+- Every command make runs (every recipe line and every `$(shell ...)` of the Makefile)
+  goes through `SHELL=scripts/slopcc-record.sh`, which appends it, NUL-terminated, to
+  `build/slop/commands.rec` and runs it with `/bin/sh` (its name must not begin with a
+  shell's name, or GNU make would run simple commands without it).
+- `tests/slopcc/slopcc_build_check.py` then checks: the matcher of forbidden names on
+  fixed cases; `toolbin` holds exactly those tools; in that environment `command -v`
+  finds none of the forbidden names (D-145 choice 5) nor any program on the host's
+  `PATH` whose name is one of them with a prefix or a version, and does find `make`;
+  no word of a recorded command names one; every command starts with `mkdir`, `rm`,
+  `touch`, `echo`, `find`, `rustc` (the Makefile's `rustc --print sysroot` at parse
+  time, which fails there: there is no `rustc`) or `scripts/build-step.sh`, and every
+  build step runs slopcc, slopas, sloparc, slopld or the ELF audit; every object was
+  written by a recorded `slopas` from slopcc's assembly of a source of the build, every
+  source was compiled, every archive was made by `sloparc` from those objects, every
+  program was linked by `slopld` from inputs under `build/slop/` and its map loads
+  nothing else.
+
+On 2026-12-13 in the dev container: 338 recorded commands (102 `slopcc -S`, 2 `slopcc
+-E -P`, 104 `slopas`, 2 `sloparc`, 2 `slopld`, 2 ELF audits, 124 others: 108 `mkdir`,
+the Makefile's 9 `find` and 1 `rustc`, 2 each of `rm`, `touch` and `echo`); 104
+objects, 2 archives, 2 programs; 37 forbidden names probed, 32 of which exist on the
+container's `PATH`, none found in the build's; about 40 s.
+
+### What runs where
+
+| Build | slop-built | Where it runs |
+|---|---|---|
+| `build/slop/`: `start.o`, `libsloplibc.a`, `libsloplibc-debug.a`, `libc-test`, `libc-test-debug` | yes: slopcc, slopas, sloparc, slopld | `slopcc-libc-test` (host, `scripts/tests/libc-test.sh` with `LIBC_TEST_SUITES`), `run-test-libc-slopcc` and `run-test-libc-slopcc-debug` (QEMU) |
+| `build/obj`, `build/lib`, `build/bin`: sloplibc, libc-test and every other binary | no: GCC, GNU as, GNU ar, GNU ld, as before | unchanged |
+| the UBSan builds (`libsloplibc-ubsan*.a`, `libc-test-ubsan*`, every `*-ubsan`) | no: GCC with `UBSAN_FLAGS` (slopcc's own instrumentation is 14k) | unchanged |
+| slopcc, slopas, slopld, sloparc themselves | no: GCC (self-hosting is 14m) | unchanged |
+| `slopcc-libc-math` (14e's test: slopcc's maths objects in a copy of the GCC library, GNU as and GNU ld) | partly | unchanged |
+
+### Tests
+
+| Target | What |
+|---|---|
+| `slopcc-libc` | the restricted build and its check (above) |
+| `slopcc-libc-test` | `scripts/tests/libc-test.sh` on `build/slop/bin/libc-test` and `libc-test-debug`, every run the GCC builds get (no arguments, one and three arguments, the memory-limited run, standard error order, the direct standard-input read, termination); must pass completely |
+| `slopcc-libc-compare` | `tests/slopcc/libc_compare.py`: each of the 104 objects assembled again by GNU `as` from slopcc's assembly (the same object as slopas's, `as_elf.py`) and compared with the GCC-built object of the same source and options; the archives and programs compared with GCC's (D-145 choice 7) |
+| `run-test-libc-slopcc`, `run-test-libc-slopcc-debug` | QEMU boots of `build/slopcc-libc-test-initramfs.cpio` and `-debug-`: the slopcc-built libc-test as `/init`, `libc-test: PASS` on the console |
+| `repro-check` | `start.o`, both libraries, both programs and both images byte-identical in two build directories |
+
+### Results (2026-12-13)
+
+- `slopcc-libc` PASS (above).
+- `slopcc-libc-compare` PASS: 104 objects, every one equal to GNU `as`'s from the same
+  assembly; against GCC's objects the same 454 global symbols defined (name, binding,
+  type, kind of section), the same 1,486 undefined, 32 global objects of the same
+  sizes, file-scope statics of the same names and sizes, 130 block-scope statics of the
+  same sizes and sections. Differences, all of them explained: 2 constant statics GCC
+  folded away (`static const char *const fmt` in `libc-test-time.c`, in both test
+  builds), 1 GCC switch table (`CSWTCH.41`, `resolv.c`), 25 GCC clones of local
+  functions (`.isra`, `.part`, ...), 954 local functions GCC inlined away; function
+  sizes (0 in slopcc's objects), code, read-only data and padding not compared. The 2
+  archives have GCC's 120 members in GCC's order and its 794 index entries; the 2
+  programs link the same 108 archive members and define the same 790 global symbols.
+- What the real objects reach of the points D-141 and D-142 left open: relocations
+  `R_X86_64_64` (49,866), `R_X86_64_PC32` (9,100), `R_X86_64_PLT32` (8,133), no
+  `R_X86_64_8` or `R_X86_64_16`; largest alignment 16; sections `.text`, `.data`,
+  `.bss`, `.rodata`, `.note.GNU-stack`, `.note.gnu.property` only. None of slopld's
+  refusals is reached.
+- 14f's instruction forms the assembler had not been compared on, in this assembly
+  (all equal to GNU `as`'s bytes): `leaq N(%rsp)` 321, `fucomip` 146, `ucomisd` 106,
+  `ucomiss` 48, `fsqrt` 10, `bsrq`/`bsfq` 6, `bswapl` 4, `fnstcw` 3, `sqrtsd` 1,
+  `syscall` 1; `mulq`, `bsrl`/`bsfl` and `bswapq` do not occur in sloplibc or
+  libc-test.
+- libc-test locally (the host is an arm64 Mac; the container is x86-64 under Rosetta):
+  under Rosetta both the GCC and the slopcc builds crash in every run (status 139), so
+  they ran under `qemu-x86_64` (image `slopinux-dev:qemu-user`). The default run of
+  each build: the GCC build and the slopcc build fail exactly the same 7 checks, the
+  artefacts of qemu-user (four `access` permission checks, `finit_module`,
+  `getrlimit`/`setrlimit`, `close_range`), with byte-identical standard output and
+  error, in both the default and the debug-allocator build. Through
+  `scripts/tests/libc-test.sh` (every run; a copy with a 600 s run limit, because the
+  slopcc debug build takes 82 s there) each run of both builds gives byte-identical
+  output, 24 problems for each pair of builds, all from those 7 checks plus the
+  environment-count check that the wrapper shell running `qemu-x86_64` trips (it adds
+  `PWD`); the memory-limited run is skipped for both (`ulimit -v` fails in that
+  shell). CI (x86-64) runs `slopcc-libc-test` and the QEMU suites, which must pass
+  completely; they were not booted locally.
+- Reproducibility: two builds in different directories (`build/14i/r1`, `build/14i/rr2`,
+  relative `BUILD`) gave byte-identical `start.o`, libraries, programs and images, and
+  the same as `build/slop/`.
+
+### Bugs found in 14d to 14h
+
+None in the build of sloplibc and libc-test. When the branches met, `slopas-diff`
+(14g's comparison, which assembles the run-test corpus of 14d–14f once it exists)
+failed on 2 of its 626 inputs (624 objects equal to GNU `as`'s), both an interface question between D-140/D-144 and
+D-142 rather than a defect of one side: `longnames` (a line longer than slopas's
+65,536 bytes) and `asm` (a 32-bit address register in an `__asm__` template). They are
+D-145's open questions A and B; nothing was changed for them.
+
+### Not done in 14i
+
+- The open questions A and B; `slopas-diff` fails on those two inputs until they are
+  decided.
+- `slopcc -c` running `slopas` (D-145 choice 2).
+- Every other component and the UBSan builds with slopcc's tools (14j, 14k).

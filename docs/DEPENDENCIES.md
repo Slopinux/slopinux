@@ -63,6 +63,7 @@ Stage 9 was built and tested on an arm64 Mac, not on the host above.
 |---|---|---|---|
 | Docker Desktop | 29.10.1 (Rosetta x86_64 emulation) | Runs the x86_64 `slopinux-dev` container | yes 2026-12-05 |
 | `slopinux-dev` image (Arch Linux x86_64) | GCC 16.2.1 20260810, GNU make 4.4.1, Python 3.14.10, QEMU 11.1.4, kernel package 7.3.6-zen1-2-zen | Compiling, build-side checks and `make run-tests`; a QEMU guest booted from it runs the host suites | yes 2026-12-05 |
+| `slopinux-dev:qemu-user` image | the image above plus `qemu-x86_64` (QEMU user mode) 11.1.4 | Running x86-64 test programs such as libc-test where Rosetta crashes them (Stage 8 #14f, #14i); no make target uses it, and its known artefacts (seven libc-test checks) are listed in docs/slopcc/README.md §15 | yes 2026-12-13 |
 
 The image is defined by `scripts/dev-container/` on the `rust-rewrite` branch (D-047),
 not on `main`.
