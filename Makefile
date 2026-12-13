@@ -845,7 +845,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
         slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-fuzz-opt slopcc-codegen-sources \
         slopcc-opt-test slopcc-opt-suites qemu-insn-count qemu-insn-count-check \
-        qemu-insn-count-test slopcc-run-test slopcc-float-consts slopcc-abi-matrix slopcc-libc-math \
+        qemu-insn-count-test slopcc-stage2 slopcc-opt-gain slopcc-run-test slopcc-float-consts slopcc-abi-matrix slopcc-libc-math \
         slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources \
         slopcc-ubsan-libc \
         slopas slopas-test slopas-diff slopas-fuzz \
@@ -3599,6 +3599,42 @@ $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh s
 	    scripts/make-initramfs.sh $(SLOPB_LIBC_TEST_DEBUG) $@ \
 	    $(BUILD)/rootfs-slopcc-libc-test-debug
 
+# 14l (D-148, README §18): the stage-2 compiler and assembler, slopcc and slopas compiled
+# by slopcc with -O0 and with -O1 (and linked against a sloplibc built the same way),
+# each in its own tree SLOPCC2-O0 and SLOPCC2-O1, made and checked by the same
+# scripts/slopcc-build.py from scripts/slopcc-stage2.mk; make slopcc-opt-gain measures
+# them. The sources: every C or assembly source of their objects and of libsloplibc.a.
+SLOPCC2      := $(abspath $(BUILD))/slop-stage2
+SLOPCC2_OBJS := $(sort $(SLOPLIBC_OBJS) $(SLOPLIBC_START) $(SLOPCC_OBJS) $(SLOPAS_OBJS))
+SLOPCC2_SRCS := $(foreach o,$(patsubst $(OBJ)/%.o,%,$(SLOPCC2_OBJS)),\
+                  $(firstword $(wildcard $(o).c $(o).S)))
+SLOPCC2_HEADERS := $(sort $(wildcard sloplibc/include/*.h sloplibc/include/*/*.h \
+                     sloplibc/arch/x86_64/*.h sloplibc/src/*.h slopcc/*.h))
+slopcc2 = $(patsubst $(OBJ)/%,$(SLOPCC2)-$(1)/obj/%,$(2))
+
+$(SLOPCC2)-%/.built: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
+                     $(BUILD)/.audit-sloparc $(SLOPCC2_SRCS) $(SLOPCC2_HEADERS) Makefile \
+                     scripts/slopcc-stage2.mk scripts/slopcc-build.py scripts/slopcc-record.sh
+	@$(PYTHON) scripts/slopcc-build.py build $(SLOPCC2)-$* scripts/slopcc-stage2.mk all \
+	    --name slopcc-stage2-$* --sources "$(SLOPCC2_SRCS)" \
+	    --outputs "$(SLOPCC2)-$*/bin/slopcc $(SLOPCC2)-$*/bin/slopas" \
+	    --tool slopcc=$(SLOPCC) --tool slopas=$(SLOPAS) --tool sloparc=$(SLOPARC) \
+	    --tool slopld=$(SLOPLD) SLOPB=$(SLOPCC2)-$* SLOPB_OPT=-$* \
+	    SLOPB_CPPFLAGS="$(SLOPB_CPPFLAGS)" \
+	    SLOPB_LIBC_OBJS="$(call slopcc2,$*,$(SLOPLIBC_OBJS))" \
+	    SLOPB_SLOPCC_OBJS="$(call slopcc2,$*,$(SLOPCC_OBJS))" \
+	    SLOPB_SLOPAS_OBJS="$(call slopcc2,$*,$(SLOPAS_OBJS))"
+
+slopcc-stage2: $(SLOPCC2)-O0/.built $(SLOPCC2)-O1/.built
+
+# The measured gain (Stage 8 criterion 12.6): the stage-2 builds compile every C source
+# of libsloplibc.a, their instructions counted under qemu-x86_64; and slopcc's .text.
+SLOPCC2_LIBC_C_SRCS := $(foreach o,$(patsubst $(OBJ)/%.o,%,$(SLOPLIBC_OBJS)),$(wildcard $(o).c))
+slopcc-opt-gain: slopcc-stage2 $(QEMU_INSN_COUNT) $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas
+	@BUILD="$(BUILD)" SLOPCC2="$(SLOPCC2)" LIBC_C_SRCS="$(SLOPCC2_LIBC_C_SRCS)" \
+	    SLOPB_CPPFLAGS="$(SLOPB_CPPFLAGS)" QEMU_INSN_COUNT="$(QEMU_INSN_COUNT)" \
+	    $(PYTHON) tests/slopcc/opt_gain.py
+
 # 14j (D-147, README §17): each component's host suite, unchanged, on the slopcc build:
 # BUILD is build/slop-run, whose bin/, lib/ and obj/ link to build/slop (the slop-built
 # programs under their usual names), so the suites' own files stay out of the verified
@@ -3881,7 +3917,8 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        slopld-diff slopld-test sloparc-test slopld-fuzz \
        slopcc-libc slopcc-libc-test slopcc-libc-compare slopcc-build-check-test \
        slopcc-libc-compare-test \
-       slopcc-opt-test slopcc-codegen-fuzz-opt slopcc-opt-suites qemu-insn-count-test
+       slopcc-opt-test slopcc-codegen-fuzz-opt slopcc-opt-suites qemu-insn-count-test \
+       slopcc-opt-gain
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
