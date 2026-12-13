@@ -104,8 +104,8 @@ check_wipes() {
 mkdir -p "$BUILD/test/slopuser-auth" || exit 1
 AUTH_WIPES="auth_verify_password:3 auth_waste_time:1 auth_hash_password:5 auth_read_line:2 auth_read_new_password:3"
 # SLOPUSER_AUTH_TEST_BUILDS names the builds under $BUILD/bin to check: "regular" (no
-# suffix) and "ubsan" (-ubsan); the slopcc build, Stage 8 #14j, has no UBSan build: those
-# stay with GCC until 14k.
+# suffix) and "ubsan" (-ubsan); the slopcc build checks each separately (Stage 8 #14j,
+# D-147; its UBSan builds since 14k, D-146).
 builds=${SLOPUSER_AUTH_TEST_BUILDS:-regular ubsan}
 suffixes=
 for b in $builds; do
