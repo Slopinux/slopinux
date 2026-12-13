@@ -1458,7 +1458,21 @@ functions; 120 archive members and 794 index entries in the same order per membe
 slopcc 71.9 s before the merge and 33.2 s after (GCC `-O0` 14.5 s / 14.4 s, GCC 6.7 s
 / 6.6 s; default builds slopcc 4.5 s, GCC `-O0` 2.6-2.7 s, GCC 2.0 s). The cause was a
 `rep movsb` for each 8-byte word in `debug_poison_check` (D-145 O2), not the missing
-optimisation the first version of this note blamed. No C file changed.
+optimisation the first version of this note blamed.
+The round added C test fixtures; at `0f36abe8` they were named `*.c`, and CI's `make
+check` (run 49067142670) failed in `analyze` on `tests/slopcc/buildcheck/a.c` (it needs
+the test's `-DBC_VALUE`); `slopcc-diff`, `slopcc-parse` and `slopcc-codegen-sources`
+would have failed next on all seven ("compiled by no audited binary"). Fixed by naming
+them `NAME.c.in` and `s.S.in`, like the run-test corpus: the build-check test now
+runs each case in a source tree of its own below `build/` (copies of the driver, the
+recorder, the makefiles and the fixtures as `.c` and `.S`), the compare test copies its
+fixtures to `.c` below `build/`. Then, dev container: the analyzer's compile line PASS
+on every fixture (with the `-D` options its test uses: `a.c.in` with `-DBC_VALUE=3`,
+`m1.c.in` plain and with each of its 8 `MUT_` macros), its discovery finds no `*.c`
+in the fixture directories; `slopcc-build-check-test` PASS (36), `slopcc-libc-compare-test`
+PASS (13), `slopcc-libc` PASS from scratch (214 files replayed), `slopcc-diff` PASS
+(343 runs, 306 sources), `slopcc-parse` PASS (347 runs, 310 sources), `slopcc-sema`
+PASS (347 runs), `slopcc-codegen-sources` PASS (347 runs).
 
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
