@@ -121,6 +121,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
+# runs the suites again with SLOPCC_OPT=-O1.
+S_OPT = ["-S"] + shlex.split(os.environ.get("SLOPCC_OPT", ""))
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
 CC = os.environ.get("CC", "gcc")
 CFLAGS = [f for f in shlex.split(os.environ.get("CFLAGS", "-std=c17 -O2 -ffreestanding "
@@ -1407,10 +1410,10 @@ def build_unit(seed, first, count):
     lines = sum(1 for _ in open(src))
     base = os.path.join(SCRATCH, "u%d" % first)
     inc = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64", "-I", "tests/slopcc/run"]
-    rc, so, se = run([SLOPCC, "-S"] + inc + ["-o", base + ".s", src])
+    rc, so, se = run([SLOPCC, *S_OPT] + inc + ["-o", base + ".s", src])
     if rc != 0:
         return "slopcc -S: status %d\n%s" % (rc, se.decode("utf-8", "replace")), lines, []
-    rc, so, se = run([SLOPCC_UBSAN, "-S"] + inc + ["-o", base + ".u.s", src])
+    rc, so, se = run([SLOPCC_UBSAN, *S_OPT] + inc + ["-o", base + ".u.s", src])
     if rc != 0:
         return "slopcc-ubsan -S: status %d\n%s" % (rc, se.decode("utf-8", "replace")), lines, []
     if open(base + ".s", "rb").read() != open(base + ".u.s", "rb").read():

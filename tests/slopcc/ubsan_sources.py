@@ -23,6 +23,9 @@ import parse_sources  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
+# runs the suites again with SLOPCC_OPT=-O1.
+S_OPT = ["-S"] + shlex.split(os.environ.get("SLOPCC_OPT", ""))
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
 AS = os.environ.get("AS", "as")
 READELF = os.environ.get("READELF", "readelf")
@@ -52,7 +55,7 @@ def text_bytes(obj):
 
 def build(binary, flags, src, pp, out):
     """slopcc -S then GNU as; returns (lines, text bytes) or an error string."""
-    rc, so, err = run([binary, "-S", "-o", out] + flags + pp + [src])
+    rc, so, err = run([binary, *S_OPT, "-o", out] + flags + pp + [src])
     if rc != 0 or err or so:
         return "%s -S %s: status %d\n%s" % (os.path.basename(binary), " ".join(flags), rc, err[:3000])
     rc, so, err = run([AS, "--64", "-o", out + ".o", out])
@@ -89,7 +92,7 @@ def main():
                 failures += 1
         if isinstance(plain, str) or isinstance(inst, str):
             continue
-        rc, so, err = run([SLOPCC_UBSAN, "-S", "-o", base + ".ubsan2.s"] + UBSAN_FLAGS + pp + [src])
+        rc, so, err = run([SLOPCC_UBSAN, *S_OPT, "-o", base + ".ubsan2.s"] + UBSAN_FLAGS + pp + [src])
         if rc != 0 or err or open(base + ".ubsan.s", "rb").read() != open(base + ".ubsan2.s", "rb").read():
             print("slopcc-ubsan-sources: FAIL %s: slopcc-ubsan differs (status %d)\n%s" %
                   (label, rc, err[:3000]))

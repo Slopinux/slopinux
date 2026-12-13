@@ -46,6 +46,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
+# runs the suites again with SLOPCC_OPT=-O1.
+S_OPT = ["-S"] + shlex.split(os.environ.get("SLOPCC_OPT", ""))
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
 BINARIES = [SLOPCC, SLOPCC_UBSAN]
 CC = os.environ.get("CC", "gcc")
@@ -109,9 +112,9 @@ def options(binary, d):
     write(src, "int f(int a, int b) { return a + b; }\n")
     plain = os.path.join(d, "opt-plain.s")
     inst = os.path.join(d, "opt-ubsan.s")
-    rc, out, err = run([binary, "-S", "-o", plain, src])
+    rc, out, err = run([binary, *S_OPT, "-o", plain, src])
     check(rc == 0 and err == "", "%s plain -S" % b, err)
-    rc, out, err = run([binary, "-S"] + UBSAN_FLAGS + ["-o", inst, src])
+    rc, out, err = run([binary, *S_OPT] + UBSAN_FLAGS + ["-o", inst, src])
     check(rc == 0 and err == "", "%s -S with the project's UBSAN_FLAGS" % b, err)
     if rc == 0:
         text = read(inst)
@@ -122,13 +125,13 @@ def options(binary, d):
     # the two items given separately, in the other order, and the trap option first
     sep = os.path.join(d, "opt-sep.s")
     rc, out, err = run([binary, "-fsanitize-trap=all", "-fsanitize=float-cast-overflow",
-                        "-fsanitize=undefined", "-S", "-o", sep, src])
+                        "-fsanitize=undefined", *S_OPT, "-o", sep, src])
     check(rc == 0 and err == "" and read(sep) == read(inst),
           "%s the items as two options give the same text" % b, err)
     # the other modes accept the options (they generate no code)
     rc, out, err = run([binary, "-fsyntax-only"] + UBSAN_FLAGS + [src])
     check(rc == 0 and err == "", "%s -fsyntax-only with the flags" % b, err)
-    rc, out, err = run([binary, "-fsanitize-trap=all", "-S", "-o", sep, src])
+    rc, out, err = run([binary, "-fsanitize-trap=all", *S_OPT, "-o", sep, src])
     check(rc == 0 and err == "" and read(sep) == read(plain),
           "%s -fsanitize-trap=all alone selects no check" % b, err)
     refused = [
@@ -167,7 +170,7 @@ def options(binary, d):
         out_path = os.path.join(d, "refused.s")
         if os.path.lexists(os.path.join(ROOT, out_path)):
             os.unlink(os.path.join(ROOT, out_path))
-        rc, out, err = run([binary, "-S", "-o", out_path] + opts + [src])
+        rc, out, err = run([binary, *S_OPT, "-o", out_path] + opts + [src])
         check(rc == 2 and err.startswith(want) and "usage: slopcc" in err and
               not os.path.lexists(os.path.join(ROOT, out_path)),
               "%s refuses %s" % (b, " ".join(opts)),
@@ -190,7 +193,7 @@ def ir_cases(binary, d):
         check(rc == 0 and err == "" and out == want, tag + " --dump-ir",
               "status %d\n--- stderr:\n%s--- stdout:\n%s--- expected:\n%s" % (rc, err, out, want))
         asm = os.path.join(d, name + ".s")
-        rc, out, err = run([binary, "-S"] + UBSAN_FLAGS + ["-o", asm, src])
+        rc, out, err = run([binary, *S_OPT] + UBSAN_FLAGS + ["-o", asm, src])
         if check(rc == 0 and out == "" and err == "", tag + " -S", "status %d\n%s%s" % (rc, out, err)):
             rc, out, err = run([AS, "--64", "-o", asm + ".o", asm])
             check(rc == 0 and err == "", tag + ": GNU as accepts the assembly", err)
@@ -218,10 +221,10 @@ def link(objs, exe):
 
 def build_slopcc(src, base, flags):
     asm = base + ".s"
-    rc, out, err = run([SLOPCC, "-S", "-DRUNTEST_SLOPCC"] + INCLUDES + flags + ["-o", asm, src])
+    rc, out, err = run([SLOPCC, *S_OPT, "-DRUNTEST_SLOPCC"] + INCLUDES + flags + ["-o", asm, src])
     if rc != 0 or err:
         return "slopcc -S %s: status %d\n%s" % (" ".join(flags), rc, err)
-    rc, out, err = run([SLOPCC_UBSAN, "-S", "-DRUNTEST_SLOPCC"] + INCLUDES + flags +
+    rc, out, err = run([SLOPCC_UBSAN, *S_OPT, "-DRUNTEST_SLOPCC"] + INCLUDES + flags +
                        ["-o", base + ".ubsan.s", src])
     if rc != 0 or err or read(asm) != read(base + ".ubsan.s"):
         return "slopcc-ubsan -S %s differs from slopcc (status %d)\n%s" % (" ".join(flags), rc, err)

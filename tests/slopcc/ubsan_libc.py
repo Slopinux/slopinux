@@ -36,6 +36,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
+# runs the suites again with SLOPCC_OPT=-O1.
+S_OPT = ["-S"] + shlex.split(os.environ.get("SLOPCC_OPT", ""))
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
 CC = os.environ.get("CC", "gcc")
 AR = os.environ.get("AR", "ar")
@@ -88,7 +91,7 @@ def slopcc(src, extra, tag=""):
     """slopcc -S with UBSAN_FLAGS, then GNU as; the object's path or None."""
     base = os.path.join(WORK, "obj", src.replace("/", "_")[:-2] + tag)
     s, obj = base + ".s", base + ".o"
-    args = ["-S"] + UBSAN_FLAGS + INCLUDES + extra + [src]
+    args = S_OPT + UBSAN_FLAGS + INCLUDES + extra + [src]
     rc, _, se = run([SLOPCC] + args + ["-o", s])
     if not check(rc == 0 and se == "", "slopcc -S %s" % src, se):
         return None
