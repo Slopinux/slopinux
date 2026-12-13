@@ -8,8 +8,11 @@ server answered HTTP status 404" (spam/src/repo_config.rs). The messages also ca
 addresses ("127.0.0.1:40487: ...", "http://127.0.0.1:40404/..."), so a bare "404"
 substring test can be tripped by a port: the HTTP repository suite once failed on
 "repository update failed: exp (127.0.0.1:40487: root metadata has expired)".
+It also scans every Python test under scripts/tests/ and tests/ for such a bare
+substring test of a registered HTTP status code (`"404" in ...`, `"404" not in ...`).
 """
 
+import re
 import sys
 from pathlib import Path
 
@@ -17,6 +20,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "spam"))
 import httpfixture  # noqa: E402
 
 NAME = "httpfixture-test"
+ROOT = Path(__file__).resolve().parents[2]
+# Registered HTTP status codes (RFC 9110 and its updates); other numbers are counts.
+STATUS = set(range(100, 104)) | set(range(200, 209)) | {226} | set(range(300, 309)) \
+    | set(range(400, 419)) | set(range(421, 427)) | {428, 429, 431, 451} \
+    | set(range(500, 509)) | {510, 511}
+BARE = re.compile(r"""["']([1-5][0-9][0-9])["']\s+(?:not\s+)?in\b""")
+
+
+def bare_status_tests(text):
+    """Tests such as `"404" in message`: a status code as a bare substring."""
+    return [m.group(0) for m in BARE.finditer(text) if int(m.group(1)) in STATUS]
+
+
 failures = 0
 checks = 0
 
@@ -59,6 +75,17 @@ def main():
     check("4040 is not 404", not answered("server answered 4040", 404))
     check("HTTP status 4041 is not 404", not answered("the server answered HTTP status 4041", 404))
     check("500 is 500", answered("127.0.0.1:40500: server answered 500", 500))
+    # No Python test looks for a bare status code in a message (this file's own
+    # examples below are the only ones, so it is left out of the scan).
+    for line, found in [('assert "404" not in error["message"]', True), ("ok = '503' in err(res)", True),
+                        ('assert "256" in message', False), ("answered_status(message, 404)", False)]:
+        check(f"the scan sees {line!r}" if found else f"the scan passes {line!r}",
+              bool(bare_status_tests(line)) == found)
+    me = Path(__file__).resolve()
+    for path in sorted((ROOT / "scripts" / "tests").glob("*.py")) + sorted((ROOT / "tests").rglob("*.py")):
+        if path.resolve() != me:
+            hits = bare_status_tests(path.read_text(errors="replace"))
+            check(f"no bare status code tested as a substring in {path.relative_to(ROOT)}", not hits, str(hits))
     if failures:
         print(f"{NAME}: FAIL ({failures} of {checks} checks)", file=sys.stderr)
         return 1
