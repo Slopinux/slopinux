@@ -3669,7 +3669,7 @@ slopcc-libc`:
    | Form | Arguments |
    |---|---|
    | `mkdir -p DIR...` | directories below `build/slop/` |
-   | `slopcc -S [UBSAN_FLAGS] OPTION... -o FILE.s SOURCE.c` | `OPTION` is `-IDIR`, `-DNAME[=VALUE]` or `-UNAME`; `SOURCE` one of the build's sources; since 14k the two words `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`, both, in that order, directly after `-S`, for the UBSan builds (D-146 choice 12) |
+   | `slopcc -S [UBSAN_FLAGS] OPTION... -o FILE.s SOURCE.c` | `OPTION` is `-IDIR`, `-DNAME[=VALUE]` or `-UNAME`, and since 14l `-O0` or `-O1` (D-148 choice 10: the stage-2 build and `SLOPB_OPT=-O1`; any other `-O` option fails the check, case `opt-other`); `SOURCE` one of the build's sources; since 14k the two words `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`, both, in that order, directly after `-S`, for the UBSan builds (D-146 choice 12) |
    | `slopcc -E -P OPTION... -o FILE.s SOURCE.S` | the same for a `.S` file |
    | `slopas -o FILE.o FILE.s` | the `.s` written by an earlier `slopcc` command |
    | `sloparc rcs FILE.a FILE.o...` | objects written by earlier `slopas` commands |
