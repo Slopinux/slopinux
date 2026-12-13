@@ -2241,7 +2241,10 @@ D-149 14j's).*
       (b) the two words anywhere among the options; (c) any sanitizer options slopcc
       accepts; (d) a second driver run for the UBSan builds with a form of its own;
       (e) the form without the path rule, leaving the swap to the comparison (choice
-      18) alone.
+      18) alone. Since the merge of 14j at `b242a074` the rule holds with 14i's replay
+      from a copy of the source directories: the case `ubsan-read-outside` (a UBSan
+      compile below `obj/ubsan/` that reads a header outside them) fails through the
+      replay; 71 cases.
   13. **`.S` files are preprocessed without the sanitizer options.** The GCC build
       passes `UBSAN_FLAGS` when it assembles sloplibc's `.S` files for the UBSan
       library, where they change nothing; the slopcc build's `-E -P` form takes no
@@ -2285,7 +2288,10 @@ D-149 14j's).*
       boot images made by the GCC build's image scripts from `build/slop-bin-ubsan/`,
       the slopcc build's counterpart of `build/bin-ubsan/` (outside `build/slop/`,
       which `verify` checks); they are the last four suites of `make run-tests`.
-      Alternatives: (a) as now; (b) longer deadlines.
+      CI run 49100100593 on `195c207e` booted all four under KVM far inside these deadlines
+      (libc-test 1 s of 60 s, slopinit 13 s of 120 s, the console login's whole run
+      109.31 s of 660 s, the two-boot suite 21.90 s and 62.06 s of 270 s); no TCG run
+      of them exists yet. Alternatives: (a) as now; (b) longer deadlines.
   18. **The comparison accepts GCC's `-O2` effects in the UBSan objects by name, as
       in the plain objects.** 14j's lists (D-149 choice 8) are extended with each entry
       under its `ubsan/` path, except three effects GCC's UBSan objects do not show
@@ -2300,6 +2306,11 @@ D-149 14j's).*
       slopcc instruments 28 more, whose checks GCC's optimiser removes or never emits,
       README §16 "Which UBSan objects carry checks"; 8 have none in either);
       `ubsan-trap` also checks `slopnet-parser-test` and `resolv-test` (choice 15).
+      After the merge of 14j at `b242a074` the copied `FOLDED_GLOBAL` entries also
+      take 7 statics of the UBSan twins out of the initial-contents check, by object,
+      section kind and size, as D-149 choice 8 does for the 9 of the plain objects; the
+      comparison passed unchanged, and three cases (`folded-ubsan-listed`, `-kind`,
+      `-size`) show the twin entries hold (36 cases).
       Alternatives: (a) as now; (b) separate, written-out lists for the UBSan objects;
       (c) compare only the plain objects; (d) for the traps, compare per function
       (GCC inlines checked helpers, so 57 functions have a check only in GCC's object,
@@ -2340,7 +2351,9 @@ D-149 14j's).*
   9,015 and 6,040), and with the budget raised both pass, slopcc about 1.5 times slower
   per input. `userdb-fuzz` gives each build 90 s; the slopcc plain `libc-test-debug`
   exceeds it (GCC's: 17 s), which choice 20 leaves out of the UBSan target. Whether
-  CI's x86-64 runner meets either budget is unknown. Options if it does not: (a) raise
+  an x86-64 host meets either budget with the slopcc build is unknown: CI run 49100100593 on `195c207e`
+  passed `make check`, GCC's `slopsh-fuzz` among its targets, but the slopcc build's
+  host suites run in no CI job. Options if it does not: (a) raise
   the budget for the slopcc targets; (b) a smaller input count there; (c) leave the
   suites failing on the slopcc build until 14l (optimisation); (d) run them in a CI
   job of their own (D-149 choice 1). No budget was changed.
@@ -2365,6 +2378,8 @@ D-149 14j's).*
   build's results except slopsh's three small-stack tests and slopcrypto's branch
   audit, which fail exactly as on 14j's plain slopcc build, and no check trapped where
   GCC's did not; `slopsh-fuzz`, added in the review round, exceeds its 90 s budget on
-  both builds under Rosetta. So that part of 14k's acceptance test is not met;
-  libc-test's UBSan modes natively, `slopsh-fuzz`'s budget and the four UBSan QEMU
-  suites (whose deadlines rest on indirect evidence) have results only CI can give.
+  both builds under Rosetta. So that part of 14k's acceptance test is not met.
+  CI run 49100100593 on `195c207e` passed libc-test's UBSan modes natively (`slopcc-ubsan-libc`)
+  and the four UBSan QEMU suites under KVM far inside their deadlines (the largest
+  share: 62.06 of 270 s); the budgets of `slopsh-fuzz` and `userdb-fuzz` on the slopcc
+  build stay open, because the slopcc build's host suites run in no CI job.

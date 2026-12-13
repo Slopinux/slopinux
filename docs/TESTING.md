@@ -734,11 +734,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   recorded commands read (D-149 choice 10).
   Since Stage 8 #14k (D-150 choices 12-20) the build also makes the UBSan builds, and:
   the `-S` form takes `UBSAN_FLAGS` directly after `-S` and writes below
-  `build/slop/obj/ubsan/` exactly when it does (`slopcc-build-check-test` 70 cases);
+  `build/slop/obj/ubsan/` exactly when it does, also with the replay from the copy of
+  the source directories (`ubsan-read-outside`: a UBSan compile reading a header
+  outside them fails; `slopcc-build-check-test` 71 cases);
   the comparison requires a `ud2` in slopcc's assembly of every UBSan object whose GCC
   build has one and the same linked objects (map `LOAD` lines) in every program
-  (`slopcc-libc-compare-test` 33 cases: a UBSan pair that passes, an object compiled
-  without the flags, a program linking the plain object); `slopcc-libc-repro` requires
+  (`slopcc-libc-compare-test` 36 cases: a UBSan pair that passes, an object compiled
+  without the flags, a program linking the plain object, and `FOLDED_GLOBAL`'s entries
+  copied to the UBSan twin of their object: listed passes, another section kind or size
+  fails); `slopcc-libc-repro` requires
   the programs of `build/slop/bin` to be exactly the Makefile's `SLOPB_ALL_PROGRAMS`.
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
   Makefile's `run-tests` recipe and fails if a slopcc QEMU suite runs before the last
