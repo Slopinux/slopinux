@@ -888,3 +888,103 @@ reserved for the compiler; D-113 explains).*
   memory), which 14l is to improve. One GCC deviation from C17 was found and is avoided
   by the fuzzer, not imitated: GCC 16.2.1 turns `0.0 - x` into `-x` even at `-O0`, which
   gives `-0.0` for `x == 0` where C17 F.9.2 requires `+0.0` (README §13 "Tests").
+
+## D-144 — slopcc's variadic functions, structures by value, the rest of the ABI, `__int128`, builtins and `__asm__` (Stage 8 #14f)
+
+*The number was given by the managing agent.*
+
+- **Date:** 2026-12-13 · **Status:** agent decision (engineering design inside the
+  owners' decisions of D-095, D-140 and D-143: the System V x86-64 ABI, no libgcc, no
+  `memcpy`/`memset` calls introduced by the compiler, `_Thread_local` unsupported,
+  function sizes unchanged, the contract with the assembler of README §10); the
+  numbered choices below are the agent's and await the owners.
+- **Problem:** sub-item 14f must compile variadic definitions and calls, structures and
+  unions passed and returned by value (interoperating with GCC both ways), the rest of
+  the calling convention, `__int128` with every operation and conversion and no libgcc,
+  every `__builtin_*` the sources use and their `__asm__` statements (README §14).
+- **Options considered:** for `__int128`, a back-end type with its own instruction
+  forms for every operation (many new forms for the assembler) against lowering every
+  operation to 64-bit IR on the halves right where it is built (chosen: the back end
+  only moves 16 bytes and gains one instruction, `mulq`); for division and the floating
+  conversions, helper functions in sloplibc (a runtime dependency of every program
+  using `__int128`, and libgcc's names would be tempting) against inline code (chosen,
+  choice 1). For structures by value, a register-class aggregate kept in vregs (new
+  IR forms for partial values) against copying it through a frame slot that the
+  registers are loaded from and stored to (chosen: the existing memory forms only).
+  For `__asm__`, a general constraint solver against exactly the subset the sources
+  use plus its obvious neighbours (chosen; the rest is refused, choice 8).
+- **Choice:** as README §14 describes, with these choices of the agent:
+  1. **`__int128` division and remainder are inline** (a 64-bit `div` when it is
+     enough, otherwise restoring long division in 128 steps; signed on the magnitudes),
+     with no helper function. Alternatives: (a) as now; (b) a slopcc helper in
+     sloplibc (smaller code, one runtime dependency); (c) libgcc-compatible names in
+     sloplibc (`__udivti3`, ...; would also let GCC-compiled code use them).
+  2. **Conversions between `__int128` and the floating types are inline** (integer
+     rounding to nearest even, then an exact conversion and a power-of-two scale;
+     the other way by truncating the value scaled by 2^-64). Alternatives: (a) as now;
+     (b) helpers as in 1 (b) or (c).
+  3. **The overflow builtins with a 128-bit operand or result are refused** (not
+     supported yet; no source has one). Alternatives: (a) as now; (b) implement them
+     with 256-bit intermediate values.
+  4. **`__builtin_memcpy` is an inline `rep movsb`**, never a call of `memcpy`, in line
+     with D-140's rule for structure copies (GCC calls `memcpy` for a variable size).
+     Alternatives: (a) as now; (b) call `memcpy` (smaller code; a call introduced by
+     the compiler, against the owners' rule).
+  5. **`__builtin_unreachable` emits nothing** (control does not reach it; with
+     nothing after it the function's code simply ends). Alternatives: (a) as now;
+     (b) `ud2` (needs a new instruction form; 14k's trap instrumentation decides that).
+  6. **`__builtin_clz` and `__builtin_ctz` of 0 are left undefined** (C and GCC leave
+     them undefined; slopcc gives whatever `bsr`/`bsf` leave). Alternatives: (a) as
+     now; (b) define them as the width (needs a test and a branch).
+  7. **Structures by value go through frame slots.** A register-class argument is
+     copied into a slot of its size rounded up to eightbytes and loaded from it; a
+     MEMORY argument is copied by the call sequence from the object to the stack with
+     `rep movsb` after every argument has been evaluated (C17 6.5.2.2p10 leaves the
+     order open: an argument that changes the object is unsequenced or indeterminately
+     sequenced with its lvalue conversion); a result always lands in a fresh
+     temporary, never directly in the destination. Alternatives: (a) as now; (b) copy
+     MEMORY arguments into temporaries while evaluating them (one more copy); (c) pass
+     the destination as the hidden pointer when it cannot alias (fewer copies, needs
+     alias analysis, 14l).
+  8. **The `__asm__` subset** of README §14: the constraints `a c d S D r x t m`, a
+     matching digit, `= + &`; the clobbers `memory`, `cc`, caller-saved registers;
+     `%N`, `%[name]`, `%%`; operands written by size; no `#APP` comments; an empty
+     template line writes nothing. Refused: other constraints and alternatives, operand
+     modifiers, callee-saved clobbers (slopcc saves only `%rbp`), bit-field and
+     `__int128` operands, more operands than free registers. Alternatives: (a) as now;
+     (b) a larger subset when a source needs it.
+  9. **A variadic function always saves `%xmm0`-`%xmm7`** in its register save area
+     (8 bytes each, `movsd`), without GCC's `testb %al, %al` guard. Alternatives: (a) as
+     now (one code path, no new instruction; costs eight stores per call); (b) the
+     guard (a `testb` and a branch: new forms).
+  10. **`%al` is the exact number of vector registers a variadic call uses** (as for
+      calls without a prototype, D-143 choice 8). Alternatives: (a) as now; (b) always
+      8 (an upper bound the ABI allows).
+  11. **An eightbyte with no member is NO_CLASS and takes no register** (a 16-byte
+      structure aligned to 16 whose second eightbyte is padding goes in one register),
+      as GCC does (`SA16`, `SA16d` in the ABI matrix). Alternatives: (a) as now; (b)
+      pass it in two registers (disagrees with GCC).
+  12. **A member at an unaligned offset (a `packed` structure) makes the aggregate
+      MEMORY**, as the ABI's step 1 reads and as GCC does (`Spk5`, `Spk9`, `Spkd` in
+      the matrix; `Spk8`, packed but aligned, stays INTEGER). Alternatives: (a) as now;
+      (b) classify by bytes.
+  13. **Structures aligned to more than 16 bytes by value are refused** (no source
+      has one; their stack slots would need more than the 16-byte frame alignment of
+      D-140). Alternatives: (a) as now; (b) support them with a realigned frame.
+  14. **The test oracle avoids libgcc.** GCC compiles `__int128` division and the
+      floating conversions into libgcc calls, which no Slopinux program may link: the
+      GCC build of `run/int128` uses reference implementations written in the test
+      (`#ifndef RUNTEST_SLOPCC`), whose output was checked in Python, and the fuzzer
+      does not generate these operations. Alternatives: (a) as now; (b) a test-only
+      link of GCC builds with libgcc (outside the ELF audit; a host binary never put in
+      an image).
+- **Why:** lowering `__int128` at once keeps the back end and the assembler contract
+  almost unchanged (one new instruction for `__int128`, four for the builtins, one
+  addressing form), and inline code keeps programs free of helper dependencies; frame
+  slots for structures reuse the existing memory forms; the conservative reading of
+  each open point matches GCC wherever the ABI matrix can tell.
+- **Consequences:** every real source compiles (README §14 "Real sources"); calls to
+  and from GCC-compiled code agree in every class (the ABI matrix); 14e's second
+  acceptance test runs (`slopcc-libc-math`). The code is large and slow — 128-bit
+  division is a loop of 128 steps, every structure goes through memory — which 14l is
+  to improve. Unsupported: the refusals of README §14 "The border after 14f".
