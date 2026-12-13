@@ -39,7 +39,9 @@ USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] fi
          "       slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c\n"
          "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all: "
-         "-S and --dump-ir add the checks\n")
+         "-S and --dump-ir add the checks\n"
+         "       -O1 (or -O): -S and --dump-ir optimise; -O0 (the default) does not; "
+         "--opt-passes=fold,dce,regalloc selects the transformations of -O1\n")
 NEST = 512
 
 checks = 0
