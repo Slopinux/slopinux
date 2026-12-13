@@ -823,6 +823,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   status texts: each of the 64 bits alone in either set, the other sets, root, and
   missing, repeated or malformed fields, which count as "held" so that an unknown
   state skips the case (D-084).
+- `make httpfixture-test` (part of `make check`) — unit tests of
+  `answered_status()` in `tests/spam/httpfixture.py`, which the SPAM HTTP suites use to
+  tell whether an error message reports an HTTP status ("server answered 404", "the
+  server answered HTTP status 404"). Messages also carry addresses, so a port or
+  another number that contains the code (`127.0.0.1:40487`, `.../404/...`) must not
+  count, nor must a longer code (4040).
 - `make slopnet-unit` (part of `make check`) — `slopnet-parser-test unit`, built with
   UBSan traps: hand-made netlink and DHCP messages, including malformed ones, and the
   DHCP client driven by a simulated clock and server through backoff, offer selection,
