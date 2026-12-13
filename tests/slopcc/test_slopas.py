@@ -250,8 +250,9 @@ def err_cases(binary, tag):
 
 # Inputs too large to keep in the repository: (name, text, expected standard error).
 GENERATED = [
-    ("longline", "\t.byte 1\n\t.ascii \"" + "a" * 70000 + "\"\n\t.byte 2\n",
-     "FILE:2: error: line longer than 65536 bytes\n"),
+    # no line limit (D-142 choice 22): only the input limit, 64 MiB
+    ("toolarge", "\t.ascii \"" + "a" * (64 * 1024 * 1024 - 9) + "\"\n",
+     "slopas: FILE: larger than 67108864 bytes\n"),
     ("sections", "".join("\t.section .s%d,\"a\"\n" % i for i in range(4000)),
      "FILE:3998: error: too many sections (more than 4000)\n"),
     ("bigzero", "\t.zero 200000000\n\t.zero 100000000\n",
@@ -410,6 +411,92 @@ def longname_cases(binary, tag):
     check(ok, "%s: operands with a 60,000-byte symbol name" % tag,
           "status %d, stderr %r" % (rc, err[:200]))
 
+# The longnames shape of slopcc's run test: a symbol defined, typed, sized, referred to
+# from data and called. GNU as 2.47's object for the name NAME, as text (as_elf.dump).
+LONG_NAME_TEMPLATE = ("\t.globl\tNAME\n\t.type\tNAME, @function\nNAME:\n\tret\n"
+                      "\t.size\tNAME, .-NAME\n\t.data\n\t.quad\tNAME\n\t.text\n\tcall\tNAME\n")
+LONG_NAME_DUMP = """section .text PROGBITS AX align=1 entsize=0 size=6
+  0000: c3 e8 00 00 00 00
+section .data PROGBITS AW align=1 entsize=0 size=8
+  0000: 00 00 00 00 00 00 00 00
+section .bss NOBITS AW align=1 entsize=0 size=0
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+symbol 1: NAME GLOBAL FUNC .text value=0x0 size=1
+first global: 1
+.rela.data 0x0 R_X86_64_64 NAME+0
+.rela.text 0x2 R_X86_64_PLT32 NAME-4
+"""
+
+
+def long_line_cases(binary, tag):
+    """Lines of any length up to the input limit (D-142 choice 22, decided 2026-12-13):
+    long symbol names (their symbol and string table entries) and every kind of long
+    line, compared with what GNU as writes for them."""
+    mib = 1024 * 1024
+
+    def assemble(name, text):
+        src = os.path.join(SCRATCH, "longline-%s.s" % name)
+        with open(src, "w") as f:
+            f.write(text)
+        obj = os.path.join(SCRATCH, "longline-%s-%s.o" % (name, tag))
+        if os.path.exists(obj):
+            os.unlink(obj)
+        rc, _, err = run([binary, "-o", obj, src])
+        ok = rc == 0 and err == ""
+        check(ok, "%s: long line %s assembles" % (tag, name), "status %d, stderr %r" %
+              (rc, err[:300]))
+        if ok and USE_GAS:
+            gobj = obj + ".gas.o"
+            g = subprocess.run(["as", "--64", "-o", gobj, src], capture_output=True)
+            d = as_elf.compare_files(gobj, obj) if g.returncode == 0 else ["GNU as failed"]
+            check(not d, "%s: long line %s equals GNU as" % (tag, name), "\n".join(d))
+        return obj if ok else None
+
+    # names: the .globl line is 8 bytes longer than the name; 65,535 and 65,537 bytes
+    # are the edges of the old limit, 70,008 the line of the longnames run test
+    for n in (65527, 65529, 70000, mib):
+        name = "f" * n
+        obj = assemble("name-%d" % n, LONG_NAME_TEMPLATE.replace("NAME", name))
+        if obj:
+            with open(obj, "rb") as f:
+                data = f.read()
+            check(as_elf.dump(as_elf.Obj(data)) == LONG_NAME_DUMP.replace("NAME", name) and
+                  data.count(b"\0" + name.encode() + b"\0") == 1,
+                  "%s: long line name-%d: symbol, relocations and one string table entry "
+                  "as GNU as writes them" % (tag, n))
+
+    k = mib // 4
+    kinds = [
+        # the edges of the old 65,536-byte limit: the longest line it took and one more
+        ("edge-65536", "\t.ascii \"" + "e" * 65526 + "\"\n", b"e" * 65526),
+        ("edge-65537", "\t.ascii \"" + "e" * 65527 + "\"\n", b"e" * 65527),
+        ("ascii", "\t.ascii \"" + "a" * mib + "\"\n", b"a" * mib),
+        ("string", "\t.string \"" + "\\101" * (mib // 4) + "\"\n", b"A" * (mib // 4) + b"\0"),
+        ("byte", "\t.byte " + ",".join(str(i % 256) for i in range(k)) + "\n",
+         bytes(i % 256 for i in range(k))),
+        ("quad", "\t.quad " + ",".join("%d" % (i * 0x10001) for i in range(mib // 16)) + "\n",
+         b"".join((i * 0x10001).to_bytes(8, "little") for i in range(mib // 16))),
+        ("comment", "\tnop # " + "x" * mib + "\n", b"\x90"),
+        ("statements", "\tnop" + "; nop" * (mib // 5) + "\n", b"\x90" * (mib // 5 + 1)),
+        ("sum", "\t.long 0" + "+1" * (mib // 2) + "\n", (mib // 2).to_bytes(4, "little")),
+    ]
+    for name, text, want in kinds:
+        obj = assemble(name, text)
+        if obj:
+            check(text_of(obj) == want, "%s: long line %s gives its bytes" % (tag, name))
+
+    # one line that is the whole input, up to the input limit
+    whole = "\t.ascii \"" + "a" * (64 * mib - 10) + "\""
+    assert len(whole) == 64 * mib
+    obj = assemble("whole-input", whole)
+    if obj:
+        text = text_of(obj)
+        check(len(text) == 64 * mib - 10 and text == b"a" * (64 * mib - 10),
+              "%s: one line of 64 MiB gives its bytes" % tag)
+
 
 def option_cases(binary, tag):
     src = os.path.join(SCRATCH, "options.s")
@@ -550,6 +637,7 @@ def main():
         bound_cases(binary, tag)
         memory_cases(binary, tag)
         longname_cases(binary, tag)
+        long_line_cases(binary, tag)
         option_cases(binary, tag)
         output_cases(binary, tag)
     print("slopas-test: %d checks, %d failures" % (checks, len(failures)))
