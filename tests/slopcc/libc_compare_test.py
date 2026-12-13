@@ -109,6 +109,19 @@ CASES = [
       "FOLDED_GLOBAL expects ('slopuser/main.o', 'program'), which no longer applies"]),
     ("folded-missing", None, "o2:O2_NONE:slopuser/main.o",
      ["FOLDED_GLOBAL expects ('slopuser/main.o', 'program'), which no longer applies"]),
+    # 14k (D-150 choice 18): FOLDED_GLOBAL's entries are listed again for the UBSan twin
+    # of their object (ubsan/PATH) with the same section kind and size, so the contents
+    # rule above holds there too: the twin passes as listed and fails with another kind
+    # or size.
+    ("folded-ubsan-listed", None, "o2:O2_PROGRAM:ubsan/slopuser/main.o", None),
+    ("folded-ubsan-kind", None, "o2:O2_PROGRAM_CONST:ubsan/slopuser/main.o",
+     ["local objects differ", "('program', None, ('rodata', 8))",
+      "FOLDED_GLOBAL expects ('ubsan/slopuser/main.o', 'program'), which no longer "
+      "applies"]),
+    ("folded-ubsan-size", None, "o2:O2_PROGRAM_PAIR:ubsan/slopuser/main.o",
+     ["local objects differ", "('program', None, ('data', 16))",
+      "FOLDED_GLOBAL expects ('ubsan/slopuser/main.o', 'program'), which no longer "
+      "applies"]),
 ]
 UBSAN = ["-fsanitize=undefined,float-cast-overflow", "-fsanitize-trap=all"]
 
