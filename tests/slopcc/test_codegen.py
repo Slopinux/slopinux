@@ -326,6 +326,7 @@ int c2(void) { return (vs = vt).b; }
 void g6(void) { extern int f6(void); f6(); }
 inline int f6(void) { return 1; }
 void h6(void) { extern int f6(void); f6(); }
+void asm1(void) { __asm__(""); __asm__("nop\\n\\n\\tpause\\n  mfence\\n"); }
 """
 
 
@@ -407,6 +408,11 @@ def choices(binary, d):
     check("\nf6:\n" not in t,
           "%s choices: block-scope declarations do not make an inline definition external "
           "(C17 6.7.4p7)" % b)
+    body = asm_body(t, "asm1")
+    check("\tnop\n\tpause\n\tmfence\n" in body and "\t\n" not in body and
+          "\n\n" not in body,
+          "%s choices: __asm__ template lines are written as a tab and the line without its "
+          "leading blanks, empty ones not at all (D-144 choice 8)" % b, body)
     # -o - names a file called "-", not standard output
     dash = os.path.join(d, "-")
     rc, o, e = run([binary, "-S", "-o", "-", "choices.c"], cwd=os.path.join(ROOT, d))
