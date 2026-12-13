@@ -1,6 +1,29 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-13. Only verified facts go here (see AGENTS.md §5).
+
+**Live SPAM repository at https://spam.piwo.ovh (owner request, 2026-12-13).**
+The signed repository `main` is served at that URL (root SHA-256
+`3f787ea82c732012deffe4aba8425709f19231c2b957defa76821b8ef04cd6fb`). It holds
+`hello` 1.0.0 x86_64 (archive SHA-256
+`a4cddee0639158e197ee3acdd82a96d12e33d2b5d769cd2c2f2180e642821d74`, 3,785
+bytes), made from `build/bin/slophello` with `spam package` and published with
+`spam repo create`/`spam repo publish`. The TLS chain is `piwo.ovh` → GTS `WE1`
+→ `GTS Root R4`; clients add the repository with `--ca
+/etc/ssl/certs/GTS_Root_R4.pem` (file SHA-256
+`7e8b80d078d3dd77d3ed2108dd2b33412c12d7d72cb0965741c70708691776a2`) and the
+root SHA above. Targets, snapshot and timestamp expire 2027-12-31; root
+2036-12-31. The role and package test keys are backed up outside the tree
+(0700). Details, update procedure and the `spam key generate`/`spam package
+--sign-key` format gap are in [docs/spam/LIVE-REPO.md](spam/LIVE-REPO.md).
+Evidence this session: locally, `repo add https://… --ca`, `update`, `install
+hello`, running the installed binary and `check` PASS in a scratch state; a
+QEMU Slopinux image (slopinit, slopnet, virtio-net and `spam`) added the live
+repository in the system scope over HTTPS, installed `hello`, ran it as root
+and then as `alice`, and `scripts/run-qemu.sh test` reported PASS (banner,
+clean poweroff, no panic) in 62 s under KVM; report
+`build/spam-live-repo/reports/qemu-test-20261213T024548Z-320286.txt`. This is
+test infrastructure, not a production trust root.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
