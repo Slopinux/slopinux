@@ -190,14 +190,14 @@ build) is not met: `slopsh-test` and `slopcrypto-test` fail on the slopcc build 
 open question A, choice 4), the five QEMU suites have passed in CI once (run 49063165771 on
 `62e4bd6c`, before the move to 14i's driver) but `make check` has not passed there, and `slopcc-components-test` is in no CI
 job. 14k is implemented on its branch (`stage8-14k-slopcc-ubsan`, which merges 14j,
-§16, D-146): a case program per implemented check traps with the instrumentation and
+§16, D-150): a case program per implemented check traps with the instrumentation and
 runs without it, as GCC's `UBSAN_FLAGS` build does; every real source compiles with the
 checks; libc-test's UBSan build compiled by slopcc behaves like GCC's. Two parts of its
 acceptance test are not met: on the UBSan builds the slopcc build now makes, slopsh's
 small-stack tests and slopcrypto's branch audit fail as on 14j's plain build, and
 libc-test's UBSan modes and the UBSan QEMU suites have not run on x86-64 (§16); the
 `return` case program waits for the owners' answer (the check cannot be exact in C:
-D-146's open question). 14l to 14n have not started.
+D-150's open question). 14l to 14n have not started.
 
 ## 3. Design
 
@@ -1066,7 +1066,7 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
   `R_X86_64_64` for `.quad` (against the symbol, or the section symbol plus offset for a
   local one). Branches are
   relaxed by GNU `as` (§10 "Branches"). 14e added no directive and no relocation.
-- **14k is implemented on its branch, not accepted** (§16, D-146; it merges 14j; the
+- **14k is implemented on its branch, not accepted** (§16, D-150; it merges 14j; the
   `return` check awaits the owners): `-fsanitize=undefined,float-cast-overflow
   -fsanitize-trap=all` adds the checks in the lowering (`lcheck.c`); the IR gains the
   `trap` terminator and the `trapv` flag of `add`, `sub`, `mul` and `neg`, the
@@ -1247,7 +1247,7 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
   `for_stmt()` in `slopcc/lstmt.c` does).
 - **Locations are lines only.** Every diagnostic and every node has a file and a line, no
   column; columns would need a change to the lexer and `struct tok`, then to every node.
-  (14k's checks print nothing: they trap, D-146.)
+  (14k's checks print nothing: they trap, D-150.)
 - **Open questions and known limits:** the choices awaiting the owners are in §8,
   D-140 (14d's) and D-143 (14e's), none blocks 14f; the answers of
   2026-12-07 are in §1 items 20-29 (C17 6.7.6.3p15 as the text reads for functions
@@ -3718,7 +3718,7 @@ slopcc-libc`:
    | Form | Arguments |
    |---|---|
    | `mkdir -p DIR...` | directories below `build/slop/` |
-   | `slopcc -S [UBSAN_FLAGS] OPTION... -o FILE.s SOURCE.c` | `OPTION` is `-IDIR`, `-DNAME[=VALUE]` or `-UNAME`; `SOURCE` one of the build's sources; since 14k the two words `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`, both, in that order, directly after `-S`, for the UBSan builds (D-146 choice 12) |
+   | `slopcc -S [UBSAN_FLAGS] OPTION... -o FILE.s SOURCE.c` | `OPTION` is `-IDIR`, `-DNAME[=VALUE]` or `-UNAME`; `SOURCE` one of the build's sources; since 14k the two words `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`, both, in that order, directly after `-S`, for the UBSan builds (D-150 choice 12) |
    | `slopcc -E -P OPTION... -o FILE.s SOURCE.S` | the same for a `.S` file |
    | `slopas -o FILE.o FILE.s` | the `.s` written by an earlier `slopcc` command |
    | `sloparc rcs FILE.a FILE.o...` | objects written by earlier `slopas` commands |
@@ -3924,7 +3924,7 @@ build uses `-u`, and the negative test avoids it.
 ## 16. Trap-on-undefined-behaviour instrumentation (14k)
 
 **State (2026-12-13):** implemented on its branch (`stage8-14k-slopcc-ubsan`, which
-merges 14j; D-146); its acceptance test (§2) is **not met**, below ("What is open").
+merges 14j; D-150); its acceptance test (§2) is **not met**, below ("What is open").
 The slopcc build (§15, §17) now also makes sloplibc's and every C component's UBSan
 builds with `UBSAN_FLAGS`, and their suites run on them ("The UBSan builds and suites
 of the slopcc build"): `ubsan-trap` passes (its probes trap, one inside sloplibc, with
@@ -3936,7 +3936,7 @@ traps in a slopcc-built program where GCC's does not. The four UBSan QEMU suites
 `make run-tests` and have not booted here (CI runs them). The case program for "return
 from a value-returning function without a value" is not written because the check is
 not implemented: in C it cannot be exact, and whether to amend the row or trap anyway
-is a question for the owners (D-146, open question). §15 is 14i's.
+is a question for the owners (D-150, open question). §15 is 14i's.
 
 `slopcc -S` and `--dump-ir` with the project's `UBSAN_FLAGS`
 (`-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`) add a check before
@@ -3964,7 +3964,7 @@ point where the two leave a choice was settled by measuring GCC 16.2.1 itself wi
 | `-fsanitize=...` without `-fsanitize-trap=all` | usage error: slopcc has no sanitizer runtime library |
 
 The options are accepted in every mode (`-E`, `-fsyntax-only`, ... ignore them), so a
-build can pass `UBSAN_FLAGS` to every slopcc command as it does to GCC (D-146 choice 3).
+build can pass `UBSAN_FLAGS` to every slopcc command as it does to GCC (D-150 choice 3).
 
 ### The checks
 
@@ -3977,14 +3977,14 @@ The checks `-fsanitize=undefined` enables in GCC 16 for C, and
 | `shift` (`shift-exponent`, `shift-base`) | 6.5.7p3-4 | yes | a count that is negative or not below the width of the promoted left operand, taken at its own value and type (`x << 4294967296L` traps); a left shift of a negative signed value, or one whose result is not representable (`1 << 31`; `1u << 31` is fine) |
 | `integer-divide-by-zero` | 6.5.5p5 | yes | `/` and `%` of every integer type, `__int128` included |
 | `unreachable` | GCC | yes | reaching `__builtin_unreachable()` (D-144 choice 5 left it to 14k: with the checks it is `ud2`; without, it still emits nothing) |
-| `null` | 6.5.3.2p4 | yes | the pointer of `*p`, `p->m` and `p[i]` (the address `p + i`) when the object is accessed or a member designated (`&p->m` too, as GCC); not `&*p` or the decay of `*p` (D-146 choice 7), nor an address constant from a constant pointer, the `offsetof` idiom `&((struct s *)0)->m` (choice 10) |
+| `null` | 6.5.3.2p4 | yes | the pointer of `*p`, `p->m` and `p[i]` (the address `p + i`) when the object is accessed or a member designated (`&p->m` too, as GCC); not `&*p` or the decay of `*p` (D-150 choice 7), nor an address constant from a constant pointer, the `offsetof` idiom `&((struct s *)0)->m` (choice 10) |
 | `alignment` | 6.3.2.3p7 | yes | the same pointers, against the alignment of the type accessed (the structure's for `p->m`); a packed structure has alignment 1. A conversion alone is not checked (GCC does not either) |
-| `bounds` | 6.5.6p8, J.2 | yes | an index of an array of known size (declared, a member, a compound literal, a string literal, `*p` of a pointer to an array): `0 <= i < n`, or `i <= n` directly under `&` and where the indexed element is an array that decays; the index at its full value (`a[(unsigned)-1]` and `a[(__int128)1 << 64]` trap). A trailing array member reached through a pointer is not checked (GCC's rule, D-146 choice 2) |
-| `bool` | 6.2.6.1p5 | yes | a `_Bool` load of a byte other than 0 and 1 (D-146 choice 5) |
-| `pointer-overflow` | 6.5.6p8 | yes | `p + n`, `p - n`, `p[n]`, `&p[n]`, `++`, `--`, `+=`, `-=` and a member offset from a pointer base: the address must not wrap around (D-146 choice 4) |
+| `bounds` | 6.5.6p8, J.2 | yes | an index of an array of known size (declared, a member, a compound literal, a string literal, `*p` of a pointer to an array): `0 <= i < n`, or `i <= n` directly under `&` and where the indexed element is an array that decays; the index at its full value (`a[(unsigned)-1]` and `a[(__int128)1 << 64]` trap). A trailing array member reached through a pointer is not checked (GCC's rule, D-150 choice 2) |
+| `bool` | 6.2.6.1p5 | yes | a `_Bool` load of a byte other than 0 and 1 (D-150 choice 5) |
+| `pointer-overflow` | 6.5.6p8 | yes | `p + n`, `p - n`, `p[n]`, `&p[n]`, `++`, `--`, `+=`, `-=` and a member offset from a pointer base: the address must not wrap around (D-150 choice 4) |
 | `builtin` | GCC | yes | `__builtin_clz` and `__builtin_ctz` (and `l`, `ll`) of 0 |
-| `float-cast-overflow` | 6.3.1.4p1 | yes | a real floating value converted to an integer type of 8 to 128 bits (or stored to a bit-field, by assignment, compound assignment, an initializer or a compound literal: its width, 6.7.2.1p10, which is the only test then) whose integral part does not fit, and NaN and the infinities; exact at the limits (`(int)2147483647.9` is defined, `(int)2147483648.0` is not). `_Bool` takes every value (6.3.1.2). A static initializer is a constant expression: an out-of-range value there is a compile-time error (D-146 choice 11) |
-| `return` | 6.9.1p12 | no | GCC checks it in C++ only. In C, reaching the `}` of a value-returning function is undefined only when the caller uses the value, which the callee cannot know. The owners' acceptance row asks for a case program for it: **open question** (D-146) |
+| `float-cast-overflow` | 6.3.1.4p1 | yes | a real floating value converted to an integer type of 8 to 128 bits (or stored to a bit-field, by assignment, compound assignment, an initializer or a compound literal: its width, 6.7.2.1p10, which is the only test then) whose integral part does not fit, and NaN and the infinities; exact at the limits (`(int)2147483647.9` is defined, `(int)2147483648.0` is not). `_Bool` takes every value (6.3.1.2). A static initializer is a constant expression: an out-of-range value there is a compile-time error (D-150 choice 11) |
+| `return` | 6.9.1p12 | no | GCC checks it in C++ only. In C, reaching the `}` of a value-returning function is undefined only when the caller uses the value, which the callee cannot know. The owners' acceptance row asks for a case program for it: **open question** (D-150) |
 | `enum` | 6.7.2.2p4 | no | GCC checks it in C++ only. In C an enumerated type is compatible with an integer type and every value of that type is a value of the enum |
 | `object-size` | 6.5.6p8 | no | needs the size of the object a pointer points into, which GCC takes from its optimiser's object-size analysis; slopcc has none before 14l. GCC catches `*(arr + 4)` this way (`bounds.c.in` `arr_plus_ok`, `notchecked.c.in` `object_size`) |
 | `vla-bound` | 6.7.6.2p5 | no | slopcc has no variable length arrays (`__STDC_NO_VLA__`, 14c) |
@@ -4005,19 +4005,19 @@ without a false trap.
 **Constants.** sema folds only defined operations (D-113); an undefined one where no
 constant expression is required (`int x = 1 << 32;` in a function) is evaluated at run
 time and traps. GCC folds `+ - *` overflow of constants silently and traps the rest
-(D-146 choice 1).
+(D-150 choice 1).
 
 ### Where slopcc and GCC differ (both with `UBSAN_FLAGS`)
 
 | Case | slopcc | GCC | Why |
 |---|---|---|---|
-| `int x = 0x7fffffff + 1;` (and `-`, `*` of constants, in a comma expression) | trap | no trap | GCC folds the constant overflow; D-146 choice 1 |
+| `int x = 0x7fffffff + 1;` (and `-`, `*` of constants, in a comma expression) | trap | no trap | GCC folds the constant overflow; D-150 choice 1 |
 | `arr[(__int128)1 << 64]` | trap | no trap | GCC narrows the index to 64 bits before its check, a miss |
 | `*(arr + 4)` with `arr` declared `int arr[4]` | no trap | trap | GCC's `object-size`, not implemented |
 | `__int128` division and conversions from floating types | checked | not compared | GCC calls libgcc (`__divti3`, `__fixdfti`), which no Slopinux program may link (D-144 choice 14) |
-| `&m[i][0] - &m[0][0]`, `&a[i] - &a[0]`, `&a[i] == &a[0]` with `i` out of the range `&` allows | trap | no trap | GCC's front end folds the difference or comparison into a number before it checks the index; the same addresses used as values trap in both (D-146 choice 9) |
-| `&((struct s *)0)->a[i]` (a variable index in the `offsetof` idiom) | trap | no trap | only a designator of members and constant indexes is an address constant that slopcc leaves unchecked like GCC (D-146 choice 10) |
-| `static struct bf s = { .u3 = 9.0 };` (out of a bit-field's range) | compile-time error | warning, saturated value | a static initializer is a constant expression (D-146 choice 11) |
+| `&m[i][0] - &m[0][0]`, `&a[i] - &a[0]`, `&a[i] == &a[0]` with `i` out of the range `&` allows | trap | no trap | GCC's front end folds the difference or comparison into a number before it checks the index; the same addresses used as values trap in both (D-150 choice 9) |
+| `&((struct s *)0)->a[i]` (a variable index in the `offsetof` idiom) | trap | no trap | only a designator of members and constant indexes is an address constant that slopcc leaves unchecked like GCC (D-150 choice 10) |
+| `static struct bf s = { .u3 = 9.0 };` (out of a bit-field's range) | compile-time error | warning, saturated value | a static initializer is a constant expression (D-150 choice 11) |
 
 ### IR and code generation
 
@@ -4248,12 +4248,12 @@ An independent review of the branch at `e57c6c82` found, each now fixed test fir
 | Finding | Fix |
 |---|---|
 | **False trap:** a floating value stored to a signed 1-bit bit-field trapped for every value in (-2, -1], -1.0 included. The bound -(2^k + 1) was built by setting a bit of the encoding; for k = 0 that bit was already set (127 and 1023 are odd; bit 63 is the 80-bit format's explicit integer bit), so the bound was -1.0 | the bounds are computed with sfval.c's exact arithmetic (`a8b422bb` cases, `ab8b145c` fix); the generated `float-bounds` program checks every bound of every width and format on both sides; no other constant of the checks was built from an encoding |
-| **Missed trap:** the width test of a bit-field in initializers and compound literals (`{ .u3 = d }`, `{ d, 0 }`, `(struct bf){ .u3 = d }`) | `lower_auto_init()` applies it (`b875db8d`, `5af22c7c`); designated, positional, nested and array initializers and compound literals have cases; static initializers: D-146 choice 11 |
-| **Difference from GCC, `&m[N][j]`:** GCC traps the same addresses as slopcc wherever they are used; it does not trap only where it folds an address difference or comparison | cases (`0b1b503c`), D-146 choice 9, the difference table |
-| **Difference from GCC, the `offsetof` idiom** `&((struct s *)0)->m` | not checked, as GCC folds it (`14128209`, `0bfe0071`), D-146 choice 10 |
+| **Missed trap:** the width test of a bit-field in initializers and compound literals (`{ .u3 = d }`, `{ d, 0 }`, `(struct bf){ .u3 = d }`) | `lower_auto_init()` applies it (`b875db8d`, `5af22c7c`); designated, positional, nested and array initializers and compound literals have cases; static initializers: D-150 choice 11 |
+| **Difference from GCC, `&m[N][j]`:** GCC traps the same addresses as slopcc wherever they are used; it does not trap only where it folds an address difference or comparison | cases (`0b1b503c`), D-150 choice 9, the difference table |
+| **Difference from GCC, the `offsetof` idiom** `&((struct s *)0)->m` | not checked, as GCC folds it (`14128209`, `0bfe0071`), D-150 choice 10 |
 | needless wrap-around test of a member of a declared array element (`t[1].b`), which also lost the symbol's direct addressing | the constant index keeps the object's addressing, an element of a declared array is marked inside its object (`b71e3c50`, `c5b932c2`) |
 | a floating value stored to a bit-field range-tested twice (width, then declared type) | the width only (`ac94436d`, `9f3d9ecb`) |
-| the `return` row of the acceptance test met only by an argument | the open question of D-146; this section's state line, "What is open", STATUS |
+| the `return` row of the acceptance test met only by an argument | the open question of D-150; this section's state line, "What is open", STATUS |
 | coverage: the reviewer's M3 passed `slopcc-ubsan-test` | mixed-sign 128-bit cases (`1faa7595`) |
 | stale text | corrected (§7 "Locations", `ir.h`, the size figures, the libc-test results) |
 
@@ -4264,7 +4264,7 @@ The harness timeout of the first CI run is under "How the programs that trap are
 The acceptance row asks that "`ubsan-trap-run` and every UBSan suite of `make check`
 (libc-test, slopbox, slopsh, sloplog, slopuser, slopcrypto, slopnet, slopinit UBSan
 builds) and the UBSan QEMU suites pass with the slopcc-built UBSan binaries". 14k
-extends 14i's and 14j's build for that (D-146 choices 12 to 20); the GCC build and its
+extends 14i's and 14j's build for that (D-150 choices 12 to 20); the GCC build and its
 UBSan builds are unchanged.
 
 **What is built.** `make slopcc-libc` (in `make check`) runs the same driver
@@ -4304,7 +4304,7 @@ slopcc takes the command; two more failing cases (66), both failing before the c
 archive and program of the build, the UBSan ones included, with the GCC build's file of
 the same path: 232 UBSan objects, 6 archives, 56 programs (the UBSan programs and the
 two former plain test programs among them). GCC's UBSan objects show the same named
-GCC `-O2` effects as its plain ones (14j's lists, D-147 choice 8), each listed again
+GCC `-O2` effects as its plain ones (14j's lists, D-149 choice 8), each listed again
 under its `ubsan/` path, except three GCC's instrumented code does not have
 (`four_p` in `fe25519.o`, `standard_fd_guard` in both builds of `passwd.c`; choice 18).
 57 s with the GCC side up to date. Since the review of this part, two more checks
@@ -4377,7 +4377,7 @@ times slower per input. The GCC targets with all three builds took 32.0 s (`user
 and 4.9 s (`config-fuzz`); run on the slopcc build with all three builds,
 `config-fuzz` passes (6.5 s) and `userdb-fuzz` fails: the plain debug-allocator
 `libc-test-debug` exceeds its 90 s (GCC's: 17 s by the reviewer's measurement), which is
-the plain build's matter (14j) and is open (D-146's second open question).
+the plain build's matter (14j) and is open (D-150's second open question).
 
 - **No trap of a slopcc-built UBSan program where GCC's has none.** No suite output of
   either build shows a `SIGILL` (or status 132 or -4) outside `ubsan-trap`'s probes,
@@ -4392,15 +4392,15 @@ the plain build's matter (14j) and is open (D-146's second open question).
   "libc-test's UBSan build"). Only CI's x86-64 runner can show PASS.
 - **The two differences are 14j's.** slopsh's three tests with a 1 MiB stack overflow
   it (`SIGSEGV`, not a trap) before the documented nesting limits, as the plain slopcc
-  build does (D-147 open question A; the checks make the frames larger still).
+  build does (D-149 open question A; the checks make the frames larger still).
   slopcrypto's branch audit gives exactly the plain slopcc build's 32 problems, counts
   included: the instrumentation adds no branch to any audited function (their
-  arithmetic is unsigned and their shifts are by constants; D-147 choice 4). The fuzz
+  arithmetic is unsigned and their shifts are by constants; D-149 choice 4). The fuzz
   counts differ as in 14j (the tests' unspecified evaluation order, §17).
 - **`slopsh-fuzz` is a time budget, not a difference of results:** no input failed on
   either build before the budget ran out, and the reviewer's runs with the budget
   raised pass on both. Whether slopcc's build meets the 90 s on CI's x86-64 runner is
-  unknown; if it does not, the budget is the owners' question (D-146's second open
+  unknown; if it does not, the budget is the owners' question (D-150's second open
   question), not changed here.
 - **The container's failures** (slopsh's 2, passwd's 2) are the GCC build's too.
 
@@ -4429,7 +4429,7 @@ budget was changed.
    value-returning function is undefined only if the caller uses the value (6.9.1p12),
    which the callee cannot know, and GCC checks `-fsanitize=return` in C++ only. A trap
    at the `}` would fire on defined programs. The options and their consequences are in
-   D-146's open question; until the owners choose, this part of the row is not met.
+   D-150's open question; until the owners choose, this part of the row is not met.
 2. **The suites with slopcc-built components** (the rest of the row; "The UBSan builds
    and suites of the slopcc build"). Done: the UBSan builds of sloplibc and of every
    C component built by slopcc's tools alone and compared with GCC's; `ubsan-trap` and
@@ -4438,12 +4438,12 @@ budget was changed.
    `slopsh-fuzz`, `slopuser-test`, `passwd-test`, `slopuser-auth-test`,
    `slopcrypto-test`, `journal-fuzz`, `userdb-fuzz` and `config-fuzz` with the UBSan
    libc-test, `slopgfx-test-ubsan`, and 14j's slopnet, parser and resolver targets).
-   Not met: `slopsh-test` (three small-stack tests, D-147 open question A) and
-   `slopcrypto-test` (the branch audit, D-147 choice 4) fail on the slopcc build as they
+   Not met: `slopsh-test` (three small-stack tests, D-149 open question A) and
+   `slopcrypto-test` (the branch audit, D-149 choice 4) fail on the slopcc build as they
    do on its plain build; `slopsh-fuzz` exceeds its 90 s budget on both builds here;
    libc-test's UBSan modes, `slopsh-fuzz`, the suites the container fails for both
    builds, and the four UBSan QEMU suites have passed nowhere yet and need CI; `slopcc-components-ubsan-test` is in no CI job
-   (D-147 choice 1 is with the owners, with 14k's numbers).
+   (D-149 choice 1 is with the owners, with 14k's numbers).
 
 ### Bugs found in earlier sub-items
 
@@ -4482,7 +4482,7 @@ lists what is missing).
 | sloplog | `bin/sloplogd`, `sloplog`, `journal-test`, `ratelimit-test`, `journal-fuzz`, `journal-fuzz-debug` (the debug allocator) |
 | slopbox | `bin/slopbox`, `slopbox-guard-test`, `slopbox-ps-race-test` |
 | slopgfx | `bin/slopgfx`, `slopgfx-test` |
-| slopnet | `bin/slopnet`, `slopnet-parser-test`, `resolv-test` (normal builds of the GCC build's UBSan-only tests, linked with the plain `libsloplibc.a`, D-149 choice 3; since 14k the GCC build's UBSan programs, D-146 choice 15) |
+| slopnet | `bin/slopnet`, `slopnet-parser-test`, `resolv-test` (normal builds of the GCC build's UBSan-only tests, linked with the plain `libsloplibc.a`, D-149 choice 3; since 14k the GCC build's UBSan programs, D-150 choice 15) |
 | slopsh | `bin/slopsh`, `slopsh-fault-test` (linked with `--wrap=close --wrap=sh_dup --wrap=setsid --wrap=fork`, as GCC's) |
 
 34 component programs and 1 archive; with §15's, 36 programs and 3 archives. Each C

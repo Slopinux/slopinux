@@ -1,5 +1,5 @@
 /*
- * The checks that trap on undefined behaviour (14k, docs/slopcc/README.md §16, D-146):
+ * The checks that trap on undefined behaviour (14k, docs/slopcc/README.md §16, D-150):
  * what the project's UBSAN_FLAGS (`-fsanitize=undefined,float-cast-overflow
  * -fsanitize-trap=all`) ask of GCC, written from C17 and GCC's documentation of each
  * check. There is no runtime library: a check that fails stops the program with the
@@ -464,7 +464,7 @@ void chk_index(struct cg *g, unsigned i, const struct type *it, uint64_t n, int 
  * member counts only when the object holding it is reached through a pointer, so that
  * storage may follow it: `p->a`, `(*p).a`, `p[i].a`, and nested trailing members of
  * such an object (`p->s.a`, `p->arr[i].a` with arr trailing); `x.a` of a declared
- * object or of a structure value is checked (D-146 choice).
+ * object or of a structure value is checked (D-150 choice).
  */
 static int member_trailing(const struct node *m);
 

@@ -81,7 +81,7 @@ SAFE = re.compile(r"^[A-Za-z0-9_./=+,:@%-]+$")
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # The fixed forms (step 6); see check_command for each one's arguments.
 # The two words of the project's UBSAN_FLAGS, which the -S form takes for the
-# instrumented builds (14k, D-146): both, in this order, directly after -S, or neither.
+# instrumented builds (14k, D-150): both, in this order, directly after -S, or neither.
 UBSAN = ["-fsanitize=undefined,float-cast-overflow", "-fsanitize-trap=all"]
 FORMS = ("mkdir -p DIR...",
          "slopcc -S [%s] OPTION... -o FILE.s SOURCE.c" % " ".join(UBSAN),
@@ -233,7 +233,7 @@ class Build:
                 if not (in_dir(out, d) and out.endswith(".s")):
                     fail("slopcc writes %s, not a .s file below %s: %s" % (out, d, cmd[:300]))
                     return None
-                # The UBSan objects are those below obj/ubsan/ (D-146 choice 12): the
+                # The UBSan objects are those below obj/ubsan/ (D-150 choice 12): the
                 # form with UBSAN_FLAGS writes only there, the form without never does.
                 below_ubsan = out.startswith(d + "/obj/ubsan/")
                 if mode == "slopcc -S UBSAN_FLAGS" and not below_ubsan:

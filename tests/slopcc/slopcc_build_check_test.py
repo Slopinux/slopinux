@@ -147,7 +147,7 @@ CASES = [
      "slopld --wrap=bc_get followed by -static"),
     ("wrap-then-word", "fail", [FORMS], None, False,
      "slopld --wrap=bc_get followed by a bare word"),
-    # 14k (D-146): the -S form's sanitizer options, exactly UBSAN_FLAGS directly after -S.
+    # 14k (D-150): the -S form's sanitizer options, exactly UBSAN_FLAGS directly after -S.
     # "obj/ubsan/a.s" where slopcc itself takes the spelling and compiles a.c.
     ("ubsan", "pass", [], "obj/ubsan/a.o", False,
      "slopcc -S -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all"),

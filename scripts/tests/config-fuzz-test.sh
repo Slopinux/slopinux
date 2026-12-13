@@ -40,7 +40,7 @@ if ! "$PYTHON" -I tests/sloplibc/gen/gen-config-fuzz.py "$CORPUS" "$COUNT" "$SEE
 fi
 
 # CONFIG_FUZZ_BINS names the builds under $BUILD/bin to run (the slopcc build's UBSan
-# suite runs only libc-test-ubsan: Stage 8 #14k, D-146 choice 20).
+# suite runs only libc-test-ubsan: Stage 8 #14k, D-150 choice 20).
 bins=${CONFIG_FUZZ_BINS:-libc-test-debug libc-test-ubsan libc-test}
 for name in $bins; do
     bin=$BUILD/bin/$name

@@ -68,7 +68,7 @@ CASES = [
     ("o2-folded", None, "o2:O2_FOLDED", ["local objects differ", "o2_name"]),
     ("o2-moved", None, "o2:O2_MOVED", ["block-scope statics", "('rodata', 72)"]),
     ("o2-removed", None, "o2:O2_REMOVED", ["block-scope statics", "('data', 8)"]),
-    # 14k (D-146): UBSan objects of m2.c and main.c under obj/ubsan/, GCC's compiled with
+    # 14k (D-150): UBSan objects of m2.c and main.c under obj/ubsan/, GCC's compiled with
     # UBSAN_FLAGS. "ubsan" (slopcc with the flags too) must pass; an object slopcc
     # compiled without them has no trap where GCC's has one, and a program of the slopcc
     # build that links the plain main.o where GCC's links the UBSan one links other

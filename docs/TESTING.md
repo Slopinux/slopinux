@@ -271,7 +271,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   cannot hide a GCC result.
 - `make run-test-libc-ubsan-slopcc`, `make run-test-slopinit-ubsan-slopcc`,
   `make run-test-login-ubsan-slopcc`, `make run-test-stage6-system-ubsan-slopcc` (part
-  of `make run-tests`, its last four suites; Stage 8 #14k, D-146 choice 17) — the GCC
+  of `make run-tests`, its last four suites; Stage 8 #14k, D-150 choice 17) — the GCC
   build's UBSan QEMU suites with the same deadlines on images made by the same scripts
   from the slopcc build's UBSan programs (`build/slop-bin-ubsan/`).
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
@@ -723,7 +723,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   copied into the tree), `slopcc-libc-compare-test` 19 (a test program copied into
   `bin/`, and one for each of the comparison's named GCC `-O2` lists, built from
   `tests/slopcc/libccompare/o2.c.in`: an effect outside its list must fail).
-  Since Stage 8 #14k (D-146 choices 12-20) the build also makes the UBSan builds, and:
+  Since Stage 8 #14k (D-150 choices 12-20) the build also makes the UBSan builds, and:
   the `-S` form takes `UBSAN_FLAGS` directly after `-S` and writes below
   `build/slop/obj/ubsan/` exactly when it does (`slopcc-build-check-test` 66 cases);
   the comparison requires a `ud2` in slopcc's assembly of every UBSan object whose GCC
@@ -761,7 +761,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   decide (README §17): three slopsh tests with a 1 MiB stack (D-149 open question A),
   slopcrypto's constant-time branch audit.
 - `make slopcc-components-ubsan-test` (not part of `make check`: about 21 minutes in
-  the emulated dev container; Stage 8 #14k, D-146 choice 16) — the UBSan host suites run
+  the emulated dev container; Stage 8 #14k, D-150 choice 16) — the UBSan host suites run
   the same way on the slopcc build's UBSan programs, one target each:
   `ubsan-trap-slopcc`, `libc-test-ubsan-slopcc`, `malloc-debug-ubsan-slopcc`,
   `sloplog-test-ubsan-slopcc`, `slopbox-test-ubsan-slopcc`, `slopsh-test-ubsan-slopcc`,
@@ -773,11 +773,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   (`plain ubsan` by default) selects the builds `malloc-debug-test.sh` runs;
   `USERDB_FUZZ_BINS` and `CONFIG_FUZZ_BINS` (by default `libc-test-debug
   libc-test-ubsan libc-test`) those of `userdb-fuzz-test.sh` and `config-fuzz-test.sh`,
-  whose slopcc targets run only `libc-test-ubsan` (D-146 choice 20). The same two
+  whose slopcc targets run only `libc-test-ubsan` (D-150 choice 20). The same two
   suites fail as on the plain slopcc build, and `slopsh-fuzz`'s fixed 90 s budget is
-  exceeded on both builds under Rosetta (D-146's second open question).
+  exceeded on both builds under Rosetta (D-150's second open question).
 - `make slopcc-ubsan-test`, `slopcc-ubsan-fuzz`, `slopcc-ubsan-sources` and
-  `slopcc-ubsan-libc` (all part of `make check`; Stage 8 #14k, D-146,
+  `slopcc-ubsan-libc` (all part of `make check`; Stage 8 #14k, D-150,
   docs/slopcc/README.md §16) — slopcc's trap-on-undefined-behaviour instrumentation
   (`UBSAN_FLAGS`). `slopcc-ubsan-test` (`tests/slopcc/test_ubsan.py`): the accepted and
   refused sanitizer options, four IR dump cases, one case program per check
@@ -1467,8 +1467,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
   `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish`, the three
   UBSan images, and last the slopcc build's eleven: `run-test-libc-slopcc` and
-  `run-test-libc-slopcc-debug` (D-145 choice 13), 14j's five (D-147 choice 11) and
-  14k's four UBSan suites (D-146 choice 17), so that their failure hides no
+  `run-test-libc-slopcc-debug` (D-145 choice 13), 14j's five (D-149 choice 11) and
+  14k's four UBSan suites (D-150 choice 17), so that their failure hides no
   default-build suite); it stops at the first suite that fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 

@@ -58,7 +58,7 @@ files (BUILD/obj, BUILD/lib, BUILD/bin). For every object of the slopcc build:
      this check sees it.
 
 Since 14j every archive under BUILD/slop/lib and every program under BUILD/slop/bin is
-compared; since 14k (D-146) that includes the UBSan builds (objects under obj/ubsan/,
+compared; since 14k (D-150) that includes the UBSan builds (objects under obj/ubsan/,
 the UBSan archives and programs), each against the GCC build's UBSan file of the same
 path. The components show GCC -O2 effects libc-test did not; each is accepted only
 where a named list expects it, each counted:
@@ -157,7 +157,7 @@ FOLDED_GLOBAL = {("slopuser/main.o", "program"): 1, ("slopuser/login.o", "progra
 # data in GCC's object) and `static const char *system_part` (removed by GCC).
 MOVED_STATICS = {("tests/slopuser/auth-test.o", 72): 1}
 REMOVED_STATICS = {("tests/slopuser/auth-test.o", 8): 1}
-# 14k (D-146): the GCC build's UBSan objects (ubsan/PATH) show the same effects as its
+# 14k (D-150): the GCC build's UBSan objects (ubsan/PATH) show the same effects as its
 # objects of the same sources, each listed again under its own path, except those GCC's
 # instrumented code does not have: it keeps fe25519.c's `four_p` and passwd's
 # `standard_fd_guard` in both builds of passwd.c (found 2026-12-13). The slopuser auth

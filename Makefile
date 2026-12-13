@@ -643,7 +643,7 @@ SLOPB_SRCS     += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS),$(wildcard $(d)/*.c
 SLOPB_CRYPTO_LIB := $(SLOPB)/lib/libslopcrypto.a
 # The C test programs the GCC build builds only with UBSan traps (slopnet-parser-test,
 # resolv-test) were built here from plain objects of the same sources until 14k (D-149
-# choice 3); since 14k they are the GCC build's UBSan programs, as below (D-146).
+# choice 3); since 14k they are the GCC build's UBSan programs, as below (D-150).
 # The programs of the 14j part, by name (each has a GCC-built twin $(BUILD)/.audit-NAME),
 # and for each its link inputs: the GCC build's in its order, mapped by slopb. Recursive
 # variables: the GCC build's lists are defined further down.
@@ -696,11 +696,11 @@ SLOPB_LINK_slopsh_fault_test = $(SLOPSH_OBJS) $(SLOPSH_FAULT_OBJ) $(SLOPB_SL)
 # The symbols a link wraps (slopld's --wrap=NAME, which the slopld form of slopcc-build.py
 # takes since 14i's D-145 choice 4): the four the GCC link of slopsh-fault-test wraps.
 SLOPB_WRAP_slopsh_fault_test := close sh_dup setsid fork
-# 14k (D-146, README §16): the UBSan builds of sloplibc and of the components in the same
+# 14k (D-150, README §16): the UBSan builds of sloplibc and of the components in the same
 # build. Each UBSan object of the GCC build again, from the same source with the same
 # -I/-D options and the project's UBSAN_FLAGS on slopcc's -S form (the only place
 # slopcc-build.py takes them); each UBSan archive and program linked from them as the
-# GCC build links its own, under the same names. Not built (D-146): the UBSan builds and
+# GCC build links its own, under the same names. Not built (D-150): the UBSan builds and
 # fuzzers of slopcc, slopas, slopld and sloparc themselves (14j builds none of the
 # toolchain), the Rust programs linked with the UBSan libraries, malloc-test-ubsan and
 # malloc-test-ubsan-debug.
@@ -771,7 +771,7 @@ SLOPCC_SLOPINIT_INITRAMFS := $(BUILD)/slopcc-slopinit-initramfs.cpio
 SLOPCC_LOGIN_INITRAMFS    := $(BUILD)/slopcc-login-initramfs.cpio
 SLOPCC_SLOPNET_INITRAMFS  := $(BUILD)/slopcc-slopnet-initramfs.cpio
 SLOPCC_STAGE6_ROOT_IMAGE  := $(BUILD)/slopcc-stage6-root.img
-# The images of the UBSan QEMU suites of the slopcc build (14k, D-146), made as the GCC
+# The images of the UBSan QEMU suites of the slopcc build (14k, D-150), made as the GCC
 # build's UBSan images are, from SLOPB_UBSAN_BIN (links to build/slop/bin: the UBSan
 # builds under the names the image scripts expect, the plain builds for the rest).
 SLOPB_UBSAN_BIN       := $(BUILD)/slop-bin-ubsan
@@ -3160,7 +3160,7 @@ run-test-stage6-system-slopcc: $(SLOPCC_STAGE6_ROOT_IMAGE)
 	    LABEL="Stage 6 #9 two-boot system integration (slopcc build)" \
 	    $(PYTHON) scripts/tests/stage6-system-test.py
 
-# The UBSan QEMU suites of the slopcc build (14k, D-146): the GCC build's four UBSan
+# The UBSan QEMU suites of the slopcc build (14k, D-150): the GCC build's four UBSan
 # suites, with their deadlines, on images of the slopcc build's UBSan programs.
 run-test-libc-ubsan-slopcc: $(SLOPCC_LIBC_TEST_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
@@ -3688,7 +3688,7 @@ $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh s
 # A suite that also runs a UBSan build or a Rust program is told the builds to run
 # (JOURNAL_FUZZ_BINS, SLOPCRYPTO_TEST_BINS, SLOPUSER_AUTH_TEST_BUILDS; the UBSan builds
 # run in the 14k targets below) or where the program is (SLOPSH_SPAM).
-# slopnet-parser-test and resolv-test are UBSan builds in both builds since 14k (D-146;
+# slopnet-parser-test and resolv-test are UBSan builds in both builds since 14k (D-150;
 # plain builds here before, D-149 choice 3).
 SLOPCC_HOST_SUITES := slophello-test-slopcc slopbox-test-slopcc slopsh-test-slopcc \
                       sloplog-test-slopcc slopinit-test-slopcc logfwd-test-slopcc \
@@ -3775,10 +3775,10 @@ slopgfx-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@$(SLOPB_RUN)/bin/slopgfx-test
 
-# 14k (D-146, README §16): the UBSan suites of the GCC build on the slopcc build's UBSan
+# 14k (D-150, README §16): the UBSan suites of the GCC build on the slopcc build's UBSan
 # programs, each suite unchanged and told the slopcc build's programs as its GCC target
 # tells it the GCC build's (BUILD=build/slop-run as in 14j; MALLOC_DEBUG_BUILDS is the
-# one variable 14k adds). Not in `make check`, like 14j's suites (D-147 choice 1):
+# one variable 14k adds). Not in `make check`, like 14j's suites (D-149 choice 1):
 # `make slopcc-components-ubsan-test` runs them all. 14j's slopnet-unit-slopcc,
 # slopnet-fuzz-slopcc, resolv-unit-slopcc, resolv-fuzz-slopcc, resolv-host-test-slopcc
 # and slopnet-test-slopcc run the UBSan builds of slopnet-parser-test and resolv-test
@@ -3855,7 +3855,7 @@ slopgfx-test-ubsan-slopcc: $(SLOPB_AUDITS)
 
 # slopsh-fuzz reads $(BUILD)/bin/slopsh-ubsan and $(BUILD)/obj/ubsan/slopsh/ (the
 # slop-run links); userdb-fuzz and config-fuzz run only the UBSan libc-test here
-# (D-146 choice 20). Their time budgets are the GCC targets' (90 s each).
+# (D-150 choice 20). Their time budgets are the GCC targets' (90 s each).
 slopsh-fuzz-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" $(PYTHON) tests/slopsh/fuzz_slopsh.py
@@ -3930,7 +3930,7 @@ slopcc-components-images: $(SLOPCC_INITRAMFS) $(SLOPCC_SLOPINIT_INITRAMFS) \
                           $(SLOPCC_LOGIN_INITRAMFS) $(SLOPCC_SLOPNET_INITRAMFS) \
                           $(SLOPCC_STAGE6_ROOT_IMAGE)
 
-# 14k (D-146): the images of the UBSan QEMU suites, made by the GCC build's image
+# 14k (D-150): the images of the UBSan QEMU suites, made by the GCC build's image
 # scripts as its UBSan images are: libc-test-ubsan alone, and slopinit, login and the
 # stage 6 root from SLOPB_UBSAN_BIN, which names the slopcc build's programs as
 # UBSAN_BIN names the GCC build's (outside build/slop, which verify checks).

@@ -76,7 +76,7 @@ run_probes() {
 }
 
 # MALLOC_DEBUG_BUILDS names the builds to run, plain and ubsan by default (the slopcc
-# build of Stage 8 #14k, D-146, makes only the UBSan one).
+# build of Stage 8 #14k, D-150, makes only the UBSan one).
 binaries=""
 for build in ${MALLOC_DEBUG_BUILDS:-plain ubsan}; do
     case "$build" in

@@ -344,7 +344,7 @@ evil: $(WRAP_OBJS)
 	-@slopld -static -Map=$(WRAPPED).map --wrap=bc_get bc_sys1 -o $(WRAPPED) $(WRAP_OBJS)
 endif
 
-# The "ubsan" cases (14k, D-146): the instrumented builds compile with the project's
+# The "ubsan" cases (14k, D-150): the instrumented builds compile with the project's
 # UBSAN_FLAGS. slopcc's -S form takes exactly those two words, in that order, directly
 # after -S, and nothing else of the kind; the -E -P form takes neither. "ubsan" must pass;
 # in the others the command is recorded but not in the form (each with `-` so that make

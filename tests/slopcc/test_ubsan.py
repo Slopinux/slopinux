@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """slopcc's trap-on-undefined-behaviour instrumentation (make slopcc-ubsan-test; 14k,
-docs/slopcc/README.md §16, D-146).
+docs/slopcc/README.md §16, D-150).
 
 1. The options: slopcc accepts the project's UBSAN_FLAGS exactly as the Makefile passes
    them (`-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`), and refuses

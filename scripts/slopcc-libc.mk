@@ -157,7 +157,7 @@ $(SLOPB)/bin/$(1): $(SLOPB_LINK_$(subst -,_,$(1)))
 endef
 $(foreach p,$(SLOPB_PROGRAMS),$(eval $(call PROGRAM,$(p))))
 
-# 14k (D-146, README §16): the UBSan builds. Each rule has the -I/-D options of the GCC
+# 14k (D-150, README §16): the UBSan builds. Each rule has the -I/-D options of the GCC
 # build's rule for the UBSan object of the same path, and compiles with the project's
 # UBSAN_FLAGS directly after -S, the one place slopcc-build.py takes them. A .S file is
 # preprocessed without them: they instrument C code only.

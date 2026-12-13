@@ -127,7 +127,7 @@ done
 check_binary "$SUITE_DEBUG"
 check_binary "$BIN"
 # The slopnet parser and resolver tests are UBSan builds whose names do not end in -ubsan
-# (Stage 8 #14k, D-146 choice 15).
+# (Stage 8 #14k, D-150 choice 15).
 check_binary "$BUILD/bin/slopnet-parser-test"
 check_binary "$BUILD/bin/resolv-test"
 

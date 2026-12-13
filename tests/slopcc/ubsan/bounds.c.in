@@ -6,7 +6,7 @@
  * compared as their full signed or unsigned value, so -1 and an unsigned
  * 0xffffffff are both out of range.
  *
- * GCC's rule for a trailing array member, which slopcc follows (D-146, the agent's
+ * GCC's rule for a trailing array member, which slopcc follows (D-150, the agent's
  * choice awaiting the owners): such a member is checked when it is reached from a
  * declared object or a value (gtr.a[4]), and not when reached through a pointer
  * (p->a[i]), where it may be a pre-C99 "struct hack" flexible array. A member that is
