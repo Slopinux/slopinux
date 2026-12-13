@@ -92,6 +92,14 @@ CASE(add_i128_carry_ok, ok, same, ok)
     return (long)((vi128(I128MAX) - vi128(LMAX)) + vi128(LMAX));
 }
 CASE(add_i128_neg, trap, same, ok) { return (long)(vi128(I128MIN) + vi128(-1)); }
+/* operands of different signs never overflow in +, of equal signs never in - */
+CASE(add_i128_mixed_ok, ok, same, ok) { return (long)(vi128(5) + vi128(-3)); }
+CASE(add_i128_max_mixed_ok, ok, same, ok) { return (long)(vi128(I128MAX) + vi128(-1)); }
+CASE(add_i128_min_max_ok, ok, same, ok) { return (long)(vi128(I128MIN) + vi128(I128MAX)); }
+CASE(add_i128_neg_pos_ok, ok, same, ok) { return (long)(vi128(-7) + vi128((__int128)1 << 64)); }
+CASE(sub_i128_cross_zero_ok, ok, same, ok) { return (long)(vi128(5) - vi128(7)); }
+CASE(sub_i128_min_ok, ok, same, ok) { return (long)(vi128(I128MIN) - vi128(-1)); }
+CASE(sub_i128_neg_ok, ok, same, ok) { return (long)(vi128(-((__int128)1 << 64)) - vi128(-7)); }
 CASE(sub_i128, trap, same, ok) { return (long)(vi128(I128MIN) - vi128(1)); }
 CASE(sub_i128_ok, ok, same, ok) { return (long)(vi128(-1) - vi128(I128MAX)); }
 CASE(neg_i128, trap, same, ok) { return (long)-vi128(I128MIN); }
