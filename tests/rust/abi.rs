@@ -1,4 +1,5 @@
 //! Compare the actual C and Rust layouts, not a copy of the expected numbers.
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::mem::{align_of, offset_of, size_of};
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -57,6 +58,51 @@ pub fn check_worker() -> bool {
     }
 }
 
+static KEY_DROPS: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "C" fn destroy_box(value: *mut ffi::c_void) {
+    // SAFETY: this key only stores the Box transferred by bind_box. The
+    // runtime clears the binding before invoking us and we do not rebind.
+    let owned = unsafe { Box::from_raw(value.cast::<usize>()) };
+    if *owned == 42 {
+        KEY_DROPS.fetch_add(1, Ordering::Release);
+    }
+}
+
+unsafe extern "C" fn bind_box(arg: *mut ffi::c_void) -> *mut ffi::c_void {
+    // SAFETY: check_key keeps this initialized key alive until after join.
+    let key = unsafe { arg.cast::<ffi::pthread_key_t>().read() };
+    let value = Box::into_raw(Box::new(42usize));
+    // SAFETY: on success the registered destructor owns value until worker exit.
+    if unsafe { ffi::pthread_setspecific(key, value.cast()) } != 0 {
+        // SAFETY: no binding was made, so we still own the allocation.
+        unsafe { drop(Box::from_raw(value)) };
+        return core::ptr::null_mut();
+    }
+    arg
+}
+
+unsafe extern "C" fn unbound_parent(arg: *mut ffi::c_void) -> *mut ffi::c_void {
+    // SAFETY: the creator owns this live key throughout the call.
+    let key = unsafe { arg.cast::<ffi::pthread_key_t>().read() };
+    // SAFETY: query only; no dereference of the returned value.
+    if unsafe { ffi::pthread_getspecific(key) }.is_null() { arg } else { core::ptr::null_mut() }
+}
+
+pub fn check_key() -> bool {
+    let mut key = 0;
+    // SAFETY: both callbacks only read the key and the worker joins before
+    // deletion. The Box destructor has the C ABI and never unwinds.
+    unsafe {
+        if ffi::pthread_key_create(&mut key, Some(destroy_box)) != 0 {
+            return false;
+        }
+        let arg = core::ptr::from_ref(&key).cast_mut().cast();
+        let ok = rust_test_worker(bind_box, unbound_parent, arg) == arg;
+        ffi::pthread_key_delete(key) == 0 && ok && KEY_DROPS.load(Ordering::Acquire) == 1
+    }
+}
+
 pub fn check_tls() -> bool {
     // SAFETY: the C accessor returns this thread's writable byte. The pointer
     // never escapes the thread; no Rust reference aliases the C reads. The
@@ -108,6 +154,7 @@ pub fn check() -> bool {
     layout!(ffi::pid_t);
     layout!(ffi::off_t);
     layout!(net::socklen_t);
+    layout!(ffi::pthread_key_t);
     layout!(ffi::Timespec, tv_sec, tv_nsec);
     layout!(ffi::Stat, st_dev, st_ino, st_nlink, st_mode, st_uid, st_gid, slop_pad0,
             st_rdev, st_size, st_blksize, st_blocks, st_atim, st_mtim, st_ctim, slop_reserved);

@@ -154,6 +154,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/sync.o \
                         $(OBJ)/sloplibc/src/tcpconnect.o \
                         $(OBJ)/sloplibc/src/thread.o \
+                        $(OBJ)/sloplibc/src/thread-keys.o \
                         $(OBJ)/sloplibc/src/time.o \
                         $(OBJ)/sloplibc/src/tz.o \
                         $(OBJ)/sloplibc/src/unistd.o \
@@ -480,6 +481,7 @@ LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-config.c 
                    tests/sloplibc/libc-test-mtrans.c \
                    tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-process.c \
                    tests/sloplibc/libc-test-thread.c \
+                   tests/sloplibc/libc-test-keys.c \
                    tests/sloplibc/libc-test-signal.c tests/sloplibc/libc-test-socket.c \
                    tests/sloplibc/libc-test-mman.c \
                    tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c \

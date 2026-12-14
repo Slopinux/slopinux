@@ -155,6 +155,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-155 | One thread-local errno slot for C and Rust | [sloplibc](sloplibc/DECISIONS.md) |
 | D-156 | Internal joinable workers with guarded stacks and static TLS | [sloplibc](sloplibc/DECISIONS.md) |
 | D-157 | Private futex mutex for the shared heap | [sloplibc](sloplibc/DECISIONS.md) |
+| D-158 | Thread-specific keys and worker exit destructors | [sloplibc](sloplibc/DECISIONS.md) |
 
 ---
 

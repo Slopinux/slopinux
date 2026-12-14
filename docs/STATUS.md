@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-14. Only verified facts go here (see AGENTS.md §5).
 
+**Rust host #3e (`sloplibc-thread-keys` on PR #233, D-158, 2026-12-14).**
+`pthread.h` and Rust FFI now expose `pthread_key_create`, `pthread_key_delete`,
+`pthread_getspecific` and `pthread_setspecific`. Worker exit runs bounded key
+destructors before join. Thread creation remains private. PASS: `libc-test-run`
+(four variants), `rust-test-run` (8 cases), Clippy for sloplibc and rust-test,
+GCC analyzer on the keys and their C tests, ELF audits and KVM `run-test-libc`,
+`run-test-libc-ubsan`, `run-test-rust` (13 checks). Local `make check` stops at
+the Arch Clippy version check. Full `run-tests` tracked separately on the PR.
+The isolated #232 snapshot passed `make run-tests`.
+
 **Rust host #3d (`sloplibc-heap-lock` on PR #232, D-157, 2026-12-14).**
 Internal workers may now use the shared heap. One private futex mutex covers
 the arena and process copying. Other shared libc state is not yet thread-safe.
@@ -3754,9 +3764,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 ## Next tasks (in priority order)
 
 Rust host track (owner request 2026-12-14): see [ROADMAP](ROADMAP.md#rust-host-workstream-owner-request-2026-12-14)
-item 3: thread-specific data and destructors on D-156 worker exit. Cover
-isolation, key reuse and destructor re-registration. Keep the public thread
-API gated on the remaining shared libc state.
+item 3: start with per-thread scratch state (`strtok` and broken-down time
+results), then synchronize shared timezone state, user database, environment
+and stdio. Keep public thread creation gated on remaining shared libc state.
 
 1. Display (owner request 2026-12-10, D-123–D-128). Phases T, G0/G1a, G2a and G3 are
    implemented: VGA text, the explicit `tty` key, dual-console tests, the `bochs` module

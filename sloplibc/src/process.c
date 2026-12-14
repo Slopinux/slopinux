@@ -25,10 +25,10 @@ static long result(long ret)
 pid_t fork(void)
 {
     long ret;
-    slop_mutex_lock(&slop_heap_mutex);
+    slop_before_fork();
     ret = slop_syscall0(SLOP_SYS_fork);
     /* Each process unlocks its own copy, including the parent's failure path. */
-    slop_mutex_unlock(&slop_heap_mutex);
+    slop_after_fork();
     return (pid_t)result(ret);
 }
 

@@ -22,5 +22,6 @@ struct slop_thread {
  * ownership or release the worker's mappings; the creator can retry join. */
 int slop_thread_start(struct slop_thread *t, void *(*run)(void *), void *arg);
 int slop_thread_join(struct slop_thread *t, void **result);
+void slop_thread_destroy_values(void);
 
 #endif

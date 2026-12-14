@@ -74,7 +74,8 @@ type Check = (&'static str, fn() -> bool);
 
 /// Runs every check; returns the exit status.
 fn run_checks() -> i32 {
-    let checks: [Check; 12] = [
+    let checks: [Check; 13] = [
+        ("thread-specific Box destructor", abi::check_key),
         ("initial thread TLS", abi::check_tls),
         ("Rust worker with independent errno", abi::check_worker),
         ("C/Rust ABI", abi::check),

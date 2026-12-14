@@ -25,6 +25,7 @@ long slop_thread_clone(long flags, void *top, int *tid, uintptr_t tp, struct slo
 void slop_thread_run(struct slop_thread *t)
 {
     t->result = t->run(t->arg);
+    slop_thread_destroy_values();
     __atomic_store_n(&t->finished, 1, __ATOMIC_RELEASE);
 }
 

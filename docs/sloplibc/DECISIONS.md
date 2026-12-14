@@ -1031,7 +1031,7 @@ decision file; the rules and the index of all decisions are in
 ## D-156 — Internal joinable workers with guarded stacks and static TLS
 
 - **Date:** 2026-12-14 · **Status:** accepted, internal only; extends D-154.
-  D-157 supersedes the restriction on heap use.
+  D-157 supersedes the restriction on heap use. D-158 adds key destructors.
 - **Problem:** a second thread must start with a fresh TLS image, a different
   stack and a way to return without terminating the process. The ordinary
   syscall wrapper returns through its caller's stack. The namespace `slop_clone`
@@ -1075,3 +1075,24 @@ decision file; the rules and the index of all decisions are in
 - **Cost:** one lock serializes heap metadata and moving realloc copies. D-121
   bounds metadata visits, not elapsed time under contention. Test builds
   record visits inside the critical section.
+
+---
+
+## D-158 — Thread-specific keys and worker exit destructors
+
+- **Date:** 2026-12-14 · **Status:** accepted for the key subset of `pthread.h`.
+- **Problem:** Rust and C callbacks need per-thread values with cleanup before
+  join. Deleting a key must invalidate associations even in other live threads.
+- **Choice:** 128 process-wide slots protected by a private mutex. An unsigned
+  key combines slot and generation; retire a slot before generation wrap.
+  Static TLS stores a key and pointer per slot (2048 bytes per thread on
+  x86_64 when linked). This avoids allocation on lookup, a thread registry
+  and scanning foreign TLS on deletion. Fork paths lock keys before the heap
+  and release in reverse order.
+- **Lifetime:** on normal worker return, clear each non-null binding before
+  invoking its destructor outside the mutex. Revisit bindings for at most four
+  passes. Publish completion afterwards. Deletion or replacement never invokes
+  cleanup; callers manage the displaced value and must coordinate deletion
+  with any destructor already selected for dispatch. Process exit is not worker
+  return. This does not implement native Rust TLS destructors, `pthread_exit`,
+  cancellation or public thread creation.

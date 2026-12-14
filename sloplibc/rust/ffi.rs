@@ -13,6 +13,7 @@ pub type pid_t = i32;
 pub type size_t = usize;
 pub type ssize_t = isize;
 pub type off_t = i64;
+pub type pthread_key_t = c_uint;
 pub use core::ffi::c_void;
 
 /// `errno.h`: the values Rust code tests for. x86_64 Linux numbers (D-006).
@@ -269,6 +270,15 @@ extern "C" {
     ) -> *mut c_void;
     pub fn mprotect(addr: *mut c_void, length: size_t, prot: c_int) -> c_int;
     pub fn munmap(addr: *mut c_void, length: size_t) -> c_int;
+
+    // pthread.h: return error numbers directly rather than setting errno.
+    pub fn pthread_key_create(
+        key: *mut pthread_key_t,
+        destructor: Option<unsafe extern "C" fn(*mut c_void)>,
+    ) -> c_int;
+    pub fn pthread_key_delete(key: pthread_key_t) -> c_int;
+    pub fn pthread_getspecific(key: pthread_key_t) -> *mut c_void;
+    pub fn pthread_setspecific(key: pthread_key_t, value: *const c_void) -> c_int;
 
     // stdlib.h
     pub fn malloc(size: size_t) -> *mut c_void;

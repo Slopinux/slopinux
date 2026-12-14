@@ -43,9 +43,9 @@ pid_t slop_clone(unsigned long flags)
     /* clone(flags, newsp, parent_tid, child_tid, tls) on x86_64. A null stack makes
      * the child run on a copy-on-write copy of this stack, as fork() does; nothing
      * else is shared, so returning through this frame in both processes is safe. */
-    slop_mutex_lock(&slop_heap_mutex);
+    slop_before_fork();
     long ret = slop_syscall5(SLOP_SYS_clone, (long)(flags | SLOP_CLONE_SIGCHLD), 0, 0, 0, 0);
-    slop_mutex_unlock(&slop_heap_mutex);
+    slop_after_fork();
     return (pid_t)result(ret);
 }
 

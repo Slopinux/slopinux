@@ -252,7 +252,7 @@ Key constraints for the future platform layer:
 |---|---|---|
 | Allocation | 16-byte `malloc`, `posix_memalign` for larger alignments, shared `free` (D-153), private heap lock (D-157) | Validate the port's allocator against this contract |
 | Virtual memory | `AT_PAGESZ` from `getauxval`, private anonymous `mmap`, `mprotect`, `munmap` | Integrate guard pages with thread startup |
-| Threads and errors | Static TLS (D-154), shared C/Rust `__errno_location()` (D-155), internal joinable workers (D-156), private mutex (D-157) | Destructors, remaining shared libc state, public thread API |
+| Threads and errors | Static TLS (D-154), shared C/Rust `__errno_location()` (D-155), internal joinable workers (D-156), private mutex (D-157), pthread keys and worker destructors (D-158) | Remaining shared libc state, public thread creation, Rust TLS teardown |
 | Signals | Slopinux `sigset_t` and `sigaction`, default/ignore dispositions only | Alternate stack and handlers before Rust stack-overflow reporting |
 | Files and processes | Native `off_t` is signed 64-bit; use Slopinux `stat`/`dirent`, not GNU `*64` layouts | Check vectored/positional I/O, child setup and error reporting |
 | Networking | Slopinux socket layouts and caller-owned resolver buffers | Adapt address lookup and errors to Rust interfaces |
