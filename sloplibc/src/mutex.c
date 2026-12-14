@@ -1,0 +1,43 @@
+/* Private locks for libc internals. Never allocate or change errno here. */
+#include <errno.h>
+#include <unistd.h>
+
+#include "mutex.h"
+#include "slop_syscall.h"
+
+#define FUTEX_WAIT_PRIVATE 128
+#define FUTEX_WAKE_PRIVATE 129
+
+enum { UNLOCKED, LOCKED, CONTENDED };
+
+struct slop_mutex slop_heap_mutex;
+
+void slop_mutex_lock(struct slop_mutex *lock)
+{
+    int expected = UNLOCKED;
+    if (__atomic_compare_exchange_n(&lock->state, &expected, LOCKED, 0,
+                                    __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+        return;
+
+    /* A slow-path winner keeps CONTENDED so its unlock passes the wake
+     * along. The kernel compares the word before sleeping, closing the
+     * race with an unlock between exchange and wait. */
+    while (__atomic_exchange_n(&lock->state, CONTENDED, __ATOMIC_ACQUIRE) != UNLOCKED) {
+        long ret = slop_syscall4(SLOP_SYS_futex, (long)&lock->state,
+                                 FUTEX_WAIT_PRIVATE, CONTENDED, 0);
+        if (ret != 0 && ret != -EAGAIN && ret != -EINTR)
+            _exit(134); /* No safe unlocked fallback for a broken internal lock. */
+    }
+}
+
+void slop_mutex_unlock(struct slop_mutex *lock)
+{
+    int old = __atomic_exchange_n(&lock->state, UNLOCKED, __ATOMIC_RELEASE);
+    if (old == CONTENDED) {
+        long ret = slop_syscall3(SLOP_SYS_futex, (long)&lock->state, FUTEX_WAKE_PRIVATE, 1);
+        if (ret < 0)
+            _exit(134);
+    } else if (old != LOCKED) {
+        _exit(134);
+    }
+}

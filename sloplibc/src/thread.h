@@ -6,7 +6,7 @@
 /* Private single-owner joinable worker (D-156). Zero-initialize the handle,
  * keep it at a stable address until join, and join only from the creator.
  * The callback must return normally and avoid shared non-thread-safe libc
- * state (in particular malloc, stdio and environment changes). */
+ * state (in particular stdio and environment changes). The heap is locked. */
 struct slop_thread {
     void *stack;
     size_t length;

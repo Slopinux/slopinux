@@ -623,7 +623,7 @@ decision file; the rules and the index of all decisions are in
   recorded at the end (amended the same day after the PR #128 review). Amended
   2026-12-11: the free last block is used when it fits (the review finding of
   2026-12-07 on the bounded search), and the owners' answers on PID 1 (point 5 at the
-  end).
+  end). The single-thread restriction is superseded by D-157.
   Numbers D-110 to D-139 are reserved for the effort this belongs to; D-110 to D-120 are
   taken by open pull requests, hence the gap after D-101 on `main`.
 - **Problem:** D-013's allocator costs time proportional to the number of heap blocks
@@ -1031,6 +1031,7 @@ decision file; the rules and the index of all decisions are in
 ## D-156 — Internal joinable workers with guarded stacks and static TLS
 
 - **Date:** 2026-12-14 · **Status:** accepted, internal only; extends D-154.
+  D-157 supersedes the restriction on heap use.
 - **Problem:** a second thread must start with a fresh TLS image, a different
   stack and a way to return without terminating the process. The ordinary
   syscall wrapper returns through its caller's stack. The namespace `slop_clone`
@@ -1049,3 +1050,28 @@ decision file; the rules and the index of all decisions are in
   or general thread safety. Internal callbacks must return normally, not retain
   pointers into worker storage, and avoid the heap, stdio and other shared state.
   The Rust callback bridge lives only in the test fixture.
+
+---
+
+## D-157 — Private futex mutex for the shared heap
+
+- **Date:** 2026-12-14 · **Status:** accepted; amends D-121 and D-156.
+- **Problem:** independent TLS does not isolate a shared `brk` arena. A worker
+  could observe a half-updated free list, and a process copy could inherit a
+  lock owned by a thread that does not exist in the child.
+- **Choice:** one non-recursive, process-private mutex per arena rather than
+  per-bin locks or thread-local caches. The fast path uses acquire CAS (0 to 1).
+  Slow contenders exchange 2, sleeping only if still contended. An unlock
+  releases to 0 and wakes one private futex waiter if it replaced 2. A woken
+  winner keeps state 2 so other sleepers get a turn. Retry interruptions and
+  value races; unexpected futex errors terminate rather than access unlocked
+  metadata. There is no fairness guarantee.
+- **Boundaries:** `malloc`, `free`, `realloc` and `posix_memalign` lock once;
+  internal release and allocation never reacquire. `calloc` zeroes its own
+  unpublished allocation after `malloc` returns. Both `fork` and namespace
+  `slop_clone` hold the lock over process copying and release on both sides.
+  This protects only the arena. No async-signal safety, general pthread API,
+  or synchronization of stdio, environment or other shared libc state.
+- **Cost:** one lock serializes heap metadata and moving realloc copies. D-121
+  bounds metadata visits, not elapsed time under contention. Test builds
+  record visits inside the critical section.

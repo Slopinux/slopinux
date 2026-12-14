@@ -2,6 +2,15 @@
 
 Last updated: 2026-12-14. Only verified facts go here (see AGENTS.md §5).
 
+**Rust host #3d (`sloplibc-heap-lock` on PR #232, D-157, 2026-12-14).**
+Internal workers may now use the shared heap. One private futex mutex covers
+the arena and process copying. Other shared libc state is not yet thread-safe.
+Host PASS: `libc-test-run` (four variants), `malloc-debug-run`, `malloc-test-run`
+(four variants, at most 64 visits), `rust-test-run` (8 cases), `clippy-rust-test`.
+KVM PASS: `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust` (12 checks
+including concurrent vector growth). Local `make check` still blocked by
+Clippy version detection. Full `run-tests` tracked separately on the PR.
+
 **Rust host #3c (`sloplibc-thread-start` on PR #231, D-156, 2026-12-14).**
 Internal joinable workers have a guarded stack, fresh TLS, kernel TID exit
 notification and creator-side cleanup. No public pthread ABI. Callbacks must
@@ -52,7 +61,7 @@ including a child stopped by SIGSEGV on the guard page; `run-test-rust` PASS
 
 **Rust host workstream #1 (D-153, 2026-12-14).** `sloplibc` now implements
 `posix_memalign`; over-aligned Rust allocations use it and ordinary `free`.
-The heap remains single-threaded. Host PASS: `libc-test-run` (four variants),
+At this point the heap was single-threaded (superseded by D-157). Host PASS: `libc-test-run` (four variants),
 `malloc-test-run` (four variants and Rust scaling), `rust-test-run` (8 cases),
 `clippy-sloplibc`, `decisions-check`. QEMU KVM PASS: `run-test-libc`,
 `run-test-libc-ubsan`, `run-test-rust` with the installed 7.3.7-zen1-1-zen
@@ -3745,10 +3754,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 ## Next tasks (in priority order)
 
 Rust host track (owner request 2026-12-14): see [ROADMAP](ROADMAP.md#rust-host-workstream-owner-request-2026-12-14)
-item 3: add a private futex mutex and test contention with D-156 workers.
-Then synchronize the heap, including realloc's internal allocation/free paths,
-before letting Rust workers allocate. Keep the public thread API gated on
-the other shared libc state.
+item 3: thread-specific data and destructors on D-156 worker exit. Cover
+isolation, key reuse and destructor re-registration. Keep the public thread
+API gated on the remaining shared libc state.
 
 1. Display (owner request 2026-12-10, D-123–D-128). Phases T, G0/G1a, G2a and G3 are
    implemented: VGA text, the explicit `tty` key, dual-console tests, the `bochs` module

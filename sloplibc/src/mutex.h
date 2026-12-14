@@ -1,0 +1,16 @@
+#ifndef SLOP_MUTEX_H
+#define SLOP_MUTEX_H
+
+/* Process-private, non-recursive, zero-initialized. Only the owner unlocks;
+ * the object must remain at a fixed address until all users have finished. */
+struct slop_mutex {
+    int state;
+};
+
+void slop_mutex_lock(struct slop_mutex *lock);
+void slop_mutex_unlock(struct slop_mutex *lock);
+
+/* Process-copy paths also take this lock to snapshot a consistent arena. */
+extern struct slop_mutex slop_heap_mutex;
+
+#endif

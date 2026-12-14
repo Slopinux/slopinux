@@ -374,8 +374,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   distinct TIDs, stack bounds, initialized TLS, independent errors and callback
   results. It repeats start/join 64 times (160 under the host's 32 MiB address
   limit), tests exhaustion in a child, and only in QEMU faults a child process
-  on the worker stack guard. `rust-test` runs an allocation-free Rust callback
-  that provokes `EBADF` and returns a token without changing the creator's errno.
+  on the worker stack guard. `rust-test` runs a Rust callback that provokes
+  `EBADF` and returns a token without changing the creator's errno.
+  D-157: the creator and worker each start a `Vec`, rendezvous and grow it to
+  4096 elements with different contents. `libc-test` checks 6144 increments
+  under contention, three concurrent allocator users, aligned blocks, realloc
+  contents and a cross-thread free. In QEMU it also forks during the allocation
+  workload and allocates in the child.
 - `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 578 hand-made
   checks of SPAM's JSON, TOML-subset, version and constraint parsers: valid documents
   (including the specification's `package.toml`), every malformed case with its exact

@@ -611,8 +611,9 @@ are separate milestones.
 3. **Thread runtime:** initial-thread static ELF TLS tested 2026-12-14 (D-154).
    C/Rust `errno` migrated to TLS (D-155, tested with two successive contexts).
    Guarded worker start/join and concurrent TLS isolation tested with C and
-   Rust callbacks (D-156). Next: futex locks and
-   destructors. Protect the heap and shared libc state before exposing threads.
+   Rust callbacks (D-156). Private futex locks and shared heap tested with
+   concurrent C and Rust allocations (D-157). Next: thread-specific data and
+   destructors. Protect remaining shared libc state before exposing threads.
    Gate: concurrent allocations, isolated errors/TLS, teardown and stress in QEMU.
 4. **Unix interfaces:** signal handlers and alternate stacks, vectored and
    positional I/O, process spawning, paths and resolver interfaces as required

@@ -1,5 +1,7 @@
 //! Compare the actual C and Rust layouts, not a copy of the expected numbers.
+use alloc::vec::Vec;
 use core::mem::{align_of, offset_of, size_of};
+use core::sync::atomic::{AtomicUsize, Ordering};
 use sloplibc::{ffi, net, outln};
 
 extern "C" {
@@ -8,27 +10,50 @@ extern "C" {
     fn rust_tls_read() -> u8;
     fn rust_errno_exchange(next: ffi::c_int) -> ffi::c_int;
     fn rust_test_worker(
-        run: extern "C" fn(*mut ffi::c_void) -> *mut ffi::c_void,
+        run: unsafe extern "C" fn(*mut ffi::c_void) -> *mut ffi::c_void,
+        parent: unsafe extern "C" fn(*mut ffi::c_void) -> *mut ffi::c_void,
         arg: *mut ffi::c_void,
     ) -> *mut ffi::c_void;
 }
 
-extern "C" fn worker(token: *mut ffi::c_void) -> *mut ffi::c_void {
+fn grow_vectors(ready: &AtomicUsize, tag: usize) -> bool {
+    let mut values = Vec::with_capacity(1);
+    values.push(tag);
+    ready.fetch_add(1, Ordering::AcqRel);
+    while ready.load(Ordering::Acquire) < 2 {
+        core::hint::spin_loop();
+    }
+    for i in 1..4096 {
+        values.push(i ^ tag);
+    }
+    values.iter().enumerate().all(|(i, v)| *v == (i ^ tag))
+}
+
+unsafe extern "C" fn parent(token: *mut ffi::c_void) -> *mut ffi::c_void {
+    // SAFETY: check_worker passes a shared AtomicUsize alive through join.
+    let ready = unsafe { &*token.cast::<AtomicUsize>() };
+    if grow_vectors(ready, 17) { token } else { core::ptr::null_mut() }
+}
+
+unsafe extern "C" fn worker(token: *mut ffi::c_void) -> *mut ffi::c_void {
+    // SAFETY: check_worker passes a shared AtomicUsize alive through join.
+    let ready = unsafe { &*token.cast::<AtomicUsize>() };
+    let ok = grow_vectors(ready, 42);
     // SAFETY: -1 is deliberately invalid and cannot close a shared descriptor.
-    if ffi::errno() == 0 && unsafe { ffi::close(-1) } == -1 && ffi::errno() == ffi::EBADF {
+    if ok && ffi::errno() == 0 && unsafe { ffi::close(-1) } == -1 && ffi::errno() == ffi::EBADF {
         return token;
     }
     core::ptr::null_mut()
 }
 
 pub fn check_worker() -> bool {
-    let mut token = 0u8;
-    let arg = core::ptr::from_mut(&mut token).cast();
-    // SAFETY: only this thread touches its errno. The non-allocating callback
-    // echoes the opaque pointer without dereferencing it and joins before return.
+    let token = AtomicUsize::new(0);
+    let arg = core::ptr::from_ref(&token).cast_mut().cast();
+    // SAFETY: the two callbacks share only an atomic and finish before return.
+    // Each callback uses its own errno slot.
     unsafe {
         ffi::set_errno(ffi::EIO);
-        rust_test_worker(worker, arg) == arg && ffi::errno() == ffi::EIO
+        rust_test_worker(worker, parent, arg) == arg && ffi::errno() == ffi::EIO
     }
 }
 

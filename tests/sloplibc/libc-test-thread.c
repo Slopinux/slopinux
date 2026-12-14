@@ -1,12 +1,15 @@
 /* Internal worker tests. Only the creator reports failures or calls stdio. */
 #include <errno.h>
 #include <signal.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "libc-test.h"
+#include "mutex.h"
 #include "slop_syscall.h"
 #include "thread.h"
 
@@ -104,6 +107,128 @@ static void test_exhaustion(void)
            WEXITSTATUS(status) == 0, "stack allocation failure leaves handle idle and errno intact");
 }
 
+struct counter {
+    struct slop_mutex lock;
+    int ready;
+    unsigned long value;
+};
+
+static void *increment(void *arg)
+{
+    struct counter *c = arg;
+    errno = EIO;
+    __atomic_add_fetch(&c->ready, 1, __ATOMIC_RELEASE);
+    for (int i = 0; i < 2048; i++) {
+        slop_mutex_lock(&c->lock);
+        c->value++;
+        slop_mutex_unlock(&c->lock);
+    }
+    return errno == EIO ? c : NULL;
+}
+
+static void test_mutex(void)
+{
+    struct counter c = {0};
+    struct slop_thread threads[3] = {0};
+    int started = 0;
+    int ok = 1;
+    const struct timespec delay = {0, 1000000};
+
+    slop_mutex_lock(&c.lock);
+    while (started < 3 && slop_thread_start(&threads[started], increment, &c) == 0)
+        started++;
+    /* Hold the lock until the workers have started contending for it. */
+    for (int i = 0; i < 3000 && __atomic_load_n(&c.ready, __ATOMIC_ACQUIRE) != 3; i++) {
+        if (nanosleep(&delay, NULL) != 0 && errno != EINTR)
+            break;
+    }
+    ok = started == 3 && __atomic_load_n(&c.ready, __ATOMIC_ACQUIRE) == 3 && c.value == 0;
+    slop_mutex_unlock(&c.lock);
+    for (int i = 0; i < started; i++) {
+        void *result = NULL;
+        if (slop_thread_join(&threads[i], &result) != 0)
+            _exit(1);
+        if (result != &c)
+            ok = 0;
+    }
+    expect(ok && c.value == 3 * 2048, "contended mutex protects increments and preserves errno");
+}
+
+struct allocation_job {
+    int *start;
+    unsigned char tag;
+};
+
+static void *allocate_blocks(void *arg)
+{
+    struct allocation_job *job = arg;
+    unsigned char *p;
+    if (!await(job->start))
+        return NULL;
+    for (size_t i = 0; i < 128; i++) {
+        size_t n = 21 + i;
+        void *aligned = NULL;
+        p = calloc(n, 1);
+        if (p == NULL)
+            return NULL;
+        if (p[0] != 0 || p[n - 1] != 0) {
+            free(p);
+            return NULL;
+        }
+        memset(p, job->tag, n);
+        if (posix_memalign(&aligned, 64, n) != 0 || (uintptr_t)aligned % 64 != 0) {
+            free(aligned);
+            free(p);
+            return NULL;
+        }
+        memset(aligned, job->tag, n);
+        unsigned char *grown = realloc(p, n * 3);
+        int ok = grown != NULL && memcmp(grown, aligned, n) == 0 && grown[0] == job->tag;
+        free(aligned);
+        free(grown != NULL ? grown : p);
+        if (!ok)
+            return NULL;
+    }
+    p = malloc(1);
+    if (p != NULL)
+        *p = job->tag;
+    return p;
+}
+
+static void test_shared_heap(void)
+{
+    int start = 0;
+    struct allocation_job jobs[3] = {{&start, 11}, {&start, 22}, {&start, 33}};
+    struct slop_thread threads[3] = {0};
+    int started = 0;
+    int ok = 1;
+    while (started < 3 && slop_thread_start(&threads[started], allocate_blocks, &jobs[started]) == 0)
+        started++;
+    __atomic_store_n(&start, 1, __ATOMIC_RELEASE);
+    if (libc_test_is_init) {
+        int status;
+        pid_t pid = fork();
+        if (pid == 0) {
+            unsigned char *child = calloc(64, 1);
+            if (child == NULL)
+                _exit(1);
+            free(child);
+            _exit(0);
+        }
+        ok = pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+             WEXITSTATUS(status) == 0;
+    }
+    for (int i = 0; i < started; i++) {
+        void *p = NULL;
+        if (slop_thread_join(&threads[i], &p) != 0)
+            _exit(1);
+        if (p == NULL || *(unsigned char *)p != jobs[i].tag)
+            ok = 0;
+        free(p); /* Ownership passes to the creator at join. */
+    }
+    expect(ok && started == 3, "concurrent calloc, aligned allocation, realloc and cross-thread free");
+}
+
 void test_thread(void)
 {
     struct exchange e = {0};
@@ -149,6 +274,8 @@ void test_thread(void)
             _exit(1);
     }
     test_exhaustion();
+    test_mutex();
+    test_shared_heap();
     if (libc_test_is_init)
         test_guard();
 }
