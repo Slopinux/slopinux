@@ -2,6 +2,17 @@
 
 Last updated: 2026-12-14. Only verified facts go here (see AGENTS.md §5).
 
+**Rust host #3b, TLS errno (D-155, `sloplibc-tls-errno` on PR #230,
+2026-12-14).** C and Rust now access `errno` through `__errno_location()`;
+the unknown-error string buffer also lives in TLS. The fresh-context test
+failed in QEMU before the change and passed afterwards. `make all` PASS,
+`slophello-test`, `libc-test-run` (four variants), `rust-test-run` (8 cases),
+`clippy-sloplibc`, `clippy-rust-test`, KVM `run-test-libc`, `run-test-libc-ubsan`
+and `run-test-rust` PASS. Full `run-tests` started separately. Local `make check`
+still stops at the Arch Clippy version gate. No concurrent thread test yet.
+Integration issue raised with the owner: the separate PR #227 branch rejects
+`_Thread_local` in `slopcc/cgen.c`; coordinate TLS support before combining.
+
 **Rust host #3a, initial-thread static TLS (D-154, `sloplibc-static-tls` on
 PR #229, 2026-12-14).** `slop_start_main` installs static TLS before `main`.
 `readelf -lW`: `libc-test` TLS filesz 3, memsz 40, alignment 8192; `rust-test`
@@ -3724,9 +3735,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 ## Next tasks (in priority order)
 
 Rust host track (owner request 2026-12-14): see [ROADMAP](ROADMAP.md#rust-host-workstream-owner-request-2026-12-14)
-item 3: move `errno` into static TLS and replace Rust's external data symbol
-with a C accessor. Preserve a minimal TLS-free startup fixture and test C/Rust
-error propagation before implementing secondary threads.
+item 3: split TLS allocation from installation, then test a secondary thread
+on a guarded stack with its own TLS, errno isolation and a join before cleanup.
+Keep the single-threaded heap out of concurrent tests until synchronized.
 
 1. Display (owner request 2026-12-10, D-123–D-128). Phases T, G0/G1a, G2a and G3 are
    implemented: VGA text, the explicit `tty` key, dual-console tests, the `bochs` module

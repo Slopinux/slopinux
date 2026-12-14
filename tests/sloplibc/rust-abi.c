@@ -1,5 +1,6 @@
 /* The C half of tests/rust/abi.rs. Only linked into rust-test. */
 #include <dirent.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
@@ -13,8 +14,7 @@
 #include <sys/stat.h>
 #include <sys/statfs.h>
 
-/* No initialized TLS in this fixture. A single byte checks that alignment of
- * the thread pointer does not change the linker's local-exec offset. */
+/* No initialized TLS in this fixture. Access this byte alongside libc's errno. */
 static _Thread_local unsigned char tls_byte;
 
 unsigned char *rust_tls_byte(void)
@@ -25,6 +25,13 @@ unsigned char *rust_tls_byte(void)
 unsigned char rust_tls_read(void)
 {
     return tls_byte;
+}
+
+int rust_errno_exchange(int next)
+{
+    int previous = errno;
+    errno = next;
+    return previous;
 }
 
 #define TYPE(t) sizeof(t), _Alignof(t)

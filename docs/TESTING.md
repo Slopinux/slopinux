@@ -363,11 +363,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   constants with the C compiler's values. Keep both lists in the same order;
   both `Pollfd` declarations are tested. This catches layout drift, not signedness
   or changes to function signatures.
-  For D-154, `rust-test` accesses a C `_Thread_local` byte through both a pointer
-  and a C read. Its `.tbss`-only segment exercises zero-fill and the local-exec
-  offset for alignment 1. `libc-test` mixes a three-byte initializer aligned to
-  8192 with a zeroed array and rejects invalid startup metadata. `slophello`
-  exercises startup without a TLS segment.
+  For D-154/D-155, `rust-test` accesses a C `_Thread_local` byte through both a
+  pointer and a C read and exchanges `errno` in both directions. `libc-test`
+  mixes a three-byte initializer aligned to 8192 with a zeroed array and rejects
+  invalid startup metadata. A synthetic load-only header tests the no-TLS path.
+  A child installs fresh TLS, checks the error slot starts at zero, provokes
+  `EBADF` and checks the previous slot and `strerror` buffer in the same address
+  space. The child then exits. This tests separate contexts, not concurrency.
 - `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 578 hand-made
   checks of SPAM's JSON, TOML-subset, version and constraint parsers: valid documents
   (including the specification's `package.toml`), every malformed case with its exact

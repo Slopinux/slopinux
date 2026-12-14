@@ -1,6 +1,14 @@
 #ifndef SLOP_STARTUP_H
 #define SLOP_STARTUP_H
 
+#include <stdint.h>
+
+/* ELF64 program header from AT_PHDR; also used by the startup tests. */
+struct slop_phdr {
+    uint32_t type, flags;
+    uint64_t offset, vaddr, paddr, filesz, memsz, align;
+};
+
 /* Called from _start with the initial-stack pointers; never returns. */
 void slop_start_main(long argc, char **argv, char **envp)
     __attribute__((noreturn));

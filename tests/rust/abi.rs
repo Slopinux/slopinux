@@ -6,18 +6,25 @@ extern "C" {
     fn rust_abi_value(index: usize) -> usize;
     fn rust_tls_byte() -> *mut u8;
     fn rust_tls_read() -> u8;
+    fn rust_errno_exchange(next: ffi::c_int) -> ffi::c_int;
 }
 
 pub fn check_tls() -> bool {
     // SAFETY: the C accessor returns this thread's writable byte. The pointer
-    // never escapes the thread; no Rust reference aliases the C reads.
+    // never escapes the thread; no Rust reference aliases the C reads. The
+    // errno exchange runs synchronously with exclusive access to this slot.
     unsafe {
         let byte = rust_tls_byte();
         if byte.is_null() || rust_tls_read() != 0 {
             return false;
         }
         byte.write_volatile(0xa5);
-        rust_tls_read() == 0xa5 && rust_tls_byte() == byte
+        ffi::set_errno(ffi::EIO);
+        let previous = rust_errno_exchange(ffi::EINVAL);
+        previous == ffi::EIO
+            && ffi::errno() == ffi::EINVAL
+            && rust_tls_read() == 0xa5
+            && rust_tls_byte() == byte
     }
 }
 

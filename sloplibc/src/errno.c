@@ -1,11 +1,15 @@
 #include <errno.h>
 
-/* Slopinux errno storage (single-threaded for now). */
-int errno = 0;
+/* Initialized by static TLS startup. Both C and Rust use this accessor. */
+int *__errno_location(void)
+{
+    static _Thread_local int value;
+    return &value;
+}
 
 char *strerror(int error)
 {
-    static char unknown[32];
+    static _Thread_local char unknown[32];
 
     switch (error) {
     case 0: return "Success";

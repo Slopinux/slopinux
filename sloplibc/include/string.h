@@ -26,7 +26,7 @@ char *strtok(char *str, const char *delim);
 char *strtok_r(char *str, const char *delim, char **saveptr);
 char *strdup(const char *s);
 
-/* errno description; the returned string is static. */
+/* Unknown numbers use a per-thread buffer overwritten by the next unknown number. */
 char *strerror(int error);
 
 #endif

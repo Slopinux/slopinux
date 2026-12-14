@@ -1,9 +1,9 @@
 #ifndef SLOP_ERRNO_H
 #define SLOP_ERRNO_H
 
-/* Slopinux errno storage. Every libc function that fails sets this and returns -1;
- * the raw syscall layer returns the negated errno value instead. */
-extern int errno;
+/* A writable lvalue in the calling thread. Raw syscalls still return -errno. */
+int *__errno_location(void);
+#define errno (*__errno_location())
 
 /*
  * Errno values: the x86_64 Linux numbers (errno(3), kernel generic errno lists; D-006).

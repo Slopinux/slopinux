@@ -1007,3 +1007,20 @@ decision file; the rules and the index of all decisions are in
   `_exit(127)`; process exit also releases a mapping if setting FS failed.
   The inputs are the running executable's kernel-provided headers, not ELF
   files supplied by callers.
+
+---
+
+## D-155 — One thread-local errno slot for C and Rust
+
+- **Date:** 2026-12-14 · **Status:** accepted for the D-154 static runtime.
+- **Problem:** a process-global `errno` shares errors across TLS contexts.
+  Rust's `extern` data declaration cannot access a C TLS object as ordinary data.
+- **Choice:** C's `errno` is a writable macro dereferencing `__errno_location()`.
+  The function returns the address of a private `_Thread_local int`. Rust calls
+  the same accessor on every read and write instead of caching an address or
+  defining a second slot. Unknown-number `strerror` formatting also uses TLS.
+  The raw syscall convention is unchanged.
+- **Consequences:** rebuild objects referencing the old global symbol; even
+  `slophello` now needs a TLS image. No calls that use errno before FS setup.
+  A fork inherits the caller's error value; a newly initialized TLS image starts
+  at zero. This does not make the allocator or other shared libc state thread-safe.

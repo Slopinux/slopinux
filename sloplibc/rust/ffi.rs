@@ -257,9 +257,8 @@ pub const CLOCK_REALTIME: c_int = 0;
 pub const SLOP_REBOOT_POWER_OFF: c_uint = 0x4321_fedc;
 
 extern "C" {
-    /// `errno.h`. Slopinux processes are single-threaded.
-    #[link_name = "errno"]
-    static mut ERRNO: c_int;
+    /// `errno.h`: the calling thread's writable error slot.
+    fn __errno_location() -> *mut c_int;
     /// `unistd.h`: the process environment, set up by the startup code.
     #[link_name = "environ"]
     static mut ENVIRON: *const *const c_char;
@@ -515,9 +514,8 @@ const _: () = assert!(core::mem::offset_of!(Sha256Ctx, used) == 104);
 
 /// The current value of `errno`.
 pub fn errno() -> c_int {
-    // SAFETY: a plain read of an initialised C `int`; the process has one thread and
-    // no asynchronous signal handler writes it (signals are taken through signalfd).
-    unsafe { core::ptr::addr_of!(ERRNO).read() }
+    // SAFETY: startup initialized this thread's slot. Do not retain its address.
+    unsafe { __errno_location().read() }
 }
 
 /// The process environment: `NAME=value` strings, NULL-terminated (may be null).
@@ -529,11 +527,11 @@ pub fn environ() -> *const *const c_char {
 
 /// Set errno before APIs whose null return can also mean end-of-input.
 /// # Safety
-/// No asynchronous writer or other thread may access errno concurrently.
+/// No concurrent access to this thread's error slot, including from a handler.
 pub unsafe fn set_errno(value: c_int) {
-    // SAFETY: the caller guarantees single-threaded access to this C int.
+    // SAFETY: the caller guarantees exclusive access for the duration of the write.
     unsafe {
-        core::ptr::addr_of_mut!(ERRNO).write(value);
+        __errno_location().write(value);
     }
 }
 const _: () = assert!(core::mem::size_of::<Stat>() == 144);

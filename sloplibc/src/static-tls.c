@@ -14,20 +14,17 @@
 #define PF_R 4
 #define ARCH_SET_FS 0x1002
 
-struct phdr {
-    uint32_t type, flags;
-    uint64_t offset, vaddr, paddr, filesz, memsz, align;
-};
-_Static_assert(sizeof(struct phdr) == 56, "ELF64 program header");
+_Static_assert(sizeof(struct slop_phdr) == 56, "ELF64 program header");
 
 /* Only the initialized prefix must be backed by the executable. The .tbss
  * addresses in the image may overlap unrelated data; never copy them. */
-static int image_readable(const struct phdr *headers, size_t count, const struct phdr *tls)
+static int image_readable(const struct slop_phdr *headers, size_t count,
+                          const struct slop_phdr *tls)
 {
     if (tls->filesz == 0)
         return 1;
     for (size_t i = 0; i < count; i++) {
-        const struct phdr *p = &headers[i];
+        const struct slop_phdr *p = &headers[i];
         if (p->type == PT_LOAD && (p->flags & PF_R) && p->filesz <= p->memsz &&
             p->vaddr <= tls->vaddr && p->filesz >= tls->filesz &&
             tls->vaddr - p->vaddr <= p->filesz - tls->filesz &&
@@ -37,7 +34,7 @@ static int image_readable(const struct phdr *headers, size_t count, const struct
     return 0;
 }
 
-static int install(const struct phdr *tls)
+static int install(const struct slop_phdr *tls)
 {
     size_t align = tls->align ? tls->align : 1;
     size_t span, tp_align, length;
@@ -71,7 +68,7 @@ static int install(const struct phdr *tls)
 
 int slop_static_tls(const unsigned long *auxv)
 {
-    const struct phdr *headers = NULL, *tls = NULL;
+    const struct slop_phdr *headers = NULL, *tls = NULL;
     size_t count = 0, stride = 0;
 
     if (auxv == NULL)
@@ -79,13 +76,13 @@ int slop_static_tls(const unsigned long *auxv)
     /* Kernel-provided initial stack; getauxval would touch errno on failure. */
     for (; auxv[0] != 0; auxv += 2) {
         if (auxv[0] == AT_PHDR)
-            headers = (const struct phdr *)auxv[1];
+            headers = (const struct slop_phdr *)auxv[1];
         else if (auxv[0] == AT_PHENT)
             stride = auxv[1];
         else if (auxv[0] == AT_PHNUM)
             count = auxv[1];
     }
-    if (headers == NULL || (uintptr_t)headers % _Alignof(struct phdr) ||
+    if (headers == NULL || (uintptr_t)headers % _Alignof(struct slop_phdr) ||
         stride != sizeof(*headers) || count == 0 || count > UINT16_MAX ||
         (uintptr_t)headers > UINTPTR_MAX - count * stride)
         return -1;

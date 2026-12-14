@@ -19,6 +19,7 @@
 #include <sys/auxv.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "libc-test.h"
@@ -35,6 +36,11 @@ static _Thread_local volatile unsigned char tls_zero[37];
 static void test_static_tls(void)
 {
     volatile unsigned long address = (unsigned long)tls_image;
+    /* Even slophello now links errno, so exercise the TLS-free path explicitly. */
+    const struct slop_phdr load = {.type = 1}; /* PT_LOAD only */
+    unsigned long no_tls[] = {AT_PHDR, (unsigned long)&load, AT_PHNUM, 1,
+                              AT_PHENT, sizeof load, 0, 0};
+    int *slot = &errno;
     unsigned long missing[] = {0, 0};
     unsigned long wrong_stride[] = {AT_PHDR, getauxval(AT_PHDR), AT_PHNUM, 1,
                                     AT_PHENT, 1, 0, 0};
@@ -50,6 +56,35 @@ static void test_static_tls(void)
            "TLS addresses and direct accesses refer to the same writable data");
     expect(slop_static_tls(NULL) == -1 && slop_static_tls(missing) == -1 &&
            slop_static_tls(wrong_stride) == -1, "reject missing or invalid program header metadata");
+    expect(slop_static_tls(no_tls) == 0 && &errno == slot && tls_image[0] == 11,
+           "startup without PT_TLS leaves the thread pointer alone");
+}
+
+/* A fork by itself only copies the address space. Install a fresh TLS image
+ * inside the child and compare both slots there, while both mappings live. */
+static void test_errno_tls(void)
+{
+    int *old = &errno;
+    int status;
+    pid_t pid;
+
+    *old = EIO;
+    pid = fork();
+    if (pid == 0) {
+        const char *inherited = strerror(12345);
+        if (errno != EIO || slop_static_tls(slop_auxv) != 0)
+            _exit(1);
+        if (&errno == old || errno != 0)
+            _exit(2);
+        if (close(-1) != -1 || errno != EBADF || *old != EIO)
+            _exit(3);
+        if (strcmp(strerror(54321), "54321") != 0 || strcmp(inherited, "12345") != 0)
+            _exit(4);
+        _exit(0);
+    }
+    expect(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+           WEXITSTATUS(status) == 0, "fresh TLS has a distinct zeroed errno");
+    expect(&errno == old && errno == EIO, "parent keeps its errno after child TLS setup");
 }
 
 /* Host modes for exit/atexit (scripts/tests/libc-test.sh checks stdout and status). */
@@ -307,6 +342,7 @@ int main(int argc, char **argv, char **envp)
     }
 
     test_static_tls();
+    test_errno_tls();
     expect(pid > 0, "getpid returns a positive pid_t");
     expect(write(1, "", 0) == 0, "write of zero bytes returns 0");
 
