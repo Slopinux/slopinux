@@ -48,8 +48,9 @@
 #define SLOP_SYS_setsockopt 54L
 #define SLOP_SYS_getsockopt 55L
 #define SLOP_SYS_fork       57L
-#define SLOP_SYS_clone      56L
+#define SLOP_SYS_clone      56
 #define SLOP_SYS_execve     59L
+#define SLOP_SYS_exit       60
 #define SLOP_SYS_wait4      61L
 #define SLOP_SYS_kill       62L
 #define SLOP_SYS_uname      63L
@@ -108,6 +109,7 @@
 #define SLOP_SYS_reboot     169L
 #define SLOP_SYS_sethostname 170L
 #define SLOP_SYS_gettid     186L
+#define SLOP_SYS_futex      202L
 #define SLOP_SYS_getdents64 217L
 #define SLOP_SYS_clock_gettime 228L
 #define SLOP_SYS_exit_group 231L
@@ -132,6 +134,7 @@
 /* The kernel returns results in -4095..-1 on error (ARCHITECTURE.md §5). */
 #define SLOP_SYSCALL_ERR_MAX 4095L
 
+#ifndef __ASSEMBLER__
 static inline int slop_syscall_failed(long result)
 {
     return result < 0 && result >= -SLOP_SYSCALL_ERR_MAX;
@@ -170,5 +173,6 @@ static inline long slop_syscall5(long number, long a1, long a2, long a3, long a4
 {
     return slop_syscall6(number, a1, a2, a3, a4, a5, 0);
 }
+#endif
 
 #endif

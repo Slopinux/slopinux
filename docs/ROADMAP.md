@@ -610,7 +610,8 @@ are separate milestones.
    Verify the upstream `std` call sites during item 5.
 3. **Thread runtime:** initial-thread static ELF TLS tested 2026-12-14 (D-154).
    C/Rust `errno` migrated to TLS (D-155, tested with two successive contexts).
-   Next: stack guards, thread startup/join, futex locks and
+   Guarded worker start/join and concurrent TLS isolation tested with C and
+   Rust callbacks (D-156). Next: futex locks and
    destructors. Protect the heap and shared libc state before exposing threads.
    Gate: concurrent allocations, isolated errors/TLS, teardown and stress in QEMU.
 4. **Unix interfaces:** signal handlers and alternate stacks, vectored and

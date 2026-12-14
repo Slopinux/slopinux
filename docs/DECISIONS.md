@@ -153,6 +153,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-153 | Shared aligned allocation for C and Rust | [sloplibc](sloplibc/DECISIONS.md) |
 | D-154 | Initial-thread static TLS on x86_64 | [sloplibc](sloplibc/DECISIONS.md) |
 | D-155 | One thread-local errno slot for C and Rust | [sloplibc](sloplibc/DECISIONS.md) |
+| D-156 | Internal joinable workers with guarded stacks and static TLS | [sloplibc](sloplibc/DECISIONS.md) |
 
 ---
 

@@ -1,5 +1,6 @@
-/* x86_64 SysV static TLS, initial thread only (D-154). The kernel has
+/* x86_64 SysV static TLS (D-154, D-156). The kernel has
  * already mapped our static ET_EXEC at its linked virtual addresses. */
+#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -34,7 +35,7 @@ static int image_readable(const struct slop_phdr *headers, size_t count,
     return 0;
 }
 
-static int install(const struct slop_phdr *tls)
+static int prepare_image(const struct slop_phdr *tls, struct slop_tls *out)
 {
     size_t align = tls->align ? tls->align : 1;
     size_t span, tp_align, length;
@@ -46,33 +47,33 @@ static int install(const struct slop_phdr *tls)
      * one-byte variable would put it at the wrong negative offset. */
     if ((align & (align - 1)) || (tls->vaddr & (align - 1)) ||
         tls->memsz > SIZE_MAX - (align - 1))
-        return -1;
+        return -EINVAL;
     span = (tls->memsz + align - 1) & ~(align - 1);
     tp_align = align < 16 ? 16 : align;
     if (span > INTPTR_MAX - sizeof(uintptr_t) ||
         tp_align - 1 > INTPTR_MAX - sizeof(uintptr_t) - span)
-        return -1;
+        return -ENOMEM;
     length = span + tp_align - 1 + sizeof(uintptr_t);
     base = slop_syscall6(SLOP_SYS_mmap, 0, (long)length, PROT_READ | PROT_WRITE,
                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (slop_syscall_failed(base))
-        return -1;
-    /* The kernel gave us length contiguous, zero-filled bytes. Leave the
-     * mapping alive for the lifetime of the initial thread. */
+        return (int)base;
+    /* The kernel gave us length contiguous, zero-filled bytes. */
     tp = ((uintptr_t)base + span + tp_align - 1) & ~(tp_align - 1);
     if (tls->filesz != 0)
         memcpy((void *)(tp - span), (const void *)tls->vaddr, tls->filesz);
     *(uintptr_t *)tp = tp; /* %fs:0 is the thread pointer itself. */
-    return slop_syscall2(SLOP_SYS_arch_prctl, ARCH_SET_FS, (long)tp) == 0 ? 0 : -1;
+    *out = (struct slop_tls){(void *)base, length, tp};
+    return 0;
 }
 
-int slop_static_tls(const unsigned long *auxv)
+int slop_tls_prepare(const unsigned long *auxv, struct slop_tls *out)
 {
     const struct slop_phdr *headers = NULL, *tls = NULL;
     size_t count = 0, stride = 0;
 
-    if (auxv == NULL)
-        return -1;
+    if (auxv == NULL || out == NULL)
+        return -EINVAL;
     /* Kernel-provided initial stack; getauxval would touch errno on failure. */
     for (; auxv[0] != 0; auxv += 2) {
         if (auxv[0] == AT_PHDR)
@@ -85,18 +86,31 @@ int slop_static_tls(const unsigned long *auxv)
     if (headers == NULL || (uintptr_t)headers % _Alignof(struct slop_phdr) ||
         stride != sizeof(*headers) || count == 0 || count > UINT16_MAX ||
         (uintptr_t)headers > UINTPTR_MAX - count * stride)
-        return -1;
+        return -EINVAL;
     for (size_t i = 0; i < count; i++) {
         if (headers[i].type == PT_TLS) {
             if (tls != NULL)
-                return -1;
+                return -EINVAL;
             tls = &headers[i];
         }
     }
-    if (tls == NULL)
+    if (tls == NULL) {
+        *out = (struct slop_tls){0};
         return 0;
+    }
     if (tls->filesz > tls->memsz || tls->vaddr > UINTPTR_MAX - tls->filesz ||
         !image_readable(headers, count, tls))
+        return -EINVAL;
+    return prepare_image(tls, out);
+}
+
+int slop_static_tls(const unsigned long *auxv)
+{
+    struct slop_tls tls;
+
+    if (slop_tls_prepare(auxv, &tls) != 0)
         return -1;
-    return install(tls);
+    if (tls.base == NULL)
+        return 0;
+    return slop_syscall2(SLOP_SYS_arch_prctl, ARCH_SET_FS, (long)tls.tp) == 0 ? 0 : -1;
 }

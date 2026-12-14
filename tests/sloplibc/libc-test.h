@@ -15,6 +15,7 @@ void test_strings(void);
 void test_ctype(void);
 void test_files(void);
 void test_process(void);
+void test_thread(void);
 void test_signals(void);
 void test_sockets(void);
 void test_inet(void);

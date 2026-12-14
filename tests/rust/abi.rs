@@ -7,6 +7,29 @@ extern "C" {
     fn rust_tls_byte() -> *mut u8;
     fn rust_tls_read() -> u8;
     fn rust_errno_exchange(next: ffi::c_int) -> ffi::c_int;
+    fn rust_test_worker(
+        run: extern "C" fn(*mut ffi::c_void) -> *mut ffi::c_void,
+        arg: *mut ffi::c_void,
+    ) -> *mut ffi::c_void;
+}
+
+extern "C" fn worker(token: *mut ffi::c_void) -> *mut ffi::c_void {
+    // SAFETY: -1 is deliberately invalid and cannot close a shared descriptor.
+    if ffi::errno() == 0 && unsafe { ffi::close(-1) } == -1 && ffi::errno() == ffi::EBADF {
+        return token;
+    }
+    core::ptr::null_mut()
+}
+
+pub fn check_worker() -> bool {
+    let mut token = 0u8;
+    let arg = core::ptr::from_mut(&mut token).cast();
+    // SAFETY: only this thread touches its errno. The non-allocating callback
+    // echoes the opaque pointer without dereferencing it and joins before return.
+    unsafe {
+        ffi::set_errno(ffi::EIO);
+        rust_test_worker(worker, arg) == arg && ffi::errno() == ffi::EIO
+    }
 }
 
 pub fn check_tls() -> bool {

@@ -351,7 +351,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `build/reports/login-initramfs-*.txt` (#5b).
 - `make rust-test-run` (part of `make check`) — Stage 8 #1 (D-065): runs the Rust test
   program `rust-test` (sloplibc's Rust interface over the C sloplibc) on the host: its
-  eleven checks (initial-thread TLS, C/Rust ABI, guarded mapping, vector growth, formatting, boxes,
+  twelve checks (initial-thread TLS, Rust worker, C/Rust ABI, guarded mapping, vector growth, formatting, boxes,
   64- and 4096-byte aligned allocation
   and growth, a failed `try_reserve`, `errno` from a failed write, 128-bit arithmetic),
   arguments as raw bytes, a panic, an arithmetic overflow and a failed allocation each
@@ -370,6 +370,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   A child installs fresh TLS, checks the error slot starts at zero, provokes
   `EBADF` and checks the previous slot and `strerror` buffer in the same address
   space. The child then exits. This tests separate contexts, not concurrency.
+  D-156 adds a real worker: `libc-test` synchronizes two live threads, checks
+  distinct TIDs, stack bounds, initialized TLS, independent errors and callback
+  results. It repeats start/join 64 times (160 under the host's 32 MiB address
+  limit), tests exhaustion in a child, and only in QEMU faults a child process
+  on the worker stack guard. `rust-test` runs an allocation-free Rust callback
+  that provokes `EBADF` and returns a token without changing the creator's errno.
 - `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 578 hand-made
   checks of SPAM's JSON, TOML-subset, version and constraint parsers: valid documents
   (including the specification's `package.toml`), every malformed case with its exact
@@ -1047,7 +1053,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   the page size, alignment errors, adjacent page and permission restoration
   without deliberately faulting.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
-  eleven checks (including the ABI comparison) as PID 1, prints `rust-test: PASS (11 checks)`
+  twelve checks (including the Rust worker) as PID 1, prints `rust-test: PASS (12 checks)`
   on `ttyS0` and powers off through `slop_reboot`.
 - `make run-tests` — runs every QEMU suite (thirty: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,

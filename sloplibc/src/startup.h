@@ -1,6 +1,7 @@
 #ifndef SLOP_STARTUP_H
 #define SLOP_STARTUP_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* ELF64 program header from AT_PHDR; also used by the startup tests. */
@@ -15,6 +16,16 @@ void slop_start_main(long argc, char **argv, char **envp)
 
 /* Internal startup state; not part of the public headers yet. */
 extern unsigned long *slop_auxv;
+
+struct slop_tls {
+    void *base;
+    size_t length;
+    uintptr_t tp;
+};
+
+/* Prepare an independent mapping without changing the caller's FS base.
+ * Returns a negative errno on failure; a TLS-free image needs no mapping. */
+int slop_tls_prepare(const unsigned long *auxv, struct slop_tls *out);
 
 /* Initial thread only. No errno or other TLS accesses until this succeeds. */
 int slop_static_tls(const unsigned long *auxv);

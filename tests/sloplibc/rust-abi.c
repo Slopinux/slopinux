@@ -13,6 +13,22 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
+#include <unistd.h>
+
+#include "thread.h"
+
+/* Keep the internal thread handle out of the public Rust ABI. */
+void *rust_test_worker(void *(*run)(void *), void *arg)
+{
+    struct slop_thread t = {0};
+    void *result = NULL;
+
+    if (slop_thread_start(&t, run, arg) != 0)
+        return NULL;
+    if (slop_thread_join(&t, &result) != 0)
+        _exit(1); /* Never return while the worker may still borrow this frame. */
+    return result;
+}
 
 /* No initialized TLS in this fixture. Access this byte alongside libc's errno. */
 static _Thread_local unsigned char tls_byte;

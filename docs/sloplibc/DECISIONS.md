@@ -989,7 +989,8 @@ decision file; the rules and the index of all decisions are in
 
 ## D-154 — Initial-thread static TLS on x86_64
 
-- **Date:** 2026-12-14 · **Status:** accepted for Slopinux static ET_EXEC.
+- **Date:** 2026-12-14 · **Status:** accepted for Slopinux static ET_EXEC;
+  D-156 extends the initial-thread design to private workers.
 - **Problem:** local-exec thread-local variables require a thread pointer before
   their first access. Linux supplies ELF metadata but no userspace TLS runtime.
 - **Choice:** use the kernel's `AT_PHDR`, `AT_PHENT` and `AT_PHNUM` at startup,
@@ -1024,3 +1025,27 @@ decision file; the rules and the index of all decisions are in
   `slophello` now needs a TLS image. No calls that use errno before FS setup.
   A fork inherits the caller's error value; a newly initialized TLS image starts
   at zero. This does not make the allocator or other shared libc state thread-safe.
+
+---
+
+## D-156 — Internal joinable workers with guarded stacks and static TLS
+
+- **Date:** 2026-12-14 · **Status:** accepted, internal only; extends D-154.
+- **Problem:** a second thread must start with a fresh TLS image, a different
+  stack and a way to return without terminating the process. The ordinary
+  syscall wrapper returns through its caller's stack. The namespace `slop_clone`
+  deliberately creates processes and cannot serve this purpose.
+- **Choice:** separate TLS image preparation from setting FS. Map a 256 KiB
+  stack above an inaccessible page and pass the new thread pointer to
+  `clone` with `CLONE_SETTLS`. An x86_64 trampoline enters C on the new
+  stack and uses `exit`, not `exit_group`. No heap or global thread registry.
+- **Ownership:** one creator, one stable zeroed handle, one join. The kernel
+  sets the TID before the worker runs and clears it on exit. Never write the
+  returned ID back over a possible zero. Wait on this word with shared
+  `FUTEX_WAIT` (kernel wake on clear), rechecking after races and interrupts.
+  A separate release/acquire flag publishes callback writes. Only after both
+  events may the creator reclaim TLS and stack and reuse the handle.
+- **Limits:** no public pthread interface, cancellation, detach, TLS destructors
+  or general thread safety. Internal callbacks must return normally, not retain
+  pointers into worker storage, and avoid the heap, stdio and other shared state.
+  The Rust callback bridge lives only in the test fixture.

@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-14. Only verified facts go here (see AGENTS.md §5).
 
+**Rust host #3c (`sloplibc-thread-start` on PR #231, D-156, 2026-12-14).**
+Internal joinable workers have a guarded stack, fresh TLS, kernel TID exit
+notification and creator-side cleanup. No public pthread ABI. Callbacks must
+avoid unsynchronized state, especially malloc and stdio. Host `libc-test-run`
+PASS (four variants, including 160 short-lived workers under RLIMIT_AS),
+`rust-test-run` PASS (8 cases), Clippy PASS for `rust-test` and `sloplibc`,
+ELF audits PASS. KVM `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust`
+PASS (12 Rust checks). `make check` still blocked by local Clippy detection.
+Full `run-tests` for #231 finished successfully; #3c is tested separately.
+
 **Rust host #3b, TLS errno (D-155, `sloplibc-tls-errno` on PR #230,
 2026-12-14).** C and Rust now access `errno` through `__errno_location()`;
 the unknown-error string buffer also lives in TLS. The fresh-context test
@@ -3735,9 +3745,10 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 ## Next tasks (in priority order)
 
 Rust host track (owner request 2026-12-14): see [ROADMAP](ROADMAP.md#rust-host-workstream-owner-request-2026-12-14)
-item 3: split TLS allocation from installation, then test a secondary thread
-on a guarded stack with its own TLS, errno isolation and a join before cleanup.
-Keep the single-threaded heap out of concurrent tests until synchronized.
+item 3: add a private futex mutex and test contention with D-156 workers.
+Then synchronize the heap, including realloc's internal allocation/free paths,
+before letting Rust workers allocate. Keep the public thread API gated on
+the other shared libc state.
 
 1. Display (owner request 2026-12-10, D-123–D-128). Phases T, G0/G1a, G2a and G3 are
    implemented: VGA text, the explicit `tty` key, dual-console tests, the `bochs` module

@@ -632,6 +632,7 @@ int main(int argc, char **argv, char **envp)
     test_ctype();
     test_files();
     test_process();
+    test_thread();
     test_signals();
     test_sockets();
     test_inet();
