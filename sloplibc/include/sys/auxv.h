@@ -1,0 +1,9 @@
+#ifndef SLOP_SYS_AUXV_H
+#define SLOP_SYS_AUXV_H
+
+#define AT_PAGESZ 6UL
+
+/* A missing key returns zero and sets errno to ENOENT. */
+unsigned long getauxval(unsigned long key);
+
+#endif

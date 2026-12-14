@@ -10,7 +10,7 @@
 use crate::ffi::{c_char, c_int, c_uint, c_void, size_t, ssize_t, Timespec};
 
 pub type socklen_t = c_uint;
-pub type off_t = i64;
+pub use crate::ffi::off_t;
 pub type clockid_t = c_int;
 
 // errno.h (x86_64 Linux numbers, D-062).

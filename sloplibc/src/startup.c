@@ -1,5 +1,7 @@
+#include <errno.h>
 #include <stddef.h>
 #include <stdlib.h>
+#include <sys/auxv.h>
 #include <unistd.h>
 
 #include "startup.h"
@@ -9,6 +11,21 @@ char **environ = NULL;
 
 /* First auxv entry (after the NULL that terminates envp). */
 unsigned long *slop_auxv = NULL;
+
+unsigned long getauxval(unsigned long key)
+{
+    const unsigned long *entry = slop_auxv;
+
+    /* Kernel-supplied (type, value) pairs, terminated by AT_NULL. */
+    if (entry != NULL) {
+        for (; entry[0] != 0; entry += 2) {
+            if (entry[0] == key)
+                return entry[1];
+        }
+    }
+    errno = ENOENT;
+    return 0;
+}
 
 void (*slop_exit_flush)(void) = NULL;
 

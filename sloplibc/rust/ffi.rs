@@ -12,6 +12,7 @@ pub type c_ulong = u64;
 pub type pid_t = i32;
 pub type size_t = usize;
 pub type ssize_t = isize;
+pub type off_t = i64;
 pub use core::ffi::c_void;
 
 /// `errno.h`: the values Rust code tests for. x86_64 Linux numbers (D-006).
@@ -241,6 +242,15 @@ pub struct Sha256Ctx {
     pub used: size_t,
 }
 
+// sys/auxv.h and sys/mman.h (x86_64).
+pub const AT_PAGESZ: c_ulong = 6;
+pub const PROT_NONE: c_int = 0;
+pub const PROT_READ: c_int = 1;
+pub const PROT_WRITE: c_int = 2;
+pub const MAP_PRIVATE: c_int = 2;
+pub const MAP_ANONYMOUS: c_int = 0x20;
+pub const MAP_FAILED: *mut c_void = usize::MAX as *mut c_void;
+
 /// `time.h`: the wall clock.
 pub const CLOCK_REALTIME: c_int = 0;
 /// `sys/reboot.h`
@@ -253,6 +263,13 @@ extern "C" {
     /// `unistd.h`: the process environment, set up by the startup code.
     #[link_name = "environ"]
     static mut ENVIRON: *const *const c_char;
+
+    pub fn getauxval(key: c_ulong) -> c_ulong;
+    pub fn mmap(
+        addr: *mut c_void, length: size_t, prot: c_int, flags: c_int, fd: c_int, offset: off_t,
+    ) -> *mut c_void;
+    pub fn mprotect(addr: *mut c_void, length: size_t, prot: c_int) -> c_int;
+    pub fn munmap(addr: *mut c_void, length: size_t) -> c_int;
 
     // stdlib.h
     pub fn malloc(size: size_t) -> *mut c_void;

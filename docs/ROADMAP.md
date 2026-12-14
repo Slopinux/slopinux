@@ -603,8 +603,9 @@ are separate milestones.
    `Box` and growing `Vec` on the existing `no_std` path.
 2. **Target contract and virtual memory:** select a Rust release for the port;
    inventory its `std` platform calls, type layouts and link requirements against
-   Slopinux headers. Start with `mprotect`, page size from auxv and Rust FFI.
-   Test a guarded mapping in a child, including the expected fault and bad inputs.
+   Slopinux headers. Memory subset tested 2026-12-14: `mprotect`, page size from
+   auxv and Rust FFI, including a guarded mapping in a child and bad inputs.
+   The GNU `libstd` import baseline in STATUS is not yet a native ABI contract.
 3. **Thread runtime:** static ELF thread-local storage, per-thread `errno`
    (migrate Rust FFI too), stack guards, thread startup/join, futex locks and
    destructors. Protect the heap and shared libc state before exposing threads.

@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/auxv.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -24,8 +25,6 @@
 #include "slop_syscall.h"
 #include "startup.h"
 #include "userdb.h"
-
-#define AT_PAGESZ 6UL
 
 static int failures;
 
@@ -275,6 +274,12 @@ int main(int argc, char **argv, char **envp)
         }
         expect(found_null, "auxv has an AT_NULL terminator");
         expect(pagesz > 0, "auxv reports a page size");
+        errno = EIO;
+        expect(getauxval(AT_PAGESZ) == pagesz && errno == EIO,
+               "getauxval matches the initial stack and preserves errno");
+        expect(getauxval(~0UL) == 0 && errno == ENOENT, "getauxval missing key");
+        errno = 0;
+        expect(getauxval(0) == 0 && errno == ENOENT, "AT_NULL is not an entry");
     }
 
     expect(pid > 0, "getpid returns a positive pid_t");

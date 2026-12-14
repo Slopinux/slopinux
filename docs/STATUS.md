@@ -2,6 +2,14 @@
 
 Last updated: 2026-12-14. Only verified facts go here (see AGENTS.md §5).
 
+**Rust host #2, memory subset (2026-12-14, `sloplibc-rust-memory`).**
+`getauxval(AT_PAGESZ)` and `mprotect` are available in C and Rust; Rust also
+binds `mmap` and `munmap`. `libc-test-run` PASS in four variants; `rust-test-run`
+PASS (8 cases, 9 checks in the plain run); `clippy-sloplibc`, `clippy-rust-test`
+and `decisions-check` PASS. KVM `run-test-libc` and `run-test-libc-ubsan` PASS
+including a child stopped by SIGSEGV on the guard page; `run-test-rust` PASS
+(9 checks). Full `make check` still blocked by the Clippy version check below.
+
 **Rust host workstream #1 (D-153, 2026-12-14).** `sloplibc` now implements
 `posix_memalign`; over-aligned Rust allocations use it and ordinary `free`.
 The heap remains single-threaded. Host PASS: `libc-test-run` (four variants),
@@ -3697,7 +3705,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 ## Next tasks (in priority order)
 
 Rust host track (owner request 2026-12-14): see [ROADMAP](ROADMAP.md#rust-host-workstream-owner-request-2026-12-14)
-item 2 for the target contract, `mprotect`, page size and guard-page tests.
+item 2: finish the target contract (release, ABI layouts and link requirements)
+before starting static thread-local storage. Guarded mappings are tested above.
 
 1. Display (owner request 2026-12-10, D-123–D-128). Phases T, G0/G1a, G2a and G3 are
    implemented: VGA text, the explicit `tty` key, dual-console tests, the `bochs` module

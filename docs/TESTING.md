@@ -351,7 +351,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `build/reports/login-initramfs-*.txt` (#5b).
 - `make rust-test-run` (part of `make check`) — Stage 8 #1 (D-065): runs the Rust test
   program `rust-test` (sloplibc's Rust interface over the C sloplibc) on the host: its
-  eight checks (vector growth, formatting, boxes, 64- and 4096-byte aligned allocation
+  nine checks (guarded mapping, vector growth, formatting, boxes, 64- and 4096-byte aligned allocation
   and growth, a failed `try_reserve`, `errno` from a failed write, 128-bit arithmetic),
   arguments as raw bytes, a panic, an arithmetic overflow and a failed allocation each
   ending with SIGABRT and one report line at the exact source position, exit 1 when
@@ -1029,9 +1029,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   running at the kill. Boot 4 also logs in as alice and must power off cleanly. The
   exact cut point varies with timing; what the suite does does not. The same scenario
   against an image built without the journal is recorded in D-080.
+- In `run-test-libc` and `run-test-libc-ubsan`, PID 1 forks a child that writes
+  to a `PROT_NONE` page. The parent requires `SIGSEGV`. The host suite checks
+  the page size, alignment errors, adjacent page and permission restoration
+  without deliberately faulting.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
-  eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
-  through `slop_reboot`.
+  nine checks (including a guarded mapping) as PID 1, prints `rust-test: PASS (9 checks)`
+  on `ttyS0` and powers off through `slop_reboot`.
 - `make run-tests` — runs every QEMU suite (thirty: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two

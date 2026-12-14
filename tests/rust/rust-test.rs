@@ -72,7 +72,8 @@ type Check = (&'static str, fn() -> bool);
 
 /// Runs every check; returns the exit status.
 fn run_checks() -> i32 {
-    let checks: [Check; 8] = [
+    let checks: [Check; 9] = [
+        ("guarded mapping", check_mapping),
         ("vector growth", check_vector),
         ("strings and formatting", check_format),
         ("boxed values", check_box),
@@ -183,6 +184,40 @@ fn check_try_reserve() -> bool {
 fn check_errno() -> bool {
     io::write_all(black_box(-1), b"x") == Err(Errno(ffi::EBADF))
         && io::write_all(black_box(4321), b"x") == Err(Errno(ffi::EBADF))
+}
+
+fn check_mapping() -> bool {
+    // SAFETY: the kernel supplies AT_PAGESZ at startup; the key is scalar.
+    let page = unsafe { ffi::getauxval(ffi::AT_PAGESZ) } as usize;
+    if page != 4096 {
+        return false;
+    }
+    // SAFETY: anonymous private mapping, no fixed address or backing descriptor.
+    let base = unsafe {
+        ffi::mmap(
+            core::ptr::null_mut(),
+            2 * page,
+            ffi::PROT_NONE,
+            ffi::MAP_PRIVATE | ffi::MAP_ANONYMOUS,
+            -1,
+            0,
+        )
+    };
+    if base == ffi::MAP_FAILED {
+        return false;
+    }
+    // SAFETY: the mapping is ours. Only access the second page after granting
+    // read/write permission, and release both pages even if mprotect fails.
+    unsafe {
+        let data = base.cast::<u8>().wrapping_add(page);
+        let ok = !base.is_null()
+            && ffi::mprotect(data.cast(), page, ffi::PROT_READ | ffi::PROT_WRITE) == 0
+            && {
+                data.write_volatile(0x5a);
+                data.read_volatile() == 0x5a
+            };
+        ffi::munmap(base, 2 * page) == 0 && ok
+    }
 }
 
 fn check_wide() -> bool {
