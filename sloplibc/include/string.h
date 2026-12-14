@@ -12,7 +12,7 @@ int memcmp(const void *left, const void *right, size_t count);
 int bcmp(const void *left, const void *right, size_t count);
 void *memchr(const void *s, int c, size_t count);
 
-/* String functions. strtok keeps static state: not thread-safe or reentrant. */
+/* strtok keeps one position per thread. Use strtok_r for nested token streams. */
 size_t strlen(const char *s);
 char *strcpy(char *dest, const char *src);
 char *strncpy(char *dest, const char *src, size_t count);

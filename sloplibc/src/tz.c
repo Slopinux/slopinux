@@ -22,6 +22,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "mutex.h"
 #include "time-impl.h"
 
 #define TZ_MAX_TIMES 2000   /* real zones have a few hundred */
@@ -282,10 +283,12 @@ static long rule_local(long y, const struct rule_date *d)
     return day * 86400 + d->time;
 }
 
+enum { ABBR_UTC = -2, ABBR_RULE = -1 };
+
 struct zone_info {
     long off;
     int isdst;
-    const char *abbr;
+    int abbr; /* TZif character-table index or ABBR_* */
 };
 
 /*
@@ -322,7 +325,7 @@ static void rule_info(const struct posix_tz *r, long t, struct zone_info *zi)
 
     zi->off = r->std_off;
     zi->isdst = 0;
-    zi->abbr = r->std;
+    zi->abbr = ABBR_RULE;
     if (!r->has_dst)
         return;
     if (slop_fill_tm(t, r->std_off, &tmp) != 0)
@@ -330,7 +333,6 @@ static void rule_info(const struct posix_tz *r, long t, struct zone_info *zi)
     if (rule_in_dst(r, t, (long)tmp.tm_year + 1900)) {
         zi->off = r->dst_off;
         zi->isdst = 1;
-        zi->abbr = r->dst;
     }
 }
 
@@ -635,7 +637,7 @@ static void zone_at(long t, struct zone_info *zi)
         }
         zi->off = tz.type_off[i];
         zi->isdst = tz.type_dst[i];
-        zi->abbr = tz.chars + tz.type_abbr[i];
+        zi->abbr = tz.type_abbr[i];
         return;
     }
     if (tz.has_rule) {
@@ -644,7 +646,7 @@ static void zone_at(long t, struct zone_info *zi)
     }
     zi->off = 0;
     zi->isdst = 0;
-    zi->abbr = "UTC";
+    zi->abbr = ABBR_UTC;
 }
 
 static void copy_name(char *dst, const char *src)
@@ -743,25 +745,55 @@ static void tz_update(int force)
 
 void tzset(void)
 {
+    slop_mutex_lock(&slop_tz_mutex);
     tz_update(1);
+    slop_mutex_unlock(&slop_tz_mutex);
 }
 
-struct tm *localtime_r(const time_t *timer, struct tm *result)
+/* Never return a pointer into the mutable cache. Keep different names from
+ * the same zone distinct, including TZif abbreviations that share suffixes. */
+static const char *thread_abbr(const struct zone_info *zi)
+{
+    static _Thread_local char rules[2][TZ_MAX_NAME + 1];
+    static _Thread_local char chars[TZ_MAX_CHARS + 1];
+
+    if (zi->abbr == ABBR_UTC)
+        return "UTC";
+    if (zi->abbr == ABBR_RULE) {
+        char *name = rules[zi->isdst];
+        copy_name(name, zi->isdst ? tz.rule.dst : tz.rule.std);
+        return name;
+    }
+    /* load_block validated the index and a NUL within the source table.
+     * The destination has identical capacity and starts at the same offset. */
+    return strcpy(chars + zi->abbr, tz.chars + zi->abbr);
+}
+
+/* Caller holds slop_tz_mutex and has updated the zone. */
+static struct tm *localtime_locked(const time_t *timer, struct tm *result)
 {
     struct zone_info zi;
 
-    tz_update(0);
     zone_at(*timer, &zi);
     if (slop_fill_tm(*timer, zi.off, result) != 0)
         return NULL;
     result->tm_isdst = zi.isdst;
-    result->tm_zone = zi.abbr;
+    result->tm_zone = thread_abbr(&zi);
     return result;
+}
+
+struct tm *localtime_r(const time_t *timer, struct tm *result)
+{
+    slop_mutex_lock(&slop_tz_mutex);
+    tz_update(0);
+    struct tm *out = localtime_locked(timer, result);
+    slop_mutex_unlock(&slop_tz_mutex);
+    return out;
 }
 
 struct tm *localtime(const time_t *timer)
 {
-    static struct tm tm;
+    static _Thread_local struct tm tm;
 
     return localtime_r(timer, &tm);
 }
@@ -852,7 +884,7 @@ static int is_solution(long local, const struct candidate *c)
  *  - Otherwise: the earliest solution; in a gap, the offset in effect just before
  *    it, so the result lands after the gap.
  */
-time_t mktime(struct tm *tm)
+static time_t mktime_locked(struct tm *tm)
 {
     struct candidate c[MAX_CANDIDATES];
     int n = 0;
@@ -923,8 +955,16 @@ time_t mktime(struct tm *tm)
     }
     t -= presume * 3600L;
 
-    if (localtime_r(&t, &out) == NULL)
+    if (localtime_locked(&t, &out) == NULL)
         return -1;
     *tm = out;
     return t;
+}
+
+time_t mktime(struct tm *tm)
+{
+    slop_mutex_lock(&slop_tz_mutex);
+    time_t result = mktime_locked(tm);
+    slop_mutex_unlock(&slop_tz_mutex);
+    return result;
 }

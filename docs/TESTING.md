@@ -60,6 +60,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   oneshot overflows PID 1's 64 KiB journal queue, and the selftest checks that PID 1
   keeps serving the control socket and supervising, and that `sloplog` exits 1 with
   "cannot connect". `libc-test-fs` covers the `statfs`/`fstatfs`/`klogctl` wrappers.
+  D-159: `libc-test-time.c` starts a worker between tokenizer calls and checks
+  the creator's UTC, local calendar and abbreviation after a zone reload. With
+  fixed TZ, both threads check winter and summer round trips while one reloads
+  the same TZif file 64 times. Environment writes happen before worker start.
   `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and

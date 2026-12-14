@@ -40,7 +40,7 @@ decision file; the rules and the index of all decisions are in
 
 ## D-014 — Strings and ctype: "C" locale only, defined out-of-range behaviour
 
-- **Date:** 2026-12-02 · **Status:** accepted
+- **Date:** 2026-12-02 · **Status:** accepted; `strtok` storage superseded by D-159.
 - **Problem:** Stage 2 #3 needs `<string.h>` string functions and `<ctype.h>`. The
   standard leaves several things to the implementation: locales, what the `is*` functions
   do with an argument that is neither `EOF` nor an `unsigned char` value (undefined
@@ -163,7 +163,8 @@ decision file; the rules and the index of all decisions are in
 
 - **Date:** 2026-12-02 · **Status:** accepted. The owner set the scope of Stage 2 #5
   on 2026-12-02: "basic maths" means the functions with one exact result, and "time
-  interfaces" means the full set, with time zones.
+  interfaces" means the full set, with time zones. D-159 supersedes the
+  single-threaded calendar and time-zone storage policy.
 - **Environment.**
   - `getenv` matches whole names only.
   - The first `setenv` copies `environ`'s pointer array to the heap and records which
@@ -1096,3 +1097,25 @@ decision file; the rules and the index of all decisions are in
   with any destructor already selected for dispatch. Process exit is not worker
   return. This does not implement native Rust TLS destructors, `pthread_exit`,
   cancellation or public thread creation.
+
+---
+
+## D-159 — Per-thread token and calendar results with a locked zone cache
+
+- **Date:** 2026-12-14 · **Status:** accepted; supersedes the relevant storage
+  choices in D-014 and D-016.
+- **Problem:** a worker could redirect another thread's `strtok` cursor,
+  overwrite `gmtime` and `localtime` results, and change `tm_zone` even for
+  caller-owned `localtime_r` output when reloading the process zone.
+- **Choice:** delegate `strtok` to `strtok_r` with a TLS cursor. Use separate
+  TLS calendar results and copy names into the caller thread's storage. Keep
+  distinct slots for standard and daylight rules and preserve TZif string
+  offsets (including suffix sharing). UTC is a literal. Do not copy the large
+  transition arrays or 64 KiB file buffer into each thread.
+- **Synchronization:** hold a private mutex for `tzset`, `localtime_r` and
+  the entire `mktime` search including its final conversion. Internal helpers
+  never reacquire it. Both process-copy paths lock zone, keys, then heap.
+- **Limits:** copy names before thread exit or a conversion with different
+  rules on that thread. Applications must still serialize environment writes
+  with lookups and direct reads of `tzname`, `timezone` and `daylight` with
+  updates. `strtok_r` remains necessary for nested scans in a single thread.

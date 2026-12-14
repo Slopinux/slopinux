@@ -12,9 +12,11 @@ enum { UNLOCKED, LOCKED, CONTENDED };
 
 struct slop_mutex slop_heap_mutex;
 struct slop_mutex slop_keys_mutex;
+struct slop_mutex slop_tz_mutex;
 
 void slop_before_fork(void)
 {
+    slop_mutex_lock(&slop_tz_mutex);
     slop_mutex_lock(&slop_keys_mutex);
     slop_mutex_lock(&slop_heap_mutex);
 }
@@ -23,6 +25,7 @@ void slop_after_fork(void)
 {
     slop_mutex_unlock(&slop_heap_mutex);
     slop_mutex_unlock(&slop_keys_mutex);
+    slop_mutex_unlock(&slop_tz_mutex);
 }
 
 void slop_mutex_lock(struct slop_mutex *lock)

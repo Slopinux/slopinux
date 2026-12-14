@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "libc-test.h"
+#include "thread.h"
 #include "time-cases.h"
 
 static char what[256];
@@ -69,6 +70,50 @@ static void select_zone(const struct tz_zone *z)
         (void)setenv("TZ", z->value, 1);
     }
     tzset();
+}
+
+static void *change_calendar(void *arg)
+{
+    time_t later = 86400;
+    char text[] = "worker:next";
+    char *first = strtok(text, ":");
+    char *second = strtok(NULL, ":");
+    struct tm *utc = gmtime(&later);
+    tzset();
+    struct tm *local = localtime(&later);
+
+    return first == text && second == text + 7 && utc != NULL && utc->tm_mday == 2 &&
+           local != NULL && local->tm_hour == 2 && strcmp(local->tm_zone, "NEW") == 0
+               ? arg : NULL;
+}
+
+static void test_calendar_isolation(void)
+{
+    struct slop_thread thread = {0};
+    time_t epoch = 0;
+    char text[] = "parent:rest";
+    void *result = NULL;
+    struct tm saved;
+
+    expect(setenv("TZDIR", "./slop-no-zoneinfo", 1) == 0 && setenv("TZ", "OLD0", 1) == 0,
+           "select creator zone");
+    expect(strtok(text, ":") == text, "start creator token stream");
+    struct tm *utc = gmtime(&epoch);
+    struct tm *local = localtime(&epoch);
+    if (utc == NULL || local == NULL || localtime_r(&epoch, &saved) == NULL ||
+        setenv("TZ", "NEW-2", 1) != 0 ||
+        slop_thread_start(&thread, change_calendar, &thread) != 0) {
+        expect(0, "start calendar isolation worker");
+        return;
+    }
+    if (slop_thread_join(&thread, &result) != 0)
+        _exit(1);
+    expect(result == &thread, "worker has its own token stream and calendar");
+    expect(strtok(NULL, ":") == text + 7, "worker preserves creator strtok position");
+    expect(utc->tm_mday == 1, "worker preserves creator gmtime result");
+    expect(local->tm_mday == 1 && local->tm_hour == 0, "worker preserves creator localtime result");
+    expect(strcmp(saved.tm_zone, "OLD") == 0 && strcmp(local->tm_zone, "OLD") == 0,
+           "worker zone reload preserves creator tm_zone");
 }
 
 static void test_clocks(void)
@@ -324,6 +369,48 @@ static void use_posix(const char *value)
     (void)setenv("TZDIR", "./slop-no-zoneinfo", 1);
     (void)setenv("TZ", value, 1);
     tzset();
+}
+
+/* Keep TZ fixed while a worker forces reloads of the same file. Each pair
+ * of returned names must stay usable across the other conversion. */
+static int check_seasons(void)
+{
+    const time_t winter = 1700000000L, summer = 1720000000L;
+    struct tm a, b;
+
+    return localtime_r(&winter, &a) == &a && localtime_r(&summer, &b) == &b &&
+           strcmp(a.tm_zone, "CET") == 0 && strcmp(b.tm_zone, "CEST") == 0 &&
+           mktime(&a) == winter && mktime(&b) == summer;
+}
+
+static void *reload_zone(void *arg)
+{
+    for (int i = 0; i < 64; i++) {
+        tzset();
+        if (!check_seasons())
+            return NULL;
+    }
+    return arg;
+}
+
+static void test_zone_workers(void)
+{
+    struct slop_thread thread = {0};
+    void *result = NULL;
+    int ok = 1;
+
+    use_posix("CET-1CEST,M3.5.0,M10.5.0/3");
+    expect(check_seasons(), "POSIX standard and daylight names stay distinct");
+    use_file("slop-tz-warsawish");
+    if (slop_thread_start(&thread, reload_zone, &thread) != 0) {
+        expect(0, "start TZif reload worker");
+        return;
+    }
+    for (int i = 0; i < 128; i++)
+        ok &= check_seasons();
+    if (slop_thread_join(&thread, &result) != 0)
+        _exit(1);
+    expect(ok && result == &thread, "localtime_r and mktime during TZif reloads");
 }
 
 /* RFC 8536 behaviour where glibc differs (D-016). */
@@ -732,9 +819,11 @@ static void test_fuzz(void)
 void test_time(void)
 {
     test_clocks();
+    test_calendar_isolation();
     test_gmtime();
     test_strftime();
     test_zones();
+    test_zone_workers();
     test_rfc8536();
     test_rule_periods();
     test_mktime_unclear();

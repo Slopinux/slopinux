@@ -13,6 +13,7 @@ void slop_mutex_unlock(struct slop_mutex *lock);
 /* Process-copy paths also take this lock to snapshot a consistent arena. */
 extern struct slop_mutex slop_heap_mutex;
 extern struct slop_mutex slop_keys_mutex;
+extern struct slop_mutex slop_tz_mutex;
 
 /* Snapshot shared libc metadata in the same lock order on both fork paths. */
 void slop_before_fork(void);

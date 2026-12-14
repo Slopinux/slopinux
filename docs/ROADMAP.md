@@ -613,8 +613,9 @@ are separate milestones.
    Guarded worker start/join and concurrent TLS isolation tested with C and
    Rust callbacks (D-156). Private futex locks and shared heap tested with
    concurrent C and Rust allocations (D-157). Thread-specific keys and worker
-   destructors tested from C and Rust (D-158). Next: protect remaining shared
-   libc state before exposing thread creation.
+   destructors tested from C and Rust (D-158). Tokenizer and calendar results
+   are thread-local; zone conversions share a lock (D-159). Next: environment,
+   user database and stdio before exposing thread creation.
    Gate: concurrent allocations, isolated errors/TLS, teardown and stress in QEMU.
 4. **Unix interfaces:** signal handlers and alternate stacks, vectored and
    positional I/O, process spawning, paths and resolver interfaces as required
