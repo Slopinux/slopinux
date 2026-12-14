@@ -150,6 +150,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-137 | `spam completion`, the Slopsh completion hook, and metapackages | [spam](spam/DECISIONS.md) |
 | D-138 | `spam cache clean` (Stage 8 #12 part 7) | [spam](spam/DECISIONS.md) |
 | D-139 | Build dependencies from repositories (Stage 8 #11 part 4) | [spam](spam/DECISIONS.md) |
+| D-153 | Shared aligned allocation for C and Rust | [sloplibc](sloplibc/DECISIONS.md) |
 
 ---
 
@@ -796,7 +797,7 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-065 — SPAM is the first Rust component; Rust calls the C sloplibc and slopcrypto
 
 - **Date:** 2026-12-05 · **Status:** accepted (owner, 2026-12-05; toolchain choice
-  delegated to the agent).
+  delegated to the agent). Over-aligned allocation superseded by D-153.
 - **Problem:** AGENTS.md §4 and D-003 leave three things to the first Rust component:
   why Rust, how Rust and C code interoperate, and how `core` is built. The unaccepted
   branch `experiments/rust-rewrite` (its own "D-047", not this repository's D-047)

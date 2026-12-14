@@ -967,3 +967,20 @@ decision file; the rules and the index of all decisions are in
   `run-test-gfx` uses `KDSETMODE` successfully in the booted guest.
 - **Consequences:** there are two ioctl entry points, and a future caller must choose
   the one matching the request's argument type. Neither accepts variadic arguments.
+
+---
+
+## D-153 — Shared aligned allocation for C and Rust
+
+- **Date:** 2026-12-14 · **Status:** accepted; supersedes the over-aligned allocation
+  part of D-065.
+- **Problem:** Rust stored a private base pointer before each over-aligned object.
+  A POSIX caller must be able to pass the returned pointer directly to `free`.
+- **Choice:** implement `posix_memalign` in the D-121 heap. Above 16 bytes, reserve
+  space for a free prefix and alignment padding, split at the aligned user address
+  (including the debug guard offset), and return unused space to the bins. This
+  costs some extra space during placement but keeps ordinary headers, guard checks
+  and `free` instead of adding a second pointer format or mapping each object.
+  A valid zero-size request returns NULL successfully. Errors leave the output
+  and errno intact. Rust still grows over-aligned blocks by allocating, copying
+  and freeing because plain `realloc` need only preserve 16-byte alignment.

@@ -526,6 +526,40 @@ int main(int argc, char **argv, char **envp)
         }
     }
 
+    {
+        int marker;
+        void *out = &marker;
+        errno = EIO;
+        expect(posix_memalign(&out, 0, 1) == EINVAL &&
+               posix_memalign(&out, 4, 1) == EINVAL &&
+               posix_memalign(&out, 24, 0) == EINVAL && out == &marker && errno == EIO,
+               "posix_memalign rejects invalid alignment before zero size");
+        expect(posix_memalign(&out, 64, (size_t)-1) == ENOMEM &&
+               posix_memalign(&out, 1UL << 63, 1) == ENOMEM && out == &marker && errno == EIO,
+               "posix_memalign rejects overflow without changing output or errno");
+        if (env_has(envp, "SLOP_TEST_MALLOC_LIMIT=1"))
+            expect(posix_memalign(&out, 4096, 64UL << 20) == ENOMEM &&
+                   out == &marker && errno == EIO, "posix_memalign limited brk");
+        expect(posix_memalign(&out, 64, 0) == 0 && out == NULL, "posix_memalign zero");
+        for (size_t align = 8; align <= 4096; align *= 2) {
+            void *other = NULL;
+            out = NULL;
+            expect(posix_memalign(&out, align, 73) == 0 && out != NULL &&
+                   (unsigned long)out % align == 0, "posix_memalign odd size");
+            if (out == NULL)
+                continue;
+            memset(out, 0x55, 73);
+            expect(posix_memalign(&other, align, 73) == 0 && other != NULL &&
+                   (unsigned long)other % align == 0, "posix_memalign second block");
+            if (other != NULL)
+                memset(other, 0xaa, 73);
+            free(other);
+            expect(((unsigned char *)out)[0] == 0x55 && ((unsigned char *)out)[72] == 0x55,
+                   "aligned allocations are independent");
+            free(out);
+        }
+    }
+
     libc_test_is_init = is_init;
     libc_test_malloc_limited = !is_init && env_has(envp, "SLOP_TEST_MALLOC_LIMIT=1");
     test_strings();

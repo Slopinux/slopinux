@@ -1,6 +1,21 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-14. Only verified facts go here (see AGENTS.md §5).
+
+**Rust host workstream #1 (D-153, 2026-12-14).** `sloplibc` now implements
+`posix_memalign`; over-aligned Rust allocations use it and ordinary `free`.
+The heap remains single-threaded. Host PASS: `libc-test-run` (four variants),
+`malloc-test-run` (four variants and Rust scaling), `rust-test-run` (8 cases),
+`clippy-sloplibc`, `decisions-check`. QEMU KVM PASS: `run-test-libc`,
+`run-test-libc-ubsan`, `run-test-rust` with the installed 7.3.7-zen1-1-zen
+kernel. `make check` stopped at check-env: Arch Clippy reports only `0.1.100`
+and the script cannot verify the match with rustc 1.100.1.
+
+Planning baseline: `nm -D -u` on Arch rustc 1.100.1's x86_64 GNU `libstd-*.so`
+shows 157 distinct strong `@GLIBC_` imports (81 names including `posix_memalign`
+in `nm -g --defined-only` of `libsloplibc.a`, 76 absent) and 9 weak ones
+(1 name present). This measures names only, not a native target's requirements
+or ABI compatibility. Neither `std` nor `rustc` runs in the image yet.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
@@ -3680,6 +3695,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   future linker script must live in the repository (ARCHITECTURE.md §4.1).
 
 ## Next tasks (in priority order)
+
+Rust host track (owner request 2026-12-14): see [ROADMAP](ROADMAP.md#rust-host-workstream-owner-request-2026-12-14)
+item 2 for the target contract, `mprotect`, page size and guard-page tests.
 
 1. Display (owner request 2026-12-10, D-123–D-128). Phases T, G0/G1a, G2a and G3 are
    implemented: VGA text, the explicit `tty` key, dual-console tests, the `bochs` module

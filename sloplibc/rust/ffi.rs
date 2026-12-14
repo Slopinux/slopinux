@@ -256,6 +256,7 @@ extern "C" {
 
     // stdlib.h
     pub fn malloc(size: size_t) -> *mut c_void;
+    pub fn posix_memalign(out: *mut *mut c_void, alignment: size_t, size: size_t) -> c_int;
     pub fn realloc(ptr: *mut c_void, size: size_t) -> *mut c_void;
     pub fn free(ptr: *mut c_void);
     pub fn exit(status: c_int) -> !;

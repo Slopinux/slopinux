@@ -591,6 +591,35 @@ Rules: the kernel provides drivers and framebuffer memory, not drawing. No third
 graphics library, no copied fonts, no direct VGA register or `0xB8000` access. Every
 phase has host and QEMU tests, an ELF audit and a decision entry.
 
+## Rust host workstream (owner request 2026-12-14)
+
+Target a native x86_64 Rust port using sloplibc. Measure progress with programs
+running in QEMU, rather than counting glibc symbols. Build on the development
+host first; producing Slopinux binaries and running the compiler on Slopinux
+are separate milestones.
+
+1. **Allocator (D-153):** share `posix_memalign` and `free` between C and Rust.
+   Gate: odd sizes, invalid and exhausted allocations, debug guards, over-aligned
+   `Box` and growing `Vec` on the existing `no_std` path.
+2. **Target contract and virtual memory:** select a Rust release for the port;
+   inventory its `std` platform calls, type layouts and link requirements against
+   Slopinux headers. Start with `mprotect`, page size from auxv and Rust FFI.
+   Test a guarded mapping in a child, including the expected fault and bad inputs.
+3. **Thread runtime:** static ELF thread-local storage, per-thread `errno`
+   (migrate Rust FFI too), stack guards, thread startup/join, futex locks and
+   destructors. Protect the heap and shared libc state before exposing threads.
+   Gate: concurrent allocations, isolated errors/TLS, teardown and stress in QEMU.
+4. **Unix interfaces:** signal handlers and alternate stacks, vectored and
+   positional I/O, process spawning, paths and resolver interfaces as required
+   by the target contract. Test interrupts, partial I/O and child exit status.
+5. **Rust `std`:** before shipping upstream code, obtain an owner decision on
+   the runtime dependency boundary and audit rules. Cross-build the target
+   libraries; boot `println!`, then threads, files, subprocesses and sockets.
+6. **Native compiler:** choose backend, panic/unwind strategy, linker and target
+   sysroot from measured dependencies. Cross-build a compiler hosted on Slopinux.
+   Gate: `rustc --version`, then compile, link and execute a small Rust program
+   entirely in the guest. Proc macros, Cargo and self-hosting are later gates.
+
 ## Stage 10 — Complete distribution
 
 Disk image and ISO via `make image` / `make iso` (existing bootloader allowed), installer,

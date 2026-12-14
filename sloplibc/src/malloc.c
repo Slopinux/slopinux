@@ -703,6 +703,17 @@ static block *block_from_user(void *ptr)
     return (block *)a;
 }
 
+static block *obtain_block(size_t area)
+{
+    block *b;
+
+#ifdef SLOP_MALLOC_DEBUG
+    debug_check_free_blocks();
+#endif
+    b = take_free(area);
+    return b != NULL ? b : extend_heap(area);
+}
+
 /*
  * malloc, with a payload of at least `reserve` bytes when that is more than `size`
  * needs. For realloc (`moving` set), the block is cut from the top only when it comes
@@ -724,16 +735,9 @@ static void *allocate(size_t size, size_t reserve, int moving)
     if (reserve > area)
         area = reserve;
 
-#ifdef SLOP_MALLOC_DEBUG
-    debug_check_free_blocks();
-#endif
-
-    b = take_free(area);
-    if (b == NULL) {
-        b = extend_heap(area);
-        if (b == NULL)
-            return NULL;
-    }
+    b = obtain_block(area);
+    if (b == NULL)
+        return NULL;
     if (moving ? b == last_block : area >= HEAP_CHUNK)
         b = cut_top(b, area);
     b->free = 0;
@@ -744,6 +748,52 @@ static void *allocate(size_t size, size_t reserve, int moving)
 void *malloc(size_t size)
 {
     return allocate(size, 0, 0);
+}
+
+/* Leave a usable free block before the aligned block. Both pieces retain
+ * ordinary boundary tags, so free needs no special pointer decoding. */
+static void *allocate_aligned(size_t alignment, size_t size)
+{
+    size_t user;
+    size_t area;
+    size_t prefix = BLOCK_HEADER + ALIGNMENT;
+    unsigned long address;
+    block *b;
+
+    if (alignment <= ALIGNMENT)
+        return malloc(size);
+    /* Each term is bounded by the 47-bit arena before adding them. */
+    if (alignment > USER_ADDR_MAX || size_to_area(size, &user, &area) != 0 ||
+        area + prefix + alignment > USER_ADDR_MAX)
+        return NULL;
+    b = obtain_block(area + prefix + alignment - ALIGNMENT);
+    if (b == NULL)
+        return NULL;
+    address = (unsigned long)block_payload(b) + prefix;
+#ifdef SLOP_MALLOC_DEBUG
+    address += CANARY_SIZE;
+#endif
+    /* address is already 16-byte aligned, so padding is at most alignment - 16. */
+    prefix += -address & (alignment - 1);
+    b = cut_top(b, b->size - prefix);
+    b->free = 0;
+    split_block(b, area);
+    return take_block(b, size, user);
+}
+
+int posix_memalign(void **out, size_t alignment, size_t size)
+{
+    int saved = errno;
+    void *p;
+
+    if (out == NULL || alignment < sizeof(void *) || (alignment & (alignment - 1)) != 0)
+        return EINVAL;
+    p = size == 0 ? NULL : allocate_aligned(alignment, size);
+    errno = saved;
+    if (p == NULL && size != 0)
+        return ENOMEM;
+    *out = p;
+    return 0;
 }
 
 /*

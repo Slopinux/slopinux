@@ -8,6 +8,9 @@
  * no-op. Errors set errno and return NULL (ENOMEM, EINVAL).
  */
 void *malloc(size_t size);
+/* Power-of-two multiple of sizeof(void *). Returns EINVAL or ENOMEM without
+ * changing *out or errno. Success: free(*out) is valid; size zero gives NULL. */
+int posix_memalign(void **out, size_t alignment, size_t size);
 void *calloc(size_t nmemb, size_t size);
 void *realloc(void *ptr, size_t size);
 void free(void *ptr);
