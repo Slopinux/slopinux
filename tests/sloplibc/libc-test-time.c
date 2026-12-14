@@ -402,6 +402,10 @@ static void test_zone_workers(void)
     use_posix("CET-1CEST,M3.5.0,M10.5.0/3");
     expect(check_seasons(), "POSIX standard and daylight names stay distinct");
     use_file("slop-tz-warsawish");
+    expect(setenv("TZDIR", "./slop-no-zoneinfo", 1) == 0 &&
+           zone_is(1700000000L, 0, 0, "UTC") &&
+           setenv("TZDIR", ".", 1) == 0 && check_seasons(),
+           "TZDIR changes invalidate the zone cache even with unchanged TZ");
     if (slop_thread_start(&thread, reload_zone, &thread) != 0) {
         expect(0, "start TZif reload worker");
         return;

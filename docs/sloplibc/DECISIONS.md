@@ -165,7 +165,7 @@ decision file; the rules and the index of all decisions are in
   on 2026-12-02: "basic maths" means the functions with one exact result, and "time
   interfaces" means the full set, with time zones. D-159 supersedes the
   single-threaded calendar and time-zone storage policy.
-- **Environment.**
+- **Environment.** D-160 adds synchronization and managed result retention.
   - `getenv` matches whole names only.
   - The first `setenv` copies `environ`'s pointer array to the heap and records which
     strings it allocated; only those are ever freed.
@@ -1119,3 +1119,30 @@ decision file; the rules and the index of all decisions are in
   rules on that thread. Applications must still serialize environment writes
   with lookups and direct reads of `tzname`, `timezone` and `daylight` with
   updates. `strtok_r` remains necessary for nested scans in a single thread.
+
+---
+
+## D-160 — Locked environment and one retained lookup per thread
+
+- **Date:** 2026-12-14 · **Status:** accepted; extends D-016 and D-159.
+- **Problem:** a lock around `getenv` alone cannot stop a writer from freeing
+  the returned string after unlock. Copying on lookup can fail under memory
+  pressure and breaks pointer comparisons in `slopsh`; keeping every obsolete
+  value forever makes memory use depend on the entire write history.
+- **Choice:** serialize lookups, updates and ownership metadata. A TLS record
+  per reader links its last managed entry into a list under the environment
+  mutex. On removal, transfer responsibility for freeing the string to one
+  reader; on release, pass it to another reader of that string or free it.
+  At most one obsolete string per reader is retained. Lookup and removal
+  need no allocation, at the cost of scanning readers. Release after key
+  destructors and before join. Fork and namespace clone lock zone, environment,
+  keys, heap in that order. The child drops absent readers after unlocking the
+  heap, retaining its own lookup.
+- **Contract:** the latest `getenv` result survives libc writers until this
+  thread calls `getenv` again (even a miss) or exits. Copy for longer use.
+  Internal queries do not consume that guarantee. Direct `environ` traversal
+  still requires excluding writers; caller-provided arrays and strings remain
+  caller-managed. Rust's pointer accessor locks the read, not dereferences.
+- **Time zones:** snapshot both `TZ` and the effective `TZDIR` under one
+  environment lock and release before any file I/O. Either can invalidate
+  the cache. An oversized directory fails relative lookup without truncation.

@@ -64,6 +64,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   the creator's UTC, local calendar and abbreviation after a zone reload. With
   fixed TZ, both threads check winter and summer round trips while one reloads
   the same TZif file 64 times. Environment writes happen before worker start.
+  D-160: `libc-test-env.c` keeps a shared lookup across removal, replacement,
+  worker exit and (in QEMU) fork. `libc-test-time.c` changes only TZDIR to
+  check cache invalidation. The Rust worker writes alternating values while
+  the parent validates complete C strings through the FFI.
   `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and
@@ -355,7 +359,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `build/reports/login-initramfs-*.txt` (#5b).
 - `make rust-test-run` (part of `make check`) — Stage 8 #1 (D-065): runs the Rust test
   program `rust-test` (sloplibc's Rust interface over the C sloplibc) on the host: its
-  thirteen checks (key destructor, initial-thread TLS, Rust worker, C/Rust ABI,
+  fourteen checks (concurrent environment, key destructor, initial-thread TLS, Rust worker, C/Rust ABI,
   guarded mapping, vector growth, formatting, boxes,
   64- and 4096-byte aligned allocation
   and growth, a failed `try_reserve`, `errno` from a failed write, 128-bit arithmetic),
@@ -1067,7 +1071,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   the page size, alignment errors, adjacent page and permission restoration
   without deliberately faulting.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
-  thirteen checks (including the Rust worker) as PID 1, prints `rust-test: PASS (13 checks)`
+  fourteen checks (including the Rust worker) as PID 1, prints `rust-test: PASS (14 checks)`
   on `ttyS0` and powers off through `slop_reboot`.
 - `make run-tests` — runs every QEMU suite (thirty: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,

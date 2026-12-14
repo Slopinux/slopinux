@@ -22,6 +22,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "env.h"
 #include "mutex.h"
 #include "time-impl.h"
 
@@ -59,6 +60,7 @@ static struct {
     int tz_set;                    /* TZ was set when cached */
     char tz_value[TZ_MAX_VALUE];
     int tz_long;                   /* the TZ value was too long to cache */
+    char dir[TZ_MAX_PATH];         /* effective TZDIR, empty if too long */
 
     int file;                      /* a TZif file is loaded */
     long times[TZ_MAX_TIMES];
@@ -570,12 +572,12 @@ static int load_file(const char *name)
             return -1;
         strcpy(path, name);
     } else {
-        const char *dir = getenv("TZDIR");
+        const char *dir = tz.dir;
         size_t dl;
         size_t nl = strlen(name);
 
-        if (dir == NULL || dir[0] == '\0')
-            dir = DEFAULT_TZDIR;
+        if (dir[0] == '\0')
+            return -1;
         dl = strlen(dir);
         if (has_dotdot(name) || dl + 1 + nl >= sizeof path)
             return -1;
@@ -709,25 +711,38 @@ static void set_globals(void)
 
 /*
  * Loads the zone TZ names. With force 0 (the implicit call in localtime, mktime and
- * strftime) nothing happens if TZ is unchanged; an explicit tzset() always re-reads,
+ * strftime) nothing happens if TZ and TZDIR are unchanged; tzset() always re-reads,
  * so a program can pick up a replaced zone file.
  */
 static void tz_update(int force)
 {
-    const char *value = getenv("TZ");
+    /* Hold the environment lock only while taking a consistent snapshot.
+     * File I/O and parsing use the copies under the outer zone lock. */
+    slop_mutex_lock(&slop_env_mutex);
+    const char *value = slop_getenv_locked("TZ");
+    const char *dir = slop_getenv_locked("TZDIR");
+    if (dir == NULL || dir[0] == '\0')
+        dir = DEFAULT_TZDIR;
+    if (strlen(dir) >= sizeof tz.dir)
+        dir = "";
 
     if (!force && tz.valid && !tz.tz_long && (value != NULL) == tz.tz_set &&
-        (value == NULL || strcmp(value, tz.tz_value) == 0))
+        (value == NULL || strcmp(value, tz.tz_value) == 0) && strcmp(dir, tz.dir) == 0) {
+        slop_mutex_unlock(&slop_env_mutex);
         return;
+    }
 
     tz.tz_set = value != NULL;
     tz.tz_long = value != NULL && strlen(value) >= sizeof tz.tz_value;
     if (value != NULL && !tz.tz_long)
         strcpy(tz.tz_value, value);
+    strcpy(tz.dir, dir);
+    slop_mutex_unlock(&slop_env_mutex);
+    value = tz.tz_value;
     tz.valid = 1;
     set_utc();
 
-    if (value == NULL) {
+    if (!tz.tz_set) {
         if (load_file("/etc/localtime") != 0)
             set_utc();
     } else if (tz.tz_long || value[0] == '\0') {

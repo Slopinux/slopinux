@@ -9,7 +9,8 @@
 #define SEEK_CUR 1
 #define SEEK_END 2
 
-/* Process environment, set up by the startup code from the initial stack. */
+/* Direct access, including traversal, requires excluding environment writers.
+ * Serialize pointer replacement against all environment users. */
 extern char **environ;
 
 /*

@@ -14,9 +14,10 @@ void slop_mutex_unlock(struct slop_mutex *lock);
 extern struct slop_mutex slop_heap_mutex;
 extern struct slop_mutex slop_keys_mutex;
 extern struct slop_mutex slop_tz_mutex;
+extern struct slop_mutex slop_env_mutex;
 
 /* Snapshot shared libc metadata in the same lock order on both fork paths. */
 void slop_before_fork(void);
-void slop_after_fork(void);
+void slop_after_fork(int child);
 
 #endif

@@ -261,8 +261,7 @@ extern "C" {
     /// `errno.h`: the calling thread's writable error slot.
     fn __errno_location() -> *mut c_int;
     /// `unistd.h`: the process environment, set up by the startup code.
-    #[link_name = "environ"]
-    static mut ENVIRON: *const *const c_char;
+    fn slop_environ() -> *const *const c_char;
 
     pub fn getauxval(key: c_ulong) -> c_ulong;
     pub fn mmap(
@@ -331,7 +330,10 @@ extern "C" {
     pub fn geteuid() -> c_uint;
     pub fn getegid() -> c_uint;
     pub fn getcwd(buffer: *mut c_char, size: size_t) -> *mut c_char;
+    /// Read-only through this thread's next getenv or exit, even with writers.
     pub fn getenv(name: *const c_char) -> *mut c_char;
+    pub fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
+    pub fn unsetenv(name: *const c_char) -> c_int;
     pub fn fdopendir(fd: c_int) -> *mut DIR;
     pub fn readdir(dir: *mut DIR) -> *mut Dirent;
     pub fn closedir(dir: *mut DIR) -> c_int;
@@ -530,9 +532,9 @@ pub fn errno() -> c_int {
 
 /// The process environment: `NAME=value` strings, NULL-terminated (may be null).
 pub fn environ() -> *const *const c_char {
-    // SAFETY: a plain read of an initialised C pointer; the process has one thread
-    // and nothing writes `environ` asynchronously (setenv runs only when called).
-    unsafe { core::ptr::addr_of!(ENVIRON).read() }
+    // SAFETY: libc locks the pointer read. Users must exclude mutations
+    // throughout any unsafe traversal of the returned array.
+    unsafe { slop_environ() }
 }
 
 /// Set errno before APIs whose null return can also mean end-of-input.

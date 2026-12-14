@@ -58,6 +58,48 @@ pub fn check_worker() -> bool {
     }
 }
 
+unsafe extern "C" fn write_env(arg: *mut ffi::c_void) -> *mut ffi::c_void {
+    for i in 0..256 {
+        let value = if i % 2 == 0 { c"alpha" } else { c"longer-value" };
+        // SAFETY: static C strings; no direct traversal of environ during writes.
+        if unsafe { ffi::setenv(c"SLOP_RUST_ENV".as_ptr(), value.as_ptr(), 1) } != 0 {
+            return core::ptr::null_mut();
+        }
+    }
+    arg
+}
+
+unsafe extern "C" fn read_env(arg: *mut ffi::c_void) -> *mut ffi::c_void {
+    for _ in 0..256 {
+        // SAFETY: the name is NUL-terminated. Consume the pinned result
+        // before this thread calls getenv again.
+        unsafe {
+            let p = ffi::getenv(c"SLOP_RUST_ENV".as_ptr());
+            if p.is_null()
+                || !matches!(core::ffi::CStr::from_ptr(p).to_bytes(), b"alpha" | b"longer-value")
+            {
+                return core::ptr::null_mut();
+            }
+        }
+    }
+    arg
+}
+
+pub fn check_env() -> bool {
+    let mut token = 0u8;
+    let arg = core::ptr::from_mut(&mut token).cast();
+    let name = c"SLOP_RUST_ENV".as_ptr();
+    // SAFETY: the callbacks only echo the token and finish before it expires.
+    // All environment operations use the locked libc entry points.
+    unsafe {
+        if ffi::setenv(name, c"alpha".as_ptr(), 1) != 0 {
+            return false;
+        }
+        let ok = rust_test_worker(write_env, read_env, arg) == arg;
+        ffi::unsetenv(name) == 0 && ffi::getenv(name).is_null() && ok
+    }
+}
+
 static KEY_DROPS: AtomicUsize = AtomicUsize::new(0);
 
 unsafe extern "C" fn destroy_box(value: *mut ffi::c_void) {

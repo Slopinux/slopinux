@@ -55,8 +55,8 @@ time_t timegm(struct tm *tm);
 
 /* Local time, following TZ. tm_zone can refer to thread-local storage:
  * copy before thread exit or a conversion with different zone rules.
- * Serialize environment changes and direct reads of these globals against
- * zone updates. Conversion functions synchronize the shared cache internally. */
+ * Serialize direct reads of these globals against zone updates. Conversions
+ * synchronize the cache and snapshot TZ and TZDIR together. */
 extern char *tzname[2];
 extern long timezone; /* seconds west of UTC of standard time */
 extern int daylight;  /* nonzero if the zone ever uses daylight saving time */

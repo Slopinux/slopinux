@@ -108,7 +108,7 @@ else
     if [ "$status" -ne 0 ]; then
         fail "plain run exited $status, expected 0"
         sed 's/^/    /' "$TMP/plain.stdout" >&2
-    elif ! printf 'rust-test: PASS (13 checks)\n' | cmp -s - "$TMP/plain.stdout"; then
+    elif ! printf 'rust-test: PASS (14 checks)\n' | cmp -s - "$TMP/plain.stdout"; then
         fail "plain run printed unexpected stdout"
         sed 's/^/    /' "$TMP/plain.stdout" >&2
     elif [ -s "$TMP/plain.stderr" ]; then

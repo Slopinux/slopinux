@@ -45,7 +45,7 @@ pid_t slop_clone(unsigned long flags)
      * else is shared, so returning through this frame in both processes is safe. */
     slop_before_fork();
     long ret = slop_syscall5(SLOP_SYS_clone, (long)(flags | SLOP_CLONE_SIGCHLD), 0, 0, 0, 0);
-    slop_after_fork();
+    slop_after_fork(ret == 0);
     return (pid_t)result(ret);
 }
 

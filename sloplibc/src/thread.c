@@ -3,6 +3,7 @@
 #include <sys/auxv.h>
 #include <sys/mman.h>
 
+#include "env.h"
 #include "slop_syscall.h"
 #include "thread.h"
 
@@ -26,6 +27,7 @@ void slop_thread_run(struct slop_thread *t)
 {
     t->result = t->run(t->arg);
     slop_thread_destroy_values();
+    slop_env_thread_exit();
     __atomic_store_n(&t->finished, 1, __ATOMIC_RELEASE);
 }
 

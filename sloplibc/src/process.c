@@ -28,7 +28,7 @@ pid_t fork(void)
     slop_before_fork();
     ret = slop_syscall0(SLOP_SYS_fork);
     /* Each process unlocks its own copy, including the parent's failure path. */
-    slop_after_fork();
+    slop_after_fork(ret == 0);
     return (pid_t)result(ret);
 }
 

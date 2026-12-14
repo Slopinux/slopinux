@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <unistd.h>
 
+#include "env.h"
 #include "mutex.h"
 #include "slop_syscall.h"
 
@@ -13,18 +14,23 @@ enum { UNLOCKED, LOCKED, CONTENDED };
 struct slop_mutex slop_heap_mutex;
 struct slop_mutex slop_keys_mutex;
 struct slop_mutex slop_tz_mutex;
+struct slop_mutex slop_env_mutex;
 
 void slop_before_fork(void)
 {
     slop_mutex_lock(&slop_tz_mutex);
+    slop_mutex_lock(&slop_env_mutex);
     slop_mutex_lock(&slop_keys_mutex);
     slop_mutex_lock(&slop_heap_mutex);
 }
 
-void slop_after_fork(void)
+void slop_after_fork(int child)
 {
     slop_mutex_unlock(&slop_heap_mutex);
     slop_mutex_unlock(&slop_keys_mutex);
+    if (child)
+        slop_env_child_locked();
+    slop_mutex_unlock(&slop_env_mutex);
     slop_mutex_unlock(&slop_tz_mutex);
 }
 
