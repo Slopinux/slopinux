@@ -68,6 +68,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   worker exit and (in QEMU) fork. `libc-test-time.c` changes only TZDIR to
   check cache invalidation. The Rust worker writes alternating values while
   the parent validates complete C strings through the FFI.
+  D-162: two threads emit 2048 ordered `fprintf` records while flushing all
+  streams and opening/closing another file. A FIFO reader stays blocked
+  across flush-all and (in KVM) fork. The child checks the error indicator,
+  clears it and closes its stream; the parent reader still receives its byte.
+  Run these before deliberate heap exhaustion so worker stacks can be mapped.
   `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and

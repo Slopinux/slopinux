@@ -19,17 +19,39 @@ static unsigned char stdout_buf[BUFSIZ];
 
 /* The list starts with the three standard streams; fopen adds to the front. */
 static struct slop_file std_err = {2, SLOP_F_WRITE | SLOP_F_STATIC, SLOP_IDLE,
-                                   NULL, 0, 0, 0, NULL};
+                                   NULL, 0, 0, 0, NULL, {0}};
 static struct slop_file std_out = {1, SLOP_F_WRITE | SLOP_F_LINEBUF | SLOP_F_STATIC,
-                                   SLOP_IDLE, stdout_buf, BUFSIZ, 0, 0, &std_err};
+                                   SLOP_IDLE, stdout_buf, BUFSIZ, 0, 0, &std_err, {0}};
 static struct slop_file std_in = {0, SLOP_F_READ | SLOP_F_STATIC, SLOP_IDLE,
-                                  stdin_buf, BUFSIZ, 0, 0, &std_out};
+                                  stdin_buf, BUFSIZ, 0, 0, &std_out, {0}};
 
 FILE *stdin = &std_in;
 FILE *stdout = &std_out;
 FILE *stderr = &std_err;
 
 static struct slop_file *open_streams = &std_in;
+
+/* Only the fork child, with the registry frozen. Do not wait for a thread
+ * blocked in I/O or replay a partially updated buffer in the child. */
+static void reset_busy_streams(void)
+{
+    for (FILE *f = open_streams; f != NULL; f = f->next) {
+        if (f->lock.state != 0) {
+            f->pos = f->len = 0;
+            f->state = SLOP_IDLE;
+            f->flags |= SLOP_F_ERR;
+            f->lock.state = 0;
+        }
+    }
+}
+
+void slop_stream_lock(FILE *stream)
+{
+    /* Publish before the first lock, even for an input-only program. */
+    if (__atomic_load_n(&slop_stdio_child, __ATOMIC_RELAXED) == NULL)
+        __atomic_store_n(&slop_stdio_child, reset_busy_streams, __ATOMIC_RELEASE);
+    slop_mutex_lock(&stream->lock);
+}
 
 static void flush_all_at_exit(void)
 {
@@ -165,7 +187,7 @@ size_t slop_stdio_write(FILE *f, const void *data, size_t n)
 
     memcpy(f->buf + f->pos, p, n);
     f->pos += n;
-    slop_exit_flush = flush_all_at_exit;
+    __atomic_store_n(&slop_exit_flush, flush_all_at_exit, __ATOMIC_RELEASE);
     if ((f->flags & SLOP_F_LINEBUF) && has_newline(p, n) && flush_output(f) != 0)
         return 0;
     return n;
@@ -175,8 +197,12 @@ size_t slop_stdio_write(FILE *f, const void *data, size_t n)
  * before every read(2) on stdin, buffered or direct. */
 static void flush_prompt(FILE *f)
 {
-    if (f == stdin && std_out.state == SLOP_WRITING && std_out.pos != 0)
-        (void)flush_output(&std_out);
+    if (f == &std_in) {
+        slop_stream_lock(&std_out);
+        if (std_out.state == SLOP_WRITING && std_out.pos != 0)
+            (void)flush_output(&std_out);
+        slop_mutex_unlock(&std_out.lock);
+    }
 }
 
 /* Reads once into the buffer. Returns the byte count, 0 at end of file, -1 on error. */
@@ -328,26 +354,17 @@ FILE *fopen(const char *path, const char *mode)
     f->cap = BUFSIZ;
     f->pos = 0;
     f->len = 0;
+    f->lock.state = 0;
+    slop_mutex_lock(&slop_streams_mutex);
     f->next = open_streams;
     open_streams = f;
-    slop_exit_flush = flush_all_at_exit;
+    __atomic_store_n(&slop_exit_flush, flush_all_at_exit, __ATOMIC_RELEASE);
+    slop_mutex_unlock(&slop_streams_mutex);
     return f;
 }
 
-int fflush(FILE *stream)
+static int flush_locked(FILE *stream)
 {
-    int ret = 0;
-
-    if (stream == NULL) {
-        struct slop_file *f;
-
-        for (f = open_streams; f != NULL; f = f->next) {
-            if (f->state == SLOP_WRITING && fflush(f) != 0)
-                ret = EOF;
-        }
-        return ret;
-    }
-
     if (stream->state == SLOP_WRITING)
         return flush_output(stream);
     if (stream->state == SLOP_READING) {
@@ -361,11 +378,40 @@ int fflush(FILE *stream)
     return 0;
 }
 
+int fflush(FILE *stream)
+{
+    int ret = 0;
+    if (stream != NULL) {
+        slop_stream_lock(stream);
+        ret = flush_locked(stream);
+        slop_mutex_unlock(&stream->lock);
+        return ret;
+    }
+
+    /* The registry keeps each object alive. Recheck under the stream lock
+     * because an update stream may have switched directions. */
+    slop_mutex_lock(&slop_streams_mutex);
+    for (FILE *f = open_streams; f != NULL; f = f->next) {
+        if (f->state != SLOP_WRITING)
+            continue;
+        slop_stream_lock(f);
+        if (f->state == SLOP_WRITING && flush_output(f) != 0)
+            ret = EOF;
+        slop_mutex_unlock(&f->lock);
+    }
+    slop_mutex_unlock(&slop_streams_mutex);
+    return ret;
+}
+
 int fclose(FILE *stream)
 {
     struct slop_file **link;
+    /* The caller ends direct use before close. Flush before taking the
+     * registry lock, then exclude any flush-all still walking the list. */
     int ret = fflush(stream);
 
+    slop_mutex_lock(&slop_streams_mutex);
+    slop_stream_lock(stream);
     if (close(stream->fd) != 0)
         ret = EOF;
 
@@ -376,52 +422,59 @@ int fclose(FILE *stream)
         }
     }
 
-    if (stream->flags & SLOP_F_STATIC) {
+    int permanent = stream->flags & SLOP_F_STATIC;
+    if (permanent) {
         /* Any later use of a closed standard stream fails with EBADF. */
         stream->flags = SLOP_F_STATIC | SLOP_F_ERR;
         stream->state = SLOP_IDLE;
         stream->pos = 0;
         stream->len = 0;
         stream->next = NULL;
-    } else {
-        free(stream);
     }
+    slop_mutex_unlock(&stream->lock);
+    slop_mutex_unlock(&slop_streams_mutex);
+    if (!permanent)
+        free(stream);
     return ret;
 }
 
 size_t fread(void *ptr, size_t size, size_t nmemb, FILE *stream)
 {
+    size_t count = 0;
     if (size == 0 || nmemb == 0)
         return 0;
+    slop_stream_lock(stream);
     if (nmemb > (size_t)-1 / size) {
         stream->flags |= SLOP_F_ERR;
         errno = EINVAL;
-        return 0;
+    } else {
+        count = read_bytes(stream, ptr, size * nmemb) / size;
     }
-    return read_bytes(stream, ptr, size * nmemb) / size;
+    slop_mutex_unlock(&stream->lock);
+    return count;
 }
 
 size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream)
 {
+    size_t count = 0;
     if (size == 0 || nmemb == 0)
         return 0;
+    slop_stream_lock(stream);
     if (nmemb > (size_t)-1 / size) {
         stream->flags |= SLOP_F_ERR;
         errno = EINVAL;
-        return 0;
+    } else {
+        count = slop_stdio_write(stream, ptr, size * nmemb) / size;
     }
-    return slop_stdio_write(stream, ptr, size * nmemb) / size;
+    slop_mutex_unlock(&stream->lock);
+    return count;
 }
 
 int fgetc(FILE *stream)
 {
     unsigned char c;
 
-    if (stream->state == SLOP_READING && stream->pos < stream->len)
-        return stream->buf[stream->pos++];
-    if (read_bytes(stream, &c, 1) != 1)
-        return EOF;
-    return c;
+    return fread(&c, 1, 1, stream) == 1 ? c : EOF;
 }
 
 int getc(FILE *stream)
@@ -438,7 +491,7 @@ int fputc(int c, FILE *stream)
 {
     unsigned char byte = (unsigned char)c;
 
-    if (slop_stdio_write(stream, &byte, 1) != 1)
+    if (fwrite(&byte, 1, 1, stream) != 1)
         return EOF;
     return byte;
 }
@@ -457,29 +510,40 @@ int fputs(const char *s, FILE *stream)
 {
     size_t n = strlen(s);
 
-    if (slop_stdio_write(stream, s, n) != n)
-        return EOF;
-    return 0;
+    slop_stream_lock(stream);
+    size_t written = slop_stdio_write(stream, s, n);
+    slop_mutex_unlock(&stream->lock);
+    return written == n ? 0 : EOF;
 }
 
 int puts(const char *s)
 {
-    if (fputs(s, stdout) == EOF || fputc('\n', stdout) == EOF)
-        return EOF;
-    return 0;
+    size_t n = strlen(s);
+    slop_stream_lock(stdout);
+    int ok = slop_stdio_write(stdout, s, n) == n && slop_stdio_write(stdout, "\n", 1) == 1;
+    slop_mutex_unlock(&stdout->lock);
+    return ok ? 0 : EOF;
 }
 
 int feof(FILE *stream)
 {
-    return (stream->flags & SLOP_F_EOF) != 0;
+    slop_stream_lock(stream);
+    int set = (stream->flags & SLOP_F_EOF) != 0;
+    slop_mutex_unlock(&stream->lock);
+    return set;
 }
 
 int ferror(FILE *stream)
 {
-    return (stream->flags & SLOP_F_ERR) != 0;
+    slop_stream_lock(stream);
+    int set = (stream->flags & SLOP_F_ERR) != 0;
+    slop_mutex_unlock(&stream->lock);
+    return set;
 }
 
 void clearerr(FILE *stream)
 {
+    slop_stream_lock(stream);
     stream->flags &= ~(SLOP_F_EOF | SLOP_F_ERR);
+    slop_mutex_unlock(&stream->lock);
 }

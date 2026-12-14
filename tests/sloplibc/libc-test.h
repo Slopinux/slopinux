@@ -28,6 +28,7 @@ void test_time(void);
 void test_printf(void);
 void test_float(void);
 void test_stdio(void);
+void test_stdio_threads(void);
 void test_std_streams(void);
 void test_userdb(void);
 void test_identity(void);

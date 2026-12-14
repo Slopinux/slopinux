@@ -648,6 +648,7 @@ int main(int argc, char **argv, char **envp)
     test_time();
     test_printf();
     test_float();
+    test_stdio_threads();
     /* Last: in the limited run these exhaust the heap. Afterwards the debug allocator
      * re-checks the poison of every freed byte on each call, which would make the
      * allocation-heavy tests above take minutes. */

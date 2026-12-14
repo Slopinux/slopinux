@@ -616,8 +616,9 @@ are separate milestones.
    destructors tested from C and Rust (D-158). Tokenizer and calendar results
    are thread-local; zone conversions share a lock (D-159). Environment calls
    are synchronized with retained lookup results (D-160). Account lookups and
-   diagnostics are per-thread (D-161). Next: stdio and exit handlers before
-   exposing thread creation.
+   diagnostics are per-thread (D-161). Stdio locks each stream and protects
+   the open list (D-162). Next: exit handlers and the remaining shared-state
+   review before exposing thread creation.
    Gate: concurrent allocations, isolated errors/TLS, teardown and stress in QEMU.
 4. **Unix interfaces:** signal handlers and alternate stacks, vectored and
    positional I/O, process spawning, paths and resolver interfaces as required

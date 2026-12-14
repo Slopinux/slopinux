@@ -32,7 +32,8 @@ void exit(int status)
 
         func();
     }
-    if (slop_exit_flush != NULL)
-        slop_exit_flush();
+    void (*flush)(void) = __atomic_load_n(&slop_exit_flush, __ATOMIC_ACQUIRE);
+    if (flush != NULL)
+        flush();
     _exit(status);
 }

@@ -73,6 +73,8 @@ decision file; the rules and the index of all decisions are in
 
 ## D-015 — stdio: buffering rules, exact printf, close-on-exec streams
 
+D-162 adds stream synchronization and child handling at process copy.
+
 - **Date:** 2026-12-02 · **Status:** accepted. A first version left floating point out;
   the owner decided on PR #9 that printf must have it, exactly rounded, in the same PR.
 - **Problem:** Stage 2 #4 needs `<stdio.h>` on top of the new file wrappers. C and POSIX
@@ -1167,3 +1169,26 @@ decision file; the rules and the index of all decisions are in
   atomic word. Each file check reads one snapshot. Effective uid zero still
   requires root ownership regardless of the switch. Set policy before
   dependent reads; changes do not retroactively invalidate returned results.
+
+---
+
+## D-162 — Per-stream stdio locking and fork handling
+
+- **Date:** 2026-12-14 · **Status:** accepted; extends D-015.
+- **Problem:** shared writes could mix the pieces of one formatted record,
+  while flush-all could walk a freed stream. One global I/O lock would let
+  an input wait block unrelated output, including a write that can unblock it.
+- **Choice:** one private mutex per stream. Hold it over a complete operation,
+  including all formatted fragments or the newline in `puts`. The prompt path
+  nests stdin then stdout. The registry mutex protects insertion, removal and
+  flush-all traversal. Under it, skip non-writing streams via atomic state,
+  then lock each candidate and recheck. Flush-all can still wait for output.
+  Complete direct uses before `fclose`; it flushes first, then takes registry
+  and stream locks before unlinking, and frees only after unlocking.
+- **Process copy:** take the registry before zone, environment, keys and heap.
+  Do not acquire every stream mutex. Before first use, stdio atomically
+  publishes a child hook. Only in the child, discard the buffers of busy
+  streams, set the error indicator and reset orphaned locks. Idle locks and
+  the parent are untouched. This does not synchronize shared descriptor
+  offsets or make stdio async-signal-safe. The exit flush hook also uses
+  atomic publication, retaining the optional link dependency of D-015.

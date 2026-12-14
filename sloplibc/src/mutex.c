@@ -15,9 +15,12 @@ struct slop_mutex slop_heap_mutex;
 struct slop_mutex slop_keys_mutex;
 struct slop_mutex slop_tz_mutex;
 struct slop_mutex slop_env_mutex;
+struct slop_mutex slop_streams_mutex;
+void (*slop_stdio_child)(void);
 
 void slop_before_fork(void)
 {
+    slop_mutex_lock(&slop_streams_mutex);
     slop_mutex_lock(&slop_tz_mutex);
     slop_mutex_lock(&slop_env_mutex);
     slop_mutex_lock(&slop_keys_mutex);
@@ -32,6 +35,12 @@ void slop_after_fork(int child)
         slop_env_child_locked();
     slop_mutex_unlock(&slop_env_mutex);
     slop_mutex_unlock(&slop_tz_mutex);
+    if (child) {
+        void (*reset)(void) = __atomic_load_n(&slop_stdio_child, __ATOMIC_ACQUIRE);
+        if (reset != NULL)
+            reset();
+    }
+    slop_mutex_unlock(&slop_streams_mutex);
 }
 
 void slop_mutex_lock(struct slop_mutex *lock)
