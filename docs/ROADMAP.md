@@ -615,8 +615,9 @@ are separate milestones.
    concurrent C and Rust allocations (D-157). Thread-specific keys and worker
    destructors tested from C and Rust (D-158). Tokenizer and calendar results
    are thread-local; zone conversions share a lock (D-159). Environment calls
-   are synchronized with retained lookup results (D-160). Next: user database
-   and stdio before exposing thread creation.
+   are synchronized with retained lookup results (D-160). Account lookups and
+   diagnostics are per-thread (D-161). Next: stdio and exit handlers before
+   exposing thread creation.
    Gate: concurrent allocations, isolated errors/TLS, teardown and stress in QEMU.
 4. **Unix interfaces:** signal handlers and alternate stacks, vectored and
    positional I/O, process spawning, paths and resolver interfaces as required

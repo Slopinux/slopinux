@@ -158,7 +158,8 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/time.o \
                         $(OBJ)/sloplibc/src/tz.o \
                         $(OBJ)/sloplibc/src/unistd.o \
-                        $(OBJ)/sloplibc/src/userdb.o
+                        $(OBJ)/sloplibc/src/userdb.o \
+                        $(OBJ)/sloplibc/src/userdb-storage.o
 SLOPLIBC_MALLOC       := $(OBJ)/sloplibc/src/malloc.o
 SLOPLIBC_OBJS         := $(SLOPLIBC_COMMON_OBJS) $(SLOPLIBC_MALLOC)
 SLOPLIBC_DEBUG_MALLOC := $(OBJ)/sloplibc/src/malloc-debug.o

@@ -6,6 +6,7 @@
 #include "env.h"
 #include "slop_syscall.h"
 #include "thread.h"
+#include "userdb.h"
 
 #define STACK_BYTES (256UL * 1024)
 #define CLONE_VM             0x00000100
@@ -27,6 +28,7 @@ void slop_thread_run(struct slop_thread *t)
 {
     t->result = t->run(t->arg);
     slop_thread_destroy_values();
+    slop_userdb_thread_exit();
     slop_env_thread_exit();
     __atomic_store_n(&t->finished, 1, __ATOMIC_RELEASE);
 }

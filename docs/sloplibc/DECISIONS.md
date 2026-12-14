@@ -1146,3 +1146,24 @@ decision file; the rules and the index of all decisions are in
 - **Time zones:** snapshot both `TZ` and the effective `TZDIR` under one
   environment lock and release before any file I/O. Either can invalidate
   the cache. An oversized directory fails relative lookup without truncation.
+
+---
+
+## D-161 — Thread-local account lookup results and process-wide trust policy
+
+- **Date:** 2026-12-14 · **Status:** accepted; amends D-047, D-076 and D-077.
+- **Problem:** a lock around the parser would not keep an earlier caller's
+  record, strings, group members or diagnostic alive after the lock is released.
+  Making the trust switch local would let workers miss a process requirement.
+- **Choice:** keep the three record types, group member arrays, failure record
+  and three heap buffer pointers in static TLS. Each lookup still reads the
+  whole file and invalidates only this thread's result for that database.
+  The one MiB bound applies per database per thread; file contents are not
+  preallocated in TLS. Free all three buffers after key destructors and before
+  publishing worker completion, including after failed parsing. Keep the
+  pointers and cleanup in a separate object so thread teardown alone does
+  not link the parsers. Callers must copy results before worker return.
+- **Trust:** publish the process-wide enabled bit and 32-bit owner in a single
+  atomic word. Each file check reads one snapshot. Effective uid zero still
+  requires root ownership regardless of the switch. Set policy before
+  dependent reads; changes do not retroactively invalidate returned results.

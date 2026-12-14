@@ -8,6 +8,8 @@ decision file; the rules and the index of all decisions are in
 
 ## D-047 — Identity database parser limits and lifetime
 
+D-161 supersedes single-threaded storage: lookup lifetimes are per thread.
+
 - **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #2a). D-046, the persistence
   decision, lands in the parallel PR #44; the numbers are global and #44 merges first.
 - **Problem:** `/etc/passwd`, `/etc/group` and `/etc/shadow` are external input to a
@@ -324,6 +326,8 @@ decision file; the rules and the index of all decisions are in
   requirement is D-048's, for calling `passwd` production-ready.)*
 
 ## D-077 — The account database writer validates; FILE:LINE diagnostics; the `slop.rescue` boot
+
+D-161 scopes the last database diagnostic to the calling thread.
 
 - **Date:** 2026-12-05 (first delivered on PR #90; re-delivered on its own pull request after that PR's review, 2026-12-06, with the rescue clean-up below) · **Status:** implemented (#62). Keeps D-047's rule that a malformed entry fails the whole file and adds what makes it survivable: writer validation, a location for the damage, and a recovery path. Amends D-051: the directory `fsync` result is now checked.
 - **Problem:** one malformed line in `/etc/passwd` (a crash mid-edit, a typo) stops every login, root's included, and fails every per-service user unit. The supported writers did not validate what they published; only line length and NUL bytes were checked. Nobody could see where the damage was, and there was no way in without `login`.

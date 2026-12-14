@@ -158,6 +158,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-158 | Thread-specific keys and worker exit destructors | [sloplibc](sloplibc/DECISIONS.md) |
 | D-159 | Per-thread token and calendar results with a locked zone cache | [sloplibc](sloplibc/DECISIONS.md) |
 | D-160 | Locked environment and one retained lookup per thread | [sloplibc](sloplibc/DECISIONS.md) |
+| D-161 | Thread-local account lookup results and process-wide trust policy | [sloplibc](sloplibc/DECISIONS.md) |
 
 ---
 

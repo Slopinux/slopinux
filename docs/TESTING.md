@@ -150,6 +150,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `libc-test-identity.c` (the identity, supplementary-group and terminal helpers).
   A lookup that finds nothing must leave `errno` unchanged (0 and a preset `EBADF`)
   in all five lookups, and a missing file must be `ENOENT` (D-075).
+  D-161 checks that a second reader leaves all three creator records, the group
+  member list and the diagnostic intact. The unprivileged trust-switch case
+  checks enforcement in a worker. Under the 32 MiB host limit, 40 sequential
+  workers each load a 1 MiB malformed file to exercise cleanup on failure.
   #2a and #2b are implemented in 2026-12-04 and run in all four host builds and the
   default/UBSan builds in QEMU. The userdb fuzz suite (#2c) and the shared-config parser
   fuzz suite (#6) are implemented in 2026-12-04; the journal-record fuzz suite (#7/#8) is

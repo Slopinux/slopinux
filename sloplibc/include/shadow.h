@@ -3,9 +3,8 @@
 
 /*
  * A database file is limited to 1 MiB and a line to 4 KiB.
- * Shadow password entry (shadow.h). The pointers refer to static storage that the
- * next shadow lookup overwrites; a passwd or group lookup does not invalidate them.
- * Slopinux is single-threaded (D-013).
+ * Shadow password entry (shadow.h). The entry and strings belong to the
+ * calling thread until its next shadow lookup or exit (D-161).
  *
  * Numeric fields use -1 for an empty field, as in shadow(5). Slopinux parses values
  * up to 2147483647, the range used by the standard fields.
@@ -23,7 +22,7 @@ struct spwd {
 };
 
 /*
- * Look up an entry in /etc/shadow. Returns a pointer to static storage, or NULL.
+ * Look up an entry in /etc/shadow. Returns a thread-local entry or NULL.
  * NULL with errno unchanged means "no such entry"; set errno = 0 before the call to
  * tell it from a failure. A real failure sets errno: ENOENT for a missing file,
  * EINVAL for a malformed entry or an invalid name, EPERM for a file refused by the
