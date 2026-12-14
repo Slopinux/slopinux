@@ -728,7 +728,9 @@ CLIPPY_ROOTS += $(2)
 -include $(RUST_DEPS)/$(1).d
 endef
 
-$(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs))
+RUST_ABI_OBJ := $(OBJ)/tests/sloplibc/rust-abi.o
+-include $(RUST_ABI_OBJ:.o=.d)
+$(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs,,$(RUST_ABI_OBJ)))
 # The allocator scaling test through Rust's global allocator (D-121), linked against the
 # instrumented allocator object ahead of libsloplibc.a.
 $(eval $(call RUST_PROGRAM,malloc-scale-rust,tests/rust/malloc-scale.rs,,$(OBJ)/malloc-test/malloc.o))

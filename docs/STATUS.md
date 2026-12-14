@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-14. Only verified facts go here (see AGENTS.md §5).
 
+**Rust host #2, static ABI (`sloplibc-rust-abi`, on PR #228, 2026-12-14).**
+See ARCHITECTURE §4 for the static bridge and Rust 1.96 reference. The new
+cross-language layout check failed before the `SockaddrIn` fix (C alignment
+4, Rust 2). With `repr(C, align(4))`, `rust-test-run` PASS (8 cases),
+`run-test-rust` PASS (10 checks as PID 1, KVM), ELF audit PASS, no undefined
+symbols (`nm -u`), `clippy-rust-test`, `clippy-sloplibc`, `decisions-check` PASS
+on rustc 1.100.1. `make check` still blocked at the Clippy version check.
+Full `run-tests` launched separately. Rust 1.96 `std` source calls have not
+been verified; that is part of the future port, not the current `no_std` bridge.
+
 **Rust host #2, memory subset (2026-12-14, `sloplibc-rust-memory`).**
 `getauxval(AT_PAGESZ)` and `mprotect` are available in C and Rust; Rust also
 binds `mmap` and `munmap`. `libc-test-run` PASS in four variants; `rust-test-run`
@@ -3705,8 +3715,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 ## Next tasks (in priority order)
 
 Rust host track (owner request 2026-12-14): see [ROADMAP](ROADMAP.md#rust-host-workstream-owner-request-2026-12-14)
-item 2: finish the target contract (release, ABI layouts and link requirements)
-before starting static thread-local storage. Guarded mappings are tested above.
+item 3: static thread-local storage for the initial thread first. Check nonzero
+initializers, zero-fill and alignment before moving `errno` and its Rust accessors.
 
 1. Display (owner request 2026-12-10, D-123–D-128). Phases T, G0/G1a, G2a and G3 are
    implemented: VGA text, the explicit `tty` key, dual-console tests, the `bochs` module

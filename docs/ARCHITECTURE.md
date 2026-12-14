@@ -234,6 +234,33 @@ links like `spam` (rlib plus `libslopcrypto.a`), declares its slopcrypto functio
 shared `sloplibc/rust/ffi.rs`, and keeps all its `unsafe` code in `sloptls/src/verify.rs`.
 Its API, limits and RFC 5280 step table are in [docs/sloptls/README.md](sloptls/README.md).
 
+### Rust host workstream: initial x86_64 contract
+
+Use the CI minimum **Rust 1.96.0** as the first porting reference (D-099);
+newer compilers can still build the existing programs. The current bootstrap
+target selects prebuilt `core` and `alloc`, **not** a GNU libc ABI. Use the
+x86_64 SysV C calling convention, little-endian LP64, ELF64 static executables
+and Slopinux startup/link inputs above. An application enters through `entry!`
+and C `main`; no host CRT, dynamic loader or unwinder. A future target must
+rebuild platform-dependent Rust libraries rather than link a GNU `libstd`.
+
+The shared interface is the Slopinux headers and the `ffi` and `net` modules.
+`rust-test` compares independently compiled C and Rust layouts (see TESTING).
+Key constraints for the future platform layer:
+
+| Area | Current contract | Work before native `std` |
+|---|---|---|
+| Allocation | 16-byte `malloc`, `posix_memalign` for larger alignments, shared `free` (D-153) | Synchronize the heap |
+| Virtual memory | `AT_PAGESZ` from `getauxval`, private anonymous `mmap`, `mprotect`, `munmap` | Integrate guard pages with thread startup |
+| Threads and errors | One thread, global `errno` read by Rust through a data symbol | Static TLS, per-thread error accessor on both sides, join and synchronization |
+| Signals | Slopinux `sigset_t` and `sigaction`, default/ignore dispositions only | Alternate stack and handlers before Rust stack-overflow reporting |
+| Files and processes | Native `off_t` is signed 64-bit; use Slopinux `stat`/`dirent`, not GNU `*64` layouts | Check vectored/positional I/O, child setup and error reporting |
+| Networking | Slopinux socket layouts and caller-owned resolver buffers | Adapt address lookup and errors to Rust interfaces |
+
+This contract covers today's static bridge. Validate the actual Rust 1.96
+`std` platform call sites and final link map against it when porting `std`;
+host import counts alone do not define required entry points.
+
 ## 5. Syscall layer
 
 - Lives in `sloplibc/` (C), `arch/x86_64/` subdirectory for the arch-specific parts.

@@ -67,12 +67,15 @@ fn print_args(args: sloplibc::args::Args) -> i32 {
     0
 }
 
+mod abi;
+
 /// A named check: true when it passed.
 type Check = (&'static str, fn() -> bool);
 
 /// Runs every check; returns the exit status.
 fn run_checks() -> i32 {
-    let checks: [Check; 9] = [
+    let checks: [Check; 10] = [
+        ("C/Rust ABI", abi::check),
         ("guarded mapping", check_mapping),
         ("vector growth", check_vector),
         ("strings and formatting", check_format),

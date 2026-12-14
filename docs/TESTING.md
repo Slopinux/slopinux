@@ -351,12 +351,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   `build/reports/login-initramfs-*.txt` (#5b).
 - `make rust-test-run` (part of `make check`) — Stage 8 #1 (D-065): runs the Rust test
   program `rust-test` (sloplibc's Rust interface over the C sloplibc) on the host: its
-  nine checks (guarded mapping, vector growth, formatting, boxes, 64- and 4096-byte aligned allocation
+  ten checks (C/Rust ABI, guarded mapping, vector growth, formatting, boxes,
+  64- and 4096-byte aligned allocation
   and growth, a failed `try_reserve`, `errno` from a failed write, 128-bit arithmetic),
   arguments as raw bytes, a panic, an arithmetic overflow and a failed allocation each
   ending with SIGABRT and one report line at the exact source position, exit 1 when
   standard output is closed, a usage error, and no host path (repository or Rust
   sysroot) inside the binary. Report in `build/reports/rust-test-*.txt`.
+  The ABI check links `tests/sloplibc/rust-abi.c` only into this test program.
+  `tests/rust/abi.rs` compares sizes, alignments, field offsets and memory
+  constants with the C compiler's values. Keep both lists in the same order;
+  both `Pollfd` declarations are tested. This catches layout drift, not signedness
+  or changes to function signatures.
 - `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 578 hand-made
   checks of SPAM's JSON, TOML-subset, version and constraint parsers: valid documents
   (including the specification's `package.toml`), every malformed case with its exact
@@ -1034,7 +1040,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   the page size, alignment errors, adjacent page and permission restoration
   without deliberately faulting.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
-  nine checks (including a guarded mapping) as PID 1, prints `rust-test: PASS (9 checks)`
+  ten checks (including the ABI comparison) as PID 1, prints `rust-test: PASS (10 checks)`
   on `ttyS0` and powers off through `slop_reboot`.
 - `make run-tests` — runs every QEMU suite (thirty: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,

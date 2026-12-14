@@ -52,7 +52,8 @@ pub const CLOCK_MONOTONIC: clockid_t = 1;
 pub const SEEK_SET: c_int = 0;
 
 /// `struct sockaddr_in` (netinet/in.h). Port and address in network byte order.
-#[repr(C)]
+/// The byte array preserves network order but lacks C's `in_addr_t` alignment.
+#[repr(C, align(4))]
 #[derive(Clone, Copy, Debug)]
 pub struct SockaddrIn {
     pub sin_family: u16,
