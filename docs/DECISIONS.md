@@ -151,6 +151,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-138 | `spam cache clean` (Stage 8 #12 part 7) | [spam](spam/DECISIONS.md) |
 | D-139 | Build dependencies from repositories (Stage 8 #11 part 4) | [spam](spam/DECISIONS.md) |
 | D-153 | Shared aligned allocation for C and Rust | [sloplibc](sloplibc/DECISIONS.md) |
+| D-154 | Initial-thread static TLS on x86_64 | [sloplibc](sloplibc/DECISIONS.md) |
 
 ---
 

@@ -28,6 +28,30 @@
 
 static int failures;
 
+/* Deliberately larger alignment than a page, with a non-rounded .tbss end. */
+_Alignas(8192) static _Thread_local volatile unsigned char tls_image[] = {23, 0, 91};
+static _Thread_local volatile unsigned char tls_zero[37];
+
+static void test_static_tls(void)
+{
+    volatile unsigned long address = (unsigned long)tls_image;
+    unsigned long missing[] = {0, 0};
+    unsigned long wrong_stride[] = {AT_PHDR, getauxval(AT_PHDR), AT_PHNUM, 1,
+                                    AT_PHENT, 1, 0, 0};
+
+    expect(address % 8192 == 0, "static TLS honors large alignment");
+    expect(tls_image[0] == 23 && tls_image[1] == 0 && tls_image[2] == 91,
+           "static TLS copies the initial image");
+    for (size_t i = 0; i < sizeof tls_zero; i++)
+        expect(tls_zero[i] == 0, "static TLS zeroes the remaining bytes");
+    tls_zero[36] = 77;
+    tls_image[0] = 11;
+    expect(*(volatile unsigned char *)address == 11 && tls_zero[36] == 77,
+           "TLS addresses and direct accesses refer to the same writable data");
+    expect(slop_static_tls(NULL) == -1 && slop_static_tls(missing) == -1 &&
+           slop_static_tls(wrong_stride) == -1, "reject missing or invalid program header metadata");
+}
+
 /* Host modes for exit/atexit (scripts/tests/libc-test.sh checks stdout and status). */
 static void at_first(void)
 {
@@ -282,6 +306,7 @@ int main(int argc, char **argv, char **envp)
         expect(getauxval(0) == 0 && errno == ENOENT, "AT_NULL is not an entry");
     }
 
+    test_static_tls();
     expect(pid > 0, "getpid returns a positive pid_t");
     expect(write(1, "", 0) == 0, "write of zero bytes returns 0");
 

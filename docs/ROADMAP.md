@@ -608,7 +608,8 @@ are separate milestones.
    tested 2026-12-14: `mprotect`, page size from
    auxv and Rust FFI, including a guarded mapping in a child and bad inputs.
    Verify the upstream `std` call sites during item 5.
-3. **Thread runtime:** static ELF thread-local storage, per-thread `errno`
+3. **Thread runtime:** initial-thread static ELF TLS tested 2026-12-14 (D-154).
+   Next: per-thread `errno`
    (migrate Rust FFI too), stack guards, thread startup/join, futex locks and
    destructors. Protect the heap and shared libc state before exposing threads.
    Gate: concurrent allocations, isolated errors/TLS, teardown and stress in QEMU.

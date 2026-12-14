@@ -984,3 +984,26 @@ decision file; the rules and the index of all decisions are in
   A valid zero-size request returns NULL successfully. Errors leave the output
   and errno intact. Rust still grows over-aligned blocks by allocating, copying
   and freeing because plain `realloc` need only preserve 16-byte alignment.
+
+---
+
+## D-154 — Initial-thread static TLS on x86_64
+
+- **Date:** 2026-12-14 · **Status:** accepted for Slopinux static ET_EXEC.
+- **Problem:** local-exec thread-local variables require a thread pointer before
+  their first access. Linux supplies ELF metadata but no userspace TLS runtime.
+- **Choice:** use the kernel's `AT_PHDR`, `AT_PHENT` and `AT_PHNUM` at startup,
+  not linker-specific section symbols. With no `PT_TLS`, leave FS alone.
+  For one GNU ld aligned TLS segment, use an anonymous zero-filled mapping,
+  copy only the file-backed prefix from a readable load segment, and keep it
+  for process lifetime. No ordinary heap allocation or `errno` before FS setup.
+- **Layout:** x86_64 variant II. Place the template at the thread pointer minus
+  `p_memsz` rounded up to `p_align`; the thread pointer itself is aligned to
+  at least 16 and contains its own address at offset zero. Use `ARCH_SET_FS`.
+  This supports both a single `.tbss` byte and over-page alignment. No dynamic
+  modules, DTV, shared libraries, secondary threads or TLS destructors.
+- **Errors:** reject inconsistent metadata, unsupported alignment, length
+  overflow and syscall failures before `main`. Attempt a raw diagnostic and
+  `_exit(127)`; process exit also releases a mapping if setting FS failed.
+  The inputs are the running executable's kernel-provided headers, not ELF
+  files supplied by callers.

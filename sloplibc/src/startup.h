@@ -8,6 +8,9 @@ void slop_start_main(long argc, char **argv, char **envp)
 /* Internal startup state; not part of the public headers yet. */
 extern unsigned long *slop_auxv;
 
+/* Initial thread only. No errno or other TLS accesses until this succeeds. */
+int slop_static_tls(const unsigned long *auxv);
+
 /* Run by exit() after the atexit handlers: stdio sets it to flush buffered output the
  * first time it buffers anything, so programs without stdio do not link it in. */
 extern void (*slop_exit_flush)(void);

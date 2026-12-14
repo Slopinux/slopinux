@@ -4,6 +4,21 @@ use sloplibc::{ffi, net, outln};
 
 extern "C" {
     fn rust_abi_value(index: usize) -> usize;
+    fn rust_tls_byte() -> *mut u8;
+    fn rust_tls_read() -> u8;
+}
+
+pub fn check_tls() -> bool {
+    // SAFETY: the C accessor returns this thread's writable byte. The pointer
+    // never escapes the thread; no Rust reference aliases the C reads.
+    unsafe {
+        let byte = rust_tls_byte();
+        if byte.is_null() || rust_tls_read() != 0 {
+            return false;
+        }
+        byte.write_volatile(0xa5);
+        rust_tls_read() == 0xa5 && rust_tls_byte() == byte
+    }
 }
 
 pub fn check() -> bool {

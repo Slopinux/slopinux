@@ -13,6 +13,20 @@
 #include <sys/stat.h>
 #include <sys/statfs.h>
 
+/* No initialized TLS in this fixture. A single byte checks that alignment of
+ * the thread pointer does not change the linker's local-exec offset. */
+static _Thread_local unsigned char tls_byte;
+
+unsigned char *rust_tls_byte(void)
+{
+    return &tls_byte;
+}
+
+unsigned char rust_tls_read(void)
+{
+    return tls_byte;
+}
+
 #define TYPE(t) sizeof(t), _Alignof(t)
 #define FIELD(t, f) offsetof(struct t, f)
 

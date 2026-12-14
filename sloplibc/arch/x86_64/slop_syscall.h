@@ -101,6 +101,7 @@
 #define SLOP_SYS_pivot_root 155L
 #define SLOP_SYS_setrlimit  160L
 #define SLOP_SYS_prctl      157L
+#define SLOP_SYS_arch_prctl 158L
 #define SLOP_SYS_chroot     161L
 #define SLOP_SYS_mount      165L
 #define SLOP_SYS_umount2    166L

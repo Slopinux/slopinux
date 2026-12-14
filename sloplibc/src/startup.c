@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include "startup.h"
+#include "slop_syscall.h"
 
 /* Set from the initial stack by slop_start_main, used by getenv/setenv later. */
 char **environ = NULL;
@@ -43,6 +44,22 @@ void slop_start_main(long argc, char **argv, char **envp)
         while (*env != NULL)
             env++;
         slop_auxv = (unsigned long *)(env + 1);
+    }
+
+    if (slop_static_tls(slop_auxv) != 0) {
+        static const char message[] = "sloplibc: static TLS setup failed\n";
+        /* Best effort only: no stdio, errno or exit handlers before TLS. */
+        size_t sent = 0;
+        while (sent < sizeof message - 1) {
+            long n = slop_syscall3(SLOP_SYS_write, 2, (long)(message + sent),
+                                    (long)(sizeof message - 1 - sent));
+            if (n == -EINTR)
+                continue;
+            if (n <= 0)
+                break;
+            sent += (size_t)n;
+        }
+        _exit(127);
     }
 
     /* Returning from main is equivalent to calling exit with its value (C17

@@ -252,7 +252,7 @@ Key constraints for the future platform layer:
 |---|---|---|
 | Allocation | 16-byte `malloc`, `posix_memalign` for larger alignments, shared `free` (D-153) | Synchronize the heap |
 | Virtual memory | `AT_PAGESZ` from `getauxval`, private anonymous `mmap`, `mprotect`, `munmap` | Integrate guard pages with thread startup |
-| Threads and errors | One thread, global `errno` read by Rust through a data symbol | Static TLS, per-thread error accessor on both sides, join and synchronization |
+| Threads and errors | Initial-thread static TLS (D-154), global `errno` read by Rust through a data symbol | Per-thread error accessor on both sides, secondary threads, join and synchronization |
 | Signals | Slopinux `sigset_t` and `sigaction`, default/ignore dispositions only | Alternate stack and handlers before Rust stack-overflow reporting |
 | Files and processes | Native `off_t` is signed 64-bit; use Slopinux `stat`/`dirent`, not GNU `*64` layouts | Check vectored/positional I/O, child setup and error reporting |
 | Networking | Slopinux socket layouts and caller-owned resolver buffers | Adapt address lookup and errors to Rust interfaces |
@@ -272,7 +272,8 @@ host import counts alone do not define required entry points.
   `-1` per the usual C conventions.
 - `_start` captures `argc`, `argv` and `envp` from the initial stack and calls
   `slop_start_main` (C), which sets `environ`, points the internal `slop_auxv` at the auxv
-  array and calls `exit(main(argc, argv, envp))`: `exit` runs the `atexit` handlers, then
+  array and installs the initial thread's static TLS if `PT_TLS` is present
+  (D-154). Only then does it call `exit(main(argc, argv, envp))`: `exit` runs the `atexit` handlers, then
   the `slop_exit_flush` hook if stdio has set it (D-015, D-016), then `_exit`.
 - Syscall numbers and kernel structures are defined by Slopinux itself (no UAPI headers),
   in one table per architecture, each with a reference to the kernel documentation.
