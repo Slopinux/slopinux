@@ -1135,6 +1135,33 @@ run-test-rust-std: rust-std-guest
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (optional Rust std)" BANNER="rust-std: PASS" \
 	    BANNER_WHOLE=1 scripts/run-qemu.sh test
 
+# D-167 R6: opt-in native compiler package, built and tested only when requested.
+.PHONY: rust-native-package rust-native-guest run-test-rust-native
+R6_DIR := $(BUILD)/r6
+R6_SRC_ARCHIVE ?= $(R6_DIR)/rustc-1.100.1-src.tar.xz
+R6_INIT := $(R6_DIR)/native-init
+R6_PACKAGE := $(R6_DIR)/rust-1.100.1-x86_64.slpkg
+R6_INITRAMFS := $(R6_DIR)/rust-native-initramfs.cpio
+RUST_NATIVE_TIMEOUT ?= 600
+
+rust-native-package: $(BUILD)/.audit-spam
+	@RUSTC="$(RUSTC)" $(PYTHON) rust-port/compiler.py "$(BUILD)" "$(R6_SRC_ARCHIVE)"
+
+$(R6_INIT): tests/rust/native-init.c $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p "$(R6_DIR)"
+	@$(CC) $(CFLAGS) -c tests/rust/native-init.c -o "$(R6_DIR)/native-init.o"
+	@$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ "$(R6_DIR)/native-init.o" $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@$(PYTHON) scripts/elf-audit.py --map $@.map $@
+
+rust-native-guest: rust-native-package $(R6_INIT) $(BUILD)/.audit-spam $(SLOPHELLO_AUDIT) scripts/make-rust-native-initramfs.py scripts/mkcpio.py
+	@SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD="$(BUILD)" PYTHON="$(PYTHON)" \
+	    $(PYTHON) scripts/make-rust-native-initramfs.py
+
+run-test-rust-native: rust-native-guest
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(R6_INITRAMFS)" \
+	    TIMEOUT="$(RUST_NATIVE_TIMEOUT)" QEMU_MEM=2048 LABEL="QEMU boot (native Rust compiler)" \
+	    BANNER="rustc-native: PASS" BANNER_WHOLE=1 scripts/run-qemu.sh test
+
 run-test-rust: $(RUST_TEST_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(RUST_TEST_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (rust-test)" BANNER="rust-test: PASS" \

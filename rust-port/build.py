@@ -28,13 +28,9 @@ env = dict(os.environ, RUSTC_BOOTSTRAP="1", CARGO_HOME=str(work / "cargo"),
            RUSTFLAGS=f"-Zforce-unstable-if-unmarked --remap-path-prefix={root}=.")
 
 
-def prepare(archive):
-    if not archive.is_file():
-        sys.exit(f"Set RUST_SRC_ARCHIVE to rust-src-{version}.tar.xz (see docs/DEPENDENCIES.md)")
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
-        sys.exit(f"expected official rust-src-{version}.tar.xz")
-    with tarfile.open(archive, "r:xz") as src:
-        src.extractall(work, filter="data")
+def apply_adapters(library):
+    """Inject rust-port adapters into an extracted rust-src library tree."""
+    pal = library / "std/src/sys"
     # Select only our own target. In particular do not enable cfg(unix)
     # until the ABI assumptions of the Unix modules have been addressed.
     modules = [
@@ -97,15 +93,27 @@ def prepare(archive):
     path_mod.write_text(text.replace(old, new, 1))
     exit_mod = pal / "exit.rs"
     text = exit_mod.read_text()
-    needle = '''        target_os = "linux" => unsafe {
+    needle = """        target_os = "linux" => unsafe {
             unique_thread_exit();
             libc::exit(code)
-        },'''
+        },"""
     if needle not in text:
         sys.exit("missing exit selector in sys/exit.rs")
-    text = text.replace(needle, needle + '''
-        target_os = "slopinux" => crate::sys::pal::exit(code),''', 1)
+    text = text.replace(needle, needle + """
+        target_os = "slopinux" => crate::sys::pal::exit(code),""", 1)
     exit_mod.write_text(text)
+
+
+def prepare(archive):
+    if not archive.is_file():
+        sys.exit(f"Set RUST_SRC_ARCHIVE to rust-src-{version}.tar.xz (see docs/DEPENDENCIES.md)")
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+        sys.exit(f"expected official rust-src-{version}.tar.xz")
+    with tarfile.open(archive, "r:xz") as src:
+        src.extractall(work, filter="data")
+    library = work / f"rust-src-{version}/rust-src/lib/rustlib/src/rust/library"
+    apply_adapters(library)
+    return library
 
 
 def compile_std():
@@ -168,7 +176,12 @@ def guest(sysroot, archives):
     print("rust-std: native objects and 13 target archives verified")
 
 
-if subprocess.check_output([rustc, "--version"], text=True).split()[1] != version:
-    sys.exit(f"R5 prototype requires rustc {version}")
-prepare(Path(sys.argv[2]))
-guest(*compile_std())
+def main():
+    if subprocess.check_output([rustc, "--version"], text=True).split()[1] != version:
+        sys.exit(f"R5 prototype requires rustc {version}")
+    prepare(Path(sys.argv[2]))
+    guest(*compile_std())
+
+
+if __name__ == "__main__":
+    main()
