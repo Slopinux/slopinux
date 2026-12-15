@@ -1,0 +1,221 @@
+#![feature(restricted_std)]
+
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Barrier, Mutex};
+use std::thread;
+use std::time::Duration;
+
+static DROPS: AtomicUsize = AtomicUsize::new(0);
+
+struct AtExit;
+
+impl Drop for AtExit {
+    fn drop(&mut self) {
+        DROPS.fetch_add(1, Ordering::SeqCst);
+        if thread::current().name() == Some("main") {
+            writeln!(io::stderr(), "std: tls dropped").unwrap();
+        }
+    }
+}
+
+thread_local! { static EXIT: AtExit = const { AtExit }; }
+
+fn test_env_and_args() {
+    // SAFETY: the test is single-threaded while it mutates the environment.
+    unsafe {
+        std::env::set_var("STD_RUST_ENV", "first");
+    }
+    assert_eq!(std::env::var("STD_RUST_ENV").unwrap(), "first");
+    assert!(std::env::vars_os().any(|(k, v)| k == "STD_RUST_ENV" && v == "first"));
+    // SAFETY: no other thread is reading the environment here.
+    unsafe {
+        std::env::remove_var("STD_RUST_ENV");
+    }
+    assert!(std::env::var_os("STD_RUST_ENV").is_none());
+    let args: Vec<OsString> = std::env::args_os().collect();
+    assert!(!args.is_empty());
+    let cwd = std::env::current_dir().unwrap();
+    assert!(cwd.is_absolute());
+    assert!(std::env::temp_dir().is_absolute());
+    let fds = std::io::pipe().expect("std::io::pipe");
+    let (mut reader, mut writer) = fds;
+    writer.write_all(b"pipe").unwrap();
+    drop(writer);
+    let mut text = Vec::new();
+    reader.read_to_end(&mut text).unwrap();
+    assert_eq!(text, b"pipe");
+}
+
+fn test_fs() {
+    let base = "/std-r5-fs";
+    let _ = fs::remove_dir_all(base);
+    fs::create_dir_all(format!("{base}/sub")).unwrap();
+    let path = format!("{base}/sub/file.txt");
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    file.write_all(b"hello world").unwrap();
+    file.sync_all().unwrap();
+    file.seek(SeekFrom::Start(6)).unwrap();
+    let mut clipped = [0u8; 5];
+    file.read_exact(&mut clipped).unwrap();
+    assert_eq!(&clipped, b"world");
+    assert_eq!(file.stream_position().unwrap(), 11);
+    let cloned = file.try_clone().unwrap();
+    let mut from_clone = [0u8; 5];
+    let mut cloned_mut = cloned;
+    cloned_mut.seek(SeekFrom::Start(0)).unwrap();
+    cloned_mut.read_exact(&mut from_clone).unwrap();
+    assert_eq!(&from_clone, b"hello");
+    let attr = file.metadata().unwrap();
+    assert!(attr.is_file());
+    assert_eq!(attr.len(), 11);
+    assert!(attr.modified().is_ok());
+    assert!(attr.accessed().is_ok());
+    let mut perms = attr.permissions();
+    assert!(!perms.readonly());
+    perms.set_readonly(true);
+    file.set_permissions(perms).unwrap();
+    assert!(fs::metadata(&path).unwrap().permissions().readonly());
+    drop(file);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "hello world");
+    fs::set_permissions(&path, fs::metadata(&path).unwrap().permissions()).unwrap();
+    assert!(OpenOptions::new().write(true).create_new(true).open(&path).is_err());
+    let copy_path = format!("{base}/sub/copy.txt");
+    assert_eq!(fs::copy(&path, &copy_path).unwrap(), 11);
+    let renamed = format!("{base}/sub/moved.txt");
+    fs::rename(&copy_path, &renamed).unwrap();
+    #[allow(deprecated)]
+    fs::soft_link("moved.txt", format!("{base}/sub/link")).unwrap();
+    assert_eq!(fs::read_link(format!("{base}/sub/link")).unwrap().to_string_lossy(), "moved.txt");
+    assert!(fs::symlink_metadata(format!("{base}/sub/link")).unwrap().file_type().is_symlink());
+    let canon = fs::canonicalize(format!("{base}/sub/link")).unwrap();
+    assert!(canon.is_absolute());
+    assert!(canon.ends_with("moved.txt"));
+    let entries: Vec<_> = fs::read_dir(format!("{base}/sub"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(entries.iter().any(|name| name == "file.txt"));
+    assert!(entries.iter().any(|name| name == "moved.txt"));
+    assert!(entries.iter().any(|name| name == "link"));
+    fs::remove_file(&renamed).unwrap();
+    fs::remove_file(format!("{base}/sub/link")).unwrap();
+    fs::remove_file(&path).unwrap();
+    fs::remove_dir(format!("{base}/sub")).unwrap();
+    fs::remove_dir(base).unwrap();
+    assert!(!std::path::Path::new(base).exists());
+}
+
+fn test_process() {
+    let output = Command::new("/init")
+        .arg("helper")
+        .env("STD_CHILD", "ok")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(37));
+    assert!(!output.status.success());
+    assert_eq!(output.stdout, b"helper:ok\n");
+    assert!(output.stderr.is_empty());
+    let status = Command::new("/init")
+        .arg("helper")
+        .env_remove("STD_CHILD")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(37));
+    let err = Command::new("/no-such-std-program").status().unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+}
+
+fn test_network() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, peer) = listener.accept().unwrap();
+        let mut buf = [0u8; 5];
+        stream.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"hello");
+        stream.write_all(b"world").unwrap();
+        stream.shutdown(Shutdown::Write).unwrap();
+        peer
+    });
+    let mut stream = TcpStream::connect(addr).unwrap();
+    assert_eq!(stream.peer_addr().unwrap(), addr);
+    let local = stream.local_addr().unwrap();
+    stream.set_nodelay(true).unwrap();
+    assert!(stream.nodelay().unwrap());
+    stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    assert_eq!(stream.read_timeout().unwrap(), Some(Duration::from_secs(2)));
+    stream.set_write_timeout(Some(Duration::from_millis(500))).unwrap();
+    assert_eq!(stream.write_timeout().unwrap(), Some(Duration::from_millis(500)));
+    stream.write_all(b"hello").unwrap();
+    stream.shutdown(Shutdown::Write).unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).unwrap();
+    assert_eq!(response, b"world");
+    assert_eq!(server.join().unwrap(), local);
+    let looked: Vec<_> = ("127.0.0.1", addr.port())
+        .to_socket_addrs()
+        .unwrap()
+        .collect();
+    assert!(looked.contains(&addr));
+    let udp_a = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let udp_b = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let b_addr = udp_b.local_addr().unwrap();
+    udp_a.send_to(b"udp", b_addr).unwrap();
+    let mut datagram = [0u8; 8];
+    let (n, from) = udp_b.recv_from(&mut datagram).unwrap();
+    assert_eq!(&datagram[..n], b"udp");
+    assert_eq!(from, udp_a.local_addr().unwrap());
+}
+
+fn main() {
+    EXIT.with(|_| {});
+    let mut values = HashMap::new();
+    for i in 0..128 {
+        values.insert(i, format!("value-{i}"));
+    }
+    assert_eq!(values[&127], "value-127");
+    test_env_and_args();
+    println!("Hello from Slopinux!");
+    let ready = Barrier::new(4);
+    let counter = Mutex::new(0);
+    thread::scope(|scope| {
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    EXIT.with(|_| {});
+                    ready.wait();
+                    for _ in 0..1000 {
+                        *counter.lock().unwrap() += 1;
+                    }
+                    values[&42].clone()
+                })
+            })
+            .collect();
+        for worker in workers {
+            assert_eq!(worker.join().unwrap(), "value-42");
+        }
+    });
+    assert_eq!(*counter.lock().unwrap(), 4000);
+    assert_eq!(DROPS.load(Ordering::SeqCst), 4);
+    println!("std: threads joined");
+    test_fs();
+    println!("std: fs ok");
+    test_process();
+    println!("std: process ok");
+    test_network();
+    println!("std: network ok");
+}

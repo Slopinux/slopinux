@@ -37,6 +37,7 @@
 #define SLOP_SYS_preadv     295L
 #define SLOP_SYS_pwritev    296L
 #define SLOP_SYS_access     21L
+#define SLOP_SYS_sched_yield 24L
 #define SLOP_SYS_dup2       33L
 #define SLOP_SYS_nanosleep  35L
 #define SLOP_SYS_getpid     39L

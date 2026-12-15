@@ -47,7 +47,7 @@ LDFLAGS := -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
 # (Stage 2 criterion 5a, D-017). Used only for test binaries, never for runtime images.
 UBSAN_FLAGS := -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all
 
-# Rust (D-065). make calls rustc directly: no Cargo, no crates. The target is the
+# Base Rust (D-065). make calls rustc directly: no Cargo, no crates. The target is the
 # toolchain's ordinary x86_64 Linux target used freestanding: every crate is
 # #![no_std], only the prebuilt core, alloc and compiler_builtins are linked, and GNU ld
 # is called directly so that no compiler driver adds CRT objects or libraries.
@@ -1117,6 +1117,23 @@ $(RUST_TEST_INITRAMFS): $(RUST_TEST_AUDIT) scripts/make-initramfs.sh scripts/mkc
 	    scripts/make-initramfs.sh $(RUST_TEST) $@ $(ROOTFS_RUST_TEST)
 
 rust-test-initramfs: $(RUST_TEST_INITRAMFS)
+
+# D-167: upstream Rust is opt-in. Never add this to all, check or a base image.
+.PHONY: rust-std-guest run-test-rust-std
+RUST_SRC_ARCHIVE ?= $(BUILD)/rust-src-1.100.1.tar.xz
+R5_DIR := $(BUILD)/rust-port
+rust-std-guest: $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p "$(R5_DIR)"
+	@$(CC) $(CFLAGS) -c tests/rust/optional-init.c -o "$(R5_DIR)/init.o"
+	@$(CC) $(CFLAGS) -c rust-port/platform.c -o "$(R5_DIR)/platform.o"
+	@RUSTC="$(RUSTC)" $(PYTHON) rust-port/build.py "$(BUILD)" "$(RUST_SRC_ARCHIVE)"
+
+run-test-rust-std: rust-std-guest
+	@SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    scripts/make-initramfs.sh "$(R5_DIR)/guest" "$(R5_DIR)/guest.cpio" "$(R5_DIR)/rootfs"
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(R5_DIR)/guest.cpio" \
+	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (optional Rust std)" BANNER="rust-std: PASS" \
+	    BANNER_WHOLE=1 scripts/run-qemu.sh test
 
 run-test-rust: $(RUST_TEST_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(RUST_TEST_INITRAMFS)" \
