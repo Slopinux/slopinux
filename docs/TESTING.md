@@ -466,6 +466,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   secret-dependent ECDH path from its two roots `slop_p256_public_key`/`slop_p256_ecdh`
   down and fails if a function reachable from a root (derived from the objects' calls
   and relocations) is missing; ECDSA and RSA verification (public data) are not in it.
+  The TLS `__errno_location` on P-256 error paths is scanned directly in
+  sloplibc's `errno.o` and must have no conditional branches or unchecked calls.
   `slopcrypto-test.sh` also fails if `libslopcrypto.a` or `libslopcrypto-ubsan.a`
   contains the test-only RSA entry.
 - `make sloptls-test-run` (part of `make check`, Stage 8 #13 part 3, D-115) — runs
@@ -3398,6 +3400,8 @@ on host internet access, ping socket permissions and the remote service.
 with scratch Rust/Clippy executables and rlib files. It checks acceptance of stable
 Rust 1.96.0 and newer, numeric version ordering (including 1.100.0), rejection of
 older, malformed and prerelease versions, and rejection of mismatched Clippy.
+Both a bare Clippy version (Arch) and one with build metadata must match
+the whole compiler series, not just its prefix.
 The real compiler, its rlibs and the resulting binaries still pass the ordinary
 build, Clippy, dependency audit and reproducibility checks (D-099).
 
