@@ -3428,6 +3428,15 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   - Not yet recorded: the pull request's CI run (`make check`, `make check (root)`,
     `make run-tests`), which is the evidence for everything not run locally.
 
+## Rust host CI follow-up (2026-12-15)
+
+- From #231: the P-256 branch audit now includes sloplibc's `errno.o`.
+  The D-155 accessor has no conditional branches; it is checked, not exempted.
+- From #229: `check-env` accepts matching Clippy without build metadata
+  (26 tools, 14 version cases passed). The SPAM expiry test distinguishes
+  HTTP 404 from port 40469; the original CI diagnostic now passes and a
+  diagnostic with an added HTTP 404 still fails.
+
 ## Known issues
 
 - **PID 1 allocates (D-121, owner rule of 2026-12-07):** code running as PID 1 must not
