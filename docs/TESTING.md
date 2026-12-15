@@ -1116,6 +1116,31 @@ never end up in a runtime image, and the ELF audit enforces that.
   never invoke or link this test. `tests/rust/optional-init.c` has a local
   `-Wanalyzer-fd-leak` suppression for the intentional redirected child
   standard descriptors; both C files pass `gcc -fanalyzer`.
+- `make rust-native-package` (opt-in only; **not** part of `make check` or
+  `make run-tests`, D-167/D-169) — requires the local
+  `R6_SRC_ARCHIVE=.../rustc-1.100.1-src.tar.xz` (SHA-256 in DEPENDENCIES.md) and
+  host Rust 1.100.1. `rust-port/compiler.py` extracts and patches the official
+  source under `build/r6/src`, builds the static-Cranelift native `rustc`,
+  populates the public target `std` sysroot, builds the original
+  `rust-port/slopld.rs`, strips the two executables, gzip-compresses the
+  standalone `.rmeta` files, runs `scripts/rust-package-audit.py` on the exact
+  payload (static ELF checks, native objects, rlib archives, compressed
+  metadata and the 256 MiB unpacked limit) and signs
+  `build/r6/rust-1.100.1-x86_64.slpkg` with the deterministic test-only key.
+  Nothing is vendored or placed in a default image.
+- `make run-test-rust-native` (opt-in only; **not** part of `make check` or
+  `make run-tests`, D-169) — builds the package and initramfs, then boots
+  `tests/rust/native-init.c` as PID 1 in QEMU (`QEMU_MEM=2048`,
+  `RUST_NATIVE_TIMEOUT` default 600 s) with no toolchain installed. As uid 1000
+  it runs `spam install` and `spam verify` for the signed package, checks
+  `rustc --version`, compiles and links `tests/rust/native-hello.rs` with the
+  packaged `rustc`/`slopld`, runs it and checks `native rustc: hello`,
+  `threads ok` and `fs ok`, removes the package, checks that
+  `~/.local/bin/rustc` disappeared and runs the base `slophello`. Expected:
+  `rustc-native: PASS`. The guest needs `/proc/self/exe`, `/dev/null` and a
+  writable home/tmp directory, which the fixture sets up. Limits: no proc
+  macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
+  in the package).
 - `make run-tests` — runs every QEMU suite (thirty: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two

@@ -276,8 +276,22 @@ libc bindings remain absent, and unsupported platform methods report errors.
 
 The shared static contract remains for base `no_std` components. Host import
 counts alone do not define required entry points. R5 is verified in the
-dedicated guest described in TESTING; the signed SPAM package, package audit
-and native hosted compiler remain R6 work.
+dedicated guest described in TESTING. R6 (D-169) adds the opt-in native
+compiler: `rust-port/compiler.py` extracts the checked
+`rustc-1.100.1-src.tar.xz` under `build/r6/src`, applies the R6 source patches
+from the repository without vendoring upstream code, and builds a static
+`rustc` with the in-tree Cranelift backend and a built-in
+`x86_64-unknown-slopinux` target (`Os::Slopinux`, panic abort, static
+relocation, local-exec TLS). The original `rust-port/slopld.rs` static ELF
+linker replaces GNU `ld` for guest links and appends the package's
+`self-contained` startup/platform/sloplibc objects. The `rust` package carries
+stripped `rustc` and `slopld`, the public target rlibs, gzip-compressed
+standalone `.rmeta` files (decompressed by the patched metadata loader) and the
+native objects; the separate `scripts/rust-package-audit.py` checks its static
+ELF inputs and payload size. Default images, `make`, `make check` and
+`make run-tests` do not build, install or link this package. Limits: no
+proc-macro loading, Cargo, self-hosting, unwinding or guest inline assembly
+(no assembler is packaged); the acceptance package uses a test signing key.
 
 R3 shared-state review (2026-12-15, C sources and writable objects in
 `libsloplibc.a`): heap, environment, keys, thread handles, timezone cache,

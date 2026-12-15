@@ -632,12 +632,18 @@ are separate milestones.
    booted `println!`, threads, TLS destructors, `std::io::pipe`, files,
    `Command`, stdio and TCP/UDP loopback. Still before distribution: assemble
    and sign the SPAM package and run its package audit/removal acceptance gate.
-6. **Native compiler:** choose backend, panic/unwind strategy, linker and target
-   sysroot from measured dependencies. Cross-build a compiler hosted on Slopinux.
-   Gate: prove a clean guest has no toolchain, explicitly install and verify
-   the signed `rust` package using SPAM, run `rustc --version`, then compile,
-   link and execute a small `std` program entirely in the guest. Remove the
-   package and recheck the base. Proc macros, Cargo and self-hosting are later gates.
+6. **Native compiler (R6 opt-in gate passed 2026-12-15, D-169):** built the
+   static-Cranelift native `rustc` 1.100.1 with the built-in
+   `x86_64-unknown-slopinux` target and the original `rust-port/slopld.rs`
+   static linker from the checked source archive under `build/r6/`; packaged
+   it as the opt-in `rust` SPAM package with compressed target metadata,
+   native self-contained objects and a distinct package audit. The clean QEMU
+   guest installs and verifies the signed package as an ordinary user, compiles,
+   links and runs a `std` Rust program with the packaged `rustc`/`slopld`,
+   removes the package and rechecks the base. The acceptance package uses a
+   deterministic test key and is not a distributed release. Proc macros, Cargo,
+   self-hosting, guest inline assembly (no packaged assembler) and a production
+   signing/licence release process remain later gates.
 
 ## Stage 10 — Complete distribution
 

@@ -10,9 +10,14 @@ The Linux kernel is the only pre-existing system component in the default instal
 the C library, init, shell, core utilities, package manager, networking tools — is original
 Slopinux code. No glibc, no musl, no BusyBox, no GNU userland, no systemd.
 
-A native Rust toolchain is [planned as an optional SPAM package](docs/ROADMAP.md#rust-host-workstream-owner-request-2026-12-14).
-Its opt-in R5 `std` cross-build and dedicated QEMU guest are tested through
-`make run-test-rust-std` (D-168), but the signed package is not yet available.
+A native Rust toolchain is an optional SPAM package (D-167, D-169). The opt-in
+R5 `std` cross-build guest is tested through `make run-test-rust-std` (D-168);
+the R6 static-Cranelift native `rustc` and original `slopld` linker package,
+its distinct package audit and clean-guest install/compile/run/remove test are
+built and tested only on request by `make rust-native-package` and
+`make run-test-rust-native` (D-169). Neither is part of default images,
+`make check` or `make run-tests`; the acceptance package uses a test signing key
+and is not a distributed release.
 
 The project owner directs and reviews; AI agents write all of the code, build scripts, tests
 and documentation.

@@ -166,6 +166,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-166 | Native Unix I/O, process, path and lookup contract for Rust | [sloplibc](sloplibc/DECISIONS.md) |
 | D-167 | Native Rust toolchain as an opt-in SPAM package | project (this file) |
 | D-168 | Opt-in native Rust `std` target and adapter boundary (R5) | project (this file) |
+| D-169 | Static Cranelift native Rust compiler, original slopld linker and opt-in package (R6) | project (this file) |
 
 ---
 
@@ -1514,3 +1515,85 @@ one and mark the old one `Superseded by D-NNN`.
   `tests/rust/optional-init.c`. Base regression on the same branch:
   `libc-test-run` (four variants), `rust-test-run` (8 cases), targeted Clippy
   and `decisions-check` passed.
+
+---
+
+## D-169 — Static Cranelift native Rust compiler, original slopld linker and opt-in package (R6)
+
+- **Date:** 2026-12-15 · **Status:** implemented and tested as an opt-in local
+  package; production release key and publication review remain later work.
+- **Problem:** R5 proved upstream `std` on the separate Slopinux target, but
+  D-167 still requires a compiler hosted on Slopinux, a linker with no host
+  GNU toolchain, a signed SPAM package and a clean-guest install/compile/run/
+  remove acceptance test. LLVM would bring a large C++ runtime and dynamic
+  loading; a dynamic Cranelift backend would require a dynamic loader that
+  Slopinux does not provide.
+- **Inputs and licences:** upstream Rust source archive
+  `rustc-1.100.1-src.tar.xz` from `https://static.rust-lang.org/dist/`,
+  SHA-256 `0478d9d8c0e462dfc51bc277c77dab80de8f93d83a39ad8f258bf92e6678a5ad`
+  (Rust Project dual licence MIT OR Apache-2.0; individual vendored crates
+  keep the licence files recorded in the archive, notably Cranelift 0.135.0
+  under Apache-2.0 WITH LLVM-exception). The archive is extracted only under
+  `build/r6/src` by `rust-port/compiler.py`, never placed in the repository;
+  no crates.io dependency was added. The original `rust-port/slopld.rs`,
+  `rust-port/platform.c`, sloplibc startup objects and `libsloplibc.a` are
+  Slopinux source. The acceptance package is signed with a deterministic
+  test-only Ed25519 seed (`0x4d` repeated 32 times); it must not be
+  distributed as a release package.
+- **Choice:** build the native `x86_64-unknown-slopinux` compiler with the
+  static `rustc_codegen_cranelift` rlib linked into `rustc` (x86_64 only,
+  `rustc_interface` static dispatch, no dynamic backend or LLVM). Patches
+  applied by `rust-port/compiler.py` add the built-in Slopinux target
+  (`Os::Slopinux`, panic abort, static relocation, local-exec TLS, linker
+  `slopld`), make `std/build.rs` treat Slopinux as a normal stable target,
+  use a Vec-backed `memmap`, bind `getrandom` and `target-lexicon` to
+  Slopinux, disable `libloading`/`ctrlc`, and let rustc locate its sysroot
+  from `current_exe` on Slopinux. Bootstrap uses GNU `ld` only while
+  building the host test compiler and passes the native start/platform/libc
+  objects when linking the target compiler.
+- **Linker:** `rust-port/slopld.rs` is an original static ELF64 x86_64
+  linker implementing the Rust/Cranelift link subset: ELF64 REL objects and
+  GNU ar/rlib archives with lazy extraction, `--wrap`, `-Map`, GOT/
+  GOTPCREL, static local-exec TLS (`TPOFF`/GOTTPOFF) and relaxation of
+  Cranelift's 16-byte TLSGD sequence to local-exec when `__tls_get_addr` is
+  not available. It appends the package's `self-contained` `start.o`,
+  `platform.o` and `libsloplibc.a` from its install tree. Dynamic objects,
+  linker scripts, LTO and COMDAT group deduplication are outside its scope
+  and are rejected or ignored only where safe; it is not a general-purpose
+  linker.
+- **Package:** the opt-in `rust-1.100.1-x86_64.slpkg` payload contains
+  stripped `bin/rustc` and `bin/slopld`, the 26 public target `std` rlibs,
+  gzip-compressed standalone `.rmeta` files (the `rustc_metadata` loader
+  decompresses gzip via the already-linked `flate2`), and
+  `lib/rustlib/x86_64-unknown-slopinux/lib/self-contained/{start.o,
+  platform.o,libsloplibc.a}`. Compression keeps the unpacked payload under
+  SPAM's 256 MiB limit. `scripts/rust-package-audit.py` checks the static
+  executables (ELF64 ET_EXEC, no interpreter/dynamic sections/relocations/
+  undefined symbols), native objects, rlib archives and compressed metadata,
+  and the unpacked size. The package is built and installed only by opt-in
+  `make rust-native-package` / `make run-test-rust-native`, never by base
+  `make`, `make check` or `make run-tests`.
+- **Acceptance and limits:** `tests/rust/native-init.c` boots as PID 1 in a
+  clean guest, installs and verifies the package as uid 1000 with SPAM,
+  compiles and runs `tests/rust/native-hello.rs` (stdout, thread, fs),
+  removes the package and checks the base `slophello`. Not included: proc
+  macros, Cargo, self-hosting, unwinding, inline assembly in the guest (no
+  assembler is packaged; Cranelift requires an external `as` for asm).
+- **Evidence (2026-12-15):** `rust-port/compiler.py` built the static
+  `rustc 1.100.1` (Cranelift 0.135.0) and `slopld`, populated the 26-crate
+  target std sysroot and produced `build/r6/rust-1.100.1-x86_64.slpkg`
+  (108,352,359 bytes, SHA-256
+  `d20f8b04f50c5d7dfa0412a754cff59f90d277088992b9c73476568c61bd52eb`);
+  the payload has 63 entries and 257,715,516 unpacked bytes (under SPAM's
+  256 MiB limit), with stripped `bin/rustc` 212,912,576 bytes and
+  `bin/slopld` 1,099,024 bytes. `scripts/rust-package-audit.py` PASS:
+  888 checks, 0 failed. The packaged stripped `rustc` read the compressed
+  `.rmeta` sysroot and, with packaged `slopld`, compiled and ran a host smoke
+  program (`println!`, thread, filesystem). `make run-test-rust-native`
+  with the host kernel `7.3.7-zen1-1-zen`, QEMU 11.1.4, KVM, `QEMU_MEM=2048`: 63 s, 9/9 guest
+  checks PASS (`rustc-native: PASS`), including clean install/verify,
+  `rustc 1.100.1`, compile/link/run `native rustc: hello` + `threads ok` +
+  `fs ok`, remove, link removed, base `slophello` still works and clean
+  poweroff. A 1 GiB guest OOM-killed `spam install`; 2 GiB is the tested
+  memory size. Base build, audit and `make check`/`run-tests` do not
+  reference this package.
