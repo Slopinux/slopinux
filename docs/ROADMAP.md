@@ -626,13 +626,15 @@ are separate milestones.
    handlers and alternate stacks, vectored and positional I/O, fork/execvp,
    realpath and getaddrinfo. Host and KVM tests cover EINTR, restart, short
    reads/writes and child status. See ARCHITECTURE for the selected subset.
-5. **Rust `std`:** before shipping upstream code, obtain an owner decision on
-   the runtime dependency boundary and audit rules. Cross-build the target
-   libraries; boot `println!`, then threads, files, subprocesses and sockets.
+5. **Rust `std` (opt-in only, D-167):** cross-build the target libraries
+   separately, document their inputs and implement the package audit. Boot
+   `println!` in a dedicated guest, then threads, files, subprocesses and sockets.
 6. **Native compiler:** choose backend, panic/unwind strategy, linker and target
    sysroot from measured dependencies. Cross-build a compiler hosted on Slopinux.
-   Gate: `rustc --version`, then compile, link and execute a small Rust program
-   entirely in the guest. Proc macros, Cargo and self-hosting are later gates.
+   Gate: prove a clean guest has no toolchain, explicitly install and verify
+   the signed `rust` package using SPAM, run `rustc --version`, then compile,
+   link and execute a small `std` program entirely in the guest. Remove the
+   package and recheck the base. Proc macros, Cargo and self-hosting are later gates.
 
 ## Stage 10 — Complete distribution
 

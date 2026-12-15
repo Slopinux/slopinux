@@ -164,6 +164,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-164 | Public x86_64 pthread lifecycle, join ownership and detached teardown | [sloplibc](sloplibc/DECISIONS.md) |
 | D-165 | Returning x86_64 signal handlers and alternate stacks | [sloplibc](sloplibc/DECISIONS.md) |
 | D-166 | Native Unix I/O, process, path and lookup contract for Rust | [sloplibc](sloplibc/DECISIONS.md) |
+| D-167 | Native Rust toolchain as an opt-in SPAM package | project (this file) |
 
 ---
 
@@ -1437,3 +1438,24 @@ one and mark the old one `Superseded by D-NNN`.
   boot and all serial suites are unchanged. A manual `make run-vga` needs QEMU built with
   GTK or SDL; the tests use `-display none` and QMP. Text on a non-active VT blocks in
   `read()` until that VT becomes active; the default active VT is `tty1`.
+
+---
+
+## D-167 — Native Rust toolchain as an opt-in SPAM package
+
+- **Date:** 2026-12-15 · **Status:** accepted by owner; package planned.
+- **Problem:** a native Rust compiler needs upstream code beyond the `no_std`
+  allowance of D-065. Bundling it by default would change the base system.
+- **Decision:** permit upstream `std`, `rustc`, the target sysroot and necessary
+  toolchain components only for a separately installed SPAM package, provisionally
+  `rust`. Use sloplibc, never glibc or musl. Record exact inputs, versions,
+  licenses and reasons before shipping. This is not a general crates.io exception.
+- **Boundary:** neither default images nor their dependency closure may pull in
+  this package. No static `std` in base programs, including SPAM. Existing host
+  Rust build tools and the base `no_std` policy are independent of this decision.
+  Keep upstream sources outside version control and build/test the port separately.
+  Retain the base ELF audit and require a distinct package audit of the actual
+  static ELF and link inputs before distribution.
+- **Acceptance:** boot a clean guest without the toolchain, explicitly install
+  the signed package with SPAM, verify it, compile and run a Rust `std` program
+  in the guest, remove the package and verify that the base still works.

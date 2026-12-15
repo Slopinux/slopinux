@@ -15,7 +15,7 @@ Every tool or component Slopinux uses, at build, test or run time.
 | Free disk (repo filesystem) | 342 GiB |
 | Test user | `make check` runs as a non-root user that has at least one supplementary group (`passwd-test`'s ownership check, D-083; `make check-env` enforces it). Root needs none (CI's root job, D-087), but `make check` as root is only for a throw-away container, never a developer host (AGENTS.md §7) |
 
-## Runtime (inside a Slopinux image)
+## Base runtime (default Slopinux images)
 
 | Name | Version | Purpose | Permitted | Verified |
 |---|---|---|---|---|
@@ -26,6 +26,14 @@ Every tool or component Slopinux uses, at build, test or run time.
 | Rust `core` / `alloc` / `compiler_builtins` | the selected toolchain's prebuilt rlibs (Rust >= 1.96.0, D-099) | Language runtime for Rust components only (D-003, D-065) | yes, Rust components only | yes 2026-12-05 (`check-env`, ELF audit of `rust-test`) |
 
 Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
+
+## Optional packages
+
+The planned `rust` SPAM package may contain upstream `std`, `rustc`, the
+target sysroot and necessary toolchain components under D-167. Rust 1.96.0
+is the porting reference, not a verified package release. No package inputs
+have been added yet. Inventory them here before distribution. The host
+compiler below is a separate build dependency.
 
 ## Build time
 

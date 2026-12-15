@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-15. Only verified facts go here (see AGENTS.md §5).
 
+**Optional Rust package (D-167, 2026-12-15, `rust-optional-package` on PR #240).**
+Owner approved upstream `std`, `rustc` and necessary toolchain components
+only as an explicit SPAM install on sloplibc. Package **PLANNED**, no artifact
+or default image change. `decisions-check` passed; `make check` stopped at
+the local Clippy version gate. R4 full KVM `run-tests` passed on f121256f.
+
 **Rust host R4 gate passed (`sloplibc-r4-unix` on PR #239, D-165/166,
 2026-12-15).** Checked Rust 1.96 Unix call sites. Added returning handlers,
 alternate signal stacks, current-worker stack queries, vector and positional
@@ -3836,9 +3842,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 ## Next tasks (in priority order)
 
 Rust host track (owner request 2026-12-14): see [ROADMAP](ROADMAP.md#rust-host-workstream-owner-request-2026-12-14)
-item 5: define an experimental static x86_64 Slopinux Rust target, check
-the upstream build and link map and boot `println!`. Obtain the owner's
-dependency-boundary decision before shipping upstream `std`.
+item 5 (D-167): define an experimental static x86_64 Slopinux Rust target
+in a separate opt-in build, check upstream inputs and link map, then boot
+`println!` in a dedicated guest. Keep the base `no_std` audit intact.
 
 1. Display (owner request 2026-12-10, D-123–D-128). Phases T, G0/G1a, G2a and G3 are
    implemented: VGA text, the explicit `tty` key, dual-console tests, the `bochs` module

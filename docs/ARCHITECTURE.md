@@ -236,6 +236,11 @@ Its API, limits and RFC 5280 step table are in [docs/sloptls/README.md](sloptls/
 
 ### Rust host workstream: initial x86_64 contract
 
+D-167 confines the upstream port to an explicitly installed SPAM package.
+The base build, its link-map rules and its `std` rejection tests stay in force.
+Port experiments use separate targets and guest fixtures; an opt-in package
+audit must validate the exact toolchain inputs before publication.
+
 Use the CI minimum **Rust 1.96.0** as the first porting reference (D-099);
 newer compilers can still build the existing programs. The current bootstrap
 target selects prebuilt `core` and `alloc`, **not** a GNU libc ABI. Use the
