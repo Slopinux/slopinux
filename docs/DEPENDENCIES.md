@@ -31,9 +31,19 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 
 The planned `rust` SPAM package may contain upstream `std`, `rustc`, the
 target sysroot and necessary toolchain components under D-167. Rust 1.96.0
-is the porting reference, not a verified package release. No package inputs
-have been added yet. Inventory them here before distribution. The host
-compiler below is a separate build dependency.
+is the documented minimum, while the verified R5 opt-in cross-build uses
+the installed host Rust 1.100.1 and its matching source archive. No signed
+`.slpkg`, installer changes or default-image input exists yet.
+
+The opt-in R5 build additionally uses, only when `make run-test-rust-std` is
+requested and never in a default image:
+
+| Name | Version / digest | Purpose | Permitted | Verified |
+|---|---|---|---|---|
+| `rust-src` archive | `rust-src-1.100.1.tar.xz` from `https://static.rust-lang.org/dist/`; SHA-256 `7fa2b6310c255785f6567c5745b38a7c75070703f777d0c8c53a867019b31128` | Upstream `std`/`core`/`alloc` source tree for the opt-in Slopinux target; extracted only under `build/rust-port/` by `rust-port/build.py`, never vendored | yes for D-167 opt-in development; package review still required | yes 2026-12-15 (`run-test-rust-std` with local archive; hash checked by build script) |
+| host `rustc` and `cargo` | 1.100.1 (Arch Rust package) | Build the separate target sysroot and guest; not placed in an image | yes, build-time only | yes 2026-12-15 (`rust-port/build.py`, `run-test-rust-std`) |
+
+The host compiler below is a separate build dependency.
 
 ## Build time
 

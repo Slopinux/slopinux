@@ -626,9 +626,12 @@ are separate milestones.
    handlers and alternate stacks, vectored and positional I/O, fork/execvp,
    realpath and getaddrinfo. Host and KVM tests cover EINTR, restart, short
    reads/writes and child status. See ARCHITECTURE for the selected subset.
-5. **Rust `std` (opt-in only, D-167):** cross-build the target libraries
-   separately, document their inputs and implement the package audit. Boot
-   `println!` in a dedicated guest, then threads, files, subprocesses and sockets.
+5. **Rust `std` (R5 opt-in core gate passed 2026-12-15, D-168):** built the
+   separate `x86_64-unknown-slopinux` sysroot from official rust-src 1.100.1
+   with `rust-port/` adapters and strict link-input audit. Dedicated QEMU guest
+   booted `println!`, threads, TLS destructors, `std::io::pipe`, files,
+   `Command`, stdio and TCP/UDP loopback. Still before distribution: assemble
+   and sign the SPAM package and run its package audit/removal acceptance gate.
 6. **Native compiler:** choose backend, panic/unwind strategy, linker and target
    sysroot from measured dependencies. Cross-build a compiler hosted on Slopinux.
    Gate: prove a clean guest has no toolchain, explicitly install and verify

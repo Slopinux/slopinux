@@ -1098,6 +1098,24 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   sixteen checks (including the Rust worker) as PID 1, prints `rust-test: PASS (16 checks)`
   on `ttyS0` and powers off through `slop_reboot`.
+- `make run-test-rust-std` (opt-in only; **not** part of `make check` or
+  `make run-tests`, D-167/168) — requires a local
+  `RUST_SRC_ARCHIVE=/path/to/rust-src-1.100.1.tar.xz` (SHA-256 in
+  DEPENDENCIES.md) and host Rust 1.100.1. `rust-port/build.py` extracts the
+  official source under `build/rust-port/`, injects the `rust-port` adapters,
+  builds the 13 target archives, compiles `tests/rust/optional-std.rs` with
+  `rust-port/platform.c`, `tests/rust/optional-init.c`, sloplibc `start.o` and
+  `libsloplibc.a`, and checks the exact 24-input link map plus the normal ELF
+  audit (7/7). `make run-test-rust-std` then boots a dedicated initramfs where
+  the wrapper creates `/dev/null`, brings up loopback, runs the Rust `std`
+  guest in a child and compares its exact output. The guest checks `println!`,
+  `thread::scope` with `Mutex`/`Barrier`, four worker TLS destructors,
+  `std::io::pipe`, args/env/current_dir, filesystem operations, `Command`
+  output/status/ENOENT, TCP echo with `ToSocketAddrs`, UDP loopback and the
+  main TLS destructor. Expected: `rust-std: PASS`. The base build and images
+  never invoke or link this test. `tests/rust/optional-init.c` has a local
+  `-Wanalyzer-fd-leak` suppression for the intentional redirected child
+  standard descriptors; both C files pass `gcc -fanalyzer`.
 - `make run-tests` — runs every QEMU suite (thirty: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two

@@ -165,6 +165,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-165 | Returning x86_64 signal handlers and alternate stacks | [sloplibc](sloplibc/DECISIONS.md) |
 | D-166 | Native Unix I/O, process, path and lookup contract for Rust | [sloplibc](sloplibc/DECISIONS.md) |
 | D-167 | Native Rust toolchain as an opt-in SPAM package | project (this file) |
+| D-168 | Opt-in native Rust `std` target and adapter boundary (R5) | project (this file) |
 
 ---
 
@@ -1459,3 +1460,57 @@ one and mark the old one `Superseded by D-NNN`.
 - **Acceptance:** boot a clean guest without the toolchain, explicitly install
   the signed package with SPAM, verify it, compile and run a Rust `std` program
   in the guest, remove the package and verify that the base still works.
+
+
+---
+
+## D-168 — Opt-in native Rust `std` target and adapter boundary (R5)
+
+- **Date:** 2026-12-15 · **Status:** accepted; R5 opt-in prototype gate
+  passed. The signed SPAM package and native compiler remain D-167/R6 work.
+- **Problem:** upstream `std` needs Rust platform modules and C ABI contracts
+  that a GNU host target does not provide for Slopinux. Enabling `std` in the
+  base build would violate D-065/D-167; changing the target to `cfg(unix)`
+  would pull in the upstream Unix/libc modules before their bindings exist.
+- **Choice:** keep the base `no_std` toolchain untouched. `rust-port/` holds
+  the opt-in target JSON (`x86_64-unknown-slopinux`, `target_os="slopinux"`,
+  no `target_family="unix"`), Rust platform adapters and a small C ABI shim.
+  `rust-port/build.py` verifies the SHA-256 of the local official
+  `rust-src-1.100.1.tar.xz` archive, extracts it only under `build/`, copies
+  our adapters into the target selectors and builds a separate `std` sysroot
+  with the host 1.100.1 `rustc`/`cargo` and `RUSTC_BOOTSTRAP=1`. Upstream
+  sources are not vendored. `rust-port/platform.c` is compiled with sloplibc
+  headers and the guest links with `start.o`, `libsloplibc.a`, `platform.o`
+  and `init.o`; the ELF audit and a strict link-input check allow only those
+  objects plus the 13 target rlibs (no `libc`/`unwind` archive members).
+- **Adapters:** allocation (`posix_memalign`/`free`), TLS errno, stdio,
+  `getrandom`, pthread-backed `std::thread`, static TLS destructors, futex
+  synchronization, pipes, filesystem, process spawning, TCP/UDP sockets and
+  address lookup, startup arguments, environment, paths and time. The shim
+  keeps `pthread_attr_t`, `stat`, `dirent`, `sockaddr` and `iovec` layouts
+  identical to sloplibc; `std::process::exit` calls sloplibc `exit`. The path
+  adapter treats Slopinux root paths as POSIX absolute paths. Missing kernel
+  features return errors (for example no-follow chmod/timestamps, creation
+  time, multicast); they never report success.
+- **Boundary:** this is a dedicated opt-in guest, not part of default images,
+  `make check`, or `make run-tests`. Unsupported areas remain: dynamic loading,
+  unwinding (`panic=abort`), `std::os::unix::*` extension APIs, asynchronous
+  signal/stack-overflow integration in `std`, `pre_exec`, process groups and
+  multicast. `Command` supports argv, cwd, environment changes and
+  stdin/stdout/stderr pipes and reports exec failures through a CLOEXEC pipe.
+  The signed `rust` SPAM package, its package audit and removal acceptance
+  test, and a native hosted `rustc` are still R6 work.
+- **Evidence (2026-12-15):** with the local checked
+  `rust-src-1.100.1.tar.xz`, `make BUILD=build/r5
+  RUST_SRC_ARCHIVE=... run-test-rust-std` built 13 target archives and a
+  static guest, passed ELF audit 7/7 with 24 allowed link inputs, and passed
+  QEMU: `Hello from Slopinux!`, `std: threads joined`, `std: fs ok`,
+  `std: process ok`, `std: network ok`, `std: tls dropped`, `rust-std: PASS`.
+  The guest exercises `println!`, `thread::scope`, `Mutex`/`Barrier`, four
+  worker TLS destructors, `std::io::pipe`, args/env/paths, filesystem create/
+  read/write/seek/sync/permissions/copy/rename/symlink/read_dir/remove,
+  `Command::output`/`status`/ENOENT, TCP echo with `ToSocketAddrs`, and UDP
+  loopback. GCC `-fanalyzer` passed on `rust-port/platform.c` and
+  `tests/rust/optional-init.c`. Base regression on the same branch:
+  `libc-test-run` (four variants), `rust-test-run` (8 cases), targeted Clippy
+  and `decisions-check` passed.

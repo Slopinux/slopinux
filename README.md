@@ -11,7 +11,8 @@ the C library, init, shell, core utilities, package manager, networking tools â€
 Slopinux code. No glibc, no musl, no BusyBox, no GNU userland, no systemd.
 
 A native Rust toolchain is [planned as an optional SPAM package](docs/ROADMAP.md#rust-host-workstream-owner-request-2026-12-14).
-It is not yet available.
+Its opt-in R5 `std` cross-build and dedicated QEMU guest are tested through
+`make run-test-rust-std` (D-168), but the signed package is not yet available.
 
 The project owner directs and reviews; AI agents write all of the code, build scripts, tests
 and documentation.

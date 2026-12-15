@@ -251,28 +251,33 @@ rebuild platform-dependent Rust libraries rather than link a GNU `libstd`.
 
 The shared interface is the Slopinux headers and the `ffi` and `net` modules.
 `rust-test` compares independently compiled C and Rust layouts (see TESTING).
-Key constraints for the future platform layer:
+Key constraints for the opt-in platform layer (R5, D-168):
 
-| Area | Current contract | Work before native `std` |
+| Area | Current contract | R5 status |
 |---|---|---|
-| Allocation | 16-byte `malloc`, `posix_memalign` for larger alignments, shared `free` (D-153), private heap lock (D-157) | Validate the port's allocator against this contract |
-| Virtual memory | `AT_PAGESZ` from `getauxval`, private anonymous `mmap`, `mprotect`, `munmap`, configurable worker guard pages | Main-thread bounds may be unknown |
-| Threads and errors | Static TLS (D-154), shared C/Rust `__errno_location()` (D-155), workers (D-156), private mutex (D-157), keys (D-158), static TLS destructors and public pthread lifecycle (D-163/164) | Verify upstream Rust target calls and TLS registration |
-| Shared libc state | Per-thread tokenizer/calendar results (D-159); synchronized environment (D-160); per-thread account records and diagnostics (D-161); per-stream stdio locks (D-162); serialized exit (D-163) | Raw environment and zone globals require caller coordination |
-| Signals | `sigaction`, `sigaltstack`, `raise`, worker stack queries (D-165) | Connect the Rust overflow reporter |
-| Files and processes | Signed 64-bit `off_t`, native `stat`/`dirent`, readv/writev, pread/pwrite, preadv/pwritev, realpath and fork/execvp (D-166) | Connect Rust `Command` child setup and error reporting |
-| Networking | Slopinux socket layouts, `getaddrinfo`/`freeaddrinfo`, `gai_strerror` (D-166) | Check `ToSocketAddrs` and sockets with upstream std |
+| Allocation | 16-byte `malloc`, `posix_memalign` for larger alignments, shared `free` (D-153), private heap lock (D-157) | `rust-port/alloc.rs` uses the contract |
+| Virtual memory | `AT_PAGESZ` from `getauxval`, private anonymous `mmap`, `mprotect`, `munmap`, configurable worker guard pages | Adapter does not install a `std` SIGSEGV overflow handler |
+| Threads and errors | Static TLS (D-154), shared C/Rust `__errno_location()` (D-155), workers (D-156), private mutex (D-157), keys (D-158), static TLS destructors and public pthread lifecycle (D-163/164) | pthread create/join, futex sync and TLS destructors tested from upstream `std` |
+| Shared libc state | Per-thread tokenizer/calendar results (D-159); synchronized environment (D-160); per-thread account records and diagnostics (D-161); per-stream stdio locks (D-162); serialized exit (D-163) | Adapters use the synchronized calls; raw environment/zone globals still need caller coordination |
+| Signals | `sigaction`, `sigaltstack`, `raise`, worker stack queries (D-165) | Direct C/no_std use is tested; upstream `std` overflow reporting is not connected |
+| Files and processes | Signed 64-bit `off_t`, native `stat`/`dirent`, readv/writev, pread/pwrite, preadv/pwritev, realpath and fork/execvp (D-166) | `rust-port` fs/pipe/Command adapters tested; unsupported operations return errors |
+| Networking | Slopinux socket layouts, `getaddrinfo`/`freeaddrinfo`, `gai_strerror` (D-166) | TCP/UDP loopback and `ToSocketAddrs` tested; multicast returns Unsupported |
 
-R4 reference: inspected Rust 1.96.0 `library/std/src/sys/` call sites in
-`fd/unix.rs`, `fs/unix.rs`, `process/unix/unix.rs`, `pal/unix/stack_overflow.rs`
-and `net/connection/socket/mod.rs`. Use the native 64-bit functions, the
-fork/exec path and stream lookup with a NULL service. No GNU binary ABI.
-Current-worker stack queries exclude the guard; initial-stack queries return
-EOPNOTSUPP. These are source-level choices, not a completed upstream build.
+R4/R5 reference: Rust 1.96.0 sources were inspected for the initial contract,
+while the verified R5 cross-build uses official Rust 1.100.1 (matching the
+installed host rustc). `rust-port/build.py` extracts only the checked
+`rust-src-1.100.1.tar.xz` under `build/`, injects `rust-port/*.rs` into the
+target-specific selectors and builds a separate `std` sysroot; `rust-port/platform.c`
+is the original C ABI shim. The link map is checked against the exact 13
+target rlibs plus the port objects/start/libc, and a guest must pass the
+normal ELF audit. No upstream `libc` crate implementation or GNU `libstd` is
+linked. The target deliberately has no `cfg(unix)`: `std::os::unix` APIs and
+libc bindings remain absent, and unsupported platform methods report errors.
 
-This contract covers today's static bridge. Validate the actual Rust 1.96
-`std` platform call sites and final link map against it when porting `std`;
-host import counts alone do not define required entry points.
+The shared static contract remains for base `no_std` components. Host import
+counts alone do not define required entry points. R5 is verified in the
+dedicated guest described in TESTING; the signed SPAM package, package audit
+and native hosted compiler remain R6 work.
 
 R3 shared-state review (2026-12-15, C sources and writable objects in
 `libsloplibc.a`): heap, environment, keys, thread handles, timezone cache,

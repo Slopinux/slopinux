@@ -2,13 +2,33 @@
 
 Last updated: 2026-12-15. Only verified facts go here (see AGENTS.md §5).
 
-**Optional Rust package (D-167, 2026-12-15, `rust-optional-package` on PR #240).**
+**Rust host R5 opt-in core gate passed (`rust-r5-std`, D-168, 2026-12-15).**
+The separate `x86_64-unknown-slopinux` target, `rust-port/` adapters and C
+ABI shim cross-built upstream `std` from hash-checked local
+`rust-src-1.100.1.tar.xz` (host rustc/cargo 1.100.1). The static guest linked
+only 24 allowed inputs (13 target rlibs, port objects, `start.o`,
+`libsloplibc.a`) and passed ELF audit 7/7. QEMU PASS (`rust-std: PASS`):
+`println!`, `thread::scope` with `Mutex`/`Barrier`, four TLS destructors,
+`std::io::pipe`, args/env/paths, filesystem create/read/seek/sync/permissions/
+copy/rename/symlink/read_dir/remove, `Command` output/status/ENOENT, TCP echo
+with `ToSocketAddrs`, UDP loopback and the main TLS drop. GCC `-fanalyzer`
+PASS on `rust-port/platform.c` and `tests/rust/optional-init.c`. Base regression
+on this branch: `libc-test-run` PASS (four variants, including 32 MiB),
+`rust-test-run` PASS (8 cases), `clippy-sloplibc`, `clippy-rust-test` and
+`decisions-check` PASS. All upstream sources stay under `build/`; nothing
+enters base `make`, `make check` or `make run-tests`. Local `make check` now
+passes `check-env`; in this long workspace path it stops in the existing
+`spam-build-run` AF_UNIX path-length test (CI uses a short path). Still R6:
+signed SPAM package, package audit/install/remove acceptance and native
+hosted `rustc`; no default-image change.
+
+**Optional Rust package (D-167, 2026-12-15, `rust-optional-package` on PR #241).**
 Owner approved upstream `std`, `rustc` and necessary toolchain components
 only as an explicit SPAM install on sloplibc. Package **PLANNED**, no artifact
 or default image change. `decisions-check` passed; `make check` stopped at
 the local Clippy version gate. R4 full KVM `run-tests` passed on f121256f.
 
-**Rust host R4 gate passed (`sloplibc-r4-unix` on PR #239, D-165/166,
+**Rust host R4 gate passed (`sloplibc-r4-unix` on PR #240, D-165/166,
 2026-12-15).** Checked Rust 1.96 Unix call sites. Added returning handlers,
 alternate signal stacks, current-worker stack queries, vector and positional
 I/O, PATH exec, canonical paths and address lists over the native resolver.
@@ -22,7 +42,7 @@ Local `make check` still blocked by Arch Clippy version formatting. No new
 dependencies. Main stack bounds unknown; no posix_spawn or named services.
 This tests the native ABI via `no_std`; upstream `std` is R5.
 
-**Rust host R3 gate passed (`sloplibc-r3-complete` on PR #238, D-163/164,
+**Rust host R3 gate passed (`sloplibc-r3-complete` on PR #239, D-163/164,
 2026-12-15).** Public pthread creation, attributes, identity, join, detach
 and exit, serialized process callbacks and static TLS destructors. Rust tests
 now use the public ABI directly. Reviewed shared state and documented caller
@@ -37,7 +57,7 @@ destructor runs). Full `run-tests` tracked on the PR; #237 and #238 passed
 in isolation. `make check` still stops at check-env: Arch reports bare
 `clippy 0.1.100` for rustc 1.100.1, without the expected trailing details.
 
-**Rust host #3i (`sloplibc-thread-stdio` on PR #237, D-162, 2026-12-14).**
+**Rust host #3i (`sloplibc-thread-stdio` on PR #238, D-162, 2026-12-14).**
 Per-stream locks serialize complete operations. The open list is protected
 against concurrent flush-all and close. A fork child resets busy streams with
 an error. Host regression reproduced mixed records before the fix. PASS:
@@ -47,7 +67,7 @@ GCC analyzer on stdio, printf and the stream test, KVM libc, libc UBSan and
 Rust (14 checks). `make check` still blocked by Clippy version detection.
 Full KVM `run-tests` tracked on the PR. The #236 snapshot passed `run-tests`.
 
-**Rust host #3h (`sloplibc-thread-userdb` on PR #236, D-161, 2026-12-14).**
+**Rust host #3h (`sloplibc-thread-userdb` on PR #237, D-161, 2026-12-14).**
 Passwd, group and shadow records, member lists and diagnostics are per-thread;
 trust policy is process-wide. Worker exit frees the three buffers after key
 destructors. Five isolation assertions failed in KVM before the fix. PASS
@@ -58,7 +78,7 @@ Rust (8 host cases), KVM libc, libc UBSan, Rust (14 checks) and console login
 (47 checks). Local `make check` still blocked by Clippy version detection.
 Full KVM `run-tests` tracked on the PR.
 
-**Rust host #3g (`sloplibc-thread-env` on PR #235, D-160, 2026-12-14).**
+**Rust host #3g (`sloplibc-thread-env` on PR #236, D-160, 2026-12-14).**
 Environment calls are locked. Each thread retains its last `getenv` result
 through libc writes until its next lookup or exit. Zone reloads snapshot TZ
 and TZDIR together. Direct `environ` traversal still requires excluding writers.
@@ -69,7 +89,7 @@ its test and tz, slopsh (183 tests), spam-unit (7446 checks), ELF audit suite
 (51 runs plus parser tests). `make check` still blocked by Clippy detection.
 Full KVM `run-tests` tracked on the PR; #234 and #235 passed in isolation.
 
-**Rust host #3f (`sloplibc-thread-calendar` on PR #234, D-159, 2026-12-14).**
+**Rust host #3f (`sloplibc-thread-calendar` on PR #235, D-159, 2026-12-14).**
 Four failures reproduced in KVM before the change: worker clobbered the creator's
 `strtok`, `gmtime`, `localtime` and `tm_zone`. All four now pass, including the
 new TZif reload/round-trip workload. PASS: `libc-test-run` (four variants),
@@ -78,7 +98,7 @@ new TZif reload/round-trip workload. PASS: `libc-test-run` (four variants),
 Local `make check` still blocked by Clippy version detection. Full `run-tests`
 tracked separately on the PR. The #233 snapshot passed full `run-tests`.
 
-**Rust host #3e (`sloplibc-thread-keys` on PR #233, D-158, 2026-12-14).**
+**Rust host #3e (`sloplibc-thread-keys` on PR #234, D-158, 2026-12-14).**
 `pthread.h` and Rust FFI now expose `pthread_key_create`, `pthread_key_delete`,
 `pthread_getspecific` and `pthread_setspecific`. Worker exit runs bounded key
 destructors before join. Thread creation remains private. PASS: `libc-test-run`
@@ -88,7 +108,7 @@ GCC analyzer on the keys and their C tests, ELF audits and KVM `run-test-libc`,
 the Arch Clippy version check. Full `run-tests` tracked separately on the PR.
 The isolated #232 snapshot passed `make run-tests`.
 
-**Rust host #3d (`sloplibc-heap-lock` on PR #232, D-157, 2026-12-14).**
+**Rust host #3d (`sloplibc-heap-lock` on PR #233, D-157, 2026-12-14).**
 Internal workers may now use the shared heap. One private futex mutex covers
 the arena and process copying. Other shared libc state is not yet thread-safe.
 Host PASS: `libc-test-run` (four variants), `malloc-debug-run`, `malloc-test-run`
@@ -97,7 +117,7 @@ KVM PASS: `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust` (12 checks
 including concurrent vector growth). Local `make check` still blocked by
 Clippy version detection. Full `run-tests` tracked separately on the PR.
 
-**Rust host #3c (`sloplibc-thread-start` on PR #231, D-156, 2026-12-14).**
+**Rust host #3c (`sloplibc-thread-start` on PR #232, D-156, 2026-12-14).**
 Internal joinable workers have a guarded stack, fresh TLS, kernel TID exit
 notification and creator-side cleanup. No public pthread ABI. Callbacks must
 avoid unsynchronized state, especially malloc and stdio. Host `libc-test-run`
@@ -107,7 +127,7 @@ ELF audits PASS. KVM `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust`
 PASS (12 Rust checks). `make check` still blocked by local Clippy detection.
 Full `run-tests` for #231 finished successfully; #3c is tested separately.
 
-**Rust host #3b, TLS errno (D-155, `sloplibc-tls-errno` on PR #230,
+**Rust host #3b, TLS errno (D-155, `sloplibc-tls-errno` on PR #231,
 2026-12-14).** C and Rust now access `errno` through `__errno_location()`;
 the unknown-error string buffer also lives in TLS. The fresh-context test
 failed in QEMU before the change and passed afterwards. `make all` PASS,
@@ -127,7 +147,7 @@ ELF audits, KVM `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust`.
 Full `make run-tests` launched separately. `make check` still stops at the
 Clippy version check. `errno` remains global; no secondary threads yet.
 
-**Rust host #2, static ABI (`sloplibc-rust-abi`, on PR #228, 2026-12-14).**
+**Rust host #2, static ABI (`sloplibc-rust-abi`, on PR #229, 2026-12-14).**
 See ARCHITECTURE §4 for the static bridge and Rust 1.96 reference. The new
 cross-language layout check failed before the `SockaddrIn` fix (C alignment
 4, Rust 2). With `repr(C, align(4))`, `rust-test-run` PASS (8 cases),
@@ -3851,9 +3871,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 ## Next tasks (in priority order)
 
 Rust host track (owner request 2026-12-14): see [ROADMAP](ROADMAP.md#rust-host-workstream-owner-request-2026-12-14)
-item 5 (D-167): define an experimental static x86_64 Slopinux Rust target
-in a separate opt-in build, check upstream inputs and link map, then boot
-`println!` in a dedicated guest. Keep the base `no_std` audit intact.
+item 6 (D-167/D-168): assemble and sign the opt-in `rust` SPAM package, implement
+its package audit and clean-guest install/compile/run/remove acceptance gate,
+then cross-build a native hosted `rustc`. Keep the base `no_std` audit intact.
 
 1. Display (owner request 2026-12-10, D-123–D-128). Phases T, G0/G1a, G2a and G3 are
    implemented: VGA text, the explicit `tty` key, dual-console tests, the `bochs` module
