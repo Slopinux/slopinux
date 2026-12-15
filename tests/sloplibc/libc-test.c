@@ -221,6 +221,9 @@ int main(int argc, char **argv, char **envp)
     int env_count = 0;
     int i;
 
+    if (!is_init && argc == 2 && streq(argv[1], "r4-exec-child"))
+        return env_has(envp, "R4_CHILD=ok") && write(1, "exec", 4) == 4 ? 37 : 1;
+
     /* Separate host mode for the script: stderr must be unbuffered, so the formatted
      * text reaches fd 2 before the raw write that follows it. */
     if (!is_init && argc == 2 && streq(argv[1], "slop-stderr-order")) {
@@ -638,6 +641,7 @@ int main(int argc, char **argv, char **envp)
     test_ctype();
     test_files();
     test_process();
+    test_paths(argv[0]);
     test_thread();
     test_keys();
     test_pthread();

@@ -97,6 +97,7 @@ PROBE_OBJS := $(OBJ)/toolchain-probe/start.o $(OBJ)/toolchain-probe/probe.o
 SLOPLIBC_START := $(OBJ)/sloplibc/arch/x86_64/start.o
 SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/arch/x86_64/thread-start.o \
+                        $(OBJ)/sloplibc/arch/x86_64/sigreturn.o \
                         $(OBJ)/sloplibc/src/abort.o \
                         $(OBJ)/sloplibc/src/at.o \
                         $(OBJ)/sloplibc/src/calendar.o \
@@ -137,6 +138,8 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/printf.o \
                         $(OBJ)/sloplibc/src/printf-float.o \
                         $(OBJ)/sloplibc/src/process.o \
+                        $(OBJ)/sloplibc/src/paths.o \
+                        $(OBJ)/sloplibc/src/netdb.o \
                         $(OBJ)/sloplibc/src/pthread.o \
                         $(OBJ)/sloplibc/src/pthread-attr.o \
                         $(OBJ)/sloplibc/src/random.o \

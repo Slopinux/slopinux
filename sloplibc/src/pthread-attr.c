@@ -6,7 +6,7 @@ int pthread_attr_init(pthread_attr_t *attr)
 {
     if (attr == NULL)
         return EINVAL;
-    *attr = (pthread_attr_t){2UL * 1024 * 1024, 4096, PTHREAD_CREATE_JOINABLE};
+    *attr = (pthread_attr_t){2UL * 1024 * 1024, 4096, PTHREAD_CREATE_JOINABLE, NULL};
     return 0;
 }
 
@@ -23,6 +23,16 @@ int pthread_attr_setstacksize(pthread_attr_t *attr, size_t size)
     if (attr == NULL || size < PTHREAD_STACK_MIN || size > INTPTR_MAX - 4096)
         return EINVAL;
     attr->stack_size = size;
+    attr->stack_addr = NULL;
+    return 0;
+}
+
+int pthread_attr_getstack(const pthread_attr_t *attr, void **base, size_t *size)
+{
+    if (!attr || !base || !size)
+        return EINVAL;
+    *base = attr->stack_addr;
+    *size = attr->stack_size;
     return 0;
 }
 

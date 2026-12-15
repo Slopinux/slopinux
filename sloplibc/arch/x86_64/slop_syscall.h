@@ -26,8 +26,16 @@
 #define SLOP_SYS_brk        12L
 #define SLOP_SYS_rt_sigaction   13L
 #define SLOP_SYS_rt_sigprocmask 14L
+#define SLOP_SYS_rt_sigreturn 15
+#define SLOP_SYS_sigaltstack 131L
 #define SLOP_SYS_rt_sigpending  127L
 #define SLOP_SYS_ioctl      16L
+#define SLOP_SYS_pread64    17L
+#define SLOP_SYS_pwrite64   18L
+#define SLOP_SYS_readv      19L
+#define SLOP_SYS_writev     20L
+#define SLOP_SYS_preadv     295L
+#define SLOP_SYS_pwritev    296L
 #define SLOP_SYS_access     21L
 #define SLOP_SYS_dup2       33L
 #define SLOP_SYS_nanosleep  35L

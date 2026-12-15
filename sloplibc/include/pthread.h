@@ -10,6 +10,7 @@ typedef struct {
     size_t stack_size;
     size_t guard_size;
     int detach_state;
+    void *stack_addr;
 } pthread_attr_t;
 #define PTHREAD_CREATE_JOINABLE 0
 #define PTHREAD_CREATE_DETACHED 1
@@ -19,6 +20,9 @@ int pthread_attr_init(pthread_attr_t *attr);
 int pthread_attr_destroy(pthread_attr_t *attr);
 int pthread_attr_setstacksize(pthread_attr_t *attr, size_t size);
 int pthread_attr_getstacksize(const pthread_attr_t *attr, size_t *size);
+/* Current worker only; kernel-created initial stack has no known bounds. */
+int pthread_getattr_np(pthread_t thread, pthread_attr_t *attr);
+int pthread_attr_getstack(const pthread_attr_t *attr, void **base, size_t *size);
 int pthread_attr_setguardsize(pthread_attr_t *attr, size_t size);
 int pthread_attr_getguardsize(const pthread_attr_t *attr, size_t *size);
 int pthread_attr_setdetachstate(pthread_attr_t *attr, int state);

@@ -2,6 +2,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <netinet/in.h>
+#include <netdb.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -47,7 +48,14 @@ size_t rust_abi_value(size_t index)
         TYPE(size_t), TYPE(ssize_t), TYPE(pid_t), TYPE(off_t), TYPE(socklen_t),
         TYPE(pthread_key_t), TYPE(pthread_t), TYPE(pthread_attr_t),
         offsetof(pthread_attr_t, stack_size), offsetof(pthread_attr_t, guard_size),
-        offsetof(pthread_attr_t, detach_state),
+        offsetof(pthread_attr_t, detach_state), offsetof(pthread_attr_t, stack_addr),
+        TYPE(struct iovec), FIELD(iovec, iov_base), FIELD(iovec, iov_len),
+        TYPE(stack_t), offsetof(stack_t, ss_sp), offsetof(stack_t, ss_flags), offsetof(stack_t, ss_size),
+        TYPE(siginfo_t), offsetof(siginfo_t, si_signo), offsetof(siginfo_t, si_errno),
+        offsetof(siginfo_t, si_code), offsetof(siginfo_t, si_addr),
+        TYPE(struct addrinfo), FIELD(addrinfo, ai_flags), FIELD(addrinfo, ai_family),
+        FIELD(addrinfo, ai_socktype), FIELD(addrinfo, ai_protocol), FIELD(addrinfo, ai_addrlen),
+        FIELD(addrinfo, ai_addr), FIELD(addrinfo, ai_canonname), FIELD(addrinfo, ai_next),
         TYPE(struct timespec), FIELD(timespec, tv_sec), FIELD(timespec, tv_nsec),
         TYPE(struct stat), FIELD(stat, st_dev), FIELD(stat, st_ino), FIELD(stat, st_nlink),
         FIELD(stat, st_mode), FIELD(stat, st_uid), FIELD(stat, st_gid), FIELD(stat, slop_pad0),

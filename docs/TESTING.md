@@ -73,6 +73,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   across flush-all and (in KVM) fork. The child checks the error indicator,
   clears it and closes its stream; the parent reader still receives its byte.
   Run these before deliberate heap exhaustion so worker stacks can be mapped.
+  D-165/166: check interrupted and restarted blocking reads, alternate-stack
+  sender/mask delivery and (in QEMU) a worker guard fault's exact address.
+  Exercise short scatter reads, an RLIMIT_FSIZE short vector write, offsets
+  over 4 GiB, unchanged cursor, symlink loops, re-exec via PATH with a pipe
+  and status 37, numeric and passive lookups, and guest-only `/etc/hosts`.
   `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and
@@ -368,7 +373,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `build/reports/login-initramfs-*.txt` (#5b).
 - `make rust-test-run` (part of `make check`) — Stage 8 #1 (D-065): runs the Rust test
   program `rust-test` (sloplibc's Rust interface over the C sloplibc) on the host: its
-  fifteen checks (public pthread cleanup, concurrent environment, key destructor, initial-thread TLS, Rust worker, C/Rust ABI,
+  sixteen checks (Unix vector pipe and stream lookup, public pthread cleanup, concurrent environment, key destructor, initial-thread TLS, Rust worker, C/Rust ABI,
   guarded mapping, vector growth, formatting, boxes,
   64- and 4096-byte aligned allocation
   and growth, a failed `try_reserve`, `errno` from a failed write, 128-bit arithmetic),
@@ -1089,7 +1094,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   the page size, alignment errors, adjacent page and permission restoration
   without deliberately faulting.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
-  fifteen checks (including the Rust worker) as PID 1, prints `rust-test: PASS (15 checks)`
+  sixteen checks (including the Rust worker) as PID 1, prints `rust-test: PASS (16 checks)`
   on `ttyS0` and powers off through `slop_reboot`.
 - `make run-tests` — runs every QEMU suite (thirty: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
@@ -1792,8 +1797,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   build ID is mapped; those two are checked directly (mount flags, the
   `no_new_privs` flag). Not tested at all (no such filesystem in the images): the
   overlap check on btrfs subvolumes, FUSE or network filesystems and the refusal of
-  overlayfs (D-112 residuals); a caller's SIGCHLD handler reaping the init (sloplibc's
-  `sigaction` installs no handlers; `conclude`'s ECHILD case is a table check); the
+  overlayfs (D-112 residuals); a caller's SIGCHLD handler reaping the init
+  (`conclude`'s ECHILD case is a table check); the
   child's re-check that the base `/bin` it opened is the one the caller checked (a
   rename at the right moment cannot be produced on demand).
 - The new sloplibc calls (`unshare`, `slop_clone`, `pivot_root`, `chroot`,

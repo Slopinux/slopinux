@@ -53,6 +53,25 @@ static struct slop_pthread **find(pthread_t id)
     return link;
 }
 
+int pthread_getattr_np(pthread_t id, pthread_attr_t *attr)
+{
+    if (!attr)
+        return EINVAL;
+    struct slop_thread *t = slop_running;
+    if (!t || id != pthread_self())
+        return EOPNOTSUPP;
+    slop_mutex_lock(&slop_threads_mutex);
+    struct slop_pthread *p = *find(id);
+    *attr = (pthread_attr_t){
+        .stack_size = t->length - t->guard,
+        .stack_addr = (unsigned char *)t->stack + t->guard,
+        .guard_size = t->guard,
+        .detach_state = p && p->detached ? PTHREAD_CREATE_DETACHED : PTHREAD_CREATE_JOINABLE,
+    };
+    slop_mutex_unlock(&slop_threads_mutex);
+    return 0;
+}
+
 static void *start(void *arg)
 {
     struct slop_pthread *p = arg;

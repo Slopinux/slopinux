@@ -622,9 +622,10 @@ are separate milestones.
    (D-163) and public pthread lifecycle (D-164) tested from C and Rust FFI.
    Gate passed in QEMU: concurrent allocations, isolated errors/TLS, teardown,
    join contention, detached workers and repeated C/Rust thread lifecycles.
-4. **Unix interfaces:** signal handlers and alternate stacks, vectored and
-   positional I/O, process spawning, paths and resolver interfaces as required
-   by the target contract. Test interrupts, partial I/O and child exit status.
+4. **Unix interfaces (R4 gate passed 2026-12-15, D-165/166):** signal
+   handlers and alternate stacks, vectored and positional I/O, fork/execvp,
+   realpath and getaddrinfo. Host and KVM tests cover EINTR, restart, short
+   reads/writes and child status. See ARCHITECTURE for the selected subset.
 5. **Rust `std`:** before shipping upstream code, obtain an owner decision on
    the runtime dependency boundary and audit rules. Cross-build the target
    libraries; boot `println!`, then threads, files, subprocesses and sockets.

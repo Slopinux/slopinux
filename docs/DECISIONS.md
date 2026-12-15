@@ -162,6 +162,8 @@ one and mark the old one `Superseded by D-NNN`.
 | D-162 | Per-stream stdio locking and fork handling | [sloplibc](sloplibc/DECISIONS.md) |
 | D-163 | Serialized process exit and static TLS destructors | [sloplibc](sloplibc/DECISIONS.md) |
 | D-164 | Public x86_64 pthread lifecycle, join ownership and detached teardown | [sloplibc](sloplibc/DECISIONS.md) |
+| D-165 | Returning x86_64 signal handlers and alternate stacks | [sloplibc](sloplibc/DECISIONS.md) |
+| D-166 | Native Unix I/O, process, path and lookup contract for Rust | [sloplibc](sloplibc/DECISIONS.md) |
 
 ---
 

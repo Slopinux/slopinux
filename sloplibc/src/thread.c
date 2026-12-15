@@ -75,6 +75,7 @@ int slop_thread_launch(struct slop_thread *t, void *(*run)(void *), void *arg,
         return (int)base;
     t->stack = (void *)base;
     t->length = stack + guard;
+    t->guard = guard;
     ret = slop_syscall3(SLOP_SYS_mprotect, base + guard, stack, PROT_READ | PROT_WRITE);
     if (ret == 0)
         ret = slop_tls_prepare(slop_auxv, &t->tls);

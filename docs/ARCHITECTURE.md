@@ -251,12 +251,19 @@ Key constraints for the future platform layer:
 | Area | Current contract | Work before native `std` |
 |---|---|---|
 | Allocation | 16-byte `malloc`, `posix_memalign` for larger alignments, shared `free` (D-153), private heap lock (D-157) | Validate the port's allocator against this contract |
-| Virtual memory | `AT_PAGESZ` from `getauxval`, private anonymous `mmap`, `mprotect`, `munmap`, configurable worker guard pages | Overflow reporting via signals |
+| Virtual memory | `AT_PAGESZ` from `getauxval`, private anonymous `mmap`, `mprotect`, `munmap`, configurable worker guard pages | Main-thread bounds may be unknown |
 | Threads and errors | Static TLS (D-154), shared C/Rust `__errno_location()` (D-155), workers (D-156), private mutex (D-157), keys (D-158), static TLS destructors and public pthread lifecycle (D-163/164) | Verify upstream Rust target calls and TLS registration |
 | Shared libc state | Per-thread tokenizer/calendar results (D-159); synchronized environment (D-160); per-thread account records and diagnostics (D-161); per-stream stdio locks (D-162); serialized exit (D-163) | Raw environment and zone globals require caller coordination |
-| Signals | Slopinux `sigset_t` and `sigaction`, default/ignore dispositions only | Alternate stack and handlers before Rust stack-overflow reporting |
-| Files and processes | Native `off_t` is signed 64-bit; use Slopinux `stat`/`dirent`, not GNU `*64` layouts | Check vectored/positional I/O, child setup and error reporting |
-| Networking | Slopinux socket layouts and caller-owned resolver buffers | Adapt address lookup and errors to Rust interfaces |
+| Signals | `sigaction`, `sigaltstack`, `raise`, worker stack queries (D-165) | Connect the Rust overflow reporter |
+| Files and processes | Signed 64-bit `off_t`, native `stat`/`dirent`, readv/writev, pread/pwrite, preadv/pwritev, realpath and fork/execvp (D-166) | Connect Rust `Command` child setup and error reporting |
+| Networking | Slopinux socket layouts, `getaddrinfo`/`freeaddrinfo`, `gai_strerror` (D-166) | Check `ToSocketAddrs` and sockets with upstream std |
+
+R4 reference: inspected Rust 1.96.0 `library/std/src/sys/` call sites in
+`fd/unix.rs`, `fs/unix.rs`, `process/unix/unix.rs`, `pal/unix/stack_overflow.rs`
+and `net/connection/socket/mod.rs`. Use the native 64-bit functions, the
+fork/exec path and stream lookup with a NULL service. No GNU binary ABI.
+Current-worker stack queries exclude the guard; initial-stack queries return
+EOPNOTSUPP. These are source-level choices, not a completed upstream build.
 
 This contract covers today's static bridge. Validate the actual Rust 1.96
 `std` platform call sites and final link map against it when porting `std`;

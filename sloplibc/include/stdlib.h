@@ -3,6 +3,9 @@
 
 #include <stddef.h>
 
+/* Pass a 4096-byte buffer or NULL for a malloc-owned result. */
+char *realpath(const char *path, char *resolved);
+
 /*
  * Mutex-protected heap allocator on brk(2). malloc(0) returns NULL; free(NULL) is a
  * no-op. Errors set errno and return NULL (ENOMEM, EINVAL).

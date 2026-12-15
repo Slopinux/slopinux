@@ -15,6 +15,7 @@ void test_strings(void);
 void test_ctype(void);
 void test_files(void);
 void test_process(void);
+void test_paths(const char *binary);
 void test_thread(void);
 void test_keys(void);
 void test_pthread(void);

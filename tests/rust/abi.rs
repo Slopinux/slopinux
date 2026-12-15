@@ -240,6 +240,37 @@ pub fn check_tls() -> bool {
     }
 }
 
+pub fn check_unix() -> bool {
+    let mut fds = [-1; 2];
+    let mut data = [0u8; 8];
+    let input = ffi::Iovec { iov_base: data.as_mut_ptr().cast(), iov_len: data.len() };
+    let output = [b"ab", b"cd"].map(|s| ffi::Iovec {
+        iov_base: s.as_ptr().cast_mut().cast(), iov_len: s.len(),
+    });
+    let hints = net::AddrInfo { ai_socktype: net::SOCK_STREAM, ..Default::default() };
+    let mut list = core::ptr::null_mut();
+    // SAFETY: all buffers live across the calls. Close the writer before
+    // reading, and inspect only a matching address before releasing the list.
+    unsafe {
+        if ffi::pipe2(fds.as_mut_ptr(), ffi::O_CLOEXEC) != 0 {
+            return false;
+        }
+        let mut ok = ffi::writev(fds[1], output.as_ptr(), 2) == 4;
+        ok &= ffi::close(fds[1]) == 0;
+        ok &= ffi::readv(fds[0], &input, 1) == 4 && &data[..4] == b"abcd";
+        ok &= ffi::close(fds[0]) == 0;
+        if net::getaddrinfo(c"127.0.0.1".as_ptr(), core::ptr::null(), &hints, &mut list) != 0 {
+            return false;
+        }
+        ok &= !list.is_null() && (*list).ai_family == net::AF_INET
+            && (*list).ai_addrlen as usize == size_of::<net::SockaddrIn>()
+            && !(*list).ai_addr.is_null()
+            && (*(*list).ai_addr.cast::<net::SockaddrIn>()).sin_addr == [127, 0, 0, 1];
+        net::freeaddrinfo(list);
+        ok
+    }
+}
+
 pub fn check() -> bool {
     let mut index = 0;
     macro_rules! compare {
@@ -274,7 +305,12 @@ pub fn check() -> bool {
     layout!(net::socklen_t);
     layout!(ffi::pthread_key_t);
     layout!(ffi::pthread_t);
-    layout!(ffi::pthread_attr_t, stack_size, guard_size, detach_state);
+    layout!(ffi::pthread_attr_t, stack_size, guard_size, detach_state, stack_addr);
+    layout!(ffi::Iovec, iov_base, iov_len);
+    layout!(ffi::SignalStack, ss_sp, ss_flags, ss_size);
+    layout!(ffi::SigInfo, si_signo, si_errno, si_code, si_addr);
+    layout!(net::AddrInfo, ai_flags, ai_family, ai_socktype, ai_protocol, ai_addrlen,
+            ai_addr, ai_canonname, ai_next);
     layout!(ffi::Timespec, tv_sec, tv_nsec);
     layout!(ffi::Stat, st_dev, st_ino, st_nlink, st_mode, st_uid, st_gid, slop_pad0,
             st_rdev, st_size, st_blksize, st_blocks, st_atim, st_mtim, st_ctim, slop_reserved);

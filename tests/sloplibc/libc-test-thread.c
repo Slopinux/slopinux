@@ -74,6 +74,34 @@ static void *touch_guard(void *arg)
     return NULL;
 }
 
+static unsigned char emergency[SIGSTKSZ];
+static _Atomic uintptr_t guard_byte;
+
+static void fault(int signal, siginfo_t *info, void *ctx)
+{
+    _exit(signal == SIGSEGV && ctx && (uintptr_t)info->si_addr == guard_byte &&
+          (uintptr_t)&signal - (uintptr_t)emergency < sizeof emergency ? 42 : 1);
+}
+
+static void *guard_worker(void *arg)
+{
+    pthread_attr_t attr;
+    void *base;
+    size_t size, guard;
+    stack_t stack = {emergency, 0, sizeof emergency};
+    struct sigaction action = {.sa_sigaction = fault, .sa_flags = SA_SIGINFO | SA_ONSTACK};
+    if (pthread_getattr_np(pthread_self(), &attr) != 0 ||
+        pthread_attr_getstack(&attr, &base, &size) != 0 ||
+        pthread_attr_getguardsize(&attr, &guard) != 0 || guard != 4096 ||
+        (uintptr_t)&attr - (uintptr_t)base >= size || pthread_attr_destroy(&attr) != 0 ||
+        sigaltstack(&stack, NULL) != 0 || sigaction(SIGSEGV, &action, NULL) != 0)
+        _exit(2);
+    /* Publish before the faulting store, even under optimization. */
+    guard_byte = (uintptr_t)base - 1;
+    *(volatile unsigned char *)guard_byte = 1;
+    return arg;
+}
+
 static void test_guard(void)
 {
     int status;
@@ -87,6 +115,15 @@ static void test_guard(void)
     }
     expect(pid > 0 && waitpid(pid, &status, 0) == pid && WIFSIGNALED(status) &&
            WTERMSIG(status) == SIGSEGV, "worker stack has an inaccessible low guard page");
+    pid = fork();
+    if (pid == 0) {
+        pthread_t id;
+        if (pthread_create(&id, NULL, guard_worker, NULL) != 0)
+            _exit(3);
+        _exit(pthread_join(id, NULL) == 0 ? 4 : 5);
+    }
+    expect(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+           WEXITSTATUS(status) == 42, "alternate stack receives the worker guard fault address");
 }
 
 static void test_exhaustion(void)

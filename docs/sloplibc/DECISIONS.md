@@ -1243,3 +1243,48 @@ D-162 adds stream synchronization and child handling at process copy.
   or general POSIX thread compatibility. Return normally from Rust callbacks:
   direct `pthread_exit` does not unwind Rust stack locals. Integration with
   upstream `std` and its actual TLS registration path is R5.
+
+---
+
+## D-165 — Returning x86_64 signal handlers and alternate stacks
+
+- **Date:** 2026-12-15 · **Status:** accepted; supersedes the disposition-only
+  restriction of D-030. Existing event loops still use signalfd.
+- **Problem:** a synchronous stack fault cannot wait for an event loop.
+  Rust 1.96 `sys/pal/unix/stack_overflow.rs` needs a fault address, a working
+  signal stack and the usable stack boundary. Blocking I/O must expose EINTR.
+- **Choice:** retain the native eight-byte mask. Translate `sigaction` to the
+  kernel layout, install an internal `rt_sigreturn` assembly trampoline and
+  hide `SA_RESTORER` on readback. Accept `SA_SIGINFO`, `SA_ONSTACK` and
+  `SA_RESTART`; reject unknown bits. Expose the sender and synchronous fault
+  variants of x86_64 siginfo. `raise` targets this thread via tgkill.
+- **Ownership:** the caller installs a `sigaltstack` per thread, keeps it alive
+  until disabled and uses only async-signal-safe operations in handlers.
+  `pthread_getattr_np` reports the current worker's actual page-rounded usable
+  stack and guard separately. `pthread_attr_t` gains a query-only base pointer;
+  rebuild C and Rust together. Return EOPNOTSUPP for peers and the initial
+  stack: neither RLIMIT_STACK nor the current stack pointer gives its exact
+  low boundary. The port must handle an unknown main-thread guard.
+
+---
+
+## D-166 — Native Unix I/O, process, path and lookup contract for Rust
+
+- **Date:** 2026-12-15 · **Status:** accepted for R4.
+- **Problem:** Rust's Unix platform layer has multiple OS-specific branches.
+  A static Slopinux target needs one tested route, not every GNU alias.
+- **Choice:** one syscall per vector or positional operation, with native
+  signed 64-bit offsets, short counts and EINTR visible. Use the `fork` +
+  child setup + `execvp` path, not `posix_spawn`. Lock the environment across
+  PATH search and exec; default `/bin:/usr/bin`, empty entry means current
+  directory. Preserve EACCES across misses. ENOEXEC is returned directly:
+  no implicit shell. `execvp` is not async-signal-safe.
+- **Paths:** `realpath` walks components without requiring procfs. Resolve
+  symlinks before `..`, cap expansion at 40 links and 4096 bytes including
+  NUL. NULL output transfers a heap string. This is path formatting, not
+  protection against concurrent filesystem changes.
+- **Lookup:** adapt the existing D-074 hosts/DNS resolver, not a second
+  implementation. A list owns its socket addresses; `freeaddrinfo` frees it.
+  Limit 64 addresses, TCP/UDP, IPv4/IPv6, numeric service or NULL. No service
+  database, canonical names, scope IDs or address sorting. Return EAI codes,
+  with errno for EAI_SYSTEM. The default resolver trust limits still apply.

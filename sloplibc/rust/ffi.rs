@@ -21,6 +21,7 @@ pub struct pthread_attr_t {
     pub stack_size: size_t,
     pub guard_size: size_t,
     pub detach_state: c_int,
+    pub stack_addr: *mut c_void,
 }
 
 pub const PTHREAD_CREATE_JOINABLE: c_int = 0;
@@ -171,7 +172,7 @@ pub const F_SETFL: c_int = 4;
 pub const F_DUPFD_CLOEXEC: c_int = 1030;
 pub const S_IFIFO: c_uint = 0o010000;
 
-/// `signal.h`: the C `struct sigaction` (SIG_DFL/SIG_IGN only, D-030) and `sigset_t`.
+/// `signal.h`: the C `struct sigaction` and `sigset_t`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SigSet {
@@ -180,13 +181,43 @@ pub struct SigSet {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SigAction {
-    /// 0 = SIG_DFL, 1 = SIG_IGN (a function pointer only when reported, never set).
+    /// 0 = SIG_DFL, 1 = SIG_IGN, otherwise an extern C handler (signature per SA_SIGINFO).
     pub sa_handler: usize,
     pub sa_mask: SigSet,
     pub sa_flags: c_int,
 }
 pub const SIG_DFL: usize = 0;
 pub const SIG_IGN: usize = 1;
+pub const SA_SIGINFO: c_int = 4;
+pub const SA_ONSTACK: c_int = 0x08000000;
+pub const SA_RESTART: c_int = 0x10000000;
+pub const SS_DISABLE: c_int = 2;
+pub const SIGSTKSZ: usize = 65536;
+pub const SIGSEGV: c_int = 11;
+pub const SIGBUS: c_int = 7;
+
+#[repr(C)]
+pub struct SignalStack {
+    pub ss_sp: *mut c_void,
+    pub ss_flags: c_int,
+    pub ss_size: size_t,
+}
+
+/// Fault signal view only: si_addr overlaps other payloads for non-faults.
+#[repr(C)]
+pub struct SigInfo {
+    pub si_signo: c_int,
+    pub si_errno: c_int,
+    pub si_code: c_int,
+    pub si_addr: *mut c_void,
+    reserved: [u8; 104],
+}
+
+#[repr(C)]
+pub struct Iovec {
+    pub iov_base: *mut c_void,
+    pub iov_len: size_t,
+}
 pub const SIG_SETMASK: c_int = 2;
 pub const SIGCHLD: c_int = 17;
 pub const SA_NOCLDWAIT: c_int = 2;
@@ -257,6 +288,7 @@ pub struct Sha256Ctx {
 
 // sys/auxv.h and sys/mman.h (x86_64).
 pub const AT_PAGESZ: c_ulong = 6;
+pub const AT_MINSIGSTKSZ: c_ulong = 51;
 pub const PROT_NONE: c_int = 0;
 pub const PROT_READ: c_int = 1;
 pub const PROT_WRITE: c_int = 2;
@@ -295,6 +327,10 @@ extern "C" {
     pub fn pthread_equal(a: pthread_t, b: pthread_t) -> c_int;
     pub fn pthread_exit(result: *mut c_void) -> !;
     pub fn pthread_attr_init(attr: *mut pthread_attr_t) -> c_int;
+    pub fn pthread_getattr_np(thread: pthread_t, attr: *mut pthread_attr_t) -> c_int;
+    pub fn pthread_attr_getstack(
+        attr: *const pthread_attr_t, base: *mut *mut c_void, size: *mut size_t,
+    ) -> c_int;
     pub fn pthread_attr_destroy(attr: *mut pthread_attr_t) -> c_int;
     pub fn pthread_attr_setstacksize(attr: *mut pthread_attr_t, size: size_t) -> c_int;
     pub fn pthread_attr_getstacksize(attr: *const pthread_attr_t, size: *mut size_t) -> c_int;
@@ -327,6 +363,14 @@ extern "C" {
     // unistd.h
     pub fn read(fd: c_int, buf: *mut c_void, count: size_t) -> ssize_t;
     pub fn write(fd: c_int, buf: *const c_void, count: size_t) -> ssize_t;
+    pub fn pread(fd: c_int, buf: *mut c_void, count: size_t, offset: off_t) -> ssize_t;
+    pub fn pwrite(fd: c_int, buf: *const c_void, count: size_t, offset: off_t) -> ssize_t;
+    pub fn readv(fd: c_int, vec: *const Iovec, count: c_int) -> ssize_t;
+    pub fn writev(fd: c_int, vec: *const Iovec, count: c_int) -> ssize_t;
+    pub fn preadv(fd: c_int, vec: *const Iovec, count: c_int, offset: off_t) -> ssize_t;
+    pub fn pwritev(fd: c_int, vec: *const Iovec, count: c_int, offset: off_t) -> ssize_t;
+    pub fn execvp(file: *const c_char, argv: *const *const c_char) -> c_int;
+    pub fn realpath(path: *const c_char, resolved: *mut c_char) -> *mut c_char;
     pub fn close(fd: c_int) -> c_int;
     pub fn getpid() -> pid_t;
     pub fn kill(pid: pid_t, signal: c_int) -> c_int;
@@ -534,6 +578,8 @@ extern "C" {
     pub fn getresgid(rgid: *mut c_uint, egid: *mut c_uint, sgid: *mut c_uint) -> c_int;
     pub fn getgroups(size: c_int, list: *mut c_uint) -> c_int;
     pub fn sigaction(signum: c_int, act: *const SigAction, oldact: *mut SigAction) -> c_int;
+    pub fn sigaltstack(stack: *const SignalStack, old: *mut SignalStack) -> c_int;
+    pub fn raise(signal: c_int) -> c_int;
     pub fn sigprocmask(how: c_int, set: *const SigSet, oldset: *mut SigSet) -> c_int;
     pub fn nanosleep(req: *const Timespec, rem: *mut Timespec) -> c_int;
     pub fn setgroups(size: size_t, list: *const c_uint) -> c_int;

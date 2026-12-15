@@ -9,6 +9,7 @@
 struct slop_thread {
     void *stack;
     size_t length;
+    size_t guard;
     struct slop_tls tls;
     int tid;
     int finished;
