@@ -3360,6 +3360,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 ## Rust host CI follow-up (2026-12-15)
 
+- From #231: the P-256 branch audit now includes sloplibc's `errno.o`.
+  The D-155 accessor has no conditional branches; it is checked, not exempted.
 - From #229: `check-env` accepts matching Clippy without build metadata
   (26 tools, 14 version cases passed). The SPAM expiry test distinguishes
   HTTP 404 from port 40469; the original CI diagnostic now passes and a

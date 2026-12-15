@@ -438,6 +438,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   secret-dependent ECDH path from its two roots `slop_p256_public_key`/`slop_p256_ecdh`
   down and fails if a function reachable from a root (derived from the objects' calls
   and relocations) is missing; ECDSA and RSA verification (public data) are not in it.
+  The TLS `__errno_location` on P-256 error paths is scanned directly in
+  sloplibc's `errno.o` and must have no conditional branches or unchecked calls.
   `slopcrypto-test.sh` also fails if `libslopcrypto.a` or `libslopcrypto-ubsan.a`
   contains the test-only RSA entry.
 - `make sloptls-test-run` (part of `make check`, Stage 8 #13 part 3, D-115) — runs
