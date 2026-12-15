@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import pty
+import re
 import shutil
 import time
 
@@ -222,11 +223,19 @@ def size_bound(v):
 
 
 # ------------------------------------------------------------------ item 4
+def expired_without_404(message):
+    # A loopback port such as 40469 is not an HTTP status.
+    return "expired" in message and not re.search(r"(?<!\d)404(?!\d)", message)
+
+
 def messages(v):
     """Review item 4: no stale 404 detail on an unrelated error; the `repo add`
     probe names its bound; an archive failure names each server's reason."""
     s, serve, tool = v["s"], v["serve"], v["tool"]
     # An expired root after the walk's 404 for the next root version.
+    sample = "repository update failed: exp (127.0.0.1:40469: root metadata has expired)"
+    assert expired_without_404(sample)
+    assert not expired_without_404(sample + " HTTP 404")
     d = v["fresh_dir"]("expiring")
     expires = s.now() + 8
     anchor = s.publish(d, "exp", roots=[s.root(expires=expires)], packages=tool())["1"]
@@ -236,7 +245,7 @@ def messages(v):
     while s.now() <= expires + 1:
         time.sleep(0.5)
     error = s.error(st, "update")
-    assert "expired" in error["message"] and "404" not in error["message"], error
+    assert expired_without_404(error["message"]), error
     assert s.value(st, "repo", "list")[0]["last_update"] == "expired:root", s.value(st, "repo", "list")
     # A server that answers every root version with a valid-looking file that is
     # not the pinned one: 1,024 versions at most, then the error says so.

@@ -3368,6 +3368,8 @@ on host internet access, ping socket permissions and the remote service.
 with scratch Rust/Clippy executables and rlib files. It checks acceptance of stable
 Rust 1.96.0 and newer, numeric version ordering (including 1.100.0), rejection of
 older, malformed and prerelease versions, and rejection of mismatched Clippy.
+Both a bare Clippy version (Arch) and one with build metadata must match
+the whole compiler series, not just its prefix.
 The real compiler, its rlibs and the resulting binaries still pass the ordinary
 build, Clippy, dependency audit and reproducibility checks (D-099).
 
