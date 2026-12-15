@@ -41,6 +41,7 @@ char *strerror(int error)
     case EROFS: return "Read-only file system";
     case EPIPE: return "Broken pipe";
     case ERANGE: return "Numerical result out of range";
+    case EDEADLK: return "Resource deadlock avoided";
     case ENAMETOOLONG: return "File name too long";
     case ENOSYS: return "Function not implemented";
     case ENOTEMPTY: return "Directory not empty";

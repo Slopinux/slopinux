@@ -18,9 +18,33 @@ slop_thread_clone:
         xor     %ebp, %ebp
         mov     %r9, %rdi
         call    slop_thread_run
-        xor     %edi, %edi
-        mov     $SLOP_SYS_exit, %eax   /* exit this thread only */
-        syscall
         ud2
         .size slop_thread_clone, . - slop_thread_clone
+
+        /* A detached thread has no joiner. Unmap TLS, then the current
+         * stack, and exit without touching memory again. syscall clobbers
+         * rcx and r11, so keep the stack length in r8. */
+        .globl slop_thread_retire
+        .type slop_thread_retire, @function
+slop_thread_retire:
+        mov     %rcx, %r8
+        mov     $SLOP_SYS_munmap, %eax
+        syscall
+        test    %rax, %rax
+        jnz     .Lfailed
+        mov     %rdx, %rdi
+        mov     %r8, %rsi
+        mov     $SLOP_SYS_munmap, %eax
+        syscall
+        test    %rax, %rax
+        jnz     .Lfailed
+        xor     %edi, %edi
+        mov     $SLOP_SYS_exit, %eax
+        syscall
+.Lfailed:
+        mov     $134, %edi
+        mov     $SLOP_SYS_exit_group, %eax
+        syscall
+        ud2
+        .size slop_thread_retire, . - slop_thread_retire
         .section .note.GNU-stack, "", @progbits

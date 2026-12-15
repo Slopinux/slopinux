@@ -1,5 +1,6 @@
 /* Internal worker tests. Only the creator reports failures or calls stdio. */
 #include <errno.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -101,6 +102,9 @@ static void test_exhaustion(void)
         errno = EIO;
         if (slop_thread_start(&t, quick, NULL) != -ENOMEM || errno != EIO)
             _exit(2);
+        pthread_t id = 123;
+        if (pthread_create(&id, NULL, quick, NULL) != EAGAIN || id != 123 || errno != EIO)
+            _exit(4);
         _exit(slop_thread_join(&t, NULL) == -EINVAL ? 0 : 3);
     }
     expect(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&

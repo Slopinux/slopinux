@@ -368,7 +368,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `build/reports/login-initramfs-*.txt` (#5b).
 - `make rust-test-run` (part of `make check`) — Stage 8 #1 (D-065): runs the Rust test
   program `rust-test` (sloplibc's Rust interface over the C sloplibc) on the host: its
-  fourteen checks (concurrent environment, key destructor, initial-thread TLS, Rust worker, C/Rust ABI,
+  fifteen checks (public pthread cleanup, concurrent environment, key destructor, initial-thread TLS, Rust worker, C/Rust ABI,
   guarded mapping, vector growth, formatting, boxes,
   64- and 4096-byte aligned allocation
   and growth, a failed `try_reserve`, `errno` from a failed write, 128-bit arithmetic),
@@ -403,6 +403,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   across threads, clearing before destruction and the four-pass limit on
   re-registration. `rust-test` transfers a `Box` to a key and checks that its
   destructor runs once before join returns; the parent sees no binding.
+  D-163/164: `rust-test` calls `pthread_create` and `pthread_join` directly,
+  checks handle/attribute layouts and runs 64 workers whose registered TLS
+  destructors drop Rust vectors before join. This exercises the ABI from
+  `no_std`, not upstream `thread_local!`. In each libc guest, 65 batches of
+  four joinable workers alternate return and explicit exit. Check TLS/key
+  ordering, stale IDs, two competing joiners, fork isolation, failed creation,
+  and 161 detached workers. The detached stress also runs under the 32 MiB
+  host limit. Separate host modes verify 32 registrations from four workers,
+  initial TLS before `atexit`, and termination after `pthread_exit` in main.
 - `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 578 hand-made
   checks of SPAM's JSON, TOML-subset, version and constraint parsers: valid documents
   (including the specification's `package.toml`), every malformed case with its exact
@@ -1080,7 +1089,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   the page size, alignment errors, adjacent page and permission restoration
   without deliberately faulting.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
-  fourteen checks (including the Rust worker) as PID 1, prints `rust-test: PASS (14 checks)`
+  fifteen checks (including the Rust worker) as PID 1, prints `rust-test: PASS (15 checks)`
   on `ttyS0` and powers off through `slop_reboot`.
 - `make run-tests` — runs every QEMU suite (thirty: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,

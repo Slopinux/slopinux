@@ -608,7 +608,8 @@ are separate milestones.
    tested 2026-12-14: `mprotect`, page size from
    auxv and Rust FFI, including a guarded mapping in a child and bad inputs.
    Verify the upstream `std` call sites during item 5.
-3. **Thread runtime:** initial-thread static ELF TLS tested 2026-12-14 (D-154).
+3. **Thread runtime (R3 gate passed 2026-12-15 on `sloplibc-r3-complete`):**
+   initial-thread static ELF TLS tested 2026-12-14 (D-154).
    C/Rust `errno` migrated to TLS (D-155, tested with two successive contexts).
    Guarded worker start/join and concurrent TLS isolation tested with C and
    Rust callbacks (D-156). Private futex locks and shared heap tested with
@@ -617,9 +618,10 @@ are separate milestones.
    are thread-local; zone conversions share a lock (D-159). Environment calls
    are synchronized with retained lookup results (D-160). Account lookups and
    diagnostics are per-thread (D-161). Stdio locks each stream and protects
-   the open list (D-162). Next: exit handlers and the remaining shared-state
-   review before exposing thread creation.
-   Gate: concurrent allocations, isolated errors/TLS, teardown and stress in QEMU.
+   the open list (D-162). Serialized exit handlers, static TLS destructors
+   (D-163) and public pthread lifecycle (D-164) tested from C and Rust FFI.
+   Gate passed in QEMU: concurrent allocations, isolated errors/TLS, teardown,
+   join contention, detached workers and repeated C/Rust thread lifecycles.
 4. **Unix interfaces:** signal handlers and alternate stacks, vectored and
    positional I/O, process spawning, paths and resolver interfaces as required
    by the target contract. Test interrupts, partial I/O and child exit status.

@@ -229,6 +229,12 @@ int main(int argc, char **argv, char **envp)
         return write(2, "order\n", 6) == 6 ? 0 : 1;
     }
     /* Separate host modes for process termination (D-016). */
+    if (!is_init && argc == 2 && streq(argv[1], "slop-parallel-exit"))
+        return test_parallel_exit();
+    if (!is_init && argc == 2 && streq(argv[1], "slop-last-thread")) {
+        test_last_thread();
+        return 1;
+    }
     if (!is_init && argc == 2 && streq(argv[1], "slop-exit")) {
         int n;
 
@@ -634,6 +640,7 @@ int main(int argc, char **argv, char **envp)
     test_process();
     test_thread();
     test_keys();
+    test_pthread();
     test_signals();
     test_sockets();
     test_inet();

@@ -33,5 +33,6 @@ int slop_static_tls(const unsigned long *auxv);
 /* Run by exit() after the atexit handlers: stdio sets it to flush buffered output the
  * first time it buffers anything, so programs without stdio do not link it in. */
 extern void (*slop_exit_flush)(void);
+void slop_tls_destruct(void);
 
 #endif

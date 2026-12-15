@@ -10,11 +10,27 @@ extern "C" {
     fn rust_tls_byte() -> *mut u8;
     fn rust_tls_read() -> u8;
     fn rust_errno_exchange(next: ffi::c_int) -> ffi::c_int;
-    fn rust_test_worker(
-        run: unsafe extern "C" fn(*mut ffi::c_void) -> *mut ffi::c_void,
-        parent: unsafe extern "C" fn(*mut ffi::c_void) -> *mut ffi::c_void,
-        arg: *mut ffi::c_void,
-    ) -> *mut ffi::c_void;
+}
+
+unsafe fn rust_test_worker(
+    run: unsafe extern "C" fn(*mut ffi::c_void) -> *mut ffi::c_void,
+    parent: unsafe extern "C" fn(*mut ffi::c_void) -> *mut ffi::c_void,
+    arg: *mut ffi::c_void,
+) -> *mut ffi::c_void {
+    let mut id = 0;
+    let mut result = core::ptr::null_mut();
+    // SAFETY: callers supply callbacks that can share arg until join.
+    // A failed join cannot return while a worker may still borrow arg.
+    unsafe {
+        if ffi::pthread_create(&mut id, core::ptr::null(), run, arg) != 0 {
+            return core::ptr::null_mut();
+        }
+        let local = parent(arg);
+        if ffi::pthread_join(id, &mut result) != 0 {
+            ffi::_exit(1);
+        }
+        if local == arg { result } else { core::ptr::null_mut() }
+    }
 }
 
 fn grow_vectors(ready: &AtomicUsize, tag: usize) -> bool {
@@ -97,6 +113,66 @@ pub fn check_env() -> bool {
         }
         let ok = rust_test_worker(write_env, read_env, arg) == arg;
         ffi::unsetenv(name) == 0 && ffi::getenv(name).is_null() && ok
+    }
+}
+
+static TLS_DROPS: AtomicUsize = AtomicUsize::new(0);
+
+struct PerThread(Vec<usize>);
+
+impl Drop for PerThread {
+    fn drop(&mut self) {
+        if self.0.len() == 1024 && self.0.iter().copied().eq(0..1024) {
+            TLS_DROPS.fetch_add(1, Ordering::Release);
+        }
+    }
+}
+
+unsafe extern "C" fn drop_thread_data(arg: *mut ffi::c_void) {
+    // SAFETY: the successful registration transferred this Box exactly once.
+    unsafe { drop(Box::from_raw(arg.cast::<PerThread>())) };
+}
+
+unsafe extern "C" fn register_data(arg: *mut ffi::c_void) -> *mut ffi::c_void {
+    let data = Box::into_raw(Box::new(PerThread((0..1024).collect())));
+    // SAFETY: the allocation lives until the callback or the failure branch.
+    unsafe {
+        if ffi::__cxa_thread_atexit_impl(drop_thread_data, data.cast(), core::ptr::null_mut()) != 0 {
+            drop(Box::from_raw(data));
+            return core::ptr::null_mut();
+        }
+        arg.cast::<ffi::pthread_t>().write(ffi::pthread_self());
+    }
+    arg
+}
+
+pub fn check_thread_cleanup() -> bool {
+    let mut attr = core::mem::MaybeUninit::<ffi::pthread_attr_t>::uninit();
+    // SAFETY: one worker exclusively writes seen, then join publishes it.
+    // The test checks the static destructor ABI directly, without libstd.
+    unsafe {
+        if ffi::pthread_attr_init(attr.as_mut_ptr()) != 0 {
+            return false;
+        }
+        let mut attr = attr.assume_init();
+        let mut ok = ffi::pthread_attr_setstacksize(&mut attr, 256 * 1024) == 0;
+        for expected in 1..=64 {
+            let mut id = 0;
+            let mut seen: ffi::pthread_t = 0;
+            let arg = core::ptr::from_mut(&mut seen).cast();
+            let mut result = core::ptr::null_mut();
+            if ffi::pthread_create(&mut id, &attr, register_data, arg) != 0 {
+                ok = false;
+                break;
+            }
+            if ffi::pthread_join(id, &mut result) != 0 {
+                ffi::_exit(1);
+            }
+            ok &= result == arg && ffi::pthread_equal(seen, id) != 0
+                && ffi::pthread_equal(id, ffi::pthread_self()) == 0
+                && TLS_DROPS.load(Ordering::Acquire) == expected;
+        }
+        ffi::pthread_attr_destroy(&mut attr) == 0 && ok
     }
 }
 
@@ -197,6 +273,8 @@ pub fn check() -> bool {
     layout!(ffi::off_t);
     layout!(net::socklen_t);
     layout!(ffi::pthread_key_t);
+    layout!(ffi::pthread_t);
+    layout!(ffi::pthread_attr_t, stack_size, guard_size, detach_state);
     layout!(ffi::Timespec, tv_sec, tv_nsec);
     layout!(ffi::Stat, st_dev, st_ino, st_nlink, st_mode, st_uid, st_gid, slop_pad0,
             st_rdev, st_size, st_blksize, st_blocks, st_atim, st_mtim, st_ctim, slop_reserved);

@@ -23,6 +23,10 @@ char *getenv(const char *name);
 int setenv(const char *name, const char *value, int overwrite);
 int unsetenv(const char *name);
 
+/* Static ELF destructor ABI: run(arg) at thread return or exit, newest first.
+ * The DSO argument is unused. Returns zero on success or -1 on failure. */
+int __cxa_thread_atexit_impl(void (*run)(void *), void *arg, void *dso);
+
 /* Termination (D-016). exit runs the atexit handlers in reverse order, flushes stdio
  * and ends the process; returning from main does the same. abort raises SIGABRT and
  * does not flush. At least 32 handlers can be registered (atexit returns nonzero when

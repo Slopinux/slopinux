@@ -1,12 +1,11 @@
 /* Minimal x86_64 thread lifecycle. No heap allocation or global thread list. */
 #include <errno.h>
+#include <pthread.h>
 #include <sys/auxv.h>
 #include <sys/mman.h>
 
-#include "env.h"
 #include "slop_syscall.h"
 #include "thread.h"
-#include "userdb.h"
 
 #define STACK_BYTES (256UL * 1024)
 #define CLONE_VM             0x00000100
@@ -22,15 +21,11 @@
 
 long slop_thread_clone(long flags, void *top, int *tid, uintptr_t tp, struct slop_thread *t);
 
-/* Called on the new stack by thread-start.S. Publishing the result and
- * relinquishing the stack are separate events; join needs both. */
+/* Called on the new stack by thread-start.S. */
 void slop_thread_run(struct slop_thread *t)
 {
-    t->result = t->run(t->arg);
-    slop_thread_destroy_values();
-    slop_userdb_thread_exit();
-    slop_env_thread_exit();
-    __atomic_store_n(&t->finished, 1, __ATOMIC_RELEASE);
+    slop_running = t;
+    pthread_exit(t->run(t->arg));
 }
 
 static int release(struct slop_thread *t)
@@ -52,6 +47,12 @@ static int release(struct slop_thread *t)
 
 int slop_thread_start(struct slop_thread *t, void *(*run)(void *), void *arg)
 {
+    return slop_thread_launch(t, run, arg, STACK_BYTES, 4096);
+}
+
+int slop_thread_launch(struct slop_thread *t, void *(*run)(void *), void *arg,
+                       size_t stack, size_t guard)
+{
     const long flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND |
                        CLONE_THREAD | CLONE_SYSVSEM | CLONE_SETTLS |
                        CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID;
@@ -59,18 +60,22 @@ int slop_thread_start(struct slop_thread *t, void *(*run)(void *), void *arg)
     long base, ret;
     int cleanup;
 
-    if (t == NULL || run == NULL || page != 4096)
+    if (t == NULL || run == NULL || page != 4096 || stack < PTHREAD_STACK_MIN ||
+        stack > INTPTR_MAX - page || guard > INTPTR_MAX - page)
+        return -EINVAL;
+    stack = (stack + page - 1) & ~(page - 1);
+    guard = (guard + page - 1) & ~(page - 1);
+    if (stack > INTPTR_MAX - guard)
         return -EINVAL;
     if (t->stack != NULL)
         return -EBUSY;
-    base = slop_syscall6(SLOP_SYS_mmap, 0, STACK_BYTES + page, PROT_NONE,
+    base = slop_syscall6(SLOP_SYS_mmap, 0, stack + guard, PROT_NONE,
                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (slop_syscall_failed(base))
         return (int)base;
     t->stack = (void *)base;
-    t->length = STACK_BYTES + page;
-    /* Leave the low page inaccessible beneath the downward-growing stack. */
-    ret = slop_syscall3(SLOP_SYS_mprotect, base + page, STACK_BYTES, PROT_READ | PROT_WRITE);
+    t->length = stack + guard;
+    ret = slop_syscall3(SLOP_SYS_mprotect, base + guard, stack, PROT_READ | PROT_WRITE);
     if (ret == 0)
         ret = slop_tls_prepare(slop_auxv, &t->tls);
     if (ret == 0 && !t->tls.tp)
@@ -78,11 +83,13 @@ int slop_thread_start(struct slop_thread *t, void *(*run)(void *), void *arg)
     if (ret == 0) {
         t->run = run;
         t->arg = arg;
+        __atomic_add_fetch(&slop_live_threads, 1, __ATOMIC_RELAXED);
         ret = slop_thread_clone(flags, (unsigned char *)t->stack + t->length,
                                 &t->tid, t->tls.tp, t);
         /* Never store the returned tid: the kernel may have cleared it already. */
         if (ret > 0)
             return 0;
+        __atomic_sub_fetch(&slop_live_threads, 1, __ATOMIC_RELAXED);
     }
     cleanup = release(t);
     return cleanup != 0 ? cleanup : (int)ret;

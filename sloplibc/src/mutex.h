@@ -13,9 +13,15 @@ void slop_mutex_unlock(struct slop_mutex *lock);
 /* Process-copy paths also take this lock to snapshot a consistent arena. */
 extern struct slop_mutex slop_heap_mutex;
 extern struct slop_mutex slop_keys_mutex;
+extern struct slop_mutex slop_threads_mutex;
+extern struct slop_pthread *slop_threads;
 extern struct slop_mutex slop_tz_mutex;
 extern struct slop_mutex slop_env_mutex;
 extern struct slop_mutex slop_streams_mutex;
+extern struct slop_mutex slop_exit_mutex;
+extern struct slop_mutex slop_exit_gate;
+extern _Thread_local int slop_exiting;
+extern int slop_exit_closed;
 extern void (*slop_stdio_child)(void);
 
 /* Snapshot shared libc metadata in the same lock order on both fork paths. */

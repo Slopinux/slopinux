@@ -14,6 +14,18 @@ pub type size_t = usize;
 pub type ssize_t = isize;
 pub type off_t = i64;
 pub type pthread_key_t = c_uint;
+pub type pthread_t = c_ulong;
+
+#[repr(C)]
+pub struct pthread_attr_t {
+    pub stack_size: size_t,
+    pub guard_size: size_t,
+    pub detach_state: c_int,
+}
+
+pub const PTHREAD_CREATE_JOINABLE: c_int = 0;
+pub const PTHREAD_CREATE_DETACHED: c_int = 1;
+pub const PTHREAD_STACK_MIN: size_t = 16384;
 pub use core::ffi::c_void;
 
 /// `errno.h`: the values Rust code tests for. x86_64 Linux numbers (D-006).
@@ -271,6 +283,28 @@ extern "C" {
     pub fn munmap(addr: *mut c_void, length: size_t) -> c_int;
 
     // pthread.h: return error numbers directly rather than setting errno.
+    pub fn pthread_create(
+        thread: *mut pthread_t,
+        attr: *const pthread_attr_t,
+        run: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+        arg: *mut c_void,
+    ) -> c_int;
+    pub fn pthread_join(thread: pthread_t, result: *mut *mut c_void) -> c_int;
+    pub fn pthread_detach(thread: pthread_t) -> c_int;
+    pub fn pthread_self() -> pthread_t;
+    pub fn pthread_equal(a: pthread_t, b: pthread_t) -> c_int;
+    pub fn pthread_exit(result: *mut c_void) -> !;
+    pub fn pthread_attr_init(attr: *mut pthread_attr_t) -> c_int;
+    pub fn pthread_attr_destroy(attr: *mut pthread_attr_t) -> c_int;
+    pub fn pthread_attr_setstacksize(attr: *mut pthread_attr_t, size: size_t) -> c_int;
+    pub fn pthread_attr_getstacksize(attr: *const pthread_attr_t, size: *mut size_t) -> c_int;
+    pub fn pthread_attr_setguardsize(attr: *mut pthread_attr_t, size: size_t) -> c_int;
+    pub fn pthread_attr_getguardsize(attr: *const pthread_attr_t, size: *mut size_t) -> c_int;
+    pub fn pthread_attr_setdetachstate(attr: *mut pthread_attr_t, state: c_int) -> c_int;
+    pub fn pthread_attr_getdetachstate(attr: *const pthread_attr_t, state: *mut c_int) -> c_int;
+    pub fn __cxa_thread_atexit_impl(
+        run: unsafe extern "C" fn(*mut c_void), arg: *mut c_void, dso: *mut c_void,
+    ) -> c_int;
     pub fn pthread_key_create(
         key: *mut pthread_key_t,
         destructor: Option<unsafe extern "C" fn(*mut c_void)>,

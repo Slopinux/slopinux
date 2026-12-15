@@ -251,9 +251,9 @@ Key constraints for the future platform layer:
 | Area | Current contract | Work before native `std` |
 |---|---|---|
 | Allocation | 16-byte `malloc`, `posix_memalign` for larger alignments, shared `free` (D-153), private heap lock (D-157) | Validate the port's allocator against this contract |
-| Virtual memory | `AT_PAGESZ` from `getauxval`, private anonymous `mmap`, `mprotect`, `munmap` | Integrate guard pages with thread startup |
-| Threads and errors | Static TLS (D-154), shared C/Rust `__errno_location()` (D-155), internal joinable workers (D-156), private mutex (D-157), pthread keys and worker destructors (D-158) | Remaining shared libc state, public thread creation, Rust TLS teardown |
-| Shared libc state | Per-thread tokenizer/calendar results (D-159); synchronized environment, latest `getenv` retained per thread (D-160); per-thread account records and diagnostics (D-161); per-stream stdio locks (D-162) | Exit handlers; raw `environ` traversal requires excluding writers |
+| Virtual memory | `AT_PAGESZ` from `getauxval`, private anonymous `mmap`, `mprotect`, `munmap`, configurable worker guard pages | Overflow reporting via signals |
+| Threads and errors | Static TLS (D-154), shared C/Rust `__errno_location()` (D-155), workers (D-156), private mutex (D-157), keys (D-158), static TLS destructors and public pthread lifecycle (D-163/164) | Verify upstream Rust target calls and TLS registration |
+| Shared libc state | Per-thread tokenizer/calendar results (D-159); synchronized environment (D-160); per-thread account records and diagnostics (D-161); per-stream stdio locks (D-162); serialized exit (D-163) | Raw environment and zone globals require caller coordination |
 | Signals | Slopinux `sigset_t` and `sigaction`, default/ignore dispositions only | Alternate stack and handlers before Rust stack-overflow reporting |
 | Files and processes | Native `off_t` is signed 64-bit; use Slopinux `stat`/`dirent`, not GNU `*64` layouts | Check vectored/positional I/O, child setup and error reporting |
 | Networking | Slopinux socket layouts and caller-owned resolver buffers | Adapt address lookup and errors to Rust interfaces |
@@ -261,6 +261,15 @@ Key constraints for the future platform layer:
 This contract covers today's static bridge. Validate the actual Rust 1.96
 `std` platform call sites and final link map against it when porting `std`;
 host import counts alone do not define required entry points.
+
+R3 shared-state review (2026-12-15, C sources and writable objects in
+`libsloplibc.a`): heap, environment, keys, thread handles, timezone cache,
+streams and process callbacks have internal locks. IDs, live count, hooks
+and account trust policy use atomic publication; startup auxv is immutable.
+Callers must still coordinate raw `environ` traversal, direct timezone globals,
+standard stream pointer replacement, stream close and shared caller-owned
+objects such as directory iterators. Credential changes are Linux per-thread
+syscalls: do not use them for a process-wide privilege change after spawning.
 
 ## 5. Syscall layer
 
@@ -274,7 +283,8 @@ host import counts alone do not define required entry points.
 - `_start` captures `argc`, `argv` and `envp` from the initial stack and calls
   `slop_start_main` (C), which sets `environ`, points the internal `slop_auxv` at the auxv
   array and installs the initial thread's static TLS if `PT_TLS` is present
-  (D-154). Only then does it call `exit(main(argc, argv, envp))`: `exit` runs the `atexit` handlers, then
+  (D-154). Only then does it call `exit(main(argc, argv, envp))`: `exit` runs
+  the caller's static TLS destructors, the `atexit` handlers, then
   the `slop_exit_flush` hook if stdio has set it (D-015, D-016), then `_exit`.
 - Syscall numbers and kernel structures are defined by Slopinux itself (no UAPI headers),
   in one table per architecture, each with a reference to the kernel documentation.

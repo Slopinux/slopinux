@@ -160,6 +160,8 @@ one and mark the old one `Superseded by D-NNN`.
 | D-160 | Locked environment and one retained lookup per thread | [sloplibc](sloplibc/DECISIONS.md) |
 | D-161 | Thread-local account lookup results and process-wide trust policy | [sloplibc](sloplibc/DECISIONS.md) |
 | D-162 | Per-stream stdio locking and fork handling | [sloplibc](sloplibc/DECISIONS.md) |
+| D-163 | Serialized process exit and static TLS destructors | [sloplibc](sloplibc/DECISIONS.md) |
+| D-164 | Public x86_64 pthread lifecycle, join ownership and detached teardown | [sloplibc](sloplibc/DECISIONS.md) |
 
 ---
 

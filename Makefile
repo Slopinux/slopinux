@@ -137,6 +137,8 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/printf.o \
                         $(OBJ)/sloplibc/src/printf-float.o \
                         $(OBJ)/sloplibc/src/process.o \
+                        $(OBJ)/sloplibc/src/pthread.o \
+                        $(OBJ)/sloplibc/src/pthread-attr.o \
                         $(OBJ)/sloplibc/src/random.o \
                         $(OBJ)/sloplibc/src/resolv.o \
                         $(OBJ)/sloplibc/src/resource.o \
@@ -483,6 +485,7 @@ LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-config.c 
                    tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-process.c \
                    tests/sloplibc/libc-test-thread.c \
                    tests/sloplibc/libc-test-keys.c \
+                   tests/sloplibc/libc-test-pthread.c \
                    tests/sloplibc/libc-test-signal.c tests/sloplibc/libc-test-socket.c \
                    tests/sloplibc/libc-test-mman.c \
                    tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c \

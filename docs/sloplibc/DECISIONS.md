@@ -176,7 +176,7 @@ D-162 adds stream synchronization and child handling at process copy.
     the debug-allocator run crash.
   - `unsetenv` removes every duplicate in place and never allocates.
   - An empty, NULL or `=`-containing name, or a NULL value, fails with `EINVAL`.
-- **Termination.**
+- **Termination.** D-163 adds concurrency and TLS destruction.
   - `exit` runs up to 32 `atexit` handlers (C17's minimum) in reverse order of
     registration, then the stdio flush hook (D-015), then `_exit`. A handler
     registered during `exit` is the newest, so it runs next (C17 7.22.4.4).
@@ -1052,7 +1052,8 @@ D-162 adds stream synchronization and child handling at process copy.
 - **Limits:** no public pthread interface, cancellation, detach, TLS destructors
   or general thread safety. Internal callbacks must return normally, not retain
   pointers into worker storage, and avoid the heap, stdio and other shared state.
-  The Rust callback bridge lives only in the test fixture.
+  The Rust callback bridge lives only in the test fixture. D-163 and D-164
+  supersede the lifecycle limits and remove that bridge.
 
 ---
 
@@ -1192,3 +1193,53 @@ D-162 adds stream synchronization and child handling at process copy.
   the parent are untouched. This does not synchronize shared descriptor
   offsets or make stdio async-signal-safe. The exit flush hook also uses
   atomic publication, retaining the optional link dependency of D-015.
+
+---
+
+## D-163 — Serialized process exit and static TLS destructors
+
+- **Date:** 2026-12-15 · **Status:** accepted; extends D-016 and D-158.
+- **Problem:** process handlers share a stack, but Rust TLS objects require
+  per-thread cleanup. Holding a registry lock across a callback deadlocks if
+  it registers another callback. A pthread key alone has a four-pass limit
+  and does not provide reverse registration order.
+- **Choice:** protect `atexit` push, pop and the final registration cutoff
+  with a mutex. One process exit owner runs callbacks outside it. A recursive
+  exit continues the remaining stack; other callers wait for `exit_group`.
+  A fork child forgets an absent owner. Preserve the 32-handler limit.
+- **Static ABI:** `__cxa_thread_atexit_impl` pushes a heap node on this
+  thread's TLS stack or fails with -1. No DSOs can unload. Pop and free
+  before calling, including registrations from a destructor. On thread exit
+  drain TLS, then pthread keys, then any newly registered TLS callbacks,
+  before releasing libc buffers. `exit` drains only the calling thread's TLS
+  before process handlers and stdio. `_exit` bypasses cleanup.
+
+---
+
+## D-164 — Public x86_64 pthread lifecycle, join ownership and detached teardown
+
+- **Date:** 2026-12-15 · **Status:** accepted for R3; extends D-156.
+- **Problem:** public handles cannot borrow the creator's stack. Both joining
+  and detaching must work after a fast return, without dereferencing stale
+  pointers or unmapping a stack that is still in use.
+- **Choice:** monotonically assigned unsigned-long IDs with a locked registry
+  of heap records. Fail closed on ID wrap. Reserve one joiner, unlock before
+  the kernel wait, then remove the record after successful reclamation.
+  The public default is a 2 MiB stack plus a 4 KiB guard. Check sizes and
+  round each up independently to pages; zero guard is an explicit opt-out.
+  The private fixture API retains its 256 KiB stack.
+- **Detach:** if teardown has already selected the join path, the detacher
+  collects the result itself. Otherwise the worker unlinks its record, blocks
+  signals and disables the kernel clear-TID address before freeing the record.
+  A register-only x86_64 tail unmaps TLS and stack then exits the thread.
+  Returning from a worker and `pthread_exit` share cleanup. The final live
+  thread calls `exit(0)`. Returning from `main` still terminates the process.
+- **Fork:** registry lock order is streams, exit callbacks, zone, environment,
+  thread handles, keys, heap. The child retains only the caller's identity;
+  other handles are invalid. It does not walk and free other threads' copied
+  stacks, TLS or heap allocations; those copies persist until exec or exit.
+- **Scope:** handle operations target threads created by `pthread_create`.
+  No cancellation, unwinding, custom stack addresses, scheduling attributes
+  or general POSIX thread compatibility. Return normally from Rust callbacks:
+  direct `pthread_exit` does not unwind Rust stack locals. Integration with
+  upstream `std` and its actual TLS registration path is R5.

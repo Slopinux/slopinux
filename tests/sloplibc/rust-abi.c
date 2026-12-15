@@ -16,22 +16,6 @@
 #include <sys/statfs.h>
 #include <unistd.h>
 
-#include "thread.h"
-
-/* Keep the internal thread handle out of the public Rust ABI. */
-void *rust_test_worker(void *(*run)(void *), void *(*parent)(void *), void *arg)
-{
-    struct slop_thread t = {0};
-    void *result = NULL;
-
-    if (slop_thread_start(&t, run, arg) != 0)
-        return NULL;
-    void *local = parent(arg);
-    if (slop_thread_join(&t, &result) != 0)
-        _exit(1); /* Never return while the worker may still borrow this frame. */
-    return local == arg ? result : NULL;
-}
-
 /* No initialized TLS in this fixture. Access this byte alongside libc's errno. */
 static _Thread_local unsigned char tls_byte;
 
@@ -61,7 +45,9 @@ size_t rust_abi_value(size_t index)
     static const size_t values[] = {
         TYPE(char), TYPE(int), TYPE(unsigned int), TYPE(unsigned long), TYPE(void *),
         TYPE(size_t), TYPE(ssize_t), TYPE(pid_t), TYPE(off_t), TYPE(socklen_t),
-        TYPE(pthread_key_t),
+        TYPE(pthread_key_t), TYPE(pthread_t), TYPE(pthread_attr_t),
+        offsetof(pthread_attr_t, stack_size), offsetof(pthread_attr_t, guard_size),
+        offsetof(pthread_attr_t, detach_state),
         TYPE(struct timespec), FIELD(timespec, tv_sec), FIELD(timespec, tv_nsec),
         TYPE(struct stat), FIELD(stat, st_dev), FIELD(stat, st_ino), FIELD(stat, st_nlink),
         FIELD(stat, st_mode), FIELD(stat, st_uid), FIELD(stat, st_gid), FIELD(stat, slop_pad0),
