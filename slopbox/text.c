@@ -328,7 +328,9 @@ int cmd_wc(int argc, char **argv)
     if (first == argc) {
         static char *dash[] = { (char *)"wc", (char *)"-" };
 
-        return cmd_wc(2, dash);
+        argv = dash;
+        argc = 2;
+        first = 1;
     }
     for (int i = first; i < argc; i++) {
         FILE *in;
