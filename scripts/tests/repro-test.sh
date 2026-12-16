@@ -73,6 +73,7 @@ compare_pair() {
 }
 
 compare_pair "slophello" "$B1/bin/slophello" "$B2/bin/slophello"
+compare_pair "slopfetch" "$B1/bin/slopfetch" "$B2/bin/slopfetch"
 compare_pair "libc-test" "$B1/bin/libc-test" "$B2/bin/libc-test"
 compare_pair "libc-test-debug" "$B1/bin/libc-test-debug" "$B2/bin/libc-test-debug"
 compare_pair "malloc-debug" "$B1/bin/malloc-debug" "$B2/bin/malloc-debug"

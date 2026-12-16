@@ -19,7 +19,7 @@ and documentation.
 users, console login and a persistent journal).** Stage 9 (networking) is implemented and tested. sloplibc has startup code, syscall
 wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
-`long double`. `make` builds sloplibc, slophello, slopinit, `slopctl`, the journal
+`long double`. `make` builds sloplibc, slophello, slopfetch, slopinit, `slopctl`, the journal
 (`sloplogd`, `sloplog`), `slopbox`, `slopsh`, `slopnet` and `spam`. `make run` boots slopinit as PID 1 in
 QEMU and opens the Slopsh prompt on the serial console; `make run-vga` shows the
 kernel's VGA text console (`tty1`) in a QEMU window, and `make run-vga-login` puts a
@@ -128,6 +128,7 @@ its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9
 | Component | Role |
 |---|---|
 | sloplibc | Original C library and syscall layer |
+| slopfetch | System-information tool with an original slop-bowl logo; installable through SPAM |
 | slopinit | PID 1: mounts, service supervision, control socket, shutdown |
 | sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
 | slopbox | Multi-call core utilities (filesystem, text, process, disk and kernel-log commands) |

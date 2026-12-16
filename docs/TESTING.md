@@ -339,6 +339,17 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopbox-test-ubsan` (part of `make check`) — the 208-check Slopbox host suite
   against `slopbox-ubsan`, invoked through a symlink named `slopbox` because the
   dispatcher uses `argv[0]`.
+- `make slopfetch-test` (part of `make check`) — 47 host checks for the second
+  test program: `--help`, `--version`, an unknown option, plain/color output, a
+  pipe defaulting to no color, pseudo-terminal default color, `NO_COLOR=1`,
+  empty `NO_COLOR`, `--no-logo`, the last color flag, every field label, the
+  original logo, a known store count from `SLOPFETCH_SPAM_STORE` (three SHA-256
+  names with 63/65-character, uppercase-hex and non-hex negatives), an absent
+  store as `n/a`, `SLOPFETCH_OS_RELEASE` whitespace trimming and empty
+  `PRETTY_NAME` fallback, non-ASCII bytes sanitized, bounded line lengths,
+  control bytes from the environment sanitized and no escape byte in plain
+  output. The binary is static and passes the ELF audit; the ad hoc live-repo
+  QEMU install is recorded in STATUS.md and is not a committed suite.
 - `make sloplog-test-ubsan` (part of `make check`) — the 58-check journal host suite
   against `sloplogd-ubsan` (`SLOPLOG_LOGD` in `scripts/tests/sloplog-test.py`) and
   the UBSan build of the rate-limiter unit test `ratelimit-test-ubsan`
