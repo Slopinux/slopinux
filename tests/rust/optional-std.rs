@@ -54,7 +54,6 @@ fn test_env_and_args() {
 
 fn test_fs() {
     let base = "/std-r5-fs";
-    let _ = fs::remove_dir_all(base);
     fs::create_dir_all(format!("{base}/sub")).unwrap();
     let path = format!("{base}/sub/file.txt");
     let mut file = OpenOptions::new()
@@ -101,22 +100,34 @@ fn test_fs() {
     let canon = fs::canonicalize(format!("{base}/sub/link")).unwrap();
     assert!(canon.is_absolute());
     assert!(canon.ends_with("moved.txt"));
-    let entries: Vec<_> = fs::read_dir(format!("{base}/sub"))
+    let mut entries: Vec<_> = fs::read_dir(format!("{base}/sub"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
         .collect();
-    assert!(entries.iter().any(|name| name == "file.txt"));
-    assert!(entries.iter().any(|name| name == "moved.txt"));
-    assert!(entries.iter().any(|name| name == "link"));
-    fs::remove_file(&renamed).unwrap();
-    fs::remove_file(format!("{base}/sub/link")).unwrap();
-    fs::remove_file(&path).unwrap();
-    fs::remove_dir(format!("{base}/sub")).unwrap();
+    entries.sort();
+    assert_eq!(entries, ["file.txt", "link", "moved.txt"]);
+    assert_eq!(OpenOptions::new().append(true).truncate(true).open(&path)
+        .unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    assert_eq!(fs::read(&path).unwrap(), b"hello world");
+    fs::write(format!("{base}/keep"), b"sibling").unwrap();
+    fs::remove_dir_all(format!("{base}/sub")).unwrap();
+    assert_eq!(fs::read(format!("{base}/keep")).unwrap(), b"sibling");
+    fs::remove_file(format!("{base}/keep")).unwrap();
     fs::remove_dir(base).unwrap();
     assert!(!std::path::Path::new(base).exists());
 }
 
 fn test_process() {
+    for len in [4095, 4200, 5000] {
+        assert_eq!(Command::new("x".repeat(len)).spawn().unwrap_err().raw_os_error(), Some(36));
+    }
+    let mut child = Command::new("/init").arg("helper").stdout(Stdio::null()).spawn().unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(37));
+    child.kill().unwrap();
+    let swapped = Command::new("/init").arg("swap").output().unwrap();
+    assert!(swapped.status.success());
+    assert_eq!(swapped.stdout, b"err");
+    assert_eq!(swapped.stderr, b"out");
     let output = Command::new("/init")
         .arg("helper")
         .env("STD_CHILD", "ok")
@@ -140,8 +151,15 @@ fn test_process() {
 }
 
 fn test_network() {
+    for (code, kind) in [(111, io::ErrorKind::ConnectionRefused), (104, io::ErrorKind::ConnectionReset),
+                         (98, io::ErrorKind::AddrInUse), (113, io::ErrorKind::HostUnreachable),
+                         (39, io::ErrorKind::DirectoryNotEmpty), (30, io::ErrorKind::ReadOnlyFilesystem)] {
+        assert_eq!(io::Error::from_raw_os_error(code).kind(), kind);
+    }
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
+    assert_eq!(TcpStream::connect_timeout(&addr, Duration::ZERO).unwrap_err().kind(),
+               io::ErrorKind::InvalidInput);
     let server = thread::spawn(move || {
         let (mut stream, peer) = listener.accept().unwrap();
         let mut buf = [0u8; 5];
@@ -152,6 +170,10 @@ fn test_network() {
         peer
     });
     let mut stream = TcpStream::connect(addr).unwrap();
+    assert_eq!(stream.set_read_timeout(Some(Duration::ZERO)).unwrap_err().kind(),
+               io::ErrorKind::InvalidInput);
+    stream.set_write_timeout(Some(Duration::from_nanos(1))).unwrap();
+    assert!(stream.write_timeout().unwrap().is_some());
     assert_eq!(stream.peer_addr().unwrap(), addr);
     let local = stream.local_addr().unwrap();
     stream.set_nodelay(true).unwrap();
@@ -182,6 +204,11 @@ fn test_network() {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("swap") {
+        assert!(Command::new("/init").arg("streams").stdout(io::stderr())
+            .stderr(io::stdout()).status().unwrap().success());
+        return;
+    }
     EXIT.with(|_| {});
     let mut values = HashMap::new();
     for i in 0..128 {

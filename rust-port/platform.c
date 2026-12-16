@@ -94,7 +94,7 @@ int slop_std_open_opts(const char *path, int read, int write, int append,
     int flags = O_CLOEXEC;
     if (append)
         write = 1;
-    if (!read && !write) {
+    if ((!read && !write) || (append && truncate && !create_new)) {
         errno = EINVAL;
         return -1;
     }
@@ -127,7 +127,7 @@ int slop_std_open_null(void)
 
 int slop_std_dup(int fd)
 {
-    return fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    return fcntl(fd, F_DUPFD_CLOEXEC, 3);
 }
 
 void *slop_std_opendir(const char *path)
@@ -138,10 +138,13 @@ void *slop_std_opendir(const char *path)
 int slop_std_next_dirent(void *handle, char *name, size_t cap, unsigned char *type,
                          unsigned long long *ino)
 {
-    errno = 0;
-    struct dirent *entry = readdir((DIR *)handle);
-    if (entry == NULL)
-        return errno == 0 ? 0 : -1;
+    struct dirent *entry;
+    do {
+        errno = 0;
+        entry = readdir((DIR *)handle);
+        if (entry == NULL)
+            return errno == 0 ? 0 : -1;
+    } while (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."));
     size_t n = strlen(entry->d_name);
     if (n + 1 > cap) {
         errno = ERANGE;
@@ -229,12 +232,21 @@ int slop_std_clock_gettime(int clock_id, long long *sec, long long *nsec)
     return 0;
 }
 
-void slop_std_ignore_sigpipe(void)
+int slop_std_sigpipe(int ignore)
 {
     struct sigaction action;
     memset(&action, 0, sizeof action);
-    action.sa_handler = SIG_IGN;
-    (void)sigaction(SIGPIPE, &action, NULL);
+    action.sa_handler = ignore ? SIG_IGN : SIG_DFL;
+    return sigaction(SIGPIPE, &action, NULL);
+}
+
+int slop_std_init(void)
+{
+    for (int fd = 0; fd < 3; fd++) {
+        if (fcntl(fd, F_GETFD, 0) < 0 && (errno != EBADF || open("/dev/null", O_RDWR) != fd))
+            return -1;
+    }
+    return slop_std_sigpipe(1);
 }
 
 void slop_std_exit(int code) __attribute__((noreturn));
@@ -275,6 +287,9 @@ int slop_std_execve_env(const char *file, char *const argv[], char *const envp[]
         execve(file, argv, env);
         return errno;
     }
+    char candidate[4096];
+    if (flen > sizeof candidate - 2)
+        return ENAMETOOLONG;
     const char *path = NULL;
     if (envp != NULL) {
         for (char *const *e = envp; *e != NULL; e++) {
@@ -292,8 +307,7 @@ int slop_std_execve_env(const char *file, char *const argv[], char *const envp[]
     for (;;) {
         const char *end = strchr(path, ':');
         size_t len = end ? (size_t)(end - path) : strlen(path);
-        if (len < 4096 - flen - 2) {
-            char candidate[4096];
+        if (len <= sizeof candidate - 2 - flen) {
             if (len != 0) {
                 memcpy(candidate, path, len);
                 candidate[len] = '/';
@@ -388,10 +402,21 @@ int slop_std_connect_timeout_addr(int fd, const struct slop_std_addr *a, int tim
         return -1;
     }
     struct pollfd pfd = {fd, POLLOUT, 0};
-    int ready;
-    do {
-        ready = poll(&pfd, 1, timeout_ms);
-    } while (ready < 0 && errno == EINTR);
+    int ready = -1;
+    struct timespec start, now;
+    if (clock_gettime(CLOCK_MONOTONIC, &start) == 0) {
+        int remaining = timeout_ms;
+        while ((ready = poll(&pfd, 1, remaining)) < 0 && errno == EINTR) {
+            if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+                break;
+            long elapsed = (now.tv_sec - start.tv_sec) * 1000000000L + now.tv_nsec - start.tv_nsec;
+            if (elapsed / 1000000 >= timeout_ms) {
+                ready = 0;
+                break;
+            }
+            remaining = timeout_ms - (int)(elapsed / 1000000);
+        }
+    }
     if (ready == 0) {
         (void)fcntl(fd, F_SETFL, flags);
         errno = ETIMEDOUT;
@@ -561,7 +586,11 @@ int slop_std_set_timeout(int fd, int send, int sec, int nsec)
 {
     struct { long tv_sec; long tv_usec; } tv;
     tv.tv_sec = sec;
-    tv.tv_usec = nsec / 1000;
+    tv.tv_usec = (nsec + 999) / 1000;
+    if (tv.tv_usec == 1000000) {
+        tv.tv_sec++;
+        tv.tv_usec = 0;
+    }
     return setsockopt(fd, SOL_SOCKET, send ? SO_SNDTIMEO : SO_RCVTIMEO, &tv, sizeof tv);
 }
 

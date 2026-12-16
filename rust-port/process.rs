@@ -30,6 +30,8 @@ unsafe extern "C" {
     fn write(fd: c_int, buf: *const crate::ffi::c_void, count: usize) -> isize;
     fn _exit(status: c_int) -> !;
     fn slop_std_open_null() -> c_int;
+    fn slop_std_dup(fd: c_int) -> c_int;
+    fn slop_std_sigpipe(ignore: c_int) -> c_int;
     fn slop_std_execve_env(
         file: *const c_char,
         argv: *const *const c_char,
@@ -282,8 +284,20 @@ impl Command {
                 // SAFETY: duplicate close is harmless in the child before exec.
                 let _ = unsafe { close(fd); };
             }
-            let mut fail = 0;
+            // Snapshot low sources before dup2 can overwrite them, even for
+            // identity mappings (dup2(fd, fd) would preserve CLOEXEC).
+            let mut fail = if unsafe { slop_std_sigpipe(0) } == 0 { 0 } else { os_errno() };
+            for src in child_sources.iter_mut().flatten() {
+                if *src <= 2 {
+                    *src = unsafe { slop_std_dup(*src) };
+                    if *src < 0 {
+                        fail = os_errno();
+                        break;
+                    }
+                }
+            }
             for target_index in 0..3 {
+                if fail != 0 { break; }
                 let target = target_index as c_int;
                 if let Some(src) = child_sources[target_index] {
                     if src != target {
@@ -355,7 +369,7 @@ impl Command {
         if err_len >= 4 {
             let err = io::Error::from_raw_os_error(i32::from_ne_bytes(err_bytes));
             let mut status = 0;
-            unsafe { waitpid(pid, &mut status, 0); }
+            while unsafe { waitpid(pid, &mut status, 0) } < 0 && os_errno() == 4 {}
             for fd in parent_pipes.into_iter().flatten() { unsafe { close(fd); } }
             return Err(err);
         }
@@ -452,6 +466,7 @@ pub struct Process {
 impl Process {
     pub fn id(&self) -> u32 { self.pid as u32 }
     pub fn kill(&mut self) -> io::Result<()> {
+        if self.status.is_some() { return Ok(()); }
         // SAFETY: sends SIGKILL to the child pid recorded at spawn.
         if unsafe { kill(self.pid, SIGKILL) } == 0 {
             Ok(())

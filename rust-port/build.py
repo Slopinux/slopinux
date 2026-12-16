@@ -28,6 +28,12 @@ env = dict(os.environ, RUSTC_BOOTSTRAP="1", CARGO_HOME=str(work / "cargo"),
            RUSTFLAGS=f"-Zforce-unstable-if-unmarked --remap-path-prefix={root}=.")
 
 
+def once(text, old, new):
+    if text.count(old) != 1:
+        sys.exit(f"expected exactly one Rust source marker: {old!r}")
+    return text.replace(old, new)
+
+
 def apply_adapters(library):
     """Inject rust-port adapters into an extracted rust-src library tree."""
     pal = library / "std/src/sys"
@@ -60,37 +66,35 @@ def apply_adapters(library):
             mod = dest.parent / "mod.rs"
             marker = "pub(crate) mod guard {\n    cfg_select! {"
         text = mod.read_text()
-        if marker not in text:
-            sys.exit(f"missing platform selector in {mod}")
         arm = '\n    target_os = "slopinux" => { mod slopinux; ' + export + ' }'
-        text = text.replace(marker, marker + arm, 1)
+        suffix = '\n    any(target_family = "unix",' if name == "alloc" else ""
+        text = once(text, marker + suffix, marker + arm + suffix)
         if name == "args":
-            text = text.replace(
+            text = once(text,
                 'all(target_family = "unix", not(any(target_os = "espidf", target_os = "vita"))),',
                 'all(target_family = "unix", not(any(target_os = "espidf", target_os = "vita"))),\n    target_os = "slopinux",',
-                1,
             )
         elif name == "env":
-            text = text.replace(
+            text = once(text,
                 '#[cfg(any(\n    target_family = "unix",',
                 '#[cfg(any(\n    target_family = "unix",\n    target_os = "slopinux",',
-                1,
             )
         mod.write_text(text)
     for name in ("mutex", "condvar", "once", "rwlock", "thread_parking"):
         mod = pal / "sync" / name / "mod.rs"
-        mod.write_text(mod.read_text().replace('target_os = "linux",',
-                                               'target_os = "slopinux", target_os = "linux",', 1))
+        mod.write_text(once(mod.read_text(), 'target_os = "linux",',
+                            'target_os = "slopinux", target_os = "linux",'))
     constants = pal / "env_consts.rs"
-    constants.write_text(constants.read_text().replace('pub const OS: &str = "";',
-                                                       'pub const OS: &str = "slopinux";'))
+    fallback = '#[else]\npub mod os {\n    pub const FAMILY: &str = "";\n    '
+    constants.write_text(once(constants.read_text(), fallback + 'pub const OS: &str = "";',
+                              fallback + 'pub const OS: &str = "slopinux";'))
     path_mod = pal / "path/unix.rs"
     text = path_mod.read_text()
     old = 'if cfg!(any(unix, target_os = "hermit", target_os = "wasi", target_os = "motor")) {'
     new = 'if cfg!(any(unix, target_os = "slopinux", target_os = "hermit", target_os = "wasi", target_os = "motor")) {'
     if old not in text:
         sys.exit("missing absolute path condition in sys/path/unix.rs")
-    path_mod.write_text(text.replace(old, new, 1))
+    path_mod.write_text(once(text, old, new))
     exit_mod = pal / "exit.rs"
     text = exit_mod.read_text()
     needle = """        target_os = "linux" => unsafe {
@@ -99,8 +103,8 @@ def apply_adapters(library):
         },"""
     if needle not in text:
         sys.exit("missing exit selector in sys/exit.rs")
-    text = text.replace(needle, needle + """
-        target_os = "slopinux" => crate::sys::pal::exit(code),""", 1)
+    text = once(text, needle, needle + '''
+        target_os = "slopinux" => crate::sys::pal::exit(code),''')
     exit_mod.write_text(text)
 
 
@@ -153,7 +157,8 @@ def guest(sysroot, archives):
            *(f"-Clink-arg={p}" for p in native), "tests/rust/optional-std.rs", "-o", binary]
     subprocess.run(cmd, cwd=root, env=env, check=True)
     audit = root / "scripts/elf-audit.py"
-    subprocess.run([sys.executable, audit, "--map", link_map, binary], cwd=root, check=True)
+    subprocess.run([sys.executable, audit, "--rust-std-guest", "--map", link_map, binary],
+                   cwd=root, check=True)
     # D-167: constrain even inputs inside build/ to this guest's own artifacts.
     parse = runpy.run_path(str(audit))["read_map_inputs"]
     text = link_map.read_text()

@@ -36,6 +36,11 @@ use the installed host Rust 1.100.1 and matching source archives. The R6
 acceptance package is built only under `build/r6/` with a deterministic test
 signing key and is not a distributed release or a default-image input.
 
+The pinned R5 archive supplies `hashbrown`, `cfg_if`, `rustc_demangle`,
+`libc` (bindings) and `unwind` (metadata), alongside the Rust toolchain
+crates. The guest map rejects native members from `libc` and `unwind`.
+These inputs are restricted to D-167.
+
 The opt-in R5 build additionally uses, only when `make run-test-rust-std` is
 requested and never in a default image:
 

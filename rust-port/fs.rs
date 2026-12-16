@@ -408,6 +408,7 @@ impl fmt::Debug for ReadDir {
 impl Iterator for ReadDir {
     type Item = io::Result<DirEntry>;
     fn next(&mut self) -> Option<io::Result<DirEntry>> {
+        if self.handle.is_null() { return None; }
         let mut name = [0 as c_char; 256];
         let mut dtype = 0u8;
         let mut ino = 0u64;
@@ -415,11 +416,12 @@ impl Iterator for ReadDir {
         let rc = unsafe {
             slop_std_next_dirent(self.handle, name.as_mut_ptr(), name.len(), &mut dtype, &mut ino)
         };
-        if rc == 0 {
-            return None;
-        }
-        if rc < 0 {
-            return Some(Err(io::Error::last_os_error()));
+        if rc <= 0 {
+            let result = (rc < 0).then(|| Err(io::Error::last_os_error()));
+            // SAFETY: consume our handle exactly once, including on error.
+            unsafe { slop_std_closedir(self.handle); }
+            self.handle = core::ptr::null_mut();
+            return result;
         }
         let len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
         let bytes: Vec<u8> = name[..len].iter().map(|&b| b as u8).collect();

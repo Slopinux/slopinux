@@ -146,6 +146,7 @@ fn lookup(host: &str, port: u16, socktype: c_int, protocol: c_int) -> io::Result
 
 fn set_timeout(fd: c_int, send: bool, dur: Option<Duration>) -> io::Result<()> {
     let (sec, nsec) = match dur {
+        Some(Duration::ZERO) => return Err(io::ErrorKind::InvalidInput.into()),
         Some(d) => (
             d.as_secs().min(i32::MAX as u64) as c_int,
             d.subsec_nanos() as c_int,
@@ -228,7 +229,8 @@ impl TcpStream {
     }
 
     pub fn connect_timeout(addr: &SocketAddr, timeout: Duration) -> io::Result<TcpStream> {
-        let ms = timeout.as_millis().min(i32::MAX as u128) as c_int;
+        if timeout.is_zero() { return Err(io::ErrorKind::InvalidInput.into()); }
+        let ms = timeout.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as c_int;
         Self::connect_one(addr, Some(ms))
     }
 
