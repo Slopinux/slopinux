@@ -150,6 +150,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-137 | `spam completion`, the Slopsh completion hook, and metapackages | [spam](spam/DECISIONS.md) |
 | D-138 | `spam cache clean` (Stage 8 #12 part 7) | [spam](spam/DECISIONS.md) |
 | D-139 | Build dependencies from repositories (Stage 8 #11 part 4) | [spam](spam/DECISIONS.md) |
+| D-170 | Managed journal records carry and rate-limit a unit's non-root identity | project (this file) |
 
 ---
 
@@ -1423,3 +1424,46 @@ one and mark the old one `Superseded by D-NNN`.
   boot and all serial suites are unchanged. A manual `make run-vga` needs QEMU built with
   GTK or SDL; the tests use `-display none` and QMP. Text on a non-active VT blocks in
   `read()` until that VT becomes active; the default active VT is `tty1`.
+
+## D-170 — Managed journal records carry and rate-limit a unit's non-root identity
+
+- **Date:** 2026-12-16 · **Status:** implemented (#136). Amends D-053's managed-record
+  attribution and rate limit.
+- **Problem:** PID 1 forwarded every service's output over the root-only managed ingest
+  socket with the same `RECORD` header regardless of the unit's resolved `user=`/`group=`.
+  `sloplogd` attributed every managed record to its own uid/gid and applied the per-uid
+  token bucket only to `/dev/log`, so an unprivileged unit owner could write at disk
+  speed without the limiter and have its output look root-owned (issue #136).
+- **Options:** (a) rely only on socket peer credentials, which are always PID 1's root
+  and lose the unit's identity; (b) add optional `uid=<uid> gid=<gid>` managed-header
+  fields for non-root units and share the existing per-uid token bucket; (c) rate-limit
+  every managed writer, which would throttle root units and the fixed `login` writer.
+  Chosen: (b).
+- **Choice:** The managed header is
+  `RECORD <timestamp_ns> <pid> <service> <stream> <len> [uid=<uid> gid=<gid>]\n`.
+  `slopinit` adds the fields only when the unit's resolved identity is not root
+  (`svc->uid` or `svc->gid` non-zero); root units, the fixed `login` writer and
+  `stage6-journal-record` omit them. `sloplogd` accepts the optional fields, attributes
+  the record to that uid/gid, and calls the existing `rate_allow()` table for an explicit
+  non-root uid before appending; a dropped record increments the existing `rate_limited`
+  counter. An absent `uid=` and `uid=0` stay trusted and unlimited, so the existing
+  root-only managed bursts still work. `sloplog` reports the counter as
+  `journal record(s) rate-limited`.
+- **Why:** This closes the bypass with one optional wire extension and no second rate
+  table. Only PID 1 and the root-only writers can send on `/run/slop/log.sock`, so a
+  non-root unit cannot omit its identity or claim another uid; a unit that stays within
+  the per-uid limit retains the same retention behaviour as `/dev/log` (#115 is
+  unchanged).
+- **Evidence (2026-12-16):** `make sloplog-test` on the unmodified fix base failed 3 of
+  59 checks (`a non-root managed identity is rate-limited`, `a managed record carries
+  its unit uid/gid, not the daemon's`, `rate-limited managed records are counted`) with
+  `0` accepted records and `rate_limited` unchanged; after the fix `make sloplog-test`
+  and `make sloplog-test-ubsan` PASS 59 checks, including the existing 600/1000-record
+  root-managed bursts. `make logfwd-test-run` PASS 8 checks (the non-root record header
+  carries `uid=1000 gid=1002`, the root record omits the fields); `make
+  slopinit-test-run` PASS; `make run-test-slopinit` PASS in QEMU (KVM, 12 s), including
+  the new guest check that the `serviceuser` record carries uid 1000 gid 1002.
+- **Consequences:** A non-root unit's managed records share the 64-slot per-uid bucket
+  with its `/dev/log` traffic; root units and the `login` writer remain unlimited. The
+  counter is now shared by both channels and survives only until `sloplogd` restarts,
+  like the limiter table itself.

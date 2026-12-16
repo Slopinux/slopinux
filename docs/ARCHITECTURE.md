@@ -307,7 +307,10 @@ Common conventions every component follows. Expanded as components appear.
   SPAM is meant to run on other distributions too.
 - **Logging:** slopinit captures each service's stdout/stderr through non-blocking pipes
   and sends framed records to `sloplogd` over `/run/slop/log.sock`. Each record carries a
-  timestamp, pid, service name and stream. `login` writes failed-attempt records to the
+  timestamp, pid, service name and stream, and for a unit with a non-root resolved
+  identity its uid and gid in optional `uid=`/`gid=` header fields (D-170); `sloplogd`
+  attributes and, for a non-root uid, rate-limits those records through the same per-uid
+  table as `/dev/log`, while root writers stay unlimited. `login` writes failed-attempt records to the
   same root-only socket with the fixed service name `login` (D-048); `sloplogd` accepts
   up to four concurrent ingest connections so no writer displaces PID 1. `sloplog`
   queries `/run/slop/logq.sock` and supports service filtering, the last N records and
@@ -634,7 +637,10 @@ network drivers are requested (D-100).
   the least recently used one (D-078). The ident is not a managed service name: only a
   root-only writer on `/run/slop/log.sock` (PID 1 forwarding and the fixed `login`
   writer) can assign one, so a local sender cannot make a record appear to come from
-  `sloplogd` or another unit. `sloplogd` accepts up to four concurrent ingest
+  `sloplogd` or another unit. Managed records from a unit with a non-root resolved
+  identity carry its `uid=`/`gid=` and share the per-uid token bucket, so PID 1's
+  forwarding does not bypass `/dev/log`'s limiter; root units and the fixed `login`
+  writer omit the fields and stay unlimited (D-170). `sloplogd` accepts up to four concurrent ingest
   connections and never drops PID 1's connection to make room for another writer
   (D-053). The enabled-unit
   symlink is
