@@ -276,8 +276,16 @@ static int check_account(const char *passwd_path, const char *name, uid_t uid)
     return 0;
 }
 
-static int read_shadow_hash(const char *shadow_path, const char *name,
-                            char *hash, size_t size)
+struct shadow_state {
+    char hash[AUTH_HASH_MAX];
+    long lstchg;
+    long max;
+    long inact;
+    long expire;
+};
+
+static int read_shadow_entry(const char *shadow_path, const char *name,
+                             struct shadow_state *state)
 {
     struct spwd *sp;
     char what[AUTH_NAME_MAX + 32];
@@ -296,13 +304,30 @@ static int read_shadow_hash(const char *shadow_path, const char *name,
         lookup_failed(what, error);
         return -1;
     }
-    if (snprintf(hash, size, "%s", sp->sp_pwdp) < 0 ||
-        strlen(sp->sp_pwdp) >= size) {
+    if (snprintf(state->hash, sizeof state->hash, "%s", sp->sp_pwdp) < 0 ||
+        strlen(sp->sp_pwdp) >= sizeof state->hash) {
         (void)fprintf(stderr, "%s: shadow entry for %s is too long\n", program,
                       name);
+        slop_wipe(state, sizeof *state);
         return -1;
     }
+    state->lstchg = sp->sp_lstchg;
+    state->max = sp->sp_max;
+    state->inact = sp->sp_inact;
+    state->expire = sp->sp_expire;
     return 0;
+}
+
+static const char *shadow_disabled(const struct shadow_state *state)
+{
+    struct spwd aging;
+
+    memset(&aging, 0, sizeof aging);
+    aging.sp_lstchg = state->lstchg;
+    aging.sp_max = state->max;
+    aging.sp_inact = state->inact;
+    aging.sp_expire = state->expire;
+    return auth_account_disabled(&aging);
 }
 
 static int verify_old_password(const char *hash, const char *name)
@@ -359,7 +384,7 @@ int main(int argc, char **argv)
     char names[AUTH_NAME_MAX + 1];
     char shadow_path[4096];
     char passwd_path[4096];
-    char stored[AUTH_HASH_MAX];
+    struct shadow_state stored;
     char hash[AUTH_HASH_MAX];
     const char *argument = NULL;
     uid_t uid;
@@ -532,10 +557,20 @@ int main(int argc, char **argv)
      * (D-083).
      */
     if (check_account(passwd_path, names, uid) != 0 ||
-        read_shadow_hash(shadow_path, names, stored, sizeof stored) != 0)
+        read_shadow_entry(shadow_path, names, &stored) != 0)
         goto done;
-    if (uid != 0 && verify_old_password(stored, names) != 0)
+    if (uid != 0 && verify_old_password(stored.hash, names) != 0)
         goto done;
+    if (uid != 0) {
+        const char *disabled = shadow_disabled(&stored);
+
+        if (disabled != NULL) {
+            (void)fprintf(stderr,
+                          "%s: the account %s may not change its password: %s\n",
+                          program, names, disabled);
+            goto done;
+        }
+    }
     if (new_password_hash(hash, sizeof hash) != 0)
         goto done;
 
@@ -554,11 +589,11 @@ int main(int argc, char **argv)
     if (check_account(passwd_path, names, uid) != 0)
         goto done;
     if (uid != 0) {
-        char current[AUTH_HASH_MAX];
-        int status = read_shadow_hash(shadow_path, names, current, sizeof current);
-        int unchanged = status == 0 && strcmp(current, stored) == 0;
+        struct shadow_state current;
+        int status = read_shadow_entry(shadow_path, names, &current);
+        int unchanged = status == 0 && strcmp(current.hash, stored.hash) == 0;
 
-        slop_wipe(current, sizeof current);
+        slop_wipe(&current, sizeof current);
         if (status != 0)
             goto done;
         if (!unchanged) {
@@ -588,6 +623,6 @@ int main(int argc, char **argv)
 done:
     db_unlock();
     slop_wipe(hash, sizeof hash);
-    slop_wipe(stored, sizeof stored);
+    slop_wipe(&stored, sizeof stored);
     return result;
 }
