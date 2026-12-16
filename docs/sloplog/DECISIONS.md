@@ -106,6 +106,15 @@ decision file; the rules and the index of all decisions are in
   PASS 2026-12-05 returns a boot-1 managed record in boot 2, closing the post-reboot
   criterion; the journal file and directory are 0600/0700 root-owned on the ext4 image.
 
+  **Ingest refusal counter (2026-12-16, #162):** the END footer gains a final
+  `<refused_ingest>` field counting root-only ingest connections accepted on
+  `/run/slop/log.sock` and closed because all four slots were in use. It is cumulative
+  since startup like the other counters, and `sloplog` prints its increase on stderr.
+  `sloplogd` writes one stderr line per refusal burst (consecutive refusals until an
+  ingest connection is accepted) instead of one per refused connection. The field is
+  appended: an older client ignores it, and a newer client keeps its previous value when
+  an older daemon omits it.
+
 ## D-058 — A deterministic journal-record fuzz suite
 
 - **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #7/#8). Complements D-053
