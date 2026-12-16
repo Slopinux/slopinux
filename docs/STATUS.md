@@ -1,6 +1,29 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**Stage 6 home modes (issue #139, branch `build-stage6-home-modes`, 2026-12-16).**
+`scripts/make-stage6-root-image.sh` now sets `/root` and `/home/alice` to mode
+0700 and leaves `/home` at 0755. Ownership in the ext4 image needed no script
+`chown`: `make-disk-image.sh` chowns the tree to 0:0 inside fakeroot and then
+`/home/alice` to 1000:1000, so `/root` is 0:0 and `/home/alice` is 1000:1000.
+`scripts/tests/stage6-system-test.py`
+checks `/root`, `/home` and `/home/alice` modes and owners on boot 1, asserts
+bob cannot read `/home/alice/userdemo-id` on boot 2, and moves the positive
+identity read into alice's session. Evidence: the new test on the pre-fix image
+copy failed as expected, `FAIL (3/50)` (`/root is root-only mode 0700`,
+`/home/alice is alice-only mode 0700`, `bob cannot read alice's home`; report
+`build/reports/stage6-system-20261216T120811Z-40309.txt`), and `debugfs` showed
+`/root` and `/home/alice` at mode 0755. After the fix: `debugfs` on
+`build/stage6-root.img` showed `/root` mode 0700 owner 0:0, `/home` mode 0755
+owner 0:0 and `/home/alice` mode 0700 owner 1000:1000;
+`KERNEL=/usr/lib/modules/7.3.7-zen1-1-zen/vmlinuz make run-test-stage6-system`
+(KVM) PASS 50 checks; `run-test-userdb-recovery` PASS 86 checks;
+`run-test-stage6-crash` PASS 93 checks; removing `build/stage6-root.img`,
+rebuilding and comparing with the saved copy was byte-identical (sha256
+`4b108afb595ea1678cbc68776434307750cb9f5cf8f7c3a880d6dfd507a84ff6`). Not run
+locally: `make check`, `make run-tests`, the UBSan Stage 6 suites and
+`repro-check`; CI runs them.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
