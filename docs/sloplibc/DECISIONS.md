@@ -1235,7 +1235,11 @@ D-162 adds stream synchronization and child handling at process copy.
   signals and disables the kernel clear-TID address before freeing the record.
   A register-only x86_64 tail unmaps TLS and stack then exits the thread.
   Returning from a worker and `pthread_exit` share cleanup. The final live
-  thread calls `exit(0)`. Returning from `main` still terminates the process.
+  thread calls `exit(0)` and stays counted while running callbacks, which
+  can create and join workers. Returning from `main` terminates the process.
+- **Credentials:** `setuid`, `setgid` and related setters affect only the
+  calling thread. Drop privileges before starting workers; existing peers
+  retain their credentials.
 - **Fork:** registry lock order is streams, exit callbacks, zone, environment,
   thread handles, keys, heap. The child retains only the caller's identity;
   other handles are invalid. It does not walk and free other threads' copied

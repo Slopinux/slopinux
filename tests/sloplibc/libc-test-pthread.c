@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "libc-test.h"
+#include "slop_syscall.h"
 
 static int wait_for(int *word, int value)
 {
@@ -146,6 +147,34 @@ static void check_fork(pthread_t id)
            WEXITSTATUS(status) == 0, "fork discards other thread IDs and allows fresh workers");
 }
 
+static void *publish_tid(void *arg)
+{
+    __atomic_store_n((int *)arg, (int)slop_syscall0(SLOP_SYS_gettid), __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static int late_detach(void)
+{
+    pthread_t id;
+    int tid = 0;
+    if (pthread_create(&id, NULL, publish_tid, &tid) != 0)
+        return 0;
+    for (int i = 0; i < 3000; i++) {
+        int task = __atomic_load_n(&tid, __ATOMIC_ACQUIRE);
+        if (task > 0) {
+            long r = slop_syscall3(SLOP_SYS_tgkill, getpid(), task, 0);
+            if (r == -ESRCH)
+                return pthread_detach(id) == 0;
+            if (r != 0)
+                break;
+        }
+        const struct timespec delay = {0, 1000000};
+        if (nanosleep(&delay, NULL) != 0 && errno != EINTR)
+            break;
+    }
+    _exit(1);
+}
+
 static void test_detach(pthread_attr_t *attr)
 {
     pthread_t id;
@@ -168,6 +197,10 @@ static void test_detach(pthread_attr_t *attr)
             ok = pthread_detach(id) == 0;
     }
     expect(ok, "detached workers run TLS destructors and reclaim stack mappings");
+    /* A leak of 20 default stacks would exceed the 32 MiB address limit. */
+    for (int i = 0; ok && i < (libc_test_malloc_limited ? 20 : 1); i++)
+        ok = late_detach();
+    expect(ok, "detach reclaims workers after kernel task exit");
 }
 
 struct race {
@@ -292,6 +325,11 @@ int test_parallel_exit(void)
 
 static void last_handler(void)
 {
+    pthread_t id;
+    void *result;
+    if (pthread_create(&id, NULL, echo, &id) != 0 ||
+        pthread_join(id, &result) != 0 || result != &id)
+        _exit(1);
     (void)printf("done");
 }
 

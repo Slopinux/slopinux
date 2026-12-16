@@ -1,6 +1,10 @@
 # Status
 
-Last updated: 2026-12-15. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+Review #239: keep the exit-handler thread counted during worker joins.
+`slop-last-thread` timed out before the fix; `make libc-test-run` passed
+afterwards, including late detachment after kernel task exit under 32 MiB.
 
 **Rust host R3 gate passed (`sloplibc-r3-complete` on PR #238, D-163/164,
 2026-12-15).** Public pthread creation, attributes, identity, join, detach
