@@ -57,9 +57,10 @@ fn writer(target: &Target, create: bool) -> Result<Option<(Fd, Fd)>> {
 /// The configured repositories and their states for a read-only command, which
 /// takes no lock: the list is read once and the states it names are immutable.
 /// A named state that is missing may have been retired by a writer that
-/// committed a newer list in between (none deletes states today; cleanup #12
-/// may), so the list is read again, up to three times, before such a state is
-/// reported as damaged.
+/// committed a newer list in between (states no list names are deleted after a
+/// successful update, `repo add` or `repo remove --forget`; D-114 round 2), so
+/// the list is read again, up to three times, before such a state is reported
+/// as damaged.
 pub(crate) fn snapshot(target: &Target, now: u64) -> Result<(Repos, Loaded)> {
     let mut tries = 0;
     loop {
