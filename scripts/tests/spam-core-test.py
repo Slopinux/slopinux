@@ -273,11 +273,39 @@ try:
     run("remove", "alpha", status=1)
     assert stored.read_bytes() == b"user modification"
     restore()
+    # Issue #177: a top-level mismatch in a store object names the object, its
+    # root directory and the first unexpected or missing entry.
+    object_root = state / "store" / db["packages"][0]["archive"] / "root"
+    (object_root / "stray").write_bytes(b"x")
+    error = json.loads(run("check", status=1).stderr)["error"]
+    assert error["code"] == "modified", error
+    assert f"missing or unmanaged files in store/{db['packages'][0]['archive']}/root/: unexpected entry stray" in error["message"], error
+    restore()
+    shutil.rmtree(object_root / "bin")
+    error = json.loads(run("check", status=1).stderr)["error"]
+    assert error["code"] == "modified", error
+    assert f"missing or unmanaged files in store/{db['packages'][0]['archive']}/root/: missing entry bin" in error["message"], error
+    restore()
     extra = profile / "current/tree/bin/user-data"
     extra.write_bytes(b"preserve me")
-    run("check", status=1)
+    error = json.loads(run("check", status=1).stderr)["error"]
+    assert error["code"] == "modified", error
+    assert f"missing or unmanaged active paths in {profile}/current/tree/bin/: unexpected entry user-data" in error["message"], error
     run("remove", "alpha", status=1)
     assert extra.read_bytes() == b"preserve me" and names() == {"alpha"}
+    restore()
+    # Issue #177: a mismatch at the root of the active tree names the profile,
+    # tree/ and the first unexpected or missing entry (never an empty path).
+    stray = profile / "current/tree/stray"
+    stray.write_bytes(b"x")
+    error = json.loads(run("check", status=1).stderr)["error"]
+    assert error["code"] == "modified", error
+    assert f"missing or unmanaged active paths in {profile}/current/tree/: unexpected entry stray" in error["message"], error
+    restore()
+    shutil.rmtree(profile / "current/tree/bin")
+    error = json.loads(run("check", status=1).stderr)["error"]
+    assert error["code"] == "modified", error
+    assert f"missing or unmanaged active paths in {profile}/current/tree/: missing entry bin" in error["message"], error
     restore()
     link = profile / "current/tree/bin/alpha"
     link.unlink(); link.symlink_to(scratch / "outside")
