@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-13. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
 
 **Live SPAM repository at https://spam.piwo.ovh (owner request, 2026-12-13).**
 The signed repository `main` is served at that URL (root SHA-256
@@ -33,7 +33,13 @@ reported PASS (banner, clean poweroff, no panic) in 62 s under KVM; report
 key-file security fixes, the same image rebuilt with the final `spam` binary
 re-ran PASS in 63 s (report
 `build/spam-live-repo/reports/qemu-test-20261213T033046Z-380388.txt`). This is
-test infrastructure, not a production trust root.
+test infrastructure, not a production trust root. The QEMU image and build
+script were ad hoc and are not committed. **Review fixes (2026-12-16):**
+`LIVE-REPO.md` and the references in `AGENTS.md`, `HANDOFF.md` and the SPAM
+README now say key location (no offline backup), the system-scope commands use
+a root shell and a root-owned CA copy, `ROOT` is explained, the upload uses the
+versioned-files allowlist with `repository.json.new` + rename, and the QEMU
+check is marked ad hoc.
 
 **Package signing keys accept `spam key generate` files (D-146, 2026-12-13).**
 `spam build --sign-key` and `spam package --sign-key` now also read the 97-byte

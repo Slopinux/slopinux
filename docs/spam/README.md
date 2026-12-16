@@ -1712,8 +1712,9 @@ scope, profile or state is involved, they behave the same for every user (as roo
 the files are simply root's), and `--user`, `--system`, `--root`, `--profile` and
 `--dry-run` are refused. Dates are `YYYY-MM-DDTHH:MM:SSZ` (UTC). Slopinux crypto has
 had no independent review; do not treat these repositories as secure.
-The project's own live test repository, its client commands, its key backup and the
-package signing-key format are described in [LIVE-REPO.md](LIVE-REPO.md).
+The project's own live test repository, its client commands, its key location
+(no offline backup has been made) and the package signing-key format are
+described in [LIVE-REPO.md](LIVE-REPO.md).
 
 **A publisher's walk-through** (one key per role plus a package key, as most
 repositories need):

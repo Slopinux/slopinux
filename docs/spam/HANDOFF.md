@@ -3,8 +3,8 @@
 ## Live test repository
 
 `https://spam.piwo.ovh` serves the `main` test repository with `hello` 1.0.0.
-Its root fingerprint, client commands, key backup, expiry and the verified QEMU
-system install are in [LIVE-REPO.md](LIVE-REPO.md).
+Its root fingerprint, client commands, key location (no offline backup), expiry
+and the verified QEMU system install are in [LIVE-REPO.md](LIVE-REPO.md).
 
 ## Item 12 combined (`stage8-12-management`, 2026-12-12)
 

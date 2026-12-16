@@ -18,6 +18,8 @@ this repository and Slopinux crypto has had no independent review (AGENTS.md §8
 | TLS certificate | `piwo.ovh` leaf through Google Trust Services `WE1` to `GTS Root R4`; the anchor is the system's `GTS_Root_R4.pem` (SHA-256 `7e8b80d078d3dd77d3ed2108dd2b33412c12d7d72cb0965741c70708691776a2`). On some systems `/etc/ssl/certs/GTS_Root_R4.pem` is a symbolic link, which SPAM refuses: copy it to a regular file with `cp -L` and pass that copy |
 | Private keys | Kept outside the repository in a 0700 directory (role keys and package key files); never uploaded or committed |
 
+No offline backup of the private keys has been made; the key directory is the only copy.
+
 The `hello` payload is `build/bin/slophello` (it prints `Slopinux slophello: boot ok`).
 
 ## Installing from it
@@ -38,9 +40,22 @@ spam install hello
 hello
 ```
 
-In the system scope, run the same commands as root with `--system` before the
-command (`spam --system repo add …`, `spam --system update`, `spam --system
-install hello`). The installed program is at
+In the system scope, run the same commands in a root shell (not through `sudo`
+with the user's `~/gts-root-r4.pem`, which is owned by the user and refused).
+Copy the CA anchor to a root-owned path first, then put `--system` before each
+command:
+
+```sh
+cp -L /etc/ssl/certs/GTS_Root_R4.pem /root/gts-root-r4.pem
+chmod 0444 /root/gts-root-r4.pem
+spam --system repo add main https://spam.piwo.ovh \
+    --root-sha256 3f787ea82c732012deffe4aba8425709f19231c2b957defa76821b8ef04cd6fb \
+    --ca /root/gts-root-r4.pem
+spam --system update
+spam --system install hello
+```
+
+The installed program is at
 `/var/lib/spam/profiles/default/current/tree/bin/hello`; the login `PATH` of
 every account includes that directory (D-093).
 
@@ -75,9 +90,16 @@ spam repo publish REPO OUT/hello-1.0.0-x86_64.slpkg --root-sha256 ROOT \
     --signing-key KEYS/targets --signing-key KEYS/snapshot --signing-key KEYS/timestamp
 ```
 
+`KEYS`, `REPO`, `TREE` and `OUT` are paths chosen by the publisher; `ROOT` is
+the root metadata SHA-256 printed by `spam repo create` (the client's
+`--root-sha256` in the table above).
+
 `TREE/package.toml` is the package metadata (`hello`, 1.0.0, x86_64, MIT) and
-`TREE/payload/bin/hello` is `build/bin/slophello`. The upload copies only the
-public repository files; `.lock` is a publisher lock and is not uploaded:
+`TREE/payload/bin/hello` is `build/bin/slophello`. The upload uses an explicit
+allowlist: only versioned metadata and package archives first, then
+`repository.json` last through a temporary file and a rename. `.lock` is a
+publisher lock, and private keys, build files and symbolic links are not
+uploaded:
 
 ```sh
 # Upload the public files with the publisher's own transport:
@@ -92,7 +114,11 @@ Keep using the same role keys and the same root; hand out the one
 `--root-sha256` above. Download or keep a local copy of `REPO`, publish new
 archives with `spam repo publish`, renew expiring roles with
 `spam repo sign` (targets also needs snapshot and timestamp dates), and upload
-the changed public files again. Do not upload the private keys: they are only read by the publisher. The metadata must be renewed before
+the changed public files again with the allowlisted upload above: new versioned
+files first, then `repository.json` through the temporary file and rename.
+Verify the served SHA-256 values against the local files afterwards and delete
+stale files explicitly when unpublishing. Do not upload the private keys: they
+are only read by the publisher. The metadata must be renewed before
 2027-12-31T00:00:00Z or clients will refuse it; the root stays valid until 2036.
 The TLS anchor is pinned to GTS Root R4: if the certificate is reissued by
 another CA, update the `--ca` file and tell clients to run `spam repo set-ca main
@@ -119,8 +145,10 @@ HTTPS URL with QEMU user networking, added it in the system scope, installed
 then ran the same binary as `alice`; `scripts/run-qemu.sh test` reported
 `PASS` (banner `spam-live-repo: alice: PASS`, clean poweroff, no kernel panic)
 in 62 s under KVM; the same image rebuilt with the final key-file fixes passed
-again in 63 s. The QEMU build and log are under `build/test/spam-install-image`
-and `build/spam-live-repo` (not committed).
+again in 63 s. The QEMU image and its build script were ad hoc and are not
+committed, so this check cannot be rebuilt from the tree alone. The QEMU build
+and log are under `build/test/spam-install-image` and `build/spam-live-repo`
+(not committed).
 
 ## Security model
 
