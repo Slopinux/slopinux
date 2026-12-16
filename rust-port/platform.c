@@ -242,8 +242,15 @@ int slop_std_sigpipe(int ignore)
 
 int slop_std_init(void)
 {
+    /* These descriptors belong to the process for its entire lifetime. */
+    static int reserved[3];
     for (int fd = 0; fd < 3; fd++) {
-        if (fcntl(fd, F_GETFD, 0) < 0 && (errno != EBADF || open("/dev/null", O_RDWR) != fd))
+        if (fcntl(fd, F_GETFD, 0) >= 0)
+            continue;
+        if (errno != EBADF)
+            return -1;
+        reserved[fd] = open("/dev/null", O_RDWR);
+        if (reserved[fd] != fd)
             return -1;
     }
     return slop_std_sigpipe(1);

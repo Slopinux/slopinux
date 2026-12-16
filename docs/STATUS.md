@@ -39,6 +39,8 @@ then `run-test-rust-std` passed under KVM with exact directory entries,
 recursive removal and sibling preservation, checked open flags, long names,
 swapped streams, SIGPIPE, post-wait kill, socket timeouts and error kinds.
 See D-168 for the concurrent deletion limit.
+CI flagged the process-lifetime `/dev/null` reservations as leaked. Track
+their ownership explicitly; GCC `-fanalyzer` and the R5 KVM guest passed.
 The separate `x86_64-unknown-slopinux` target, `rust-port/` adapters and C
 ABI shim cross-built upstream `std` from hash-checked local
 `rust-src-1.100.1.tar.xz` (host rustc/cargo 1.100.1). The static guest linked
