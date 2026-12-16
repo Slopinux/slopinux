@@ -415,6 +415,22 @@ else
 fi
 check_output "printf LLONG_MAX" "9223372036854775807" "$BOX" printf '%d' 9223372036854775807
 check_output "printf LLONG_MIN" "-9223372036854775808" "$BOX" printf '%d' -9223372036854775808
+# Regression for issue #159: a failed write or flush prints a diagnostic and exits 1.
+sh -c "'$BOX' printf a >&- 2>printf-closed-err"
+printf_closed_status=$?
+if [ "$printf_closed_status" -eq 1 ] && grep -q 'write error' printf-closed-err; then
+    pass
+else
+    fail "printf closed stdout: status $printf_closed_status, expected 1 and a write error diagnostic"
+fi
+sh -c "'$BOX' printf 'a\n' >&- 2>printf-closed-newline-err"
+printf_closed_newline_status=$?
+if [ "$printf_closed_newline_status" -eq 1 ] &&
+   grep -q 'write error' printf-closed-newline-err; then
+    pass
+else
+    fail "printf closed stdout with newline: status $printf_closed_newline_status, expected 1 and a write error diagnostic"
+fi
 
 # find.
 mkdir -p find-tree/sub
