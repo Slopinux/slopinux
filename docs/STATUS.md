@@ -1,6 +1,12 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**Duplicate `Sha256Ctx` layout asserts removed (issue #201, 2026-12-16).**
+`sloplibc/rust/ffi.rs` no longer repeats the `Sha256Ctx` size and `used` offset
+asserts at the end of the file; the fuller set beside the type remains. Evidence:
+`make rust-test-run` PASS (8 cases); Clippy for `sloplibc` and `rust-test` PASS.
+Not run locally: `make check`, `make run-tests`, QEMU (CI runs them).
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
