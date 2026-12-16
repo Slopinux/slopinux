@@ -53,6 +53,8 @@ uid_t geteuid(void);
 gid_t getegid(void);
 
 /* Identity changes (Stage 6 #2b). Each returns 0, or -1 with errno set. */
+/* Linux credentials are per thread here: setuid, setgid and related
+ * setters do not update existing peers. Drop privileges before threading. */
 int setuid(uid_t uid);
 int setgid(gid_t gid);
 int seteuid(uid_t uid);

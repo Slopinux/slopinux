@@ -508,6 +508,46 @@ static void test_shared_output(void)
     expect(fclose(f) == 0, "close shared stream output");
 }
 
+static void *flush_during_switch(void *arg)
+{
+    return fflush(NULL) == 0 ? arg : NULL;
+}
+
+/* Force the window between flush-all seeing output and acquiring the lock.
+ * Hold the lock like a blocked read, but release on timeout so failures finish. */
+static void test_switch(FILE *f)
+{
+    struct slop_thread t = {0};
+    const struct timespec delay = {0, 1000000};
+    void *result;
+    slop_stream_lock(f);
+    f->state = SLOP_WRITING;
+    if (slop_thread_start(&t, flush_during_switch, f) != 0)
+        _exit(1);
+    int observed = 0;
+    for (int i = 0; i < 2000; i++) {
+        if (__atomic_load_n(&slop_streams_mutex.state, __ATOMIC_RELAXED)) {
+            observed = 1;
+            if (nanosleep(&delay, NULL) != 0)
+                _exit(1);
+            break;
+        }
+        if (nanosleep(&delay, NULL) != 0)
+            _exit(1);
+    }
+    f->state = SLOP_READING;
+    for (int i = 0; i < 2000 && __atomic_load_n(&slop_streams_mutex.state, __ATOMIC_RELAXED); i++)
+        if (nanosleep(&delay, NULL) != 0)
+            _exit(1);
+    int done = !__atomic_load_n(&slop_streams_mutex.state, __ATOMIC_RELAXED);
+    /* The next fork probe waits for a real reader to enter this state. */
+    f->state = SLOP_IDLE;
+    slop_mutex_unlock(&f->lock);
+    if (slop_thread_join(&t, &result) != 0)
+        _exit(1);
+    expect(observed && done && result == f, "flush-all releases registry on write-to-read switch");
+}
+
 static void *read_pipe(void *arg)
 {
     return fgetc(arg) == 'x' ? arg : NULL;
@@ -524,6 +564,8 @@ static void test_blocked_reader(void)
         return;
     }
     FILE *f = fopen(FILE_T, "r+");
+    if (f != NULL)
+        test_switch(f);
     int writer = open(FILE_T, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
     if (unlink(FILE_T) != 0 || f == NULL || writer < 0 ||
         slop_thread_start(&t, read_pipe, f) != 0) {

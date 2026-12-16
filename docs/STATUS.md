@@ -104,7 +104,11 @@ dependencies. Main stack bounds unknown; no posix_spawn or named services.
 This tests the native ABI via `no_std`; upstream `std` is R5.
 
 **Rust host R3 gate passed (`sloplibc-r3-complete` on PR #239, D-163/164,
-2026-12-15).** Public pthread creation, attributes, identity, join, detach
+2026-12-15).**
+Review #239: keep the exit-handler thread counted during worker joins.
+`slop-last-thread` timed out before the fix; `make libc-test-run` passed
+afterwards, including late detachment after kernel task exit under 32 MiB.
+Public pthread creation, attributes, identity, join, detach
 and exit, serialized process callbacks and static TLS destructors. Rust tests
 now use the public ABI directly. Reviewed shared state and documented caller
 obligations in ARCHITECTURE.md. No upstream `std`, unwinding or cancellation.
@@ -119,6 +123,10 @@ in isolation. `make check` still stops at check-env: Arch reports bare
 `clippy 0.1.100` for rustc 1.100.1, without the expected trailing details.
 
 **Rust host #3i (`sloplibc-thread-stdio` on PR #238, D-162, 2026-12-14).**
+Review #238 (2026-12-16): flush-all rechecks direction while waiting for
+an update stream. The forced write-to-read regression failed before the
+fix and `make libc-test-run` passed afterwards. Reset the simulated read
+state before the real fork probe; `make run-test-libc` passed under KVM.
 Per-stream locks serialize complete operations. The open list is protected
 against concurrent flush-all and close. A fork child resets busy streams with
 an error. Host regression reproduced mixed records before the fix. PASS:

@@ -1183,7 +1183,9 @@ D-162 adds stream synchronization and child handling at process copy.
   including all formatted fragments or the newline in `puts`. The prompt path
   nests stdin then stdout. The registry mutex protects insertion, removal and
   flush-all traversal. Under it, skip non-writing streams via atomic state,
-  then lock each candidate and recheck. Flush-all can still wait for output.
+  then try each lock and recheck direction on contention and acquisition.
+  A blocked output flush holds the registry, so `fork`, `fopen` and `fclose`
+  in other threads can also wait for that output.
   Complete direct uses before `fclose`; it flushes first, then takes registry
   and stream locks before unlinking, and frees only after unlocking.
 - **Process copy:** take the registry before zone, environment, keys and heap.
@@ -1233,7 +1235,11 @@ D-162 adds stream synchronization and child handling at process copy.
   signals and disables the kernel clear-TID address before freeing the record.
   A register-only x86_64 tail unmaps TLS and stack then exits the thread.
   Returning from a worker and `pthread_exit` share cleanup. The final live
-  thread calls `exit(0)`. Returning from `main` still terminates the process.
+  thread calls `exit(0)` and stays counted while running callbacks, which
+  can create and join workers. Returning from `main` terminates the process.
+- **Credentials:** `setuid`, `setgid` and related setters affect only the
+  calling thread. Drop privileges before starting workers; existing peers
+  retain their credentials.
 - **Fork:** registry lock order is streams, exit callbacks, zone, environment,
   thread handles, keys, heap. The child retains only the caller's identity;
   other handles are invalid. It does not walk and free other threads' copied

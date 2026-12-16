@@ -164,8 +164,11 @@ void pthread_exit(void *result)
     slop_tls_destruct();
     slop_thread_destroy_values();
     slop_tls_destruct(); /* A key destructor may have initialized more TLS. */
-    if (__atomic_sub_fetch(&slop_live_threads, 1, __ATOMIC_ACQ_REL) == 0)
+    if (__atomic_sub_fetch(&slop_live_threads, 1, __ATOMIC_ACQ_REL) == 0) {
+        /* Workers joined by an exit handler must not enter exit themselves. */
+        __atomic_store_n(&slop_live_threads, 1, __ATOMIC_RELEASE);
         exit(0); /* Keep this thread's libc buffers live for atexit handlers. */
+    }
     slop_userdb_thread_exit();
     slop_env_thread_exit();
     struct slop_thread *t = slop_running;
