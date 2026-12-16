@@ -540,6 +540,8 @@ static void test_switch(FILE *f)
         if (nanosleep(&delay, NULL) != 0)
             _exit(1);
     int done = !__atomic_load_n(&slop_streams_mutex.state, __ATOMIC_RELAXED);
+    /* The next fork probe waits for a real reader to enter this state. */
+    f->state = SLOP_IDLE;
     slop_mutex_unlock(&f->lock);
     if (slop_thread_join(&t, &result) != 0)
         _exit(1);

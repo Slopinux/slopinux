@@ -5,7 +5,8 @@ Last updated: 2026-12-14. Only verified facts go here (see AGENTS.md §5).
 **Rust host #3i (`sloplibc-thread-stdio` on PR #237, D-162, 2026-12-14).**
 Review #238 (2026-12-16): flush-all rechecks direction while waiting for
 an update stream. The forced write-to-read regression failed before the
-fix and `make libc-test-run` passed afterwards.
+fix and `make libc-test-run` passed afterwards. Reset the simulated read
+state before the real fork probe; `make run-test-libc` passed under KVM.
 Per-stream locks serialize complete operations. The open list is protected
 against concurrent flush-all and close. A fork child resets busy streams with
 an error. Host regression reproduced mixed records before the fix. PASS:
