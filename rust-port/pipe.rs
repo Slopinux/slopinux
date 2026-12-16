@@ -66,7 +66,10 @@ impl Pipe {
         let mut buf = [0u8; 8192];
         let mut total = 0;
         loop {
-            let n = self.read(&mut buf)?;
+            let n = match self.read(&mut buf) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
             if n == 0 {
                 break;
             }

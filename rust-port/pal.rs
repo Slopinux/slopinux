@@ -1,7 +1,7 @@
 use crate::io as std_io;
 
 unsafe extern "C" {
-    fn slop_std_ignore_sigpipe();
+    fn slop_std_init() -> i32;
     fn slop_std_exit(code: i32) -> !;
 }
 
@@ -12,8 +12,8 @@ pub fn exit(code: i32) -> ! {
 
 // SAFETY: called once by the Rust runtime before main.
 pub unsafe fn init(argc: isize, argv: *const *const u8, _sigpipe: u8) {
-    // SAFETY: the C shim installs SIG_IGN for SIGPIPE via the supported action API.
-    unsafe { slop_std_ignore_sigpipe() };
+    // SAFETY: single-threaded startup reserves standard fds and ignores SIGPIPE.
+    if unsafe { slop_std_init() } != 0 { abort_internal(); }
     // SAFETY: the initial argv table lives for the whole process.
     unsafe { crate::sys::args::init(argc, argv) };
 }

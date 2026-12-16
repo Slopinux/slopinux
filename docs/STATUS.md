@@ -3,6 +3,11 @@
 Last updated: 2026-12-15. Only verified facts go here (see AGENTS.md §5).
 
 **Rust host R5 opt-in core gate passed (`rust-r5-std`, D-168, 2026-12-15).**
+Review #242 (2026-12-16): the expanded guest failed on the old adapters,
+then `run-test-rust-std` passed under KVM with exact directory entries,
+recursive removal and sibling preservation, checked open flags, long names,
+swapped streams, SIGPIPE, post-wait kill, socket timeouts and error kinds.
+See D-168 for the concurrent deletion limit.
 The separate `x86_64-unknown-slopinux` target, `rust-port/` adapters and C
 ABI shim cross-built upstream `std` from hash-checked local
 `rust-src-1.100.1.tar.xz` (host rustc/cargo 1.100.1). The static guest linked

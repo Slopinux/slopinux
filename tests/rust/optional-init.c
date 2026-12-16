@@ -2,6 +2,7 @@
  * so that it can return and exercise the real sloplibc exit/TLS path. */
 #include <errno.h>
 #include <net/if.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -41,6 +42,10 @@ int __wrap_main(int argc, char **argv)
 {
     if (getpid() == 1) {
         prepare_root();
+    } else if (argc > 1 && strcmp(argv[1], "streams") == 0) {
+        struct sigaction action;
+        return sigaction(SIGPIPE, NULL, &action) != 0 || action.sa_handler != SIG_DFL ||
+               write(1, "out", 3) != 3 || write(2, "err", 3) != 3;
     } else if (argc > 1 && strcmp(argv[1], "helper") == 0) {
         const char *value = getenv("STD_CHILD");
         static const char prefix[] = "helper:";

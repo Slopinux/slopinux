@@ -35,6 +35,11 @@ is the documented minimum, while the verified R5 opt-in cross-build uses
 the installed host Rust 1.100.1 and its matching source archive. No signed
 `.slpkg`, installer changes or default-image input exists yet.
 
+The pinned R5 archive supplies `hashbrown`, `cfg_if`, `rustc_demangle`,
+`libc` (bindings) and `unwind` (metadata), alongside the Rust toolchain
+crates. The guest map rejects native members from `libc` and `unwind`.
+These inputs are restricted to D-167.
+
 The opt-in R5 build additionally uses, only when `make run-test-rust-std` is
 requested and never in a default image:
 

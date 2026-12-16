@@ -1466,6 +1466,12 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-168 — Opt-in native Rust `std` target and adapter boundary (R5)
 
+- **Deletion limit (review #242):** `read_dir` skips both dot entries.
+  Recursive removal uses the shared path-based traversal. It does not
+  defend against a concurrent rename or symlink substitution between
+  inspection and descent. Use only on trees whose writers are trusted
+  and excluded during removal, pending a descriptor-relative walker.
+
 - **Date:** 2026-12-15 · **Status:** accepted; R5 opt-in prototype gate
   passed. The signed SPAM package and native compiler remain D-167/R6 work.
 - **Problem:** upstream `std` needs Rust platform modules and C ABI contracts
