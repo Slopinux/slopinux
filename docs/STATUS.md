@@ -1,6 +1,18 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**SPAM completion: `build` no longer offers `--system` (issue #207, 2026-12-16).**
+`spam/src/completion.rs` gives `build` its own common options (`--user`, `--root`,
+`--json`, `--verbose`) without `--system`: `build` writes, so the system scope is
+always refused (D-112). `tests/spam/completion-cases.rs` (`building()`) expects
+the new list and asserts that `build /r --` does not offer `--system`. Both checks
+failed before the fix (`make spam-unit-run`: `FAIL (2 of 7447 checks)`) and pass
+after it (`PASS (7446 checks)`; the table check for `build --system` is gone with
+the option). Clippy for `spam-library`, `spam-unit` and `spam` PASS;
+`build/bin/spam completion build /r --` lists the options without `--system`.
+Not run locally: `make check`, `make run-tests`, QEMU, the full `spam-core-run`
+(CI runs them).
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
