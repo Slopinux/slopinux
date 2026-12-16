@@ -1,6 +1,19 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**`scripts/analyze.sh` source-discovery errors (issue #223, 2026-12-16).**
+`analyze.sh` no longer discards `find`'s stderr/status: both the default repository
+search and the `ANALYZE_ROOTS` search write `find` output and stderr to temporary files
+under `build/test/analyze` (removed after the search) and fail, naming the search root,
+exit status and `find` diagnostic and writing a `result: FAIL` report, when `find` exits
+non-zero or writes an error. The discovered C file list is unchanged.
+`scripts/tests/analyze-test.sh` adds an unreadable-directory case (a valid source beside
+a locked directory containing a bad source; skipped only when permissions are not
+enforced, e.g. as root) for both searches: before the fix both runs were accepted and the
+test failed 2 checks; after it `make analyze-test` PASS. `make analyze` PASS (233 C
+sources including the two debug builds, 30 Rust crates). Not run locally: `make check`,
+`make run-tests`, CI; the permission case is skipped in CI's root job.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
