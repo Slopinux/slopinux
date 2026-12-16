@@ -852,6 +852,138 @@ static void expect_action(struct reload_plan *plan, const char *name,
     check(entry != NULL && entry->action == action && !entry->failed, what);
 }
 
+static void expect_identity_restart(const struct service *base,
+                                    const struct service *changed,
+                                    const char *what)
+{
+    struct service_table old;
+    struct service_table fresh;
+    struct reload_plan plan;
+    struct reload_entry *entry;
+    char error[128];
+    char label[192];
+
+    (void)snprintf(label, sizeof label,
+                   "changed %s is a definition change", what);
+    check(!service_definition_equal(base, changed), label);
+
+    memset(&old, 0, sizeof old);
+    memset(&fresh, 0, sizeof fresh);
+    old.count = 1;
+    old.services[0] = *base;
+    old.services[0].state = SERVICE_RUNNING;
+    old.services[0].pid = 4242;
+    fresh.count = 1;
+    fresh.services[0] = *changed;
+    entry = NULL;
+    if (reload_plan_one(&old, &fresh, base->name, &plan, error,
+                        sizeof error) == 0)
+        entry = reload_plan_find(&plan, base->name);
+    (void)snprintf(label, sizeof label,
+                   "changed %s restarts a running unit on reload", what);
+    check(entry != NULL && entry->action == RELOAD_RESTART, label);
+}
+
+static void test_identity_definition(void)
+{
+    struct service_table first;
+    struct service_table second;
+    struct service base;
+    struct service changed;
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/id\n"
+               "user = root\n"
+               "group = root\n");
+    link_unit("same");
+    check(service_load(&first, AVAILABLE, ENABLED) == 1,
+          "identity unit copy one loads");
+    check(service_load(&second, AVAILABLE, ENABLED) == 1,
+          "identity unit copy two loads");
+    base = first.services[0];
+    check(base.has_user && base.has_group && base.config_error == 0 &&
+              service_definition_equal(&base, &second.services[0]),
+          "identical resolved identities are equal");
+
+    changed = base;
+    (void)snprintf(changed.user, sizeof changed.user, "slopinit-other-user");
+    expect_identity_restart(&base, &changed, "user name");
+
+    changed = base;
+    changed.has_user = 0;
+    expect_identity_restart(&base, &changed, "user presence");
+
+    changed = base;
+    (void)snprintf(changed.group, sizeof changed.group, "slopinit-other-group");
+    expect_identity_restart(&base, &changed, "group name");
+
+    changed = base;
+    changed.has_group = 0;
+    expect_identity_restart(&base, &changed, "group presence");
+
+    changed = base;
+    changed.uid = base.uid + 1;
+    expect_identity_restart(&base, &changed, "resolved uid");
+
+    changed = base;
+    changed.gid = base.gid + 1;
+    expect_identity_restart(&base, &changed, "resolved gid");
+
+    changed = base;
+    (void)snprintf(changed.home, sizeof changed.home, "/home/slopinit-other");
+    expect_identity_restart(&base, &changed, "resolved home");
+
+    changed = base;
+    (void)snprintf(changed.shell, sizeof changed.shell, "/bin/slopinit-other");
+    expect_identity_restart(&base, &changed, "resolved shell");
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/id\n"
+               "user = slopinit-no-such-user-a\n");
+    link_unit("same");
+    check(service_load(&first, AVAILABLE, ENABLED) == 1,
+          "an unresolved user unit copy one loads");
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/id\n"
+               "user = slopinit-no-such-user-b\n");
+    check(service_load(&second, AVAILABLE, ENABLED) == 1,
+          "an unresolved user unit copy two loads");
+    check(first.services[0].has_user && second.services[0].has_user &&
+              first.services[0].config_error &&
+              second.services[0].config_error &&
+              strcmp(first.services[0].user, second.services[0].user) != 0,
+          "the unresolved-user units differ only in the user name");
+    check(!service_definition_equal(&first.services[0], &second.services[0]),
+          "a changed user in a unit is a definition change");
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/id\n"
+               "user = root\n"
+               "group = slopinit-no-such-group-a\n");
+    link_unit("same");
+    check(service_load(&first, AVAILABLE, ENABLED) == 1,
+          "an unresolved group unit copy one loads");
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/id\n"
+               "user = root\n"
+               "group = slopinit-no-such-group-b\n");
+    check(service_load(&second, AVAILABLE, ENABLED) == 1,
+          "an unresolved group unit copy two loads");
+    check(first.services[0].has_group && second.services[0].has_group &&
+              first.services[0].config_error &&
+              second.services[0].config_error &&
+              strcmp(first.services[0].group, second.services[0].group) != 0,
+          "the unresolved-group units differ only in the group name");
+    check(!service_definition_equal(&first.services[0], &second.services[0]),
+          "a changed group in a unit is a definition change");
+}
+
 static void test_reload_planning(void)
 {
     struct service_table old;
@@ -1365,6 +1497,7 @@ int main(void)
     test_state_names();
     test_notify_units();
     test_definition_equality();
+    test_identity_definition();
     test_reload_planning();
     test_requires_depth();
     test_requires_depth_dependents();
