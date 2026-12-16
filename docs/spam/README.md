@@ -1960,7 +1960,8 @@ printed escaped like every other repository string.
   offers its name and version for this machine. The package stays installed and
   `check` still passes; a repository that cannot be read is skipped.
 - `spam info NAME` of an installed package adds `removal` (`null`, or `repository`
-  and `reason`). For a name that is not installed, `info` adds `removed` (`version`,
+  and `reason`; a damaged or unusable repository list leaves it `null` and the
+  installed package's info still prints). For a name that is not installed, `info` adds `removed` (`version`,
   `architecture`, `reason`) from the chosen repository's records, and its not-found
   message names removed versions with their reasons, from the repository that
   holds the name only.
