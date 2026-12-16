@@ -1147,10 +1147,13 @@ RUST_NATIVE_TIMEOUT ?= 600
 rust-native-package: $(BUILD)/.audit-spam
 	@RUSTC="$(RUSTC)" $(PYTHON) rust-port/compiler.py "$(BUILD)" "$(R6_SRC_ARCHIVE)"
 
-$(R6_INIT): tests/rust/native-init.c $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+$(OBJ)/tests/rust/native-init.o: tests/rust/native-init.c
+	@mkdir -p "$(dir $@)"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(R6_INIT): $(OBJ)/tests/rust/native-init.o $(SLOPLIBC_START) $(SLOPLIBC_LIB) scripts/elf-audit.py
 	@mkdir -p "$(R6_DIR)"
-	@$(CC) $(CFLAGS) -c tests/rust/native-init.c -o "$(R6_DIR)/native-init.o"
-	@$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ "$(R6_DIR)/native-init.o" $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $< $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@$(PYTHON) scripts/elf-audit.py --map $@.map $@
 
 rust-native-guest: rust-native-package $(R6_INIT) $(BUILD)/.audit-spam $(SLOPHELLO_AUDIT) scripts/make-rust-native-initramfs.py scripts/mkcpio.py

@@ -13,7 +13,14 @@ each output now gets a separate map; the audit matches the selected map
 against the compiler binary. Host map fixtures, `make run-tests` (KVM)
 and `repro-check` passed with kernel 7.3.8-zen1-1-zen. The long worktree
 path still exceeds the AF_UNIX limit in `spam-build-run` during `make check`.
-Native rebuild and package gate pending.
+The rebuilt package audit passed 1036 checks (70 entries, 257,238,627 bytes;
+stripped `rustc` 212,429,248 and `rust-slopld` 1,074,448 bytes; archive
+SHA-256 `085b65f234fd5e4d921a607f7539356dc525dfa3521b893bb0de4d2fdc7bcbc9`).
+Its unstripped tools passed ELF and link-map audits (261 and 27 inputs).
+The `native-init` C probe object moved out of `build/r6/` so the base audit
+does not reject it as an optional Rust input. `run-test-rust-native` passed
+9 checks under KVM in 64 s (`QEMU_MEM=2048`, kernel 7.3.8-zen1-1-zen),
+including both removed executable links and the base `slophello`.
 
 **Rust host R6 native compiler package gate passed (`rust-r6-native`, D-169, 2026-12-15).**
 `rust-port/compiler.py` built the static-Cranelift native `rustc 1.100.1` and the
