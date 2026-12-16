@@ -1,6 +1,25 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**SPAM issue #194: refused-certificate warning names the refused server (branch
+`spam-tls-warning-host`, 2026-12-16).** `download::Event::MirrorFailed` now carries
+the URL the attempt failed on (after redirects), and `repo_http` builds the refusal
+warning and its per-server de-duplication key from that URL instead of the configured
+mirror URL; failed-attempt descriptions use the recorded failed URLs too. Regression
+case `refused_redirect` in `scripts/tests/spam-https-repo-test.py`: two configured
+mirrors redirect to `repo2.test` with a certificate from another CA and a third mirror
+serves; the warnings of `repo add`, `update` (text and `--json`) and `install --json`
+must name `repo2.test:PORT`, with one warning per refused server. It failed on `main`
+(warning named `127.0.0.1:PORT`), and passes after the fix. Evidence on the host
+(x86_64 Linux, rustc 1.100.1): `make spam-unit-run` PASS 7,446 checks; `make
+spam-https-repo-run` PASS 760 commands; `make spam-http-repo-run` PASS 862 commands;
+`make spam-http-run` PASS 387 checks; `make spam-https-run` PASS (42 + 42 unit
+checks, fuzz 400 and 100 cases, 278 script checks); Clippy PASS for `spam-library`,
+`spam`, `spam-unit`, `spam-fault` and `spam-http-test`; `make decisions-check` PASS.
+**Not run here:** `make check`, `make run-tests`, `make analyze`, `make
+spam-fuzz-run`, the QEMU suites and root variants. README and D-120 now state that a
+warning names the URL that failed after redirects.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`

@@ -2550,8 +2550,9 @@ above); `Error::code()` is stable for `--json`. One `TrustAnchors` per repositor
 (jobs of several repositories with different CA files go in separate `run` calls).
 A refused certificate is a mirror failure since the owners' answer of 2026-12-07:
 `Event::MirrorFailed` with `Error::Tls { error: TlsError::Certificate(_), .. }` (code
-`tls-certificate`) is the warning to show for that mirror when a later one succeeds,
-and a failure lists each mirror's own error. A later mirror of the same job on a
+`tls-certificate`) is the warning to show for that mirror when a later one succeeds
+(its `url` is the URL the attempt failed on, after redirects), and a failure lists
+each mirror's own error. A later mirror of the same job on a
 server already refused (directly or by a redirect) is not contacted and fails with
 the same event and error (fix round 3; D-119 lists this as the agent's choice). The QEMU system test (ROADMAP criterion 11: an HTTPS server on the test host with a
 test CA; wrong host name, expired and untrusted certificates and a downgrade refused)
@@ -2605,9 +2606,10 @@ secure or production-ready.
    lines; `tls_warnings` in `--json` of `repo add` and `update`; `warning:
    REPOSITORY: …` on standard error for `install`, and `tls_warnings` with
    `REPOSITORY: …` items in `install --json`), once per server and reason per command
-   however many files it failed (the server is still tried first for each file; within
-   one file's download it is not contacted again, also not through another mirror
-   URL on it, D-119). For
+   however many files it failed (the server named is the URL that failed after
+   redirects, the redirect target when one was refused; it is still tried first for
+   each file, and within one file's download it is not contacted again, also not
+   through another mirror URL on it, D-119; issue #194). For
    metadata, the main URL is the exception (D-118, owners' answer 170.b): a main URL
    whose certificate is refused is *down*, like one that cannot be reached, so the
    update (or `repo add`) fails with that reason and the mirrors are not asked;

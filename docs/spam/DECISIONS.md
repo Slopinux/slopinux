@@ -4162,7 +4162,10 @@ raised, its exit status and its class are unchanged. Host case
     every successful `install --json`, absent from the other transaction commands'
     documents, and a failed install's error document has none. One warning per server
     and reason per command (fix round 1 of PR #130), however many files that server
-    failed; the server is still tried again for each file (answer 6).
+    failed; the server is still tried again for each file (answer 6). The server named
+    in a warning, and the one the de-duplication is keyed on, is the URL that failed
+    after redirects (the redirect target when one was refused), not the configured
+    mirror (issue #194).
   - **`repo set-ca NAME FILE` (answer 178.b).** FILE is positional, as the owners
     wrote it; `--ca` with `set-ca` is a usage error that names the command. FILE is
     read exactly as `repo add --ca` reads it (the `--key` path rules, at most 4 MiB,
