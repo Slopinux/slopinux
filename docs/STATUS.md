@@ -1,6 +1,18 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**`; mutation refused` only on mutation commands (issue #179, 2026-12-16).**
+`cli::message` now gives `modified, missing or unmanaged files: PATH` without
+the suffix (so `doctor` and other `cli::message` callers inherit the neutral
+text); `cli::fail` adds `; mutation refused` only when the command is not
+read-only (`!read_only(&Options)`) or for publisher commands. `check`, `verify`
+and `profile list` no longer append it; `remove` and other mutations still do.
+`scripts/tests/spam-core-test.py` checks verify/check/profile list without the
+suffix and remove with it; before the fix `make spam-core-run` failed on
+`verify`'s message, after it `spam-core-run` PASS 11471 commands. Also PASS:
+`make spam-unit-run` (7446 checks) and Clippy for `spam-library`, `spam-unit`
+and `spam`. Not run locally: `make check`, `make run-tests`, QEMU (CI runs them).
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
