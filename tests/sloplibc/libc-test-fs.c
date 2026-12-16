@@ -582,6 +582,16 @@ static void test_memfd(void)
     expect(ftruncate(fd, 3) == 0 && fstat(fd, &st) == 0 && st.st_size == 3,
            "a memfd can be truncated");
     expect(close(fd) == 0, "close a memfd");
+    fd = memfd_create("fixed", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    int seals = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL;
+    expect(fd >= 0 && !ftruncate(fd, 4096) && !fcntl(fd, F_ADD_SEALS, seals) &&
+           (fcntl(fd, F_GET_SEALS) == seals), "fix the extent of a shared memfd");
+    if (fd >= 0) {
+        expect(ftruncate(fd, 0) < 0 && errno == EPERM &&
+               ftruncate(fd, 8192) < 0 && errno == EPERM &&
+               write(fd, "x", 1) == 1, "fixed extent rejects resizing but permits draws");
+        expect(close(fd) == 0, "close fixed memfd");
+    }
     memset(long_name, 'n', sizeof long_name - 1);
     long_name[sizeof long_name - 1] = '\0';
     errno = 0;
