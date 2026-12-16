@@ -43,11 +43,16 @@ void slop_after_fork(int child)
     slop_mutex_unlock(&slop_streams_mutex);
 }
 
-void slop_mutex_lock(struct slop_mutex *lock)
+int slop_mutex_trylock(struct slop_mutex *lock)
 {
     int expected = UNLOCKED;
-    if (__atomic_compare_exchange_n(&lock->state, &expected, LOCKED, 0,
-                                    __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+    return __atomic_compare_exchange_n(&lock->state, &expected, LOCKED, 0,
+                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
+
+void slop_mutex_lock(struct slop_mutex *lock)
+{
+    if (slop_mutex_trylock(lock))
         return;
 
     /* A slow-path winner keeps CONTENDED so its unlock passes the wake

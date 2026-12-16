@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "startup.h"
@@ -392,12 +393,22 @@ int fflush(FILE *stream)
      * because an update stream may have switched directions. */
     slop_mutex_lock(&slop_streams_mutex);
     for (FILE *f = open_streams; f != NULL; f = f->next) {
-        if (f->state != SLOP_WRITING)
-            continue;
-        slop_stream_lock(f);
-        if (f->state == SLOP_WRITING && flush_output(f) != 0)
-            ret = EOF;
-        slop_mutex_unlock(&f->lock);
+        while (f->state == SLOP_WRITING) {
+            if (slop_mutex_trylock(&f->lock)) {
+                if (f->state == SLOP_WRITING && flush_output(f) != 0)
+                    ret = EOF;
+                slop_mutex_unlock(&f->lock);
+                break;
+            }
+            /* An update stream may enter read() without unlocking. */
+            const struct timespec delay = {0, 1000000};
+            int saved = errno;
+            if (nanosleep(&delay, NULL) != 0 && errno != EINTR) {
+                ret = EOF;
+                break;
+            }
+            errno = saved;
+        }
     }
     slop_mutex_unlock(&slop_streams_mutex);
     return ret;

@@ -7,7 +7,8 @@
 /*
  * Slopinux standard I/O (D-015, D-162). Each operation locks its stream.
  * Finish all direct uses before fclose. After a multithreaded fork, busy
- * streams in the child lose their buffers and report an error.
+ * streams in the child lose their buffers and report an error. Any held
+ * stream lock counts as busy, even during a read-only query like ferror.
  * Streams are fully buffered except
  * stdout (line buffered) and stderr (unbuffered); reading stdin flushes stdout first.
  * Buffered output is flushed when main returns, not by _exit. Every stream opened by
