@@ -1,6 +1,16 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**Slopbox printf write errors (issue #159, 2026-12-16).** `slopbox printf` now checks
+every write and flushes standard output before returning, printing `write error` on
+stderr and exiting 1 when a write or flush fails. The two new host regression cases
+(`printf a >&-` and `printf 'a\n' >&-`) failed before the fix: the first exited 0 with
+no diagnostic, the second exited 1 with no diagnostic. `make -j slopbox-test
+slopbox-test-ubsan` PASS, 225 checks each (normal and UBSan builds). Direct probes:
+`printf a >&-` and `printf a >/dev/full` both exited 1 with `printf: write error` on
+stderr; `printf '%s %d\n' hi 42` still exits 0 with `hi 42`. Not run locally: `make
+check`, `make run-tests`, the QEMU suites and `repro-check`; CI runs them.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
@@ -3567,8 +3577,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 - Slopbox `cat` reads with `fread` into a large buffer, so on a terminal it prints
   nothing until end of input (Ctrl-D) (#160). Slopbox `wc` ignores its options when it
   reads standard input (`printf 'a\n' | wc -l` prints all three counts; with a file
-  operand they work) (#158), and Slopbox `printf` exits 0 when writing its output
-  fails (`printf a >&-`; `echo` correctly exits 1) (#159).
+  operand they work) (#158).
 - The journal is disk-backed (D-053): `/var/log/slop/journal.log` plus rotated
   `journal.log.N` files, mode 0600, 1 MiB and four files by default. It accepts four
   root-only ingest connections and a query blocks the daemon while its response is
@@ -3772,7 +3781,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    `malloc.o` (ARCHITECTURE.md §2).
 4. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
    collects the Slopbox issues (`wc` options on standard input #158,
-   `printf` exit status on write errors #159, `cat` buffering on a terminal #160), the low-severity
+   `cat` buffering on a terminal #160), the low-severity
    `passwd` residuals recorded in D-057 and the other *Known issues*; its proposed
    criteria need the owner's confirmation before it starts. A bug that blocks current
    work is still fixed in that work.
