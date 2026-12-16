@@ -535,8 +535,8 @@ fn check_owner(dir: &Fd, name: &str, policy: Policy) -> Result<()> {
 }
 
 
-/// A failure deleting superseded state files after a committed change: the
-/// change stands; the files stay until the next successful update.
+/// A failure deleting superseded state or CA files after a committed change:
+/// the change stands; the files stay until the next successful update.
 pub fn cleanup_failed(e: Error) -> Error {
     let why = match e {
         Error::Io(n) => fs::errno_text(n).to_string(),
@@ -546,7 +546,7 @@ pub fn cleanup_failed(e: Error) -> Error {
     error(
         "cleanup",
         format!(
-            "the change is committed, but deleting superseded trusted-state files failed ({}); the next successful update deletes them",
+            "the change is committed, but deleting superseded trusted-state or CA files failed ({}); the next successful update deletes them",
             why
         ),
     )

@@ -1498,7 +1498,9 @@ scope's profiles and named by the archive's signed SHA-256.
   2026-12-07); the output says so (JSON `retained: true`). A state that cannot be
   used is not kept (`retained: false`): adding the repository again then starts
   fresh from the root file with no version floors, so whoever controls the
-  directory can serve any older unexpired release. At most 16 states are retained;
+  directory can serve any older unexpired release. A CA file deletion that fails
+  after the commit ends with `cleanup`; the removal stands and the next successful
+  update deletes the copy. At most 16 states are retained;
   a 17th removal drops the oldest and says so (JSON `dropped`) (owners' answer 164.a,
   relayed by the project member who forwards the owners' decisions, 2026-12-11). Checkpoints: `locked`,
   `repo-list-written`, `before-commit`, `committed`, `commit-synced`.
@@ -1615,7 +1617,7 @@ would be the owner's decision).
 add or update; the message names the D-091 result), `unavailable`, `untrusted` (an
 archive failed its check: length, SHA-256, publisher key or repeated metadata,
 or an unsafe cached entry; nothing is installed), `cleanup` (deleting superseded
-state files failed after the commit),
+trusted-state or CA files failed after the commit),
 `fetch` (reading an archive failed), `unsupported`, `exists`, `not-found`,
 `invalid` (a damaged list or state, the bounds). Usage errors (exit 2): a missing
 or malformed `--root-sha256`, `--root-sha256` outside `repo add`, `http://` and
@@ -2621,9 +2623,11 @@ secure or production-ready.
 6. To use a new CA file (an expired or replaced CA): `spam repo set-ca NAME FILE`
    (owners' answer 178.b). FILE is read under the rules of step 2 (skipped
    certificates are warned about at this command, `ca_skipped` in `--json`); its bytes
-   become the new stored copy in one list commit and the old copy is deleted. Nothing
-   else changes: no connection is made, the trusted state and the last update's
-   result stay, and the next `update` uses the new file. Only an `https://` repository
+   become the new stored copy in one list commit and the old copy is deleted. A
+   failure deleting the old copy after the commit ends with `cleanup`; the new copy
+   stands. Nothing else changes: no connection is made, the trusted state and the
+   last update's result stay, and the next `update` uses the new file. Only an
+   `https://` repository
    has a CA file to replace (`invalid` otherwise); `--dry-run` is refused as for every
    repository command. Removing and adding the repository again also works: the same
    name and fingerprint resume the kept trusted state. `repo remove` and `repo remove
