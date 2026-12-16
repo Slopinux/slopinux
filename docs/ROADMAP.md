@@ -634,12 +634,12 @@ are separate milestones.
    and sign the SPAM package and run its package audit/removal acceptance gate.
 6. **Native compiler (R6 opt-in gate passed 2026-12-15, D-169):** built the
    static-Cranelift native `rustc` 1.100.1 with the built-in
-   `x86_64-unknown-slopinux` target and the original `rust-port/slopld.rs`
+   `x86_64-unknown-slopinux` target and the original `rust-port/rust-slopld.rs`
    static linker from the checked source archive under `build/r6/`; packaged
    it as the opt-in `rust` SPAM package with compressed target metadata,
    native self-contained objects and a distinct package audit. The clean QEMU
    guest installs and verifies the signed package as an ordinary user, compiles,
-   links and runs a `std` Rust program with the packaged `rustc`/`slopld`,
+   links and runs a `std` Rust program with the packaged `rustc`/`rust-slopld`,
    removes the package and rechecks the base. The acceptance package uses a
    deterministic test key and is not a distributed release. Proc macros, Cargo,
    self-hosting, guest inline assembly (no packaged assembler) and a production

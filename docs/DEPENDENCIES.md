@@ -56,7 +56,7 @@ The opt-in R6 build additionally uses, only when `make rust-native-package` or
 |---|---|---|---|---|
 | `rustc` source archive | `rustc-1.100.1-src.tar.xz` from `https://static.rust-lang.org/dist/`; SHA-256 `0478d9d8c0e462dfc51bc277c77dab80de8f93d83a39ad8f258bf92e6678a5ad` | Full upstream Rust compiler/std/vendor source tree including Cranelift 0.135.0; extracted only under `build/r6/src` by `rust-port/compiler.py`, never vendored. Licences: Rust project MIT OR Apache-2.0, Cranelift Apache-2.0 WITH LLVM-exception; vendored crate licence files are in the archive (D-169) | yes for D-167/D-169 opt-in package development; production licence review still required before publication | yes 2026-12-15 (`rust-port/compiler.py` hash-checked extraction; `run-test-rust-native` PASS) |
 | host `rustc`, `cargo` and `rustdoc` | 1.100.1 (Arch Rust package) | Bootstrap the R6 compiler and build the target sysroot/package; not placed in an image | yes, build-time only | yes 2026-12-15 (`rust-port/compiler.py`, `run-test-rust-native` PASS) |
-| GNU `strip` (binutils) | 2.47 | Strip symbol tables from the packaged `rustc`/`slopld` ELF executables | yes, build-time only; binutils already required | yes 2026-12-15 (`rust-port/compiler.py`, `run-test-rust-native` PASS) |
+| GNU `strip` (binutils) | 2.47 | Strip symbol tables from the packaged `rustc`/`rust-slopld` ELF executables after audit | yes, build-time only; binutils already required | yes 2026-12-15 (`rust-port/compiler.py`, `run-test-rust-native` PASS) |
 
 The host compiler below is a separate build dependency.
 
@@ -68,7 +68,7 @@ The host compiler below is a separate build dependency.
 | GNU ld | 2.47 (binutils) | Linker | yes | yes 2026-12-01 |
 | GNU make | 4.4.1 | Build orchestration | yes | yes 2026-12-01 |
 | Python 3 | 3.14.10 | Build/test scripts | yes | yes 2026-12-01 |
-| binutils (`ar`, `readelf`, `objdump`, `nm`, `strip`) | 2.47 | Static archives, ELF audit and stripping the opt-in package executables | yes | yes 2026-12-01 |
+| binutils (`as`, `ar`, `readelf`, `objdump`, `nm`, `strip`) | 2.47 | Host linker fixtures, static archives, ELF audit and stripping the opt-in package executables | yes | yes 2026-12-01 |
 | git | 2.56.1 | Version control | yes | yes 2026-12-01 |
 | GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, `mknod`, `mkfifo`, `sha256sum`, …) | 9.12 | Test runner, initramfs and disk-image assembly | yes | yes 2026-12-01 |
 | OpenSSL `openssl` command (`s_server`, `req`, `x509`, `genpkey`, `version`) | OpenSSL 4.1.1 (container `slopinux-dev:issues`; CI installs the Arch `openssl` package explicitly) | Peer of the TLS 1.3 interoperability suite `make sloptls-loopback-run` and of the HTTPS download suite `make spam-https-run` (Stage 8 #13 part 5, D-119: `s_server -HTTP` servers, and every test certificate); since part 6 (D-120) also the test certificates (`genpkey`, `req`, `x509`) of the HTTPS repository suites `make spam-https-repo-run` and `make run-test-spam-https`, and since Stage 8 #11 was merged with it the `https://` build-dependency case of `make spam-build-run` (generated at test time under `build/test/`, never in an image) (part of `make check`, Stage 8 #13 part 4, D-117): `scripts/tests/sloptls-loopback-test.py` makes test certificates and runs `openssl s_server` on 127.0.0.1; required by `check-env`, the suite fails (never skips) without it; never linked into Slopinux | yes, from Stage 8 #13 part 4 | yes 2026-12-07 |

@@ -1,6 +1,11 @@
 # Status
 
-Last updated: 2026-12-15. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**Review #243:** the Rust linker is now `rust-port/rust-slopld.rs` and
+`bin/rust-slopld` (D-169). `make rust-linker-test` passed the host linker
+and package-policy fixtures. The 2026-12-15 measurements below describe
+the previous package, before the rename and unstripped ELF/link-map checks.
 
 **Rust host R6 native compiler package gate passed (`rust-r6-native`, D-169, 2026-12-15).**
 `rust-port/compiler.py` built the static-Cranelift native `rustc 1.100.1` and the
@@ -3103,6 +3108,7 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| GPT-6.3 Astra | 2026-12-16 | #243 native package and linker review |
 
 ## Components
 
@@ -3904,7 +3910,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 Rust host track (owner request 2026-12-14): see [ROADMAP](ROADMAP.md#rust-host-workstream-owner-request-2026-12-14)
 item 6 (D-167/D-169): the opt-in `rust` SPAM package, distinct package audit,
 clean-guest install/compile/run/remove gate and static-Cranelift native `rustc`
-with original `slopld` are complete on `rust-r6-native`. Remaining later gates:
+with original `rust-slopld` are on `rust-r6-native`. Remaining later gates:
 proc macros, Cargo, self-hosting, guest inline assembly (packaged assembler),
 and a production signing key/licence release review. Keep the base `no_std`
 audit intact.

@@ -12,7 +12,7 @@ Slopinux code. No glibc, no musl, no BusyBox, no GNU userland, no systemd.
 
 A native Rust toolchain is an optional SPAM package (D-167, D-169). The opt-in
 R5 `std` cross-build guest is tested through `make run-test-rust-std` (D-168);
-the R6 static-Cranelift native `rustc` and original `slopld` linker package,
+the R6 static-Cranelift native `rustc` and original `rust-slopld` linker package,
 its distinct package audit and clean-guest install/compile/run/remove test are
 built and tested only on request by `make rust-native-package` and
 `make run-test-rust-native` (D-169). Neither is part of default images,

@@ -3046,7 +3046,12 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/slopinit-initramfs-test.py \
 	    $(SLOPINIT_INITRAMFS) $(SLOPINIT) $(SLOPINIT_CONFIG)
 
-check: check-env rust-version-test kernel-module-test all toolchain-check slophello-test libc-test-run malloc-debug-run \
+.PHONY: rust-linker-test
+rust-linker-test: $(SLOPHELLO_AUDIT)
+	@RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/rust-linker.py "$(BUILD)"
+	@$(PYTHON) scripts/tests/rust-package.py "$(BUILD)"
+
+check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test libc-test-run malloc-debug-run \
        malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test \
        hostcaps-test \

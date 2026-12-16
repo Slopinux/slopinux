@@ -6,7 +6,9 @@ The local sloplibc tree was patched in `rust-port/` by R5; the same adapters are
 applied to the full rustc source tree, plus the R6 static-Cranelift patches.
 """
 import hashlib
+import inspect
 import os
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -21,8 +23,11 @@ target = "x86_64-unknown-slopinux"
 build_triple = "x86_64-unknown-linux-gnu"
 
 build = Path(sys.argv[1]).resolve()
+build.relative_to((root / "build").resolve())
 archive = Path(sys.argv[2]).resolve()
 work = build / "r6"
+if work.is_symlink():
+    sys.exit("R6 work directory must not be a symlink")
 src = work / "src"
 host_sysroot = work / "host-sysroot"
 jobs = os.environ.get("JOBS", "8")
@@ -43,6 +48,12 @@ def write_if_changed(path, data):
         if path.is_file() and path.read_text() == data:
             return
         path.write_text(data)
+
+
+def checked(text, old, new, count=1):
+    if text.count(old) != count:
+        sys.exit(f"expected {count} Rust source marker(s), found {text.count(old)}: {old[:120]!r}")
+    return text.replace(old, new)
 
 
 def replace_once(path, old, new, marker=None):
@@ -70,7 +81,7 @@ def append_attr(path, old, attr):
 
 def verify_archive():
     if not archive.is_file():
-        sys.exit(f"Set RUSTC_SRC_ARCHIVE to rustc-{version}-src.tar.xz (see docs/DEPENDENCIES.md)")
+        sys.exit(f"Set R6_SRC_ARCHIVE to rustc-{version}-src.tar.xz (see docs/DEPENDENCIES.md)")
     if archive.stat().st_size > 512 * 1024 * 1024:
         sys.exit("rustc source archive is unreasonably large")
     digest = hashlib.sha256()
@@ -84,9 +95,23 @@ def verify_archive():
         sys.exit(f"expected official rustc-{version}-src.tar.xz")
 
 
-def extract_source():
-    if (src / "Cargo.toml").is_file():
+def prepare_source():
+    # Cargo does not track objects supplied via link-arg. Invalidate the
+    # extracted tree (including bootstrap artifacts) on any input change.
+    digest = hashlib.sha256(archive_digest.encode())
+    for fn in (apply_rust_source_patches, checked, replace_once, append_attr, write_bootstrap_toml):
+        digest.update(inspect.getsource(fn).encode())
+    inputs = [port / "build.py", *port.glob("*.json"),
+              *(p for p in port.glob("*.rs") if p.name != "rust-slopld.rs"),
+              work / "obj/sloplibc/arch/x86_64/start.o", work / "lib/libsloplibc.a",
+              work / "rust-port/platform.o"]
+    for path in sorted(inputs):
+        digest.update(path.name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    stamp = src / ".slopinux-inputs"
+    if stamp.is_file() and stamp.read_text() == digest.hexdigest():
         return
+    if src.exists():
+        shutil.rmtree(src)
     work.mkdir(parents=True, exist_ok=True)
     tmp = work / "extract"
     if tmp.exists():
@@ -100,15 +125,16 @@ def extract_source():
         sys.exit("rustc source archive has an unexpected layout")
     tops[0].rename(src)
     shutil.rmtree(tmp)
+    apply_rust_source_patches()
+    stamp.write_text(digest.hexdigest())
 
 
 def apply_rust_source_patches():
     # Apply the R5 std platform adapters to the full rustc source tree.
     library = src / "library"
-    if not (library / "std/src/sys/fs/slopinux.rs").exists():
-        sys.path.insert(0, str(port))
-        import build as r5build
-        r5build.apply_adapters(library)
+    sys.path.insert(0, str(port))
+    import build as r5build
+    r5build.apply_adapters(library)
 
     # Native Slopinux OS is not a restricted/std-less target.
     replace_once(
@@ -122,7 +148,7 @@ def apply_rust_source_patches():
     # dependencies under the workspace root become members automatically.
     p = src / "Cargo.toml"
     text = p.read_text()
-    text = text.replace(
+    text = checked(text,
         '  "build",\n  "compiler/rustc_codegen_cranelift",\n  "compiler/rustc_codegen_gcc",',
         '  "build",\n  "compiler/rustc_codegen_gcc",',
         1,
@@ -132,8 +158,8 @@ def apply_rust_source_patches():
     # 2. Cranelift as a static rlib linked into rustc, x86_64 only, with in-tree deps.
     p = src / "compiler/rustc_codegen_cranelift/Cargo.toml"
     text = p.read_text()
-    text = text.replace('crate-type = ["dylib"]', 'crate-type = ["rlib"]')
-    text = text.replace(
+    text = checked(text, 'crate-type = ["dylib"]', 'crate-type = ["rlib"]')
+    text = checked(text,
         'features = ["std", "timing", "unwind", "all-native-arch"]',
         'features = ["std", "timing", "unwind", "x86"]',
     )
@@ -169,12 +195,10 @@ rustc_target = { path = "../rustc_target" }
 extern crate rustc_driver;
 
 '''
-    if old in text:
-        text = text.replace(old, '', 1)
+    text = checked(text, old, '')
     old = '    flags_builder.set("is_pic", if jit { "false" } else { "true" }).unwrap();'
     new = '    let is_static = sess.target.relocation_model == rustc_target::spec::RelocModel::Static;\n    flags_builder.set("is_pic", if jit || is_static { "false" } else { "true" }).unwrap();'
-    if old in text:
-        text = text.replace(old, new, 1)
+    text = checked(text, old, new)
     replace_once(
         src / "compiler/rustc_codegen_cranelift/src/toolchain.rs",
         '''pub(crate) fn get_toolchain_binary(sess: &Session, tool: &str) -> PathBuf {
@@ -189,7 +213,7 @@ extern crate rustc_driver;
         marker="if sess.target.os == rustc_target::spec::Os::Slopinux {",
     )
     if '#![allow(unused_extern_crates)]' not in text:
-        text = text.replace(
+        text = checked(text,
             '#![feature(rustc_private)]\n',
             '#![feature(rustc_private)]\n#![allow(unused_extern_crates)]\n#![allow(rustc::symbol_intern_string_literal)]\n',
             1,
@@ -225,8 +249,7 @@ extern crate rustc_driver;
     # 4. rustc_driver as a static rlib (no dynamic loader on Slopinux).
     p = src / "compiler/rustc_driver/Cargo.toml"
     text = p.read_text()
-    if 'crate-type = ["dylib"]' in text:
-        write_if_changed(p, text.replace('crate-type = ["dylib"]', 'crate-type = ["rlib"]', 1))
+    write_if_changed(p, checked(text, 'crate-type = ["dylib"]', 'crate-type = ["rlib"]'))
 
     # 5. Bootstrap: never build/copy the Cranelift dylib.
     replace_once(
@@ -290,15 +313,17 @@ memmap2 = \"0.2.1\"""",
     )
     p = src / "compiler/rustc_data_structures/src/memmap.rs"
     text = p.read_text()
-    text = text.replace(
+    text = checked(text,
         '#[cfg(not(any(miri, target_arch = "wasm32")))]',
         '#[cfg(not(any(miri, target_arch = "wasm32", target_os = "slopinux")))]',
+        4,
     )
-    text = text.replace(
+    text = checked(text,
         '#[cfg(any(miri, target_arch = "wasm32"))]',
         '#[cfg(any(miri, target_arch = "wasm32", target_os = "slopinux"))]',
+        4,
     )
-    text = text.replace('let data = Vec::with_capacity(len);', 'let data = vec![0u8; len];')
+    text = checked(text, 'let data = Vec::with_capacity(len);', 'let data = vec![0u8; len];')
     write_if_changed(p, text)
 
     # 7c. getrandom 0.3.x has no unknown-OS backend; bind it to sloplibc's
@@ -475,12 +500,12 @@ libloading = "0.9.0"
     p = src / "compiler/rustc_metadata/src/host_dylib.rs"
     text = p.read_text()
     if '#[cfg(not(target_os = "slopinux"))]\nfn attempt_load_dylib' not in text:
-        text = text.replace(
+        text = checked(text,
             'fn attempt_load_dylib(path: &Path) -> Result<libloading::Library, libloading::Error> {',
             '#[cfg(not(target_os = "slopinux"))]\nfn attempt_load_dylib(path: &Path) -> Result<libloading::Library, libloading::Error> {',
             1,
         )
-        text = text.replace(
+        text = checked(text,
             'fn load_dylib(path: &Path, max_attempts: usize) -> Result<libloading::Library, String> {',
             '#[cfg(not(target_os = "slopinux"))]\nfn load_dylib(path: &Path, max_attempts: usize) -> Result<libloading::Library, String> {',
             1,
@@ -511,7 +536,7 @@ pub unsafe fn load_symbol_from_dylib<T: Copy>(''',
     p = src / "compiler/rustc_target/src/spec/mod.rs"
     text = p.read_text()
     if 'Slopinux = "slopinux",' not in text:
-        text = text.replace(
+        text = checked(text,
             '        Unknown = "unknown",\n    }\n    other_variant = Other;',
             '        Slopinux = "slopinux",\n        Unknown = "unknown",\n    }\n    other_variant = Other;',
             1,
@@ -544,7 +569,7 @@ pub(crate) fn target() -> Target {
         relocation_model: RelocModel::Static,
         stack_probes: StackProbeType::Inline,
         linker_flavor: LinkerFlavor::Gnu(Cc::No, Lld::No),
-        linker: Some("slopld".into()),
+        linker: Some("rust-slopld".into()),
         ..Default::default()
     };
     Target {
@@ -651,21 +676,19 @@ def ensure_native_objects():
     lib = work / "lib/libsloplibc.a"
     start = work / "obj/sloplibc/arch/x86_64/start.o"
     platform = work / "rust-port/platform.o"
-    if not lib.is_file() or not start.is_file():
-        run(["make", "-C", str(root), f"BUILD={work}", str(lib), str(start)])
-    if not platform.is_file():
-        platform.parent.mkdir(parents=True, exist_ok=True)
-        cc = os.environ.get("CC", "gcc")
-        cflags = [
-            "-std=c17", "-O2", "-ffreestanding", "-fno-builtin", "-nostdinc",
-            f"-I{root}/sloplibc/include", f"-I{root}/sloplibc/arch/x86_64",
-            f"-I{root}/slopinit", f"-I{root}/sloplog",
-            "-fno-stack-protector", "-fno-pie", "-fno-asynchronous-unwind-tables",
-            "-U_FORTIFY_SOURCE", "-Wall", "-Wextra", "-Werror",
-            f"-ffile-prefix-map={root}=.",
-            "-c", str(root / "rust-port/platform.c"), "-o", str(platform),
-        ]
-        run([cc, *cflags])
+    run(["make", "-C", str(root), f"BUILD={work}", str(lib), str(start)])
+    platform.parent.mkdir(parents=True, exist_ok=True)
+    cc = os.environ.get("CC", "gcc")
+    cflags = [
+        "-std=c17", "-O2", "-ffreestanding", "-fno-builtin", "-nostdinc",
+        f"-I{root}/sloplibc/include", f"-I{root}/sloplibc/arch/x86_64",
+        f"-I{root}/slopinit", f"-I{root}/sloplog",
+        "-fno-stack-protector", "-fno-pie", "-fno-asynchronous-unwind-tables",
+        "-U_FORTIFY_SOURCE", "-Wall", "-Wextra", "-Werror",
+        f"-ffile-prefix-map={root}=.",
+        "-c", str(root / "rust-port/platform.c"), "-o", str(platform),
+    ]
+    run([cc, *cflags])
 
 
 def write_bootstrap_toml():
@@ -693,6 +716,8 @@ download-ci-llvm = false
 no-std = false
 linker = "ld"
 rustflags = [
+  "--remap-path-prefix={root}=.",
+  "-Clink-arg=-Map={work}/rustc.map",
   "-Clink-arg={work}/obj/sloplibc/arch/x86_64/start.o",
   "-Clink-arg={work}/rust-port/platform.o",
   "-Clink-arg={work}/lib/libsloplibc.a",
@@ -710,14 +735,8 @@ def find_stage2_rustc():
     return candidates[0]
 
 
-STD_CRATES = (
-    "addr2line", "adler2", "alloc", "cfg_if", "compiler_builtins", "core",
-    "getopts", "gimli", "hashbrown", "libc", "memchr", "miniz_oxide",
-    "object", "panic_abort", "panic_unwind", "proc_macro", "rustc_demangle",
-    "rustc_literal_escaper", "rustc_std_workspace_alloc",
-    "rustc_std_workspace_core", "rustc_std_workspace_std", "std",
-    "std_detect", "sysroot", "test", "unwind",
-)
+audit = runpy.run_path(str(root / "scripts/rust-package-audit.py"))
+STD_CRATES = audit["STD_CRATES"]
 
 
 def populate_stage2_std(stage2_rustc):
@@ -731,8 +750,6 @@ def populate_stage2_std(stage2_rustc):
     sysroot = stage2_rustc.parent.parent
     libdir = sysroot / "lib/rustlib" / target / "lib"
     libdir.mkdir(parents=True, exist_ok=True)
-    if list(libdir.glob("libstd-*.rlib")):
-        return libdir
     candidates = []
     seen = set()
     for path in (src / "build").glob(f"*/stage1/lib/rustlib/{target}/lib"):
@@ -759,17 +776,18 @@ def populate_stage2_std(stage2_rustc):
 
 
 def build_slopld(stage2_rustc):
-    slopld = work / "rust-port/slopld"
+    slopld = work / "rust-port/rust-slopld"
     cmd = [
-        str(stage2_rustc), "--edition=2021", "--crate-name", "slopld",
+        str(stage2_rustc), "--edition=2021", "--crate-name", "rust_slopld",
         "--target", target, "-Copt-level=2", "-Cpanic=abort", "-Cdebuginfo=0",
-        "-Clinker=ld",
+        "-Clinker=ld", f"--remap-path-prefix={root}=.",
+        f"-Clink-arg=-Map={work}/rust-slopld.map",
         f"-Clink-arg={work}/obj/sloplibc/arch/x86_64/start.o",
         f"-Clink-arg={work}/rust-port/platform.o",
         f"-Clink-arg={work}/lib/libsloplibc.a",
-        str(port / "slopld.rs"), "-o", str(slopld),
+        str(port / "rust-slopld.rs"), "-o", str(slopld),
     ]
-    run(cmd, cwd=root, env=dict(os.environ))
+    run(cmd, cwd=root, env=dict(os.environ, TMPDIR=str(work)))
     return slopld
 
 
@@ -796,10 +814,14 @@ def build_package(stage2_rustc, slopld):
         else:
             dest.chmod(0o644)
 
-    install(stage2_rustc, "bin/rustc")
-    install(slopld, "bin/slopld")
-    for tool in ("rustc", "slopld"):
+    for tool, binary in (("rustc", stage2_rustc), ("rust-slopld", slopld)):
+        audit["audit_link"](work, tool, binary)
+        install(binary, f"bin/{tool}")
         run(["strip", "--strip-all", str(payload / "bin" / tool)])
+    for name, path in (("LICENSE-MIT", "LICENSE-MIT"), ("LICENSE-APACHE", "LICENSE-APACHE"),
+                       ("LICENSE-Cranelift", "vendor/cranelift-codegen-0.135.0/LICENSE"),
+                       ("LLVM-exception.txt", "LICENSES/LLVM-exception.txt")):
+        install(src / path, f"share/licenses/rust/{name}")
     libs = sorted(list(libdir.glob("*.rlib")) + list(libdir.glob("*.rmeta")))
     rlibs = [p for p in libs if p.name.endswith(".rlib")]
     if not rlibs:
@@ -824,7 +846,7 @@ def build_package(stage2_rustc, slopld):
 name = "rust"
 version = "{version}"
 description = "Native Rust compiler and std library for Slopinux"
-license = "MIT OR Apache-2.0"
+license = "(MIT OR Apache-2.0) AND (Apache-2.0 WITH LLVM-exception)"
 maintainer = "Slopinux contributors"
 architecture = ["x86_64"]
 
@@ -833,6 +855,9 @@ runtime = []
 build = []
 optional = []
 ''')
+    for directory in payload.rglob("*"):
+        if directory.is_dir():
+            directory.chmod(0o755)
     run([sys.executable, str(root / "scripts/rust-package-audit.py"),
          str(payload), "--report", str(work / "package-audit.txt")], cwd=root)
     keys = work / "keys"
@@ -860,13 +885,12 @@ optional = []
 
 def main():
     verify_archive()
-    extract_source()
-    apply_rust_source_patches()
+    ensure_native_objects()
+    prepare_source()
     ensure_host_sysroot()
     update_lockfile()
-    ensure_native_objects()
     write_bootstrap_toml()
-    env = dict(os.environ, RUST_TARGET_PATH=str(port), CG_CLIF_FORCE_GNU_AS="1")
+    env = dict(os.environ, RUST_TARGET_PATH=str(port), CG_CLIF_FORCE_GNU_AS="1", TMPDIR=str(work))
     run([sys.executable, "x.py", "build", "--stage", "2", "compiler/rustc", "-j", jobs],
         cwd=src, env=env)
     print("compiler.py: stage 2 rustc built")

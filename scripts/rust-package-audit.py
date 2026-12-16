@@ -5,7 +5,7 @@ The base ELF audit (`scripts/elf-audit.py`) still guards every base binary. This
 audit checks the files that will go into the opt-in `rust` SPAM package:
 - only the expected static toolchain tree is present (no host libc, CRT or
   dynamic objects);
-- `bin/rustc` and `bin/slopld` are static ET_EXEC x86_64 ELFs with no
+- `bin/rustc` and `bin/rust-slopld` are static ET_EXEC x86_64 ELFs with no
   PT_INTERP/PT_DYNAMIC, dynamic sections, relocations or undefined symbols and
   none of the host loader strings;
 - the native startup objects and sloplibc archive are Slopinux-built ELF64
@@ -21,6 +21,8 @@ import gzip
 import hashlib
 from pathlib import Path
 import re
+import runpy
+import stat
 import struct
 import sys
 
@@ -29,9 +31,69 @@ MAX_ENTRIES = 4096
 TARGET = "x86_64-unknown-slopinux"
 ABI_SELF = f"lib/rustlib/{TARGET}/lib/self-contained"
 ABI_LIB = f"lib/rustlib/{TARGET}/lib"
-ALLOWED_TOP = {"bin", "lib", ABI_SELF, ABI_LIB}
+TOOLS = ("rustc", "rust-slopld")
+LICENSES = ("LICENSE-MIT", "LICENSE-APACHE", "LICENSE-Cranelift", "LLVM-exception.txt")
+NOTICE_DIR = "share/licenses/rust"
+STD_CRATES = (
+    "addr2line", "adler2", "alloc", "cfg_if", "compiler_builtins", "core",
+    "getopts", "gimli", "hashbrown", "libc", "memchr", "miniz_oxide",
+    "object", "panic_abort", "panic_unwind", "proc_macro", "rustc_demangle",
+    "rustc_literal_escaper", "rustc_std_workspace_alloc",
+    "rustc_std_workspace_core", "rustc_std_workspace_std", "std",
+    "std_detect", "sysroot", "test", "unwind",
+)
 EXPECTED_NATIVE = {"start.o", "platform.o", "libsloplibc.a"}
 HOST_STRINGS = (b"ld-linux", b"ld-musl", b"libc.so")
+
+
+def audit_link(work, tool, binary):
+    """Audit the unstripped executable and GNU ld LOAD records before packaging."""
+    audit = Audit(binary.parent)
+    audit.audit_static_exe(binary.name)
+    symbols = audit.readelf("-SW", str(binary))
+    audit.check(".symtab" in symbols, "E_STRIPPED", f"{tool} missing symbol table")
+    parser = runpy.run_path(str(Path(__file__).with_name("elf-audit.py")))
+    text = (work / f"{tool}.map").read_text()
+    inputs = parser["read_map_inputs"](text)
+    native = {work / "lib/libsloplibc.a", work / "obj/sloplibc/arch/x86_64/start.o",
+              work / "rust-port/platform.o"}
+    bootstrap = work / "src/build"
+    cargo = bootstrap / "x86_64-unknown-linux-gnu/stage2-rustc" / TARGET / "release/build"
+    sysroots = {bootstrap / TARGET / stage / ABI_LIB for stage in ("stage1", "stage2")}
+    crates = set()
+    objects = 0
+    for entry in inputs:
+        p = Path(entry).resolve()
+        if p in native:
+            native.remove(p)
+            continue
+        if p.name == "symbols.o" and re.fullmatch(r"rustc[\w.-]+", p.parent.name) and p.is_relative_to(work):
+            continue
+        if tool == "rustc" and p.is_relative_to(cargo):
+            rel = p.relative_to(cargo).as_posix()
+            if re.fullmatch(r"rustc-main/[0-9a-f]{16}/out/rustc_main-[\w.-]+\.rcgu\.o", rel):
+                objects += 1
+                continue
+            match = re.fullmatch(r"([\w-]+)/([0-9a-f]{16})/out/lib(\w+)-\2\.rlib", rel)
+            if match and match[1].replace("-", "_") == match[3]:
+                crates.add(match[3])
+                continue
+        if tool == "rust-slopld" and p.parent == binary.parent and re.fullmatch(
+                r"rust[-_]slopld\.[\w.-]+\.rcgu\.o", p.name):
+            objects += 1
+            continue
+        match = re.fullmatch(r"lib(\w+)-[0-9a-f]{16}\.rlib", p.name)
+        if p.parent in sysroots and match and match[1] in STD_CRATES:
+            crates.add(match[1])
+            continue
+        raise ValueError(f"{tool}: forbidden link input {entry}")
+    required = {"std", "core", "compiler_builtins"}
+    if tool == "rustc":
+        required.update(("rustc_driver", "rustc_codegen_cranelift"))
+    if native or not objects or required - crates or audit.findings:
+        raise ValueError(f"{tool}: missing {native}, {objects} objects, missing crates "
+                         f"{required - crates}, ELF findings {audit.findings}")
+    print(f"{tool}: unstripped ELF and {len(inputs)} link inputs verified")
 
 
 class Audit:
@@ -110,7 +172,7 @@ class Audit:
             off = end + (end & 1)
             if body.startswith(b"\x7fELF"):
                 count += 1
-                self.check(body[4] == 2 and body[5] == 1 and
+                self.check(len(body) >= 64 and body[4] == 2 and body[5] == 1 and
                            struct.unpack_from("<H", body, 16)[0] == 1 and
                            struct.unpack_from("<H", body, 18)[0] == 62,
                            "E_MEMBER", f"{rel}: ELF member is not ELF64 REL x86_64")
@@ -120,29 +182,44 @@ class Audit:
         self.check(self.tree.is_dir() and not self.tree.is_symlink(), "E_TREE", "tree is not a directory")
         total = 0
         entries = 0
+        files = {f"bin/{tool}": 0o755 for tool in TOOLS}
+        files.update({f"{ABI_SELF}/{name}": 0o644 for name in EXPECTED_NATIVE})
+        files.update({f"{NOTICE_DIR}/{name}": 0o644 for name in LICENSES})
+        dirs = {str(d) for name in files for d in Path(name).parents if str(d) != "."}
+        libdir = self.tree / ABI_LIB
+        for crate in STD_CRATES:
+            matches = [p for p in libdir.glob(f"lib{crate}-*.rlib") if
+                       re.fullmatch(rf"lib{crate}-[0-9a-f]{{16}}\.rlib", p.name)]
+            self.check(len(matches) == 1, "E_CRATE", f"expected one {crate} archive")
+            for lib in matches[:1]:
+                for suffix in (".rlib", ".rmeta"):
+                    files[f"{ABI_LIB}/{lib.with_suffix(suffix).name}"] = 0o644
         for path in sorted(self.tree.rglob("*")):
             rel = path.relative_to(self.tree).as_posix()
             entries += 1
             self.check(not path.is_symlink(), "E_SYMLINK", f"unexpected symlink {rel}")
-            stat = path.lstat()
-            if path.is_file():
-                total += stat.st_size
-                parts = rel.split("/")
-                ok = (
-                    rel in ("bin/rustc", "bin/slopld")
-                    or (len(parts) == 2 and parts[0] == "bin")
-                    or (rel.startswith("lib/")) or rel in ("lib",)
-                )
-                self.check(ok, "E_PATH", f"unexpected file {rel}")
-            elif path.is_dir():
-                pass
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+                mode = files.pop(rel, None)
+                self.check(mode is not None, "E_PATH", f"unexpected file {rel}")
+                self.check(stat.S_IMODE(info.st_mode) == mode, "E_MODE", f"wrong mode {rel}")
+                if rel.startswith(NOTICE_DIR + "/"):
+                    with path.open("rb") as f:
+                        self.check(info.st_size > 0 and f.read(4) != b"\x7fELF", "E_NOTICE", rel)
+            elif stat.S_ISDIR(info.st_mode):
+                self.check(rel in dirs, "E_PATH", f"unexpected directory {rel}")
+                self.check(stat.S_IMODE(info.st_mode) == 0o755, "E_MODE", f"wrong mode {rel}")
             else:
                 self.check(False, "E_TYPE", f"unexpected file type {rel}")
         self.check(entries <= MAX_ENTRIES, "E_LIMIT", f"{entries} entries exceed {MAX_ENTRIES}")
         self.check(total <= MAX_TREE_BYTES, "E_LIMIT", f"{total} bytes exceed {MAX_TREE_BYTES}")
+        self.check(not files, "E_MISSING", f"missing {sorted(files)}")
+        if self.findings:
+            return self.findings
         self.lines.append(f"tree: {self.tree}")
         self.lines.append(f"entries: {entries}, bytes: {total}")
-        for name in ("bin/rustc", "bin/slopld"):
+        for name in ("bin/rustc", "bin/rust-slopld"):
             self.audit_static_exe(name)
             p = self.tree / name
             if p.is_file():
@@ -197,7 +274,7 @@ def main():
     parser.add_argument("tree", type=Path)
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
-    a = Audit(args.tree.resolve())
+    a = Audit(args.tree.absolute())
     findings = a.run()
     lines = [f"rust-package-audit: {args.tree}", *a.lines]
     for code, msg in findings[:20]:

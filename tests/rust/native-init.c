@@ -1,6 +1,6 @@
 /* QEMU-only PID 1 fixture for the native Rust compiler package (R6, D-167).
  * It installs the signed package as uid 1000 with SPAM, verifies it, compiles
- * and runs a std Rust program with the packaged rustc and slopld, removes the
+ * and runs a std Rust program with the packaged rustc and rust-slopld, removes the
  * package and verifies that the base system still works. */
 #include <errno.h>
 #include <fcntl.h>
@@ -97,8 +97,8 @@ static int run_program(int uid, const char *program, char *const argv[],
         return -1;
     }
     if (pid == 0) {
-        (void)setgid(uid);
-        (void)setuid(uid);
+        if (setgid(uid) != 0 || setuid(uid) != 0)
+            _exit(126);
         if (dup2(fd, 1) != 1 || dup2(fd, 2) != 2)
             _exit(126);
         if (fd > 2)
@@ -254,8 +254,9 @@ static int fixture_main(void)
           "SPAM removes the rust package");
 
     struct stat st;
-    check(lstat(HOME_DIR "/.local/bin/rustc", &st) != 0 && errno == ENOENT,
-          "removing the package removes its executable link");
+    check(lstat(HOME_DIR "/.local/bin/rustc", &st) != 0 && errno == ENOENT &&
+          lstat(HOME_DIR "/.local/bin/rust-slopld", &st) != 0 && errno == ENOENT,
+          "removing the package removes both executable links");
 
     char *const base[] = {"/bin/slophello", NULL};
     check(run_program(0, "/bin/slophello", base, LOG) == 0,

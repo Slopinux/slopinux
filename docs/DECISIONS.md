@@ -166,7 +166,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-166 | Native Unix I/O, process, path and lookup contract for Rust | [sloplibc](sloplibc/DECISIONS.md) |
 | D-167 | Native Rust toolchain as an opt-in SPAM package | project (this file) |
 | D-168 | Opt-in native Rust `std` target and adapter boundary (R5) | project (this file) |
-| D-169 | Static Cranelift native Rust compiler, original slopld linker and opt-in package (R6) | project (this file) |
+| D-169 | Static Cranelift native Rust compiler, original rust-slopld linker and opt-in package (R6) | project (this file) |
 
 ---
 
@@ -1524,7 +1524,16 @@ one and mark the old one `Superseded by D-NNN`.
 
 ---
 
-## D-169 — Static Cranelift native Rust compiler, original slopld linker and opt-in package (R6)
+## D-169 — Static Cranelift native Rust compiler, original rust-slopld linker and opt-in package (R6)
+
+- **Owner review (2026-12-16):** D-141 reserves `bin/slopld` for the
+  C toolchain. Install the distinct Rust linker as `bin/rust-slopld` and
+  select it in the native target so SPAM can install both. The historical
+  evidence below predates this rename. Rebuild the bootstrap tree on changes
+  to adapters, target, source patches or native link inputs. Verify both
+  unstripped ELFs and GNU ld maps before stripping, then enforce the package
+  file list, modes and paired crate hashes. Ship Rust and Cranelift licence
+  texts and the LLVM exception in `share/licenses/rust`.
 
 - **Date:** 2026-12-15 · **Status:** implemented and tested as an opt-in local
   package; production release key and publication review remain later work.
@@ -1541,7 +1550,7 @@ one and mark the old one `Superseded by D-NNN`.
   keep the licence files recorded in the archive, notably Cranelift 0.135.0
   under Apache-2.0 WITH LLVM-exception). The archive is extracted only under
   `build/r6/src` by `rust-port/compiler.py`, never placed in the repository;
-  no crates.io dependency was added. The original `rust-port/slopld.rs`,
+  no crates.io dependency was added. The original `rust-port/rust-slopld.rs`,
   `rust-port/platform.c`, sloplibc startup objects and `libsloplibc.a` are
   Slopinux source. The acceptance package is signed with a deterministic
   test-only Ed25519 seed (`0x4d` repeated 32 times); it must not be
@@ -1551,13 +1560,13 @@ one and mark the old one `Superseded by D-NNN`.
   `rustc_interface` static dispatch, no dynamic backend or LLVM). Patches
   applied by `rust-port/compiler.py` add the built-in Slopinux target
   (`Os::Slopinux`, panic abort, static relocation, local-exec TLS, linker
-  `slopld`), make `std/build.rs` treat Slopinux as a normal stable target,
+  `rust-slopld`), make `std/build.rs` treat Slopinux as a normal stable target,
   use a Vec-backed `memmap`, bind `getrandom` and `target-lexicon` to
   Slopinux, disable `libloading`/`ctrlc`, and let rustc locate its sysroot
   from `current_exe` on Slopinux. Bootstrap uses GNU `ld` only while
   building the host test compiler and passes the native start/platform/libc
   objects when linking the target compiler.
-- **Linker:** `rust-port/slopld.rs` is an original static ELF64 x86_64
+- **Linker:** `rust-port/rust-slopld.rs` is an original static ELF64 x86_64
   linker implementing the Rust/Cranelift link subset: ELF64 REL objects and
   GNU ar/rlib archives with lazy extraction, `--wrap`, `-Map`, GOT/
   GOTPCREL, static local-exec TLS (`TPOFF`/GOTTPOFF) and relaxation of
@@ -1568,7 +1577,7 @@ one and mark the old one `Superseded by D-NNN`.
   and are rejected or ignored only where safe; it is not a general-purpose
   linker.
 - **Package:** the opt-in `rust-1.100.1-x86_64.slpkg` payload contains
-  stripped `bin/rustc` and `bin/slopld`, the 26 public target `std` rlibs,
+  stripped `bin/rustc` and `bin/rust-slopld`, the 26 public target `std` rlibs,
   gzip-compressed standalone `.rmeta` files (the `rustc_metadata` loader
   decompresses gzip via the already-linked `flate2`), and
   `lib/rustlib/x86_64-unknown-slopinux/lib/self-contained/{start.o,

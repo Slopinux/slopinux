@@ -1116,13 +1116,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   never invoke or link this test. `tests/rust/optional-init.c` has a local
   `-Wanalyzer-fd-leak` suppression for the intentional redirected child
   standard descriptors; both C files pass `gcc -fanalyzer`.
+- `make rust-linker-test` (part of `make check`) builds the linker with host
+  rustc and checks archive selection, options, layout, relocation bounds,
+  TLS, IFUNC, wrap, umask and failed writes. A synthetic package tests
+  the allowlist, modes and rejection of host libraries. No guest needed.
 - `make rust-native-package` (opt-in only; **not** part of `make check` or
   `make run-tests`, D-167/D-169) — requires the local
   `R6_SRC_ARCHIVE=.../rustc-1.100.1-src.tar.xz` (SHA-256 in DEPENDENCIES.md) and
   host Rust 1.100.1. `rust-port/compiler.py` extracts and patches the official
   source under `build/r6/src`, builds the static-Cranelift native `rustc`,
   populates the public target `std` sysroot, builds the original
-  `rust-port/slopld.rs`, strips the two executables, gzip-compresses the
+  `rust-port/rust-slopld.rs`, audits both link maps and unstripped
+  executables, strips the two executables, gzip-compresses the
   standalone `.rmeta` files, runs `scripts/rust-package-audit.py` on the exact
   payload (static ELF checks, native objects, rlib archives, compressed
   metadata and the 256 MiB unpacked limit) and signs
@@ -1134,7 +1139,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `RUST_NATIVE_TIMEOUT` default 600 s) with no toolchain installed. As uid 1000
   it runs `spam install` and `spam verify` for the signed package, checks
   `rustc --version`, compiles and links `tests/rust/native-hello.rs` with the
-  packaged `rustc`/`slopld`, runs it and checks `native rustc: hello`,
+  packaged `rustc`/`rust-slopld`, runs it and checks `native rustc: hello`,
   `threads ok` and `fs ok`, removes the package, checks that
   `~/.local/bin/rustc` disappeared and runs the base `slophello`. Expected:
   `rustc-native: PASS`. The guest needs `/proc/self/exe`, `/dev/null` and a

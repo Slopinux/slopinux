@@ -3,7 +3,7 @@
 
 The image starts without the toolchain. /init is an original Slopinux C fixture
 that installs the signed package as an ordinary user with SPAM, verifies it,
-compiles and runs a std Rust program with the packaged rustc/slopld, removes the
+compiles and runs a std Rust program with the packaged rustc/rust-slopld, removes the
 package and checks the base system. All inputs are under BUILD/r6.
 """
 from pathlib import Path

@@ -282,10 +282,10 @@ compiler: `rust-port/compiler.py` extracts the checked
 from the repository without vendoring upstream code, and builds a static
 `rustc` with the in-tree Cranelift backend and a built-in
 `x86_64-unknown-slopinux` target (`Os::Slopinux`, panic abort, static
-relocation, local-exec TLS). The original `rust-port/slopld.rs` static ELF
+relocation, local-exec TLS). The original `rust-port/rust-slopld.rs` static ELF
 linker replaces GNU `ld` for guest links and appends the package's
 `self-contained` startup/platform/sloplibc objects. The `rust` package carries
-stripped `rustc` and `slopld`, the public target rlibs, gzip-compressed
+stripped `rustc` and `rust-slopld`, the public target rlibs, gzip-compressed
 standalone `.rmeta` files (decompressed by the patched metadata loader) and the
 native objects; the separate `scripts/rust-package-audit.py` checks its static
 ELF inputs and payload size. Default images, `make`, `make check` and
