@@ -42,7 +42,8 @@ static void emit(struct service *svc, const char *stream, const char *data,
 {
     if (len == 0)
         return;
-    logfwd_record(svc->name, (int)svc->pid, stream, data, len);
+    logfwd_record_identity(svc->name, (int)svc->pid, stream, svc->uid, svc->gid,
+                           data, len);
     if (svc->console) {
         char prefix[SLOP_NAME_MAX + 4];
         int n = snprintf(prefix, sizeof prefix, "[%s] ", svc->name);

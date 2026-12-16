@@ -973,6 +973,89 @@ static int status_pid(const char *output)
     return value;
 }
 
+static int read_line_fd(int fd, char *buffer, size_t cap)
+{
+    size_t used = 0;
+
+    while (used + 1 < cap) {
+        char c;
+        ssize_t n = read(fd, &c, 1);
+
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        if (n == 0)
+            return -1;
+        if (c == '\n')
+            break;
+        buffer[used++] = c;
+    }
+    buffer[used] = '\0';
+    return (int)used;
+}
+
+/* Ask the query socket directly whether the last record of SERVICE carries UID/GID;
+ * sloplog's text output does not print the identity of managed records. */
+static int query_has_identity(const char *service, unsigned int uid,
+                              unsigned int gid)
+{
+    struct sockaddr_un addr;
+    char request[128];
+    char line[512];
+    char uid_text[16];
+    char gid_text[16];
+    socklen_t len;
+    int fd;
+    int found = 0;
+    int n;
+
+    (void)snprintf(uid_text, sizeof uid_text, "%u", uid);
+    (void)snprintf(gid_text, sizeof gid_text, "%u", gid);
+    n = snprintf(request, sizeof request, "QUERY service=%s tail=1\n", service);
+    if (n <= 0 || (size_t)n >= sizeof request)
+        return 0;
+    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return 0;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    (void)strcpy(addr.sun_path, "/run/slop/logq.sock");
+    len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) +
+                      strlen(addr.sun_path) + 1);
+    if (connect(fd, (struct sockaddr *)&addr, len) != 0 ||
+        send(fd, request, (size_t)n, MSG_NOSIGNAL) != n) {
+        (void)close(fd);
+        return 0;
+    }
+    for (;;) {
+        if (read_line_fd(fd, line, sizeof line) < 0)
+            break;
+        if (strncmp(line, "END ", 4) == 0)
+            break;
+        if (strncmp(line, "ENTRY ", 6) == 0) {
+            char *save = NULL;
+            char *tokens[11];
+            int count = 0;
+            char *token = strtok_r(line, " ", &save);
+
+            while (token != NULL) {
+                if (count < 11)
+                    tokens[count] = token;
+                count++;
+                token = strtok_r(NULL, " ", &save);
+            }
+            if (count == 11 && strcmp(tokens[4], uid_text) == 0 &&
+                strcmp(tokens[5], gid_text) == 0 &&
+                strcmp(tokens[7], service) == 0)
+                found = 1;
+        }
+    }
+    (void)close(fd);
+    return found;
+}
+
 static void test_persistent_journal(void)
 {
     char output[16384];
@@ -1050,6 +1133,8 @@ static void test_journal(void)
               "the service cannot read a root-only file");
         check(status == 0 && contains(output, "root=denied group=denied"),
               "the service cannot regain root or its old group");
+        check(query_has_identity("serviceuser", 1000, 1002),
+              "the serviceuser journal record carries uid=1000 gid=1002");
     }
     check(run("/bin/sloplog", "-u", "badpriv", output, sizeof output) == 0 &&
               contains(output, "initgroups failed: errno 7") &&
