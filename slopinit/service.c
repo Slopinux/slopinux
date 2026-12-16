@@ -806,6 +806,14 @@ int service_definition_equal(const struct service *a, const struct service *b)
         strcmp(a->description, b->description) != 0 ||
         strcmp(a->exec, b->exec) != 0 ||
         strcmp(a->workdir, b->workdir) != 0 ||
+        a->has_user != b->has_user ||
+        (a->has_user &&
+         (strcmp(a->user, b->user) != 0 ||
+          strcmp(a->home, b->home) != 0 ||
+          strcmp(a->shell, b->shell) != 0)) ||
+        a->has_group != b->has_group ||
+        (a->has_group && strcmp(a->group, b->group) != 0) ||
+        a->uid != b->uid || a->gid != b->gid ||
         a->type != b->type || a->restart != b->restart ||
         a->restart_delay_ms != b->restart_delay_ms ||
         a->stop_timeout_ms != b->stop_timeout_ms ||
