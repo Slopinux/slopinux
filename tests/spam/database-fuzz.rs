@@ -101,7 +101,68 @@ pub(super) fn run(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(),
     }
     Ok(())
 }
+/// Finds the command token as `cli::parse` does: the first token that is not
+/// an option or an option's value, with `--` ending option parsing and
+/// `--help`/`--version` ending the parse. Also whether `--profile` is set.
+fn command_and_profile<'a>(args: &[&'a [u8]]) -> (Option<&'a [u8]>, bool) {
+    const VALUE_OPTIONS: &[&[u8]] = &[
+        b"--root",
+        b"--key",
+        b"--profile",
+        b"--with",
+        b"--sign-key",
+        b"--output",
+        b"--option",
+        b"--time-limit",
+        b"--root-sha256",
+        b"--mirror",
+        b"--ca",
+    ];
+    let mut command = None;
+    let mut profile = false;
+    let mut positional = false;
+    let mut i = 1;
+    while i < args.len() {
+        let word = args[i];
+        i += 1;
+        if !positional && word == b"--" {
+            positional = true;
+            continue;
+        }
+        if !positional && word.first() == Some(&b'-') {
+            if word == b"--help" || word == b"--version" {
+                return (None, false);
+            }
+            if word == b"--profile" {
+                profile = true;
+            }
+            if VALUE_OPTIONS.contains(&word) {
+                i += 1;
+            }
+            continue;
+        }
+        if command.is_none() {
+            command = Some(word);
+            if positional {
+                break;
+            }
+        }
+    }
+    (command, profile)
+}
+
 pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
+    // The scanner must find the command after leading options and after an
+    // option's value, and only count --profile before `--` (#200).
+    if command_and_profile(&[b"spam", b"--yes", b"cache", b"clean", b"--profile", b"work"])
+        != (Some(&b"cache"[..]), true)
+        || command_and_profile(&[b"spam", b"--root", b"cache", b"list", b"--profile", b"work"])
+            != (Some(&b"list"[..]), true)
+        || command_and_profile(&[b"spam", b"--profile", b"cache", b"clean"]) != (Some(&b"clean"[..]), true)
+        || command_and_profile(&[b"spam", b"--", b"cache", b"clean"]) != (Some(&b"cache"[..]), false)
+    {
+        return Err(String::from("argument scanner self-check failed"));
+    }
     let tokens: &[&[u8]] = &[
         b"deps",
         b"rdeps",
@@ -185,7 +246,8 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
                 return Err(format!("--user with --system accepted {}", i));
             }
             // Stage 8 #12 part 7 (D-138): the cache is the scope's, never a profile's.
-            if options.get(1) == Some(&&b"cache"[..]) && options.contains(&&b"--profile"[..]) {
+            let (command, profile) = command_and_profile(&refs);
+            if command == Some(&b"cache"[..]) && profile {
                 return Err(format!("cache with --profile accepted {}", i));
             }
             for pair in options.windows(2) {
