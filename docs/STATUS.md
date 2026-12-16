@@ -2950,6 +2950,10 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| DeepSeek V4.1 Flash | 2026-12-16 | Issue #193 (SPAM): `repo remove`/`repo set-ca` post-commit CA deletion failure reports `commit-uncertain` instead of `cleanup` |
+| DeepSeek V4.1 Flash | 2026-12-16 | Issue #200 (SPAM tests): fuzz invariant for `cache` with `--profile` only checks the first token after `spam` |
+| DeepSeek V4.1 Flash | 2026-12-16 | Issue #161 (slopinit): shutdown logs `umount /dev failed: errno 16`; handle or detach `/dev` and add a QEMU check |
+| DeepSeek V4.1 Flash | 2026-12-16 | Issue #209 (docs): PR #202 allocator-suite wording and `libc-test-run` confirmation on the merge |
 
 ## Components
 
