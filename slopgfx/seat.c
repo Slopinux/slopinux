@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "desktop.h"
+#include "channel.h"
 #include "fb.h"
 
 /* Linux x86_64 evdev and vt_ioctl(4), D-006. */
@@ -61,22 +62,39 @@ static int device(int mouse)
     return -1;
 }
 
-static int interact(struct desktop *d, int parent, int keyboard, int mouse)
+static void disconnect(struct desktop *d, struct peer peers[2], unsigned id)
 {
-    struct pollfd fds[] = {{parent,POLLIN,0}, {keyboard,POLLIN,0}, {mouse,POLLIN,0}};
-    int dropped = 0;
+    desktop_disconnect(d, id);
+    peer_stop(&peers[id-1]);
+}
+
+static int interact(struct desktop *d, int parent, int keyboard, int mouse,
+                    struct peer peers[2])
+{
+    struct pollfd fds[] = {{parent,POLLIN,0}, {keyboard,POLLIN,0}, {mouse,POLLIN,0},
+                           {-1,POLLIN,0}, {-1,POLLIN,0}};
+    int dropped = 0, alt = 0;
     desktop_present(d);
-    if (printf("slopgfx: desktop ready renderer=%d\n", (int)getpid()) < 0 ||
+    if (printf("slopgfx: desktop ready renderer=%d\nslopgfx: clients=%d,%d\n",
+               (int)getpid(), (int)peers[0].pid, (int)peers[1].pid) < 0 ||
         fflush(stdout) != 0)
         return 1;
     for (;;) {
-        if (poll(fds, 3, -1) < 0) {
+        fds[3].fd = peers[0].fd;
+        fds[4].fd = peers[1].fd;
+        if (poll(fds, 5, -1) < 0) {
             if (errno == EINTR)
                 continue;
             return 1;
         }
         if (fds[0].revents)
             return 1;
+        /* At most one packet per client per turn, even under a flood. */
+        for (unsigned i = 0; i < 2; i++) {
+            short events = fds[3+i].revents;
+            if (events && (events != POLLIN || peer_dispatch(&peers[i], d, i+1)))
+                disconnect(d, peers, i+1);
+        }
         for (int i = 1; i <= 2; i++) {
             if (!fds[i].revents)
                 continue;
@@ -90,15 +108,29 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse)
                 return 1;
             for (size_t j = 0; j < (size_t)n / sizeof batch[0]; j++) {
                 struct event e = batch[j];
-                if (i == 2)
+                if (i == 2) {
                     desktop_mouse(d, e.type, e.code, e.value);
-                else if (!e.type && (e.code == 3 || !e.code))
+                    if (d->close_id)
+                        disconnect(d, peers, d->close_id);
+                    if (d->pressed &&
+                        peer_press(&peers[d->pressed-1], d->local_x, d->local_y))
+                        disconnect(d, peers, d->pressed);
+                } else if (!e.type && (e.code == 3 || !e.code)) {
                     dropped = e.code == 3;
-                else if (!dropped && e.type == 1 && e.value == 1) {
+                    if (dropped)
+                        alt = 0;
+                } else if (!dropped && e.type == 1 && e.code == 56) {
+                    alt = e.value != 0;
+                } else if (!dropped && e.type == 1 && e.value == 1) {
                     if (e.code == 1)
                         return 0;
                     if (e.code == 60)
                         return SWITCH;
+                    if (alt && e.code == 15)
+                        desktop_cycle(d);
+                    unsigned id = desktop_focus(d);
+                    if (!alt && e.code == 28 && id && peer_activate(&peers[id-1]))
+                        disconnect(d, peers, id);
                 }
             }
         }
@@ -127,7 +159,12 @@ static int renderer(int parent)
     struct plane p = {fb.map, fb.map_length/4, s.width, s.height, s.stride/4};
     if (desktop_init(&d, p) < 0)
         return 1;
-    int result = interact(&d, parent, keyboard, mouse);
+    struct peer peers[2] = {{.fd = -1}, {.fd = -1}};
+    int result = 1;
+    if (!peer_start(&peers[0]) && !peer_start(&peers[1]))
+        result = interact(&d, parent, keyboard, mouse, peers);
+    peer_stop(&peers[0]);
+    peer_stop(&peers[1]);
     desktop_destroy(&d);
     return result;
 }

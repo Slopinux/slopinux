@@ -154,8 +154,29 @@ one and mark the old one `Superseded by D-NNN`.
 | D-148 | slopfetch: an original system-information tool | [slopfetch](slopfetch/DECISIONS.md) |
 | D-173 | Display sessions, window composition and scriptable controls | project (this file) |
 | D-174 | G4b local desktop on a supervised virtual terminal | [slopgfx](slopgfx/DECISIONS.md) |
+| D-175 | Private display channels and fixed-size client buffers | project (this file) |
 
 ---
+
+## D-175 — Private display channels and fixed-size client buffers
+
+- **Date:** 2026-12-16 · **Status:** implemented G5a, an experimental subset of D-173.
+- **Problem:** test independent drawing, input routing and client failure before
+  admitting arbitrary processes to a display session. Sending pixel data over a
+  socket would require large messages; trusting a resizable mapping risks SIGBUS.
+- **Choice:** two explicitly launched counter processes. Each receives only
+  its own connected Unix sequenced-packet socket and a server-sized, sealed
+  memfd across exec. Extend sloplibc's `fcntl` for `F_ADD_SEALS`/`F_GET_SEALS`.
+  The slot cannot shrink, grow or acquire more seals. One slot per demo client
+  plus an immediate compositor snapshot is simpler than retaining two shared
+  slots for this fixed-size, event-driven first profile. The extra copy is
+  bounded at 259168 bytes per commit. See ARCHITECTURE.md for the state machine.
+- **Limits:** no public endpoint, client discovery or stable binary ABI. The
+  renderer launches trusted in-tree clients after dropping credentials. They
+  have no inherited device handles or framebuffer mappings after exec, but share
+  a uid; this is fault containment, not a sandbox against malicious same-uid
+  programs. Closing a disposable demo terminates it, including a stopped one.
+  A graceful close protocol is required before admitting document applications.
 
 ## D-173 — Display sessions, window composition and scriptable controls
 

@@ -1,0 +1,139 @@
+/* The compositor creates the channel and decides the slot size. No listening
+ * socket, filesystem rendezvous or client-supplied mapping lengths. */
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "channel.h"
+#include "desktop.h"
+
+static void launch(int connection, int slot)
+{
+    char *args[] = {"slopgfx", "counter", NULL};
+    char *env[] = {NULL};
+    /* Move both sources above the target range before overwriting either. */
+    int a = fcntl(connection, F_DUPFD_CLOEXEC, 5);
+    int b = fcntl(slot, F_DUPFD_CLOEXEC, 5);
+    if (a < 0 || b < 0)
+        _exit(126);
+    int channel = dup2(a, CHANNEL_FD);
+    if (channel < 0)
+        _exit(126);
+    int buffer = dup2(b, SLOT_FD);
+    if (buffer >= 0) {
+        if (!close_range(0, 2, 0) && !close_range(5, UINT32_MAX, 0) &&
+            !prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) &&
+            !prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0))
+            execve("/bin/slopgfx", args, env);
+        (void)close(buffer);
+    }
+    (void)close(channel);
+    _exit(127);
+}
+
+int peer_start(struct peer *p)
+{
+    int sock[2];
+    int fd = memfd_create("display", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0)
+        return -1;
+    if (ftruncate(fd, SLOT_BYTES) ||
+        fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL))
+        goto failed;
+    void *pixels = mmap(NULL, SLOT_BYTES, PROT_READ, MAP_SHARED, fd, 0);
+    if (pixels == MAP_FAILED)
+        goto failed;
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sock))
+        goto unmap;
+    pid_t pid = fork();
+    if (!pid)
+        launch(sock[1], fd);
+    (void)close(sock[1]);
+    if (pid < 0) {
+        (void)close(sock[0]);
+        goto unmap;
+    }
+    (void)close(fd);
+    *p = (struct peer){.pid = pid, .fd = sock[0], .pixels = pixels};
+    return 0;
+unmap:
+    (void)munmap(pixels, SLOT_BYTES);
+failed:
+    (void)close(fd);
+    return -1;
+}
+
+void peer_stop(struct peer *p)
+{
+    if (p->fd < 0)
+        return;
+    (void)close(p->fd);
+    (void)munmap((void *)p->pixels, SLOT_BYTES);
+    /* Only unreaped children created above, including a stopped counter. */
+    if (!kill(p->pid, SIGKILL) || errno == ESRCH) {
+        while (waitpid(p->pid, NULL, 0) < 0 && errno == EINTR)
+            continue;
+    }
+    *p = (struct peer){.fd = -1};
+}
+
+static int next_press(struct peer *p)
+{
+    if (!p->queued || !p->serial || p->waiting)
+        return 0;
+    struct message m = p->queue[0];
+    m.serial = ++p->serial;
+    if (!m.serial || channel_send(p->fd, m))
+        return -1;
+    p->queued--;
+    memmove(p->queue, p->queue+1, p->queued * sizeof m);
+    p->waiting = 1;
+    return 0;
+}
+
+static int enqueue(struct peer *p, struct message m)
+{
+    if (p->queued == sizeof p->queue / sizeof p->queue[0])
+        return -1;
+    p->queue[p->queued++] = m;
+    return next_press(p);
+}
+
+int peer_press(struct peer *p, unsigned x, unsigned y)
+{
+    if (x >= CLIENT_W || y >= CLIENT_H)
+        return -1;
+    return enqueue(p, (struct message){PRESS, 0, x, y});
+}
+
+int peer_activate(struct peer *p)
+{
+    return enqueue(p, (struct message){ACTIVATE, 0, 0, 0});
+}
+
+int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
+{
+    struct message m;
+    if (channel_read(p->fd, &m, MSG_DONTWAIT))
+        return -1;
+    if (!p->serial) {
+        if (m.op != HELLO || m.serial != 1 || m.x != 1 || m.y != 1)
+            return -1;
+        p->serial = 1;
+        p->waiting = 1;
+        return channel_send(p->fd, (struct message){CONFIGURE, 1, CLIENT_W, CLIENT_H});
+    }
+    if (!p->waiting || m.op != COMMIT || m.serial != p->serial || m.x || m.y)
+        return -1;
+    if (desktop_commit(d, id, p->pixels) ||
+        channel_send(p->fd, (struct message){RELEASE, p->serial, 0, 0}))
+        return -1;
+    p->waiting = 0;
+    return next_press(p);
+}

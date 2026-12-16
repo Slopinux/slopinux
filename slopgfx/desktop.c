@@ -1,11 +1,13 @@
-/* G4b: two local surfaces, a retained desktop and a software pointer. */
+/* G5a: server decorations, a retained desktop and a software pointer. */
 #include <stdlib.h>
 #include <string.h>
 
 #include "desktop.h"
+#include "channel.h"
 #include "font.h"
 
 enum { WIDTH = 360, HEIGHT = 220, BAR = 36, CURSOR = 20 };
+_Static_assert(WIDTH == CLIENT_W+4 && HEIGHT == CLIENT_H+BAR+2, "client inset");
 
 static struct gfx_surface surface(struct plane p)
 {
@@ -24,15 +26,56 @@ static void paint(struct plane p, int second)
     uint32_t accent = second ? 0x9652df : 0x087f85;
     gfx_fill(&s, accent);
     gfx_fill_rect(&s, 2, BAR, WIDTH-4, HEIGHT-BAR-2, 0x192640);
-    label(&s, 14, 11, second ? "02 / Pointer" : "01 / Welcome", 2);
-    if (second) {
-        label(&s, 24, 66, "Drag my title bar", 3);
-        label(&s, 24, 118, "Click a window to raise", 2);
-        label(&s, 24, 156, "Esc returns to console", 2);
-    } else {
-        label(&s, 24, 68, "Slopinux", 5);
-        label(&s, 24, 142, "Framebuffer desktop", 2);
+    label(&s, 34, 11, second ? "02 / Counter" : "01 / Counter", 2);
+    label(&s, WIDTH-24, 11, "X", 2);
+}
+
+int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels)
+{
+    /* Snapshot the client interior before RELEASE. Even a client writing
+     * during this copy cannot change decorations or the retained frame. */
+    for (unsigned i = 1; i < d->scene.count; i++) {
+        struct window w = d->scene.stack[i];
+        if (w.id != id)
+            continue;
+        for (int y = 0; y < CLIENT_H; y++)
+            memcpy(w.image.pixels + (BAR+y)*WIDTH + 2,
+                   pixels + y*CLIENT_W, CLIENT_W * sizeof *pixels);
+        return scene_put(&d->scene, w);
     }
+    return -1;
+}
+
+unsigned desktop_focus(const struct desktop *d)
+{
+    return d->scene.count > 1 ? d->scene.stack[d->scene.count-1].id : 0;
+}
+
+static void mark_focus(struct desktop *d)
+{
+    for (unsigned i = 1; i < d->scene.count; i++) {
+        struct window w = d->scene.stack[i];
+        struct gfx_surface s = surface(w.image);
+        gfx_fill_rect(&s, 12, 12, 12, 12, w.id == desktop_focus(d) ? 0xffffff : 0x192640);
+        scene_put(&d->scene, w);
+    }
+}
+
+void desktop_cycle(struct desktop *d)
+{
+    if (d->grab || d->scene.count < 3)
+        return;
+    struct window rear = d->scene.stack[1];
+    if (!scene_remove(&d->scene, rear.id) && !scene_put(&d->scene, rear))
+        mark_focus(d);
+}
+
+void desktop_disconnect(struct desktop *d, unsigned id)
+{
+    if (d->grab && d->scene.stack[d->scene.count-1].id == id)
+        d->grab = 0;
+    if (!scene_remove(&d->scene, id))
+        mark_focus(d);
 }
 
 int desktop_init(struct desktop *d, struct plane display)
@@ -56,6 +99,8 @@ int desktop_init(struct desktop *d, struct plane display)
             gfx_fill_rect(&s, x, y, 2, 2, 0x203353);
     gfx_fill_rect(&s, 0, 0, w, 36, 0x192640);
     label(&s, 16, 11, "Slopinux / Desktop", 2);
+    if (w >= 880)
+        label(&s, w/2-178, 11, "Alt-Tab: focus  Enter: add", 2);
     label(&s, w-220, 11, "Esc: exit  F2: VT2", 2);
     if (scene_init(&d->scene, back) < 0 ||
         scene_put(&d->scene, (struct window){3,0,0,wallpaper}) < 0)
@@ -67,6 +112,7 @@ int desktop_init(struct desktop *d, struct plane display)
         if (scene_put(&d->scene, win) < 0)
             goto fail;
     }
+    mark_focus(d);
     return 0;
 fail:
     desktop_destroy(d);
@@ -111,8 +157,19 @@ static void report(struct desktop *d)
             int x = d->x - w.x, y = d->y - w.y;
             if (x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT)
                 continue;
-            scene_click(s, d->x, d->y);
-            d->grab = y < BAR;
+            if (desktop_focus(d) != w.id) {
+                scene_click(s, d->x, d->y);
+                mark_focus(d);
+            }
+            if (y < BAR && x >= WIDTH-BAR)
+                d->close_id = w.id;
+            else if (y < BAR)
+                d->grab = 1;
+            else if (x >= 2 && x < WIDTH-2 && y < HEIGHT-2) {
+                d->pressed = w.id;
+                d->local_x = x-2;
+                d->local_y = y-BAR;
+            }
             d->offset_x = x;
             d->offset_y = y;
             break;
@@ -123,6 +180,7 @@ static void report(struct desktop *d)
 
 void desktop_mouse(struct desktop *d, unsigned type, unsigned code, int value)
 {
+    d->pressed = d->close_id = 0;
     if (type == 0 && code == 3) { /* SYN_DROPPED: cancel capture. */
         d->dropped = 1;
         d->dx = d->dy = d->grab = 0;

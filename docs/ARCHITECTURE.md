@@ -112,8 +112,37 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
 - [Display session design (D-173)](ROADMAP.md#display-session-design-d-173):
   G4b (`slopgfx desktop`, D-174) renders `scene.c` into RAM and presents dirty
   rectangles to fb0. A supervisor owns tty1 and restores text on renderer death.
-  The renderer reads evdev, raises and drags two local windows. Session IPC
-  and control automation are planned.
+  The renderer reads evdev, raises and drags two windows. G5a (D-175) adds
+  client IPC below; control automation is planned.
+
+### G5a private display channel
+
+The renderer starts `/bin/slopgfx counter` twice with an empty environment,
+no new privileges, a private `AF_UNIX/SOCK_SEQPACKET` on fd 3 and a fixed
+356×182 XRGB8888 memfd on fd 4. Clients verify the size and seals before
+mapping writable. The compositor maps read-only. The title, focus square,
+border and X are outside the client image. No device or serial fds survive
+exec. The socket itself selects the window; a client cannot name its sibling.
+
+Packets are exactly six little-endian 32-bit words on x86_64: byte length 24,
+opcode (upper 16 flag bits zero), object (0 for HELLO, 1 otherwise), nonzero
+serial and two arguments. Truncated, oversized, ancillary or out-of-state
+packets disconnect that client. The internal profile is deliberately narrower
+than the proposed public v1.
+
+1. Client sends HELLO (1, arguments 1/1); server sends CONFIGURE (2, width
+   and height), both at serial 1.
+2. Client draws and sends COMMIT (4, 0/0). Server validates the outstanding
+   serial, copies the interior to retained memory, damages the window, and
+   sends RELEASE (5, 0/0) with the same serial. No writes until release.
+3. Each subsequent PRESS (3, local x/y) or ACTIVATE (6, 0/0, focused Enter)
+   advances the serial and requires step 2. Never wrap to zero. A title drag
+   uses the retained image and requires no round trip. Left Alt-Tab rotates
+   the stack outside a drag; the top window owns keyboard focus.
+4. The server uses nonblocking sends, reads at most one packet per peer per
+   poll turn and queues up to 16 inputs per busy peer. Overflow, transport
+   failure, client death or X removes just that window and cancels its grab.
+   The parent reaps its child and unmaps the slot. There is no global listener.
 
 ## 3. Kernel
 
@@ -721,7 +750,7 @@ sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopuser/    account tool, getty, login and passwd (Stage 6)
-slopgfx/     framebuffer colour/fill/rectangle/image/text tool (display phases G1a–G3)
+slopgfx/     framebuffer drawing, desktop, private display channel and counters
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/

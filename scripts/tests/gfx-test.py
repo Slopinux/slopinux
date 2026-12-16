@@ -41,6 +41,7 @@ TEXT_SCREENSHOT = OUT / "logs" / f"gfx-text-{STAMP}.ppm"
 DESKTOP = OUT / "logs" / f"gfx-desktop-{STAMP}.ppm"
 DRAG = OUT / "logs" / f"gfx-drag-{STAMP}.ppm"
 RAISE = OUT / "logs" / f"gfx-raise-{STAMP}.ppm"
+COUNTER = OUT / "logs" / f"gfx-counter-{STAMP}.ppm"
 
 LABEL = os.environ.get("LABEL", "framebuffer and slopgfx (make run-gfx)")
 PROMPT = b"slopsh$ "
@@ -225,8 +226,9 @@ def desktop_test(console, qmp, width, height):
             raise OSError("invalid renderer pid")
         return pid
 
-    def key(name):
-        qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}]})
+    def key(*names):
+        qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}
+                                          for name in names], "hold-time": 20})
 
     def snapshot(path, expected):
         deadline = min(console.deadline, time.monotonic() + 4)
@@ -243,12 +245,22 @@ def desktop_test(console, qmp, width, height):
               console.wait_for(f"desktop-status={status}".encode(), 6) and
               console.wait_for(b"slopgfx: mode text", 4))
 
-    start()
+    renderer = start()
+    if not console.wait_for(b"slopgfx: clients=", 2):
+        raise OSError("missing client list")
+    offset = console.seen
+    if not console.wait_for(b"\n", 2):
+        raise OSError("incomplete client list")
+    clients = console.output[offset:console.seen].strip().split(b",")
+    if (len(clients) != 2 or len(set(clients + [renderer])) != 3 or
+            not all(p.isdigit() and int(p) > 1 for p in clients)):
+        raise OSError("invalid client pids")
     x, y = width//2, height//2
     purple = (0x96, 0x52, 0xdf)
+    blue, green = (147, 197, 253), (65, 224, 176)
     check("desktop shows both title bars and pointer", snapshot(DESKTOP, [
         (x-306, y-166, (8, 127, 133)), (x-46, y-14, purple),
-        (x, y, (2, 8, 23))]))
+        (x, y, (2, 8, 23)), (x-270, y-24, blue), (x-10, y+128, blue)]))
     def move(dx, dy):
         qmp.command("input-send-event", {"events": [
             {"type": "rel", "data": {"axis": "x", "value": dx}},
@@ -272,6 +284,36 @@ def desktop_test(console, qmp, width, height):
           snapshot(RAISE, [(x-226, y-116, (8, 127, 133)),
                            (x-146, y-74, (25, 38, 64)),
                            (x+150, y-74, purple)]))
+    key("alt", "tab")
+    check("Alt-Tab brings the other client forward and moves the focus marker",
+          snapshot(COUNTER, [(x-134, y-62, (255, 255, 255)), (x-146, y-74, purple)]))
+    key("ret")
+    check("Enter activates only the focused counter",
+          snapshot(COUNTER, [(x-190, y+30, blue), (x+150, y+82, green)]))
+    key("alt", "tab")
+    check("Alt-Tab restores first window focus",
+          snapshot(COUNTER, [(x-214, y-104, (255, 255, 255))]))
+    console.type(b"slopbox kill -19 " + clients[1] + b"; echo stopped=$?\n")
+    check("stop the second client", console.wait_for(b"stopped=0", 3))
+    move(0, 80)
+    move(0, 64)
+    button(True)
+    button(False)
+    check("first client commits a new frame while second is stopped",
+          snapshot(COUNTER, [(x-190, y+30, green), (x+150, y+82, green)]))
+    console.type(b"slopbox kill -KILL " + clients[1] + b"\n")
+    check("client death exposes wallpaper without taking down its sibling",
+          snapshot(COUNTER, [(x+150, y-74, (11, 22, 43)), (x-190, y+30, green)]))
+    button(True)
+    button(False)
+    check("surviving client reuses its released buffer",
+          snapshot(COUNTER, [(x-190, y+30, blue)]))
+    move(115, -72)
+    move(115, -72)
+    button(True)
+    button(False)
+    check("server close control removes the remaining window",
+          snapshot(COUNTER, [(x-226, y-116, (11, 22, 43))]))
     key("esc")
     finish(0)
     pid = start()

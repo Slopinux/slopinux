@@ -6,6 +6,7 @@
 #include <signal.h>
 #include <string.h>
 #include <sys/signalfd.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include "font.h"
@@ -14,6 +15,7 @@
 #include "image.h"
 #include "scene.h"
 #include "desktop.h"
+#include "channel.h"
 
 static int failures;
 static int checks;
@@ -636,6 +638,71 @@ static void test_scene(void)
           "damage overflow falls back to one full repaint");
 }
 
+static void test_channel(void)
+{
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) {
+        check(0, "private channel");
+        return;
+    }
+    struct message m;
+    uint32_t wire[7] = {24, COMMIT, 1, 1, 0, 0, 0};
+    int ok = 1;
+    /* Reject every partial length and a valid prefix with excess payload. */
+    for (size_t len = 1; len <= sizeof wire; len++) {
+        if (len == 24)
+            continue;
+        ok &= send(pair[0], wire, len, MSG_DONTWAIT) == (ssize_t)len &&
+              channel_read(pair[1], &m, MSG_DONTWAIT) < 0;
+    }
+    check(ok, "channel rejects truncated and oversized packets");
+    for (unsigned i = 0; i < 4; i++) {
+        uint32_t old = wire[i];
+        wire[i] = i == 3 ? 0 : UINT32_MAX;
+        ok &= send(pair[0], wire, 24, MSG_DONTWAIT) == 24 &&
+              channel_read(pair[1], &m, MSG_DONTWAIT) < 0;
+        wire[i] = old;
+    }
+    check(ok, "reject malformed length, opcode/flags, object and serial");
+
+    static uint32_t slot[CLIENT_W*CLIENT_H];
+    static uint32_t screen[640*480];
+    struct desktop d;
+    struct peer p = {.fd = pair[0], .pixels = slot};
+    if (desktop_init(&d, (struct plane){screen,640*480,640,480,640})) {
+        check(0, "channel desktop");
+        goto done;
+    }
+    check(!channel_send(pair[1], (struct message){COMMIT,1,0,0}) &&
+          peer_dispatch(&p, &d, 1) < 0 && !p.serial,
+          "commit before handshake cannot map a surface");
+    check(!channel_send(pair[1], (struct message){HELLO,1,1,1}) &&
+          !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == CONFIGURE && m.x == CLIENT_W && m.y == CLIENT_H,
+          "hello configures the server-sized slot");
+    slot[0] = 0x112233;
+    check(!peer_press(&p, 5, 6) && p.queued == 1 &&
+          !channel_send(pair[1], (struct message){COMMIT,1,0,0}) &&
+          !peer_dispatch(&p, &d, 1) &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE && m.serial == 1 &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == PRESS && m.serial == 2 &&
+          m.x == 5 && m.y == 6, "press queued until snapshot and release");
+    slot[0] = 0xffffff;
+    check(!channel_send(pair[1], (struct message){COMMIT,1,0,0}) &&
+          peer_dispatch(&p, &d, 1) < 0 &&
+          d.scene.stack[1].image.pixels[36*360+2] == 0x112233 &&
+          d.scene.stack[1].image.pixels[0] == 0x087f85,
+          "stale frame and slot mutation cannot change retained content or decorations");
+    check(peer_press(&p, CLIENT_W, 0) < 0 && peer_press(&p, 0, CLIENT_H) < 0,
+          "pointer coordinates bounded by client area");
+    for (unsigned i = 0; i < 16; i++)
+        ok &= !peer_press(&p, i, 0);
+    check(ok && peer_press(&p, 1, 1) < 0, "stalled client input queue has a hard limit");
+    desktop_destroy(&d);
+done:
+    check(!close(pair[0]) && !close(pair[1]), "close private endpoints");
+}
+
 static void test_desktop(void)
 {
     static uint32_t pixels[641*480];
@@ -676,6 +743,7 @@ static void test_desktop(void)
 
 int main(void)
 {
+    test_channel();
     test_desktop();
     test_scene();
     test_colors_and_fill();
