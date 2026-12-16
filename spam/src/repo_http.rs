@@ -291,17 +291,28 @@ fn ranked(classes: &[FetchError]) -> Option<FetchError> {
 }
 
 /// Every attempt of a failed download in words, naming each server (host and
-/// port) and the reason, for messages: `host:port: reason; …`.
-pub fn describe(urls: &[Url], failure: &Failure) -> String {
+/// port) and the reason, for messages: `host:port: reason; …`. `failed` gives
+/// the URL each attempt actually failed on (after redirects), in attempt order;
+/// an attempt without one is named by its mirror's configured URL.
+fn describe_attempts(urls: &[Url], failure: &Failure, failed: &[Url]) -> String {
     let mut parts: Vec<String> = Vec::new();
-    for (mirror, error) in &failure.attempts {
-        let server = urls.get(*mirror).map_or_else(|| "?".to_string(), host_port);
+    for (i, (mirror, error)) in failure.attempts.iter().enumerate() {
+        let server = failed
+            .get(i)
+            .or_else(|| urls.get(*mirror))
+            .map_or_else(|| "?".to_string(), host_port);
         parts.push(format!("{}: {}", server, error));
     }
     if parts.is_empty() {
         return "not downloaded: another download failed first".to_string();
     }
     parts.join("; ")
+}
+
+/// Every attempt of a failed download in words, naming each configured server
+/// (host and port) and the reason, for messages: `host:port: reason; …`.
+pub fn describe(urls: &[Url], failure: &Failure) -> String {
+    describe_attempts(urls, failure, &[])
 }
 
 /// `host:port` of a URL (IPv6 in brackets), the scheme's default port too.
@@ -659,14 +670,18 @@ fn download(
         })
         .collect();
     // A refused certificate fails that server only (owners' answer, D-120): the
-    // ones a later server made up for become warnings of the file.
+    // ones a later server made up for become warnings of the file. The server
+    // named is the URL the attempt failed on (after redirects, the target), not
+    // the configured mirror (issue #194).
     let mut refusals: Vec<Vec<String>> = requests.iter().map(|_| Vec::new()).collect();
+    let mut failed_urls: Vec<Vec<Url>> = requests.iter().map(|_| Vec::new()).collect();
     let mut watch = |event: Event<'_>| {
-        if let Event::MirrorFailed { job, mirror, error } = &event {
+        if let Event::MirrorFailed { job, url, error, .. } = &event {
+            if let Some(failed) = failed_urls.get_mut(*job) {
+                failed.push((*url).clone());
+            }
             let certificate = matches!(error, HttpError::Tls { error: TlsError::Certificate(_), .. });
-            if let (true, Some(list), Some(url)) =
-                (certificate, refusals.get_mut(*job), requests.get(*job).and_then(|r| r.urls.get(*mirror)))
-            {
+            if let (true, Some(list)) = (certificate, refusals.get_mut(*job)) {
                 let warning = format!("{}: {} (another server was used)", host_port(url), error);
                 if !list.contains(&warning) {
                     list.push(warning);
@@ -685,7 +700,7 @@ fn download(
                 .map(|bytes| Got { bytes, server: done.mirror, warnings: core::mem::take(&mut refusals[i]) })
                 .map_err(|n| (FetchError::Io(local_errno(n)), format!("reading the downloaded file failed (errno {})", n))),
             Ok(_) => Err((FetchError::Io(ffi::EIO), "the downloaded file exceeds its bound".to_string())),
-            Err(failure) => Err((classify(&failure), describe(&request.urls, &failure))),
+            Err(failure) => Err((classify(&failure), describe_attempts(&request.urls, &failure, &failed_urls[i]))),
         });
         // `sink` is dropped here: the in-memory file is released before the next
         // one is read, so at most one file exists twice (memory and bytes).

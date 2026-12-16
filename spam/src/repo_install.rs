@@ -434,7 +434,9 @@ fn renumber<'a>(event: Event<'a>, index: &[usize]) -> Event<'a> {
         Event::Attempt { job, mirror, url } => Event::Attempt { job: at(job), mirror, url },
         Event::Redirect { job, url } => Event::Redirect { job: at(job), url },
         Event::Progress { job, done, total } => Event::Progress { job: at(job), done, total },
-        Event::MirrorFailed { job, mirror, error } => Event::MirrorFailed { job: at(job), mirror, error },
+        Event::MirrorFailed { job, mirror, url, error } => {
+            Event::MirrorFailed { job: at(job), mirror, url, error }
+        }
         Event::Finished { job } => Event::Finished { job: at(job) },
     }
 }
