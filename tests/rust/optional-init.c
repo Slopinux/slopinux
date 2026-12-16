@@ -13,6 +13,16 @@
 #include <unistd.h>
 
 int __real_main(int argc, char **argv);
+void *__tls_get_addr(const size_t index[2]);
+static _Thread_local int tls_probe = 42;
+/* Keep DTPOFF in data; ld relaxes an immediate in code to TPOFF. */
+__asm__(".pushsection .rodata\n.balign 8\ntls_index: .quad 1, tls_probe@dtpoff\n.popsection");
+extern const size_t tls_index[2];
+
+static int check_static_tls(void)
+{
+    return __tls_get_addr(tls_index) == &tls_probe && tls_probe == 42;
+}
 
 static void prepare_root(void)
 {
@@ -70,6 +80,8 @@ int __wrap_main(int argc, char **argv)
         return 1;
     }
     if (pid == 0) {
+        if (!check_static_tls())
+            _exit(1);
         if (close(channel[0]) || dup2(channel[1], 1) != 1 ||
             dup2(channel[1], 2) != 2 || close(channel[1]))
             _exit(1);

@@ -57,7 +57,7 @@ def corrupt(name, kind):
 corrupt("rel.o", 4)
 corrupt("bss.o", 8)
 fail = []
-for args in (["-T", "missing"], ["-r"], ["-shared"], ["--unknown"], ["--start-group"],
+for args in (["-T", "missing"], ["-r"], ["-shared"], ["--unknown"], ["--start-group"], ["-z", "execstack"],
              ["--build-id"], ["large.o"], ["tls.o"], ["ifunc.o"], ["rel.o"], ["bss.o"]):
     result = subprocess.run(["./link", "-o", "bad", "start.o", *args, "common.o"], cwd=work,
                             capture_output=True, timeout=5)

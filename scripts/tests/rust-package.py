@@ -54,6 +54,7 @@ exe.chmod(0o4755)
 check("E_MODE")
 exe.chmod(0o755)
 (work / "rustc.map").write_text("LOAD /usr/lib/libc.a\n")
+(work / "compiler-crates.txt").write_text("rustc_driver/rustc_driver\n")
 try:
     policy["audit_link"](work, "rustc", exe)
 except ValueError as exc:

@@ -17,6 +17,7 @@ Usage: scripts/rust-package-audit.py TREE [--report FILE]
 Exit status: 0 = PASS, 1 = FAIL, 2 = error.
 """
 import argparse
+import filecmp
 import gzip
 import hashlib
 from pathlib import Path
@@ -59,6 +60,7 @@ def audit_link(work, tool, binary):
               work / "rust-port/platform.o"}
     bootstrap = work / "src/build"
     cargo = bootstrap / "x86_64-unknown-linux-gnu/stage2-rustc" / TARGET / "release/build"
+    allowed = set((work / "compiler-crates.txt").read_text().splitlines()) if tool == "rustc" else set()
     sysroots = {bootstrap / TARGET / stage / ABI_LIB for stage in ("stage1", "stage2")}
     crates = set()
     objects = 0
@@ -75,7 +77,7 @@ def audit_link(work, tool, binary):
                 objects += 1
                 continue
             match = re.fullmatch(r"([\w-]+)/([0-9a-f]{16})/out/lib(\w+)-\2\.rlib", rel)
-            if match and match[1].replace("-", "_") == match[3]:
+            if match and f"{match[1]}/{match[3]}" in allowed:
                 crates.add(match[3])
                 continue
         if tool == "rust-slopld" and p.parent == binary.parent and re.fullmatch(
@@ -90,6 +92,10 @@ def audit_link(work, tool, binary):
     required = {"std", "core", "compiler_builtins"}
     if tool == "rustc":
         required.update(("rustc_driver", "rustc_codegen_cranelift"))
+    outputs = re.findall(r"^OUTPUT\((.+) elf64-x86-64\)$", text, re.MULTILINE)
+    if len(outputs) != 1 or not Path(outputs[0]).resolve().is_relative_to(work) or not filecmp.cmp(
+            outputs[0], binary, shallow=False):
+        raise ValueError(f"{tool}: link map does not describe the packaged binary")
     if native or not objects or required - crates or audit.findings:
         raise ValueError(f"{tool}: missing {native}, {objects} objects, missing crates "
                          f"{required - crates}, ELF findings {audit.findings}")
@@ -165,9 +171,16 @@ class Audit:
             if hdr[58:60] != b"`\n":
                 self.check(False, "E_ARCHIVE", f"{rel}: bad ar header at {off}")
                 return
-            size = int(hdr[48:58].strip() or b"0")
+            digits = hdr[48:58].strip()
+            if not digits.isdigit():
+                self.check(False, "E_ARCHIVE", f"{rel}: invalid member size")
+                return
+            size = int(digits)
             start = off + 60
             end = start + size
+            if end > len(data):
+                self.check(False, "E_ARCHIVE", f"{rel}: truncated member")
+                return
             body = data[start:end]
             off = end + (end & 1)
             if body.startswith(b"\x7fELF"):
@@ -176,6 +189,7 @@ class Audit:
                            struct.unpack_from("<H", body, 16)[0] == 1 and
                            struct.unpack_from("<H", body, 18)[0] == 62,
                            "E_MEMBER", f"{rel}: ELF member is not ELF64 REL x86_64")
+        self.check(off == len(data), "E_ARCHIVE", f"{rel}: malformed archive tail")
         self.check(count > 0, "E_ARCHIVE", f"{rel}: archive has no ELF objects")
 
     def run(self):

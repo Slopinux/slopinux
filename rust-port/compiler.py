@@ -7,6 +7,7 @@ applied to the full rustc source tree, plus the R6 static-Cranelift patches.
 """
 import hashlib
 import inspect
+import json
 import os
 import runpy
 from pathlib import Path
@@ -95,9 +96,7 @@ def verify_archive():
         sys.exit(f"expected official rustc-{version}-src.tar.xz")
 
 
-def prepare_source():
-    # Cargo does not track objects supplied via link-arg. Invalidate the
-    # extracted tree (including bootstrap artifacts) on any input change.
+def source_key():
     digest = hashlib.sha256(archive_digest.encode())
     for fn in (apply_rust_source_patches, checked, replace_once, append_attr, write_bootstrap_toml):
         digest.update(inspect.getsource(fn).encode())
@@ -106,10 +105,32 @@ def prepare_source():
               work / "obj/sloplibc/arch/x86_64/start.o", work / "lib/libsloplibc.a",
               work / "rust-port/platform.o"]
     for path in sorted(inputs):
+        if not path.is_file():
+            return None
         digest.update(path.name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def prepare_source():
+    # Cargo cannot track native objects supplied via link-arg. Check the
+    # old key before rebuilding them, so a native-only change can relink
+    # just rustc-main instead of bootstrapping the host compiler again.
     stamp = src / ".slopinux-inputs"
-    if stamp.is_file() and stamp.read_text() == digest.hexdigest():
+    previous = stamp.read_text() if stamp.is_file() else None
+    target_file = src / "compiler/rustc_target/src/spec/targets/x86_64_unknown_slopinux.rs"
+    reusable = previous is not None and previous == source_key() and target_file.is_file()
+    ensure_native_objects()
+    current = source_key()
+    if not current:
+        sys.exit("missing native Rust build input")
+    link_map = work / "rustc.map"
+    if reusable:
+        if previous != current or not link_map.is_file():
+            link_map.unlink(missing_ok=True)
+            os.utime(src / "compiler/rustc/src/main.rs")
+            stamp.write_text(current)
         return
+    link_map.unlink(missing_ok=True)
     if src.exists():
         shutil.rmtree(src)
     work.mkdir(parents=True, exist_ok=True)
@@ -126,7 +147,7 @@ def prepare_source():
     tops[0].rename(src)
     shutil.rmtree(tmp)
     apply_rust_source_patches()
-    stamp.write_text(digest.hexdigest())
+    stamp.write_text(current)
 
 
 def apply_rust_source_patches():
@@ -666,10 +687,14 @@ def update_lockfile():
     env = dict(os.environ, CARGO_NET_OFFLINE="true", CARGO_HOME=str(work / "cargo-home"))
     log = work / "cargo-metadata.log"
     with log.open("wb") as out:
-        subprocess.run(
+        result = subprocess.run(
             [str(host_sysroot / "bin/cargo"), "metadata", "--offline", "--format-version", "1"],
-            cwd=src, env=env, stdout=subprocess.DEVNULL, stderr=out, check=True,
+            cwd=src, env=env, stdout=subprocess.PIPE, stderr=out, check=True,
         )
+    # Cargo package names can differ from library names (e.g. md-5 / md5).
+    crates = {f"{p['name']}/{t['name']}" for p in json.loads(result.stdout)["packages"]
+              for t in p["targets"] if {"lib", "rlib"} & set(t["crate_types"])}
+    (work / "compiler-crates.txt").write_text("\n".join(sorted(crates)) + "\n")
 
 
 def ensure_native_objects():
@@ -885,7 +910,6 @@ optional = []
 
 def main():
     verify_archive()
-    ensure_native_objects()
     prepare_source()
     ensure_host_sysroot()
     update_lockfile()

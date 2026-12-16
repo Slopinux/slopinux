@@ -700,19 +700,6 @@ impl Linker {
             }
         }
         for (target, tls) in requests {
-            if let SymTarget::Global(ref name) = target {
-                if !self.globals.contains_key(name) {
-                    // Weak undefined symbols can get a zero slot; strong
-                    // undefined will be reported later.
-                    if let Some(oi) = self.objects.iter().position(|o| {
-                        o.syms.iter().any(|s| {
-                            s.binding() == STB_WEAK && self.wrap_lookup(&s.name) == *name
-                        })
-                    }) {
-                        let _ = oi;
-                    }
-                }
-            }
             let key = (target.clone(), tls);
             if self.got_index.contains_key(&key) {
                 continue;
@@ -1111,10 +1098,6 @@ fn parse_args() -> Result<Linker, String> {
         }
         if a == "-o" {
             l.out_path = Some(PathBuf::from(need(&args, &mut i, "-o")?));
-        } else if let Some(v) = a.strip_prefix("-o") {
-            if !v.is_empty() {
-                l.out_path = Some(PathBuf::from(v));
-            }
         } else if a == "-L" {
             lib_dirs.push(PathBuf::from(need(&args, &mut i, "-L")?));
         } else if let Some(v) = a.strip_prefix("-L") {
@@ -1148,10 +1131,6 @@ fn parse_args() -> Result<Linker, String> {
             l.entry_name = need(&args, &mut i, a)?.to_string();
         } else if let Some(v) = a.strip_prefix("--entry=") {
             l.entry_name = v.to_string();
-        } else if let Some(v) = a.strip_prefix("-e") {
-            if !v.is_empty() {
-                l.entry_name = v.to_string();
-            }
         } else if a == "-Map" {
             l.map_path = Some(PathBuf::from(need(&args, &mut i, "-Map")?));
         } else if let Some(v) = a.strip_prefix("-Map=") {
@@ -1168,7 +1147,7 @@ fn parse_args() -> Result<Linker, String> {
             }
         } else if matches!(a.as_str(), "-static" | "-Bstatic" | "-Bdynamic" | "--as-needed"
                            | "--no-as-needed" | "--no-undefined" | "--no-dynamic-linker"
-                           | "--eh-frame-hdr" | "--gc-sections") {
+                           | "--eh-frame-hdr" | "--gc-sections" | "-O1") {
             // Static, panic=abort only. Keep all sections; no unwinder or DSOs.
         } else if a.starts_with('-') {
             return Err(format!("unsupported linker option: {a}"));
@@ -1696,9 +1675,9 @@ impl Linker {
         tdata: &mut [u8],
     ) -> Result<(), String> {
         for (oi, obj) in self.objects.iter().enumerate() {
-            let mut relaxed = HashSet::new();
+            let mut relaxed_call = None;
             for (index, r) in obj.relocs.iter().enumerate() {
-                if relaxed.remove(&index) { continue; }
+                if relaxed_call.take() == Some(index) { continue; }
                 let sec = &obj.secs[r.target_sec];
                 let Some(class) = sec.class else {
                     return Err(format!("{}: relocation in non-alloc section", obj.path));
@@ -1732,7 +1711,7 @@ impl Linker {
                     }) {
                         return Err(format!("{}: unpaired TLSGD", obj.path));
                     }
-                    relaxed.insert(index + 1);
+                    relaxed_call = Some(index + 1);
                     // Cranelift's ELF TLS lowering emits the standard 16-byte
                     // general-dynamic sequence:
                     //   data16 lea sym@tlsgd(%rip),%rdi

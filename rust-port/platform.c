@@ -9,6 +9,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/auxv.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -18,6 +19,30 @@
 #include <unistd.h>
 
 #include "slop_syscall.h"
+#include "../sloplibc/src/startup.h"
+
+/* Cranelift emits TLSGD references. Even after relaxing them, GNU ld
+ * retains a reference to this ABI entry in the unstripped symbol table.
+ * The static x86_64 image has just module 1, immediately below the TP. */
+void *__tls_get_addr(const size_t index[2])
+{
+    const struct slop_phdr *headers = (const struct slop_phdr *)getauxval(AT_PHDR);
+    size_t count = getauxval(AT_PHNUM);
+    if (index[0] != 1 || !headers || count > UINT16_MAX ||
+        getauxval(AT_PHENT) != sizeof(*headers))
+        abort();
+    for (size_t i = 0; i < count; i++) {
+        if (headers[i].type != 7) /* PT_TLS, validated by slop_tls_prepare */
+            continue;
+        size_t size = headers[i].memsz;
+        size_t align = headers[i].align ? headers[i].align : 1;
+        if (index[1] >= size || size > SIZE_MAX - (align - 1))
+            abort();
+        size_t span = (size + align - 1) & ~(align - 1);
+        return (void *)((uintptr_t)__builtin_thread_pointer() - span + index[1]);
+    }
+    abort();
+}
 
 #ifndef SO_KEEPALIVE
 #define SO_KEEPALIVE 9

@@ -1530,10 +1530,15 @@ one and mark the old one `Superseded by D-NNN`.
   C toolchain. Install the distinct Rust linker as `bin/rust-slopld` and
   select it in the native target so SPAM can install both. The historical
   evidence below predates this rename. Rebuild the bootstrap tree on changes
-  to adapters, target, source patches or native link inputs. Verify both
+  to adapters, target or source patches; force a relink for changes confined
+  to native objects. Verify both
   unstripped ELFs and GNU ld maps before stripping, then enforce the package
   file list, modes and paired crate hashes. Ship Rust and Cranelift licence
   texts and the LLVM exception in `share/licenses/rust`.
+  GNU ld retains an undefined `__tls_get_addr` symbol after TLSGD relaxation
+  in the original unstripped R6 programs. The port now implements the ABI
+  for the one static TLS module using the same rounded PT_TLS span as
+  sloplibc. The native linker still rejects calls outside a recognized pair.
 
 - **Date:** 2026-12-15 · **Status:** implemented and tested as an opt-in local
   package; production release key and publication review remain later work.
