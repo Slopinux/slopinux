@@ -103,6 +103,16 @@ def basics(p, directory, digest, archives):
     info = p.cval(state, "info", "app")
     assert info["removal"] == {"repository": "main", "reason": "broken build \u202e"}, info
     assert p.cval(state, "info", "libgreet")["removal"] is None
+    # A damaged repository list leaves the installed package's info usable, with
+    # the optional removal annotation unknown.
+    repo_list = state / "repositories/list.json"
+    saved_list = repo_list.read_text()
+    repo_list.write_text("{")
+    try:
+        broken = p.cval(state, "info", "app")
+        assert broken["name"] == "app" and broken["version"] == "1.0.0" and broken["removal"] is None, broken
+    finally:
+        repo_list.write_text(saved_list)
     error = p.cerr(state, "info", "app@2.0.0")
     assert error["code"] == "not-found" and "repository main removed every version of it" in error["message"] and \
         "1.0.0 (broken build \u202e)" in error["message"], error
