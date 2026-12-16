@@ -934,6 +934,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and
   `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
   libc builds.
+- The normal and UBSan `slopgfx` host suites also link G4a's `scene.c`:
+  compare 72 incremental moves with a full pixel reference, including stride
+  padding; check raise, idle, close, short buffers and damage-list overflow.
+  These tests do not exercise a display device or measure frame times.
 - `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
   target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
   (`scripts/tests/gfx-test.py`). The image loads the booting kernel's `bochs.ko` from

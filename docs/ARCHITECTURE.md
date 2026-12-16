@@ -109,6 +109,10 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   [--scale 1..16] [--hold N]`, centered on black (D-128). Image scaling/alpha,
   BMP/PNG, Unicode text, a framebuffer terminal, DRM buffers and a GUI are later.
   `0xB8000` is still text memory, not a graphics framebuffer.
+- [Display session design (D-173)](ROADMAP.md#display-session-design-d-173):
+  `slopgfx/scene.c` currently runs only against host-test memory. Session IPC,
+  device ownership, input, window policy and automation below the application
+  are planned, not installed services.
 
 ## 3. Kernel
 

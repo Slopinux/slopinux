@@ -349,9 +349,10 @@ SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o 
 SLOPGFX       := $(BIN)/slopgfx
 SLOPGFX_AUDIT := $(BUILD)/.audit-slopgfx
 SLOPGFX_TEST  := $(BIN)/slopgfx-test
-SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o
+SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o $(OBJ)/slopgfx/scene.o
 SLOPGFX_TEST_AUDIT := $(BUILD)/.audit-slopgfx-test
 SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
+                           $(OBJ)/ubsan/slopgfx/scene.o \
                            $(OBJ)/ubsan/slopgfx/draw.o \
                            $(OBJ)/ubsan/slopgfx/font.o \
                            $(OBJ)/ubsan/slopgfx/hold.o \

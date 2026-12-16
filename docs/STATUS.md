@@ -2,6 +2,15 @@
 
 Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
 
+**Display G4a (2026-12-16, D-173):** [session design and delivery gates](ROADMAP.md#display-session-design-d-173).
+`slopgfx/scene.c` is a UNIT-TESTED experiment linked only into the two host
+test binaries. Opaque windows, clipping, raise-on-click, incremental repaint
+and removal; no input devices, IPC, automation or display timing yet.
+`make slopgfx-test-run slopgfx-test-ubsan-run` passed 88 checks each including
+72 reference frames, both ELF audits passed. `make analyze` passed (236 C,
+30 Rust); `make decisions-check` passed. `make check` stopped at `check-env`
+(Clippy 0.1.100 vs rustc 1.100.1); no QEMU run for this host-only experiment.
+
 **slopfetch, the second test program (2026-12-13; review fixes 2026-12-16).** A
 new C17 freestanding component (`slopfetch/{main,info}.c`, `logo.h`) prints an
 original slop-bowl logo and OS, Host, Kernel, Uptime, Packages, Shell, User,
@@ -2950,7 +2959,6 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| GPT-6.3 Astra | 2026-12-16 | Display design and in-memory scene prototype |
 
 ## Components
 
@@ -3745,7 +3753,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    in `gfx-initramfs`, `/dev/fb0` + `/dev/dri/card0`, `sloplibc` `mmap`/`ioctl_int`,
    `slopgfx info/clear/image/text/demo`, 32 bpp fills, rectangles, lines, bounded P6 PPM
    images, RGB blits, an original 5x7 bitmap font with centered text and
-   `KD_GRAPHICS`. Next is G4 (keyboard/input/GUI); image scaling/alpha, BMP/PNG (PNG
+   `KD_GRAPHICS`. G4a is host-only. Next: G4b (D-173), VT recovery, evdev,
+   cursor and draggable test windows in QEMU; image scaling/alpha, BMP/PNG (PNG
    needs its own inflate, likely Rust), a key-driven viewer and DRM/vsync are separate
    decisions. A killed `slopgfx` process can leave the VT in graphics mode. The default
    images do not load graphics modules or include `slopgfx`.

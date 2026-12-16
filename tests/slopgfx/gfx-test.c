@@ -12,6 +12,7 @@
 #include "gfx.h"
 #include "hold.h"
 #include "image.h"
+#include "scene.h"
 
 static int failures;
 static int checks;
@@ -570,8 +571,73 @@ static void test_fuzz(void)
     check(1, "10,000 mutated PPM inputs do not crash");
 }
 
+static void test_scene(void)
+{
+    uint32_t out[30], a[] = {1,2,3,99,4,5,6,99}, b[] = {7,8,9,10};
+    struct scene s;
+    struct window w = {1,-1,1,{a,8,3,2,4}};
+    struct window top = {2,1,1,{b,4,2,2,2}};
+    memset(out, 0xff, sizeof out);
+    if (scene_init(&s, (struct plane){out,30,5,5,6}) < 0) {
+        check(0, "valid scene");
+        return;
+    }
+    check(scene_put(&s, w) == 0 && scene_put(&s, top) == 0 &&
+          scene_render(&s) == 25 && out[6] == 2 && out[7] == 7 &&
+          out[12] == 5 && out[14] == 10 && out[11] == UINT32_MAX,
+          "clipped overlapping windows respect both strides");
+    check(!scene_click(&s, -1, 1) && !scene_click(&s, 3, 1) &&
+          scene_click(&s, 1, 1) == 2 && !scene_render(&s),
+          "off-screen and edge misses, top click and idle require no repaint");
+    check(scene_click(&s, 0, 1) == 1 && scene_render(&s) == 4 && out[7] == 3,
+          "click exposed pixel raises only the clipped window");
+    w.image.capacity--;
+    check(scene_put(&s, w) < 0 && !scene_render(&s) && out[7] == 3,
+          "short buffer rejected before scene mutation");
+    w.image.capacity++;
+    w.x = 4;
+    w.y = 4;
+    check(scene_put(&s, w) == 0 && scene_render(&s) == 5 &&
+          !out[6] && out[7] == 7 && out[28] == 1 && out[29] == UINT32_MAX,
+          "move restores exposed pixels and clips bottom right");
+    check(!scene_remove(&s, 1) && scene_remove(&s, 1) < 0 &&
+          scene_render(&s) == 1 && !out[28], "close repaints old footprint");
+
+    /* Compare incremental moves with a full per-pixel reference. */
+    int ok = 1;
+    for (int y = -2; y <= 5; y++) {
+        for (int x = -3; x <= 5; x++) {
+            w.x = x;
+            w.y = y;
+            ok &= scene_put(&s, w) == 0;
+            scene_render(&s);
+            for (int j = 0; j < 5; j++) {
+                for (int i = 0; i < 5; i++) {
+                    uint32_t expected = 0;
+                    if (i >= x && i < x + 3 && j >= y && j < y + 2)
+                        expected = a[(j-y)*4 + i-x];
+                    else if (i >= 1 && i <= 2 && j >= 1 && j <= 2)
+                        expected = b[(j-1)*2 + i-1];
+                    ok &= out[j*6+i] == expected;
+                }
+                ok &= out[j*6+5] == UINT32_MAX;
+            }
+        }
+    }
+    check(ok, "72 incremental frames match full reference including padding");
+    w.image = (struct plane){a,8,1,1,1};
+    for (int i = 0; i < 17; i++) {
+        w.x = i % 5;
+        w.y = i / 5;
+        scene_put(&s, w);
+    }
+    check(scene_render(&s) == 25 && out[19] == 1 && out[7] == 7,
+          "damage overflow falls back to one full repaint");
+}
+
 int main(void)
 {
+    test_scene();
     test_colors_and_fill();
     test_ppm();
     test_blit();
