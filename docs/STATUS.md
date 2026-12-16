@@ -1,6 +1,20 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**Doctor's remedy for damaged CA certificates names `repo set-ca` (issue #203,
+2026-12-16).** `repo_cli::Health` now carries `ca_damage` (from `Damage::ca`), and
+`doctor` uses it to choose the remedy: for a damaged stored CA file it says
+`spam repo set-ca NAME FILE (or spam repo remove NAME and spam repo add it again
+with --ca FILE; see the message)`; a damaged trusted metadata state still says
+remove and add again fresh. `scripts/tests/spam-doctor-test.py` turns a
+repository entry into an `https://` entry with a stored CA file, damages one byte
+and asserts the remedy; before the fix `make spam-core-run` failed with the old
+remedy `spam repo remove other and spam repo add it again (see the message: it
+starts fresh)`. After the change `spam-core-run` PASS 11472 commands and the
+README mentions the CA remedy. Also PASS: `make spam-unit-run` (7446 checks) and
+Clippy for `spam-library`, `spam-unit` and `spam`. Not run locally: `make check`,
+`make run-tests`, QEMU, the root variant of the doctor suite (CI runs them).
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
