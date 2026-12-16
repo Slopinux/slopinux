@@ -1,6 +1,13 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**Archive-location documentation alignment (PR #215, 2026-12-16; not merged).**
+`docs/spam/README.md` now states consistently that package archives come only
+from the repository's own servers (a full URL is refused, D-118 171.b): the
+repository-metadata note no longer says the commands download absolute
+`http://` locations, and the specification note names the HTTP repositories
+implementation section instead of pointing at §11 itself.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
