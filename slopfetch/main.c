@@ -1,9 +1,9 @@
 /*
  * slopfetch: a small, original system-information tool for Slopinux. It is not a
  * clone of neofetch or fastfetch: the logo and layout are this project's, and it
- * starts no external command. The default is colored only on a terminal; --color
- * forces color for a pager or screenshot and --no-color makes the output stable
- * for tests and scripts.
+ * starts no external command. The default is colored only on a terminal and
+ * when NO_COLOR is unset or empty; --color forces color for a pager or
+ * screenshot and --no-color makes the output stable for tests and scripts.
  */
 #include "info.h"
 #include "logo.h"
@@ -34,11 +34,14 @@ static void usage(FILE *stream)
 
 static int color_enabled(int mode)
 {
+    const char *no_color;
+
     if (mode > 0)
         return 1;
     if (mode < 0)
         return 0;
-    if (getenv("NO_COLOR") != NULL)
+    no_color = getenv("NO_COLOR");
+    if (no_color != NULL && no_color[0] != '\0')
         return 0;
     return isatty(1);
 }

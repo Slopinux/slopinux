@@ -3,10 +3,12 @@
 
 import os
 from pathlib import Path
+import pty
+import select
 import shutil
 import subprocess
 import sys
-import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
@@ -27,9 +29,49 @@ def check(name, condition, detail=""):
               file=sys.stderr)
 
 
+def make_env(overrides=None):
+    value = dict(os.environ)
+    value.pop("NO_COLOR", None)
+    value.pop("SLOPFETCH_OS_RELEASE", None)
+    value.update(overrides or {})
+    return value
+
+
 def run(args, env=None):
     return subprocess.run([str(BINARY), *args], capture_output=True, timeout=20,
-                          env=dict(os.environ, **(env or {})))
+                          env=make_env(env))
+
+
+def run_tty(args, env=None):
+    master, slave = pty.openpty()
+    try:
+        process = subprocess.Popen([str(BINARY), *args],
+                                   stdin=subprocess.DEVNULL, stdout=slave,
+                                   stderr=subprocess.PIPE, env=make_env(env))
+        os.close(slave)
+        slave = None
+        output = bytearray()
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([master], [], [], 0.1)
+            if ready:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                output.extend(chunk)
+            elif process.poll() is not None:
+                break
+        process.wait(timeout=5)
+        error = process.stderr.read()
+        process.stderr.close()
+        return process.returncode, bytes(output), error
+    finally:
+        if slave is not None:
+            os.close(slave)
+        os.close(master)
 
 
 def main() -> int:
@@ -43,12 +85,11 @@ def main() -> int:
     store = WORK / "store"
     home.mkdir(mode=0o700)
     store.mkdir(mode=0o700)
-    for name in ["0" * 64, "a" * 64, "f" * 64, "not-a-store", "."]:
-        if name == ".":
-            continue
+    # Three store names and four negatives: wrong lengths, uppercase hex and a
+    # non-hex name must not increase the count.
+    for name in ["0" * 64, "a" * 64, "f" * 64,
+                 "0" * 63, "a" * 65, "A" * 64, "not-a-store"]:
         (store / name).mkdir()
-    # A non-store name must not be counted.
-    (store / "not-a-store").mkdir(exist_ok=True)
 
     result = run(["--version"])
     check("--version exits 0", result.returncode == 0, result.stderr.decode())
@@ -70,7 +111,6 @@ def main() -> int:
         "SHELL": "/bin/test-shell",
         "TERM": "slop-test-term",
         "SLOPFETCH_SPAM_STORE": str(store),
-        "NO_COLOR": "",
     }
     result = run(["--no-color"], env)
     out = result.stdout.decode(errors="replace")
@@ -98,6 +138,21 @@ def main() -> int:
           "\x1b" not in text and "slop?term" in text and "/bin/?shell" in text,
           repr(text[:200]))
 
+    result = run(["--no-color"], dict(env, TERM="slop-\u00b5"))
+    text = result.stdout.decode(errors="replace")
+    check("non-ASCII bytes are replaced with ?", "Terminal: slop-??" in text,
+          repr(text[:200]))
+
+    os_release = WORK / "os-release"
+    os_release.write_bytes(b'PRETTY_NAME="Test Slop" \r\nNAME=Fallback\n')
+    result = run(["--no-color"], dict(env, SLOPFETCH_OS_RELEASE=str(os_release)))
+    text = result.stdout.decode(errors="replace")
+    check("os-release trims whitespace before unquoting", "OS: Test Slop" in text, text)
+    os_release.write_bytes(b'PRETTY_NAME=""\nNAME=Fallback Name\n')
+    result = run(["--no-color"], dict(env, SLOPFETCH_OS_RELEASE=str(os_release)))
+    text = result.stdout.decode(errors="replace")
+    check("an empty PRETTY_NAME falls back to NAME", "OS: Fallback Name" in text, text)
+
     result = run(["--no-color", "--no-logo"], env)
     text = result.stdout.decode(errors="replace")
     check("--no-logo exits 0", result.returncode == 0, result.stderr.decode())
@@ -112,9 +167,15 @@ def main() -> int:
     text = result.stdout.decode(errors="replace")
     check("a pipe defaults to no color", "\x1b" not in text, repr(text[:200]))
 
-    result = run([], dict(env, NO_COLOR="1"))
-    text = result.stdout.decode(errors="replace")
-    check("NO_COLOR disables color", "\x1b" not in text, repr(text[:200]))
+    code, raw, error = run_tty([], env)
+    check("a terminal defaults to color",
+          code == 0 and b"\x1b[" in raw and b"SLOPINUX" in raw, repr(raw[:200]))
+    code, raw, error = run_tty([], dict(env, NO_COLOR="1"))
+    check("NO_COLOR=1 disables color on a terminal",
+          code == 0 and b"\x1b" not in raw, repr(raw[:200]))
+    code, raw, error = run_tty([], dict(env, NO_COLOR=""))
+    check("an empty NO_COLOR keeps color on a terminal",
+          code == 0 and b"\x1b[" in raw, repr(raw[:200]))
 
     result = run(["--color", "--no-color"], env)
     text = result.stdout.decode(errors="replace")

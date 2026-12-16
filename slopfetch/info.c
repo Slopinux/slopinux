@@ -15,7 +15,7 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 
-#define LINE_MAX 256
+#define SLOPFETCH_LINE_MAX 256
 
 static void copy_string(char *dst, size_t capacity, const char *src)
 {
@@ -102,13 +102,26 @@ static int parse_number(const char *text, unsigned long long *value)
 
 static void read_os(struct fetch_info *info, const struct utsname *uts)
 {
-    static const char *const paths[] = {"/etc/os-release", "/usr/lib/os-release"};
+    static const char *const default_paths[] = {"/etc/os-release", "/usr/lib/os-release"};
+    const char *override = getenv("SLOPFETCH_OS_RELEASE");
+    const char *paths[2];
+    size_t count = 0;
     size_t index;
 
-    for (index = 0; index < sizeof paths / sizeof paths[0]; index++)
+    if (override != NULL && override[0] != '\0')
+    {
+        paths[count++] = override;
+    }
+    else
+    {
+        paths[0] = default_paths[0];
+        paths[1] = default_paths[1];
+        count = 2;
+    }
+    for (index = 0; index < count; index++)
     {
         FILE *file = fopen(paths[index], "r");
-        char line[LINE_MAX];
+        char line[SLOPFETCH_LINE_MAX];
         char fallback[sizeof info->os] = "";
 
         if (file == NULL)
@@ -119,17 +132,20 @@ static void read_os(struct fetch_info *info, const struct utsname *uts)
             {
                 char *value = skip_spaces(line + 12);
 
-                strip_quotes(value);
                 trim(value);
-                copy_string(info->os, sizeof info->os, value);
-                break;
+                strip_quotes(value);
+                if (value[0] != '\0')
+                {
+                    copy_string(info->os, sizeof info->os, value);
+                    break;
+                }
             }
             if (fallback[0] == '\0' && strncmp(line, "NAME=", 5) == 0)
             {
                 char *value = skip_spaces(line + 5);
 
-                strip_quotes(value);
                 trim(value);
+                strip_quotes(value);
                 copy_string(fallback, sizeof fallback, value);
             }
         }
@@ -151,7 +167,7 @@ static void read_os(struct fetch_info *info, const struct utsname *uts)
 static void read_cpu(struct fetch_info *info, const struct utsname *uts)
 {
     FILE *file = fopen("/proc/cpuinfo", "r");
-    char line[LINE_MAX];
+    char line[SLOPFETCH_LINE_MAX];
 
     if (file != NULL)
     {
@@ -190,7 +206,7 @@ static void read_cpu(struct fetch_info *info, const struct utsname *uts)
 static void read_memory(struct fetch_info *info)
 {
     FILE *file = fopen("/proc/meminfo", "r");
-    char line[LINE_MAX];
+    char line[SLOPFETCH_LINE_MAX];
     unsigned long long total = 0, available = 0, free = 0;
 
     if (file != NULL)
@@ -224,7 +240,7 @@ static void read_memory(struct fetch_info *info)
 static void read_uptime(struct fetch_info *info)
 {
     FILE *file = fopen("/proc/uptime", "r");
-    char line[LINE_MAX];
+    char line[SLOPFETCH_LINE_MAX];
     unsigned long long seconds = 0;
 
     if (file == NULL)
