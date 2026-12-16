@@ -26,6 +26,10 @@ use sloplibc::ffi;
 pub const MARKER: &str = "SPAM_ENV";
 /// The shell when `SHELL` is unset or empty (what `login` gives every account).
 pub const DEFAULT_SHELL: &str = "/bin/slopsh";
+/// The PATH a shell uses when PATH is unset or empty (Slopsh's `SH_DEFAULT_PATH`
+/// in `slopsh/shell.h`), appended after the profile's bin so system commands stay
+/// reachable while nothing else is isolated (owners' answer 10).
+const DEFAULT_PATH: &str = "/bin:/usr/bin";
 /// Longest `SHELL` value accepted (as for arguments).
 const MAX_SHELL: usize = 4095;
 
@@ -93,10 +97,11 @@ pub fn shell(env: &[&[u8]]) -> Result<String> {
 }
 
 /// The shell's environment: every entry of `env` except PATH, then PATH with
-/// `bin` in front of the caller's PATH (only `bin` when it is unset or empty)
-/// and `SPAM_ENV=NAME`. Refused: a caller already inside `spam env shell`
-/// (nesting) and a PATH that is not UTF-8. `name` must be a valid profile name
-/// and `bin` free of `:` and control characters (`plan` checks both).
+/// `bin` in front of the caller's PATH (when PATH is unset or empty, `bin`
+/// followed by the shell's default `/bin:/usr/bin`) and `SPAM_ENV=NAME`. Refused:
+/// a caller already inside `spam env shell` (nesting) and a PATH that is not
+/// UTF-8. `name` must be a valid profile name and `bin` free of `:` and control
+/// characters (`plan` checks both).
 pub fn environment(env: &[&[u8]], bin: &str, name: &str) -> Result<(String, Vec<Vec<u8>>)> {
     if !scope::valid_profile(name) || !plain(bin, true) || !bin.starts_with('/') {
         return Err(Error::Invalid("unsafe environment profile"));
@@ -107,7 +112,7 @@ pub fn environment(env: &[&[u8]], bin: &str, name: &str) -> Result<(String, Vec<
         ));
     }
     let path = match variable(env, "PATH") {
-        None | Some(b"") => bin.to_string(),
+        None | Some(b"") => format!("{}:{}", bin, DEFAULT_PATH),
         Some(old) => {
             let old = core::str::from_utf8(old).map_err(|_| Error::Invalid("PATH must be UTF-8"))?;
             format!("{}:{}", bin, old)
