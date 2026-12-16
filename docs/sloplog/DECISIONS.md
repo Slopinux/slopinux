@@ -211,9 +211,10 @@ decision file; the rules and the index of all decisions are in
 - **Tests:** host cases start `sloplogd` with a nested journal directory that
   does not exist and check `/…/deep` and `/…/deep/log` are 0755 while
   `/…/deep/log/slop` is 0700, and that a pre-existing 0700 parent keeps its mode
-  while creating 0755/0700 children. The earlier 0755-everything version failed
-  the 0700 check; after the correction `sloplog-test` and `sloplog-test-ubsan`
-  pass 58 checks each in the normal and UBSan builds (2026-12-16). An interactive
+  while creating 0755/0700 children. The initial version created the journal
+  directory 0755, so the check now requires 0700; after the correction
+  `sloplog-test` and `sloplog-test-ubsan` pass 58 checks each in the normal and
+  UBSan builds (2026-12-16). An interactive
   QEMU run with the initial version (before the 0700 correction) showed `/var`
   and `/var/log` at 0755, logged in, reached `slopnet check result=ok`, added the
   live HTTPS repository in the system scope, installed `hello` and ran it; the
