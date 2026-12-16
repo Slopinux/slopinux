@@ -1,6 +1,24 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**slopuser home mode (issue #141, 2026-12-16, branch `slopuser-home-mode-0700`,
+based on `main` 4ab90c05).** `prepare_home()` creates a new account's home with
+`mkdir(home, 0700)` instead of 0755; an existing home is still adopted and chowned
+without changing its mode. Host regression: `scripts/tests/slopuser-test.sh` asserts
+alice's new home is mode 700. Guest regression: `scripts/tests/stage6-system-test.py`
+asserts bob's home is mode 0700/1001:1001, that bob can create and read a private file,
+and that alice can neither list `/home/bob` nor read `/home/bob/private`. Evidence:
+before the fix `make -j4 slopuser-test-run` FAIL (1 problem: `add created alice's home
+with mode 755, want 700`) and `make -j8 KERNEL=/usr/lib/modules/7.3.7-zen1-1-zen/vmlinuz
+run-test-stage6-system` on a pre-fix image FAIL (3/50: bob's home is bob-only mode 0700,
+alice cannot list bob's home, alice cannot read bob's private file; bob's private file
+create/read passed); after it `make -j4 slopuser-test-run slopuser-test-ubsan-run
+passwd-test-run` PASS (both slopuser test builds and passwd; `passwd-test-ubsan-run`
+also passed after the fix earlier in the session) and `make -j8
+KERNEL=/usr/lib/modules/7.3.7-zen1-1-zen/vmlinuz run-test-stage6-system` PASS (50
+checks, KVM). Not run locally: `make check` and `make run-tests` as a whole, the UBSan
+Stage 6 QEMU suite, and other unrelated suites.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
