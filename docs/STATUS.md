@@ -1,6 +1,20 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**Issue #198 (`spam upgrade` archives over 128 MiB, 2026-12-16, branch
+`spam-upgrade-archive-limit`).** `upgrade::plan` now sums the signed lengths of
+the selected repository targets and calls `upgrade::archive_limit` before
+fetching: an upgrade above 128 MiB is refused `invalid` with nothing changed,
+naming the total and the limit, and a full upgrade points to `spam upgrade NAME`
+(`upgrade NAME` has no hint to give). Before the fix the refusal came from
+`install::fetch_selected` as "repository archives of one install exceed 128 MiB".
+README upgrade Limits and D-134 document the limit. Evidence: the four new checks
+in `tests/spam/upgrade-cases.rs` failed to compile before `archive_limit` existed
+and pass after it; `make spam-unit-run` PASS 7,450 checks; Clippy PASS for
+`spam-library`, `spam-unit` and `spam` (host Clippy 1.100.1; CI pins 1.96.0);
+`make decisions-check` PASS. Not run: `make check`, `make run-tests`, the
+`spam-upgrade-test.py` host suite and QEMU (no Docker daemon on this host).
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`

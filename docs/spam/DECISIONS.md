@@ -5119,6 +5119,17 @@ raised, its exit status and its class are unchanged. Host case
     search with a larger bound or without the replaced versions: that is choice
     (o) option 2 or upgrading in several steps, not built (owners' question 1
     below).
+  - Archive limit (issue #198, 2026-12-16). The repository archives of one
+    upgrade may total at most 128 MiB, the same bound as `install NAME`
+    (`package::MAX_PACKAGE`). `upgrade::plan` sums the signed target lengths of
+    the selected repository entries before fetching and refuses an over-limit
+    upgrade (`invalid`, naming the total and the limit; nothing changed), as
+    `too_many` does for the 256-version package limit: without NAME it adds
+    "spam upgrade NAME upgrades one name at a time", while `upgrade NAME` over
+    the limit has no smaller step and gives no hint. Previously the refusal came
+    from `install::fetch_selected` as "repository archives of one install exceed
+    128 MiB", with no hint. The pure pre-check `upgrade::archive_limit` is
+    unit-tested with synthetic lengths (`upgrade-cases.rs`).
   - `outdated` takes the scope lock like the other queries, so it answers `busy`
     while an `upgrade` or `install` runs. Its `available` is never older than the
     newest installed version: when the version an upgrade would choose is older
