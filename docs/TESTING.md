@@ -347,8 +347,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   because the unprivileged suite cannot send foreign `SCM_CREDENTIALS` (#69).
 - `make login-initramfs-test` (part of `make check`) — checks the console-login
   archive's passwd/group/shadow entries, mode 0600 shadow, 4755 `passwd`, getty unit
-  symlinks, the test home directory and fixed metadata. Report in
-  `build/reports/login-initramfs-*.txt` (#5b).
+  symlinks, the test home directory modes and owners (0700 under 0755 `/home`,
+  `.profile` 0644 owned 0:0) and fixed metadata. Report in
+  `build/reports/login-initramfs-*.txt` (#5b, issue #140).
 - `make rust-test-run` (part of `make check`) — Stage 8 #1 (D-065): runs the Rust test
   program `rust-test` (sloplibc's Rust interface over the C sloplibc) on the host: its
   eight checks (vector growth, formatting, boxes, 64- and 4096-byte aligned allocation

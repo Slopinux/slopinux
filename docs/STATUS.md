@@ -1,6 +1,30 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**Issue #140 console-login initramfs home ownership (2026-12-16, branch
+`build-login-initramfs-home-owner`):** `scripts/mkcpio.py` accepts `--owner
+PATH:UID:GID` for an existing entry (validated relative path, decimal 32-bit
+uid/gid, duplicate or unknown entries refused; output stays deterministic), and
+`scripts/make-slopinit-initramfs.sh` keeps `/home` 0755, sets every immediate
+home directory 0700, looks up its account's uid/gid in the staged `/etc/passwd`
+and passes `--owner home/NAME:UID:GID`; `.profile` stays 0644 owned 0:0. The
+login archive now carries `/home/alice` 40700 1000:1000, `/home/locked` 40700
+1001:1001 and `home` 40755 0:0. `login-initramfs-test.py` asserts the home
+modes/owners (also `home/expired` 1002:1002 when that fixture exists; it is not
+on `origin/main`), `mkcpio-test.py` covers `--owner` success, device entries,
+32-bit bounds, reproducibility and rejection paths, and `login-console-test.py`
+now expects `~/.local/bin` on alice's PATH, her home writable and `/home/locked`
+unlistable. Fail-before: the pre-fix archive failed `login-initramfs-test` 2 of
+59 checks (alice and locked homes 0:0 0755) and `mkcpio-test` failed 3 of 48
+checks (`--owner` unsupported). Evidence after the fix: `make mkcpio-test` PASS
+(53 checks); `make login-initramfs && make login-initramfs-test` PASS (59
+checks); `make vga-login-initramfs vga-login-initramfs-test` PASS (61 checks);
+`make slopinit-initramfs slopinit-initramfs-test` PASS (104 checks); rebuilding
+`build/login-initramfs.cpio` produced byte-identical output (`cmp`); `make
+run-test-login KERNEL=/usr/lib/modules/7.3.7-zen1-1-zen/vmlinuz` PASS (49
+checks, KVM, including home write/permission and PATH checks). Not run:
+`run-test-login-ubsan`, `make check`, `make run-tests`.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
