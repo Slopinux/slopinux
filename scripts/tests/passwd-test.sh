@@ -34,7 +34,8 @@ LOCKED='$pbkdf2-sha256$600000$202122232425262728292a2b2c2d2e2f$bd6fc9d79e5a9af59
 mkdir -p "$REPORTS" "$LOGS" || exit 1
 : >"$log"
 rm -rf "$SCRATCH" || exit 1
-mkdir -p "$ETC/home/alice" "$ETC/home/locked" || exit 1
+mkdir -p "$ETC/home/alice" "$ETC/home/locked" "$ETC/home/expired" \
+    "$ETC/home/inactive" || exit 1
 
 fail() {
     echo "passwd-test: FAIL: $*" >&2
@@ -51,10 +52,17 @@ reset_database() {
     printf 'root:x:0:0:root:/root:/bin/slopsh\n' >"$ETC/passwd"
     printf 'alice:x:1000:1000:Alice:/home/alice:/bin/slopsh\n' >>"$ETC/passwd"
     printf 'locked:x:1001:1001:Locked:/home/locked:/bin/slopsh\n' >>"$ETC/passwd"
-    printf 'root:x:0:\nalice:x:1000:\nlocked:x:1001:\n' >"$ETC/group"
+    printf 'expired:x:1002:1002:Expired:/home/expired:/bin/slopsh\n' >>"$ETC/passwd"
+    printf 'inactive:x:1003:1003:Inactive:/home/inactive:/bin/slopsh\n' >>"$ETC/passwd"
+    printf 'root:x:0:\nalice:x:1000:\nlocked:x:1001:\nexpired:x:1002:\ninactive:x:1003:\n' \
+        >"$ETC/group"
     printf 'root:%s:19000:0:99999:7:::\n' "$ROOT" >"$ETC/shadow"
     printf 'alice:%s:19000:0:99999:7:::\n' "$ALICE" >>"$ETC/shadow"
     printf 'locked:!%s:19000:0:99999:7:::\n' "$LOCKED" >>"$ETC/shadow"
+    # Shadow aging fields: expired has sp_expire=19001 (in the past); inactive has
+    # sp_lstchg=19000, sp_max=0 and sp_inact=1 (deadline 19001, also in the past).
+    printf 'expired:%s:19000:0:99999:7::19001:\n' "$ALICE" >>"$ETC/shadow"
+    printf 'inactive:%s:19000:0:0:7:1::\n' "$ALICE" >>"$ETC/shadow"
     chmod 0644 "$ETC/passwd" "$ETC/group"
     chmod 0600 "$ETC/shadow"
 }
@@ -216,6 +224,118 @@ if ! grep -q 'locked' "$log"; then
 fi
 reset_database
 
+# Issue #142: an account that login treats as expired or inactive must not change
+# its password as a non-root caller. A wrong old password still reports only an
+# authentication failure (no account state before authentication); the right old
+# password is refused after verification, leaving the hash, mode and /etc without
+# changes. Root may still reset the account so an administrator can renew it.
+reset_database
+expired_before=$(hash_of expired)
+expired_mode=$(stat -c %a "$ETC/shadow")
+: >"$SCRATCH/expired-wrong.out"
+if printf 'wrong\nnewsecret\nnewsecret\n' |
+        "$BIN" --root "$ETC" --uid 1002 --euid 0 expired \
+            >"$SCRATCH/expired-wrong.out" 2>&1; then
+    fail "an expired account accepted a wrong old password"
+fi
+cat "$SCRATCH/expired-wrong.out" >>"$log"
+if ! grep -q 'authentication failure' "$SCRATCH/expired-wrong.out"; then
+    fail "an expired account with a wrong old password did not report authentication failure"
+fi
+if grep -Eq 'account expired|password inactive|may not change its password' \
+        "$SCRATCH/expired-wrong.out"; then
+    fail "a wrong old password revealed the expired account's state: $(cat "$SCRATCH/expired-wrong.out")"
+fi
+if [ "$(hash_of expired)" != "$expired_before" ] ||
+        [ "$(stat -c %a "$ETC/shadow")" != "$expired_mode" ]; then
+    fail "a wrong old password changed an expired account's shadow entry"
+fi
+if find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
+    fail "a wrong old password on an expired account left a temporary shadow file"
+fi
+
+: >"$SCRATCH/expired-refused.out"
+if printf 'secret\nnewsecret\nnewsecret\n' |
+        "$BIN" --root "$ETC" --uid 1002 --euid 0 expired \
+            >"$SCRATCH/expired-refused.out" 2>&1; then
+    fail "an expired account changed its password with the correct old password"
+fi
+cat "$SCRATCH/expired-refused.out" >>"$log"
+if ! grep -qF 'passwd: the account expired may not change its password: account expired' \
+        "$SCRATCH/expired-refused.out"; then
+    fail "an expired account's refusal did not name its state: $(cat "$SCRATCH/expired-refused.out")"
+fi
+if [ "$(hash_of expired)" != "$expired_before" ] ||
+        [ "$(stat -c %a "$ETC/shadow")" != "$expired_mode" ]; then
+    fail "an expired account's refused change altered the shadow entry"
+fi
+if find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
+    fail "an expired account's refused change left a temporary shadow file"
+fi
+expect_password expired secret
+if ! printf 'rootset\nrootset\n' | run_root expired; then
+    fail "root could not reset an expired account's password"
+fi
+expect_password expired rootset
+if [ "$(stat -c %a "$ETC/shadow")" != 600 ] ||
+        find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
+    fail "root's reset of an expired account left the wrong shadow mode or temporary file"
+fi
+
+reset_database
+inactive_before=$(hash_of inactive)
+inactive_mode=$(stat -c %a "$ETC/shadow")
+: >"$SCRATCH/inactive-wrong.out"
+if printf 'wrong\nnewsecret\nnewsecret\n' |
+        "$BIN" --root "$ETC" --uid 1003 --euid 0 inactive \
+            >"$SCRATCH/inactive-wrong.out" 2>&1; then
+    fail "an inactive account accepted a wrong old password"
+fi
+cat "$SCRATCH/inactive-wrong.out" >>"$log"
+if ! grep -q 'authentication failure' "$SCRATCH/inactive-wrong.out"; then
+    fail "an inactive account with a wrong old password did not report authentication failure"
+fi
+if grep -Eq 'account expired|password inactive|may not change its password' \
+        "$SCRATCH/inactive-wrong.out"; then
+    fail "a wrong old password revealed the inactive account's state: $(cat "$SCRATCH/inactive-wrong.out")"
+fi
+if [ "$(hash_of inactive)" != "$inactive_before" ] ||
+        [ "$(stat -c %a "$ETC/shadow")" != "$inactive_mode" ]; then
+    fail "a wrong old password changed an inactive account's shadow entry"
+fi
+if find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
+    fail "a wrong old password on an inactive account left a temporary shadow file"
+fi
+
+: >"$SCRATCH/inactive-refused.out"
+if printf 'secret\nnewsecret\nnewsecret\n' |
+        "$BIN" --root "$ETC" --uid 1003 --euid 0 inactive \
+            >"$SCRATCH/inactive-refused.out" 2>&1; then
+    fail "an inactive account changed its password with the correct old password"
+fi
+cat "$SCRATCH/inactive-refused.out" >>"$log"
+if ! grep -qF 'passwd: the account inactive may not change its password: password inactive' \
+        "$SCRATCH/inactive-refused.out"; then
+    fail "an inactive account's refusal did not name its state: $(cat "$SCRATCH/inactive-refused.out")"
+fi
+if [ "$(hash_of inactive)" != "$inactive_before" ] ||
+        [ "$(stat -c %a "$ETC/shadow")" != "$inactive_mode" ]; then
+    fail "an inactive account's refused change altered the shadow entry"
+fi
+if find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
+    fail "an inactive account's refused change left a temporary shadow file"
+fi
+expect_password inactive secret
+if ! printf 'rootset\nrootset\n' | run_root inactive; then
+    fail "root could not reset an inactive account's password"
+fi
+expect_password inactive rootset
+if [ "$(stat -c %a "$ETC/shadow")" != 600 ] ||
+        find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
+    fail "root's reset of an inactive account left the wrong shadow mode or temporary file"
+fi
+reset_database
+
 # Symlinked, hard-linked, writable and unreadable shadow files are refused.
 mv "$ETC/shadow" "$ETC/shadow.real"
 ln -s shadow.real "$ETC/shadow"
@@ -275,7 +395,7 @@ if printf 'new\nnew\n' | run_root alice; then
     fail "a corrupt shadow file was accepted"
 fi
 # The diagnostic names the file and line of the damage (D-077).
-if ! grep -qF "passwd: cannot look up the shadow entry for alice: $ETC/shadow:4: expected 9 colon-separated fields" \
+if ! grep -qF "passwd: cannot look up the shadow entry for alice: $ETC/shadow:6: expected 9 colon-separated fields" \
         "$log"; then
     fail "a corrupt shadow file was not reported as FILE:LINE"
 fi
@@ -560,7 +680,7 @@ fi
     echo "test: passwd on a scratch /etc (Stage 6 #5b)"
     echo "when: $stamp"
     echo "root: $ETC"
-    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock, 2 s wrong-password delay, stale temporary file removed by the next change, SIGTERM deferred until the change is complete, a stopped lock holder: waiters give up, the caller kills or continues it"
+    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, expired/inactive account refusal with no state leak and root reset, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock, 2 s wrong-password delay, stale temporary file removed by the next change, SIGTERM deferred until the change is complete, a stopped lock holder: waiters give up, the caller kills or continues it"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
