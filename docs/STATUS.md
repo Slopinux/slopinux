@@ -1,6 +1,12 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**Repro-check summary line (#210, 2026-12-16).** `scripts/tests/repro-test.sh`'s
+`checks:` line now names `spam-sandbox-test`, `spam-sandbox-selftest` and
+`sandbox-probe` (Stage 8 #11 part 1), which the script already compared; the
+comparisons are unchanged. Verification: `sh -n scripts/tests/repro-test.sh`
+PASS; `repro-check` was not run locally.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
