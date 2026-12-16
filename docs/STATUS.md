@@ -1,6 +1,27 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**SPAM clean finish-loop fault matrix (issue #197, 2026-12-16).**
+`scripts/tests/spam-history-test.py` gained `clean_finish_matrix`: it starts
+from a state whose oldest removed generation is already a partly emptied
+`.clean-g-...` directory (aliases/ and database.json gone, directories already
+0700, previous.json and tree/ left) beside two older listed states. It asserts
+the dry-run plan finishes that removal first, then injects an error and a
+SIGKILL at each of the 10 checkpoints (`locked`, `checked`, the finish loop's
+`generation-emptying` and `generation-removed`, then the three checkpoints of
+each remaining removal). After every fault `check` passes, the history is a
+chain and every listed state complete, the retired directory is present through
+the emptying checkpoint and gone from the removal checkpoint on, and the next
+`clean --yes` leaves exactly the four kept generations. No production bug was
+exposed.
+Evidence (host Arch Linux x86_64, rustc 1.100.1): `make -j4 spam-core-run`
+PASS 11,589 commands (report
+`build/reports/spam-core-20261216T074604Z-1622993.txt`); a mutant replacing
+the finish loop's hook with `store::no_fault` failed in `clean_finish_matrix`
+on the missing `generation-emptying` label, and the restored tree passed
+again. `make decisions-check` PASS. Not run locally: `make check`, the root
+variants, QEMU (`make run-tests`), `repro-check`.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
