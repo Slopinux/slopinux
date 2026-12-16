@@ -103,6 +103,11 @@ def basics(p, directory, digest, archives):
     info = p.cval(state, "info", "app")
     assert info["removal"] == {"repository": "main", "reason": "broken build \u202e"}, info
     assert p.cval(state, "info", "libgreet")["removal"] is None
+    # Doctor passes check's unpublished warning on in its notes, naming the profile.
+    doctor = p.cval(state, "doctor")
+    expected = ("app 1.0.0 (profile default) is installed from repository main, which no longer offers it "
+                "(it was removed from the repository: broken build \u202e); it stays installed")
+    assert doctor["ok"] and expected in doctor["notes"], doctor
     error = p.cerr(state, "info", "app@2.0.0")
     assert error["code"] == "not-found" and "repository main removed every version of it" in error["message"] and \
         "1.0.0 (broken build \u202e)" in error["message"], error
