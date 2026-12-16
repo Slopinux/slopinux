@@ -345,14 +345,16 @@ SLOPBOX_PS_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-ps-race-test
 
 # Display workstream (D-123): framebuffer tooling.
 SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o \
+                $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o $(OBJ)/slopgfx/seat.o \
                 $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o
 SLOPGFX       := $(BIN)/slopgfx
 SLOPGFX_AUDIT := $(BUILD)/.audit-slopgfx
 SLOPGFX_TEST  := $(BIN)/slopgfx-test
-SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o $(OBJ)/slopgfx/scene.o
+SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o
 SLOPGFX_TEST_AUDIT := $(BUILD)/.audit-slopgfx-test
 SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
                            $(OBJ)/ubsan/slopgfx/scene.o \
+                           $(OBJ)/ubsan/slopgfx/desktop.o \
                            $(OBJ)/ubsan/slopgfx/draw.o \
                            $(OBJ)/ubsan/slopgfx/font.o \
                            $(OBJ)/ubsan/slopgfx/hold.o \
@@ -585,7 +587,7 @@ NET_MODULES          := virtio_pci virtio_net
 NET_KMODS            := $(BUILD)/kmods-net
 # Display workstream: QEMU's bochs-drm framebuffer driver from the booting kernel.
 GPU_KMODS            := $(BUILD)/kmods-gpu
-GPU_MODULES          := bochs
+GPU_MODULES          := bochs i8042 atkbd evdev psmouse
 GFX_INITRAMFS        := $(BUILD)/gfx-initramfs.cpio
 ROOTFS_GFX           := $(BUILD)/rootfs-gfx
 GFX_CONFIG           := config/slop/services-gfx
@@ -2654,7 +2656,7 @@ $(GFX_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 
 run-gfx: $(GFX_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(GFX_INITRAMFS)" \
-	    QEMU_DISPLAY="$(QEMU_DISPLAY)" scripts/run-qemu.sh run
+	    QEMU_DISPLAY="$(QEMU_DISPLAY)" QEMU_PS2_ONLY=1 scripts/run-qemu.sh run
 
 run-slopsh: run
 

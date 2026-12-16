@@ -153,6 +153,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-147 | sloplogd creates missing journal parents 0755 and keeps the journal directory 0700 | [sloplog](sloplog/DECISIONS.md) |
 | D-148 | slopfetch: an original system-information tool | [slopfetch](slopfetch/DECISIONS.md) |
 | D-173 | Display sessions, window composition and scriptable controls | project (this file) |
+| D-174 | G4b local desktop on a supervised virtual terminal | [slopgfx](slopgfx/DECISIONS.md) |
 
 ---
 

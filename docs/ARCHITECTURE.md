@@ -107,12 +107,13 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   5x7 bitmap font (95 printable ASCII glyphs, 6x8 advance, `?` fallback, clipped
   rendering and saturating dimensions) and `slopgfx text [--] TEXT [--color RRGGBB]
   [--scale 1..16] [--hold N]`, centered on black (D-128). Image scaling/alpha,
-  BMP/PNG, Unicode text, a framebuffer terminal, DRM buffers and a GUI are later.
+  BMP/PNG, Unicode text, a framebuffer terminal and DRM buffers are later.
   `0xB8000` is still text memory, not a graphics framebuffer.
 - [Display session design (D-173)](ROADMAP.md#display-session-design-d-173):
-  `slopgfx/scene.c` currently runs only against host-test memory. Session IPC,
-  device ownership, input, window policy and automation below the application
-  are planned, not installed services.
+  G4b (`slopgfx desktop`, D-174) renders `scene.c` into RAM and presents dirty
+  rectangles to fb0. A supervisor owns tty1 and restores text on renderer death.
+  The renderer reads evdev, raises and drags two local windows. Session IPC
+  and control automation are planned.
 
 ## 3. Kernel
 
@@ -693,7 +694,8 @@ network drivers are requested (D-100).
   `KDSETMODE`/`KD_TEXT` on `/dev/tty0`, so it is root-only; P6 images go through the
   bounded parser and fuzz tests (G2), and text uses an original in-tree bitmap font
   with no font-file parser (G3). A future viewer of untrusted image files still needs
-  a security review and more format fuzzing.
+  a security review and more format fuzzing. G4b uses tty1 directly and drops
+  renderer credentials after device setup (D-174); only the supervisor retains root.
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
   from the kernel (sloplibc's `getrandom` wrapper, the only one, D-074). The first increment (Stage 6 #5a) is SHA-256, HMAC and
   PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Stage 8 #13 adds

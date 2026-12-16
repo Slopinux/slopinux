@@ -951,9 +951,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   17x7 box; then it draws `SLOP GFX` at scale 2 in green with `slopgfx text --hold 2`,
   captures a third screenshot and checks the centered 94x14 box, its S/G/X glyph
   pixels and the X's right edge on the box's last column; a
-  final background `clear --hold 30` interrupted by SIGINT must restore text and report
-  exit 130 before powering off. It passes 38 checks; the local KVM/TCG timings are
-  recorded in STATUS.md (D-125–D-128). No window is needed.
+  background `clear --hold 30` interrupted by SIGINT must restore text and report
+  exit 130. G4b starts `slopgfx desktop`, checks title bars and cursor in a QMP
+  screenshot, drives PS/2 press/drag/release on both windows, checks stacking
+  and exposed pixels, exits with Esc, kills a second renderer (status 137)
+  and switches a third session to tty2 with F2. Each must return to text
+  before poweroff. No window is needed.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
   image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
   started through its real target `make run-vga-login` with `QEMU_DISPLAY=none`, a QMP

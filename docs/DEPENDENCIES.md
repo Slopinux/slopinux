@@ -23,6 +23,7 @@ Every tool or component Slopinux uses, at build, test or run time.
 | Linux kernel drivers `virtio_pci`, `virtio_net` and their module dependencies | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-071) | Network card driver in the network test and development images (D-098) | yes — part of the Linux kernel | yes, loaded in QEMU 2026-12-05 (7.3.6-zen1-2-zen) |
 | Linux kernel `vgacon`/VT (`CONFIG_VT`, `VGA_CONSOLE`, `KEYBOARD_ATKBD`) | built into the booting kernel | VGA text console on `tty1` beside the serial console (D-123, D-124) | yes — part of the Linux kernel | yes, QEMU 2026-12-10 (kernel 7.3.7-zen1-1-zen), `run-test-vga` 11 checks |
 | Linux kernel `bochs` DRM/fbdev driver and its module dependencies | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-071) | `/dev/fb0` + `/dev/dri/card0` for `slopgfx` in `gfx-initramfs` (D-126) | yes — part of the Linux kernel | yes, QEMU 2026-12-10 (kernel 7.3.7-zen1-1-zen), `run-test-gfx` 12 checks |
+| Linux kernel `i8042`, `atkbd`, `evdev`, `psmouse` | built in or staged like `bochs` | relative PS/2 input for `slopgfx desktop` (D-174) | yes — kernel drivers | yes, QEMU 2026-12-16 (7.3.8-zen1-1-zen) |
 | Rust `core` / `alloc` / `compiler_builtins` | the selected toolchain's prebuilt rlibs (Rust >= 1.96.0, D-099) | Language runtime for Rust components only (D-003, D-065) | yes, Rust components only | yes 2026-12-05 (`check-env`, ELF audit of `rust-test`) |
 
 Nothing else. Any other entry here is a rule violation (AGENTS.md §3).

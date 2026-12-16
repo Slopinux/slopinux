@@ -13,6 +13,7 @@
 #include "hold.h"
 #include "image.h"
 #include "scene.h"
+#include "desktop.h"
 
 static int failures;
 static int checks;
@@ -635,8 +636,47 @@ static void test_scene(void)
           "damage overflow falls back to one full repaint");
 }
 
+static void test_desktop(void)
+{
+    static uint32_t pixels[641*480];
+    struct desktop d;
+    if (desktop_init(&d, (struct plane){pixels,641*480,640,480,641}) < 0) {
+        check(0, "desktop allocation");
+        return;
+    }
+    desktop_present(&d);
+    desktop_mouse(&d, 1, 272, 1);
+    desktop_mouse(&d, 0, 0, 0);
+    desktop_mouse(&d, 2, 0, -60);
+    check(d.grab && d.x == 320, "title capture waits for complete motion report");
+    desktop_mouse(&d, 0, 0, 0);
+    desktop_present(&d);
+    check(d.x == 260 && d.scene.stack[2].x == 210 &&
+          pixels[240*641+320] == d.scene.output.pixels[240*640+320] &&
+          pixels[240*641+320] != 0x020817, "drag restores old pointer");
+    desktop_mouse(&d, 0, 3, 0);
+    desktop_mouse(&d, 2, 0, 100);
+    desktop_mouse(&d, 0, 0, 0);
+    check(!d.grab && d.x == 260, "dropped report cancels capture and discards tail");
+    desktop_mouse(&d, 2, 0, INT32_MAX);
+    desktop_mouse(&d, 2, 1, INT32_MAX);
+    desktop_mouse(&d, 0, 0, 0);
+    desktop_present(&d);
+    check(d.x == 639 && d.y == 479 && !pixels[641*480-1] &&
+          d.scene.stack[2].x == 210, "cursor clips at bottom right without moving window");
+    desktop_mouse(&d, 2, 0, -600);
+    desktop_mouse(&d, 2, 1, -400);
+    desktop_mouse(&d, 1, 272, 1);
+    desktop_mouse(&d, 0, 0, 0);
+    desktop_mouse(&d, 1, 272, 0);
+    desktop_mouse(&d, 0, 0, 0);
+    check(d.scene.stack[2].id == 1 && !d.grab, "raise rear window and release");
+    desktop_destroy(&d);
+}
+
 int main(void)
 {
+    test_desktop();
     test_scene();
     test_colors_and_fill();
     test_ppm();

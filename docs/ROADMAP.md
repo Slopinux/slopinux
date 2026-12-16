@@ -729,8 +729,8 @@ global keyboard injection from permission to press one button.
 
 | Step | Evidence before moving on |
 |---|---|
-| G4a scene experiment | Host reference pixels for clipping, stacking, movement, close, idle and damage overflow (implemented in `slopgfx/scene.c`, test-only) |
-| G4b seat and recovery | QMP keyboard and mouse move a cursor and drag two test windows; exit, VT switch and killed renderer restore text/input; serial rescue remains usable |
+| G4a scene experiment (done) | Host reference pixels for clipping, stacking, movement, close, idle and damage overflow (`slopgfx/scene.c`) |
+| G4b seat and recovery (done, D-174) | QMP keyboard and mouse move a cursor and drag two test windows; exit, VT switch and killed renderer restore text/input; serial rescue remains usable |
 | G5 session and WM | Two independent clients, validated buffer lifecycle and IPC fuzz cases, resize, focus, shortcuts, stalled client, disconnect, ELF audit and QMP screenshots |
 | G6 controls | Counter story above; translated label, disabled, stale, denied and timed-out actions tested with Slopsh |
 | G7 presentation | Publish frame measurements, flip or documented fallback and alternating-buffer damage tests |

@@ -114,6 +114,12 @@ if [ "$mode" = run ]; then
     esac
     statusfile="$BUILD/logs/qemu-run-$stamp.status"
     exec 3>"$statusfile"
+    # G4b uses relative PS/2 events. The default VMware port can redirect them
+    # to a second, absolute evdev device after psmouse loads.
+    mouse_args=
+    if [ "${QEMU_PS2_ONLY:-}" = 1 ]; then
+        mouse_args="-machine vmport=off"
+    fi
     # display_args and qmp_args are built above from validated values; QEMU_NET is
     # intentionally split into words by its caller (Makefile).
     # shellcheck disable=SC2086
@@ -122,6 +128,7 @@ if [ "$mode" = run ]; then
         -kernel "$KERNEL" \
         -initrd "$INITRAMFS" \
         $display_args \
+        $mouse_args \
         $qmp_args \
         -no-reboot \
         -m 256 \

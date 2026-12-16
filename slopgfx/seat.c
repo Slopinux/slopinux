@@ -1,0 +1,215 @@
+/* G4b, dedicated QEMU graphics image. The parent owns the VT, never the
+ * evdev grabs. A dead renderer releases those before waitpid returns. */
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/signalfd.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "desktop.h"
+#include "fb.h"
+
+/* Linux x86_64 evdev and vt_ioctl(4), D-006. */
+struct event {
+    long sec, usec;
+    unsigned short type, code;
+    int value;
+};
+struct vt_mode {
+    unsigned char mode, wait;
+    short release, acquire, force;
+};
+struct vt_state { unsigned short active, signal, state; };
+_Static_assert(sizeof(struct event) == 24 && sizeof(struct vt_mode) == 8, "seat ABI");
+enum {
+    VT_GETMODE = 0x5601, VT_SETMODE = 0x5602, VT_GETSTATE = 0x5603,
+    VT_RELDISP = 0x5605, VT_ACTIVATE = 0x5606, VT_WAITACTIVE = 0x5607,
+    EVIOCGRAB = 0x40044590, SWITCH = 2
+};
+
+static int device(int mouse)
+{
+    for (int i = 0; i < 32; i++) {
+        char path[32];
+        unsigned char keys[64] = {0}, axes[4] = {0};
+        if (snprintf(path, sizeof path, "/dev/input/event%d", i) < 0)
+            return -1;
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+        if (fd < 0) {
+            if (errno == ENOENT)
+                continue;
+            return -1;
+        }
+        /* EVIOCGBIT(EV_KEY,64), EVIOCGBIT(EV_REL,4). */
+        if (ioctl(fd, 0x80404521UL, keys) >= 0 &&
+            (mouse ? (keys[272/8] & 1) && ioctl(fd, 0x80044522UL, axes) >= 0 &&
+                     (axes[0] & 3) == 3 : (keys[0] & 2) && (keys[60/8] & 16))) {
+            if (ioctl_int(fd, EVIOCGRAB, 1) == 0)
+                return fd;
+            (void)close(fd);
+            return -1;
+        }
+        if (close(fd) < 0)
+            return -1;
+    }
+    errno = ENODEV;
+    return -1;
+}
+
+static int interact(struct desktop *d, int parent, int keyboard, int mouse)
+{
+    struct pollfd fds[] = {{parent,POLLIN,0}, {keyboard,POLLIN,0}, {mouse,POLLIN,0}};
+    int dropped = 0;
+    desktop_present(d);
+    if (printf("slopgfx: desktop ready renderer=%d\n", (int)getpid()) < 0 ||
+        fflush(stdout) != 0)
+        return 1;
+    for (;;) {
+        if (poll(fds, 3, -1) < 0) {
+            if (errno == EINTR)
+                continue;
+            return 1;
+        }
+        if (fds[0].revents)
+            return 1;
+        for (int i = 1; i <= 2; i++) {
+            if (!fds[i].revents)
+                continue;
+            if (fds[i].revents != POLLIN)
+                return 1;
+            struct event batch[64];
+            ssize_t n = read(fds[i].fd, batch, sizeof batch);
+            if (n < 0 && (errno == EINTR || errno == EAGAIN))
+                continue;
+            if (n <= 0 || (size_t)n % sizeof batch[0])
+                return 1;
+            for (size_t j = 0; j < (size_t)n / sizeof batch[0]; j++) {
+                struct event e = batch[j];
+                if (i == 2)
+                    desktop_mouse(d, e.type, e.code, e.value);
+                else if (!e.type && (e.code == 3 || !e.code))
+                    dropped = e.code == 3;
+                else if (!dropped && e.type == 1 && e.value == 1) {
+                    if (e.code == 1)
+                        return 0;
+                    if (e.code == 60)
+                        return SWITCH;
+                }
+            }
+        }
+        desktop_present(d);
+    }
+}
+
+/* Only called in the child. _exit closes the mapped framebuffer and grabs. */
+static int renderer(int parent)
+{
+    struct fbdev fb;
+    struct desktop d;
+    int keyboard = device(0);
+    if (keyboard < 0)
+        return 1;
+    int mouse = device(1);
+    if (mouse < 0 || fbdev_open(&fb, "/dev/fb0") < 0 ||
+        setgroups(0, NULL) || setgid(65534) || setuid(65534))
+        return 1;
+    struct gfx_surface s = fb.surface;
+    if (s.red.offset != 16 || s.green.offset != 8 || s.blue.offset || s.stride % 4 ||
+        s.width > 4096 || s.height > 2160) {
+        errno = EOPNOTSUPP;
+        return 1;
+    }
+    struct plane p = {fb.map, fb.map_length/4, s.width, s.height, s.stride/4};
+    if (desktop_init(&d, p) < 0)
+        return 1;
+    int result = interact(&d, parent, keyboard, mouse);
+    desktop_destroy(&d);
+    return result;
+}
+
+static int supervise(int tty, int signals, int *release)
+{
+    int pipefd[2], status;
+    if (pipe2(pipefd, O_CLOEXEC) < 0)
+        return 1;
+    pid_t pid = fork();
+    if (pid < 0) {
+        (void)close(pipefd[0]);
+        (void)close(pipefd[1]);
+        return 1;
+    }
+    if (!pid) {
+        if (close(tty) || close(signals) || close(pipefd[1]))
+            _exit(1);
+        int result = renderer(pipefd[0]);
+        if (result == 1)
+            (void)fprintf(stderr, "slopgfx: renderer: %s\n", strerror(errno));
+        _exit(result);
+    }
+    (void)close(pipefd[0]);
+    struct signalfd_siginfo info;
+    ssize_t n;
+    do {
+        n = read(signals, &info, sizeof info);
+    } while (n < 0 && errno == EINTR);
+    (void)close(pipefd[1]);
+    int sig = n == sizeof info ? (int)info.ssi_signo : 0;
+    *release = sig == SIGUSR1;
+    if (sig != SIGCHLD || info.ssi_code == 5 /* CLD_STOPPED */) {
+        if (kill(pid, SIGKILL) < 0 && errno != ESRCH)
+            return 1;
+    }
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR)
+            return 1;
+    if (sig != SIGCHLD)
+        return *release ? 0 : sig ? 128 + sig : 1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+int desktop_session(void)
+{
+    sigset_t mask;
+    int tty = open("/dev/tty1", O_RDWR | O_CLOEXEC | O_NOCTTY);
+    struct vt_mode saved, managed = {1, 0, SIGUSR1, SIGUSR2, 0};
+    struct vt_state state;
+    int mode, release = 0, result = 1;
+    if (tty < 0 || ioctl(tty, VT_GETSTATE, &state) || state.active != 1 ||
+        ioctl(tty, VT_GETMODE, &saved) || saved.mode ||
+        ioctl(tty, KDGETMODE, &mode) || mode != KD_TEXT ||
+        sigemptyset(&mask) || sigaddset(&mask, SIGCHLD) ||
+        sigaddset(&mask, SIGUSR1) || sigaddset(&mask, SIGUSR2) ||
+        sigaddset(&mask, SIGINT) || sigaddset(&mask, SIGTERM) ||
+        sigaddset(&mask, SIGHUP) || sigaddset(&mask, SIGQUIT) ||
+        sigprocmask(SIG_BLOCK, &mask, NULL))
+        goto failed;
+    int signals = signalfd(-1, &mask, SFD_CLOEXEC);
+    if (signals < 0 || ioctl(tty, VT_SETMODE, &managed))
+        goto failed;
+    if (!ioctl(tty, VT_GETSTATE, &state) && state.active == 1 &&
+        !ioctl_int(tty, KDSETMODE, KD_GRAPHICS))
+        result = supervise(tty, signals, &release);
+    if (ioctl_int(tty, KDSETMODE, KD_TEXT))
+        result = 1;
+    if (release && ioctl_int(tty, VT_RELDISP, 1))
+        result = 1;
+    if (ioctl(tty, VT_SETMODE, &saved))
+        result = 1;
+    if (result == SWITCH) {
+        if (ioctl_int(tty, VT_ACTIVATE, 2) || ioctl_int(tty, VT_WAITACTIVE, 2))
+            goto failed;
+        (void)puts("slopgfx: switched to tty2");
+        return 0;
+    }
+    if (result != 1)
+        return result;
+failed:
+    (void)fputs("slopgfx: desktop requires free active tty1, keyboard, mouse and XRGB fb0\n",
+                stderr);
+    return 1;
+}

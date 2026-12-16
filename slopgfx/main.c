@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "fb.h"
+#include "desktop.h"
 #include "font.h"
 #include "gfx.h"
 #include "hold.h"
@@ -24,6 +25,7 @@
 static void usage(void)
 {
     (void)fputs("usage: slopgfx info\n"
+                "       slopgfx desktop\n"
                 "       slopgfx mode\n"
                 "       slopgfx clear RRGGBB [--hold SECONDS]\n"
                 "       slopgfx image FILE.ppm [--hold SECONDS]\n"
@@ -398,6 +400,8 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[1], "info") == 0 && argc == 2)
         return command_info();
+    if (strcmp(argv[1], "desktop") == 0 && argc == 2)
+        return desktop_session();
     if (strcmp(argv[1], "mode") == 0 && argc == 2)
         return command_mode();
     if (strcmp(argv[1], "clear") == 0)
