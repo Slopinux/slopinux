@@ -1,6 +1,16 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**Docs fix for #183 (2026-12-16, branch `docs-dependencies-dev-image`).** Four rows
+of `docs/DEPENDENCIES.md` (the `openssl` command, the `libcrypto`/`openssl kdf`
+cross-check and the pubkey and X.509 generator tools) named the dev container as
+`slopinux-dev:issues`, a tag that no longer exists; they now name the `slopinux-dev`
+image and its Stage 9 build host row. Historical `slopinux-dev:issues` mentions in
+`docs/STATUS.md`, `docs/slopnet/DECISIONS.md` and `tests/spam/data/README` are left
+unchanged. Verification: `grep -n 'slopinux-dev:issues' docs/DEPENDENCIES.md` finds
+nothing; `make decisions-check` PASS. No build or test suite was run (documentation
+only).
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
