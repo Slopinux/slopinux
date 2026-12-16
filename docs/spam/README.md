@@ -2887,7 +2887,8 @@ lists it decides it (a later repository's version is never used), signed
 metadata, dependency discovery with claimed names, the resolver once per listed
 package, archive fetching and every check. Listed packages are explicit, the rest
 dependencies. All or nothing: every listed version its deciding repository does
-not offer is named and nothing is installed (`not-found`). The file adds no
+not offer is named (with the removal records when that repository removed every
+version of the name) and nothing is installed (`not-found`). The file adds no
 repository, key or archive. Pins, default versions, protection and
 `--with-optional` are not in the file and are not restored (D-135 (p)). Output as
 `install` plus `imported`; checkpoints those of `install NAME`.

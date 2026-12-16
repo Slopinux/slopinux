@@ -1,6 +1,21 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**`spam import` names every missing listed package (issue #204, 2026-12-16).**
+When the deciding repository removed every version of a listed name,
+`import::plan` now records the identity with the repository's removal records
+and keeps scanning the rest of the file instead of returning `Error::Missing`
+early; other names collected as missing are kept, and the final refusal is the
+usual "nothing was imported: ... offers no ..." message rather than "not
+installed or not owned: ...". `scripts/tests/spam-unpublish-test.py` exports
+`aaa@1.0.0` and `app@1.0.0` into a fresh state and asserts both names and the
+removal records appear; before the fix `make spam-core-run` failed with the old
+`not installed or not owned: app (...)` message, after it `spam-core-run` PASS
+11471 commands. The README import note mentions the removal records; D-135 is
+unchanged. Also PASS:
+`make spam-unit-run` (7446 checks) and Clippy for `spam-library`, `spam-unit`
+and `spam`. Not run locally: `make check`, `make run-tests`, QEMU (CI runs them).
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
