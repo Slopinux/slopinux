@@ -325,9 +325,15 @@ check_output "tail terminated" "c" "$BOX" tail -n 1 tail-terminated
 
 # wc.
 printf 'one two\nthree\n' >words
+check_output "wc default file" "2 3 14" "$BOX" wc words
 check_output "wc -l" "2" "$BOX" wc -l words
 check_output "wc -w" "3" "$BOX" wc -w words
 check_output "wc -c" "14" "$BOX" wc -c words
+check_output "wc default stdin" "2 3 14" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc"
+check_output "wc -l stdin" "2" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -l"
+check_output "wc -w stdin" "3" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -w"
+check_output "wc -c stdin" "14" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -c"
+check_output "wc -l explicit stdin" "2" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -l -"
 check_status "wc missing" 1 "$BOX" wc missing
 
 # touch/chmod/chown.
