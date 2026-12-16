@@ -673,13 +673,13 @@ fn files(c: &mut Checks) {
     c.check(repos.commit(list.clone(), fail_at_rename).is_err(), "repo files: an injected failure before the commit");
     c.check(Repos::open(&root, &path, policy, false).map(|r| r.list).ok() == Some(List::default()), "repo files: the old list survives a failed commit");
     let dir = root.dir("repositories").unwrap();
-    let leftovers = dir.children().unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
+    let leftovers = dir.children(".").unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
     c.check(leftovers == 1, "repo files: the interrupted write leaves one .tmp- file");
     c.check(repos.check(false, no_fault).map(|r| r.len()).ok() == Some(1), "repo files: a read-only check finds the .tmp- file");
-    let still = dir.children().unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
+    let still = dir.children(".").unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
     c.check(still == 1, "repo files: a read-only check removes nothing");
     c.check(repos.check(true, no_fault).map(|r| r.len()).ok() == Some(1), "repo files: a writer check removes the .tmp- file");
-    let gone = dir.children().unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
+    let gone = dir.children(".").unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
     c.check(gone == 0, "repo files: the .tmp- file is gone after a writer check");
     repos.commit(list.clone(), no_fault).unwrap();
     let back = Repos::open(&root, &path, policy, false).unwrap();
@@ -747,7 +747,7 @@ fn files(c: &mut Checks) {
     dir.link(&foreign, "/etc/passwd").unwrap();
     let deleted = back.remove_unnamed(no_fault);
     c.check(deleted.as_ref().ok() == Some(&1), "repo files: the one unnamed state file is deleted");
-    let names = dir.children().unwrap();
+    let names = dir.children(".").unwrap();
     c.check(
         !names.contains(&format!("{}.json", spare)) && names.contains(&format!("{}.json", e.state)) && names.contains(&foreign),
         "repo files: a named or retained state and a foreign symbolic link are kept",
