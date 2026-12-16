@@ -58,7 +58,7 @@ repaired; the administrator must fix those. D-147 in
 `docs/sloplog/DECISIONS.md`.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
-2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
+2026-12-12; merged in #202, `4ab90c05`).** `stage8-12-management` (below) with `stage8-11-build`
 (item 11 merged with main, `f814bab7`) merged in, one merge commit. Where the two
 items meet, each point has a test committed before its fix: completion knows
 `build` and `package` and their options (D-137); `spam build` is a downloading
@@ -2950,6 +2950,7 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| GPT-6.3 Astra | 2026-12-16 | Display design and in-memory scene prototype |
 
 ## Components
 
@@ -3789,7 +3790,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    this branch; the owners should answer D-138's agent's choices, including whether
    `cache clean` should remove build caches. All seven #12 parts are combined on
    `stage8-12-management`, and items 11 and 12 together on `stage8-11-12-spam` (top
-   of this file), one PR to `main`; next is its review and CI. Start with
+   of this file), merged in #202. Start with
    [docs/spam/HANDOFF.md](spam/HANDOFF.md); docs/spam/README.md/D-089, D-090 and D-093 describe the
    contracts (D-090 supersedes D-089's v1/v2 readability). #10
    uses the merged resolver/TCP API
