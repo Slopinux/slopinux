@@ -22,6 +22,7 @@ use crate::{
     install::{self, Candidate, Prepared},
     lockfile::Lock,
     json::Json,
+    package,
     query::Answer,
     repo_config,
     repo_install::{self, Downloads},
@@ -431,6 +432,31 @@ pub struct Upgrade {
     pub repositories: (Json, Vec<String>),
 }
 
+/// The refusal of an upgrade whose repository archives together exceed the
+/// one-install bound (`package::MAX_PACKAGE`, 128 MiB; issue #198).
+/// `install::fetch_selected` and `repo_install::fetch_all` enforce the same
+/// bound, but their error names an install and gives no way out; this check
+/// runs first with the signed lengths, before any archive is read, and, for a
+/// full upgrade, points to `spam upgrade NAME`.
+pub fn archive_limit(lengths: &[u64], named: bool) -> Result<()> {
+    let mut total: u64 = 0;
+    for &length in lengths {
+        total = total.checked_add(length).ok_or(Error::Invalid("candidate size overflow"))?;
+    }
+    if total <= package::MAX_PACKAGE as u64 {
+        return Ok(());
+    }
+    Err(repos::error(
+        "invalid",
+        format!(
+            "nothing was changed: an upgrade is refused, because its repository archives total {} bytes, more than the {} MiB limit of archives in one install{}",
+            total,
+            package::MAX_PACKAGE / (1024 * 1024),
+            if named { "" } else { "; spam upgrade NAME upgrades one name at a time" }
+        ),
+    ))
+}
+
 /// The refusal of an upgrade that would plan more package versions than a
 /// profile may hold (review of D-134, P2-1): the old versions stay in the plan
 /// until every new version is solved (choice (o)), so the installed versions
@@ -650,6 +676,11 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
         )
     })?;
     let kept = removals(&s.db, &candidates, &mut selected, &roots_at).map_err(limit)?;
+    let lengths: Vec<u64> = selected
+        .iter()
+        .filter_map(|&i| candidates[i].offer.as_ref().map(|(_, target)| target.length))
+        .collect();
+    archive_limit(&lengths, name.is_some())?;
     let cache = if roots_at.is_empty() {
         None
     } else {
