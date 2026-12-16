@@ -33,7 +33,9 @@ the connection at each stage; damaged or missing stored CA files (the repository
 damaged, nothing is fetched, never "unverified"); remove and add again resuming the
 trusted state with the new CA file; set-mirrors with https://; two https://
 repositories with different CAs in one install (and no second repository's run
-after a failed archive); repo set-ca (owners' answer 178.b) and its refusals; error
+after a failed archive); the stored CA copy of the second repository changed
+while the first repository's archive is downloading; repo set-ca (owners'
+answer 178.b) and its refusals; error
 and SIGKILL at every checkpoint of repo add, repo remove, the re-add of a removed
 repository and repo set-ca (afterwards one more command leaves
 exactly the files the list names); PR #129's one limit per metadata file over
@@ -47,15 +49,19 @@ command names its own --root or uses --user, never /var/lib/spam. OpenSSL is a
 declared dependency (DEPENDENCIES.md): without it the suite fails, it never skips.
 """
 import datetime
+import fcntl
 import hashlib
 import re
 import json
 import os
+import pty
 import runpy
 import shutil
 import ssl
+import struct
 import subprocess
 import sys
+import termios
 import time
 from pathlib import Path
 
@@ -1097,6 +1103,88 @@ def damaged_ca(digest):
     matrix.append("damaged stored CA (changed, another CA, missing, mode, symlink): damaged, blocks, no connection; remove + add repairs; check removes a stray CA file")
 
 
+# ------------------------------------------------------------------ progress and a later CA failure
+def progress_ca_failure():
+    """#195: an install from two https:// repositories, the stored CA copy of
+    the second repository changed while the first repository's archive is
+    downloading. The second run's CA lookup fails with the repository-damaged
+    error, the second server is never contacted, and the terminal progress of
+    the first run is complete."""
+    global checks
+    a_dir, b_dir = s.base / "ca-progress-a", s.base / "ca-progress-b"
+    for d in (a_dir, b_dir):
+        if d.exists():
+            shutil.rmtree(d)
+    lib = s.archive("libgreet", "1.0.0", path="lib/greet", description="Greeting library")
+    hello = s.archive("hello", "1.0.0", dependency="libgreet", description="Says Hello")
+    ra = s.publish(a_dir, "a", roots=[s.root()], packages=[(hello, "p/hello.slpkg")])
+    rb = s.publish(b_dir, "b", roots=[s.root()], packages=[(lib, "p/libgreet.slpkg")])
+    sa, sb = serve(a_dir, "server"), serve(b_dir, "server2")
+    st = s.state("https-progress-ca")
+    s.value(st, "repo", "add", "a", sa.url, "--root-sha256", ra["1"], "--ca", CA)
+    s.value(st, "repo", "add", "b", sb.url, "--root-sha256", rb["1"], "--ca", CA2)
+    listed = json.loads((st / "repositories/list.json").read_text())
+    ca_file = {e["name"]: st / "repositories" / (e["ca"]["file"] + ".pem") for e in listed["repositories"]}
+    sa.clear()
+    sb.clear()
+    sa.handshakes = sb.handshakes = 0
+    sa.rule("/p/", "delay", 2.0)
+    sb.rule("/p/", "delay", 2.0)
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+    proc = subprocess.Popen([str(cli), "install", "hello", "--root", str(st)], cwd=scratch, env=env,
+                            stdout=subprocess.PIPE, stderr=slave)
+    os.close(slave)
+    try:
+        deadline = time.monotonic() + 30
+        first = second = first_name = second_name = None
+        while time.monotonic() < deadline:
+            a_paths = [p for p in sa.paths() if p.endswith(".slpkg")]
+            b_paths = [p for p in sb.paths() if p.endswith(".slpkg")]
+            if a_paths or b_paths:
+                first, second, first_name, second_name = ((sa, sb, "a", "b") if a_paths
+                                                          else (sb, sa, "b", "a"))
+                break
+            if proc.poll() is not None:
+                break
+            time.sleep(0.01)
+        assert first is not None and proc.poll() is None, (sa.paths(), sb.paths(), proc.poll())
+        assert [p for p in second.paths() if p.endswith(".slpkg")] == [], (first_name, second.paths())
+        # The outside change to the stored CA copy between the snapshot and the
+        # second run's download: the same bytes no longer have the recorded SHA-256.
+        ca_file[second_name].write_bytes(b"not a CA file\n")
+        proc.wait(timeout=30)
+        shown = b""
+        while True:
+            try:
+                chunk = os.read(master, 65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            shown += chunk
+    finally:
+        os.close(master)
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    checks += 1
+    assert proc.returncode == 1, (proc.returncode, shown)
+    assert b"stored CA certificates of repository " + second_name.encode() in shown \
+        and b"repo set-ca " + second_name.encode() in shown, shown
+    assert second.handshakes == 0 and second.paths() == [], (second.handshakes, second.paths())
+    assert len([p for p in first.paths() if p.endswith(".slpkg")]) == 1, first.paths()
+    assert s.names(st) == set(), s.names(st)
+    # A terminal progress line that was finished stays complete; no updating line
+    # (one starting with CR and ending with ESC[K but no newline) is left behind.
+    clean = shown.replace(b"\r\n", b"\n")
+    assert b"\rdownloaded " in clean and b"\x1b[K\n" in clean and clean.endswith(b"\n"), clean
+    assert not clean.endswith(b"\x1b[K"), clean
+    matrix.append("progress with a later run's CA failure (#195): the second stored CA copy changed during "
+                  "the first archive download; error names the second repository, it is never contacted, "
+                  "the terminal output is complete")
+
+
 # ------------------------------------------------------------------ two CAs
 def two_cas():
     """An install that needs archives from two https:// repositories with
@@ -1470,7 +1558,8 @@ try:
                 ("mirror_moves", lambda: mirror_moves(digest)), ("skipped_certificates", lambda: skipped_certificates(digest)),
                 ("transfers", lambda: transfers(digest)), ("server_rules", server_rules), ("lifecycle", lambda: lifecycle(digest)),
                 ("certificate_change", lambda: certificate_change(digest)), ("damaged_ca", lambda: damaged_ca(digest)),
-                ("two_cas", two_cas), ("faults", lambda: faults(digest)), ("user_scope", lambda: user_scope(digest)),
+                ("progress_ca_failure", progress_ca_failure), ("two_cas", two_cas),
+                ("faults", lambda: faults(digest)), ("user_scope", lambda: user_scope(digest)),
                 ("three_transports", three_transports), ("root_limits", root_limits),
                 ("certificate_precedence", lambda: certificate_precedence(digest)), ("set_ca", lambda: set_ca(digest))]
     for name, section in sections:
