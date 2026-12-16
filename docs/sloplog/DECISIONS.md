@@ -49,7 +49,7 @@ decision file; the rules and the index of all decisions are in
     so the file may exceed the limit by that record.
   - Managed records still come only from `/run/slop/log.sock` (mode 0600): PID 1 forwarding
     and the fixed `login` writer. They store the service name, PID 1's uid/gid and the
-    stream. *(Amended by D-170: non-root units send optional `uid=`/`gid=` header fields;
+    stream. *(Amended by D-171: non-root units send optional `uid=`/`gid=` header fields;
     `sloplogd` records that identity and applies the per-uid token bucket, while absent
     fields and uid 0 stay unlimited.)*
   - `/dev/log` is a Unix datagram socket owned root:root mode 0666. sloplogd enables

@@ -150,7 +150,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-137 | `spam completion`, the Slopsh completion hook, and metapackages | [spam](spam/DECISIONS.md) |
 | D-138 | `spam cache clean` (Stage 8 #12 part 7) | [spam](spam/DECISIONS.md) |
 | D-139 | Build dependencies from repositories (Stage 8 #11 part 4) | [spam](spam/DECISIONS.md) |
-| D-170 | Managed journal records carry and rate-limit a unit's non-root identity | project (this file) |
+| D-171 | Managed journal records carry and rate-limit a unit's non-root identity | project (this file) |
 
 ---
 
@@ -1425,7 +1425,7 @@ one and mark the old one `Superseded by D-NNN`.
   GTK or SDL; the tests use `-display none` and QMP. Text on a non-active VT blocks in
   `read()` until that VT becomes active; the default active VT is `tty1`.
 
-## D-170 — Managed journal records carry and rate-limit a unit's non-root identity
+## D-171 — Managed journal records carry and rate-limit a unit's non-root identity
 
 - **Date:** 2026-12-16 · **Status:** implemented (#136). Amends D-053's managed-record
   attribution and rate limit.
