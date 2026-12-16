@@ -818,7 +818,7 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
     let states: Vec<_> = repos.list.entries.iter().map(|e| repos.load_state(e)).collect();
     // Owners' answer 158.b of D-130: installed packages (every profile) that a
     // successful update makes disappear from their repository are reported.
-    let (packages, unread) = installed(&root, target.policy());
+    let (packages, unread) = installed(&root, &target.shown_state(), target.policy());
     let mut disappeared: Vec<Vec<Gone>> = Vec::new();
     let mut failed = Vec::new();
     let mut report = Vec::new();
@@ -1196,13 +1196,14 @@ pub fn gone(target: &Target, db: &Database) -> Result<Vec<Gone>> {
 /// The installed packages of every profile of the scope, read under the scope
 /// lock the caller holds (`repo update`). A profile that cannot be read is
 /// reported by name in the second list.
-fn installed(root: &Fd, policy: fs::Policy) -> (Vec<(String, database::Record)>, Vec<String>) {
+fn installed(root: &Fd, state: &str, policy: fs::Policy) -> (Vec<(String, database::Record)>, Vec<String>) {
     let mut out = Vec::new();
     let mut unread = Vec::new();
     let Ok(profiles) = root.managed_dir("profiles", false, policy) else {
         return (out, unread);
     };
-    for name in profiles.children().unwrap_or_default() {
+    let shown = format!("{}/profiles", state);
+    for name in profiles.children(&shown).unwrap_or_default() {
         if name.starts_with('.') || !crate::scope::valid_profile(&name) {
             continue;
         }

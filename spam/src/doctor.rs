@@ -166,7 +166,7 @@ fn profiles(r: &mut Report, target: &Target, root: &Fd, apply: bool, hook: Hook)
             return Ok(());
         }
     };
-    let mut names = match profiles.children() {
+    let mut names = match profiles.children(&shown) {
         Ok(names) => names,
         Err(e) => {
             r.error("profile", "", &shown, &e);

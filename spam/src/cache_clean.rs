@@ -139,9 +139,9 @@ pub fn prepare(target: &Target, dry: bool, hook: Hook) -> Result<Cleaning> {
     let Some(dir) = open_dir(&root, &cleaning.path, policy)? else {
         return Ok(cleaning);
     };
-    let names = match dir.children() {
+    let names = match dir.children(&cleaning.path) {
         Ok(names) => names,
-        Err(Error::Invalid("invalid or oversized directory")) => {
+        Err(Error::TooManyEntries(_)) => {
             return Err(repos::error(
                 "invalid",
                 format!(

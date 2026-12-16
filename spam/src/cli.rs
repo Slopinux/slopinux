@@ -2036,6 +2036,7 @@ pub fn code(e: &Error) -> &'static str {
         Error::LinksIncomplete(_) => "links-incomplete",
         Error::NoState(_) => "not-found",
         Error::History(_) => "invalid",
+        Error::TooManyEntries(_) => "invalid",
         Error::Links(_) | Error::LinkDirectory(_) => "invalid",
         Error::Build(_) => "build",
         Error::Repo(code, _) => code,
@@ -2132,6 +2133,10 @@ pub fn message(e: &Error) -> String {
         ),
         Error::Invalid(message) => (*message).to_string(),
         Error::Missing(name) => format!("not installed or not owned: {}", name),
+        Error::TooManyEntries(path) => format!(
+            "{} holds more than 32,768 entries, the most spam reads from one directory; nothing was changed. Move entries out of that directory by hand until it holds at most 32,768, then run the command again",
+            path
+        ),
         Error::Dependency(message)
         | Error::NoState(message)
         | Error::History(message)

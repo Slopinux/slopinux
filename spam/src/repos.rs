@@ -330,7 +330,7 @@ impl Repos {
         let named: Vec<String> = self.list.states().map(state_file).collect();
         let cas: Vec<String> = self.list.entries.iter().filter_map(|e| e.ca.as_ref()).map(|c| ca_file(&c.file)).collect();
         let mut removed = 0;
-        for name in dir.children()? {
+        for name in dir.children(&self.path)? {
             if let Some(stem) = name.strip_suffix(".pem") {
                 if !repo_config::valid_ca(stem) || cas.contains(&name) || check_owner(dir, &name, self.policy).is_err() {
                     continue;
@@ -383,7 +383,7 @@ impl Repos {
             }
         }
         let mut removed = Vec::new();
-        for name in dir.children()? {
+        for name in dir.children(&self.path)? {
             if name == LIST {
                 continue;
             }

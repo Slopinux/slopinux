@@ -359,7 +359,19 @@ pub fn check_base_bin(path: &str) -> Result<(u64, u64), Error> {
     if st.st_mode & 0o022 != 0 {
         return Err(refuse(".", "the directory is writable by group or others"));
     }
-    let names = dir.children().map_err(io)?;
+    let names = match dir.children(path) {
+        Ok(names) => names,
+        Err(crate::fs::Error::TooManyEntries(_)) => {
+            return Err(refuse(
+                ".",
+                "holds more than 32,768 entries, the most spam reads from one directory; nothing was changed",
+            ))
+        }
+        Err(crate::fs::Error::Invalid(_)) => {
+            return Err(refuse(".", "cannot be listed (an entry name is not UTF-8 or is invalid)"))
+        }
+        Err(e) => return Err(io(e)),
+    };
     if names.len() > MAX_BASE_BIN_ENTRIES {
         return Err(refuse(".", "more than 4,096 entries"));
     }

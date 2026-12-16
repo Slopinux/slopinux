@@ -487,7 +487,7 @@ impl Store {
         resolver::graph(&self.packages(db)?)
     }
     pub fn audit_record(&self, record: &Record) -> Result<()> {
-        audit_object(&self.objects, self.policy(), record)
+        audit_object(&self.objects, &self.path, self.policy(), record)
     }
     /// Audit every record, then (with an active generation) validate the expected
     /// alias trees' link graphs and compare `tree/` and `aliases/` exactly.
@@ -502,8 +502,11 @@ impl Store {
             let layout = aliases::layout(&self.db, &graph)?;
             let root = self.current_tree()?;
             let owners = self.db.owners()?;
-            audit_profile(&root, "", &owners, &self.path, self.policy().owner())?;
-            aliases::audit(&self.current_aliases()?, &layout, &self.path, self.policy())?;
+            let profile_shown = self.target.shown_profile();
+            let tree_shown = format!("{}/current/tree", profile_shown);
+            let aliases_shown = format!("{}/current/aliases", profile_shown);
+            audit_profile(&root, "", &owners, &self.path, &tree_shown, self.policy().owner())?;
+            aliases::audit(&self.current_aliases()?, &layout, &self.path, &aliases_shown, self.policy())?;
         }
         Ok(())
     }
@@ -521,9 +524,10 @@ impl Store {
         let layout = aliases::layout(&self.db, &graph)?;
         let dir = self.current_aliases()?;
         let exact = p.identity();
+        let aliases_shown = format!("{}/current/aliases", self.target.shown_profile());
         for (alias, tree) in &layout.trees {
             if *alias == exact {
-                aliases::audit_tree(&dir, alias, tree, &self.path, self.policy())?;
+                aliases::audit_tree(&dir, alias, tree, &self.path, &aliases_shown, self.policy())?;
             } else if tree.members.contains(&index) {
                 let root = aliases::open_tree(&dir, alias, self.policy())?;
                 check_paths(&root, p, &self.path, self.policy().owner())
@@ -549,7 +553,7 @@ impl Store {
         record: &Record,
         hook: Hook,
     ) -> Result<()> {
-        stage_object(&self.objects, self.policy(), raw, p, record, hook)
+        stage_object(&self.objects, &self.path, self.policy(), raw, p, record, hook)
     }
     pub fn publish(&mut self, mut db: Database, hook: Hook) -> Result<()> {
         // The lock rule (D-135) at the one place every change commits.
@@ -667,7 +671,7 @@ impl Store {
 }
 /// Check the store object of `record` in `objects` (`STATE/store`): its archive's
 /// digest and signature, its manifest and its unpacked `root/`.
-pub fn audit_object(objects: &Fd, policy: Policy, record: &Record) -> Result<()> {
+pub fn audit_object(objects: &Fd, state: &str, policy: Policy, record: &Record) -> Result<()> {
     database::unhex32(&record.archive)?;
     let object = objects.managed_dir(&record.archive, false, policy)?;
     let raw = object.read("package.slpkg", package::MAX_PACKAGE, true)?;
@@ -683,7 +687,8 @@ pub fn audit_object(objects: &Fd, policy: Policy, record: &Record) -> Result<()>
         return Err(Error::Dirty(format!("database manifest: {}", record.identity())));
     }
     let root = object.managed_dir("root", false, policy)?;
-    audit_directory(&root, &record.files, policy.owner())?;
+    let shown = format!("{}/store/{}/root", state, record.archive);
+    audit_directory(&root, &shown, &record.files, policy.owner())?;
     Ok(())
 }
 /// Prepare the store object of `record` in `objects` (`STATE/store`) privately
@@ -692,6 +697,7 @@ pub fn audit_object(objects: &Fd, policy: Policy, record: &Record) -> Result<()>
 /// partially valid object at its content-addressed final name.
 pub fn stage_object(
     objects: &Fd,
+    state: &str,
     policy: Policy,
     raw: &[u8],
     p: &VerifiedPackage,
@@ -701,7 +707,7 @@ pub fn stage_object(
     hook("locked")?;
     database::unhex32(&record.archive)?;
     match objects.managed_dir(&record.archive, false, policy) {
-        Ok(_) => return audit_object(objects, policy, record),
+        Ok(_) => return audit_object(objects, state, policy, record),
         Err(Error::Io(ffi::ENOENT)) => {}
         Err(e) => return Err(e),
     }
@@ -816,13 +822,14 @@ fn expected_file(root: &Fd, leaf: &str, file: &File, owner: u32) -> Result<()> {
     }
     Ok(())
 }
-fn audit_directory(root: &Fd, files: &[File], owner: u32) -> Result<()> {
+fn audit_directory(root: &Fd, shown: &str, files: &[File], owner: u32) -> Result<()> {
     let map = files.iter().map(|f| (f.path.as_str(), f)).collect();
-    audit_payload(root, "", &map, owner)
+    audit_payload(root, "", shown, &map, owner)
 }
 fn audit_payload(
     root: &Fd,
     prefix: &str,
+    shown_root: &str,
     files: &alloc::collections::BTreeMap<&str, &File>,
     owner: u32,
 ) -> Result<()> {
@@ -837,7 +844,12 @@ fn audit_payload(
             }
         })
         .collect();
-    let actual = root.children()?;
+    let shown = if prefix.is_empty() {
+        shown_root.to_string()
+    } else {
+        format!("{}/{}", shown_root, prefix)
+    };
+    let actual = root.children(&shown)?;
     if actual.iter().map(String::as_str).collect::<Vec<_>>() != expected {
         return Err(Error::Dirty(format!(
             "missing or unmanaged files in store/{}",
@@ -853,7 +865,7 @@ fn audit_payload(
         let file = files[path.as_str()];
         expected_file(root, &name, file, owner)?;
         if file.kind == "directory" {
-            audit_payload(&root.dir(&name)?, &path, files, owner)?;
+            audit_payload(&root.dir(&name)?, &path, shown_root, files, owner)?;
         }
     }
     Ok(())
@@ -865,6 +877,7 @@ pub(crate) fn audit_profile(
     prefix: &str,
     files: &Tree,
     state: &str,
+    shown_root: &str,
     owner: u32,
 ) -> Result<()> {
     let expected: Vec<&str> = files
@@ -878,7 +891,12 @@ pub(crate) fn audit_profile(
             }
         })
         .collect();
-    let actual = root.children()?;
+    let shown = if prefix.is_empty() {
+        shown_root.to_string()
+    } else {
+        format!("{}/{}", shown_root, prefix)
+    };
+    let actual = root.children(&shown)?;
     if actual.iter().map(String::as_str).collect::<Vec<_>>() != expected {
         return Err(Error::Dirty(format!(
             "missing or unmanaged active paths in {}",
@@ -900,7 +918,7 @@ pub(crate) fn audit_profile(
             if st.st_mode & ffi::S_IFMT != ffi::S_IFDIR || st.st_mode & 0o7777 != file.mode {
                 return Err(Error::Dirty(path));
             }
-            audit_profile(&root.dir(&name)?, &path, files, state, owner)?;
+            audit_profile(&root.dir(&name)?, &path, files, state, shown_root, owner)?;
         } else {
             let target = if file.kind == "file" {
                 format!("{}/store/{}/root/{}", state, package.archive, path)
