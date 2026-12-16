@@ -250,13 +250,28 @@ def main():
 
     # D-147: sloplogd runs with umask 077 for its files, but a missing /var or
     # /var/log must still be created 0755; otherwise a system-scope SPAM state
-    # under /var/lib/spam is correctly refused as unsearchable.
+    # under /var/lib/spam is correctly refused as unsearchable. The journal
+    # directory itself stays 0700 (D-053), and an existing parent keeps its mode.
     deep = WORK / "deep" / "log" / "slop"
     deep_logd = start_logd(overrides=env(journal=deep))
     try:
-        check("journal parents are created 0755 under umask 077",
-              all((path.stat().st_mode & 0o777) == 0o755
-                  for path in (WORK / "deep", WORK / "deep" / "log", deep)))
+        check("journal parents are created 0755 and the journal directory 0700 under umask 077",
+              (WORK / "deep").stat().st_mode & 0o777 == 0o755 and
+              (WORK / "deep" / "log").stat().st_mode & 0o777 == 0o755 and
+              deep.stat().st_mode & 0o777 == 0o700)
+    finally:
+        stop_logd(deep_logd)
+
+    existing = WORK / "existing"
+    existing.mkdir(mode=0o700)
+    existing.chmod(0o700)
+    deep = existing / "log" / "slop"
+    deep_logd = start_logd(overrides=env(journal=deep))
+    try:
+        check("a pre-existing 0700 parent keeps its mode",
+              (existing.stat().st_mode & 0o777) == 0o700 and
+              ((existing / "log").stat().st_mode & 0o777) == 0o755 and
+              (deep.stat().st_mode & 0o777) == 0o700)
     finally:
         stop_logd(deep_logd)
 

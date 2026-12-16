@@ -205,17 +205,39 @@ static int path_for(const struct journal_store *store, unsigned int suffix,
     return 0;
 }
 
-/* Create one directory with exactly 0755: sloplogd runs with umask 077 so the
- * journal files are private, but a masked mkdir would make /var or /var/log
- * unsearchable and break a system-scope SPAM state under /var/lib/spam. */
-static int make_directory(const char *path)
+/* Set a directory's mode through an O_NOFOLLOW directory descriptor so a path
+ * component swapped for a symbolic link after mkdir is not followed. */
+static int set_directory_mode(const char *path, mode_t mode)
 {
-    if (mkdir(path, 0755) == 0) {
-        if (chmod(path, 0755) != 0)
-            return -1;
-    } else if (errno != EEXIST) {
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int saved;
+
+    if (fd < 0)
+        return -1;
+    if (fchmod(fd, mode) != 0) {
+        saved = errno;
+        (void)close(fd);
+        errno = saved;
         return -1;
     }
+    if (close(fd) != 0)
+        return -1;
+    return 0;
+}
+
+/* Create one directory with exactly `mode`: sloplogd runs with umask 077 so the
+ * journal files are private, but a masked mkdir would make /var or /var/log
+ * unsearchable and break a system-scope SPAM state under /var/lib/spam.
+ * Intermediate parents are 0755 and existing ones are left alone; the journal
+ * directory itself is 0700 (D-053), whether new or reopened. */
+static int make_directory(const char *path, mode_t mode)
+{
+    if (mkdir(path, mode) == 0)
+        return set_directory_mode(path, mode);
+    if (errno != EEXIST)
+        return -1;
+    if (mode == 0700)
+        return set_directory_mode(path, mode);
     return 0;
 }
 
@@ -234,11 +256,11 @@ static int ensure_directory(const char *path)
         if (*p != '/')
             continue;
         *p = '\0';
-        if (make_directory(copy) != 0)
+        if (make_directory(copy, 0755) != 0)
             return -1;
         *p = '/';
     }
-    if (make_directory(copy) != 0)
+    if (make_directory(copy, 0700) != 0)
         return -1;
     return 0;
 }
