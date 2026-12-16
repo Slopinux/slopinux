@@ -187,7 +187,7 @@ static void print_stats(const struct stats *old, const struct stats *stats)
                               "rejected\n",
                       stats->oversized - old->oversized);
     if (stats->rate_limited > old->rate_limited)
-        (void)fprintf(stderr, "sloplog: %llu /dev/log record(s) rate-limited\n",
+        (void)fprintf(stderr, "sloplog: %llu journal record(s) rate-limited\n",
                       stats->rate_limited - old->rate_limited);
     if (stats->spoofed > old->spoofed)
         (void)fprintf(stderr,

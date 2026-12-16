@@ -6,7 +6,13 @@
  * the managed-service protocol; /dev/log is a datagram channel.
  *
  * Managed ingest record (root-only /run/slop/log.sock):
- *   RECORD <timestamp_ns> <pid> <service> <stream> <len>\n<len raw bytes>
+ *   RECORD <timestamp_ns> <pid> <service> <stream> <len> [uid=<uid> gid=<gid>]\n
+ *   <len raw bytes>
+ * PID 1 adds the optional uid=/gid= fields only for a unit whose resolved identity
+ * is not root; root units and the fixed login writer omit them (sloplogd then uses
+ * its own uid/gid). A managed record with an explicit non-root uid shares the
+ * per-uid token bucket with /dev/log and a dropped record counts as rate_limited;
+ * records without uid= and records with uid=0 are unlimited.
  *
  * /dev/log datagram:
  *   <ident>\n<message>
