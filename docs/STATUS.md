@@ -8,7 +8,12 @@ and package-policy fixtures. The 2026-12-15 measurements below describe
 the previous package, before the rename and unstripped ELF/link-map checks.
 The new audit found `__tls_get_addr` undefined in the old unstripped tools.
 The static module resolver passed `run-test-rust-std` under KVM, including
-a direct DTPOFF address check. Native rebuild and package gate pending.
+a direct DTPOFF address check. Bootstrap also links auxiliary tools, so
+each output now gets a separate map; the audit matches the selected map
+against the compiler binary. Host map fixtures, `make run-tests` (KVM)
+and `repro-check` passed with kernel 7.3.8-zen1-1-zen. The long worktree
+path still exceeds the AF_UNIX limit in `spam-build-run` during `make check`.
+Native rebuild and package gate pending.
 
 **Rust host R6 native compiler package gate passed (`rust-r6-native`, D-169, 2026-12-15).**
 `rust-port/compiler.py` built the static-Cranelift native `rustc 1.100.1` and the

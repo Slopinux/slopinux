@@ -53,13 +53,34 @@ exe = tree / "bin/rustc"
 exe.chmod(0o4755)
 check("E_MODE")
 exe.chmod(0o755)
-(work / "rustc.map").write_text("LOAD /usr/lib/libc.a\n")
-(work / "compiler-crates.txt").write_text("rustc_driver/rustc_driver\n")
-try:
-    policy["audit_link"](work, "rustc", exe)
-except ValueError as exc:
-    if "forbidden link input" not in str(exc):
-        raise
-else:
-    sys.exit("host archive passed link audit")
+target = policy["TARGET"]
+bootstrap = work / "src/build/x86_64-unknown-linux-gnu"
+cargo = bootstrap / "stage2-rustc" / target / "release/build"
+tag = "0123456789abcdef"
+compiler = cargo / "rustc-main" / tag / "out" / f"rustc_main-{tag}"
+compiler.parent.mkdir(parents=True)
+shutil.copyfile(exe, compiler)
+inputs = [work / "lib/libsloplibc.a", work / "obj/sloplibc/arch/x86_64/start.o",
+          work / "rust-port/platform.o", compiler.with_suffix(".unit.rcgu.o")]
+crates = ("rustc_driver", "rustc_codegen_cranelift")
+(work / "compiler-crates.txt").write_text("".join(f"{c}/{c}\n" for c in crates))
+inputs.extend(cargo / c / tag / "out" / f"lib{c}-{tag}.rlib" for c in crates)
+inputs.extend(bootstrap / "stage1" / policy["ABI_LIB"] / f"lib{c}-{tag}.rlib"
+              for c in ("std", "core", "compiler_builtins"))
+link_map = work / "rustc.map"
+records = "".join(f"LOAD {p}\n" for p in inputs)
+output = f"OUTPUT({compiler} elf64-x86-64)\n"
+link_map.write_text(records + output)
+policy["audit_link"](work, "rustc", exe)
+for extra, reason in [("LOAD /usr/lib/libc.a\n", "forbidden link input"),
+                      (f"LOAD {cargo}/bad/{tag}/out/libbad-{tag}.rlib\n", "forbidden link input"),
+                      (f"OUTPUT({exe} elf64-x86-64)\n", "link map does not describe")]:
+    link_map.write_text(records + extra + output)
+    try:
+        policy["audit_link"](work, "rustc", exe)
+    except ValueError as exc:
+        if reason not in str(exc):
+            raise
+    else:
+        sys.exit(f"invalid link map accepted: {extra}")
 print("rust-package policy: PASS")

@@ -61,7 +61,8 @@ def audit_link(work, tool, binary):
     bootstrap = work / "src/build"
     cargo = bootstrap / "x86_64-unknown-linux-gnu/stage2-rustc" / TARGET / "release/build"
     allowed = set((work / "compiler-crates.txt").read_text().splitlines()) if tool == "rustc" else set()
-    sysroots = {bootstrap / TARGET / stage / ABI_LIB for stage in ("stage1", "stage2")}
+    sysroots = {(bootstrap / TARGET / stage / ABI_LIB).resolve() for stage in ("stage1", "stage2")}
+    sysroots.add((bootstrap / "x86_64-unknown-linux-gnu/stage1" / ABI_LIB).resolve())
     crates = set()
     objects = 0
     for entry in inputs:

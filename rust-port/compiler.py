@@ -5,6 +5,7 @@ SHA-256 before it is extracted; no upstream source is stored in the repository.
 The local sloplibc tree was patched in `rust-port/` by R5; the same adapters are
 applied to the full rustc source tree, plus the R6 static-Cranelift patches.
 """
+import filecmp
 import hashlib
 import inspect
 import json
@@ -111,6 +112,13 @@ def source_key():
     return digest.hexdigest()
 
 
+def compiler_maps():
+    # Each bootstrap tool has its own output map (-Map=%); never race
+    # rustc against the auxiliary tools that are built with the same flags.
+    cargo = src / "build" / build_triple / "stage2-rustc" / target / "release/build"
+    return list(cargo.glob("rustc-main/*/out/rustc_main-*.map"))
+
+
 def prepare_source():
     # Cargo cannot track native objects supplied via link-arg. Check the
     # old key before rebuilding them, so a native-only change can relink
@@ -123,14 +131,14 @@ def prepare_source():
     current = source_key()
     if not current:
         sys.exit("missing native Rust build input")
-    link_map = work / "rustc.map"
     if reusable:
-        if previous != current or not link_map.is_file():
-            link_map.unlink(missing_ok=True)
+        maps = compiler_maps()
+        if previous != current or not maps:
+            for path in maps:
+                path.unlink()
             os.utime(src / "compiler/rustc/src/main.rs")
             stamp.write_text(current)
         return
-    link_map.unlink(missing_ok=True)
     if src.exists():
         shutil.rmtree(src)
     work.mkdir(parents=True, exist_ok=True)
@@ -742,7 +750,7 @@ no-std = false
 linker = "ld"
 rustflags = [
   "--remap-path-prefix={root}=.",
-  "-Clink-arg=-Map={work}/rustc.map",
+  "-Clink-arg=-Map=%",
   "-Clink-arg={work}/obj/sloplibc/arch/x86_64/start.o",
   "-Clink-arg={work}/rust-port/platform.o",
   "-Clink-arg={work}/lib/libsloplibc.a",
@@ -919,6 +927,11 @@ def main():
         cwd=src, env=env)
     print("compiler.py: stage 2 rustc built")
     stage2_rustc = find_stage2_rustc()
+    maps = [p for p in compiler_maps() if p.with_suffix("").is_file()
+            and filecmp.cmp(p.with_suffix(""), stage2_rustc, shallow=False)]
+    if len(maps) != 1:
+        sys.exit(f"expected a unique map for stage2 rustc, found {maps}")
+    shutil.copyfile(maps[0], work / "rustc.map")
     populate_stage2_std(stage2_rustc)
     slopld = build_slopld(stage2_rustc)
     build_package(stage2_rustc, slopld)
