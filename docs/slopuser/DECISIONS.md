@@ -437,3 +437,48 @@ decision file; the rules and the index of all decisions are in
   - The home directory created by an `add` killed before its commit stays (empty, owned by the would-be uid).
   - A changed stored hash makes `passwd` fail instead of re-asking.
   - If root deletes staged files by hand while a record is pending, the next edit takes them for published; `slopuser check` lists a pending record and its files before anyone repairs by hand.
+
+---
+
+## D-170 — Expired or inactive accounts cannot change their password
+
+- **Date:** 2026-12-16 · **Status:** implemented (issue #142).
+- **Problem:** `login` rejects an expired (`sp_expire` in the past) or inactive
+  (`today >= sp_lstchg + sp_max + sp_inact`) account, but `passwd` never read those
+  shadow aging fields. A non-root account could verify its old password and replace
+  its hash through the setuid helper, so a password chosen while disabled would work
+  again once an administrator renewed the account. On this base `main` did not yet
+  enforce the aging fields in `login` either (D-102/PR #120 is unmerged).
+- **Choices:**
+  - The shared rule lives in `slopuser/auth.c` as
+    `auth_account_disabled(const struct spwd *)`. It returns "account expired" when
+    `sp_expire > 0 && today >= sp_expire`, "password inactive" when `sp_lstchg > 0`,
+    `sp_max >= 0`, `sp_inact >= 0` and
+    `today >= sp_lstchg + sp_max + sp_inact`, "cannot read the clock" when
+    `time(NULL)` fails, and NULL when the account may be used. The parser bounds
+    each day field at 2147483647, so the sum fits the x86_64 `long`.
+  - `login` calls it only after the old password verifies, so the console still
+    gives the same "Login incorrect" and the journal records the reason.
+  - `passwd` reads the hash and the four aging fields together (`struct
+    shadow_state`, `read_shadow_entry`). For a non-root caller it verifies the old
+    password first and only then refuses a disabled account with
+    `passwd: the account NAME may not change its password: REASON`; a wrong old
+    password remains "authentication failure", so the account state is not revealed
+    before authentication.
+  - Root is not checked, so an administrator can still reset a disabled account.
+  - The under-lock stored-hash comparison is unchanged; a password change still
+    does not update `sp_lstchg`, and the rest of #116 remains open.
+- **Why:** one shared rule keeps `login` and `passwd` consistent, and checking after
+  authentication preserves `login`'s uniform failure message and avoids disclosing
+  account state to someone who does not know the password.
+- **Consequences and evidence:** host `passwd-test` (regular and UBSan-trap builds)
+  covers expired and inactive accounts with a wrong old password (authentication
+  failure, no state leak), with the correct old password (refused with the exact
+  message and unchanged hash, mode and no temporary file) and with root resetting
+  both accounts; `slopuser-auth-test` covers the aging-rule boundaries. Before the
+  fix, `make -j4 passwd-test-run` failed 8 checks (both correct-old-password cases
+  rewrote the shadow hash); after the fix `passwd-test-run`, `passwd-test-ubsan-run`,
+  `slopuser-auth-test-run` and `slopuser-test-run` pass, and `make run-test-login`
+  passed 47 QEMU checks. The guest `passwd-probe`/`passwd-account-test.py` harness is
+  not on `main` and was not run; `make check` and `make run-tests` were not run
+  locally. No dependency was added.
