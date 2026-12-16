@@ -350,12 +350,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   control bytes from the environment sanitized and no escape byte in plain
   output. The binary is static and passes the ELF audit; the ad hoc live-repo
   QEMU install is recorded in STATUS.md and is not a committed suite.
-- `make sloplog-test-ubsan` (part of `make check`) — the 56-check journal host suite
+- `make sloplog-test-ubsan` (part of `make check`) — the 58-check journal host suite
   against `sloplogd-ubsan` (`SLOPLOG_LOGD` in `scripts/tests/sloplog-test.py`) and
   the UBSan build of the rate-limiter unit test `ratelimit-test-ubsan`
   (`SLOPLOG_RATELIMIT_TEST`). `make sloplog-test` runs the regular `ratelimit-test`:
   more than 64 `/dev/log` uids, slot reclaim and LRU eviction with an explicit clock,
-  because the unprivileged suite cannot send foreign `SCM_CREDENTIALS` (#69).
+  because the unprivileged suite cannot send foreign `SCM_CREDENTIALS` (#69). Since
+  D-147 it also starts the daemon with a nested journal directory that does not
+  exist and checks `/var`/`/var/log`-style parents are created 0755 and the journal
+  directory 0700 despite the daemon's `umask(077)`, and that a pre-existing 0700
+  parent keeps its mode.
 - `make login-initramfs-test` (part of `make check`) — checks the console-login
   archive's passwd/group/shadow entries, mode 0600 shadow, 4755 `passwd`, getty unit
   symlinks, the test home directory and fixed metadata. Report in
