@@ -12,7 +12,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::env;
 use std::ffi::CString;
 use std::fs;
-use std::io::Write;
 use std::path::PathBuf;
 
 const BASE_ADDR: u64 = 0x0040_0000;
@@ -311,16 +310,15 @@ impl Linker {
         name.to_string()
     }
 
+    fn symbol_name(&self, sym: &ObjSym) -> String {
+        if sym.shndx == SHN_UNDEF { self.wrap_lookup(&sym.name) } else { sym.name.clone() }
+    }
+
     fn add_object(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         let obj = parse_object(path, bytes)?;
         let idx = self.objects.len();
-        let sym_count = obj.syms.len();
-        let mut referenced = HashSet::new();
-        for r in &obj.relocs {
-            referenced.insert(r.sym_idx);
-        }
         let mut new_undef = Vec::new();
-        for (sym_idx, sym) in obj.syms.iter().enumerate() {
+        for sym in &obj.syms {
             let bind = sym.binding();
             if bind != STB_GLOBAL && bind != STB_WEAK {
                 continue;
@@ -330,7 +328,6 @@ impl Linker {
             }
             if sym.shndx == SHN_UNDEF {
                 if bind == STB_GLOBAL
-                    && referenced.contains(&sym_idx)
                     && sym.name != "_GLOBAL_OFFSET_TABLE_"
                     && sym.name != "__tls_get_addr"
                 {
@@ -369,7 +366,6 @@ impl Linker {
         }
         self.undef_strong.extend(new_undef);
         self.objects.push(obj);
-        let _ = sym_count;
         Ok(())
     }
 
@@ -525,7 +521,7 @@ impl Linker {
             }
             return Ok(Resolved { addr: 0, tls_off: None });
         }
-        let target = self.wrap_lookup(&sym.name);
+        let target = self.symbol_name(sym);
         if target == "_GLOBAL_OFFSET_TABLE_" {
             return Ok(Resolved { addr: self.data_base, tls_off: None });
         }
@@ -698,7 +694,7 @@ impl Linker {
                 } else if sym.name.is_empty() {
                     SymTarget::None
                 } else {
-                    SymTarget::Global(self.wrap_lookup(&sym.name))
+                    SymTarget::Global(self.symbol_name(sym))
                 };
                 requests.push((target, r.r_type == R_X86_64_GOTTPOFF));
             }
@@ -739,7 +735,7 @@ impl Linker {
         } else if sym.name.is_empty() {
             SymTarget::None
         } else {
-            SymTarget::Global(self.wrap_lookup(&sym.name))
+            SymTarget::Global(self.symbol_name(sym))
         };
         self.got_index
             .get(&(target, tls))
@@ -814,6 +810,9 @@ fn parse_object(path: &str, b: &[u8]) -> Result<Object, String> {
             continue;
         }
         let name = cstr_at(shstr, sh.name_off as usize);
+        if sh.size > i32::MAX as u64 || sh.align > PAGE_SIZE || !is_pow2(sh.align.max(1)) {
+            return Err(format!("{path}: unsupported section size or alignment: {name}"));
+        }
         let data = if sh.ty == SHT_NOBITS {
             Vec::new()
         } else {
@@ -872,6 +871,13 @@ fn parse_object(path: &str, b: &[u8]) -> Result<Object, String> {
             let shndx = rd16(table, o + 6)?;
             let value = rd64(table, o + 8)?;
             let size = rd64(table, o + 16)?;
+            if info & 15 == 10 {
+                return Err(format!("{path}: GNU IFUNC is unsupported"));
+            }
+            if shndx == SHN_COMMON && (size > i32::MAX as u64 || value > PAGE_SIZE ||
+                                      !is_pow2(value.max(1))) {
+                return Err(format!("{path}: unsupported common size or alignment"));
+            }
             let name = cstr_at(strtab, name_off);
             let sec = if shndx == SHN_UNDEF || shndx == SHN_ABS || shndx == SHN_COMMON {
                 None
@@ -913,6 +919,19 @@ fn parse_object(path: &str, b: &[u8]) -> Result<Object, String> {
             let offset = rd64(table, o)?;
             let info = rd64(table, o + 8)?;
             let addend = rd64(table, o + 16)? as i64;
+            let width = match info as u32 {
+                R_X86_64_NONE => continue,
+                R_X86_64_8 | R_X86_64_PC8 => 1,
+                R_X86_64_16 | R_X86_64_PC16 => 2,
+                R_X86_64_64 | R_X86_64_PC64 | R_X86_64_DTPOFF64 | R_X86_64_TPOFF64 => 8,
+                R_X86_64_TLSGD if offset < 4 => return Err(format!("{path}: short TLSGD prefix")),
+                R_X86_64_TLSGD => 12,
+                _ => 4,
+            };
+            if offset.checked_add(width).is_none_or(|end| end > secs[tsec].size)
+                || (info >> 32) as usize >= syms.len() {
+                return Err(format!("{path}: relocation outside input section or symbol table"));
+            }
             relocs.push(Reloc {
                 target_sec: tsec,
                 offset,
@@ -1024,6 +1043,9 @@ fn parse_elf_defined_globals(b: &[u8], path: &str, member: &str) -> Result<Vec<S
     if shentsize != 64 {
         return Err(format!("{path}({member}): bad section header size"));
     }
+    if shoff.checked_add(shnum * 64).is_none_or(|end| end > b.len()) {
+        return Err(format!("{path}({member}): truncated section table"));
+    }
     let mut out = Vec::new();
     for i in 0..shnum {
         let o = shoff + i * 64;
@@ -1069,7 +1091,6 @@ fn parse_args() -> Result<Linker, String> {
     let mut lib_dirs: Vec<PathBuf> = Vec::new();
     let mut i = 1usize;
     let mut whole = false;
-    let mut start_group = false;
 
     fn need<'a>(args: &'a [String], i: &mut usize, what: &str) -> Result<&'a str, String> {
         *i += 1;
@@ -1099,8 +1120,8 @@ fn parse_args() -> Result<Linker, String> {
         } else if let Some(v) = a.strip_prefix("-L") {
             if let Some(rest) = v.strip_prefix("native=") {
                 lib_dirs.push(PathBuf::from(rest));
-            } else if let Some(rest) = v.strip_prefix("framework=") {
-                let _ = rest;
+            } else if v.starts_with("framework=") {
+                return Err(err("frameworks are unsupported"));
             } else if !v.is_empty() {
                 lib_dirs.push(PathBuf::from(v));
             }
@@ -1141,70 +1162,25 @@ fn parse_args() -> Result<Linker, String> {
             whole = true;
         } else if a == "--no-whole-archive" {
             whole = false;
-        } else if a == "--start-group" {
-            start_group = true;
-        } else if a == "--end-group" {
-            start_group = false;
+        } else if a == "-z" {
+            if need(&args, &mut i, "-z")? != "noexecstack" {
+                return Err(err("only -z noexecstack is supported"));
+            }
+        } else if matches!(a.as_str(), "-static" | "-Bstatic" | "-Bdynamic" | "--as-needed"
+                           | "--no-as-needed" | "--no-undefined" | "--no-dynamic-linker"
+                           | "--eh-frame-hdr" | "--gc-sections") {
+            // Static, panic=abort only. Keep all sections; no unwinder or DSOs.
         } else if a.starts_with('-') {
-            // Flags that are meaningful only to GNU ld/LLD but do not change
-            // static layout or symbol resolution for this restricted target.
-            let takes_value = matches!(
-                a.as_str(),
-                "-z" | "--dynamic-list"
-                    | "--version-script"
-                    | "-m"
-                    | "--format"
-                    | "-plug"
-                    | "--plugin"
-                    | "-T"
-                    | "--script"
-                    | "--defsym"
-                    | "--section-start"
-                    | "--just-symbols"
-                    | "-R"
-                    | "-rpath"
-                    | "--rpath"
-                    | "--hash-style"
-                    | "--build-id"
-                    | "--sort-section"
-                    | "--sort-common"
-                    | "--target"
-            );
-            if takes_value {
-                i += 1;
-            }
-            // Ignore other recognized GNU flags:
-            // --gc-sections -O1 --eh-frame-hdr -static -Bstatic -Bdynamic
-            // --as-needed --no-as-needed -z noexecstack --no-dynamic-linker
-            // --strip-debug --strip-all --compress-debug-sections=...
-            // -s -pie --no-undefined --warn-unresolved-symbols
-            if a.starts_with("--plugin-opt")
-                || a.starts_with("--compress-debug-sections")
-                || a.starts_with("--build-id")
-                || a.starts_with("--hash-style")
-                || a.starts_with("--sort-section")
-                || a.starts_with("--gc-sections")
-            {
-                // already ignored
-            } else if a == "--dynamic-list" || a == "--version-script" || a == "-z" {
-                // consumed value above
-            } else if a.starts_with("-plugin") || a.starts_with("--plugin") {
-                if a == "-plugin" || a == "--plugin" {
-                    // value already consumed by takes_value? not included; adjust
-                }
-            } else if a.starts_with('-') || !a.contains('/') {
-                // Accepted and ignored flags.
-            }
+            return Err(format!("unsupported linker option: {a}"));
         } else if a.is_empty() {
             // ignore
         } else {
             inputs.push((a.clone(), whole));
         }
-        let _ = start_group;
         i += 1;
     }
 
-    // A packaged slopld finds the target's startup objects and sloplibc next
+    // A packaged rust-slopld finds the target's startup objects and sloplibc next
     // to its own toolchain tree, so rustc needs no hard-coded install paths.
     if let Ok(exe) = env::current_exe() {
         if let Some(root) = exe.parent().and_then(|p| p.parent()) {
@@ -1245,29 +1221,40 @@ fn find_library(name: &str, dirs: &[PathBuf]) -> Result<String, String> {
 }
 
 fn write_file(path: &PathBuf, data: &[u8], executable: bool) -> Result<(), String> {
-    let mut f = fs::File::create(path)
-        .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
-    f.write_all(data)
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    f.flush().map_err(|e| format!("cannot flush {}: {e}", path.display()))?;
-    if executable {
-        let bytes = path.as_os_str().as_encoded_bytes();
-        let c = CString::new(bytes).map_err(|_| err("output path contains NUL"))?;
-        unsafe extern "C" {
-            fn chmod(path: *const i8, mode: u32) -> i32;
-        }
-        // SAFETY: c is a valid NUL-terminated path for the duration of the call.
-        let rc = unsafe { chmod(c.as_ptr() as *const i8, 0o755) };
-        if rc != 0 {
-            return Err(format!("cannot chmod {}: errno {}", path.display(), -rc));
-        }
+    // The target has no std::os::unix::fs::OpenOptionsExt. Let the kernel
+    // apply umask on creation and publish only a completely written file.
+    unsafe extern "C" {
+        fn open(path: *const i8, flags: i32, ...) -> i32;
+        fn write(fd: i32, data: *const std::ffi::c_void, size: usize) -> isize;
+        fn close(fd: i32) -> i32;
     }
-    Ok(())
+    let tmp = path.with_file_name(format!(".rust-slopld-{}", std::process::id()));
+    let c = CString::new(tmp.as_os_str().as_encoded_bytes()).map_err(|_| err("output path contains NUL"))?;
+    // O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC. The temporary is in the destination directory.
+    let fd = unsafe { open(c.as_ptr(), 0o2000301, if executable { 0o755u32 } else { 0o644u32 }) };
+    if fd < 0 { return Err(format!("cannot create {}: {}", tmp.display(), std::io::Error::last_os_error())); }
+    let mut rest = data;
+    let mut result = Ok(());
+    while !rest.is_empty() {
+        // SAFETY: the live fd is ours and rest describes the remaining initialized bytes.
+        let n = unsafe { write(fd, rest.as_ptr().cast(), rest.len()) };
+        if n <= 0 {
+            let e = std::io::Error::last_os_error();
+            if n < 0 && e.kind() == std::io::ErrorKind::Interrupted { continue; }
+            result = Err(format!("cannot write {}: {e}", tmp.display()));
+            break;
+        }
+        rest = &rest[n as usize..];
+    }
+    if unsafe { close(fd) } != 0 { result = Err(err("cannot close output")); }
+    let result = result.and_then(|_| fs::rename(&tmp, path).map_err(|e| e.to_string()));
+    if result.is_err() { let _ = fs::remove_file(tmp); }
+    result
 }
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("slopld: {e}");
+        eprintln!("rust-slopld: {e}");
         std::process::exit(1);
     }
 }
@@ -1682,7 +1669,12 @@ impl Linker {
         self.max_align_class(Class::Data).max(8)
     }
     fn bss_align(&self) -> u64 {
-        self.max_align_class(Class::Bss)
+        self.globals.values().fold(self.max_align_class(Class::Bss), |a, def| {
+            match def.loc {
+                DefLoc::Common { align, .. } => a.max(align),
+                _ => a,
+            }
+        })
     }
     fn max_align_class(&self, class: Class) -> u64 {
         let mut a = 1u64;
@@ -1704,7 +1696,9 @@ impl Linker {
         tdata: &mut [u8],
     ) -> Result<(), String> {
         for (oi, obj) in self.objects.iter().enumerate() {
-            for r in &obj.relocs {
+            let mut relaxed = HashSet::new();
+            for (index, r) in obj.relocs.iter().enumerate() {
+                if relaxed.remove(&index) { continue; }
                 let sec = &obj.secs[r.target_sec];
                 let Some(class) = sec.class else {
                     return Err(format!("{}: relocation in non-alloc section", obj.path));
@@ -1731,6 +1725,14 @@ impl Linker {
                     _ => unreachable!(),
                 };
                 if r.r_type == R_X86_64_TLSGD {
+                    if !obj.relocs.get(index + 1).is_some_and(|call| {
+                        call.target_sec == r.target_sec && call.offset == r.offset + 8
+                            && call.r_type == R_X86_64_PLT32 && call.addend == -4
+                            && r.addend == -4 && obj.syms[call.sym_idx].name == "__tls_get_addr"
+                    }) {
+                        return Err(format!("{}: unpaired TLSGD", obj.path));
+                    }
+                    relaxed.insert(index + 1);
                     // Cranelift's ELF TLS lowering emits the standard 16-byte
                     // general-dynamic sequence:
                     //   data16 lea sym@tlsgd(%rip),%rdi
@@ -1759,14 +1761,15 @@ impl Linker {
                     let mut repl = [0u8; 16];
                     repl[0..9].copy_from_slice(&[0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0]);
                     repl[9..12].copy_from_slice(&[0x48, 0x8d, 0x80]);
-                    repl[12..16].copy_from_slice(&(tpoff as i32).to_le_bytes());
+                    let disp = i32::try_from(tpoff).map_err(|_| err("TLSGD overflow"))?;
+                    repl[12..16].copy_from_slice(&disp.to_le_bytes());
                     buf[seq..seq + 16].copy_from_slice(&repl);
                     continue;
                 }
                 if r.r_type == R_X86_64_PLT32 {
                     if let Some(sym_r) = obj.syms.get(r.sym_idx) {
                         if sym_r.name == "__tls_get_addr" {
-                            continue;
+                            return Err(format!("{}: unpaired __tls_get_addr", obj.path));
                         }
                     }
                 }
