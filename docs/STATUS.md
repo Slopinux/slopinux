@@ -1,6 +1,19 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**Slopbox `wc` options on standard input (issue #158, 2026-12-16, branch
+`slopbox-wc-stdin-options`).** `cmd_wc` handled no file operands by recursively
+calling `cmd_wc(2, {"wc", "-"})`, dropping the parsed options, so `wc -l` on a pipe
+printed all three counts. It now substitutes the implicit `-` operand in the same
+invocation, like `head` and `tail`; named-file behavior is unchanged. The new
+`scripts/tests/slopbox-test.sh` checks cover default standard input, `wc -l`/`-w`/`-c`
+on standard input, an explicit `-` operand and default named-file output; the three
+option-on-stdin checks failed before the fix (`2 3 14` instead of `2`, `3`, `14`) and
+pass after it. Evidence: `make -j$(nproc) slopbox-test slopbox-test-ubsan` PASS,
+229 checks each with both ELF audits (`build/reports/slopbox-20261216T065457Z-*.txt`).
+Not run locally: `make check`, `make run-tests`, QEMU suites, `repro-check`,
+`make analyze`; CI runs them.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
@@ -3565,10 +3578,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   and the right prompt is hidden on a terminal too narrow for both. A blank line keeps
   the previous status and duration; only a command that runs replaces them.
 - Slopbox `cat` reads with `fread` into a large buffer, so on a terminal it prints
-  nothing until end of input (Ctrl-D) (#160). Slopbox `wc` ignores its options when it
-  reads standard input (`printf 'a\n' | wc -l` prints all three counts; with a file
-  operand they work) (#158), and Slopbox `printf` exits 0 when writing its output
-  fails (`printf a >&-`; `echo` correctly exits 1) (#159).
+  nothing until end of input (Ctrl-D) (#160). Slopbox `printf` exits 0 when writing
+  its output fails (`printf a >&-`; `echo` correctly exits 1) (#159).
 - The journal is disk-backed (D-053): `/var/log/slop/journal.log` plus rotated
   `journal.log.N` files, mode 0600, 1 MiB and four files by default. It accepts four
   root-only ingest connections and a query blocks the daemon while its response is
@@ -3771,8 +3782,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    add the build-time check: slopinit's linker map must not include sloplibc's
    `malloc.o` (ARCHITECTURE.md §2).
 4. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
-   collects the Slopbox issues (`wc` options on standard input #158,
-   `printf` exit status on write errors #159, `cat` buffering on a terminal #160), the low-severity
+   collects the Slopbox issues (`printf` exit status on write errors #159,
+   `cat` buffering on a terminal #160), the low-severity
    `passwd` residuals recorded in D-057 and the other *Known issues*; its proposed
    criteria need the owner's confirmation before it starts. A bug that blocks current
    work is still fixed in that work.
