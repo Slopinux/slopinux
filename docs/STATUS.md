@@ -2,6 +2,266 @@
 
 Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
 
+**Rust host stack combined with main (PRs #228 to #243 through #243, 2026-12-16,
+owner request, Claude Opus 5.5).** The #238 and #239 review fixes and `main`
+(slopfetch, D-147) are merged into `rust-r6-native`. Only `Makefile`,
+`docs/DECISIONS.md` and this file conflicted; both sides are kept. Host PASS on the
+combined tree: `make all` with the ELF audit, `decisions-check`, `slopfetch-test`,
+`sloplog-test` (58), `libc-test-run` (four variants), `rust-test-run` (8 cases),
+`rust-linker-test`, `malloc-test-run`, `slopcrypto-test-run`, `slophello-test`,
+`slopbox-test` (223), `slopsh-test` (183), `analyze` (251 C sources, 30 Rust crates)
+and `spam-unit-run` (7,446). Not run locally: the full `make check` and
+`make run-tests` (CI runs them) and the opt-in Rust guests; the native package has
+not been rebuilt since the `-L` fix below. Review follow-ups: #280, #281 and #282;
+slopcc needs `_Thread_local` before its stack merges (#283).
+
+**Review #243:** the Rust linker is now `rust-port/rust-slopld.rs` and
+`bin/rust-slopld` (D-169). `make rust-linker-test` passed the host linker
+and package-policy fixtures. The 2026-12-15 measurements below describe
+the previous package, before the rename and unstripped ELF/link-map checks.
+The new audit found `__tls_get_addr` undefined in the old unstripped tools.
+The static module resolver passed `run-test-rust-std` under KVM, including
+a direct DTPOFF address check. Bootstrap also links auxiliary tools, so
+each output now gets a separate map; the audit matches the selected map
+against the compiler binary. Host map fixtures, `make run-tests` (KVM)
+and `repro-check` passed with kernel 7.3.8-zen1-1-zen. The long worktree
+path still exceeds the AF_UNIX limit in `spam-build-run` during `make check`.
+The rebuilt package audit passed 1036 checks (70 entries, 257,238,627 bytes;
+stripped `rustc` 212,429,248 and `rust-slopld` 1,074,448 bytes; archive
+SHA-256 `085b65f234fd5e4d921a607f7539356dc525dfa3521b893bb0de4d2fdc7bcbc9`).
+Its unstripped tools passed ELF and link-map audits (261 and 27 inputs).
+The `native-init` C probe object moved out of `build/r6/` so the base audit
+does not reject it as an optional Rust input. `run-test-rust-native` passed
+9 checks under KVM in 64 s (`QEMU_MEM=2048`, kernel 7.3.8-zen1-1-zen),
+including both removed executable links and the base `slophello`.
+
+Library search (2026-12-16, owner request, Claude Opus 5.5): `rust-slopld` now
+applies every `-L` to every `-l`. rustc writes `-lfoo` before the user's `-L`, so
+`rustc -L dir -lstatic=foo` always failed with `cannot find -lfoo`. The new cases in
+`scripts/tests/rust-linker.py` failed before the fix; `make rust-linker-test` and
+`decisions-check` pass after it, and a host rustc 1.100.0 link with a user library
+fails with the old linker and succeeds with the new one. The package was **not**
+rebuilt: the package sizes, hash, link-input counts and `run-test-rust-native`
+result above describe the linker before this fix.
+
+**Rust host R6 native compiler package gate passed (`rust-r6-native`, D-169, 2026-12-15).**
+`rust-port/compiler.py` built the static-Cranelift native `rustc 1.100.1` and the
+original `rust-port/slopld.rs` static linker from the hash-checked local
+`rustc-1.100.1-src.tar.xz` (SHA-256 `0478d9d8…a5ad`, only under `build/r6/`),
+with the built-in `x86_64-unknown-slopinux` target, static/local-exec TLS and
+gzip-compressed target `.rmeta` metadata. It produced the signed test-key
+`rust-1.100.1-x86_64.slpkg` (108,352,359 bytes; payload 63 entries,
+257,715,516 bytes < 256 MiB; stripped `rustc` 212,912,576 bytes and `slopld`
+1,099,024 bytes). `scripts/rust-package-audit.py` PASS: 888 checks, 0 failed.
+The stripped packaged `rustc` + `slopld` compiled and ran a host smoke program.
+`make KERNEL=/usr/lib/modules/7.3.7-zen1-1-zen/vmlinuz run-test-rust-native`
+(KVM, QEMU 11.1.4, `QEMU_MEM=2048`, 63 s) PASS with 9/9 checks and the exact
+`rustc-native: PASS` banner: uid 1000 SPAM install/verify of the signed package,
+`rustc 1.100.1 --version`, compile/link/run `tests/rust/native-hello.rs`
+(`native rustc: hello`, `threads ok`, `fs ok`), SPAM removal, executable link
+removed and base `slophello` still working, clean poweroff. A 1 GiB guest
+OOM-killed `spam install`; 2 GiB is the tested size. This remains opt-in only:
+default images, `make`, `make check` and `make run-tests` never build, install
+or link the package. Limits: no proc macros, Cargo, self-hosting, unwinding or
+guest inline assembly; the package uses a deterministic test signing key and is
+not a distributed release. Base/regression: `make check-env` OK,
+`run-test-rust-std` PASS (R5 guest), `run-test` PASS (base slophello),
+`scripts/elf-audit.py` for the native init PASS, host packaged-rustc smoke
+PASS, `decisions-check` PASS; local long-path `spam-build-run` remains the
+pre-existing `make check` stop.
+
+**Rust host R5 opt-in core gate passed (`rust-r5-std`, D-168, 2026-12-15).**
+Review #242 (2026-12-16): the expanded guest failed on the old adapters,
+then `run-test-rust-std` passed under KVM with exact directory entries,
+recursive removal and sibling preservation, checked open flags, long names,
+swapped streams, SIGPIPE, post-wait kill, socket timeouts and error kinds.
+See D-168 for the concurrent deletion limit.
+CI flagged the process-lifetime `/dev/null` reservations as leaked. Track
+their ownership explicitly; GCC `-fanalyzer` and the R5 KVM guest passed.
+The separate `x86_64-unknown-slopinux` target, `rust-port/` adapters and C
+ABI shim cross-built upstream `std` from hash-checked local
+`rust-src-1.100.1.tar.xz` (host rustc/cargo 1.100.1). The static guest linked
+only 24 allowed inputs (13 target rlibs, port objects, `start.o`,
+`libsloplibc.a`) and passed ELF audit 7/7. QEMU PASS (`rust-std: PASS`):
+`println!`, `thread::scope` with `Mutex`/`Barrier`, four TLS destructors,
+`std::io::pipe`, args/env/paths, filesystem create/read/seek/sync/permissions/
+copy/rename/symlink/read_dir/remove, `Command` output/status/ENOENT, TCP echo
+with `ToSocketAddrs`, UDP loopback and the main TLS drop. GCC `-fanalyzer`
+PASS on `rust-port/platform.c` and `tests/rust/optional-init.c`. Base regression
+on this branch: `libc-test-run` PASS (four variants, including 32 MiB),
+`rust-test-run` PASS (8 cases), `clippy-sloplibc`, `clippy-rust-test` and
+`decisions-check` PASS. All upstream sources stay under `build/`; nothing
+enters base `make`, `make check` or `make run-tests`. Local `make check` now
+passes `check-env`; in this long workspace path it stops in the existing
+`spam-build-run` AF_UNIX path-length test (CI uses a short path). R6 on
+`rust-r6-native` followed (above); no default-image change.
+
+**Optional Rust package (D-167, 2026-12-15, `rust-optional-package` on PR #241).**
+Owner approved upstream `std`, `rustc` and necessary toolchain components
+only as an explicit SPAM install on sloplibc. Package **PLANNED**, no artifact
+or default image change. `decisions-check` passed; `make check` stopped at
+the local Clippy version gate. R4 full KVM `run-tests` passed on f121256f.
+
+**Rust host R4 gate passed (`sloplibc-r4-unix` on PR #240, D-165/166,
+2026-12-15).** Checked Rust 1.96 Unix call sites. Added returning handlers,
+alternate signal stacks, current-worker stack queries, vector and positional
+I/O, PATH exec, canonical paths and address lists over the native resolver.
+Host PASS: four libc builds, Rust (8 cases), targeted Clippy, resolver unit
+(115), fuzz (12,000), host (72), slopbox (223), slopsh (183), ELF audit (51
+plus parser tests), `make analyze` (246 C sources, 30 Rust crates) and
+`decisions-check`. KVM PASS: libc, libc UBSan, Rust (16 checks). Fixed the
+optimized guard-fault test by publishing its expected address atomically.
+Full R3 `run-tests` passed on 25d3e940. R4 full regression tracked on its PR.
+Local `make check` still blocked by Arch Clippy version formatting. No new
+dependencies. Main stack bounds unknown; no posix_spawn or named services.
+This tests the native ABI via `no_std`; upstream `std` is R5.
+
+**Rust host R3 gate passed (`sloplibc-r3-complete` on PR #239, D-163/164,
+2026-12-15).**
+Review #239: keep the exit-handler thread counted during worker joins.
+`slop-last-thread` timed out before the fix; `make libc-test-run` passed
+afterwards, including late detachment after kernel task exit under 32 MiB.
+Public pthread creation, attributes, identity, join, detach
+and exit, serialized process callbacks and static TLS destructors. Rust tests
+now use the public ABI directly. Reviewed shared state and documented caller
+obligations in ARCHITECTURE.md. No upstream `std`, unwinding or cancellation.
+Host PASS: four libc builds including 32 MiB tests and parallel exit registration,
+Rust (8 host cases), slophello, allocator debug and scaling, slopsh (183),
+slopbox (223), ELF audit (51 plus parser tests), `make analyze` (244 C sources,
+30 Rust crates; final thread tests also checked separately). KVM PASS:
+libc and libc UBSan (260 joined stress workers, 161 detached per guest,
+competing joiners, stale IDs after fork), Rust (15 checks including 64 TLS
+destructor runs). Full `run-tests` tracked on the PR; #237 and #238 passed
+in isolation. `make check` still stops at check-env: Arch reports bare
+`clippy 0.1.100` for rustc 1.100.1, without the expected trailing details.
+
+**Rust host #3i (`sloplibc-thread-stdio` on PR #238, D-162, 2026-12-14).**
+Review #238 (2026-12-16): flush-all rechecks direction while waiting for
+an update stream. The forced write-to-read regression failed before the
+fix and `make libc-test-run` passed afterwards. Reset the simulated read
+state before the real fork probe; `make run-test-libc` passed under KVM.
+Per-stream locks serialize complete operations. The open list is protected
+against concurrent flush-all and close. A fork child resets busy streams with
+an error. Host regression reproduced mixed records before the fix. PASS:
+four libc variants (2048 records and blocked FIFO), Rust (8 cases), slopsh
+(183 tests), slopbox (223 checks), ELF audit (51 runs plus parser tests),
+GCC analyzer on stdio, printf and the stream test, KVM libc, libc UBSan and
+Rust (14 checks). `make check` still blocked by Clippy version detection.
+Full KVM `run-tests` tracked on the PR. The #236 snapshot passed `run-tests`.
+
+**Rust host #3h (`sloplibc-thread-userdb` on PR #237, D-161, 2026-12-14).**
+Passwd, group and shadow records, member lists and diagnostics are per-thread;
+trust policy is process-wide. Worker exit frees the three buffers after key
+destructors. Five isolation assertions failed in KVM before the fix. PASS
+afterwards: four host libc variants including 40 failed 1 MiB reads in separate
+workers under 32 MiB, userdb fuzz (10,000 cases, three builds), GCC analyzer
+on the parser, storage and tests, slopuser, passwd and slopinit host suites,
+Rust (8 host cases), KVM libc, libc UBSan, Rust (14 checks) and console login
+(47 checks). Local `make check` still blocked by Clippy version detection.
+Full KVM `run-tests` tracked on the PR.
+
+**Rust host #3g (`sloplibc-thread-env` on PR #236, D-160, 2026-12-14).**
+Environment calls are locked. Each thread retains its last `getenv` result
+through libc writes until its next lookup or exit. Zone reloads snapshot TZ
+and TZDIR together. Direct `environ` traversal still requires excluding writers.
+KVM reproduced two stale-result failures before the fix. PASS after: four
+host libc variants, Rust (8 host cases), KVM libc, libc UBSan and Rust (14
+checks), Clippy for sloplibc, rust-test and spam-library, GCC analyzer on env,
+its test and tz, slopsh (183 tests), spam-unit (7446 checks), ELF audit suite
+(51 runs plus parser tests). `make check` still blocked by Clippy detection.
+Full KVM `run-tests` tracked on the PR; #234 and #235 passed in isolation.
+
+**Rust host #3f (`sloplibc-thread-calendar` on PR #235, D-159, 2026-12-14).**
+Four failures reproduced in KVM before the change: worker clobbered the creator's
+`strtok`, `gmtime`, `localtime` and `tm_zone`. All four now pass, including the
+new TZif reload/round-trip workload. PASS: `libc-test-run` (four variants),
+`slophello-test`, `rust-test-run` (8 cases), GCC analyzer on `tz.c` and
+`libc-test-time.c`, KVM `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust`.
+Local `make check` still blocked by Clippy version detection. Full `run-tests`
+tracked separately on the PR. The #233 snapshot passed full `run-tests`.
+
+**Rust host #3e (`sloplibc-thread-keys` on PR #234, D-158, 2026-12-14).**
+`pthread.h` and Rust FFI now expose `pthread_key_create`, `pthread_key_delete`,
+`pthread_getspecific` and `pthread_setspecific`. Worker exit runs bounded key
+destructors before join. Thread creation remains private. PASS: `libc-test-run`
+(four variants), `rust-test-run` (8 cases), Clippy for sloplibc and rust-test,
+GCC analyzer on the keys and their C tests, ELF audits and KVM `run-test-libc`,
+`run-test-libc-ubsan`, `run-test-rust` (13 checks). Local `make check` stops at
+the Arch Clippy version check. Full `run-tests` tracked separately on the PR.
+The isolated #232 snapshot passed `make run-tests`.
+
+**Rust host #3d (`sloplibc-heap-lock` on PR #233, D-157, 2026-12-14).**
+Internal workers may now use the shared heap. One private futex mutex covers
+the arena and process copying. Other shared libc state is not yet thread-safe.
+Host PASS: `libc-test-run` (four variants), `malloc-debug-run`, `malloc-test-run`
+(four variants, at most 64 visits), `rust-test-run` (8 cases), `clippy-rust-test`.
+KVM PASS: `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust` (12 checks
+including concurrent vector growth). Local `make check` still blocked by
+Clippy version detection. Full `run-tests` tracked separately on the PR.
+
+**Rust host #3c (`sloplibc-thread-start` on PR #232, D-156, 2026-12-14).**
+Internal joinable workers have a guarded stack, fresh TLS, kernel TID exit
+notification and creator-side cleanup. No public pthread ABI. Callbacks must
+avoid unsynchronized state, especially malloc and stdio. Host `libc-test-run`
+PASS (four variants, including 160 short-lived workers under RLIMIT_AS),
+`rust-test-run` PASS (8 cases), Clippy PASS for `rust-test` and `sloplibc`,
+ELF audits PASS. KVM `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust`
+PASS (12 Rust checks). `make check` still blocked by local Clippy detection.
+Full `run-tests` for #231 finished successfully; #3c is tested separately.
+
+**Rust host #3b, TLS errno (D-155, `sloplibc-tls-errno` on PR #231,
+2026-12-14).** C and Rust now access `errno` through `__errno_location()`;
+the unknown-error string buffer also lives in TLS. The fresh-context test
+failed in QEMU before the change and passed afterwards. `make all` PASS,
+`slophello-test`, `libc-test-run` (four variants), `rust-test-run` (8 cases),
+`clippy-sloplibc`, `clippy-rust-test`, KVM `run-test-libc`, `run-test-libc-ubsan`
+and `run-test-rust` PASS. Full `run-tests` started separately. Local `make check`
+still stops at the Arch Clippy version gate. No concurrent thread test yet.
+Integration issue raised with the owner: the separate PR #227 branch rejects
+`_Thread_local` in `slopcc/cgen.c`; coordinate TLS support before combining.
+
+**Rust host #3a, initial-thread static TLS (D-154, `sloplibc-static-tls` on
+PR #229, 2026-12-14).** `slop_start_main` installs static TLS before `main`.
+`readelf -lW`: `libc-test` TLS filesz 3, memsz 40, alignment 8192; `rust-test`
+TLS filesz 0, memsz 1, alignment 1; `slophello` no TLS. PASS: `slophello-test`,
+`libc-test-run` (four variants), `rust-test-run` (8 cases), `clippy-rust-test`,
+ELF audits, KVM `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust`.
+Full `make run-tests` launched separately. `make check` still stops at the
+Clippy version check. `errno` remains global; no secondary threads yet.
+
+**Rust host #2, static ABI (`sloplibc-rust-abi`, on PR #229, 2026-12-14).**
+See ARCHITECTURE §4 for the static bridge and Rust 1.96 reference. The new
+cross-language layout check failed before the `SockaddrIn` fix (C alignment
+4, Rust 2). With `repr(C, align(4))`, `rust-test-run` PASS (8 cases),
+`run-test-rust` PASS (10 checks as PID 1, KVM), ELF audit PASS, no undefined
+symbols (`nm -u`), `clippy-rust-test`, `clippy-sloplibc`, `decisions-check` PASS
+on rustc 1.100.1. `make check` still blocked at the Clippy version check.
+Full `run-tests` launched separately. Rust 1.96 `std` source calls have not
+been verified; that is part of the future port, not the current `no_std` bridge.
+
+**Rust host #2, memory subset (2026-12-14, `sloplibc-rust-memory`).**
+`getauxval(AT_PAGESZ)` and `mprotect` are available in C and Rust; Rust also
+binds `mmap` and `munmap`. `libc-test-run` PASS in four variants; `rust-test-run`
+PASS (8 cases, 9 checks in the plain run); `clippy-sloplibc`, `clippy-rust-test`
+and `decisions-check` PASS. KVM `run-test-libc` and `run-test-libc-ubsan` PASS
+including a child stopped by SIGSEGV on the guard page; `run-test-rust` PASS
+(9 checks). Full `make check` still blocked by the Clippy version check below.
+
+**Rust host workstream #1 (D-153, 2026-12-14).** `sloplibc` now implements
+`posix_memalign`; over-aligned Rust allocations use it and ordinary `free`.
+At this point the heap was single-threaded (superseded by D-157). Host PASS: `libc-test-run` (four variants),
+`malloc-test-run` (four variants and Rust scaling), `rust-test-run` (8 cases),
+`clippy-sloplibc`, `decisions-check`. QEMU KVM PASS: `run-test-libc`,
+`run-test-libc-ubsan`, `run-test-rust` with the installed 7.3.7-zen1-1-zen
+kernel. `make check` stopped at check-env: Arch Clippy reports only `0.1.100`
+and the script cannot verify the match with rustc 1.100.1.
+
+Planning baseline: `nm -D -u` on Arch rustc 1.100.1's x86_64 GNU `libstd-*.so`
+shows 157 distinct strong `@GLIBC_` imports (81 names including `posix_memalign`
+in `nm -g --defined-only` of `libsloplibc.a`, 76 absent) and 9 weak ones
+(1 name present). This measures names only, not a native target's requirements
+or ABI compatibility. Neither `std` nor `rustc` runs in the image yet.
+
 **slopfetch, the second test program (2026-12-13; review fixes 2026-12-16).** A
 new C17 freestanding component (`slopfetch/{main,info}.c`, `logo.h`) prints an
 original slop-bowl logo and OS, Host, Kernel, Uptime, Packages, Shell, User,
@@ -2960,8 +3220,9 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `libc-test-debug`, `malloc-debug`, `malloc-debug-run`, `libc-test-ubsan`, `libc-test-ubsan-debug`, `malloc-debug-ubsan`, `ubsan-trap`, `ubsan-trap-run`, `ubsan-components`, `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan`, `slopuser-ubsan`, `slopuser-test-ubsan`, `login-ubsan`, `passwd-ubsan`, `passwd-test-ubsan`, `libc-test-ubsan-initramfs`, `run-test-libc-ubsan`, `run-qemu-test`, `math-consts-check`, `analyze`, `analyze-test`, `mkcpio-test`, `initramfs-deps-test`, `hostcaps-test`, `slopinit`, `slopctl`, `sloplogd`, `sloplog`, `journal-test`, `ratelimit-test`, `journal-fuzz`, `journal-fuzz-run`, `slopinit-test`, `slopinit-selftest`, `slopinit-test-service`, `logfwd-test`, `logfwd-test-run`, `slopbox`, `slopbox-test`, `slopbox-guard-test`, `slopbox-ps-race-test`, `slopgfx`, `slopgfx-ubsan`, `slopgfx-test-run`, `slopgfx-test-ubsan-run`, `slopsh`, `slopsh-test`, `slopsh-bench`, `userdb-fuzz`, `config-fuzz`, `slopcrypto-test`, `slopcrypto-test-ubsan`, `slopcrypto-test-run`, `slopuser`, `slopuser-test`, `slopuser-test-run`, `getty`, `login`, `passwd`, `passwd-test`, `slopuser-auth-test`, `slopuser-auth-test-run`, `passwd-test-run`, `login-initramfs[-test]`, `vga-initramfs`, `vga-login-initramfs[-test]`, `gfx-initramfs`, `slopinit-initramfs[-test]`, `slopinit-reboot/sigterm/sigint-initramfs`, `slopinit-nolog-initramfs`, `slopsh-initramfs`, `slopinit-test-run`, `sloplog-test`, `sloplog-test-ubsan`, `slopbox-test-ubsan`, `slopuser-test-ubsan-run`, `passwd-test-ubsan-run`, `stage6-disk-test`, `stage6-disk-image`, `run-test-stage6-disk`, `stage6-journal-record`, `stage6-crash-writer`, `run-test-stage6-crash`, `stage6-root-image`, `stage6-root-image-ubsan`, `slopinit-ubsan-initramfs`, `login-ubsan-initramfs`, `run-test-stage6-system`, `run-test-slopinit-ubsan`, `run-test-login-ubsan`, `run-test-stage6-system-ubsan`, `initramfs`, `libc-test-initramfs`, `run`, `run-vga`, `run-vga-login`, `run-gfx`, `run-login`, `run-login-ubsan`, `console-image-test`, `run-slophello`, `run-slopsh`, `run-test`, `run-test-libc`, `run-test-slopinit[-reboot\|-sigterm\|-sigint\|-nolog]`, `run-test-slopsh`, `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, `run-tests`, `repro-check`, `clean`; Stage 9: `slopnet`, `slopnet-test`, `slopnet-parser-test`, `slopnet-unit`, `slopnet-fuzz`, `slopnet-initramfs`, `slopnet-dhcp-initramfs`, `run-test-slopnet`, `run-test-slopnet-dhcp`), `scripts/kernel-module.py` (D-071), `scripts/qemu-accel.sh` (KVM or TCG per boot, D-081), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 10) | n/a | ok 2026-12-05 (`make check`; both Stage 6 disk images, ten initramfs archives, every UBSan component binary and every test binary compared and reproduced; the journal fuzz corpus passes in three builds; three UBSan QEMU suites PASS; missing-tool paths exit 1); 2026-12-10: `slopinit-test-run` 162 checks, `slopgfx-test-run` 71 checks (normal and UBSan), `run-qemu-test` 29 cases, `console-image-test` 6 cases, `vga-login-initramfs-test` 57 checks, `run-test-vga` 11 checks, `run-test-vga-shell` 8 checks and `run-test-gfx` 38 checks PASS | kernel default is Arch `linux-zen` specific (`KERNEL=` elsewhere, D-010) | keep audit coverage |
 | Stage 6 root image | SYSTEM-TESTED | `scripts/make-stage6-root-image.sh`, `scripts/make-disk-image.sh --tree`, `config/slop/services-stage6`, `config/slop/stage6-overlay`, `tests/stage6/journal-record.c`, `tests/stage6/crash-writer.c`; 256 MiB ext4 with the ext4 journal and `errors=remount-ro` (D-080) on virtio with slopinit, slopuser, getty/login, sloplogd, Slopbox/Slopsh, alice/root fixtures and a per-user service | larger root, independent review, a Slopinux `fsck` (none: the kernel's journal replay is the only repair, D-080) | ok 2026-12-05 (ELF audits; fixed UUID/hash seed and `SOURCE_DATE_EPOCH=0`; reproducible); journaled image and `stage6-crash-writer` ok 2026-12-06 in the dev container (ELF audit 7/7, two image builds identical) | `run-test-stage6-system` 33 checks PASS 2026-12-05 across two boots, and the same suite PASS with the UBSan image; `repro-check` compares the normal image byte for byte; `run-test-stage6-crash` (D-080) 93 checks PASS 2026-12-06 in the dev container under TCG: three SIGKILLs mid-write, every next boot replayed the journal and kept every acknowledged record (96, 1,792 and 5,680); on x86_64 with KVM (CI runs 47644461746 and 47646208347, 2026-12-06) the crash suite (93), the 36-check two-boot suite and its UBSan build PASS | fixture passwords/salts are public test data; the image is a test system, not a deployment recipe | Stage 7; an independent review of the setuid tools |
 | ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (seven checks of ARCHITECTURE.md §4.1; check 7 and `--rust-sysroot` added by Stage 8 #1, D-065), wired into `make`; audits slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, slopbox, slopbox-guard-test, slopbox-ps-race-test, slopgfx, slopgfx-ubsan, slopgfx-test, slopgfx-test-ubsan, slopsh, slopsh-fault-test, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopcrypto-test, slopcrypto-test-ubsan, logfwd-test, slopinit-test, slopinit-selftest, slopinit-test-service, slopnet, slopnet-parser-test, resolv-test, stage6-disk-test, stage6-journal-record, stage6-crash-writer, journal-fuzz, journal-fuzz-debug, journal-fuzz-ubsan, slopinit-ubsan, slopctl-ubsan, sloplogd-ubsan, slopbox-ubsan, slopuser-ubsan, slopuser-test-ubsan, login-ubsan, passwd-ubsan, passwd-test-ubsan, rust-test, spam, spam-unit, spam-fuzz, spam-codec, spam-package, spam-core-fixture, spam-fault, spam-core-selftest, the C probe and the Rust probe; self-tests in `scripts/tests/` | — | n/a | ok 2026-12-05 (51 audit runs plus parser unit tests, including the Rust cases (std linked dynamically and statically, runtime rlib placement, look-alike/symlink/fake-sysroot paths) and check 7 (foreign, unlisted and file-local helpers, two-line map entries, a probe without `memcpy` must not link); including the two Stage 6 test binaries; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every new binary |
-| sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `brk`; `access`; process control (`fork` `execve` `waitpid` `wait4` `dup2` `pipe` `pipe2` `setsid` `setpgid` `getpgrp`), signals (`sigemptyset` `sigfillset` `sigaddset` `sigdelset` `sigismember` `sigprocmask` `signalfd` `kill`, `sigaction` for SIG_DFL/SIG_IGN only, D-030), terminals (`tcgetattr` `tcsetattr` `tcgetpgrp` `tcsetpgrp`), `times`; filesystem (`chdir` `getcwd` `mkdir` `rmdir` `mknod` `chmod` `chown` `rename` `link` `symlink` `readlink` `utimensat` `umask` `sync` `mount` `umount2` `statfs` `fstatfs` `ftruncate`), `getuid`/`getgid`/`geteuid`/`getegid`, the `setuid`/`setgid`/`setreuid`/`setregid`/`setresuid`/`setresgid` family with `seteuid`/`setegid`, `getgroups`/`setgroups`/`initgroups`, `ioctl`/`isatty` (`sys/ioctl.h`, Stage 6 #2b), `uname`, `klogctl`, Unix sockets and `poll`, `setsockopt`/`getsockopt`/`recvmsg` with `SO_PASSCRED`, `SO_PEERCRED`, `SCM_CREDENTIALS` and `struct ucred` (Stage 6 #7/#8), `opendir`/`readdir`/`closedir`; user/group/shadow database (`getpwnam` `getpwuid` `getgrnam` `getgrgid` `getspnam`, bounded `/etc/passwd` `/etc/group` `/etc/shadow` parsers, headers `pwd.h` `grp.h` `shadow.h`, Stage 6 #2a, parser limits D-047); shared `key = value` configuration parser (`slopconfig.h`, bounded file/line, `file:line` diagnostics, Stage 6 #6, D-049); file wrappers (`open` `read` `close` `lseek` `unlink` `stat` `fstat` `lstat`); stdio streams and the printf family (integers, strings, pointers, exact floating point; D-015) with flush after `main`; environment (`getenv` `setenv` `unsetenv`), `exit`/`atexit`/`abort`, exact maths basics and integer arithmetic, transcendental maths in `float`/`double`/`long double` with error below 1 ulp (`exp exp2 expm1 log log2 log10 log1p pow sin cos tan asin acos atan atan2 sinh cosh tanh hypot cbrt` and the exact helpers `frexp ldexp scalbn modf`; D-018), `<time.h>` with time zones (POSIX TZ strings and TZif files; D-016); `memcpy`/`memmove`/`memset`/`memcmp`/`bcmp`/`memchr`; string functions (`strlen` `strcpy` `strncpy` `strcmp` `strncmp` `strcat` `strchr` `strrchr` `strstr` `strtok` `strtok_r` `strdup` `strerror`); `<ctype.h>` (C locale, D-014); `malloc`/`calloc`/`realloc`/`free` (`malloc.c`: brk, boundary tags and segregated free lists, a constant bound on every call, immediate coalescing, realloc headroom, boundary-tag and free-list checks that end the process on corruption or `realloc` of freed memory; D-121) with an opt-in debug mode (canaries from the requested size, poison, double-free/realloc-freed detection); `errno` with the values these functions report; `stddef`/`stdarg`/`errno`/`stdlib`/`string`/`ctype`/`stdio`/`fcntl`/`unistd`/`math`/`time`/`signal`/`poll`/`dirent`/`sys/types`/`sys/stat`/`sys/reboot`/`sys/wait`/`sys/signalfd`/`sys/socket`/`sys/un`/`sys/mount`/`sys/utsname`/`sys/statfs`/`sys/klog`/`sys/ioctl` headers; for SPAM's build sandbox (D-112) `unshare`, `slop_clone` (fork into new namespaces), `pivot_root`, `chroot`, `sethostname`, `prctl`, `capget`/`capset`, `getrlimit`/`setrlimit`, `close_range`, `O_PATH`, `EUSERS` (`sched.h`, `sys/prctl.h`, `sys/capability.h`, `sys/resource.h`) | other C17 maths functions (`erf`, `tgamma`, `asinh`, `fma`, …) and `float`/`long double` variants of the D-016 basics (outside the agreed scope, D-018); `mount`/`umount2` are exercised by slopinit and slopbox in QEMU | ok 2026-12-05 | `libc-test` checks startup/envp/auxv, syscalls, memory functions, string functions, ctype (every value from EOF to 255 against reference lists), file wrappers, user/group/shadow parsers (valid, missing, malformed, over-long, embedded NUL, members and shadow fields; all four host builds and the default/UBSan builds in QEMU), identity syscalls (every set*id family, getresuid/getresgid, forked setuid/setgroups/initgroups, fail-closed initgroups on a missing/untrusted group file, group-list bounds, PTY isatty/TIOCGWINSZ/TIOCSWINSZ/TIOCSCTTY and non-terminal ioctl errors), `ftruncate`, `getsockopt(SO_PEERCRED)`, the shared parser's syntax/limit/diagnostic/callback tests and a 10,000-input configuration fuzz corpus in the debug, UBSan and default builds, a 10,000-file identity-database fuzz corpus in the same three builds, printf formatting (10,561 generated floating-point cases), stdio streams, environment, maths (5,282 generated cases for the D-016 basics; 16,962 for the D-018 functions in all three types), time (gmtime, strftime, localtime and mktime against 24 zones, hostile and fuzzed TZif files) and the heap (split adjacency, odd-size alignment, forced realloc move and shrink, zeroing, ENOMEM including PTRDIFF_MAX and a low RLIMIT_AS, coalescing) on the host and in QEMU; `libc-test-debug` runs the same suite against the debug allocator; `libc-test-ubsan` and `libc-test-ubsan-debug` run it with sloplibc and the tests built with UBSan traps (D-017; default allocator on the host and in QEMU, debug allocator on the host), with no trap hit; `ubsan-trap` proves eight kinds of undefined behaviour trap with SIGILL, plus an overflow inside sloplibc's `abs` (nine probes); `malloc-debug` proves canary overflow (including alignment slack), double free, write-after-free and realloc-after-free detection; `make analyze` covers all C sources and both allocator builds | default build has no canaries (debug mode is opt-in); no thread safety (`strtok`, stdio, the environment, time zones and userdb keep static state); `EINTR` paths untested until signals exist; the error tests' deliberate fd misuse is exempt from three `-fanalyzer` fd checks (`DELIBERATE_FD_MISUSE_BEGIN/END` in `libc-test-file.c`), and the allocator's heap-overflow probes (`malloc-test-probe.c`) from `-Wanalyzer-out-of-bounds` and `-Wanalyzer-malloc-leak`; the D-018 maths functions take about 0.6–1.4 µs per call | add helpers as later components need them |
+| sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `brk`; `access`; process control (`fork` `execve` `waitpid` `wait4` `dup2` `pipe` `pipe2` `setsid` `setpgid` `getpgrp`), signals (`sigemptyset` `sigfillset` `sigaddset` `sigdelset` `sigismember` `sigprocmask` `signalfd` `kill`, `sigaction` `sigaltstack` `raise`, D-165), terminals (`tcgetattr` `tcsetattr` `tcgetpgrp` `tcsetpgrp`), `times`; filesystem (`chdir` `getcwd` `mkdir` `rmdir` `mknod` `chmod` `chown` `rename` `link` `symlink` `readlink` `utimensat` `umask` `sync` `mount` `umount2` `statfs` `fstatfs` `ftruncate`), `getuid`/`getgid`/`geteuid`/`getegid`, the `setuid`/`setgid`/`setreuid`/`setregid`/`setresuid`/`setresgid` family with `seteuid`/`setegid`, `getgroups`/`setgroups`/`initgroups`, `ioctl`/`isatty` (`sys/ioctl.h`, Stage 6 #2b), `uname`, `klogctl`, Unix sockets and `poll`, `setsockopt`/`getsockopt`/`recvmsg` with `SO_PASSCRED`, `SO_PEERCRED`, `SCM_CREDENTIALS` and `struct ucred` (Stage 6 #7/#8), `opendir`/`readdir`/`closedir`; user/group/shadow database (`getpwnam` `getpwuid` `getgrnam` `getgrgid` `getspnam`, bounded `/etc/passwd` `/etc/group` `/etc/shadow` parsers, headers `pwd.h` `grp.h` `shadow.h`, Stage 6 #2a, parser limits D-047); shared `key = value` configuration parser (`slopconfig.h`, bounded file/line, `file:line` diagnostics, Stage 6 #6, D-049); file wrappers (`open` `read` `close` `lseek` `unlink` `stat` `fstat` `lstat`); stdio streams and the printf family (integers, strings, pointers, exact floating point; D-015) with flush after `main`; environment (`getenv` `setenv` `unsetenv`), `exit`/`atexit`/`abort`, exact maths basics and integer arithmetic, transcendental maths in `float`/`double`/`long double` with error below 1 ulp (`exp exp2 expm1 log log2 log10 log1p pow sin cos tan asin acos atan atan2 sinh cosh tanh hypot cbrt` and the exact helpers `frexp ldexp scalbn modf`; D-018), `<time.h>` with time zones (POSIX TZ strings and TZif files; D-016); `memcpy`/`memmove`/`memset`/`memcmp`/`bcmp`/`memchr`; string functions (`strlen` `strcpy` `strncpy` `strcmp` `strncmp` `strcat` `strchr` `strrchr` `strstr` `strtok` `strtok_r` `strdup` `strerror`); `<ctype.h>` (C locale, D-014); `malloc`/`calloc`/`realloc`/`free` (`malloc.c`: brk, boundary tags and segregated free lists, a constant bound on every call, immediate coalescing, realloc headroom, boundary-tag and free-list checks that end the process on corruption or `realloc` of freed memory; D-121) with an opt-in debug mode (canaries from the requested size, poison, double-free/realloc-freed detection); `errno` with the values these functions report; `stddef`/`stdarg`/`errno`/`stdlib`/`string`/`ctype`/`stdio`/`fcntl`/`unistd`/`math`/`time`/`signal`/`poll`/`dirent`/`sys/types`/`sys/stat`/`sys/reboot`/`sys/wait`/`sys/signalfd`/`sys/socket`/`sys/un`/`sys/mount`/`sys/utsname`/`sys/statfs`/`sys/klog`/`sys/ioctl` headers; for SPAM's build sandbox (D-112) `unshare`, `slop_clone` (fork into new namespaces), `pivot_root`, `chroot`, `sethostname`, `prctl`, `capget`/`capset`, `getrlimit`/`setrlimit`, `close_range`, `O_PATH`, `EUSERS` (`sched.h`, `sys/prctl.h`, `sys/capability.h`, `sys/resource.h`) | other C17 maths functions (`erf`, `tgamma`, `asinh`, `fma`, …) and `float`/`long double` variants of the D-016 basics (outside the agreed scope, D-018); `mount`/`umount2` are exercised by slopinit and slopbox in QEMU | ok 2026-12-05 | `libc-test` checks startup/envp/auxv, syscalls, memory functions, string functions, ctype (every value from EOF to 255 against reference lists), file wrappers, user/group/shadow parsers (valid, missing, malformed, over-long, embedded NUL, members and shadow fields; all four host builds and the default/UBSan builds in QEMU), identity syscalls (every set*id family, getresuid/getresgid, forked setuid/setgroups/initgroups, fail-closed initgroups on a missing/untrusted group file, group-list bounds, PTY isatty/TIOCGWINSZ/TIOCSWINSZ/TIOCSCTTY and non-terminal ioctl errors), `ftruncate`, `getsockopt(SO_PEERCRED)`, the shared parser's syntax/limit/diagnostic/callback tests and a 10,000-input configuration fuzz corpus in the debug, UBSan and default builds, a 10,000-file identity-database fuzz corpus in the same three builds, printf formatting (10,561 generated floating-point cases), stdio streams, environment, maths (5,282 generated cases for the D-016 basics; 16,962 for the D-018 functions in all three types), time (gmtime, strftime, localtime and mktime against 24 zones, hostile and fuzzed TZif files) and the heap (split adjacency, odd-size alignment, forced realloc move and shrink, zeroing, ENOMEM including PTRDIFF_MAX and a low RLIMIT_AS, coalescing) on the host and in QEMU; `libc-test-debug` runs the same suite against the debug allocator; `libc-test-ubsan` and `libc-test-ubsan-debug` run it with sloplibc and the tests built with UBSan traps (D-017; default allocator on the host and in QEMU, debug allocator on the host), with no trap hit; `ubsan-trap` proves eight kinds of undefined behaviour trap with SIGILL, plus an overflow inside sloplibc's `abs` (nine probes); `malloc-debug` proves canary overflow (including alignment slack), double free, write-after-free and realloc-after-free detection; `make analyze` covers all C sources and both allocator builds | default build has no canaries (debug mode is opt-in); native pthread lifecycle and TLS (D-154–D-164); raw environ access and direct zone globals still need caller synchronization; blocking read EINTR tested; not all retry paths covered; the error tests' deliberate fd misuse is exempt from three `-fanalyzer` fd checks (`DELIBERATE_FD_MISUSE_BEGIN/END` in `libc-test-file.c`), and the allocator's heap-overflow probes (`malloc-test-probe.c`) from `-Wanalyzer-out-of-bounds` and `-Wanalyzer-malloc-leak`; the D-018 maths functions take about 0.6–1.4 µs per call | add helpers as later components need them |
 | sloplibc Rust interface (`sloplibc/rust/`) | SYSTEM-TESTED | crate `sloplibc` (D-065): hand-written C declarations (`ffi`), global allocator over `malloc`/`realloc`/`free` with over-aligned blocks, panic handler (one line, SIGABRT), aborting `rust_eh_personality`/`_Unwind_Resume`, `write_all`, `outln!`/`errln!` returning `Result<(), Errno>`, byte-string `args`, `entry!` | further socket/build declarations as later items need them; #4 added extraction/crypto, #5 stat/dirent, directory, process and identity FFI | ok 2026-12-05 (`rust-test` and the Rust probe pass the ELF audit with `--rust-sysroot`, 7/7 checks) | `rust-test-run` (8 cases: checks, raw-byte arguments, panic/overflow/out-of-memory abort lines at exact source positions, closed stdout exit 1, usage, no host paths), `run-test-rust` as PID 1 in QEMU, Clippy with `undocumented_unsafe_blocks`, `repro-check` | allocation failure in infallible APIs is a panic (abort), by design (D-065) | Stage 8 #2 onward |
+| Native Rust toolchain package (`rust`, optional D-167/D-169) | SYSTEM-TESTED (original opt-in package) | `rust-port/compiler.py` builds static-Cranelift native `rustc 1.100.1` + `rust-slopld` from the checked `rustc-1.100.1-src.tar.xz`; `rust-port/rust-slopld.rs` original static ELF linker; `scripts/rust-package-audit.py`; `tests/rust/native-init.c` + `native-hello.rs`; `make rust-native-package`/`run-test-rust-native`; package uses deterministic test key | proc macros, Cargo, self-hosting, unwinding, guest inline assembly, production signing/licence release | host linker and policy fixtures in `make check` | original KVM `run-test-rust-native` PASS 9 checks; see #243 review above | 2 GiB guest needed for SPAM install; metadata compression patch; test-key only | R7/later: proc macros, Cargo, self-hosting, release key/licence inventory |
 | slophello | SYSTEM-TESTED | banner, `--fail` exit variant, PID 1 power-off | — | ok 2026-12-02 | host exact-output/exit test ok; `make run-test` PASS 2026-12-02 | Stage 1 fixture only | replaced by slopinit in Stage 3 |
 | slopfetch | UNIT-TESTED | C17 system-information tool: original logo, OS/Host/Kernel/Uptime/Packages/Shell/User/Memory/CPU/Disk/Terminal, color and flags; `SLOPFETCH_OS_RELEASE` test seam and trim-before-unquote os-release parsing | no committed QEMU suite (the live-repo QEMU install is ad hoc); no GPU/resolution/JSON; package count is store objects including unreferenced/build-dependency objects (D-148 owner question) | ok 2026-12-13 (ELF audit) | host `slopfetch-test` 47 checks (PTY color, `NO_COLOR` empty/non-empty, os-release trimming/empty fallback, negative store names, non-ASCII sanitization); `make analyze` PASS; host and ad hoc QEMU live-repo installs PASS (root and alice) | `/proc`/`statfs` Linux only; values are those of the running host; the published 0.1.2 archive was built outside the tree | owner answer on the Packages field; add a committed QEMU suite if the owners want one |
 | slopinit | SYSTEM-TESTED | PID 1 mounts `/proc` `/sys` `/dev` `/run` `/tmp`, opens `/dev/console` for fds 0–2, sets `PATH`/`HOME`/`USER`/`SHELL`/`TERM`/`PWD`, blocks signals and reads them through `signalfd`, reaps children and orphans, with the word `slop.rescue` on the kernel command line runs a root Slopsh on the console before any unit or account file is read and ends whatever it left running when it exits (D-077), names the `FILE:LINE` of a damaged account database when a unit's user or group cannot be resolved (D-077), loads units through sloplibc's shared parser from available/ and enabled/ symlinks (D-049), orders `after`/`requires`, starts `simple`/`oneshot`/`notify` units, restarts per policy with backoff, enforces `start_timeout` (oneshot default 30 s, 0 disables) and `ready_timeout` (notify default 30 s, 1–3600 s; a missed deadline is final, D-052, D-061), abandons a start wait when SIGTERM/SIGINT is pending (D-061), drains every service while waiting, stops process groups with SIGTERM then SIGKILL after `stop_timeout`, forwards stdout/stderr to sloplogd through a bounded non-blocking buffer, serves `/run/slop/control.sock` (`slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot/reload/--now`), hands `console = interactive` units the selected tty as stdin/stdout/stderr and controlling terminal (the active console, or an explicit `tty = ttyN|ttySN`, D-025/D-124), resolves per-unit `user`/`group` names through `getpwnam`/`getgrnam` at load, sets the child's `HOME`/`USER`/`LOGNAME`/`SHELL` from the passwd entry and drops identity with `initgroups`/`setgroups`, `setgid`, `setuid` before `exec` (Stage 6 #4, D-050), stops a running dependent when its required unit fails after boot (D-052), and powers off/reboots on command or SIGTERM/SIGINT | socket activation, targets, cgroups | ok 2026-12-05 (ELF audit) | `slopinit-test` 162 host checks (console/user/group parsing, resolution, missing accounts, duplicate keys, invalid names, `type = notify`, `ready_timeout`, the `tty` key for `tty1`..`tty63`/`ttyS0`..`ttyS3` including invalid and duplicate values, definition equality, the reload plan, the required-unit depth limit and its dependent cascade, `slop_write_all` under short writes); `logfwd-test` 4 checks; QEMU `run-test-vga` PASS 11 checks 2026-12-10 (dual-console image: serial root login, `tty1` login prompt in `/dev/vcs1`, alice login/`id`/`slopbox echo` through QMP `send-key`, screenshot, clean poweroff; D-123/D-124); QEMU `run-test-slopinit` (poweroff), `-reboot`, `-sigterm`, `-sigint`, `-nolog` and `run-test-slopsh` PASS 2026-12-05, including start times out, busy-output drain, restart cancellation, Slopbox smoke, `sloplog -f`, notify readiness/timeout, cross-session rejection, reload, required-unit failure, `enable --now`, the 0600 readiness socket, and service identity/environment checks; `run-test-slopinit-ubsan` PASS 2026-12-05 (144 selftest checks); the Stage 6 #9 ext4 image runs logger, getty and a per-user service PASS 2026-12-05; reports in `build/reports/` | root-only control/journal sockets; no cgroups | Stage 7 |
@@ -3009,7 +3270,8 @@ Target list in `docs/ROADMAP.md` Stage 2.
 | `fork` `execve` `waitpid` `wait4` `dup2` `pipe` `pipe2` `setsid` `setpgid` `getpgrp` | implemented | `libc-test-process.c` (getpgrp of PID 1 and of a new group leader, exit status, WNOHANG, SIGTERM, ECHILD, exec ENOENT, setsid, dup2 and pipe) on the host and in QEMU; slopinit execs every service in QEMU |
 | `sigemptyset` `sigfillset` `sigaddset` `sigdelset` `sigismember` `sigprocmask` `signalfd` `kill` | implemented | `libc-test-signal.c` (set membership, invalid signals, blocked SIGUSR1 through signalfd, poll, non-blocking read, EINVAL/ESRCH) on the host and in QEMU; SIGTERM/SIGINT tested by the slopinit QEMU suites |
 | `tcgetattr` `tcsetattr` `tcgetpgrp` `tcsetpgrp` (`termios.h`, kernel `struct termios`) | implemented | `libc-test-process.c`: ENOTTY on a pipe and EBADF on the host and in QEMU; on a host pseudo-terminal as the controlling terminal of a new session (host-only: the QEMU test image has no devpts): attributes read, changed with TCSANOW, restored with TCSADRAIN/TCSAFLUSH, EINVAL for a bad action, foreground group handed to another group and taken back with SIGTTOU blocked, EPERM for a group in another session; layout checked by `_Static_assert` |
-| `sigaction` | partial (D-030): only SIG_DFL and SIG_IGN can be installed; function handlers and `sa_flags` are refused with EINVAL (no asynchronous handlers, D-019) | `libc-test-signal.c`: read, install SIG_IGN (survives a real SIGUSR1, inherited by a child), restore SIG_DFL (kills a child), EINVAL for a handler, flags, SIGKILL, signals 0 and 65 |
+| `sigaction` `sigaltstack` `raise` | native subset (D-165) | `libc-test-signal.c`, `libc-test-thread.c`: dispositions, masks, EINTR/restart, handler return, fault address, alternate stack and worker bounds |
+| Unix I/O, paths, lookup (D-166) | integration-tested | `libc-test-file.c`, `libc-test-process.c`, `libc-test-inet.c`, `tests/rust/abi.rs`: partial transfers, 64-bit offsets, PATH exec, realpath, address lists and ABI |
 | `chdir` `getcwd` `mkdir` `rmdir` `mknod` `chmod` `chown` `rename` `link` `symlink` `readlink` `utimensat` `umask` `sync` `access` | implemented | `libc-test-fs.c` (access modes for root and non-root, ENOENT/ENOTDIR/EINVAL, directory lifecycle, getcwd/ERANGE, rename, hard link, chown, utimensat, umask, symlink follow/no-follow, readlink truncation, QEMU-only mknod, mknod rejecting a device number wider than 32 bits with EINVAL, opendir/readdir) on the host and in QEMU |
 | `getuid` `getgid` `uname` (`struct utsname`) | implemented | `libc-test-fs.c` (id values, Linux sysname, terminated fields) on the host and in QEMU; used by slopbox |
 | `sendto` `recvfrom` `sendmsg` `recvmsg` `setsockopt` `getsockopt` `getsockname` `getpeername`; `AF_INET`/`AF_INET6`/`AF_NETLINK` address structs (`netinet/in.h`, `sys/uio.h`) | implemented (Stage 9 #1) | `libc-test-inet.c`: UDP over IPv4 and IPv6 loopback with sender addresses, `sendmsg`/`recvmsg` with scatter/gather and truncation, TCP connect/accept with `getsockname`/`getpeername`, socket options read back, error paths (EBADF, ENOTSOCK, EINVAL, EAFNOSUPPORT, ECONNREFUSED, ENOTCONN, ENOPROTOOPT), on the host and in QEMU; slopnet uses them over netlink, UDP, TCP and ICMP in the QEMU network suites |
@@ -3033,7 +3295,7 @@ Target list in `docs/ROADMAP.md` Stage 2.
 | `strlen` `strcpy` `strncpy` `strcat` | implemented | `libc-test-string.c` (empty and 1000-byte strings, embedded NUL, guard bytes after each destination, `strncpy` NUL padding, no terminator at count, truncation, count 0, no read past the source NUL), host and QEMU |
 | `strcmp` `strncmp` | implemented | `libc-test-string.c` (equal, ordering both ways, prefixes, unsigned-char comparison of high bytes, bytes after NUL ignored, `strncmp` count 0 and count limit), host and QEMU |
 | `strchr` `strstr` | implemented | `libc-test-string.c` (first/middle/last match, absent, `strchr` finds the NUL, int-to-char conversion, high bytes; `strstr` empty needle and haystack, needle past the end, retry after a partial match), host and QEMU |
-| `strtok` | implemented (not reentrant, D-014) | `libc-test-string.c` (initial NULL state, empty fields, leading/trailing and multi-byte delimiter sets, only delimiters, empty string, no delimiter, empty set, set changed between calls, NULL after the end), host and QEMU |
+| `strtok` | implemented (one stream per thread, D-159) | `libc-test-string.c` (initial NULL state, empty fields, leading/trailing and multi-byte delimiter sets, only delimiters, empty string, no delimiter, empty set, set changed between calls, NULL after the end), `libc-test-time.c` (worker isolation), host and QEMU |
 | string functions and `errno` | implemented (none can fail) | `libc-test-string.c` checks that `errno` is unchanged |
 | `<ctype.h>`: `isalnum` `isalpha` `isblank` `iscntrl` `isdigit` `isgraph` `islower` `isprint` `ispunct` `isspace` `isupper` `isxdigit` `tolower` `toupper` | implemented (C locale only, D-014) | `libc-test-ctype.c`: every function for every value from EOF to 255 against reference lists from C17 7.4, seven out-of-range values unclassified/unmapped, `errno` unchanged; host and QEMU |
 | `brk(2)` syscall use in the allocator | implemented | heap tests on the host and in QEMU |
@@ -3046,8 +3308,9 @@ Target list in `docs/ROADMAP.md` Stage 2.
 | standard streams and exit flush | implemented | host script: stdout line buffered, stdin read flushes the prompt, stdout flushed after `main`, stderr unbuffered |
 | `printf` `fprintf` `sprintf` `snprintf` `vprintf` `vfprintf` `vsprintf` `vsnprintf` | implemented (`%n`, wide characters and `L` deliberately rejected with EINVAL, D-015) | `libc-test-printf.c`: >100 integer/string cases (all lengths, flags, width/precision incl. `*`, INT_MIN/LLONG_MIN, `#` rules, truncation, size 0, `%.Ns` against a guard page), EINVAL for unsupported/malformed formats with nothing written, EOVERFLOW for widths/precisions/results above INT_MAX; `libc-test-float.c`: 10,561 generated `f F e E g G a A` cases (edge values, ties, subnormals, DBL_MAX, precisions to 1100, every flag/width/precision) plus `*`, `l`, streams and EOVERFLOW before writing; streams via `libc-test-stdio.c` |
 | `errno` (storage and the values the functions above report) | partial, accepted by the owner (D-062): defines the codes sloplibc functions report (37 on 2026-12-05); more are added with the first function that reports them | `libc-test` |
-| `getenv` `setenv` `unsetenv` | implemented | `libc-test-env.c`: whole-name matching, overwrite flag, empty and `=` values, growth to 200 variables, 1000 replacements under the debug allocator, an assigned `environ` with duplicates, EINVAL cases, ENOMEM (limited run), host and QEMU |
-| `exit` `atexit` (32 handlers) | implemented | host modes checked by the script: reverse order, a handler registered during exit, the 33rd `atexit` failing, stdio flushed after handlers, return from `main` |
+| `getenv` `setenv` `unsetenv` | synchronized (D-160) | `libc-test-env.c`: retained lookup across worker writes and exit, fork in QEMU, whole-name matching, overwrite flag, empty and `=` values, growth to 200 variables, 1000 replacements under the debug allocator, an assigned `environ` with duplicates, EINVAL cases, ENOMEM (limited run), host and QEMU |
+| `exit` `atexit` (32 handlers) | synchronized (D-163) | host modes: reverse order, registration during exit, parallel registration, TLS before handlers, 33rd registration rejected, stdio flush, return from `main` |
+| pthread lifecycle and TLS destructors | integration-tested (D-163/164) | `libc-test-pthread.c`, `libc-test-thread.c`, `libc-test-keys.c`, `tests/rust/abi.rs`: host and KVM, including explicit exit, join race, detached reclamation and Rust `Drop` |
 | `abort` | implemented | host modes: status 134 with SIGABRT normal, blocked and inherited-ignored; stdio not flushed |
 | `abs` `labs` `llabs` `div` `ldiv` `lldiv` | implemented | `libc-test-math.c` (signs of quotient and remainder, LONG_MAX range), host and QEMU |
 | `fabs` `copysign` `floor` `ceil` `trunc` `round` `fmod` `sqrt` `fmin` `fmax` | implemented (double only, errno never set, D-016) | `libc-test-math.c`: 5,282 generated cases bit for bit (signed zeros, ties, 2^52 boundaries, subnormals, inf, quiet and signaling NaN); 3 million scratch differential cases against glibc |
@@ -3360,6 +3623,15 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
     and a full-capability root run were not run locally.
   - Not yet recorded: the pull request's CI run (`make check`, `make check (root)`,
     `make run-tests`), which is the evidence for everything not run locally.
+
+## Rust host CI follow-up (2026-12-15)
+
+- From #231: the P-256 branch audit now includes sloplibc's `errno.o`.
+  The D-155 accessor has no conditional branches; it is checked, not exempted.
+- From #229: `check-env` accepts matching Clippy without build metadata
+  (26 tools, 14 version cases passed). The SPAM expiry test distinguishes
+  HTTP 404 from port 40469; the original CI diagnostic now passes and a
+  diagnostic with an added HTTP 404 still fails.
 
 ## Known issues
 
@@ -3738,6 +4010,14 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   future linker script must live in the repository (ARCHITECTURE.md §4.1).
 
 ## Next tasks (in priority order)
+
+Rust host track (owner request 2026-12-14): see [ROADMAP](ROADMAP.md#rust-host-workstream-owner-request-2026-12-14)
+item 6 (D-167/D-169): the opt-in `rust` SPAM package, distinct package audit,
+clean-guest install/compile/run/remove gate and static-Cranelift native `rustc`
+with original `rust-slopld` are on `rust-r6-native`. Remaining later gates:
+proc macros, Cargo, self-hosting, guest inline assembly (packaged assembler),
+and a production signing key/licence release review. Keep the base `no_std`
+audit intact.
 
 1. Display (owner request 2026-12-10, D-123–D-128). Phases T, G0/G1a, G2a and G3 are
    implemented: VGA text, the explicit `tty` key, dual-console tests, the `bochs` module

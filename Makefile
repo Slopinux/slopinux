@@ -47,7 +47,7 @@ LDFLAGS := -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
 # (Stage 2 criterion 5a, D-017). Used only for test binaries, never for runtime images.
 UBSAN_FLAGS := -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all
 
-# Rust (D-065). make calls rustc directly: no Cargo, no crates. The target is the
+# Base Rust (D-065). make calls rustc directly: no Cargo, no crates. The target is the
 # toolchain's ordinary x86_64 Linux target used freestanding: every crate is
 # #![no_std], only the prebuilt core, alloc and compiler_builtins are linked, and GNU ld
 # is called directly so that no compiler driver adds CRT objects or libraries.
@@ -96,6 +96,8 @@ PROBE_OBJS := $(OBJ)/toolchain-probe/start.o $(OBJ)/toolchain-probe/probe.o
 
 SLOPLIBC_START := $(OBJ)/sloplibc/arch/x86_64/start.o
 SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
+                        $(OBJ)/sloplibc/arch/x86_64/thread-start.o \
+                        $(OBJ)/sloplibc/arch/x86_64/sigreturn.o \
                         $(OBJ)/sloplibc/src/abort.o \
                         $(OBJ)/sloplibc/src/at.o \
                         $(OBJ)/sloplibc/src/calendar.o \
@@ -128,6 +130,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/memfd.o \
                         $(OBJ)/sloplibc/src/mman.o \
                         $(OBJ)/sloplibc/src/module.o \
+                        $(OBJ)/sloplibc/src/mutex.o \
                         $(OBJ)/sloplibc/src/namespace.o \
                         $(OBJ)/sloplibc/src/netif.o \
                         $(OBJ)/sloplibc/src/netutil.o \
@@ -135,12 +138,17 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/printf.o \
                         $(OBJ)/sloplibc/src/printf-float.o \
                         $(OBJ)/sloplibc/src/process.o \
+                        $(OBJ)/sloplibc/src/paths.o \
+                        $(OBJ)/sloplibc/src/netdb.o \
+                        $(OBJ)/sloplibc/src/pthread.o \
+                        $(OBJ)/sloplibc/src/pthread-attr.o \
                         $(OBJ)/sloplibc/src/random.o \
                         $(OBJ)/sloplibc/src/resolv.o \
                         $(OBJ)/sloplibc/src/resource.o \
                         $(OBJ)/sloplibc/src/signal.o \
                         $(OBJ)/sloplibc/src/socket.o \
                         $(OBJ)/sloplibc/src/startup.o \
+                        $(OBJ)/sloplibc/src/static-tls.o \
                         $(OBJ)/sloplibc/src/stat.o \
                         $(OBJ)/sloplibc/src/statfs.o \
                         $(OBJ)/sloplibc/src/stdio.o \
@@ -150,10 +158,13 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/string.o \
                         $(OBJ)/sloplibc/src/sync.o \
                         $(OBJ)/sloplibc/src/tcpconnect.o \
+                        $(OBJ)/sloplibc/src/thread.o \
+                        $(OBJ)/sloplibc/src/thread-keys.o \
                         $(OBJ)/sloplibc/src/time.o \
                         $(OBJ)/sloplibc/src/tz.o \
                         $(OBJ)/sloplibc/src/unistd.o \
-                        $(OBJ)/sloplibc/src/userdb.o
+                        $(OBJ)/sloplibc/src/userdb.o \
+                        $(OBJ)/sloplibc/src/userdb-storage.o
 SLOPLIBC_MALLOC       := $(OBJ)/sloplibc/src/malloc.o
 SLOPLIBC_OBJS         := $(SLOPLIBC_COMMON_OBJS) $(SLOPLIBC_MALLOC)
 SLOPLIBC_DEBUG_MALLOC := $(OBJ)/sloplibc/src/malloc-debug.o
@@ -479,6 +490,9 @@ LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-config.c 
                    tests/sloplibc/libc-test-inet.c tests/sloplibc/libc-test-math.c \
                    tests/sloplibc/libc-test-mtrans.c \
                    tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-process.c \
+                   tests/sloplibc/libc-test-thread.c \
+                   tests/sloplibc/libc-test-keys.c \
+                   tests/sloplibc/libc-test-pthread.c \
                    tests/sloplibc/libc-test-signal.c tests/sloplibc/libc-test-socket.c \
                    tests/sloplibc/libc-test-mman.c \
                    tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c \
@@ -733,7 +747,9 @@ CLIPPY_ROOTS += $(2)
 -include $(RUST_DEPS)/$(1).d
 endef
 
-$(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs))
+RUST_ABI_OBJ := $(OBJ)/tests/sloplibc/rust-abi.o
+-include $(RUST_ABI_OBJ:.o=.d)
+$(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs,,$(RUST_ABI_OBJ)))
 # The allocator scaling test through Rust's global allocator (D-121), linked against the
 # instrumented allocator object ahead of libsloplibc.a.
 $(eval $(call RUST_PROGRAM,malloc-scale-rust,tests/rust/malloc-scale.rs,,$(OBJ)/malloc-test/malloc.o))
@@ -1106,6 +1122,53 @@ $(RUST_TEST_INITRAMFS): $(RUST_TEST_AUDIT) scripts/make-initramfs.sh scripts/mkc
 	    scripts/make-initramfs.sh $(RUST_TEST) $@ $(ROOTFS_RUST_TEST)
 
 rust-test-initramfs: $(RUST_TEST_INITRAMFS)
+
+# D-167: upstream Rust is opt-in. Never add this to all, check or a base image.
+.PHONY: rust-std-guest run-test-rust-std
+RUST_SRC_ARCHIVE ?= $(BUILD)/rust-src-1.100.1.tar.xz
+R5_DIR := $(BUILD)/rust-port
+rust-std-guest: $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p "$(R5_DIR)"
+	@$(CC) $(CFLAGS) -c tests/rust/optional-init.c -o "$(R5_DIR)/init.o"
+	@$(CC) $(CFLAGS) -c rust-port/platform.c -o "$(R5_DIR)/platform.o"
+	@RUSTC="$(RUSTC)" $(PYTHON) rust-port/build.py "$(BUILD)" "$(RUST_SRC_ARCHIVE)"
+
+run-test-rust-std: rust-std-guest
+	@SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    scripts/make-initramfs.sh "$(R5_DIR)/guest" "$(R5_DIR)/guest.cpio" "$(R5_DIR)/rootfs"
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(R5_DIR)/guest.cpio" \
+	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (optional Rust std)" BANNER="rust-std: PASS" \
+	    BANNER_WHOLE=1 scripts/run-qemu.sh test
+
+# D-167 R6: opt-in native compiler package, built and tested only when requested.
+.PHONY: rust-native-package rust-native-guest run-test-rust-native
+R6_DIR := $(BUILD)/r6
+R6_SRC_ARCHIVE ?= $(R6_DIR)/rustc-1.100.1-src.tar.xz
+R6_INIT := $(R6_DIR)/native-init
+R6_PACKAGE := $(R6_DIR)/rust-1.100.1-x86_64.slpkg
+R6_INITRAMFS := $(R6_DIR)/rust-native-initramfs.cpio
+RUST_NATIVE_TIMEOUT ?= 600
+
+rust-native-package: $(BUILD)/.audit-spam
+	@RUSTC="$(RUSTC)" $(PYTHON) rust-port/compiler.py "$(BUILD)" "$(R6_SRC_ARCHIVE)"
+
+$(OBJ)/tests/rust/native-init.o: tests/rust/native-init.c
+	@mkdir -p "$(dir $@)"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(R6_INIT): $(OBJ)/tests/rust/native-init.o $(SLOPLIBC_START) $(SLOPLIBC_LIB) scripts/elf-audit.py
+	@mkdir -p "$(R6_DIR)"
+	@$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $< $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@$(PYTHON) scripts/elf-audit.py --map $@.map $@
+
+rust-native-guest: rust-native-package $(R6_INIT) $(BUILD)/.audit-spam $(SLOPHELLO_AUDIT) scripts/make-rust-native-initramfs.py scripts/mkcpio.py
+	@SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD="$(BUILD)" PYTHON="$(PYTHON)" \
+	    $(PYTHON) scripts/make-rust-native-initramfs.py
+
+run-test-rust-native: rust-native-guest
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(R6_INITRAMFS)" \
+	    TIMEOUT="$(RUST_NATIVE_TIMEOUT)" QEMU_MEM=2048 LABEL="QEMU boot (native Rust compiler)" \
+	    BANNER="rustc-native: PASS" BANNER_WHOLE=1 scripts/run-qemu.sh test
 
 run-test-rust: $(RUST_TEST_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(RUST_TEST_INITRAMFS)" \
@@ -3017,7 +3080,12 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/slopinit-initramfs-test.py \
 	    $(SLOPINIT_INITRAMFS) $(SLOPINIT) $(SLOPINIT_CONFIG)
 
-check: check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
+.PHONY: rust-linker-test
+rust-linker-test: $(SLOPHELLO_AUDIT)
+	@RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/rust-linker.py "$(BUILD)"
+	@$(PYTHON) scripts/tests/rust-package.py "$(BUILD)"
+
+check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
        malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test \
        hostcaps-test \

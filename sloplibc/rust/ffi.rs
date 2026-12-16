@@ -12,6 +12,21 @@ pub type c_ulong = u64;
 pub type pid_t = i32;
 pub type size_t = usize;
 pub type ssize_t = isize;
+pub type off_t = i64;
+pub type pthread_key_t = c_uint;
+pub type pthread_t = c_ulong;
+
+#[repr(C)]
+pub struct pthread_attr_t {
+    pub stack_size: size_t,
+    pub guard_size: size_t,
+    pub detach_state: c_int,
+    pub stack_addr: *mut c_void,
+}
+
+pub const PTHREAD_CREATE_JOINABLE: c_int = 0;
+pub const PTHREAD_CREATE_DETACHED: c_int = 1;
+pub const PTHREAD_STACK_MIN: size_t = 16384;
 pub use core::ffi::c_void;
 
 /// `errno.h`: the values Rust code tests for. x86_64 Linux numbers (D-006).
@@ -157,7 +172,7 @@ pub const F_SETFL: c_int = 4;
 pub const F_DUPFD_CLOEXEC: c_int = 1030;
 pub const S_IFIFO: c_uint = 0o010000;
 
-/// `signal.h`: the C `struct sigaction` (SIG_DFL/SIG_IGN only, D-030) and `sigset_t`.
+/// `signal.h`: the C `struct sigaction` and `sigset_t`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SigSet {
@@ -166,13 +181,43 @@ pub struct SigSet {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SigAction {
-    /// 0 = SIG_DFL, 1 = SIG_IGN (a function pointer only when reported, never set).
+    /// 0 = SIG_DFL, 1 = SIG_IGN, otherwise an extern C handler (signature per SA_SIGINFO).
     pub sa_handler: usize,
     pub sa_mask: SigSet,
     pub sa_flags: c_int,
 }
 pub const SIG_DFL: usize = 0;
 pub const SIG_IGN: usize = 1;
+pub const SA_SIGINFO: c_int = 4;
+pub const SA_ONSTACK: c_int = 0x08000000;
+pub const SA_RESTART: c_int = 0x10000000;
+pub const SS_DISABLE: c_int = 2;
+pub const SIGSTKSZ: usize = 65536;
+pub const SIGSEGV: c_int = 11;
+pub const SIGBUS: c_int = 7;
+
+#[repr(C)]
+pub struct SignalStack {
+    pub ss_sp: *mut c_void,
+    pub ss_flags: c_int,
+    pub ss_size: size_t,
+}
+
+/// Fault signal view only: si_addr overlaps other payloads for non-faults.
+#[repr(C)]
+pub struct SigInfo {
+    pub si_signo: c_int,
+    pub si_errno: c_int,
+    pub si_code: c_int,
+    pub si_addr: *mut c_void,
+    reserved: [u8; 104],
+}
+
+#[repr(C)]
+pub struct Iovec {
+    pub iov_base: *mut c_void,
+    pub iov_len: size_t,
+}
 pub const SIG_SETMASK: c_int = 2;
 pub const SIGCHLD: c_int = 17;
 pub const SA_NOCLDWAIT: c_int = 2;
@@ -241,21 +286,72 @@ pub struct Sha256Ctx {
     pub used: size_t,
 }
 
+// sys/auxv.h and sys/mman.h (x86_64).
+pub const AT_PAGESZ: c_ulong = 6;
+pub const AT_MINSIGSTKSZ: c_ulong = 51;
+pub const PROT_NONE: c_int = 0;
+pub const PROT_READ: c_int = 1;
+pub const PROT_WRITE: c_int = 2;
+pub const MAP_PRIVATE: c_int = 2;
+pub const MAP_ANONYMOUS: c_int = 0x20;
+pub const MAP_FAILED: *mut c_void = usize::MAX as *mut c_void;
+
 /// `time.h`: the wall clock.
 pub const CLOCK_REALTIME: c_int = 0;
 /// `sys/reboot.h`
 pub const SLOP_REBOOT_POWER_OFF: c_uint = 0x4321_fedc;
 
 extern "C" {
-    /// `errno.h`. Slopinux processes are single-threaded.
-    #[link_name = "errno"]
-    static mut ERRNO: c_int;
+    /// `errno.h`: the calling thread's writable error slot.
+    fn __errno_location() -> *mut c_int;
     /// `unistd.h`: the process environment, set up by the startup code.
-    #[link_name = "environ"]
-    static mut ENVIRON: *const *const c_char;
+    fn slop_environ() -> *const *const c_char;
+
+    pub fn getauxval(key: c_ulong) -> c_ulong;
+    pub fn mmap(
+        addr: *mut c_void, length: size_t, prot: c_int, flags: c_int, fd: c_int, offset: off_t,
+    ) -> *mut c_void;
+    pub fn mprotect(addr: *mut c_void, length: size_t, prot: c_int) -> c_int;
+    pub fn munmap(addr: *mut c_void, length: size_t) -> c_int;
+
+    // pthread.h: return error numbers directly rather than setting errno.
+    pub fn pthread_create(
+        thread: *mut pthread_t,
+        attr: *const pthread_attr_t,
+        run: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+        arg: *mut c_void,
+    ) -> c_int;
+    pub fn pthread_join(thread: pthread_t, result: *mut *mut c_void) -> c_int;
+    pub fn pthread_detach(thread: pthread_t) -> c_int;
+    pub fn pthread_self() -> pthread_t;
+    pub fn pthread_equal(a: pthread_t, b: pthread_t) -> c_int;
+    pub fn pthread_exit(result: *mut c_void) -> !;
+    pub fn pthread_attr_init(attr: *mut pthread_attr_t) -> c_int;
+    pub fn pthread_getattr_np(thread: pthread_t, attr: *mut pthread_attr_t) -> c_int;
+    pub fn pthread_attr_getstack(
+        attr: *const pthread_attr_t, base: *mut *mut c_void, size: *mut size_t,
+    ) -> c_int;
+    pub fn pthread_attr_destroy(attr: *mut pthread_attr_t) -> c_int;
+    pub fn pthread_attr_setstacksize(attr: *mut pthread_attr_t, size: size_t) -> c_int;
+    pub fn pthread_attr_getstacksize(attr: *const pthread_attr_t, size: *mut size_t) -> c_int;
+    pub fn pthread_attr_setguardsize(attr: *mut pthread_attr_t, size: size_t) -> c_int;
+    pub fn pthread_attr_getguardsize(attr: *const pthread_attr_t, size: *mut size_t) -> c_int;
+    pub fn pthread_attr_setdetachstate(attr: *mut pthread_attr_t, state: c_int) -> c_int;
+    pub fn pthread_attr_getdetachstate(attr: *const pthread_attr_t, state: *mut c_int) -> c_int;
+    pub fn __cxa_thread_atexit_impl(
+        run: unsafe extern "C" fn(*mut c_void), arg: *mut c_void, dso: *mut c_void,
+    ) -> c_int;
+    pub fn pthread_key_create(
+        key: *mut pthread_key_t,
+        destructor: Option<unsafe extern "C" fn(*mut c_void)>,
+    ) -> c_int;
+    pub fn pthread_key_delete(key: pthread_key_t) -> c_int;
+    pub fn pthread_getspecific(key: pthread_key_t) -> *mut c_void;
+    pub fn pthread_setspecific(key: pthread_key_t, value: *const c_void) -> c_int;
 
     // stdlib.h
     pub fn malloc(size: size_t) -> *mut c_void;
+    pub fn posix_memalign(out: *mut *mut c_void, alignment: size_t, size: size_t) -> c_int;
     pub fn realloc(ptr: *mut c_void, size: size_t) -> *mut c_void;
     pub fn free(ptr: *mut c_void);
     pub fn exit(status: c_int) -> !;
@@ -267,6 +363,14 @@ extern "C" {
     // unistd.h
     pub fn read(fd: c_int, buf: *mut c_void, count: size_t) -> ssize_t;
     pub fn write(fd: c_int, buf: *const c_void, count: size_t) -> ssize_t;
+    pub fn pread(fd: c_int, buf: *mut c_void, count: size_t, offset: off_t) -> ssize_t;
+    pub fn pwrite(fd: c_int, buf: *const c_void, count: size_t, offset: off_t) -> ssize_t;
+    pub fn readv(fd: c_int, vec: *const Iovec, count: c_int) -> ssize_t;
+    pub fn writev(fd: c_int, vec: *const Iovec, count: c_int) -> ssize_t;
+    pub fn preadv(fd: c_int, vec: *const Iovec, count: c_int, offset: off_t) -> ssize_t;
+    pub fn pwritev(fd: c_int, vec: *const Iovec, count: c_int, offset: off_t) -> ssize_t;
+    pub fn execvp(file: *const c_char, argv: *const *const c_char) -> c_int;
+    pub fn realpath(path: *const c_char, resolved: *mut c_char) -> *mut c_char;
     pub fn close(fd: c_int) -> c_int;
     pub fn getpid() -> pid_t;
     pub fn kill(pid: pid_t, signal: c_int) -> c_int;
@@ -304,7 +408,10 @@ extern "C" {
     pub fn geteuid() -> c_uint;
     pub fn getegid() -> c_uint;
     pub fn getcwd(buffer: *mut c_char, size: size_t) -> *mut c_char;
+    /// Read-only through this thread's next getenv or exit, even with writers.
     pub fn getenv(name: *const c_char) -> *mut c_char;
+    pub fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
+    pub fn unsetenv(name: *const c_char) -> c_int;
     pub fn fdopendir(fd: c_int) -> *mut DIR;
     pub fn readdir(dir: *mut DIR) -> *mut Dirent;
     pub fn closedir(dir: *mut DIR) -> c_int;
@@ -471,6 +578,8 @@ extern "C" {
     pub fn getresgid(rgid: *mut c_uint, egid: *mut c_uint, sgid: *mut c_uint) -> c_int;
     pub fn getgroups(size: c_int, list: *mut c_uint) -> c_int;
     pub fn sigaction(signum: c_int, act: *const SigAction, oldact: *mut SigAction) -> c_int;
+    pub fn sigaltstack(stack: *const SignalStack, old: *mut SignalStack) -> c_int;
+    pub fn raise(signal: c_int) -> c_int;
     pub fn sigprocmask(how: c_int, set: *const SigSet, oldset: *mut SigSet) -> c_int;
     pub fn nanosleep(req: *const Timespec, rem: *mut Timespec) -> c_int;
     pub fn setgroups(size: size_t, list: *const c_uint) -> c_int;
@@ -497,25 +606,24 @@ const _: () = assert!(core::mem::offset_of!(Sha256Ctx, used) == 104);
 
 /// The current value of `errno`.
 pub fn errno() -> c_int {
-    // SAFETY: a plain read of an initialised C `int`; the process has one thread and
-    // no asynchronous signal handler writes it (signals are taken through signalfd).
-    unsafe { core::ptr::addr_of!(ERRNO).read() }
+    // SAFETY: startup initialized this thread's slot. Do not retain its address.
+    unsafe { __errno_location().read() }
 }
 
 /// The process environment: `NAME=value` strings, NULL-terminated (may be null).
 pub fn environ() -> *const *const c_char {
-    // SAFETY: a plain read of an initialised C pointer; the process has one thread
-    // and nothing writes `environ` asynchronously (setenv runs only when called).
-    unsafe { core::ptr::addr_of!(ENVIRON).read() }
+    // SAFETY: libc locks the pointer read. Users must exclude mutations
+    // throughout any unsafe traversal of the returned array.
+    unsafe { slop_environ() }
 }
 
 /// Set errno before APIs whose null return can also mean end-of-input.
 /// # Safety
-/// No asynchronous writer or other thread may access errno concurrently.
+/// No concurrent access to this thread's error slot, including from a handler.
 pub unsafe fn set_errno(value: c_int) {
-    // SAFETY: the caller guarantees single-threaded access to this C int.
+    // SAFETY: the caller guarantees exclusive access for the duration of the write.
     unsafe {
-        core::ptr::addr_of_mut!(ERRNO).write(value);
+        __errno_location().write(value);
     }
 }
 const _: () = assert!(core::mem::size_of::<Stat>() == 144);
