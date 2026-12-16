@@ -342,7 +342,8 @@ last refreshed for #8 on `stage8-8-profiles`.
 
 - Per scope: `STATE/repositories/list.json` (format 1, the only file ever replaced:
   the commit point of `repo add|remove|update`), `STATE/repositories/s-HEX.json`
-  (immutable trusted states; superseded ones retained until #12),
+  (immutable trusted states; superseded files are deleted after each successful
+  update, D-114 round 2),
   `STATE/cache/<SHA-256>.slpkg` (verified archives only, re-verified on every use;
   a stale plain file is deleted and fetched again by a committing install).
   `list.json` is format 2 (`retained` states of removed repositories); format 1

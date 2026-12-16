@@ -5606,8 +5606,10 @@ raised, its exit status and its class are unchanged. Host case
   2. *What `--fix` repairs:* (a) as built: only the three repairs of decision 2;
      (b) also delete other leftovers (`profiles/.create-*`, `store/stage-*`,
      `.tmp-*` beside `links.json`, unused generations): these are directories or
-     data nothing deletes today, so they wait for cleanup (#12) or this answer.
-     Today `.create-*` is a note and the others are not reported.
+     data nothing deletes today (`spam clean` removes only old listed states,
+     keeping the current state and the 3 before it, D-131), so they wait for a
+     cleanup decision or command; today `.create-*` is a note and the others are
+     not reported.
   3. *Confirmation:* (a) as built: `--fix` without `--yes` prints the report and
      fails `confirm`, changing nothing, when there is something to repair; (b)
      `--fix` repairs at once, as `check` does.
@@ -6114,15 +6116,17 @@ raised, its exit status and its class are unchanged. Host case
   rename before removing it (a state is a tree) while `cache clean` removes single
   files with one `unlinkat` each; `clean` keeps a number of states (3 before the
   current), `cache clean` keeps nothing.
-- **Build caches: unfinished.** This base has no build cache. Stage 8 #11 part 3
-  (`stage8-11c-build`, unmerged, being written by another agent) adds one; this
-  command does not remove it until that branch and this one meet. What `cache clean`
-  needs from it: (1) the place and the name form of its entries (on that branch
-  today `STATE/build-cache/KEY.slpkg`, with a `STATE/build/` work area, owner-only
+- **Build caches: unfinished.** When this was written this base had no build cache;
+  Stage 8 #11 part 3 (`stage8-11c-build`, then unmerged, being written by another
+  agent) added one, now merged (`stage8-11-12-spam`, see "Combined with item 11"
+  below): `STATE/build-cache/KEY.slpkg` and the `STATE/build/` work area exist, and
+  this command leaves them until question 6 below is answered. What `cache clean`
+  needs from it: (1) the place and the name form of its entries (today
+  `STATE/build-cache/KEY.slpkg`, with a `STATE/build/` work area, owner-only
   modes), and which of them are re-creatable copies; (2) a way to tell an entry is
   not in use: a build that reads or writes the build cache holding the scope lock
-  for that time (the branch takes no scope lock today), or another lock `cache
-  clean` can take. The build agent proposed the second: a separate
+  for that time (a build takes no scope lock while its script runs), or another
+  lock `cache clean` can take. The build agent proposed the second: a separate
   `STATE/build/.lock`, held shared by every build and taken exclusive (nonblocking)
   by `cache clean`, which stops with "a build is running", instead of the scope lock
   for a whole build. Recorded here for the owners; not implemented.
