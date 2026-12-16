@@ -301,6 +301,14 @@ def boot_two(image, log_path):
           run_command(console, b"id\n", b"uid=1001(bob)", 15) and
           console.wait_for(b"gid=1001(bob)", 15))
     check("whoami prints bob", run_command(console, b"whoami\n", b"bob\r\n", 15))
+    check("bob's home is bob-only mode 0700",
+          run_command(console, b"stat /home/bob\n", b"Mode: (0700)", 15) and
+          console.wait_for(b"Uid: 1001 Gid: 1001\r\n", 15))
+    check("bob can create and read a private file",
+          run_command(console, b"echo bob-private > /home/bob/private && "
+                                b"cat /home/bob/private\n",
+                      b"bob-private\r\n", 15) and
+          console.wait_for(SHELL_PROMPT, 15))
     # The setuid passwd on the persistent root, run by an ordinary user (D-083).
     console.type(b"passwd\n")
     check("passwd asks bob for the old password",
@@ -331,6 +339,11 @@ def boot_two(image, log_path):
           run_command(console, b"id\n", b"uid=1000(alice)", 15) and
           console.wait_for(b"gid=1000(alice)", 15))
     check("whoami prints alice", run_command(console, b"whoami\n", b"alice\r\n", 15))
+    check("alice cannot list bob's home",
+          run_command(console, b"ls /home/bob\n", b"Permission denied\r\n", 15))
+    check("alice cannot read bob's private file",
+          run_command(console, b"cat /home/bob/private\n",
+                      b"Permission denied\r\n", 15))
     console.type(b"logout\n")
     check("alice's logout returns to the login prompt",
           console.wait_for(LOGIN_PROMPT, 15))
