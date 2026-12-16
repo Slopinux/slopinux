@@ -227,7 +227,14 @@ pub fn inside(alias: &str, e: Error) -> Error {
 /// entry present with the right type, link text, mode and owner, nothing extra.
 pub fn audit_tree(dir: &Fd, alias: &str, tree: &Alias, state: &str, policy: Policy) -> Result<()> {
     let root = open_tree(dir, alias, policy)?;
-    store::audit_profile(&root, "", &tree.files, state, policy.owner()).map_err(|e| inside(alias, e))
+    store::audit_profile(
+        &root,
+        "",
+        &tree.files,
+        state,
+        policy.owner(),
+        &format!("aliases/{}", alias),
+    )
 }
 
 /// The directory must hold exactly the expected entries: a missing, modified or
