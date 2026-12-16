@@ -125,15 +125,6 @@ another CA, update the `--ca` file and tell clients to run `spam repo set-ca mai
 NEW-CA.pem`; the repository's own Ed25519 trust is unchanged. The current
 certificate expires 2027-02-20; renewing it is outside the repository's control.
 
-For an update, use an explicit allowlist: only `repository.json`,
-`metadata/root/*.json`, `metadata/snapshot/*.json`, `metadata/targets/*.json` and
-`packages/*.slpkg`. Never upload `.lock`, private keys, build files or symbolic
-links. Upload the new versioned metadata and package files first, then replace
-`repository.json` last through a temporary file and a rename, so a client never
-sees a timestamp that names files not yet uploaded. Verify the served SHA-256 of
-`repository.json`, the root file and the package afterwards; the published
-values are in the table above.
-
 ## Verified install
 
 On 2026-12-13 a local check ran the user-scope commands above in a scratch state:

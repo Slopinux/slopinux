@@ -538,6 +538,21 @@ def refusals():
     res = spam(["build", r, "--sign-key", repo_key / "key", "--output", out], status=1)
     check("repository directory" in err(res) and "stand-in:" not in err(res), f"key in repo: {err(res)}")
     nothing_left(out, "key in repo")
+    state_key = bad / "key-in-state"
+    state_key.mkdir()
+    shutil.copy2(role_key("package-keyfile"), state_key / "key")
+    (state_key / ".lock").write_text("")
+    (state_key / "profiles").mkdir()
+    d, r, out = recipe("key-in-state", [("file", "hello-1.0.tar", good, [], None)])
+    res = spam(["build", r, "--sign-key", state_key / "key", "--output", out], status=1)
+    check("SPAM state directory" in err(res) and "stand-in:" not in err(res), f"key in state: {err(res)}")
+    nothing_left(out, "key in state")
+    missing_parent = bad / "absent" / "key"
+    d, r, out = recipe("key-missing-parent", [("file", "hello-1.0.tar", good, [], None)])
+    res = spam(["build", r, "--sign-key", missing_parent, "--output", out], status=1)
+    check(f"the signing key file {missing_parent} does not exist" in err(res) and "stand-in:" not in err(res),
+          f"key missing parent: {err(res)}")
+    nothing_left(out, "key missing parent")
     link = bad / "link"
     link.symlink_to(key)
     d, r, out = recipe("key-link", [("file", "hello-1.0.tar", good, [], None)])
@@ -545,6 +560,18 @@ def refusals():
     check("stand-in:" not in err(res), "key: a symbolic link is not followed")
     check(err(res) == f"spam: the signing key file {link} is a symbolic link, which spam does not follow\n", f"key: link message {err(res)}")
     nothing_left(out, "key link")
+
+
+def keyfile_build():
+    """D-146: the 97-byte key file signs a build as it signs a package."""
+    keyfile = role_key("package-keyfile")
+    src = {"hello.sh": b"echo built\n", "fake-install": b"dir bin 755\ncopy hello.sh bin/hello 755\n"}
+    d, r, out = recipe("keyfile-build", [("file", "hello-1.0.tar", tar_bytes("hello-1.0", src), [], None)])
+    res = spam(["build", r, "--sign-key", keyfile, "--output", out, "--json"])
+    j = json.loads(res.stdout)
+    check(j["public_key"] == (role_keys / "package-keyfile.pub").read_text().strip(),
+          f"build keyfile: public key {j['public_key']}")
+    check((out / "hello-1.0-x86_64.slpkg").exists(), "build keyfile: output exists")
 
 
 def runs():
@@ -1621,6 +1648,7 @@ else:
     success()
     http_sources()
     refusals()
+    keyfile_build()
     runs()
     hostile_destdir()
     key_changed()

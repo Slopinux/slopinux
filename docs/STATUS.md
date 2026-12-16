@@ -49,17 +49,24 @@ repository roles and packages; the README walkthrough generates
 64-hex forms stay accepted; a 97-byte file is parsed only with the key-file
 header and exact length, and a corrupt one is refused with no output and no
 cache entry. A `.pub` path, a 32-byte header-only file and a key inside a
-repository directory are refused too, the last with the publisher commands'
-key-hygiene rule. Evidence (local, uid 1000): `spam-unit-run` PASS 7,446
-checks; `spam-build-test.py` PASS 2,380 checks through a short
-`BUILD=/tmp/opencode/sb` (the Makefile's `spam-build-run` path hit `OSError:
-AF_UNIX path too long` in the unchanged `hostile_destdir` socket case before
-the new package check, because this worktree's path is longer than the CI
-checkout); the real `build/bin/spam package` with the generated `packages` key
-file rebuilt the live `hello` archive byte-identically (SHA-256
-`a4cddee0…821d74`); Clippy for the spam library, `spam` and
-`spam-build-fixture` PASS; `make decisions-check` PASS. Not run: `make check`,
-`make run-tests`, the QEMU suites; CI runs them.
+repository or SPAM state directory are refused too, the last with the publisher
+commands' key-hygiene rule; a missing key parent directory names the path. The
+docs no longer claim the key-file header rejects a renamed public key: a raw or
+64-hex public key renamed away from `.pub` and set to mode 0600 is still
+accepted as a legacy seed, which the README warns about and D-146 asks the
+owners to close. Evidence before the review fixes (local, uid 1000):
+`spam-unit-run` PASS 7,446 checks; `spam-build-test.py` PASS 2,380 checks
+through a short `BUILD=/tmp/opencode/sb` (the Makefile's `spam-build-run` path
+hit `OSError: AF_UNIX path too long` in the unchanged `hostile_destdir` socket
+case before the new package check, because this worktree's path is longer than
+the CI checkout); the real `build/bin/spam package` with the generated
+`packages` key file rebuilt the live `hello` archive byte-identically (SHA-256
+`a4cddee0…821d74`). After the review fixes (local, 2026-12-16, uid 1000):
+`spam-build-test.py` PASS 2,391 checks (a build with the 97-byte key file, a
+key inside a SPAM state directory refused, a missing key parent naming the
+path); Clippy for the spam library, `spam` and `spam-build-fixture` PASS; `make
+decisions-check` PASS. Not run: `spam-unit-run` after the review fixes, `make
+check`, `make run-tests`, the QEMU suites; CI runs them.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`

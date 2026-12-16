@@ -181,12 +181,22 @@ fn read_in(dir: &Fd, path: &str, max: usize, what: &str) -> Result<Vec<u8>> {
     })
 }
 
+fn signing_key_error(path: &str, e: Error) -> Error {
+    match e {
+        Error::Io(2) => fail(format!("the signing key file {} does not exist", path)),
+        Error::Io(40) => fail(format!("the signing key file {} is a symbolic link, which spam does not follow", path)),
+        Error::Io(n) => fail(format!("the signing key file {} could not be read (errno {})", path, n)),
+        e => e,
+    }
+}
+
 /// The 32-byte Ed25519 seed in a signing key file: 32 raw bytes, 64 lowercase
 /// hex digits with an optional final newline (the format of `--key`), or the
 /// 97-byte private key file `spam key generate` writes (D-116, D-146). The
-/// key file format is the one a publisher already has; accepting it here means
-/// the same file signs repository roles and packages, and its header keeps a
-/// public key file from being mistaken for a seed.
+/// key-file header distinguishes the 97-byte file from a raw or hex seed, but
+/// it does not stop a bare 32-byte or 64-hex public key renamed away from
+/// `.pub` and mode 0600 from being accepted as a seed; that legacy rule is the
+/// owners' open question in D-146.
 fn read_seed(path: &str) -> Result<[u8; 32]> {
     if path.ends_with(".pub") {
         return Err(Error::Invalid(
@@ -195,14 +205,12 @@ fn read_seed(path: &str) -> Result<[u8; 32]> {
     }
     // The same key-hygiene rule as the publisher commands: no key inside a
     // repository or a SPAM state directory (D-091, D-146).
-    let (parts, _) = keyfile::split(path)?;
-    drop(keyfile::key_directory(&parts, None)?);
-    let mut raw = fs::read_secret(path, SIGNING_KEY_MAX).map_err(|e| match e {
-        Error::Io(2) => fail(format!("the signing key file {} does not exist", path)),
-        Error::Io(40) => fail(format!("the signing key file {} is a symbolic link, which spam does not follow", path)),
-        Error::Io(n) => fail(format!("the signing key file {} could not be read (errno {})", path, n)),
-        e => e,
-    })?;
+    let (parts, _) = keyfile::split(path).map_err(|e| signing_key_error(path, e))?;
+    drop(keyfile::key_directory(&parts, None).map_err(|e| match e {
+        Error::Invalid(message) => fail(format!("the signing key file {}: {}", path, message)),
+        other => signing_key_error(path, other),
+    })?);
+    let mut raw = fs::read_secret(path, SIGNING_KEY_MAX).map_err(|e| signing_key_error(path, e))?;
     if raw == keyfile::PRIVATE_HEADER {
         fs::wipe(&mut raw);
         return Err(Error::Invalid(

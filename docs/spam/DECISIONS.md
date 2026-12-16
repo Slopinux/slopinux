@@ -6176,9 +6176,9 @@ raised, its exit status and its class are unchanged. Host case
 
 - **Date:** 2026-12-13 · **Status:** implemented on `spam-package-keyfile`, stacked
   on the live-repository documentation PR #213, at the owner's instruction of
-  2026-12-13 to fix the problems found while publishing. The exact compatibility
-  rule is the agent's choice, awaiting confirmation; the owner's question is at the
-  end of this entry.
+  2026-12-13 to fix the problems found while publishing; review corrections
+  2026-12-16. The exact compatibility rule is the agent's choice, awaiting
+  confirmation; the owner's question is at the end of this entry.
 - **Problem:** D-116's `spam key generate FILE` writes one private key format: the
   32-byte header `slopinux-ed25519-private-key-v1\n`, 64 lowercase hex digits and
   LF (97 bytes). D-133's `--sign-key` read a different set: 32 raw bytes or 64
@@ -6200,37 +6200,42 @@ raised, its exit status and its class are unchanged. Host case
   drop raw/hex; (3) document the extraction workaround and change no code. (2)
   breaks every existing caller and test; (3) leaves a sharp edge in the
   publisher's only documented walkthrough; (1) adds a second generator and a
-  second seed format for no security gain, because the header already prevents a
-  public key file from being mistaken for a seed.
+  second seed format for no security gain, because one key file already signs both
+  roles and packages.
 - **Why safe:** the header and exact length are checked before any hex is parsed;
   a `.pub` file is 65 bytes and cannot satisfy the 97-byte branch, and a path whose
   leaf ends in `.pub` is refused before anything is read. A 32-byte file that is
   exactly the generated key file's header is refused as a truncated key file
-  instead of becoming the public header bytes as a seed. A file that is 97 bytes
-  but not a key file falls through to the hex branch only if its length is 64 after
-  stripping a newline, which 97 bytes cannot be; it is refused. The existing
-  32-byte and 64-hex forms are also the public key shapes; that ambiguity predates
-  this decision. The key-file header is the unambiguous form, and the README now
-  says a public key, raw or `.pub`, must never be passed as `--sign-key`. Key
-  material is read only through `fs::read_secret` (single-link regular file, owner,
-  0600/0400, trusted path), the key directory is checked with the publisher
-  command's `keyfile::key_directory` rule (no key inside a repository or SPAM
-  state), and the bytes are wiped after parsing.
-- **Tests:** `scripts/tests/spam-build-test.py` packages a tree with a real
-  `spam key generate` file and checks that the public key equals `FILE.pub`; a
-  97-byte file with a corrupt header is a refused signing key with no output and no
-  cache entry. A 32-byte header-only file is refused as truncated, a `.pub` path is
-  refused even at mode 600, and a key inside a repository directory is refused with
-  the publisher key-hygiene message. The script passes 2,380 checks through a short
-  `BUILD` path (the
-  Makefile wrapper hit this worktree's AF_UNIX path limit in the unchanged
-  `hostile_destdir` socket case); `spam-unit-run` passes 7,446 checks;
-  `clippy-spam-library`, `clippy-spam` and `clippy-spam-build-fixture` are clean;
-  `make decisions-check` passes.
+  instead of becoming the public header bytes as a seed. A 97-byte file is parsed
+  only as a key file; if its header or hex digits are wrong it is refused, never
+  treated as a hex seed. The 32-byte and 64-hex forms are also public-key shapes,
+  and the key-file header does not close that legacy ambiguity: a `.pub` copied to
+  a name without `.pub` (65 bytes: 64 hex digits and LF) and changed to mode 0600
+  is still accepted as a seed, so anyone holding only the public key can forge that
+  publisher's packages. The README warns never to pass a public key, raw or `.pub`,
+  as `--sign-key`; the owners' question below asks whether to close the ambiguity
+  by refusing a seed whose derived public key equals its own bytes. Key material is
+  read only through `fs::read_secret` (single-link regular file, owner, 0600/0400,
+  trusted path), the key directory is checked with the publisher command's
+  `keyfile::key_directory` rule (no key inside a repository or SPAM state), and the
+  bytes are wiped after parsing; key path errors name the file path.
+- **Tests:** `scripts/tests/spam-build-test.py` builds and packages a tree with a
+  real `spam key generate` file and checks that the public key equals `FILE.pub`;
+  a 97-byte file with a corrupt header is a refused signing key with no output and
+  no cache entry. A 32-byte header-only file is refused as truncated, a `.pub`
+  path is refused even at mode 600, and a key inside a repository or SPAM state
+  directory is refused with the publisher key-hygiene message; a missing parent
+  directory names the key path. After the 2026-12-16 review fixes the script
+  passes 2,391 checks through a short `BUILD=/tmp/opencode/sb214` path (the
+  repository path is too long for the unchanged `hostile_destdir` AF_UNIX socket
+  case); `clippy-spam-library`, `clippy-spam` and `clippy-spam-build-fixture` are
+  clean; `make decisions-check` passes.
 - **Question for the owners:** is accepting the generated key file in `--sign-key`
   the wanted compatibility rule, or should there be a separate publisher-key
   generation mode (for example `spam key generate --format seed FILE`) and a
   deprecation of the raw/hex form? A bare 32-byte or 64-hex public key renamed away
-  from `.pub` and chmodded 600 is still accepted as a seed; should a future
-  `--sign-key` require the 97-byte file (or an explicit legacy flag) to close that
-  ambiguity? The current choice changes no existing file and no existing signature.
+  from `.pub` and chmodded 600 is still accepted as a seed, so the README states the
+  risk; should a future `--sign-key` require the 97-byte file (or an explicit
+  legacy flag), or refuse a seed whose derived public key equals its own bytes, to
+  close that ambiguity? The current choice changes no existing file and no existing
+  signature.

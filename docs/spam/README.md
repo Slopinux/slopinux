@@ -1031,10 +1031,12 @@ the 32-byte Ed25519 seed: 32 raw bytes, 64 lowercase hex digits and an optional
 newline, or the 97-byte private key file `spam key generate` writes (the same file
 that signs repository roles; D-146). A public key is also 32 raw bytes or 64 hex
 digits, so never pass a public key (raw or `.pub`) as `--sign-key`, even after
-changing its mode: use the generated key file, whose header makes the two
-unambiguous. A 32-byte file that is exactly the key-file header is refused as a
-truncated key file, and a key inside a repository or SPAM state directory is
-refused with the publisher commands' key-hygiene rule. SPAM reads it outside the
+changing its mode: it would still be accepted as a legacy seed (D-146's open
+owner question). Use the 97-byte generated key file instead; its header
+distinguishes that file from the legacy shapes. A 32-byte file that is exactly
+the key-file header is refused as a truncated key file, and a key inside a
+repository or SPAM state directory is refused with the publisher commands'
+key-hygiene rule. SPAM reads it outside the
 sandbox, keeps the seed in memory only while it derives the public key or signs,
 and wipes it.
 
