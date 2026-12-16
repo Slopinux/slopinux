@@ -2998,7 +2998,8 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 - Stage 8 #12 part 5 (D-136, `spam doctor` and `spam env shell`). `spam-unit`
   adds `env-cases`: the shell's environment (the profile's directory in front of
-  PATH or alone, every other variable kept, duplicate PATH entries, `SPAM_ENV`,
+  PATH, followed by `/bin:/usr/bin` when PATH is unset or empty, every other
+  variable kept, duplicate PATH entries, `SPAM_ENV`,
   nesting refused, hostile profile names and directories refused, a PATH that is
   not UTF-8), the shell (`$SHELL`, `/bin/slopsh`, unsafe values refused) and the
   accepted and refused `doctor`/`env` command lines; `repo-config-cases` now sees a

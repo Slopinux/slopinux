@@ -1,6 +1,25 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+
+**Issue #199: `spam env shell` default PATH (2026-12-16, branch
+`spam-env-shell-default-path`).** When the caller's PATH is unset or empty,
+`spam env shell NAME` now sets
+`PATH=STATE/profiles/NAME/current/tree/bin:/bin:/usr/bin` instead of the
+profile's bin alone, so system commands remain reachable while the profile's
+programs stay first (owners' answer 10; `/bin:/usr/bin` is Slopsh's
+`SH_DEFAULT_PATH`). A set, non-empty PATH is unchanged
+(`profile-bin:<caller PATH>`). New unit checks (no PATH, empty PATH,
+PATHX/XPATH) failed before the fix: `make spam-unit-run` FAIL 3 of 7,446, then
+PASS 7,446 checks. The doctor integration expectation for no PATH was updated.
+D-136 item 14(a) and its follow-up record the change; `docs/spam/README.md` and
+`docs/TESTING.md` say the same. Evidence (native x86_64 Arch Linux host,
+rustc/Clippy 1.100.1; project pins 1.96.0): `make spam-core-run` PASS 11,470
+commands (2 SKIPs as uid 1000: a foreign-owner pending pointer and a read-only
+doctor of a root-owned system state); Clippy PASS for `clippy-spam-library`,
+`clippy-spam-unit` and `clippy-spam`; `make decisions-check` PASS. **Not run
+locally:** `make check`, `make run-tests`, the QEMU suites
+(`run-test-spam-core`) and the other host suites; CI runs them.
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
