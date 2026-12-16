@@ -92,9 +92,15 @@ def start_logd(overrides=None, preexec=None):
     raise RuntimeError(f"sloplogd did not start: {out!r} {err!r}")
 
 
-def ingest(sock, service, text, pid=42, stream="out"):
+def ingest(sock, service, text, pid=42, stream="out", uid=None, gid=None):
     payload = text.encode()
-    header = f"RECORD {time.time_ns()} {pid} {service} {stream} {len(payload)}\n".encode()
+    identity = ""
+    if uid is not None:
+        identity += f" uid={uid}"
+    if gid is not None:
+        identity += f" gid={gid}"
+    header = (f"RECORD {time.time_ns()} {pid} {service} {stream} "
+              f"{len(payload)}{identity}\n").encode()
     sock.sendall(header + payload)
 
 
@@ -524,6 +530,45 @@ def main():
               str(counters))
         check("the rate limiter keeps only the burst",
               len(accepted) <= 5, str(len(accepted)))
+
+        # A managed record may carry its unit's uid/gid instead of the daemon's.
+        # A non-root identity shares the per-uid token bucket; root writers (the
+        # absent identity fields, covered by the 600/1000-record bursts above) stay
+        # unlimited.
+        managed_uid = 1234 if os.getuid() != 1234 else 1235
+        managed_gid = 1235 if os.getgid() != 1235 else 1236
+        before_rate = counters["rate_limited"] if counters is not None else 0
+        managed_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        managed_sock.connect(str(WORK / "log.sock"))
+        try:
+            for i in range(20):
+                try:
+                    ingest(managed_sock, "managedflood", f"managed-{i}\n",
+                           uid=managed_uid, gid=managed_gid)
+                except OSError:
+                    break
+
+            def managed_done():
+                entries, managed_counters = journal_state("service=managedflood")
+                return (managed_counters is not None and
+                        len(entries) + (managed_counters["rate_limited"] -
+                                        before_rate) >= 20)
+            wait_until(managed_done)
+        finally:
+            managed_sock.close()
+        entries, managed_counters = raw_query("service=managedflood")
+        check("a non-root managed identity is rate-limited",
+              1 <= len(entries) <= 5, str(len(entries)))
+        check("a managed record carries its unit uid/gid, not the daemon's",
+              len(entries) > 0 and entries[0].uid == managed_uid and
+              entries[0].gid == managed_gid and
+              entries[0].uid != os.getuid() and entries[0].gid != os.getgid(),
+              str([(e.uid, e.gid) for e in entries]) +
+              f" daemon {os.getuid()}/{os.getgid()}")
+        check("rate-limited managed records are counted",
+              managed_counters is not None and
+              managed_counters["rate_limited"] - before_rate >= 10,
+              f"before={before_rate} after={managed_counters}")
 
         # A write failure (file-size limit standing in for a full disk) is counted
         # and the daemon keeps serving. The unit suite injects ENOSPC and EIO too.
