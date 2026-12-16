@@ -377,7 +377,12 @@ fn repositories(r: &mut Report, target: &Target, apply: bool, hook: Hook) -> Res
                         code,
                         message: format!("repository {}: {}", h.name, message),
                         fix: None,
-                        remedy: Some(if damaged {
+                        remedy: Some(if damaged && h.ca_damage {
+                            format!(
+                                "spam repo set-ca {} FILE (or spam repo remove {} and spam repo add it again with --ca FILE; see the message)",
+                                h.name, h.name
+                            )
+                        } else if damaged {
                             format!(
                                 "spam repo remove {} and spam repo add it again (see the message: it starts fresh)",
                                 h.name
