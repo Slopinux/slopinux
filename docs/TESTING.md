@@ -1117,9 +1117,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `-Wanalyzer-fd-leak` suppression for the intentional redirected child
   standard descriptors; both C files pass `gcc -fanalyzer`.
 - `make rust-linker-test` (part of `make check`) builds the linker with host
-  rustc and checks archive selection, options, layout, relocation bounds,
-  TLS, IFUNC, wrap, umask and failed writes. A synthetic package tests
-  the allowlist, modes and rejection of host libraries. No guest needed.
+  rustc and checks archive selection, `-l`/`-L` search in either order, options,
+  layout, relocation bounds, TLS, IFUNC, wrap, umask and failed writes. A
+  synthetic package tests the allowlist, modes and rejection of host libraries.
+  No guest needed.
 - `make rust-native-package` (opt-in only; **not** part of `make check` or
   `make run-tests`, D-167/D-169) — requires the local
   `R6_SRC_ARCHIVE=.../rustc-1.100.1-src.tar.xz` (SHA-256 in DEPENDENCIES.md) and

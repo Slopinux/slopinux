@@ -1076,6 +1076,9 @@ fn parse_args() -> Result<Linker, String> {
     let args: Vec<String> = env::args().collect();
     let mut inputs: Vec<(String, bool)> = Vec::new(); // path, whole_archive
     let mut lib_dirs: Vec<PathBuf> = Vec::new();
+    // -l options as (index in inputs, name). Every -L applies to every -l, also an
+    // earlier one (rustc writes -l first), so they are resolved after the last option.
+    let mut libraries: Vec<(usize, String)> = Vec::new();
     let mut i = 1usize;
     let mut whole = false;
 
@@ -1110,12 +1113,12 @@ fn parse_args() -> Result<Linker, String> {
             }
         } else if a == "-l" {
             let name = need(&args, &mut i, "-l")?;
-            let p = find_library(name, &lib_dirs)?;
-            inputs.push((p, whole));
+            libraries.push((inputs.len(), name.to_string()));
+            inputs.push((String::new(), whole));
         } else if let Some(name) = a.strip_prefix("-l") {
             if !name.is_empty() {
-                let p = find_library(name, &lib_dirs)?;
-                inputs.push((p, whole));
+                libraries.push((inputs.len(), name.to_string()));
+                inputs.push((String::new(), whole));
             }
         } else if a == "-u" {
             let sym = need(&args, &mut i, "-u")?;
@@ -1157,6 +1160,9 @@ fn parse_args() -> Result<Linker, String> {
             inputs.push((a.clone(), whole));
         }
         i += 1;
+    }
+    for (index, name) in libraries {
+        inputs[index].0 = find_library(&name, &lib_dirs)?;
     }
 
     // A packaged rust-slopld finds the target's startup objects and sloplibc next

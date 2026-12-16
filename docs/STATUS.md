@@ -22,6 +22,15 @@ does not reject it as an optional Rust input. `run-test-rust-native` passed
 9 checks under KVM in 64 s (`QEMU_MEM=2048`, kernel 7.3.8-zen1-1-zen),
 including both removed executable links and the base `slophello`.
 
+Library search (2026-12-16, owner request, Claude Opus 5.5): `rust-slopld` now
+applies every `-L` to every `-l`. rustc writes `-lfoo` before the user's `-L`, so
+`rustc -L dir -lstatic=foo` always failed with `cannot find -lfoo`. The new cases in
+`scripts/tests/rust-linker.py` failed before the fix; `make rust-linker-test` and
+`decisions-check` pass after it, and a host rustc 1.100.0 link with a user library
+fails with the old linker and succeeds with the new one. The package was **not**
+rebuilt: the package sizes, hash, link-input counts and `run-test-rust-native`
+result above describe the linker before this fix.
+
 **Rust host R6 native compiler package gate passed (`rust-r6-native`, D-169, 2026-12-15).**
 `rust-port/compiler.py` built the static-Cranelift native `rustc 1.100.1` and the
 original `rust-port/slopld.rs` static linker from the hash-checked local

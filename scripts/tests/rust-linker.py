@@ -29,6 +29,10 @@ assemble("start.o", ".globl _start\n_start: ret\n.space 16")
 assemble("request.o", ".globl requested\n.globl _start\n_start: ret")
 assemble("member.o", ".globl requested\nrequested: ret")
 run("ar", "rcs", "lib.a", "member.o")
+for directory in ("first", "second"):
+    (work / directory).mkdir()
+    assemble("named.o", f".globl requested, {directory}\nrequested: ret\n{directory}: ret")
+    run("ar", "rcs", f"{directory}/libnamed.a", "named.o")
 assemble("common.o", ".data\n.byte 1\n.comm aligned,8,64")
 assemble("wrap.o", ".globl inner\ninner: ret\n.data\n.quad inner")
 assemble("large.o", ".balign 8192\n.byte 1")
@@ -88,6 +92,20 @@ try:
     run("./link", "-o", "wrapped", "--wrap=inner", "start.o", "wrap.o")
 except subprocess.CalledProcessError:
     fail.append("wrap within defining object")
+# rustc puts -l before the user's -L. As in GNU ld, every -L serves every -l,
+# in the order of the -L options; a library found nowhere is still an error.
+for args in (["-lnamed", "-Lfirst", "-L", "second"], ["-l", "named", "-L", "first", "-Lsecond"],
+             ["-Lfirst", "-lnamed", "-Lsecond"]):
+    result = subprocess.run(["./link", "-o", "named", "request.o", *args], cwd=work,
+                            capture_output=True, timeout=5)
+    names = run("nm", "named").decode().split() if result.returncode == 0 else []
+    if "first" not in names or "second" in names:
+        fail.append(args)
+    (work / "named").unlink(missing_ok=True)
+result = subprocess.run(["./link", "-o", "named", "request.o", "-labsent", "-Lfirst"], cwd=work,
+                        capture_output=True, timeout=5)
+if result.returncode != 1 or b"cannot find -labsent" not in result.stderr or (work / "named").exists():
+    fail.append("missing library")
 if fail:
     sys.exit(f"rust-slopld failures: {fail}")
 print("rust-slopld: PASS")
