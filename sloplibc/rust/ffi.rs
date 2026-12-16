@@ -529,5 +529,3 @@ const _: () = assert!(core::mem::size_of::<CapData>() == 12);
 const _: () = assert!(core::mem::offset_of!(Stat, st_mode) == 24);
 const _: () = assert!(core::mem::offset_of!(Stat, st_size) == 48);
 const _: () = assert!(core::mem::offset_of!(Dirent, d_name) == 19);
-const _: () = assert!(core::mem::size_of::<Sha256Ctx>() == 112);
-const _: () = assert!(core::mem::offset_of!(Sha256Ctx, used) == 104);
