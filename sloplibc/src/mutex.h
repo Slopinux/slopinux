@@ -7,6 +7,7 @@ struct slop_mutex {
     int state;
 };
 
+int slop_mutex_trylock(struct slop_mutex *lock);
 void slop_mutex_lock(struct slop_mutex *lock);
 void slop_mutex_unlock(struct slop_mutex *lock);
 

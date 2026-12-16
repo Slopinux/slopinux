@@ -1183,7 +1183,9 @@ D-162 adds stream synchronization and child handling at process copy.
   including all formatted fragments or the newline in `puts`. The prompt path
   nests stdin then stdout. The registry mutex protects insertion, removal and
   flush-all traversal. Under it, skip non-writing streams via atomic state,
-  then lock each candidate and recheck. Flush-all can still wait for output.
+  then try each lock and recheck direction on contention and acquisition.
+  A blocked output flush holds the registry, so `fork`, `fopen` and `fclose`
+  in other threads can also wait for that output.
   Complete direct uses before `fclose`; it flushes first, then takes registry
   and stream locks before unlinking, and frees only after unlocking.
 - **Process copy:** take the registry before zone, environment, keys and heap.
