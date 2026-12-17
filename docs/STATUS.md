@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**CI suites run in parallel (branch `ci-parallel-make`, D-189, 2026-12-17, owner
+request, Claude Opus 5.5).** All three CI jobs use `make -j$(nproc) -k -Otarget`;
+`run-tests` lists its suites as prerequisites, the timing-dependent slopsh, `spam-http-run`
+and `spam-https-run` suites run at the quiet end of `check`, and the console harnesses read their nested make without
+output sync. Host PASS from a clean build on 4 CPUs (KVM, ordinary user): `make -j4 -k
+-Otarget check` in 708 s and `run-tests` with the same options in 105 s;
+`console-image-test` 9 cases, 3 of which fail with the old harnesses. The root job was
+not run locally; CI runs it. Combined with #341 and #342 (2026-12-17), the same two
+commands PASS in 737 s and 105 s from a clean build; `userdb-fuzz` took 128 s there.
+
 **`userdb-fuzz` time limit (branch `userdb-fuzz-limit`, 2026-12-17, owner request,
 Claude Opus 5.5).** Since `f26d3425` (PR #296) the debug build needs 70-126 s on this
 host, depending on the directory order of the corpus, and up to 75 s in CI's serial job;

@@ -178,6 +178,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-176 | Bounded close for private display clients | [slopgfx](slopgfx/DECISIONS.md) |
 | D-177 | Serial-bound window resizing | [slopgfx](slopgfx/DECISIONS.md) |
 | D-178 | Paired display slots and replacement releases | [slopgfx](slopgfx/DECISIONS.md) |
+| D-189 | CI runs the suites in parallel with make -j (amends D-085) | project (this file) |
 
 ---
 
@@ -1672,3 +1673,42 @@ one and mark the old one `Superseded by D-NNN`.
   poweroff. A 1 GiB guest OOM-killed `spam install`; 2 GiB is the tested
   memory size. Base build, audit and `make check`/`run-tests` do not
   reference this package.
+
+## D-189 — CI runs the suites in parallel with make -j (amends D-085)
+
+- **Date:** 2026-12-17 · **Status:** implemented (owner request). Amends D-085; the
+  jobs, users and accelerator of D-081, D-085, D-087 and D-088 are unchanged.
+- **Problem:** `make check` took 24 min in each check job and `make run-tests` 7 min
+  (run 50099588175), because only the build used `-j`. A run cost about 60
+  job-minutes, and with many pull requests open, jobs also waited up to 32 min for a
+  runner. The slowest suites were `repro-check` (256 s), `spam-fuzz` (156 s),
+  `spam-core` (137 s) and the two HTTP repository suites (236 s, nearly all of it
+  waiting for time limits), run one after the other.
+- **Options considered:**
+  - More jobs, each with a part of `make check`. Not now: every job repeats about
+    2 min of setup and build and takes another runner, which lengthens the queue.
+    It remains possible if this is not enough.
+  - `make -j` within the existing jobs. Chosen.
+- **Choices:**
+  - The three jobs run `make -j$(nproc) -k -Otarget`. `-k` reports every failing
+    suite instead of the first; `-Otarget` keeps each suite's output in one piece.
+  - `run-tests` lists its suites as prerequisites instead of one sub-make per line,
+    so `-j` applies. Without `-j` it still runs them one at a time, in order.
+  - `spam-http-run` and `spam-https-run` bound wall-clock times tightly (for example
+    1.4 to 2.0 s). They follow `.WAIT` in `check`, so each runs alone at the end. The two
+    slopsh suites run there too, beside each other only: they give job control fixed
+    0.2 s pauses, and in this PR's first CI run (50148188065, root job) a loaded machine
+    needed longer, which failed `test_interactive_job_control`.
+  - The console harnesses start their nested make with `--output-sync=none`. With the
+    inherited `-Otarget` it held the whole console back until QEMU had ended, so the
+    harness never saw a prompt. Removing `MAKEFLAGS` instead would lose variables
+    given on the command line, such as `RUN_INITRAMFS`.
+  - A manual TCG run keeps `run-tests` serial: its times set the deadlines (D-081).
+- **Consequences:** a suite must not share a scratch path or a fixed port with another
+  one. With `-Otarget` a suite's output appears when it ends, not while it runs.
+- **Evidence (2026-12-17, ordinary user, 4 CPUs of the x86_64 host, KVM):** from a clean
+  build, `make -j4 -k -Otarget check` PASS in 708 s (a disk with slow `fsync`, which
+  `spam-fuzz` and `spam-core` call about 190,000 times) and `run-tests` with the same
+  options PASS in 105 s, no guest above 25 % of its deadline. `console-image-test`
+  fails its three new cases with the old harnesses and passes all 9 with the new ones.
+  Not run locally: the root job (D-087); the pull request's CI run covers it.

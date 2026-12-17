@@ -287,6 +287,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   booted-image check. Added after the PR #101 review found
   that `run-test-login-ubsan` had always booted the normal image; it fails against the
   previous wiring (D-081).
+  Three more cases run the login, slopsh and VGA suites together under
+  `make -j3 -Otarget` with a fake QEMU that stays alive: each harness must see the
+  console while QEMU runs (D-189).
 - `make run-test` — boots the image in QEMU and runs the system tests over serial. Every
   QEMU report records the kernel path and the version read from its header.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
@@ -3463,7 +3466,14 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
 request and every push to `main`, on GitHub's x86_64 Linux runners, in an Arch Linux
-container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIES.md):
+container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIES.md).
+Within each job the suites run side by side, `make -j$(nproc) -k -Otarget` (D-189): every
+failing suite is reported, and a suite's output appears in one piece when it ends. The
+same options work locally. A suite must therefore use its own scratch directory and
+port 0, and one that depends on timing belongs after the first `.WAIT` in `check`, where
+the slopsh suites and then `spam-http-run` and `spam-https-run` run on a quiet machine.
+A manual TCG run keeps
+`make run-tests` serial, because its times are measurements:
 
 | Job | Runs | As | Artifact |
 |---|---|---|---|
