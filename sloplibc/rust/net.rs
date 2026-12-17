@@ -10,7 +10,7 @@
 use crate::ffi::{c_char, c_int, c_uint, c_void, size_t, ssize_t, Timespec};
 
 pub type socklen_t = c_uint;
-pub type off_t = i64;
+pub use crate::ffi::off_t;
 pub type clockid_t = c_int;
 
 // errno.h (x86_64 Linux numbers, D-062).
@@ -52,7 +52,8 @@ pub const CLOCK_MONOTONIC: clockid_t = 1;
 pub const SEEK_SET: c_int = 0;
 
 /// `struct sockaddr_in` (netinet/in.h). Port and address in network byte order.
-#[repr(C)]
+/// The byte array preserves network order but lacks C's `in_addr_t` alignment.
+#[repr(C, align(4))]
 #[derive(Clone, Copy, Debug)]
 pub struct SockaddrIn {
     pub sin_family: u16,
@@ -71,6 +72,21 @@ pub struct SockaddrIn6 {
     pub sin6_addr: [u8; 16],
     pub sin6_scope_id: u32,
 }
+
+#[repr(C)]
+#[derive(Default)]
+pub struct AddrInfo {
+    pub ai_flags: c_int,
+    pub ai_family: c_int,
+    pub ai_socktype: c_int,
+    pub ai_protocol: c_int,
+    pub ai_addrlen: socklen_t,
+    pub ai_addr: *mut c_void,
+    pub ai_canonname: *mut c_char,
+    pub ai_next: *mut AddrInfo,
+}
+
+pub const EAI_SYSTEM: c_int = -11;
 
 /// `struct pollfd` (poll.h).
 #[repr(C)]
@@ -125,6 +141,12 @@ pub const SLOP_RESOLVE_BAD_NAME: c_int = 6;
 pub const SLOP_RESOLVE_LOCAL_ERROR: c_int = 7;
 
 extern "C" {
+    pub fn getaddrinfo(
+        node: *const c_char, service: *const c_char, hints: *const AddrInfo,
+        result: *mut *mut AddrInfo,
+    ) -> c_int;
+    pub fn freeaddrinfo(list: *mut AddrInfo);
+    pub fn gai_strerror(error: c_int) -> *const c_char;
     // sys/socket.h
     pub fn socket(domain: c_int, kind: c_int, protocol: c_int) -> c_int;
     pub fn connect(fd: c_int, addr: *const c_void, len: socklen_t) -> c_int;

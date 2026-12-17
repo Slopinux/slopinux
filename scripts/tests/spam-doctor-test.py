@@ -12,6 +12,7 @@ script that prints its argv, environment and exit status, so the environment the
 shell receives is observed without a seam in spam. Every path is under
 BUILD/test/spam-core; HOME always points there.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -509,6 +510,32 @@ def repositories(c):
     d.val("install", "hello")
     report, _ = d.doctor()
     assert report["ok"] and report["repositories"] == ["main", "other"], report
+    # A damaged stored CA file is told apart from a damaged trusted state:
+    # the remedy names repo set-ca, not a fresh re-add.
+    lst_path = d.state / "repositories/list.json"
+    original_list = lst_path.read_text()
+    lst = json.loads(original_list)
+    entry = lst["repositories"][1]
+    assert entry["name"] == "other", entry
+    ca_name = "c-" + "2" * 32
+    ca_file = d.state / "repositories" / (ca_name + ".pem")
+    ca_bytes = b"-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n"
+    ca_file.write_bytes(ca_bytes)
+    ca_file.chmod(d.file_mode)
+    entry.update(url="https://example.test/r", mirrors=[],
+                 ca={"file": ca_name, "sha256": hashlib.sha256(ca_bytes).hexdigest()})
+    lst_path.write_text(json.dumps(lst, separators=(",", ":")))
+    report, _ = d.doctor()
+    assert report["ok"] and report["repositories"] == ["main", "other"], report
+    rewrite(ca_file, lambda b: b[:-1] + b"X")
+    before = d.snap()
+    report, err = d.doctor("--fix", "--yes", status=1)
+    ca = one(report, area="repository", name="other")
+    assert ca["code"] == "state" and "spam repo set-ca other FILE" in ca["message"], ca
+    assert ca["remedy"].startswith("spam repo set-ca other FILE") and "--ca FILE" in ca["remedy"], ca
+    assert len(report["problems"]) == 1 and d.snap() == before, report
+    ca_file.unlink()
+    lst_path.write_text(original_list)
     # A failed update makes "main" unavailable.
     (directory / "repository.json").rename(directory / "repository.away")
     d.spam("repo", "update", "main", status=1)

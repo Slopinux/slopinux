@@ -303,6 +303,7 @@ def test(c):
     links(c, package, key)
     rollback_matrix(c, at, val, history, packages, package, key)
     clean_matrix(c, at, val, history, generations, package, key)
+    clean_finish_matrix(c, at, val, history, generations, package, key)
     oversized(c, val, error, package, key)
     shutil.rmtree(saved)
 
@@ -555,6 +556,77 @@ def clean_matrix(c, at, val, history, generations, package, key):
     restore()
     shutil.rmtree(saved)
     c["matrix"].append(f"clean: {len(found)} checkpoints, error and SIGKILL at each")
+
+
+def clean_finish_matrix(c, at, val, history, generations, package, key):
+    """Clean's finish loop for retired `.clean-g-...` directories: an error and
+    a SIGKILL at every checkpoint leave the history a chain, `check` passing and
+    at most the states being removed partly gone; the next clean finishes the
+    retired directory and the remaining removals, leaving exactly the kept
+    generations."""
+    env, scratch, fault = c["env"], c["scratch"], c["fault"]
+    state = scratch / "history-clean-finish-fault"
+    saved = scratch / "history-clean-finish-saved"
+    for name in ["fa", "fb", "fc", "fd", "fe", "ff", "fg"]:
+        val("install", package(name), "--key", key, state=state)
+    rows = history(state=state)
+    keep = [r["generation"] for r in rows[:4]]
+    remove = [r["generation"] for r in rows[4:]]
+    gens = state / "profiles/default/generations"
+    retired_id = remove.pop()  # oldest state, retired first by clean
+    retired = gens / (".clean-" + retired_id)
+    # Partly emptied as an interrupted clean leaves it: the generation is
+    # renamed, aliases/ and database.json are gone, and directories already
+    # opened for removal are 0700; previous.json and tree/ remain.
+    (gens / retired_id).rename(retired)
+    shutil.rmtree(retired / "aliases")
+    (retired / "database.json").unlink()
+    for path in [retired, retired / "tree", retired / "tree/bin"]:
+        path.chmod(0o700)
+    assert [r["generation"] for r in history(state=state)] == keep + remove
+    dry = val("clean", "--dry-run", "--yes", state=state)
+    assert dry["plan"] == [{"action": "finish-removal", "generation": retired_id}] + [
+        {"action": "remove-state", "generation": g} for g in reversed(remove)], dry
+    assert dry["kept"] == keep and val("check", state=state)["ok"]
+    shutil.copytree(state, saved, symlinks=True)
+
+    def restore():
+        shutil.rmtree(state)
+        shutil.copytree(saved, state, symlinks=True)
+
+    calibration = at("clean", "--yes", executable=fault, state=state)
+    found = [l.split()[2] for l in calibration.stderr.decode().splitlines() if l.startswith("fault-step:")]
+    # The finish loop runs before the removal loop: generation-emptying and
+    # generation-removed for the retired directory, with no generation-retired.
+    assert found == ["locked", "checked", "generation-emptying", "generation-removed"] + [
+        "generation-retired", "generation-emptying", "generation-removed"] * len(remove), found
+    print(f"spam-core: testing clean finish loop, {len(found)} checkpoints", flush=True)
+    for number in range(1, len(found) + 1):
+        for killed in [False, True]:
+            restore()
+            injected = dict(env, SPAM_TEST_STEP=str(number), SPAM_TEST_KILL="1" if killed else "0")
+            at("clean", "--yes", executable=fault, state=state, environment=injected, status=-9 if killed else 1)
+            assert val("check", state=state)["ok"], (number, killed)
+            listed = [r["generation"] for r in history(state=state)]
+            assert listed[:4] == keep and listed[4:] == remove[:len(listed) - 4], (number, killed, listed)
+            gens = state / "profiles/default/generations"
+            for g in listed:
+                assert {"database.json", "previous.json", "tree", "aliases"} <= {p.name for p in (gens / g).iterdir()}, \
+                    (number, killed, g)
+            # Checkpoints 3 and 4 are the finish loop's: after the emptying the
+            # retired directory is still there (with tree/ left), after the
+            # removal it is gone.
+            retired_path = gens / (".clean-" + retired_id)
+            assert retired_path.exists() == (number <= 3), (number, killed)
+            if number == 3:
+                assert (retired_path / "tree/bin/fa").is_symlink() and "previous.json" not in os.listdir(retired_path), \
+                    (number, killed)
+            val("clean", "--yes", state=state)
+            assert [r["generation"] for r in history(state=state)] == keep
+            assert generations(state=state) == sorted(keep), (number, killed)
+    restore()
+    shutil.rmtree(saved)
+    c["matrix"].append(f"clean finish loop: {len(found)} checkpoints, error and SIGKILL at each")
 
 
 def oversized(c, val, error, package, key):
