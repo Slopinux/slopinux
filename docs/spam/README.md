@@ -2801,12 +2801,14 @@ only the chosen version's entries and the dependencies. The replaced versions st
 in the plan until every new version is solved, and a plan may hold at most 256
 package versions: a full `upgrade` with more installed plus upgraded versions than
 that is refused (`invalid`, with the numbers; nothing changed) and `outdated`
-says so; `spam upgrade NAME` upgrades one name at a time. The repository archives
-of one upgrade may total at most 128 MiB (the same bound as `install NAME`):
-before any archive is read, `upgrade::plan` sums the signed target lengths and
-refuses an over-limit upgrade (`invalid`, with the total; nothing changed); a full
-`upgrade` suggests `spam upgrade NAME` only with multiple outdated names.
-`outdated` does not check the archive limit (issue #198). Planning time grows faster than linearly with the
+says so. Both this limit and the archive limit below suggest `spam upgrade NAME`
+(one name at a time) only for a full `upgrade` with multiple outdated names;
+`upgrade NAME` and a full upgrade with a single outdated name have no smaller step
+and give no hint (issue #301). The repository archives of one upgrade may total at
+most 128 MiB (the same bound as `install NAME`): before any archive is read,
+`upgrade::plan` sums the signed target lengths and refuses an over-limit upgrade
+(`invalid`, with the total; nothing changed). `outdated` does not check the
+archive limit (issue #198). Planning time grows faster than linearly with the
 number of upgraded names (D-134, known limit). `outdated` answers `busy` while an
 upgrade or install holds the scope lock.
 

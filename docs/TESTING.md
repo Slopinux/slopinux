@@ -3048,7 +3048,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `--yes`: an accepted `outdated` has no operand and no `--dry-run`, an accepted
   `upgrade` at most one NAME without `@` and none of `--with`, `--key`,
   `--with-optional`, `--forget`. `spam-core` runs
-  `scripts/tests/spam-upgrade-test.py` (from `spam-repo-test.py`, 501 commands on
+  `scripts/tests/spam-upgrade-test.py` (from `spam-repo-test.py`, 510 commands on
   its own): usage errors and an empty state (nothing created); `update` refreshing
   what `outdated` compares while `outdated`/`upgrade` never fetch metadata (they
   report each repository's last update); a dry run's complete plan with nothing
@@ -3073,13 +3073,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   retry. Two mutants were caught: `newer` without the not-older check (5 unit
   checks and the host basics case fail) and removal ignoring protection (the
   protected-version case fails).
-  After the independent review (501 commands): the recommendation line in its
+  After the independent review (510 commands): the recommendation line in its
   three cases (a local archive, a dependency recommender, a newer version in the
   repository), neutral with `installed`/`not installed`; the limits (two names of
   257 versions each upgraded in one run under the per-name 512-candidate count; 129
   names above the 256-version package limit refused with the limit, the counts and
   `spam upgrade NAME`, nothing changed, `outdated` saying so, and `upgrade NAME`
-  working); a replaced version another package requires by name kept although a
+  working; issue #301: one outdated name at 256 installed versions gives no
+  `spam upgrade NAME` advice in `outdated` or the refusal, while the 129-name case
+  still does); a replaced version another package requires by name kept although a
   different name provides that version; a stuck pre-release (`available` the
   newest listed, never older than installed, and the reason); version order
   (1.9.0 → 1.10.0, a release not replaced by a pre-release, a pre-release by a
