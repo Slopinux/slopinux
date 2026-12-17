@@ -38,10 +38,28 @@ int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels)
         struct window w = d->scene.stack[i];
         if (w.id != id)
             continue;
-        for (int y = 0; y < CLIENT_H; y++)
-            memcpy(w.image.pixels + (BAR+y)*WIDTH + 2,
-                   pixels + y*CLIENT_W, CLIENT_W * sizeof *pixels);
-        return scene_put(&d->scene, w);
+        struct region r = {CLIENT_W, CLIENT_H, 0, 0};
+        const volatile uint32_t *src = pixels;
+        for (int y = 0; y < CLIENT_H; y++) {
+            uint32_t *row = w.image.pixels + (BAR+y)*WIDTH + 2;
+            for (int x = 0; x < CLIENT_W; x++) {
+                /* Compare and retain the same sample from shared memory. */
+                uint32_t sample = src[y*CLIENT_W+x];
+                if (row[x] == sample)
+                    continue;
+                row[x] = sample;
+                if (x < r.left)
+                    r.left = x;
+                if (x >= r.right)
+                    r.right = x+1;
+                if (y < r.top)
+                    r.top = y;
+                r.bottom = y+1;
+            }
+        }
+        scene_damage(&d->scene, (struct region){
+            w.x+2+r.left, w.y+BAR+r.top, w.x+2+r.right, w.y+BAR+r.bottom});
+        return 0;
     }
     return -1;
 }

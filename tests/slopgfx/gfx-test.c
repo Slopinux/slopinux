@@ -701,6 +701,22 @@ static void test_channel(void)
     for (unsigned i = 0; i < 16; i++)
         ok &= !peer_press(&p, i, 0);
     check(ok && peer_press(&p, 1, 1) < 0, "stalled client input queue has a hard limit");
+    desktop_present(&d);
+    slot[0] = 0x112233;
+    check(!desktop_commit(&d, 1, slot) && !d.scene.pending,
+          "identical snapshot schedules no redraw");
+    slot[0] = 0xabcdef;
+    check(!desktop_commit(&d, 1, slot) && scene_render(&d.scene) == 1 &&
+          d.scene.output.pixels[106*640+12] == 0xabcdef,
+          "single changed pixel includes title and border offsets");
+    slot[CLIENT_W*CLIENT_H-1] = 0x123456;
+    slot[(CLIENT_H-3)*CLIENT_W+CLIENT_W-4] = 0x123456;
+    check(!desktop_commit(&d, 1, slot) && scene_render(&d.scene) == 12 &&
+          d.scene.output.pixels[287*640+367] != 0x123456,
+          "bounding box at bottom right respects occlusion");
+    desktop_cycle(&d);
+    desktop_present(&d);
+    check(screen[287*640+367] == 0x123456, "raise reveals retained damage");
     desktop_destroy(&d);
 done:
     check(!close(pair[0]) && !close(pair[1]), "close private endpoints");

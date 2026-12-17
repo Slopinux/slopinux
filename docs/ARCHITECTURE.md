@@ -133,7 +133,8 @@ than the proposed public v1.
 1. Client sends HELLO (1, arguments 1/1); server sends CONFIGURE (2, width
    and height), both at serial 1.
 2. Client draws and sends COMMIT (4, 0/0). Server validates the outstanding
-   serial, copies the interior to retained memory, damages the window, and
+   serial, snapshots the interior, damages only the bounding rectangle of
+   changed pixels (empty for an identical frame, computed by the server), and
    sends RELEASE (5, 0/0) with the same serial. No writes until release.
 3. Each subsequent PRESS (3, local x/y) or ACTIVATE (6, 0/0, focused Enter)
    advances the serial and requires step 2. Never wrap to zero. A title drag
