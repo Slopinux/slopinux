@@ -1,5 +1,5 @@
 //! `spam doctor [--fix --yes]` (Stage 8 #12, D-136): check every profile of the
-//! scope, store objects no active profile covers (D-188), the default profile's
+//! scope, store objects no active profile covers (D-184), the default profile's
 //! ~/.local/bin links and the scope's repositories and cache, and report every
 //! problem found instead of stopping at the first (owners' answer 11). The
 //! checks are `spam check`'s own (store.rs, links.rs, repos.rs, cache.rs), run

@@ -1135,12 +1135,12 @@ choice awaiting the owners (D-139 lists the alternatives).
   removes no store object, so a running build's objects stay; `spam cache clean`
   (D-138) removes the cached archives (fetched again by the next build) but not the
   build cache. `spam check` audits every store object under `STATE/store/`, including
-  those no profile uses, and reports damage with its digest and path (D-188);
+  those no profile uses, and reports damage with its digest and path (D-184);
   `spam doctor` reports damaged objects no active profile covers once. An install or build
   that reuses a damaged object names its digest, package name/version and recovery:
   remove that `STATE/store/<sha>/` directory and the next install or build unpacks
   the archive again. Removing store objects no generation uses is still #12 cleanup
-  work (D-139 C5, answered in D-188 for audit and reporting).
+  work (D-139 C5, answered in D-184 for audit and reporting).
 - **Scope.** The scope the build runs in, which is always the user's (or `--root`'s):
   `spam build` refuses root and `--system` needs root. A user's build never uses the
   system scope's repositories.

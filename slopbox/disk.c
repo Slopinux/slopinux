@@ -72,13 +72,13 @@ static int show_filesystem(const char *path, int human)
         human_size(available, available_text, sizeof available_text);
         if (printf("%-16s %8s %8s %8s %3llu%% %s\n", path, total_text,
                    used_text, available_text, percent, path) < 0) {
-            box_error("write error");
+            box_write_error();
             return -1;
         }
     } else {
         if (printf("%-16s %10llu %10llu %10llu %3llu%% %s\n", path, total,
                    used, available, percent, path) < 0) {
-            box_error("write error");
+            box_write_error();
             return -1;
         }
     }
@@ -111,12 +111,12 @@ int cmd_df(int argc, char **argv)
     if (human) {
         if (puts("Filesystem           Size     Used    Avail Use% Mounted on") ==
             EOF) {
-            box_error("write error");
+            box_write_error();
             return 1;
         }
     } else if (puts("Filesystem         1K-blocks       Used  Available Use% Mounted on") ==
                EOF) {
-        box_error("write error");
+        box_write_error();
         return 1;
     }
     if (first == argc) {
@@ -129,7 +129,7 @@ int cmd_df(int argc, char **argv)
         }
     }
     if (fflush(stdout) != 0) {
-        box_error("write error");
+        box_write_error();
         result = 1;
     }
     return result;
