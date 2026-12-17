@@ -294,6 +294,12 @@ fn profile(
         }
         return Ok(());
     }
+    if let Ok(gone) = repo_cli::gone(&t, &s.db) {
+        for mut g in gone {
+            g.profile = Some(name.to_string());
+            r.notes.push(g.text());
+        }
+    }
     if !r.read_only {
         links(r, &s, apply, hook)?;
     }

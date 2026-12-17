@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
 
+**Doctor reports installed packages their repository unpublished (issue #205,
+2026-12-16).** For every profile that passes the audit, `doctor` now adds the
+entries of `repo_cli::gone` to its `notes`, naming the profile. This is the same
+warning `spam check` gives (D-130) and it leaves the report passing. In
+`scripts/tests/spam-unpublish-test.py` (`basics()`) the new assertion failed
+before the fix (`notes: []`) and passes after it; `make spam-core-run` PASS 11471
+commands. The README doctor section documents the note. Also PASS:
+`make spam-unit-run` (7446 checks) and Clippy for `spam-library`, `spam-unit`
+and `spam`. Not run locally: `make check`, `make run-tests`, QEMU (CI runs them).
+
 **`spam info` still works when the repository list is unusable (issue #196,
 2026-12-16).** `repo_cli::installed_gone` treats a failed clock read or repository
 snapshot as an unknown removal annotation (`removal: null`) instead of failing

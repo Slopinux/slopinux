@@ -2940,8 +2940,11 @@ checked); every configured repository's availability
 from its stored state (a failed last update or expired metadata, a damaged state:
 the reasons `repo list` shows); and the `repositories/` and `cache/` directories
 (states, retained states, owners and modes, cached archives against their names,
-`.tmp-` files of interrupted writes). It never contacts a repository. `--profile`
-and `--dry-run` are usage errors (doctor without `--fix` changes nothing).
+`.tmp-` files of interrupted writes). Notes also carry `spam check`'s warnings,
+including each installed package a usable repository no longer offers (with the
+profile named) in a profile that passes the audit. It never contacts a repository.
+`--profile` and `--dry-run` are usage errors (doctor without `--fix` changes
+nothing).
 
 `--fix --yes` makes only the repairs `check` or every change of a profile already
 makes, under the scope lock: it removes a checked pending pointer, brings
