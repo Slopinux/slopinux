@@ -2,6 +2,18 @@
 
 Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
 
+**SPAM completion: `build` no longer offers `--system` (issue #207, 2026-12-16).**
+`spam/src/completion.rs` gives `build` its own common options (`--user`, `--root`,
+`--json`, `--verbose`) without `--system`: `build` writes, so the system scope is
+always refused (D-112). `tests/spam/completion-cases.rs` (`building()`) expects
+the new list and asserts that `build /r --` does not offer `--system`. Both checks
+failed before the fix (`make spam-unit-run`: `FAIL (2 of 7447 checks)`) and pass
+after it (`PASS (7446 checks)`; the table check for `build --system` is gone with
+the option). Clippy for `spam-library`, `spam-unit` and `spam` PASS;
+`build/bin/spam completion build /r --` lists the options without `--system`.
+Not run locally: `make check`, `make run-tests`, QEMU, the full `spam-core-run`
+(CI runs them).
+
 **Rust host stack combined with main (PRs #228 to #243 through #243, 2026-12-16,
 owner request, Claude Opus 5.5).** The #238 and #239 review fixes and `main`
 (slopfetch, D-147) are merged into `rust-r6-native`. Only `Makefile`,
