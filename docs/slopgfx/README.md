@@ -46,6 +46,9 @@ button. Esc returns to text; F2 restores tty1 and switches to tty2. Both
 exit 0. Setup or restoration failure exits 1. A terminating signal returns
 128 plus its number (including Ctrl-Z, 148) after the supervisor restores
 text mode. Killing the supervisor with SIGKILL prevents that cleanup.
+Two independent counter clients run under the desktop. Alt-Tab changes
+focus, Enter activates the focused counter and SIGTERM closes a client
+without closing its sibling.
 
 The first version supports 32 bpp truecolour only (QEMU's normal bochs-drm mode).
 Any other format is refused with `EOPNOTSUPP`. `slopgfx` must be root because the
@@ -91,10 +94,11 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (93 checks).
+  builds (102 checks).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
   scaled green text screenshot with checked glyph pixels, `mode text` after each hold,
-  a SIGINTed background hold that restores text, desktop input, renderer death, Ctrl-Z, VT restoration and a clean poweroff (48 checks).
+  a SIGINTed background hold that restores text, desktop input, client and
+  renderer death, Ctrl-Z, VT restoration and a clean poweroff (59 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

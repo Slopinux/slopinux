@@ -17,6 +17,7 @@
 
 #include "fb.h"
 #include "desktop.h"
+#include "channel.h"
 #include "font.h"
 #include "gfx.h"
 #include "hold.h"
@@ -402,6 +403,8 @@ int main(int argc, char **argv)
         return command_info();
     if (strcmp(argv[1], "desktop") == 0 && argc == 2)
         return desktop_session();
+    if (strcmp(argv[1], "counter") == 0 && argc == 2 && geteuid() != 0)
+        return counter_main();
     if (strcmp(argv[1], "mode") == 0 && argc == 2)
         return command_mode();
     if (strcmp(argv[1], "clear") == 0)

@@ -356,16 +356,19 @@ SLOPBOX_PS_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-ps-race-test
 
 # Display workstream (D-123): framebuffer tooling.
 SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o \
+                $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(OBJ)/slopgfx/counter.o \
                 $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o $(OBJ)/slopgfx/seat.o \
                 $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o
 SLOPGFX       := $(BIN)/slopgfx
 SLOPGFX_AUDIT := $(BUILD)/.audit-slopgfx
 SLOPGFX_TEST  := $(BIN)/slopgfx-test
-SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o
+SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o \
+                    $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o
 SLOPGFX_TEST_AUDIT := $(BUILD)/.audit-slopgfx-test
 SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
                            $(OBJ)/ubsan/slopgfx/scene.o \
                            $(OBJ)/ubsan/slopgfx/desktop.o \
+                           $(OBJ)/ubsan/slopgfx/channel.o $(OBJ)/ubsan/slopgfx/peer.o \
                            $(OBJ)/ubsan/slopgfx/draw.o \
                            $(OBJ)/ubsan/slopgfx/font.o \
                            $(OBJ)/ubsan/slopgfx/hold.o \
@@ -3139,6 +3142,7 @@ clean:
          $(MALLOC_TEST_IMPLS:.o=.d) $(MALLOC_TEST_OBJS:.o=.d)
 
 -include $(SLOPGFX_OBJS:.o=.d) $(SLOPGFX_TEST_OBJ:.o=.d)
+-include $(SLOPGFX_UBSAN_OBJS:.o=.d) $(SLOPGFX_TEST_UBSAN_OBJS:.o=.d)
 -include $(SLOPSH_UBSAN_OBJS:.o=.d) $(SLOPSH_UBSAN_FAULT_OBJ:.o=.d)
 
 -include $(SLOPINIT_OBJS:.o=.d) $(SLOPCTL_OBJ:.o=.d) \

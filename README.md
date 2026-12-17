@@ -36,7 +36,9 @@ login on both consoles (D-123, D-124). `make run-gfx` goes further: it loads QEM
 `bochs-drm` module, exposes `/dev/fb0` and runs `slopgfx info/clear/image/text/demo`
 for colours, rectangles, lines, bounded P6 PPM images and an original bitmap font
 (D-125–D-128). Enter `slopgfx desktop` at the serial prompt to try two overlapping
-demo windows (D-174). Click to raise, drag a title bar, press Esc to exit or F2 to
+counter processes (D-174, D-175). Drag a title bar, click **+ Increment**,
+use left Alt-Tab to switch focus (white square) and Enter to increment the
+focused counter. Click X to close a demo, press Esc to exit or F2 to
 exit to tty2 (Alt-F1 returns to tty1). slopinit mounts `/proc`,
 `/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
 `slopctl list/status/start/stop/restart/reload/enable/disable/poweroff/reboot` and a

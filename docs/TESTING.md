@@ -1005,6 +1005,9 @@ never end up in a runtime image, and the ELF audit enforces that.
 - The normal and UBSan `slopgfx` host suites also link G4a's `scene.c`:
   compare 72 incremental moves with a full pixel reference, including stride
   padding; check raise, idle, close, short buffers and damage-list overflow.
+  G5a adds real Unix socket pairs, short/long and corrupt packets, state ordering,
+  release, stale serials, mutation after release and input queue limits. The
+  libc filesystem suite checks that sealed buffers resist both changes of size.
   These tests do not exercise a display device or measure frame times.
 - `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
   target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
@@ -1022,7 +1025,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   background `clear --hold 30` interrupted by SIGINT must restore text and report
   exit 130. G4b starts `slopgfx desktop`, checks title bars and cursor in a QMP
   screenshot, drives PS/2 press/drag/release on both windows, checks stacking
-  and exposed pixels, exits with Esc, kills a second renderer (status 137)
+  and exposed pixels. G5a checks both client buffers, Alt-Tab focus and Enter,
+  stops one counter, clicks the other, kills the stopped client, checks the
+  surviving counter and closes it with X. The suite then exits with Esc,
+  kills a second renderer (status 137)
   and switches a third session to tty2 with F2. Each must return to text
   before poweroff. No window is needed.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
