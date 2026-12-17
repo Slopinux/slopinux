@@ -301,6 +301,12 @@ def sources(s):
     assert rows(s, state)["lone"]["status"] == "not-offered"
     assert s.error(state, "upgrade", "lone")["code"] == "not-found"
     assert s.error(state, "upgrade", "absent")["code"] == "not-found"
+    # Issue #206 / D-134: a name no repository lists is not held by a full
+    # upgrade (only a repository removal of every version is; see the
+    # unpublish suite).
+    dry = s.value(state, "upgrade", "--dry-run")
+    assert dry["upgrades"] == [] and {h["name"]: h["status"] for h in dry["held"]} == {
+        "shared": "other-source", "tool": "other-source"}, dry
 
 
 def hostile(s):

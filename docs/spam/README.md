@@ -2738,10 +2738,11 @@ precedence order by their text, so `1.0.0+a` → `1.0.0+b` is an upgrade (choice
 (p)). Status
 per name: `current`; `outdated` (upgrade takes it); `pinned` (held); `other-source`
 (held: the installed version came from a local archive or another repository, and
-an upgrade takes a version only from the repository it came from); `not-offered`;
-`unavailable` (the deciding repository's last update failed, its metadata expired
-or its state is damaged; never skipped to a later repository); `unsupported`
-(listed only as a recipe).
+an upgrade takes a version only from the repository it came from); `not-offered`
+(no repository lists it, or its deciding repository removed every version of it;
+a full upgrade holds the latter, see below); `unavailable` (the deciding
+repository's last update failed, its metadata expired or its state is damaged;
+never skipped to a later repository); `unsupported` (listed only as a recipe).
 
 **`spam outdated`** (read-only; no operand, no `--dry-run`; an ordinary user may run
 it on the system scope): JSON `packages` (every installed name: `name`, `installed`,
@@ -2758,8 +2759,13 @@ it: …`; D-134, with D-130) and a count.
 every mutation; `NAME@VERSION` and install's options are usage errors). Without NAME
 every `outdated` name, with NAME that one (`not-found` when it is not installed or
 no repository lists it, `pinned`, `unsupported` for another source or a recipe,
-`unavailable`; `current` is no change). An unavailable repository that decides any
-installed name refuses `upgrade` entirely (`unavailable`, nothing changed). Each new
+`unavailable`; `current` is no change). A name whose deciding repository removed
+every version of it is not upgraded: a full `upgrade` lists it under `held` in
+JSON (the `outdated` row, `status` `not-offered`, with the repository and removal
+reason in `message`) and as `held NAME: …` in human output (owner decision,
+D-134); a name no repository lists is not held. An unavailable repository that
+decides any installed name refuses `upgrade` entirely (`unavailable`, nothing
+changed). Each new
 version is installed like `install NAME` installs it: its dependencies from the
 repositories (claimed names, D-114), the resolver (once per upgraded name, keeping
 everything selected so far), the archives from the cache or the repository, each
@@ -2782,7 +2788,8 @@ Output: the plan (printed before anything is staged; `install`, `remove`, `defau
 link entries and `{"action":"keep","name","version","reason"}` for every replaced
 version that stays), the usual transaction fields, `upgrades` (`name`, `from`, `to`,
 `repository`), `kept` (`reason` `protected` or `needed`, `message`), `held` (rows
-as in `outdated`), `repositories`, `recommendations`. Human: the ages, `upgrade NAME
+as in `outdated`, including a name whose repository removed every version of it),
+`repositories`, `recommendations`. Human: the ages, `upgrade NAME
 FROM -> TO (repository R)`, `keep …`, `held …`, the summary line. Checkpoints: those
 of `install NAME` (24 for hello and libgreet, two `cache-written`).
 

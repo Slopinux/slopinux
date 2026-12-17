@@ -844,16 +844,7 @@ fn upgrade(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     let held: Vec<&crate::upgrade::Row> = up
         .rows
         .iter()
-        .filter(|r| {
-            matches!(
-                r.status,
-                crate::upgrade::Status::Pinned
-                    | crate::upgrade::Status::Source
-                    | crate::upgrade::Status::Unsupported
-                    | crate::upgrade::Status::Locked
-            )
-                && name.is_none_or(|n| n == r.name)
-        })
+        .filter(|r| r.status.held() && name.is_none_or(|n| n == r.name))
         .collect();
     let mut lines = up.repositories.1.clone();
     for s in &up.steps {
