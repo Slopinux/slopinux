@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**Slopbox printf write errors (issue #159, 2026-12-16).** `slopbox printf` now checks
+every write and flushes standard output before returning, printing `write error` on
+stderr and exiting 1 when a write or flush fails. The two new host regression cases
+(`printf a >&-` and `printf 'a\n' >&-`) failed before the fix: the first exited 0 with
+no diagnostic, the second exited 1 with no diagnostic. `make -j slopbox-test
+slopbox-test-ubsan` PASS, 225 checks each (normal and UBSan builds). Direct probes:
+`printf a >&-` and `printf a >/dev/full` both exited 1 with `printf: write error` on
+stderr; `printf '%s %d\n' hi 42` still exits 0 with `hi 42`. Not run locally: `make
+check`, `make run-tests`, the QEMU suites and `repro-check`; CI runs them.
+
 **Live SPAM repository at https://spam.piwo.ovh (owner request, 2026-12-13).**
 The signed repository `main` is served at that URL (root SHA-256
 `3f787ea82c732012deffe4aba8425709f19231c2b957defa76821b8ef04cd6fb`). It holds
@@ -3554,6 +3564,10 @@ older "symbolic link in the path" case); `spam-unit` 5,639 checks PASS; Clippy
 for `spam-library`, `spam`, `spam-fault` and `spam-unit` clean; `make
 decisions-check`. No CI: the PR conflicts with its base.
 
+**Review #256 (2026-12-17)** — slopbox: check the backslash write for unknown escapes. Normal and UBSan slopbox suites PASS (229 each).
+
+**Review #256 (2026-12-17)** — tests: catch failed printf flush at an unknown escape. Pre-fix exit 2 with usage instead of write error; normal and UBSan slopbox PASS (230 each).
+
 **Review #213 (2026-12-17)** — docs: fix live repository publication order and version inventory. Tested Bash block outside REPO: public files copied, lock excluded, forced extraction failure kept the previous index.
 
 **Review #214 (2026-12-17)** — docs: clarify signing key formats and role rotation. spam-build-run PASS (2391 checks, root-only case skipped).
@@ -4249,10 +4263,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   are not supported. The left prompt is limited to 200 cells, the right prompt to 120,
   and the right prompt is hidden on a terminal too narrow for both. A blank line keeps
   the previous status and duration; only a command that runs replaces them.
-- Slopbox `wc` ignores its options when it reads standard input
-  (`printf 'a\n' | wc -l` prints all three counts; with a file operand they work)
-  (#158), and Slopbox `printf` exits 0 when writing its output fails
-  (`printf a >&-`; `echo` correctly exits 1) (#159).
+- Slopbox `wc` ignores options on standard input (#158).
 - The journal is disk-backed (D-053): `/var/log/slop/journal.log` plus rotated
   `journal.log.N` files, mode 0600, 1 MiB and four files by default. It accepts four
   root-only ingest connections and a query blocks the daemon while its response is
@@ -4464,7 +4475,7 @@ audit intact.
    `malloc.o` (ARCHITECTURE.md §2).
 4. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
    collects the Slopbox issues (`wc` options on standard input #158,
-   `printf` exit status on write errors #159), the low-severity
+   see #158), the low-severity
    `passwd` residuals recorded in D-057 and the other *Known issues*; its proposed
    criteria need the owner's confirmation before it starts. A bug that blocks current
    work is still fixed in that work.
