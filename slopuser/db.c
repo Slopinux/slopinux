@@ -1860,7 +1860,7 @@ static int prepare_home(const char *home, uid_t uid, gid_t gid,
     change->created = 0;
     change->chowned = 0;
     if (lstat(home, &st) != 0) {
-        if (errno != ENOENT || mkdir(home, 0755) != 0)
+        if (errno != ENOENT || mkdir(home, 0700) != 0)
             return -1;
         change->created = 1;
     } else if (S_ISLNK(st.st_mode)) {

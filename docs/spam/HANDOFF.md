@@ -2,7 +2,8 @@
 
 ## Live test repository
 
-`https://spam.piwo.ovh` serves the `main` test repository with `hello` 1.0.0.
+`https://spam.piwo.ovh` serves the `main` test repository with `hello` 1.0.0
+and `slopfetch` 0.1.0, 0.1.1 and 0.1.2 (targets/snapshot/timestamp version 5).
 Its root fingerprint, client commands, key location (no offline backup), expiry
 and the verified QEMU system install are in [LIVE-REPO.md](LIVE-REPO.md).
 

@@ -19,10 +19,8 @@
  * access at all to group or others. A refused file fails with EPERM, never as "not
  * found". The containing directory and a symlink in the path are not checked here.
  *
- * Each database has its own static buffer, so a passwd result stays valid across a
- * group or shadow lookup; the next lookup in the same database invalidates it. The
- * process is single-threaded (D-013). A caller may pass a name that points into one of
- * these buffers: the lookup copies the name before replacing the buffer.
+ * Each thread owns a buffer per database (D-161). A caller may pass a name
+ * from one of these buffers: the lookup copies it before replacing the buffer.
  */
 
 #include <errno.h>
@@ -50,25 +48,20 @@
 #define USERDB_NAME_MAX 256
 #define USERDB_PATH_MAX 256
 
-static char *passwd_data;
-static size_t passwd_size;
-static char *group_data;
-static size_t group_size;
-static char *shadow_data;
-static size_t shadow_size;
-static struct passwd pw_entry;
-static struct group gr_entry;
-static char *gr_members[USERDB_MAX_MEMBERS + 1];
-static char *gr_found_members[USERDB_MAX_MEMBERS + 1];
-static struct spwd sp_entry;
+static _Thread_local struct passwd pw_entry;
+static _Thread_local struct group gr_entry;
+static _Thread_local char *gr_members[USERDB_MAX_MEMBERS + 1];
+static _Thread_local char *gr_found_members[USERDB_MAX_MEMBERS + 1];
+static _Thread_local struct spwd sp_entry;
 
-/* Trusted mode, see slop_userdb_require_trusted(). */
-static int trust_requested;
-static uid_t trust_owner;
+/* One process-wide atomic snapshot: bit 32 means enabled, low 32 bits
+ * hold the owner. Every uid_t, including zero, is representable. */
+#define TRUST_ENABLED (1UL << 32)
+static unsigned long trust_policy;
 
 /* The last failure, for slop_userdb_error(). `reason` is a fixed string or NULL,
  * in which case the text for `error` is used. */
-static struct {
+static _Thread_local struct {
     int set;
     unsigned long line;
     const char *reason;
@@ -149,8 +142,7 @@ int slop_userdb_require_trusted(uid_t owner)
         errno = EPERM;
         return -1;
     }
-    trust_requested = 1;
-    trust_owner = owner;
+    __atomic_store_n(&trust_policy, TRUST_ENABLED | owner, __ATOMIC_RELEASE);
     return 0;
 }
 
@@ -161,8 +153,9 @@ static int trust_mode(int forced, uid_t *owner)
         *owner = 0;
         return 1;
     }
-    if (trust_requested) {
-        *owner = trust_owner;
+    unsigned long policy = __atomic_load_n(&trust_policy, __ATOMIC_ACQUIRE);
+    if (policy & TRUST_ENABLED) {
+        *owner = (uid_t)policy;
         return 1;
     }
     *owner = 0;
@@ -596,7 +589,7 @@ static int prepare_lookup_name(const char *path, const char *name, char *buffer)
 }
 
 /*
- * One parsed entry is in the database's static entry (pw_entry, gr_entry with
+ * One parsed entry is in the database's thread-local entry (pw_entry, gr_entry with
  * gr_members, sp_entry) while the visitor runs. A visitor returns 0 to continue or -1
  * with errno set to fail the scan.
  */
@@ -612,34 +605,31 @@ static int scan_database(int kind, const char *path, int forced, visit_fn visit,
 {
     char where[USERDB_PATH_MAX];
     char **slot;
-    size_t *slot_size;
+    size_t size;
     char *cursor;
     char *line;
     unsigned long number = 0;
 
     switch (kind) {
     case SLOP_USERDB_PASSWD:
-        slot = &passwd_data;
-        slot_size = &passwd_size;
+        slot = &slop_userdb_buffers.passwd;
         break;
     case SLOP_USERDB_GROUP:
-        slot = &group_data;
-        slot_size = &group_size;
+        slot = &slop_userdb_buffers.group;
         break;
     default:
-        slot = &shadow_data;
-        slot_size = &shadow_size;
+        slot = &slop_userdb_buffers.shadow;
         break;
     }
     /* `path` may alias *slot, which load_file() replaces: records use the copy. */
     copy_path(where, path);
-    if (load_file(kind, path, where, slot, slot_size, forced) != 0)
+    if (load_file(kind, path, where, slot, &size, forced) != 0)
         return -1;
 
     cursor = *slot;
     for (;;) {
         const char *reason = NULL;
-        int status = next_line(&cursor, &line, *slot, *slot_size, &reason);
+        int status = next_line(&cursor, &line, *slot, size, &reason);
 
         if (status == 0)
             break;
@@ -950,7 +940,7 @@ int initgroups(const char *user, gid_t group)
 /*
  * Validate a private, writable copy of a whole file with the lookups' own line
  * splitter and parsers, but check and report every line. Local entries keep the
- * lookups' static results intact.
+ * lookups' thread-local results intact.
  */
 static long validate_buffer(int kind, const char *where, char *data, size_t length,
                             slop_userdb_report_fn report, void *context)
