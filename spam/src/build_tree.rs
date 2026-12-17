@@ -62,7 +62,7 @@ impl Walk {
             Error::Invalid(_) => refuse(prefix, "holds an invalid name"),
             Error::TooManyEntries(_) => refuse(
                 prefix,
-                "holds more than 32,768 entries, the most spam reads from one directory; nothing was changed",
+                "holds more than 32,768 entries, the most spam reads from one directory",
             ),
             e => io(prefix, e),
         })?;

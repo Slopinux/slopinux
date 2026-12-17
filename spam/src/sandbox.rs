@@ -364,7 +364,7 @@ pub fn check_base_bin(path: &str) -> Result<(u64, u64), Error> {
         Err(crate::fs::Error::TooManyEntries(_)) => {
             return Err(refuse(
                 ".",
-                "holds more than 32,768 entries, the most spam reads from one directory; nothing was changed",
+                "holds more than 32,768 entries, the most spam reads from one directory",
             ))
         }
         Err(crate::fs::Error::Invalid(_)) => {

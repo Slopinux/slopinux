@@ -57,9 +57,10 @@ fn writer(target: &Target, create: bool) -> Result<Option<(Fd, Fd)>> {
 /// The configured repositories and their states for a read-only command, which
 /// takes no lock: the list is read once and the states it names are immutable.
 /// A named state that is missing may have been retired by a writer that
-/// committed a newer list in between (none deletes states today; cleanup #12
-/// may), so the list is read again, up to three times, before such a state is
-/// reported as damaged.
+/// committed a newer list in between (states no list names are deleted after a
+/// successful update, `repo add`, `repo set-ca` or `repo remove --forget`; D-114 round 2), so
+/// the list is read again, up to three times, before such a state is reported
+/// as damaged.
 pub(crate) fn snapshot(target: &Target, now: u64) -> Result<(Repos, Loaded)> {
     let mut tries = 0;
     loop {
@@ -565,10 +566,7 @@ pub fn remove(target: &Target, name: &str, forget: bool, hook: Hook) -> Result<A
     repos.commit(next, hook)?;
     if let Some(ca) = &gone.ca {
         // The removal is committed; a failure here leaves only the file behind.
-        repos.remove_ca(ca, hook).map_err(|e| match e {
-            Error::Io(n) => Error::CommitUncertain(n),
-            other => other,
-        })?;
+        repos.remove_ca(ca, hook).map_err(repos::cleanup_failed)?;
     }
     let mut human = match &unusable {
         None => format!(
@@ -682,12 +680,8 @@ pub fn set_ca(target: &Target, name: &str, ca: &CaFile, hook: Hook) -> Result<An
     let entry = next.entries[at].clone();
     repos.commit(next, hook)?;
     // The replacement is committed; a failure here leaves only files behind.
-    let cleanup = |e: Error| match e {
-        Error::Io(n) => Error::CommitUncertain(n),
-        other => other,
-    };
     if let Some(old_ca) = &old.ca {
-        repos.remove_ca(old_ca, hook).map_err(cleanup)?;
+        repos.remove_ca(old_ca, hook).map_err(repos::cleanup_failed)?;
     }
     repos.remove_unnamed(hook).map_err(repos::cleanup_failed)?;
     let (value, human) = match repos.load_state(&entry) {
@@ -809,6 +803,8 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
         repos.list.find(n).ok_or_else(|| missing(n))?;
     }
     if repos.list.entries.is_empty() {
+        // A failed post-commit CA deletion can outlive the last repository.
+        repos.remove_unnamed(hook)?;
         return Ok(((Json::Array(Vec::new()), "no repositories configured".to_string()), None));
     }
     let now = fs::now()?;

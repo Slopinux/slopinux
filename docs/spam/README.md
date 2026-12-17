@@ -1027,9 +1027,18 @@ and, with `--install`, `install`); the text answer adds one line per dependency,
 `build dependency: NAME@VERSION from repository REPO at /deps/NAME`.
 
 **Signing key.** A file of the user's own (single link, no group or other access) with
-the 32-byte Ed25519 seed: 32 raw bytes or 64 lowercase hex digits and an optional
-newline. SPAM reads it outside the sandbox, keeps the seed in memory only while it
-derives the public key or signs, and wipes it.
+the 32-byte Ed25519 seed: 32 raw bytes, 64 lowercase hex digits and an optional
+newline, or the 97-byte private key file `spam key generate` writes (the same file
+that signs repository roles; D-146). A public key is also 32 raw bytes or 64 hex
+digits, so never pass a public key (raw or `.pub`) as `--sign-key`, even after
+changing its mode: it would still be accepted as a legacy seed (D-146's open
+owner question). Use the 97-byte generated key file instead; its header
+distinguishes that file from the legacy shapes. A 32-byte file that is exactly
+the key-file header is refused as a truncated key file, and a key inside a
+repository or SPAM state directory is refused with the publisher commands'
+key-hygiene rule. SPAM reads it outside the
+sandbox, keeps the seed in memory only while it derives the public key or signs,
+and wipes it.
 
 **Build cache.** `STATE/build-cache/KEY.slpkg`, where KEY is the SHA-256 over
 `package.toml`, the script, every patch in order, the resolved options, the target
@@ -1149,7 +1158,7 @@ or an `https://` one since D-120):
 | `metadata/root/N.json` | root version N = 1, 2, …: identity, role keys and thresholds | `metadata/` |
 | `metadata/snapshot/N.json` | snapshot version N: the exact targets file of this repository version | `metadata/` |
 | `metadata/targets/N.json` | targets version N: packages, versions, architectures, download locations, checksums, publisher keys, dependency information | `packages.json` |
-| anywhere a targets entry points | `.slpkg` archives (relative path or HTTP(S) URL; may be hosted separately) | — |
+| anywhere a targets entry points | `.slpkg` archives (a relative path below the repository root; a full URL is refused, D-118) | — |
 
 Signatures are embedded in every file instead of a separate `signatures/` directory,
 so a file and its signatures can never be read from two different repository
@@ -1348,8 +1357,9 @@ verifies with one of the entry's publisher keys (`PackageKey`), and its signed
 package metadata repeats the entry's name, version, architectures, dependency
 arrays, `provides`, `conflicts` and description exactly (`PackageMismatch`). A malformed archive
 signed by a named key gives `Package(error)`. `fetch_package` reads a relative
-location through the transport (bounded by the listed length); an absolute URL is
-`Location` (the commands download absolute `http://` locations themselves, D-118). `repository::describe` builds an entry from a signed
+location through the transport (bounded by the listed length); a full URL is
+`Location` in this library function, and the commands refuse it as `unsupported`
+before any request (D-118 171.b). `repository::describe` builds an entry from a signed
 archive for repository tooling.
 
 **Selection** (decisions 7, 8 and 11): `repository::select(sources, name,
@@ -1498,7 +1508,9 @@ scope's profiles and named by the archive's signed SHA-256.
   2026-12-07); the output says so (JSON `retained: true`). A state that cannot be
   used is not kept (`retained: false`): adding the repository again then starts
   fresh from the root file with no version floors, so whoever controls the
-  directory can serve any older unexpired release. At most 16 states are retained;
+  directory can serve any older unexpired release. A CA file deletion that fails
+  after the commit ends with `cleanup`; the removal stands and the next successful
+  update deletes the copy. At most 16 states are retained;
   a 17th removal drops the oldest and says so (JSON `dropped`) (owners' answer 164.a,
   relayed by the project member who forwards the owners' decisions, 2026-12-11). Checkpoints: `locked`,
   `repo-list-written`, `before-commit`, `committed`, `commit-synced`.
@@ -1615,7 +1627,7 @@ would be the owner's decision).
 add or update; the message names the D-091 result), `unavailable`, `untrusted` (an
 archive failed its check: length, SHA-256, publisher key or repeated metadata,
 or an unsafe cached entry; nothing is installed), `cleanup` (deleting superseded
-state files failed after the commit),
+trusted-state or CA files failed after the commit),
 `fetch` (reading an archive failed), `unsupported`, `exists`, `not-found`,
 `invalid` (a damaged list or state, the bounds). Usage errors (exit 2): a missing
 or malformed `--root-sha256`, `--root-sha256` outside `repo add`, `http://` and
@@ -1705,12 +1717,16 @@ scope, profile or state is involved, they behave the same for every user (as roo
 the files are simply root's), and `--user`, `--system`, `--root`, `--profile` and
 `--dry-run` are refused. Dates are `YYYY-MM-DDTHH:MM:SSZ` (UTC). Slopinux crypto has
 had no independent review; do not treat these repositories as secure.
+The project's own live test repository, its client commands, its key location
+(no offline backup has been made) and the package signing-key format are
+described in [LIVE-REPO.md](LIVE-REPO.md).
 
-**A publisher's walk-through** (one key per role, as most repositories need):
+**A publisher's walk-through** (one key per role plus a package key, as most
+repositories need):
 
 ```sh
 mkdir -m 700 ~/keys                         # outside any repository or SPAM state
-for r in root timestamp snapshot targets; do spam key generate ~/keys/$r; done
+for r in root timestamp snapshot targets packages; do spam key generate ~/keys/$r; done
 spam repo create /srv/repo --name main \
     --role-key root=~/keys/root.pub --role-key timestamp=~/keys/timestamp.pub \
     --role-key snapshot=~/keys/snapshot.pub --role-key targets=~/keys/targets.pub \
@@ -1719,7 +1735,10 @@ spam repo create /srv/repo --name main \
     --signing-key ~/keys/root --signing-key ~/keys/timestamp \
     --signing-key ~/keys/snapshot --signing-key ~/keys/targets
 # prints: clients add the repository with: spam repo add main /srv/repo --root-sha256 HEX
-spam repo publish /srv/repo hello-1.0.0.slpkg libgreet-1.0.0.slpkg --root-sha256 HEX \
+# The archives are prepared trees packaged and signed with the package key:
+spam package ./hello-1.0.0 --sign-key ~/keys/packages
+spam package ./libgreet-1.0.0 --sign-key ~/keys/packages
+spam repo publish /srv/repo hello-1.0.0-x86_64.slpkg libgreet-1.0.0-x86_64.slpkg --root-sha256 HEX \
     --publisher-key ~/keys/packages.pub \
     --expires targets=2027-06-01T00:00:00Z --expires snapshot=2027-01-01T00:00:00Z \
     --expires timestamp=2026-12-31T00:00:00Z \
@@ -1747,7 +1766,9 @@ public key their signature must verify with.
 
 - `key generate FILE`: 32 bytes from the kernel (`getrandom`), `FILE` created
   exclusively with mode 0600 (never replaced, never widened), `FILE.pub` (0644).
-  Prints the paths and the public key, never the private key. Refuses a directory on
+  Prints the paths and the public key, never the private key. The private file is
+  accepted wherever SPAM reads a private key: repository roles, `spam build
+  --sign-key` and `spam package --sign-key` (D-116, D-146). Refuses a directory on
   the path that others can write, a symbolic link in the path, and a repository or
   SPAM state directory on the path (below).
 - `repo create DIR --name NAME --role-key ROLE=FILE.pub … [--threshold ROLE=M …]
@@ -2067,9 +2088,11 @@ the square of the number of states, from sloplibc's old first-fit allocator
 (measurements in D-131); D-121 bounds every allocator call, and they have not been
 re-measured since.
 
-**Unfinished:** `spam cache clean` (answer 5) is built by #12 part 7 (D-138) except
-its build-cache part (build caches come with item 11). Removing store objects no generation uses, abandoned generations and retired
-profiles is left to the owners' answers on D-131's questions.
+**Unfinished:** removing build caches with `spam cache clean`: `STATE/build-cache/`
+and `STATE/build/` exist (Stage 8 #11 part 3, D-133) and `cache clean` leaves them
+while D-138 question 6 (the lock) is open. Removing store objects no generation
+uses, abandoned generations and retired profiles is left to the owners' answers on
+D-131's questions.
 
 ### Development workflow
 
@@ -2551,8 +2574,9 @@ above); `Error::code()` is stable for `--json`. One `TrustAnchors` per repositor
 (jobs of several repositories with different CA files go in separate `run` calls).
 A refused certificate is a mirror failure since the owners' answer of 2026-12-07:
 `Event::MirrorFailed` with `Error::Tls { error: TlsError::Certificate(_), .. }` (code
-`tls-certificate`) is the warning to show for that mirror when a later one succeeds,
-and a failure lists each mirror's own error. A later mirror of the same job on a
+`tls-certificate`) is the warning to show for that mirror when a later one succeeds
+(its `url` is the URL the attempt failed on, after redirects), and a failure lists
+each mirror's own error. A later mirror of the same job on a
 server already refused (directly or by a redirect) is not contacted and fails with
 the same event and error (fix round 3; D-119 lists this as the agent's choice). The QEMU system test (ROADMAP criterion 11: an HTTPS server on the test host with a
 test CA; wrong host name, expired and untrusted certificates and a downgrade refused)
@@ -2606,9 +2630,10 @@ secure or production-ready.
    lines; `tls_warnings` in `--json` of `repo add` and `update`; `warning:
    REPOSITORY: …` on standard error for `install`, and `tls_warnings` with
    `REPOSITORY: …` items in `install --json`), once per server and reason per command
-   however many files it failed (the server is still tried first for each file; within
-   one file's download it is not contacted again, also not through another mirror
-   URL on it, D-119). For
+   however many files it failed (the server named is the URL that failed after
+   redirects, the redirect target when one was refused; it is still tried first for
+   each file, and within one file's download it is not contacted again, also not
+   through another mirror URL on it, D-119; issue #194). For
    metadata, the main URL is the exception (D-118, owners' answer 170.b): a main URL
    whose certificate is refused is *down*, like one that cannot be reached, so the
    update (or `repo add`) fails with that reason and the mirrors are not asked;
@@ -2622,9 +2647,11 @@ secure or production-ready.
 6. To use a new CA file (an expired or replaced CA): `spam repo set-ca NAME FILE`
    (owners' answer 178.b). FILE is read under the rules of step 2 (skipped
    certificates are warned about at this command, `ca_skipped` in `--json`); its bytes
-   become the new stored copy in one list commit and the old copy is deleted. Nothing
-   else changes: no connection is made, the trusted state and the last update's
-   result stay, and the next `update` uses the new file. Only an `https://` repository
+   become the new stored copy in one list commit and the old copy is deleted. A
+   failure deleting the old copy after the commit ends with `cleanup`; the new copy
+   stands. Nothing else changes: no connection is made, the trusted state and the
+   last update's result stay, and the next `update` uses the new file. Only an
+   `https://` repository
    has a CA file to replace (`invalid` otherwise); `--dry-run` is refused as for every
    repository command. Removing and adding the repository again also works: the same
    name and fingerprint resume the kept trusted state. `repo remove` and `repo remove
@@ -2774,9 +2801,14 @@ only the chosen version's entries and the dependencies. The replaced versions st
 in the plan until every new version is solved, and a plan may hold at most 256
 package versions: a full `upgrade` with more installed plus upgraded versions than
 that is refused (`invalid`, with the numbers; nothing changed) and `outdated`
-says so; `spam upgrade NAME` upgrades one name at a time. Planning time grows
-faster than linearly with the number of upgraded names (D-134, known limit).
-`outdated` answers `busy` while an upgrade or install holds the scope lock.
+says so; `spam upgrade NAME` upgrades one name at a time. The repository archives
+of one upgrade may total at most 128 MiB (the same bound as `install NAME`):
+before any archive is read, `upgrade::plan` sums the signed target lengths and
+refuses an over-limit upgrade (`invalid`, with the total; nothing changed); a full
+`upgrade` suggests `spam upgrade NAME` only with multiple outdated names.
+`outdated` does not check the archive limit (issue #198). Planning time grows faster than linearly with the
+number of upgraded names (D-134, known limit). `outdated` answers `busy` while an
+upgrade or install holds the scope lock.
 
 **Network.** `upgrade` downloads archives from HTTP and HTTPS repositories (as `install NAME`),
 also with `--dry-run` (as `install --dry-run`); `outdated` and recommendations
@@ -2993,8 +3025,10 @@ looked at). The shell is `$SHELL` (an absolute path; anything else is refused) o
 `/bin/slopsh`; its argv is just its path. When it cannot be started, the error
 names it and whether it came from `SHELL` or is the default; `--dry-run` checks
 only the text of `SHELL`. Its environment is the caller's with `PATH=STATE/profiles/NAME/current/tree/bin:`
-followed by the caller's PATH (only the profile's directory when PATH is unset or
-empty) and `SPAM_ENV=NAME`; it inherits the working directory and descriptors.
+followed by the caller's PATH, or `STATE/profiles/NAME/current/tree/bin:/bin:/usr/bin`
+when PATH is unset or empty (the shell's default path, so system commands remain
+reachable while the profile's programs stay first), and `SPAM_ENV=NAME`; it
+inherits the working directory and descriptors.
 The entry goes through `current`, so an install into the profile from inside the
 shell is visible at once. `spam` replaces itself with the shell, so the shell's
 exit status is the command's. Refused: running it inside another `env shell`
@@ -3855,7 +3889,11 @@ repository/
 ```
 
 
-Package archives can be hosted separately from repository metadata.
+Package archives can be hosted separately from repository metadata. (The owners'
+later answer 171.b, implemented since D-118, refuses a full URL as an archive
+location: archives come only from the repository's own servers; see the HTTP
+repositories implementation notes, "HTTP repositories (Stage 8 #10 part 2,
+D-118)".)
 
 Repository metadata must include:
 

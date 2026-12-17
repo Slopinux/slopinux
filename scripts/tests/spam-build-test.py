@@ -508,6 +508,8 @@ def refusals():
     for label, data, mode, message in [
         ("short", b"x" * 31, 0o600, "32-byte Ed25519 seed"),
         ("upper", (SEED.hex().upper() + "\n").encode(), 0o600, "32-byte Ed25519 seed"),
+        ("keyfile-header", b"x" * 32 + SEED.hex().encode() + b"\n", 0o600, "32-byte Ed25519 seed"),
+        ("header-only", b"slopinux-ed25519-private-key-v1\n", 0o600, "key-file header"),
         ("group-readable", SEED, 0o640, "readable by nobody else"),
         ("large", b"0" * 200, 0o600, "too large"),
     ]:
@@ -518,6 +520,39 @@ def refusals():
         res = spam(["build", r, "--sign-key", p, "--output", out], status=1)
         check(message in err(res) and "stand-in:" not in err(res), f"key {label}: {err(res)}")
         nothing_left(out, "key " + label)
+    # A public key file renamed to .pub must not become a seed after chmod 600.
+    public = bad / "key.pub"
+    public.write_bytes((SEED.hex() + "\n").encode())
+    public.chmod(0o600)
+    d, r, out = recipe("key-public-suffix", [("file", "hello-1.0.tar", good, [], None)])
+    res = spam(["build", r, "--sign-key", public, "--output", out], status=1)
+    check("public key" in err(res) and "stand-in:" not in err(res), f"key public suffix: {err(res)}")
+    nothing_left(out, "key public suffix")
+    # The publisher commands refuse a key inside a repository; build/package
+    # must use the same key-hygiene rule.
+    repo_key = bad / "key-in-repo"
+    repo_key.mkdir()
+    shutil.copy2(role_key("package-keyfile"), repo_key / "key")
+    (repo_key / "repository.json").write_text("{}")
+    d, r, out = recipe("key-in-repo", [("file", "hello-1.0.tar", good, [], None)])
+    res = spam(["build", r, "--sign-key", repo_key / "key", "--output", out], status=1)
+    check("repository directory" in err(res) and "stand-in:" not in err(res), f"key in repo: {err(res)}")
+    nothing_left(out, "key in repo")
+    state_key = bad / "key-in-state"
+    state_key.mkdir()
+    shutil.copy2(role_key("package-keyfile"), state_key / "key")
+    (state_key / ".lock").write_text("")
+    (state_key / "profiles").mkdir()
+    d, r, out = recipe("key-in-state", [("file", "hello-1.0.tar", good, [], None)])
+    res = spam(["build", r, "--sign-key", state_key / "key", "--output", out], status=1)
+    check("SPAM state directory" in err(res) and "stand-in:" not in err(res), f"key in state: {err(res)}")
+    nothing_left(out, "key in state")
+    missing_parent = bad / "absent" / "key"
+    d, r, out = recipe("key-missing-parent", [("file", "hello-1.0.tar", good, [], None)])
+    res = spam(["build", r, "--sign-key", missing_parent, "--output", out], status=1)
+    check(f"the signing key file {missing_parent} does not exist" in err(res) and "stand-in:" not in err(res),
+          f"key missing parent: {err(res)}")
+    nothing_left(out, "key missing parent")
     link = bad / "link"
     link.symlink_to(key)
     d, r, out = recipe("key-link", [("file", "hello-1.0.tar", good, [], None)])
@@ -525,6 +560,18 @@ def refusals():
     check("stand-in:" not in err(res), "key: a symbolic link is not followed")
     check(err(res) == f"spam: the signing key file {link} is a symbolic link, which spam does not follow\n", f"key: link message {err(res)}")
     nothing_left(out, "key link")
+
+
+def keyfile_build():
+    """D-146: the 97-byte key file signs a build as it signs a package."""
+    keyfile = role_key("package-keyfile")
+    src = {"hello.sh": b"echo built\n", "fake-install": b"dir bin 755\ncopy hello.sh bin/hello 755\n"}
+    d, r, out = recipe("keyfile-build", [("file", "hello-1.0.tar", tar_bytes("hello-1.0", src), [], None)])
+    res = spam(["build", r, "--sign-key", keyfile, "--output", out, "--json"])
+    j = json.loads(res.stdout)
+    check(j["public_key"] == (role_keys / "package-keyfile.pub").read_text().strip(),
+          f"build keyfile: public key {j['public_key']}")
+    check((out / "hello-1.0-x86_64.slpkg").exists(), "build keyfile: output exists")
 
 
 def runs():
@@ -730,6 +777,16 @@ def package_cmd():
     meta, files = read_slpkg(out / "tool-0.1-x86_64.slpkg")
     check(meta == (p / "package.toml").read_text() and files == {"bin": ("dir", 0o755, None), "bin/tool": ("file", 0o755, b"tool\n")}, f"package: {files}")
     check("[local-build]" not in meta and j["cached"] is False, "package: not marked as built locally")
+    # D-146: the 97-byte private key file `spam key generate` writes signs a
+    # package directly, as it already signs repository roles.
+    keyfile = role_key("package-keyfile")
+    out_keyfile = d / "out-keyfile"
+    out_keyfile.mkdir()
+    res = spam(["package", p, "--sign-key", keyfile, "--output", out_keyfile, "--json"], root_state=False)
+    j = json.loads(res.stdout)
+    check(j["public_key"] == (role_keys / "package-keyfile.pub").read_text().strip(),
+          f"package keyfile: public key {j['public_key']}")
+    check((out_keyfile / "tool-0.1-x86_64.slpkg").exists(), "package keyfile: output exists")
     res = spam(["package", p, "--sign-key", key, "--output", out], root_state=False, status=1)
     check("already exists" in err(res), "package: an existing output is never replaced")
     for label, mutate, text in [
@@ -1177,7 +1234,8 @@ def dependency_refusals(repo):
     obj = st / "store" / sha(PKGS["cc1"])
     remedy = ("If spam check passes, no profile uses it: remove that directory and build again (spam unpacks it again from its archive). "
               "If spam check reports it, a profile uses it too, and removing it would damage that profile\n")
-    check(err(res).splitlines()[-1] + "\n" == f"spam: the store object {obj} of build dependency cc@1.0 is damaged; the store audit reports: bin/cc. " + remedy,
+    check(err(res).splitlines()[-1] + "\n" == f"spam: the store object {obj} of build dependency cc@1.0 is damaged; "
+          f"the store audit reports: {obj}/root/bin/cc. " + remedy,
           f"refused: a modified store object names the package and the object {err(res)}")
     run(st, "check")
     shutil.rmtree(obj)
@@ -1194,9 +1252,11 @@ def dependency_refusals(repo):
     res = build_in(st, r, o, "--no-cache", status=1)
     check(b"\x1b" not in res.stderr and b"\x07" not in res.stderr, f"refused: an unmanaged store name reaches no terminal {res.stderr!r}")
     # One sentence: the audit's own text is not wrapped in a second "modified,
-    # missing or unmanaged".
+    # missing or unmanaged"; it names the object, its root/bin directory and the
+    # first unmanaged entry, whose control characters are escaped (issue #177).
+    escaped = r"x\u{1b}]0;PWNED\u{7}y"
     check(err(res).splitlines()[-1] + "\n" == f"spam: the store object {obj} of build dependency cc@1.0 is damaged; "
-          "the store audit reports: missing or unmanaged files in store/bin. " + remedy,
+          f"the store audit reports: missing or unmanaged files in {obj}/root/bin/: unexpected entry {escaped}. " + remedy,
           f"refused: the damaged-object message reads as one sentence {err(res)}")
     shutil.rmtree(obj)
 
@@ -1591,6 +1651,7 @@ else:
     success()
     http_sources()
     refusals()
+    keyfile_build()
     runs()
     hostile_destdir()
     key_changed()

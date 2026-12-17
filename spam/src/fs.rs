@@ -53,8 +53,9 @@ pub enum Error {
     /// reader's bound (code `invalid`; the message names the path, D-131).
     History(String),
     /// A directory holds more entries than SPAM reads (32,768); the string is
-    /// the shown directory path. The CLI message names the directory, the limit
-    /// and that nothing was changed.
+    /// the shown directory path. The CLI message names the directory and the
+    /// limit and advises moving only entries spam did not create; callers add
+    /// that nothing was changed only where that is true.
     TooManyEntries(String),
 }
 pub type Result<T> = core::result::Result<T, Error>;

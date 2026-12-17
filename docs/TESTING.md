@@ -251,7 +251,10 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-qemu-test` (part of `make check`, no boot) — the QEMU runner refuses a
   missing or unset `KERNEL` with a message naming `KERNEL=`, the bzImage version reader
   is unit-tested (D-010), and a fake-QEMU log with passing check lines but a final
-  selftest FAIL must fail the run. A fake `qemu-system-x86_64` that records its
+  selftest FAIL must fail the run. `UNEXPECTED_PATTERN` (a fixed string) must make a
+  fake log fail even when its banner and poweroff are valid, while the other fake
+  runs record zero unexpected lines (used by the slopinit suites to reject any
+  `slopinit: umount ` shutdown failure, #161). A fake `qemu-system-x86_64` that records its
   arguments checks the accelerator choice with `QEMU_KVM_DEVICE` pointed at stand-ins
   (`/dev/null` as a usable device; a missing path, a regular file and, where the host
   has one, a character device without access as unusable): `-accel kvm` or
@@ -384,8 +387,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   parent keeps its mode.
 - `make login-initramfs-test` (part of `make check`) — checks the console-login
   archive's passwd/group/shadow entries, mode 0600 shadow, 4755 `passwd`, getty unit
-  symlinks, the test home directory and fixed metadata. Report in
-  `build/reports/login-initramfs-*.txt` (#5b).
+  symlinks, the test home directory modes and owners (0700 under 0755 `/home`,
+  `.profile` 0644 owned 0:0) and fixed metadata. Report in
+  `build/reports/login-initramfs-*.txt` (#5b, issue #140).
 - `make rust-test-run` (part of `make check`) — Stage 8 #1 (D-065): runs the Rust test
   program `rust-test` (sloplibc's Rust interface over the C sloplibc) on the host: its
   sixteen checks (Unix vector pipe and stream lookup, public pthread cleanup, concurrent environment, key destructor, initial-thread TLS, Rust worker, C/Rust ABI,
@@ -953,7 +957,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending. In the SIGTERM boot the
   selftest first leaves PID 1 waiting for `notify-hang` (`ready_timeout = 3600`), so the
   poweroff must interrupt a start wait (D-061); `scripts/run-qemu.sh`
-  accepts `EXPECT=poweroff|reboot` and records it in the report.
+  accepts `EXPECT=poweroff|reboot` and records it in the report. Every slopinit
+  runner target also sets `UNEXPECTED_PATTERN="slopinit: umount "` so any shutdown
+  unmount failure fails the suite (#161; D-172).
 - `make run-test-slopinit-nolog` — the slopinit boot without the `sloplogd` binary
   (see above).
 - `make run-test-slopsh` — launches `make run` and types into its serial console
@@ -996,6 +1002,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and
   `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
   libc builds.
+- The normal and UBSan `slopgfx` host suites also link G4a's `scene.c`:
+  compare 72 incremental moves with a full pixel reference, including stride
+  padding; check raise, idle, close, short buffers and damage-list overflow.
+  G5a adds real Unix socket pairs, short/long and corrupt packets, state ordering,
+  release, stale serials, mutation after release and input queue limits. The
+  libc filesystem suite checks that sealed buffers resist both changes of size.
+  These tests do not exercise a display device or measure frame times.
 - `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
   target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
   (`scripts/tests/gfx-test.py`). The image loads the booting kernel's `bochs.ko` from
@@ -1009,9 +1022,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   17x7 box; then it draws `SLOP GFX` at scale 2 in green with `slopgfx text --hold 2`,
   captures a third screenshot and checks the centered 94x14 box, its S/G/X glyph
   pixels and the X's right edge on the box's last column; a
-  final background `clear --hold 30` interrupted by SIGINT must restore text and report
-  exit 130 before powering off. It passes 38 checks; the local KVM/TCG timings are
-  recorded in STATUS.md (D-125–D-128). No window is needed.
+  background `clear --hold 30` interrupted by SIGINT must restore text and report
+  exit 130. G4b starts `slopgfx desktop`, checks title bars and cursor in a QMP
+  screenshot, drives PS/2 press/drag/release on both windows, checks stacking
+  and exposed pixels. G5a checks both client buffers, Alt-Tab focus and Enter,
+  stops one counter, clicks the other, kills the stopped client, checks the
+  surviving counter and closes it with X. The suite then exits with Esc,
+  kills a second renderer (status 137)
+  and switches a third session to tty2 with F2. Each must return to text
+  before poweroff. No window is needed.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
   image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
   started through its real target `make run-vga-login` with `QEMU_DISPLAY=none`, a QMP
@@ -1587,8 +1606,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `~/.local/bin` owned by another user and a `HOME` inside another user's home
   are refused with nothing created.
   `slopuser-auth-test` checks `auth_login_path`; `run-test-login` checks the
-  session's `PATH` (in the console initramfs alice's home belongs to uid 0, so her
-  `PATH` has no `~/.local/bin`, D-093 answer d). As uid 0 (CI's root job) every
+  session's `PATH` (in the console initramfs alice owns her home, so her
+  `PATH` starts with `/home/alice/.local/bin`; `slopuser-auth-test` covers a
+  home owned by someone else, D-093 answer d). As uid 0 (CI's root job) every
   host `spam` invocation must name its own `--root` or use `--user` (root's own
   user scope under the test `HOME`, D-093 answer J; the runner fails otherwise),
   and `spam-core` fails if `/var/lib/spam` changed (compared by lstat metadata,
@@ -1964,7 +1984,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   out). Checked: usage errors; every refusal of a recipe, option, source (wrong
   SHA-256 local and downloaded, 404, nothing listening), patch (missing, wrong
   order), archive (two top directories, the same top directory twice, an escaping
-  link, mislabelled compression), key (format, size, group-readable, symbolic link)
+  link, mislabelled compression), key (format, size, group-readable, symbolic link,
+  the generated 97-byte keyfile accepted by `spam package` and `spam build`, a
+  corrupt 97-byte file refused, a 32-byte header-only file refused as truncated, a
+  `.pub` path refused, a key inside a repository or SPAM state directory refused
+  and a missing key parent directory naming the path)
   and output (already there), each with its message, with nothing run, nothing
   written to the output directory and no build directory left; `http://` sources
   from a loopback server; patch order; the fixed environment; byte-identical builds;
@@ -1992,9 +2016,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   storage: the shared folder reports symbolic links as mode 0755, which makes the
   installed package fail `spam check`'s comparison (Linux symbolic links are always
   0777). Metadata with the `[local-build]` table over 65,536 bytes is refused
-  before anything runs; exactly 65,536 bytes builds. 865 checks as an ordinary
-  user (2026-12-12) and 11 as root, about 5 s each in the
-  emulated container. Report in
+  before anything runs; exactly 65,536 bytes builds. 2,391 checks as an ordinary
+  user (2026-12-16, through a short `BUILD` path because the checkout path is
+  longer than an AF_UNIX socket allows); the root-only cases are skipped as an
+  ordinary user and run in the root CI job. Report in
   `build/reports/spam-build-*.txt`.
 - `make run-test-spam-build` (part of `make run-tests`) boots `spam-build-selftest`
   as PID 1 (`scripts/make-spam-build-initramfs.py`: the real `spam`, slopsh,
@@ -3135,7 +3160,8 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 - Stage 8 #12 part 5 (D-136, `spam doctor` and `spam env shell`). `spam-unit`
   adds `env-cases`: the shell's environment (the profile's directory in front of
-  PATH or alone, every other variable kept, duplicate PATH entries, `SPAM_ENV`,
+  PATH, followed by `/bin:/usr/bin` when PATH is unset or empty, every other
+  variable kept, duplicate PATH entries, `SPAM_ENV`,
   nesting refused, hostile profile names and directories refused, a PATH that is
   not UTF-8), the shell (`$SHELL`, `/bin/slopsh`, unsafe values refused) and the
   accepted and refused `doctor`/`env` command lines; `repo-config-cases` now sees a

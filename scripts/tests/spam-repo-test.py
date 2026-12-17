@@ -332,11 +332,19 @@ def user_scope(s, directory, digest):
     assert listed() == {("hello", "1.0.0"), ("libgreet", "1.0.0")}
     assert run("check")["ok"]
     repos = state / "repositories"
+    state_files = sorted(p for p in repos.iterdir() if p.name.startswith("s-") and p.name.endswith(".json"))
+    assert state_files, list(repos.iterdir())
     for i in range(32769):
         (repos / f"extra-{i}").touch()
     error = run("repo", "remove", "main", "--forget", status=1)
     assert error["code"] == "cleanup" and str(repos) in error["message"] and "32,768" in error["message"], error
+    assert "the next successful update deletes them" in error["message"], error
     assert "nothing was changed" not in error["message"], error
+    assert all(p.exists() for p in state_files), state_files
+    for entry in repos.glob("extra-*"):
+        entry.unlink()
+    run("repo", "update")
+    assert not any(p.name.startswith("s-") for p in repos.iterdir()), list(repos.iterdir())
 
 
 def criterion9(s):

@@ -1,13 +1,14 @@
 //! `spam cache clean` (Stage 8 #12 part 7, D-138; owners' answer 5 of
 //! 2026-12-06: it removes downloaded archives and build caches only).
 //!
-//! What a scope caches on this version is `STATE/cache/` (cache.rs): verified
-//! archives named `<SHA-256>.slpkg` and `.tmp-<32 hex>` files of an interrupted
-//! write. Both are copies a repository serves again. Nothing else is touched:
-//! not `repositories/` (trusted metadata and its rollback protection), `store/`,
-//! `profiles/` (generations, pending pointers, link records), keys or the lock.
-//! Build caches (Stage 8 #11 part 3) do not exist on this version; removing
-//! them is unfinished until that work meets this command.
+//! `STATE/cache/` (cache.rs) holds verified archives named `<SHA-256>.slpkg`
+//! and `.tmp-<32 hex>` files of an interrupted write; both are copies a
+//! repository serves again, and this command removes them. Nothing else is
+//! touched: not `repositories/` (trusted metadata and its rollback protection),
+//! `store/`, `profiles/` (generations, pending pointers, link records), keys or
+//! the lock, and not `STATE/build-cache/` or the `STATE/build/` work area, which
+//! exist since Stage 8 #11 part 3 (D-133): removing build caches is unfinished
+//! pending D-138 question 6 (the lock).
 //!
 //! Every entry is inspected before anything is removed. One entry that is not
 //! what spam writes (another name, a symbolic link, a hard link, a directory, a
