@@ -1049,6 +1049,10 @@ D-162 adds stream synchronization and child handling at process copy.
   `FUTEX_WAIT` (kernel wake on clear), rechecking after races and interrupts.
   A separate release/acquire flag publishes callback writes. Only after both
   events may the creator reclaim TLS and stack and reuse the handle.
+- **Failed launch (#281, 2026-12-17):** no worker exists to join. Attempt
+  both unmaps independently, clear the handle and return the launch error.
+  A mapping the kernel refuses to unmap can remain until process exit.
+  A failed join instead retains ownership so the caller can retry.
 - **Limits:** no public pthread interface, cancellation, detach, TLS destructors
   or general thread safety. Internal callbacks must return normally, not retain
   pointers into worker storage, and avoid the heap, stdio and other shared state.
@@ -1093,8 +1097,9 @@ D-162 adds stream synchronization and child handling at process copy.
   x86_64 when linked). This avoids allocation on lookup, a thread registry
   and scanning foreign TLS on deletion. Fork paths lock keys before the heap
   and release in reverse order.
-- **Lifetime:** on normal worker return, clear each non-null binding before
-  invoking its destructor outside the mutex. Revisit bindings for at most four
+- **Lifetime:** on normal worker return, clear a binding only when dispatching
+  its destructor, before invoking it outside the mutex. Keys without a destructor
+  remain readable throughout teardown (#281). Revisit bindings for at most four
   passes. Publish completion afterwards. Deletion or replacement never invokes
   cleanup; callers manage the displaced value and must coordinate deletion
   with any destructor already selected for dispatch. Process exit is not worker
@@ -1118,6 +1123,8 @@ D-162 adds stream synchronization and child handling at process copy.
 - **Synchronization:** hold a private mutex for `tzset`, `localtime_r` and
   the entire `mktime` search including its final conversion. Internal helpers
   never reacquire it. Both process-copy paths lock zone, keys, then heap.
+  Open zone paths nonblocking and check the opened descriptor for a regular
+  file before reading, so a FIFO cannot stall the lock waiting for a peer (#281).
 - **Limits:** copy names before thread exit or a conversion with different
   rules on that thread. Applications must still serialize environment writes
   with lookups and direct reads of `tzname`, `timezone` and `daylight` with
@@ -1159,13 +1166,18 @@ D-162 adds stream synchronization and child handling at process copy.
   record, strings, group members or diagnostic alive after the lock is released.
   Making the trust switch local would let workers miss a process requirement.
 - **Choice:** keep the three record types, group member arrays, failure record
-  and three heap buffer pointers in static TLS. Each lookup still reads the
+  and three heap buffer pointers plus the shadow byte count in static TLS. Each lookup still reads the
   whole file and invalidates only this thread's result for that database.
   The one MiB bound applies per database per thread; file contents are not
   preallocated in TLS. Free all three buffers after key destructors and before
   publishing worker completion, including after failed parsing. Keep the
   pointers and cleanup in a separate object so thread teardown alone does
   not link the parsers. Callers must copy results before worker return.
+- **Shadow lifetime (#281, 2026-12-17):** wipe the full input length with
+  volatile stores before freeing any shadow copy, including partial reads,
+  validation, replacement and teardown. Growth allocates and copies before
+  wiping the old block; `realloc` could free it internally. Parsing inserts
+  NULs, so string length cannot measure the data to erase.
 - **Trust:** publish the process-wide enabled bit and 32-bit owner in a single
   atomic word. Each file check reads one snapshot. Effective uid zero still
   requires root ownership regardless of the switch. Set policy before

@@ -2,6 +2,15 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**sloplibc #281 (2026-12-17)** — reject nonregular TZ files without waiting
+on FIFOs, wipe shadow copies before release, retain destructor-less keys during
+teardown, and preserve the original worker launch error with a reusable handle.
+An unmap refused by the kernel can leave a mapping until process exit (D-156).
+All four regressions reproduced before the fix. PASS: `thread-fault-test`,
+`libc-test-run` (four variants), `rust-test-run` (8), `userdb-fuzz` (10,000
+cases in three builds), targeted GCC analysis, `decisions-check`, QEMU libc,
+libc-UBSan and Rust. Full `check` and `run-tests` left to CI.
+
 **Nineteen reviewed PRs combined with main (branch `merge-reviewed-prs`, 2026-12-17,
 owner request, Claude Opus 5.5).** #244 to #255, #257, #261, #263, #268, #269, #271 and
 #273, each reviewed and approved separately, are merged here in number order. Only this
