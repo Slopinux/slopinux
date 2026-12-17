@@ -3518,6 +3518,8 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 **Review #277 (2026-12-17)** — sloplog: integrate reload identity snapshots from #274. Partial headers and missing visible uid/gid reproduced; sloplog normal and UBSan PASS (69), combined KVM slopinit, host slopinit, logfwd (8) and sloplog PASS.
 
+**Review #277 follow-up (2026-12-17)** — `sloplog` now shows `uid=`/`gid=` for a managed record when `uid != 0 || gid != 0`, covering a root uid with a non-root gid. The new check `a root managed sender with a non-root gid is visible in sloplog` failed before the fix; after it `make sloplog-test` and `make sloplog-test-ubsan` PASS 70 checks each, `make logfwd-test-run` PASS 8, KVM `run-test-slopinit` PASS, and `make decisions-check` PASS.
+
 ## In progress
 
 | Agent / model | Since | Task |
