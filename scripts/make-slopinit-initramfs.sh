@@ -108,6 +108,9 @@ for file in slopctl sloplogd sloplog slopbox slopsh getty login passwd \
 done
 for file in $extra_bins; do
     cp "$bin/$file" "$rootfs/bin/$file"
+    if [ "$file" = slopgfx ]; then
+        ln -s slopgfx "$rootfs/bin/slopui"
+    fi
 done
 cp tests/slopsh/smoke.sl "$rootfs/bin/slopsh-smoke"
 cp tests/slopsh/posix.sl "$rootfs/bin/slopsh-posix"

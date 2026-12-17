@@ -28,6 +28,7 @@ unsigned desktop_focus(const struct desktop *d);
 /* Feed one mouse event. Changes take effect at SYN_REPORT. */
 void desktop_mouse(struct desktop *d, unsigned type, unsigned code, int value);
 void desktop_present(struct desktop *d);
+void desktop_grant(struct desktop *d, unsigned target, int invoke);
 int desktop_session(const struct session *session);
 
 #endif

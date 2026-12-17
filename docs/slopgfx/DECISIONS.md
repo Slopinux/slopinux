@@ -135,6 +135,33 @@ file; the rules and the index of all decisions are in
   scale is limited to 1..16 at the command line. A framebuffer terminal, a font
   atlas/viewer and key input are later (G4).
 
+## D-181 — Scoped Slopsh control of one display client
+
+- **Date:** 2026-12-17 · **Status:** implemented G6b for Counter.
+- **Problem:** a script should act on one possibly obscured window without
+  sending global input, guessing coordinates or accidentally invoking a
+  replacement control. Avoid a public server and secrets on command lines.
+- **Choice:** a trusted operator selects a launch slot and read or read/invoke
+  access when starting the desktop. The renderer starts one Slopsh script
+  after dropping privileges. A connected sequenced-packet fd inherited by
+  the script and its commands binds that choice to one lifetime. Only the
+  selected invoke-capable Counter inherits the read end of a grant pipe.
+  The renderer closes the writer on revocation. No new listening service.
+  Serial commands only; concurrent use of the same handle is unsupported.
+- **Checks:** one pending request, random correlation ID, bounded waits,
+  exact control IDs and a fresh frame revision for press. Dispatch only
+  on an idle target; recheck the grant pipe, generation, enabled bit and
+  deadline in the client before using the same action as Enter. No automatic
+  retry. Distinguish timeout before dispatch from unknown outcome after it.
+  Monotonic deadlines are absolute; the client compares the low 32 bits
+  modulo 2³² over a maximum 10 s action within a 30 s grant.
+- **Scope:** F8 revokes, as do expiry, script or target exit and teardown.
+  A grant covers only Counter state and optionally increment. No focus,
+  window management, keyboard, mouse or Palette authority is exported.
+  As in D-175 these are trusted same-uid demos. The command is real shell
+  code with the renderer user's normal OS permissions, not sandboxed input.
+  Revocation closes control access, not all other script activity.
+
 ## D-180 — Counter controls and atomic snapshots
 
 - **Date:** 2026-12-17 · **Status:** implemented G6a. Extends D-178's

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <signal.h>
+#include <poll.h>
 #include <string.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
@@ -16,6 +17,7 @@
 #include "scene.h"
 #include "desktop.h"
 #include "channel.h"
+#include "ui.h"
 
 static int failures;
 static int checks;
@@ -801,6 +803,59 @@ static void test_resize(void)
     check(!close(pair[0]) && !close(pair[1]), "close resize endpoints");
 }
 
+static void test_grants(void)
+{
+    struct session session;
+    char *args[] = {"--control","2","slopui inspect","palette","counter"};
+    check(!session_parse(&session, 5, args) && session.target == 2 &&
+          session.invoke && session.apps[1] == app_find("counter"),
+          "script grant selects a single counter instance by launch position");
+    args[1] = "1";
+    check(session_parse(&session, 5, args) < 0 && session.target == 2,
+          "Palette has no scriptable controls");
+    args[1] = "02";
+    check(session_parse(&session, 5, args) < 0, "reject ambiguous instance syntax");
+
+    int user[2], client[2], grant[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, user) ||
+        socketpair(AF_UNIX, SOCK_SEQPACKET, 0, client) || pipe(grant)) {
+        check(0, "grant test channels");
+        return;
+    }
+    struct peer p = {.fd = client[0], .serial = 4, .front_serial = 4, .counter = 1};
+    struct automation ui = {.fd = user[0], .writer = grant[1], .target = &p, .expires = 900};
+    struct message m;
+    check(!channel_send(user[1], (struct message){UI_PRESS,17,4,50}) &&
+          ui_step(&ui, POLLIN, 100) == 50 &&
+          !channel_read(client[1], &m, MSG_DONTWAIT) && m.op == INVOKE &&
+          m.serial == 5 && m.x == 4 && m.y == 150 && p.waiting,
+          "script action binds the visible revision and deadline");
+    check(ui_step(&ui, 0, 149) == 1 && ui_step(&ui, 0, 150) == 750 &&
+          !channel_read(user[1], &m, MSG_DONTWAIT) && m.op == UI_UNKNOWN && m.serial == 17 &&
+          channel_read(client[1], &m, MSG_DONTWAIT) < 0,
+          "timeout after dispatch reports unknown and never retries");
+    check(!channel_send(user[1], (struct message){UI_PRESS,18,4,20}) &&
+          ui_step(&ui, POLLIN, 160) == 20 && ui_step(&ui, 0, 180) == 720 &&
+          !channel_read(user[1], &m, MSG_DONTWAIT) && m.op == UI_TIMEOUT && m.serial == 18 &&
+          channel_read(client[1], &m, MSG_DONTWAIT) < 0,
+          "timeout while client is busy never dispatches the second action");
+    p.waiting = 0;
+    p.front_serial = 5;
+    p.snapshot = 1;
+    check(!channel_send(user[1], (struct message){UI_EQUALS,19,1,100}) &&
+          ui_step(&ui, POLLIN, 200) == 700 &&
+          !channel_read(user[1], &m, MSG_DONTWAIT) && m.op == UI_DONE && m.serial == 19 &&
+          m.x == 5 && m.y == 1, "wait observes a late commit without a second event");
+    struct pollfd read_end = {grant[0], POLLIN, 0};
+    check(!poll(&read_end, 1, 0) && ui_step(&ui, 0, 900) < 0 &&
+          poll(&read_end, 1, 0) == 1 && (read_end.revents & POLLHUP) &&
+          channel_send(user[1], (struct message){UI_INSPECT,20,0,100}) < 0,
+          "grant expiration revokes the client pipe and script endpoint");
+    ui_stop(&ui);
+    check(!close(user[1]) && !close(client[0]) && !close(client[1]) && !close(grant[0]),
+          "close grant fixtures");
+}
+
 static void test_apps(void)
 {
     struct session session;
@@ -920,6 +975,7 @@ int main(void)
 {
     test_channel();
     test_apps();
+    test_grants();
     test_resize();
     check(lifecycle_fuzz(), "128 display lifetimes: resize, focus, invalid commits and exit");
     test_desktop();

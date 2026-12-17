@@ -113,7 +113,7 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   G4b (`slopgfx desktop`, D-174) renders `scene.c` into RAM and presents dirty
   rectangles to fb0. A supervisor owns tty1 and restores text on renderer death.
   The renderer reads evdev, raises and drags windows. G5a (D-175) adds
-  client IPC below; control automation is planned.
+  client IPC below; G6 adds scoped Counter automation (D-180, D-181).
 
 ### G5 private display channel
 
@@ -171,6 +171,31 @@ than the proposed public v1.
    (7, 0/0) with the next serial instead of another input. The client exits
    without a COMMIT. Repeated requests do not extend the deadline. The server
    watches for exit via signalfd and forces termination on timeout.
+
+### G6 private Counter automation
+
+The graphics image links `/bin/slopui` to `slopgfx`. Only an explicitly
+selected `--observe N SCRIPT` or `--control N SCRIPT` session runs
+`/bin/slopsh -c SCRIPT` (up to 4096 bytes). N is the one-based launch
+position, never a stack index. Validate N and application before taking
+tty1. After dropping privileges, exec with no new privileges, a fresh signal
+mask, `PATH=/bin`, stdin from `/dev/null`, serial output and fd 9 connected
+to the renderer. Other inherited fds are closed. There is no filesystem
+socket or token in argv. Only the selected `--control` client gets fd 5,
+the read end of a pipe whose writer is held by the renderer (D-181).
+
+Use the same bounded packet envelope on the separate script channel.
+INSPECT, ENABLED, PAUSED, EQUALS and PRESS carry an independent request ID,
+an argument (zero, desired value or expected generation) and a 1–10000 ms
+timeout. A reply echoes the ID and returns the visible generation and
+snapshot. The renderer checks one pending request against the current
+frame before sleeping and again on events, with the earliest close,
+request or grant deadline limiting `poll`. No polling loop for changes.
+An authorised press uses INVOKE on the selected display channel with the
+next frame serial, expected front serial and low word of the deadline.
+Only a matching committed increment completes the request successfully.
+The client treats a revoked or expired invoke as an unchanged frame.
+F8 closes the grant and the script channel; no grant survives session exit.
 
 ## 3. Kernel
 

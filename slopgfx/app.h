@@ -14,6 +14,9 @@ struct application {
 
 struct session {
     const struct application *apps[2];
+    char *script;
+    unsigned target;
+    int invoke;
 };
 
 extern const struct session default_session;
