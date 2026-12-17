@@ -155,7 +155,7 @@ def raw_query(*args):
                 continue
             if fields[0] == b"END":
                 values = [int(value) for value in fields[1:]]
-                if len(values) != 7:
+                if len(values) != 8:
                     raise RuntimeError(f"bad END line: {line!r}")
                 counters = {
                     "next_seq": values[0],
@@ -165,6 +165,7 @@ def raw_query(*args):
                     "spoofed": values[4],
                     "no_credentials": values[5],
                     "malformed": values[6],
+                    "refused_ingest": values[7],
                 }
                 break
             if fields[0] != b"ENTRY" or len(fields) != 11:
@@ -253,6 +254,33 @@ def main():
     check(f"rate limiter unit suite passes ({RATELIMIT_TEST.name})",
           unit.returncode == 0,
           (unit.stdout + unit.stderr).decode(errors="replace")[-2000:])
+
+    # D-147: sloplogd runs with umask 077 for its files, but a missing /var or
+    # /var/log must still be created 0755; otherwise a system-scope SPAM state
+    # under /var/lib/spam is correctly refused as unsearchable. The journal
+    # directory itself stays 0700 (D-053), and an existing parent keeps its mode.
+    deep = WORK / "deep" / "log" / "slop"
+    deep_logd = start_logd(overrides=env(journal=deep))
+    try:
+        check("journal parents are created 0755 and the journal directory 0700 under umask 077",
+              (WORK / "deep").stat().st_mode & 0o777 == 0o755 and
+              (WORK / "deep" / "log").stat().st_mode & 0o777 == 0o755 and
+              deep.stat().st_mode & 0o777 == 0o700)
+    finally:
+        stop_logd(deep_logd)
+
+    existing = WORK / "existing"
+    existing.mkdir(mode=0o700)
+    existing.chmod(0o700)
+    deep = existing / "log" / "slop"
+    deep_logd = start_logd(overrides=env(journal=deep))
+    try:
+        check("a pre-existing 0700 parent keeps its mode",
+              (existing.stat().st_mode & 0o777) == 0o700 and
+              ((existing / "log").stat().st_mode & 0o777) == 0o755 and
+              (deep.stat().st_mode & 0o777) == 0o700)
+    finally:
+        stop_logd(deep_logd)
 
     logd = start_logd()
     ingest_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -347,6 +375,17 @@ def main():
             check("the journal holds records on disk", status.st_size > 0,
                   str(status.st_size))
 
+        for identity in ("uid=1000", "gid=1000"):
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as half:
+                half.settimeout(2)
+                half.connect(str(WORK / "log.sock"))
+                half.sendall(f"RECORD 1 42 half out 1 {identity}\nx".encode())
+                half.shutdown(socket.SHUT_WR)
+                try:
+                    half.recv(1)
+                except ConnectionResetError:
+                    pass
+            check(f"reject incomplete identity {identity}", not raw_query("service=half")[0])
         # A malformed managed record must close only its connection.
         bad = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         bad.connect(str(WORK / "log.sock"))
@@ -462,12 +501,72 @@ def main():
               counters is not None and counters["oversized"] >= 1,
               str(counters))
 
+        # #162: four ingest slots are available. A fifth concurrent connection
+        # is closed, counted, and logged once for the whole refusal burst.
+        extra_clients = []
+        for index in range(3):
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            client.connect(str(WORK / "log.sock"))
+            extra_clients.append(client)
+            ingest(client, f"extraslot{index}", f"extra slot {index}\n")
+        wait_until(lambda: all(
+            has_payload(f"extra slot {index}\n".encode(),
+                        f"service=extraslot{index}") for index in range(3)))
+        extra_entries = [entry for entry in raw_query()[0]
+                         if entry.service.startswith("extraslot")]
+        check("three more ingest writers are accepted when slots are free",
+              len(extra_entries) == 3, str(len(extra_entries)))
+        before_refused = counter("refused_ingest")
+        for index in range(3):
+            refused = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            refused.connect(str(WORK / "log.sock"))
+            try:
+                ingest(refused, "refused", f"refused {index}\n")
+            except OSError:
+                pass
+            refused.close()
+        wait_until(lambda: counter("refused_ingest") >= before_refused + 3)
+        _, counters = raw_query()
+        check("a fifth ingest connection is refused and counted",
+              counters is not None and
+              counters["refused_ingest"] >= before_refused + 3,
+              str(counters))
+        refused_entries, _ = raw_query("service=refused")
+        check("records from refused ingest connections are not stored",
+              not refused_entries,
+              str([(entry.service, entry.payload) for entry in refused_entries]))
+        result = query("-u", "alpha")
+        check("sloplog reports refused ingest connections",
+              result.returncode == 0 and
+              b"ingest connection(s) refused" in result.stderr,
+              result.stderr.decode())
+
+        # Freeing one slot and accepting a new client ends the burst: the next
+        # refusal is a new burst and logs another line.
+        extra_clients.pop().close()
+        replacement = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        replacement.connect(str(WORK / "log.sock"))
+        ingest(replacement, "replacement", "replacement writer\n")
+        wait_until(lambda: has_payload(b"replacement writer\n",
+                                       "service=replacement"))
+        before_second = counter("refused_ingest")
+        refused = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        refused.connect(str(WORK / "log.sock"))
+        refused.close()
+        wait_until(lambda: counter("refused_ingest") >= before_second + 1)
+        replacement.close()
+        for client in extra_clients:
+            client.close()
+
         # Restart: every record written before the restart is still there.
         ingest_sock.close()
         logd = stop_logd(logd)
         out, err = logd.communicate()
         check("logd stops cleanly", logd.returncode in (0, -signal.SIGTERM),
               f"returncode={logd.returncode} {err.decode(errors='replace')[-500:]}")
+        check("each refusal burst logs one line",
+              err.count(b"ingest connection refused") == 2,
+              err.decode(errors="replace")[-500:])
         # Append garbage after the last record: startup must truncate it and keep
         # the good records.
         with journal_file.open("ab") as handle:
@@ -557,6 +656,8 @@ def main():
         finally:
             managed_sock.close()
         entries, managed_counters = raw_query("service=managedflood")
+        check("managed sender visible in sloplog",
+              f"uid={managed_uid} gid={managed_gid}".encode() in query("-u", "managedflood", "-n", "1").stdout)
         check("a non-root managed identity is rate-limited",
               1 <= len(entries) <= 5, str(len(entries)))
         check("a managed record carries its unit uid/gid, not the daemon's",

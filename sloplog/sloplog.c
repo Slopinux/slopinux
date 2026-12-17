@@ -30,6 +30,7 @@ struct stats {
     unsigned long long spoofed;
     unsigned long long no_credentials;
     unsigned long long malformed;
+    unsigned long long refused_ingest;
 };
 
 static int query_path(char *path, size_t cap)
@@ -161,6 +162,9 @@ static void print_prefix(unsigned long long timestamp, int pid, unsigned int uid
     if (origin == 1)
         (void)printf("devlog:%s[%d] uid=%u gid=%u%s: ", ident, pid, uid, gid,
                      strcmp(stream, "err") == 0 ? "!" : "");
+    else if (uid != 0)
+        (void)printf("%s[%d] uid=%u gid=%u%s: ", service, pid, uid, gid,
+                     strcmp(stream, "err") == 0 ? "!" : "");
     else
         (void)printf("%s[%d]%s: ", service, pid,
                      strcmp(stream, "err") == 0 ? "!" : "");
@@ -173,7 +177,8 @@ static void print_stats(const struct stats *old, const struct stats *stats)
         stats->rate_limited < old->rate_limited ||
         stats->spoofed < old->spoofed ||
         stats->no_credentials < old->no_credentials ||
-        stats->malformed < old->malformed) {
+        stats->malformed < old->malformed ||
+        stats->refused_ingest < old->refused_ingest) {
         (void)fprintf(stderr, "sloplog: the journal daemon restarted\n");
         return;
     }
@@ -201,6 +206,11 @@ static void print_stats(const struct stats *old, const struct stats *stats)
     if (stats->malformed > old->malformed)
         (void)fprintf(stderr, "sloplog: %llu malformed /dev/log datagram(s)\n",
                       stats->malformed - old->malformed);
+    if (stats->refused_ingest > old->refused_ingest)
+        (void)fprintf(stderr,
+                      "sloplog: %llu ingest connection(s) refused because all "
+                      "slots were in use\n",
+                      stats->refused_ingest - old->refused_ingest);
 }
 
 static int query_once(const struct options *options, unsigned long long after,
@@ -290,6 +300,8 @@ static int query_once(const struct options *options, unsigned long long after,
                 received.no_credentials = value;
             if (parse_u64(strtok_r(NULL, " ", &save), &value) == 0)
                 received.malformed = value;
+            if (parse_u64(strtok_r(NULL, " ", &save), &value) == 0)
+                received.refused_ingest = value;
             *stats = received;
             (void)close(fd);
             return 0;
@@ -344,7 +356,7 @@ int main(int argc, char **argv)
     int i;
     unsigned long long after = 0;
     unsigned long long next_seq = 0;
-    struct stats stats = { 0, 0, 0, 0, 0, 0 };
+    struct stats stats = { 0, 0, 0, 0, 0, 0, 0 };
 
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0) {

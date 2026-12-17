@@ -150,6 +150,25 @@ one and mark the old one `Superseded by D-NNN`.
 | D-137 | `spam completion`, the Slopsh completion hook, and metapackages | [spam](spam/DECISIONS.md) |
 | D-138 | `spam cache clean` (Stage 8 #12 part 7) | [spam](spam/DECISIONS.md) |
 | D-139 | Build dependencies from repositories (Stage 8 #11 part 4) | [spam](spam/DECISIONS.md) |
+| D-147 | sloplogd creates missing journal parents 0755 and keeps the journal directory 0700 | [sloplog](sloplog/DECISIONS.md) |
+| D-148 | slopfetch: an original system-information tool | [slopfetch](slopfetch/DECISIONS.md) |
+| D-153 | Shared aligned allocation for C and Rust | [sloplibc](sloplibc/DECISIONS.md) |
+| D-154 | Initial-thread static TLS on x86_64 | [sloplibc](sloplibc/DECISIONS.md) |
+| D-155 | One thread-local errno slot for C and Rust | [sloplibc](sloplibc/DECISIONS.md) |
+| D-156 | Internal joinable workers with guarded stacks and static TLS | [sloplibc](sloplibc/DECISIONS.md) |
+| D-157 | Private futex mutex for the shared heap | [sloplibc](sloplibc/DECISIONS.md) |
+| D-158 | Thread-specific keys and worker exit destructors | [sloplibc](sloplibc/DECISIONS.md) |
+| D-159 | Per-thread token and calendar results with a locked zone cache | [sloplibc](sloplibc/DECISIONS.md) |
+| D-160 | Locked environment and one retained lookup per thread | [sloplibc](sloplibc/DECISIONS.md) |
+| D-161 | Thread-local account lookup results and process-wide trust policy | [sloplibc](sloplibc/DECISIONS.md) |
+| D-162 | Per-stream stdio locking and fork handling | [sloplibc](sloplibc/DECISIONS.md) |
+| D-163 | Serialized process exit and static TLS destructors | [sloplibc](sloplibc/DECISIONS.md) |
+| D-164 | Public x86_64 pthread lifecycle, join ownership and detached teardown | [sloplibc](sloplibc/DECISIONS.md) |
+| D-165 | Returning x86_64 signal handlers and alternate stacks | [sloplibc](sloplibc/DECISIONS.md) |
+| D-166 | Native Unix I/O, process, path and lookup contract for Rust | [sloplibc](sloplibc/DECISIONS.md) |
+| D-167 | Native Rust toolchain as an opt-in SPAM package | project (this file) |
+| D-168 | Opt-in native Rust `std` target and adapter boundary (R5) | project (this file) |
+| D-169 | Static Cranelift native Rust compiler, original rust-slopld linker and opt-in package (R6) | project (this file) |
 | D-171 | Managed journal records carry and rate-limit a unit's non-root identity | project (this file) |
 
 ---
@@ -797,7 +816,7 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-065 — SPAM is the first Rust component; Rust calls the C sloplibc and slopcrypto
 
 - **Date:** 2026-12-05 · **Status:** accepted (owner, 2026-12-05; toolchain choice
-  delegated to the agent).
+  delegated to the agent). Over-aligned allocation superseded by D-153.
 - **Problem:** AGENTS.md §4 and D-003 leave three things to the first Rust component:
   why Rust, how Rust and C code interoperate, and how `core` is built. The unaccepted
   branch `experiments/rust-rewrite` (its own "D-047", not this repository's D-047)
@@ -1443,11 +1462,13 @@ one and mark the old one `Superseded by D-NNN`.
   `RECORD <timestamp_ns> <pid> <service> <stream> <len> [uid=<uid> gid=<gid>]\n`.
   `slopinit` adds the fields only when the unit's resolved identity is not root
   (`svc->uid` or `svc->gid` non-zero); root units, the fixed `login` writer and
-  `stage6-journal-record` omit them. `sloplogd` accepts the optional fields, attributes
+  `stage6-journal-record` omit them. `sloplogd` requires both fields or neither,
+  rejects incomplete identities and attributes
   the record to that uid/gid, and calls the existing `rate_allow()` table for an explicit
   non-root uid before appending; a dropped record increments the existing `rate_limited`
   counter. An absent `uid=` and `uid=0` stay trusted and unlimited, so the existing
-  root-only managed bursts still work. `sloplog` reports the counter as
+  root-only managed bursts still work. `sloplog` prints the uid and gid on
+  non-root managed records and reports the counter as
   `journal record(s) rate-limited`.
 - **Why:** This closes the bypass with one optional wire extension and no second rate
   table. Only PID 1 and the root-only writers can send on `/run/slop/log.sock`, so a
@@ -1467,3 +1488,180 @@ one and mark the old one `Superseded by D-NNN`.
   with its `/dev/log` traffic; root units and the `login` writer remain unlimited. The
   counter is now shared by both channels and survives only until `sloplogd` restarts,
   like the limiter table itself.
+
+---
+
+## D-167 — Native Rust toolchain as an opt-in SPAM package
+
+- **Date:** 2026-12-15 · **Status:** accepted by owner; package planned.
+- **Problem:** a native Rust compiler needs upstream code beyond the `no_std`
+  allowance of D-065. Bundling it by default would change the base system.
+- **Decision:** permit upstream `std`, `rustc`, the target sysroot and necessary
+  toolchain components only for a separately installed SPAM package, provisionally
+  `rust`. Use sloplibc, never glibc or musl. Record exact inputs, versions,
+  licenses and reasons before shipping. This is not a general crates.io exception.
+- **Boundary:** neither default images nor their dependency closure may pull in
+  this package. No static `std` in base programs, including SPAM. Existing host
+  Rust build tools and the base `no_std` policy are independent of this decision.
+  Keep upstream sources outside version control and build/test the port separately.
+  Retain the base ELF audit and require a distinct package audit of the actual
+  static ELF and link inputs before distribution.
+- **Acceptance:** boot a clean guest without the toolchain, explicitly install
+  the signed package with SPAM, verify it, compile and run a Rust `std` program
+  in the guest, remove the package and verify that the base still works.
+
+
+---
+
+## D-168 — Opt-in native Rust `std` target and adapter boundary (R5)
+
+- **Deletion limit (review #242):** `read_dir` skips both dot entries.
+  Recursive removal uses the shared path-based traversal. It does not
+  defend against a concurrent rename or symlink substitution between
+  inspection and descent. Use only on trees whose writers are trusted
+  and excluded during removal, pending a descriptor-relative walker.
+
+- **Date:** 2026-12-15 · **Status:** accepted; R5 opt-in prototype gate
+  passed. The signed SPAM package and native compiler remain D-167/R6 work.
+- **Problem:** upstream `std` needs Rust platform modules and C ABI contracts
+  that a GNU host target does not provide for Slopinux. Enabling `std` in the
+  base build would violate D-065/D-167; changing the target to `cfg(unix)`
+  would pull in the upstream Unix/libc modules before their bindings exist.
+- **Choice:** keep the base `no_std` toolchain untouched. `rust-port/` holds
+  the opt-in target JSON (`x86_64-unknown-slopinux`, `target_os="slopinux"`,
+  no `target_family="unix"`), Rust platform adapters and a small C ABI shim.
+  `rust-port/build.py` verifies the SHA-256 of the local official
+  `rust-src-1.100.1.tar.xz` archive, extracts it only under `build/`, copies
+  our adapters into the target selectors and builds a separate `std` sysroot
+  with the host 1.100.1 `rustc`/`cargo` and `RUSTC_BOOTSTRAP=1`. Upstream
+  sources are not vendored. `rust-port/platform.c` is compiled with sloplibc
+  headers and the guest links with `start.o`, `libsloplibc.a`, `platform.o`
+  and `init.o`; the ELF audit and a strict link-input check allow only those
+  objects plus the 13 target rlibs (no `libc`/`unwind` archive members).
+- **Adapters:** allocation (`posix_memalign`/`free`), TLS errno, stdio,
+  `getrandom`, pthread-backed `std::thread`, static TLS destructors, futex
+  synchronization, pipes, filesystem, process spawning, TCP/UDP sockets and
+  address lookup, startup arguments, environment, paths and time. The shim
+  keeps `pthread_attr_t`, `stat`, `dirent`, `sockaddr` and `iovec` layouts
+  identical to sloplibc; `std::process::exit` calls sloplibc `exit`. The path
+  adapter treats Slopinux root paths as POSIX absolute paths. Missing kernel
+  features return errors (for example no-follow chmod/timestamps, creation
+  time, multicast); they never report success.
+- **Boundary:** this is a dedicated opt-in guest, not part of default images,
+  `make check`, or `make run-tests`. Unsupported areas remain: dynamic loading,
+  unwinding (`panic=abort`), `std::os::unix::*` extension APIs, asynchronous
+  signal/stack-overflow integration in `std`, `pre_exec`, process groups and
+  multicast. `Command` supports argv, cwd, environment changes and
+  stdin/stdout/stderr pipes and reports exec failures through a CLOEXEC pipe.
+  The signed `rust` SPAM package, its package audit and removal acceptance
+  test, and a native hosted `rustc` are still R6 work.
+- **Evidence (2026-12-15):** with the local checked
+  `rust-src-1.100.1.tar.xz`, `make BUILD=build/r5
+  RUST_SRC_ARCHIVE=... run-test-rust-std` built 13 target archives and a
+  static guest, passed ELF audit 7/7 with 24 allowed link inputs, and passed
+  QEMU: `Hello from Slopinux!`, `std: threads joined`, `std: fs ok`,
+  `std: process ok`, `std: network ok`, `std: tls dropped`, `rust-std: PASS`.
+  The guest exercises `println!`, `thread::scope`, `Mutex`/`Barrier`, four
+  worker TLS destructors, `std::io::pipe`, args/env/paths, filesystem create/
+  read/write/seek/sync/permissions/copy/rename/symlink/read_dir/remove,
+  `Command::output`/`status`/ENOENT, TCP echo with `ToSocketAddrs`, and UDP
+  loopback. GCC `-fanalyzer` passed on `rust-port/platform.c` and
+  `tests/rust/optional-init.c`. Base regression on the same branch:
+  `libc-test-run` (four variants), `rust-test-run` (8 cases), targeted Clippy
+  and `decisions-check` passed.
+
+---
+
+## D-169 — Static Cranelift native Rust compiler, original rust-slopld linker and opt-in package (R6)
+
+- **Owner review (2026-12-16):** D-141 reserves `bin/slopld` for the
+  C toolchain. Install the distinct Rust linker as `bin/rust-slopld` and
+  select it in the native target so SPAM can install both. The historical
+  evidence below predates this rename. Rebuild the bootstrap tree on changes
+  to adapters, target or source patches; force a relink for changes confined
+  to native objects. Verify both
+  unstripped ELFs and GNU ld maps before stripping, then enforce the package
+  file list, modes and paired crate hashes. Ship Rust and Cranelift licence
+  texts and the LLVM exception in `share/licenses/rust`.
+  GNU ld retains an undefined `__tls_get_addr` symbol after TLSGD relaxation
+  in the original unstripped R6 programs. The port now implements the ABI
+  for the one static TLS module using the same rounded PT_TLS span as
+  sloplibc. The native linker still rejects calls outside a recognized pair.
+
+- **Date:** 2026-12-15 · **Status:** implemented and tested as an opt-in local
+  package; production release key and publication review remain later work.
+- **Problem:** R5 proved upstream `std` on the separate Slopinux target, but
+  D-167 still requires a compiler hosted on Slopinux, a linker with no host
+  GNU toolchain, a signed SPAM package and a clean-guest install/compile/run/
+  remove acceptance test. LLVM would bring a large C++ runtime and dynamic
+  loading; a dynamic Cranelift backend would require a dynamic loader that
+  Slopinux does not provide.
+- **Inputs and licences:** upstream Rust source archive
+  `rustc-1.100.1-src.tar.xz` from `https://static.rust-lang.org/dist/`,
+  SHA-256 `0478d9d8c0e462dfc51bc277c77dab80de8f93d83a39ad8f258bf92e6678a5ad`
+  (Rust Project dual licence MIT OR Apache-2.0; individual vendored crates
+  keep the licence files recorded in the archive, notably Cranelift 0.135.0
+  under Apache-2.0 WITH LLVM-exception). The archive is extracted only under
+  `build/r6/src` by `rust-port/compiler.py`, never placed in the repository;
+  no crates.io dependency was added. The original `rust-port/rust-slopld.rs`,
+  `rust-port/platform.c`, sloplibc startup objects and `libsloplibc.a` are
+  Slopinux source. The acceptance package is signed with a deterministic
+  test-only Ed25519 seed (`0x4d` repeated 32 times); it must not be
+  distributed as a release package.
+- **Choice:** build the native `x86_64-unknown-slopinux` compiler with the
+  static `rustc_codegen_cranelift` rlib linked into `rustc` (x86_64 only,
+  `rustc_interface` static dispatch, no dynamic backend or LLVM). Patches
+  applied by `rust-port/compiler.py` add the built-in Slopinux target
+  (`Os::Slopinux`, panic abort, static relocation, local-exec TLS, linker
+  `rust-slopld`), make `std/build.rs` treat Slopinux as a normal stable target,
+  use a Vec-backed `memmap`, bind `getrandom` and `target-lexicon` to
+  Slopinux, disable `libloading`/`ctrlc`, and let rustc locate its sysroot
+  from `current_exe` on Slopinux. Bootstrap uses GNU `ld` only while
+  building the host test compiler and passes the native start/platform/libc
+  objects when linking the target compiler.
+- **Linker:** `rust-port/rust-slopld.rs` is an original static ELF64 x86_64
+  linker implementing the Rust/Cranelift link subset: ELF64 REL objects and
+  GNU ar/rlib archives with lazy extraction, `--wrap`, `-Map`, GOT/
+  GOTPCREL, static local-exec TLS (`TPOFF`/GOTTPOFF) and relaxation of
+  Cranelift's 16-byte TLSGD sequence to local-exec when `__tls_get_addr` is
+  not available. It appends the package's `self-contained` `start.o`,
+  `platform.o` and `libsloplibc.a` from its install tree. Dynamic objects,
+  linker scripts, LTO and COMDAT group deduplication are outside its scope
+  and are rejected or ignored only where safe; it is not a general-purpose
+  linker.
+- **Package:** the opt-in `rust-1.100.1-x86_64.slpkg` payload contains
+  stripped `bin/rustc` and `bin/rust-slopld`, the 26 public target `std` rlibs,
+  gzip-compressed standalone `.rmeta` files (the `rustc_metadata` loader
+  decompresses gzip via the already-linked `flate2`), and
+  `lib/rustlib/x86_64-unknown-slopinux/lib/self-contained/{start.o,
+  platform.o,libsloplibc.a}`. Compression keeps the unpacked payload under
+  SPAM's 256 MiB limit. `scripts/rust-package-audit.py` checks the static
+  executables (ELF64 ET_EXEC, no interpreter/dynamic sections/relocations/
+  undefined symbols), native objects, rlib archives and compressed metadata,
+  and the unpacked size. The package is built and installed only by opt-in
+  `make rust-native-package` / `make run-test-rust-native`, never by base
+  `make`, `make check` or `make run-tests`.
+- **Acceptance and limits:** `tests/rust/native-init.c` boots as PID 1 in a
+  clean guest, installs and verifies the package as uid 1000 with SPAM,
+  compiles and runs `tests/rust/native-hello.rs` (stdout, thread, fs),
+  removes the package and checks the base `slophello`. Not included: proc
+  macros, Cargo, self-hosting, unwinding, inline assembly in the guest (no
+  assembler is packaged; Cranelift requires an external `as` for asm).
+- **Evidence (2026-12-15):** `rust-port/compiler.py` built the static
+  `rustc 1.100.1` (Cranelift 0.135.0) and `slopld`, populated the 26-crate
+  target std sysroot and produced `build/r6/rust-1.100.1-x86_64.slpkg`
+  (108,352,359 bytes, SHA-256
+  `d20f8b04f50c5d7dfa0412a754cff59f90d277088992b9c73476568c61bd52eb`);
+  the payload has 63 entries and 257,715,516 unpacked bytes (under SPAM's
+  256 MiB limit), with stripped `bin/rustc` 212,912,576 bytes and
+  `bin/slopld` 1,099,024 bytes. `scripts/rust-package-audit.py` PASS:
+  888 checks, 0 failed. The packaged stripped `rustc` read the compressed
+  `.rmeta` sysroot and, with packaged `slopld`, compiled and ran a host smoke
+  program (`println!`, thread, filesystem). `make run-test-rust-native`
+  with the host kernel `7.3.7-zen1-1-zen`, QEMU 11.1.4, KVM, `QEMU_MEM=2048`: 63 s, 9/9 guest
+  checks PASS (`rustc-native: PASS`), including clean install/verify,
+  `rustc 1.100.1`, compile/link/run `native rustc: hello` + `threads ok` +
+  `fs ok`, remove, link removed, base `slophello` still works and clean
+  poweroff. A 1 GiB guest OOM-killed `spam install`; 2 GiB is the tested
+  memory size. Base build, audit and `make check`/`run-tests` do not
+  reference this package.

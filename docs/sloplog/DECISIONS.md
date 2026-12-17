@@ -108,6 +108,15 @@ decision file; the rules and the index of all decisions are in
   PASS 2026-12-05 returns a boot-1 managed record in boot 2, closing the post-reboot
   criterion; the journal file and directory are 0600/0700 root-owned on the ext4 image.
 
+  **Ingest refusal counter (2026-12-16, #162):** the END footer gains a final
+  `<refused_ingest>` field counting root-only ingest connections accepted on
+  `/run/slop/log.sock` and closed because all four slots were in use. It is cumulative
+  since startup like the other counters, and `sloplog` prints its increase on stderr.
+  `sloplogd` writes one stderr line per refusal burst (consecutive refusals until an
+  ingest connection is accepted) instead of one per refused connection. The field is
+  appended: an older client ignores it, and a newer client keeps its previous value when
+  an older daemon omits it.
+
 ## D-058 — A deterministic journal-record fuzz suite
 
 - **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #7/#8). Complements D-053
@@ -178,3 +187,49 @@ decision file; the rules and the index of all decisions are in
   - There is no committed end-to-end test with more than 64 real uids, because forging credentials needs root.
   - The rate table is still volatile across a daemon restart.
   - #58 (SIGPIPE from a query client that hangs up) was already fixed by `d16d573`; its regression test now covers both a client that closes mid-answer (the daemon's write fails with `ECONNRESET`, no signal) and one that closes before reading (`EPIPE` and SIGPIPE). Only the second can catch a SIGPIPE regression: with `SIG_IGN` reverted it failed with exit status -13 (PR #90 branch, 2026-12-05). The host suite now polls for journal records instead of sleeping a fixed time.
+
+## D-147 — sloplogd creates missing journal parents 0755 and keeps the journal directory 0700
+
+- **Date:** 2026-12-13 · **Status:** implemented on `sloplog-journal-parent-modes`;
+  review correction 2026-12-16. A bug found while testing the interactive QEMU
+  image; no owner decision is needed for the fix, and no existing on-disk format
+  changes.
+- **Problem:** `sloplogd` sets `umask(077)` before `journal_open`, so
+  `ensure_directory`'s `mkdir(..., 0755)` created `/var` and `/var/log` with mode
+  0700 whenever they were missing (an initramfs has no `/var`). A system-scope
+  SPAM state at `/var/lib/spam` then correctly failed with "system state path must
+  be searchable by every user", even though SPAM creates `/var/lib/spam` itself
+  with 0755. Simply chmodding every created component to 0755 also opened
+  `/var/log/slop` itself, conflicting with D-053, which records the journal
+  directory as root-only 0700 (any user could list `journal.log*`).
+- **Choice:** after a successful `mkdir`, set the new directory's mode through
+  `open(O_DIRECTORY|O_NOFOLLOW)` + `fchmod`: missing intermediate parents (`/var`,
+  `/var/log`) are 0755, while the journal directory itself is 0700 per D-053
+  (reopened existing journal directories are also kept 0700). Existing parent
+  directories keep their mode. The journal file is still opened 0600 under the
+  daemon's umask 077, so its contents stay private.
+- **Alternatives:** temporarily set `umask(022)` around `ensure_directory` (a
+  process-wide state change that is easy to leak); supersede D-053 and make the
+  journal directory 0755 (exposes file names and sizes to every user); `chmod` by
+  path (a symbolic link swapped in after `mkdir` could redirect it); `chmod`
+  existing system directories (changing them behind the administrator's back);
+  require `/var` and `/var/log` to exist (works for the test image only, not for
+  a minimal root).
+- **Why:** `/var` and `/var/log` are searchable on a normal Linux system, and a
+  system-scope SPAM state under `/var/lib/spam` must be reachable by every user.
+  Only those parents need to be 0755; the journal directory and its files stay
+  private to root.
+- **Tests:** host cases start `sloplogd` with a nested journal directory that
+  does not exist and check `/…/deep` and `/…/deep/log` are 0755 while
+  `/…/deep/log/slop` is 0700, and that a pre-existing 0700 parent keeps its mode
+  while creating 0755/0700 children. The initial version created the journal
+  directory 0755, so the check now requires 0700; after the correction
+  `sloplog-test` and `sloplog-test-ubsan` pass 58 checks each in the normal and
+  UBSan builds (2026-12-16). An interactive
+  QEMU run with the initial version (before the 0700 correction) showed `/var`
+  and `/var/log` at 0755, logged in, reached `slopnet check result=ok`, added the
+  live HTTPS repository in the system scope, installed `hello` and ran it; the
+  corrected version was not rerun in QEMU in this round.
+- **Limits:** a `/var` or `/var/log` already created 0700 by an older daemon on a
+  running system is not repaired; the administrator must fix it (`chmod 0755`).
+  The journal directory `/var/log/slop` is 0700 and the files in it remain 0600.

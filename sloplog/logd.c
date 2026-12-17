@@ -67,6 +67,8 @@ static unsigned long long rate_limited_datagrams;
 static unsigned long long spoofed_idents;
 static unsigned long long missing_credentials;
 static unsigned long long malformed_datagrams;
+static unsigned long long refused_ingest_connections;
+static int ingest_refusing;
 static uid_t daemon_uid;
 static gid_t daemon_gid;
 
@@ -284,7 +286,7 @@ static int parse_header(struct log_ingest *client, char *line)
             fields[field_count++] = token;
         }
     }
-    if (field_count != 5)
+    if (field_count != 5 || have_uid != have_gid)
         return -1;
     ts = fields[0];
     pid = fields[1];
@@ -705,9 +707,10 @@ static void handle_query(int fd)
         return;
     }
     n = snprintf(footer, sizeof footer,
-                 "END %llu %llu %llu %llu %llu %llu %llu\n", journal.next_seq,
-                 journal.disk_drops, oversized_datagrams, rate_limited_datagrams,
-                 spoofed_idents, missing_credentials, malformed_datagrams);
+                 "END %llu %llu %llu %llu %llu %llu %llu %llu\n",
+                 journal.next_seq, journal.disk_drops, oversized_datagrams,
+                 rate_limited_datagrams, spoofed_idents, missing_credentials,
+                 malformed_datagrams, refused_ingest_connections);
     if (n > 0 && (size_t)n < sizeof footer)
         (void)write_all(fd, footer, (size_t)n);
     (void)close(fd);
@@ -851,8 +854,17 @@ int main(void)
                 }
                 if (slot < 0) {
                     /* Root-only writers are few; refuse rather than evict PID 1. */
+                    refused_ingest_connections++;
+                    if (!ingest_refusing) {
+                        ingest_refusing = 1;
+                        (void)fprintf(stderr,
+                                      "sloplogd: ingest connection refused: all "
+                                      "%d ingest clients are in use\n",
+                                      SLOPLOG_INGEST_CLIENTS);
+                    }
                     (void)close(fd);
                 } else {
+                    ingest_refusing = 0;
                     ingest_clients[slot].fd = fd;
                     ingest_clients[slot].len = 0;
                     ingest_clients[slot].have_header = 0;
