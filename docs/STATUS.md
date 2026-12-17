@@ -3953,8 +3953,9 @@ decisions-check`. No CI: the PR conflicts with its base.
 **Review #215 (2026-12-17)** — docs: reconcile archive location notes with main. decisions-check PASS.
 
 **#289 (2026-12-17)** — Rust discovery now fails on search and read errors.
-`analyze-test` reproduced both failures before the fix and passed afterwards;
-`make analyze` passed (251 C sources, 30 Rust roots; Clippy 34 targets).
+`analyze-test` reproduced both failures before the fix and passed afterwards.
+After merging `origin/main`, `make analyze-test`, `make analyze` (257 C sources,
+30 Rust roots; Clippy 34 targets) and `make decisions-check` PASS.
 
 **#288 (2026-12-17)** — slopbox checks stdout at dispatch completion and
 reports write failures once, including unterminated output and help. Normal
