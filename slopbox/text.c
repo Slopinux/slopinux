@@ -343,6 +343,10 @@ int cmd_wc(int argc, char **argv)
     int result = 0;
 
     while (first < argc && argv[first][0] == '-' && argv[first][1] != '\0') {
+        if (strcmp(argv[first], "--") == 0) {
+            first++;
+            break;
+        }
         for (const char *p = argv[first] + 1; *p != '\0'; p++) {
             if (*p == 'l')
                 do_lines = 1;

@@ -344,6 +344,9 @@ printf 'one two\nthree\n' >words
 check_output "wc -l" "2" "$BOX" wc -l words
 check_output "wc -w" "3" "$BOX" wc -w words
 check_output "wc -c" "14" "$BOX" wc -c words
+check_output "wc -- FILE" "2 3 14" "$BOX" wc -- words
+cp words ./-words
+check_output "wc -l -- -words" "2" "$BOX" wc -l -- -words
 check_status "wc missing" 1 "$BOX" wc missing
 
 # touch/chmod/chown.
