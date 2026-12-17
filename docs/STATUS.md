@@ -2,6 +2,30 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**`spam` audit mismatch at a tree/store root (issue #177, 2026-12-16).**
+`audit_profile` now receives the shown root path from `Store::audit`
+(`STATE/profiles/NAME/current/tree`) and `aliases::audit_tree` (`aliases/ALIAS`);
+`audit_object` passes `store/SHA-256/root` to `audit_payload`. A name mismatch
+reports the directory with a trailing `/`, the first unexpected or missing entry
+(the sorted symmetric difference, bounded to one name), and the profile or store
+object through that path, instead of an empty `prefix`; profile/alias entry
+errors also carry their tree path. Existing terminal-safe escaping still covers
+names. Tests: `spam-core-test.py` pins top-level extra/missing entries in the
+active tree and in a store object (plus a nested active-tree mismatch),
+`spam-alias-test.py` pins alias root/nested mismatches, and `spam-build-test.py`
+updates the damaged build-dependency sentence to name the object, `root/bin/` and
+the escaped first unmanaged entry. Evidence (local x86_64 host, uid 1000): before
+the fix `make spam-core-run` failed at `missing or unmanaged files in store/`;
+after it `make spam-core-run` PASS 11,474 commands and `make spam-unit-run` PASS
+7,446 checks; Clippy PASS for `spam-library`, `spam`, `spam-unit`, `spam-fault`,
+`spam-build-fixture`, `spam-core-fixture` and `spam-repo-fixture`;
+`make decisions-check` PASS; `spam-build-test.py`'s `dependencies()` and
+`dependency_refusals()` PASS (288 checks via a focused driver), while the full
+`make spam-build-run` stops earlier in `hostile_destdir()` with the pre-existing
+`AF_UNIX path too long` in this long worktree path (issue #190, unrelated).
+**Not run locally:** `make check`, `make run-tests`, QEMU suites, root-only cases.
+CI runs them.
+
 **Issue #195 (2026-12-16, branch `spam-progress-finish-ca`).** In `download()`
 (`spam/src/repo_install.rs`), a failed per-run CA lookup is now collected in
 `trust_error` and breaks the run loop like `outcome`, so `render.finish()`
@@ -3653,6 +3677,8 @@ untrusted ancestor treated as missing fails the six "refused" cases (and the
 older "symbolic link in the path" case); `spam-unit` 5,639 checks PASS; Clippy
 for `spam-library`, `spam`, `spam-fault` and `spam-unit` clean; `make
 decisions-check`. No CI: the PR conflicts with its base.
+
+**Review #266 (2026-12-17)** — spam: escape entry names and identify damaged objects and aliases. Reproduced forged output line. Core (11603 commands), build (2360 checks) and library Clippy PASS.
 
 **Review #265 (2026-12-17)** — spam: describe CA progress cleanup as a safeguard. HTTPS suite PASS (760 commands) on retry after a transient future-certificate counter mismatch.
 
