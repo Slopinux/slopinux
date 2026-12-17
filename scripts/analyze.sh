@@ -36,14 +36,44 @@ mkdir -p "$REPORTS" "$LOGS" "$OUT" || exit 1
 # fetched external sources. A new top-level component must never be skipped because
 # nobody edited a list here. ANALYZE_ROOTS overrides discovery for the self-test.
 search_desc=${ANALYZE_ROOTS:-the repository}
+find_out="$OUT/analyze-sources-$stamp.list"
+find_err="$OUT/analyze-sources-$stamp.err"
+discovery_failed() {
+    echo "analyze: FAIL: $1" >&2
+    {
+        echo "test: GCC -fanalyzer static analysis"
+        echo "when: $stamp"
+        echo "result: FAIL"
+        echo "reason: $1"
+    } >"$report"
+    rm -f "$find_out" "$find_err" "$find_out.sorted"
+    exit 1
+}
+
+# Keep discovery out of pipelines: a successful sort cannot certify find.
+find_sources() {
+    find_status=0
+    find "$@" >"$find_out" 2>"$find_err" || find_status=$?
+    if [ "$find_status" -ne 0 ] || [ -s "$find_err" ]; then
+        reason="source search failed under: $search_desc"
+        if [ "$find_status" -ne 0 ]; then
+            reason="$reason (find exited with status $find_status)"
+        fi
+        discovery_failed "$reason: $(tr '\n' ' ' <"$find_err")"
+    fi
+}
+
 if [ -n "${ANALYZE_ROOTS:-}" ]; then
     # shellcheck disable=SC2086
-    sources=$(find $ANALYZE_ROOTS -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
+    find_sources $ANALYZE_ROOTS -type f -name '*.c'
+    sources=$(LC_ALL=C sort <"$find_out")
 else
-    sources=$(find . \
+    find_sources . \
         \( -path ./.git -o -path ./build -o -path ./external -o -path ./images \) -prune -o \
-        -type f -name '*.c' -print 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort)
+        -type f -name '*.c' -print
+    sources=$(sed 's|^\./||' "$find_out" | LC_ALL=C sort)
 fi
+rm -f "$find_out" "$find_err"
 
 if [ -z "$sources" ]; then
     echo "analyze: FAIL: no C sources found under: $search_desc" >&2
@@ -75,12 +105,22 @@ done
 # Rust crate roots without Clippy coverage. Skipped for the self-test (ANALYZE_ROOTS).
 rust_crates=0
 if [ -z "${ANALYZE_ROOTS:-}" ]; then
-    rust_roots=$(find . \
+    search_desc="the repository (Rust)"
+    find_sources . \
         \( -path ./.git -o -path ./build -o -path ./external -o -path ./images \
            -o -path ./tests/toolchain/audit \) -prune -o \
-        -type f -name '*.rs' -print 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort)
-    for src in $rust_roots; do
-        grep -q '^#!\[no_std\]' "$src" || continue
+        -type f -name '*.rs' -print
+    LC_ALL=C sort <"$find_out" >"$find_out.sorted" ||
+        discovery_failed "cannot sort Rust source list"
+    while IFS= read -r path; do
+        src=${path#./}
+        grep_status=0
+        grep '^#!\[no_std\]' "$path" >/dev/null || grep_status=$?
+        case "$grep_status" in
+            0) ;;
+            1) continue ;;
+            *) discovery_failed "cannot read Rust source: $src (grep exited with status $grep_status)" ;;
+        esac
         rust_crates=$((rust_crates + 1))
         case " ${CLIPPY_ROOTS:-} " in
             *" $src "*) echo "analyze: PASS $src (Clippy)" ;;
@@ -89,7 +129,8 @@ if [ -z "${ANALYZE_ROOTS:-}" ]; then
                 failures=$((failures + 1))
                 ;;
         esac
-    done
+    done <"$find_out.sorted"
+    rm -f "$find_out" "$find_err" "$find_out.sorted"
 fi
 
 # The debug allocator branches are compiled out of the default build.

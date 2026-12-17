@@ -225,6 +225,20 @@ def size_bound(v):
     srv.clear()
     error = s.error(st, "install", "biga")
     assert error["code"] in ("untrusted", "fetch") and [p for p in srv.paths() if p.startswith("/p/")], (error, srv.paths())
+    old = s.archive("bigb", "0.9.0")
+    s.publish(d, "big", packages=[(old, "p/old.slpkg")], version=2)
+    s.value(st, "update")
+    s.value(st, "install", "bigb")
+    s.publish(d, "big", packages=[
+        (old, "p/old.slpkg"),
+        (a, "p/biga.slpkg", {"override": {"length": big}}),
+        (b, "p/bigb.slpkg", {"override": {"length": big}})], version=3)
+    s.value(st, "update")
+    srv.clear()
+    error = s.error(st, "upgrade")
+    assert "128 MiB" in error["message"] and "spam upgrade NAME" not in error["message"], error
+    assert error["code"] == "invalid" and "an upgrade is refused" in error["message"], error
+    assert srv.paths() == [], srv.paths()
     v["matrix"].append("128 MiB per install: 2 x 70 MiB signed, refused before any request")
 
 
