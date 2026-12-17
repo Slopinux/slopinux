@@ -4,6 +4,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,7 +62,8 @@ static int emit_escape(FILE *out, const char **cursor, int *stop)
             return fputc('x', out) == EOF ? -1 : 0;
         return fputc(value, out) == EOF ? -1 : 0;
     default:
-        (void)fputc('\\', out);
+        if (fputc('\\', out) == EOF)
+            return -1;
         return fputc(c, out) == EOF ? -1 : 0;
     }
 }
@@ -145,29 +147,60 @@ int cmd_cat(int argc, char **argv)
         return cmd_cat(2, dash);
     }
     for (int i = first; i < argc; i++) {
-        FILE *in;
+        int fd;
         int close_it;
-        size_t got;
 
-        in = open_input(argv[i], &close_it);
-        if (in == NULL) {
+        if (strcmp(argv[i], "-") == 0) {
+            fd = 0;
+            close_it = 0;
+        } else {
+            fd = open(argv[i], O_RDONLY | O_CLOEXEC);
+            close_it = 1;
+        }
+        if (fd < 0) {
             box_perror(argv[i]);
             result = 1;
             continue;
         }
-        while ((got = fread(buffer, 1, sizeof buffer, in)) > 0) {
-            if (fwrite(buffer, 1, got, stdout) != got) {
+        for (;;) {
+            ssize_t got = read(fd, buffer, sizeof buffer);
+            size_t done = 0;
+            int write_failed = 0;
+
+            if (got == 0)
+                break;
+            if (got < 0) {
+                if (errno == EINTR)
+                    continue;
+                box_perror(argv[i]);
+                result = 1;
+                break;
+            }
+            while (done < (size_t)got) {
+                ssize_t written = write(1, buffer + done, (size_t)got - done);
+
+                if (written < 0) {
+                    if (errno == EINTR)
+                        continue;
+                    write_failed = 1;
+                    break;
+                }
+                if (written == 0) {
+                    write_failed = 1;
+                    break;
+                }
+                done += (size_t)written;
+            }
+            if (write_failed) {
                 box_error("write error");
                 result = 1;
                 break;
             }
         }
-        if (ferror(in)) {
+        if (close_it && close(fd) != 0) {
             box_perror(argv[i]);
             result = 1;
         }
-        if (close_it)
-            (void)fclose(in);
     }
     return result;
 }

@@ -5,9 +5,8 @@
 
 /*
  * A database file is limited to 1 MiB and a line to 4 KiB.
- * Group database entry (POSIX grp.h). The pointers refer to static storage that the
- * next group lookup overwrites; a passwd or shadow lookup does not invalidate them.
- * Slopinux is single-threaded (D-013).
+ * Group database entry (POSIX grp.h). The entry, strings and member list
+ * belong to this thread until its next group lookup or exit (D-161).
  */
 struct group {
     char *gr_name;
@@ -17,7 +16,7 @@ struct group {
 };
 
 /*
- * Look up an entry in /etc/group. Returns a pointer to static storage, or NULL.
+ * Look up an entry in /etc/group. Returns a thread-local entry or NULL.
  * NULL with errno unchanged means "no such group" (POSIX); set errno = 0 before the
  * call to tell it from a failure. A real failure sets errno: ENOENT for a missing
  * file, EINVAL for a malformed entry or an invalid name, EPERM for a file refused by
