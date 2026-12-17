@@ -1002,6 +1002,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and
   `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
   libc builds.
+- The normal and UBSan `slopgfx` host suites also link G4a's `scene.c`:
+  compare 72 incremental moves with a full pixel reference, including stride
+  padding; check raise, idle, close, short buffers and damage-list overflow.
+  These tests do not exercise a display device or measure frame times.
 - `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
   target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
   (`scripts/tests/gfx-test.py`). The image loads the booting kernel's `bochs.ko` from
@@ -1015,9 +1019,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   17x7 box; then it draws `SLOP GFX` at scale 2 in green with `slopgfx text --hold 2`,
   captures a third screenshot and checks the centered 94x14 box, its S/G/X glyph
   pixels and the X's right edge on the box's last column; a
-  final background `clear --hold 30` interrupted by SIGINT must restore text and report
-  exit 130 before powering off. It passes 38 checks; the local KVM/TCG timings are
-  recorded in STATUS.md (D-125–D-128). No window is needed.
+  background `clear --hold 30` interrupted by SIGINT must restore text and report
+  exit 130. G4b starts `slopgfx desktop`, checks title bars and cursor in a QMP
+  screenshot, drives PS/2 press/drag/release on both windows, checks stacking
+  and exposed pixels, exits with Esc, kills a second renderer (status 137)
+  and switches a third session to tty2 with F2. Each must return to text
+  before poweroff. No window is needed.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
   image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
   started through its real target `make run-vga-login` with `QEMU_DISPLAY=none`, a QMP

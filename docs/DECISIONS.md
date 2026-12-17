@@ -172,8 +172,30 @@ one and mark the old one `Superseded by D-NNN`.
 | D-169 | Static Cranelift native Rust compiler, original rust-slopld linker and opt-in package (R6) | project (this file) |
 | D-170 | Expired or inactive accounts cannot change their password | [slopuser](slopuser/DECISIONS.md) |
 | D-172 | Shutdown detaches `/dev` lazily so PID 1's console does not block it | [slopinit](slopinit/DECISIONS.md) |
+| D-173 | Display sessions, window composition and scriptable controls | project (this file) |
+| D-174 | G4b local desktop on a supervised virtual terminal | [slopgfx](slopgfx/DECISIONS.md) |
 
 ---
+
+## D-173 — Display sessions, window composition and scriptable controls
+
+- **Date:** 2026-12-16 · **Status:** owner requested direction; proposed contracts,
+  only the local scene experiment implemented.
+- **Problem:** a program that owns the VT cannot share a desktop. We want smooth
+  independent windows, scripts that operate controls and a path for foreign clients.
+- **Options:** a global object tree with server drawing makes inspection easy but
+  couples rendering to round trips and exposes unrelated clients. Exchanging only
+  pixel buffers keeps rendering local but discards the meaning of controls.
+- **Choice:** local client drawing, atomic surface commits, and a separately
+  authorised tree of actions. Keep the useful X11 ideas (asynchronous requests,
+  inspectable objects, replaceable window policy and remote clients) without
+  global input authority. Borrow explicit buffer lifetime, frame feedback and
+  focused input from Wayland. Neither protocol is the native ABI.
+  See [the display plan](ROADMAP.md#display-session-design-d-173).
+- **Boundary:** one session owns devices. Ordinary apps cannot read other apps'
+  input, map their buffers or drive them. Automation, remote access and legacy
+  translation are distinct privileges. No network listener, new privileged
+  binary or third-party runtime is authorised by this decision.
 
 ## D-001 — Agent rules live in AGENTS.md
 

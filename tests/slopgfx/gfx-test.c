@@ -12,6 +12,8 @@
 #include "gfx.h"
 #include "hold.h"
 #include "image.h"
+#include "scene.h"
+#include "desktop.h"
 
 static int failures;
 static int checks;
@@ -573,8 +575,112 @@ static void test_fuzz(void)
     check(1, "10,000 mutated PPM inputs do not crash");
 }
 
+static void test_scene(void)
+{
+    uint32_t out[30], a[] = {1,2,3,99,4,5,6,99}, b[] = {7,8,9,10};
+    struct scene s;
+    struct window w = {1,-1,1,{a,8,3,2,4}};
+    struct window top = {2,1,1,{b,4,2,2,2}};
+    memset(out, 0xff, sizeof out);
+    if (scene_init(&s, (struct plane){out,30,5,5,6}) < 0) {
+        check(0, "valid scene");
+        return;
+    }
+    check(scene_put(&s, w) == 0 && scene_put(&s, top) == 0 &&
+          scene_render(&s) == 25 && out[6] == 2 && out[7] == 7 &&
+          out[12] == 5 && out[14] == 10 && out[11] == UINT32_MAX,
+          "clipped overlapping windows respect both strides");
+    check(!scene_click(&s, -1, 1) && !scene_click(&s, 3, 1) &&
+          scene_click(&s, 1, 1) == 2 && !scene_render(&s),
+          "off-screen and edge misses, top click and idle require no repaint");
+    check(scene_click(&s, 0, 1) == 1 && scene_render(&s) == 4 && out[7] == 3,
+          "click exposed pixel raises only the clipped window");
+    w.image.capacity--;
+    check(scene_put(&s, w) < 0 && !scene_render(&s) && out[7] == 3,
+          "short buffer rejected before scene mutation");
+    w.image.capacity++;
+    w.x = 4;
+    w.y = 4;
+    check(scene_put(&s, w) == 0 && scene_render(&s) == 5 &&
+          !out[6] && out[7] == 7 && out[28] == 1 && out[29] == UINT32_MAX,
+          "move restores exposed pixels and clips bottom right");
+    check(!scene_remove(&s, 1) && scene_remove(&s, 1) < 0 &&
+          scene_render(&s) == 1 && !out[28], "close repaints old footprint");
+
+    /* Compare incremental moves with a full per-pixel reference. */
+    int ok = 1;
+    for (int y = -2; y <= 5; y++) {
+        for (int x = -3; x <= 5; x++) {
+            w.x = x;
+            w.y = y;
+            ok &= scene_put(&s, w) == 0;
+            scene_render(&s);
+            for (int j = 0; j < 5; j++) {
+                for (int i = 0; i < 5; i++) {
+                    uint32_t expected = 0;
+                    if (i >= x && i < x + 3 && j >= y && j < y + 2)
+                        expected = a[(j-y)*4 + i-x];
+                    else if (i >= 1 && i <= 2 && j >= 1 && j <= 2)
+                        expected = b[(j-1)*2 + i-1];
+                    ok &= out[j*6+i] == expected;
+                }
+                ok &= out[j*6+5] == UINT32_MAX;
+            }
+        }
+    }
+    check(ok, "72 incremental frames match full reference including padding");
+    w.image = (struct plane){a,8,1,1,1};
+    for (int i = 0; i < 17; i++) {
+        w.x = i % 5;
+        w.y = i / 5;
+        scene_put(&s, w);
+    }
+    check(scene_render(&s) == 25 && out[19] == 1 && out[7] == 7,
+          "damage overflow falls back to one full repaint");
+}
+
+static void test_desktop(void)
+{
+    static uint32_t pixels[641*480];
+    struct desktop d;
+    if (desktop_init(&d, (struct plane){pixels,641*480,640,480,641}) < 0) {
+        check(0, "desktop allocation");
+        return;
+    }
+    desktop_present(&d);
+    desktop_mouse(&d, 1, 272, 1);
+    desktop_mouse(&d, 0, 0, 0);
+    desktop_mouse(&d, 2, 0, -60);
+    check(d.grab && d.x == 320, "title capture waits for complete motion report");
+    desktop_mouse(&d, 0, 0, 0);
+    desktop_present(&d);
+    check(d.x == 260 && d.scene.stack[2].x == 210 &&
+          pixels[240*641+320] == d.scene.output.pixels[240*640+320] &&
+          pixels[240*641+320] != 0x020817, "drag restores old pointer");
+    desktop_mouse(&d, 0, 3, 0);
+    desktop_mouse(&d, 2, 0, 100);
+    desktop_mouse(&d, 0, 0, 0);
+    check(!d.grab && d.x == 260, "dropped report cancels capture and discards tail");
+    desktop_mouse(&d, 2, 0, INT32_MAX);
+    desktop_mouse(&d, 2, 1, INT32_MAX);
+    desktop_mouse(&d, 0, 0, 0);
+    desktop_present(&d);
+    check(d.x == 639 && d.y == 479 && !pixels[641*480-1] &&
+          d.scene.stack[2].x == 210, "cursor clips at bottom right without moving window");
+    desktop_mouse(&d, 2, 0, -600);
+    desktop_mouse(&d, 2, 1, -400);
+    desktop_mouse(&d, 1, 272, 1);
+    desktop_mouse(&d, 0, 0, 0);
+    desktop_mouse(&d, 1, 272, 0);
+    desktop_mouse(&d, 0, 0, 0);
+    check(d.scene.stack[2].id == 1 && !d.grab, "raise rear window and release");
+    desktop_destroy(&d);
+}
+
 int main(void)
 {
+    test_desktop();
+    test_scene();
     test_colors_and_fill();
     test_ppm();
     test_blit();
