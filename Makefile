@@ -622,7 +622,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test hostcaps-test decisions-check decisions-check-test \
+        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test hostcaps-test decisions-check decisions-check-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -3035,6 +3035,11 @@ mkcpio-test:
 initramfs-deps-test:
 	@$(PYTHON) scripts/tests/initramfs-deps-test.py "$(MAKE)"
 
+# Every C and assembly object's dependency file must be read, or a header change
+# leaves the object stale (make's own database and a dry run; builds nothing).
+object-deps-test:
+	@$(PYTHON) scripts/tests/object-deps-test.py "$(MAKE)"
+
 # The guard that keeps "refused without privilege" cases off a privileged host (#84).
 hostcaps-test:
 	@$(PYTHON) scripts/tests/hostcaps-test.py
@@ -3112,7 +3117,7 @@ rust-linker-test: $(SLOPHELLO_AUDIT)
 
 check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
        malloc-test-run \
-       ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test \
+       ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
        hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
@@ -3187,4 +3192,8 @@ clean:
          $(LOGIN_UBSAN_OBJS:.o=.d) $(PASSWD_UBSAN_OBJS:.o=.d) \
          $(PASSWD_TEST_UBSAN_OBJS:.o=.d)
 
--include $(SLOPNET_OBJS:.o=.d)
+-include $(SLOPNET_OBJS:.o=.d) $(SLOPNET_PARSER_TEST_OBJS:.o=.d) $(RESOLV_TEST_OBJ:.o=.d)
+
+# make object-deps-test fails for a C or assembly object whose .d file is not read here.
+-include $(STAGE6_JOURNAL_RECORD_OBJ:.o=.d) $(STAGE6_CRASH_WRITER_OBJ:.o=.d) \
+         $(SANDBOX_PROBE_OBJ:.o=.d) $(OBJ)/tests/rust/native-init.d

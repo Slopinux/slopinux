@@ -47,7 +47,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `/dev/console`), `mkcpio-test` (the newc writer) and `initramfs-deps-test` (a `make -n`
   against an empty build directory proves every `$(BIN)` initramfs rule builds each
   binary `make-slopinit-initramfs.sh` packs; `gfx-initramfs` once missed `getty`,
-  `login` and `passwd`). Stage 6 #5b extends
+  `login` and `passwd`), and `object-deps-test` (make's database and a dry run prove the
+  Makefile reads the `.d` file of every C and assembly object, so a header change
+  rebuilds it; 11 objects were once missing). Stage 6 #5b extends
   `sloplog-test` with a second ingest writer that must not displace PID 1's connection. Stage 4 adds `slopbox-test`
   (host success, usage and I/O-error checks, including immediate and deferred
   stdout failures against `/dev/full` with exactly one diagnostic), `slopbox-guard-test`

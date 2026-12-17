@@ -2,6 +2,18 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**Objects that ignored header changes (branch `fix-stage6-deps`, 2026-12-17, owner
+request, Claude Opus 5.5).** The Makefile never read the `.d` files of 11 objects:
+`stage6-journal-record`, `stage6-crash-writer`, `sandbox-probe`, `resolv-test`, the
+`slopnet-parser-test` objects and the opt-in Rust guest's init. In an old `build/` the
+two Stage 6 programs kept objects from before `errno` changed and failed to link, which
+broke the images that contain them; clean builds (CI) were not affected. All 11 are read
+now. The new `make object-deps-test` (in `make check`) failed for exactly these 11 and
+passes for all 556; the stale `build/` that failed rebuilt both objects and linked.
+`make -j12 -k check`: every suite passed except `userdb-fuzz`, whose debug build hit its
+90 s limit. That is not caused by this change: since `f26d3425` (PR #296) the same run
+takes 74 s alone on this host instead of 10 s, and it passes alone.
+
 **Nine more reviewed PRs combined with main (branch `merge-reviewed-prs-3`, 2026-12-17,
 owner request, Claude Opus 5.5).** #292, #293, #296, #299, #302, #303, #304, #306 and
 #308, each reviewed and approved, are merged here on top of #298. Only this file
