@@ -11,9 +11,61 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "libc-test.h"
+#include "thread.h"
+
+static void *replace_env(void *arg)
+{
+    const char *old = getenv("SLOP_SHARED");
+    if (old != arg || unsetenv("SLOP_SHARED") != 0 ||
+        setenv("SLOP_SHARED", "after!", 1) != 0 ||
+        strcmp(old, "before") != 0)
+        return NULL;
+    if (libc_test_is_init) {
+        int status;
+        pid_t pid = fork();
+        if (pid == 0) {
+            /* Keep this worker's pin, discard the creator's copy in the child. */
+            if (strcmp(old, "before") != 0)
+                _exit(1);
+            const char *now = getenv("SLOP_SHARED");
+            _exit(now == NULL || strcmp(now, "after!") != 0);
+        }
+        if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status) ||
+            WEXITSTATUS(status) != 0)
+            return NULL;
+    }
+    return arg;
+}
+
+static void test_env_lifetime(void)
+{
+    struct slop_thread t = {0};
+    void *result = NULL;
+    if (setenv("SLOP_SHARED", "before", 1) != 0) {
+        expect(0, "set shared variable");
+        return;
+    }
+    char *old = getenv("SLOP_SHARED");
+    if (old == NULL || slop_thread_start(&t, replace_env, old) != 0) {
+        expect(0, "start environment worker");
+        return;
+    }
+    if (slop_thread_join(&t, &result) != 0)
+        _exit(1);
+    expect(result == old && strcmp(old, "before") == 0,
+           "last getenv survives removal, replacement and another reader exiting");
+    expect(setenv("SLOP_COPY", old, 1) == 0, "use retained getenv value in setenv");
+    const char *copy = getenv("SLOP_COPY");
+    expect(copy != NULL && strcmp(copy, "before") == 0, "copied old value");
+    const char *now = getenv("SLOP_SHARED");
+    expect(now != NULL && strcmp(now, "after!") == 0, "new lookup sees replacement");
+    expect(unsetenv("SLOP_SHARED") == 0 && unsetenv("SLOP_COPY") == 0,
+           "clean up shared variables");
+}
 
 static size_t count_env(void)
 {
@@ -225,6 +277,7 @@ void test_env(void)
 
     test_getenv();
     test_setenv();
+    test_env_lifetime();
     test_errors();
     test_replaced_environ();
     test_enomem();

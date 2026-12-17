@@ -604,9 +604,9 @@ def hostile_destdir():
     held("hardlink", lambda dd, a: ((dd / "a").write_text("a"), os.link(dd / "a", dd / "b")), "is a hard link")
     held("fifo", lambda dd, a: os.mkfifo(dd / "p"), "device, FIFO or socket")
     def sock(dd, a):
-        s = socket.socket(socket.AF_UNIX)
-        s.bind(str(dd / "s"))
-        s.close()
+        # A socket node without bind(): sun_path is limited to 108 bytes and this
+        # path grows with the checkout path (issue #190). mknod needs no privilege.
+        os.mknod(dd / "s", stat.S_IFSOCK | 0o600)
     held("socket", sock, "device, FIFO or socket")
     held("setgid", lambda dd, a: ((dd / "g").write_text("g"), os.chmod(dd / "g", 0o2755)), "set-group-ID")
     held("non-utf8", lambda dd, a: open(os.path.join(bytes(dd), b"\xff"), "wb").close(), "not UTF-8")
