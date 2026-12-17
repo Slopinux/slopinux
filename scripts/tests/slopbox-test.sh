@@ -466,6 +466,28 @@ else
     fail "printf ignored the failed flush at an unknown escape (status $escape_status)"
 fi
 
+# A failed buffered or immediate stdout write is reported exactly once (#288).
+full_output() {
+    name=$1
+    printf 'a' | "$BOX" "$@" >/dev/full 2>write-err
+    status=$?
+    printf '%s: write error\n' "$name" >write-expected
+    if [ "$status" -eq 1 ] && cmp -s write-expected write-err; then
+        pass
+    else
+        fail "$*: /dev/full status $status; stderr: $(cat write-err)"
+    fi
+}
+full_output echo -n a
+full_output echo a
+full_output head
+full_output tail
+full_output wc
+full_output wc words words
+full_output printf 'a\n'
+full_output uname --help
+full_output pwd
+
 # find.
 mkdir -p find-tree/sub
 printf 'x\n' >find-tree/a.txt
