@@ -1304,6 +1304,8 @@ pub struct Health {
     /// None when it is usable now, else the reason code (as `repo list` gives
     /// it) and its message (a damaged state names the file and the remedy).
     pub problem: Option<(String, String)>,
+    /// True when `problem` is the stored CA certificates, not the trusted state.
+    pub ca_damage: bool,
 }
 
 /// Every configured repository in list order, from the stored state only:
@@ -1313,13 +1315,19 @@ pub fn health(target: &Target) -> Result<Vec<Health>> {
     let (repos, loaded) = snapshot(target, now)?;
     let mut out = Vec::new();
     for (i, (entry, state)) in repos.list.entries.iter().zip(&loaded.states).enumerate() {
-        let problem = match state {
-            Err(why) => Some((repo_config::code(MetaError::State), repos.damaged(entry, why))),
-            Ok(_) => loaded
-                .reason(i)
-                .map(|r| (repo_config::code(r), repo_config::describe(r))),
+        let (problem, ca_damage) = match state {
+            Err(why) => {
+                let ca_damage = why.ca;
+                (Some((repo_config::code(MetaError::State), repos.damaged(entry, why))), ca_damage)
+            }
+            Ok(_) => (
+                loaded
+                    .reason(i)
+                    .map(|r| (repo_config::code(r), repo_config::describe(r))),
+                false,
+            ),
         };
-        out.push(Health { name: entry.name.clone(), problem });
+        out.push(Health { name: entry.name.clone(), problem, ca_damage });
     }
     Ok(out)
 }

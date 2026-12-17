@@ -2951,8 +2951,10 @@ or type, a symbolic link out of the state) is reported and left alone. Without
 `--yes`, `--fix` prints the report and changes nothing; it fails `confirm` when
 something is repairable, and otherwise ends as doctor without `--fix` does
 (`problems` or PASS).
-Other problems are reported with a remedy (`spam repo update NAME`, remove and add
-a damaged repository, restore or move an unmanaged entry by hand).
+Other problems are reported with a remedy (`spam repo update NAME`, `spam repo
+set-ca NAME FILE` or remove and add with `--ca FILE` for damaged CA certificates,
+remove and add a damaged repository state, restore or move an unmanaged entry by
+hand).
 
 Output: JSON `ok`, `fix`, `problems` (each `area`: `state`, `profile`, `links`,
 `repository`, `repositories` or `cache`; `name`; `code`: the error code `check`
