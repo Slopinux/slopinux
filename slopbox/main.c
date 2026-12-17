@@ -44,54 +44,67 @@ int cmd_id(int argc, char **argv);
 int cmd_kill(int argc, char **argv);
 int cmd_whoami(int argc, char **argv);
 
+/*
+ * Help flags the dispatcher answers for a lone second argument. Applets that use
+ * -h themselves or take literal arguments declare only what they do not handle.
+ */
+enum {
+    HELP_NONE = 0,
+    HELP_LONG = 1u << 0,   /* --help prints this applet's usage */
+    HELP_SHORT = 1u << 1,  /* -h prints this applet's usage */
+    HELP_DEFAULT = HELP_LONG | HELP_SHORT
+};
+
 struct command {
     const char *name;
     int (*run)(int argc, char **argv);
     const char *usage;
+    unsigned int help;
 };
 
 static const struct command commands[] = {
-    { "cat",      cmd_cat,      "FILE..." },
-    { "chmod",    cmd_chmod,    "MODE FILE..." },
-    { "chown",    cmd_chown,    "OWNER[:GROUP] FILE..." },
-    { "cp",       cmd_cp,       "[-p] SOURCE DEST" },
-    { "date",     cmd_date,     "[-u] [+FORMAT]" },
-    { "df",       cmd_df,       "[-h] [PATH...]" },
-    { "dmesg",    cmd_dmesg,    "[-c]" },
-    { "echo",     cmd_echo,     "[-n] [-e] [STRING...]" },
-    { "env",      cmd_env,      "" },
-    { "find",     cmd_find,     "[PATH...] [-name PATTERN] [-type f|d|l]" },
-    { "grep",     cmd_grep,     "[-c] [-F] [-i] [-l] [-n] [-q] [-v] PATTERN [FILE...]" },
-    { "head",     cmd_head,     "[-n COUNT] [FILE...]" },
-    { "id",       cmd_id,       "" },
-    { "insmod",   cmd_insmod,   "FILE [PARAM...]" },
-    { "kill",     cmd_kill,     "[-SIGNAL] PID..." },
-    { "ln",       cmd_ln,       "[-s] [-f] TARGET LINK" },
-    { "ls",       cmd_ls,       "[-a] [-1] [-d] [-l] [PATH...]" },
-    { "mkdir",    cmd_mkdir,    "[-p] [-m MODE] DIR..." },
-    { "mount",    cmd_mount,    "[-r] [-t TYPE] [-o OPTIONS] SOURCE TARGET" },
-    { "mv",       cmd_mv,       "SOURCE DEST" },
-    { "printf",   cmd_printf,   "FORMAT [ARG...]" },
-    { "ps",       cmd_ps,       "[-e]" },
-    { "pwd",      cmd_pwd,      "" },
-    { "readlink", cmd_readlink, "PATH" },
-    { "rm",       cmd_rm,       "[-f] [-r] PATH..." },
-    { "rmdir",    cmd_rmdir,    "DIR..." },
-    { "sleep",    cmd_sleep,    "SECONDS" },
-    { "sort",     cmd_sort,     "[-n] [-r] [-u] [FILE...]" },
-    { "stat",     cmd_stat,     "PATH..." },
-    { "tail",     cmd_tail,     "[-n COUNT] [FILE...]" },
-    { "touch",    cmd_touch,    "[-a] [-c] [-m] FILE..." },
-    { "umount",   cmd_umount,   "[-f] [-l] TARGET..." },
-    { "uname",    cmd_uname,    "[-a] [-s] [-n] [-r] [-v] [-m]" },
-    { "wc",       cmd_wc,       "[-c] [-l] [-w] [FILE...]" },
-    { "whoami",   cmd_whoami,   "" },
+    { "cat",      cmd_cat,      "FILE...", HELP_DEFAULT },
+    { "chmod",    cmd_chmod,    "MODE FILE...", HELP_DEFAULT },
+    { "chown",    cmd_chown,    "OWNER[:GROUP] FILE...", HELP_DEFAULT },
+    { "cp",       cmd_cp,       "[-p] SOURCE DEST", HELP_DEFAULT },
+    { "date",     cmd_date,     "[-u] [+FORMAT]", HELP_DEFAULT },
+    { "df",       cmd_df,       "[-h] [PATH...]", HELP_LONG }, /* -h: human-readable */
+    { "dmesg",    cmd_dmesg,    "[-c]", HELP_DEFAULT },
+    { "echo",     cmd_echo,     "[-n] [-e] [STRING...]", HELP_NONE }, /* args are text */
+    { "env",      cmd_env,      "", HELP_DEFAULT },
+    { "find",     cmd_find,     "[PATH...] [-name PATTERN] [-type f|d|l]", HELP_DEFAULT },
+    { "grep",     cmd_grep,     "[-c] [-F] [-i] [-l] [-n] [-q] [-v] PATTERN [FILE...]", HELP_DEFAULT },
+    { "head",     cmd_head,     "[-n COUNT] [FILE...]", HELP_DEFAULT },
+    { "id",       cmd_id,       "", HELP_DEFAULT },
+    { "insmod",   cmd_insmod,   "FILE [PARAM...]", HELP_DEFAULT },
+    { "kill",     cmd_kill,     "[-SIGNAL] PID...", HELP_DEFAULT },
+    { "ln",       cmd_ln,       "[-s] [-f] TARGET LINK", HELP_DEFAULT },
+    { "ls",       cmd_ls,       "[-a] [-1] [-d] [-l] [PATH...]", HELP_DEFAULT },
+    { "mkdir",    cmd_mkdir,    "[-p] [-m MODE] DIR...", HELP_DEFAULT },
+    { "mount",    cmd_mount,    "[-r] [-t TYPE] [-o OPTIONS] SOURCE TARGET", HELP_DEFAULT },
+    { "mv",       cmd_mv,       "SOURCE DEST", HELP_DEFAULT },
+    { "printf",   cmd_printf,   "FORMAT [ARG...]", HELP_DEFAULT },
+    { "ps",       cmd_ps,       "[-e]", HELP_DEFAULT },
+    { "pwd",      cmd_pwd,      "", HELP_DEFAULT },
+    { "readlink", cmd_readlink, "PATH", HELP_DEFAULT },
+    { "rm",       cmd_rm,       "[-f] [-r] PATH...", HELP_DEFAULT },
+    { "rmdir",    cmd_rmdir,    "DIR...", HELP_DEFAULT },
+    { "sleep",    cmd_sleep,    "SECONDS", HELP_DEFAULT },
+    { "sort",     cmd_sort,     "[-n] [-r] [-u] [FILE...]", HELP_DEFAULT },
+    { "stat",     cmd_stat,     "PATH...", HELP_DEFAULT },
+    { "tail",     cmd_tail,     "[-n COUNT] [FILE...]", HELP_DEFAULT },
+    { "touch",    cmd_touch,    "[-a] [-c] [-m] FILE...", HELP_DEFAULT },
+    { "umount",   cmd_umount,   "[-f] [-l] TARGET...", HELP_DEFAULT },
+    { "uname",    cmd_uname,    "[-a] [-s] [-n] [-r] [-v] [-m]", HELP_DEFAULT },
+    { "wc",       cmd_wc,       "[-c] [-l] [-w] [FILE...]", HELP_DEFAULT },
+    { "whoami",   cmd_whoami,   "", HELP_DEFAULT },
 };
 
 static int run_command(const struct command *command, int argc, char **argv)
 {
-    if (argc == 2 && (strcmp(argv[1], "--help") == 0 ||
-                      strcmp(argv[1], "-h") == 0)) {
+    if (argc == 2 &&
+        (((command->help & HELP_LONG) && strcmp(argv[1], "--help") == 0) ||
+         ((command->help & HELP_SHORT) && strcmp(argv[1], "-h") == 0))) {
         if (command->usage[0] != '\0')
             (void)fprintf(stdout, "usage: %s %s\n", command->name,
                           command->usage);
