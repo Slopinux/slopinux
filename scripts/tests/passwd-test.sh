@@ -49,6 +49,7 @@ skip() {
 }
 
 reset_database() {
+    rm -f "$ETC/.slopuser.attempts"
     printf 'root:x:0:0:root:/root:/bin/slopsh\n' >"$ETC/passwd"
     printf 'alice:x:1000:1000:Alice:/home/alice:/bin/slopsh\n' >>"$ETC/passwd"
     printf 'locked:x:1001:1001:Locked:/home/locked:/bin/slopsh\n' >>"$ETC/passwd"
@@ -692,6 +693,218 @@ else
 fi
 reset_database
 
+# Issue #118 / D-176: shared per-account failure policy. A seeded count of four
+# lets six parallel wrong attempts race for the same account's pending verification
+# lock: at most one can verify and move the count to five (active 30 s cooldown), the
+# other five must be refused without adding failures.
+attempt_state=$ETC/.slopuser.attempts
+write_attempts() {
+    printf 'slopuser-attempts 1\n' >"$attempt_state"
+    if [ -n "${1:-}" ]; then
+        printf '%s\n' "$1" >>"$attempt_state"
+    fi
+    chmod 0600 "$attempt_state"
+}
+attempt_count() {
+    awk -v name="$1" '$1 == name { print $2 }' "$attempt_state" 2>/dev/null
+}
+attempt_line() {
+    awk -v name="$1" '$1 == name { print }' "$attempt_state" 2>/dev/null
+}
+tamper_refused() {
+    label=$1
+    mode=${2:-user}
+    before=$(hash_of alice)
+    : >"$SCRATCH/tamper.out"
+    if [ "$mode" = root ]; then
+        if printf 'rootset\nrootset\n' | "$BIN" --root "$ETC" --uid 0 --euid 0 alice \
+                >"$SCRATCH/tamper.out" 2>&1; then
+            fail "$label was accepted"
+        fi
+    elif printf 'secret\nnewsecret\nnewsecret\n' | \
+            "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+                >"$SCRATCH/tamper.out" 2>&1; then
+        fail "$label was accepted"
+    fi
+    cat "$SCRATCH/tamper.out" >>"$log"
+    if [ "$(hash_of alice)" != "$before" ]; then
+        fail "$label changed the shadow entry"
+    fi
+    if ! grep -q 'attempt state' "$SCRATCH/tamper.out"; then
+        fail "$label did not report the attempt-state problem: $(cat "$SCRATCH/tamper.out")"
+    fi
+}
+reset_database
+now=$(date +%s)
+write_attempts "alice 4 $now"
+par_pids=
+for i in 1 2 3 4 5 6; do
+    (printf 'wrong\n' | "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+        >"$SCRATCH/par-$i.out" 2>&1) &
+    par_pids="$par_pids $!"
+done
+for pid in $par_pids; do
+    if wait "$pid"; then
+        fail "a parallel wrong old-password attempt succeeded"
+    fi
+done
+for i in 1 2 3 4 5 6; do
+    cat "$SCRATCH/par-$i.out" >>"$log"
+    if ! grep -q 'authentication failure' "$SCRATCH/par-$i.out"; then
+        fail "parallel attempt $i did not report an authentication failure"
+    fi
+done
+if [ "$(attempt_count alice)" != 5 ] ||
+        [ "$(grep -c '^alice ' "$attempt_state")" != 1 ]; then
+    fail "six parallel failures were not bounded to one recorded failure after 4: $(cat "$attempt_state")"
+fi
+if [ "$(stat -c %a "$attempt_state")" != 600 ] ||
+        [ "$(stat -c %u "$attempt_state")" != "$(id -u)" ] ||
+        [ "$(stat -c %h "$attempt_state")" != 1 ]; then
+    fail "attempts state has the wrong mode, owner or link count: $(stat -c '%a %u %h' "$attempt_state")"
+fi
+
+# A correct old password cannot bypass an active cooldown, and the refused attempt
+# does not change the stored count or the shadow hash.
+reset_database
+write_attempts "alice 5 $(date +%s)"
+before=$(hash_of alice)
+: >"$SCRATCH/cooldown.out"
+if printf 'secret\nnewsecret\nnewsecret\n' |
+        "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+            >"$SCRATCH/cooldown.out" 2>&1; then
+    fail "the correct old password bypassed an active cooldown"
+fi
+cat "$SCRATCH/cooldown.out" >>"$log"
+if ! grep -q 'authentication failure' "$SCRATCH/cooldown.out"; then
+    fail "a cooldown refusal did not report authentication failure"
+fi
+if [ "$(hash_of alice)" != "$before" ] || [ "$(attempt_count alice)" != 5 ]; then
+    fail "a cooldown refusal changed the shadow hash or failure count"
+fi
+
+# The 30 s cooldown expires: a wrong guess then raises the count to six and starts
+# the 60 s cooldown; after that expiry the correct password succeeds, changes the
+# password and clears the attempt record.
+reset_database
+now=$(date +%s)
+write_attempts "alice 5 $((now - 31))"
+if printf 'wrong\nnewsecret\nnewsecret\n' | run_user alice; then
+    fail "a wrong old password after the 30 s cooldown was accepted"
+fi
+if [ "$(attempt_count alice)" != 6 ]; then
+    fail "the failure after the 30 s cooldown was not counted: $(cat "$attempt_state")"
+fi
+before=$(hash_of alice)
+if printf 'secret\nnewsecret\nnewsecret\n' | run_user alice; then
+    fail "the correct old password bypassed the 60 s cooldown"
+fi
+if [ "$(hash_of alice)" != "$before" ]; then
+    fail "the 60 s cooldown refusal changed the shadow entry"
+fi
+now=$(date +%s)
+write_attempts "alice 6 $((now - 61))"
+if ! printf 'secret\nnewsecret\nnewsecret\n' | run_user alice; then
+    fail "the correct old password was refused after the 60 s cooldown"
+fi
+expect_password alice newsecret
+if [ -n "$(attempt_line alice)" ] ||
+        [ "$(cat "$attempt_state")" != "slopuser-attempts 1" ]; then
+    fail "a successful password change did not reset the attempt record: $(cat "$attempt_state")"
+fi
+
+# 15 minutes without a failure reset the count: an old count of nine followed by a
+# wrong password starts again at one.
+reset_database
+write_attempts "alice 9 $(( $(date +%s) - 900 ))"
+if printf 'wrong\nnewsecret\nnewsecret\n' | run_user alice; then
+    fail "a wrong old password after the 15-minute expiry was accepted"
+fi
+if [ "$(attempt_count alice)" != 1 ]; then
+    fail "15 minutes without a failure did not reset the count: $(cat "$attempt_state")"
+fi
+
+# A successful root password change clears any cooldown for the account.
+reset_database
+write_attempts "alice 9 $(date +%s)"
+if ! printf 'rootset\nrootset\n' | run_root alice; then
+    fail "root could not reset an account in cooldown"
+fi
+expect_password alice rootset
+if [ -n "$(attempt_line alice)" ] ||
+        [ "$(cat "$attempt_state")" != "slopuser-attempts 1" ]; then
+    fail "a root password change did not reset the attempt record: $(cat "$attempt_state")"
+fi
+
+# Tampering with the attempt state or its lock file is refused without changing
+# the shadow file or the tampered state.
+reset_database
+printf 'slopuser-attempts 1\n' >"$SCRATCH/attempts.target"
+chmod 0600 "$SCRATCH/attempts.target"
+ln -s "$SCRATCH/attempts.target" "$attempt_state"
+tamper_refused "a symlinked attempts state" user
+if [ ! -L "$attempt_state" ] ||
+        [ "$(cat "$SCRATCH/attempts.target")" != "slopuser-attempts 1" ]; then
+    fail "the symlinked attempts state or its target was modified"
+fi
+rm -f "$attempt_state" "$SCRATCH/attempts.target"
+
+reset_database
+printf 'slopuser-attempts 1\nalice 0 1\n' >"$attempt_state"
+chmod 0600 "$attempt_state"
+cp "$attempt_state" "$SCRATCH/attempts.before"
+tamper_refused "a malformed attempts state" user
+if ! cmp -s "$SCRATCH/attempts.before" "$attempt_state"; then
+    fail "a malformed attempts state was modified"
+fi
+
+reset_database
+write_attempts
+chmod 0644 "$attempt_state"
+tamper_refused "a mode-0644 attempts state" user
+if [ "$(stat -c %a "$attempt_state")" != 644 ] ||
+        [ "$(cat "$attempt_state")" != "slopuser-attempts 1" ]; then
+    fail "a mode-0644 attempts state was modified"
+fi
+
+reset_database
+write_attempts
+ln "$attempt_state" "$SCRATCH/attempts.hard"
+tamper_refused "a hard-linked attempts state" user
+if [ "$(stat -c %h "$attempt_state")" != 2 ]; then
+    fail "a hard-linked attempts state was modified"
+fi
+rm -f "$attempt_state" "$SCRATCH/attempts.hard"
+
+reset_database
+awk 'BEGIN { print "slopuser-attempts 1"; for (i = 0; i < 5000; i++)
+    printf "user%d 1 100\n", i }' >"$attempt_state"
+chmod 0600 "$attempt_state"
+cp "$attempt_state" "$SCRATCH/attempts.before"
+tamper_refused "an oversized attempts state" user
+if ! cmp -s "$SCRATCH/attempts.before" "$attempt_state"; then
+    fail "an oversized attempts state was modified"
+fi
+
+reset_database
+printf 'slopuser-attempts 1\nalice 0 1\n' >"$attempt_state"
+chmod 0600 "$attempt_state"
+cp "$attempt_state" "$SCRATCH/attempts.before"
+tamper_refused "a malformed attempts state on a root change" root
+if ! cmp -s "$SCRATCH/attempts.before" "$attempt_state"; then
+    fail "a root change modified a malformed attempts state"
+fi
+
+reset_database
+rm -f "$ETC/.slopuser.attempts.lock"
+ln -s "$SCRATCH/attempts.target" "$ETC/.slopuser.attempts.lock"
+tamper_refused "a symlinked attempts lock file" user
+if [ ! -L "$ETC/.slopuser.attempts.lock" ]; then
+    fail "a symlinked attempts lock file was modified"
+fi
+rm -f "$ETC/.slopuser.attempts.lock" "$SCRATCH/attempts.target"
+reset_database
+
 # STATUS audit 2026-12-10: the test build must never fall back to the real /etc.
 # An unknown user with no input only reads, so the unfixed build looked the name
 # up in the host database instead.
@@ -712,7 +925,7 @@ fi
     echo "test: passwd on a scratch /etc (Stage 6 #5b)"
     echo "when: $stamp"
     echo "root: $ETC"
-    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, expired/inactive account refusal with no state leak and root reset, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock, 2 s wrong-password delay, stale temporary file removed by the next change, SIGTERM deferred until the change is complete, a stopped lock holder: waiters give up, the caller kills or continues it"
+    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, expired/inactive account refusal with no state leak and root reset, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock, 2 s wrong-password delay, stale temporary file removed by the next change, SIGTERM deferred until the change is complete, a stopped lock holder: waiters give up, the caller kills or continues it, shared per-account attempt policy: parallel failures, cooldown schedule and bypass refusal, success reset, expiry/recovery, state and lock tampering (D-176)"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

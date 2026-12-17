@@ -170,6 +170,59 @@ def check_shadow_metadata(console, when):
     check(f"the shell survives the metadata check {when}", console.wait_for(SHELL_PROMPT))
 
 
+def run_marked(console, command, marker, timeout=120):
+    """Run a root-shell command and return (output slice, done) through marker-end."""
+    start = len(console.output)
+    console.type(command + b"; printf '%s-%s\\n' " + marker + b" end\n")
+    done = console.wait_for(marker + b"-end\r\n", timeout)
+    return console.output[start:console.seen], done
+
+
+def read_attempts(console, timeout=30):
+    """Return {name: (failures, last)} from /etc/.slopuser.attempts, or None."""
+    out, done = run_marked(console, b"cat /etc/.slopuser.attempts 2>/dev/null",
+                           b"attempts", timeout)
+    if not done or b"slopuser-attempts 1\r\n" not in out:
+        return None
+    entries = {}
+    for line in out.replace(b"\r\n", b"\n").split(b"\n"):
+        match = re.fullmatch(rb"([A-Za-z0-9._-]+) ([0-9]+) ([0-9]+)", line)
+        if match is not None:
+            entries[match.group(1).decode()] = (
+                int(match.group(2)), int(match.group(3)))
+    return entries
+
+
+def login_from_root_shell(console, user, password, label, timeout=120):
+    """Run the real /bin/login with piped input while the root shell stays open.
+
+    Returns (exit status or None, output slice) where the slice includes login's
+    redirected output."""
+    out_file = b"/tmp/login-" + label + b".out"
+    start = len(console.output)
+    console.type(
+        b"printf '" + password + b"\\n' | /bin/login " + user +
+        b" >" + out_file + b" 2>&1; login_status=$?; cat " + out_file +
+        b"; printf 'login-result-%s-%s\\n' " + label + b" \"$login_status\"\n")
+    marker = b"login-result-" + label + b"-"
+    if not console.wait_for(marker, timeout):
+        return None, console.output[start:console.seen]
+    end = console.output.find(b"\r\n", console.seen)
+    while end < 0 and console.read(0.2):
+        end = console.output.find(b"\r\n", console.seen)
+    if end < 0:
+        return None, console.output[start:console.seen]
+    status_bytes = console.output[console.seen:end]
+    console.seen = end + 2
+    status = int(status_bytes) if status_bytes.isdigit() else None
+    return status, console.output[start:end]
+
+
+def write_fixture(console, command, label, timeout=20):
+    _, done = run_marked(console, command, b"fixture-" + label, timeout)
+    return done
+
+
 def accelerator(output):
     """The accelerator line run-qemu.sh printed before starting QEMU."""
     marker = b"run: accelerator: "
@@ -366,6 +419,147 @@ def run(make):
               console.wait_for(b"account expired for 'expired'", 10))
         check("the shell survives sloplog", console.wait_for(SHELL_PROMPT))
 
+        # Issue #118 / D-176: the shared per-account failure policy, exercised
+        # through the real root-owned /etc files and real login/passwd binaries.
+        start = len(console.output)
+        console.type(b"stat /etc/.slopuser.attempts; ls -a /etc; "
+                     b"printf '%s-%s\\n' attempts-meta end\n")
+        done = console.wait_for(b"attempts-meta-end\r\n", 15)
+        out = console.output[start:console.seen]
+        check("/etc/.slopuser.attempts is owned root:root",
+              done and b"Uid: 0 Gid: 0\r\n" in out)
+        check("/etc/.slopuser.attempts has mode 0600",
+              done and b"Mode: (0600)" in out)
+        check("/etc/.slopuser.attempts has one link",
+              done and b"Links: 1\r\n" in out)
+        check("no temporary attempts state file is left in /etc",
+              done and b".slopuser.attempts.tmp." not in out)
+        entries = read_attempts(console)
+        check("successful logins and password changes left no attempt records",
+              entries == {})
+
+        # Six parallel wrong logins for alice: with one pending verification per
+        # account, five verify and set count 5/cooldown 30 s; the sixth is refused
+        # by the cooldown without adding a failure.
+        parallel_command = (
+            b"rm -f /etc/.slopuser.attempts; "
+            b"(printf 'wrong\\n' | /bin/login alice >/tmp/par1.out 2>&1) & "
+            b"(printf 'wrong\\n' | /bin/login alice >/tmp/par2.out 2>&1) & "
+            b"(printf 'wrong\\n' | /bin/login alice >/tmp/par3.out 2>&1) & "
+            b"(printf 'wrong\\n' | /bin/login alice >/tmp/par4.out 2>&1) & "
+            b"(printf 'wrong\\n' | /bin/login alice >/tmp/par5.out 2>&1) & "
+            b"(printf 'wrong\\n' | /bin/login alice >/tmp/par6.out 2>&1) & "
+            b"wait")
+        par_timeout = min(240, max(120, int(LOGIN_TIMEOUT) * 5))
+        _, parallel_done = run_marked(console, parallel_command, b"parallel",
+                                      par_timeout)
+        check("six parallel wrong logins complete", parallel_done)
+        par_out, par_done = run_marked(
+            console,
+            b"cat /tmp/par1.out /tmp/par2.out /tmp/par3.out "
+            b"/tmp/par4.out /tmp/par5.out /tmp/par6.out",
+            b"parallel-output", 30)
+        check("all six parallel wrong logins say Login incorrect",
+              par_done and par_out.count(b"Login incorrect") == 6)
+        entries = read_attempts(console)
+        check("six parallel failures record count 5 once and enter cooldown",
+              entries is not None and set(entries) == {"alice"} and
+              entries["alice"][0] == 5)
+        before_cooldown = entries
+
+        status, out = login_from_root_shell(
+            console, b"alice", b"newsecret", b"cooldown",
+            max(60, int(LOGIN_TIMEOUT)))
+        check("the correct password is refused during the 30 s cooldown",
+              status == 1 and b"Login incorrect" in out)
+        check("a cooldown refusal leaves the failure record unchanged",
+              read_attempts(console) == before_cooldown)
+
+        # A stale record (last failure 15+ minutes ago) no longer blocks: the correct
+        # password logs in and clears the record.
+        ok = write_fixture(
+            console,
+            b"printf 'slopuser-attempts 1\\nalice 5 1\\n' "
+            b"> /etc/.slopuser.attempts; chmod 0600 /etc/.slopuser.attempts",
+            b"old-state")
+        check("the root shell can seed an expired attempts record", ok)
+        status, out = login_from_root_shell(
+            console, b"alice", b"newsecret", b"recovery",
+            max(60, int(LOGIN_TIMEOUT)))
+        check("an expired attempts record allows the correct password",
+              status == 0 and b"Login incorrect" not in out)
+        check("a successful login clears the expired attempts record",
+              read_attempts(console) == {})
+
+        # Tampering: symlinked, malformed and non-root-owned state files are
+        # refused through the real login privilege boundary and left unchanged.
+        ok = write_fixture(
+            console,
+            b"rm -f /etc/.slopuser.attempts; "
+            b"printf 'slopuser-attempts 1\\n' > /tmp/attempts.target; "
+            b"chmod 0600 /tmp/attempts.target; "
+            b"ln -s /tmp/attempts.target /etc/.slopuser.attempts",
+            b"symlink-state")
+        check("the root shell can create a symlinked attempts state", ok)
+        status, out = login_from_root_shell(
+            console, b"alice", b"newsecret", b"tamper-link",
+            max(60, int(LOGIN_TIMEOUT)))
+        check("login refuses a symlinked attempts state",
+              status == 1 and b"Login incorrect" in out)
+        link_out, link_done = run_marked(
+            console, b"readlink /etc/.slopuser.attempts; "
+                     b"cat /tmp/attempts.target", b"link-check", 15)
+        check("the symlinked attempts state and its target are unchanged",
+              link_done and b"/tmp/attempts.target" in link_out and
+              b"slopuser-attempts 1" in link_out)
+        write_fixture(console,
+                      b"rm -f /etc/.slopuser.attempts /tmp/attempts.target",
+                      b"clean-link")
+
+        ok = write_fixture(
+            console,
+            b"printf 'garbage\\n' > /etc/.slopuser.attempts; "
+            b"chmod 0600 /etc/.slopuser.attempts",
+            b"bad-state")
+        check("the root shell can create a malformed attempts state", ok)
+        status, out = login_from_root_shell(
+            console, b"alice", b"newsecret", b"tamper-bad",
+            max(60, int(LOGIN_TIMEOUT)))
+        check("login refuses a malformed attempts state",
+              status == 1 and b"Login incorrect" in out)
+        bad_out, bad_done = run_marked(
+            console, b"cat /etc/.slopuser.attempts", b"bad-check", 15)
+        check("a malformed attempts state is left unchanged",
+              bad_done and b"garbage" in bad_out)
+
+        ok = write_fixture(
+            console,
+            b"printf 'slopuser-attempts 1\\n' > /etc/.slopuser.attempts; "
+            b"chmod 0600 /etc/.slopuser.attempts; "
+            b"chown 1000 /etc/.slopuser.attempts",
+            b"owner-state")
+        check("the root shell can create a non-root-owned attempts state", ok)
+        status, out = login_from_root_shell(
+            console, b"alice", b"newsecret", b"tamper-owner",
+            max(60, int(LOGIN_TIMEOUT)))
+        check("login refuses an attempts state not owned by root",
+              status == 1 and b"Login incorrect" in out)
+        owner_out, owner_done = run_marked(
+            console, b"stat /etc/.slopuser.attempts; "
+                     b"cat /etc/.slopuser.attempts", b"owner-check", 15)
+        check("the non-root-owned attempts state is left unchanged",
+              owner_done and b"Uid: 1000" in owner_out and
+              b"slopuser-attempts 1" in owner_out)
+
+        write_fixture(
+            console,
+            b"rm -f /etc/.slopuser.attempts /tmp/login-*.out /tmp/par*.out; "
+            b"printf 'slopuser-attempts 1\\n' > /etc/.slopuser.attempts; "
+            b"chmod 0600 /etc/.slopuser.attempts",
+            b"clean-state")
+        check("the root shell survives the attempt-policy checks",
+              console.wait_for(SHELL_PROMPT))
+
         console.type(b"slopctl poweroff\n")
         check("slopctl poweroff powers the VM down",
               console.wait_for(b"reboot: Power down", 30))
@@ -434,7 +628,9 @@ def main():
         "delay, password change, root:root 0600 single-link "
         "shadow after passwd, logout, "
         "old/new password, root login, 600,000-iteration hashes in /etc/shadow, "
-        "failure journal, poweroff\n"
+        "failure journal, root:root 0600 /etc/.slopuser.attempts, six parallel "
+        "failures bounded to count 5, cooldown refusal, expiry/recovery, "
+        "symlink/malformed/non-root-owned tamper refusal, poweroff\n"
         f"result: {'PASS' if result == 0 else 'FAIL'}\n"
         f"log: {LOG}\n")
     if result == 0:

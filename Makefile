@@ -222,25 +222,29 @@ SLOPCRYPTO_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopcrypto-test-ubsan
 
 # Stage 6 #3/#5b: account administration, console login and the setuid passwd tool.
 SLOPUSER_AUTH_OBJ := $(OBJ)/slopuser/auth.o
-SLOPUSER_OBJS := $(OBJ)/slopuser/main.o $(OBJ)/slopuser/db.o $(SLOPUSER_AUTH_OBJ)
+SLOPUSER_ATTEMPTS_OBJ := $(OBJ)/slopuser/attempts.o
+SLOPUSER_OBJS := $(OBJ)/slopuser/main.o $(OBJ)/slopuser/db.o \
+                 $(SLOPUSER_AUTH_OBJ) $(SLOPUSER_ATTEMPTS_OBJ)
 SLOPUSER := $(BIN)/slopuser
 SLOPUSER_AUDIT := $(BUILD)/.audit-slopuser
 SLOPUSER_TEST := $(BIN)/slopuser-test
 SLOPUSER_TEST_OBJS := $(OBJ)/slopuser-test/main.o $(OBJ)/slopuser-test/db.o \
-                      $(OBJ)/slopuser-test/auth.o
+                      $(OBJ)/slopuser-test/auth.o $(OBJ)/slopuser-test/attempts.o
 SLOPUSER_TEST_AUDIT := $(BUILD)/.audit-slopuser-test
 GETTY := $(BIN)/getty
 GETTY_OBJS := $(OBJ)/slopuser/getty.o $(SLOPUSER_AUTH_OBJ)
 GETTY_AUDIT := $(BUILD)/.audit-getty
 LOGIN := $(BIN)/login
-LOGIN_OBJS := $(OBJ)/slopuser/login.o $(SLOPUSER_AUTH_OBJ)
+LOGIN_OBJS := $(OBJ)/slopuser/login.o $(SLOPUSER_AUTH_OBJ) \
+              $(SLOPUSER_ATTEMPTS_OBJ)
 LOGIN_AUDIT := $(BUILD)/.audit-login
 PASSWD := $(BIN)/passwd
-PASSWD_OBJS := $(OBJ)/slopuser/passwd.o $(OBJ)/slopuser/db.o $(SLOPUSER_AUTH_OBJ)
+PASSWD_OBJS := $(OBJ)/slopuser/passwd.o $(OBJ)/slopuser/db.o \
+               $(SLOPUSER_AUTH_OBJ) $(SLOPUSER_ATTEMPTS_OBJ)
 PASSWD_AUDIT := $(BUILD)/.audit-passwd
 PASSWD_TEST := $(BIN)/passwd-test
 PASSWD_TEST_OBJS := $(OBJ)/passwd-test/passwd.o $(OBJ)/passwd-test/db.o \
-                    $(OBJ)/passwd-test/auth.o
+                    $(OBJ)/passwd-test/auth.o $(OBJ)/passwd-test/attempts.o
 PASSWD_TEST_AUDIT := $(BUILD)/.audit-passwd-test
 SLOPUSER_AUTH_TEST := $(BIN)/slopuser-auth-test
 SLOPUSER_AUTH_TEST_OBJ := $(OBJ)/tests/slopuser/auth-test.o
@@ -1350,12 +1354,13 @@ $(OBJ)/tests/slopuser/%.o: tests/slopuser/%.c
 	    $(CC) $(CFLAGS) -Islopuser -c -o $@ $<
 
 $(SLOPUSER_AUTH_TEST): $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) \
+                        $(SLOPUSER_ATTEMPTS_OBJ) \
                         $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopuser-auth-test.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPCRYPTO_LIB) \
-	    $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	    $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPUSER_ATTEMPTS_OBJ) \
+	    $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) \
 $(SLOPUSER_AUTH_TEST_AUDIT): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
