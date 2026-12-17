@@ -154,6 +154,13 @@ fn codes(c: &mut Checks) {
         c.check(!repo_config::describe(*e).is_empty(), &format!("repo list: {} has a message", code));
         seen.push(code);
     }
+    let state = repo_config::describe(Error::State);
+    c.check(
+        state.contains("spam repo list")
+            && state.contains("--ca FILE for an https:// repository")
+            && state.contains("rollback protection"),
+        "repo list: state recovery advice names --ca FILE for an https:// repository",
+    );
     c.check(
         repo_config::parse_code(&repo_config::code(Error::Package(package::Error::Signature))).is_none(),
         "repo list: the detail-less package code is not a stored result",
