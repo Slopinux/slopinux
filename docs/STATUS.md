@@ -2,6 +2,18 @@
 
 Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
 
+**slopgfx fuzz test comment (issue #152, 2026-12-16).** `test_fuzz()` in
+`tests/slopgfx/gfx-test.c` parses each mutated PPM from an exactly sized `malloc`
+copy; its comment claimed an over-read "cannot stay inside the 128-byte scratch
+buffer unnoticed". That overstated detection: sloplibc `malloc` has no guard
+pages or redzones and UBSan does not catch heap over-reads, so a small over-read
+can land in allocator metadata or a neighbouring block. The comment now says the
+copy only makes it less likely that a small over-read reads valid-looking bytes
+from the scratch buffer, and explicitly says it does not detect over-reads.
+Comment only, no behaviour change. Evidence: `make slopgfx-test-run` PASS 80
+checks in the normal build; `make check`, `make run-tests` and the QEMU suites
+were not run (comment-only change), CI runs them.
+
 **Issue #143: strftime %z overflow on LONG_MIN tm_gmtoff (2026-12-16, branch
 `sloplibc-strftime-gmtoff-min`).** `%z` now takes the offset magnitude in unsigned
 arithmetic (`0UL - (unsigned long)off` for a negative `tm_gmtoff`) and casts the combined
