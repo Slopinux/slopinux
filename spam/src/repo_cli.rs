@@ -1312,6 +1312,7 @@ pub fn check_cache(target: &Target, repair: bool, hook: Hook) -> Result<Vec<Stri
 /// One configured repository as `spam doctor` sees it.
 pub struct Health {
     pub name: String,
+    pub https: bool,
     /// None when it is usable now, else the reason code (as `repo list` gives
     /// it) and its message (a damaged state names the file and the remedy).
     pub problem: Option<(String, String)>,
@@ -1338,7 +1339,7 @@ pub fn health(target: &Target) -> Result<Vec<Health>> {
                 false,
             ),
         };
-        out.push(Health { name: entry.name.clone(), problem, ca_damage });
+        out.push(Health { name: entry.name.clone(), https: repo_config::is_https(&entry.url), problem, ca_damage });
     }
     Ok(out)
 }

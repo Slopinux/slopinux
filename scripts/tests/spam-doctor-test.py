@@ -534,6 +534,15 @@ def repositories(c):
     assert ca["code"] == "state" and "spam repo set-ca other FILE" in ca["message"], ca
     assert ca["remedy"].startswith("spam repo set-ca other FILE") and "--ca FILE" in ca["remedy"], ca
     assert len(report["problems"]) == 1 and d.snap() == before, report
+    ca_file.write_bytes(ca_bytes)
+    metadata = d.state / "repositories" / (entry["state"] + ".json")
+    saved = metadata.read_bytes()
+    metadata.write_bytes(saved + b" ")
+    report, _ = d.doctor(status=1)
+    broken = one(report, area="repository", name="other")
+    assert "--ca FILE" in broken["message"] and "--ca FILE" in broken["remedy"], broken
+    assert "rollback protection" in broken["message"] and "set-ca" not in broken["remedy"], broken
+    metadata.write_bytes(saved)
     ca_file.unlink()
     lst_path.write_text(original_list)
     # A failed update makes "main" unavailable.
@@ -550,6 +559,7 @@ def repositories(c):
     assert main["remedy"].startswith("spam repo update main") and main["fix"] is None, main
     other_p = one(report, area="repository", name="other")
     assert other_p["code"] == "state" and other_p["remedy"].startswith("spam repo remove other"), other_p
+    assert "--ca FILE" not in other_p["remedy"] and "--ca FILE" not in other_p["message"], other_p
     assert len(report["problems"]) == 2, report  # the damaged state is not reported twice
     assert d.snap() == before, "doctor fetched or changed repository state"
     # A retained state that cannot be used fails the repository check.

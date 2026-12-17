@@ -268,11 +268,12 @@ impl Repos {
                 entry.name, damage.why, entry.name, READD_CA
             ),
             _ => format!(
-                "the trusted metadata state of repository {} ({}/{}) cannot be used: {}; {}",
+                "the trusted metadata state of repository {} ({}/{}) cannot be used: {}; remove the repository and add it again{} ({})",
                 entry.name,
                 self.path,
                 state_file(&entry.state),
                 damage.why,
+                if repo_config::is_https(&entry.url) { " with --ca FILE" } else { "" },
                 READD
             ),
         }
@@ -433,7 +434,7 @@ pub fn ca_error(e: &sloptls::AnchorError) -> String {
 }
 
 /// What `remove and add again` costs (review of PR #124, item 2).
-pub const READD: &str = "remove the repository and add it again (it then starts fresh, because this state cannot be used: its rollback protection is forgotten, and adding it again trusts any unexpired release the repository directory then serves, even an older one)";
+const READD: &str = "it then starts fresh, because this state cannot be used: its rollback protection is forgotten, and adding it again trusts any unexpired release the repository directory then serves, even an older one";
 
 /// Why a repository file cannot be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

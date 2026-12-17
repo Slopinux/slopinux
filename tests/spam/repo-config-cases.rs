@@ -711,6 +711,14 @@ fn files(c: &mut Checks) {
         matches!(back.state(&e), Err(FsError::Repo("invalid", ref m)) if m.contains("missing") && m.contains("rollback protection")),
         "repo files: a missing state is damaged, saying what re-adding costs",
     );
+    let mut secure = e.clone();
+    secure.url = "https://example.org/repo".to_string();
+    secure.ca = Some(repo_config::Ca { file: format!("c-{:032x}", 1), sha256: [1; 32] });
+    c.check(
+        matches!(back.state(&secure), Err(FsError::Repo("invalid", ref m))
+            if m.contains("--ca FILE") && m.contains("rollback protection")),
+        "repo files: re-adding a damaged HTTPS state needs the CA and loses rollback protection",
+    );
     let mut other = e.clone();
     other.state_sha256 = [0; 32];
     dir.write_new_mode(&state_file, &original, 0o600).unwrap();
