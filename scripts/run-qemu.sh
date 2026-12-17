@@ -46,6 +46,7 @@ EXPECT=${EXPECT:-poweroff}
 QEMU_NET=${QEMU_NET:-}
 QEMU_DISPLAY=${QEMU_DISPLAY:-}
 QEMU_QMP=${QEMU_QMP:-}
+QEMU_MEM=${QEMU_MEM:-256}
 APPEND_EXTRA=${APPEND_EXTRA:-}
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -131,7 +132,7 @@ if [ "$mode" = run ]; then
         $mouse_args \
         $qmp_args \
         -no-reboot \
-        -m 256 \
+        -m "$QEMU_MEM" \
         $QEMU_NET \
         -append "console=ttyS0 panic=1${APPEND_EXTRA:+ $APPEND_EXTRA}" 2>&1; echo $? >&3; } | tee "$log"
     exec 3>&-
@@ -192,7 +193,7 @@ else
         -initrd "$INITRAMFS" \
         -nographic \
         -no-reboot \
-        -m 256 \
+        -m "$QEMU_MEM" \
         $QEMU_NET \
         -append "console=ttyS0 panic=1${APPEND_EXTRA:+ $APPEND_EXTRA}" >"$log" 2>&1
     qemu_status=$?

@@ -15,7 +15,7 @@ Every tool or component Slopinux uses, at build, test or run time.
 | Free disk (repo filesystem) | 342 GiB |
 | Test user | `make check` runs as a non-root user that has at least one supplementary group (`passwd-test`'s ownership check, D-083; `make check-env` enforces it). Root needs none (CI's root job, D-087), but `make check` as root is only for a throw-away container, never a developer host (AGENTS.md §7) |
 
-## Runtime (inside a Slopinux image)
+## Base runtime (default Slopinux images)
 
 | Name | Version | Purpose | Permitted | Verified |
 |---|---|---|---|---|
@@ -28,6 +28,39 @@ Every tool or component Slopinux uses, at build, test or run time.
 
 Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 
+## Optional packages
+
+The optional `rust` SPAM package contains upstream `std`, `rustc`, the
+target sysroot and necessary toolchain components under D-167 (R6, D-169).
+Rust 1.96.0 is the documented minimum, while the verified R5/R6 opt-in builds
+use the installed host Rust 1.100.1 and matching source archives. The R6
+acceptance package is built only under `build/r6/` with a deterministic test
+signing key and is not a distributed release or a default-image input.
+
+The pinned R5 archive supplies `hashbrown`, `cfg_if`, `rustc_demangle`,
+`libc` (bindings) and `unwind` (metadata), alongside the Rust toolchain
+crates. The guest map rejects native members from `libc` and `unwind`.
+These inputs are restricted to D-167.
+
+The opt-in R5 build additionally uses, only when `make run-test-rust-std` is
+requested and never in a default image:
+
+| Name | Version / digest | Purpose | Permitted | Verified |
+|---|---|---|---|---|
+| `rust-src` archive | `rust-src-1.100.1.tar.xz` from `https://static.rust-lang.org/dist/`; SHA-256 `7fa2b6310c255785f6567c5745b38a7c75070703f777d0c8c53a867019b31128` | Upstream `std`/`core`/`alloc` source tree for the opt-in Slopinux target; extracted only under `build/rust-port/` by `rust-port/build.py`, never vendored | yes for D-167 opt-in development; package review still required | yes 2026-12-15 (`run-test-rust-std` with local archive; hash checked by build script) |
+| host `rustc` and `cargo` | 1.100.1 (Arch Rust package) | Build the separate target sysroot and guest; not placed in an image | yes, build-time only | yes 2026-12-15 (`rust-port/build.py`, `run-test-rust-std`) |
+
+The opt-in R6 build additionally uses, only when `make rust-native-package` or
+`make run-test-rust-native` is requested and never in a default image:
+
+| Name | Version / digest | Purpose | Permitted | Verified |
+|---|---|---|---|---|
+| `rustc` source archive | `rustc-1.100.1-src.tar.xz` from `https://static.rust-lang.org/dist/`; SHA-256 `0478d9d8c0e462dfc51bc277c77dab80de8f93d83a39ad8f258bf92e6678a5ad` | Full upstream Rust compiler/std/vendor source tree including Cranelift 0.135.0; extracted only under `build/r6/src` by `rust-port/compiler.py`, never vendored. Licences: Rust project MIT OR Apache-2.0, Cranelift Apache-2.0 WITH LLVM-exception; vendored crate licence files are in the archive (D-169) | yes for D-167/D-169 opt-in package development; production licence review still required before publication | yes 2026-12-15 (`rust-port/compiler.py` hash-checked extraction; `run-test-rust-native` PASS) |
+| host `rustc`, `cargo` and `rustdoc` | 1.100.1 (Arch Rust package) | Bootstrap the R6 compiler and build the target sysroot/package; not placed in an image | yes, build-time only | yes 2026-12-15 (`rust-port/compiler.py`, `run-test-rust-native` PASS) |
+| GNU `strip` (binutils) | 2.47 | Strip symbol tables from the packaged `rustc`/`rust-slopld` ELF executables after audit | yes, build-time only; binutils already required | yes 2026-12-15 (`rust-port/compiler.py`, `run-test-rust-native` PASS) |
+
+The host compiler below is a separate build dependency.
+
 ## Build time
 
 | Name | Version | Purpose | Required | Verified |
@@ -36,10 +69,10 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | GNU ld | 2.47 (binutils) | Linker | yes | yes 2026-12-01 |
 | GNU make | 4.4.1 | Build orchestration | yes | yes 2026-12-01 |
 | Python 3 | 3.14.10 | Build/test scripts | yes | yes 2026-12-01 |
-| binutils (`ar`, `readelf`, `objdump`, `nm`) | 2.47 | Static archives and ELF audit | yes | yes 2026-12-01 |
+| binutils (`as`, `ar`, `readelf`, `objdump`, `nm`, `strip`) | 2.47 | Host linker fixtures, static archives, ELF audit and stripping the opt-in package executables | yes | yes 2026-12-01 |
 | git | 2.56.1 | Version control | yes | yes 2026-12-01 |
 | GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, `mknod`, `mkfifo`, `sha256sum`, …) | 9.12 | Test runner, initramfs and disk-image assembly | yes | yes 2026-12-01 |
-| OpenSSL `openssl` command (`s_server`, `req`, `x509`, `genpkey`, `version`) | OpenSSL 4.1.1 (container `slopinux-dev:issues`; CI installs the Arch `openssl` package explicitly) | Peer of the TLS 1.3 interoperability suite `make sloptls-loopback-run` and of the HTTPS download suite `make spam-https-run` (Stage 8 #13 part 5, D-119: `s_server -HTTP` servers, and every test certificate); since part 6 (D-120) also the test certificates (`genpkey`, `req`, `x509`) of the HTTPS repository suites `make spam-https-repo-run` and `make run-test-spam-https`, and since Stage 8 #11 was merged with it the `https://` build-dependency case of `make spam-build-run` (generated at test time under `build/test/`, never in an image) (part of `make check`, Stage 8 #13 part 4, D-117): `scripts/tests/sloptls-loopback-test.py` makes test certificates and runs `openssl s_server` on 127.0.0.1; required by `check-env`, the suite fails (never skips) without it; never linked into Slopinux | yes, from Stage 8 #13 part 4 | yes 2026-12-07 |
+| OpenSSL `openssl` command (`s_server`, `req`, `x509`, `genpkey`, `version`) | OpenSSL 4.1.1 (the `slopinux-dev` image, see the Stage 9 build host row below; CI installs the Arch `openssl` package explicitly) | Peer of the TLS 1.3 interoperability suite `make sloptls-loopback-run` and of the HTTPS download suite `make spam-https-run` (Stage 8 #13 part 5, D-119: `s_server -HTTP` servers, and every test certificate); since part 6 (D-120) also the test certificates (`genpkey`, `req`, `x509`) of the HTTPS repository suites `make spam-https-repo-run` and `make run-test-spam-https`, and since Stage 8 #11 was merged with it the `https://` build-dependency case of `make spam-build-run` (generated at test time under `build/test/`, never in an image) (part of `make check`, Stage 8 #13 part 4, D-117): `scripts/tests/sloptls-loopback-test.py` makes test certificates and runs `openssl s_server` on 127.0.0.1; required by `check-env`, the suite fails (never skips) without it; never linked into Slopinux | yes, from Stage 8 #13 part 4 | yes 2026-12-07 |
 | GNU awk (`awk`) | 5.4.1 | QEMU serial-line checks and disk-test reports | yes | yes 2026-12-04 |
 | `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 probe and real root images (D-046, D-054; the root with the ext4 journal, D-080) | yes, from Stage 6 | yes 2026-12-05 |
 | `debugfs` (e2fsprogs) | 1.47.4 | Reads `/etc/shadow`'s mode and owner back from each built tree-mode disk image; the build fails unless it is root:root with no group or other access (D-076) | yes | yes 2026-12-06 |
@@ -97,7 +130,7 @@ Reports/logs are uploaded from the copied checkout's `build/` directory.
 | QEMU user networking (slirp) and `virtio-net-pci` | built into qemu-system-x86_64 | Network for `make run` and the QEMU network tests: guest 10.0.2.15, gateway 10.0.2.2 (the host's 127.0.0.1), DNS 10.0.2.3, built-in DHCP server; deterministic tests need no internet | for `make run` and the network tests | yes 2026-12-05 (QEMU 11.1.4) |
 | static host C runtime | `crt1.o`, `libgcc.a`, `libc.a` via `$(CC) -static -print-file-name=…` | Builds the known-bad static binary for the audit self-test | yes | yes 2026-12-01 |
 | host `/bin/sh` | POSIX shell interface | Build/test scripts; also Slopsh's Phase 1 compatibility reference on the host | yes | yes 2026-12-03 |
-| host devpts and procfs | Linux provided | Slopsh PTY and `/proc/self/fd` inheritance tests; `/proc/PID/smaps_rollup` for the optional RSS benchmark | yes for Slopsh tests | yes 2026-12-03 |
+| host devpts and procfs | Linux provided | Slopsh and Slopbox `cat` (#160) PTY tests and `/proc/self/fd` inheritance tests; `/proc/PID/smaps_rollup` for the optional RSS benchmark | yes for the PTY tests | yes 2026-12-03 |
 
 ## Optional development utilities
 
@@ -110,9 +143,9 @@ Reports/logs are uploaded from the copied checkout's `build/` directory.
 | strace | 7.3 | Syscall tracing of host-run test binaries | yes 2026-12-03 |
 | Python `cryptography` (OpenSSL underneath) | 50.0.2, OpenSSL 4.1.0 | Independent Ed25519 cross-check vectors when regenerating `tests/slopcrypto/ed25519-cases.h` by hand (Stage 8 #2, D-066); never linked into Slopinux, not used by `make` | yes 2026-12-05 |
 | RFC 8032 text (`rfc8032.txt` from rfc-editor.org) | — | Input of `tests/slopcrypto/gen/extract-rfc8032.py` when regenerating `ed25519-rfc8032.h` by hand; not kept in the repository | yes 2026-12-05 |
-| OpenSSL `libcrypto` (through Python `ctypes`), the `openssl kdf` command (OpenSSL's HKDF) and Python `hashlib`/`hmac` | OpenSSL 4.1.1 (container `slopinux-dev:issues`) | Independent cross-check cases when regenerating `tests/slopcrypto/tls-cases.h` by hand with `tests/slopcrypto/gen/gen-tls-cases.py` (Stage 8 #13, D-094): libcrypto for the AEADs and X25519, `openssl kdf` for HKDF (checked against Python `hmac`), `hashlib` for SHA-384; never linked into Slopinux, not used by `make` | yes 2026-12-06 |
-| The `openssl` command (version, genpkey, pkey, dgst, pkeyutl) and Python (`hashlib`, exact integers) | OpenSSL 4.1.1 (container `slopinux-dev:issues`; the generator writes `openssl version` into the header) | Independent cross-check cases when regenerating `tests/slopcrypto/pubkey-cases.h` by hand with `tests/slopcrypto/gen/gen-pubkey-cases.py` (Stage 8 #13 part 2, D-110): OpenSSL for P-256 ECDH, ECDSA and RSA keys and signatures and, through `pkeyutl -verify`, as the oracle that must accept exactly the RSA rows expected valid (counted exceptions only); a Python exact-integer model for bignum results, ECDSA edge cases, RSA primes where OpenSSL's key comes out a bit short, and malformed RSA encodings; never linked into Slopinux, not used by `make` | yes 2026-12-07 |
-| The `openssl` command (version, genpkey, pkey, dgst, pkeyutl, verify) and Python (`hashlib`, `ipaddress`) | OpenSSL 4.1.1 (container `slopinux-dev:issues`; the generator writes `openssl version` into its output) | Test certificates when regenerating `tests/sloptls/x509-cases.rs` by hand with `tests/sloptls/gen/gen-x509-cases.py` (Stage 8 #13 part 3, D-115): keys, SubjectPublicKeyInfo and signatures from OpenSSL over tbsCertificates the script builds itself, and `openssl verify -x509_strict -purpose sslserver` as the oracle every chain verdict is checked against (named, counted exceptions only); never linked into Slopinux, not used by `make` | yes (build/test tool, AGENTS.md §3; listed 2026-12-07) |
+| OpenSSL `libcrypto` (through Python `ctypes`), the `openssl kdf` command (OpenSSL's HKDF) and Python `hashlib`/`hmac` | OpenSSL 4.1.1 (the `slopinux-dev` image, see the Stage 9 build host row above) | Independent cross-check cases when regenerating `tests/slopcrypto/tls-cases.h` by hand with `tests/slopcrypto/gen/gen-tls-cases.py` (Stage 8 #13, D-094): libcrypto for the AEADs and X25519, `openssl kdf` for HKDF (checked against Python `hmac`), `hashlib` for SHA-384; never linked into Slopinux, not used by `make` | yes 2026-12-06 |
+| The `openssl` command (version, genpkey, pkey, dgst, pkeyutl) and Python (`hashlib`, exact integers) | OpenSSL 4.1.1 (the `slopinux-dev` image, see the Stage 9 build host row above; the generator writes `openssl version` into the header) | Independent cross-check cases when regenerating `tests/slopcrypto/pubkey-cases.h` by hand with `tests/slopcrypto/gen/gen-pubkey-cases.py` (Stage 8 #13 part 2, D-110): OpenSSL for P-256 ECDH, ECDSA and RSA keys and signatures and, through `pkeyutl -verify`, as the oracle that must accept exactly the RSA rows expected valid (counted exceptions only); a Python exact-integer model for bignum results, ECDSA edge cases, RSA primes where OpenSSL's key comes out a bit short, and malformed RSA encodings; never linked into Slopinux, not used by `make` | yes 2026-12-07 |
+| The `openssl` command (version, genpkey, pkey, dgst, pkeyutl, verify) and Python (`hashlib`, `ipaddress`) | OpenSSL 4.1.1 (the `slopinux-dev` image, see the Stage 9 build host row above; the generator writes `openssl version` into its output) | Test certificates when regenerating `tests/sloptls/x509-cases.rs` by hand with `tests/sloptls/gen/gen-x509-cases.py` (Stage 8 #13 part 3, D-115): keys, SubjectPublicKeyInfo and signatures from OpenSSL over tbsCertificates the script builds itself, and `openssl verify -x509_strict -purpose sslserver` as the oracle every chain verdict is checked against (named, counted exceptions only); never linked into Slopinux, not used by `make` | yes (build/test tool, AGENTS.md §3; listed 2026-12-07) |
 | RFC 5280 and RFC 8448 texts (rfc-editor.org) | — | Input of `tests/sloptls/gen/extract-rfc-certs.py`, which re-encodes the certificates of RFC 5280 appendix C.1–C.3 from their dumpasn1 listings (checking every offset and length and C.1's and C.2's signatures with exact integers) and takes the certificates out of RFC 8448's Certificate messages, writing `tests/sloptls/rfc-certs.rs` (Stage 8 #13 part 3, D-115); read, not kept in the repository | yes (listed 2026-12-07) |
 | RFC 8448 text (rfc-editor.org) and the `openssl` command | — / OpenSSL 4.1.1 | Inputs of `tests/sloptls/gen/extract-rfc8448.py` (the section 3 and 5 traces into `rfc8448-trace.rs`, transcribed mechanically, each value tagged with section and step) and `tests/sloptls/gen/gen-tls-certs.py` (the Ed25519 test chain `tls-certs.rs`, checked with `openssl verify`), run by hand (Stage 8 #13 part 4, D-117); the RFC text is not kept in the repository; never linked into Slopinux | yes 2026-12-07 |
 | RFC 5903 and RFC 6979 texts (rfc-editor.org) | — | Input of `tests/slopcrypto/gen/extract-rfc-pubkey.py`, which prints the P-256/P-384 parameters of `slopcrypto/src/ecp.c` and the RFC 5903 8.1/8.2 and RFC 6979 A.2.5/A.2.6 vectors of `tests/slopcrypto/slopcrypto-test-pubkey-*.c` when regenerating them by hand (Stage 8 #13 part 2, D-110); read, not kept in the repository | yes 2026-12-07 |

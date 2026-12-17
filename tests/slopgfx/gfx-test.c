@@ -557,8 +557,11 @@ static void test_fuzz(void)
                 buffer[length - 1] = (unsigned char)fuzz_next(&state);
         }
         {
-            /* Parse an exactly sized copy so an over-read cannot stay inside the
-             * 128-byte scratch buffer unnoticed. */
+            /* Parse an exactly sized copy rather than the 128-byte scratch
+             * buffer: a small over-read is less likely to read valid-looking
+             * bytes from the scratch buffer, but sloplibc malloc has no guard
+             * pages or redzones and UBSan does not catch heap over-reads, so
+             * this does not detect over-reads. */
             unsigned char *copy = malloc(length > 0 ? length : 1);
 
             if (copy == NULL)

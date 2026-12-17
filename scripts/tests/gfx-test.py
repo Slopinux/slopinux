@@ -278,10 +278,19 @@ def desktop_test(console, qmp, width, height):
     console.type(b"slopbox kill -KILL " + pid + b"\n")
     finish(137)
     start()
+    console.type(b"slopbox kill -20 $!\n")
+    finish(148)
+    start()
     key("f2")
     check("F2 releases devices and activates tty2",
           console.wait_for(b"slopgfx: switched to tty2", 6))
-    finish(0)
+    qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}
+                                       for name in ("alt", "f1")]})
+    time.sleep(0.3)
+    console.type(b"wait $!; echo desktop-status=$?; cat /sys/class/tty/tty0/active; slopgfx mode\n")
+    check("F2 exits successfully", console.wait_for(b"desktop-status=0", 6))
+    check("back on tty1 before checking text mode", console.wait_for(b"tty1", 4))
+    check("F2 restored tty1 text mode", console.wait_for(b"slopgfx: mode text", 4))
 
 
 def run(make):

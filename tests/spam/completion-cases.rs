@@ -402,10 +402,14 @@ fn building(c: &mut Checks) {
     c.check(
         offered(&["build", "/r"], "--")
             == list(&[
-                "--install", "--json", "--no-cache", "--option", "--output", "--root", "--sign-key", "--system",
-                "--time-limit", "--user", "--verbose",
+                "--install", "--json", "--no-cache", "--option", "--output", "--root", "--sign-key", "--time-limit",
+                "--user", "--verbose",
             ]),
-        "completion: build options (no --dry-run; --profile only with --install, which the parser requires)",
+        "completion: build options (no --system or --dry-run; --profile only with --install, which the parser requires)",
+    );
+    c.check(
+        !offered(&["build", "/r"], "--").iter().any(|o| o == "--system"),
+        "completion: build never offers --system, which it always refuses",
     );
     c.check(
         offered(&["build", "/r", "--install"], "--p") == list(&["--profile"]),

@@ -120,7 +120,7 @@ static int renderer(int parent)
         return 1;
     struct gfx_surface s = fb.surface;
     if (s.red.offset != 16 || s.green.offset != 8 || s.blue.offset || s.stride % 4 ||
-        s.width > 4096 || s.height > 2160) {
+        s.width < 640 || s.height < 480 || s.width > 4096 || s.height > 2160) {
         errno = EOPNOTSUPP;
         return 1;
     }
@@ -185,6 +185,7 @@ int desktop_session(void)
         sigemptyset(&mask) || sigaddset(&mask, SIGCHLD) ||
         sigaddset(&mask, SIGUSR1) || sigaddset(&mask, SIGUSR2) ||
         sigaddset(&mask, SIGINT) || sigaddset(&mask, SIGTERM) ||
+        sigaddset(&mask, SIGTSTP) ||
         sigaddset(&mask, SIGHUP) || sigaddset(&mask, SIGQUIT) ||
         sigprocmask(SIG_BLOCK, &mask, NULL))
         goto failed;
@@ -209,7 +210,7 @@ int desktop_session(void)
     if (result != 1)
         return result;
 failed:
-    (void)fputs("slopgfx: desktop requires free active tty1, keyboard, mouse and XRGB fb0\n",
+    (void)fputs("slopgfx: desktop requires free active tty1, keyboard, mouse and XRGB fb0 (640x480 to 4096x2160)\n",
                 stderr);
     return 1;
 }
