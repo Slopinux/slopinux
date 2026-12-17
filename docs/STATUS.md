@@ -2,6 +2,23 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**Fifteen more reviewed PRs combined with main (branch `merge-reviewed-prs-2`, 2026-12-17,
+owner request, Claude Opus 5.5).** #256, #258 to #260, #262, #264 to #267, #270, #275,
+#276, #279, #284 and #285, each re-reviewed and approved, are merged here in number
+order. Only this file and the index in `docs/DECISIONS.md` conflicted. PASS on the
+combined tree: `make all` with the ELF audit, `check-env`, `decisions-check`,
+`spam-unit-run` (7,457), `spam-core-run` (11,603 commands), `spam-http-repo-run` (866),
+`spam-https-repo-run` (766), `spam-build-run` (2,391), `spam-fuzz-run` (500 inputs each),
+`slopbox-test` and `slopbox-test-ubsan` (236), `slopsh-test` (183), `slopuser-test-run`,
+`passwd-test-run`, `slopuser-auth-test-run`, `libc-test-run` (four variants),
+`slopinit-test-run`, `slopgfx-test-run` and `slopgfx-test-ubsan-run` (102),
+`sloplog-test` (63), `mkcpio-test` (53), `login-initramfs-test` (59), `run-qemu-test`
+(31 cases), `analyze-test`, `analyze` (257 C sources, 30 Rust crates), and under KVM with
+kernel 7.3.8-zen1-1-zen `run-test-slopinit`, `run-test-login` (51) and `run-test-gfx`
+(59). Not run locally: the full `make check` and `make run-tests`; CI runs them. #272 and
+#274 still have changes requested, and #277 (approved) waits for #274. Follow-ups
+outside these PRs: #297, #300 and #301.
+
 **Issue #142: passwd refuses expired and inactive non-root accounts (2026-12-16).**
 `auth_account_disabled()` in `slopuser/auth.c` now holds the shared shadow aging
 rule (D-170). `login` calls it only after a correct password (main did not yet
