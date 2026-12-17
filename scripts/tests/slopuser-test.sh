@@ -146,6 +146,10 @@ expect_ok grep -q '^alice:x:1000:1000:alice:' "$ETC/passwd"
 expect_ok grep -q '^alice:x:1000:$' "$ETC/group"
 expect_ok grep -q '^alice:!:19000:' "$ETC/shadow"
 expect_ok test -d "$ETC/home/alice"
+alice_home_mode=$(stat -c %a "$ETC/home/alice")
+if [ "$alice_home_mode" != 700 ]; then
+    fail "add created alice's home with mode $alice_home_mode, want 700"
+fi
 
 if run add alice; then
     fail "duplicate user was accepted"

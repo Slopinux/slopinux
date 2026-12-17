@@ -5050,7 +5050,11 @@ raised, its exit status and its class are unchanged. Host case
   2026-12-12 with `SPAM_TEST_HTTP_LIMITS=15000,30000,1500` against a server that
   sends 60 bytes over 6 s: one server gives that message; the same server with
   a mirror gives "download took too long". `attempt_timeout_ms` makes it easier
-  to reach. Reported to the project member who manages the PR stack.
+  to reach. Reported to the project member who manages the PR stack. Fixed in
+  issue #182 (2026-12-16): `over_servers` passes a per-file deadline only when the
+  repository has more than one server, as D-118's time limits and `download_all`
+  already state, and the host suites require the attempt-limit wording for one
+  server.
 
 ## D-134 — `spam outdated`, `spam upgrade [NAME]` and recommendations of optional dependencies
 
@@ -6125,7 +6129,8 @@ raised, its exit status and its class are unchanged. Host case
   `STATE/build-cache/KEY.slpkg`, with a `STATE/build/` work area, owner-only
   modes), and which of them are re-creatable copies; (2) a way to tell an entry is
   not in use: a build that reads or writes the build cache holding the scope lock
-  for that time (a build takes no scope lock while its script runs), or another
+  for that time (today writes are never locked and only builds with build
+  dependencies hold the scope lock for reads), or another
   lock `cache clean` can take. The build agent proposed the second: a separate
   `STATE/build/.lock`, held shared by every build and taken exclusive (nonblocking)
   by `cache clean`, which stops with "a build is running", instead of the scope lock
