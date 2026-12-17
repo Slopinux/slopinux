@@ -170,6 +170,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-167 | Native Rust toolchain as an opt-in SPAM package | project (this file) |
 | D-168 | Opt-in native Rust `std` target and adapter boundary (R5) | project (this file) |
 | D-169 | Static Cranelift native Rust compiler, original rust-slopld linker and opt-in package (R6) | project (this file) |
+| D-170 | Expired or inactive accounts cannot change their password | [slopuser](slopuser/DECISIONS.md) |
 
 ---
 
