@@ -174,6 +174,38 @@ fi
 unlock_fixture
 trap - EXIT HUP INT TERM
 
+# 5. Rust discovery must distinguish a non-crate from a failed read. A fake
+# find also exercises a Rust-only failure on hosts that bypass permissions.
+rust_log="$LOGS/analyze-test-rust-$stamp.log"
+rust="$LOCKED/root/module with spaces.rs"
+rm -f "$LOCKED/root/locked/hidden.c"
+printf '#![no_std]\n' >"$rust" || exit 1
+chmod 0000 "$rust" || exit 1
+if [ ! -r "$rust" ]; then
+    if BUILD="$LOCKED/rust" CC="$CC" CFLAGS="$CFLAGS" \
+            "$LOCKED/root/scripts/analyze.sh" >"$rust_log" 2>&1 ||
+            ! grep -Fq 'FAIL: cannot read Rust source: module with spaces.rs' "$rust_log"; then
+        fail "Rust discovery did not report the unreadable file"
+    fi
+fi
+chmod 0644 "$rust" || exit 1
+mkdir -p "$LOCKED/bin" || exit 1
+real_find=$(command -v find) || exit 1
+cat >"$LOCKED/bin/find" <<'EOF'
+#!/bin/sh
+case "$*" in
+    *'*.rs'*) echo 'Rust lookup interrupted' >&2; exit 7 ;;
+esac
+exec "$REAL_FIND" "$@"
+EOF
+chmod 0755 "$LOCKED/bin/find" || exit 1
+if REAL_FIND="$real_find" PATH="$LOCKED/bin:$PATH" BUILD="$LOCKED/rust-find" \
+        CC="$CC" CFLAGS="$CFLAGS" "$LOCKED/root/scripts/analyze.sh" >"$rust_log" 2>&1 ||
+        ! grep -q 'Rust lookup interrupted' "$rust_log" ||
+        ! grep -q 'find exited with status 7' "$LOCKED"/rust-find/reports/analyze-*.txt; then
+    fail "Rust-only find failure not reported"
+fi
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -186,9 +218,9 @@ fi
     echo "scratch root: $TMP"
     echo "copied tree: $TREE (with slopfoo/bad.c)"
     echo "unreadable-directory case: $(if [ "$locked_skipped" -eq 1 ]; then echo 'SKIP (permissions are not enforced)'; else echo 'ran (ANALYZE_ROOTS and repository searches)'; fi)"
-    echo "checks: known bad sources are discovered and rejected by both roots; an empty root fails cleanly; an unreadable directory fails source discovery"
+    echo "checks: known bad sources, empty root, unreadable directory, Rust find failure and unreadable Rust source where permissions apply"
     echo "result: $result"
-    echo "logs: $log, $tree_log, $empty_log, $locked_log, $locked_repo_log"
+    echo "logs: $log, $tree_log, $empty_log, $locked_log, $locked_repo_log, $rust_log"
 } >"$report"
 
 if [ "$failures" -ne 0 ]; then
