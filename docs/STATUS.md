@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**Repro-check summary line (#210, 2026-12-16).** `scripts/tests/repro-test.sh`'s
+`checks:` line now names `spam-sandbox-test`, `spam-sandbox-selftest` and
+`sandbox-probe` (Stage 8 #11 part 1), which the script already compared; the
+comparisons are unchanged. Verification: `sh -n scripts/tests/repro-test.sh`
+PASS; `repro-check` was not run locally.
+
 **Slopbox printf write errors (issue #159, 2026-12-16).** `slopbox printf` now checks
 every write and flushes standard output before returning, printing `write error` on
 stderr and exiting 1 when a write or flush fails. The two new host regression cases
@@ -3563,6 +3569,8 @@ untrusted ancestor treated as missing fails the six "refused" cases (and the
 older "symbolic link in the path" case); `spam-unit` 5,639 checks PASS; Clippy
 for `spam-library`, `spam`, `spam-fault` and `spam-unit` clean; `make
 decisions-check`. No CI: the PR conflicts with its base.
+
+**Review #258 (2026-12-17)** — build: include slopfetch and both UBSan shells in repro report. repro-check PASS (two byte-identical builds).
 
 **Review #256 (2026-12-17)** — slopbox: check the backslash write for unknown escapes. Normal and UBSan slopbox suites PASS (229 each).
 
