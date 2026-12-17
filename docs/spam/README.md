@@ -1594,7 +1594,7 @@ commit. Records note their repository (database format 4).
 a regular file, of another owner or mode, of another SHA-256 than the list
 recorded, not a valid trusted state, or of another repository makes that
 repository *damaged*: `repo list` shows it with the file and the remedy (remove and
-add again, which starts fresh and so forgets its rollback protection; D-114
+add again, including `--ca FILE` for HTTPS, which starts fresh and so forgets its rollback protection; D-114
 answer C); like a
 never-updated repository it blocks every name after it (`unavailable`); `search`
 skips it; `repo update` updates the others and reports it (exit 1); `repo remove`
@@ -1955,6 +1955,8 @@ printed escaped like every other repository string.
   `version`, `repository` and `reason` (`null` when no removal record names it).
   Human output prints a `warning:` line each. The warning is given in the update in
   which the package disappears; `check` keeps reporting it afterwards.
+  If the scope's `profiles/` exists but cannot be opened or enumerated, the
+  update stops before fetching metadata rather than silently skipping this comparison.
 - `spam check` warns (JSON `unpublished` with the same fields, also in `warnings`)
   about each installed package whose repository, configured and readable, no longer
   offers its name and version for this machine. The package stays installed and
@@ -2898,7 +2900,10 @@ repository, key or archive. Pins, default versions, protection and
 NAME` counts (that name's entries), and the chosen version's entries towards the
 plan's total. The listed packages and their dependencies together can be at most
 256 package versions, the limit of a profile; above that the import is refused
-(`invalid`, naming the limit and the number listed) and nothing changes. Measured
+(`invalid`, naming the limit and the number listed) and nothing changes.
+The signed lengths of the selected archives, dependencies included, must total
+at most 128 MiB. A larger import fails before fetching archives; use a smaller
+export or install packages individually. Measured
 under x86_64 emulation with 256 packages of the longest names: `import` of 255
 packages 68 s, `lock` 7.2 s (a 91,162-byte lockfile), `check` with it 7.7 s,
 `export` 2.3 s.

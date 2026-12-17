@@ -3507,6 +3507,12 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 **Review #272 (2026-12-17)** — spam: report oversized directories accurately after mutations. Reproduced misleading claim after link repair. Core (11600 commands including post-commit cleanup) and library Clippy PASS.
 
+**#290 (2026-12-17)** — undo a newly created home on failed chown, accept
+`wc --`, report failed profile enumeration, explain oversized imports and
+include `--ca FILE` in HTTPS recovery advice. Stage 8 items 11–12 are merged.
+Slopbox normal and UBSan (229 each), SPAM unit (7447), HTTP (864 commands),
+QEMU spam-repo and Stage 6 system (54) passed.
+
 ## In progress
 
 | Agent / model | Since | Task |
