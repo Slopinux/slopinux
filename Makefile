@@ -497,6 +497,7 @@ LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-config.c 
                    tests/sloplibc/libc-test-mtrans.c \
                    tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-process.c \
                    tests/sloplibc/libc-test-thread.c \
+                   tests/sloplibc/libc-test-fork.c \
                    tests/sloplibc/libc-test-keys.c \
                    tests/sloplibc/libc-test-pthread.c \
                    tests/sloplibc/libc-test-signal.c tests/sloplibc/libc-test-socket.c \
@@ -754,6 +755,10 @@ CLIPPY_ROOTS += $(2)
 endef
 
 RUST_ABI_OBJ := $(OBJ)/tests/sloplibc/rust-abi.o
+$(RUST_ABI_OBJ): tests/sloplibc/rust-abi.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-rust-abi.o.log \
+	    $(CC) $(CFLAGS) -Islopcrypto/include -Isloplibc/src -c -o $@ $<
 -include $(RUST_ABI_OBJ:.o=.d)
 $(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs,,$(RUST_ABI_OBJ)))
 # The allocator scaling test through Rust's global allocator (D-121), linked against the
@@ -1143,7 +1148,7 @@ run-test-rust-std: rust-std-guest
 	@SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
 	    scripts/make-initramfs.sh "$(R5_DIR)/guest" "$(R5_DIR)/guest.cpio" "$(R5_DIR)/rootfs"
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(R5_DIR)/guest.cpio" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (optional Rust std)" BANNER="rust-std: PASS" \
+	    TIMEOUT="$(TIMEOUT)" QEMU_SMP=2 LABEL="QEMU boot (optional Rust std)" BANNER="rust-std: PASS" \
 	    BANNER_WHOLE=1 scripts/run-qemu.sh test
 
 # D-167 R6: opt-in native compiler package, built and tested only when requested.
@@ -1173,12 +1178,12 @@ rust-native-guest: rust-native-package $(R6_INIT) $(BUILD)/.audit-spam $(SLOPHEL
 
 run-test-rust-native: rust-native-guest
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(R6_INITRAMFS)" \
-	    TIMEOUT="$(RUST_NATIVE_TIMEOUT)" QEMU_MEM=2048 LABEL="QEMU boot (native Rust compiler)" \
+	    TIMEOUT="$(RUST_NATIVE_TIMEOUT)" QEMU_MEM=2048 QEMU_SMP=2 LABEL="QEMU boot (native Rust compiler)" \
 	    BANNER="rustc-native: PASS" BANNER_WHOLE=1 scripts/run-qemu.sh test
 
 run-test-rust: $(RUST_TEST_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(RUST_TEST_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (rust-test)" BANNER="rust-test: PASS" \
+	    TIMEOUT="$(TIMEOUT)" QEMU_SMP=2 LABEL="QEMU boot (rust-test)" BANNER="rust-test: PASS" \
 	    scripts/run-qemu.sh test
 
 # ---------------------------------------------------------------------------
@@ -1546,7 +1551,7 @@ $(OBJ)/tests/sloplibc/%.o: tests/sloplibc/%.c
 $(LIBC_TEST): $(LIBC_TEST_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-libc-test.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -Wl,--wrap=free -o $@ \
 	    $(LIBC_TEST_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(LIBC_TEST_AUDIT): $(LIBC_TEST)
@@ -1567,7 +1572,7 @@ $(OBJ)/tests-debug/sloplibc/%.o: tests/sloplibc/%.c
 $(LIBC_TEST_DEBUG): $(LIBC_TEST_DEBUG_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-libc-test-debug.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -Wl,--wrap=free -o $@ \
 	    $(LIBC_TEST_DEBUG_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
 
 $(LIBC_TEST_DEBUG_AUDIT): $(LIBC_TEST_DEBUG)
@@ -1615,7 +1620,7 @@ $(LIBC_TEST_UBSAN_DEBUG): $(LIBC_TEST_UBSAN_DEBUG_OBJS) $(SLOPLIBC_UBSAN_START) 
                           $(SLOPLIBC_UBSAN_DEBUG_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-libc-test-ubsan-debug.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -Wl,--wrap=free -o $@ \
 	    $(LIBC_TEST_UBSAN_DEBUG_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_DEBUG_LIB)
 
 $(LIBC_TEST_UBSAN_DEBUG_AUDIT): $(LIBC_TEST_UBSAN_DEBUG)
@@ -1647,7 +1652,7 @@ $(OBJ)/ubsan/tests/sloplibc/%.o: tests/sloplibc/%.c
 $(LIBC_TEST_UBSAN): $(LIBC_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-libc-test-ubsan.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -Wl,--wrap=free -o $@ \
 	    $(LIBC_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 
 $(LIBC_TEST_UBSAN_AUDIT): $(LIBC_TEST_UBSAN)
@@ -2748,7 +2753,7 @@ run-test: $(INITRAMFS)
 
 run-test-libc: $(LIBC_TEST_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(LIBC_TEST_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test)" BANNER="libc-test: PASS" \
+	    TIMEOUT="$(TIMEOUT)" QEMU_SMP=2 LABEL="QEMU boot (libc-test)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
 run-test-slopinit: $(SLOPINIT_INITRAMFS)
@@ -2810,7 +2815,7 @@ run-test-slopsh: $(RUN_INITRAMFS)
 
 run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(LIBC_TEST_UBSAN_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test-ubsan)" BANNER="libc-test: PASS" \
+	    TIMEOUT="$(TIMEOUT)" QEMU_SMP=2 LABEL="QEMU boot (libc-test-ubsan)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
 # Dual-console acceptance: serial login, the VGA login prompt in /dev/vcs1, a real

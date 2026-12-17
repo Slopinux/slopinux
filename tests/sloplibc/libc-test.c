@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/auxv.h>
+#include <sys/mman.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -33,17 +34,97 @@ static int failures;
 _Alignas(8192) static _Thread_local volatile unsigned char tls_image[] = {23, 0, 91};
 static _Thread_local volatile unsigned char tls_zero[37];
 
+static unsigned char tls_source[64] __attribute__((aligned(64))) = {
+    0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+    0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01,
+};
+
+static void make_auxv(unsigned long *aux, const void *headers, unsigned long count,
+                      unsigned long stride)
+{
+    aux[0] = AT_PHDR;
+    aux[1] = (unsigned long)headers;
+    aux[2] = AT_PHENT;
+    aux[3] = stride;
+    aux[4] = AT_PHNUM;
+    aux[5] = count;
+    aux[6] = 0;
+    aux[7] = 0;
+}
+
+static int prepare_headers(const struct slop_phdr *headers, unsigned long count,
+                           struct slop_tls *tls)
+{
+    unsigned long aux[8];
+
+    make_auxv(aux, headers, count, sizeof *headers);
+    return slop_tls_prepare(aux, tls);
+}
+
+static void expect_startup_127(const char *what, const struct slop_phdr *headers,
+                               unsigned long count, unsigned long stride)
+{
+    struct {
+        char *envp[1];
+        unsigned long auxv[8];
+    } startup;
+    int fds[2];
+    pid_t pid;
+    int status = 0;
+    char message[128];
+    size_t used = 0;
+
+    startup.envp[0] = NULL;
+    make_auxv(startup.auxv, headers, count, stride);
+    if (pipe(fds) != 0) {
+        expect(0, "create static TLS startup failure pipe");
+        return;
+    }
+    pid = fork();
+    if (pid == 0) {
+        (void)close(fds[0]);
+        if (dup2(fds[1], 2) != 2)
+            _exit(99);
+        (void)close(fds[1]);
+        slop_start_main(0, NULL, (char **)&startup.envp);
+        _exit(98);
+    }
+    (void)close(fds[1]);
+    if (pid > 0) {
+        ssize_t n;
+        while (used < sizeof message) {
+            n = read(fds[0], message + used, sizeof message - used);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                break;
+            used += (size_t)n;
+        }
+        (void)close(fds[0]);
+        if (waitpid(pid, &status, 0) != pid)
+            status = 0;
+    } else {
+        (void)close(fds[0]);
+    }
+    static const char expected[] = "sloplibc: static TLS setup failed\n";
+    expect(pid > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 127 &&
+           used == sizeof expected - 1 && memcmp(message, expected, used) == 0, what);
+}
+
 static void test_static_tls(void)
 {
     volatile unsigned long address = (unsigned long)tls_image;
     /* Even slophello now links errno, so exercise the TLS-free path explicitly. */
-    const struct slop_phdr load = {.type = 1}; /* PT_LOAD only */
-    unsigned long no_tls[] = {AT_PHDR, (unsigned long)&load, AT_PHNUM, 1,
-                              AT_PHENT, sizeof load, 0, 0};
+    const struct slop_phdr load_only = {.type = 1}; /* PT_LOAD only */
+    unsigned long no_tls[] = {AT_PHDR, (unsigned long)&load_only, AT_PHNUM, 1,
+                              AT_PHENT, sizeof load_only, 0, 0};
     int *slot = &errno;
     unsigned long missing[] = {0, 0};
     unsigned long wrong_stride[] = {AT_PHDR, getauxval(AT_PHDR), AT_PHNUM, 1,
                                     AT_PHENT, 1, 0, 0};
+    unsigned long bad_aux[8];
+    struct slop_phdr headers[3];
+    struct slop_tls tls = {0};
 
     expect(address % 8192 == 0, "static TLS honors large alignment");
     expect(tls_image[0] == 23 && tls_image[1] == 0 && tls_image[2] == 91,
@@ -58,6 +139,106 @@ static void test_static_tls(void)
            slop_static_tls(wrong_stride) == -1, "reject missing or invalid program header metadata");
     expect(slop_static_tls(no_tls) == 0 && &errno == slot && tls_image[0] == 11,
            "startup without PT_TLS leaves the thread pointer alone");
+
+    /* Synthetic program-header table for slop_tls_prepare (#230). */
+    const struct slop_phdr load = {
+        .type = 1, .flags = 4, .offset = 0, .vaddr = (uint64_t)tls_source,
+        .filesz = sizeof tls_source, .memsz = sizeof tls_source, .align = 4096,
+    };
+    const struct slop_phdr pt_tls = {
+        .type = 7, .flags = 4, .offset = 0, .vaddr = (uint64_t)tls_source,
+        .filesz = 8, .memsz = 16, .align = 8,
+    };
+
+    expect(slop_tls_prepare(NULL, &tls) == -EINVAL && slop_tls_prepare(no_tls, NULL) == -EINVAL,
+           "TLS prepare rejects null arguments");
+    expect(prepare_headers(&load_only, 1, &tls) == 0 && tls.base == NULL,
+           "TLS prepare handles a header table without PT_TLS");
+    make_auxv(bad_aux, &load_only, 1, sizeof load_only);
+    bad_aux[1] = 0;
+    expect(slop_tls_prepare(bad_aux, &tls) == -EINVAL, "TLS prepare rejects missing AT_PHDR");
+    make_auxv(bad_aux, &load_only, 1, 0);
+    expect(slop_tls_prepare(bad_aux, &tls) == -EINVAL, "TLS prepare rejects a zero AT_PHENT");
+    make_auxv(bad_aux, &load_only, 0, sizeof load_only);
+    expect(slop_tls_prepare(bad_aux, &tls) == -EINVAL, "TLS prepare rejects AT_PHNUM 0");
+    make_auxv(bad_aux, &load_only, 65536UL, sizeof load_only);
+    expect(slop_tls_prepare(bad_aux, &tls) == -EINVAL, "TLS prepare rejects AT_PHNUM above 65535");
+    make_auxv(bad_aux, (const void *)((const char *)&load_only + 1), 1, sizeof load_only);
+    expect(slop_tls_prepare(bad_aux, &tls) == -EINVAL, "TLS prepare rejects a misaligned AT_PHDR");
+    make_auxv(bad_aux, (const void *)(UINTPTR_MAX - 7UL), 1, sizeof load_only);
+    expect(slop_tls_prepare(bad_aux, &tls) == -EINVAL, "TLS prepare rejects AT_PHDR range overflow");
+
+    headers[0] = load; headers[1] = pt_tls; headers[2] = pt_tls;
+    expect(prepare_headers(headers, 3, &tls) == -EINVAL, "TLS prepare rejects two PT_TLS headers");
+
+    headers[0] = load; headers[1] = pt_tls; headers[1].filesz = 17;
+    expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare rejects filesz above memsz");
+    headers[1] = pt_tls; headers[1].vaddr = UINTPTR_MAX - 4;
+    expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare rejects vaddr overflow");
+
+    headers[0] = load; headers[1] = pt_tls; headers[0].flags = 0;
+    expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare requires a readable PT_LOAD");
+    headers[0] = load; headers[0].filesz = sizeof tls_source + 1;
+    expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare rejects load filesz above memsz");
+    headers[0] = load; headers[0].memsz = sizeof tls_source - 1;
+    expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare rejects load memsz below filesz");
+    headers[0] = load; headers[1] = pt_tls; headers[1].vaddr = (uint64_t)tls_source + 60;
+    expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare rejects an image outside its load");
+    headers[0] = load; headers[1] = pt_tls; headers[1].vaddr = (uint64_t)tls_source - 8;
+    expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare rejects TLS before its load");
+    headers[0] = load; headers[1] = pt_tls; headers[0].vaddr = (uint64_t)tls_source + 1;
+    expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare rejects a load after its TLS");
+    headers[0] = load; headers[1] = pt_tls; headers[0].offset = 1;
+    expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare rejects an offset above the TLS offset");
+    headers[0] = load; headers[1] = pt_tls; headers[1].offset = 4;
+    expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare rejects mismatched file/vaddr offsets");
+    headers[0] = load; headers[1] = pt_tls; headers[0].filesz = 0;
+    expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare rejects an image not covered by a load");
+
+    headers[0] = load; headers[1] = pt_tls; headers[1].align = 3;
+    expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare rejects a non-power-of-two alignment");
+    headers[0] = load; headers[1] = pt_tls;
+    headers[0].offset = 0; headers[0].filesz = sizeof tls_source;
+    headers[1].offset = 8; headers[1].vaddr = (uint64_t)tls_source + 8; headers[1].align = 16;
+    expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare rejects a misaligned TLS vaddr");
+    headers[0] = load; headers[1] = pt_tls;
+    headers[1].filesz = 0; headers[1].vaddr = (uint64_t)tls_source;
+    headers[1].memsz = SIZE_MAX; headers[1].align = 4096;
+    expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare rejects a memsz alignment overflow");
+    headers[1].memsz = (size_t)INTPTR_MAX + 1;
+    headers[1].align = 16;
+    expect(prepare_headers(headers, 2, &tls) == -ENOMEM, "TLS prepare rejects a span above address space");
+
+    headers[0] = load; headers[1] = pt_tls;
+    tls = (struct slop_tls){0};
+    expect(prepare_headers(headers, 2, &tls) == 0 && tls.base != NULL && tls.tp != 0 &&
+           tls.tp % 16 == 0 &&
+           memcmp((void *)(tls.tp - 16), tls_source, 8) == 0 &&
+           *(uintptr_t *)tls.tp == tls.tp &&
+           ((unsigned char *)tls.tp - 16)[15] == 0,
+           "TLS prepare copies and aligns a synthetic image");
+    if (tls.base != NULL)
+        expect(munmap(tls.base, tls.length) == 0, "release the synthetic TLS image");
+
+    /* Startup failure exits 127 with the diagnostic, both for malformed metadata
+     * and for a mapping refused under the limited address-space run. */
+    expect_startup_127("startup exits 127 on invalid program header metadata",
+                       &load_only, 1, 1);
+    if (getenv("SLOP_TEST_MALLOC_LIMIT") != NULL) {
+        struct slop_phdr huge[2];
+        huge[0] = load;
+        huge[1] = pt_tls;
+        huge[1].filesz = 0;
+        huge[1].vaddr = (uint64_t)tls_source;
+        huge[1].memsz = 1024UL * 1024UL * 1024UL;
+        huge[1].align = 64;
+        huge[0].filesz = 0;
+        huge[0].memsz = 0;
+        expect(prepare_headers(huge, 2, &tls) == -ENOMEM,
+               "TLS prepare reports mmap failure under limited address space");
+        expect_startup_127("startup exits 127 when TLS mmap fails under limited address space",
+                           huge, 2, sizeof huge[0]);
+    }
 }
 
 /* A fork by itself only copies the address space. Install a fresh TLS image
@@ -645,6 +826,7 @@ int main(int argc, char **argv, char **envp)
     test_thread();
     test_keys();
     test_pthread();
+    test_fork_locks();
     test_signals();
     test_sockets();
     test_inet();
