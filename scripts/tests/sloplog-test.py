@@ -149,7 +149,7 @@ def raw_query(*args):
                 continue
             if fields[0] == b"END":
                 values = [int(value) for value in fields[1:]]
-                if len(values) != 7:
+                if len(values) != 8:
                     raise RuntimeError(f"bad END line: {line!r}")
                 counters = {
                     "next_seq": values[0],
@@ -159,6 +159,7 @@ def raw_query(*args):
                     "spoofed": values[4],
                     "no_credentials": values[5],
                     "malformed": values[6],
+                    "refused_ingest": values[7],
                 }
                 break
             if fields[0] != b"ENTRY" or len(fields) != 11:
@@ -483,12 +484,72 @@ def main():
               counters is not None and counters["oversized"] >= 1,
               str(counters))
 
+        # #162: four ingest slots are available. A fifth concurrent connection
+        # is closed, counted, and logged once for the whole refusal burst.
+        extra_clients = []
+        for index in range(3):
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            client.connect(str(WORK / "log.sock"))
+            extra_clients.append(client)
+            ingest(client, f"extraslot{index}", f"extra slot {index}\n")
+        wait_until(lambda: all(
+            has_payload(f"extra slot {index}\n".encode(),
+                        f"service=extraslot{index}") for index in range(3)))
+        extra_entries = [entry for entry in raw_query()[0]
+                         if entry.service.startswith("extraslot")]
+        check("three more ingest writers are accepted when slots are free",
+              len(extra_entries) == 3, str(len(extra_entries)))
+        before_refused = counter("refused_ingest")
+        for index in range(3):
+            refused = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            refused.connect(str(WORK / "log.sock"))
+            try:
+                ingest(refused, "refused", f"refused {index}\n")
+            except OSError:
+                pass
+            refused.close()
+        wait_until(lambda: counter("refused_ingest") >= before_refused + 3)
+        _, counters = raw_query()
+        check("a fifth ingest connection is refused and counted",
+              counters is not None and
+              counters["refused_ingest"] >= before_refused + 3,
+              str(counters))
+        refused_entries, _ = raw_query("service=refused")
+        check("records from refused ingest connections are not stored",
+              not refused_entries,
+              str([(entry.service, entry.payload) for entry in refused_entries]))
+        result = query("-u", "alpha")
+        check("sloplog reports refused ingest connections",
+              result.returncode == 0 and
+              b"ingest connection(s) refused" in result.stderr,
+              result.stderr.decode())
+
+        # Freeing one slot and accepting a new client ends the burst: the next
+        # refusal is a new burst and logs another line.
+        extra_clients.pop().close()
+        replacement = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        replacement.connect(str(WORK / "log.sock"))
+        ingest(replacement, "replacement", "replacement writer\n")
+        wait_until(lambda: has_payload(b"replacement writer\n",
+                                       "service=replacement"))
+        before_second = counter("refused_ingest")
+        refused = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        refused.connect(str(WORK / "log.sock"))
+        refused.close()
+        wait_until(lambda: counter("refused_ingest") >= before_second + 1)
+        replacement.close()
+        for client in extra_clients:
+            client.close()
+
         # Restart: every record written before the restart is still there.
         ingest_sock.close()
         logd = stop_logd(logd)
         out, err = logd.communicate()
         check("logd stops cleanly", logd.returncode in (0, -signal.SIGTERM),
               f"returncode={logd.returncode} {err.decode(errors='replace')[-500:]}")
+        check("each refusal burst logs one line",
+              err.count(b"ingest connection refused") == 2,
+              err.decode(errors="replace")[-500:])
         # Append garbage after the last record: startup must truncate it and keep
         # the good records.
         with journal_file.open("ab") as handle:
