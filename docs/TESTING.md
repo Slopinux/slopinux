@@ -47,7 +47,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `/dev/console`), `mkcpio-test` (the newc writer) and `initramfs-deps-test` (a `make -n`
   against an empty build directory proves every `$(BIN)` initramfs rule builds each
   binary `make-slopinit-initramfs.sh` packs; `gfx-initramfs` once missed `getty`,
-  `login` and `passwd`). Stage 6 #5b extends
+  `login` and `passwd`), and `object-deps-test` (make's database and a dry run prove the
+  Makefile reads the `.d` file of every C and assembly object, so a header change
+  rebuilds it; 11 objects were once missing). Stage 6 #5b extends
   `sloplog-test` with a second ingest writer that must not displace PID 1's connection. Stage 4 adds `slopbox-test`
   (host success, usage and I/O-error checks, including immediate and deferred
   stdout failures against `/dev/full` with exactly one diagnostic), `slopbox-guard-test`
@@ -893,9 +895,15 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make userdb-fuzz` (part of `make check`) — generates 10,000 deterministic identity
   database files (seed `0x6A10`) and feeds every file to the passwd, group and shadow
   parsers through a host-only `libc-test` mode. It runs the debug, UBSan-trap and
-  default builds under a 90-second limit per build, requires every generated regular file to be enumerated and the full count reported,
+  default builds under a 510-second limit per build (`USERDB_FUZZ_TIMEOUT=N` overrides it), requires every generated regular file to be enumerated and the full count reported,
   and writes a report. The corpus mixes valid and malformed fields, CRLF, NUL bytes,
   comments, 4 KiB boundaries, 256/257-member groups and random tails (#2c, D-047).
+  The limit is a hang guard by D-081's rule, 4x the slowest measured run rounded up to
+  30 s. The debug build's time depends on the order in which the directory lists the
+  files. Since PR #296 a growing shadow buffer is copied and wiped instead of passed to
+  `realloc`; measured on an x86_64 host on 2026-12-17, 10,000 files took 70-77 s in
+  random orders (12-28 s before it) and 126 s largest first (1.6 s before). CI took 15 to
+  75 s. The other two builds take about 1 s. Not measured on the D-070 host.
 - `make slopnet-test` (part of `make check`) — every `slopnet` subcommand's success,
   usage-error (exit 2) and failure (exit 1) paths on the host. Read-only commands run
   against the host's interfaces; commands that would change the network run only

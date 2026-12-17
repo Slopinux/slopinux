@@ -9,9 +9,28 @@ and `spam-https-run` suites run at the quiet end of `check`, and the console har
 output sync. Host PASS from a clean build on 4 CPUs (KVM, ordinary user): `make -j4 -k
 -Otarget check` in 708 s and `run-tests` with the same options in 105 s;
 `console-image-test` 9 cases, 3 of which fail with the old harnesses. The root job was
-not run locally; CI runs it. Known issue, not fixed here: the Makefile includes no
-dependency files for `tests/stage6/journal-record.c` and `crash-writer.c`, so an old
-`build/` can fail to link them after a sloplibc header change; a clean build is fine.
+not run locally; CI runs it. Combined with #341 and #342 (2026-12-17), the same two
+commands PASS in 737 s and 105 s from a clean build; `userdb-fuzz` took 128 s there.
+
+**`userdb-fuzz` time limit (branch `userdb-fuzz-limit`, 2026-12-17, owner request,
+Claude Opus 5.5).** Since `f26d3425` (PR #296) the debug build needs 70-126 s on this
+host, depending on the directory order of the corpus, and up to 75 s in CI's serial job;
+the old 90 s limit failed PR #340's parallel CI run 50148188065. The limit is now 510 s
+(D-081's rule; numbers in TESTING.md). On a deliberately overloaded host (24 busy loops
+on 12 CPUs) `make userdb-fuzz` failed with 90 s and passed with 510 s (debug build
+139 s). Sloplibc is unchanged.
+
+**Objects that ignored header changes (branch `fix-stage6-deps`, 2026-12-17, owner
+request, Claude Opus 5.5).** The Makefile never read the `.d` files of 11 objects:
+`stage6-journal-record`, `stage6-crash-writer`, `sandbox-probe`, `resolv-test`, the
+`slopnet-parser-test` objects and the opt-in Rust guest's init. In an old `build/` the
+two Stage 6 programs kept objects from before `errno` changed and failed to link, which
+broke the images that contain them; clean builds (CI) were not affected. All 11 are read
+now. The new `make object-deps-test` (in `make check`) failed for exactly these 11 and
+passes for all 556; the stale `build/` that failed rebuilt both objects and linked.
+`make -j12 -k check`: every suite passed except `userdb-fuzz`, whose debug build hit its
+90 s limit. That is not caused by this change: since `f26d3425` (PR #296) the same run
+takes 74 s alone on this host instead of 10 s, and it passes alone.
 
 **Nine more reviewed PRs combined with main (branch `merge-reviewed-prs-3`, 2026-12-17,
 owner request, Claude Opus 5.5).** #292, #293, #296, #299, #302, #303, #304, #306 and
