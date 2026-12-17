@@ -67,6 +67,9 @@ struct service {
     int has_group;
     uid_t uid;
     gid_t gid;
+    gid_t groups[256]; /* initgroups bound, including the primary gid */
+    int group_count;
+    int group_error;
     char home[SLOP_ID_PATH_MAX];
     char shell[SLOP_ID_PATH_MAX];
     enum service_type type;

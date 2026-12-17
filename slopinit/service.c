@@ -224,6 +224,12 @@ static int resolve_identity(struct service *svc, const char *path,
         }
         svc->gid = gr->gr_gid;
     }
+    svc->group_count = slop_getgrouplist_checked_file(
+        "/etc/group", svc->user, svc->gid, svc->groups,
+        sizeof svc->groups / sizeof svc->groups[0]);
+    /* Preserve the per-unit failure path and its journal diagnostic. */
+    if (svc->group_count < 0)
+        svc->group_error = errno;
     return 0;
 }
 
@@ -806,6 +812,17 @@ int service_definition_equal(const struct service *a, const struct service *b)
         strcmp(a->description, b->description) != 0 ||
         strcmp(a->exec, b->exec) != 0 ||
         strcmp(a->workdir, b->workdir) != 0 ||
+        a->has_user != b->has_user ||
+        (a->has_user &&
+         (strcmp(a->user, b->user) != 0 ||
+          strcmp(a->home, b->home) != 0 ||
+          strcmp(a->shell, b->shell) != 0)) ||
+        a->has_group != b->has_group ||
+        (a->has_group && strcmp(a->group, b->group) != 0) ||
+        a->uid != b->uid || a->gid != b->gid ||
+        a->group_error != b->group_error || a->group_count != b->group_count ||
+        (a->group_count > 0 && memcmp(a->groups, b->groups,
+                                      (size_t)a->group_count * sizeof(gid_t)) != 0) ||
         a->type != b->type || a->restart != b->restart ||
         a->restart_delay_ms != b->restart_delay_ms ||
         a->stop_timeout_ms != b->stop_timeout_ms ||

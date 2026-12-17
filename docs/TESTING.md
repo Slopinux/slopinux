@@ -210,7 +210,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   and `tty` without `console = interactive` rejected; a changed tty is a definition
   change; two enabled interactive units with the same explicit tty are rejected while
   a disabled duplicate or two different ttys are allowed, D-124), compares definitions
-  field by field and exercises
+  field by field (including user/group names, uid/gid, home, shell and supplementary
+  groups). The guest changes only a membership and verifies the replacement's
+  `Groups:` after exec. The host also exercises
   the pure reconciliation plan: new/newly enabled → start, disabled/removed → stop,
   changed running → restart, unchanged → untouched, changed stopped → definition only,
   dependent cascades, and `RELOAD NAME` for unchanged/start/restart/disabled/unknown.
