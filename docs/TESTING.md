@@ -9,9 +9,18 @@ The D-102 security regressions include an expired account with a correct passwor
 in both console-login suites. `sloplog-test` also verifies that hostile controls,
 literal backslashes, UTF-8 bytes and embedded newlines remain intact in the stored
 record but are escaped/indented in the client output. Its two rendering assertions
-fail against the original client. The manual console-descriptor probe is recorded
-in D-102: that scenario already revoked descriptors before the patch, so it is
-not evidence of a newly fixed exploit.
+fail against the original client. D-188 adds the permanent console-session
+compatibility test to `login-console-test.py`: in alice's session it starts a
+same-session background job and a detached `setsid` descendant that ignore SIGHUP
+and keep their inherited descriptors plus an extra `/dev/tty` descriptor; after
+normal logout and after SIGKILL of a replacement session leader it checks from the
+new session that the old descriptors are revoked (EOF/EIO), unprivileged console
+reopens are refused, the new session has a working controlling terminal and PID 1
+still logs on the console after the new getty's `vhangup`. The test passes with
+both the patched and pre-D-102 supervisor on kernel 7.3.7-zen1-1-zen, so it is
+compatibility/defense-in-depth evidence, not a failed-before/passed-after exploit
+regression. `slopinit/supervise.c` documents the same qualification in the
+`vhangup` comment; D-188 reviews initial-open, reopen and fallback failure paths.
 
 The D-103 QEMU regressions check `/run` ownership/mode, statfs capacity against
 10% of the guest's MemTotal, and an EACCES result from an unprivileged service's
@@ -486,7 +495,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   temporary file or intent record left in `/etc` (D-083), the `login` failure records
   in `sloplog`, and a clean poweroff (D-048). The report records the accelerator, the
   deadlines and the time of each PBKDF2 step (D-081), and the requested and booted
-  image; the first check is that they are the same file (46 checks).
+  image; the first check is that they are the same file. Since D-188 it also
+  checks surviving same-session and detached `setsid` descendants after normal
+  logout and SIGKILL, refused unprivileged console reopens, the new session's
+  controlling terminal and PID 1 console logs after `vhangup` (89 checks).
 - `make run-test-slopinit-ubsan` (part of `run-tests`) — the slopinit self-test image
   rebuilt with `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan` and
   `slopsh-ubsan`; it must print the normal 144-check `slopinit-selftest: PASS` banner,
@@ -494,8 +506,8 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-login-ubsan` (part of `run-tests`) — the console-login image with
   `login-ubsan`, `passwd-ubsan`, `slopbox-ubsan`, `slopsh-ubsan`, `slopinit-ubsan` and
   `sloplogd-ubsan`, booted through its own target `make run-login-ubsan`
-  (`RUN_TARGET`); all 46 login/passwd checks must pass, including that QEMU got the
-  UBSan image. Both UBSan console suites get 70 s per PBKDF2 step instead of 25 s (see
+  (`RUN_TARGET`); all 89 login/passwd/console-session checks must pass, including
+  that QEMU got the UBSan image. Both UBSan console suites get 70 s per PBKDF2 step instead of 25 s (see
   "QEMU accelerator and deadlines"). Until 2026-12-06 this suite started `make
   run-login`, whose recipe sets the normal image itself, so it booted the normal login
   image (found by the PR #101 review; D-056 correction).

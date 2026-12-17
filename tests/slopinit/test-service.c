@@ -1,8 +1,9 @@
 /*
- * Test-only service process for the slopinit QEMU suite. Modes are selected by argv[1]:
- * hello, oneshot, flaky, sleeper, stubborn, orphan, chatter, flood, hang, follow,
- * user (report the identity PID 1 gave the process), notify-ok, notify-slow,
- * notify-none, notify-spoof and fail-after.
+ * Test-only service process for the slopinit and console-login QEMU suites
+ * (console-probe.c handles tty-detach, tty-same and tty-current for the login suite).
+ * Modes are selected by argv[1]: hello, oneshot, flaky, sleeper, stubborn, orphan,
+ * chatter, flood, hang, follow, user (report the identity PID 1 gave the process),
+ * notify-ok, notify-slow, notify-none, notify-spoof, fail-after, and the tty-* modes.
  */
 
 #include <errno.h>
@@ -16,6 +17,8 @@
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "console-probe.h"
 
 static void say(const char *text)
 {
@@ -189,6 +192,14 @@ int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
 
+    if (strcmp(mode, "tty-detach") == 0 || strcmp(mode, "tty-same") == 0 ||
+        strcmp(mode, "tty-current") == 0) {
+        if (argc != 4) {
+            say("test-service: tty mode needs TRIGGER RESULT\n");
+            return 2;
+        }
+        return slopinit_console_probe(mode, argv[2], argv[3]);
+    }
     if (strcmp(mode, "user") == 0) {
         report_identity();
         return 0;

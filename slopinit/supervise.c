@@ -483,14 +483,17 @@ static void child_exec_interactive(struct service *svc)
     if (console < 0)
         child_fail(svc, "open the console", errno);
     /*
-     * Revoke every descriptor a previous session still holds on this tty before the
-     * new session uses it. A process left behind by an earlier login (a background job
-     * that ignores SIGHUP, or one that called setsid) keeps its inherited console fd
-     * when that session's shell exits; without the hangup it could read the next
-     * user's name and password, or draw a fake login prompt, on the same tty.
-     * vhangup leaves /dev/console opens alone, so PID 1's log descriptor survives.
-     * The hangup also drops this session's controlling tty; reopening the tty without
-     * O_NOCTTY makes it the controlling terminal again. Fails closed.
+     * Defense in depth for the console: explicitly hang up this session's controlling
+     * tty before reopening it. On the reviewed Linux kernel (7.3.7-zen1-1-zen,
+     * D-188), session-leader exit already hangs up the controlling tty, so the QEMU
+     * review saw inherited descriptors of surviving background and setsid descendants
+     * revoked after both logout and SIGKILL even with the pre-D-102 supervisor. This
+     * call does not fix a demonstrated pre-patch leak in those paths; it keeps the
+     * hangup local to the supervisor as defense in depth for other configurations or
+     * lifetime paths. vhangup leaves /dev/console opens alone, so PID 1's log
+     * descriptor survives. The hangup drops this session's controlling tty;
+     * reopening the tty without O_NOCTTY makes it the controlling terminal again.
+     * Setup failures end the child before exec (fail closed).
      */
     {
         struct sigaction ignore;

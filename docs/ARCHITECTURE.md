@@ -282,9 +282,12 @@ Common conventions every component follows. Expanded as components appear.
 
 The D-102 hardening adds account-expiry and password-inactivity checks after
 password verification; forced password changes are not implemented. Interactive
-service startup explicitly hangs up and reopens its console. The journal client
-escapes control/non-ASCII message bytes and literal backslashes and indents
-embedded newlines without changing stored payloads.
+service startup explicitly hangs up and reopens its console as defense in depth
+(D-188): on the reviewed kernel, session-leader exit already revokes surviving
+descendants' tty descriptors after logout and SIGKILL, so this is not a
+demonstrated pre-patch exploit fix. The journal client escapes control/non-ASCII
+message bytes and literal backslashes and indents embedded newlines without
+changing stored payloads.
 
 D-103 mounts `/run` as tmpfs with mode 0755 and a capacity limit of 10% of RAM.
 Ordinary users cannot create entries in its root. A service requiring writable

@@ -125,6 +125,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-103 | Restrict the runtime tmpfs from the owner's second security patch | project (this file) |
 | D-110 | Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification | [slopcrypto](slopcrypto/DECISIONS.md) |
 | D-122 | Decisions split into project-wide and per-component files | project (this file) |
+| D-188 | Narrow the Stage 7 stale-console claim to defense in depth | project (this file) |
 
 ---
 
@@ -1366,6 +1367,10 @@ one and mark the old one `Superseded by D-NNN`.
   regression fails two assertions with the original client and passes all 59
   checks with the patched client, with both ordinary and UBSan daemons. Full
   host/QEMU results are recorded in STATUS.md. No dependency was added.
+- **Update (D-188):** the console review was extended to the session/tty
+  lifecycle, surviving background/detached descendants and open/reopen failure
+  paths; the vulnerability assertion in the comment was narrowed to explicit
+  defense in depth. See D-188.
 
 ## D-103 — Restrict the runtime tmpfs from the owner's second security patch
 
@@ -1427,3 +1432,82 @@ one and mark the old one `Superseded by D-NNN`.
   AGENTS.md §6) rather than asking each author to redo it.
 - **Not done here:** `STATUS.md` (about 1,000 lines of session log above the current state)
   and `TESTING.md` (about 1,000 lines of per-component test descriptions) are not split yet.
+
+## D-188 — Narrow the Stage 7 stale-console claim to defense in depth
+
+- **Date:** 2026-12-17 · **Status:** implemented (#117); amends D-102's console
+  review qualification.
+- **Problem:** the D-102 source comment claimed that a process left by an earlier
+  login (a background job ignoring SIGHUP or one that called `setsid`) keeps a
+  usable console descriptor across logout, so without the added `vhangup` it
+  could read the next user's credentials or draw a fake login prompt. The only
+  review evidence was one guest probe on kernel 7.3.7-zen1-1-zen, where both the
+  original and the patched supervisor returned EIO on write and EOF on read. #117
+  asked for the exact session/tty lifecycle, normal logout, abnormal termination,
+  surviving background/detached processes and terminal open/reopen failure
+  behaviour before keeping or narrowing that claim.
+- **Demonstrated in QEMU (kernel 7.3.7-zen1-1-zen):** the capture and login path
+  is one session leader PID (`getty` execs `login`, which execs the shell) with no
+  process change. On the login image, `/dev/ttyS0` and `/dev/console` are 0600
+  root:root (`/dev/tty` is 0666). A uid 1000 login session (`alice`) started an
+  ignored-SIGHUP/TTIN/TTOU background job in the same session and a forked
+  descendant that called `setsid`; both kept inherited descriptors 0–2 plus an
+  extra `/dev/tty` descriptor opened while the session was live. After a normal
+  `logout` (session leader exit 0) **and** after `SIGKILL` to the session leader,
+  on the patched supervisor **and** on a temporary pre-D-102 supervisor built
+  from `d932249e^`:
+  - every old descriptor was no longer a tty, nonblocking read returned EOF (0),
+    and write returned EIO (-1, errno 5); the detached descendant had its own
+    session, while the background job stayed in the old session;
+  - unprivileged reopen attempts on `/dev/ttyS0` and `/dev/console` returned
+    EACCES (13), and `/dev/tty` returned ENXIO (6);
+  - a new login session acquired a controlling terminal (`isatty(0)=1`,
+    `tcgetattr` succeeds, `tcgetpgrp(0)` equals its process group) and `/dev/tty`
+    opens; PID 1's console logging continued after the new getty's `vhangup`
+    (for example the reaped-orphan record from the probe).
+  Thus the tested ordinary logout and fatal-signal paths already hang up the tty
+  in the kernel before the next session's `vhangup`; the patch did not change
+  their outcome. The failed reproduction is not proof that no other path exists.
+- **Terminal open/reopen failure behaviour (source review and temporary
+  instrumented QEMU images under `build/`, not committed):** in
+  `child_exec_interactive`, a failed initial open, `sigaction`, `vhangup`, reopen
+  or SIGHUP restore calls `child_fail` and exits the child 127 before `dup2`/exec
+  (fail closed). Injecting an initial-open EACCES and a post-`vhangup` reopen EIO
+  each produced `slopinit: getty: open/reopen the console failed: errno N` on the
+  inherited console descriptor, parent status 32512 and `restarting in 0 ms`;
+  getty retried rapidly (~392 and ~335 attempts in 2 s) with no prompt and no
+  kernel panic, while PID 1's `/dev/console` log descriptor still worked after
+  the successful `vhangup`. With the helper forced to `/dev/console` for both
+  opens (the sysfs-active fallback), `setsid` + open `/dev/console` leaves no
+  controlling terminal (`tty_nr=0`, `/dev/tty` ENXIO), `vhangup()` returned 0 as
+  a no-op on this kernel, and the login prompt still appeared, without a
+  controlling terminal, under both supervisors. Failure of `vhangup` itself
+  (for example missing capability or kernel support) follows the same source
+  fail-closed path; it was not separately injected.
+- **Choice:** keep the explicit `vhangup`/reopen as **defense in depth**, not as
+  a demonstrated fix for a pre-patch leak. The source comment now states that
+  Linux's session-leader exit already hangs up the tty in the tested logout and
+  SIGKILL paths, that the call keeps the hangup local to the supervisor for other
+  configurations or lifetime paths, and that setup failures fail closed. Retain
+  a permanent compatibility test in `run-test-login`/`run-test-login-ubsan`: it
+  starts the same-session and detached descendants before alice's first logout,
+  triggers them after the next alice login and after killing that replacement
+  session leader with SIGKILL, and checks revoked descriptors, refused reopens,
+  the new session's controlling terminal and PID 1's post-vhangup log. The test
+  passes all 89 checks with both the patched and pre-D-102 supervisor on kernel
+  7.3.7-zen1-1-zen, so it is compatibility evidence, not a failed-before/passed-
+  after exploit regression.
+- **Assumptions and limits:** results cover QEMU's serial console `ttyS0` on
+  kernel 7.3.7-zen1-1-zen, normal exit and SIGKILL of a single-threaded session
+  leader, and an unprivileged login user whose device nodes are 0600 root:root.
+  Other fatal signals use the same kernel exit path but were not run separately.
+  A privileged (root) descendant can reopen `/dev/ttyS0` by path; root is outside
+  the credential boundary, and this review did not establish a root-reopen leak.
+  Other console drivers/VT configurations, kernels with different hangup
+  behaviour, multithreaded session leaders and future interactive-unit
+  configurations remain assumptions outside the demonstrated set.
+- **Evidence:** permanent test `login-console-test.py` PASS 89 checks with
+  KVM/kernel 7.3.7-zen1-1-zen (pre-D-102 image also 89); `make run-tests` PASS
+  all 22 QEMU suites with no kernel panic; targeted logs and temporary
+  failure-injection images remain under ignored `build/`; full check results are
+  recorded in STATUS.md. No dependency was added.
