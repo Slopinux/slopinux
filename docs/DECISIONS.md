@@ -1467,8 +1467,8 @@ one and mark the old one `Superseded by D-NNN`.
   the record to that uid/gid, and calls the existing `rate_allow()` table for an explicit
   non-root uid before appending; a dropped record increments the existing `rate_limited`
   counter. An absent `uid=` and `uid=0` stay trusted and unlimited, so the existing
-  root-only managed bursts still work. `sloplog` prints the uid and gid on
-  non-root managed records and reports the counter as
+  root-only managed bursts still work. `sloplog` prints the uid and gid on managed
+  records whose uid or gid is non-zero and reports the counter as
   `journal record(s) rate-limited`.
 - **Why:** This closes the bypass with one optional wire extension and no second rate
   table. Only PID 1 and the root-only writers can send on `/run/slop/log.sock`, so a

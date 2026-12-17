@@ -713,6 +713,20 @@ def main():
               managed_counters["rate_limited"] - before_rate >= 10,
               f"before={before_rate} after={managed_counters}")
 
+        # A root unit with a non-root group is stored with that gid; sloplog must
+        # show the identity even though the uid is 0.
+        root_group_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        root_group_sock.connect(str(WORK / "log.sock"))
+        try:
+            ingest(root_group_sock, "managedrootgroup", "root group\n",
+                   uid=0, gid=managed_gid)
+            wait_until(lambda: journal_state("service=managedrootgroup")[0])
+        finally:
+            root_group_sock.close()
+        check("a root managed sender with a non-root gid is visible in sloplog",
+              f"uid=0 gid={managed_gid}".encode() in
+              query("-u", "managedrootgroup", "-n", "1").stdout)
+
         # A write failure (file-size limit standing in for a full disk) is counted
         # and the daemon keeps serving. The unit suite injects ENOSPC and EIO too.
         logd = stop_logd(logd)

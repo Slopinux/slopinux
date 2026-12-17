@@ -162,7 +162,7 @@ static void print_prefix(unsigned long long timestamp, int pid, unsigned int uid
     if (origin == 1)
         (void)printf("devlog:%s[%d] uid=%u gid=%u%s: ", ident, pid, uid, gid,
                      strcmp(stream, "err") == 0 ? "!" : "");
-    else if (uid != 0)
+    else if (uid != 0 || gid != 0)
         (void)printf("%s[%d] uid=%u gid=%u%s: ", service, pid, uid, gid,
                      strcmp(stream, "err") == 0 ? "!" : "");
     else
