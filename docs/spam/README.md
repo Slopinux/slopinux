@@ -1158,7 +1158,7 @@ or an `https://` one since D-120):
 | `metadata/root/N.json` | root version N = 1, 2, …: identity, role keys and thresholds | `metadata/` |
 | `metadata/snapshot/N.json` | snapshot version N: the exact targets file of this repository version | `metadata/` |
 | `metadata/targets/N.json` | targets version N: packages, versions, architectures, download locations, checksums, publisher keys, dependency information | `packages.json` |
-| anywhere a targets entry points | `.slpkg` archives (relative path or HTTP(S) URL; may be hosted separately) | — |
+| anywhere a targets entry points | `.slpkg` archives (a relative path below the repository root; a full URL is refused, D-118) | — |
 
 Signatures are embedded in every file instead of a separate `signatures/` directory,
 so a file and its signatures can never be read from two different repository
@@ -1357,8 +1357,9 @@ verifies with one of the entry's publisher keys (`PackageKey`), and its signed
 package metadata repeats the entry's name, version, architectures, dependency
 arrays, `provides`, `conflicts` and description exactly (`PackageMismatch`). A malformed archive
 signed by a named key gives `Package(error)`. `fetch_package` reads a relative
-location through the transport (bounded by the listed length); an absolute URL is
-`Location` (the commands download absolute `http://` locations themselves, D-118). `repository::describe` builds an entry from a signed
+location through the transport (bounded by the listed length); a full URL is
+`Location` in this library function, and the commands refuse it as `unsupported`
+before any request (D-118 171.b). `repository::describe` builds an entry from a signed
 archive for repository tooling.
 
 **Selection** (decisions 7, 8 and 11): `repository::select(sources, name,
@@ -3873,7 +3874,11 @@ repository/
 ```
 
 
-Package archives can be hosted separately from repository metadata.
+Package archives can be hosted separately from repository metadata. (The owners'
+later answer 171.b, implemented since D-118, refuses a full URL as an archive
+location: archives come only from the repository's own servers; see the HTTP
+repositories implementation notes, "HTTP repositories (Stage 8 #10 part 2,
+D-118)".)
 
 Repository metadata must include:
 

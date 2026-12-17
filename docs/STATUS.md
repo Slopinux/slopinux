@@ -68,6 +68,13 @@ path); Clippy for the spam library, `spam` and `spam-build-fixture` PASS; `make
 decisions-check` PASS. Not run: `spam-unit-run` after the review fixes, `make
 check`, `make run-tests`, the QEMU suites; CI runs them.
 
+**Archive-location documentation alignment (PR #215, 2026-12-16).**
+`docs/spam/README.md` now states consistently that package archives come only
+from the repository's own servers (a full URL is refused, D-118 171.b): the
+repository-metadata note no longer says the commands download absolute
+`http://` locations, and the specification note names the HTTP repositories
+implementation section instead of pointing at §11 itself.
+
 **Nineteen reviewed PRs combined with main (branch `merge-reviewed-prs`, 2026-12-17,
 owner request, Claude Opus 5.5).** #244 to #255, #257, #261, #263, #268, #269, #271 and
 #273, each reviewed and approved separately, are merged here in number order. Only this
@@ -3550,6 +3557,8 @@ decisions-check`. No CI: the PR conflicts with its base.
 **Review #213 (2026-12-17)** — docs: fix live repository publication order and version inventory. Tested Bash block outside REPO: public files copied, lock excluded, forced extraction failure kept the previous index.
 
 **Review #214 (2026-12-17)** — docs: clarify signing key formats and role rotation. spam-build-run PASS (2391 checks, root-only case skipped).
+
+**Review #215 (2026-12-17)** — docs: reconcile archive location notes with main. decisions-check PASS.
 
 ## In progress
 
