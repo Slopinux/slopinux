@@ -862,6 +862,15 @@ fn cleanup_after_commit(c: &mut Checks) {
         );
         let after = Repos::open(&root, &path, Policy::Private, false).unwrap();
         if command == "remove" {
+            let file = format!("{}.pem", old_ca);
+            blocked.unlink("keep").unwrap();
+            dir.remove_dir(&file).unwrap();
+            dir.write_new_mode(&file, b"old CA", 0o600).unwrap();
+            let result = repo_cli::update(&target, None, no_fault);
+            c.check(
+                matches!(result, Ok((_, None))) && !dir.children().unwrap().contains(&file),
+                "update retries cleanup even after the last repository was removed",
+            );
             c.check(after.list.find("secure").is_none(), "repo remove: the removal is committed despite the cleanup failure");
         } else {
             let new_ca = after.list.entries.first().and_then(|e| e.ca.as_ref()).map(|ca| ca.file.clone());

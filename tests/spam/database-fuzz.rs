@@ -141,7 +141,7 @@ fn command_and_profile<'a>(args: &[&'a [u8]]) -> (Option<&'a [u8]>, bool) {
             }
             continue;
         }
-        if command.is_none() {
+        if command.is_none() && !word.is_empty() {
             command = Some(word);
             if positional {
                 break;
@@ -152,10 +152,22 @@ fn command_and_profile<'a>(args: &[&'a [u8]]) -> (Option<&'a [u8]>, bool) {
 }
 
 pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
+    for (line, ok) in [
+        ("spam --yes cache clean --profile work", false),
+        ("spam --profile work cache clean", false),
+        ("spam cache --profile work clean", false),
+        ("spam --yes cache clean", true),
+    ] {
+        let args: Vec<&[u8]> = line.split(' ').map(str::as_bytes).collect();
+        if spam::cli::validate_arguments(&args).is_ok() != ok {
+            return Err(format!("unexpected cache argument result: {}", line));
+        }
+    }
     // The scanner must find the command after leading options and after an
     // option's value, and only count --profile before `--` (#200).
     if command_and_profile(&[b"spam", b"--yes", b"cache", b"clean", b"--profile", b"work"])
         != (Some(&b"cache"[..]), true)
+        || command_and_profile(&[b"spam", b"", b"cache", b"--profile", b"work"]) != (Some(&b"cache"[..]), true)
         || command_and_profile(&[b"spam", b"--root", b"cache", b"list", b"--profile", b"work"])
             != (Some(&b"list"[..]), true)
         || command_and_profile(&[b"spam", b"--profile", b"cache", b"clean"]) != (Some(&b"clean"[..]), true)

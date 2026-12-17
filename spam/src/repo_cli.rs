@@ -802,6 +802,8 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
         repos.list.find(n).ok_or_else(|| missing(n))?;
     }
     if repos.list.entries.is_empty() {
+        // A failed post-commit CA deletion can outlive the last repository.
+        repos.remove_unnamed(hook)?;
         return Ok(((Json::Array(Vec::new()), "no repositories configured".to_string()), None));
     }
     let now = fs::now()?;
@@ -1213,7 +1215,12 @@ fn installed(root: &Fd, policy: fs::Policy) -> (Vec<(String, database::Record)>,
 /// `spam info` of an installed package (owners' answer 161.b of D-130): when
 /// its repository is usable and no longer offers it, what `check` reports.
 pub fn installed_gone(target: &Target, name: &str, version: &str, repository: &str) -> Result<Option<Gone>> {
-    let (_repos, loaded) = snapshot(target, fs::now()?)?;
+    let Ok(now) = fs::now() else {
+        return Ok(None);
+    };
+    let Ok((_repos, loaded)) = snapshot(target, now) else {
+        return Ok(None);
+    };
     let Some(i) = loaded.entries.iter().position(|e| e.name == repository) else {
         return Ok(None);
     };
@@ -1297,6 +1304,8 @@ pub struct Health {
     /// None when it is usable now, else the reason code (as `repo list` gives
     /// it) and its message (a damaged state names the file and the remedy).
     pub problem: Option<(String, String)>,
+    /// True when `problem` is the stored CA certificates, not the trusted state.
+    pub ca_damage: bool,
 }
 
 /// Every configured repository in list order, from the stored state only:
@@ -1306,13 +1315,19 @@ pub fn health(target: &Target) -> Result<Vec<Health>> {
     let (repos, loaded) = snapshot(target, now)?;
     let mut out = Vec::new();
     for (i, (entry, state)) in repos.list.entries.iter().zip(&loaded.states).enumerate() {
-        let problem = match state {
-            Err(why) => Some((repo_config::code(MetaError::State), repos.damaged(entry, why))),
-            Ok(_) => loaded
-                .reason(i)
-                .map(|r| (repo_config::code(r), repo_config::describe(r))),
+        let (problem, ca_damage) = match state {
+            Err(why) => {
+                let ca_damage = why.ca;
+                (Some((repo_config::code(MetaError::State), repos.damaged(entry, why))), ca_damage)
+            }
+            Ok(_) => (
+                loaded
+                    .reason(i)
+                    .map(|r| (repo_config::code(r), repo_config::describe(r))),
+                false,
+            ),
         };
-        out.push(Health { name: entry.name.clone(), problem });
+        out.push(Health { name: entry.name.clone(), problem, ca_damage });
     }
     Ok(out)
 }

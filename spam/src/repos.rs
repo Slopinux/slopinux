@@ -326,7 +326,7 @@ impl Repos {
     /// (checkpoint `repo-ca-removed`), so `repo remove` deletes the removed
     /// repository's CA file this way after its commit.
     pub fn remove_unnamed(&self, hook: Hook) -> Result<usize> {
-        let dir = self.dir()?;
+        let Some(dir) = &self.dir else { return Ok(0) };
         let named: Vec<String> = self.list.states().map(state_file).collect();
         let cas: Vec<String> = self.list.entries.iter().filter_map(|e| e.ca.as_ref()).map(|c| ca_file(&c.file)).collect();
         let mut removed = 0;
