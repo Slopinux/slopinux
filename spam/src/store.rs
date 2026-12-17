@@ -502,7 +502,8 @@ impl Store {
             let layout = aliases::layout(&self.db, &graph)?;
             let root = self.current_tree()?;
             let owners = self.db.owners()?;
-            audit_profile(&root, "", &owners, &self.path, self.policy().owner())?;
+            let shown = format!("{}/current/tree", self.target.shown_profile());
+            audit_profile(&root, "", &owners, &self.path, self.policy().owner(), &shown)?;
             aliases::audit(&self.current_aliases()?, &layout, &self.path, self.policy())?;
         }
         Ok(())
@@ -536,7 +537,10 @@ impl Store {
             }
         }
         if self.db.is_default(p) {
-            check_paths(&self.current_tree()?, p, &self.path, self.policy().owner())?;
+            check_paths(&self.current_tree()?, p, &self.path, self.policy().owner()).map_err(|e| match e {
+                Error::Dirty(path) => Error::Dirty(format!("{}/current/tree/{}", self.target.shown_profile(), path)),
+                other => other,
+            })?;
         }
         Ok(())
     }
@@ -683,7 +687,12 @@ pub fn audit_object(objects: &Fd, policy: Policy, record: &Record) -> Result<()>
         return Err(Error::Dirty(format!("database manifest: {}", record.identity())));
     }
     let root = object.managed_dir("root", false, policy)?;
-    audit_directory(&root, &record.files, policy.owner())?;
+    audit_directory(
+        &root,
+        &record.files,
+        policy.owner(),
+        &format!("store/{}/root", record.archive),
+    )?;
     Ok(())
 }
 /// Prepare the store object of `record` in `objects` (`STATE/store`) privately
@@ -816,15 +825,46 @@ fn expected_file(root: &Fd, leaf: &str, file: &File, owner: u32) -> Result<()> {
     }
     Ok(())
 }
-fn audit_directory(root: &Fd, files: &[File], owner: u32) -> Result<()> {
+fn audit_directory(root: &Fd, files: &[File], owner: u32, shown_root: &str) -> Result<()> {
     let map = files.iter().map(|f| (f.path.as_str(), f)).collect();
-    audit_payload(root, "", &map, owner)
+    audit_payload(root, "", &map, owner, shown_root)
+}
+/// The first name by which the sorted `actual` and `expected` entries differ,
+/// with whether it is unexpected or missing.
+pub(crate) fn first_name_mismatch(actual: &[String], expected: &[&str]) -> Option<String> {
+    let mut a = 0;
+    let mut e = 0;
+    while a < actual.len() && e < expected.len() {
+        match actual[a].as_str().cmp(expected[e]) {
+            core::cmp::Ordering::Equal => {
+                a += 1;
+                e += 1;
+            }
+            core::cmp::Ordering::Less => return Some(format!("unexpected entry {}", crate::display::line(&actual[a]))),
+            core::cmp::Ordering::Greater => return Some(format!("missing entry {}", expected[e])),
+        }
+    }
+    if let Some(name) = actual.get(a) {
+        Some(format!("unexpected entry {}", crate::display::line(name)))
+    } else {
+        expected.get(e).map(|name| format!("missing entry {}", name))
+    }
+}
+/// The directory as shown in audit errors: the root path or a subdirectory,
+/// always ending in `/`.
+fn shown_directory(shown_root: &str, prefix: &str) -> String {
+    if prefix.is_empty() {
+        format!("{}/", shown_root)
+    } else {
+        format!("{}/{}/", shown_root, prefix)
+    }
 }
 fn audit_payload(
     root: &Fd,
     prefix: &str,
     files: &alloc::collections::BTreeMap<&str, &File>,
     owner: u32,
+    shown_root: &str,
 ) -> Result<()> {
     let expected: Vec<&str> = files
         .keys()
@@ -838,10 +878,11 @@ fn audit_payload(
         })
         .collect();
     let actual = root.children()?;
-    if actual.iter().map(String::as_str).collect::<Vec<_>>() != expected {
+    if let Some(mismatch) = first_name_mismatch(&actual, &expected) {
         return Err(Error::Dirty(format!(
-            "missing or unmanaged files in store/{}",
-            prefix
+            "missing or unmanaged files in {}: {}",
+            shown_directory(shown_root, prefix),
+            mismatch
         )));
     }
     for name in actual {
@@ -851,21 +892,26 @@ fn audit_payload(
             format!("{}/{}", prefix, name)
         };
         let file = files[path.as_str()];
-        expected_file(root, &name, file, owner)?;
+        expected_file(root, &name, file, owner).map_err(|e| match e {
+            Error::Dirty(path) => Error::Dirty(format!("{}/{}", shown_root, path)),
+            other => other,
+        })?;
         if file.kind == "directory" {
-            audit_payload(&root.dir(&name)?, &path, files, owner)?;
+            audit_payload(&root.dir(&name)?, &path, files, owner, shown_root)?;
         }
     }
     Ok(())
 }
 /// Compare a merged tree on disk with its expected entries exactly; every entry
-/// must belong to `owner` (the scope's owner, D-093).
+/// must belong to `owner` (the scope's owner, D-093). `shown_root` names the
+/// tree's root in messages (`tree/`'s full path or `aliases/NAME`).
 pub(crate) fn audit_profile(
     root: &Fd,
     prefix: &str,
     files: &Tree,
     state: &str,
     owner: u32,
+    shown_root: &str,
 ) -> Result<()> {
     let expected: Vec<&str> = files
         .keys()
@@ -879,10 +925,11 @@ pub(crate) fn audit_profile(
         })
         .collect();
     let actual = root.children()?;
-    if actual.iter().map(String::as_str).collect::<Vec<_>>() != expected {
+    if let Some(mismatch) = first_name_mismatch(&actual, &expected) {
         return Err(Error::Dirty(format!(
-            "missing or unmanaged active paths in {}",
-            prefix
+            "missing or unmanaged active paths in {}: {}",
+            shown_directory(shown_root, prefix),
+            mismatch
         )));
     }
     for name in actual {
@@ -894,13 +941,13 @@ pub(crate) fn audit_profile(
         let (package, file) = files[path.as_str()];
         let st = lstat(root, &name)?;
         if st.st_uid != owner {
-            return Err(Error::Dirty(path));
+            return Err(Error::Dirty(format!("{}/{}", shown_root, path)));
         }
         if file.kind == "directory" {
             if st.st_mode & ffi::S_IFMT != ffi::S_IFDIR || st.st_mode & 0o7777 != file.mode {
-                return Err(Error::Dirty(path));
+                return Err(Error::Dirty(format!("{}/{}", shown_root, path)));
             }
-            audit_profile(&root.dir(&name)?, &path, files, state, owner)?;
+            audit_profile(&root.dir(&name)?, &path, files, state, owner, shown_root)?;
         } else {
             let target = if file.kind == "file" {
                 format!("{}/store/{}/root/{}", state, package.archive, path)
@@ -908,7 +955,7 @@ pub(crate) fn audit_profile(
                 file.target.clone()
             };
             if st.st_mode & ffi::S_IFMT != ffi::S_IFLNK || root.readlink(&name)? != target {
-                return Err(Error::Dirty(path));
+                return Err(Error::Dirty(format!("{}/{}", shown_root, path)));
             }
         }
     }

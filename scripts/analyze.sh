@@ -36,14 +36,48 @@ mkdir -p "$REPORTS" "$LOGS" "$OUT" || exit 1
 # fetched external sources. A new top-level component must never be skipped because
 # nobody edited a list here. ANALYZE_ROOTS overrides discovery for the self-test.
 search_desc=${ANALYZE_ROOTS:-the repository}
+find_out="$OUT/analyze-sources-$stamp.list"
+find_err="$OUT/analyze-sources-$stamp.err"
+find_status=0
 if [ -n "${ANALYZE_ROOTS:-}" ]; then
     # shellcheck disable=SC2086
-    sources=$(find $ANALYZE_ROOTS -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
+    find $ANALYZE_ROOTS -type f -name '*.c' >"$find_out" 2>"$find_err" || find_status=$?
 else
-    sources=$(find . \
+    find . \
         \( -path ./.git -o -path ./build -o -path ./external -o -path ./images \) -prune -o \
-        -type f -name '*.c' -print 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort)
+        -type f -name '*.c' -print >"$find_out" 2>"$find_err" || find_status=$?
 fi
+if [ "$find_status" -ne 0 ] || [ -s "$find_err" ]; then
+    reason="source search failed under: $search_desc"
+    if [ "$find_status" -ne 0 ]; then
+        reason="$reason (find exited with status $find_status)"
+    fi
+    if [ -s "$find_err" ]; then
+        find_message=$(tr '\n' ' ' <"$find_err")
+        reason="$reason: $find_message"
+    fi
+    echo "analyze: FAIL: source search failed under: $search_desc" >&2
+    if [ "$find_status" -ne 0 ]; then
+        echo "    find exited with status $find_status" >&2
+    fi
+    if [ -s "$find_err" ]; then
+        sed 's/^/    /' "$find_err" >&2
+    fi
+    {
+        echo "test: GCC -fanalyzer static analysis"
+        echo "when: $stamp"
+        echo "result: FAIL"
+        echo "reason: $reason"
+    } >"$report"
+    rm -f "$find_out" "$find_err"
+    exit 1
+fi
+if [ -n "${ANALYZE_ROOTS:-}" ]; then
+    sources=$(LC_ALL=C sort <"$find_out")
+else
+    sources=$(sed 's|^\./||' "$find_out" | LC_ALL=C sort)
+fi
+rm -f "$find_out" "$find_err"
 
 if [ -z "$sources" ]; then
     echo "analyze: FAIL: no C sources found under: $search_desc" >&2

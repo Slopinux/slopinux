@@ -134,3 +134,30 @@ file; the rules and the index of all decisions are in
   anti-aliasing or alpha blending; `text` is centered on a black screen and its
   scale is limited to 1..16 at the command line. A framebuffer terminal, a font
   atlas/viewer and key input are later (G4).
+
+## D-174 — G4b local desktop on a supervised virtual terminal
+
+- **Date:** 2026-12-16 · **Status:** implemented in the dedicated graphics image.
+- **Problem:** exercise D-173 with real input and recover the text console even
+  when the renderer is killed. A signal handler in a single process cannot
+  recover from SIGKILL. Polling the current VT would permit reading input after
+  a switch. QEMU's VMware port also routes pointer events to a separate absolute
+  device on some kernels; the relative device opens but receives no motion.
+- **Choice:** `run-gfx` alone selects `-machine vmport=off` for the relative
+  PS/2 pointer. Stage i8042, atkbd, evdev and psmouse alongside bochs (skip
+  builtins). Discover keyboard and mouse by capability in event0..31, grab them
+  exclusively, process motion on SYN_REPORT and cancel capture on SYN_DROPPED.
+  Poll devices and a parent-lifetime pipe; no idle redraw timer.
+- **Privilege and lifecycle:** a root command in the serial-only graphics
+  image, no setuid installation. The parent takes active text tty1 in VT_PROCESS
+  mode. The child opens the devices, maps fb0, clears supplementary groups and
+  becomes gid/uid 65534 before processing events. It handles no client traffic.
+  Parent handles release, termination and child notifications via signalfd,
+  reaps the renderer before restoring text and handing off the VT. F2 exits and
+  activates tty2; external VT release requests also end the session. A killed
+  supervisor closes the pipe but cannot itself restore the VT; serial rescue
+  remains necessary in that case. No login or multi-seat support in this image.
+- **Rendering:** keep a wallpaper, two opaque local windows and a retained
+  composition in RAM. Copy dirty spans to the XRGB8888 framebuffer, restore
+  the old software cursor from RAM, then paint the new cursor. Bound output to
+  640x480 through 4096x2160; no vsync or frame-rate claim. No new protocol ABI.
