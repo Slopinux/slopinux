@@ -277,7 +277,8 @@ enum Memo {
     },
 }
 /// The resolution state shared by all links of one tree. Nothing is allocated
-/// per link: sloplibc's allocator walks every block on each call (D-129).
+/// per link: sloplibc's allocator walked every block on each call when this was
+/// written (before D-121; D-129).
 struct Links<'s, 'a> {
     nodes: &'s [Node<'a>],
     /// (parent, name, entry), sorted by parent and name.

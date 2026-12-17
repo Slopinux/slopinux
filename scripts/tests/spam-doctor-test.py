@@ -686,10 +686,10 @@ def env_shell(c):
     # The shell's exit status is the command's.
     r, got = shell("work", status=7, environment=dict(base, DOCTOR_SHELL_STATUS="7"))
     assert got is not None
-    # No PATH: only the profile's directory.
+    # No PATH: the profile's directory, then the shell's default /bin:/usr/bin.
     without = {k: v for k, v in base.items() if k != "PATH"}
     r, got = shell("work", environment=without)
-    assert got["env"]["PATH"] == bin_dir, got
+    assert got["env"]["PATH"] == f"{bin_dir}:/bin:/usr/bin", got
     # The dry run shows the same and runs nothing.
     r, got = shell("work", "--dry-run", "--json")
     assert got is None and json.loads(r.stdout) == {

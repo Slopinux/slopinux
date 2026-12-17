@@ -184,6 +184,12 @@ static int authenticate(const char *user, const char *password,
         *reason = verified < 0 ? "invalid password hash" : "authentication failure";
         return 0;
     }
+    /* Checked only after a correct password, so the expiry state of an account is
+     * not revealed to someone who does not know its password; the console sees the
+     * same "Login incorrect" either way. */
+    *reason = auth_account_disabled(sp);
+    if (*reason != NULL)
+        return 0;
     *account = *pw;
     return 1;
 }
