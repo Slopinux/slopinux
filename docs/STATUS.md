@@ -1,6 +1,22 @@
 # Status
 
-Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
+
+**Nineteen reviewed PRs combined with main (branch `merge-reviewed-prs`, 2026-12-17,
+owner request, Claude Opus 5.5).** #244 to #255, #257, #261, #263, #268, #269, #271 and
+#273, each reviewed and approved separately, are merged here in number order. Only this
+file and `scripts/tests/spam-unpublish-test.py` (#248 and #249 add a block at the same
+place; both are kept) conflicted. PASS on the combined tree: `make all` with the ELF
+audit, `check-env`, `decisions-check`, `spam-unit-run` (7,446), `spam-core-run`
+(11,596 commands), `spam-http-repo-run` (862), `spam-build-run` (2,360, in a long
+checkout path, #190), `slopbox-test` and `slopbox-test-ubsan` (227), `sloplog-test`
+(63), `libc-test-run` (four variants), `rust-test-run` (8 cases), `slopuser-test-run`,
+`slopsh-test` (183), `slopgfx-test-run` (80), `analyze` (251 C sources, 30 Rust crates),
+and under KVM with kernel 7.3.8-zen1-1-zen `run-test-stage6-system` (54, #269 and #273
+together) and `run-test-slopinit`. Not run locally: the full `make check` and
+`make run-tests`; CI runs them. The other 18 reviewed PRs (#256, #258 to #260, #262,
+#264 to #267, #270, #272, #274 to #277, #279, #284, #285) have changes requested.
+Follow-ups outside them: #287, #288, #289 and #290.
 
 **Stage 6 home modes (issue #139, branch `build-stage6-home-modes`, 2026-12-16).**
 `scripts/make-stage6-root-image.sh` now sets `/root` and `/home/alice` to mode
