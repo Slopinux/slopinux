@@ -19,6 +19,23 @@ kernel 7.3.8-zen1-1-zen `run-test-slopinit`, `run-test-login` (51) and `run-test
 #274 still have changes requested, and #277 (approved) waits for #274. Follow-ups
 outside these PRs: #297, #300 and #301.
 
+**Issue #300: spam HTTPS suite waits for refused-handshake counters (2026-12-17, branch
+`tests-https-refused-counter`).** `scripts/tests/spam-https-repo-test.py` adds
+`wait_tls_settled(server, timeout=2.0)`, which waits until every accepted TLS connection
+has been counted as a completed handshake or a refusal, and calls it before the refused
+server's counter resets and assertions in `mirror_moves`, `refused_redirect`, `set_ca`
+and `certificate_change`. The fixture increments `accepted` when a connection arrives but
+`refused` later in the connection thread after handling the client's alert, which can be
+after `spam` exits and either miss the check or land after the reset for the next command
+(issue #300; probably the transient #265 counter mismatch). Evidence: with a temporary
+`time.sleep(0.05)` before `self.refused += 1` in `tests/spam/httpfixture.py`, the
+unmodified test failed `AssertionError: ('untrusted', 4, 5)` at the `accepted == refused`
+assertion; after the change `mirror_moves,set_ca,certificate_change,refused_redirect`
+PASS (104 commands) with 0.05 s and with 0.3 s sleeps; the sleep was removed and
+`make spam-https-repo-run` PASS (766 commands); `make decisions-check` PASS. Not run:
+`make check`, `make run-tests`, the other host suites and QEMU suites. `tests/spam/httpfixture.py`
+is unchanged.
+
 **Issue #142: passwd refuses expired and inactive non-root accounts (2026-12-16).**
 `auth_account_disabled()` in `slopuser/auth.c` now holds the shared shadow aging
 rule (D-170). `login` calls it only after a correct password (main did not yet
