@@ -24,17 +24,21 @@ static void launch(int connection, int slot, const struct application *app, int 
     int a = fcntl(connection, F_DUPFD_CLOEXEC, 6);
     int b = fcntl(slot, F_DUPFD_CLOEXEC, 6);
     int c = grant < 0 ? -1 : fcntl(grant, F_DUPFD_CLOEXEC, 6);
-    if (a < 0 || b < 0 || (grant >= 0 && (c < 0 || dup2(c, GRANT_FD) < 0)))
+    if (a < 0 || b < 0 || (grant >= 0 && c < 0))
         _exit(126);
     int channel = dup2(a, CHANNEL_FD);
     if (channel < 0)
         _exit(126);
     int buffer = dup2(b, SLOT_FD);
     if (buffer >= 0) {
-        if (!close_range(0, 2, 0) && !close_range(grant < 0 ? 5 : 6, UINT32_MAX, 0) &&
+        int permit = grant < 0 ? -1 : dup2(c, GRANT_FD);
+        if ((grant < 0 || permit >= 0) && !close_range(0, 2, 0) &&
+            !close_range(grant < 0 ? 5 : 6, UINT32_MAX, 0) &&
             !prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) &&
             !prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0))
             execve("/bin/slopgfx", args, env);
+        if (permit >= 0)
+            (void)close(permit);
         (void)close(buffer);
     }
     (void)close(channel);

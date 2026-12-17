@@ -537,6 +537,14 @@ in `nm -g --defined-only` of `libsloplibc.a`, 76 absent) and 9 weak ones
 (1 name present). This measures names only, not a native target's requirements
 or ABI compatibility. Neither `std` nor `rustc` runs in the image yet.
 
+**Display G6b launch cleanup (#310, 2026-12-17):** `make check` reported
+three GCC `-Wanalyzer-fd-leak` errors on `dup2` in `automation.c` and
+`peer.c`. Failed launches now explicitly close the remapped stdin, script
+channel and grant descriptors before `_exit`. `make ANALYZE_ROOTS=slopgfx
+analyze` passed (19 sources), the two host suites passed 142 checks each,
+ELF audits passed and KVM `run-test-gfx` passed 103 checks after the change.
+Full suites restarted with an absolute build path for `check`.
+
 **Display G6b, scoped Counter actions (2026-12-17, D-181):** try
 `slopgfx desktop --control 1 'slopui press counter/main/increment'`
 at the graphics image's serial prompt. `--observe` permits only inspect

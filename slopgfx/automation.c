@@ -17,14 +17,25 @@ static void script(int fd, char *source)
     sigset_t empty;
     int input = open("/dev/null", O_RDONLY | O_CLOEXEC);
     int copy = fcntl(fd, F_DUPFD_CLOEXEC, UI_FD+1);
-    if (input < 0 || copy < 0 || dup2(input, 0) < 0 || dup2(copy, UI_FD) < 0 ||
-        close_range(3, UI_FD-1, 0) || close_range(UI_FD+1, UINT32_MAX, 0) ||
-        sigemptyset(&empty) || sigprocmask(SIG_SETMASK, &empty, NULL) ||
-        prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||
-        prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0))
+    if (input < 0 || copy < 0)
         _exit(126);
-    execve("/bin/slopsh", args, env);
-    _exit(127);
+    int in = dup2(input, 0);
+    if (in < 0)
+        _exit(126);
+    int channel = dup2(copy, UI_FD);
+    int status = 126;
+    if (channel >= 0) {
+        if (!close_range(3, UI_FD-1, 0) && !close_range(UI_FD+1, UINT32_MAX, 0) &&
+            !sigemptyset(&empty) && !sigprocmask(SIG_SETMASK, &empty, NULL) &&
+            !prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) &&
+            !prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0)) {
+            execve("/bin/slopsh", args, env);
+            status = 127;
+        }
+        (void)close(channel);
+    }
+    (void)close(in);
+    _exit(status);
 }
 
 int ui_start(struct automation *ui, const struct session *session, struct peer peers[2])
