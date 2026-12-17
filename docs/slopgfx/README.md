@@ -102,7 +102,8 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (120 checks, including damage, resize tokens and per-window restore).
+  builds (121 checks, including 128 deterministic display lifetimes,
+  damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
   scaled green text screenshot with checked glyph pixels, `mode text` after each hold,

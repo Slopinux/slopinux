@@ -20,6 +20,8 @@
 static int failures;
 static int checks;
 
+int lifecycle_fuzz(void);
+
 static void check(int condition, const char *what)
 {
     checks++;
@@ -853,6 +855,7 @@ int main(void)
 {
     test_channel();
     test_resize();
+    check(lifecycle_fuzz(), "128 display lifetimes: resize, focus, invalid commits and exit");
     test_desktop();
     test_scene();
     test_colors_and_fill();
