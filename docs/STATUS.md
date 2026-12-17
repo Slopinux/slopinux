@@ -830,6 +830,13 @@ in `nm -g --defined-only` of `libsloplibc.a`, 76 absent) and 9 weak ones
 (1 name present). This measures names only, not a native target's requirements
 or ABI compatibility. Neither `std` nor `rustc` runs in the image yet.
 
+**Display G5b, client damage (2026-12-17):** the compositor compares each
+sample against retained RAM and redraws only the bounding box of changes.
+Identical commits still release the slot but schedule no repaint. Both host
+builds passed 106 checks, including one-pixel and occluded changes; ELF audits,
+`decisions-check` and `run-test-gfx` (59 checks, KVM 7.3.7-zen1-1-zen) passed.
+Window lifecycle and resizing remain open.
+
 **Display G5a (2026-12-16, D-175):** `slopgfx desktop` launches two
 independently executable counter instances over private sequenced-packet
 channels with fixed sealed buffers. Mouse clicks and focused Enter increment,

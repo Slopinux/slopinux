@@ -31,6 +31,8 @@ int scene_init(struct scene *s, struct plane output);
 /* Insert on top or replace in place; zero is reserved for the desktop. */
 int scene_put(struct scene *s, struct window w);
 int scene_remove(struct scene *s, unsigned id);
+/* Invalidate a half-open rectangle in output coordinates. */
+void scene_damage(struct scene *s, struct region r);
 /* Click raises the topmost hit. Return zero on a miss. */
 unsigned scene_click(struct scene *s, int x, int y);
 /* Return the number of output pixels visited, counting overlaps. */

@@ -38,10 +38,12 @@ static struct region clip(struct region r, const struct window *w)
                            min(r.bottom, w->y + w->image.height)};
 }
 
-static void damage(struct scene *s, const struct window *w)
+void scene_damage(struct scene *s, struct region r)
 {
-    struct region screen = {0, 0, s->output.width, s->output.height};
-    struct region r = clip(screen, w);
+    r.left = max(r.left, 0);
+    r.top = max(r.top, 0);
+    r.right = min(r.right, s->output.width);
+    r.bottom = min(r.bottom, s->output.height);
     if (r.left >= r.right || r.top >= r.bottom)
         return;
     for (unsigned i = 0; i < s->pending; i++) {
@@ -54,6 +56,12 @@ static void damage(struct scene *s, const struct window *w)
         full(s);
     else
         s->dirty[s->pending++] = r;
+}
+
+static void damage(struct scene *s, const struct window *w)
+{
+    scene_damage(s, (struct region){w->x, w->y, w->x + w->image.width,
+                                   w->y + w->image.height});
 }
 
 int scene_put(struct scene *s, struct window w)
