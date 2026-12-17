@@ -68,7 +68,9 @@ exit 0. Setup or restoration failure exits 1. A terminating signal returns
 128 plus its number (including Ctrl-Z, 148) after the supervisor restores
 text mode. Killing the supervisor with SIGKILL prevents that cleanup.
 Left Alt-Tab changes focus. In Counter, click **+ Increment** or press
-Enter to add one. In Palette, click a swatch or press Enter to cycle
+Enter to add one. **Pause** disables both until **Resume**. **Polski**
+and **English** switch the labels without changing the count or pause
+state. The count wraps to zero after 1,073,741,823. In Palette, click a swatch or press Enter to cycle
 through six colours; the preview shows the selected RGB hex code.
 SIGTERM closes a client
 without closing its sibling. Click X or press left Alt-F4 to close the
@@ -119,13 +121,13 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (129 checks, including app selection, 128 deterministic display lifetimes,
+  builds (133 checks, including app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
   scaled green text screenshot with checked glyph pixels, `mode text` after each hold,
   a SIGINTed background hold that restores text, desktop input, client and
   renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,
-  single and mixed sessions, VT restoration and a clean poweroff (81 checks).
+  pause, language changes, single and mixed sessions, VT restoration and a clean poweroff (86 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

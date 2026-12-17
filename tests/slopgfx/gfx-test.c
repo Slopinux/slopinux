@@ -686,6 +686,9 @@ static void test_channel(void)
           peer_dispatch(&p, &d, 1) < 0 && !p.serial,
           "single-buffer protocol cannot start a two-slot session");
     check(!channel_send(pair[1], (struct message){HELLO,1,2,2}) &&
+          peer_dispatch(&p, &d, 1) < 0 && !p.serial,
+          "protocol without control snapshots is refused");
+    check(!channel_send(pair[1], (struct message){HELLO,1,3,3}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
           m.op == CONFIGURE && m.x == CLIENT_W && m.y == CLIENT_H,
           "hello configures the server-sized slot");
@@ -757,10 +760,10 @@ static void test_resize(void)
         check(0, "resize setup");
         return;
     }
-    struct peer p = {.fd = pair[0], .pixels = {initial,pixels}};
+    struct peer p = {.fd = pair[0], .pixels = {initial,pixels}, .counter = 1};
     struct message m;
     desktop_present(&d);
-    check(!channel_send(pair[1], (struct message){HELLO,1,2,2}) &&
+    check(!channel_send(pair[1], (struct message){HELLO,1,3,3}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
           !channel_send(pair[1], (struct message){COMMIT,1,0,0}) &&
           !peer_dispatch(&p, &d, 1) &&
@@ -769,8 +772,9 @@ static void test_resize(void)
           "resize uses a fresh configure serial");
     desktop_present(&d);
     check(!peer_resize(&p, 410, 210) && !peer_resize(&p, 420, 220) &&
-          !channel_send(pair[1], (struct message){COMMIT,2,1,0}) &&
+          !channel_send(pair[1], (struct message){COMMIT,2,1,COUNTER_PAUSED}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          !p.snapshot && p.front_serial == 1 &&
           m.op == RELEASE && m.serial == 2 && m.x == 1 && m.y == 1 && !d.scene.pending &&
           d.scene.stack[1].image.width == 360 &&
           !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CONFIGURE &&
@@ -779,8 +783,9 @@ static void test_resize(void)
     pixels[420*220-1] = 0xff00ff;
     check(!channel_send(pair[1], (struct message){COMMIT,2,1,0}) &&
           peer_dispatch(&p, &d, 1) < 0 && !d.scene.pending &&
-          !channel_send(pair[1], (struct message){COMMIT,3,1,0}) &&
+          !channel_send(pair[1], (struct message){COMMIT,3,1,COUNTER_PL|7}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          p.snapshot == (COUNTER_PL|7) && p.front_serial == 3 &&
           m.op == RELEASE && m.serial == 1 && !m.x && !m.y &&
           d.scene.stack[1].image.width == 424 &&
           d.scene.stack[1].image.pixels[255*424+421] == 0xff00ff,
@@ -819,6 +824,19 @@ static void test_apps(void)
           state == 5 && pixels[24*CLIENT_W+24] == 0xff88c2 &&
           !palette_frame(&s, (struct message){PRESS,2,64,151}, &state) && state == 5,
           "last swatch works and the gap between swatches is inert");
+    unsigned value = 0;
+    check(!counter_frame(&s, (struct message){PRESS,1,200,70}, &value) &&
+          !strcmp(counter_label(value), "+ Dodaj") &&
+          !counter_frame(&s, (struct message){PRESS,2,40,120}, &value) &&
+          !counter_frame(&s, (struct message){ACTIVATE,3,0,0}, &value) &&
+          value == (COUNTER_PL|2), "translated increment shares click and Enter action");
+    check(!counter_frame(&s, (struct message){PRESS,4,50,70}, &value) &&
+          !counter_frame(&s, (struct message){PRESS,5,40,120}, &value) &&
+          !counter_frame(&s, (struct message){ACTIVATE,6,0,0}, &value) &&
+          value == (COUNTER_PL|COUNTER_PAUSED|2), "pause disables both input paths");
+    value = COUNTER_VALUE | COUNTER_PL;
+    check(!counter_frame(&s, (struct message){ACTIVATE,7,0,0}, &value) &&
+          value == COUNTER_PL, "counter wraps without changing enabled state or language");
     s.width = 500;
     s.height = 300;
     s.stride = s.width*4;

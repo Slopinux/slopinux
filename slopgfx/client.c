@@ -15,7 +15,7 @@ int client_main(const struct application *app)
         return 1;
     unsigned char *pixels = mmap(NULL, POOL_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, SLOT_FD, 0);
     if (pixels == MAP_FAILED ||
-        channel_send(CHANNEL_FD, (struct message){HELLO, 1, 2, 2}))
+        channel_send(CHANNEL_FD, (struct message){HELLO, 1, 3, 3}))
         return 1;
     struct gfx_surface s = {pixels, CLIENT_W, CLIENT_H, CLIENT_W*4, 32,
                             {16,8}, {8,8}, {0,8}};
@@ -40,7 +40,8 @@ int client_main(const struct application *app)
         int configure = m.op == CONFIGURE;
         s.pixels = pixels + writable*SLOT_BYTES;
         if (app->frame(&s, m, &state) ||
-            channel_send(CHANNEL_FD, (struct message){COMMIT, serial, writable, 0}))
+            channel_send(CHANNEL_FD, (struct message){COMMIT, serial, writable,
+                         app->frame == counter_frame ? state : 0}))
             return 1;
         if (front) {
             if (channel_read(CHANNEL_FD, &m, 0) || m.op != RELEASE)

@@ -176,6 +176,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-177 | Serial-bound window resizing | [slopgfx](slopgfx/DECISIONS.md) |
 | D-178 | Paired display slots and replacement releases | [slopgfx](slopgfx/DECISIONS.md) |
 | D-179 | Private desktop application launch contract | [slopgfx](slopgfx/DECISIONS.md) |
+| D-180 | Counter controls and atomic snapshots | [slopgfx](slopgfx/DECISIONS.md) |
 
 ---
 

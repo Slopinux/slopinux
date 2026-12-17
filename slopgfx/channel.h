@@ -20,7 +20,8 @@ struct peer {
     int fd;
     pid_t pid;
     const uint32_t *pixels[2];
-    uint32_t front_serial;
+    uint32_t front_serial, snapshot;
+    int counter;
     unsigned writable;
     uint32_t serial;
     unsigned width, height, wanted_w, wanted_h;

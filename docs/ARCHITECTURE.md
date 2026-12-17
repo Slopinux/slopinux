@@ -140,7 +140,7 @@ serial and two arguments. Truncated, oversized, ancillary or out-of-state
 packets disconnect that client. The internal profile is deliberately narrower
 than the proposed public v1.
 
-1. Client sends HELLO (1, arguments 2/2); server sends CONFIGURE (2, width
+1. Client sends HELLO (1, arguments 3/3); server sends CONFIGURE (2, width
    and height, initially 356×182), both at serial 1. Later CONFIGUREs use
    the next serial and change packed stride to width × 4 bytes. Dimensions
    must fit both the slot and the desktop work area. Each requires step 2;
@@ -150,7 +150,9 @@ than the proposed public v1.
    panel and restore. Saved bounds belong to the client ID, not stack order.
    A drag or resize in flight inhibits toggling; maximised windows cannot drag.
 2. Client fully draws slot 0 first, then the free slot, and sends COMMIT
-   (4, slot/0). Server checks the outstanding serial and expected writable
+   (4, slot/snapshot). Counter supplies a 30-bit value, paused bit 30 and
+   Polish label bit 31 (D-180); Palette supplies zero. The server publishes
+   the snapshot and revision only with the accepted frame. It checks the outstanding serial and expected writable
    slot before sampling. The first frame holds slot 0 without a RELEASE.
    Replacement snapshots damage the bounding rectangle of changed pixels
    and release the old slot with its original serial (5, slot/0). A discarded

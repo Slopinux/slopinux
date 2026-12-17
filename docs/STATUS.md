@@ -537,6 +537,12 @@ in `nm -g --defined-only` of `libsloplibc.a`, 76 absent) and 9 weak ones
 (1 name present). This measures names only, not a native target's requirements
 or ABI compatibility. Neither `std` nor `rustc` runs in the image yet.
 
+**Display G6a, counter controls (2026-12-17, D-180):** Counter has Pause,
+Resume and English/Polish labels. Protocol 3 pairs its state and revision
+with the accepted frame. Both host suites passed 133 checks, both ELF
+audits and `decisions-check` passed and `run-test-gfx` passed 86 checks
+(KVM, 7.3.7-zen1-1-zen). Scoped script actions are next.
+
 **Display G5b, private app launch (2026-12-17, D-179):** `slopgfx desktop`
 still defaults to two counters. `slopgfx desktop counter palette` starts
 two different processes; `slopgfx desktop palette` starts one centred colour
