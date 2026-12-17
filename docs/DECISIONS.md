@@ -237,7 +237,10 @@ one and mark the old one `Superseded by D-NNN`.
   `libc-test-run` PASS (four host variants); `login-initramfs-test` PASS 59;
   `initramfs-deps-test` PASS 28; `decisions-check` and `decisions-check-test` PASS;
   `make analyze` PASS (258 C sources, 30 Rust crates;
-  `analyze-20261217T180945Z-1825565.txt`).
+  `analyze-20261217T180945Z-1825565.txt`). After merging `origin/main` 982035f8 the
+  decision was renumbered to D-182 and `slopuser-auth-test-run`, `libc-test-run`,
+  `login-initramfs-test`, `decisions-check`, `decisions-check-test` and
+  `run-test-login-termios` (34 checks) passed again.
 - **Consequences and residuals:** a Ctrl-S sent while a program still owns IXON and
   blocks writing can stop the predecessor before it exits, so getty never runs and
   only Ctrl-Q recovers; once getty runs, the reset restarts output. A leftover process

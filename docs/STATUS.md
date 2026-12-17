@@ -21,7 +21,8 @@ test-only helper `tests/login/tty-survivor.c` in `build/login-survivor-initramfs
 and `scripts/tests/login-termios-test.py` (`make run-test-login-termios`, also in
 `run-tests` and `console-image-test`) cover Ctrl-C at `Password:`, `no-icrnl`,
 `verase-a`, `iuclc`, `tcooff`, an all-fields corruption checked against the complete
-baseline, and `no-cread`. Decision D-182.
+baseline, and `no-cread`. Decision D-182 (renumbered to avoid a parallel PR's
+decision number when `origin/main` 982035f8 was merged on 2026-12-17).
 Evidence (x86_64 host and KVM, kernel 7.3.7-zen1-1-zen, 2026-12-17): before the fix
 the new suite failed 11 of 19 checks, including ECHO not reset, CR not ending the next
 user name, and the baseline not restored, followed by failed setup logins
@@ -37,7 +38,11 @@ reader case failed `slopuser-auth-test-run`
 variants (`libc-20261217T175739Z-1680695.txt`); `login-initramfs-test` PASS 59 checks;
 `initramfs-deps-test` PASS 28 checks; `decisions-check` and `decisions-check-test`
 PASS; `make analyze` PASS (258 C sources, 30 Rust crates; report
-`build/reports/analyze-20261217T180945Z-1825565.txt`). **Not run
+`build/reports/analyze-20261217T180945Z-1825565.txt`). After merging `origin/main`
+982035f8 (D-182 renumbering): `slopuser-auth-test-run`, `libc-test-run` (four host
+variants), `login-initramfs-test` (59), `decisions-check`, `decisions-check-test`
+(9) and `run-test-login-termios` (34 checks,
+`build/reports/login-termios-20261217T190158Z-2120485.txt`) PASS. **Not run
 locally:** full `make check` and `make run-tests`, `run-test-stage6-system`,
 `run-test-userdb-recovery`. Residuals: Ctrl-S sent while a program still owns IXON and
 blocks writing can stop the predecessor before getty runs; a leftover process holding a
