@@ -635,6 +635,19 @@ static void test_scene(void)
         }
     }
     check(ok, "72 incremental frames match full reference including padding");
+    w.x = 0;
+    w.y = 0;
+    scene_put(&s, w);
+    scene_render(&s);
+    w.x++;
+    w.y++;
+    check(!scene_put(&s, w) && scene_render(&s) == 10 && !out[0] &&
+          out[7] == 1 && out[15] == 6, "diagonal drag redraws exactly the union");
+    w.image.width = 1;
+    check(!scene_put(&s, w) && scene_render(&s) == 6 && out[8] == 8 &&
+          out[13] == 4 && out[14] == 10, "shrink redraws exposed strips once");
+    scene_remove(&s, 1);
+    scene_render(&s);
     w.image = (struct plane){a,8,1,1,1};
     for (int i = 0; i < 17; i++) {
         w.x = i % 5;

@@ -254,7 +254,8 @@ static int renderer(int parent, const struct session *session)
     if (!peer_start(&peers[0], session->apps[0], session->target == 1 ? grant[0] : -1) &&
         (!session->apps[1] || !peer_start(&peers[1], session->apps[1],
                                          session->target == 2 ? grant[0] : -1)))
-        result = interact(&d, parent, keyboard, mouse, peers, &ui, session);
+        result = session->benchmark ? desktop_bench(&d, peers) :
+                 interact(&d, parent, keyboard, mouse, peers, &ui, session);
     ui_stop(&ui);
     if (grant[0] >= 0)
         (void)close(grant[0]);

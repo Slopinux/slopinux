@@ -712,6 +712,15 @@ def run(make):
               console.wait_for(b"slopgfx: mode text", 10))
 
         desktop_test(console, qmp, screen_width, screen_height)
+        console.type(b"slopgfx bench; echo bench-status=$?; slopgfx mode\n")
+        check("eight-window benchmark reports zero idle copies and 600 frames",
+              console.wait_for(b"windows=8 stopped=1 idle_pixels=0 frames=600", 40))
+        check("benchmark records CPU, copied pixels, deadlines and distributions",
+              all(console.wait_for(field, 3) for field in
+                  (b"cpu_us=", b"copied_pixels=", b"late=", b"compose_us p50=",
+                   b"p95=", b"p99=", b"input_to_copy_us p50=", b"p95=", b"p99=")))
+        check("benchmark exits successfully and restores text",
+              console.wait_for(b"bench-status=0", 3) and console.wait_for(b"slopgfx: mode text", 3))
         console.type(b"slopctl poweroff\n")
         check("slopctl poweroff powers the VM down",
               console.wait_for(b"reboot: Power down", 30))

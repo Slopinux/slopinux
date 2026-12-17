@@ -17,6 +17,7 @@ struct session {
     char *script;
     unsigned target;
     int invoke;
+    int benchmark;
 };
 
 extern const struct session default_session;
