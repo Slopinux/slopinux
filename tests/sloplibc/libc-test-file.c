@@ -13,6 +13,9 @@
 #include <stddef.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "libc-test.h"
@@ -56,6 +59,51 @@
     _Pragma("GCC diagnostic ignored \"-Wanalyzer-fd-double-close\"")        \
     _Pragma("GCC diagnostic ignored \"-Wanalyzer-fd-access-mode-mismatch\"")
 #define DELIBERATE_FD_MISUSE_END _Pragma("GCC diagnostic pop")
+
+static void test_vectors(void)
+{
+    int fd = open(FILE_A, O_CREAT | O_EXCL | O_RDWR, 0600);
+    expect(fd >= 0, "create vector file");
+    if (fd < 0)
+        return;
+    expect(unlink(FILE_A) == 0, "unlink open vector file");
+    struct iovec out[] = {{"ab", 2}, {NULL, 0}, {"cde", 3}};
+    char buf[8] = {0};
+    struct iovec in[] = {{buf, 3}, {buf + 3, 5}};
+    off_t far = (1L << 32) + 1;
+    expect(writev(fd, out, 3) == 5 && pwrite(fd, "XY", 2, 1) == 2 &&
+           preadv(fd, in, 2, 0) == 5 && strcmp(buf, "aXYde") == 0 &&
+           lseek(fd, 0, SEEK_CUR) == 5, "short scatter read and independent file position");
+    expect(pwritev(fd, out, 3, far) == 5 && pread(fd, buf, 5, far) == 5 &&
+           strcmp(buf, "abcde") == 0 && preadv(fd, in, 2, far + 2) == 3 &&
+           memcmp(buf, "cde", 3) == 0 && lseek(fd, 0, SEEK_CUR) == 5,
+           "positional vector offsets retain high bits");
+    EXPECT_ERR(readv(fd, in, IOV_MAX + 1), EINVAL, "too many vectors");
+    EXPECT_ERR(preadv(fd, in, 2, -1), EINVAL, "negative offset");
+    /* A real kernel short write in the middle of the second nonempty
+     * vector, independent of host pipe capacity. */
+    pid_t pid = fork();
+    if (pid == 0) {
+        struct rlimit limit = {3, 3};
+        if (setrlimit(RLIMIT_FSIZE, &limit) != 0)
+            _exit(1);
+        _exit(pwritev(fd, out, 3, 0) == 3 ? 0 : 2);
+    }
+    int status;
+    expect(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+           WEXITSTATUS(status) == 0 && pread(fd, buf, 5, 0) == 5 && !memcmp(buf, "abcde", 5),
+           "short positional vector write under file size limit");
+    expect(close(fd) == 0, "close vector file");
+    int fds[2];
+    if (pipe(fds) != 0) {
+        expect(0, "create vector pipe");
+        return;
+    }
+    expect(writev(fds[1], out, 3) == 5 && readv(fds[0], in, 2) == 5 &&
+           memcmp(buf, "abcde", 5) == 0, "short pipe vector transfer");
+    EXPECT_ERR(pread(fds[0], buf, 1, 0), ESPIPE, "positional pipe read");
+    expect(close(fds[0]) == 0 && close(fds[1]) == 0, "close vector pipe");
+}
 
 static void test_create_write_seek(void)
 {
@@ -307,6 +355,7 @@ static void test_errors(void)
 
 void test_files(void)
 {
+    test_vectors();
     struct stat st;
 
     test_create_write_seek();

@@ -243,10 +243,12 @@ static void conversion(struct out *o, char c, const struct tm *tm)
     case 'z': {
         long off = tm->tm_gmtoff;
         char sign = off < 0 ? '-' : '+';
-        long a = off < 0 ? -off : off;
+        /* Take the magnitude unsigned so LONG_MIN does not overflow. The combined
+         * hours/minutes value is below (LONG_MAX + 1) / 36 + 60, so it fits a long. */
+        unsigned long a = off < 0 ? 0UL - (unsigned long)off : (unsigned long)off;
 
         put(o, &sign, 1);
-        put_num(o, a / 3600 * 100 + a / 60 % 60, 4, '0');
+        put_num(o, (long)(a / 3600 * 100 + a / 60 % 60), 4, '0');
         break;
     }
     case 'Z':

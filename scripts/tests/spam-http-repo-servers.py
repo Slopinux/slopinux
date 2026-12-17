@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import pty
+import re
 import shutil
 import time
 
@@ -218,15 +219,37 @@ def size_bound(v):
     srv.clear()
     error = s.error(st, "install", "biga")
     assert error["code"] in ("untrusted", "fetch") and [p for p in srv.paths() if p.startswith("/p/")], (error, srv.paths())
+    old = s.archive("bigb", "0.9.0")
+    s.publish(d, "big", packages=[(old, "p/old.slpkg")], version=2)
+    s.value(st, "update")
+    s.value(st, "install", "bigb")
+    s.publish(d, "big", packages=[
+        (old, "p/old.slpkg"),
+        (a, "p/biga.slpkg", {"override": {"length": big}}),
+        (b, "p/bigb.slpkg", {"override": {"length": big}})], version=3)
+    s.value(st, "update")
+    srv.clear()
+    error = s.error(st, "upgrade")
+    assert "128 MiB" in error["message"] and "spam upgrade NAME" not in error["message"], error
+    assert error["code"] == "invalid" and "an upgrade is refused" in error["message"], error
+    assert srv.paths() == [], srv.paths()
     v["matrix"].append("128 MiB per install: 2 x 70 MiB signed, refused before any request")
 
 
 # ------------------------------------------------------------------ item 4
+def expired_without_404(message):
+    # A loopback port such as 40469 is not an HTTP status.
+    return "expired" in message and not re.search(r"(?<!\d)404(?!\d)", message)
+
+
 def messages(v):
     """Review item 4: no stale 404 detail on an unrelated error; the `repo add`
     probe names its bound; an archive failure names each server's reason."""
     s, serve, tool = v["s"], v["serve"], v["tool"]
     # An expired root after the walk's 404 for the next root version.
+    sample = "repository update failed: exp (127.0.0.1:40469: root metadata has expired)"
+    assert expired_without_404(sample)
+    assert not expired_without_404(sample + " HTTP 404")
     d = v["fresh_dir"]("expiring")
     expires = s.now() + 8
     anchor = s.publish(d, "exp", roots=[s.root(expires=expires)], packages=tool())["1"]
@@ -236,7 +259,7 @@ def messages(v):
     while s.now() <= expires + 1:
         time.sleep(0.5)
     error = s.error(st, "update")
-    assert "expired" in error["message"] and "404" not in error["message"], error
+    assert expired_without_404(error["message"]), error
     assert s.value(st, "repo", "list")[0]["last_update"] == "expired:root", s.value(st, "repo", "list")
     # A server that answers every root version with a valid-looking file that is
     # not the pinned one: 1,024 versions at most, then the error says so.
@@ -1011,9 +1034,11 @@ def configured_limits(v):
     slow = ("dripall", 2.0)
     write(user_file, "[download]\nattempt_timeout_ms = 800\n")
     error = add("attempt 800 ms", 1)
-    # With one server the per-file limit derived from these values (D-118) is the
-    # attempt limit itself; whichever ends the file first, it ends at 0.8 s.
-    assert ("download took too long" in error["message"] or "overall limit" in error["message"]) \
+    # With one server there is no separate per-file deadline beyond the attempt's
+    # own total limit (D-118, issue #182): the attempt limit ends the file at 0.8 s
+    # and is reported as the attempt limit, not as an overall limit over servers.
+    assert "download took too long" in error["message"] \
+        and "overall limit" not in error["message"] \
         and took["attempt 800 ms"] < 1.5, (error, took)
     run("config", "set", "download.attempt_timeout_ms", "6000")
     add("attempt 6000 ms", 0, keep=True)

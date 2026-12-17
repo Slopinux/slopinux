@@ -437,7 +437,7 @@ pub struct Upgrade {
 /// `install::fetch_selected` and `repo_install::fetch_all` enforce the same
 /// bound, but their error names an install and gives no way out; this check
 /// runs first with the signed lengths, before any archive is read, and, for a
-/// full upgrade, points to `spam upgrade NAME`.
+/// full upgrade with multiple roots, points to `spam upgrade NAME`.
 pub fn archive_limit(lengths: &[u64], named: bool) -> Result<()> {
     let mut total: u64 = 0;
     for &length in lengths {
@@ -680,7 +680,7 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
         .iter()
         .filter_map(|&i| candidates[i].offer.as_ref().map(|(_, target)| target.length))
         .collect();
-    archive_limit(&lengths, name.is_some())?;
+    archive_limit(&lengths, name.is_some() || roots.len() == 1)?;
     let cache = if roots_at.is_empty() {
         None
     } else {
