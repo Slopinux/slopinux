@@ -3,19 +3,32 @@
 
 #include <stddef.h>
 
+/* Pass a 4096-byte buffer or NULL for a malloc-owned result. */
+char *realpath(const char *path, char *resolved);
+
 /*
- * Single-threaded heap allocator on brk(2). malloc(0) returns NULL; free(NULL) is a
+ * Mutex-protected heap allocator on brk(2). malloc(0) returns NULL; free(NULL) is a
  * no-op. Errors set errno and return NULL (ENOMEM, EINVAL).
  */
 void *malloc(size_t size);
+/* Power-of-two multiple of sizeof(void *). Returns EINVAL or ENOMEM without
+ * changing *out or errno. Success: free(*out) is valid; size zero gives NULL. */
+int posix_memalign(void **out, size_t alignment, size_t size);
 void *calloc(size_t nmemb, size_t size);
 void *realloc(void *ptr, size_t size);
 void free(void *ptr);
 
-/* Environment (D-016). Names are non-empty and contain no '='; otherwise EINVAL. */
+/* Environment (D-016, D-160). Names are non-empty and contain no '='.
+ * The latest getenv result stays readable across setenv/unsetenv until
+ * this thread's next getenv (even a miss) or exit. Copy for longer use.
+ * Do not modify the returned string. */
 char *getenv(const char *name);
 int setenv(const char *name, const char *value, int overwrite);
 int unsetenv(const char *name);
+
+/* Static ELF destructor ABI: run(arg) at thread return or exit, newest first.
+ * The DSO argument is unused. Returns zero on success or -1 on failure. */
+int __cxa_thread_atexit_impl(void (*run)(void *), void *arg, void *dso);
 
 /* Termination (D-016). exit runs the atexit handlers in reverse order, flushes stdio
  * and ends the process; returning from main does the same. abort raises SIGABRT and

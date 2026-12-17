@@ -618,6 +618,10 @@ def refused_redirect(digest):
                "--mirror", f"{good.url}/repo-secure"]
     target = f"repo2.test:{wrong.port}"
     configured = [f"127.0.0.1:{redirector.port}", f"127.0.0.1:{redirector2.port}"]
+    for i, (server, source) in enumerate(zip((redirector, redirector2), configured)):
+        failure = s.error(s.state(f"redirect-only-{i}"), "repo", "add", "secure", f"{server.url}/repo-secure",
+                          "--root-sha256", digest, "--ca", CA, executable=fault, environment=dns)
+        assert f"{target} (redirected from {source})" in failure["message"], failure
     state = s.state("refused-redirect")
     added = s.value(state, "repo", "add", "secure", f"{main.url}/repo-secure", "--root-sha256", digest,
                     "--ca", CA, *mirrors, executable=fault, environment=dns)
