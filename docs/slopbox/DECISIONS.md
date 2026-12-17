@@ -16,6 +16,10 @@ decision file; the rules and the index of all decisions are in
 - **Choice:** one `slopbox` binary. `slopbox CMD ARGS...` dispatches; a symlink named
   `CMD` pointing at `slopbox` invokes the same command. Each command is a separate
   source file returning an SSI exit code; shared helpers live in `slopbox/common.c`.
+  **2026-12-17 (#288):** finish stdout at dispatch, including help paths. Check
+  both the final flush and sticky stream errors, since an earlier line flush
+  can already have discarded the buffer. Report one write error per invocation
+  and preserve command-specific failures such as grep's status 2.
   The first increment implemented:
   - filesystem: `ls mkdir rmdir rm cp mv ln readlink stat touch chmod chown`
   - text: `echo cat head tail wc printf`
@@ -74,7 +78,7 @@ decision file; the rules and the index of all decisions are in
   negative id; `df` does not resolve mount sources; `mount`/`umount` are privileged
   commands with host tests limited to usage errors.
 
-## D-186 — slopbox applet help is declared per command
+## D-183 — slopbox applet help is declared per command
 
 - **Date:** 2026-12-17 · **Status:** accepted.
 - **Problem:** the dispatcher answered both `--help` and `-h` for every applet before
