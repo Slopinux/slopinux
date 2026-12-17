@@ -379,7 +379,8 @@ impl Fd {
         let result = (|| {
             let mut names = Vec::new();
             loop {
-                // SAFETY: errno is single-threaded; dir remains valid until closedir.
+                // SAFETY: startup initialized this thread's errno slot (D-155);
+                // SPAM has no signal handlers or other threads.
                 unsafe {
                     ffi::set_errno(0);
                 }
@@ -609,7 +610,9 @@ pub fn random_name(prefix: &str) -> Result<String> {
 }
 pub fn environment(name: &str) -> Option<String> {
     let name = CString::new(name).ok()?;
-    // SAFETY: name is terminated; getenv returns a process-lifetime C string.
+    // SAFETY: name is terminated. getenv returns a string readable until this
+    // thread's next getenv or exit (D-160; caller-installed environ arrays stay
+    // caller-managed), and it is copied below before either event.
     let value = unsafe { ffi::getenv(name.as_ptr()) };
     if value.is_null() {
         return None;

@@ -183,7 +183,11 @@ link:    -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
 ### 4.1 ELF audit (required for every runtime binary)
 
 *Implemented in Stage 0 (`scripts/elf-audit.py`, D-008); every finding fails the build.*
-The build fails unless every runtime binary passes all of these checks:
+The build fails unless every runtime binary passes all of these checks. The only exception
+is the opt-in Rust toolchain package permitted by D-167, which is never part of default
+images or base binaries and has a separate package audit
+(`scripts/rust-package-audit.py`). The base audit also rejects linker inputs under
+`build/rust-port/` and `build/r6/` (see below).
 
 1. **Linker map allowlist (primary check):** every binary is linked with `-Wl,-Map=…`.
    GNU ld prints one `LOAD <path>` line per input object or archive; the rest of the line
@@ -225,6 +229,11 @@ With `--rust-sysroot DIR` (every Rust binary), check 1 also admits exactly
 `DIR/lib/rustlib/x86_64-unknown-linux-gnu/lib/lib{core,alloc,compiler_builtins}-<hash>.rlib`,
 judged by resolved path; `std`, `libc`, `panic_unwind`, `unwind` and every other file
 stay foreign, and the report names the Rust runtime libraries it accepted.
+
+Check 1 rejects any input under `build/rust-port/` or `build/r6/`, even inside `build/`:
+those trees hold optional Rust port and toolchain inputs (D-167, D-168, D-169), never base
+runtime inputs. `--rust-std-guest` lifts that rejection only for the R5 guest audit whose
+resolved binary path ends in `rust-port/guest`; the base build never passes it.
 
 The audit is itself tested by `make check`: `scripts/tests/map-parser-test.py` unit-tests
 the map and symbol parsers (dotted paths, repeated slashes, archive members, linker script

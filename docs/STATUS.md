@@ -667,8 +667,9 @@ passes `check-env`; in this long workspace path it stops in the existing
 **Optional Rust package (D-167, 2026-12-15, `rust-optional-package` on PR #241).**
 Owner approved upstream `std`, `rustc` and necessary toolchain components
 only as an explicit SPAM install on sloplibc. Package **PLANNED**, no artifact
-or default image change. `decisions-check` passed; `make check` stopped at
-the local Clippy version gate. R4 full KVM `run-tests` passed on f121256f.
+or default image change. `decisions-check` passed; the local `make check` Clippy
+version gate was fixed by ce832fe6 in #229. R4 full KVM `run-tests` passed on
+f121256f.
 
 **Rust host R4 gate passed (`sloplibc-r4-unix` on PR #240, D-165/166,
 2026-12-15).** Checked Rust 1.96 Unix call sites. Added returning handlers,
@@ -680,8 +681,9 @@ plus parser tests), `make analyze` (246 C sources, 30 Rust crates) and
 `decisions-check`. KVM PASS: libc, libc UBSan, Rust (16 checks). Fixed the
 optimized guard-fault test by publishing its expected address atomically.
 Full R3 `run-tests` passed on 25d3e940. R4 full regression tracked on its PR.
-Local `make check` still blocked by Arch Clippy version formatting. No new
-dependencies. Main stack bounds unknown; no posix_spawn or named services.
+Local `make check` was blocked by Arch Clippy version formatting; ce832fe6 in
+#229 fixed that check. No new dependencies. Main stack bounds unknown; no
+posix_spawn or named services.
 This tests the native ABI via `no_std`; upstream `std` is R5.
 
 **Rust host R3 gate passed (`sloplibc-r3-complete` on PR #239, D-163/164,
@@ -700,8 +702,8 @@ slopbox (223), ELF audit (51 plus parser tests), `make analyze` (244 C sources,
 libc and libc UBSan (260 joined stress workers, 161 detached per guest,
 competing joiners, stale IDs after fork), Rust (15 checks including 64 TLS
 destructor runs). Full `run-tests` tracked on the PR; #237 and #238 passed
-in isolation. `make check` still stops at check-env: Arch reports bare
-`clippy 0.1.100` for rustc 1.100.1, without the expected trailing details.
+in isolation. Local `make check` was blocked at check-env because Arch reports
+bare `clippy 0.1.100` for rustc 1.100.1; ce832fe6 in #229 fixed that check.
 
 **Rust host #3i (`sloplibc-thread-stdio` on PR #238, D-162, 2026-12-14).**
 Review #238 (2026-12-16): flush-all rechecks direction while waiting for
@@ -714,8 +716,9 @@ an error. Host regression reproduced mixed records before the fix. PASS:
 four libc variants (2048 records and blocked FIFO), Rust (8 cases), slopsh
 (183 tests), slopbox (223 checks), ELF audit (51 runs plus parser tests),
 GCC analyzer on stdio, printf and the stream test, KVM libc, libc UBSan and
-Rust (14 checks). `make check` still blocked by Clippy version detection.
-Full KVM `run-tests` tracked on the PR. The #236 snapshot passed `run-tests`.
+Rust (14 checks). Local `make check` was blocked by the Clippy version check,
+fixed by ce832fe6 in #229. Full KVM `run-tests` tracked on the PR. The #236
+snapshot passed `run-tests`.
 
 **Rust host #3h (`sloplibc-thread-userdb` on PR #237, D-161, 2026-12-14).**
 Passwd, group and shadow records, member lists and diagnostics are per-thread;
@@ -725,8 +728,8 @@ afterwards: four host libc variants including 40 failed 1 MiB reads in separate
 workers under 32 MiB, userdb fuzz (10,000 cases, three builds), GCC analyzer
 on the parser, storage and tests, slopuser, passwd and slopinit host suites,
 Rust (8 host cases), KVM libc, libc UBSan, Rust (14 checks) and console login
-(47 checks). Local `make check` still blocked by Clippy version detection.
-Full KVM `run-tests` tracked on the PR.
+(47 checks). Local `make check` was blocked by the Clippy version check, fixed
+by ce832fe6 in #229. Full KVM `run-tests` tracked on the PR.
 
 **Rust host #3g (`sloplibc-thread-env` on PR #236, D-160, 2026-12-14).**
 Environment calls are locked. Each thread retains its last `getenv` result
@@ -736,8 +739,9 @@ KVM reproduced two stale-result failures before the fix. PASS after: four
 host libc variants, Rust (8 host cases), KVM libc, libc UBSan and Rust (14
 checks), Clippy for sloplibc, rust-test and spam-library, GCC analyzer on env,
 its test and tz, slopsh (183 tests), spam-unit (7446 checks), ELF audit suite
-(51 runs plus parser tests). `make check` still blocked by Clippy detection.
-Full KVM `run-tests` tracked on the PR; #234 and #235 passed in isolation.
+(51 runs plus parser tests). Local `make check` was blocked by the Clippy version
+check, fixed by ce832fe6 in #229. Full KVM `run-tests` tracked on the PR; #234
+and #235 passed in isolation.
 
 **Rust host #3f (`sloplibc-thread-calendar` on PR #235, D-159, 2026-12-14).**
 Four failures reproduced in KVM before the change: worker clobbered the creator's
@@ -745,8 +749,9 @@ Four failures reproduced in KVM before the change: worker clobbered the creator'
 new TZif reload/round-trip workload. PASS: `libc-test-run` (four variants),
 `slophello-test`, `rust-test-run` (8 cases), GCC analyzer on `tz.c` and
 `libc-test-time.c`, KVM `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust`.
-Local `make check` still blocked by Clippy version detection. Full `run-tests`
-tracked separately on the PR. The #233 snapshot passed full `run-tests`.
+Local `make check` was blocked by the Clippy version check, fixed by ce832fe6
+in #229. Full `run-tests` tracked separately on the PR. The #233 snapshot passed
+full `run-tests`.
 
 **Rust host #3e (`sloplibc-thread-keys` on PR #234, D-158, 2026-12-14).**
 `pthread.h` and Rust FFI now expose `pthread_key_create`, `pthread_key_delete`,
@@ -754,8 +759,9 @@ tracked separately on the PR. The #233 snapshot passed full `run-tests`.
 destructors before join. Thread creation remains private. PASS: `libc-test-run`
 (four variants), `rust-test-run` (8 cases), Clippy for sloplibc and rust-test,
 GCC analyzer on the keys and their C tests, ELF audits and KVM `run-test-libc`,
-`run-test-libc-ubsan`, `run-test-rust` (13 checks). Local `make check` stops at
-the Arch Clippy version check. Full `run-tests` tracked separately on the PR.
+`run-test-libc-ubsan`, `run-test-rust` (13 checks). Local `make check` was
+blocked at the Arch Clippy version check, fixed by ce832fe6 in #229. Full
+`run-tests` tracked separately on the PR.
 The isolated #232 snapshot passed `make run-tests`.
 
 **Rust host #3d (`sloplibc-heap-lock` on PR #233, D-157, 2026-12-14).**
@@ -764,8 +770,9 @@ the arena and process copying. Other shared libc state is not yet thread-safe.
 Host PASS: `libc-test-run` (four variants), `malloc-debug-run`, `malloc-test-run`
 (four variants, at most 64 visits), `rust-test-run` (8 cases), `clippy-rust-test`.
 KVM PASS: `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust` (12 checks
-including concurrent vector growth). Local `make check` still blocked by
-Clippy version detection. Full `run-tests` tracked separately on the PR.
+including concurrent vector growth). Local `make check` was blocked by the
+Clippy version check, fixed by ce832fe6 in #229. Full `run-tests` tracked
+separately on the PR.
 
 **Rust host #3c (`sloplibc-thread-start` on PR #232, D-156, 2026-12-14).**
 Internal joinable workers have a guarded stack, fresh TLS, kernel TID exit
@@ -774,8 +781,9 @@ avoid unsynchronized state, especially malloc and stdio. Host `libc-test-run`
 PASS (four variants, including 160 short-lived workers under RLIMIT_AS),
 `rust-test-run` PASS (8 cases), Clippy PASS for `rust-test` and `sloplibc`,
 ELF audits PASS. KVM `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust`
-PASS (12 Rust checks). `make check` still blocked by local Clippy detection.
-Full `run-tests` for #231 finished successfully; #3c is tested separately.
+PASS (12 Rust checks). Local `make check` was blocked by the Clippy version
+check, fixed by ce832fe6 in #229. Full `run-tests` for #231 finished
+successfully; #3c is tested separately.
 
 **Rust host #3b, TLS errno (D-155, `sloplibc-tls-errno` on PR #231,
 2026-12-14).** C and Rust now access `errno` through `__errno_location()`;
@@ -784,18 +792,21 @@ failed in QEMU before the change and passed afterwards. `make all` PASS,
 `slophello-test`, `libc-test-run` (four variants), `rust-test-run` (8 cases),
 `clippy-sloplibc`, `clippy-rust-test`, KVM `run-test-libc`, `run-test-libc-ubsan`
 and `run-test-rust` PASS. Full `run-tests` started separately. Local `make check`
-still stops at the Arch Clippy version gate. No concurrent thread test yet.
+was blocked at the Arch Clippy version check, fixed by ce832fe6 in #229. No
+concurrent thread test yet.
 Integration issue raised with the owner: the separate PR #227 branch rejects
 `_Thread_local` in `slopcc/cgen.c`; coordinate TLS support before combining.
 
 **Rust host #3a, initial-thread static TLS (D-154, `sloplibc-static-tls` on
-PR #229, 2026-12-14).** `slop_start_main` installs static TLS before `main`.
+PR #230, 2026-12-14).** `slop_start_main` installs static TLS before `main`.
 `readelf -lW`: `libc-test` TLS filesz 3, memsz 40, alignment 8192; `rust-test`
 TLS filesz 0, memsz 1, alignment 1; `slophello` no TLS. PASS: `slophello-test`,
 `libc-test-run` (four variants), `rust-test-run` (8 cases), `clippy-rust-test`,
 ELF audits, KVM `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust`.
-Full `make run-tests` launched separately. `make check` still stops at the
-Clippy version check. `errno` remains global; no secondary threads yet.
+Full local `make run-tests` PASS on an isolated snapshot of `1a7016bf` under KVM
+(an earlier interrupted run mixed objects from two branches). Local `make check`
+was blocked at the Clippy version check, fixed by ce832fe6 in #229. `errno`
+remains global; no secondary threads yet.
 
 **Rust host #2, static ABI (`sloplibc-rust-abi`, on PR #229, 2026-12-14).**
 See ARCHITECTURE §4 for the static bridge and Rust 1.96 reference. The new
@@ -803,9 +814,10 @@ cross-language layout check failed before the `SockaddrIn` fix (C alignment
 4, Rust 2). With `repr(C, align(4))`, `rust-test-run` PASS (8 cases),
 `run-test-rust` PASS (10 checks as PID 1, KVM), ELF audit PASS, no undefined
 symbols (`nm -u`), `clippy-rust-test`, `clippy-sloplibc`, `decisions-check` PASS
-on rustc 1.100.1. `make check` still blocked at the Clippy version check.
-Full `run-tests` launched separately. Rust 1.96 `std` source calls have not
-been verified; that is part of the future port, not the current `no_std` bridge.
+on rustc 1.100.1. Local `make check` was blocked at the Clippy version check;
+ce832fe6 in this PR fixed it. Full `run-tests` launched separately. Rust 1.96
+`std` source calls have not been verified; that is part of the future port, not
+the current `no_std` bridge.
 
 **Rust host #2, memory subset (2026-12-14, `sloplibc-rust-memory`).**
 `getauxval(AT_PAGESZ)` and `mprotect` are available in C and Rust; Rust also
@@ -813,7 +825,8 @@ binds `mmap` and `munmap`. `libc-test-run` PASS in four variants; `rust-test-run
 PASS (8 cases, 9 checks in the plain run); `clippy-sloplibc`, `clippy-rust-test`
 and `decisions-check` PASS. KVM `run-test-libc` and `run-test-libc-ubsan` PASS
 including a child stopped by SIGSEGV on the guard page; `run-test-rust` PASS
-(9 checks). Full `make check` still blocked by the Clippy version check below.
+(9 checks). Full `make check` was blocked by the Clippy version check below,
+fixed by ce832fe6 in #229.
 
 **Rust host workstream #1 (D-153, 2026-12-14).** `sloplibc` now implements
 `posix_memalign`; over-aligned Rust allocations use it and ordinary `free`.
@@ -822,7 +835,8 @@ At this point the heap was single-threaded (superseded by D-157). Host PASS: `li
 `clippy-sloplibc`, `decisions-check`. QEMU KVM PASS: `run-test-libc`,
 `run-test-libc-ubsan`, `run-test-rust` with the installed 7.3.7-zen1-1-zen
 kernel. `make check` stopped at check-env: Arch Clippy reports only `0.1.100`
-and the script cannot verify the match with rustc 1.100.1.
+and the script cannot verify the match with rustc 1.100.1; fixed by ce832fe6
+in #229.
 
 Planning baseline: `nm -D -u` on Arch rustc 1.100.1's x86_64 GNU `libstd-*.so`
 shows 157 distinct strong `@GLIBC_` imports (81 names including `posix_memalign`
@@ -847,8 +861,9 @@ build after changing `desktop.h` had crashed with a stale test object, then
 rebuilt and passed without cleaning. `run-test-gfx` passed 53 checks on KVM
 (15.04 s) and TCG (19.80 s), including focus and continued interaction during
 a sibling stop and after its death. `make analyze` passed 241 C sources and
-30 Rust crates; `make decisions-check` passed. `make check` still blocked by
-Clippy. G5b resize and graceful close, general application launch, double
+30 Rust crates; `make decisions-check` passed. Local `make check` was blocked
+by the Clippy version check, fixed by ce832fe6 in #229. G5b resize and graceful
+close, general application launch, double
 buffering and G6 automation remain open.
 
 **Display G4b (2026-12-16, D-174, before G5a):** `make run-gfx QEMU_DISPLAY=gtk`, then
@@ -859,8 +874,9 @@ stacking, text recovery after renderer SIGKILL and a fresh session after it.
 the final pipe cleanup. One earlier 7.3.7 run missed the existing PPM fixture
 pixels; not reproduced on 7.3.8. Both host suites 93 checks each, ELF audits
 normal and UBSan, `make analyze` 238 C/30 Rust and `make decisions-check`
-passed. `make check` blocked by Clippy version check as below. No IPC,
-absolute pointer, timing guarantee or recovery from SIGKILL of the supervisor.
+passed. `make check` was blocked at check-env (Clippy 0.1.100 vs rustc 1.100.1),
+fixed by ce832fe6 in #229; see G4a. No IPC, absolute pointer, timing guarantee
+or recovery from SIGKILL of the supervisor.
 
 **Display G4a (2026-12-16, D-173, before G4b):** [session design and delivery gates](ROADMAP.md#display-session-design-d-173).
 `slopgfx/scene.c` is a UNIT-TESTED experiment linked only into the two host
@@ -868,8 +884,9 @@ test binaries. Opaque windows, clipping, raise-on-click, incremental repaint
 and removal; no input devices, IPC, automation or display timing yet.
 `make slopgfx-test-run slopgfx-test-ubsan-run` passed 88 checks each including
 72 reference frames, both ELF audits passed. `make analyze` passed (236 C,
-30 Rust); `make decisions-check` passed. `make check` stopped at `check-env`
-(Clippy 0.1.100 vs rustc 1.100.1); no QEMU run for this host-only experiment.
+30 Rust); `make decisions-check` passed. `make check` was blocked at `check-env`
+(Clippy 0.1.100 vs rustc 1.100.1), fixed by ce832fe6 in #229; no QEMU run for
+this host-only experiment.
 
 **Issues #193, #200, #161 and #209 (2026-12-16).** `spam repo remove` and
 `spam repo set-ca` now report a post-commit CA-file deletion failure through

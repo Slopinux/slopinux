@@ -160,7 +160,8 @@ fn raw_names(dir: &Fd, limit: usize) -> Result<Vec<CString>> {
         if names.len() >= limit {
             break Ok(());
         }
-        // SAFETY: errno is per process; this program is single-threaded.
+        // SAFETY: startup initialized this thread's errno slot (D-155); SPAM has
+        // no signal handlers or other threads.
         unsafe { ffi::set_errno(0) };
         // SAFETY: stream stays open until closedir below.
         let p = unsafe { ffi::readdir(stream) };
