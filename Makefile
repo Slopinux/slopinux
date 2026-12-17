@@ -2936,39 +2936,17 @@ run-test-stage6-crash: stage6-root-image
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
 	    TIMEOUT="$(call qemu_timeout,480)" $(PYTHON) scripts/tests/stage6-crash-test.py
 
-# Every QEMU suite. Fails if any suite fails; new suites are added here.
-run-tests:
-	@$(MAKE) --no-print-directory run-test
-	@$(MAKE) --no-print-directory run-test-libc
-	@$(MAKE) --no-print-directory run-test-libc-ubsan
-	@$(MAKE) --no-print-directory run-test-slopinit
-	@$(MAKE) --no-print-directory run-test-slopinit-reboot
-	@$(MAKE) --no-print-directory run-test-slopinit-sigterm
-	@$(MAKE) --no-print-directory run-test-slopinit-sigint
-	@$(MAKE) --no-print-directory run-test-slopinit-nolog
-	@$(MAKE) --no-print-directory run-test-slopsh
-	@$(MAKE) --no-print-directory run-test-vga
-	@$(MAKE) --no-print-directory run-test-vga-shell
-	@$(MAKE) --no-print-directory run-test-gfx
-	@$(MAKE) --no-print-directory run-test-login
-	@$(MAKE) --no-print-directory run-test-slopnet
-	@$(MAKE) --no-print-directory run-test-slopnet-dhcp
-	@$(MAKE) --no-print-directory run-test-stage6-disk
-	@$(MAKE) --no-print-directory run-test-stage6-system
-	@$(MAKE) --no-print-directory run-test-stage6-crash
-	@$(MAKE) --no-print-directory run-test-userdb-recovery
-	@$(MAKE) --no-print-directory run-test-rust
-	@$(MAKE) --no-print-directory run-test-spam-unit
-	@$(MAKE) --no-print-directory run-test-spam-core
-	@$(MAKE) --no-print-directory run-test-spam-sandbox
-	@$(MAKE) --no-print-directory run-test-spam-build
-	@$(MAKE) --no-print-directory run-test-spam-repo
-	@$(MAKE) --no-print-directory run-test-spam-http
-	@$(MAKE) --no-print-directory run-test-spam-https
-	@$(MAKE) --no-print-directory run-test-spam-publish
-	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
-	@$(MAKE) --no-print-directory run-test-login-ubsan
-	@$(MAKE) --no-print-directory run-test-stage6-system-ubsan
+# Every QEMU suite. Fails if any suite fails; new suites are added here. The suites are
+# prerequisites, so `make -j4 run-tests` boots several guests at a time (D-189).
+run-tests: run-test run-test-libc run-test-libc-ubsan run-test-slopinit \
+           run-test-slopinit-reboot run-test-slopinit-sigterm run-test-slopinit-sigint \
+           run-test-slopinit-nolog run-test-slopsh run-test-vga run-test-vga-shell \
+           run-test-gfx run-test-login run-test-slopnet run-test-slopnet-dhcp \
+           run-test-stage6-disk run-test-stage6-system run-test-stage6-crash \
+           run-test-userdb-recovery run-test-rust run-test-spam-unit run-test-spam-core \
+           run-test-spam-sandbox run-test-spam-build run-test-spam-repo \
+           run-test-spam-http run-test-spam-https run-test-spam-publish \
+           run-test-slopinit-ubsan run-test-login-ubsan run-test-stage6-system-ubsan
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -3110,6 +3088,9 @@ rust-linker-test: $(SLOPHELLO_AUDIT)
 	@RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/rust-linker.py "$(BUILD)"
 	@$(PYTHON) scripts/tests/rust-package.py "$(BUILD)"
 
+# Every suite may run beside the others (make -j4 check, D-189), except the two after
+# .WAIT: they bound wall-clock times tightly (for example 1.4 to 2.0 s), so each runs
+# alone once everything else has finished. Add new suites before the first .WAIT.
 check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
        malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test \
@@ -3126,8 +3107,9 @@ check: rust-linker-test check-env rust-version-test kernel-module-test all toolc
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo spam-publish-initramfs run-test-spam-publish \
-       spam-http-initramfs spam-https-initramfs spam-http-run spam-http-repo-run spam-https-run spam-https-repo-run spam-config-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test decisions-check decisions-check-test \
-       spam-sandbox-run spam-sandbox-initramfs spam-archive-run spam-build-run spam-build-initramfs
+       spam-http-initramfs spam-https-initramfs spam-http-repo-run spam-https-repo-run spam-config-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test decisions-check decisions-check-test \
+       spam-sandbox-run spam-sandbox-initramfs spam-archive-run spam-build-run spam-build-initramfs \
+       .WAIT spam-http-run .WAIT spam-https-run
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check

@@ -2,6 +2,17 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**CI suites run in parallel (branch `ci-parallel-make`, D-189, 2026-12-17, owner
+request, Claude Opus 5.5).** All three CI jobs use `make -j$(nproc) -k -Otarget`;
+`run-tests` lists its suites as prerequisites, `spam-http-run` and `spam-https-run` run
+alone at the end of `check`, and the console harnesses read their nested make without
+output sync. Host PASS from a clean build on 4 CPUs (KVM, ordinary user): `make -j4 -k
+-Otarget check` in 708 s and `run-tests` with the same options in 105 s;
+`console-image-test` 9 cases, 3 of which fail with the old harnesses. The root job was
+not run locally; CI runs it. Known issue, not fixed here: the Makefile includes no
+dependency files for `tests/stage6/journal-record.c` and `crash-writer.c`, so an old
+`build/` can fail to link them after a sloplibc header change; a clean build is fine.
+
 **Nine more reviewed PRs combined with main (branch `merge-reviewed-prs-3`, 2026-12-17,
 owner request, Claude Opus 5.5).** #292, #293, #296, #299, #302, #303, #304, #306 and
 #308, each reviewed and approved, are merged here on top of #298. Only this file
