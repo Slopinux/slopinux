@@ -896,7 +896,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   file, error clean-up, a writer killed at its first write by a file-size limit of 0,
   whose temporary file must already have mode 0644 (D-084), and a directory sync that
   fails after the rename (a mode 0300 directory; SKIP if the suite can read it): the
-  error is reported and the new file is in place (D-086).
+  error is reported and the new file is in place (D-086). The configured nameservers
+  that `slopnet dhcp` restores are read through `slopnet-parser-test config-nameservers`
+  from scratch configuration directories: file and line order, IPv4 and IPv6, no files
+  or no directory, a malformed address and more than three nameservers.
 - `make hostcaps-test` (part of `make check`) — unit tests of
   `scripts/tests/hostcaps.py`, the guard for host cases that expect `EPERM` from the
   kernel (`slopnet-test`'s permission checks, `slopbox-test`'s `insmod` check). It
@@ -990,7 +993,11 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-slopnet-dhcp` — the same image configured with `method = dhcp`:
   `slopnet dhcp` gets a lease from QEMU's built-in DHCP server; the guest checks the
   address, the `proto=dhcp` default route, the nameserver and the same gateway, TCP
-  and DNS checks, as root and as `sloptest`, and the `resolv.conf` owner checks.
+  and DNS checks, as root and as `sloptest`, and the `resolv.conf` owner checks. The
+  DHCP configuration also has a static `nameserver = 10.0.2.4` fallback. At the end
+  the guest stops the `dhcp` unit with `slopctl stop dhcp` and checks that the lease
+  address and default route are gone and that `/etc/resolv.conf` lists `10.0.2.4`
+  instead of the lease's `10.0.2.3` (issue #138, D-176).
 - `make slopgfx-test-run` (part of `make check`) — host tests for `slopgfx`'s colour
   parser and packing (XRGB and 16-bit channels), full-surface fill, clipped
   rectangles, Bresenham lines, P6 PPM decoding (comments, `maxval` scaling, truncation,

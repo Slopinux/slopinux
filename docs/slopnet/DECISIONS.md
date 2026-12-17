@@ -253,3 +253,76 @@ decision file; the rules and the index of all decisions are in
     full `slopnet-test`, `resolv-host-test`, `make check`, `run-test-slopnet`,
     `run-test-slopnet-dhcp` and `make run-tests`. The pull request's CI run is the
     evidence for those (STATUS.md, Stage 9 checklist).
+
+## D-176 — slopnet DHCP removes lease state and restores the configured resolver
+
+- **Date:** 2026-12-17 · **Status:** implemented (issue #138, Stage 7 security audit
+  finding 8/13).
+- **Problem:** an expired or NAK-ed lease removed only its address and default route;
+  its DHCP-provided nameservers stayed in `/etc/resolv.conf`, and stopping the `dhcp`
+  unit with SIGTERM killed the client without any cleanup, leaving the address, route
+  and nameservers in place. A later lease without option 6 also left the previous
+  lease's nameservers because `apply()` skipped the resolver file. A hostile or
+  transient DHCP server could therefore keep DNS pointed at its resolver and the
+  default route at its gateway after the lease was gone; on a persistent root,
+  `/etc/resolv.conf` also survived a reboot.
+- **Options:** (1) install asynchronous SIGTERM/SIGINT handlers that set a flag and
+  run the cleanup asynchronously; (2) block those signals and wait on a `signalfd`
+  alongside the DHCP socket in the existing poll loop; (3) restore `/etc/resolv.conf`
+  to an empty file or trust `slopnet up` to write it again. For restoration content,
+  (a) an empty list or (b) the `nameserver` entries configured under
+  `/etc/slop/slopnet`.
+- **Choice:** (2) and (b). `slopnet dhcp` blocks SIGTERM and SIGINT, opens a
+  `signalfd` and polls it with the DHCP socket; any exit after a lease removes the
+  lease's default route and address and restores the resolver (signal exit returns 0).
+  `remove_lease()` restores the resolver before its netlink requests so an interrupted
+  cleanup cannot leave the lease's nameservers behind. A file-static `wrote_resolv`
+  records whether this process replaced `/etc/resolv.conf`; a later lease without
+  option 6 also restores it. `net_config_nameservers()` (with
+  `net_config_nameservers_dir()` for host tests) reads the configured nameservers from
+  `/etc/slop/slopnet`; if the configuration cannot be read during restoration, an empty
+  list is written rather than keeping the lease's resolver. The DHCP test image adds
+  `nameserver = 10.0.2.4` as its static configuration fallback while the DHCP lease
+  provides `10.0.2.3`.
+- **Why:** sloplibc has no asynchronous signal-handler interface (D-019), and cleanup
+  in a handler would have to be async-signal-safe. Polling a `signalfd` runs the
+  normal cleanup path synchronously. Restoring the configured nameservers preserves a
+  static fallback in a DHCP interface's file instead of wiping it; an empty list is
+  only the fallback when there is no readable configuration. Restoring the resolver
+  before the netlink changes matters because SIGKILL can still stop the process during
+  cleanup. DHCPv4 server authentication does not exist; this removes lease state, it
+  does not authenticate the server.
+- **Consequences:** SIGKILL, a crash or a power loss cannot run cleanup; the lease's
+  address and route then remain until removed or rebooted, and a DHCP-written
+  `/etc/resolv.conf` can remain on a persistent root. The `dhcp` service's normal stop
+  is SIGTERM and cleans up. A configuration error printed while restoring also writes
+  the empty list. Host `net_config_nameservers_dir()` is tested on scratch directories;
+  the stop and resolver restoration are tested in the DHCP QEMU boot.
+- **Evidence (2026-12-17, x86_64 Linux host, KVM, kernel
+  `7.3.7-zen1-1-zen`):**
+  - Before the fix, the guest checks only (with the DHCP image's static
+    `nameserver = 10.0.2.4`) failed: `make -j4
+    KERNEL=/lib/modules/7.3.7-zen1-1-zen/vmlinuz run-test-slopnet-dhcp` exited 2
+    (`build/reports/qemu-test-20261217T172931Z-1404042.txt`; serial log
+    `build/logs/qemu-test-20261217T172931Z-1404042.log`), with
+    `[selftest] slopnet-selftest: FAIL: the DHCP address is removed when the client
+    stops`, `FAIL: the DHCP default route is removed when the client stops`,
+    `FAIL: the DHCP nameservers are removed when the client stops`,
+    `FAIL: the configured nameserver is restored when the client stops` and
+    `FAIL: 4 checks failed`.
+  - After the fix, the same command exited 0: `QEMU boot (slopnet DHCP): PASS`
+    (`build/reports/qemu-test-20261217T173131Z-1412856.txt`; serial log
+    `build/logs/qemu-test-20261217T173131Z-1412856.log`) with `PASS: stop the DHCP
+    client`, `PASS: the DHCP address is removed when the client stops`, `PASS: the
+    DHCP default route is removed when the client stops`, `PASS: the DHCP nameservers
+    are removed when the client stops`, `PASS: the configured nameserver is restored
+    when the client stops` and `PASS`.
+  - `make -j4 KERNEL=/lib/modules/7.3.7-zen1-1-zen/vmlinuz run-test-slopnet` PASS
+    (static image regression; serial log
+    `build/logs/qemu-test-20261217T173258Z-1426452.log`).
+  - Host: `make -j4 slopnet-test slopnet-unit slopnet-fuzz` PASS: `slopnet-test` 162
+    checks (report `build/reports/slopnet-20261217T173357Z-1431283.txt`; five new
+    configured-nameserver checks), `slopnet-unit` 94 checks, `slopnet-fuzz` 24,000
+    checks; `slopnet` and `slopnet-parser-test` passed the ELF audit;
+    `make -j4 decisions-check decisions-check-test` PASS (9 checks); `make -j4
+    analyze` PASS (257 C sources, 30 Rust crates).
