@@ -2,6 +2,25 @@
 
 Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
 
+**SPAM single-server metadata timeout wording (#182, 2026-12-16, branch
+`spam-metadata-timeout-wording`).** `repo_http::over_servers` passes a per-file
+deadline only when the repository has more than one server, as `download_all` and
+D-118's time limits already state; with one server the per-attempt limits alone
+apply, so an attempt cut by its total limit reports `TotalTimeout` ("download
+took too long") instead of `JobTimeout` ("the file took longer than its overall
+limit over all servers"). Multi-server per-file limits over servers and passes are
+unchanged. Tests first: `misbehaviour` in `spam-http-repo-test.py` failed before
+the fix (`drip` timestamp message was the overall-limit wording) and passes after;
+`configured_limits` in `spam-http-repo-servers.py` now requires the same
+one-server wording. Evidence (x86_64 host, uid 1000, rustc 1.100.1):
+`make -j$(nproc) spam-http-repo-run` PASS (862 commands; report
+`build/reports/spam-http-repo-20261216T070124Z-1503519.txt`); `make -j$(nproc)
+spam-unit-run` PASS (7,446 checks; report
+`build/reports/spam-unit-20261216T070057Z-1502961.txt`); `make -j$(nproc)
+clippy-spam-library clippy-spam clippy-spam-fault decisions-check` PASS.
+**Not run:** `make check`, `make run-tests`, the root variant of the HTTP suite,
+QEMU suites; CI runs the full checks.
+
 **slopgfx fuzz test comment (issue #152, 2026-12-16).** `test_fuzz()` in
 `tests/slopgfx/gfx-test.c` parses each mutated PPM from an exactly sized `malloc`
 copy; its comment claimed an over-read "cannot stay inside the 128-byte scratch
