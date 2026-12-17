@@ -217,13 +217,13 @@ int cmd_ps(int argc, char **argv)
     }
     sort_processes(processes, count);
     if (printf("%5s %5s %s %s\n", "PID", "PPID", "STAT", "COMMAND") < 0) {
-        box_error("write error");
+        box_write_error();
         result = 1;
     }
     for (size_t i = 0; i < count; i++) {
         if (printf("%5d %5d %c %s\n", processes[i].pid, processes[i].ppid,
                    processes[i].state, processes[i].command) < 0) {
-            box_error("write error");
+            box_write_error();
             result = 1;
             break;
         }
@@ -302,12 +302,12 @@ int cmd_kill(int argc, char **argv)
             return box_usage("[-SIGNAL] PID...");
         for (size_t i = 0; i < sizeof signals / sizeof signals[0]; i++) {
             if (printf("%s%s", i == 0 ? "" : " ", signals[i].name) < 0) {
-                box_error("write error");
+                box_write_error();
                 return 1;
             }
         }
         if (fputc('\n', stdout) == EOF) {
-            box_error("write error");
+            box_write_error();
             return 1;
         }
         return 0;

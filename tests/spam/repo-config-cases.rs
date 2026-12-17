@@ -5,15 +5,18 @@ use super::repo_fixture::{self as fx, Keys, DAY, NAME, NOW, T0};
 use super::Checks;
 use alloc::{
     format,
+    rc::Rc,
     string::{String, ToString},
     vec,
     vec::Vec,
 };
+use sloptls::TrustAnchors;
 use spam::{
     cache::{Cache, Lookup},
     fs::{self, Error as FsError, Fd, Policy},
     json::{self, Json},
     package,
+    repo_cli::{self, CaFile},
     repo_config::{self, Entry, List, Refused, Retained},
     repo_install::{self, Stop},
     repo_metadata::{Document, Error, Header, Role, Target, Targets},
@@ -21,6 +24,7 @@ use spam::{
     repos::Repos,
     repository::{FetchError, LocalDirectory, Net, Source},
     resolver::Package,
+    scope::{self, Kind, Target as ScopeTarget},
     version::Version,
 };
 
@@ -31,6 +35,7 @@ pub(super) fn run(c: &mut Checks) {
     lists(c);
     discovery(c);
     files(c);
+    cleanup_after_commit(c);
 }
 
 fn locations(c: &mut Checks) {
@@ -799,4 +804,80 @@ fn files(c: &mut Checks) {
     c.check(matches!(cache.get(&wrong), Ok(Lookup::Stale(_))), "repo cache: a cached archive whose entry names another key is stale");
     // A repository directory read through the local transport refuses symlinks.
     c.check(LocalDirectory::open(&format!("{}/missing", path)).is_err(), "repo files: a missing repository directory is refused");
+}
+
+/// Issue #193: after `repo remove` or `repo set-ca` has committed its list, a
+/// failure deleting the old CA copy is `cleanup` (the change is committed), not
+/// `commit-uncertain`.
+fn cleanup_after_commit(c: &mut Checks) {
+    for command in ["remove", "set-ca"] {
+        let Some((root, path)) = scratch(&format!("repo-config-{}-ca-cleanup", command)) else {
+            c.check(false, "repo cleanup: scratch directory");
+            return;
+        };
+        let old_ca = format!("c-{:032x}", 0xabcdu32);
+        let mut e = entry("secure", 1);
+        e.url = "https://example.org/repo".to_string();
+        e.ca = Some(repo_config::Ca { file: old_ca.clone(), sha256: [7; 32] });
+        let list = List { entries: vec![e], retained: Vec::new() };
+        Repos::open(&root, &path, Policy::Private, true).unwrap().commit(list, no_fault).unwrap();
+        let dir = root.dir("repositories").unwrap();
+        // A non-empty directory at the old CA path makes unlink fail (EISDIR)
+        // after the list commit.
+        let blocked = dir.mkdir_mode(&format!("{}.pem", old_ca), 0o700).unwrap();
+        blocked.write_new_mode("keep", b"x", 0o600).unwrap();
+        let target = ScopeTarget::new(Kind::User, Some(path.as_str()), scope::DEFAULT, None).unwrap();
+        let outcome = if command == "remove" {
+            repo_cli::remove(&target, "secure", false, no_fault)
+        } else {
+            repo_cli::set_ca(
+                &target,
+                "secure",
+                &CaFile {
+                    bytes: b"replacement CA file bytes".to_vec(),
+                    anchors: Rc::new(TrustAnchors::default()),
+                    skipped: Vec::new(),
+                },
+                no_fault,
+            )
+        };
+        let error = match outcome {
+            Ok(_) => {
+                c.check(false, &format!("repo {}: the post-commit CA deletion failure is reported", command));
+                continue;
+            }
+            Err(e) => e,
+        };
+        let code = spam::cli::code(&error);
+        let message = spam::cli::message(&error);
+        c.check(
+            code == "cleanup",
+            &format!("repo {}: a failed CA deletion after commit has code cleanup, got {}", command, code),
+        );
+        c.check(
+            message.contains("the change is committed")
+                && message.contains("deleting superseded trusted-state or CA files failed")
+                && !message.contains("may already be committed"),
+            &format!("repo {}: the message says the change is committed, got {}", command, message),
+        );
+        let after = Repos::open(&root, &path, Policy::Private, false).unwrap();
+        if command == "remove" {
+            let file = format!("{}.pem", old_ca);
+            blocked.unlink("keep").unwrap();
+            dir.remove_dir(&file).unwrap();
+            dir.write_new_mode(&file, b"old CA", 0o600).unwrap();
+            let result = repo_cli::update(&target, None, no_fault);
+            c.check(
+                matches!(result, Ok((_, None))) && !dir.children().unwrap().contains(&file),
+                "update retries cleanup even after the last repository was removed",
+            );
+            c.check(after.list.find("secure").is_none(), "repo remove: the removal is committed despite the cleanup failure");
+        } else {
+            let new_ca = after.list.entries.first().and_then(|e| e.ca.as_ref()).map(|ca| ca.file.clone());
+            c.check(
+                new_ca.is_some_and(|file| file != old_ca),
+                "repo set-ca: the CA replacement is committed despite the cleanup failure",
+            );
+        }
+    }
 }

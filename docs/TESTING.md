@@ -49,7 +49,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   binary `make-slopinit-initramfs.sh` packs; `gfx-initramfs` once missed `getty`,
   `login` and `passwd`). Stage 6 #5b extends
   `sloplog-test` with a second ingest writer that must not displace PID 1's connection. Stage 4 adds `slopbox-test`
-  (host success, usage and I/O-error checks for every command), `slopbox-guard-test`
+  (host success, usage and I/O-error checks, including immediate and deferred
+  stdout failures against `/dev/full` with exactly one diagnostic), `slopbox-guard-test`
   (rm path guard, kept as a unit test so a regression cannot delete the host root),
   `slopbox-ps-race-test` (a process that exits between opening and reading
   `/proc/PID/stat` is skipped; the race is created deterministically with its own child) and
@@ -64,6 +65,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   the creator's UTC, local calendar and abbreviation after a zone reload. With
   fixed TZ, both threads check winter and summer round trips while one reloads
   the same TZif file 64 times. Environment writes happen before worker start.
+  `make thread-fault-test` (part of `libc-test-run`, host only) exercises a
+  FIFO zone path under a timeout, injects a clone failure followed by a TLS
+  unmap failure, and inspects shadow bytes immediately before free on growth,
+  replacement, short read followed by error and worker exit. The wrappers
+  are linked only into this audited test executable.
   D-160: `libc-test-env.c` keeps a shared lookup across removal, replacement,
   worker exit and (in QEMU) fork. `libc-test-time.c` changes only TZDIR to
   check cache invalidation. The Rust worker writes alternating values while
@@ -175,8 +181,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   plus a 0600 root-only file: a oneshot reports its uid/gid/groups and
   `HOME`/`USER`/`LOGNAME`/`SHELL`, proves it cannot read the file or `setuid(0)`, units
   naming a missing user or group are failed while PID 1 stays up, and a user in 256
-  supplementary groups makes `initgroups` fail with `E2BIG`, failing only that unit
-  before `exec` (D-050). Stage 6 #5b adds the console-login image and suite, the
+  supplementary groups makes the checked group-list lookup fail with `E2BIG`, failing
+  only that unit before `exec` (D-050). Stage 6 #5b adds the console-login image and suite, the
   hash/lock host tests and the scratch-root `passwd` suite (D-048). Stage 6 #9 adds
   `run-test-stage6-system`, a two-boot suite on the real ext4 root (two users, a
   per-user service, passwd-backed `id`/`whoami`, a persistent journal record, and a
@@ -203,7 +209,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   the validator and the file check; `slopuser-test` covers `slopuser check` and refused
   writes of a damaged database.
 - Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
-  `slopinit-test-run` (162 checks on 2026-12-10) parses `type = notify` and
+  `slopinit-test-run` (208 checks on 2026-12-17) parses `type = notify` and
   `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
   `console = interactive` on notify, parses the display workstream's `tty` key
   (`tty1`/`tty63`/`ttyS0` valid; `tty0`, `tty64`, `ttyS4`, `ttyS00`, empty, duplicate
@@ -211,8 +217,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   change; two enabled interactive units with the same explicit tty are rejected while
   a disabled duplicate or two different ttys are allowed, D-124), compares definitions
   field by field (including user/group names, uid/gid, home, shell and supplementary
-  groups). The guest changes only a membership and verifies the replacement's
-  `Groups:` after exec. The host also exercises
+  groups), and checks the reload group-snapshot reconciliation: a running unit with a
+  valid list keeps it when the new lookup fails for a reason other than `E2BIG` (the
+  named pass is restricted to that unit, the callback receives the `FILE:LINE` reason,
+  and both full and named plans are unchanged), while `E2BIG`, a changed user or gid
+  and a stopped unit keep the failure and still plan a restart. The guest changes only
+  a membership, verifies the replacement's `Groups:` after exec, reorders the group
+  lines and checks the pid and sorted groups are kept, and writes a malformed unrelated
+  group line to check a no-group unit keeps its pid and group list, logs the reason,
+  and restarts with the kept snapshot after repair. The host also exercises
   the pure reconciliation plan: new/newly enabled → start, disabled/removed → stop,
   changed running → restart, unchanged → untouched, changed stopped → definition only,
   dependent cascades, and `RELOAD NAME` for unchanged/start/restart/disabled/unknown.
@@ -234,7 +247,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   uid/gid and removed on stop; a readiness message from a process outside the unit's
   session is rejected; full reload starts/stops/restarts and lists actions while leaving
   unchanged units with their pid and stopping a removed running unit; `RELOAD NAME`
-  rejects disabled and unknown names;
+  rejects disabled and unknown names; identity reload changes restart a running unit
+  with the resolved uid/gid/home/shell and supplementary groups while reordering the
+  group lines leaves it unchanged, and a malformed unrelated group line keeps a running
+  unit's pid and logs the lookup reason;
   a required unit that fails after starting stops and fails its dependent while PID 1
   keeps serving; and `slopctl enable --now` (both argument orders) enables and starts
   while an unknown name fails. The no-journal image keeps its own three-unit config and
@@ -253,7 +269,10 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-qemu-test` (part of `make check`, no boot) — the QEMU runner refuses a
   missing or unset `KERNEL` with a message naming `KERNEL=`, the bzImage version reader
   is unit-tested (D-010), and a fake-QEMU log with passing check lines but a final
-  selftest FAIL must fail the run. A fake `qemu-system-x86_64` that records its
+  selftest FAIL must fail the run. `UNEXPECTED_PATTERN` (a fixed string) must make a
+  fake log fail even when its banner and poweroff are valid, while the other fake
+  runs record zero unexpected lines (used by the slopinit suites to reject any
+  `slopinit: umount ` shutdown failure, #161). A fake `qemu-system-x86_64` that records its
   arguments checks the accelerator choice with `QEMU_KVM_DEVICE` pointed at stand-ins
   (`/dev/null` as a usable device; a missing path, a regular file and, where the host
   has one, a character device without access as unusable): `-accel kvm` or
@@ -386,8 +405,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   parent keeps its mode.
 - `make login-initramfs-test` (part of `make check`) — checks the console-login
   archive's passwd/group/shadow entries, mode 0600 shadow, 4755 `passwd`, getty unit
-  symlinks, the test home directory and fixed metadata. Report in
-  `build/reports/login-initramfs-*.txt` (#5b).
+  symlinks, the test home directory modes and owners (0700 under 0755 `/home`,
+  `.profile` 0644 owned 0:0) and fixed metadata. Report in
+  `build/reports/login-initramfs-*.txt` (#5b, issue #140).
 - `make rust-test-run` (part of `make check`) — Stage 8 #1 (D-065): runs the Rust test
   program `rust-test` (sloplibc's Rust interface over the C sloplibc) on the host: its
   sixteen checks (Unix vector pipe and stream lookup, public pthread cleanup, concurrent environment, key destructor, initial-thread TLS, Rust worker, C/Rust ABI,
@@ -422,7 +442,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   contents and a cross-thread free. In QEMU it also forks during the allocation
   workload and allocates in the child.
   D-158: `libc-test` checks exhaustion, per-thread isolation, deletion and reuse
-  across threads, clearing before destruction and the four-pass limit on
+  across threads, clearing before destruction, visibility of a key without
+  a destructor during other callbacks and the four-pass limit on
   re-registration. `rust-test` transfers a `Box` to a key and checks that its
   destructor runs once before join returns; the parent sees no binding.
   D-163/164: `rust-test` calls `pthread_create` and `pthread_join` directly,
@@ -453,7 +474,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   broken JSON writer made it fail.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
-  (`#![no_std]`) exists that no Clippy target covers.
+  (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
+  checks that Rust-only search errors and unreadable `.rs` files fail discovery
+  with a diagnostic (the permissions case requires a non-root runner).
 - `make elf-audit-test` (part of `make check`) — the audit's self-tests, including the
   Rust cases and check 7 (ARCHITECTURE.md §4.1).
 - `make slopcrypto-test-run` (part of `make check`) — SHA-256, HMAC-SHA256 and
@@ -955,7 +978,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending. In the SIGTERM boot the
   selftest first leaves PID 1 waiting for `notify-hang` (`ready_timeout = 3600`), so the
   poweroff must interrupt a start wait (D-061); `scripts/run-qemu.sh`
-  accepts `EXPECT=poweroff|reboot` and records it in the report.
+  accepts `EXPECT=poweroff|reboot` and records it in the report. Every slopinit
+  runner target also sets `UNEXPECTED_PATTERN="slopinit: umount "` so any shutdown
+  unmount failure fails the suite (#161; D-172).
 - `make run-test-slopinit-nolog` — the slopinit boot without the `sloplogd` binary
   (see above).
 - `make run-test-slopsh` — launches `make run` and types into its serial console
@@ -998,6 +1023,19 @@ never end up in a runtime image, and the ELF audit enforces that.
   also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and
   `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
   libc builds.
+- `tests/slopgfx/lifecycle.c` runs 128 deterministic display sessions over
+  socket pairs in both host builds. Each seed varies focus, resizes and input,
+  ending with close, EOF, a stale serial or invalid commit arguments. It checks
+  alternating slot ownership, replacement and discard serials, retained
+  first/last pixels after slot mutation, incremental versus full
+  composition and the surviving window's focus. Failures print the seed.
+- The normal and UBSan `slopgfx` host suites also link G4a's `scene.c`:
+  compare 72 incremental moves with a full pixel reference, including stride
+  padding; check raise, idle, close, short buffers and damage-list overflow.
+  G5a adds real Unix socket pairs, short/long and corrupt packets, state ordering,
+  release, stale serials, mutation after release and input queue limits. The
+  libc filesystem suite checks that sealed buffers resist both changes of size.
+  These tests do not exercise a display device or measure frame times.
 - `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
   target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
   (`scripts/tests/gfx-test.py`). The image loads the booting kernel's `bochs.ko` from
@@ -1011,9 +1049,19 @@ never end up in a runtime image, and the ELF audit enforces that.
   17x7 box; then it draws `SLOP GFX` at scale 2 in green with `slopgfx text --hold 2`,
   captures a third screenshot and checks the centered 94x14 box, its S/G/X glyph
   pixels and the X's right edge on the box's last column; a
-  final background `clear --hold 30` interrupted by SIGINT must restore text and report
-  exit 130 before powering off. It passes 38 checks; the local KVM/TCG timings are
-  recorded in STATUS.md (D-125–D-128). No window is needed.
+  background `clear --hold 30` interrupted by SIGINT must restore text and report
+  exit 130. G4b starts `slopgfx desktop`, checks title bars and cursor in a QMP
+  screenshot, drives PS/2 press/drag/release on both windows, checks stacking
+  and exposed pixels. G5a checks both client buffers, Alt-Tab focus and Enter,
+  stops one counter, clicks the other, kills the stopped client, checks the
+  surviving counter and closes it with X. G5b also closes a running and a
+  stopped client with Alt-F4, checking focus and Enter on the survivor.
+  A corner drag grows a client and tests a click beyond its old bounds.
+  Maximise via the title control and restore via Alt-F10 check panel bounds,
+  the resized geometry and counter state. Shrink to minimum verifies exposure.
+  Other sessions test Esc, renderer death (status 137), Ctrl-Z and F2
+  followed by a switch back from tty2. Each must return to text
+  before poweroff. No window is needed.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
   image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
   started through its real target `make run-vga-login` with `QEMU_DISPLAY=none`, a QMP
@@ -1589,8 +1637,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `~/.local/bin` owned by another user and a `HOME` inside another user's home
   are refused with nothing created.
   `slopuser-auth-test` checks `auth_login_path`; `run-test-login` checks the
-  session's `PATH` (in the console initramfs alice's home belongs to uid 0, so her
-  `PATH` has no `~/.local/bin`, D-093 answer d). As uid 0 (CI's root job) every
+  session's `PATH` (in the console initramfs alice owns her home, so her
+  `PATH` starts with `/home/alice/.local/bin`; `slopuser-auth-test` covers a
+  home owned by someone else, D-093 answer d). As uid 0 (CI's root job) every
   host `spam` invocation must name its own `--root` or use `--user` (root's own
   user scope under the test `HOME`, D-093 answer J; the runner fails otherwise),
   and `spam-core` fails if `/var/lib/spam` changed (compared by lstat metadata,
@@ -1921,7 +1970,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   (names, types, modes, hard links): those rules are pinned by the hand-made
   `spam-unit` cases.
 - `make spam-archive-run` (part of `make check`; `scripts/tests/spam-archive-test.py`,
-  program `spam-archive`, scratch `build/test/spam-archive`): archives written by
+  program `spam-archive`, scratch `build/test/spam-archive`): cleanup of a
+  simulated previous run removes a populated 0500 directory without changing
+  the surviving targets of hard and symbolic links. Archives written by
   Python's `tarfile` (GNU, pax, ustar; plain and gzip) unpacked and compared entry by
   entry (types, permission bits, bytes, link targets, the fixed time, a 0700 root,
   umask 000 and 077); hostile archives each refused with their error and nothing
@@ -1966,7 +2017,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   out). Checked: usage errors; every refusal of a recipe, option, source (wrong
   SHA-256 local and downloaded, 404, nothing listening), patch (missing, wrong
   order), archive (two top directories, the same top directory twice, an escaping
-  link, mislabelled compression), key (format, size, group-readable, symbolic link)
+  link, mislabelled compression), key (format, size, group-readable, symbolic link,
+  the generated 97-byte keyfile accepted by `spam package` and `spam build`, a
+  corrupt 97-byte file refused, a 32-byte header-only file refused as truncated, a
+  `.pub` path refused, a key inside a repository or SPAM state directory refused
+  and a missing key parent directory naming the path)
   and output (already there), each with its message, with nothing run, nothing
   written to the output directory and no build directory left; `http://` sources
   from a loopback server; patch order; the fixed environment; byte-identical builds;
@@ -1994,9 +2049,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   storage: the shared folder reports symbolic links as mode 0755, which makes the
   installed package fail `spam check`'s comparison (Linux symbolic links are always
   0777). Metadata with the `[local-build]` table over 65,536 bytes is refused
-  before anything runs; exactly 65,536 bytes builds. 865 checks as an ordinary
-  user (2026-12-12) and 11 as root, about 5 s each in the
-  emulated container. Report in
+  before anything runs; exactly 65,536 bytes builds. 2,391 checks as an ordinary
+  user (2026-12-16, through a short `BUILD` path because the checkout path is
+  longer than an AF_UNIX socket allows); the root-only cases are skipped as an
+  ordinary user and run in the root CI job. Report in
   `build/reports/spam-build-*.txt`.
 - `make run-test-spam-build` (part of `make run-tests`) boots `spam-build-selftest`
   as PID 1 (`scripts/make-spam-build-initramfs.py`: the real `spam`, slopsh,
@@ -3137,7 +3193,8 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 - Stage 8 #12 part 5 (D-136, `spam doctor` and `spam env shell`). `spam-unit`
   adds `env-cases`: the shell's environment (the profile's directory in front of
-  PATH or alone, every other variable kept, duplicate PATH entries, `SPAM_ENV`,
+  PATH, followed by `/bin:/usr/bin` when PATH is unset or empty, every other
+  variable kept, duplicate PATH entries, `SPAM_ENV`,
   nesting refused, hostile profile names and directories refused, a PATH that is
   not UTF-8), the shell (`$SHELL`, `/bin/slopsh`, unsafe values refused) and the
   accepted and refused `doctor`/`env` command lines; `repo-config-cases` now sees a

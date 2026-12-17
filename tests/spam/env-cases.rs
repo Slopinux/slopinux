@@ -43,9 +43,15 @@ pub fn run(c: &mut Checks) {
         "env shell: PATH first, SPAM_ENV set, the rest unchanged",
     );
     let got = built(&["HOME=/h"], BIN, "work");
-    c.check(got.as_ref().map(|g| g.0.as_str()).ok() == Some(BIN), "env shell: no PATH gives only the profile's bin");
+    c.check(
+        got.as_ref().map(|g| g.0.as_str()).ok() == Some("/s/profiles/work/current/tree/bin:/bin:/usr/bin"),
+        "env shell: no PATH gives the profile's bin then /bin:/usr/bin",
+    );
     let got = built(&["PATH="], BIN, "work");
-    c.check(got.as_ref().map(|g| g.0.as_str()).ok() == Some(BIN), "env shell: an empty PATH gives only the profile's bin");
+    c.check(
+        got.as_ref().map(|g| g.0.as_str()).ok() == Some("/s/profiles/work/current/tree/bin:/bin:/usr/bin"),
+        "env shell: an empty PATH gives the profile's bin then /bin:/usr/bin",
+    );
     // Every PATH entry is replaced by the one new PATH (the first was the one used).
     let got = built(&["PATH=/a", "PATH=/b"], BIN, "work").map(|g| g.1);
     c.check(
@@ -55,7 +61,7 @@ pub fn run(c: &mut Checks) {
     // PATHX= and the like are other variables.
     let got = built(&["PATHX=/x", "XPATH=/y"], BIN, "work").map(|g| g.1);
     c.check(
-        got.ok() == Some(env(&["PATHX=/x", "XPATH=/y", "PATH=/s/profiles/work/current/tree/bin", "SPAM_ENV=work"])),
+        got.ok() == Some(env(&["PATHX=/x", "XPATH=/y", "PATH=/s/profiles/work/current/tree/bin:/bin:/usr/bin", "SPAM_ENV=work"])),
         "env shell: only PATH itself is replaced",
     );
     // Nesting is refused, also with an empty value.

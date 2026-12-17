@@ -356,13 +356,21 @@ SLOPBOX_PS_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-ps-race-test
 
 # Display workstream (D-123): framebuffer tooling.
 SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o \
+                $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(OBJ)/slopgfx/counter.o \
+                $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o $(OBJ)/slopgfx/seat.o \
                 $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o
 SLOPGFX       := $(BIN)/slopgfx
 SLOPGFX_AUDIT := $(BUILD)/.audit-slopgfx
 SLOPGFX_TEST  := $(BIN)/slopgfx-test
-SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o
+SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o $(OBJ)/tests/slopgfx/lifecycle.o \
+                    $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o \
+                    $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o
 SLOPGFX_TEST_AUDIT := $(BUILD)/.audit-slopgfx-test
 SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
+                           $(OBJ)/ubsan/tests/slopgfx/lifecycle.o \
+                           $(OBJ)/ubsan/slopgfx/scene.o \
+                           $(OBJ)/ubsan/slopgfx/desktop.o \
+                           $(OBJ)/ubsan/slopgfx/channel.o $(OBJ)/ubsan/slopgfx/peer.o \
                            $(OBJ)/ubsan/slopgfx/draw.o \
                            $(OBJ)/ubsan/slopgfx/font.o \
                            $(OBJ)/ubsan/slopgfx/hold.o \
@@ -598,7 +606,7 @@ NET_MODULES          := virtio_pci virtio_net
 NET_KMODS            := $(BUILD)/kmods-net
 # Display workstream: QEMU's bochs-drm framebuffer driver from the booting kernel.
 GPU_KMODS            := $(BUILD)/kmods-gpu
-GPU_MODULES          := bochs
+GPU_MODULES          := bochs i8042 atkbd evdev psmouse
 GFX_INITRAMFS        := $(BUILD)/gfx-initramfs.cpio
 ROOTFS_GFX           := $(BUILD)/rootfs-gfx
 GFX_CONFIG           := config/slop/services-gfx
@@ -1549,7 +1557,18 @@ $(LIBC_TEST_AUDIT): $(LIBC_TEST)
 	@touch $@
 	@echo "libc-test: audited"
 
-libc-test-run: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
+THREAD_FAULT := $(BIN)/thread-fault
+$(THREAD_FAULT): $(OBJ)/tests/sloplibc/thread-fault.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(CC) $(LDFLAGS) -Wl,-Map=$@.map,--wrap=slop_thread_clone,--wrap=free,--wrap=read -o $@ $^
+
+.PHONY: thread-fault-test
+thread-fault-test: $(THREAD_FAULT)
+	@$(PYTHON) scripts/elf-audit.py --map $<.map $<
+	@dir=$$(mktemp -d "$(BUILD)/thread-fault.XXXXXX") || exit 1; \
+	    trap 'rm -rf "$$dir"' EXIT; cd "$$dir" && timeout 10 "$<"
+
+libc-test-run: thread-fault-test $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
                $(LIBC_TEST_UBSAN_DEBUG_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/libc-test.sh
 
@@ -2716,7 +2735,7 @@ $(GFX_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 
 run-gfx: $(GFX_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(GFX_INITRAMFS)" \
-	    QEMU_DISPLAY="$(QEMU_DISPLAY)" scripts/run-qemu.sh run
+	    QEMU_DISPLAY="$(QEMU_DISPLAY)" QEMU_PS2_ONLY=1 scripts/run-qemu.sh run
 
 run-slopsh: run
 
@@ -2750,6 +2769,7 @@ run-test-slopinit: $(SLOPINIT_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    scripts/run-qemu.sh test
 
 run-test-slopinit-ubsan: $(SLOPINIT_UBSAN_INITRAMFS)
@@ -2757,6 +2777,7 @@ run-test-slopinit-ubsan: $(SLOPINIT_UBSAN_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit UBSan)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    scripts/run-qemu.sh test
 
 run-test-slopinit-reboot: $(SLOPINIT_REBOOT_INITRAMFS)
@@ -2764,6 +2785,7 @@ run-test-slopinit-reboot: $(SLOPINIT_REBOOT_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit reboot)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    EXPECT=reboot scripts/run-qemu.sh test
 
 run-test-slopinit-sigterm: $(SLOPINIT_SIGTERM_INITRAMFS)
@@ -2771,6 +2793,7 @@ run-test-slopinit-sigterm: $(SLOPINIT_SIGTERM_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit SIGTERM)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    EXPECT=poweroff scripts/run-qemu.sh test
 
 run-test-slopinit-sigint: $(SLOPINIT_SIGINT_INITRAMFS)
@@ -2778,6 +2801,7 @@ run-test-slopinit-sigint: $(SLOPINIT_SIGINT_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit SIGINT)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    EXPECT=reboot scripts/run-qemu.sh test
 
 run-test-slopinit-nolog: $(SLOPINIT_NOLOG_INITRAMFS)
@@ -2785,6 +2809,7 @@ run-test-slopinit-nolog: $(SLOPINIT_NOLOG_INITRAMFS)
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit without sloplogd)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    EXPECT=poweroff scripts/run-qemu.sh test
 
 # Drive the actual default boot over its serial console.
@@ -3121,7 +3146,7 @@ clean:
 # Header dependencies generated by -MMD.
 -include $(SLOPLIBC_OBJS:.o=.d) $(SLOPLIBC_DEBUG_MALLOC:.o=.d) \
          $(SLOPLIBC_START:.o=.d) $(SLOPHELLO_OBJ:.o=.d) $(SLOPFETCH_OBJS:.o=.d) \
-         $(LIBC_TEST_OBJS:.o=.d) $(LIBC_TEST_DEBUG_OBJS:.o=.d) \
+         $(LIBC_TEST_OBJS:.o=.d) $(LIBC_TEST_DEBUG_OBJS:.o=.d) $(OBJ)/tests/sloplibc/thread-fault.d \
          $(MALLOC_DEBUG_OBJ:.o=.d) $(PROBE_OBJS:.o=.d) \
          $(SLOPLIBC_UBSAN_OBJS:.o=.d) $(SLOPLIBC_UBSAN_START:.o=.d) \
          $(LIBC_TEST_UBSAN_OBJS:.o=.d) $(UBSAN_TRAP_OBJ:.o=.d) \
@@ -3130,6 +3155,7 @@ clean:
          $(MALLOC_TEST_IMPLS:.o=.d) $(MALLOC_TEST_OBJS:.o=.d)
 
 -include $(SLOPGFX_OBJS:.o=.d) $(SLOPGFX_TEST_OBJ:.o=.d)
+-include $(SLOPGFX_UBSAN_OBJS:.o=.d) $(SLOPGFX_TEST_UBSAN_OBJS:.o=.d)
 -include $(SLOPSH_UBSAN_OBJS:.o=.d) $(SLOPSH_UBSAN_FAULT_OBJ:.o=.d)
 
 -include $(SLOPINIT_OBJS:.o=.d) $(SLOPCTL_OBJ:.o=.d) \

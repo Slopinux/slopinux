@@ -15,6 +15,7 @@ slopgfx clear RRGGBB [--hold SECONDS]
 slopgfx image FILE.ppm [--hold SECONDS]
 slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold SECONDS]
 slopgfx demo [--hold SECONDS]
+slopgfx desktop
 ```
 
 - `info` reports the visible resolution, bits per pixel and stride of `/dev/fb0`.
@@ -39,6 +40,24 @@ slopgfx demo [--hold SECONDS]
 - `demo` draws eight vertical colour bars, a white diagonal line and prints the
   resolution.
 
+`desktop` needs root, an active, free tty1 in text mode, an evdev keyboard
+and mouse, and XRGB8888 fb0 from 640x480 to 4096x2160. Drag with the left
+button on the title bar to move. Drag the white lower-right corner to
+resize between 360×220 and the space available down and right. The old
+frame stays visible until the counter redraws. Click the square beside X
+or use left Alt-F10 to maximise the focused window below the panel. Repeat
+to restore its previous position and size. Each window remembers its own
+geometry. If you manually stretch a window to fill the whole work area,
+the toggle returns it to minimum size. Esc returns to text; F2
+restores tty1 and switches to tty2. Both
+exit 0. Setup or restoration failure exits 1. A terminating signal returns
+128 plus its number (including Ctrl-Z, 148) after the supervisor restores
+text mode. Killing the supervisor with SIGKILL prevents that cleanup.
+Two independent counter clients run under the desktop. Alt-Tab changes
+focus, Enter activates the focused counter and SIGTERM closes a client
+without closing its sibling. Click X or press left Alt-F4 to close the
+focused window. A client that fails to exit within one second is terminated.
+
 The first version supports 32 bpp truecolour only (QEMU's normal bochs-drm mode).
 Any other format is refused with `EOPNOTSUPP`. `slopgfx` must be root because the
 image's `/dev/fb0` is root-only; permissions and a `video` group are a later decision.
@@ -47,7 +66,7 @@ No image includes `slopgfx` except the dedicated framebuffer test image.
 ## Image
 
 `make gfx-initramfs` builds an initramfs with the journal, a oneshot that loads the
-booting kernel's `bochs.ko` (D-071), a serial root shell and `slopgfx`.
+booting kernel's `bochs`, `i8042`, `atkbd`, `evdev` and `psmouse` drivers (D-071), a serial root shell and `slopgfx`.
 `make run-gfx` boots it; `make run-test-gfx` boots it headlessly with QMP, checks
 `/dev/fb0` and `/dev/dri/card0`, runs `slopgfx info`, paints the screen red for
 three seconds, captures a PPM screenshot and verifies the pixels, loads the centered
@@ -70,7 +89,8 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 
 ## Limits and next work
 
-- One full-screen framebuffer, no double buffering, no vsync, no DRM dumb buffers.
+- Each client alternates two shared drawing buffers. The display still uses
+  one full-screen framebuffer, no vsync and no DRM dumb buffers.
 - Fills, rectangles, lines, P6 PPM images, RGB blits and 5x7 text; no image scaling,
   alpha, BMP or PNG yet. Text supports only printable ASCII, is centered and does not
   wrap; a framebuffer terminal is later.
@@ -83,10 +103,13 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (80 checks).
+  builds (123 checks, including 128 deterministic display lifetimes,
+  damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
   scaled green text screenshot with checked glyph pixels, `mode text` after each hold,
-  a SIGINTed background hold that restores text, and a clean poweroff (38 checks).
+  a SIGINTed background hold that restores text, desktop input, client and
+  renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,
+  VT restoration and a clean poweroff (72 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.
