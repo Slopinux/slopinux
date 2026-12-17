@@ -6,7 +6,7 @@
 #include "channel.h"
 #include "font.h"
 
-enum { WIDTH = 360, HEIGHT = 220, BAR = 36, CURSOR = 20 };
+enum { WIDTH = 360, HEIGHT = 220, BAR = 36, CURSOR = 20, MOVE = 1, RESIZE };
 _Static_assert(WIDTH == CLIENT_W+4 && HEIGHT == CLIENT_H+BAR+2, "client inset");
 
 static struct gfx_surface surface(struct plane p)
@@ -25,26 +25,47 @@ static void paint(struct plane p, int second)
     struct gfx_surface s = surface(p);
     uint32_t accent = second ? 0x9652df : 0x087f85;
     gfx_fill(&s, accent);
-    gfx_fill_rect(&s, 2, BAR, WIDTH-4, HEIGHT-BAR-2, 0x192640);
+    gfx_fill_rect(&s, 2, BAR, p.width-4, p.height-BAR-2, 0x192640);
     label(&s, 34, 11, second ? "02 / Counter" : "01 / Counter", 2);
-    label(&s, WIDTH-24, 11, "X", 2);
+    label(&s, p.width-24, 11, "X", 2);
+    gfx_fill_rect(&s, p.width-16, p.height-2, 16, 2, 0xffffff);
+    gfx_fill_rect(&s, p.width-2, p.height-16, 2, 16, 0xffffff);
 }
 
-int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels)
+int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels,
+                   int width, int height)
 {
+    if (width < CLIENT_W || height < CLIENT_H || width > d->display.width-4 ||
+        height > d->display.height-2*BAR-2)
+        return -1;
     /* Snapshot the client interior before RELEASE. Even a client writing
      * during this copy cannot change decorations or the retained frame. */
     for (unsigned i = 1; i < d->scene.count; i++) {
         struct window w = d->scene.stack[i];
         if (w.id != id)
             continue;
-        struct region r = {CLIENT_W, CLIENT_H, 0, 0};
+        if (w.image.width != width+4 || w.image.height != height+BAR+2) {
+            w.image.width = w.image.stride = width+4;
+            w.image.height = height+BAR+2;
+            if (w.x + w.image.width > d->display.width)
+                w.x = d->display.width - w.image.width;
+            if (w.y + w.image.height > d->display.height)
+                w.y = d->display.height - w.image.height;
+            paint(w.image, id == 2);
+            struct gfx_surface s = surface(w.image);
+            gfx_fill_rect(&s, 12, 12, 12, 12, id == desktop_focus(d) ? 0xffffff : 0x192640);
+            for (int y = 0; y < height; y++)
+                memcpy(w.image.pixels + (BAR+y)*w.image.stride + 2,
+                       pixels + y*width, width * sizeof *pixels);
+            return scene_put(&d->scene, w);
+        }
+        struct region r = {width, height, 0, 0};
         const volatile uint32_t *src = pixels;
-        for (int y = 0; y < CLIENT_H; y++) {
-            uint32_t *row = w.image.pixels + (BAR+y)*WIDTH + 2;
-            for (int x = 0; x < CLIENT_W; x++) {
+        for (int y = 0; y < height; y++) {
+            uint32_t *row = w.image.pixels + (BAR+y)*w.image.stride + 2;
+            for (int x = 0; x < width; x++) {
                 /* Compare and retain the same sample from shared memory. */
-                uint32_t sample = src[y*CLIENT_W+x];
+                uint32_t sample = src[y*width+x];
                 if (row[x] == sample)
                     continue;
                 row[x] = sample;
@@ -103,7 +124,7 @@ int desktop_init(struct desktop *d, struct plane display)
         scene_init(&d->scene, display) < 0)
         return -1;
     size_t n = (size_t)w * h;
-    uint32_t *mem = malloc((2*n + 2*WIDTH*HEIGHT) * sizeof *mem);
+    uint32_t *mem = malloc(4*n * sizeof *mem);
     if (!mem)
         return -1;
     *d = (struct desktop){.storage = mem, .display = display, .x = w/2, .y = h/2,
@@ -124,7 +145,7 @@ int desktop_init(struct desktop *d, struct plane display)
         scene_put(&d->scene, (struct window){3,0,0,wallpaper}) < 0)
         goto fail;
     for (int i = 0; i < 2; i++) {
-        struct plane p = {mem+2*n+i*WIDTH*HEIGHT, WIDTH*HEIGHT, WIDTH, HEIGHT, WIDTH};
+        struct plane p = {mem+(2+i)*n, n, WIDTH, HEIGHT, WIDTH};
         paint(p, i);
         struct window win = {i+1, w/2-310+i*260, h/2-170+i*152, p};
         if (scene_put(&d->scene, win) < 0)
@@ -154,10 +175,15 @@ static void report(struct desktop *d)
     d->x = clamp(d->x + d->dx, 0, d->display.width-1);
     d->y = clamp(d->y + d->dy, 0, d->display.height-1);
     d->dx = d->dy = 0;
-    if (d->grab) {
+    if (d->grab == RESIZE) {
         struct window w = s->stack[s->count-1];
-        int x = clamp(d->x - d->offset_x, 0, d->display.width-WIDTH);
-        int y = clamp(d->y - d->offset_y, BAR, d->display.height-HEIGHT);
+        d->resize_id = w.id;
+        d->resize_w = clamp(d->x + d->offset_x - w.x, WIDTH, d->display.width-w.x)-4;
+        d->resize_h = clamp(d->y + d->offset_y - w.y, HEIGHT, d->display.height-w.y)-BAR-2;
+    } else if (d->grab == MOVE) {
+        struct window w = s->stack[s->count-1];
+        int x = clamp(d->x - d->offset_x, 0, d->display.width-w.image.width);
+        int y = clamp(d->y - d->offset_y, BAR, d->display.height-w.image.height);
         if (x != w.x || y != w.y) {
             w.x = x;
             w.y = y;
@@ -173,23 +199,28 @@ static void report(struct desktop *d)
         for (unsigned i = s->count; i > 1; i--) {
             struct window w = s->stack[i-1];
             int x = d->x - w.x, y = d->y - w.y;
-            if (x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT)
+            int width = w.image.width, height = w.image.height;
+            if (x < 0 || y < 0 || x >= width || y >= height)
                 continue;
             if (desktop_focus(d) != w.id) {
                 scene_click(s, d->x, d->y);
                 mark_focus(d);
             }
-            if (y < BAR && x >= WIDTH-BAR)
+            d->offset_x = x;
+            d->offset_y = y;
+            if (y < BAR && x >= width-BAR)
                 d->close_id = w.id;
             else if (y < BAR)
-                d->grab = 1;
-            else if (x >= 2 && x < WIDTH-2 && y < HEIGHT-2) {
+                d->grab = MOVE;
+            else if (x >= width-16 && y >= height-16) {
+                d->grab = RESIZE;
+                d->offset_x = width-x;
+                d->offset_y = height-y;
+            } else if (x >= 2 && x < width-2 && y < height-2) {
                 d->pressed = w.id;
                 d->local_x = x-2;
                 d->local_y = y-BAR;
             }
-            d->offset_x = x;
-            d->offset_y = y;
             break;
         }
     }
@@ -198,7 +229,7 @@ static void report(struct desktop *d)
 
 void desktop_mouse(struct desktop *d, unsigned type, unsigned code, int value)
 {
-    d->pressed = d->close_id = 0;
+    d->pressed = d->close_id = d->resize_id = 0;
     if (type == 0 && code == 3) { /* SYN_DROPPED: cancel capture. */
         d->dropped = 1;
         d->dx = d->dy = d->grab = 0;

@@ -119,7 +119,7 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
 
 The renderer starts `/bin/slopgfx counter` twice with an empty environment,
 no new privileges, a private `AF_UNIX/SOCK_SEQPACKET` on fd 3 and a fixed
-356×182 XRGB8888 memfd on fd 4. Clients verify the size and seals before
+4092×2086-pixel XRGB8888 memfd on fd 4 (D-177). Clients verify the size and seals before
 mapping writable. The compositor maps read-only. The title, focus square,
 border and X are outside the client image. No device or serial fds survive
 exec. The socket itself selects the window; a client cannot name its sibling.
@@ -131,7 +131,11 @@ packets disconnect that client. The internal profile is deliberately narrower
 than the proposed public v1.
 
 1. Client sends HELLO (1, arguments 1/1); server sends CONFIGURE (2, width
-   and height), both at serial 1.
+   and height, initially 356×182), both at serial 1. Later CONFIGUREs use
+   the next serial and change packed stride to width × 4 bytes. Dimensions
+   must fit both the slot and the desktop work area. Each requires step 2;
+   superseded sizes are released without display and followed by the latest
+   target. A matching resize replaces the entire interior and decorations.
 2. Client draws and sends COMMIT (4, 0/0). Server validates the outstanding
    serial, snapshots the interior, damages only the bounding rectangle of
    changed pixels (empty for an identical frame, computed by the server), and

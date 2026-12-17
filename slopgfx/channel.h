@@ -4,9 +4,10 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-/* G5a private profile: one connection, one surface, one fixed XRGB slot. */
+/* One fixed-extent XRGB slot. Active rows are packed at the configured width. */
 enum {
-    CLIENT_W = 356, CLIENT_H = 182, SLOT_BYTES = CLIENT_W * CLIENT_H * 4,
+    CLIENT_W = 356, CLIENT_H = 182,
+    MAX_W = 4096-4, MAX_H = 2160-36-38, SLOT_BYTES = MAX_W * MAX_H * 4,
     CHANNEL_FD = 3, SLOT_FD = 4,
     HELLO = 1, CONFIGURE, PRESS, COMMIT, RELEASE, ACTIVATE, CLOSE
 };
@@ -21,6 +22,8 @@ struct peer {
     pid_t pid;
     const uint32_t *pixels;
     uint32_t serial;
+    unsigned width, height, wanted_w, wanted_h;
+    int configuring;
     int waiting;
     int64_t close_by;
     unsigned queued;
@@ -33,6 +36,7 @@ void peer_stop(struct peer *p);
 int peer_close(struct peer *p, int64_t now);
 int peer_closing(const struct peer *p);
 int peer_press(struct peer *p, unsigned x, unsigned y);
+int peer_resize(struct peer *p, unsigned width, unsigned height);
 int peer_activate(struct peer *p);
 int peer_dispatch(struct peer *p, struct desktop *d, unsigned id);
 

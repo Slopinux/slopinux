@@ -343,6 +343,31 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(x-270, y-24, green)]))
     key("esc")
     finish(0)
+    start_clients()
+    check("initial counter frame before resize",
+          snapshot(COUNTER, [(x-10, y+128, blue), (x+330, y+128, (11, 22, 43))]))
+    move(100, 96)
+    move(100, 96)
+    move(100, 0)
+    button(True)
+    move(80, 60)
+    button(False)
+    check("corner drag extends the client button and the server frame",
+          snapshot(COUNTER, [(x+330, y+128, blue), (x+389, y+220, purple)]))
+    move(-50, -122)
+    button(True)
+    button(False)
+    check("newly exposed button receives local input",
+          snapshot(COUNTER, [(x+340, y+156, green)]))
+    move(50, 122)
+    button(True)
+    move(-120, -100)
+    button(False)
+    check("shrink clamps to minimum, preserves count and exposes wallpaper",
+          snapshot(COUNTER, [(x+330, y+128, (11, 22, 43)), (x-10, y+128, green),
+                             (x+309, y+180, purple)]))
+    key("esc")
+    finish(0)
     pid = start()
     console.type(b"slopbox kill -KILL " + pid + b"\n")
     finish(137)

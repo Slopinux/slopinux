@@ -713,15 +713,15 @@ static void test_channel(void)
           !channel_send(pair[1], (struct message){COMMIT,3,0,0}) &&
           peer_dispatch(&p, &d, 1) < 0, "close is terminal and idempotent");
     desktop_present(&d);
-    check(!desktop_commit(&d, 1, slot) && !d.scene.pending,
+    check(!desktop_commit(&d, 1, slot, CLIENT_W, CLIENT_H) && !d.scene.pending,
           "identical snapshot schedules no redraw");
     slot[0] = 0xabcdef;
-    check(!desktop_commit(&d, 1, slot) && scene_render(&d.scene) == 1 &&
+    check(!desktop_commit(&d, 1, slot, CLIENT_W, CLIENT_H) && scene_render(&d.scene) == 1 &&
           d.scene.output.pixels[106*640+12] == 0xabcdef,
           "single changed pixel includes title and border offsets");
     slot[CLIENT_W*CLIENT_H-1] = 0x123456;
     slot[(CLIENT_H-3)*CLIENT_W+CLIENT_W-4] = 0x123456;
-    check(!desktop_commit(&d, 1, slot) && scene_render(&d.scene) == 12 &&
+    check(!desktop_commit(&d, 1, slot, CLIENT_W, CLIENT_H) && scene_render(&d.scene) == 12 &&
           d.scene.output.pixels[287*640+367] != 0x123456,
           "bounding box at bottom right respects occlusion");
     desktop_cycle(&d);
@@ -730,6 +730,54 @@ static void test_channel(void)
     desktop_destroy(&d);
 done:
     check(!close(pair[0]) && !close(pair[1]), "close private endpoints");
+}
+
+static void test_resize(void)
+{
+    static uint32_t screen[640*480], pixels[640*480];
+    struct desktop d;
+    int pair[2];
+    if (desktop_init(&d, (struct plane){screen,640*480,640,480,640}) ||
+        socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair)) {
+        check(0, "resize setup");
+        return;
+    }
+    struct peer p = {.fd = pair[0], .pixels = pixels};
+    struct message m;
+    desktop_present(&d);
+    check(!channel_send(pair[1], (struct message){HELLO,1,1,1}) &&
+          !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          !channel_send(pair[1], (struct message){COMMIT,1,0,0}) &&
+          !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          !peer_resize(&p, 400, 200) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == CONFIGURE && m.serial == 2 && m.x == 400 && m.y == 200,
+          "resize uses a fresh configure serial");
+    desktop_present(&d);
+    check(!peer_resize(&p, 410, 210) && !peer_resize(&p, 420, 220) &&
+          !channel_send(pair[1], (struct message){COMMIT,2,0,0}) &&
+          !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == RELEASE && m.serial == 2 && !d.scene.pending &&
+          d.scene.stack[1].image.width == 360 &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CONFIGURE &&
+          m.serial == 3 && m.x == 420 && m.y == 220,
+          "superseded resize releases without display and coalesces drag targets");
+    pixels[420*220-1] = 0xff00ff;
+    check(!channel_send(pair[1], (struct message){COMMIT,2,0,0}) &&
+          peer_dispatch(&p, &d, 1) < 0 && !d.scene.pending &&
+          !channel_send(pair[1], (struct message){COMMIT,3,0,0}) &&
+          !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == RELEASE && d.scene.stack[1].image.width == 424 &&
+          d.scene.stack[1].image.pixels[255*424+421] == 0xff00ff,
+          "only matching resize serial latches full new stride and last pixel");
+    check(peer_resize(&p, MAX_W+1, 200) < 0 && peer_resize(&p, 400, MAX_H+1) < 0 &&
+          peer_resize(&p, CLIENT_W-1, 200) < 0 &&
+          desktop_commit(&d, 1, pixels, 637, 200) < 0 &&
+          desktop_commit(&d, 1, pixels, 400, 407) < 0,
+          "slot and work area bounds checked independently");
+    check(!peer_resize(&p, CLIENT_W, CLIENT_H) && !peer_press(&p, 400, 200) &&
+          !p.queued, "press on old image during shrink cannot disconnect or retarget");
+    desktop_destroy(&d);
+    check(!close(pair[0]) && !close(pair[1]), "close resize endpoints");
 }
 
 static void test_desktop(void)
@@ -773,6 +821,7 @@ static void test_desktop(void)
 int main(void)
 {
     test_channel();
+    test_resize();
     test_desktop();
     test_scene();
     test_colors_and_fill();
