@@ -330,6 +330,17 @@ if ! printf 'rootset\nrootset\n' | run_root inactive; then
     fail "root could not reset an inactive account's password"
 fi
 expect_password inactive rootset
+today=$(($(date +%s) / 86400))
+if [ "$(awk -F: '$1=="inactive"{print $3}' "$ETC/shadow")" != "$today" ] ||
+        ! printf 'rootset\nfresh\nfresh\n' | "$BIN" --root "$ETC" --uid 1003 --euid 0 inactive >>"$log" 2>&1; then
+    fail "reset did not reactivate inactive"
+fi
+awk -F: -v day="$today" 'BEGIN { OFS=":" } $1=="alice" { $3=day-1; $5=1; $7=1 } {print}' \
+    "$ETC/shadow" >"$ETC/shadow.new" && cat "$ETC/shadow.new" >"$ETC/shadow"
+if ! printf 'secret\nrenewed\nrenewed\n' | run_user alice ||
+        ! grep -q "^alice:[^:]*:$today:0:1:7:1::" "$ETC/shadow"; then
+    fail "an in-time change did not move the inactivity deadline"
+fi
 if [ "$(stat -c %a "$ETC/shadow")" != 600 ] ||
         find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
     fail "root's reset of an inactive account left the wrong shadow mode or temporary file"
@@ -488,6 +499,27 @@ else
     fi
     if [ "$(hash_of alice)" != "$before" ]; then
         fail "passwd wrote the shadow file without the lock"
+    fi
+fi
+
+reset_database
+if ! start_holder; then
+    fail "expiry lock holder did not start"
+else
+    printf 'secret\nraced\nraced\n' |
+        SLOPUSER_TEST_LOCK_WAIT=60 "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+            >>"$log" 2>"$SCRATCH/expiry.err" &
+    racer=$!
+    if wait_for_text "$SCRATCH/expiry.err" 'New password: ' 15; then
+        awk -F: 'BEGIN { OFS=":" } $1=="alice" { $8=19001 } {print}' \
+            "$ETC/shadow" >"$ETC/shadow.new" && cat "$ETC/shadow.new" >"$ETC/shadow"
+    else
+        fail "missing new password prompt during expiry race"
+    fi
+    stop_holder
+    if wait "$racer" || ! grep -q 'account expired' "$SCRATCH/expiry.err" ||
+            [ "$(hash_of alice)" != "$ALICE" ]; then
+        fail "passwd did not refuse expiry under the lock"
     fi
 fi
 

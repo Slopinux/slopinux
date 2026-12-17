@@ -234,6 +234,74 @@ links like `spam` (rlib plus `libslopcrypto.a`), declares its slopcrypto functio
 shared `sloplibc/rust/ffi.rs`, and keeps all its `unsafe` code in `sloptls/src/verify.rs`.
 Its API, limits and RFC 5280 step table are in [docs/sloptls/README.md](sloptls/README.md).
 
+### Rust host workstream: initial x86_64 contract
+
+D-167 confines the upstream port to an explicitly installed SPAM package.
+The base build, its link-map rules and its `std` rejection tests stay in force.
+Port experiments use separate targets and guest fixtures; an opt-in package
+audit must validate the exact toolchain inputs before publication.
+
+Use the CI minimum **Rust 1.96.0** as the first porting reference (D-099);
+newer compilers can still build the existing programs. The current bootstrap
+target selects prebuilt `core` and `alloc`, **not** a GNU libc ABI. Use the
+x86_64 SysV C calling convention, little-endian LP64, ELF64 static executables
+and Slopinux startup/link inputs above. An application enters through `entry!`
+and C `main`; no host CRT, dynamic loader or unwinder. A future target must
+rebuild platform-dependent Rust libraries rather than link a GNU `libstd`.
+
+The shared interface is the Slopinux headers and the `ffi` and `net` modules.
+`rust-test` compares independently compiled C and Rust layouts (see TESTING).
+Key constraints for the opt-in platform layer (R5, D-168):
+
+| Area | Current contract | R5 status |
+|---|---|---|
+| Allocation | 16-byte `malloc`, `posix_memalign` for larger alignments, shared `free` (D-153), private heap lock (D-157) | `rust-port/alloc.rs` uses the contract |
+| Virtual memory | `AT_PAGESZ` from `getauxval`, private anonymous `mmap`, `mprotect`, `munmap`, configurable worker guard pages | Adapter does not install a `std` SIGSEGV overflow handler |
+| Threads and errors | Static TLS (D-154), shared C/Rust `__errno_location()` (D-155), workers (D-156), private mutex (D-157), keys (D-158), static TLS destructors and public pthread lifecycle (D-163/164) | pthread create/join, futex sync and TLS destructors tested from upstream `std` |
+| Shared libc state | Per-thread tokenizer/calendar results (D-159); synchronized environment (D-160); per-thread account records and diagnostics (D-161); per-stream stdio locks (D-162); serialized exit (D-163) | Adapters use the synchronized calls; raw environment/zone globals still need caller coordination |
+| Signals | `sigaction`, `sigaltstack`, `raise`, worker stack queries (D-165) | Direct C/no_std use is tested; upstream `std` overflow reporting is not connected |
+| Files and processes | Signed 64-bit `off_t`, native `stat`/`dirent`, readv/writev, pread/pwrite, preadv/pwritev, realpath and fork/execvp (D-166) | `rust-port` fs/pipe/Command adapters tested; unsupported operations return errors |
+| Networking | Slopinux socket layouts, `getaddrinfo`/`freeaddrinfo`, `gai_strerror` (D-166) | TCP/UDP loopback and `ToSocketAddrs` tested; multicast returns Unsupported |
+
+R4/R5 reference: Rust 1.96.0 sources were inspected for the initial contract,
+while the verified R5 cross-build uses official Rust 1.100.1 (matching the
+installed host rustc). `rust-port/build.py` extracts only the checked
+`rust-src-1.100.1.tar.xz` under `build/`, injects `rust-port/*.rs` into the
+target-specific selectors and builds a separate `std` sysroot; `rust-port/platform.c`
+is the original C ABI shim. The link map is checked against the exact 13
+target rlibs plus the port objects/start/libc, and a guest must pass the
+normal ELF audit. No upstream `libc` crate implementation or GNU `libstd` is
+linked. The target deliberately has no `cfg(unix)`: `std::os::unix` APIs and
+libc bindings remain absent, and unsupported platform methods report errors.
+
+The shared static contract remains for base `no_std` components. Host import
+counts alone do not define required entry points. R5 is verified in the
+dedicated guest described in TESTING. R6 (D-169) adds the opt-in native
+compiler: `rust-port/compiler.py` extracts the checked
+`rustc-1.100.1-src.tar.xz` under `build/r6/src`, applies the R6 source patches
+from the repository without vendoring upstream code, and builds a static
+`rustc` with the in-tree Cranelift backend and a built-in
+`x86_64-unknown-slopinux` target (`Os::Slopinux`, panic abort, static
+relocation, local-exec TLS). The original `rust-port/rust-slopld.rs` static ELF
+linker replaces GNU `ld` for guest links and appends the package's
+`self-contained` startup/platform/sloplibc objects. The `rust` package carries
+stripped `rustc` and `rust-slopld`, the public target rlibs, gzip-compressed
+standalone `.rmeta` files (decompressed by the patched metadata loader) and the
+native objects; the separate `scripts/rust-package-audit.py` checks its static
+ELF inputs and payload size. Default images, `make`, `make check` and
+`make run-tests` do not build, install or link this package. Limits: no
+proc-macro loading, Cargo, self-hosting, unwinding or guest inline assembly
+(no assembler is packaged); the acceptance package uses a test signing key.
+
+R3 shared-state review (2026-12-15, C sources and writable objects in
+`libsloplibc.a`): heap, environment, keys, thread handles, timezone cache,
+streams and process callbacks have internal locks. IDs, live count, hooks
+and account trust policy use atomic publication; startup auxv is immutable.
+Callers must still coordinate raw `environ` traversal, direct timezone globals,
+standard stream pointer replacement, stream close and shared caller-owned
+objects such as directory iterators. Credential changes are Linux per-thread
+syscalls: do not use them for a process-wide privilege change after spawning.
+
 ## 5. Syscall layer
 
 - Lives in `sloplibc/` (C), `arch/x86_64/` subdirectory for the arch-specific parts.
@@ -245,7 +313,9 @@ Its API, limits and RFC 5280 step table are in [docs/sloptls/README.md](sloptls/
   `-1` per the usual C conventions.
 - `_start` captures `argc`, `argv` and `envp` from the initial stack and calls
   `slop_start_main` (C), which sets `environ`, points the internal `slop_auxv` at the auxv
-  array and calls `exit(main(argc, argv, envp))`: `exit` runs the `atexit` handlers, then
+  array and installs the initial thread's static TLS if `PT_TLS` is present
+  (D-154). Only then does it call `exit(main(argc, argv, envp))`: `exit` runs
+  the caller's static TLS destructors, the `atexit` handlers, then
   the `slop_exit_flush` hook if stdio has set it (D-015, D-016), then `_exit`.
 - Syscall numbers and kernel structures are defined by Slopinux itself (no UAPI headers),
   in one table per architecture, each with a reference to the kernel documentation.

@@ -1483,6 +1483,10 @@ int db_set_shadow(const char *root, const char *name, const char *hash)
     const char *start;
     size_t field_length;
 
+    time_t now = time(NULL);
+    if (now < 0)
+        return -1;
+    long today = now / 86400;
     if (!valid_name(name) || shadow_line(path, sizeof path, root) != 0)
         return -1;
     if (!db_user_exists(root, name)) {
@@ -1493,29 +1497,25 @@ int db_set_shadow(const char *root, const char *name, const char *hash)
         return -1;
     line = find_line(&file, name, &length);
     if (line == NULL) {
-        if (snprintf(replacement, sizeof replacement, "%s:%s:19000:0:99999:7:::\n",
-                     name, hash) < 0)
+        if (snprintf(replacement, sizeof replacement, "%s:%s:%ld:0:99999:7:::\n",
+                     name, hash, today) < 0)
             goto fail;
         if (append_line(&file, replacement) != 0)
             goto fail;
     } else {
-        size_t prefix;
-        size_t suffix;
-
-        if (field(line, length, 1, &start, &field_length) != 0) {
+        if (field(line, length, 2, &start, &field_length) != 0) {
             errno = EINVAL;
             goto fail;
         }
-        prefix = (size_t)(start - line);
-        suffix = prefix + field_length;
-        if (prefix + strlen(hash) + (length - suffix) + 1 > sizeof replacement) {
+        size_t suffix = (size_t)(start - line) + field_length;
+        int n = snprintf(replacement, sizeof replacement, "%s:%s:%ld", name, hash, today);
+        if (n < 0 || (size_t)n >= sizeof replacement ||
+            length - suffix >= sizeof replacement - (size_t)n) {
             errno = E2BIG;
             goto fail;
         }
-        memcpy(replacement, line, prefix);
-        strcpy(replacement + prefix, hash);
-        memcpy(replacement + prefix + strlen(hash), line + suffix, length - suffix);
-        replacement[prefix + strlen(hash) + (length - suffix)] = '\0';
+        memcpy(replacement + n, line + suffix, length - suffix);
+        replacement[n + length - suffix] = '\0';
         if (replace_line(&file, line, length, replacement) != 0)
             goto fail;
     }
@@ -1860,7 +1860,7 @@ static int prepare_home(const char *home, uid_t uid, gid_t gid,
     change->created = 0;
     change->chowned = 0;
     if (lstat(home, &st) != 0) {
-        if (errno != ENOENT || mkdir(home, 0755) != 0)
+        if (errno != ENOENT || mkdir(home, 0700) != 0)
             return -1;
         change->created = 1;
     } else if (S_ISLNK(st.st_mode)) {

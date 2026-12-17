@@ -100,17 +100,17 @@ cp -a "$overlay"/. "$rootfs"/
 
 chmod 0755 "$rootfs" "$rootfs/init" "$rootfs/bin" "$rootfs/etc" "$rootfs/etc/slop" \
     "$rootfs/etc/slop/services" "$rootfs/proc" "$rootfs/sys" "$rootfs/dev" \
-    "$rootfs/run" "$rootfs/root" "$rootfs/var" "$rootfs/var/log" \
+    "$rootfs/run" "$rootfs/var" "$rootfs/var/log" \
     "$rootfs/var/log/slop" "$rootfs/var/lib" "$rootfs/var/lib/slop" \
     "$rootfs/home"
 chmod 1777 "$rootfs/tmp"
-chmod 0700 "$rootfs/var/log/slop" "$rootfs/var/lib/slop"
+chmod 0700 "$rootfs/root" "$rootfs/var/log/slop" "$rootfs/var/lib/slop"
 chmod 0755 "$rootfs/bin/"*
 chmod 4755 "$rootfs/bin/passwd"
 chmod 0644 "$rootfs/etc/passwd" "$rootfs/etc/group" "$rootfs/etc/slop/sloplog.conf"
 chmod 0600 "$rootfs/etc/shadow"
 if [ -d "$rootfs/home/alice" ]; then
-    chmod 0755 "$rootfs/home/alice"
+    chmod 0700 "$rootfs/home/alice"
     chmod 0644 "$rootfs/home/alice/.profile" 2>/dev/null || true
     if ! command -v mkfifo >/dev/null 2>&1; then
         echo "make-stage6-root-image: missing tool: mkfifo" >&2

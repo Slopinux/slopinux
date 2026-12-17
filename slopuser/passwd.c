@@ -592,10 +592,16 @@ int main(int argc, char **argv)
         struct shadow_state current;
         int status = read_shadow_entry(shadow_path, names, &current);
         int unchanged = status == 0 && strcmp(current.hash, stored.hash) == 0;
+        const char *disabled = unchanged ? shadow_disabled(&current) : NULL;
 
         slop_wipe(&current, sizeof current);
         if (status != 0)
             goto done;
+        if (disabled != NULL) {
+            (void)fprintf(stderr, "%s: the account %s may not change its password: %s\n",
+                          program, names, disabled);
+            goto done;
+        }
         if (!unchanged) {
             (void)fprintf(stderr,
                           "%s: the password of %s was changed while passwd was "
