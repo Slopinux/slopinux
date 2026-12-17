@@ -175,7 +175,10 @@ one and mark the old one `Superseded by D-NNN`.
 | D-173 | Display sessions, window composition and scriptable controls | project (this file) |
 | D-174 | G4b local desktop on a supervised virtual terminal | [slopgfx](slopgfx/DECISIONS.md) |
 | D-175 | Private display channels and fixed-size client buffers | project (this file) |
-| D-176 | slopnet DHCP removes lease state and restores the configured resolver | [slopnet](slopnet/DECISIONS.md) |
+| D-176 | Bounded close for private display clients | [slopgfx](slopgfx/DECISIONS.md) |
+| D-177 | Serial-bound window resizing | [slopgfx](slopgfx/DECISIONS.md) |
+| D-178 | Paired display slots and replacement releases | [slopgfx](slopgfx/DECISIONS.md) |
+| D-180 | slopnet DHCP removes lease state and restores the configured resolver | [slopnet](slopnet/DECISIONS.md) |
 
 ---
 

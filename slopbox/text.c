@@ -192,7 +192,7 @@ int cmd_cat(int argc, char **argv)
                 done += (size_t)written;
             }
             if (write_failed) {
-                box_error("write error");
+                box_write_error();
                 result = 1;
                 break;
             }
@@ -243,7 +243,7 @@ int cmd_head(int argc, char **argv)
         }
         while (seen < lines && (c = fgetc(in)) != EOF) {
             if (fputc(c, stdout) == EOF) {
-                box_error("write error");
+                box_write_error();
                 result = 1;
                 break;
             }
@@ -327,7 +327,7 @@ int cmd_tail(int argc, char **argv)
         }
         if (length > start &&
             fwrite(data + start, 1, length - start, stdout) != length - start) {
-            box_error("write error");
+            box_write_error();
             result = 1;
         }
         free(data);
@@ -441,7 +441,7 @@ static int parse_printf_arg(const char *text, long long *value)
 
 static int printf_write_error(void)
 {
-    box_error("write error");
+    box_write_error();
     return 1;
 }
 
@@ -580,7 +580,7 @@ int cmd_printf(int argc, char **argv)
             break;
     }
     if (fflush(stdout) != 0) {
-        box_error("write error");
+        box_write_error();
         return 1;
     }
     return 0;

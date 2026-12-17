@@ -254,7 +254,7 @@ decision file; the rules and the index of all decisions are in
     `run-test-slopnet-dhcp` and `make run-tests`. The pull request's CI run is the
     evidence for those (STATUS.md, Stage 9 checklist).
 
-## D-176 — slopnet DHCP removes lease state and restores the configured resolver
+## D-180 — slopnet DHCP removes lease state and restores the configured resolver
 
 - **Date:** 2026-12-17 · **Status:** implemented (issue #138, Stage 7 security audit
   finding 8/13).
