@@ -3511,7 +3511,10 @@ decisions-check`. No CI: the PR conflicts with its base.
 `wc --`, report failed profile enumeration, explain oversized imports and
 include `--ca FILE` in HTTPS recovery advice. Stage 8 items 11–12 are merged.
 Slopbox normal and UBSan (229 each), SPAM unit (7447), HTTP (864 commands),
-QEMU spam-repo and Stage 6 system (54) passed.
+QEMU spam-repo and Stage 6 system (54) passed. Review follow-up: the generic
+damaged-state message (`Error::State`) now also names
+`--ca FILE for an https:// repository`; SPAM unit (7448), core (11,603
+commands), clippy for the spam library and CLI, and `decisions-check` passed.
 
 ## In progress
 
