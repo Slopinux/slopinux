@@ -2,6 +2,41 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #181: `spam check` audits every store object and reuse errors name the object
+(branch `spam-check-store-objects`, 2026-12-17, D-188).** `Store::audit_store` and
+`store::audit_scope_store` now walk `STATE/store/` in bounded sorted order for every
+`spam check`, with or without an active generation and for every `--profile` (the
+store is scope-wide; retained `stage-<32 hex>` directories are ignored and any other
+unmanaged entry is reported). Objects not covered by the checked profile's records
+are audited by archive SHA-256 against the directory name, archive structure,
+checksums and decompressed index through a new `package::inspect` (no publisher key
+is recorded for unprofiled objects; signatures are checked when staged and for the
+checked profile's records), and `root/` against the archive manifest; damage names
+`store/<sha>/...` (root/archive/root-missing/top-level stray). `spam doctor` reuses
+the walk for objects no active profile covers (area `store`, reported once;
+`--fix` still changes nothing). `store::stage_object` wraps reuse of a damaged
+existing object in `Error::Store` (code `modified`):
+`the store object STATE/store/<sha>/ of package NAME@VERSION is damaged: DETAIL;
+remove STATE/store/<sha>/ so the next install fetches the archive again`; build
+dependencies keep their `build` error class with the same message, and rollback
+still maps a missing target store object to `not-found` via `store::missing_object`.
+README, D-188 and the D-136/D-139 follow-ups record the behavior; removal of unused
+objects remains Stage 8 #12 work. Fail-before: on the pre-fix `main` binary the new
+`spam-core-test.py` assertion failed because `spam check` returned `ok` (exit 0) on
+a damaged object after its package was removed, and the same object's reuse error was
+`modified, missing or unmanaged files: store/<SHA>/root/bin/beta; mutation refused`
+(no package, object path or recovery). After the fix on the host (x86_64 Linux):
+`make spam-unit-run` PASS (7,457 checks); `make spam-core-run` PASS (11,625 commands;
+2 SKIPs as uid 1000: a foreign-owner pending pointer and a read-only doctor of a
+root-owned system state); `make spam-build-run` PASS (2,393 checks; one SKIP as
+non-root); Clippy PASS for `spam-library`, `spam`, `spam-unit`, `spam-fault`,
+`spam-core-fixture`, `spam-repo-fixture` and `spam-build-fixture`; `make
+decisions-check` PASS. **Not run:** `make check`, `make run-tests`, QEMU suites,
+`spam-fuzz-run`, the HTTP/HTTPS/repo host suites and root-only cases. **Limitations:**
+an unprofiled object cannot be signature-checked (no accepted key is recorded; its
+archive digest/structure/checksum and extracted files are checked); `check` stops at
+the first damaged object; no command repairs or deletes store objects.
+
 **Fifteen more reviewed PRs combined with main (branch `merge-reviewed-prs-2`, 2026-12-17,
 owner request, Claude Opus 5.5).** #256, #258 to #260, #262, #264 to #267, #270, #275,
 #276, #279, #284 and #285, each re-reviewed and approved, are merged here in number

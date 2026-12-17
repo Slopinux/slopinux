@@ -1921,11 +1921,14 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
             let mut pending = false;
             if let Some(s) = &store {
                 s.audit()?;
+                s.audit_store()?;
                 if reader {
                     pending = s.pending_pointer()?;
                 } else {
                     report = s.repair_links()?;
                 }
+            } else {
+                store::audit_scope_store(&target, _held.0.as_ref())?;
             }
             // The scope's repositories and cache: a writer removes interrupted
             // `.tmp-` writes; damaged entries fail the check (D-114).
@@ -2023,7 +2026,7 @@ pub fn code(e: &Error) -> &'static str {
     match e {
         Error::Io(_) => "io",
         Error::Invalid(_) => "invalid",
-        Error::Dirty(_) => "modified",
+        Error::Dirty(_) | Error::Store(_) => "modified",
         Error::Missing(_) => "not-found",
         Error::Conflict(_) => "conflict",
         Error::Dependency(_) => "dependency",
@@ -2150,7 +2153,8 @@ pub fn message(e: &Error) -> String {
         | Error::Confirm(message)
         | Error::Links(message)
         | Error::LinkDirectory(message)
-        | Error::Build(message) => message.clone(),
+        | Error::Build(message)
+        | Error::Store(message) => message.clone(),
         Error::Exists(name) => format!("profile already exists: {}", name),
         Error::OldLayout(path) => format!(
             "unsupported state layout: {} is from a SPAM development build before profiles; this version neither reads nor migrates it (move the state directory away and reinstall)",

@@ -383,14 +383,17 @@ impl Store {
         };
         let old = self.state_database(&id)?;
         for p in &old.packages {
-            self.audit_record(p).map_err(|e| match e {
-                Error::Io(ffi::ENOENT) => Error::NoState(format!(
-                    "the store object of {} ({}) that state {} uses is missing",
-                    p.identity(),
-                    p.archive,
-                    id
-                )),
-                e => e,
+            self.audit_record(p).map_err(|e| {
+                if store::missing_object(&e, &p.archive) {
+                    Error::NoState(format!(
+                        "the store object of {} ({}) that state {} uses is missing",
+                        p.identity(),
+                        p.archive,
+                        id
+                    ))
+                } else {
+                    e
+                }
             })?;
         }
         let mut db = self.db.clone();
