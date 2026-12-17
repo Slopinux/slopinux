@@ -54,6 +54,8 @@ pub struct Command {
 
 /// Options of every command that uses SPAM's state.
 pub const STATE: &[&str] = &["--user", "--system", "--root", "--json", "--verbose"];
+/// Options of `build`, which writes and so refuses the system scope (D-112).
+pub const BUILD_STATE: &[&str] = &["--user", "--root", "--json", "--verbose"];
 /// Options of every publisher command (D-116: no scope, profile or state).
 pub const PUBLISHER: &[&str] = &["--json", "--verbose"];
 /// Options offered before the command word.
@@ -128,7 +130,7 @@ pub const COMMANDS: &[Command] = &[
     // Stage 8 #11 (D-133): DIR is a directory; `package` takes no state options.
     command(
         "build",
-        STATE,
+        BUILD_STATE,
         &["--sign-key", "--output", "--option", "--no-cache", "--time-limit", "--install", "--profile"],
         Nothing,
     ),

@@ -315,10 +315,28 @@ def user_scope(s, directory, digest):
     assert json.loads(r.stdout)["changed"]
     state = home / ".local/share/spam"
     assert (state / "profiles/work/current/tree/bin/hello").exists()
+    link.unlink()
+    temp = state / "repositories" / (".tmp-" + "a" * 32)
+    temp.touch(mode=0o600)
+    cache = state / "cache"
+    cache.mkdir(mode=0o700, exist_ok=True)
+    for i in range(32769):
+        (cache / f"extra-{i}").touch()
+    error = run("check", status=1)
+    assert link.is_symlink() and not temp.exists()
+    assert str(cache) in error["message"] and "nothing was changed" not in error["message"], error
+    for entry in cache.glob("extra-*"):
+        entry.unlink()
     listed = lambda *extra: {(p["name"], p["version"]) for p in run("list", *extra)}
     assert listed("--profile", "work") == {("hello", "2.0.0"), ("libgreet", "1.0.0")}
     assert listed() == {("hello", "1.0.0"), ("libgreet", "1.0.0")}
     assert run("check")["ok"]
+    repos = state / "repositories"
+    for i in range(32769):
+        (repos / f"extra-{i}").touch()
+    error = run("repo", "remove", "main", "--forget", status=1)
+    assert error["code"] == "cleanup" and str(repos) in error["message"] and "32,768" in error["message"], error
+    assert "nothing was changed" not in error["message"], error
 
 
 def criterion9(s):

@@ -126,6 +126,33 @@ int signalfd(int fd, const sigset_t *mask, int flags)
 }
 
 /* Kernel ABI for rt_sigaction(2) on x86_64 (D-006). */
+#define SA_RESTORER 0x04000000UL
+extern void slop_sigreturn(void);
+_Static_assert(sizeof(siginfo_t) == 128 && offsetof(siginfo_t, si_addr) == 16, "siginfo ABI");
+_Static_assert(sizeof(stack_t) == 24 && offsetof(stack_t, ss_size) == 16, "stack ABI");
+
+int sigaltstack(const stack_t *stack, stack_t *old)
+{
+    long ret = slop_syscall2(SLOP_SYS_sigaltstack, (long)stack, (long)old);
+    if (slop_syscall_failed(ret)) {
+        errno = (int)-ret;
+        return -1;
+    }
+    return 0;
+}
+
+int raise(int sig)
+{
+    long pid = slop_syscall0(SLOP_SYS_getpid);
+    long tid = slop_syscall0(SLOP_SYS_gettid);
+    long ret = slop_syscall3(SLOP_SYS_tgkill, pid, tid, sig);
+    if (slop_syscall_failed(ret)) {
+        errno = (int)-ret;
+        return -1;
+    }
+    return 0;
+}
+
 struct kernel_sigaction {
     unsigned long handler;
     unsigned long flags;
@@ -144,12 +171,14 @@ int sigaction(int signum, const struct sigaction *act, struct sigaction *oldact)
         return -1;
     }
     if (act != NULL) {
-        if ((act->sa_handler != SIG_DFL && act->sa_handler != SIG_IGN) ||
-            act->sa_flags != 0) {
+        if (act->sa_flags & ~(SA_SIGINFO | SA_ONSTACK | SA_RESTART)) {
             errno = EINVAL;
             return -1;
         }
-        new_action.handler = act->sa_handler == SIG_IGN ? 1UL : 0UL;
+        new_action.handler = (unsigned long)act->sa_handler;
+        new_action.mask = act->sa_mask.bits;
+        new_action.flags = act->sa_flags | SA_RESTORER;
+        new_action.restorer = (unsigned long)slop_sigreturn;
     }
     ret = slop_syscall4(SLOP_SYS_rt_sigaction, (long)signum,
                         act != NULL ? (long)&new_action : 0L, (long)&old_action,
@@ -159,10 +188,9 @@ int sigaction(int signum, const struct sigaction *act, struct sigaction *oldact)
         return -1;
     }
     if (oldact != NULL) {
-        /* A handler can only come from outside Slopinux code; report it unchanged. */
         oldact->sa_handler = (void (*)(int))old_action.handler;
         oldact->sa_mask.bits = old_action.mask;
-        oldact->sa_flags = (int)old_action.flags;
+        oldact->sa_flags = (int)(old_action.flags & ~SA_RESTORER);
     }
     return 0;
 }

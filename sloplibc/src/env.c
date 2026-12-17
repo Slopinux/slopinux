@@ -6,8 +6,7 @@
  * strings it allocated, so a replaced or removed string is freed only if sloplibc
  * made it. If the program assigns environ itself, the next setenv copies that array
  * instead and keeps the old one, which the program may restore. unsetenv never allocates: it removes entries in place, from whichever array
- * environ points to. A pointer returned by getenv is valid until the next setenv or
- * unsetenv of that name (POSIX allows this).
+ * environ points to. D-160 also protects the latest lookup in each thread.
  */
 
 #include <errno.h>
@@ -16,9 +15,71 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "env.h"
+#include "mutex.h"
+
 static char **own_array;      /* the array setenv manages, or NULL */
 static unsigned char *own_str; /* own_str[i]: own_array[i] was allocated here */
 static size_t own_cap;        /* entries own_array can hold, terminator included */
+
+/* One non-allocating pin per thread, linked only for managed strings. A
+ * removed entry belongs to exactly one reader until its last reader leaves. */
+struct reader {
+    struct reader *next;
+    char *entry;
+    int retired;
+};
+static _Thread_local struct reader current;
+static struct reader *readers;
+
+static void retire(char *entry)
+{
+    for (struct reader *r = readers; r != NULL; r = r->next) {
+        if (r->entry == entry) {
+            r->retired = 1;
+            return;
+        }
+    }
+    free(entry);
+}
+
+static void release_reader(struct reader **link)
+{
+    struct reader *r = *link;
+    *link = r->next;
+    if (r->retired)
+        retire(r->entry);
+    *r = (struct reader){0};
+}
+
+static void unpin(void)
+{
+    if (current.entry == NULL)
+        return;
+    struct reader **link = &readers;
+    while (*link != &current)
+        link = &(*link)->next;
+    release_reader(link);
+}
+
+void slop_env_thread_exit(void)
+{
+    slop_mutex_lock(&slop_env_mutex);
+    unpin();
+    slop_mutex_unlock(&slop_env_mutex);
+}
+
+/* Called after the child releases its copy of the heap lock. */
+void slop_env_child_locked(void)
+{
+    struct reader **link = &readers;
+    while (*link != NULL) {
+        if (*link == &current)
+            link = &current.next;
+        else
+            release_reader(link);
+    }
+}
 
 /* A valid name is non-empty and has no '='. Returns its length, or 0. */
 static size_t name_length(const char *name)
@@ -94,21 +155,57 @@ static int own_environ(void)
     return 0;
 }
 
-char *getenv(const char *name)
+static char *lookup(const char *name, int pin)
 {
     size_t n = name_length(name);
-    char **env;
+    char *entry = NULL;
+    int managed = 0;
 
-    if (n == 0)
-        return NULL;
-    for (env = environ; env != NULL && *env != NULL; env++) {
-        if (entry_matches(*env, name, n))
-            return *env + n + 1;
+    if (n != 0 && environ != NULL) {
+        for (size_t i = 0; environ[i] != NULL; i++) {
+            if (entry_matches(environ[i], name, n)) {
+                entry = environ[i];
+                managed = environ == own_array && own_str[i];
+                break;
+            }
+        }
     }
-    return NULL;
+    if (pin) {
+        /* name itself may point inside the previous result. */
+        unpin();
+        if (managed) {
+            current.entry = entry;
+            current.next = readers;
+            readers = &current;
+        }
+    }
+    return entry == NULL ? NULL : entry + n + 1;
 }
 
-int setenv(const char *name, const char *value, int overwrite)
+char *slop_getenv_locked(const char *name)
+{
+    return lookup(name, 0);
+}
+
+char *getenv(const char *name)
+{
+    slop_mutex_lock(&slop_env_mutex);
+    char *value = lookup(name, 1);
+    slop_mutex_unlock(&slop_env_mutex);
+    return value;
+}
+
+/* Rust FFI can read the pointer safely; dereferencing it still requires
+ * excluding writers for the entire traversal, as for C environ. */
+char **slop_environ(void)
+{
+    slop_mutex_lock(&slop_env_mutex);
+    char **env = environ;
+    slop_mutex_unlock(&slop_env_mutex);
+    return env;
+}
+
+static int set_locked(const char *name, const char *value, int overwrite)
 {
     size_t n = name_length(name);
     size_t vlen;
@@ -120,7 +217,7 @@ int setenv(const char *name, const char *value, int overwrite)
         errno = EINVAL;
         return -1;
     }
-    if (!overwrite && getenv(name) != NULL)
+    if (!overwrite && slop_getenv_locked(name) != NULL)
         return 0;
 
     vlen = strlen(value);
@@ -144,7 +241,7 @@ int setenv(const char *name, const char *value, int overwrite)
     for (i = 0; i < count; i++) {
         if (entry_matches(own_array[i], name, n)) {
             if (own_str[i])
-                free(own_array[i]);
+                retire(own_array[i]);
             own_array[i] = entry;
             own_str[i] = 1;
             return 0;
@@ -156,7 +253,15 @@ int setenv(const char *name, const char *value, int overwrite)
     return 0;
 }
 
-int unsetenv(const char *name)
+int setenv(const char *name, const char *value, int overwrite)
+{
+    slop_mutex_lock(&slop_env_mutex);
+    int ret = set_locked(name, value, overwrite);
+    slop_mutex_unlock(&slop_env_mutex);
+    return ret;
+}
+
+static int unset_locked(const char *name)
 {
     size_t n = name_length(name);
     int managed = environ != NULL && environ == own_array;
@@ -174,7 +279,7 @@ int unsetenv(const char *name)
     for (from = 0; environ[from] != NULL; from++) {
         if (entry_matches(environ[from], name, n)) {
             if (managed && own_str[from])
-                free(environ[from]);
+                retire(environ[from]);
             continue;
         }
         environ[to] = environ[from];
@@ -184,4 +289,12 @@ int unsetenv(const char *name)
     }
     environ[to] = NULL;
     return 0;
+}
+
+int unsetenv(const char *name)
+{
+    slop_mutex_lock(&slop_env_mutex);
+    int ret = unset_locked(name);
+    slop_mutex_unlock(&slop_env_mutex);
+    return ret;
 }

@@ -539,6 +539,7 @@ fn check_owner(dir: &Fd, name: &str, policy: Policy) -> Result<()> {
 /// change stands; the files stay until the next successful update.
 pub fn cleanup_failed(e: Error) -> Error {
     let why = match e {
+        Error::TooManyEntries(_) => crate::cli::message(&e),
         Error::Io(n) => fs::errno_text(n).to_string(),
         Error::Repo(_, m) => m,
         _ => "an internal step failed".to_string(),
@@ -546,7 +547,7 @@ pub fn cleanup_failed(e: Error) -> Error {
     error(
         "cleanup",
         format!(
-            "the change is committed, but deleting superseded trusted-state files failed ({}); the next successful update deletes them",
+            "the change is committed, but deleting superseded trusted-state files failed ({}); correct the problem, then run spam check",
             why
         ),
     )

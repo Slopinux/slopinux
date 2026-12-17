@@ -607,6 +607,8 @@ fn text(s: &str) -> Json {
 fn output(o: &Options, value: Json, human: &str) -> Result<()> {
     let result = if o.json {
         outln!("{}", json::to_string_terminal(&value))
+    } else if human.is_empty() {
+        Ok(())
     } else {
         outln!("{}", crate::display::lines(human))
     };
@@ -1127,7 +1129,10 @@ fn profiles(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     };
     let (action, packages) = match o.sub.as_deref() {
         Some("list") => {
-            let rows = profile::list(target)?;
+            let rows = profile::list(target).map_err(|e| match e {
+                Error::TooManyEntries(_) => crate::repos::error("invalid", format!("{}; nothing was changed", message(&e))),
+                other => other,
+            })?;
             let human = rows
                 .iter()
                 .map(|r| {
@@ -2087,7 +2092,12 @@ pub fn run_with(args: sloplibc::args::Args, hook: Hook, runner: Runner) -> i32 {
     }
     match execute(&options, hook, runner) {
         Ok(()) => 0,
-        Err(e) => fail(options.json, options.command == "build" || options.command == "package", &e),
+        Err(e) => fail(
+            options.json,
+            options.command == "build" || options.command == "package",
+            !read_only(&options),
+            &e,
+        ),
     }
 }
 /// `spam key generate` and `spam repo create|publish|sign|rotate-key|unpublish`
@@ -2103,11 +2113,11 @@ fn publish(input: &[&[u8]], json: bool, hook: Hook) -> i32 {
     match crate::publish_cli::execute(&options, hook) {
         Ok((value, human, failure)) => {
             if let Err(e) = crate::publish_cli::print(options.json, &value, &human) {
-                return fail(options.json, false, &e);
+                return fail(options.json, false, true, &e);
             }
-            failure.map_or(0, |e| fail(options.json, false, &e))
+            failure.map_or(0, |e| fail(options.json, false, true, &e))
         }
-        Err(e) => fail(options.json, false, &e),
+        Err(e) => fail(options.json, false, true, &e),
     }
 }
 fn usage(json: bool, message: &str) -> i32 {
@@ -2134,7 +2144,7 @@ pub fn message(e: &Error) -> String {
         Error::Invalid(message) => (*message).to_string(),
         Error::Missing(name) => format!("not installed or not owned: {}", name),
         Error::TooManyEntries(path) => format!(
-            "{} holds more than 32,768 entries, the most spam reads from one directory; nothing was changed. Move entries out of that directory by hand until it holds at most 32,768, then run the command again",
+            "{} holds more than 32,768 entries, the most spam reads from one directory; move only entries spam did not create before retrying",
             path
         ),
         Error::Dependency(message)
@@ -2158,7 +2168,7 @@ pub fn message(e: &Error) -> String {
             n
         ),
         Error::Conflict(path) => format!("file conflict at {}", path),
-        Error::Dirty(path) => format!("modified, missing or unmanaged files: {}; mutation refused", path),
+        Error::Dirty(path) => format!("modified, missing or unmanaged files: {}", path),
         Error::Busy => "another spam process holds the state lock".to_string(),
         Error::Package(package::Error::Signature) => {
             "package signature does not match the supplied trusted key".to_string()
@@ -2170,10 +2180,13 @@ pub fn message(e: &Error) -> String {
 /// Prints `e` (code and message; JSON with `--json`) and returns exit status 1.
 /// `writes_package`: the command was `build` or `package`, whose `Exists` is the
 /// output file appearing while it was written.
-fn fail(json_output: bool, writes_package: bool, e: &Error) -> i32 {
+fn fail(json_output: bool, writes_package: bool, mutation: bool, e: &Error) -> i32 {
     let message = match e {
         Error::Exists(name) if writes_package => {
             format!("{} appeared while the package was written; nothing was replaced", name)
+        }
+        Error::Dirty(path) if mutation => {
+            format!("modified, missing or unmanaged files: {}; mutation refused", path)
         }
         _ => message(e),
     };

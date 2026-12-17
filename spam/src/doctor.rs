@@ -294,6 +294,12 @@ fn profile(
         }
         return Ok(());
     }
+    if let Ok(gone) = repo_cli::gone(&t, &s.db) {
+        for mut g in gone {
+            g.profile = Some(name.to_string());
+            r.notes.push(g.text());
+        }
+    }
     if !r.read_only {
         links(r, &s, apply, hook)?;
     }
@@ -377,7 +383,12 @@ fn repositories(r: &mut Report, target: &Target, apply: bool, hook: Hook) -> Res
                         code,
                         message: format!("repository {}: {}", h.name, message),
                         fix: None,
-                        remedy: Some(if damaged {
+                        remedy: Some(if damaged && h.ca_damage {
+                            format!(
+                                "spam repo set-ca {} FILE (or spam repo remove {} and spam repo add it again with --ca FILE; see the message)",
+                                h.name, h.name
+                            )
+                        } else if damaged {
                             format!(
                                 "spam repo remove {} and spam repo add it again (see the message: it starts fresh)",
                                 h.name

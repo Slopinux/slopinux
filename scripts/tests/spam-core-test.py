@@ -269,16 +269,25 @@ try:
     db = json.loads((profile / "current/database.json").read_text())
     stored = state / "store" / db["packages"][0]["archive"] / "root/bin/alpha"
     stored.write_bytes(b"user modification")
-    run("verify", "alpha", status=1)
-    run("remove", "alpha", status=1)
+    verify_error = json.loads(run("verify", "alpha", status=1).stderr)["error"]
+    assert verify_error["code"] == "modified" and "mutation refused" not in verify_error["message"], verify_error
+    remove_error = json.loads(run("remove", "alpha", status=1).stderr)["error"]
+    assert remove_error["code"] == "modified" and remove_error["message"].endswith("; mutation refused"), remove_error
     assert stored.read_bytes() == b"user modification"
     restore()
     extra = profile / "current/tree/bin/user-data"
     extra.write_bytes(b"preserve me")
-    run("check", status=1)
-    run("remove", "alpha", status=1)
+    check_error = json.loads(run("check", status=1).stderr)["error"]
+    assert check_error["code"] == "modified" and "mutation refused" not in check_error["message"], check_error
+    remove_error = json.loads(run("remove", "alpha", status=1).stderr)["error"]
+    assert remove_error["code"] == "modified" and remove_error["message"].endswith("; mutation refused"), remove_error
     assert extra.read_bytes() == b"preserve me" and names() == {"alpha"}
     restore()
+    stray = state / "profiles" / "bad name"
+    stray.mkdir()
+    list_error = json.loads(run("profile", "list", status=1).stderr)["error"]
+    assert list_error["code"] == "modified" and "mutation refused" not in list_error["message"], list_error
+    stray.rmdir()
     link = profile / "current/tree/bin/alpha"
     link.unlink(); link.symlink_to(scratch / "outside")
     run("verify", "alpha", status=1)
