@@ -1,9 +1,10 @@
 #!/bin/sh
 # The console suites boot the image they claim to test (#101 review). Each of
-# run-test-login, run-test-login-ubsan and run-test-slopsh runs through its real make
-# target and harness, which start QEMU through a nested make (run-login,
-# run-login-ubsan, run); a fake qemu-system-x86_64 on PATH records its arguments and
-# exits at once, so no guest boots. The -initrd argument QEMU really got must be the
+# run-test-login, run-test-login-ubsan, run-test-login-termios and run-test-slopsh
+# run through their real make targets and harnesses, which start QEMU through a
+# nested make (run-login, run-login-ubsan, run-login-survivor, run); a fake
+# qemu-system-x86_64 on PATH records its arguments and exits at once, so no guest
+# boots. The -initrd argument QEMU really got must be the
 # suite's own image, the UBSan login suite's image must differ from the normal one,
 # and each harness report must record the booted image and pass its own check of it.
 # The harness itself fails (there is no login prompt); only the image is checked here.
@@ -81,6 +82,7 @@ check_target() {
 
 check_target run-test-login "$BUILD/login-initramfs.cpio" login-console
 check_target run-test-login-ubsan "$BUILD/login-ubsan-initramfs.cpio" login-console
+check_target run-test-login-termios "$BUILD/login-survivor-initramfs.cpio" login-termios
 check_target run-test-slopsh "$BUILD/slopsh-initramfs.cpio" slopsh-console
 check_target run-test-vga "$BUILD/vga-login-initramfs.cpio" vga-console
 check_target run-test-vga-shell "$BUILD/vga-initramfs.cpio" vga-console
@@ -98,7 +100,7 @@ fi
 {
     echo "test: console suites boot their own image (no guest; fake QEMU)"
     echo "when: $stamp"
-    echo "checks: the -initrd argument QEMU got from make run-test-login, run-test-login-ubsan, run-test-slopsh, run-test-vga and run-test-vga-shell; normal and UBSan login images differ; each report records the booted image and its booted-image check passes"
+    echo "checks: the -initrd argument QEMU got from make run-test-login, run-test-login-ubsan, run-test-login-termios, run-test-slopsh, run-test-vga and run-test-vga-shell; normal and UBSan login images differ; each report records the booted image and its booted-image check passes"
     echo "cases: $cases"
     echo "result: $result"
     echo "log: $log"

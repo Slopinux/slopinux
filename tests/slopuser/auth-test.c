@@ -9,10 +9,13 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <shadow.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -223,8 +226,54 @@ static void test_line_reader(void)
         return;
     }
     check(auth_read_line(fds[0], "", line, sizeof line) == 0 &&
-          strcmp(line, "alice") == 0, "line reader strips CR and LF");
+          strcmp(line, "alice") == 0, "line reader ends a CRLF line without the CR");
     (void)close(fds[0]);
+
+    /* Without ICRNL a terminal delivers CR, and the writer stays open while a user
+     * is still at the prompt: auth_read_line() must finish at CR by itself. */
+    {
+        int input[2];
+        int result[2];
+        pid_t child;
+        struct pollfd pfd;
+        char status = 0;
+        int reaped = 0;
+        int ok = 0;
+
+        if (pipe2(input, O_CLOEXEC) == 0 && pipe2(result, O_CLOEXEC) == 0 &&
+            write(input[1], "alice\r", 6) == 6) {
+            child = fork();
+            if (child == 0) {
+                char cr_line[16];
+                char byte = 0;
+
+                (void)close(input[1]);
+                (void)close(result[0]);
+                if (auth_read_line(input[0], "", cr_line, sizeof cr_line) == 0 &&
+                    strcmp(cr_line, "alice") == 0)
+                    byte = 1;
+                if (write(result[1], &byte, 1) != 1)
+                    _exit(1);
+                _exit(0);
+            }
+            (void)close(input[0]);
+            (void)close(result[1]);
+            if (child > 0) {
+                pfd.fd = result[0];
+                pfd.events = POLLIN;
+                pfd.revents = 0;
+                if (poll(&pfd, 1, 2000) > 0)
+                    ok = read(result[0], &status, 1) == 1 && status == 1;
+                if (!ok)
+                    (void)kill(child, SIGKILL);
+                if (waitpid(child, NULL, 0) == child)
+                    reaped = 1;
+            }
+            (void)close(input[1]);
+            (void)close(result[0]);
+        }
+        check(ok && reaped, "line reader ends at CR without waiting for LF");
+    }
 
     if (pipe2(fds, O_CLOEXEC) == 0) {
         written = write(fds[1], "0123456789abcdefghij\n", 21);

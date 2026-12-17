@@ -276,10 +276,8 @@ int auth_read_line(int fd, const char *prompt, char *out, size_t size)
             }
             break;
         }
-        if (c == '\n')
+        if (c == '\n' || c == '\r')
             break;
-        if (c == '\r')
-            continue;
         if (used + 1 >= size) {
             overflow = 1;
             continue;

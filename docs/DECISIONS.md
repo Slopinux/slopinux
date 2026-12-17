@@ -175,8 +175,74 @@ one and mark the old one `Superseded by D-NNN`.
 | D-173 | Display sessions, window composition and scriptable controls | project (this file) |
 | D-174 | G4b local desktop on a supervised virtual terminal | [slopgfx](slopgfx/DECISIONS.md) |
 | D-175 | Private display channels and fixed-size client buffers | project (this file) |
+| D-186 | Console login resets the complete terminal baseline | project (this file) |
 
 ---
+
+## D-186 — Console login resets the complete terminal baseline
+
+- **Date:** 2026-12-17 · **Status:** implemented (issue #135).
+- **Problem:** terminal line-discipline state belongs to the tty, not the session, and
+  survives logout, process exit, vhangup and reopening. A previous session (or a
+  `login` killed by Ctrl-C at `Password:`, while `ECHO` is off) can change any
+  `c_iflag`, `c_oflag`, `c_cflag`, `c_lflag` or `c_cc` entry and lock out the next
+  user: clearing `ICRNL` or `CREAD` denies every account until reboot, `IUCLC` folds
+  password case, redefining erase/kill/intr keys mangles or kills the next prompt, and
+  `TCOOFF`/Ctrl-S suspends output separately from the termios flags so a new getty can
+  block writing its prompt. `auth_read_line()` also discarded CR and waited for LF,
+  which only works while ICRNL is set.
+- **Choices:**
+  - `getty` calls `reset_terminal()` before every prompt. It installs the complete
+    baseline: `BRKINT|IGNPAR|ICRNL|IXON|IMAXBEL` input flags (all other input flags
+    off), `OPOST|ONLCR` output flags (others off), `ISIG|ICANON|ECHO|ECHOE|ECHOK|
+    IEXTEN|ECHOCTL|ECHOKE` local flags (others off), `CS8|CREAD|HUPCL|CLOCAL` control
+    flags (line-size, stop-bit, parity and hardware-flow bits off), the configured
+    baud unless it is `B0` or `BOTHER` (normalized to `B9600`), and the standard
+    `c_cc` array (`VINTR` ^C, `VQUIT` ^\, `VERASE` DEL, `VKILL` ^U, `VEOF` ^D,
+    `VSTART` ^Q, `VSTOP` ^S, `VSUSP` ^Z, `VEOL` 0, `VREPRINT` ^R, `VDISCARD` ^O,
+    `VWERASE` ^W, `VLNEXT` ^V, `VMIN` 1, `VTIME` 0, unused entries 0). `tcflow(fd,
+    TCOON)` restarts output the previous session left suspended before `tcsetattr`
+    with `TCSAFLUSH`: `TCSETSF` waits for queued output, which a stopped tty can never
+    drain, and `TCSAFLUSH` also discards stale input. A failure is reported and
+    retried rather than prompting in an unknown state.
+  - `sloplibc` gains the complete termios flag, `c_cc` and flow-control constants for
+    the x86_64 ABI and `tcflow()` over the `TCXONC` ioctl (`TCOOFF`..`TCION`,
+    `EINVAL` for an unknown action, `ENOTTY`/`EBADF` from the kernel).
+  - `auth_read_line()` ends a line at either CR or LF, so it no longer depends on
+    ICRNL translating typed CR.
+  - The test-only helper `tests/login/tty-survivor.c` is packed into
+    `build/login-survivor-initramfs.cpio`; `scripts/tests/login-termios-test.py`
+    (`make run-test-login-termios`) drives each surviving-state case over the serial
+    console, including a `check-baseline` comparison of every field.
+- **Why:** resetting at the one point that starts every console session covers every
+  field and flow-control state without changing `login`'s normal restore path or
+  trusting the previous session to clean up. Keeping the line speed preserves a
+  boot-loader-selected console speed; choosing `B9600` for `B0`/`BOTHER` avoids a
+  hung or undefined speed.
+- **Evidence (2026-12-17, x86_64 host and KVM, kernel 7.3.7-zen1-1-zen):** before the
+  fix the new QEMU suite failed 11 of 19 checks (ECHO not restored after Ctrl-C, CR
+  did not end the user name, the baseline check failed, then setup logins could not
+  continue; report `build/reports/login-termios-20261217T175615Z-1672014.txt`) and the
+  new host CR line-reader check failed `slopuser-auth-test-run`
+  (`slopuser-auth-20261217T175549Z-1669834.txt`). During development, calling
+  `tcsetattr(TCSAFLUSH)` before `tcflow(TCOON)` left the next prompt blocked after a
+  `tcooff` session on the serial console; restarting flow first made the prompt
+  appear in the same test. After the final order: `make run-test-login-termios` PASS
+  34 checks (`login-termios-20261217T181310Z-1857161.txt`); `run-test-login` PASS 51
+  checks; `run-test-login-ubsan` PASS 51 checks; `console-image-test` PASS 7 cases;
+  `slopuser-auth-test-run` PASS 74 checks (`slopuser-auth-20261217T181232Z-1849333.txt`);
+  `libc-test-run` PASS (four host variants); `login-initramfs-test` PASS 59;
+  `initramfs-deps-test` PASS 28; `decisions-check` and `decisions-check-test` PASS;
+  `make analyze` PASS (258 C sources, 30 Rust crates;
+  `analyze-20261217T180945Z-1825565.txt`).
+- **Consequences and residuals:** a Ctrl-S sent while a program still owns IXON and
+  blocks writing can stop the predecessor before it exits, so getty never runs and
+  only Ctrl-Q recovers; once getty runs, the reset restarts output. A leftover process
+  that keeps a usable console descriptor across logout and changes termios later is a
+  separate issue (#117, whose vhangup hardening is not in this tree); this reset
+  protects state left at session end, not a concurrently writing survivor. The
+  baseline intentionally clears `IUTF8` and baud-selection leaks; real serial hardware
+  still has no configured console-speed option.
 
 ## D-175 — Private display channels and fixed-size client buffers
 
