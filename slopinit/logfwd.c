@@ -22,11 +22,14 @@
 
 #define LOG_QUEUE_MAX 65536
 #define SERVICE_QUEUE_MAX (LOG_QUEUE_MAX / 4)
+#define DROP_NOTE_MAX 512
 
 /* Names survive restarts and table reordering. Both streams share a budget.
- * The extra slot is for PID 1; old names drain normally across reloads. */
+ * The extra slot is for PID 1; old names drain normally across reloads.
+ * A slot also stays in use while it holds drops not attributed to a service. */
 struct budget {
     size_t bytes;
+    unsigned long dropped;
     char name[SLOP_NAME_MAX];
 };
 static struct budget budgets[SLOP_MAX_SERVICES + 1];
@@ -44,6 +47,7 @@ static struct log_record *head;
 static struct log_record *tail;
 static size_t queued_bytes;
 static unsigned long dropped_bytes;
+static unsigned long unattributed_dropped;
 
 #ifdef SLOPLOG_TEST
 static size_t test_send_limit;
@@ -69,6 +73,11 @@ size_t logfwd_test_dropped(void)
 {
     return dropped_bytes;
 }
+
+size_t logfwd_test_queued(void)
+{
+    return queued_bytes;
+}
 #endif
 
 void logfwd_init(void)
@@ -83,6 +92,7 @@ void logfwd_init(void)
     memset(budgets, 0, sizeof budgets);
     queued_bytes = 0;
     dropped_bytes = 0;
+    unattributed_dropped = 0;
     log_fd = -1;
 }
 
@@ -119,12 +129,21 @@ static void logfwd_connect(void)
     log_fd = fd;
 }
 
-static void logfwd_drop(size_t len)
+static void add_dropped(unsigned long *counter, size_t len)
 {
-    if (dropped_bytes + len < dropped_bytes)
-        dropped_bytes = (unsigned long)-1;
+    if (*counter + len < *counter)
+        *counter = (unsigned long)-1;
     else
-        dropped_bytes += (unsigned long)len;
+        *counter += (unsigned long)len;
+}
+
+static void logfwd_drop(struct budget *budget, size_t len)
+{
+    add_dropped(&dropped_bytes, len);
+    if (budget == NULL)
+        add_dropped(&unattributed_dropped, len);
+    else
+        add_dropped(&budget->dropped, len);
 }
 
 static struct budget *service_budget(const char *name)
@@ -132,13 +151,17 @@ static struct budget *service_budget(const char *name)
     struct budget *unused = NULL;
 
     for (size_t i = 0; i < sizeof budgets / sizeof budgets[0]; i++) {
-        if (budgets[i].bytes == 0)
-            unused = &budgets[i];
-        else if (strcmp(budgets[i].name, name) == 0)
+        if (budgets[i].bytes == 0 && budgets[i].dropped == 0) {
+            if (unused == NULL)
+                unused = &budgets[i];
+        } else if (strcmp(budgets[i].name, name) == 0) {
             return &budgets[i];
+        }
     }
     if (unused == NULL || strlen(name) >= sizeof unused->name)
         return NULL;
+    unused->bytes = 0;
+    unused->dropped = 0;
     (void)strcpy(unused->name, name);
     return unused;
 }
@@ -171,12 +194,20 @@ void logfwd_record_identity(const char *service, int pid, const char *stream,
     struct budget *budget = service_budget(service);
     if (budget == NULL || total > SERVICE_QUEUE_MAX - budget->bytes ||
         total > LOG_QUEUE_MAX - queued_bytes) {
-        logfwd_drop(total);
-        return;
+        /* One non-blocking flush can free this service's slot or the queue, so
+         * a normal burst larger than its share still passes while the daemon
+         * is live. Look the budget up again: the flush may have replaced it. */
+        logfwd_flush();
+        budget = service_budget(service);
+        if (budget == NULL || total > SERVICE_QUEUE_MAX - budget->bytes ||
+            total > LOG_QUEUE_MAX - queued_bytes) {
+            logfwd_drop(budget, total);
+            return;
+        }
     }
     record = malloc(sizeof *record + total);
     if (record == NULL) {
-        logfwd_drop(total);
+        logfwd_drop(budget, total);
         return;
     }
     record->next = NULL;
@@ -217,7 +248,7 @@ static void pop_record(void)
 static void drop_partial_head(void)
 {
     if (head != NULL && head->sent != 0) {
-        logfwd_drop(head->len - head->sent);
+        logfwd_drop(head->budget, head->len - head->sent);
         pop_record();
     }
 }
@@ -228,6 +259,63 @@ static void connection_lost(void)
     if (log_fd >= 0)
         (void)close(log_fd);
     log_fd = -1;
+}
+
+static int append_note(char *note, size_t cap, size_t *used,
+                       const char *format, ...)
+{
+    va_list ap;
+    int n;
+
+    if (*used >= cap)
+        return -1;
+    va_start(ap, format);
+    n = vsnprintf(note + *used, cap - *used, format, ap);
+    va_end(ap);
+    if (n <= 0 || (size_t)n >= cap - *used)
+        return -1;
+    *used += (size_t)n;
+    return 0;
+}
+
+/* Build a loss note that names the services whose records were dropped. The
+ * table is bounded, so with many busy services the tail is summarised. */
+static size_t build_drop_note(char *note, size_t cap)
+{
+    size_t used = 0;
+    size_t listed = 0;
+    size_t omitted = 0;
+
+    if (cap < 2 ||
+        append_note(note, cap - 1, &used,
+                    "journal: %lu bytes dropped by forwarder:", dropped_bytes) != 0)
+        return 0;
+    for (size_t i = 0; i < sizeof budgets / sizeof budgets[0]; i++) {
+        if (budgets[i].dropped == 0)
+            continue;
+        if (append_note(note, cap - 1, &used, " %s=%lu", budgets[i].name,
+                        budgets[i].dropped) != 0) {
+            omitted++;
+            continue;
+        }
+        listed++;
+    }
+    if (unattributed_dropped != 0) {
+        if (append_note(note, cap - 1, &used, " other=%lu",
+                        unattributed_dropped) != 0)
+            omitted++;
+        else
+            listed++;
+    }
+    if (omitted != 0)
+        (void)append_note(note, cap - 1, &used, " (+%zu more)", omitted);
+    if (listed == 0 && omitted == 0)
+        return 0;
+    if (used + 1 >= cap)
+        return 0;
+    note[used++] = '\n';
+    note[used] = '\0';
+    return used;
 }
 
 void logfwd_flush(void)
@@ -270,15 +358,15 @@ void logfwd_flush(void)
     }
     if (head == NULL && dropped_bytes != 0) {
         /* The next flush reports the loss once the channel is healthy. */
-        char note[128];
-        int note_len = snprintf(note, sizeof note,
-                                "journal: %lu bytes dropped by forwarder\n",
-                                dropped_bytes);
+        char note[DROP_NOTE_MAX];
+        size_t note_len = build_drop_note(note, sizeof note);
 
-        if (note_len > 0 && (size_t)note_len < sizeof note) {
+        if (note_len != 0) {
             dropped_bytes = 0;
-            logfwd_record("slopinit", (int)getpid(), "err", note,
-                          (size_t)note_len);
+            unattributed_dropped = 0;
+            for (size_t i = 0; i < sizeof budgets / sizeof budgets[0]; i++)
+                budgets[i].dropped = 0;
+            logfwd_record("slopinit", (int)getpid(), "err", note, note_len);
         }
     }
 }

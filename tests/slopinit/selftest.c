@@ -528,11 +528,12 @@ static void test_nolog(void)
     check(run("/bin/sloplog", "-u", "selftest", output, sizeof output) == 1 &&
               contains(output, "sloplog: cannot connect"),
           "without sloplogd: sloplog fails cleanly");
-    /* flood wrote 80 KiB with no journal daemon, overflowing PID 1's 64 KiB queue:
-     * the records are dropped, PID 1 does not block, and the oneshot completed. */
+    /* flood wrote 80 KiB with no journal daemon: it exceeds its own 16 KiB share
+     * of PID 1's 64 KiB queue, so the excess is dropped; PID 1 does not block and
+     * the oneshot completed. */
     check(run("/bin/slopctl", "status", "flood", output, sizeof output) == 0 &&
               contains(output, "state=exited") && contains(output, "exit=0\n"),
-          "without sloplogd: a queue-overflowing oneshot completes");
+          "without sloplogd: a share-overflowing oneshot completes");
     /* The logger unit points at the missing /bin/sloplogd with restart = always:
      * PID 1 records the failed exec (status 127 << 8) and keeps retrying. */
     {

@@ -2323,11 +2323,13 @@ $(LOGFWD_TEST_IMPL): slopinit/logfwd.c
 	    $(CC) $(CFLAGS) -DSLOPLOG_TEST -Isloplibc/src -Isloplog -c -o $@ $<
 
 $(LOGFWD_TEST): $(LOGFWD_TEST_OBJ) $(LOGFWD_TEST_IMPL) $(OBJ)/slopinit/util.o \
+                $(OBJ)/slopinit/supervise.o $(OBJ)/slopinit/service.o \
                 $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-logfwd-test.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
 	    $(LOGFWD_TEST_OBJ) $(LOGFWD_TEST_IMPL) $(OBJ)/slopinit/util.o \
+	    $(OBJ)/slopinit/supervise.o $(OBJ)/slopinit/service.o \
 	    $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(LOGFWD_TEST_AUDIT): $(LOGFWD_TEST)

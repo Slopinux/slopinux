@@ -148,8 +148,8 @@ def main():
                 break
             note_data += chunk
         note_conn.close()
-        check("dropped-bytes note is emitted", b"bytes dropped" in note_data,
-              repr(note_data))
+        check("dropped-bytes note names the service", b"bytes dropped" in note_data and
+              b"partial=" in note_data, repr(note_data))
     except Exception as exc:
         print(f"logfwd-test: FAIL: server: {exc}", file=sys.stderr)
         failures += 1

@@ -287,16 +287,40 @@ def main():
         logd = start_logd(overrides=env(journal=WORK / order))
         try:
             result = subprocess.run([BUILD / "bin/logfwd-test", order], env=env(),
-                                    capture_output=True, timeout=15)
+                                    capture_output=True, timeout=30)
             check(f"{order}: queue drops counted and reported",
                   result.returncode == 0 and wait_until(lambda: any(
-                      b"bytes dropped" in e.payload for e in raw_query("service=slopinit")[0])))
+                      b"bytes dropped" in e.payload and b"noisy" in e.payload
+                      for e in raw_query("service=slopinit")[0])))
             quiet, _ = raw_query("service=quiet")
             check(f"{order}: quiet root records all reach the journal",
                   [e.payload for e in quiet] == [f"quiet {i}\n".encode() for i in range(80)],
                   f"received {len(quiet)} of 80")
             check(f"{order}: flooding service still gets through",
                   any(e.uid == 1000 for e in raw_query("service=noisy")[0]))
+        finally:
+            stop_logd(logd)
+
+    # A single service's burst larger than its 16 KiB share must still arrive
+    # completely while sloplogd is live: both the per-service and queue limits
+    # make one flush attempt before dropping.
+    for mode, count in (("supervise-read", 200), ("supervise-close", 400)):
+        logd = start_logd(overrides=env(journal=WORK / mode))
+        try:
+            result = subprocess.run([BUILD / "bin/logfwd-test", mode], env=env(),
+                                    capture_output=True, timeout=30)
+            check(f"{mode}: forwarder exits 0", result.returncode == 0,
+                  result.stderr.decode(errors="replace"))
+            wait_until(lambda: len(raw_query("service=svc")[0]) >= count)
+            entries, _ = raw_query("service=svc")
+            expected = [(f"line-{i:03d} " + "x" * 70 + "\n").encode()
+                        for i in range(count)]
+            check(f"{mode}: all {count} lines arrive",
+                  [entry.payload for entry in entries] == expected,
+                  f"received {len(entries)} of {count}")
+            notes = [entry.payload for entry in raw_query("service=slopinit")[0]
+                     if b"bytes dropped" in entry.payload]
+            check(f"{mode}: no loss note", not notes, repr(notes))
         finally:
             stop_logd(logd)
 
