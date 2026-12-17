@@ -3493,6 +3493,8 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 **Review #256 (2026-12-17)** — slopbox: check the backslash write for unknown escapes. Normal and UBSan slopbox suites PASS (229 each).
 
+**Review #256 (2026-12-17)** — tests: catch failed printf flush at an unknown escape. Pre-fix exit 2 with usage instead of write error; normal and UBSan slopbox PASS (230 each).
+
 ## In progress
 
 | Agent / model | Since | Task |

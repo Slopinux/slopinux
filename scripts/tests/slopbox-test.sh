@@ -448,6 +448,18 @@ else
     fail "printf closed stdout with newline: status $printf_closed_newline_status, expected 1 and a write error diagnostic"
 fi
 
+# Fill Sloplibc's 4096-byte buffer. The backslash of an unknown escape
+# triggers the flush. A trailing bad format distinguishes immediate error
+# handling from ignoring that write and reporting the later usage error.
+full=$(printf '%04096d' 0)
+"$BOX" printf "${full}\\q%" >&- 2>printf-escape-err
+escape_status=$?
+if [ "$escape_status" -eq 1 ] && grep -q 'write error' printf-escape-err; then
+    pass
+else
+    fail "printf ignored the failed flush at an unknown escape (status $escape_status)"
+fi
+
 # find.
 mkdir -p find-tree/sub
 printf 'x\n' >find-tree/a.txt
