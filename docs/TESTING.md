@@ -65,6 +65,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   the creator's UTC, local calendar and abbreviation after a zone reload. With
   fixed TZ, both threads check winter and summer round trips while one reloads
   the same TZif file 64 times. Environment writes happen before worker start.
+  `make thread-fault-test` (part of `libc-test-run`, host only) exercises a
+  FIFO zone path under a timeout, injects a clone failure followed by a TLS
+  unmap failure, and inspects shadow bytes immediately before free on growth,
+  replacement, short read followed by error and worker exit. The wrappers
+  are linked only into this audited test executable.
   D-160: `libc-test-env.c` keeps a shared lookup across removal, replacement,
   worker exit and (in QEMU) fork. `libc-test-time.c` changes only TZDIR to
   check cache invalidation. The Rust worker writes alternating values while
@@ -425,7 +430,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   contents and a cross-thread free. In QEMU it also forks during the allocation
   workload and allocates in the child.
   D-158: `libc-test` checks exhaustion, per-thread isolation, deletion and reuse
-  across threads, clearing before destruction and the four-pass limit on
+  across threads, clearing before destruction, visibility of a key without
+  a destructor during other callbacks and the four-pass limit on
   re-registration. `rust-test` transfers a `Box` to a key and checks that its
   destructor runs once before join returns; the parent sees no binding.
   D-163/164: `rust-test` calls `pthread_create` and `pthread_join` directly,
