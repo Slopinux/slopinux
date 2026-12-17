@@ -2,6 +2,42 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**Nine more reviewed PRs combined with main (branch `merge-reviewed-prs-3`, 2026-12-17,
+owner request, Claude Opus 5.5).** #292, #293, #296, #299, #302, #303, #304, #306 and
+#308, each reviewed and approved, are merged here on top of #298. Only this file
+conflicted; every entry is kept. PASS on the combined tree: `make all` with the ELF
+audit, `check-env`, `decisions-check`, `thread-fault-test`, `libc-test-run` (four
+variants), `rust-test-run` (8), `userdb-fuzz` (10,000 cases in three builds),
+`slopbox-test` and `slopbox-test-ubsan` (245), `slopsh-test` and `slopsh-test-ubsan`
+(183), `slopuser-test-run`, `passwd-test-run`, `slopuser-auth-test-run`,
+`slopinit-test-run`, `logfwd-test-run` (4), `sloplog-test` (63), `slopfetch-test` (47),
+`slopgfx-test-run` and `slopgfx-test-ubsan-run` (123), `spam-unit-run` (7,457),
+`spam-archive-run` (744), `spam-core-run` (11,603 commands), `spam-http-repo-run` (866),
+`spam-https-repo-run` (766), `analyze-test`, `analyze` (259 C sources, 30 Rust crates),
+and in QEMU `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust`,
+`run-test-slopinit`, `run-test-login` (51) and `run-test-gfx` (72). Not run locally: the
+full `make check` and `make run-tests`; CI runs them. Changes are requested on #294,
+#307, #310 and #311; #309 and #312 (approved) wait for those, and #295 (approved) waits
+for #272. Follow-up outside these PRs: #313.
+
+**SPAM archive test cleanup (2026-12-17):** repeated `spam-archive-run`
+could fail before the first case when removing an unpacked 0500 directory.
+The host test now makes only opened scratch directories writable before
+removal. The new regression failed before the fix with `ENOTEMPTY` on
+`previous/locked`. After the fix, the default build and two consecutive
+`BUILD=build/cleanup-regression` runs passed (744 checks, 210 cases,
+0 skipped each), as did `decisions-check`. Full `make check` started
+separately. No runtime or image changes.
+
+**sloplibc #281 (2026-12-17)** — reject nonregular TZ files without waiting
+on FIFOs, wipe shadow copies before release, retain destructor-less keys during
+teardown, and preserve the original worker launch error with a reusable handle.
+An unmap refused by the kernel can leave a mapping until process exit (D-156).
+All four regressions reproduced before the fix. PASS: `thread-fault-test`,
+`libc-test-run` (four variants), `rust-test-run` (8), `userdb-fuzz` (10,000
+cases in three builds), targeted GCC analysis, `decisions-check`, QEMU libc,
+libc-UBSan and Rust. Full `check` and `run-tests` left to CI.
+
 **Fifteen more reviewed PRs combined with main (branch `merge-reviewed-prs-2`, 2026-12-17,
 owner request, Claude Opus 5.5).** #256, #258 to #260, #262, #264 to #267, #270, #275,
 #276, #279, #284 and #285, each re-reviewed and approved, are merged here in number
@@ -830,12 +866,48 @@ in `nm -g --defined-only` of `libsloplibc.a`, 76 absent) and 9 weak ones
 (1 name present). This measures names only, not a native target's requirements
 or ABI compatibility. Neither `std` nor `rustc` runs in the image yet.
 
+**Display G5b, paired buffers (2026-12-17, D-178):** each private client
+has two sealed-pool slots. Protocol 2 releases the previous frame on
+replacement or the incoming slot on discarded resize. Busy and invalid
+slots are rejected. Both host suites passed 123 checks including 128
+seeded lifetimes, both ELF audits and `decisions-check` passed and KVM
+`run-test-gfx` passed 72 checks (7.3.7-zen1-1-zen). Launch selection remains.
+
+**Display G5b, lifecycle fuzzing (2026-12-17):** the normal and UBSan
+host suites passed 121 checks each, including 128 seeded display sessions
+over socket pairs. Cases cover superseded sizes, input, focus, slot reuse,
+close, EOF and invalid commits. Both test ELF audits and `decisions-check`
+passed. This increment changes only host tests and their build.
+
+**Display G5b, maximise/restore (2026-12-17):** the title square and
+left Alt-F10 reuse D-177. Each client remembers its own previous position
+and size. Normal and UBSan host tests passed 120 checks each. `run-test-gfx`
+passed 72 checks (KVM, 7.3.7-zen1-1-zen), including maximising an enlarged
+window with the mouse and restoring it with the keyboard. Both ELF audits
+and `decisions-check` passed. Full `run-tests` hit the local 240 s limit
+during `run-test-stage6-crash` after Stage 6 system passed 54 checks.
+
+**Display G5b, resize (2026-12-17, D-177):** drag the lower-right
+corner to resize a counter. Superseded frames are released without
+changing the retained window. A new shrink test caught an old-image
+press disconnecting the client; it now passes. Both host suites passed
+114 checks, both ELF audits and `decisions-check` passed and `run-test-gfx`
+passed 70 checks (KVM, 7.3.7-zen1-1-zen). Full suites started separately.
+
+**Display G5b, window close (2026-12-17, D-176):** X and left Alt-F4
+request exit after the current frame. The first request starts a one-second
+deadline, including for a stopped child. Host tests passed 108 checks each
+(normal and UBSan), both ELF audits and `decisions-check` passed. KVM
+`run-test-gfx` passed 65 checks on 7.3.7-zen1-1-zen, including a stopped
+client and focus recovery. Full `check` and `run-tests` attempts during
+the graphics work timed out locally at 100 and 120 seconds respectively;
+neither is a complete result for this branch.
+
 **Display G5b, client damage (2026-12-17):** the compositor compares each
 sample against retained RAM and redraws only the bounding box of changes.
 Identical commits still release the slot but schedule no repaint. Both host
 builds passed 106 checks, including one-pixel and occluded changes; ELF audits,
 `decisions-check` and `run-test-gfx` (59 checks, KVM 7.3.7-zen1-1-zen) passed.
-Window lifecycle and resizing remain open.
 
 **Display G5a (2026-12-16, D-175):** `slopgfx desktop` launches two
 independently executable counter instances over private sequenced-packet
@@ -3880,6 +3952,15 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 **Review #215 (2026-12-17)** — docs: reconcile archive location notes with main. decisions-check PASS.
 
+**#289 (2026-12-17)** — Rust discovery now fails on search and read errors.
+`analyze-test` reproduced both failures before the fix and passed afterwards.
+After merging `origin/main`, `make analyze-test`, `make analyze` (257 C sources,
+30 Rust roots; Clippy 34 targets) and `make decisions-check` PASS.
+
+**#288 (2026-12-17)** — slopbox checks stdout at dispatch completion and
+reports write failures once, including unterminated output and help. Normal
+and UBSan slopbox (239 each), slopsh (183) and QEMU slopinit passed.
+
 ## In progress
 
 | Agent / model | Since | Task |
@@ -3901,7 +3982,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | slophello | SYSTEM-TESTED | banner, `--fail` exit variant, PID 1 power-off | — | ok 2026-12-02 | host exact-output/exit test ok; `make run-test` PASS 2026-12-02 | Stage 1 fixture only | replaced by slopinit in Stage 3 |
 | slopfetch | UNIT-TESTED | C17 system-information tool: original logo, OS/Host/Kernel/Uptime/Packages/Shell/User/Memory/CPU/Disk/Terminal, color and flags; `SLOPFETCH_OS_RELEASE` test seam and trim-before-unquote os-release parsing | no committed QEMU suite (the live-repo QEMU install is ad hoc); no GPU/resolution/JSON; package count is store objects including unreferenced/build-dependency objects (D-148 owner question) | ok 2026-12-13 (ELF audit) | host `slopfetch-test` 47 checks (PTY color, `NO_COLOR` empty/non-empty, os-release trimming/empty fallback, negative store names, non-ASCII sanitization); `make analyze` PASS; host and ad hoc QEMU live-repo installs PASS (root and alice) | `/proc`/`statfs` Linux only; values are those of the running host; the published 0.1.2 archive was built outside the tree | owner answer on the Packages field; add a committed QEMU suite if the owners want one |
 | slopinit | SYSTEM-TESTED | PID 1 mounts `/proc` `/sys` `/dev` `/run` `/tmp`, opens `/dev/console` for fds 0–2, sets `PATH`/`HOME`/`USER`/`SHELL`/`TERM`/`PWD`, blocks signals and reads them through `signalfd`, reaps children and orphans, with the word `slop.rescue` on the kernel command line runs a root Slopsh on the console before any unit or account file is read and ends whatever it left running when it exits (D-077), names the `FILE:LINE` of a damaged account database when a unit's user or group cannot be resolved (D-077), loads units through sloplibc's shared parser from available/ and enabled/ symlinks (D-049), orders `after`/`requires`, starts `simple`/`oneshot`/`notify` units, restarts per policy with backoff, enforces `start_timeout` (oneshot default 30 s, 0 disables) and `ready_timeout` (notify default 30 s, 1–3600 s; a missed deadline is final, D-052, D-061), abandons a start wait when SIGTERM/SIGINT is pending (D-061), drains every service while waiting, stops process groups with SIGTERM then SIGKILL after `stop_timeout`, forwards stdout/stderr to sloplogd through a bounded non-blocking buffer, serves `/run/slop/control.sock` (`slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot/reload/--now`), hands `console = interactive` units the selected tty as stdin/stdout/stderr and controlling terminal (the active console, or an explicit `tty = ttyN|ttySN`, D-025/D-124), resolves per-unit `user`/`group` names through `getpwnam`/`getgrnam` at load, sets the child's `HOME`/`USER`/`LOGNAME`/`SHELL` from the passwd entry and drops identity with `initgroups`/`setgroups`, `setgid`, `setuid` before `exec` (Stage 6 #4, D-050), stops a running dependent when its required unit fails after boot (D-052), and powers off/reboots on command or SIGTERM/SIGINT; at shutdown stops services, unmounts `/run`, `/sys`, `/proc` and `/tmp` normally, detaches `/dev` lazily with `MNT_DETACH` while PID 1 keeps the console descriptors (D-172) | socket activation, targets, cgroups | ok 2026-12-05 (ELF audit) | `slopinit-test` 162 host checks (console/user/group parsing, resolution, missing accounts, duplicate keys, invalid names, `type = notify`, `ready_timeout`, the `tty` key for `tty1`..`tty63`/`ttyS0`..`ttyS3` including invalid and duplicate values, definition equality, the reload plan, the required-unit depth limit and its dependent cascade, `slop_write_all` under short writes); `logfwd-test` 4 checks; QEMU `run-test-vga` PASS 11 checks 2026-12-10 (dual-console image: serial root login, `tty1` login prompt in `/dev/vcs1`, alice login/`id`/`slopbox echo` through QMP `send-key`, screenshot, clean poweroff; D-123/D-124); QEMU `run-test-slopinit` (poweroff), `-reboot`, `-sigterm`, `-sigint`, `-nolog` and `run-test-slopsh` PASS 2026-12-05, including start times out, busy-output drain, restart cancellation, Slopbox smoke, `sloplog -f`, notify readiness/timeout, cross-session rejection, reload, required-unit failure, `enable --now`, the 0600 readiness socket, and service identity/environment checks; `run-test-slopinit-ubsan` PASS 2026-12-05 (144 selftest checks); the Stage 6 #9 ext4 image runs logger, getty and a per-user service PASS 2026-12-05; 2026-12-16: `run-test-slopinit`, `-reboot`, `-sigterm`, `-sigint` and `-nolog` PASS under KVM with `UNEXPECTED_PATTERN="slopinit: umount "` and 0 unexpected lines; reports in `build/reports/` | root-only control/journal sockets; no cgroups | Stage 7 |
-| slopgfx (display workstream) | INTEGRATION-TESTED | `info`, `mode`, `clear`, `image`, `text`, `demo` (D-123–D-128); `desktop` on tty1 with evdev, supervised VT, two counter clients, sealed buffers and focus (D-173–D-175) | resize, public application protocol, DRM/vsync, framebuffer terminal, scaling/alpha, BMP/PNG | 2026-12-16 normal and UBSan ELF audits | 102 host checks per build including 10,000 mutated PPM seeds and 72 reference frames; 53 QEMU checks including stalled client, disconnect and renderer death | root-only fb0, XRGB8888 desktop, ASCII font, killing supervisor may leave graphics mode | G5b resize and window lifecycle |
+| slopgfx (display workstream) | INTEGRATION-TESTED | `info`, `mode`, `clear`, `image`, `text`, `demo` (D-123–D-128); `desktop` on tty1 with evdev, supervised VT, two counters, paired buffers, focus, damage, bounded close, resize and maximise (D-173–D-178) | public application protocol, DRM/vsync, framebuffer terminal, scaling/alpha, BMP/PNG | 2026-12-17 normal and UBSan ELF audits | 123 host checks per build including 128 lifetimes, 10,000 mutated PPM seeds and 72 reference frames; 72 QEMU checks including restore, stopped client and renderer death | root-only fb0, XRGB8888 desktop, ASCII font, killing supervisor may leave graphics mode | G5b launch |
 | sloplog | SYSTEM-TESTED | `sloplogd`: checksummed append-only journal in `/var/log/slop/` with `fsync`, truncated-tail recovery, rotation (`max_file_size` 1 MiB, `keep_files` 4), sequence continuation, up to four root-only ingest clients (a fifth is refused and counted) and the query socket (0600), `/dev/log` datagram socket root:root 0666 with `SO_PASSCRED`/`SCM_CREDENTIALS`, sanitized idents, 4 KiB datagram limit, per-uid token bucket (100/s, burst 200) whose 64-slot table reclaims or evicts slots instead of refusing a new uid (D-078), spoof/oversize/rate/credential counters, root-owned config through the shared parser (D-053), missing journal parents created 0755 and the journal directory 0700; `sloplog`: `-u`, `-i`, `-n`, `-f`, cursor queries; `login` failure records use the fixed service name `login` (D-048) | kernel log capture, structured priorities, independent review | ok 2026-12-05 (ELF audit) | host `sloplog-test` 63 checks in the regular and UBSan builds, plus the rate-limiter unit test `ratelimit-test` in both builds (more than 64 uids, slot reclaim and LRU eviction, steady-sender refill; #69, D-078) (filters, tail, follow, malformed records, a second ingest writer not displacing PID 1, restart, truncated tail, rotation, `/dev/log` credentials/ident/spoofing/oversize/rate, write-failure accounting, config diagnostics, no daemon) plus `journal-test` (record format, CRC32C, recovery, rotation, injected `ENOSPC`/`EIO`); QEMU journal checks in `run-test-slopinit`; the Stage 6 #9 suite returns a boot-1 record after reboot | query responses block the daemon while being written; no kernel log capture; a `/var` or `/var/log` created 0700 by an older daemon is not repaired by sloplogd | Stage 7 (kernel log capture, priorities) |
 | slopbox | INTEGRATION-TESTED | multi-call `slopbox` dispatcher; `ls mkdir rmdir rm cp mv ln readlink stat touch chmod chown echo cat head tail wc printf uname env date id whoami find grep sort ps kill df mount umount dmesg insmod sleep` (`insmod` and `sleep` added in Stage 9, D-071/D-072); command symlinks in the image; libc `getcwd`/`rename`/`link`/`chown`/`getuid`/`getgid`/`uname`/`utimensat`/`strrchr`/`strerror`/`statfs`/`fstatfs`/`klogctl`; passwd/group-backed `id`/`whoami` (Stage 6 #5b) | recursive `cp`, symbolic `chmod`, regex `grep`, `kill` process groups, `mount` fstab/listing, richer `ps` options | ok 2026-12-05 (ELF audit) | host `slopbox-test` 227 checks in the regular and UBSan builds (2026-12-16; 208 on 2026-12-05) plus `slopbox-guard-test` (18 path cases) plus `slopbox-ps-race-test` (deterministic ps exit race, 7 checks), including the PR #16 regressions, the issue #26 regression (empty and all-hidden `ls` directories succeed silently; `ls -a` shows the hidden entry; a missing path still reports its real error), the issue #160 PTY regression (`cat` passes each line before end of input; binary stdin, `cat -` and write error) and success/error paths for every new command; QEMU slopinit selftest runs `find`, `grep`, `sort -n`, `ps`, `kill -0`, `df`, a real tmpfs `mount`/`umount` pair and `dmesg`, plus the earlier command smoke checks; the login suite resolves `uid=1000(alice)` and `whoami` -> `alice` | `grep` is fixed-string; a pattern with BRE metacharacters needs `-F`; `sort -n` compares a decimal numeric prefix (no exponent); `ps` prints the kernel `comm`; `df` uses the path as the filesystem name; `dmesg` needs CAP_SYSLOG; `mount`/`umount` host tests cover usage only (QEMU mounts tmpfs) | Stage 7 for the remaining subsets |
 | Slopsh | SYSTEM-TESTED (implemented subset) | shared script/prompt parser, quoting and parameters, local/exported variables, command lists, PATH lookup, foreground execution, kernel shebang, language version marker, concurrent text pipes, ordered file and fd redirections, `&&`/`\|\|`, `$(...)` command substitution, pathname expansion (`*` `?` `[...]`, classes), commands spanning lines with a `> ` continuation prompt (Stage 5 #4, D-027), `if`/`while`/`until`/`for`/`case`, `!`, subshells, `{ ...; }`, functions with `return` and `local`, `break`/`continue`, `cd`, here-documents (Stage 5 #5, D-028), `true`, `false`, `test` and `[` (Stage 5 #12, D-029), background lists and `$!`, `wait`, `trap` (EXIT and signals), job control with `jobs`, `fg`, `bg`, Ctrl-C and Ctrl-Z (Stage 5 #6, D-030), `"$@"`/`$*` (Stage 5 #7, D-031); prefix assignments (`x=1 cmd`), `readonly`, `exec` and `command` with `-p`/`-v`/`-V` (Stage 5 #13 PR 1, D-034), `set --` and the variable listing, `shift`, `eval`, `.` and `times` (PR 2, D-035), the `set` options `-abCefhmnuvx`, `-o` names with `ignoreeof`, `nolog`, `pipefail`, `set -o`/`+o` listings, `$-`, `>|` and the same options at invocation (PR 3, D-036), the `${...}` operators `:-` `-` `:=` `=` `:?` `?` `:+` `+` `%` `%%` `#` `##` and `${#x}`, tilde expansion with `~NAME` from `/etc/passwd` (PR 4, D-037), arithmetic `$((...))` on signed 64-bit integers with overflow errors (PR 5, D-038), `read` (`-r`, `-d`), `umask` (octal, symbolic, `-S`), `getopts` and `OPTIND` (PR 6, D-039), and `logout [STATUS]` as an extension synonym for `exit` (Stage 6 #5b, D-048); the interactive prompt from `~/.slopsh.conf` (D-101): left and right templates, `{user}` `{cwd}` `{mark}` `{status}` `{duration}`, status/duration hiding and colours; POSIX table and deviations in docs/slopsh/README.md | rest of Phase 2 and Phase 5 (Stage 5), Phases 3, 4 and 6 (Stage 11); see [docs/slopsh/README.md](slopsh/README.md) and [ROADMAP.md](ROADMAP.md#stage-5--slopsh) | ok 2026-12-07 (ELF audit, reproducibility) | 171 host tests (with the regression tests for the findings of three rounds of 2026-12-04 reviews of #31–#36; third round: `command exec` keeping prefix assignments temporary, a backslash-newline inside a tilde-prefix, Ctrl-C in `read` after a backslash on a byte-at-a-time terminal; second round: comment-only `.` files, a loop condition's status when it unwinds (also `while return 3`), `set -x` lines written with one write (a stress test of 200 traced pipeline stages), tilde expansion across a backslash-newline, `$(($x))` with the lowest 64-bit value, `read` escapes of newline and NUL; first round: `exec` redirections all or nothing, `$?` at the start of a `.` file, `set -e` on a compound command's own redirection, a 100-level budget for nested `${...}`/`$((...))` that ended a stack overflow, tilde only after the first `=`, the lowest 64-bit value in arithmetic variables, `read`'s terminator, `getopts` resets) including `read` (splitting, escapes, continuation, end of file, byte-by-byte input, Ctrl-C at the prompt), `umask` (octal, symbolic, `-S`, a new file's mode), `getopts` (grouped options, arguments, silent mode, `OPTIND` reset) with their errors, the prompt-configuration PTY cases (the shipped root example, left/right status and duration, hiding zero, the 1 s threshold, `NO_COLOR`, invalid settings, a narrow terminal, a long UTF-8 directory and quoted `#`), and the criterion-10 script `posix.sl`, which the QEMU self-test also runs through its `#!` line in all five slopinit images; arithmetic (every operator and base, variables, assignment operators, short-circuiting, nested expansions, 26 error cases including overflow, division by zero, shifts and nesting, `set -u`, in loops, here-documents, `case` and operator words; also run once on a UBSan-trap build of Slopsh with no trap); also every `${...}` operator with and without `:` (only the needed word expanded, words with blanks, quotes, newlines and `}`), assignments and errors through them (readonly, positional, interactive recovery), lengths and pattern removal (bytes, quoted and expanded pattern parts), `set -u` with operators, operator syntax errors, operators in here-documents and `case`, tilde expansion (assignments, quoting, `HOME` unset, `~NAME`); also every `set` option (the `-e` exemptions, `-u` errors in each kind of word, `-x` trace format and `PS4`, `-C` with `>|` and devices, `-a`, `pipefail`, `-v` and `-n` scripts), the option listings read back, `$-`, invocation options and their errors, a shebang option, and on a pseudo-terminal `set +m`/`-m`, `set -b`, `ignoreeof`, `-n`, `-u` and `-e`; also `set` operands and the listing read back, `shift`, `eval` (joining, `break` and `exit` through it, syntax errors ending a script), `.` (PATH search, `return`, nesting, syntax errors with file positions, unreadable and missing files), `times` format, `eval`/`.` nesting under a 1 MiB stack and interactive recovery from their syntax errors, prefix assignments for programs, functions, regular and special builtins and with no command name, readonly variables (listing read back, every refusal, assignment errors ending a script, interactive recovery), `exec` with and without a command (126/127, kept descriptors, failed exec restoring descriptors and the signal mask on a pseudo-terminal), `command` and its `-v`/`-V`/`-p` errors, and malformed pipe/redirection input, injected close/restore failures, and success and error paths for globbing, substitution, `&&`/`\|\|`, multiline input, every compound command, functions, `local`, `cd`, here-documents and every `test`/`[` operator and usage error, background lists, `wait`, `jobs`, traps (EXIT, ignore, reset, listing, errors, `trap '' CHLD`, a CHLD action with a command, a job ending during a CHLD action), the 1,024-job limit and, on a pseudo-terminal, Ctrl-C, Ctrl-Z, `fg`, `bg`, job specs and terminal modes, plus nesting limits and deep recursion through nested bodies under a 1 MiB stack; all five slopinit QEMU suites run Slopsh and Slopbox together, including a two-line glob/substitution/`&&` command and a multi-line function with `local`, `cd`, `for`, `case`, a subshell and a here-document, and `test` device, directory and root permission checks; `run-test-slopsh` types into an interactive prompt on the QEMU console, including a two-line command, Ctrl-C at the prompt and on `cat`, an INT trap, `cat &`, `jobs`, `fg` and Ctrl-Z | 256 words and redirections per simple command; user fds 0–9; no backquotes (full list in docs/slopsh/README.md, "Deviations from POSIX"); `set -o vi` waits for the line editor, `-h` and `nolog` have no effect, `PS4` is not expanded, and `set -u` errors in a program's own redirections fail only that command (D-036); `export` of an unset readonly name is an error (D-034); `.` takes one operand (D-035); physical `cd` only; no `kill` builtin or job listing in subshells (D-030); no field splitting (by design, D-027) or structured pipes; `test` takes at most four arguments (no `-a`/`-o`) and checks `-r`/`-w`/`-x` with the real IDs (D-029) | Stage 7 (bugs and known issues, D-032) |
@@ -4693,8 +4774,8 @@ audit intact.
    `slopgfx info/clear/image/text/demo`, 32 bpp fills, rectangles, lines, bounded P6 PPM
    images, RGB blits, an original 5x7 bitmap font with centered text and
    `KD_GRAPHICS`. G4a/b added the scene, evdev and supervised desktop.
-   G5a added private channels and counter clients. Next: G5b (D-173, D-175),
-   resize/configure, graceful close and buffering; image scaling/alpha, BMP/PNG (PNG
+   G5a added private channels and counter clients. Next: G5b (D-173, D-175–D-177),
+   a launch contract; image scaling/alpha, BMP/PNG (PNG
    needs its own inflate, likely Rust), a key-driven viewer and DRM/vsync are separate
    decisions. A killed `slopgfx` process can leave the VT in graphics mode. The default
    images do not load graphics modules or include `slopgfx`.
