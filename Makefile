@@ -3088,9 +3088,10 @@ rust-linker-test: $(SLOPHELLO_AUDIT)
 	@RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/rust-linker.py "$(BUILD)"
 	@$(PYTHON) scripts/tests/rust-package.py "$(BUILD)"
 
-# Every suite may run beside the others (make -j4 check, D-189), except the two after
-# .WAIT: they bound wall-clock times tightly (for example 1.4 to 2.0 s), so each runs
-# alone once everything else has finished. Add new suites before the first .WAIT.
+# Every suite may run beside the others (make -j4 check, D-189), except those after the
+# first .WAIT, which depend on timing and need a quiet machine: the slopsh suites give
+# job control fixed 0.2 s pauses, and the HTTP suites bound wall-clock times tightly (for
+# example 1.4 to 2.0 s). Add new suites before the first .WAIT.
 check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
        malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test \
@@ -3098,7 +3099,7 @@ check: rust-linker-test check-env rust-version-test kernel-module-test all toolc
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
        slopgfx-test-run slopgfx-test-ubsan-run \
-       slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
+       slopsh-fuzz userdb-fuzz \
        slopnet-test slopnet-unit slopnet-fuzz resolv-unit resolv-fuzz resolv-host-test \
        config-fuzz journal-fuzz-run slopcrypto-test-run slopuser-test-run \
        slopuser-test-ubsan-run slopuser-auth-test-run passwd-test-run \
@@ -3109,7 +3110,7 @@ check: rust-linker-test check-env rust-version-test kernel-module-test all toolc
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo spam-publish-initramfs run-test-spam-publish \
        spam-http-initramfs spam-https-initramfs spam-http-repo-run spam-https-repo-run spam-config-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test decisions-check decisions-check-test \
        spam-sandbox-run spam-sandbox-initramfs spam-archive-run spam-build-run spam-build-initramfs \
-       .WAIT spam-http-run .WAIT spam-https-run
+       .WAIT slopsh-test slopsh-test-ubsan .WAIT spam-http-run .WAIT spam-https-run
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check

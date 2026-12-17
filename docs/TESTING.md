@@ -3462,8 +3462,9 @@ container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIE
 Within each job the suites run side by side, `make -j$(nproc) -k -Otarget` (D-189): every
 failing suite is reported, and a suite's output appears in one piece when it ends. The
 same options work locally. A suite must therefore use its own scratch directory and
-port 0, and one that bounds wall-clock times tightly belongs after `.WAIT` in `check`,
-where `spam-http-run` and `spam-https-run` run alone. A manual TCG run keeps
+port 0, and one that depends on timing belongs after the first `.WAIT` in `check`, where
+the slopsh suites and then `spam-http-run` and `spam-https-run` run on a quiet machine.
+A manual TCG run keeps
 `make run-tests` serial, because its times are measurements:
 
 | Job | Runs | As | Artifact |

@@ -1695,7 +1695,10 @@ one and mark the old one `Superseded by D-NNN`.
   - `run-tests` lists its suites as prerequisites instead of one sub-make per line,
     so `-j` applies. Without `-j` it still runs them one at a time, in order.
   - `spam-http-run` and `spam-https-run` bound wall-clock times tightly (for example
-    1.4 to 2.0 s). They follow `.WAIT` in `check`, so each runs alone at the end.
+    1.4 to 2.0 s). They follow `.WAIT` in `check`, so each runs alone at the end. The two
+    slopsh suites run there too, beside each other only: they give job control fixed
+    0.2 s pauses, and in this PR's first CI run (50148188065, root job) a loaded machine
+    needed longer, which failed `test_interactive_job_control`.
   - The console harnesses start their nested make with `--output-sync=none`. With the
     inherited `-Otarget` it held the whole console back until QEMU had ended, so the
     harness never saw a prompt. Removing `MAKEFLAGS` instead would lose variables
