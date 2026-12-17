@@ -38,6 +38,10 @@ QMP_SOCKET = QMP_DIR / "qmp.sock"
 SCREENSHOT = OUT / "logs" / f"gfx-console-{STAMP}.ppm"
 IMAGE_SCREENSHOT = OUT / "logs" / f"gfx-image-{STAMP}.ppm"
 TEXT_SCREENSHOT = OUT / "logs" / f"gfx-text-{STAMP}.ppm"
+DESKTOP = OUT / "logs" / f"gfx-desktop-{STAMP}.ppm"
+DRAG = OUT / "logs" / f"gfx-drag-{STAMP}.ppm"
+RAISE = OUT / "logs" / f"gfx-raise-{STAMP}.ppm"
+COUNTER = OUT / "logs" / f"gfx-counter-{STAMP}.ppm"
 
 LABEL = os.environ.get("LABEL", "framebuffer and slopgfx (make run-gfx)")
 PROMPT = b"slopsh$ "
@@ -207,6 +211,139 @@ def ppm_red(path):
         if pixel is None or pixel[0] < 0xfe or pixel[1] > 1 or pixel[2] > 1:
             red = False
     return True, width, height, red
+
+
+def desktop_test(console, qmp, width, height):
+    def start():
+        console.type(b"slopgfx desktop &\n")
+        if not console.wait_for(b"slopgfx: desktop ready renderer=", 8):
+            raise OSError("desktop did not start")
+        start = console.seen
+        if not console.wait_for(b"\n", 2):
+            raise OSError("missing renderer pid")
+        pid = console.output[start:console.seen].strip()
+        if not pid.isdigit() or int(pid) <= 1:
+            raise OSError("invalid renderer pid")
+        return pid
+
+    def key(*names):
+        qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}
+                                          for name in names], "hold-time": 20})
+
+    def snapshot(path, expected):
+        deadline = min(console.deadline, time.monotonic() + 4)
+        while time.monotonic() < deadline:
+            qmp.screendump(path)
+            if all(ppm_pixel(path, x, y) == rgb for x, y, rgb in expected):
+                return True
+            time.sleep(0.08)
+        return False
+
+    def finish(status):
+        console.type(b"wait $!; echo desktop-status=$?; slopgfx mode\n")
+        check(f"desktop exits with {status} and restores text",
+              console.wait_for(f"desktop-status={status}".encode(), 6) and
+              console.wait_for(b"slopgfx: mode text", 4))
+
+    def start_clients():
+        renderer = start()
+        if not console.wait_for(b"slopgfx: clients=", 2):
+            raise OSError("missing client list")
+        offset = console.seen
+        if not console.wait_for(b"\n", 2):
+            raise OSError("incomplete client list")
+        clients = console.output[offset:console.seen].strip().split(b",")
+        if (len(clients) != 2 or len(set(clients + [renderer])) != 3 or
+                not all(p.isdigit() and int(p) > 1 for p in clients)):
+            raise OSError("invalid client pids")
+        return clients
+
+    clients = start_clients()
+    x, y = width//2, height//2
+    purple = (0x96, 0x52, 0xdf)
+    blue, green = (147, 197, 253), (65, 224, 176)
+    check("desktop shows both title bars and pointer", snapshot(DESKTOP, [
+        (x-306, y-166, (8, 127, 133)), (x-46, y-14, purple),
+        (x, y, (2, 8, 23)), (x-270, y-24, blue), (x-10, y+128, blue)]))
+    def move(dx, dy):
+        qmp.command("input-send-event", {"events": [
+            {"type": "rel", "data": {"axis": "x", "value": dx}},
+            {"type": "rel", "data": {"axis": "y", "value": dy}}]})
+
+    def button(down):
+        qmp.command("input-send-event", {"events": [
+            {"type": "btn", "data": {"button": "left", "down": down}}]})
+
+    button(True)
+    move(-100, -60)
+    button(False)
+    check("PS/2 drag moves the front window and uncovers the desktop",
+          snapshot(DRAG, [(x-146, y-74, purple), (x-100, y-60, (2, 8, 23)),
+                          (x+286, y+100, (11, 22, 43))]))
+    move(-100, -92)
+    button(True)
+    move(80, 50)
+    button(False)
+    check("release, raise and drag the rear window over the front",
+          snapshot(RAISE, [(x-226, y-116, (8, 127, 133)),
+                           (x-146, y-74, (25, 38, 64)),
+                           (x+150, y-74, purple)]))
+    key("alt", "tab")
+    check("Alt-Tab brings the other client forward and moves the focus marker",
+          snapshot(COUNTER, [(x-134, y-62, (255, 255, 255)), (x-146, y-74, purple)]))
+    key("ret")
+    check("Enter activates only the focused counter",
+          snapshot(COUNTER, [(x-190, y+30, blue), (x+150, y+82, green)]))
+    key("alt", "tab")
+    check("Alt-Tab restores first window focus",
+          snapshot(COUNTER, [(x-214, y-104, (255, 255, 255))]))
+    console.type(b"slopbox kill -19 " + clients[1] + b"; echo stopped=$?\n")
+    check("stop the second client", console.wait_for(b"stopped=0", 3))
+    move(0, 80)
+    move(0, 64)
+    button(True)
+    button(False)
+    check("first client commits a new frame while second is stopped",
+          snapshot(COUNTER, [(x-190, y+30, green), (x+150, y+82, green)]))
+    console.type(b"slopbox kill -KILL " + clients[1] + b"\n")
+    check("client death exposes wallpaper without taking down its sibling",
+          snapshot(COUNTER, [(x+150, y-74, (11, 22, 43)), (x-190, y+30, green)]))
+    button(True)
+    button(False)
+    check("surviving client reuses its released buffer",
+          snapshot(COUNTER, [(x-190, y+30, blue)]))
+    move(115, -72)
+    move(115, -72)
+    button(True)
+    button(False)
+    check("server close control removes the remaining window",
+          snapshot(COUNTER, [(x-226, y-116, (11, 22, 43))]))
+    key("esc")
+    finish(0)
+    clients = start_clients()
+    check("both clients drew before SIGTERM", snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]))
+    console.type(b"slopbox kill -15 " + clients[1] + b"\n")
+    check("SIGTERM closes one counter and leaves the other visible",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x+150, y+128, (11, 22, 43))]))
+    key("esc")
+    finish(0)
+    pid = start()
+    console.type(b"slopbox kill -KILL " + pid + b"\n")
+    finish(137)
+    start()
+    console.type(b"slopbox kill -20 $!\n")
+    finish(148)
+    start()
+    key("f2")
+    check("F2 releases devices and activates tty2",
+          console.wait_for(b"slopgfx: switched to tty2", 6))
+    qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}
+                                       for name in ("alt", "f1")]})
+    time.sleep(0.3)
+    console.type(b"wait $!; echo desktop-status=$?; cat /sys/class/tty/tty0/active; slopgfx mode\n")
+    check("F2 exits successfully", console.wait_for(b"desktop-status=0", 6))
+    check("back on tty1 before checking text mode", console.wait_for(b"tty1", 4))
+    check("F2 restored tty1 text mode", console.wait_for(b"slopgfx: mode text", 4))
 
 
 def run(make):
@@ -382,6 +519,7 @@ def run(make):
         check("SIGINT restores text mode before slopgfx exits",
               console.wait_for(b"slopgfx: mode text", 10))
 
+        desktop_test(console, qmp, screen_width, screen_height)
         console.type(b"slopctl poweroff\n")
         check("slopctl poweroff powers the VM down",
               console.wait_for(b"reboot: Power down", 30))
