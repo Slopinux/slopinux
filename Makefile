@@ -2750,6 +2750,7 @@ run-test-slopinit: $(SLOPINIT_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    scripts/run-qemu.sh test
 
 run-test-slopinit-ubsan: $(SLOPINIT_UBSAN_INITRAMFS)
@@ -2757,6 +2758,7 @@ run-test-slopinit-ubsan: $(SLOPINIT_UBSAN_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit UBSan)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    scripts/run-qemu.sh test
 
 run-test-slopinit-reboot: $(SLOPINIT_REBOOT_INITRAMFS)
@@ -2764,6 +2766,7 @@ run-test-slopinit-reboot: $(SLOPINIT_REBOOT_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit reboot)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    EXPECT=reboot scripts/run-qemu.sh test
 
 run-test-slopinit-sigterm: $(SLOPINIT_SIGTERM_INITRAMFS)
@@ -2771,6 +2774,7 @@ run-test-slopinit-sigterm: $(SLOPINIT_SIGTERM_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit SIGTERM)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    EXPECT=poweroff scripts/run-qemu.sh test
 
 run-test-slopinit-sigint: $(SLOPINIT_SIGINT_INITRAMFS)
@@ -2778,6 +2782,7 @@ run-test-slopinit-sigint: $(SLOPINIT_SIGINT_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit SIGINT)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    EXPECT=reboot scripts/run-qemu.sh test
 
 run-test-slopinit-nolog: $(SLOPINIT_NOLOG_INITRAMFS)
@@ -2785,6 +2790,7 @@ run-test-slopinit-nolog: $(SLOPINIT_NOLOG_INITRAMFS)
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit without sloplogd)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    EXPECT=poweroff scripts/run-qemu.sh test
 
 # Drive the actual default boot over its serial console.

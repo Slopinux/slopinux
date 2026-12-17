@@ -251,7 +251,10 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-qemu-test` (part of `make check`, no boot) — the QEMU runner refuses a
   missing or unset `KERNEL` with a message naming `KERNEL=`, the bzImage version reader
   is unit-tested (D-010), and a fake-QEMU log with passing check lines but a final
-  selftest FAIL must fail the run. A fake `qemu-system-x86_64` that records its
+  selftest FAIL must fail the run. `UNEXPECTED_PATTERN` (a fixed string) must make a
+  fake log fail even when its banner and poweroff are valid, while the other fake
+  runs record zero unexpected lines (used by the slopinit suites to reject any
+  `slopinit: umount ` shutdown failure, #161). A fake `qemu-system-x86_64` that records its
   arguments checks the accelerator choice with `QEMU_KVM_DEVICE` pointed at stand-ins
   (`/dev/null` as a usable device; a missing path, a regular file and, where the host
   has one, a character device without access as unusable): `-accel kvm` or
@@ -954,7 +957,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending. In the SIGTERM boot the
   selftest first leaves PID 1 waiting for `notify-hang` (`ready_timeout = 3600`), so the
   poweroff must interrupt a start wait (D-061); `scripts/run-qemu.sh`
-  accepts `EXPECT=poweroff|reboot` and records it in the report.
+  accepts `EXPECT=poweroff|reboot` and records it in the report. Every slopinit
+  runner target also sets `UNEXPECTED_PATTERN="slopinit: umount "` so any shutdown
+  unmount failure fails the suite (#161; D-172).
 - `make run-test-slopinit-nolog` — the slopinit boot without the `sloplogd` binary
   (see above).
 - `make run-test-slopsh` — launches `make run` and types into its serial console

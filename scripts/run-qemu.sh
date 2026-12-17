@@ -11,7 +11,8 @@
 # D-081) and is printed in run mode and recorded in the test-mode report. Test mode
 # also prints and records one "qemu-timing: accel=A duration=Ns deadline=Ns LABEL"
 # line per boot, so a run's accelerator and its margin to the deadline can be
-# checked from the console output or the report alone.
+# checked from the console output or the report alone. In test mode
+# UNEXPECTED_PATTERN (fixed string) fails the run if it appears in the serial log.
 set -u
 
 mode=${1:-test}
@@ -34,6 +35,7 @@ BANNER=${BANNER:-'Slopinux slophello: boot ok'}
 BANNER_PREFIX=${BANNER_PREFIX:-}
 BANNER_WHOLE=${BANNER_WHOLE:-0}
 FAIL_PATTERN=${FAIL_PATTERN:-}
+UNEXPECTED_PATTERN=${UNEXPECTED_PATTERN:-}
 EXPECT=${EXPECT:-poweroff}
 # QEMU_NET: network options for both modes, split into words, e.g.
 # "-nic user,model=virtio-net-pci" (Stage 9 #7); empty keeps QEMU's default.
@@ -155,6 +157,7 @@ if [ -n "$KERNEL" ] && [ -f "$KERNEL" ]; then
 fi
 banner_lines=0
 fail_lines=0
+unexpected_lines=0
 panic_lines=0
 powerdown_lines=0
 restart_lines=0
@@ -203,13 +206,17 @@ else
     if [ -n "$FAIL_PATTERN" ]; then
         fail_lines=$(grep -cF -- "$FAIL_PATTERN" "$log")
     fi
+    if [ -n "$UNEXPECTED_PATTERN" ]; then
+        unexpected_lines=$(grep -cF -- "$UNEXPECTED_PATTERN" "$log")
+    fi
     panic_lines=$(grep -cF -- "Kernel panic" "$log")
     powerdown_lines=$(grep -cF -- "reboot: Power down" "$log")
     restart_lines=$(grep -cF -- "reboot: Restarting system" "$log")
 
     if ! is_uint "$qemu_status" || ! is_uint "$banner_lines" ||
-       ! is_uint "$fail_lines" || ! is_uint "$panic_lines" ||
-       ! is_uint "$powerdown_lines" || ! is_uint "$restart_lines"; then
+       ! is_uint "$fail_lines" || ! is_uint "$unexpected_lines" ||
+       ! is_uint "$panic_lines" || ! is_uint "$powerdown_lines" ||
+       ! is_uint "$restart_lines"; then
         result=FAIL
         reason="could not read the QEMU result or serial-log counts (missing grep?)"
     elif [ "$qemu_status" -eq 124 ]; then
@@ -224,6 +231,9 @@ else
     elif [ "$fail_lines" -ne 0 ]; then
         result=FAIL
         reason="serial log contains a failure line"
+    elif [ "$unexpected_lines" -ne 0 ]; then
+        result=FAIL
+        reason="serial log contains an unexpected line"
     elif [ "$panic_lines" -ne 0 ]; then
         result=FAIL
         reason="serial log contains a kernel panic"
@@ -263,6 +273,8 @@ fi
     echo "qemu exit: $qemu_status"
     echo "banner lines: $banner_lines"
     echo "failure lines: $fail_lines"
+    [ -n "$UNEXPECTED_PATTERN" ] && echo "unexpected pattern: $UNEXPECTED_PATTERN"
+    echo "unexpected lines: $unexpected_lines"
     echo "kernel panic lines: $panic_lines"
     echo "power-down lines: $powerdown_lines"
     echo "restart lines: $restart_lines"
