@@ -3880,6 +3880,10 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 **Review #215 (2026-12-17)** — docs: reconcile archive location notes with main. decisions-check PASS.
 
+**#289 (2026-12-17)** — Rust discovery now fails on search and read errors.
+`analyze-test` reproduced both failures before the fix and passed afterwards;
+`make analyze` passed (251 C sources, 30 Rust roots; Clippy 34 targets).
+
 ## In progress
 
 | Agent / model | Since | Task |
