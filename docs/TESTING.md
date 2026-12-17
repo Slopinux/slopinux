@@ -60,6 +60,24 @@ never end up in a runtime image, and the ELF audit enforces that.
   oneshot overflows PID 1's 64 KiB journal queue, and the selftest checks that PID 1
   keeps serving the control socket and supervising, and that `sloplog` exits 1 with
   "cannot connect". `libc-test-fs` covers the `statfs`/`fstatfs`/`klogctl` wrappers.
+  D-159: `libc-test-time.c` starts a worker between tokenizer calls and checks
+  the creator's UTC, local calendar and abbreviation after a zone reload. With
+  fixed TZ, both threads check winter and summer round trips while one reloads
+  the same TZif file 64 times. Environment writes happen before worker start.
+  D-160: `libc-test-env.c` keeps a shared lookup across removal, replacement,
+  worker exit and (in QEMU) fork. `libc-test-time.c` changes only TZDIR to
+  check cache invalidation. The Rust worker writes alternating values while
+  the parent validates complete C strings through the FFI.
+  D-162: two threads emit 2048 ordered `fprintf` records while flushing all
+  streams and opening/closing another file. A FIFO reader stays blocked
+  across flush-all and (in KVM) fork. The child checks the error indicator,
+  clears it and closes its stream; the parent reader still receives its byte.
+  Run these before deliberate heap exhaustion so worker stacks can be mapped.
+  D-165/166: check interrupted and restarted blocking reads, alternate-stack
+  sender/mask delivery and (in QEMU) a worker guard fault's exact address.
+  Exercise short scatter reads, an RLIMIT_FSIZE short vector write, offsets
+  over 4 GiB, unchanged cursor, symlink loops, re-exec via PATH with a pipe
+  and status 37, numeric and passive lookups, and guest-only `/etc/hosts`.
   `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and
@@ -142,6 +160,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `libc-test-identity.c` (the identity, supplementary-group and terminal helpers).
   A lookup that finds nothing must leave `errno` unchanged (0 and a preset `EBADF`)
   in all five lookups, and a missing file must be `ENOENT` (D-075).
+  D-161 checks that a second reader leaves all three creator records, the group
+  member list and the diagnostic intact. The unprivileged trust-switch case
+  checks enforcement in a worker. Under the 32 MiB host limit, 40 sequential
+  workers each load a 1 MiB malformed file to exercise cleanup on failure.
   #2a and #2b are implemented in 2026-12-04 and run in all four host builds and the
   default/UBSan builds in QEMU. The userdb fuzz suite (#2c) and the shared-config parser
   fuzz suite (#6) are implemented in 2026-12-04; the journal-record fuzz suite (#7/#8) is
@@ -188,7 +210,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   and `tty` without `console = interactive` rejected; a changed tty is a definition
   change; two enabled interactive units with the same explicit tty are rejected while
   a disabled duplicate or two different ttys are allowed, D-124), compares definitions
-  field by field and exercises
+  field by field (including user/group names, uid/gid, home, shell and supplementary
+  groups). The guest changes only a membership and verifies the replacement's
+  `Groups:` after exec. The host also exercises
   the pure reconciliation plan: new/newly enabled → start, disabled/removed → stop,
   changed running → restart, unchanged → untouched, changed stopped → definition only,
   dependent cascades, and `RELOAD NAME` for unchanged/start/restart/disabled/unknown.
@@ -336,27 +360,80 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
   builds and the UBSan production `slopuser`/`passwd` refusal paths (D-056).
-- `make slopbox-test-ubsan` (part of `make check`) — the 208-check Slopbox host suite
+- `make slopbox-test-ubsan` (part of `make check`) — the 227-check Slopbox host suite
   against `slopbox-ubsan`, invoked through a symlink named `slopbox` because the
   dispatcher uses `argv[0]`.
-- `make sloplog-test-ubsan` (part of `make check`) — the 56-check journal host suite
+- `make slopfetch-test` (part of `make check`) — 47 host checks for the second
+  test program: `--help`, `--version`, an unknown option, plain/color output, a
+  pipe defaulting to no color, pseudo-terminal default color, `NO_COLOR=1`,
+  empty `NO_COLOR`, `--no-logo`, the last color flag, every field label, the
+  original logo, a known store count from `SLOPFETCH_SPAM_STORE` (three SHA-256
+  names with 63/65-character, uppercase-hex and non-hex negatives), an absent
+  store as `n/a`, `SLOPFETCH_OS_RELEASE` whitespace trimming and empty
+  `PRETTY_NAME` fallback, non-ASCII bytes sanitized, bounded line lengths,
+  control bytes from the environment sanitized and no escape byte in plain
+  output. The binary is static and passes the ELF audit; the ad hoc live-repo
+  QEMU install is recorded in STATUS.md and is not a committed suite.
+- `make sloplog-test-ubsan` (part of `make check`) — the 58-check journal host suite
   against `sloplogd-ubsan` (`SLOPLOG_LOGD` in `scripts/tests/sloplog-test.py`) and
   the UBSan build of the rate-limiter unit test `ratelimit-test-ubsan`
   (`SLOPLOG_RATELIMIT_TEST`). `make sloplog-test` runs the regular `ratelimit-test`:
   more than 64 `/dev/log` uids, slot reclaim and LRU eviction with an explicit clock,
-  because the unprivileged suite cannot send foreign `SCM_CREDENTIALS` (#69).
+  because the unprivileged suite cannot send foreign `SCM_CREDENTIALS` (#69). Since
+  D-147 it also starts the daemon with a nested journal directory that does not
+  exist and checks `/var`/`/var/log`-style parents are created 0755 and the journal
+  directory 0700 despite the daemon's `umask(077)`, and that a pre-existing 0700
+  parent keeps its mode.
 - `make login-initramfs-test` (part of `make check`) — checks the console-login
   archive's passwd/group/shadow entries, mode 0600 shadow, 4755 `passwd`, getty unit
   symlinks, the test home directory and fixed metadata. Report in
   `build/reports/login-initramfs-*.txt` (#5b).
 - `make rust-test-run` (part of `make check`) — Stage 8 #1 (D-065): runs the Rust test
   program `rust-test` (sloplibc's Rust interface over the C sloplibc) on the host: its
-  eight checks (vector growth, formatting, boxes, 64- and 4096-byte aligned allocation
+  sixteen checks (Unix vector pipe and stream lookup, public pthread cleanup, concurrent environment, key destructor, initial-thread TLS, Rust worker, C/Rust ABI,
+  guarded mapping, vector growth, formatting, boxes,
+  64- and 4096-byte aligned allocation
   and growth, a failed `try_reserve`, `errno` from a failed write, 128-bit arithmetic),
   arguments as raw bytes, a panic, an arithmetic overflow and a failed allocation each
   ending with SIGABRT and one report line at the exact source position, exit 1 when
   standard output is closed, a usage error, and no host path (repository or Rust
   sysroot) inside the binary. Report in `build/reports/rust-test-*.txt`.
+  The ABI check links `tests/sloplibc/rust-abi.c` only into this test program.
+  `tests/rust/abi.rs` compares sizes, alignments, field offsets and memory
+  constants with the C compiler's values. Keep both lists in the same order;
+  both `Pollfd` declarations are tested. This catches layout drift, not signedness
+  or changes to function signatures.
+  For D-154/D-155, `rust-test` accesses a C `_Thread_local` byte through both a
+  pointer and a C read and exchanges `errno` in both directions. `libc-test`
+  mixes a three-byte initializer aligned to 8192 with a zeroed array and rejects
+  invalid startup metadata. A synthetic load-only header tests the no-TLS path.
+  A child installs fresh TLS, checks the error slot starts at zero, provokes
+  `EBADF` and checks the previous slot and `strerror` buffer in the same address
+  space. The child then exits. This tests separate contexts, not concurrency.
+  D-156 adds a real worker: `libc-test` synchronizes two live threads, checks
+  distinct TIDs, stack bounds, initialized TLS, independent errors and callback
+  results. It repeats start/join 64 times (160 under the host's 32 MiB address
+  limit), tests exhaustion in a child, and only in QEMU faults a child process
+  on the worker stack guard. `rust-test` runs a Rust callback that provokes
+  `EBADF` and returns a token without changing the creator's errno.
+  D-157: the creator and worker each start a `Vec`, rendezvous and grow it to
+  4096 elements with different contents. `libc-test` checks 6144 increments
+  under contention, three concurrent allocator users, aligned blocks, realloc
+  contents and a cross-thread free. In QEMU it also forks during the allocation
+  workload and allocates in the child.
+  D-158: `libc-test` checks exhaustion, per-thread isolation, deletion and reuse
+  across threads, clearing before destruction and the four-pass limit on
+  re-registration. `rust-test` transfers a `Box` to a key and checks that its
+  destructor runs once before join returns; the parent sees no binding.
+  D-163/164: `rust-test` calls `pthread_create` and `pthread_join` directly,
+  checks handle/attribute layouts and runs 64 workers whose registered TLS
+  destructors drop Rust vectors before join. This exercises the ABI from
+  `no_std`, not upstream `thread_local!`. In each libc guest, 65 batches of
+  four joinable workers alternate return and explicit exit. Check TLS/key
+  ordering, stale IDs, two competing joiners, fork isolation, failed creation,
+  and 161 detached workers. The detached stress also runs under the 32 MiB
+  host limit. Separate host modes verify 32 registrations from four workers,
+  initial TLS before `atexit`, and termination after `pthread_exit` in main.
 - `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 578 hand-made
   checks of SPAM's JSON, TOML-subset, version and constraint parsers: valid documents
   (including the specification's `package.toml`), every malformed case with its exact
@@ -425,6 +502,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   secret-dependent ECDH path from its two roots `slop_p256_public_key`/`slop_p256_ecdh`
   down and fails if a function reachable from a root (derived from the objects' calls
   and relocations) is missing; ECDSA and RSA verification (public data) are not in it.
+  The TLS `__errno_location` on P-256 error paths is scanned directly in
+  sloplibc's `errno.o` and must have no conditional branches or unchecked calls.
   `slopcrypto-test.sh` also fails if `libslopcrypto.a` or `libslopcrypto-ubsan.a`
   contains the test-only RSA entry.
 - `make sloptls-test-run` (part of `make check`, Stage 8 #13 part 3, D-115) — runs
@@ -1029,9 +1108,62 @@ never end up in a runtime image, and the ELF audit enforces that.
   running at the kill. Boot 4 also logs in as alice and must power off cleanly. The
   exact cut point varies with timing; what the suite does does not. The same scenario
   against an image built without the journal is recorded in D-080.
+- In `run-test-libc` and `run-test-libc-ubsan`, PID 1 forks a child that writes
+  to a `PROT_NONE` page. The parent requires `SIGSEGV`. The host suite checks
+  the page size, alignment errors, adjacent page and permission restoration
+  without deliberately faulting.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
-  eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
-  through `slop_reboot`.
+  sixteen checks (including the Rust worker) as PID 1, prints `rust-test: PASS (16 checks)`
+  on `ttyS0` and powers off through `slop_reboot`.
+- `make run-test-rust-std` (opt-in only; **not** part of `make check` or
+  `make run-tests`, D-167/168) — requires a local
+  `RUST_SRC_ARCHIVE=/path/to/rust-src-1.100.1.tar.xz` (SHA-256 in
+  DEPENDENCIES.md) and host Rust 1.100.1. `rust-port/build.py` extracts the
+  official source under `build/rust-port/`, injects the `rust-port` adapters,
+  builds the 13 target archives, compiles `tests/rust/optional-std.rs` with
+  `rust-port/platform.c`, `tests/rust/optional-init.c`, sloplibc `start.o` and
+  `libsloplibc.a`, and checks the exact 24-input link map plus the normal ELF
+  audit (7/7). `make run-test-rust-std` then boots a dedicated initramfs where
+  the wrapper creates `/dev/null`, brings up loopback, runs the Rust `std`
+  guest in a child and compares its exact output. The guest checks `println!`,
+  `thread::scope` with `Mutex`/`Barrier`, four worker TLS destructors,
+  `std::io::pipe`, args/env/current_dir, filesystem operations, `Command`
+  output/status/ENOENT, TCP echo with `ToSocketAddrs`, UDP loopback and the
+  main TLS destructor. Expected: `rust-std: PASS`. The base build and images
+  never invoke or link this test. `tests/rust/optional-init.c` has a local
+  `-Wanalyzer-fd-leak` suppression for the intentional redirected child
+  standard descriptors; both C files pass `gcc -fanalyzer`.
+- `make rust-linker-test` (part of `make check`) builds the linker with host
+  rustc and checks archive selection, `-l`/`-L` search in either order, options,
+  layout, relocation bounds, TLS, IFUNC, wrap, umask and failed writes. A
+  synthetic package tests the allowlist, modes and rejection of host libraries.
+  No guest needed.
+- `make rust-native-package` (opt-in only; **not** part of `make check` or
+  `make run-tests`, D-167/D-169) — requires the local
+  `R6_SRC_ARCHIVE=.../rustc-1.100.1-src.tar.xz` (SHA-256 in DEPENDENCIES.md) and
+  host Rust 1.100.1. `rust-port/compiler.py` extracts and patches the official
+  source under `build/r6/src`, builds the static-Cranelift native `rustc`,
+  populates the public target `std` sysroot, builds the original
+  `rust-port/rust-slopld.rs`, audits both link maps and unstripped
+  executables, strips the two executables, gzip-compresses the
+  standalone `.rmeta` files, runs `scripts/rust-package-audit.py` on the exact
+  payload (static ELF checks, native objects, rlib archives, compressed
+  metadata and the 256 MiB unpacked limit) and signs
+  `build/r6/rust-1.100.1-x86_64.slpkg` with the deterministic test-only key.
+  Nothing is vendored or placed in a default image.
+- `make run-test-rust-native` (opt-in only; **not** part of `make check` or
+  `make run-tests`, D-169) — builds the package and initramfs, then boots
+  `tests/rust/native-init.c` as PID 1 in QEMU (`QEMU_MEM=2048`,
+  `RUST_NATIVE_TIMEOUT` default 600 s) with no toolchain installed. As uid 1000
+  it runs `spam install` and `spam verify` for the signed package, checks
+  `rustc --version`, compiles and links `tests/rust/native-hello.rs` with the
+  packaged `rustc`/`rust-slopld`, runs it and checks `native rustc: hello`,
+  `threads ok` and `fs ok`, removes the package, checks that
+  `~/.local/bin/rustc` disappeared and runs the base `slophello`. Expected:
+  `rustc-native: PASS`. The guest needs `/proc/self/exe`, `/dev/null` and a
+  writable home/tmp directory, which the fixture sets up. Limits: no proc
+  macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
+  in the package).
 - `make run-tests` — runs every QEMU suite (thirty: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
@@ -1733,8 +1865,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   build ID is mapped; those two are checked directly (mount flags, the
   `no_new_privs` flag). Not tested at all (no such filesystem in the images): the
   overlap check on btrfs subvolumes, FUSE or network filesystems and the refusal of
-  overlayfs (D-112 residuals); a caller's SIGCHLD handler reaping the init (sloplibc's
-  `sigaction` installs no handlers; `conclude`'s ECHILD case is a table check); the
+  overlayfs (D-112 residuals); a caller's SIGCHLD handler reaping the init
+  (`conclude`'s ECHILD case is a table check); the
   child's re-check that the base `/bin` it opened is the one the caller checked (a
   rename at the right moment cannot be produced on demand).
 - The new sloplibc calls (`unshare`, `slop_clone`, `pivot_root`, `chroot`,
@@ -2866,7 +2998,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   and `check` still work). `run-test-spam-core` checks that root's `clean` reduced
   the system scope's generations. Mutants killed: removal without the rename (the
   review's M8), listed databases left unchecked, a link to a listed generation
-  reported as `io`.
+  reported as `io`. Issue #197 adds `clean_finish_matrix`: a state with a partly
+  emptied `.clean-g-...` directory (aliases and database removed, directories
+  already 0700, previous.json and tree left) and two older listed states; an
+  error and SIGKILL at each of the 10 checkpoints, including the finish loop's
+  `generation-emptying` and `generation-removed`, leave `check` passing, the
+  history a chain and every listed state complete, and the next `clean --yes`
+  leaves exactly the kept generations. Mutant killed: removing the fault hook
+  from the finish loop.
   `run-test-spam-core` adds the system scope: uid 1000 reads the history and is
   refused `rollback` and `clean`; root rolls back, undoes it and cleans.
   Local results (2026-12-12, emulated x86_64): `spam-unit` 3,689 checks, `spam-fuzz`
@@ -3353,6 +3492,8 @@ on host internet access, ping socket permissions and the remote service.
 with scratch Rust/Clippy executables and rlib files. It checks acceptance of stable
 Rust 1.96.0 and newer, numeric version ordering (including 1.100.0), rejection of
 older, malformed and prerelease versions, and rejection of mismatched Clippy.
+Both a bare Clippy version (Arch) and one with build metadata must match
+the whole compiler series, not just its prefix.
 The real compiler, its rlibs and the resulting binaries still pass the ordinary
 build, Clippy, dependency audit and reproducibility checks (D-099).
 

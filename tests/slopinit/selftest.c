@@ -929,6 +929,17 @@ static void test_reload(void)
     (void)unlink("/etc/slop/services/available/reload-b.conf");
 }
 
+/* A simple service is running from fork; wait for its post-exec environment. */
+static int identity_ready(int pid, const char *uid, const char *home)
+{
+    for (int i = 0; pid > 0 && i < 100; i++) {
+        if (proc_status_contains(pid, uid) && proc_environ_has(pid, home))
+            return 1;
+        sleep_ms(20);
+    }
+    return 0;
+}
+
 static void test_reload_identity(void)
 {
     static char passwd_original[4096];
@@ -955,6 +966,7 @@ static void test_reload_identity(void)
     write_text("/etc/passwd", passwd_changed);
     (void)snprintf(group_changed, sizeof group_changed,
                    "%s"
+                   "extraid:x:1023:reloaduser\n"
                    "reloadgrp:x:1020:\n"
                    "reloadgrpnext:x:1021:\n",
                    group_original);
@@ -983,13 +995,29 @@ static void test_reload_identity(void)
               contains(output, "state=running"),
           "the identity reload unit is running");
     first_pid = status_field_int(output, "pid=");
-    check(first_pid > 0 &&
-              proc_status_contains(first_pid, "Uid:\t1010\t") &&
+    check(identity_ready(first_pid, "Uid:\t1010\t", "HOME=/home/reload-first") &&
               proc_status_contains(first_pid, "Gid:\t1020\t"),
           "the identity reload unit initially has the resolved uid and gid");
     check(proc_environ_has(first_pid, "HOME=/home/reload-first") &&
               proc_environ_has(first_pid, "SHELL=/bin/slopsh"),
           "the identity reload unit initially has the resolved home and shell");
+    check(proc_status_contains(first_pid, "Groups:\t1020 1023 "),
+          "the first service has the supplementary group");
+    (void)snprintf(group_changed, sizeof group_changed,
+                   "%sextraid:x:1023:\nreloadgrp:x:1020:\nreloadgrpnext:x:1021:\n",
+                   group_original);
+    write_text("/etc/group", group_changed);
+    check(run("/bin/slopctl", "reload", "reload-id", output, sizeof output) == 0 &&
+              contains(output, "reload-id\trestarted"),
+          "removing only a supplementary membership restarts the unit");
+    check(run("/bin/slopctl", "status", "reload-id", output, sizeof output) == 0,
+          "identity status after membership removal");
+    int replacement = status_field_int(output, "pid=");
+    check(replacement != first_pid &&
+              identity_ready(replacement, "Uid:\t1010\t", "HOME=/home/reload-first") &&
+              proc_status_contains(replacement, "Groups:\t1020 \n"),
+          "the replacement no longer has the revoked group");
+    first_pid = replacement;
 
     (void)snprintf(passwd_changed, sizeof passwd_changed,
                    "%s"
@@ -1016,7 +1044,7 @@ static void test_reload_identity(void)
     second_pid = status_field_int(output, "pid=");
     check(second_pid > 0 && second_pid != first_pid,
           "the reloaded identity unit has a new pid");
-    check(proc_status_contains(second_pid, "Uid:\t1012\t") &&
+    check(identity_ready(second_pid, "Uid:\t1012\t", "HOME=/home/reload-second") &&
               proc_status_contains(second_pid, "Gid:\t1022\t"),
           "the reloaded unit has the new resolved uid and gid");
     check(proc_environ_has(second_pid, "HOME=/home/reload-second") &&
@@ -1044,7 +1072,7 @@ static void test_reload_identity(void)
     third_pid = status_field_int(output, "pid=");
     check(third_pid > 0 && third_pid != second_pid,
           "the renamed identity unit has a new pid");
-    check(proc_status_contains(third_pid, "Uid:\t1011\t") &&
+    check(identity_ready(third_pid, "Uid:\t1011\t", "HOME=/home/reload-next") &&
               proc_status_contains(third_pid, "Gid:\t1021\t") &&
               proc_environ_has(third_pid, "HOME=/home/reload-next"),
           "the renamed unit has the new user and group identity");

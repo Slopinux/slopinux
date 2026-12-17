@@ -126,7 +126,7 @@ struct tm *gmtime_r(const time_t *timer, struct tm *result)
 
 struct tm *gmtime(const time_t *timer)
 {
-    static struct tm tm;
+    static _Thread_local struct tm tm;
 
     return gmtime_r(timer, &tm);
 }

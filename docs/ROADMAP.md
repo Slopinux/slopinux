@@ -591,6 +591,60 @@ Rules: the kernel provides drivers and framebuffer memory, not drawing. No third
 graphics library, no copied fonts, no direct VGA register or `0xB8000` access. Every
 phase has host and QEMU tests, an ELF audit and a decision entry.
 
+## Rust host workstream (owner request 2026-12-14)
+
+Target a native x86_64 Rust port using sloplibc. Measure progress with programs
+running in QEMU, rather than counting glibc symbols. Build on the development
+host first; producing Slopinux binaries and running the compiler on Slopinux
+are separate milestones.
+
+1. **Allocator (D-153):** share `posix_memalign` and `free` between C and Rust.
+   Gate: odd sizes, invalid and exhausted allocations, debug guards, over-aligned
+   `Box` and growing `Vec` on the existing `no_std` path.
+2. **Target contract and virtual memory:** select a Rust release for the port;
+   inventory its `std` platform calls, type layouts and link requirements against
+   Slopinux headers. [Static bridge contract](ARCHITECTURE.md#rust-host-workstream-initial-x86_64-contract):
+   Rust 1.96 reference, C/Rust layout comparison in `rust-test`. Memory subset
+   tested 2026-12-14: `mprotect`, page size from
+   auxv and Rust FFI, including a guarded mapping in a child and bad inputs.
+   Verify the upstream `std` call sites during item 5.
+3. **Thread runtime (R3 gate passed 2026-12-15 on `sloplibc-r3-complete`):**
+   initial-thread static ELF TLS tested 2026-12-14 (D-154).
+   C/Rust `errno` migrated to TLS (D-155, tested with two successive contexts).
+   Guarded worker start/join and concurrent TLS isolation tested with C and
+   Rust callbacks (D-156). Private futex locks and shared heap tested with
+   concurrent C and Rust allocations (D-157). Thread-specific keys and worker
+   destructors tested from C and Rust (D-158). Tokenizer and calendar results
+   are thread-local; zone conversions share a lock (D-159). Environment calls
+   are synchronized with retained lookup results (D-160). Account lookups and
+   diagnostics are per-thread (D-161). Stdio locks each stream and protects
+   the open list (D-162). Serialized exit handlers, static TLS destructors
+   (D-163) and public pthread lifecycle (D-164) tested from C and Rust FFI.
+   Gate passed in QEMU: concurrent allocations, isolated errors/TLS, teardown,
+   join contention, detached workers and repeated C/Rust thread lifecycles.
+4. **Unix interfaces (R4 gate passed 2026-12-15, D-165/166):** signal
+   handlers and alternate stacks, vectored and positional I/O, fork/execvp,
+   realpath and getaddrinfo. Host and KVM tests cover EINTR, restart, short
+   reads/writes and child status. See ARCHITECTURE for the selected subset.
+5. **Rust `std` (R5 opt-in core gate passed 2026-12-15, D-168):** built the
+   separate `x86_64-unknown-slopinux` sysroot from official rust-src 1.100.1
+   with `rust-port/` adapters and strict link-input audit. Dedicated QEMU guest
+   booted `println!`, threads, TLS destructors, `std::io::pipe`, files,
+   `Command`, stdio and TCP/UDP loopback. Still before distribution: assemble
+   and sign the SPAM package and run its package audit/removal acceptance gate.
+6. **Native compiler (R6 opt-in gate passed 2026-12-15, D-169):** built the
+   static-Cranelift native `rustc` 1.100.1 with the built-in
+   `x86_64-unknown-slopinux` target and the original `rust-port/rust-slopld.rs`
+   static linker from the checked source archive under `build/r6/`; packaged
+   it as the opt-in `rust` SPAM package with compressed target metadata,
+   native self-contained objects and a distinct package audit. The clean QEMU
+   guest installs and verifies the signed package as an ordinary user, compiles,
+   links and runs a `std` Rust program with the packaged `rustc`/`rust-slopld`,
+   removes the package and rechecks the base. The acceptance package uses a
+   deterministic test key and is not a distributed release. Proc macros, Cargo,
+   self-hosting, guest inline assembly (no packaged assembler) and a production
+   signing/licence release process remain later gates.
+
 ## Stage 10 — Complete distribution
 
 Disk image and ISO via `make image` / `make iso` (existing bootloader allowed), installer,

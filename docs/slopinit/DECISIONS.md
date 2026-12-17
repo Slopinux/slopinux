@@ -169,7 +169,11 @@ decision file; the rules and the index of all decisions are in
     a running unit whose definition changed is restarted; an unchanged unit keeps its pid,
     pipes, timers and readiness socket. A changed definition of a stopped unit only
     updates the table. Comparing definitions covers description, exec/args, type,
-    restart/delay/deadlines, workdir, console, after/requires and parse/cycle validity;
+    restart/delay/deadlines, workdir, console, after/requires, parse/cycle validity,
+    user/group names, resolved uid/gid, home, shell and group membership. Amending
+    D-050, PID 1 resolves the checked group list at load; the child applies that
+    exact snapshot with `setgroups` or reports the saved lookup failure before
+    exec (including E2BIG), so only that unit fails;
     it ignores enabled/state/pid.
   - **Dependent cascade.** When a running required unit is stopped or restarted by reload,
     its active dependents (transitively, via `requires`) are stopped and restarted too, in

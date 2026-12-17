@@ -928,6 +928,16 @@ static void test_identity_definition(void)
     expect_identity_restart(&base, &changed, "resolved uid");
 
     changed = base;
+    base.group_count = 2;
+    base.groups[1] = 1234;
+    changed = base;
+    changed.groups[1]++;
+    expect_identity_restart(&base, &changed, "supplementary group membership");
+    changed = base;
+    changed.group_count--;
+    expect_identity_restart(&base, &changed, "supplementary group removal");
+
+    changed = base;
     changed.gid = base.gid + 1;
     expect_identity_restart(&base, &changed, "resolved gid");
 
