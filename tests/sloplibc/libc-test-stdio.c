@@ -14,10 +14,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "libc-test.h"
 #include "stdio-impl.h" /* the stream's fd, for the O_CLOEXEC check */
+#include "thread.h"
 
 #define FILE_S "slop-stdio-a"
 #define FILE_T "slop-stdio-b"
@@ -428,6 +431,180 @@ static void test_enomem(void)
     expect(f != NULL, "fopen works again after memory is freed");
     if (f != NULL)
         expect(fclose(f) == 0 && unlink(FILE_T) == 0, "fclose after the ENOMEM test");
+}
+
+struct writer {
+    FILE *stream;
+    int *ready;
+    char tag;
+};
+
+static void *write_records(void *arg)
+{
+    struct writer *w = arg;
+    __atomic_add_fetch(w->ready, 1, __ATOMIC_ACQ_REL);
+    struct timespec start, now;
+    if (clock_gettime(CLOCK_MONOTONIC, &start) != 0)
+        return NULL;
+    while (__atomic_load_n(w->ready, __ATOMIC_ACQUIRE) != 2) {
+        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0 || now.tv_sec - start.tv_sec >= 4)
+            return NULL;
+    }
+    for (int i = 0; i < 1024; i++) {
+        if (fprintf(w->stream, "%c:%04d:%c\n", w->tag, i, w->tag) != 9)
+            return NULL;
+        if (i % 31 == 0 && fflush(NULL) != 0)
+            return NULL;
+        if (w->tag == 'B' && i % 23 == 0) {
+            FILE *other = fopen(FILE_T, "w");
+            if (other == NULL)
+                return NULL;
+            int written = fputc('x', other);
+            if (fclose(other) != 0 || written != 'x')
+                return NULL;
+        }
+    }
+    return arg;
+}
+
+static void test_shared_output(void)
+{
+    struct slop_thread t = {0};
+    int ready = 0;
+    FILE *f = fopen(FILE_S, "w");
+    struct writer a = {f, &ready, 'A'}, b = {f, &ready, 'B'};
+    void *result = NULL;
+    if (f == NULL || slop_thread_start(&t, write_records, &b) != 0) {
+        if (f != NULL)
+            (void)fclose(f);
+        expect(0, "start shared stream writer");
+        return;
+    }
+    int ok = write_records(&a) == &a;
+    if (slop_thread_join(&t, &result) != 0)
+        _exit(1);
+    expect(fclose(f) == 0 && ok && result == &b, "both writers flushed successfully");
+    expect(file_size(FILE_T) == 1 && unlink(FILE_T) == 0, "open/close during flush-all");
+
+    f = fopen(FILE_S, "r");
+    if (f == NULL) {
+        expect(0, "open shared stream output");
+        return;
+    }
+    int counts[2] = {0};
+    char record[9], want[10];
+    for (int i = 0; i < 2048; i++) {
+        if (fread(record, 1, sizeof record, f) != sizeof record ||
+            (record[0] != 'A' && record[0] != 'B') ||
+            snprintf(want, sizeof want, "%c:%04d:%c\n", record[0],
+                     counts[record[0] - 'A']++, record[0]) != 9 ||
+            memcmp(record, want, sizeof record) != 0) {
+            ok = 0;
+            break;
+        }
+    }
+    expect(ok && counts[0] == 1024 && counts[1] == 1024 && fgetc(f) == EOF && feof(f),
+           "fprintf records remain complete and ordered per writer during flush-all");
+    expect(fclose(f) == 0, "close shared stream output");
+}
+
+static void *flush_during_switch(void *arg)
+{
+    return fflush(NULL) == 0 ? arg : NULL;
+}
+
+/* Force the window between flush-all seeing output and acquiring the lock.
+ * Hold the lock like a blocked read, but release on timeout so failures finish. */
+static void test_switch(FILE *f)
+{
+    struct slop_thread t = {0};
+    const struct timespec delay = {0, 1000000};
+    void *result;
+    slop_stream_lock(f);
+    f->state = SLOP_WRITING;
+    if (slop_thread_start(&t, flush_during_switch, f) != 0)
+        _exit(1);
+    int observed = 0;
+    for (int i = 0; i < 2000; i++) {
+        if (__atomic_load_n(&slop_streams_mutex.state, __ATOMIC_RELAXED)) {
+            observed = 1;
+            if (nanosleep(&delay, NULL) != 0)
+                _exit(1);
+            break;
+        }
+        if (nanosleep(&delay, NULL) != 0)
+            _exit(1);
+    }
+    f->state = SLOP_READING;
+    for (int i = 0; i < 2000 && __atomic_load_n(&slop_streams_mutex.state, __ATOMIC_RELAXED); i++)
+        if (nanosleep(&delay, NULL) != 0)
+            _exit(1);
+    int done = !__atomic_load_n(&slop_streams_mutex.state, __ATOMIC_RELAXED);
+    /* The next fork probe waits for a real reader to enter this state. */
+    f->state = SLOP_IDLE;
+    slop_mutex_unlock(&f->lock);
+    if (slop_thread_join(&t, &result) != 0)
+        _exit(1);
+    expect(observed && done && result == f, "flush-all releases registry on write-to-read switch");
+}
+
+static void *read_pipe(void *arg)
+{
+    return fgetc(arg) == 'x' ? arg : NULL;
+}
+
+/* A reader with no data must not prevent an unrelated flush or fork. */
+static void test_blocked_reader(void)
+{
+    struct slop_thread t = {0};
+    void *result = NULL;
+    /* Linux opens a FIFO for update without waiting for a peer. */
+    if (mknod(FILE_T, S_IFIFO | 0600, 0) != 0) {
+        expect(0, "create FIFO for blocked stdio reader");
+        return;
+    }
+    FILE *f = fopen(FILE_T, "r+");
+    if (f != NULL)
+        test_switch(f);
+    int writer = open(FILE_T, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    if (unlink(FILE_T) != 0 || f == NULL || writer < 0 ||
+        slop_thread_start(&t, read_pipe, f) != 0) {
+        if (writer >= 0)
+            (void)close(writer);
+        if (f != NULL)
+            (void)fclose(f);
+        expect(0, "start blocked stdio reader");
+        return;
+    }
+    const struct timespec delay = {0, 1000000};
+    for (int i = 0; i < 3000 && f->state != SLOP_READING; i++)
+        if (nanosleep(&delay, NULL) != 0 && errno != EINTR)
+            break;
+    int ok = f->state == SLOP_READING && fflush(NULL) == 0;
+    if (ok && libc_test_is_init) {
+        int status;
+        pid_t pid = fork();
+        if (pid == 0) {
+            if (!ferror(f))
+                _exit(1);
+            clearerr(f);
+            _exit(ferror(f) || fclose(f) != 0);
+        }
+        ok = pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+             WEXITSTATUS(status) == 0;
+    }
+    if (write(writer, "x", 1) != 1 || close(writer) != 0 ||
+        slop_thread_join(&t, &result) != 0)
+        _exit(1);
+    expect(ok && result == f && !ferror(f), "flush-all and fork leave blocked reader intact");
+    expect(fclose(f) == 0, "close pipe stream");
+}
+
+void test_stdio_threads(void)
+{
+    test_shared_output();
+    test_blocked_reader();
+    expect(unlink(FILE_S) == 0, "unlink shared stdio file");
 }
 
 void test_stdio(void)

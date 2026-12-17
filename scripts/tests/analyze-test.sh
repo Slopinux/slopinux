@@ -115,6 +115,14 @@ fi
 
 # 4. Unreadable directory: a valid source outside it would let the run pass while
 #    silently skipping the C source inside it unless source search fails.
+unlock_fixture() {
+    if [ -d "$LOCKED/root/locked" ]; then
+        chmod 0755 "$LOCKED/root/locked" || exit 1
+    fi
+}
+unlock_fixture
+trap unlock_fixture EXIT
+trap 'exit 1' HUP INT TERM
 rm -rf "$LOCKED"
 mkdir -p "$LOCKED/root/locked" "$LOCKED/root/scripts" || exit 1
 cat >"$LOCKED/root/ok.c" <<'EOF'
@@ -163,7 +171,8 @@ else
         fi
     fi
 fi
-chmod 0755 "$LOCKED/root/locked"
+unlock_fixture
+trap - EXIT HUP INT TERM
 
 if [ "$failures" -eq 0 ]; then
     result=PASS

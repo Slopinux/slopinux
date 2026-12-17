@@ -91,7 +91,20 @@ pub fn plan(target: &Target, wanted: &[Line], dry: bool, downloads: Downloads) -
     let mut missing: Vec<String> = Vec::new();
     let mut roots: Vec<Candidate> = Vec::new();
     for line in wanted {
-        let offers = repo_install::requested(&sources, &line.name, repos::ARCHITECTURE).map_err(stop)?;
+        let offers = match repo_install::requested(&sources, &line.name, repos::ARCHITECTURE) {
+            Ok(offers) => offers,
+            Err(repo_install::Stop::Removed(i, _, list)) => {
+                let entry = loaded.entries.get(i).ok_or(Error::Invalid("repository position"))?;
+                missing.push(format!(
+                    "{} (repository {} removed every version of it: {}; a later repository's package of that name is not used)",
+                    versions::identity(&line.name, &line.version),
+                    entry.name,
+                    list.join(", ")
+                ));
+                continue;
+            }
+            Err(other) => return Err(stop(other)),
+        };
         // The bound `install NAME` applies to this name (as for upgrade, review
         // of D-134, P2-2): every entry of the name; the profile has no package.
         if offers.len() > MAX_CANDIDATES {
