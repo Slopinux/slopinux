@@ -29,6 +29,8 @@ As an ordinary user (the user scope):
 
 ```sh
 # SPAM refuses the symlink in /etc/ssl/certs; take a regular copy first.
+# A Slopinux image without ca-certificates needs the same PEM from a trusted
+# host; check its SHA-256 against the table above before using it.
 cp -L /etc/ssl/certs/GTS_Root_R4.pem ~/gts-root-r4.pem
 chmod 0444 ~/gts-root-r4.pem
 spam repo add main https://spam.piwo.ovh \
@@ -74,10 +76,7 @@ spam key generate KEYS/timestamp
 spam key generate KEYS/snapshot
 spam key generate KEYS/targets
 spam key generate KEYS/packages
-# `spam package --sign-key` reads the 64 hex digits after the header line; the
-# seed file must be mode 0600, so create it under umask 077 (no xxd needed).
-(umask 077; tail -n 1 KEYS/packages > KEYS/packages.seed)
-spam package TREE --sign-key KEYS/packages.seed --output OUT
+spam package TREE --sign-key KEYS/packages --output OUT
 spam repo create REPO --name main \
     --role-key root=KEYS/root.pub --role-key timestamp=KEYS/timestamp.pub \
     --role-key snapshot=KEYS/snapshot.pub --role-key targets=KEYS/targets.pub \
@@ -131,6 +130,10 @@ Verify the served SHA-256 values against the local files afterwards and delete
 stale files explicitly when unpublishing. Do not upload the private keys: they
 are only read by the publisher. The metadata must be renewed before
 2027-12-31T00:00:00Z or clients will refuse it; the root stays valid until 2036.
+The TLS anchor is pinned to GTS Root R4: if the certificate is reissued by
+another CA, update the `--ca` file and tell clients to run `spam repo set-ca main
+NEW-CA.pem`; the repository's own Ed25519 trust is unchanged. The current
+certificate expires 2027-02-20; renewing it is outside the repository's control.
 
 ## Verified install
 
@@ -142,27 +145,66 @@ HTTPS URL with QEMU user networking, added it in the system scope, installed
 `hello`, ran `/var/lib/spam/profiles/default/current/tree/bin/hello` as root,
 then ran the same binary as `alice`; `scripts/run-qemu.sh test` reported
 `PASS` (banner `spam-live-repo: alice: PASS`, clean poweroff, no kernel panic)
-in 62 s under KVM. The QEMU image and its build script were ad hoc and are not
-committed, so this check cannot be rebuilt from the tree alone. The build and
-log are under `build/test/spam-install-image` and `build/spam-live-repo` (not
-committed).
+in 62 s under KVM; the same image rebuilt with the final key-file fixes passed
+again in 63 s. The QEMU image and its build script were ad hoc and are not
+committed, so this check cannot be rebuilt from the tree alone. The QEMU build
+and log are under `build/test/spam-install-image` and `build/spam-live-repo`
+(not committed).
 
-## Known gap: the package signing key format
+## Security model
 
-`spam key generate` writes the 97-byte repository role-key file
-(`slopinux-ed25519-private-key-v1\n` plus 64 hex digits and LF), while
-`spam package --sign-key` and `spam build --sign-key` read a raw 32-byte
-Ed25519 seed or 64 lowercase hex digits with an optional final newline. The
-publisher walkthrough therefore shows `--publisher-key` but never says how to
-make the package signing key. The live repository extracted the seed from the
-generated key file:
+- The server holds only public repository files. The private role and package
+  keys are kept by the publisher only, never uploaded and never in git.
+- Clients verify the Ed25519 root, targets and package signatures and apply the
+  repository rollback rules (D-091). A compromised server can deny service or
+  serve stale or undeleted bytes, but cannot forge a package without the private
+  keys. TLS protects transport privacy and authenticity only; it is not the
+  package trust anchor.
+- The repository is test infrastructure. Its keys were generated for this test,
+  Slopinux crypto has had no independent review, and the repository must not be
+  used as a production trust root. Back the key directory up offline: losing it
+  means clients must add a new root fingerprint instead of renewing in place.
+- The upload excludes the publisher's `.lock`. The key directory is mode 0700
+  and no raw seed copy is kept.
+
+## Key compromise and rotation
+
+- **Server compromise:** the private keys are not on the server. Restore the
+  public files from a known-good local copy, verify the root and package hashes,
+  and treat the served bytes as untrusted until then. Clients' signatures and
+  rollback rules still apply.
+- **Package key compromised:** generate a new package key
+  (`spam key generate KEYS/packages2`), publish new archives with
+  `--publisher-key KEYS/packages2.pub`, and unpublish or replace the archives
+  that must no longer be offered. Existing versions stay verifiable with the old
+  public key recorded in their targets entry.
+- **Role key compromised:** use `spam repo rotate-key` with the root key,
+  `--expires root=DATE` and the replacement role key. With the required keys
+  and expiry dates it re-signs the role and referencing metadata, so a separate
+  `repo sign` is normally unnecessary. Clients follow the trusted root chain.
+- **Root key compromised or lost:** with the single root key of this test repository
+  there is no threshold recovery. A compromise needs a new root and a new
+  fingerprint given to clients out of band; a lost root key cannot be recovered.
+  This is one reason the repository is test infrastructure, not a production
+  trust root.
+
+## Package signing key format (fixed by D-146)
+
+When this repository was first published, `spam key generate` wrote the 97-byte
+role-key file (`slopinux-ed25519-private-key-v1\n` plus 64 hex digits and LF),
+while `spam package --sign-key` and `spam build --sign-key` read only a raw
+32-byte Ed25519 seed or 64 lowercase hex digits. The first package therefore
+used a seed extracted from the generated key file; that raw copy was removed
+after D-146 because the key file rebuilds the same archive.
+
+D-146 makes `--sign-key` accept the 97-byte key file directly, so new packages
+use `KEYS/packages` and no conversion:
 
 ```sh
-(umask 077; tail -n 1 KEYS/packages > KEYS/packages.seed)
+spam package TREE --sign-key KEYS/packages --output OUT
 ```
 
-The 64 hex digits with their final newline are a seed form `--sign-key` reads,
-and `umask 077` keeps the file mode 0600; `xxd` is not needed. The public half
-was checked to match `KEYS/packages.pub`. This is a
-documentation/UX gap reported to the owners; changing the format or adding a
-publisher-key mode is an owner decision, not silently done here.
+The existing `hello` archive keeps the same publisher key and signature format.
+The real `spam package` with `KEYS/packages` rebuilt that archive
+byte-identically (SHA-256 `a4cddee0…821d74`), so the key file alone reproduces
+the published package and no raw seed copy is kept.

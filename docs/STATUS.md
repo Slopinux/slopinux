@@ -14,24 +14,59 @@ bytes), made from `build/bin/slophello` with `spam package` and published with
 copy it with `cp -L` to a regular file before `--ca` because SPAM refuses the
 symbolic link at `/etc/ssl/certs/GTS_Root_R4.pem`. Targets, snapshot and
 timestamp expire 2027-12-31; root 2036-12-31. The role and package test keys
-are kept outside the tree (0700; no offline backup has been made). Details,
-update procedure and the `spam key generate`/`spam package --sign-key` format
-gap are in [docs/spam/LIVE-REPO.md](spam/LIVE-REPO.md). Evidence this session:
+are kept outside the tree (0700; no offline backup has been made). The first
+publishing run briefly kept a copy in the build tree; that copy and the
+extracted raw seed were removed, and a scan of the key directory, `build/` and
+`/tmp/opencode` found only the key files and test-generated keys. No rotation
+was made: there is no evidence the build copy left the publishing environment,
+and this is test infrastructure; a rotation runbook is in the live-repository
+document. Details, update procedure and the package signing-key rule (D-146)
+are in [docs/spam/LIVE-REPO.md](spam/LIVE-REPO.md). Evidence this session:
 locally, `repo add https://… --ca` with a `cp -L` regular copy of the anchor,
 `update`, `install hello`, running the installed binary and `check` PASS in a
-scratch state; a QEMU Slopinux image (slopinit, slopnet, virtio-net and `spam`)
-added the live repository in the system scope over HTTPS, installed `hello`,
-ran it as root and then as `alice`, and `scripts/run-qemu.sh test` reported
-PASS (banner, clean poweroff, no panic) in 62 s under KVM; report
-`build/spam-live-repo/reports/qemu-test-20261213T024548Z-320286.txt`. This is
+scratch state; the same commands also passed with the anchor copy before the CA
+symlink was found; a QEMU Slopinux image (slopinit, slopnet, virtio-net and
+`spam`) added the live repository in the system scope over HTTPS, installed
+`hello`, ran it as root and then as `alice`, and `scripts/run-qemu.sh test`
+reported PASS (banner, clean poweroff, no panic) in 62 s under KVM; report
+`build/spam-live-repo/reports/qemu-test-20261213T024548Z-320286.txt`. After the
+key-file security fixes, the same image rebuilt with the final `spam` binary
+re-ran PASS in 63 s (report
+`build/spam-live-repo/reports/qemu-test-20261213T033046Z-380388.txt`). This is
 test infrastructure, not a production trust root. The QEMU image and build
 script were ad hoc and are not committed. **Review fixes (2026-12-16):**
 `LIVE-REPO.md` and the references in `AGENTS.md`, `HANDOFF.md` and the SPAM
 README now say key location (no offline backup), the system-scope commands use
-a root shell and a root-owned CA copy, `ROOT` is explained, the seed-extraction
-command uses `umask 077` without `xxd`, the upload uses the versioned-files
-allowlist with `repository.json.new` + rename, and the QEMU check is marked ad
-hoc.
+a root shell and a root-owned CA copy, `ROOT` is explained, the upload uses the
+versioned-files allowlist with `repository.json.new` + rename, and the QEMU
+check is marked ad hoc.
+
+**Package signing keys accept `spam key generate` files (D-146, 2026-12-13).**
+`spam build --sign-key` and `spam package --sign-key` now also read the 97-byte
+private key file `spam key generate` writes, so one generated key file signs
+repository roles and packages; the README walkthrough generates
+`~/keys/packages`, packages with it and publishes the result. The 32-byte and
+64-hex forms stay accepted; a 97-byte file is parsed only with the key-file
+header and exact length, and a corrupt one is refused with no output and no
+cache entry. A `.pub` path, a 32-byte header-only file and a key inside a
+repository or SPAM state directory are refused too, the last with the publisher
+commands' key-hygiene rule; a missing key parent directory names the path. The
+docs no longer claim the key-file header rejects a renamed public key: a raw or
+64-hex public key renamed away from `.pub` and set to mode 0600 is still
+accepted as a legacy seed, which the README warns about and D-146 asks the
+owners to close. Evidence before the review fixes (local, uid 1000):
+`spam-unit-run` PASS 7,446 checks; `spam-build-test.py` PASS 2,380 checks
+through a short `BUILD=/tmp/opencode/sb` (the Makefile's `spam-build-run` path
+hit `OSError: AF_UNIX path too long` in the unchanged `hostile_destdir` socket
+case before the new package check, because this worktree's path is longer than
+the CI checkout); the real `build/bin/spam package` with the generated
+`packages` key file rebuilt the live `hello` archive byte-identically (SHA-256
+`a4cddee0…821d74`). After the review fixes (local, 2026-12-16, uid 1000):
+`spam-build-test.py` PASS 2,391 checks (a build with the 97-byte key file, a
+key inside a SPAM state directory refused, a missing key parent naming the
+path); Clippy for the spam library, `spam` and `spam-build-fixture` PASS; `make
+decisions-check` PASS. Not run: `spam-unit-run` after the review fixes, `make
+check`, `make run-tests`, the QEMU suites; CI runs them.
 
 **Nineteen reviewed PRs combined with main (branch `merge-reviewed-prs`, 2026-12-17,
 owner request, Claude Opus 5.5).** #244 to #255, #257, #261, #263, #268, #269, #271 and
@@ -3513,6 +3548,8 @@ for `spam-library`, `spam`, `spam-fault` and `spam-unit` clean; `make
 decisions-check`. No CI: the PR conflicts with its base.
 
 **Review #213 (2026-12-17)** — docs: fix live repository publication order and version inventory. Tested Bash block outside REPO: public files copied, lock excluded, forced extraction failure kept the previous index.
+
+**Review #214 (2026-12-17)** — docs: clarify signing key formats and role rotation. spam-build-run PASS (2391 checks, root-only case skipped).
 
 ## In progress
 
