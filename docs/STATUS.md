@@ -2,6 +2,19 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**`scripts/analyze.sh` source-discovery errors (issue #223, 2026-12-16).**
+`analyze.sh` no longer discards `find`'s stderr/status: both the default repository
+search and the `ANALYZE_ROOTS` search write `find` output and stderr to temporary files
+under `build/test/analyze` (removed after the search) and fail, naming the search root,
+exit status and `find` diagnostic and writing a `result: FAIL` report, when `find` exits
+non-zero or writes an error. The discovered C file list is unchanged.
+`scripts/tests/analyze-test.sh` adds an unreadable-directory case (a valid source beside
+a locked directory containing a bad source; skipped only when permissions are not
+enforced, e.g. as root) for both searches: before the fix both runs were accepted and the
+test failed 2 checks; after it `make analyze-test` PASS. `make analyze` PASS (233 C
+sources including the two debug builds, 30 Rust crates). Not run locally: `make check`,
+`make run-tests`, CI; the permission case is skipped in CI's root job.
+
 **Issue #140 console-login initramfs home ownership (2026-12-16, branch
 `build-login-initramfs-home-owner`):** `scripts/mkcpio.py` accepts `--owner
 PATH:UID:GID` for an existing entry (validated relative path, decimal 32-bit
@@ -3720,6 +3733,8 @@ untrusted ancestor treated as missing fails the six "refused" cases (and the
 older "symbolic link in the path" case); `spam-unit` 5,639 checks PASS; Clippy
 for `spam-library`, `spam`, `spam-fault` and `spam-unit` clean; `make
 decisions-check`. No CI: the PR conflicts with its base.
+
+**Review #275 (2026-12-17)** — build: restore permissions on interrupted analyze tests. analyze-test PASS including unreadable directories.
 
 **Review #270 (2026-12-17)** — docs: correct console home ownership and login PATH. run-test-login PASS (49).
 
