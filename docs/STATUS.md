@@ -3884,6 +3884,7 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| DeepSeek V4.1 Flash (issue #118) | 2026-12-17 | Stage 7: shared per-account failure policy for `login` and `passwd` |
 
 
 ## Components
