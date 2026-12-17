@@ -2,6 +2,20 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #198 (`spam upgrade` archives over 128 MiB, 2026-12-16, branch
+`spam-upgrade-archive-limit`).** `upgrade::plan` now sums the signed lengths of
+the selected repository targets and calls `upgrade::archive_limit` before
+fetching: an upgrade above 128 MiB is refused `invalid` with nothing changed,
+naming the total and the limit, and a full upgrade points to `spam upgrade NAME`
+(`upgrade NAME` has no hint to give). Before the fix the refusal came from
+`install::fetch_selected` as "repository archives of one install exceed 128 MiB".
+README upgrade Limits and D-134 document the limit. Evidence: the four new checks
+in `tests/spam/upgrade-cases.rs` failed to compile before `archive_limit` existed
+and pass after it; `make spam-unit-run` PASS 7,450 checks; Clippy PASS for
+`spam-library`, `spam-unit` and `spam` (host Clippy 1.100.1; CI pins 1.96.0);
+`make decisions-check` PASS. Not run: `make check`, `make run-tests`, the
+`spam-upgrade-test.py` host suite and QEMU (no Docker daemon on this host).
+
 **Issue #208: stale build-cache, allocator and '#12' statements (2026-12-16).**
 Docs and comments only. `spam/src/cache_clean.rs` and `docs/spam/README.md` now say
 `STATE/build-cache/` and `STATE/build/` exist and `cache clean` leaves them pending
@@ -3621,6 +3635,8 @@ untrusted ancestor treated as missing fails the six "refused" cases (and the
 older "symbolic link in the path" case); `spam-unit` 5,639 checks PASS; Clippy
 for `spam-library`, `spam`, `spam-fault` and `spam-unit` clean; `make
 decisions-check`. No CI: the PR conflicts with its base.
+
+**Review #264 (2026-12-17)** — spam: avoid single-name upgrade advice for a single outdated root. Reproduced over-limit upgrade; unit (7450) and HTTP suite (866) PASS including refusal before archive requests.
 
 **Review #262 (2026-12-17)** — docs: correct SPAM cache locking, retention and allocator notes. spam-unit-run PASS (7446).
 
