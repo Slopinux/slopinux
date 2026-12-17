@@ -92,6 +92,18 @@ PBKDF2 and hold that account's pending record lock (same-account verifiers fail 
 after 10 s; other accounts unaffected); malformed/unsafe attempts state fails closed
 until root removes it; `slopuser check` does not validate the attempts file.
 
+After merging `origin/main` `982035f8` in merge commit `f38a85cf` (keeping main's
+D-176–D-178 display decisions and renumbering this policy to D-179), reran on the
+merged tree: `make -j4 slopuser-auth-test-run slopuser-test-run passwd-test-run` PASS
+(reports `slopuser-auth-20261217T190025Z-2105089.txt`,
+`slopuser-20261217T190024Z-2104910.txt`,
+`passwd-20261217T190024Z-2104956.txt`), `slopuser-test-ubsan-run` and
+`passwd-test-ubsan-run` PASS, `make -j4 libc-test-run` PASS (four builds),
+`make decisions-check` PASS, `make run-test-login KERNEL=/lib/modules/7.3.7-zen1-1-zen/vmlinuz`
+PASS 74 checks (45.27 s KVM) and `make run-test-login-ubsan` PASS 74 checks (51.68 s
+KVM, no UBSan trap). Full `make check`, `make run-tests` and persistent Stage 6 QEMU
+suites remain unrun locally.
+
 **Issue #142: passwd refuses expired and inactive non-root accounts (2026-12-16).**
 `auth_account_disabled()` in `slopuser/auth.c` now holds the shared shadow aging
 rule (D-170). `login` calls it only after a correct password (main did not yet
