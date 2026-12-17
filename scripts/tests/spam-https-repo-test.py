@@ -1175,7 +1175,7 @@ def progress_ca_failure():
     assert second.handshakes == 0 and second.paths() == [], (second.handshakes, second.paths())
     assert len([p for p in first.paths() if p.endswith(".slpkg")]) == 1, first.paths()
     assert s.names(st) == set(), s.names(st)
-    # A terminal progress line that was finished stays complete; no updating line
+    # Earlier downloads already finish their lines today. Guard against leaving an updating line
     # (one starting with CR and ending with ESC[K but no newline) is left behind.
     clean = shown.replace(b"\r\n", b"\n")
     assert b"\rdownloaded " in clean and b"\x1b[K\n" in clean and clean.endswith(b"\n"), clean

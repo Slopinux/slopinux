@@ -473,8 +473,8 @@ fn download(
         let index: Vec<usize> = (0..requests.len()).filter(|&i| runs[i] == run).collect();
         let batch: Vec<Request> =
             index.iter().map(|&i| Request { urls: requests[i].urls.clone(), content: requests[i].content }).collect();
-        // A failed CA lookup still ends the loop normally so the progress line
-        // of earlier runs is cleared below (#195).
+        // Earlier downloads already finish their lines. Keep the common cleanup
+        // on CA failure as a safeguard if progress reporting changes (#195).
         let trust = match anchors(run) {
             Ok(trust) => trust,
             Err(e) => {
