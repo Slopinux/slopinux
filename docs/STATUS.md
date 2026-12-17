@@ -2,6 +2,24 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**Nine more reviewed PRs combined with main (branch `merge-reviewed-prs-3`, 2026-12-17,
+owner request, Claude Opus 5.5).** #292, #293, #296, #299, #302, #303, #304, #306 and
+#308, each reviewed and approved, are merged here on top of #298. Only this file
+conflicted; every entry is kept. PASS on the combined tree: `make all` with the ELF
+audit, `check-env`, `decisions-check`, `thread-fault-test`, `libc-test-run` (four
+variants), `rust-test-run` (8), `userdb-fuzz` (10,000 cases in three builds),
+`slopbox-test` and `slopbox-test-ubsan` (245), `slopsh-test` and `slopsh-test-ubsan`
+(183), `slopuser-test-run`, `passwd-test-run`, `slopuser-auth-test-run`,
+`slopinit-test-run`, `logfwd-test-run` (4), `sloplog-test` (63), `slopfetch-test` (47),
+`slopgfx-test-run` and `slopgfx-test-ubsan-run` (123), `spam-unit-run` (7,457),
+`spam-archive-run` (744), `spam-core-run` (11,603 commands), `spam-http-repo-run` (866),
+`spam-https-repo-run` (766), `analyze-test`, `analyze` (259 C sources, 30 Rust crates),
+and in QEMU `run-test-libc`, `run-test-libc-ubsan`, `run-test-rust`,
+`run-test-slopinit`, `run-test-login` (51) and `run-test-gfx` (72). Not run locally: the
+full `make check` and `make run-tests`; CI runs them. Changes are requested on #294,
+#307, #310 and #311; #309 and #312 (approved) wait for those, and #295 (approved) waits
+for #272. Follow-up outside these PRs: #313.
+
 **SPAM archive test cleanup (2026-12-17):** repeated `spam-archive-run`
 could fail before the first case when removing an unpacked 0500 directory.
 The host test now makes only opened scratch directories writable before
