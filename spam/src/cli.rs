@@ -607,6 +607,8 @@ fn text(s: &str) -> Json {
 fn output(o: &Options, value: Json, human: &str) -> Result<()> {
     let result = if o.json {
         outln!("{}", json::to_string_terminal(&value))
+    } else if human.is_empty() {
+        Ok(())
     } else {
         outln!("{}", crate::display::lines(human))
     };

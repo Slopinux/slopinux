@@ -3047,8 +3047,7 @@ on others: `[dependencies] runtime = ['editor', 'compiler@>=2.0.0']` and no file
 `spam remove kit` leaves them, and `spam autoremove` removes those nothing else
 needs (an explicit or protected one stays, D-089). Every command already handled
 them; there is no new package field. `spam files kit --json` prints `[]`; the
-plain `spam files kit` prints one empty line (the base branch's output for an
-empty list, unchanged here).
+plain `spam files kit` prints nothing.
 
 Tests: `spam-unit` (`completion-cases`: the table against the parser, every
 position, hostile names), `make spam-core-run` (`spam-completion-test.py`: names

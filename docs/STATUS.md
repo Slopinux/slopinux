@@ -2,6 +2,17 @@
 
 Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
 
+**`spam files` prints nothing for a package with no files (issue #189,
+2026-12-16).** `cli::output` no longer writes a line break when a command's
+human text is empty, so plain `spam files NAME` for a package with no files (such
+as a metapackage) writes nothing; `--json` still prints `[]`.
+`scripts/tests/spam-meta-test.py` checks the plain command's stdout is empty:
+before the fix `make spam-core-run` failed with `plain files kit: got b'\n',
+want b''`; after it `spam-core-run` PASS 11471 commands. The metapackage note in
+`docs/spam/README.md` now says the plain command prints nothing. Also PASS:
+`make spam-unit-run` (7446 checks) and Clippy for `spam-library`, `spam-unit`
+and `spam`. Not run locally: `make check`, `make run-tests`, QEMU (CI runs them).
+
 **SPAM completion: `build` no longer offers `--system` (issue #207, 2026-12-16).**
 `spam/src/completion.rs` gives `build` its own common options (`--user`, `--root`,
 `--json`, `--verbose`) without `--system`: `build` writes, so the system scope is
