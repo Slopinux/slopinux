@@ -46,10 +46,10 @@ int peer_start(struct peer *p)
     int fd = memfd_create("display", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (fd < 0)
         return -1;
-    if (ftruncate(fd, SLOT_BYTES) ||
+    if (ftruncate(fd, POOL_BYTES) ||
         fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL))
         goto failed;
-    void *pixels = mmap(NULL, SLOT_BYTES, PROT_READ, MAP_SHARED, fd, 0);
+    uint32_t *pixels = mmap(NULL, POOL_BYTES, PROT_READ, MAP_SHARED, fd, 0);
     if (pixels == MAP_FAILED)
         goto failed;
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sock))
@@ -63,10 +63,11 @@ int peer_start(struct peer *p)
         goto unmap;
     }
     (void)close(fd);
-    *p = (struct peer){.pid = pid, .fd = sock[0], .pixels = pixels};
+    *p = (struct peer){.pid = pid, .fd = sock[0],
+                       .pixels = {pixels, pixels + MAX_W*MAX_H}};
     return 0;
 unmap:
-    (void)munmap(pixels, SLOT_BYTES);
+    (void)munmap(pixels, POOL_BYTES);
 failed:
     (void)close(fd);
     return -1;
@@ -77,40 +78,92 @@ void peer_stop(struct peer *p)
     if (p->fd < 0)
         return;
     (void)close(p->fd);
-    (void)munmap((void *)p->pixels, SLOT_BYTES);
+    (void)munmap((void *)p->pixels[0], POOL_BYTES);
     /* Only unreaped children created above, including a stopped counter. */
-    if (!kill(p->pid, SIGKILL) || errno == ESRCH) {
+    if (p->pid > 0 && (!kill(p->pid, SIGKILL) || errno == ESRCH)) {
         while (waitpid(p->pid, NULL, 0) < 0 && errno == EINTR)
             continue;
     }
     *p = (struct peer){.fd = -1};
 }
 
-static int next_press(struct peer *p)
+int peer_closing(const struct peer *p)
 {
-    if (!p->queued || !p->serial || p->waiting)
+    return p->close_by && p->serial && !p->waiting;
+}
+
+static int next_request(struct peer *p)
+{
+    if (!p->serial || p->waiting)
         return 0;
-    struct message m = p->queue[0];
+    struct message m;
+    if (p->close_by)
+        m = (struct message){CLOSE,0,0,0};
+    else if (p->queued)
+        m = p->queue[0];
+    else if (p->width != p->wanted_w || p->height != p->wanted_h)
+        m = (struct message){CONFIGURE,0,p->wanted_w,p->wanted_h};
+    else
+        return 0;
     m.serial = ++p->serial;
     if (!m.serial || channel_send(p->fd, m))
         return -1;
-    p->queued--;
-    memmove(p->queue, p->queue+1, p->queued * sizeof m);
+    if (p->close_by)
+        return 0;
+    if (m.op == CONFIGURE) {
+        p->configuring = 1;
+        p->width = m.x;
+        p->height = m.y;
+    } else {
+        p->queued--;
+        memmove(p->queue, p->queue+1, p->queued * sizeof m);
+    }
     p->waiting = 1;
     return 0;
 }
 
+int peer_resize(struct peer *p, unsigned width, unsigned height)
+{
+    if (width < CLIENT_W || height < CLIENT_H || width > MAX_W || height > MAX_H)
+        return -1;
+    if (p->close_by)
+        return 0;
+    p->wanted_w = width;
+    p->wanted_h = height;
+    return next_request(p);
+}
+
+int peer_close(struct peer *p, int64_t now)
+{
+    if (p->close_by)
+        return 0;
+    p->close_by = now + 1000;
+    p->queued = 0;
+    return next_request(p);
+}
+
+int peer_resizing(const struct peer *p)
+{
+    return p->configuring || p->wanted_w != p->width || p->wanted_h != p->height;
+}
+
 static int enqueue(struct peer *p, struct message m)
 {
+    if (p->close_by || peer_resizing(p))
+        return 0;
     if (p->queued == sizeof p->queue / sizeof p->queue[0])
         return -1;
     p->queue[p->queued++] = m;
-    return next_press(p);
+    return next_request(p);
 }
 
 int peer_press(struct peer *p, unsigned x, unsigned y)
 {
-    if (x >= CLIENT_W || y >= CLIENT_H)
+    /* Hit testing still uses the retained image until the resize latches. */
+    if (p->configuring)
+        return 0;
+    if (x >= (p->width ? p->width : CLIENT_W) ||
+        y >= (p->height ? p->height : CLIENT_H))
         return -1;
     return enqueue(p, (struct message){PRESS, 0, x, y});
 }
@@ -126,17 +179,36 @@ int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
     if (channel_read(p->fd, &m, MSG_DONTWAIT))
         return -1;
     if (!p->serial) {
-        if (m.op != HELLO || m.serial != 1 || m.x != 1 || m.y != 1)
+        if (m.op != HELLO || m.serial != 1 || m.x != 2 || m.y != 2)
             return -1;
         p->serial = 1;
         p->waiting = 1;
+        p->width = CLIENT_W;
+        p->height = CLIENT_H;
+        if (!p->wanted_w) {
+            p->wanted_w = CLIENT_W;
+            p->wanted_h = CLIENT_H;
+        }
         return channel_send(p->fd, (struct message){CONFIGURE, 1, CLIENT_W, CLIENT_H});
     }
-    if (!p->waiting || m.op != COMMIT || m.serial != p->serial || m.x || m.y)
+    if (!p->waiting || m.op != COMMIT || m.serial != p->serial ||
+        m.x != p->writable || m.y)
         return -1;
-    if (desktop_commit(d, id, p->pixels) ||
-        channel_send(p->fd, (struct message){RELEASE, p->serial, 0, 0}))
-        return -1;
+    /* A newer drag target supersedes an unlatched configure. Release
+     * the old serial without exposing an intermediate window size. */
+    if (p->configuring && (p->width != p->wanted_w || p->height != p->wanted_h)) {
+        if (channel_send(p->fd, (struct message){RELEASE, m.serial, m.x, 1}))
+            return -1;
+    } else {
+        if (desktop_commit(d, id, p->pixels[m.x], p->width, p->height))
+            return -1;
+        p->writable ^= 1;
+        if (p->front_serial &&
+            channel_send(p->fd, (struct message){RELEASE, p->front_serial, p->writable, 0}))
+            return -1;
+        p->front_serial = m.serial;
+    }
+    p->configuring = 0;
     p->waiting = 0;
-    return next_press(p);
+    return next_request(p);
 }

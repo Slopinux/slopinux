@@ -20,6 +20,8 @@
 static int failures;
 static int checks;
 
+int lifecycle_fuzz(void);
+
 static void check(int condition, const char *what)
 {
     checks++;
@@ -669,9 +671,10 @@ static void test_channel(void)
     check(ok, "reject malformed length, opcode/flags, object and serial");
 
     static uint32_t slot[CLIENT_W*CLIENT_H];
+    static uint32_t other[CLIENT_W*CLIENT_H];
     static uint32_t screen[640*480];
     struct desktop d;
-    struct peer p = {.fd = pair[0], .pixels = slot};
+    struct peer p = {.fd = pair[0], .pixels = {slot,other}};
     if (desktop_init(&d, (struct plane){screen,640*480,640,480,640})) {
         check(0, "channel desktop");
         goto done;
@@ -680,6 +683,9 @@ static void test_channel(void)
           peer_dispatch(&p, &d, 1) < 0 && !p.serial,
           "commit before handshake cannot map a surface");
     check(!channel_send(pair[1], (struct message){HELLO,1,1,1}) &&
+          peer_dispatch(&p, &d, 1) < 0 && !p.serial,
+          "single-buffer protocol cannot start a two-slot session");
+    check(!channel_send(pair[1], (struct message){HELLO,1,2,2}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
           m.op == CONFIGURE && m.x == CLIENT_W && m.y == CLIENT_H,
           "hello configures the server-sized slot");
@@ -687,31 +693,50 @@ static void test_channel(void)
     check(!peer_press(&p, 5, 6) && p.queued == 1 &&
           !channel_send(pair[1], (struct message){COMMIT,1,0,0}) &&
           !peer_dispatch(&p, &d, 1) &&
-          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE && m.serial == 1 &&
           !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == PRESS && m.serial == 2 &&
-          m.x == 5 && m.y == 6, "press queued until snapshot and release");
+          m.x == 5 && m.y == 6, "press follows first frame without releasing the visible slot");
     slot[0] = 0xffffff;
     check(!channel_send(pair[1], (struct message){COMMIT,1,0,0}) &&
           peer_dispatch(&p, &d, 1) < 0 &&
           d.scene.stack[1].image.pixels[36*360+2] == 0x112233 &&
           d.scene.stack[1].image.pixels[0] == 0x087f85,
           "stale frame and slot mutation cannot change retained content or decorations");
+    check(!channel_send(pair[1], (struct message){COMMIT,2,0,0}) &&
+          peer_dispatch(&p, &d, 1) < 0 &&
+          !channel_send(pair[1], (struct message){COMMIT,2,2,0}) &&
+          peer_dispatch(&p, &d, 1) < 0 && p.front_serial == 1 &&
+          d.scene.stack[1].image.pixels[36*360+2] == 0x112233,
+          "busy and out-of-range slots rejected before sampling");
     check(peer_press(&p, CLIENT_W, 0) < 0 && peer_press(&p, 0, CLIENT_H) < 0,
           "pointer coordinates bounded by client area");
     for (unsigned i = 0; i < 16; i++)
         ok &= !peer_press(&p, i, 0);
     check(ok && peer_press(&p, 1, 1) < 0, "stalled client input queue has a hard limit");
+    other[0] = 0x654321;
+    check(!peer_close(&p, 25) && !peer_closing(&p) && !p.queued &&
+          !peer_activate(&p) && !peer_close(&p, 500) && p.close_by == 1025 &&
+          !channel_send(pair[1], (struct message){COMMIT,2,1,0}) &&
+          !peer_dispatch(&p, &d, 1) && peer_closing(&p) &&
+          d.scene.stack[1].image.pixels[36*360+2] == other[0] &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
+          m.serial == 1 && !m.x && !m.y &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CLOSE && m.serial == 3 &&
+          !m.x && !m.y, "close drops queued input, keeps deadline and follows release");
+    check(!peer_close(&p, 900) && !peer_press(&p, 1, 1) &&
+          channel_read(pair[1], &m, MSG_DONTWAIT) < 0 &&
+          !channel_send(pair[1], (struct message){COMMIT,3,0,0}) &&
+          peer_dispatch(&p, &d, 1) < 0, "close is terminal and idempotent");
     desktop_present(&d);
-    slot[0] = 0x112233;
-    check(!desktop_commit(&d, 1, slot) && !d.scene.pending,
+    slot[0] = other[0];
+    check(!desktop_commit(&d, 1, slot, CLIENT_W, CLIENT_H) && !d.scene.pending,
           "identical snapshot schedules no redraw");
     slot[0] = 0xabcdef;
-    check(!desktop_commit(&d, 1, slot) && scene_render(&d.scene) == 1 &&
+    check(!desktop_commit(&d, 1, slot, CLIENT_W, CLIENT_H) && scene_render(&d.scene) == 1 &&
           d.scene.output.pixels[106*640+12] == 0xabcdef,
           "single changed pixel includes title and border offsets");
     slot[CLIENT_W*CLIENT_H-1] = 0x123456;
     slot[(CLIENT_H-3)*CLIENT_W+CLIENT_W-4] = 0x123456;
-    check(!desktop_commit(&d, 1, slot) && scene_render(&d.scene) == 12 &&
+    check(!desktop_commit(&d, 1, slot, CLIENT_W, CLIENT_H) && scene_render(&d.scene) == 12 &&
           d.scene.output.pixels[287*640+367] != 0x123456,
           "bounding box at bottom right respects occlusion");
     desktop_cycle(&d);
@@ -720,6 +745,55 @@ static void test_channel(void)
     desktop_destroy(&d);
 done:
     check(!close(pair[0]) && !close(pair[1]), "close private endpoints");
+}
+
+static void test_resize(void)
+{
+    static uint32_t screen[640*480], pixels[640*480], initial[640*480];
+    struct desktop d;
+    int pair[2];
+    if (desktop_init(&d, (struct plane){screen,640*480,640,480,640}) ||
+        socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair)) {
+        check(0, "resize setup");
+        return;
+    }
+    struct peer p = {.fd = pair[0], .pixels = {initial,pixels}};
+    struct message m;
+    desktop_present(&d);
+    check(!channel_send(pair[1], (struct message){HELLO,1,2,2}) &&
+          !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          !channel_send(pair[1], (struct message){COMMIT,1,0,0}) &&
+          !peer_dispatch(&p, &d, 1) &&
+          !peer_resize(&p, 400, 200) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == CONFIGURE && m.serial == 2 && m.x == 400 && m.y == 200,
+          "resize uses a fresh configure serial");
+    desktop_present(&d);
+    check(!peer_resize(&p, 410, 210) && !peer_resize(&p, 420, 220) &&
+          !channel_send(pair[1], (struct message){COMMIT,2,1,0}) &&
+          !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == RELEASE && m.serial == 2 && m.x == 1 && m.y == 1 && !d.scene.pending &&
+          d.scene.stack[1].image.width == 360 &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CONFIGURE &&
+          m.serial == 3 && m.x == 420 && m.y == 220,
+          "superseded resize releases without display and coalesces drag targets");
+    pixels[420*220-1] = 0xff00ff;
+    check(!channel_send(pair[1], (struct message){COMMIT,2,1,0}) &&
+          peer_dispatch(&p, &d, 1) < 0 && !d.scene.pending &&
+          !channel_send(pair[1], (struct message){COMMIT,3,1,0}) &&
+          !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == RELEASE && m.serial == 1 && !m.x && !m.y &&
+          d.scene.stack[1].image.width == 424 &&
+          d.scene.stack[1].image.pixels[255*424+421] == 0xff00ff,
+          "only matching resize serial latches full new stride and last pixel");
+    check(peer_resize(&p, MAX_W+1, 200) < 0 && peer_resize(&p, 400, MAX_H+1) < 0 &&
+          peer_resize(&p, CLIENT_W-1, 200) < 0 &&
+          desktop_commit(&d, 1, pixels, 637, 200) < 0 &&
+          desktop_commit(&d, 1, pixels, 400, 407) < 0,
+          "slot and work area bounds checked independently");
+    check(!peer_resize(&p, CLIENT_W, CLIENT_H) && !peer_press(&p, 400, 200) &&
+          !p.queued, "press on old image during shrink cannot disconnect or retarget");
+    desktop_destroy(&d);
+    check(!close(pair[0]) && !close(pair[1]), "close resize endpoints");
 }
 
 static void test_desktop(void)
@@ -757,12 +831,45 @@ static void test_desktop(void)
     desktop_mouse(&d, 1, 272, 0);
     desktop_mouse(&d, 0, 0, 0);
     check(d.scene.stack[2].id == 1 && !d.grab, "raise rear window and release");
+    desktop_toggle(&d);
+    check(d.resize_id == 1 && d.resize_w == 636 && d.resize_h == 406 &&
+          d.scene.stack[2].x == 10 && d.scene.stack[2].y == 70 &&
+          d.scene.stack[2].image.width == 360,
+          "maximise waits for commit without moving retained frame");
+    static uint32_t frame[636*406];
+    check(!desktop_commit(&d, 1, frame, 636, 406) &&
+          d.scene.stack[2].x == 0 && d.scene.stack[2].y == 36 &&
+          d.scene.stack[2].image.width == 640 && d.scene.stack[2].image.height == 444,
+          "maximise covers work area only");
+    desktop_mouse(&d, 2, 1, -30);
+    desktop_mouse(&d, 1, 272, 1);
+    desktop_mouse(&d, 0, 0, 0);
+    check(!d.grab, "maximised title does not start drag");
+    desktop_mouse(&d, 1, 272, 0);
+    desktop_mouse(&d, 0, 0, 0);
+    desktop_cycle(&d);
+    desktop_toggle(&d);
+    check(d.resize_id == 2 && !desktop_commit(&d, 2, frame, 636, 406),
+          "second window maximises independently");
+    desktop_cycle(&d);
+    desktop_toggle(&d);
+    check(d.resize_id == 1 && d.resize_w == CLIENT_W && d.resize_h == CLIENT_H &&
+          !desktop_commit(&d, 1, frame, CLIENT_W, CLIENT_H) &&
+          d.scene.stack[2].x == 10 && d.scene.stack[2].y == 70,
+          "restore geometry follows client through focus changes");
+    desktop_cycle(&d);
+    desktop_toggle(&d);
+    check(!desktop_commit(&d, 2, frame, CLIENT_W, CLIENT_H) &&
+          d.scene.stack[2].x == 210 && d.scene.stack[2].y == 222,
+          "restore remembers dragged position of second client");
     desktop_destroy(&d);
 }
 
 int main(void)
 {
     test_channel();
+    test_resize();
+    check(lifecycle_fuzz(), "128 display lifetimes: resize, focus, invalid commits and exit");
     test_desktop();
     test_scene();
     test_colors_and_fill();
