@@ -2,6 +2,19 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**Slopbox `wc` options on standard input (issue #158, 2026-12-16, branch
+`slopbox-wc-stdin-options`).** `cmd_wc` handled no file operands by recursively
+calling `cmd_wc(2, {"wc", "-"})`, dropping the parsed options, so `wc -l` on a pipe
+printed all three counts. It now substitutes the implicit `-` operand in the same
+invocation, like `head` and `tail`; named-file behavior is unchanged. The new
+`scripts/tests/slopbox-test.sh` checks cover default standard input, `wc -l`/`-w`/`-c`
+on standard input, an explicit `-` operand and default named-file output; the three
+option-on-stdin checks failed before the fix (`2 3 14` instead of `2`, `3`, `14`) and
+pass after it. Evidence: `make -j$(nproc) slopbox-test slopbox-test-ubsan` PASS,
+229 checks each with both ELF audits (`build/reports/slopbox-20261216T065457Z-*.txt`).
+Not run locally: `make check`, `make run-tests`, QEMU suites, `repro-check`,
+`make analyze`; CI runs them.
+
 **Repro-check summary line (#210, 2026-12-16).** `scripts/tests/repro-test.sh`'s
 `checks:` line now names `spam-sandbox-test`, `spam-sandbox-selftest` and
 `sandbox-probe` (Stage 8 #11 part 1), which the script already compared; the
@@ -3570,6 +3583,8 @@ older "symbolic link in the path" case); `spam-unit` 5,639 checks PASS; Clippy
 for `spam-library`, `spam`, `spam-fault` and `spam-unit` clean; `make
 decisions-check`. No CI: the PR conflicts with its base.
 
+**Review #259 (2026-12-17)** — slopsh: expect only the byte count from wc -c. Reproduced the old expectation failure; normal and UBSan slopsh suites PASS (183 each).
+
 **Review #258 (2026-12-17)** — build: include slopfetch and both UBSan shells in repro report. repro-check PASS (two byte-identical builds).
 
 **Review #256 (2026-12-17)** — slopbox: check the backslash write for unknown escapes. Normal and UBSan slopbox suites PASS (229 each).
@@ -4271,6 +4286,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   are not supported. The left prompt is limited to 200 cells, the right prompt to 120,
   and the right prompt is hidden on a terminal too narrow for both. A blank line keeps
   the previous status and duration; only a command that runs replaces them.
+- Slopbox `printf` can exit 0 on write failure (#159).
+
 - Slopbox `wc` ignores options on standard input (#158).
 - The journal is disk-backed (D-053): `/var/log/slop/journal.log` plus rotated
   `journal.log.N` files, mode 0600, 1 MiB and four files by default. It accepts four
@@ -4482,6 +4499,8 @@ audit intact.
    add the build-time check: slopinit's linker map must not include sloplibc's
    `malloc.o` (ARCHITECTURE.md §2).
 4. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
+   collects the Slopbox `printf` write failure #159, the low-severity
+
    collects the Slopbox issues (`wc` options on standard input #158,
    see #158), the low-severity
    `passwd` residuals recorded in D-057 and the other *Known issues*; its proposed
