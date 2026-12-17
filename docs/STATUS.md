@@ -537,6 +537,11 @@ in `nm -g --defined-only` of `libsloplibc.a`, 76 absent) and 9 weak ones
 (1 name present). This measures names only, not a native target's requirements
 or ABI compatibility. Neither `std` nor `rustc` runs in the image yet.
 
+**Display G8b (2026-12-17, D-185):** Linux host-only Wayland experiment
+passed `make gfx-wayland-test` (two padded frames, full pixel comparison,
+callbacks and pointer) and `slopgfx-test-run` wire cases. Both C host
+suites passed 152 checks each. No guest Wayland service. Next: X11 subset.
+
 **Display G8a (2026-12-17, D-184):** `slopgfx desktop bars` runs the
 framebuffer demo on a fixed software canvas. Normal and UBSan host
 suites passed 152 checks each, `decisions-check` passed and KVM passed

@@ -1057,6 +1057,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   `input_to_event_us`, not just the fbdev metrics.
   G8a compares every scaled Bars pixel, gutters and row padding against
   the full-screen drawing routine. QMP checks Enter, click and maximise.
+  G8b `slopgfx-test-run` also sends malformed records and a complete
+  Wayland lifecycle over private streams to a separate host adapter.
+  Optional `make gfx-wayland-test` uses an external libwayland-client
+  process and compares both complete composed frames against the expected
+  patterns, checking pointer coordinates, releases and callback counts.
   Other sessions test Esc, renderer death (status 137), Ctrl-Z and F2
   followed by a switch back from tty2. Each must return to text
   before poweroff. No window is needed.

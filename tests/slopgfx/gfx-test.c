@@ -1072,8 +1072,69 @@ static void test_desktop(void)
     desktop_destroy(&d);
 }
 
-int main(void)
+/* Host-only bridge fixture. Each record updates one rectangle of the front
+ * window. Return a real desktop hit-test and the composed interior. */
+static int transfer(int output, void *data, size_t size)
 {
+    unsigned char *p = data;
+    while (size) {
+        ssize_t n = output ? write(1, p, size) : read(0, p, size);
+        if (n <= 0)
+            return -1;
+        size -= (size_t)n;
+        p += n;
+    }
+    return 0;
+}
+
+static int window_fixture(void)
+{
+    static uint32_t screen[640*480], pixels[CLIENT_W*CLIENT_H];
+    struct desktop d;
+    if (desktop_init(&d, (struct plane){screen,640*480,640,480,640}, &default_session))
+        return 1;
+    struct window w = d.scene.stack[2];
+    int result = 1;
+    for (;;) {
+        uint32_t r[4];
+        if (transfer(0, r, sizeof r))
+            break;
+        unsigned x = r[0], y = r[1], width = r[2], height = r[3];
+        if (!(x | y | width | height)) {
+            desktop_disconnect(&d, 2);
+            desktop_present(&d);
+            result = desktop_focus(&d) != 1;
+            break;
+        }
+        if (!width || !height || x >= CLIENT_W || y >= CLIENT_H ||
+            width > CLIENT_W-x || height > CLIENT_H-y)
+            break;
+        for (unsigned i = 0; i < height; i++)
+            if (transfer(0, pixels+(y+i)*CLIENT_W+x, width*4))
+                goto done;
+        if (desktop_commit(&d, 2, pixels, CLIENT_W, CLIENT_H))
+            break;
+        desktop_mouse(&d, 2, 0, w.x+2+17-d.x);
+        desktop_mouse(&d, 2, 1, w.y+36+23-d.y);
+        desktop_mouse(&d, 1, 272, 1);
+        desktop_mouse(&d, 0, 0, 0);
+        desktop_present(&d);
+        uint32_t hit[] = {d.local_x, d.local_y};
+        if (d.pressed != 2 || transfer(1, hit, sizeof hit))
+            break;
+        for (int i = 0; i < CLIENT_H; i++)
+            if (transfer(1, d.scene.output.pixels+(w.y+36+i)*640+w.x+2, CLIENT_W*4))
+                goto done;
+    }
+done:
+    desktop_destroy(&d);
+    return result;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "--window"))
+        return window_fixture();
     test_channel();
     test_apps();
     test_grants();
