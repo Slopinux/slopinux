@@ -41,7 +41,7 @@ static int find_path(const char *path, const struct find_options *options)
          box_glob_match(options->name, box_basename(path))) &&
         matches_type(st.st_mode, options->type)) {
         if (fputs(path, stdout) == EOF || fputc('\n', stdout) == EOF) {
-            box_error("write error");
+            box_write_error();
             return -1;
         }
     }

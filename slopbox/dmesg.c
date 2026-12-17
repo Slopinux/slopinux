@@ -64,12 +64,12 @@ int cmd_dmesg(int argc, char **argv)
             if (end > output &&
                 fwrite(buffer + output, 1, end - output, stdout) !=
                     end - output) {
-                box_error("write error");
+                box_write_error();
                 free(buffer);
                 return 1;
             }
             if (end < total && fputc('\n', stdout) == EOF) {
-                box_error("write error");
+                box_write_error();
                 free(buffer);
                 return 1;
             }
@@ -77,7 +77,7 @@ int cmd_dmesg(int argc, char **argv)
         }
     }
     if (fflush(stdout) != 0) {
-        box_error("write error");
+        box_write_error();
         free(buffer);
         return 1;
     }
