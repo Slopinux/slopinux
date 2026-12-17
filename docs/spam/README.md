@@ -444,7 +444,7 @@ drops an older dependency version once a newer one serves the same requirement.
 A package may conflict with other versions of its own name (`conflicts =
 ['xyz@<2.0.0']`); such versions are never selected together.
 
-**Removal and the claimed-name rule (D-114, D-187).** Explicit `remove` (also
+**Removal and the claimed-name rule (D-114, D-185).** Explicit `remove` (also
 `--dry-run`) validates the remaining graph under the same strict claimed-name
 rule as `install`: a requirement on a name a configured repository lists as a
 package for `x86_64` is satisfied only by a package of that name, never by
@@ -2785,7 +2785,7 @@ one, pin and default unchanged, as `install pa@2` does), it is protected (`spam
 protect`), or it is still needed: another remaining package requires the name at a
 version only it satisfies among the packages *of that name* (a package that
 merely provides the name does not count, install's claimed-name rule,
-D-114/D-187), or the dependency graph of the rest cannot be built without it
+D-114/D-185), or the dependency graph of the rest cannot be built without it
 under that same rule (`resolver::graph_claimed`, which `spam remove` also uses).
 With several installed versions the newest is the one
 replaced. The default moves to the new version when the replaced version was the

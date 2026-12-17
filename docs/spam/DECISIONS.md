@@ -5200,12 +5200,12 @@ raised, its exit status and its class are unchanged. Host case
     always listed by its repository, so a package that only provides the name
     does not count; `upgrade::needed_by_name`, review P2-3), or when the
     dependency graph of the remaining packages cannot be built without it
-    (`resolver::graph`; since D-187 `resolver::graph_claimed` with the
+    (`resolver::graph`; since D-185 `resolver::graph_claimed` with the
     transaction's claimed names, as `spam remove` uses; `needed_by_name` applies
     the by-name rule only for a claimed name). Repeated until nothing changes.
     Example: `xuser` requires `foo@<2.0.0` and `fooprov` provides `foo@1.5.0`;
     upgrading `foo` 1.0.0 to 2.0.0 keeps `foo@1.0.0` (`needed`). This is the
-    same rule `spam remove` applies since D-187 (owner decision of 2026-12-16 on
+    same rule `spam remove` applies since D-185 (owner decision of 2026-12-16 on
     issue #180); before it `spam remove` accepted the capability and removed
     `foo@1.0.0`. Aliases are derived from the installed
     versions (D-090), so no alias keeps a version. The replaced version's own
@@ -5283,7 +5283,7 @@ raised, its exit status and its class are unchanged. Host case
   2. Does "still needed" mean the rule `install` uses (only a package of that
      name; built for `upgrade`) or any package that provides the name (what
      `spam remove` did)? **Answered by the owner on 2026-12-16 and implemented in
-     D-187:** the strict `install` rule applies to both `remove` and `upgrade`.
+     D-185:** the strict `install` rule applies to both `remove` and `upgrade`.
   3. With a pre-release installed and an older release listed, should `upgrade`
      move to the next pre-release?
   4. Is a build-metadata-only change (`1.0.0+a` → `1.0.0+b`) an upgrade?
@@ -6280,7 +6280,7 @@ raised, its exit status and its class are unchanged. Host case
   close that ambiguity? The current choice changes no existing file and no existing
   signature.
 
-## D-187 — `spam remove` and `upgrade` still-needed use install's claimed-name rule
+## D-185 — `spam remove` and `upgrade` still-needed use install's claimed-name rule
 
 - **Date:** 2026-12-17. **Status:** implemented for issue #180 from the owner decision
   of 2026-12-16 (relayed on the issue). This answers D-134's open question 2 and
