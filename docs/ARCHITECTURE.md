@@ -663,8 +663,19 @@ network drivers are requested (D-100).
   `/etc` with mode 0600, `fsync`s and renames it, drops privileges after a successful
   write and runs no external command. It reads every password before taking
   `/etc/.slopuser.lock` and re-checks the account and the stored hash under it, and it
-  waits two seconds after a wrong old password, as `login` does (friction only, not a
-  limit on guessing). Its real uid stays the caller's, so the caller can signal it,
+  waits two seconds after a wrong old password, as `login` does; that fixed delay is
+  friction, not the limit on guessing. Both `login` and `passwd` enforce the shared
+  per-account failure policy of D-176 in `/etc/.slopuser.attempts` (root:root 0600,
+  regular, single-linked, bounded at 64 KiB, versioned sorted records, atomic
+  `fsync`+rename writes): five failures impose cooldowns of 30 s, 60 s, 2 min, 4 min
+  and then 5 min (capped), reset by successful authentication or password change or
+  after 15 minutes without failures. During a cooldown the same dummy PBKDF2, two-
+  second delay and failure message run without counting another failure. State
+  updates take a short exclusive `flock` on `/etc/.slopuser.attempts.lock`, and one
+  per-account `fcntl` byte-range lock is held during PBKDF2 so parallel verifications
+  for an account serialize without holding the state lock across PBKDF2. Unsafe or
+  malformed attempt state fails closed; the console still says only `Login
+  incorrect`. Its real uid stays the caller's, so the caller can signal it,
   also while it holds the lock; other edits then give up after 10 s (D-083). The
   console `getty` unit (`console = interactive`) hands its controlling
   terminal to `/bin/getty`; the dual-console image runs the same getty on `ttyS0` and
@@ -707,7 +718,11 @@ network drivers are requested (D-100).
   `slopuser check` reports every problem as `FILE:LINE: REASON` (exit status 1),
   including a pending intent record or a leftover temporary file, slopinit names the
   line when a unit's `user`/`group` cannot be resolved, and `login` journals it while
-  the console only says `Login incorrect`. The test builds' fault hooks
+  the console only says `Login incorrect`. `/etc/.slopuser.attempts` is the shared
+  account-attempt state (D-176); it has its own lock file and atomic writer, stale
+  `.slopuser.attempts.tmp.PID.RANDOM` files are removed under that lock, and a
+  malformed or unsafe attempts file fails closed until root removes it (for example
+  from the `slop.rescue` shell); `slopuser check` does not validate it. The test builds' fault hooks
   (`SLOPUSER_TEST_*`) and `passwd-test`'s identity options never reach an image: the
   audit of the installed tools fails if their names are in the binary.
 - **Recovering a broken account database:** add the word `slop.rescue` to the kernel
