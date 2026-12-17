@@ -381,13 +381,18 @@ impl Runner<'_, '_> {
     /// Cuts lookups short at the earliest overall limit of the running jobs
     /// (started, not finished), the starting one included (owners' answer 192.b,
     /// D-118): a lookup blocks every download, so none may run over because of it.
+    /// Deadlines at or before now are left out: that job has reached its limit and
+    /// ends at the next loop step, and a cap in the past would fail the lookup at
+    /// once (issue #191).
     fn cap_lookups(&mut self) {
+        let now = net::now_ms().unwrap_or(0);
         let earliest = self
             .job_deadlines
             .iter()
             .zip(&self.results)
             .filter(|(_, result)| result.is_none())
             .filter_map(|(deadline, _)| *deadline)
+            .filter(|deadline| *deadline > now)
             .min();
         self.resolver.cap_at(earliest);
     }

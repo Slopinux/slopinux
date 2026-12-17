@@ -2,6 +2,24 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**SPAM issue #191: lookup cap ignores passed deadlines (2026-12-17, branch
+`spam-lookup-deadline-cap`).** `Runner::cap_lookups` in `spam/src/download.rs` leaves
+job deadlines at or before the current monotonic time out of the earliest-deadline
+minimum, so a lookup started after another job's deadline passed (that job ends at
+the next loop step) uses the next future deadline or its own limits instead of a
+past cap that `Resolver::resolve` turns into 1 ms. Owner answer 192.b still caps a
+lookup started before the earliest running job's deadline. Regression case
+`queued lookup after another file's deadline` in `scripts/tests/spam-http-test.py`:
+a stalled job with a 1.5 s limit, a two-mirror job whose silent lookups are cut at
+that limit, then a queued DNS-named job whose name server answers after 0.1 s; on
+`main` it failed as `0:resolve` (391 checks, 1 failed), after the fix it completes
+while the waiting job still ends as `job-timeout`. `docs/spam/DECISIONS.md` D-118,
+`docs/spam/README.md` and `spam/src/http.rs` describe the rule. Evidence (host,
+rustc/clippy 1.100.1): `make spam-http-run` PASS (391 checks); `make spam-unit-run`
+PASS (7,457 checks); Clippy PASS for `spam-library`, `spam`, `spam-unit` and
+`spam-http-test`; `make decisions-check` PASS. **Not run locally:** `make check`,
+`make run-tests`, QEMU suites, other SPAM host suites; CI runs them.
+
 **Fifteen more reviewed PRs combined with main (branch `merge-reviewed-prs-2`, 2026-12-17,
 owner request, Claude Opus 5.5).** #256, #258 to #260, #262, #264 to #267, #270, #275,
 #276, #279, #284 and #285, each re-reviewed and approved, are merged here in number

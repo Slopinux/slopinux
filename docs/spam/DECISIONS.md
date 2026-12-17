@@ -3233,10 +3233,11 @@ so it is not built. Host case `management()` in `spam-build-test.py`.
     blocks the loop and is not counted (191.a): a file's deadline can pass while
     up to 4 other finished archives are hashed (at most 128 MiB in all), and it is
     enforced right after. The earlier bound for lookups (up to 540 s past a SPAM
-    archive's limit, 7,200 s in the library) is gone. Gap, the agent's choice
-    awaiting the owners: a lookup started after the earliest deadline has already
-    passed (that file ends at the next loop step) fails at once, without asking
-    the name servers.
+    archive's limit, 7,200 s in the library) is gone. Issue #191: deadlines at or
+    before the current time are left out of that minimum, since that job has
+    reached its limit and ends at the next loop step; a lookup started after the
+    earliest deadline passed is no longer cut to 1 ms and fails as unresolved, but
+    uses the next future deadline (or its own limits).
     Only the test-only `spam-fault` program reads `SPAM_TEST_HTTP_LIMITS` and
     `SPAM_TEST_CONCURRENCY`, so the host suite tests slow servers in seconds and
     the scheduling at 1, 2 and 5 downloads.

@@ -21,6 +21,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "spam"))
+sys.path.insert(0, str(ROOT / "tests" / "sloplibc"))
+import dnsserver  # noqa: E402  (tests/sloplibc/dnsserver.py)
 import httpfixture  # noqa: E402  (tests/spam/httpfixture.py)
 from httpfixture import body  # noqa: E402
 
@@ -707,6 +709,30 @@ def deadline_cases(fx, m1, p1):
           (r.results, r.events_of("failed", 2)))
     check(f"lookup cut at another file's limit: its lookup ended there (at {r.finished_at(2)} s)",
           r.finished_at(2) is not None and r.finished_at(2) < 2.5, r.finished_at(2))
+    # A lookup started after another file's deadline has passed must not be capped
+    # at that past deadline (issue #191): job 0 has a 1.5 s deadline and waits on a
+    # stalled server; job 1 starts at once and its two silent lookups are cut at
+    # job 0's deadline, so the queued job 2 starts only afterwards while job 0 has
+    # not been ended yet. Job 2 is DNS-named; its name server answers after 0.1 s,
+    # far longer than the 1 ms a past cap would leave. It must complete, while job 0
+    # still ends at its own deadline.
+    def delayed_answer(server, transport, qid, name, qtype, question):
+        time.sleep(0.1)
+        return dnsserver.answer_for(server, transport, qid, name, qtype, question)
+    reply_dns = dnsserver.DnsServer(("127.0.0.1",), script=delayed_answer)
+    try:
+        r = run([("past-a", 1 << 20, False, [stall], None, None, 1500),
+                 ("past-b", 1 << 20, False, [f"http://silent.test:{p1}/plain/10"] * 2, None, None, "none"),
+                 ("past-c", 1 << 20, False, [f"http://local.test:{p1}/plain/10"], None, None, "none")],
+                concurrency=2, connect=5000, idle=3000, total=10000,
+                what="queued lookup after another file's deadline", hosts=hosts, resolv=resolv,
+                dns_port=reply_dns.port)
+    finally:
+        reply_dns.close()
+    check("queued lookup after another file's deadline: the waiting file ends with job-timeout",
+          r.failure(0) == "0:job-timeout", r.results)
+    check("queued lookup after another file's deadline: the DNS-named job completes",
+          r.ok(2) and content("past-c") == body(10), (r.results, r.events))
     # The deadline wakes the loop by itself: a silent server, an idle limit far
     # beyond the job's limit, nothing else running.
     r = run([("quiet", 1 << 20, False, [stall])], connect=2000, idle=5000, total=10000, job_limit=1500,

@@ -2171,8 +2171,9 @@ may give each job one deadline over all its mirrors (`Job::limit_ms`, error
 allocated once on the heap. Lookups and hashing a finished file are synchronous
 and pause the other transfers while they run. A lookup lasts at most until the
 smallest of the connect limit, the total time left and the earliest overall
-limit of every job still running (answered, D-118 192.b): it never holds another
-file past its limit, and a lookup cut that way fails as unanswered.
+limit still ahead of every job still running (answered, D-118 192.b; a deadline
+already passed is left out, issue #191): it never holds another file past its
+limit, and a lookup cut that way fails as unanswered.
 
 **Redirects.** 301, 302, 303, 307, 308 with exactly one `Location`, resolved per
 RFC 3986 §5.2 (absolute, `//host`, `/path`, relative and `?query` forms). A target
@@ -2393,7 +2394,8 @@ its servers, attempts and redirects (answered): 1 hour plus 45 s per further ser
 server at a time and a metadata file fetched again from the next server share it;
 each root version is its own file (answered: 169.a, 188.a; the SHA-256 computed
 after the last byte is not counted: 191.a). A name lookup is cut short at the
-earliest limit of the files still downloading (answered: 192.b). A server that
+earliest limit still ahead of the files still downloading (answered: 192.b; a
+deadline already passed is left out, issue #191). A server that
 drips data, accepts and never answers, or sends forever is cut by these and by the
 file's size bound. The three per-attempt limits are settings (174.b): see
 "Configuration files" (D-132); the per-file limit follows them through the formula
