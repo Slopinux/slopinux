@@ -353,6 +353,10 @@ SLOPBOX_GUARD_TEST_AUDIT := $(BUILD)/.audit-slopbox-guard-test
 SLOPBOX_PS_RACE_TEST := $(BIN)/slopbox-ps-race-test
 SLOPBOX_PS_RACE_TEST_OBJ := $(OBJ)/tests/slopbox/ps-race-test.o
 SLOPBOX_PS_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-ps-race-test
+SLOPBOX_FIND_RACE_TEST := $(BIN)/slopbox-find-race-test
+SLOPBOX_FIND_RACE_TEST_OBJ := $(OBJ)/tests/slopbox/find-race-test.o
+SLOPBOX_FIND_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-find-race-test
+SLOPBOX_FIND_RACE_INITRAMFS := $(BUILD)/slopbox-find-race-initramfs.cpio
 
 # Display workstream (D-123): framebuffer tooling.
 SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o \
@@ -625,6 +629,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
+        slopbox-find-race-test run-test-slopbox-find-race \
         slopgfx slopgfx-ubsan slopgfx-test slopgfx-test-run \
         slopgfx-test-ubsan-run \
         slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
@@ -2254,7 +2259,7 @@ ubsan-components: $(UBSAN_COMPONENT_AUDITS)
 
 # Host suites run against the instrumented binaries where their path needs no root.
 slopbox-test-ubsan: $(SLOPBOX_UBSAN_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) \
-                    $(SLOPBOX_PS_RACE_TEST_AUDIT)
+                    $(SLOPBOX_PS_RACE_TEST_AUDIT) $(SLOPBOX_FIND_RACE_TEST_AUDIT)
 	@mkdir -p $(BUILD)/test/ubsan-bin
 	@ln -sf $(SLOPBOX_UBSAN) $(BUILD)/test/ubsan-bin/slopbox
 	@BUILD="$(BUILD)" BOX="$(BUILD)/test/ubsan-bin/slopbox" PYTHON="$(PYTHON)" \
@@ -2318,6 +2323,22 @@ $(SLOPBOX_PS_RACE_TEST_AUDIT): $(SLOPBOX_PS_RACE_TEST)
 	@echo "slopbox-ps-race-test: audited"
 
 slopbox-ps-race-test: $(SLOPBOX_PS_RACE_TEST_AUDIT)
+
+$(SLOPBOX_FIND_RACE_TEST): $(SLOPBOX_FIND_RACE_TEST_OBJ) $(SLOPLIBC_START) \
+                            $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopbox-find-race-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(SLOPBOX_FIND_RACE_TEST_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(SLOPBOX_FIND_RACE_TEST_AUDIT): $(SLOPBOX_FIND_RACE_TEST)
+	@$(BUILD_STEP) $(LOGS)/audit-slopbox-find-race-test.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SLOPBOX_FIND_RACE_TEST).map \
+	    $(SLOPBOX_FIND_RACE_TEST)
+	@touch $@
+	@echo "slopbox-find-race-test: audited"
+
+slopbox-find-race-test: $(SLOPBOX_FIND_RACE_TEST_AUDIT)
 slopctl: $(SLOPCTL_AUDIT)
 sloplogd: $(SLOPLOGD_AUDIT)
 sloplog: $(SLOPLOG_AUDIT)
@@ -2808,6 +2829,18 @@ run-test-slopsh: $(RUN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(RUN_INITRAMFS)" TIMEOUT="$(call qemu_timeout,120)" \
 	    $(PYTHON) scripts/tests/slopsh-console-test.py "$(MAKE_COMMAND)"
 
+$(SLOPBOX_FIND_RACE_INITRAMFS): $(SLOPBOX_FIND_RACE_TEST_AUDIT) $(SLOPBOX_AUDIT) \
+                                scripts/tests/slopbox-find-race-test.sh scripts/mkcpio.py
+	@$(BUILD_STEP) $(LOGS)/initramfs-slopbox-find-race.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    scripts/tests/slopbox-find-race-test.sh "$(BUILD)" $@
+
+run-test-slopbox-find-race: $(SLOPBOX_FIND_RACE_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
+	    INITRAMFS="$(SLOPBOX_FIND_RACE_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    LABEL="QEMU boot (slopbox find race)" BANNER="slopbox-find-race: PASS" \
+	    FAIL_PATTERN="slopbox-find-race: FAIL" scripts/run-qemu.sh test
+
 run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(LIBC_TEST_UBSAN_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test-ubsan)" BANNER="libc-test: PASS" \
@@ -2934,6 +2967,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopinit-sigint
 	@$(MAKE) --no-print-directory run-test-slopinit-nolog
 	@$(MAKE) --no-print-directory run-test-slopsh
+	@$(MAKE) --no-print-directory run-test-slopbox-find-race
 	@$(MAKE) --no-print-directory run-test-vga
 	@$(MAKE) --no-print-directory run-test-vga-shell
 	@$(MAKE) --no-print-directory run-test-gfx
@@ -3039,7 +3073,8 @@ slopinit-test-run: $(SLOPINIT_TEST_AUDIT)
 logfwd-test-run: $(LOGFWD_TEST_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/logfwd-test.py
 
-slopbox-test: $(SLOPBOX_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) $(SLOPBOX_PS_RACE_TEST_AUDIT)
+slopbox-test: $(SLOPBOX_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) $(SLOPBOX_PS_RACE_TEST_AUDIT) \
+              $(SLOPBOX_FIND_RACE_TEST_AUDIT)
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/slopbox-test.sh
 
 # The completion hook tests (D-137) also run the real spam.
@@ -3151,6 +3186,7 @@ clean:
          $(SLOPINIT_TEST_OBJS:.o=.d) $(SLOPINIT_SELFTEST_OBJ:.o=.d) \
          $(SLOPINIT_SERVICE_OBJ:.o=.d) $(SLOPBOX_OBJS:.o=.d) \
          $(SLOPBOX_GUARD_TEST_OBJ:.o=.d) $(SLOPBOX_PS_RACE_TEST_OBJ:.o=.d) \
+         $(SLOPBOX_FIND_RACE_TEST_OBJ:.o=.d) \
          $(SLOPSH_OBJS:.o=.d) $(SLOPSH_FAULT_OBJ:.o=.d) \
          $(LOGFWD_TEST_OBJ:.o=.d) $(LOGFWD_TEST_IMPL:.o=.d)
 
