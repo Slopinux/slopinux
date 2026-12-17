@@ -2,6 +2,18 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #278: `TESTING.md` archive-source and HTTPS entries (2026-12-17, branch
+`docs-testing-archive-sources`).** The `http-repo-cases` entry in `docs/TESTING.md`
+now matches the current unit cases: 33 repository URL refusals, `https://` accepted
+(D-120; the command line requires `--ca`), local and `https://` mirrors refused, and
+archive sources (a relative path below the URL then each mirror in order, a local
+relative path, full `http://` and `https://` URLs unsupported in HTTP and local
+repositories with no request from a local one, and a path that is no URL path
+unsupported over HTTP). The outdated comment in `spam/src/repo_transport.rs` was
+already fixed by #192 (commit e72dbe19); no code changed. Verification: `make
+decisions-check` PASS; no links check target exists; no build or test suite was run
+(documentation only).
+
 **Fifteen more reviewed PRs combined with main (branch `merge-reviewed-prs-2`, 2026-12-17,
 owner request, Claude Opus 5.5).** #256, #258 to #260, #262, #264 to #267, #270, #275,
 #276, #279, #284 and #285, each re-reviewed and approved, are merged here in number
