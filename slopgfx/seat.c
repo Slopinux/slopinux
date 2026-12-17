@@ -9,6 +9,7 @@
 #include <sys/ioctl.h>
 #include <sys/signalfd.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "desktop.h"
@@ -68,11 +69,72 @@ static void disconnect(struct desktop *d, struct peer peers[2], unsigned id)
     peer_stop(&peers[id-1]);
 }
 
+static int64_t milliseconds(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts))
+        return -1;
+    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void request_close(struct desktop *d, struct peer peers[2], unsigned id)
+{
+    int64_t now = milliseconds();
+    if (now < 0 || peer_close(&peers[id-1], now))
+        disconnect(d, peers, id);
+}
+
+static void toggle_window(struct desktop *d, struct peer peers[2], unsigned id)
+{
+    struct peer *p = &peers[id-1];
+    if (peer_resizing(p) || p->close_by)
+        return;
+    desktop_toggle(d);
+    if (d->resize_id && peer_resize(p, d->resize_w, d->resize_h))
+        disconnect(d, peers, id);
+}
+
+/* After CLOSE, wait for exit rather than treating socket hangup as a
+ * reason to kill a child that may still be cleaning up. */
+static int close_timeout(struct desktop *d, struct peer peers[2])
+{
+    int timeout = -1;
+    for (unsigned i = 0; i < 2; i++) {
+        struct peer *p = &peers[i];
+        if (!p->close_by)
+            continue;
+        if (peer_closing(p)) {
+            int status;
+            pid_t pid;
+            do {
+                pid = waitpid(p->pid, &status, WNOHANG);
+            } while (pid < 0 && errno == EINTR);
+            if (pid == p->pid || (pid < 0 && errno == ECHILD)) {
+                p->pid = 0;
+                disconnect(d, peers, i+1);
+                continue;
+            }
+        }
+        int64_t now = milliseconds();
+        if (now < 0 || now >= p->close_by)
+            disconnect(d, peers, i+1);
+        else if (timeout < 0 || p->close_by - now < timeout)
+            timeout = (int)(p->close_by - now);
+    }
+    return timeout;
+}
+
 static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                     struct peer peers[2])
 {
+    sigset_t mask;
+    if (sigemptyset(&mask) || sigaddset(&mask, SIGCHLD))
+        return 1;
+    int children = signalfd(-1, &mask, SFD_CLOEXEC);
+    if (children < 0)
+        return 1;
     struct pollfd fds[] = {{parent,POLLIN,0}, {keyboard,POLLIN,0}, {mouse,POLLIN,0},
-                           {-1,POLLIN,0}, {-1,POLLIN,0}};
+                           {-1,POLLIN,0}, {-1,POLLIN,0}, {children,POLLIN,0}};
     int dropped = 0, alt = 0;
     desktop_present(d);
     if (printf("slopgfx: desktop ready renderer=%d\nslopgfx: clients=%d,%d\n",
@@ -80,15 +142,22 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
         fflush(stdout) != 0)
         return 1;
     for (;;) {
-        fds[3].fd = peers[0].fd;
-        fds[4].fd = peers[1].fd;
-        if (poll(fds, 5, -1) < 0) {
+        int timeout = close_timeout(d, peers);
+        desktop_present(d);
+        for (unsigned i = 0; i < 2; i++)
+            fds[3+i].fd = peer_closing(&peers[i]) ? -1 : peers[i].fd;
+        if (poll(fds, 6, timeout) < 0) {
             if (errno == EINTR)
                 continue;
             return 1;
         }
         if (fds[0].revents)
             return 1;
+        if (fds[5].revents) {
+            struct signalfd_siginfo info;
+            if (fds[5].revents != POLLIN || read(children, &info, sizeof info) != sizeof info)
+                return 1;
+        }
         /* At most one packet per client per turn, even under a flood. */
         for (unsigned i = 0; i < 2; i++) {
             short events = fds[3+i].revents;
@@ -110,8 +179,13 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                 struct event e = batch[j];
                 if (i == 2) {
                     desktop_mouse(d, e.type, e.code, e.value);
+                    if (d->resize_id &&
+                        peer_resize(&peers[d->resize_id-1], d->resize_w, d->resize_h))
+                        disconnect(d, peers, d->resize_id);
+                    if (d->toggle_id)
+                        toggle_window(d, peers, d->toggle_id);
                     if (d->close_id)
-                        disconnect(d, peers, d->close_id);
+                        request_close(d, peers, d->close_id);
                     if (d->pressed &&
                         peer_press(&peers[d->pressed-1], d->local_x, d->local_y))
                         disconnect(d, peers, d->pressed);
@@ -129,12 +203,15 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                     if (alt && e.code == 15)
                         desktop_cycle(d);
                     unsigned id = desktop_focus(d);
+                    if (alt && e.code == 62 && id)
+                        request_close(d, peers, id);
+                    if (alt && e.code == 68 && id)
+                        toggle_window(d, peers, id);
                     if (!alt && e.code == 28 && id && peer_activate(&peers[id-1]))
                         disconnect(d, peers, id);
                 }
             }
         }
-        desktop_present(d);
     }
 }
 

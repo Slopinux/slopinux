@@ -49,7 +49,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   binary `make-slopinit-initramfs.sh` packs; `gfx-initramfs` once missed `getty`,
   `login` and `passwd`). Stage 6 #5b extends
   `sloplog-test` with a second ingest writer that must not displace PID 1's connection. Stage 4 adds `slopbox-test`
-  (host success, usage and I/O-error checks for every command), `slopbox-guard-test`
+  (host success, usage and I/O-error checks, including immediate and deferred
+  stdout failures against `/dev/full` with exactly one diagnostic), `slopbox-guard-test`
   (rm path guard, kept as a unit test so a regression cannot delete the host root),
   `slopbox-ps-race-test` (a process that exits between opening and reading
   `/proc/PID/stat` is skipped; the race is created deterministically with its own child),
@@ -67,6 +68,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   the creator's UTC, local calendar and abbreviation after a zone reload. With
   fixed TZ, both threads check winter and summer round trips while one reloads
   the same TZif file 64 times. Environment writes happen before worker start.
+  `make thread-fault-test` (part of `libc-test-run`, host only) exercises a
+  FIFO zone path under a timeout, injects a clone failure followed by a TLS
+  unmap failure, and inspects shadow bytes immediately before free on growth,
+  replacement, short read followed by error and worker exit. The wrappers
+  are linked only into this audited test executable.
   D-160: `libc-test-env.c` keeps a shared lookup across removal, replacement,
   worker exit and (in QEMU) fork. `libc-test-time.c` changes only TZDIR to
   check cache invalidation. The Rust worker writes alternating values while
@@ -364,7 +370,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
   builds and the UBSan production `slopuser`/`passwd` refusal paths (D-056).
-- `make slopbox-test-ubsan` (part of `make check`) — the 239-check Slopbox host suite
+- `make slopbox-test-ubsan` (part of `make check`) — the 248-check Slopbox host suite
   against `slopbox-ubsan`, invoked through a symlink named `slopbox` because the
   dispatcher uses `argv[0]`. `make run-test-slopbox-find-race` (part of `make run-tests`)
   boots `scripts/tests/slopbox-find-race-test.sh`'s initramfs with
@@ -430,7 +436,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   contents and a cross-thread free. In QEMU it also forks during the allocation
   workload and allocates in the child.
   D-158: `libc-test` checks exhaustion, per-thread isolation, deletion and reuse
-  across threads, clearing before destruction and the four-pass limit on
+  across threads, clearing before destruction, visibility of a key without
+  a destructor during other callbacks and the four-pass limit on
   re-registration. `rust-test` transfers a `Box` to a key and checks that its
   destructor runs once before join returns; the parent sees no binding.
   D-163/164: `rust-test` calls `pthread_create` and `pthread_join` directly,
@@ -461,7 +468,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   broken JSON writer made it fail.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
-  (`#![no_std]`) exists that no Clippy target covers.
+  (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
+  checks that Rust-only search errors and unreadable `.rs` files fail discovery
+  with a diagnostic (the permissions case requires a non-root runner).
 - `make elf-audit-test` (part of `make check`) — the audit's self-tests, including the
   Rust cases and check 7 (ARCHITECTURE.md §4.1).
 - `make slopcrypto-test-run` (part of `make check`) — SHA-256, HMAC-SHA256 and
@@ -1008,6 +1017,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and
   `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
   libc builds.
+- `tests/slopgfx/lifecycle.c` runs 128 deterministic display sessions over
+  socket pairs in both host builds. Each seed varies focus, resizes and input,
+  ending with close, EOF, a stale serial or invalid commit arguments. It checks
+  alternating slot ownership, replacement and discard serials, retained
+  first/last pixels after slot mutation, incremental versus full
+  composition and the surviving window's focus. Failures print the seed.
 - The normal and UBSan `slopgfx` host suites also link G4a's `scene.c`:
   compare 72 incremental moves with a full pixel reference, including stride
   padding; check raise, idle, close, short buffers and damage-list overflow.
@@ -1033,9 +1048,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   screenshot, drives PS/2 press/drag/release on both windows, checks stacking
   and exposed pixels. G5a checks both client buffers, Alt-Tab focus and Enter,
   stops one counter, clicks the other, kills the stopped client, checks the
-  surviving counter and closes it with X. The suite then exits with Esc,
-  kills a second renderer (status 137)
-  and switches a third session to tty2 with F2. Each must return to text
+  surviving counter and closes it with X. G5b also closes a running and a
+  stopped client with Alt-F4, checking focus and Enter on the survivor.
+  A corner drag grows a client and tests a click beyond its old bounds.
+  Maximise via the title control and restore via Alt-F10 check panel bounds,
+  the resized geometry and counter state. Shrink to minimum verifies exposure.
+  Other sessions test Esc, renderer death (status 137), Ctrl-Z and F2
+  followed by a switch back from tty2. Each must return to text
   before poweroff. No window is needed.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
   image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
@@ -1946,7 +1965,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   (names, types, modes, hard links): those rules are pinned by the hand-made
   `spam-unit` cases.
 - `make spam-archive-run` (part of `make check`; `scripts/tests/spam-archive-test.py`,
-  program `spam-archive`, scratch `build/test/spam-archive`): archives written by
+  program `spam-archive`, scratch `build/test/spam-archive`): cleanup of a
+  simulated previous run removes a populated 0500 directory without changing
+  the surviving targets of hard and symbolic links. Archives written by
   Python's `tarfile` (GNU, pax, ustar; plain and gzip) unpacked and compared entry by
   entry (types, permission bits, bytes, link targets, the fixed time, a 0700 root,
   umask 000 and 077); hostile archives each refused with their error and nothing

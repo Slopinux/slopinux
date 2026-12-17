@@ -40,7 +40,7 @@ static int print_entry(const char *path, const struct stat *st,
          box_glob_match(options->name, box_basename(path))) &&
         matches_type(st->st_mode, options->type)) {
         if (fputs(path, stdout) == EOF || fputc('\n', stdout) == EOF) {
-            box_error("write error");
+            box_write_error();
             return -1;
         }
     }
