@@ -1948,7 +1948,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   (names, types, modes, hard links): those rules are pinned by the hand-made
   `spam-unit` cases.
 - `make spam-archive-run` (part of `make check`; `scripts/tests/spam-archive-test.py`,
-  program `spam-archive`, scratch `build/test/spam-archive`): archives written by
+  program `spam-archive`, scratch `build/test/spam-archive`): cleanup of a
+  simulated previous run removes a populated 0500 directory without changing
+  the surviving targets of hard and symbolic links. Archives written by
   Python's `tarfile` (GNU, pax, ustar; plain and gzip) unpacked and compared entry by
   entry (types, permission bits, bytes, link targets, the fixed time, a 0700 root,
   umask 000 and 077); hostile archives each refused with their error and nothing

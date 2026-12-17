@@ -2,6 +2,15 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**SPAM archive test cleanup (2026-12-17):** repeated `spam-archive-run`
+could fail before the first case when removing an unpacked 0500 directory.
+The host test now makes only opened scratch directories writable before
+removal. The new regression failed before the fix with `ENOTEMPTY` on
+`previous/locked`. After the fix, the default build and two consecutive
+`BUILD=build/cleanup-regression` runs passed (744 checks, 210 cases,
+0 skipped each), as did `decisions-check`. Full `make check` started
+separately. No runtime or image changes.
+
 **sloplibc #281 (2026-12-17)** — reject nonregular TZ files without waiting
 on FIFOs, wipe shadow copies before release, retain destructor-less keys during
 teardown, and preserve the original worker launch error with a reusable handle.
