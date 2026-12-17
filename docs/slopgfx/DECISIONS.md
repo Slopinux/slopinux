@@ -135,6 +135,25 @@ file; the rules and the index of all decisions are in
   scale is limited to 1..16 at the command line. A framebuffer terminal, a font
   atlas/viewer and key input are later (G4).
 
+## D-183 — Opt-in KMS scanout with completion fencing
+
+- **Date:** 2026-12-17 · **Status:** implemented G7b on QEMU bochs-drm.
+- **Problem:** a framebuffer copy is not display completion. Alternating
+  outputs may lack last frame's changes and retain different old cursors.
+- **Choice:** `--kms` reuses one active CRTC matching fbdev. No modeset.
+  The renderer opens card0 and creates two bounded dumb buffers before
+  dropping credentials. Its private fd is close-on-exec and not passed
+  to clients. Only a matching flip-complete event retires the previous
+  page. Allow one pending flip; continue handling input and accumulating
+  scene damage while waiting. Repair the last update from retained RAM
+  and restore each page's own cursor. Unknown history starts with a full copy.
+- **Failure policy:** if setup or the first submission fails, report the
+  unsynchronised fbdev fallback. If completion becomes uncertain, do not
+  reuse the page. Bound waits to one second and exit via VT recovery.
+  Normal exit flips back to the original framebuffer before releasing the
+  mappings and DRM fd. Keep fbdev as default pending wider driver testing.
+  Receipt time is not a measurement of a physical monitor's light output.
+
 ## D-182 — Frame measurements and exposed-strip damage
 
 - **Date:** 2026-12-17 · **Status:** implemented G7a.

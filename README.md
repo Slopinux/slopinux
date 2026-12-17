@@ -40,7 +40,9 @@ counter processes, or `slopgfx desktop counter palette` to try the colour
 picker alongside a counter (D-174–D-179). Drag a title bar to move, drag
 the lower-right corner to resize and use left Alt-F10 to maximise or restore.
 Left Alt-Tab switches focus (white square); Enter increments the counter
-or cycles colours. Try `slopgfx desktop --control 1 'slopui press counter/main/increment'`
+or cycles colours. Try `slopgfx desktop --kms` for event-driven DRM page
+flips and `slopgfx bench --kms` for a 10-second drag benchmark (D-182, D-183).
+Use `slopgfx desktop --control 1 'slopui press counter/main/increment'`
 to increment the rear counter from Slopsh without changing focus
 ([script controls](docs/slopgfx/README.md#script-a-counter)).
 Click X to close a demo, press Esc to exit or F2 to

@@ -3,10 +3,19 @@
 
 #include "scene.h"
 #include "app.h"
+#include "kms.h"
+
+struct history {
+    struct region dirty[16];
+    unsigned count;
+    int valid, x, y;
+};
 
 struct desktop {
     struct scene scene;
     struct plane display;
+    struct history history[2];
+    struct kms *kms;
     int x, y, old_x, old_y, dx, dy;
     int grab, offset_x, offset_y, button, dropped;
     unsigned pressed, local_x, local_y, close_id;
@@ -29,6 +38,7 @@ unsigned desktop_focus(const struct desktop *d);
 void desktop_mouse(struct desktop *d, unsigned type, unsigned code, int value);
 void desktop_present(struct desktop *d);
 size_t desktop_copy(struct desktop *d, unsigned regions);
+size_t desktop_scanout(struct desktop *d, unsigned regions, int index, struct plane dst);
 int desktop_bench(struct desktop *d, struct peer peers[2]);
 void desktop_grant(struct desktop *d, unsigned target, int invoke);
 int desktop_session(const struct session *session);

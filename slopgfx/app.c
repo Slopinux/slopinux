@@ -20,6 +20,11 @@ const struct application *app_find(const char *name)
 int session_parse(struct session *session, int count, char **names)
 {
     struct session result = {0};
+    if (count > 0 && !strcmp(names[0], "--kms")) {
+        result.kms = 1;
+        names++;
+        count--;
+    }
     if (count >= 3 && (!strcmp(names[0], "--control") || !strcmp(names[0], "--observe"))) {
         if ((strcmp(names[1], "1") && strcmp(names[1], "2")) ||
             !names[2][0] || strlen(names[2]) > 4096)

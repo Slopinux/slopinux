@@ -107,7 +107,7 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   5x7 bitmap font (95 printable ASCII glyphs, 6x8 advance, `?` fallback, clipped
   rendering and saturating dimensions) and `slopgfx text [--] TEXT [--color RRGGBB]
   [--scale 1..16] [--hold N]`, centered on black (D-128). Image scaling/alpha,
-  BMP/PNG, Unicode text, a framebuffer terminal and DRM buffers are later.
+  BMP/PNG, Unicode text and a framebuffer terminal are later.
   `0xB8000` is still text memory, not a graphics framebuffer.
 - [Display session design (D-173)](ROADMAP.md#display-session-design-d-173):
   G4b (`slopgfx desktop`, D-174) renders `scene.c` into RAM and presents dirty
@@ -196,6 +196,31 @@ next frame serial, expected front serial and low word of the deadline.
 Only a matching committed increment completes the request successfully.
 The client treats a revoked or expired invoke as an unchanged frame.
 F8 closes the grant and the script channel; no grant survives session exit.
+
+### G7 presentation
+
+The default fbdev presenter copies dirty regions from retained RAM and
+restores the previous cursor. A replacement window invalidates its new
+footprint and only the old strips outside it (D-182). `slopgfx bench`
+separates scene composition from synthetic input-to-copy latency.
+
+On `--kms` (D-183), the renderer opens `/dev/dri/card0` and queries the
+single active CRTC before dropping credentials. Require the existing fbdev
+dimensions and zero offsets. Create two 32 bpp dumb buffers, each at most
+64 MiB with a checked pitch and mapping range. Register them as XRGB8888
+framebuffers and request legacy event-bearing page flips without modesetting.
+Only the renderer owns this private DRM fd. The interactive poll loop
+collects input and commits while a flip is pending but submits no other
+flip and writes neither display page until its matching completion arrives.
+The benchmark instead waits for each event to time it separately.
+
+On first use copy the entire retained output. With strict alternation, each
+subsequent page needs the previous frame's dirty regions, the current ones
+and removal of its own old cursor. An overflow already invalidates the
+whole scene. The completion cookie, event length, type and nonzero CRTC ID
+must match; zero CRTC is allowed for older event formats. A timeout or
+unexpected event ends the session rather than guessing which page is free.
+On normal teardown restore the initial framebuffer with a final confirmed flip.
 
 ## 3. Kernel
 

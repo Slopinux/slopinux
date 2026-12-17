@@ -179,6 +179,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-180 | Counter controls and atomic snapshots | [slopgfx](slopgfx/DECISIONS.md) |
 | D-181 | Scoped Slopsh control of one display client | [slopgfx](slopgfx/DECISIONS.md) |
 | D-182 | Frame measurements and exposed-strip damage | [slopgfx](slopgfx/DECISIONS.md) |
+| D-183 | Opt-in KMS scanout with completion fencing | [slopgfx](slopgfx/DECISIONS.md) |
 
 ---
 

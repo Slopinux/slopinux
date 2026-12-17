@@ -48,9 +48,24 @@ static int distribution(const char *label, long samples[FRAMES])
 
 static int drag(struct desktop *d)
 {
-    long compose[FRAMES], latency[FRAMES];
+    long compose[FRAMES], latency[FRAMES], completion[FRAMES];
     int w = d->display.width, h = d->display.height;
-    desktop_present(d);
+    struct kms *k = d->kms;
+    if (k) {
+        unsigned n = d->scene.pending;
+        scene_render(&d->scene);
+        desktop_scanout(d, n, k->next, k->buffers[k->next]);
+        if (kms_submit(k)) {
+            if (kms_close(k))
+                return 1;
+            (void)puts("slopgfx: flip unavailable; fallback fbdev (unsynchronised)");
+            k = NULL;
+            scene_damage(&d->scene, (struct region){0,0,w,h});
+        } else if (kms_wait(k))
+            return 1;
+    }
+    if (!k)
+        desktop_present(d);
     long idle = now(CLOCK_MONOTONIC);
     if (idle < 0 || until(idle+NS) || d->scene.pending || desktop_copy(d, 0))
         return 1;
@@ -77,23 +92,33 @@ static int drag(struct desktop *d)
         long before = now(CLOCK_MONOTONIC);
         scene_render(&d->scene);
         long after = now(CLOCK_MONOTONIC);
-        pixels += desktop_copy(d, n);
+        pixels += k ? desktop_scanout(d, n, k->next, k->buffers[k->next]) :
+                      desktop_copy(d, n);
         long end = now(CLOCK_MONOTONIC);
         if (input < 0 || before < input || after < before || end < after)
             return 1;
         compose[i] = after-before;
         latency[i] = end-input;
+        if (k) {
+            if (kms_submit(k) || kms_wait(k))
+                return 1;
+            end = now(CLOCK_MONOTONIC);
+            if (end < input)
+                return 1;
+            completion[i] = end-input;
+        }
         late += end > start+(i+1)*NS/HZ;
     }
     if (until(start+10L*NS))
         return 1;
     long end_cpu = now(CLOCK_PROCESS_CPUTIME_ID), finish = now(CLOCK_MONOTONIC);
     if (end_cpu < cpu || finish < start ||
-        printf("bench: fbdev %dx%d windows=8 stopped=1 idle_pixels=0 frames=%d\n",
-               w,h,FRAMES) < 0 ||
+        printf("bench: %s %dx%d windows=8 stopped=1 idle_pixels=0 frames=%d\n",
+               k ? "kms" : "fbdev",w,h,FRAMES) < 0 ||
         printf("bench: elapsed_us=%ld cpu_us=%ld copied_pixels=%zu late=%d\n",
                (finish-start)/1000, (end_cpu-cpu)/1000, pixels, late) < 0 ||
         distribution("compose", compose) < 0 || distribution("input_to_copy", latency) < 0 ||
+        (k && distribution("input_to_event", completion) < 0) ||
         fflush(stdout))
         return 1;
     return 0;

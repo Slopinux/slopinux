@@ -348,3 +348,34 @@ size_t desktop_copy(struct desktop *d, unsigned n)
     d->old_y = d->y;
     return copied;
 }
+
+/* Alternating buffers are one update behind the visible frame. Repair
+ * that damage from current retained RAM and erase this buffer's own cursor.
+ * The caller owns the flip fence and must never pass a busy destination. */
+size_t desktop_scanout(struct desktop *d, unsigned n, int index, struct plane dst)
+{
+    struct history *h = &d->history[index], *other = &d->history[index^1];
+    struct plane saved = d->display;
+    d->display = dst;
+    size_t copied = 0;
+    if (!h->valid) {
+        copied = copy(d, (struct region){0,0,dst.width,dst.height});
+        d->old_x = -1;
+    } else {
+        for (unsigned i = 0; i < other->count; i++)
+            copied += copy(d, other->dirty[i]);
+        d->old_x = h->x;
+        d->old_y = h->y;
+    }
+    /* A stationary cursor may also have been overwritten by the repair. */
+    if (!n && d->old_x == d->x && d->old_y == d->y)
+        d->old_x = -1;
+    copied += desktop_copy(d, h->valid ? n : 0);
+    h->valid = 1;
+    h->x = d->x;
+    h->y = d->y;
+    h->count = n;
+    memcpy(h->dirty, d->scene.dirty, n*sizeof h->dirty[0]);
+    d->display = saved;
+    return copied;
+}

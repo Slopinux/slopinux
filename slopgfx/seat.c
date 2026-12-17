@@ -127,10 +127,9 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
         return 1;
     struct pollfd fds[] = {{parent,POLLIN,0}, {keyboard,POLLIN,0}, {mouse,POLLIN,0},
                            {-1,POLLIN,0}, {-1,POLLIN,0}, {children,POLLIN,0},
-                           {-1,POLLIN,0}};
+                           {-1,POLLIN,0}, {-1,POLLIN,0}};
     int dropped = 0, alt = 0;
     int showing = 0;
-    desktop_present(d);
     if (printf("slopgfx: desktop ready renderer=%d\nslopgfx: clients=%d",
                (int)getpid(), (int)peers[0].pid) < 0 ||
         (peers[1].fd >= 0 && printf(",%d", (int)peers[1].pid) < 0) ||
@@ -148,10 +147,35 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
             timeout = next;
         fds[6].fd = ui->fd;
         fds[6].events = ui->request.op ? 0 : POLLIN;
-        desktop_present(d);
+        struct kms *k = d->kms;
+        if (k && !k->pending &&
+            (d->scene.pending || d->old_x != d->x || d->old_y != d->y)) {
+            unsigned n = d->scene.pending;
+            scene_render(&d->scene);
+            desktop_scanout(d, n, k->next, k->buffers[k->next]);
+            if (kms_submit(k)) {
+                if (k->serial || kms_close(k))
+                    return 1;
+                if (puts("slopgfx: flip unavailable; fallback fbdev (unsynchronised)") < 0 ||
+                    fflush(stdout))
+                    return 1;
+                d->kms = k = NULL;
+                scene_damage(&d->scene, (struct region){0,0,d->display.width,d->display.height});
+            }
+        }
+        if (!k)
+            desktop_present(d);
+        fds[7].fd = k && k->pending ? k->fd : -1;
+        if (fds[7].fd >= 0) {
+            int64_t now = milliseconds();
+            if (now < 0 || now >= k->deadline)
+                return 1;
+            if (timeout < 0 || k->deadline-now < timeout)
+                timeout = (int)(k->deadline-now);
+        }
         for (unsigned i = 0; i < 2; i++)
             fds[3+i].fd = peer_closing(&peers[i]) ? -1 : peers[i].fd;
-        if (poll(fds, 7, timeout) < 0) {
+        if (poll(fds, 8, timeout) < 0) {
             if (errno == EINTR) {
                 fds[6].revents = 0;
                 continue;
@@ -160,6 +184,13 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
         }
         if (fds[0].revents)
             return 1;
+        if (fds[7].revents) {
+            if (!k || fds[7].revents != POLLIN || kms_complete(k))
+                return 1;
+            if (k->serial == 1 &&
+                (puts("slopgfx: KMS flip event received") < 0 || fflush(stdout)))
+                return 1;
+        }
         if (fds[5].revents) {
             struct signalfd_siginfo info;
             if (fds[5].revents != POLLIN || read(children, &info, sizeof info) != sizeof info)
@@ -233,8 +264,7 @@ static int renderer(int parent, const struct session *session)
     if (keyboard < 0)
         return 1;
     int mouse = device(1);
-    if (mouse < 0 || fbdev_open(&fb, "/dev/fb0") < 0 ||
-        setgroups(0, NULL) || setgid(65534) || setuid(65534))
+    if (mouse < 0 || fbdev_open(&fb, "/dev/fb0") < 0)
         return 1;
     struct gfx_surface s = fb.surface;
     if (s.red.offset != 16 || s.green.offset != 8 || s.blue.offset || s.stride % 4 ||
@@ -243,8 +273,18 @@ static int renderer(int parent, const struct session *session)
         return 1;
     }
     struct plane p = {fb.map, fb.map_length/4, s.width, s.height, s.stride/4};
+    struct kms kms = {.fd = -1};
+    if (session->kms && kms_open(&kms, p.width, p.height)) {
+        int error = errno;
+        if (kms_close(&kms))
+            return 1;
+        (void)printf("slopgfx: KMS unavailable errno=%d; fallback fbdev (unsynchronised)\n", error);
+    }
+    if (setgroups(0, NULL) || setgid(65534) || setuid(65534))
+        return 1;
     if (desktop_init(&d, p, session) < 0)
         return 1;
+    d.kms = kms.fd >= 0 ? &kms : NULL;
     struct peer peers[2] = {{.fd = -1}, {.fd = -1}};
     int grant[2] = {-1,-1};
     if (session->invoke && pipe2(grant, O_CLOEXEC))
@@ -261,6 +301,8 @@ static int renderer(int parent, const struct session *session)
         (void)close(grant[0]);
     peer_stop(&peers[0]);
     peer_stop(&peers[1]);
+    if (kms_close(&kms))
+        result = 1;
     desktop_destroy(&d);
     return result;
 }
