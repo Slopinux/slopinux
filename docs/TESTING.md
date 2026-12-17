@@ -2017,10 +2017,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   installed package fail `spam check`'s comparison (Linux symbolic links are always
   0777). Metadata with the `[local-build]` table over 65,536 bytes is refused
   before anything runs; exactly 65,536 bytes builds. 2,391 checks as an ordinary
-  user (2026-12-16, through a short `BUILD` path because the checkout path is
-  longer than an AF_UNIX socket allows); the root-only cases are skipped as an
-  ordinary user and run in the root CI job. Report in
-  `build/reports/spam-build-*.txt`.
+  user (2026-12-16); the root-only cases are skipped as an ordinary user and run in
+  the root CI job. Report in `build/reports/spam-build-*.txt`.
 - `make run-test-spam-build` (part of `make run-tests`) boots `spam-build-selftest`
   as PID 1 (`scripts/make-spam-build-initramfs.py`: the real `spam`, slopsh,
   Slopbox and `sandbox-probe` in `/bin`, three recipes in `/fixtures`), moves the

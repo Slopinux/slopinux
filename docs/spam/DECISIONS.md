@@ -6261,10 +6261,11 @@ raised, its exit status and its class are unchanged. Host case
   path is refused even at mode 600, and a key inside a repository or SPAM state
   directory is refused with the publisher key-hygiene message; a missing parent
   directory names the key path. After the 2026-12-16 review fixes the script
-  passes 2,391 checks through a short `BUILD=/tmp/opencode/sb214` path (the
-  repository path is too long for the unchanged `hostile_destdir` AF_UNIX socket
-  case); `clippy-spam-library`, `clippy-spam` and `clippy-spam-build-fixture` are
-  clean; `make decisions-check` passes.
+  passes 2,391 checks; that run used a short `BUILD=/tmp/opencode/sb214` path
+  because the repository path was too long for the `hostile_destdir` AF_UNIX
+  socket case before #254 fixed the test (it now creates the socket node without
+  `bind()`); `clippy-spam-library`, `clippy-spam` and
+  `clippy-spam-build-fixture` are clean; `make decisions-check` passes.
 - **Question for the owners:** is accepting the generated key file in `--sign-key`
   the wanted compatibility rule, or should there be a separate publisher-key
   generation mode (for example `spam key generate --format seed FILE`) and a
