@@ -282,6 +282,24 @@ def main():
     finally:
         stop_logd(deep_logd)
 
+    # Exercise the actual PID 1 forwarder and journal, not just socket writes.
+    for order in ("flood-first", "quiet-first"):
+        logd = start_logd(overrides=env(journal=WORK / order))
+        try:
+            result = subprocess.run([BUILD / "bin/logfwd-test", order], env=env(),
+                                    capture_output=True, timeout=15)
+            check(f"{order}: queue drops counted and reported",
+                  result.returncode == 0 and wait_until(lambda: any(
+                      b"bytes dropped" in e.payload for e in raw_query("service=slopinit")[0])))
+            quiet, _ = raw_query("service=quiet")
+            check(f"{order}: quiet root records all reach the journal",
+                  [e.payload for e in quiet] == [f"quiet {i}\n".encode() for i in range(80)],
+                  f"received {len(quiet)} of 80")
+            check(f"{order}: flooding service still gets through",
+                  any(e.uid == 1000 for e in raw_query("service=noisy")[0]))
+        finally:
+            stop_logd(logd)
+
     logd = start_logd()
     ingest_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     ingest_sock.connect(str(WORK / "log.sock"))

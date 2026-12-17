@@ -3518,6 +3518,11 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 **Review #277 (2026-12-17)** — sloplog: integrate reload identity snapshots from #274. Partial headers and missing visible uid/gid reproduced; sloplog normal and UBSan PASS (69), combined KVM slopinit, host slopinit, logfwd (8) and sloplog PASS.
 
+**#287 (2026-12-17)** — PID 1 limits each service name to 16 KiB in the
+64 KiB FIFO. The host flood regression went from 0/80 quiet records to 80/80
+in both orders. Normal and UBSan sloplog (75 each), logfwd (8) and QEMU
+slopinit with and without the logger passed. Multiple floods can still fill the FIFO.
+
 ## In progress
 
 | Agent / model | Since | Task |

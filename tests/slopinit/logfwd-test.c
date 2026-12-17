@@ -44,6 +44,33 @@ static int identity_mode(void)
     return 0;
 }
 
+static int flood_mode(int quiet_first)
+{
+    logfwd_init();
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass == quiet_first) {
+            for (int i = 0; i < 3000; i++)
+                logfwd_record_identity("noisy", 42, i % 2 ? "out" : "err",
+                                       1000, 1000, "\n", 1);
+        } else {
+            for (int i = 0; i < 80; i++) {
+                char line[16];
+                int n = snprintf(line, sizeof line, "quiet %d\n", i);
+                if (n <= 0 || (size_t)n >= sizeof line)
+                    return 1;
+                logfwd_record("quiet", 43, "out", line, (size_t)n);
+            }
+        }
+    }
+    if (!logfwd_test_dropped())
+        return 1;
+    for (int i = 0; i < 50; i++) {
+        logfwd_flush();
+        sleep_ms(10);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     static const char payload[] = "0123456789abcdef";
@@ -51,6 +78,10 @@ int main(int argc, char **argv)
 
     if (argc > 1 && strcmp(argv[1], "identity") == 0)
         return identity_mode();
+    if (argc > 1 && strcmp(argv[1], "quiet-first") == 0)
+        return flood_mode(1);
+    if (argc > 1 && strcmp(argv[1], "flood-first") == 0)
+        return flood_mode(0);
     logfwd_init();
     logfwd_test_set_send_limit(8);
     logfwd_test_set_single_send(1);

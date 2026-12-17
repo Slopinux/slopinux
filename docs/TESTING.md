@@ -57,7 +57,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `mount`/`umount` pair and `dmesg`. `run-test-slopinit` also checks that `sloplog -f`
   follows a new service record. `run-test-slopinit-nolog` boots an image without the
   `sloplogd` binary: a `logger` unit retries the missing binary, a `console = no`
-  oneshot overflows PID 1's 64 KiB journal queue, and the selftest checks that PID 1
+  oneshot exceeds its share of PID 1's 64 KiB journal queue. `sloplog-test`
+  sends a uid-1000 flood before and after 80 quiet root records through the
+  forwarder, requiring all 80 in the journal and a loss report in either order.
+  The no-logger selftest checks that PID 1
   keeps serving the control socket and supervising, and that `sloplog` exits 1 with
   "cannot connect". `libc-test-fs` covers the `statfs`/`fstatfs`/`klogctl` wrappers.
   D-159: `libc-test-time.c` starts a worker between tokenizer calls and checks

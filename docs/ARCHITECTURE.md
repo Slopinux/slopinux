@@ -387,7 +387,8 @@ Common conventions every component follows. Expanded as components appear.
   follow mode. `sloplogd` writes checksummed records to `/var/log/slop/`, `fsync`s each
   one, rotates and recovers a truncated tail (D-053); a `login` writer cannot set a
   managed service name through `/dev/log`. `sloplogd` is an ordinary service; if it is
-  absent or dies, PID 1 never blocks: it queues up to 64 KiB of records, drops and counts
+  absent or dies, PID 1 never blocks: it queues up to 64 KiB of records
+  (at most 16 KiB per service name across both streams), drops and counts
   the rest, and still echoes the output of `console = yes` units to the console. The
   journal survives a daemon restart and, on the ext4 root, a reboot (D-054).
 - **Process conventions:** programs never assume fds 0–2 are open (slopinit guarantees them

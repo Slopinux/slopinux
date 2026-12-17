@@ -17,12 +17,23 @@
 
 #include "../sloplog/protocol.h"
 #include "logfwd.h"
+#include "service.h"
 #include "util.h"
 
 #define LOG_QUEUE_MAX 65536
+#define SERVICE_QUEUE_MAX (LOG_QUEUE_MAX / 4)
+
+/* Names survive restarts and table reordering. Both streams share a budget.
+ * The extra slot is for PID 1; old names drain normally across reloads. */
+struct budget {
+    size_t bytes;
+    char name[SLOP_NAME_MAX];
+};
+static struct budget budgets[SLOP_MAX_SERVICES + 1];
 
 struct log_record {
     struct log_record *next;
+    struct budget *budget;
     size_t len;
     size_t sent;
     char data[];
@@ -69,6 +80,7 @@ void logfwd_init(void)
         head = next;
     }
     tail = NULL;
+    memset(budgets, 0, sizeof budgets);
     queued_bytes = 0;
     dropped_bytes = 0;
     log_fd = -1;
@@ -115,6 +127,22 @@ static void logfwd_drop(size_t len)
         dropped_bytes += (unsigned long)len;
 }
 
+static struct budget *service_budget(const char *name)
+{
+    struct budget *unused = NULL;
+
+    for (size_t i = 0; i < sizeof budgets / sizeof budgets[0]; i++) {
+        if (budgets[i].bytes == 0)
+            unused = &budgets[i];
+        else if (strcmp(budgets[i].name, name) == 0)
+            return &budgets[i];
+    }
+    if (unused == NULL || strlen(name) >= sizeof unused->name)
+        return NULL;
+    (void)strcpy(unused->name, name);
+    return unused;
+}
+
 void logfwd_record_identity(const char *service, int pid, const char *stream,
                             uid_t uid, gid_t gid, const char *data, size_t len)
 {
@@ -140,7 +168,9 @@ void logfwd_record_identity(const char *service, int pid, const char *stream,
     if (header_len <= 0 || (size_t)header_len >= sizeof header)
         return;
     total = (size_t)header_len + len;
-    if (total > LOG_QUEUE_MAX || queued_bytes + total > LOG_QUEUE_MAX) {
+    struct budget *budget = service_budget(service);
+    if (budget == NULL || total > SERVICE_QUEUE_MAX - budget->bytes ||
+        total > LOG_QUEUE_MAX - queued_bytes) {
         logfwd_drop(total);
         return;
     }
@@ -150,6 +180,8 @@ void logfwd_record_identity(const char *service, int pid, const char *stream,
         return;
     }
     record->next = NULL;
+    record->budget = budget;
+    budget->bytes += total;
     record->len = total;
     record->sent = 0;
     memcpy(record->data, header, (size_t)header_len);
@@ -178,6 +210,7 @@ static void pop_record(void)
     if (head == NULL)
         tail = NULL;
     queued_bytes -= record->len - record->sent;
+    record->budget->bytes -= record->len;
     free(record);
 }
 
@@ -239,7 +272,7 @@ void logfwd_flush(void)
         /* The next flush reports the loss once the channel is healthy. */
         char note[128];
         int note_len = snprintf(note, sizeof note,
-                                "journal: %lu bytes dropped while unavailable\n",
+                                "journal: %lu bytes dropped by forwarder\n",
                                 dropped_bytes);
 
         if (note_len > 0 && (size_t)note_len < sizeof note) {
