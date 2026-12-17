@@ -2,6 +2,17 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #81: `-N` packaging revisions documented as unsupported (2026-12-17, branch
+`docs-spam-revision-semver`).** Documentation only, per the owners' decision of
+2026-12-16 (Option 1). `docs/spam/README.md` ("Formats and versions") now states that
+appending a Debian/RPM-style `-N` packaging revision to a version is not supported
+because SemVer reads `-N` as a pre-release identifier: `2.4.1-1` sorts before `2.4.1`
+and is not matched by `*`, `>=2.4` or `2.4.1`; no package revision field is added.
+The stale statements that #81 was open or awaiting a decision in this file,
+`docs/spam/HANDOFF.md` and `docs/spam/README.md` now record the decision. Evidence:
+`make decisions-check` PASS; `make decisions-check-test` PASS (9 checks); no code
+changed and no build or test suite was run.
+
 **Fifteen more reviewed PRs combined with main (branch `merge-reviewed-prs-2`, 2026-12-17,
 owner request, Claude Opus 5.5).** #256, #258 to #260, #262, #264 to #267, #270, #275,
 #276, #279, #284 and #285, each re-reviewed and approved, are merged here in number
@@ -1445,8 +1456,9 @@ or signature rejection in an isolated source copy made `spam-unit` fail as inten
 (`build/reports/spam-mutants.txt`). Reusable SPAM handoff guidance is now in docs/spam/README.md;
 the outdated handoff was retired after #4. At the owner's request a current
 [docs/spam/HANDOFF.md](spam/HANDOFF.md) is restored in #100 for the next session.
-#81 remains open in *Known issues*; #79, #80 and #82 were fixed on `main` and came in
-when `main` was merged into this branch.
+#81 was open in *Known issues* then; it was resolved by the owners' decision of
+2026-12-16 (Option 1, documented in docs/spam/README.md). #79, #80 and #82 were
+fixed on `main` and came in when `main` was merged into this branch.
 **Stage 8 #5 (D-097, 2026-12-06):** the `spam` command is implemented on
 `codex/spam-core`, based on PR #98 (now merged). The owner selected store objects
 and atomic generation switching, and initially rejecting unreadable entries.
@@ -3331,7 +3343,8 @@ all nineteen QEMU suites PASS. That branch's QEMU scripts requested no accelerat
 predates #65 below), so the
 `/dev/kvm` the runner reported ("KVM available") was not used.
 #61, #62, #70, #71 (account database) and #64, #65 (build and QEMU) are in separate
-pull requests; #81 stays open by the owner's decision.
+pull requests; #81 was later resolved by the owners' decision of 2026-12-16
+(Option 1, documented in docs/spam/README.md).
 **Issues #93, #95 and #96** (D-086, D-087) are resolved on branch
 `claude/issues-93-95-96-ba18a7`: CI has a third job that runs `make check` as root;
 the limit of the system-file owner rule is documented (root must never point
@@ -4454,13 +4467,6 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   that unpublished directory. #5 now provides atomic activation and retry recovery;
   inactive store objects are retained (no command removes them; the store cleanup
   of D-139 C5 is not built), and old generations until `spam clean` (D-131).
-- SPAM follow-up #81 is still open, non-blocking: `-N` is a SemVer pre-release, not a
-  package revision (adding a separate revision field needs an owner decision). The
-  other follow-ups #79 (wipe Ed25519's local signature), #80 (name the cause of a
-  `BadSemver` error) and #82 (document cross-style pre-release constraints) were fixed
-  on `main`.
-  PR #78 is closed without merging; its C implementation was not reused for #4.
-
 - Stage 6 #5b `passwd` is security-sensitive and has not had an independent review
   (D-048, D-057). A rigorous self-review on 2026-12-05 covered real-uid target selection,
   old-password reauthentication, symlink/hard-link/owner/mode checks, atomic shadow
@@ -4756,7 +4762,8 @@ audit intact.
    in; its agent's choices await the owners. Left on #11: `spam install --build NAME`
    and `install NAME --build`/`--binary` (after the owners answer D-139's question on
    how repositories carry recipes), and a minimal seccomp filter.
-   #81 remains a non-blocking follow-up (#79, #80 and #82 were fixed on `main`).
+   #81 is resolved by the owners' decision of 2026-12-16 (Option 1, documented in
+   docs/spam/README.md); #79, #80 and #82 were fixed on `main`.
    Item #13 (HTTPS): part 3 (`sloptls/` X.509, D-115) is PR #123 on
    `stage8-13c-x509` (part 2, PR #114, is merged); the owners answered D-115's open
    questions on 2026-12-07 and fix round 2 implemented them, and fix round 3
