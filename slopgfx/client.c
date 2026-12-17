@@ -5,8 +5,9 @@
 #include <sys/stat.h>
 
 #include "app.h"
+#include "terminal.h"
 
-int client_main(const struct application *app)
+static int client_loop(const struct application *app)
 {
     struct stat st;
     int seals = fcntl(SLOT_FD, F_GET_SEALS);
@@ -24,6 +25,11 @@ int client_main(const struct application *app)
     uint32_t front = 0;
     for (uint32_t serial = 1; serial; serial++) {
         struct message m;
+        if (app->frame == terminal_frame) {
+            int result = terminal_next();
+            if (result)
+                return result < 0;
+        }
         if (channel_read(CHANNEL_FD, &m, 0) || m.serial != serial)
             return 1;
         if (serial == 1 || m.op == CONFIGURE) {
@@ -45,7 +51,9 @@ int client_main(const struct application *app)
             /* Otherwise draw the unchanged state for this serial. */
         } else if (m.op == CLOSE && !m.x && !m.y) {
             return 0;
-        } else if (!(m.op == ACTIVATE && !m.x && !m.y) &&
+        } else if (!(app->frame == terminal_frame &&
+                     (m.op == TERM_KEY || m.op == TERM_READ || m.op == TERM_SCROLL)) &&
+                   !(m.op == ACTIVATE && !m.x && !m.y) &&
                    !(m.op == PRESS && m.x < s.width && m.y < s.height))
             return 1;
         int configure = m.op == CONFIGURE;
@@ -66,4 +74,12 @@ int client_main(const struct application *app)
         writable ^= 1;
     }
     return 0;
+}
+
+int client_main(const struct application *app)
+{
+    int result = client_loop(app);
+    if (app->frame == terminal_frame)
+        terminal_stop();
+    return result;
 }

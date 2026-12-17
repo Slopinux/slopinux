@@ -12,7 +12,8 @@ enum {
     GRANT_FD = 5, UI_FD = 9,
     HELLO = 1, CONFIGURE, PRESS, COMMIT, RELEASE, ACTIVATE, CLOSE, INVOKE,
     UI_INSPECT, UI_ENABLED, UI_PAUSED, UI_EQUALS, UI_PRESS,
-    UI_DONE, UI_DENIED, UI_DISABLED, UI_STALE, UI_TIMEOUT, UI_UNKNOWN, UI_READ_ONLY
+    UI_DONE, UI_DENIED, UI_DISABLED, UI_STALE, UI_TIMEOUT, UI_UNKNOWN, UI_READ_ONLY,
+    TERM_KEY, TERM_READY, TERM_READ, TERM_SCROLL
 };
 struct message { uint32_t op, serial, x, y; };
 
@@ -26,6 +27,8 @@ struct peer {
     const uint32_t *pixels[2];
     uint32_t front_serial, snapshot;
     int counter;
+    int terminal, readable;
+    uint32_t notice;
     unsigned writable;
     uint32_t serial;
     unsigned width, height, wanted_w, wanted_h;
@@ -46,6 +49,7 @@ int peer_press(struct peer *p, unsigned x, unsigned y);
 int peer_resize(struct peer *p, unsigned width, unsigned height);
 int peer_resizing(const struct peer *p);
 int peer_activate(struct peer *p);
+int peer_key(struct peer *p, unsigned code, int shift, int ctrl);
 int peer_dispatch(struct peer *p, struct desktop *d, unsigned id);
 
 #endif

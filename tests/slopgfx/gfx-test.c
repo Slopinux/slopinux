@@ -19,6 +19,7 @@
 #include "channel.h"
 #include "ui.h"
 #include "surface.h"
+#include "terminal.h"
 
 static int failures;
 static int checks;
@@ -817,6 +818,73 @@ static void test_resize(void)
     check(!close(pair[0]) && !close(pair[1]), "close resize endpoints");
 }
 
+static void test_terminal(void)
+{
+    static struct terminal t;
+    term_resize(&t, 56, 40);
+#define FEED(text) term_feed(&t, (const unsigned char *)(text), sizeof(text)-1)
+    FEED("abcd");
+    check(t.x == 4 && t.y == 0 && t.grid[0][3].ch == 'd', "terminal delays right-edge wrap");
+    FEED("e\r\nf");
+    check(t.y == 1 && t.grid[0][0].ch == 'e' && t.grid[1][0].ch == 'f',
+          "terminal wraps and scrolls the bottom row");
+    FEED("\033[1;3");
+    FEED("2;44mab\033[0mZ");
+    check(t.grid[1][1].fg == 10 && t.grid[1][2].bg == 4 && t.grid[1][3].fg == 7,
+          "split terminal style and reset");
+    FEED("\r\033[2G\033[Kx");
+    check(t.grid[1][0].ch == 'f' && t.grid[1][1].ch == 'x' && t.grid[1][2].ch == ' ',
+          "Slopsh editor moves by column and clears the tail");
+    FEED("\033[?25l\033]0;ignored\033\\\033[999999999;99999999H!");
+    check(t.hidden && t.grid[1][3].ch == '!', "terminal clamps coordinates and ignores titles");
+    FEED("\033[?25h\033[2J\033[H\033[;;;;;;;;;;;;;;;;mabc\bX");
+    check(!t.hidden && t.grid[0][2].ch == 'X' && t.grid[1][3].ch == ' ',
+          "terminal recovers from too many parameters");
+    FEED("\r\nxy");
+    term_resize(&t, 32, 24);
+    check(t.rows == 1 && t.cols == 2 && t.grid[0][0].ch == 'x' && t.grid[0][1].ch == 'y',
+          "terminal shrink keeps the cursor line");
+    term_resize(&t, CLIENT_W, CLIENT_H);
+    check(t.cols == 29 && t.rows == 10 && t.grid[0][2].ch == ' ' && t.grid[1][0].ch == ' ',
+          "terminal grow clears previously clipped cells");
+    for (unsigned i = 0; i < HISTORY+20; i++)
+        FEED("\r\nH");
+    term_scroll(&t, 1);
+    check(t.retained == HISTORY && t.offset == 9 &&
+          t.history[(t.head+HISTORY-t.offset)%HISTORY][0].ch == 'H',
+          "bounded terminal history wraps and pages with a line of overlap");
+    FEED("\r\nI");
+    check(t.offset == 10 && t.grid[9][0].ch == 'I',
+          "output while reading history preserves the visible position");
+    term_scroll(&t, 0);
+    term_scroll(&t, 0);
+    check(!t.offset, "terminal Page Down stops at live output");
+#undef FEED
+    uint32_t b;
+    check(term_key(46, 0, 1, &b) == 1 && b == 3 && term_key(2, 1, 0, &b) == 1 &&
+          b == '!' && term_key(57, 0, 0, &b) == 1 && b == ' ' &&
+          term_key(105, 0, 0, &b) == 3 && b == 0x445b1b &&
+          term_key(111, 0, 0, &b) == 4 && b == 0x7e335b1b && !term_key(60,0,0,&b),
+          "terminal keyboard maps Ctrl-C, Shift, Space, Left and Delete but not F2");
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair)) {
+        check(0, "terminal fixture");
+        return;
+    }
+    struct peer p = {.fd=pair[0], .serial=1, .front_serial=1};
+    struct message m;
+    check(!channel_send(pair[1], (struct message){TERM_READY,1,0,0}) &&
+          peer_dispatch(&p, NULL, 1) < 0, "ordinary client cannot request PTY reads");
+    p.terminal = 1;
+    check(!peer_key(&p, 30, 0, 0) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == TERM_KEY && m.y == 'a' && m.x == 1 &&
+          !channel_send(pair[1], (struct message){TERM_READY,1,0,0}) &&
+          !peer_dispatch(&p, NULL, 1) && p.readable && p.waiting &&
+          !channel_send(pair[1], (struct message){TERM_READY,1,0,0}) &&
+          peer_dispatch(&p, NULL, 1) < 0, "one readiness notice may cross a key request");
+    check(!close(pair[0]) && !close(pair[1]), "close terminal fixture");
+}
+
 static void test_surface(void)
 {
     static uint32_t src[320*180], dst[358*182];
@@ -1140,6 +1208,7 @@ int main(int argc, char **argv)
     test_grants();
     test_scanout();
     test_surface();
+    test_terminal();
     test_resize();
     check(lifecycle_fuzz(), "128 display lifetimes: resize, focus, invalid commits and exit");
     test_desktop();

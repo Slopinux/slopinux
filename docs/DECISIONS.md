@@ -182,6 +182,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-183 | Opt-in KMS scanout with completion fencing | [slopgfx](slopgfx/DECISIONS.md) |
 | D-184 | Fixed software canvas and Bars port | [slopgfx](slopgfx/DECISIONS.md) |
 | D-185 | Local application compatibility lab | [slopgfx](slopgfx/DECISIONS.md) |
+| D-186 | Windowed Slopsh over a private PTY | [slopgfx](slopgfx/DECISIONS.md) |
 
 ---
 
