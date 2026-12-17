@@ -465,6 +465,7 @@ fn download(
     }
     let mut results: Vec<Option<repo_http::Fetched>> = requests.iter().map(|_| None).collect();
     let mut outcome: core::result::Result<(), FetchError> = Ok(());
+    let mut trust_error: Option<Error> = None;
     for run in order {
         if stopped.is_some() || outcome.is_err() || results.iter().flatten().any(|r| r.is_err()) {
             break;
@@ -472,7 +473,15 @@ fn download(
         let index: Vec<usize> = (0..requests.len()).filter(|&i| runs[i] == run).collect();
         let batch: Vec<Request> =
             index.iter().map(|&i| Request { urls: requests[i].urls.clone(), content: requests[i].content }).collect();
-        let trust = anchors(run)?;
+        // Earlier downloads already finish their lines. Keep the common cleanup
+        // on CA failure as a safeguard if progress reporting changes (#195).
+        let trust = match anchors(run) {
+            Ok(trust) => trust,
+            Err(e) => {
+                trust_error = Some(e);
+                break;
+            }
+        };
         let mut observer = |event: Event<'_>| {
             let event = renumber(event, &index);
             if let Some(r) = render.as_mut() {
@@ -505,6 +514,9 @@ fn download(
         progress::write_stderr(&r.finish());
     }
     if let Some(e) = stopped {
+        return Err(e);
+    }
+    if let Some(e) = trust_error {
         return Err(e);
     }
     outcome.map_err(|e| {

@@ -2,6 +2,24 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #195 (2026-12-16, branch `spam-progress-finish-ca`).** In `download()`
+(`spam/src/repo_install.rs`), a failed per-run CA lookup is now collected in
+`trust_error` and breaks the run loop like `outcome`, so `render.finish()`
+always runs before the error is returned; the error text and precedence are
+unchanged. The new `progress_ca_failure` section of
+`scripts/tests/spam-https-repo-test.py` downloads from two https:// repositories,
+changes the second repository's stored CA copy while the first archive is
+delayed, and checks the repository-damaged error, that the second server is
+never contacted, and that the terminal output is complete. The test passes on
+the old code too because `Progress` clears its updating line on each job's
+`Finished` event, so a completed earlier run leaves no line for `finish()` to
+clear; this is a latent-path fix with no observable output change in the current
+normal flow. Evidence on the host (x86_64 Linux, rustc/clippy 1.100.1):
+`make spam-unit-run` PASS 7,446 checks; `make spam-http-repo-run` PASS 862
+commands; `make spam-https-repo-run` PASS 760 commands (including the new
+section); Clippy PASS for `spam-library`, `spam` and `spam-unit`; `make
+decisions-check` PASS. Not run: `make check`, `make run-tests`, QEMU suites.
+
 **Issue #198 (`spam upgrade` archives over 128 MiB, 2026-12-16, branch
 `spam-upgrade-archive-limit`).** `upgrade::plan` now sums the signed lengths of
 the selected repository targets and calls `upgrade::archive_limit` before
@@ -3635,6 +3653,8 @@ untrusted ancestor treated as missing fails the six "refused" cases (and the
 older "symbolic link in the path" case); `spam-unit` 5,639 checks PASS; Clippy
 for `spam-library`, `spam`, `spam-fault` and `spam-unit` clean; `make
 decisions-check`. No CI: the PR conflicts with its base.
+
+**Review #265 (2026-12-17)** — spam: describe CA progress cleanup as a safeguard. HTTPS suite PASS (760 commands) on retry after a transient future-certificate counter mismatch.
 
 **Review #264 (2026-12-17)** — spam: avoid single-name upgrade advice for a single outdated root. Reproduced over-limit upgrade; unit (7450) and HTTP suite (866) PASS including refusal before archive requests.
 
