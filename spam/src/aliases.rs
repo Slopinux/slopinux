@@ -244,13 +244,11 @@ pub fn audit(dir: &Fd, layout: &Layout, state: &str, policy: Policy) -> Result<(
     if st.st_uid != policy.owner() || st.st_mode & 0o7777 != policy.dir_mode() {
         return Err(Error::Dirty("aliases".to_string()));
     }
-    let mut expected: Vec<&String> = layout.trees.keys().chain(layout.links.keys()).collect();
+    let mut expected: Vec<&str> = layout.trees.keys().chain(layout.links.keys()).map(String::as_str).collect();
     expected.sort();
     let actual = dir.children()?;
-    if !actual.iter().eq(expected.iter().copied()) {
-        return Err(Error::Dirty(
-            "missing or unmanaged entries in aliases".to_string(),
-        ));
+    if let Some(mismatch) = store::first_name_mismatch(&actual, &expected) {
+        return Err(Error::Dirty(format!("missing or unmanaged entries in aliases/: {}", mismatch)));
     }
     for (alias, tree) in &layout.trees {
         audit_tree(dir, alias, tree, state, policy)?;

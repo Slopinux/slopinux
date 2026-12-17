@@ -604,9 +604,9 @@ def hostile_destdir():
     held("hardlink", lambda dd, a: ((dd / "a").write_text("a"), os.link(dd / "a", dd / "b")), "is a hard link")
     held("fifo", lambda dd, a: os.mkfifo(dd / "p"), "device, FIFO or socket")
     def sock(dd, a):
-        s = socket.socket(socket.AF_UNIX)
-        s.bind(str(dd / "s"))
-        s.close()
+        # A socket node without bind(): sun_path is limited to 108 bytes and this
+        # path grows with the checkout path (issue #190). mknod needs no privilege.
+        os.mknod(dd / "s", stat.S_IFSOCK | 0o600)
     held("socket", sock, "device, FIFO or socket")
     held("setgid", lambda dd, a: ((dd / "g").write_text("g"), os.chmod(dd / "g", 0o2755)), "set-group-ID")
     held("non-utf8", lambda dd, a: open(os.path.join(bytes(dd), b"\xff"), "wb").close(), "not UTF-8")
@@ -1177,7 +1177,8 @@ def dependency_refusals(repo):
     obj = st / "store" / sha(PKGS["cc1"])
     remedy = ("If spam check passes, no profile uses it: remove that directory and build again (spam unpacks it again from its archive). "
               "If spam check reports it, a profile uses it too, and removing it would damage that profile\n")
-    check(err(res).splitlines()[-1] + "\n" == f"spam: the store object {obj} of build dependency cc@1.0 is damaged; the store audit reports: bin/cc. " + remedy,
+    check(err(res).splitlines()[-1] + "\n" == f"spam: the store object {obj} of build dependency cc@1.0 is damaged; "
+          f"the store audit reports: store/{obj.name}/root/bin/cc. " + remedy,
           f"refused: a modified store object names the package and the object {err(res)}")
     run(st, "check")
     shutil.rmtree(obj)

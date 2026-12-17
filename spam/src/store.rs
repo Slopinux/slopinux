@@ -537,7 +537,10 @@ impl Store {
             }
         }
         if self.db.is_default(p) {
-            check_paths(&self.current_tree()?, p, &self.path, self.policy().owner())?;
+            check_paths(&self.current_tree()?, p, &self.path, self.policy().owner()).map_err(|e| match e {
+                Error::Dirty(path) => Error::Dirty(format!("{}/current/tree/{}", self.target.shown_profile(), path)),
+                other => other,
+            })?;
         }
         Ok(())
     }
@@ -828,7 +831,7 @@ fn audit_directory(root: &Fd, files: &[File], owner: u32, shown_root: &str) -> R
 }
 /// The first name by which the sorted `actual` and `expected` entries differ,
 /// with whether it is unexpected or missing.
-fn first_name_mismatch(actual: &[String], expected: &[&str]) -> Option<String> {
+pub(crate) fn first_name_mismatch(actual: &[String], expected: &[&str]) -> Option<String> {
     let mut a = 0;
     let mut e = 0;
     while a < actual.len() && e < expected.len() {
@@ -837,12 +840,12 @@ fn first_name_mismatch(actual: &[String], expected: &[&str]) -> Option<String> {
                 a += 1;
                 e += 1;
             }
-            core::cmp::Ordering::Less => return Some(format!("unexpected entry {}", actual[a])),
+            core::cmp::Ordering::Less => return Some(format!("unexpected entry {}", crate::display::line(&actual[a]))),
             core::cmp::Ordering::Greater => return Some(format!("missing entry {}", expected[e])),
         }
     }
     if let Some(name) = actual.get(a) {
-        Some(format!("unexpected entry {}", name))
+        Some(format!("unexpected entry {}", crate::display::line(name)))
     } else {
         expected.get(e).map(|name| format!("missing entry {}", name))
     }
@@ -889,7 +892,10 @@ fn audit_payload(
             format!("{}/{}", prefix, name)
         };
         let file = files[path.as_str()];
-        expected_file(root, &name, file, owner)?;
+        expected_file(root, &name, file, owner).map_err(|e| match e {
+            Error::Dirty(path) => Error::Dirty(format!("{}/{}", shown_root, path)),
+            other => other,
+        })?;
         if file.kind == "directory" {
             audit_payload(&root.dir(&name)?, &path, files, owner, shown_root)?;
         }

@@ -5,8 +5,8 @@
 #include <sys/types.h>
 
 /*
- * Slopinux <time.h> (C17 7.27, POSIX), D-016. Single-threaded: gmtime, localtime and
- * the time-zone state are static. Time zones come from TZ (POSIX TZ strings and
+ * Slopinux <time.h> (C17 7.27, POSIX), D-016, D-159. gmtime and localtime
+ * each return per-thread storage. Time zones come from TZ (POSIX TZ strings and
  * RFC 8536 TZif files), defaulting to /etc/localtime, then UTC.
  */
 
@@ -53,7 +53,10 @@ struct tm *gmtime(const time_t *timer);
 struct tm *gmtime_r(const time_t *timer, struct tm *result);
 time_t timegm(struct tm *tm);
 
-/* Local time, following TZ (see tzset). */
+/* Local time, following TZ. tm_zone can refer to thread-local storage:
+ * copy before thread exit or a conversion with different zone rules.
+ * Serialize direct reads of these globals against zone updates. Conversions
+ * synchronize the cache and snapshot TZ and TZDIR together. */
 extern char *tzname[2];
 extern long timezone; /* seconds west of UTC of standard time */
 extern int daylight;  /* nonzero if the zone ever uses daylight saving time */

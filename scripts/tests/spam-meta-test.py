@@ -66,6 +66,7 @@ def test(c):
     info = value("info", "kit")
     assert info["reason"] == "explicit" and info["version"] == "1.0.0", info
     same("files kit", value("files", "kit"), [])
+    same("plain files kit", c["invoke"](["files", "kit"]).stdout, b"")
     same("verify kit", value("verify", "kit")["ok"], True)
     same("owns", value("owns", "bin/metatool"), ["metatool"])
     same("deps", value("deps", "kit"), ["metalib@1.0.0", "metatool@1.0.0"])

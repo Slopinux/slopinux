@@ -237,6 +237,23 @@ def boot_one(image, log_path):
         stop_qemu(process, log, console, False, "boot 1")
         return False
 
+    start = len(console.output)
+    console.type(b"stat /root; stat /home; stat /home/alice; "
+                 b"printf '%s-%s\\n' home end\n")
+    done = console.wait_for(b"home-end\r\n", 15)
+    out = console.output[start:console.seen]
+    root_out, _, rest = out.partition(b"  File: /home\r\n")
+    home_out, _, alice_out = rest.partition(b"  File: /home/alice\r\n")
+    check("/root is root-only mode 0700",
+          done and b"  File: /root\r\n" in root_out and
+          b"  Mode: (0700)" in root_out and b"  Uid: 0 Gid: 0\r\n" in root_out)
+    check("/home is root:root mode 0755",
+          done and b"  Mode: (0755)" in home_out and
+          b"  Uid: 0 Gid: 0\r\n" in home_out)
+    check("/home/alice is alice-only mode 0700",
+          done and b"  Mode: (0700)" in alice_out and
+          b"  Uid: 1000 Gid: 1000\r\n" in alice_out)
+
     check("the per-user service starts in boot 1",
           run_command(console, b"/bin/slopctl status userdemo\n",
                       b"state=running", 20))
@@ -301,6 +318,14 @@ def boot_two(image, log_path):
           run_command(console, b"id\n", b"uid=1001(bob)", 15) and
           console.wait_for(b"gid=1001(bob)", 15))
     check("whoami prints bob", run_command(console, b"whoami\n", b"bob\r\n", 15))
+    check("bob's home is bob-only mode 0700",
+          run_command(console, b"stat /home/bob\n", b"Mode: (0700)", 15) and
+          console.wait_for(b"Uid: 1001 Gid: 1001\r\n", 15))
+    check("bob can create and read a private file",
+          run_command(console, b"echo bob-private > /home/bob/private && "
+                                b"cat /home/bob/private\n",
+                      b"bob-private\r\n", 15) and
+          console.wait_for(SHELL_PROMPT, 15))
     # The setuid passwd on the persistent root, run by an ordinary user (D-083).
     console.type(b"passwd\n")
     check("passwd asks bob for the old password",
@@ -318,19 +343,27 @@ def boot_two(image, log_path):
                         time.monotonic() - sent, LOGIN_TIMEOUT))
     check("bob changes his own password with passwd", updated)
     check("bob's shell survives passwd", console.wait_for(SHELL_PROMPT, 15))
-    check("the per-user service wrote its identity as alice",
+    check("bob cannot read alice's home",
           run_command(console, b"cat /home/alice/userdemo-id\n",
-                      b"uid=1000(alice)", 15))
+                      b"Permission denied\r\n", 15))
     console.type(b"logout\n")
     check("bob's logout returns to the login prompt",
           console.wait_for(LOGIN_PROMPT, 15))
 
     check("the baked-in second user can log in",
           login(console, b"alice", b"secret"))
+    check("the per-user service wrote its identity as alice",
+          run_command(console, b"cat /home/alice/userdemo-id\n",
+                      b"uid=1000(alice)", 15))
     check("id resolves alice through /etc/passwd",
           run_command(console, b"id\n", b"uid=1000(alice)", 15) and
           console.wait_for(b"gid=1000(alice)", 15))
     check("whoami prints alice", run_command(console, b"whoami\n", b"alice\r\n", 15))
+    check("alice cannot list bob's home",
+          run_command(console, b"ls /home/bob\n", b"Permission denied\r\n", 15))
+    check("alice cannot read bob's private file",
+          run_command(console, b"cat /home/bob/private\n",
+                      b"Permission denied\r\n", 15))
     console.type(b"logout\n")
     check("alice's logout returns to the login prompt",
           console.wait_for(LOGIN_PROMPT, 15))
