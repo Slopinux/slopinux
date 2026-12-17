@@ -1020,9 +1020,11 @@ def configured_limits(v):
     slow = ("dripall", 2.0)
     write(user_file, "[download]\nattempt_timeout_ms = 800\n")
     error = add("attempt 800 ms", 1)
-    # With one server the per-file limit derived from these values (D-118) is the
-    # attempt limit itself; whichever ends the file first, it ends at 0.8 s.
-    assert ("download took too long" in error["message"] or "overall limit" in error["message"]) \
+    # With one server there is no separate per-file deadline beyond the attempt's
+    # own total limit (D-118, issue #182): the attempt limit ends the file at 0.8 s
+    # and is reported as the attempt limit, not as an overall limit over servers.
+    assert "download took too long" in error["message"] \
+        and "overall limit" not in error["message"] \
         and took["attempt 800 ms"] < 1.5, (error, took)
     run("config", "set", "download.attempt_timeout_ms", "6000")
     add("attempt 6000 ms", 0, keep=True)

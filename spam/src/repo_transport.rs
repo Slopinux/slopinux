@@ -100,9 +100,10 @@ pub fn archive_source<'a>(entry: &Entry, target: &'a Target) -> ArchiveSource<'a
         }
         Location::Path(path) => ArchiveSource::Local(path),
         // Archives come only from the repository's own servers (owners' answer of
-        // 2026-12-07) and a local directory causes no network request: a full URL
-        // is refused for both kinds (an HTTP repository's update already fails on
-        // such an entry, repo_cli.rs).
+        // 2026-12-07): a full URL is refused for both kinds, and a local directory
+        // causes no network request. An HTTP repository's update accepts such an
+        // entry (owners' answer 171.b, 2026-12-11; repo_cli.rs); only installing
+        // that package is refused, here, before any request is made.
         Location::Url(url) => ArchiveSource::Unsupported(format!(
             "its location {} is a full URL; archives come only from the repository itself",
             url

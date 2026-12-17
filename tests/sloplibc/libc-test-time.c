@@ -276,6 +276,12 @@ static void test_strftime(void)
     tm.tm_mon = -3;
     expect(strftime(buf, sizeof buf, "%a %A %b %B", &tm) == 7 && strcmp(buf, "? ? ? ?") == 0,
            "strftime prints ? for out-of-range names");
+    /* A caller-supplied LONG_MIN offset must not be negated in signed arithmetic. */
+    memset(&tm, 0, sizeof tm);
+    tm.tm_gmtoff = -9223372036854775807L - 1; /* LONG_MIN (sloplibc has no limits.h) */
+    expect(strftime(buf, sizeof buf, "%z", &tm) == 19 &&
+               strcmp(buf, "-256204778801521530") == 0,
+           "strftime %z of the LONG_MIN gmtoff does not overflow");
 }
 
 static void test_zones(void)

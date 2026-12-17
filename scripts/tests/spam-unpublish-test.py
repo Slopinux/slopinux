@@ -93,6 +93,14 @@ def basics(p, directory, digest, archives):
     p.cval(fresh, "repo", "add", "main", directory, "--root-sha256", digest)
     assert p.cerr(fresh, "install", "app@1.0.0")["code"] == "not-found"
     assert p.cerr(fresh, "install", "app")["code"] == "not-found"
+    # Import names every missing listed package, including one its repository removed.
+    listed = p.base / "import-missing.txt"
+    listed.write_bytes(b"# spam export 1\naaa@1.0.0\napp@1.0.0\n")
+    listed.chmod(0o600)
+    error = p.cerr(fresh, "import", listed)
+    assert error["code"] == "not-found" and error["message"].startswith("nothing was imported:"), error
+    assert "aaa@1.0.0" in error["message"] and "app@1.0.0" in error["message"], error
+    assert "repository main removed every version of it: 1.0.0 (broken build" in error["message"], error
     # Answer 155.b: check warns (and passes); the package stays installed.
     checked = p.cval(state, "check")
     assert checked["ok"] and [(g["name"], g["reason"]) for g in checked["unpublished"]] == [("app", "broken build \u202e")], checked
@@ -103,6 +111,21 @@ def basics(p, directory, digest, archives):
     info = p.cval(state, "info", "app")
     assert info["removal"] == {"repository": "main", "reason": "broken build \u202e"}, info
     assert p.cval(state, "info", "libgreet")["removal"] is None
+    # A damaged repository list leaves the installed package's info usable, with
+    # the optional removal annotation unknown.
+    repo_list = state / "repositories/list.json"
+    saved_list = repo_list.read_text()
+    repo_list.write_text("{")
+    try:
+        broken = p.cval(state, "info", "app")
+        assert broken["name"] == "app" and broken["version"] == "1.0.0" and broken["removal"] is None, broken
+    finally:
+        repo_list.write_text(saved_list)
+    # Doctor passes check's unpublished warning on in its notes, naming the profile.
+    doctor = p.cval(state, "doctor")
+    expected = ("app 1.0.0 (profile default) is installed from repository main, which no longer offers it "
+                "(it was removed from the repository: broken build \u202e); it stays installed")
+    assert doctor["ok"] and expected in doctor["notes"], doctor
     error = p.cerr(state, "info", "app@2.0.0")
     assert error["code"] == "not-found" and "repository main removed every version of it" in error["message"] and \
         "1.0.0 (broken build \u202e)" in error["message"], error

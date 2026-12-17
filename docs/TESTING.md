@@ -358,7 +358,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
   builds and the UBSan production `slopuser`/`passwd` refusal paths (D-056).
-- `make slopbox-test-ubsan` (part of `make check`) — the 208-check Slopbox host suite
+- `make slopbox-test-ubsan` (part of `make check`) — the 227-check Slopbox host suite
   against `slopbox-ubsan`, invoked through a symlink named `slopbox` because the
   dispatcher uses `argv[0]`.
 - `make slopfetch-test` (part of `make check`) — 47 host checks for the second
@@ -2996,7 +2996,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   and `check` still work). `run-test-spam-core` checks that root's `clean` reduced
   the system scope's generations. Mutants killed: removal without the rename (the
   review's M8), listed databases left unchecked, a link to a listed generation
-  reported as `io`.
+  reported as `io`. Issue #197 adds `clean_finish_matrix`: a state with a partly
+  emptied `.clean-g-...` directory (aliases and database removed, directories
+  already 0700, previous.json and tree left) and two older listed states; an
+  error and SIGKILL at each of the 10 checkpoints, including the finish loop's
+  `generation-emptying` and `generation-removed`, leave `check` passing, the
+  history a chain and every listed state complete, and the next `clean --yes`
+  leaves exactly the kept generations. Mutant killed: removing the fault hook
+  from the finish loop.
   `run-test-spam-core` adds the system scope: uid 1000 reads the history and is
   refused `rollback` and `clean`; root rolls back, undoes it and cleans.
   Local results (2026-12-12, emulated x86_64): `spam-unit` 3,689 checks, `spam-fuzz`
