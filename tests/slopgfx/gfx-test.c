@@ -701,8 +701,18 @@ static void test_channel(void)
     for (unsigned i = 0; i < 16; i++)
         ok &= !peer_press(&p, i, 0);
     check(ok && peer_press(&p, 1, 1) < 0, "stalled client input queue has a hard limit");
+    check(!peer_close(&p, 25) && !peer_closing(&p) && !p.queued &&
+          !peer_activate(&p) && !peer_close(&p, 500) && p.close_by == 1025 &&
+          !channel_send(pair[1], (struct message){COMMIT,2,0,0}) &&
+          !peer_dispatch(&p, &d, 1) && peer_closing(&p) &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE && m.serial == 2 &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CLOSE && m.serial == 3 &&
+          !m.x && !m.y, "close drops queued input, keeps deadline and follows release");
+    check(!peer_close(&p, 900) && !peer_press(&p, 1, 1) &&
+          channel_read(pair[1], &m, MSG_DONTWAIT) < 0 &&
+          !channel_send(pair[1], (struct message){COMMIT,3,0,0}) &&
+          peer_dispatch(&p, &d, 1) < 0, "close is terminal and idempotent");
     desktop_present(&d);
-    slot[0] = 0x112233;
     check(!desktop_commit(&d, 1, slot) && !d.scene.pending,
           "identical snapshot schedules no redraw");
     slot[0] = 0xabcdef;

@@ -48,7 +48,8 @@ exit 0. Setup or restoration failure exits 1. A terminating signal returns
 text mode. Killing the supervisor with SIGKILL prevents that cleanup.
 Two independent counter clients run under the desktop. Alt-Tab changes
 focus, Enter activates the focused counter and SIGTERM closes a client
-without closing its sibling.
+without closing its sibling. Click X or press left Alt-F4 to close the
+focused window. A client that fails to exit within one second is terminated.
 
 The first version supports 32 bpp truecolour only (QEMU's normal bochs-drm mode).
 Any other format is refused with `EOPNOTSUPP`. `slopgfx` must be root because the
@@ -94,11 +95,11 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (106 checks, including idle, one-pixel and occluded client damage).
+  builds (108 checks, including damage bounds and close ordering).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
   scaled green text screenshot with checked glyph pixels, `mode text` after each hold,
   a SIGINTed background hold that restores text, desktop input, client and
-  renderer death, Ctrl-Z, VT restoration and a clean poweroff (59 checks).
+  renderer death, Alt-F4, timeout recovery, Ctrl-Z, VT restoration and a clean poweroff (65 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

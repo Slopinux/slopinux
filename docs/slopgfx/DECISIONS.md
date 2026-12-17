@@ -135,6 +135,19 @@ file; the rules and the index of all decisions are in
   scale is limited to 1..16 at the command line. A framebuffer terminal, a font
   atlas/viewer and key input are later (G4).
 
+## D-176 — Bounded close for private display clients
+
+- **Date:** 2026-12-17 · **Status:** implemented, G5b. Supersedes D-175's
+  immediate termination on a window close.
+- **Problem:** a client needs a chance to clean up, but a stopped client
+  cannot hold the display loop or prevent closing its window.
+- **Choice:** X and left Alt-F4 discard pending input and request one terminal
+  CLOSE after any in-flight frame. Start a one-second monotonic deadline at
+  the initial gesture, including handshake and frame time. Watch SIGCHLD with
+  signalfd and reap without blocking. Socket hangup alone cannot prove exit.
+  At expiry kill and reap only that child. Session teardown stays immediate.
+  This policy is for disposable counters, not a save/discard contract for editors.
+
 ## D-174 — G4b local desktop on a supervised virtual terminal
 
 - **Date:** 2026-12-16 · **Status:** implemented in the dedicated graphics image.

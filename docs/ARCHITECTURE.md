@@ -142,8 +142,13 @@ than the proposed public v1.
    the stack outside a drag; the top window owns keyboard focus.
 4. The server uses nonblocking sends, reads at most one packet per peer per
    poll turn and queues up to 16 inputs per busy peer. Overflow, transport
-   failure, client death or X removes just that window and cancels its grab.
+   failure or client death removes just that window and cancels its grab.
    The parent reaps its child and unmaps the slot. There is no global listener.
+5. X or left Alt-F4 starts a one-second close deadline (D-176). Drop queued
+   input and ignore new client input. After the last RELEASE, send CLOSE
+   (7, 0/0) with the next serial instead of another input. The client exits
+   without a COMMIT. Repeated requests do not extend the deadline. The server
+   watches for exit via signalfd and forces termination on timeout.
 
 ## 3. Kernel
 

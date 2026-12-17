@@ -79,33 +79,51 @@ void peer_stop(struct peer *p)
     (void)close(p->fd);
     (void)munmap((void *)p->pixels, SLOT_BYTES);
     /* Only unreaped children created above, including a stopped counter. */
-    if (!kill(p->pid, SIGKILL) || errno == ESRCH) {
+    if (p->pid > 0 && (!kill(p->pid, SIGKILL) || errno == ESRCH)) {
         while (waitpid(p->pid, NULL, 0) < 0 && errno == EINTR)
             continue;
     }
     *p = (struct peer){.fd = -1};
 }
 
-static int next_press(struct peer *p)
+int peer_closing(const struct peer *p)
 {
-    if (!p->queued || !p->serial || p->waiting)
+    return p->close_by && p->serial && !p->waiting;
+}
+
+static int next_request(struct peer *p)
+{
+    if (!p->serial || p->waiting || (!p->queued && !p->close_by))
         return 0;
-    struct message m = p->queue[0];
+    struct message m = p->close_by ? (struct message){CLOSE,0,0,0} : p->queue[0];
     m.serial = ++p->serial;
     if (!m.serial || channel_send(p->fd, m))
         return -1;
+    if (p->close_by)
+        return 0;
     p->queued--;
     memmove(p->queue, p->queue+1, p->queued * sizeof m);
     p->waiting = 1;
     return 0;
 }
 
+int peer_close(struct peer *p, int64_t now)
+{
+    if (p->close_by)
+        return 0;
+    p->close_by = now + 1000;
+    p->queued = 0;
+    return next_request(p);
+}
+
 static int enqueue(struct peer *p, struct message m)
 {
+    if (p->close_by)
+        return 0;
     if (p->queued == sizeof p->queue / sizeof p->queue[0])
         return -1;
     p->queue[p->queued++] = m;
-    return next_press(p);
+    return next_request(p);
 }
 
 int peer_press(struct peer *p, unsigned x, unsigned y)
@@ -138,5 +156,5 @@ int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
         channel_send(p->fd, (struct message){RELEASE, p->serial, 0, 0}))
         return -1;
     p->waiting = 0;
-    return next_press(p);
+    return next_request(p);
 }
