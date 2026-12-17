@@ -415,7 +415,10 @@ one and mark the old one `Superseded by D-NNN`.
   walks the staging tree in bytewise sorted order, assigns inode numbers in that order,
   writes uid/gid 0 and mtimes from `SOURCE_DATE_EPOCH` (default 0), stores symlinks as
   links, and accepts `--device PATH:MODE:MAJOR:MINOR` for device nodes that never exist
-  on the host. `--list` and `--extract` are used by the tests and skip device creation.
+  on the host. Since issue #140 it also accepts `--owner PATH:UID:GID`, validated as an
+  existing relative entry with decimal 32-bit IDs, for entries that need an explicit
+  owner (the login image's home directories). `--list` and `--extract` are used by the
+  tests and skip device creation.
   `scripts/make-initramfs.sh` (single-binary test images) and
   `scripts/make-slopinit-initramfs.sh` (Stage 3 image) both use it.
 - **Why:** the writer is small, reproducible, needs no privileges and supports exactly the
@@ -429,7 +432,8 @@ one and mark the old one `Superseded by D-NNN`.
   `scripts/tests/slopinit-initramfs-test.py` checks the real Stage 3 archive (including
   `/dev/console` 5:1) and `scripts/tests/repro-test.sh` compares all eight archives.
 - **Consequences:** `mkcpio.py` is now part of the build and must be changed with the newc
-  format tests. Compression and ownership policy beyond uid/gid 0 remain deferred.
+  format tests. Compression remains deferred, as does ownership policy beyond explicit
+  per-entry `--owner`.
 
 ## D-032 — Missing POSIX features join Stage 5; a stabilisation stage before packaging
 

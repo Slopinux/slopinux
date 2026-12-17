@@ -384,8 +384,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   parent keeps its mode.
 - `make login-initramfs-test` (part of `make check`) — checks the console-login
   archive's passwd/group/shadow entries, mode 0600 shadow, 4755 `passwd`, getty unit
-  symlinks, the test home directory and fixed metadata. Report in
-  `build/reports/login-initramfs-*.txt` (#5b).
+  symlinks, the test home directory modes and owners (0700 under 0755 `/home`,
+  `.profile` 0644 owned 0:0) and fixed metadata. Report in
+  `build/reports/login-initramfs-*.txt` (#5b, issue #140).
 - `make rust-test-run` (part of `make check`) — Stage 8 #1 (D-065): runs the Rust test
   program `rust-test` (sloplibc's Rust interface over the C sloplibc) on the host: its
   sixteen checks (Unix vector pipe and stream lookup, public pthread cleanup, concurrent environment, key destructor, initial-thread TLS, Rust worker, C/Rust ABI,
@@ -1587,8 +1588,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `~/.local/bin` owned by another user and a `HOME` inside another user's home
   are refused with nothing created.
   `slopuser-auth-test` checks `auth_login_path`; `run-test-login` checks the
-  session's `PATH` (in the console initramfs alice's home belongs to uid 0, so her
-  `PATH` has no `~/.local/bin`, D-093 answer d). As uid 0 (CI's root job) every
+  session's `PATH` (in the console initramfs alice owns her home, so her
+  `PATH` starts with `/home/alice/.local/bin`; `slopuser-auth-test` covers a
+  home owned by someone else, D-093 answer d). As uid 0 (CI's root job) every
   host `spam` invocation must name its own `--root` or use `--user` (root's own
   user scope under the test `HOME`, D-093 answer J; the runner fails otherwise),
   and `spam-core` fails if `/var/lib/spam` changed (compared by lstat metadata,

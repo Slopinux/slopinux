@@ -602,7 +602,8 @@ network drivers are requested (D-100).
   (used by the reproducibility test); anything else is rejected.
 - Reproducibility is implemented: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
   inputs, and `scripts/mkcpio.py` writing sorted newc entries with fixed inode order,
-  mtimes from `SOURCE_DATE_EPOCH` (0) and uid/gid 0. The disk images use a fixed UUID and
+  mtimes from `SOURCE_DATE_EPOCH` (0) and uid/gid 0 unless `--owner` sets an entry's
+  owner explicitly. The disk images use a fixed UUID and
   directory hash seed, `E2FSPROGS_FAKE_TIME`, and fixed source mtimes. `make check` builds
   twice into different `BUILD=` directories and requires every compared binary, both
   Stage 6 disk images and all ten initramfs archives to be byte-identical.
