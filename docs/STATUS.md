@@ -3496,6 +3496,10 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 **Review #275 (2026-12-17)** — build: restore permissions on interrupted analyze tests. analyze-test PASS including unreadable directories.
 
+**#289 (2026-12-17)** — Rust discovery now fails on search and read errors.
+`analyze-test` reproduced both failures before the fix and passed afterwards;
+`make analyze` passed (251 C sources, 30 Rust roots; Clippy 34 targets).
+
 ## In progress
 
 | Agent / model | Since | Task |

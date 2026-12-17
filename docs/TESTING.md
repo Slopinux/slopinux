@@ -451,7 +451,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   broken JSON writer made it fail.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
-  (`#![no_std]`) exists that no Clippy target covers.
+  (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
+  checks that Rust-only search errors and unreadable `.rs` files fail discovery
+  with a diagnostic (the permissions case requires a non-root runner).
 - `make elf-audit-test` (part of `make check`) — the audit's self-tests, including the
   Rust cases and check 7 (ARCHITECTURE.md §4.1).
 - `make slopcrypto-test-run` (part of `make check`) — SHA-256, HMAC-SHA256 and
