@@ -2,6 +2,25 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #199: `spam env shell` default PATH (2026-12-16, branch
+`spam-env-shell-default-path`).** When the caller's PATH is unset or empty,
+`spam env shell NAME` now sets
+`PATH=STATE/profiles/NAME/current/tree/bin:/bin:/usr/bin` instead of the
+profile's bin alone, so system commands remain reachable while the profile's
+programs stay first (owners' answer 10; `/bin:/usr/bin` is Slopsh's
+`SH_DEFAULT_PATH`). A set, non-empty PATH is unchanged
+(`profile-bin:<caller PATH>`). New unit checks (no PATH, empty PATH,
+PATHX/XPATH) failed before the fix: `make spam-unit-run` FAIL 3 of 7,446, then
+PASS 7,446 checks. The doctor integration expectation for no PATH was updated.
+D-136 item 14(a) and its follow-up record the change; `docs/spam/README.md` and
+`docs/TESTING.md` say the same. Evidence (native x86_64 Arch Linux host,
+rustc/Clippy 1.100.1; project pins 1.96.0): `make spam-core-run` PASS 11,470
+commands (2 SKIPs as uid 1000: a foreign-owner pending pointer and a read-only
+doctor of a root-owned system state); Clippy PASS for `clippy-spam-library`,
+`clippy-spam-unit` and `clippy-spam`; `make decisions-check` PASS. **Not run
+locally:** `make check`, `make run-tests`, the QEMU suites
+(`run-test-spam-core`) and the other host suites; CI runs them.
+
 **Slopbox `wc` options on standard input (issue #158, 2026-12-16, branch
 `slopbox-wc-stdin-options`).** `cmd_wc` handled no file operands by recursively
 calling `cmd_wc(2, {"wc", "-"})`, dropping the parsed options, so `wc -l` on a pipe
@@ -3582,6 +3601,8 @@ untrusted ancestor treated as missing fails the six "refused" cases (and the
 older "symbolic link in the path" case); `spam-unit` 5,639 checks PASS; Clippy
 for `spam-library`, `spam`, `spam-fault` and `spam-unit` clean; `make
 decisions-check`. No CI: the PR conflicts with its base.
+
+**Review #260 (2026-12-17)** — spam: distinguish empty PATH policy from Slopsh. spam-unit-run PASS (7446).
 
 **Review #259 (2026-12-17)** — slopsh: expect only the byte count from wc -c. Reproduced the old expectation failure; normal and UBSan slopsh suites PASS (183 each).
 

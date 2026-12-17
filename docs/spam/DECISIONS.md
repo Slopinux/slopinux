@@ -5657,9 +5657,12 @@ raised, its exit status and its class are unchanged. Host case
   14. *The PATH entry:* (a) as built: `STATE/profiles/NAME/current/tree/bin`,
       through `current` like the `~/.local/bin` links (an install into the profile
       from inside the shell is visible at once), in front of the caller's PATH, or
-      alone when PATH is unset or empty; every other PATH entry stays; (b) the
-      generation's own directory, fixed for the shell's lifetime; (c) also the
-      profile's aliases.
+      followed by the shell's default `/bin:/usr/bin` (`SH_DEFAULT_PATH` in
+      `slopsh/shell.h`) when PATH is unset or empty, so system commands remain
+      reachable while nothing else is isolated (owners' answer 10; changed from
+      only the profile's directory by issue #199, 2026-12-16); every other PATH
+      entry stays; (b) the generation's own directory, fixed for the shell's
+      lifetime; (c) also the profile's aliases.
   15. *Marking the environment:* (a) as built: `SPAM_ENV=NAME` only; (b) more
       variables (scope, state) or a prompt change.
       *`spam` inside the shell:* (a) as built: `SPAM_ENV` is only a marker, so
@@ -5745,6 +5748,15 @@ raised, its exit status and its class are unchanged. Host case
 - **Stopped on:** nothing needed a new stored record or a repair that could destroy
   state; the deletion of retained data (choice 2 b) is the closest such point and is
   not built.
+- **Follow-up — issue #199 (2026-12-16):** choice 14(a)'s unset/empty PATH case
+  originally gave only the profile's bin, dropping `/bin:/usr/bin` and leaving a
+  default shell unable to find system commands such as `ls`. It now gives
+  `profile-bin:/bin:/usr/bin`: Slopsh's default path (`SH_DEFAULT_PATH` in
+  `slopsh/shell.h`) follows the profile's bin, matching answer 10 (the profile's
+  programs first, nothing else isolated). A set, non-empty PATH is unchanged
+  (`profile-bin:<caller PATH>`). Tests: `tests/spam/env-cases.rs` (no PATH, empty
+  PATH, PATHX/XPATH) and `scripts/tests/spam-doctor-test.py` (`env shell` with no
+  PATH). Validation is recorded in STATUS.md.
 - **Combined with the other #12 parts (`stage8-12-management`, 2026-12-12):** doctor
   reports no damage for history records (`previous.json`) after a rollback and a
   clean, a lockfile, an exported file or a user configuration file, and `--fix

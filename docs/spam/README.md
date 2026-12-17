@@ -3012,8 +3012,10 @@ looked at). The shell is `$SHELL` (an absolute path; anything else is refused) o
 `/bin/slopsh`; its argv is just its path. When it cannot be started, the error
 names it and whether it came from `SHELL` or is the default; `--dry-run` checks
 only the text of `SHELL`. Its environment is the caller's with `PATH=STATE/profiles/NAME/current/tree/bin:`
-followed by the caller's PATH (only the profile's directory when PATH is unset or
-empty) and `SPAM_ENV=NAME`; it inherits the working directory and descriptors.
+followed by the caller's PATH, or `STATE/profiles/NAME/current/tree/bin:/bin:/usr/bin`
+when PATH is unset or empty (the shell's default path, so system commands remain
+reachable while the profile's programs stay first), and `SPAM_ENV=NAME`; it
+inherits the working directory and descriptors.
 The entry goes through `current`, so an install into the profile from inside the
 shell is visible at once. `spam` replaces itself with the shell, so the shell's
 exit status is the command's. Refused: running it inside another `env shell`
