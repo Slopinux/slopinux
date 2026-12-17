@@ -49,7 +49,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   binary `make-slopinit-initramfs.sh` packs; `gfx-initramfs` once missed `getty`,
   `login` and `passwd`). Stage 6 #5b extends
   `sloplog-test` with a second ingest writer that must not displace PID 1's connection. Stage 4 adds `slopbox-test`
-  (host success, usage and I/O-error checks for every command), `slopbox-guard-test`
+  (host success, usage and I/O-error checks, including immediate and deferred
+  stdout failures against `/dev/full` with exactly one diagnostic), `slopbox-guard-test`
   (rm path guard, kept as a unit test so a regression cannot delete the host root),
   `slopbox-ps-race-test` (a process that exits between opening and reading
   `/proc/PID/stat` is skipped; the race is created deterministically with its own child) and

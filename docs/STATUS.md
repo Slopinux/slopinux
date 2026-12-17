@@ -3884,6 +3884,10 @@ decisions-check`. No CI: the PR conflicts with its base.
 `analyze-test` reproduced both failures before the fix and passed afterwards;
 `make analyze` passed (251 C sources, 30 Rust roots; Clippy 34 targets).
 
+**#288 (2026-12-17)** — slopbox checks stdout at dispatch completion and
+reports write failures once, including unterminated output and help. Normal
+and UBSan slopbox (239 each), slopsh (183) and QEMU slopinit passed.
+
 ## In progress
 
 | Agent / model | Since | Task |
