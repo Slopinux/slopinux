@@ -140,12 +140,30 @@ int ld_add_symbols(struct ld *ld, struct ld_obj *o)
 {
     size_t i;
 
+    ld->undefs_grown = 0;
     for (i = o->e.first_global; i < o->e.nsym; i++) {
         const struct eobj_sym *s = &o->e.sym[i];
         struct ld_sym *g;
 
         if (s->shndx == SHN_UNDEF) {
-            g = ld_lookup(ld, ld_wrapped(ld, s->name), 1);
+            const char *name = ld_wrapped(ld, s->name);
+
+            /*
+             * GNU ld starts another archive pass only when linking a member appends
+             * to its undefs list (elf_link_add_archive_symbols compares undefs_tail
+             * with the link actions of _bfd_generic_link_add_one_symbol): a strong
+             * undefined reference appends a new name or upgrades a weak undefined
+             * one, while a common definition appends only a name new to the table.
+             * Weak undefined references append nothing, and a common symbol that
+             * replaces an existing undefined or weak undefined name is not appended
+             * again.
+             */
+            g = ld_lookup(ld, name, 0);
+            if (s->bind == STB_GLOBAL &&
+                (g == NULL || (g->state == GS_UNDEF && !g->strong_ref)))
+                ld->undefs_grown = 1;
+            if (g == NULL)
+                g = ld_lookup(ld, name, 1);
             if (g == NULL)
                 return 0;
             if (g->state == GS_UNDEF && g->ref == NULL)
@@ -153,7 +171,11 @@ int ld_add_symbols(struct ld *ld, struct ld_obj *o)
             if (s->bind == STB_GLOBAL)
                 g->strong_ref = 1;
         } else {
-            g = ld_lookup(ld, s->name, 1);
+            g = ld_lookup(ld, s->name, 0);
+            if (s->shndx == SHN_COMMON && g == NULL)
+                ld->undefs_grown = 1;
+            if (g == NULL)
+                g = ld_lookup(ld, s->name, 1);
             if (g == NULL || !define(ld, o, i, g))
                 return 0;
         }

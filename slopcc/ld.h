@@ -118,6 +118,8 @@ struct ld {
     uint64_t entry;
     uint64_t headers_size;    /* ELF header and program headers */
     unsigned nphdr;
+    unsigned char undefs_grown; /* the last ld_add_symbols() object adds to GNU ld's
+                                   undefs list (see ldsym.c) */
     /* Archive extraction record for the map: member, referring object, symbol. */
     struct ld_pull {
         struct ld_obj *member;
@@ -142,7 +144,9 @@ const char *ld_where(const struct ld_obj *o);
  * calls ld_scan_keep (its name is not wanted now) or ld_scan_forget (the entry can never
  * link its member: the member is linked, now or before, or the name is common and the
  * member does not define it strongly), and after linking a member ld_scan_wanted for
- * each name of the member's global symbols that is wanted after it.
+ * each name of the member's global symbols that is wanted after it. A later pass starts
+ * only if the caller calls ld_scan_rescan (GNU ld starts one only when the member added
+ * an entry to its undefs list; ldinput.c and ldsym.c say when).
  */
 struct ld_scan {
     const struct archive *a;
@@ -161,6 +165,7 @@ struct ld_scan {
     uint32_t *next;           /* [ngroup] groups due from their start in the next pass */
     size_t nnext;
     uint32_t group;           /* the group of the entry ld_scan_next gave last */
+    unsigned char rescan;     /* 1 when the next pass may start */
 };
 
 int ld_scan_init(struct tool *t, struct ld_scan *s, const struct archive *a);
@@ -168,6 +173,7 @@ int ld_scan_next(struct ld_scan *s, size_t *entry);
 void ld_scan_keep(struct ld_scan *s);
 void ld_scan_forget(struct ld_scan *s);
 void ld_scan_wanted(struct ld_scan *s, const char *name, size_t entry);
+void ld_scan_rescan(struct ld_scan *s);
 
 /* ldsym.c */
 struct ld_sym *ld_lookup(struct ld *ld, const char *name, int create);

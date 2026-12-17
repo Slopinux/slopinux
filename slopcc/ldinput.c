@@ -371,11 +371,14 @@ static int wanted(const struct ld_sym *g)
  * a member is linked when the symbol index says it defines a symbol that, at that
  * moment, is either undefined and referenced by a non-weak reference, or common while
  * the member defines it with a strong definition (in a section or absolute; a weak or
- * common definition does not link it). The index is scanned again as long as a pass
- * links a member, because a member linked late can need one listed earlier; archives
- * before this one are not scanned again (as GNU ld without --start-group), so the order
- * of the command line still matters. ldscan.c gives the entries of these passes that
- * can link a member, in the same order, so the work does not grow with the passes.
+ * common definition does not link it). The index is scanned again only when linking a
+ * member adds a new undefined or common symbol to the linker's symbol table (GNU ld's
+ * undefs-list rule, ldsym.c): a common symbol that only replaces an existing weak
+ * undefined reference does not cause another pass. A member linked late can need one
+ * listed earlier; archives before this one are not scanned again (as GNU ld without
+ * --start-group), so the order of the command line still matters. ldscan.c gives the
+ * entries of these passes that can link a member, in the same order, so the work does
+ * not grow with the passes.
  */
 static int add_archive(struct ld *ld, size_t file_index)
 {
@@ -432,6 +435,8 @@ static int add_archive(struct ld *ld, size_t file_index)
         if (!add_object(ld, file_index, a.member[m].name, where, a.member[m].data,
                         a.member[m].size, &o))
             return 0;
+        if (ld->undefs_grown)
+            ld_scan_rescan(&scan);
         if (!record_pull(ld, o, by, g->name))
             return 0;
         if (ld->t->fatal)
