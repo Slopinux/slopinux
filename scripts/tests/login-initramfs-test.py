@@ -110,11 +110,32 @@ def main():
         check(f"{name} is mode 0644",
               entries.get(name, {}).get("mode") == "100644",
               str(entries.get(name)))
-    check("alice's home directory is present",
-          entries.get("home/alice", {}).get("mode") == "40755",
-          str(entries.get("home/alice")))
-    check("the test profile is not executable",
-          entries.get("home/alice/.profile", {}).get("mode") == "100644")
+    overlay_homes = sorted(
+        f"home/{path.name}" for path in (overlay / "home").iterdir()
+        if path.is_dir()) if (overlay / "home").is_dir() else []
+    expected_homes = {
+        "home/alice": ("1000", "1000"),
+        "home/locked": ("1001", "1001"),
+    }
+    if (overlay / "home" / "expired").is_dir():
+        expected_homes["home/expired"] = ("1002", "1002")
+    check("all overlay homes have expected owners",
+          set(overlay_homes) <= set(expected_homes),
+          str(sorted(set(overlay_homes) - set(expected_homes))))
+    home = entries.get("home", {})
+    check("home is owned 0:0 mode 0755",
+          home.get("mode") == "40755" and home.get("uid") == "0" and
+          home.get("gid") == "0", str(home))
+    for name, (uid, gid) in expected_homes.items():
+        entry = entries.get(name, {})
+        check(f"{name} is owned {uid}:{gid} mode 0700",
+              entry.get("mode") == "40700" and entry.get("uid") == uid and
+              entry.get("gid") == gid, str(entry))
+    for name in sorted(expected_homes):
+        profile = entries.get(f"{name}/.profile", {})
+        check(f"{name}/.profile is owned 0:0 mode 0644",
+              profile.get("mode") == "100644" and profile.get("uid") == "0" and
+              profile.get("gid") == "0", str(profile))
     for command in commands:
         name = f"bin/{command}"
         check(f"{name} is a slopbox symlink",
@@ -132,8 +153,9 @@ def main():
         check(f"{name} is a symlink", entries.get(name, {}).get("mode") == "120777")
         check(f"{name} target", entries.get(name, {}).get("target") ==
               f"../available/{path.name}", str(entries.get(name)))
-    check("all entries have uid/gid 0",
-          all(e["uid"] == "0" and e["gid"] == "0" for e in entries.values()))
+    check("all other entries have uid/gid 0",
+          all(e["uid"] == "0" and e["gid"] == "0"
+              for name, e in entries.items() if name not in expected_homes))
     check("all entries have a fixed mtime",
           all(e["mtime"] == "0" for e in entries.values()))
 

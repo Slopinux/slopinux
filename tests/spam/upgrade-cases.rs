@@ -10,6 +10,8 @@ use alloc::{
 };
 use spam::{
     database::{Database, Reason, Record, Selection},
+    fs::Error,
+    package::MAX_PACKAGE,
     repo_config::Entry,
     repos::{Damage, Loaded},
     upgrade::{self, Status},
@@ -148,4 +150,35 @@ pub(super) fn run(c: &mut Checks) {
         (Status::Unsupported, "unsupported"),
     ];
     c.check(statuses.iter().all(|(s, t)| s.text() == *t), "upgrade: status codes");
+
+    // Issue #198: the one-install archive limit is checked for the upgrade before
+    // any archive is fetched, with an upgrade-specific refusal and, for a full
+    // upgrade, the same hint as the package-version limit.
+    let max = MAX_PACKAGE as u64;
+    c.check(
+        upgrade::archive_limit(&[], false).is_ok() && upgrade::archive_limit(&[max], false).is_ok(),
+        "upgrade: archives totaling at most 128 MiB pass the pre-check",
+    );
+    let refused = |lengths: &[u64], named: bool| match upgrade::archive_limit(lengths, named) {
+        Err(Error::Repo("invalid", message)) => Some(message),
+        _ => None,
+    };
+    let message = refused(&[max / 2, max / 2 + 1], false).unwrap_or_default();
+    c.check(
+        message.contains("nothing was changed")
+            && message.contains("an upgrade is refused")
+            && message.contains("134217729 bytes")
+            && message.contains("128 MiB")
+            && message.contains("spam upgrade NAME upgrades one name at a time"),
+        "upgrade: more than 128 MiB of archives is refused with the upgrade limit and the hint",
+    );
+    let named = refused(&[max + 1], true).unwrap_or_default();
+    c.check(
+        named.contains("128 MiB") && !named.contains("spam upgrade NAME"),
+        "upgrade: upgrade NAME over the archive limit gives no hint it cannot follow",
+    );
+    c.check(
+        matches!(upgrade::archive_limit(&[u64::MAX, 1], false), Err(Error::Invalid("candidate size overflow"))),
+        "upgrade: an overflowing archive total is refused like the fetch",
+    );
 }
