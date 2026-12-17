@@ -198,6 +198,7 @@ decisions in `DECISIONS.md`), named after its top-level source directory.
 | `docs/spam/README.md` | SPAM package manager: the owners' specification and the implementation notes |
 | `docs/sloptls/README.md` | sloptls TLS library: API for the handshake and `spam`, limits, accepted algorithms, the RFC 5280 path-validation table, host names, trust-anchor files |
 | `docs/spam/HANDOFF.md` | Current SPAM session handoff: PR stack, CI blocker, next-item entry points and validation workflow |
+| `docs/spam/LIVE-REPO.md` | The live test repository at `https://spam.piwo.ovh`: contents, root fingerprint, client and publisher commands, key location (no offline backup), expiry and the verified QEMU system install |
 
 These files were derived from an original project brief that is no longer kept in the
 repository; everything still relevant from it is captured here and in `docs/`.
