@@ -2,6 +2,15 @@
 
 Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #192 (2026-12-16):** fixed the stale comment in
+`spam/src/repo_transport.rs` (`archive_source`, `Location::Url`): it said an HTTP
+repository's update already fails on a full-URL entry. Since `2fea530` removed
+`repo_cli::own_servers`, an HTTP update accepts such an entry (owners' answer
+171.b, D-118); only installing that package is refused there with `Unsupported`,
+before any request. Comment only, no behaviour change, no test needed. Verified:
+`make -j4 clippy-spam-library` PASS. Not run: `make check`, `make run-tests`,
+the SPAM test suites and QEMU suites.
+
 **Docs fix for #183 (2026-12-16, branch `docs-dependencies-dev-image`).** Four rows
 of `docs/DEPENDENCIES.md` (the `openssl` command, the `libcrypto`/`openssl kdf`
 cross-check and the pubkey and X.509 generator tools) named the dev container as
