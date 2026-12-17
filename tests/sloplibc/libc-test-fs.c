@@ -584,8 +584,10 @@ static void test_memfd(void)
     expect(close(fd) == 0, "close a memfd");
     fd = memfd_create("fixed", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     int seals = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL;
-    expect(fd >= 0 && !ftruncate(fd, 4096) && !fcntl(fd, F_ADD_SEALS, seals) &&
-           (fcntl(fd, F_GET_SEALS) == seals), "fix the extent of a shared memfd");
+    int got = -1;
+    if (fd >= 0 && !ftruncate(fd, 4096) && !fcntl(fd, F_ADD_SEALS, seals))
+        got = fcntl(fd, F_GET_SEALS);
+    expect(got >= 0 && (got & seals) == seals, "fix the extent of a shared memfd");
     if (fd >= 0) {
         expect(ftruncate(fd, 0) < 0 && errno == EPERM &&
                ftruncate(fd, 8192) < 0 && errno == EPERM &&

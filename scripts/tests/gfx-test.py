@@ -245,16 +245,20 @@ def desktop_test(console, qmp, width, height):
               console.wait_for(f"desktop-status={status}".encode(), 6) and
               console.wait_for(b"slopgfx: mode text", 4))
 
-    renderer = start()
-    if not console.wait_for(b"slopgfx: clients=", 2):
-        raise OSError("missing client list")
-    offset = console.seen
-    if not console.wait_for(b"\n", 2):
-        raise OSError("incomplete client list")
-    clients = console.output[offset:console.seen].strip().split(b",")
-    if (len(clients) != 2 or len(set(clients + [renderer])) != 3 or
-            not all(p.isdigit() and int(p) > 1 for p in clients)):
-        raise OSError("invalid client pids")
+    def start_clients():
+        renderer = start()
+        if not console.wait_for(b"slopgfx: clients=", 2):
+            raise OSError("missing client list")
+        offset = console.seen
+        if not console.wait_for(b"\n", 2):
+            raise OSError("incomplete client list")
+        clients = console.output[offset:console.seen].strip().split(b",")
+        if (len(clients) != 2 or len(set(clients + [renderer])) != 3 or
+                not all(p.isdigit() and int(p) > 1 for p in clients)):
+            raise OSError("invalid client pids")
+        return clients
+
+    clients = start_clients()
     x, y = width//2, height//2
     purple = (0x96, 0x52, 0xdf)
     blue, green = (147, 197, 253), (65, 224, 176)
@@ -316,14 +320,30 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(x-226, y-116, (11, 22, 43))]))
     key("esc")
     finish(0)
+    clients = start_clients()
+    check("both clients drew before SIGTERM", snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]))
+    console.type(b"slopbox kill -15 " + clients[1] + b"\n")
+    check("SIGTERM closes one counter and leaves the other visible",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x+150, y+128, (11, 22, 43))]))
+    key("esc")
+    finish(0)
     pid = start()
     console.type(b"slopbox kill -KILL " + pid + b"\n")
     finish(137)
     start()
+    console.type(b"slopbox kill -20 $!\n")
+    finish(148)
+    start()
     key("f2")
     check("F2 releases devices and activates tty2",
           console.wait_for(b"slopgfx: switched to tty2", 6))
-    finish(0)
+    qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}
+                                       for name in ("alt", "f1")]})
+    time.sleep(0.3)
+    console.type(b"wait $!; echo desktop-status=$?; cat /sys/class/tty/tty0/active; slopgfx mode\n")
+    check("F2 exits successfully", console.wait_for(b"desktop-status=0", 6))
+    check("back on tty1 before checking text mode", console.wait_for(b"tty1", 4))
+    check("F2 restored tty1 text mode", console.wait_for(b"slopgfx: mode text", 4))
 
 
 def run(make):

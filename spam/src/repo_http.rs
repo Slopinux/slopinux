@@ -14,8 +14,9 @@
 //! library tries them in that order, resumes a cut transfer on the next one and
 //! fails a server that gives a wrong file (D-092). Time limits are per attempt
 //! (`http::Limits::DEFAULT`: 15 s to connect, 30 s without data, 1 h per
-//! attempt, unless the configuration files set them: D-132), and each file has
-//! one overall limit over its servers ([`job_limit_ms`], D-118).
+//! attempt, unless the configuration files set them: D-132), and each file with
+//! more than one server has one overall limit over them ([`job_limit_ms`], D-118);
+//! with one server the per-attempt limits alone apply.
 //!
 //! Proxy settings in the environment are ignored: the process environment is
 //! never read here.
@@ -343,7 +344,8 @@ pub struct HttpRepository {
     pin: Option<[u8; 32]>,
     delivered: Option<usize>,
     /// Milliseconds already spent on each file (path) by this transport, over
-    /// every server and pass: one limit per file (owners' answer of 2026-12-07).
+    /// every server and pass: one limit per file when there is more than one
+    /// server (owners' answer of 2026-12-07).
     spent: BTreeMap<String, u64>,
 }
 
@@ -444,24 +446,27 @@ impl HttpRepository {
     }
 
     /// One download of `path` from servers `from..to`, in order, within what is
-    /// left of the file's one limit over all the repository's servers
-    /// (`job_limit_ms` for all of them): the root lookups that ask one server at a
-    /// time and the later passes of an update draw on the same limit (review of
-    /// PR #130's remark).
+    /// left of the file's one limit over all the repository's servers when there
+    /// is more than one (`job_limit_ms` for all of them); with one server no
+    /// deadline beyond the per-attempt limits is passed, as in `download_all`.
+    /// The root lookups that ask one server at a time and the later passes of an
+    /// update draw on the same limit (review of PR #130's remark).
     fn over_servers(&mut self, from: usize, to: usize, path: &str, content: Content) -> Result<Got, Failed> {
         let urls = self.urls(path).map_err(|e| (e, "invalid path".to_string()))?;
         let clock = |e: i32| (FetchError::Io(local_errno(e)), "reading the clock failed".to_string());
-        let limit = job_limit_ms(limits(), self.bases.len());
+        let limit = (self.bases.len() > 1).then(|| job_limit_ms(limits(), self.bases.len()));
         let spent = self.spent.get(path).copied().unwrap_or(0);
-        let left = limit.saturating_sub(spent);
-        if left == 0 {
+        let left = limit.map(|limit| limit.saturating_sub(spent));
+        if left == Some(0) {
             return Err((FetchError::Network(Net::Timeout), OVER_LIMIT.to_string()));
         }
         let request = Request { urls: urls[from..to].to_vec(), content };
         let started = crate::net::now_ms().map_err(clock)?;
-        let results = download(core::slice::from_ref(&request), 1, &[Some(left)], self.anchors.clone(), &mut |_| {});
+        let results = download(core::slice::from_ref(&request), 1, &[left], self.anchors.clone(), &mut |_| {});
         let ended = crate::net::now_ms().map_err(clock)?;
-        self.spent.insert(path.to_string(), spent.saturating_add(ended.saturating_sub(started)));
+        if limit.is_some() {
+            self.spent.insert(path.to_string(), spent.saturating_add(ended.saturating_sub(started)));
+        }
         let mut results = results.map_err(|e| (e, "download failed".to_string()))?;
         match results.pop() {
             Some(Ok(got)) => Ok(Got { server: from + got.server, bytes: got.bytes, warnings: got.warnings }),

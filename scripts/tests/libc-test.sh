@@ -155,6 +155,8 @@ run_termination() {
     # [registers] runs, is the newest and runs right after it.
     check_mode slop-exit 3 '[buffered][registers][late][second][first]'
     check_mode slop-exit-return 5 '[returned][first]'
+    check_mode slop-parallel-exit 0 'TLS:32'
+    check_mode slop-last-thread 0 'last:done'
     check_mode slop-abort 134 ''
     check_mode slop-abort-blocked 134 ''
     # An inherited SIG_IGN for SIGABRT must not stop abort.

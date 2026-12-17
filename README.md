@@ -4,11 +4,20 @@
 
 # Slopinux
 
-An experimental Linux distribution whose entire userspace is written from scratch by AI.
+An experimental Linux distribution whose base userspace is written from scratch by AI.
 
-The Linux kernel is the only pre-existing piece of the running system. Everything above it —
+The Linux kernel is the only pre-existing system component in the default installation. Everything above it —
 the C library, init, shell, core utilities, package manager, networking tools — is original
 Slopinux code. No glibc, no musl, no BusyBox, no GNU userland, no systemd.
+
+A native Rust toolchain is an optional SPAM package (D-167, D-169). The opt-in
+R5 `std` cross-build guest is tested through `make run-test-rust-std` (D-168);
+the R6 static-Cranelift native `rustc` and original `rust-slopld` linker package,
+its distinct package audit and clean-guest install/compile/run/remove test are
+built and tested only on request by `make rust-native-package` and
+`make run-test-rust-native` (D-169). Neither is part of default images,
+`make check` or `make run-tests`; the acceptance package uses a test signing key
+and is not a distributed release.
 
 The project owner directs and reviews; AI agents write all of the code, build scripts, tests
 and documentation.

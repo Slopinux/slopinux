@@ -17,6 +17,9 @@ static void launch(int connection, int slot)
 {
     char *args[] = {"slopgfx", "counter", NULL};
     char *env[] = {NULL};
+    sigset_t empty;
+    if (sigemptyset(&empty) || sigprocmask(SIG_SETMASK, &empty, NULL))
+        _exit(126);
     /* Move both sources above the target range before overwriting either. */
     int a = fcntl(connection, F_DUPFD_CLOEXEC, 5);
     int b = fcntl(slot, F_DUPFD_CLOEXEC, 5);
