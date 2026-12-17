@@ -45,6 +45,8 @@ int counter_main(void)
         if (serial == 1) {
             if (m.op != CONFIGURE || m.x != CLIENT_W || m.y != CLIENT_H)
                 return 1;
+        } else if (m.op == CLOSE && !m.x && !m.y) {
+            return 0;
         } else if (m.op == ACTIVATE && !m.x && !m.y) {
             count++;
         } else {

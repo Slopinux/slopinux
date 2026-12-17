@@ -325,6 +325,22 @@ def desktop_test(console, qmp, width, height):
     console.type(b"slopbox kill -15 " + clients[1] + b"\n")
     check("SIGTERM closes one counter and leaves the other visible",
           snapshot(COUNTER, [(x-270, y-24, blue), (x+150, y+128, (11, 22, 43))]))
+    key("alt", "f4")
+    check("Alt-F4 closes the focused survivor",
+          snapshot(COUNTER, [(x-270, y-24, (11, 22, 43))]))
+    key("esc")
+    finish(0)
+    clients = start_clients()
+    check("both windows visible before timed close",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]))
+    console.type(b"slopbox kill -19 " + clients[1] + b"; echo frozen=$?\n")
+    check("stop focused client before Alt-F4", console.wait_for(b"frozen=0", 3))
+    key("alt", "f4")
+    check("stopped client loses its window on timeout",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, (11, 22, 43))]))
+    key("ret")
+    check("keyboard focus returns to sibling after timed close",
+          snapshot(COUNTER, [(x-270, y-24, green)]))
     key("esc")
     finish(0)
     pid = start()

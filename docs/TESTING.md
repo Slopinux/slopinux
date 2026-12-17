@@ -1021,9 +1021,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   screenshot, drives PS/2 press/drag/release on both windows, checks stacking
   and exposed pixels. G5a checks both client buffers, Alt-Tab focus and Enter,
   stops one counter, clicks the other, kills the stopped client, checks the
-  surviving counter and closes it with X. The suite then exits with Esc,
-  kills a second renderer (status 137)
-  and switches a third session to tty2 with F2. Each must return to text
+  surviving counter and closes it with X. G5b also closes a running and a
+  stopped client with Alt-F4, checking focus and Enter on the survivor.
+  Other sessions test Esc, renderer death (status 137), Ctrl-Z and F2
+  followed by a switch back from tty2. Each must return to text
   before poweroff. No window is needed.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
   image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
