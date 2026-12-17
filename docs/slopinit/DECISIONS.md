@@ -107,18 +107,20 @@ decision file; the rules and the index of all decisions are in
     Without `group`, the GID is the passwd entry's primary GID. A database change while
     PID 1 runs needs the Stage 6 #8 reload; this version fixes the IDs at load.
   - In the forked child, just before `execve`, set `HOME`, `USER`, `LOGNAME` and `SHELL`
-    from the passwd entry, then call `initgroups(user, gid)` (which calls `setgroups`),
-    `setgid(gid)` and `setuid(uid)`. Any failure writes a diagnostic to stderr and exits
-    127; the parent sees the failure and marks only that unit failed. There is no root
-    fallback. `PATH`, `TERM` and `PWD` stay as PID 1 set them unless the unit overrides
-    them through the environment it inherits.
+    from the passwd entry, then call `setgroups` with the load-time supplementary group
+    snapshot, `setgid(gid)` and `setuid(uid)`. *(Amended by D-052: PID 1 resolves the
+    checked snapshot at load; the child no longer calls `initgroups`.)* Any failure
+    writes a diagnostic to stderr and exits 127; the parent sees the failure and marks
+    only that unit failed. There is no root fallback. `PATH`, `TERM` and `PWD` stay as
+    PID 1 set them unless the unit overrides them through the environment it inherits.
   - The normal self-test image carries a fixed test `/etc/passwd` and `/etc/group`
     (uid/gid 1000 plus a supplementary group) and a mode-0600 root-only file. A oneshot
     reports its IDs, groups, environment and the denied reads; a second account is in
-    256 supplementary groups so `initgroups` fails with `E2BIG`, and the selftest checks
-    that it exits before `exec` while only its unit fails. Units naming a missing user or
-    group are also failed while PID 1 keeps serving the control socket. These are test
-    fixtures, not the Stage 6 #9 account database.
+    256 supplementary groups so the checked group-list lookup fails with `E2BIG`, and
+    the selftest checks that the child reports the saved failure before `exec` while
+    only its unit fails. Units naming a missing user or group are also failed while PID 1
+    keeps serving the control socket. These are test fixtures, not the Stage 6 #9
+    account database.
   - Services without `user` keep the previous root behaviour; this item does not make
     root implicit for a unit that names an account.
 - **Why:** resolving at load keeps all privileged database access in PID 1's
@@ -170,11 +172,20 @@ decision file; the rules and the index of all decisions are in
     pipes, timers and readiness socket. A changed definition of a stopped unit only
     updates the table. Comparing definitions covers description, exec/args, type,
     restart/delay/deadlines, workdir, console, after/requires, parse/cycle validity,
-    user/group names, resolved uid/gid, home, shell and group membership. Amending
+    user/group names, resolved uid/gid, home, shell and the supplementary group
+    snapshot (primary gid first, the remaining entries sorted, so reordering
+    `/etc/group` does not restart a unit); it ignores enabled/state/pid. Amending
     D-050, PID 1 resolves the checked group list at load; the child applies that
-    exact snapshot with `setgroups` or reports the saved lookup failure before
-    exec (including E2BIG), so only that unit fails;
-    it ignores enabled/state/pid.
+    exact snapshot with `setgroups` or reports the saved lookup failure before exec
+    (including E2BIG), so only that unit fails. On reload, if the new group-list
+    lookup fails for a reason other than E2BIG while the running unit has the same
+    user and primary gid and a valid list, the fresh definition keeps the running
+    list, the unit plans `unchanged`, the process is left running and PID 1 logs the
+    lookup failure reason (`FILE:LINE` when available); boot failures, a changed
+    user or gid and E2BIG remain per-unit failures. The list is read only at load
+    and reload: `slopctl restart` uses the snapshot already in the table and does
+    not pick up `/etc/group` membership changes, so an administrator removing a
+    membership must use `reload`.
   - **Dependent cascade.** When a running required unit is stopped or restarted by reload,
     its active dependents (transitively, via `requires`) are stopped and restarted too, in
     reverse dependency order; if the requirement was disabled or removed they are stopped
@@ -202,12 +213,13 @@ decision file; the rules and the index of all decisions are in
   action. The failure cascade keeps the "required means required" promise from boot time
   after boot.
 - **Consequences:** `/run/slop/notify` joins the runtime layout; `slopinit-test` covers
-  parsing, definition equality and the pure reconciliation plan; the QEMU suite covers
-  readiness, timeout, cross-unit rejection, full and named reload, required-unit failure
-  and `enable --now`. Notify timeouts are final until an operator acts; a service that is
-  slow to start should raise `ready_timeout`. Reload is best-effort: a failed start is
-  reported as `failed` and is not retried automatically. Socket activation, targets and
-  cgroups remain out of scope (D-045).
+  parsing, definition equality, the kept group snapshot after a failed lookup and the
+  pure reconciliation plan; the QEMU suite covers readiness, timeout, cross-unit
+  rejection, full and named reload, changed identities and group membership, required-unit
+  failure and `enable --now`. Notify timeouts are final until an operator acts; a service
+  that is slow to start should raise `ready_timeout`. Reload is best-effort: a failed
+  start is reported as `failed` and is not retried automatically. Socket activation,
+  targets and cgroups remain out of scope (D-045).
 
 ## D-061 — A shutdown request interrupts a start wait; `ready_timeout` must be at least 1 s
 

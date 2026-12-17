@@ -444,7 +444,8 @@ Common conventions every component follows. Expanded as components appear.
   (absolute path), `user` and `group` (Stage 6 #4; names resolved through the passwd
   database at unit load with `getpwnam`/`getgrnam`; `group` without `user` is invalid;
   the child sets `HOME`/`USER`/`LOGNAME`/`SHELL` and drops identity with
-  `initgroups`/`setgroups`, `setgid`, `setuid` before `exec`, D-050), `console = yes|no|interactive` (`interactive`: the console's tty is the
+  `setgroups` from the load-time group snapshot, `setgid`, `setuid` before `exec`,
+  D-050/D-052), `console = yes|no|interactive` (`interactive`: the console's tty is the
   service's stdin/stdout/stderr and controlling terminal, output is not journaled;
   simple units only, D-025), `tty = ttyN|ttySN` (interactive only; `tty1`..`tty63`
   or `ttyS0`..`ttyS3` selects an explicit terminal instead of the active console,
@@ -654,9 +655,9 @@ network drivers are requested (D-100).
   a malicious build host.
 - **Privilege boundaries:** the kernel enforces them; Slopinux must not weaken them.
   PID 1 runs as root and stays minimal. Units without `user` run as root; a unit with
-  `user`/`group` (Stage 6 #4, D-050) resolves the names at load and drops
-  `initgroups`/`setgroups`, `setgid`, `setuid` before `exec`; a failed drop fails the
-  unit, never falls back to root. `/etc/shadow` is 0600 root; `login` reads it
+  `user`/`group` (Stage 6 #4, D-050) resolves the names and supplementary group
+  snapshot at load and drops `setgroups`, `setgid`, `setuid` before `exec`; a failed
+  drop fails the unit, never falls back to root. `/etc/shadow` is 0600 root; `login` reads it
   before dropping privileges. `slopuser` is root-only. `passwd` is the only setuid-root
   binary (D-045, D-048): it checks the real uid, re-authenticates non-root users, refuses
   symlinked/hard-linked or group/world-writable shadow files, writes a temporary file in
