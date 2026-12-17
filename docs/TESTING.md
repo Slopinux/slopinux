@@ -55,7 +55,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   `/proc/PID/stat` is skipped; the race is created deterministically with its own child) and
   the QEMU slopbox checks inside `run-test-slopinit`, including a real tmpfs
   `mount`/`umount` pair and `dmesg`. `run-test-slopinit` also checks that `sloplog -f`
-  follows a new service record. `run-test-slopinit-nolog` boots an image without the
+  follows a new service record and kills `sloplogd` mid-run: before PID 1 restarts the
+  daemon (the test logger unit has `restart_delay = 2`), the `outage` oneshot writes a
+  record and 80 KiB that overflows PID 1's 64 KiB forwarding queue; after the automatic
+  restart the selftest requires the queued record and the dropped-bytes note in the
+  restarted journal and a new daemon pid (#163).
+  `run-test-slopinit-nolog` boots an image without the
   `sloplogd` binary: a `logger` unit retries the missing binary, a `console = no`
   oneshot overflows PID 1's 64 KiB journal queue, and the selftest checks that PID 1
   keeps serving the control socket and supervising, and that `sloplog` exits 1 with
@@ -81,7 +86,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and
-  kills any run that exceeds 60 s. It also runs host-only modes for `exit`/`atexit` and
+  kills a hung run at its build's limit (D-176): 60 s for the default and UBSan builds,
+  360 s for `libc-test-debug` and 870 s for `libc-test-ubsan-debug`, derived by D-081's
+  rule from the slow D-070 host's measured times (default 1-3 s, UBSan 1-2 s, debug
+  79-86 s, UBSan-debug 213-216 s). `RUN_TIMEOUT=N` (command line or environment)
+  overrides every run; the script logs each build's limit. It also runs host-only modes for `exit`/`atexit` and
   `abort` (normal, blocked and ignored SIGABRT), with core dumps disabled. Inside
   `libc-test`, the tests that exhaust the heap run last (D-016).
 - `make malloc-test-run` (`scripts/tests/malloc-test.sh`, D-121) tests the allocator's
@@ -952,7 +961,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   orphan, stop-timeout, oneshot start-timeout, busy-output drain, per-service identity
   (uid/gid/groups, passwd environment, root-only file denied, no root regain, missing
   user/group units fail) and poweroff checks, plus the Slopsh `-c`, kernel shebang and
-  text pipeline tests against real Slopbox commands.
+  text pipeline tests against real Slopbox commands. The journal checks also kill
+  `sloplogd` mid-run and start the `outage` oneshot while PID 1 waits to restart it
+  (`restart_delay = 2` in the test logger unit); after the restarted daemon answers,
+  the queued record and the overflow drop note must be in the journal (#163).
 - `make run-test-slopinit-reboot` / `-sigterm` / `-sigint` — the same boot with a
   `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending. In the SIGTERM boot the
   selftest first leaves PID 1 waiting for `notify-hang` (`ready_timeout = 3600`), so the

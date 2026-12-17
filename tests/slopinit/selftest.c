@@ -976,10 +976,14 @@ static int status_pid(const char *output)
 static void test_persistent_journal(void)
 {
     char output[16384];
+    char outage_output[16384];
     struct stat st;
     int attempts;
     int survived = 0;
+    int flushed = 0;
+    int note = 0;
     int logger_pid;
+    int restarted_pid;
 
     check(stat("/dev/log", &st) == 0 && S_ISSOCK(st.st_mode),
           "/dev/log is a Unix socket");
@@ -1007,15 +1011,64 @@ static void test_persistent_journal(void)
     logger_pid = status_pid(output);
     check(logger_pid > 1 && kill(logger_pid, SIGTERM) == 0,
           "the journal daemon can be terminated");
-    for (attempts = 0; attempts < 100 && !survived; attempts++) {
-        if (run("/bin/sloplog", "-i", "selftest-devlog", output,
-                sizeof output) == 0 &&
-            contains(output, "devlog record before restart"))
-            survived = 1;
-        else
-            sleep_ms(50);
+    /* Once PID 1 has reaped the daemon it waits two seconds (the logger unit's
+     * restart_delay) before restarting it. Starting the outage unit now
+     * (synchronously, so PID 1 stays inside the control handler and its restart
+     * timer cannot run) queues a service record and overflows the 64 KiB forwarding
+     * queue while the daemon is down (#163). */
+    {
+        int gone = 0;
+
+        for (attempts = 0; attempts < 500 && !gone; attempts++) {
+            if (kill(logger_pid, 0) != 0 && errno == ESRCH)
+                gone = 1;
+            else
+                sleep_ms(10);
+        }
+        check(gone, "PID 1 reaps the terminated journal daemon");
+    }
+    check(run("/bin/slopctl", "start", "outage", output, sizeof output) == 0,
+          "the outage service runs while sloplogd is down");
+    check(run("/bin/slopctl", "status", "outage", output, sizeof output) == 0 &&
+              contains(output, "state=exited") && contains(output, "exit=0\n"),
+          "the outage service completes during the gap");
+    {
+        char *outage_argv[] = { (char *)"/bin/sloplog", (char *)"-u",
+                                (char *)"outage", NULL };
+        char *note_argv[] = { (char *)"/bin/sloplog", (char *)"-u",
+                              (char *)"slopinit", (char *)"-n", (char *)"20",
+                              NULL };
+
+        for (attempts = 0; attempts < 200 &&
+                           (!survived || !flushed || !note); attempts++) {
+            if (!survived &&
+                run("/bin/sloplog", "-i", "selftest-devlog", output,
+                    sizeof output) == 0 &&
+                contains(output, "devlog record before restart"))
+                survived = 1;
+            if (!flushed &&
+                run_capture(outage_argv[0], outage_argv, outage_output,
+                            sizeof outage_output) == 0 &&
+                contains(outage_output, "outage: queued during sloplogd outage"))
+                flushed = 1;
+            if (!note &&
+                run_capture(note_argv[0], note_argv, output,
+                            sizeof output) == 0 &&
+                contains(output, "bytes dropped while unavailable"))
+                note = 1;
+            if (!survived || !flushed || !note)
+                sleep_ms(50);
+        }
     }
     check(survived, "a /dev/log record survives a sloplogd restart");
+    check(flushed,
+          "a record written while sloplogd was down reaches the restarted journal");
+    check(note, "the dropped-bytes note reaches the restarted journal");
+    check(run("/bin/slopctl", "status", "logger", output, sizeof output) == 0,
+          "slopctl reports the restarted journal daemon");
+    restarted_pid = status_pid(output);
+    check(restarted_pid > 1 && restarted_pid != logger_pid,
+          "sloplogd restarted with a new pid");
     check(run("/bin/sloplog", "-u", "hello", output, sizeof output) == 0 &&
               contains(output, "hello: service output"),
           "a managed record survives a sloplogd restart");
