@@ -2,6 +2,18 @@
 
 Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
 
+**`spam info` still works when the repository list is unusable (issue #196,
+2026-12-16).** `repo_cli::installed_gone` treats a failed clock read or repository
+snapshot as an unknown removal annotation (`removal: null`) instead of failing
+the whole `info` command. A damaged `repositories/list.json` therefore leaves
+`spam info NAME` of an installed package working and showing its installed
+version. `scripts/tests/spam-unpublish-test.py` damages the list in `basics()`
+and asserts this; before the fix `make spam-core-run` failed with `invalid` on
+that `info` call, after it `spam-core-run` PASS 11471 commands. The README note
+for `info` says so. Also PASS: `make spam-unit-run` (7446 checks) and Clippy for
+`spam-library`, `spam-unit` and `spam`. Not run locally: `make check`,
+`make run-tests`, QEMU (CI runs them).
+
 **Doctor's remedy for damaged CA certificates names `repo set-ca` (issue #203,
 2026-12-16).** `repo_cli::Health` now carries `ca_damage` (from `Damage::ca`), and
 `doctor` uses it to choose the remedy: for a damaged stored CA file it says

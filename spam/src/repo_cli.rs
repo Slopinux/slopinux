@@ -1220,7 +1220,12 @@ fn installed(root: &Fd, policy: fs::Policy) -> (Vec<(String, database::Record)>,
 /// `spam info` of an installed package (owners' answer 161.b of D-130): when
 /// its repository is usable and no longer offers it, what `check` reports.
 pub fn installed_gone(target: &Target, name: &str, version: &str, repository: &str) -> Result<Option<Gone>> {
-    let (_repos, loaded) = snapshot(target, fs::now()?)?;
+    let Ok(now) = fs::now() else {
+        return Ok(None);
+    };
+    let Ok((_repos, loaded)) = snapshot(target, now) else {
+        return Ok(None);
+    };
     let Some(i) = loaded.entries.iter().position(|e| e.name == repository) else {
         return Ok(None);
     };
