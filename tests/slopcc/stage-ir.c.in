@@ -1,0 +1,13 @@
+/* Both compiler builds must allocate the same vregs, including in checks. */
+struct item { int tag; long value; };
+
+long product(struct item *p, long b)
+{
+    long result;
+    return __builtin_mul_overflow(p->value, b, &result) ? 0 : result;
+}
+
+double wide(__int128 a, __int128 b)
+{
+    return (double)(~(a ^ b) + a * b);
+}

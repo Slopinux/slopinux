@@ -2724,6 +2724,10 @@ D-149 14j's).*
       `slopcc-libc-stage2` until the bug is fixed. Alternatives: (a) as now; (b) the two
       targets outside `make check` until the fix; (c) the fix made in 14m (the
       arguments sequenced into locals at the 29 sites; outside the brief).
+      **Follow-up (2026-12-17, owner request #227):** implement (c) as a
+      separate fix. Emit right-hand operands first to preserve existing GCC
+      dumps and vreg numbering. Compare raw stage-1 and stage-2 IR as well
+      as the existing full-tree comparisons; do not normalize instructions.
 - **Why:** the most conservative reading of every open point: the whole toolchain in
   every stage; every file compared, not a chosen few; the proof of who made each file
   from the build's own record, not from flags; every suite that can run on stage 2 runs

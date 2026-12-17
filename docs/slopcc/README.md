@@ -970,12 +970,8 @@ builds all four tools; `make slopcc-stage3` builds stage 3 with stage 2's tools 
 the same driver and makefile; `make slopcc-selfhost` audits the 16 binaries and runs
 `scripts/slopcc-build.py compare` (stage 2 = stage 3 byte for byte at `-O0` and `-O1`:
 293 files, 436 commands); `slopcc-libc-stage2` and `slopcc-stage2-suites` run the
-second half of the row and fail on a bug found here: slopcc's output depends on the
-evaluation order of function arguments in its own source (29 candidate sites in
-`l128.c`, `lbuiltin.c`, `lcheck.c`, `lmem.c`; §19 "Bug found"), so stage 1 and stage 2
-give different text for UBSan checks, `__int128` and the overflow builtins. **For the
-fix:** sequence each IR-emitting argument into a local before the call; then
-`slopcc-libc-stage2` must pass (369 files differ now) and the stage-2 suites with it.
+second half of the row. The 2026-12-17 follow-up to #227 sequences IR emission
+explicitly (§19). Check both targets in CI before accepting 14m.
 
 **14l is done on its branch** (2026-12-13, branch `stage8-14l-slopcc-opt`, stacked on
 14k; §18, D-151): `-O1` adds constant folding and propagation (`ofold.c`), dead-code
@@ -1144,8 +1140,7 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
   `--dump-ir` is the form to show a transformation on; the five `ir-*.ir` cases change
   when the IR does. 14m: the output depends only on the input (no addresses, times or
   hash order; labels are numbered in source order), and slopcc and slopcc-ubsan give
-  byte-identical text in every suite, for one slopcc binary; not across the compilers
-  that built slopcc (an evaluation-order dependence in its source, found in 14m, §19).
+  byte-identical text in every suite. See §19 for the cross-stage regression.
 - **Bugs found in earlier sub-items during 14d:** one, in the analysis (14c), found by
   the independent review of 14d: a brace-enclosed initializer for a subobject did not
   override earlier initializers of its members (C17 6.7.9p19), so 14d wrote the wrong
@@ -5256,7 +5251,16 @@ to 14k.
 
 ## 19. Self-hosting (14m)
 
-**State (2026-12-13):** implemented, not yet accepted (branch
+**Update (2026-12-17, #227):** the 29 sites below now sequence IR emission.
+`make slopcc-stage-ir`, a prerequisite of `slopcc-libc-stage2`, compares
+the GCC-built and self-built compilers' UBSan dumps for `tests/slopcc/stage-ir.c.in`
+(member address, overflow builtin, wide integer arithmetic and conversion).
+Before the fix the dumps first differed at byte 345, line 14; afterwards all
+586 lines matched. `slopcc-libc-stage2` now passes (1,092 identical files,
+1,585 matching commands), as do both `slopcc-selfhost` comparisons and
+the 14 planted differences. The results below describe the original build.
+
+**Initial state (2026-12-13):** implemented, not yet accepted (branch
 `stage8-14m-slopcc-selfhost`, stacked on 14l; D-152). Stage 2 and stage 3 are byte
 for byte the same at `-O0` and at `-O1`, and the first half of the row is met
 locally. The second half ("stage 2 passes every slopcc test") is **not met**: a bug in
@@ -5429,7 +5433,7 @@ plain build only `slopcrypto/src/fe25519` (`__int128`) and `slopsh/arith`
 (`__builtin_mul_overflow`), their `.s` and `.o`, `libslopcrypto.a` and the five binaries
 that link them. Every difference has the same size in both builds.
 
-### Bug found: slopcc's output depends on the compiler that built it
+### Bug found: slopcc's output depended on the compiler that built it (fixed in #227)
 
 slopcc's lowering passes several IR-emitting calls as arguments of one call, for
 example `slopcc/lcheck.c:388`:
@@ -5463,10 +5467,9 @@ are compiled by slopcc), the GCC-built tools' output, or any program's behaviour
 handoff said slopcc's output depends only on its input; that holds for one slopcc
 binary, not across the compilers that built it.
 
-The bug is outside 14m (D-152 choice 11) and is reported to the owners with the
-recommendation to fix it (each IR-emitting argument evaluated into a local before the
-call, at every such site, with a test that builds a case with stage 1 and stage 2 and
-compares). Until then `make check` stops at `slopcc-libc-stage2`.
+The follow-up preserves stage 1's existing dumps by emitting right-hand
+operands first. Never pass two expressions that emit IR as arguments of
+the same call: bind the earlier emission to a local first.
 
 ### Time
 
@@ -5491,16 +5494,12 @@ target or threshold was changed for time.
 ### Bugs found in earlier sub-items
 
 One, above: the evaluation-order dependence in `l128.c` and `lbuiltin.c` (14f) and
-`lcheck.c` and `lmem.c` (14k). Reported, not fixed.
+`lcheck.c` and `lmem.c` (14k). Fixed in the #227 follow-up.
 
 ### Not done in 14m
 
-- The fix of the bug above, and with it `slopcc-libc-stage2` and the stage-2 suites
-  passing; `make check` fails at `slopcc-libc-stage2` until then (D-152 choice 11).
-- CI: no CI run of 14m yet. CI must show `slopcc-stage3`, `slopcc-selfhost` and
-  `slopcc-selfhost-compare-test` passing in the `make check` job, and
-  `slopcc-libc-stage2` failing with the 369 differences above (or passing, once the bug
-  is fixed, followed by `slopcc-stage2-suites`).
+- CI must confirm `slopcc-selfhost`, `slopcc-selfhost-compare-test`,
+  `slopcc-libc-stage2` and `slopcc-stage2-suites` together after the fix.
 - The owners' answers to D-152's 11 numbered choices (among them whether the fixed
   point is the whole toolchain, both `-O` levels, and what "every slopcc test" means).
 - The UBSan builds of the tools, the debug-allocator library and the fuzzers are not

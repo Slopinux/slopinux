@@ -3851,7 +3851,16 @@ slopcc-selfhost-compare-test: $(SLOPCC3)-O0/.built
 # build/slop byte for byte: so every suite that runs on build/slop (slopcc-libc-test,
 # slopcc-libc-compare, slopcc-libc-repro, the QEMU boots) has run on what stage 2 makes.
 SLOPB2 := $(abspath $(BUILD))/slop-by-stage2
-slopcc-libc-stage2: $(SLOPB_STAMP) slopcc-selfhost
+.PHONY: slopcc-stage-ir
+slopcc-stage-ir: $(SLOPCC2)-O0/.built
+	@mkdir -p $(LOGS)
+	@set -e; n=1; for stage in $(BIN) $(SLOPCC2)-O0/bin; do \
+	    $$stage/slopcc --dump-ir -fsanitize=undefined,float-cast-overflow \
+	        -fsanitize-trap=all tests/slopcc/stage-ir.c.in > $(LOGS)/stage-$$n.ir; \
+	    n=2; \
+	done; cmp $(LOGS)/stage-1.ir $(LOGS)/stage-2.ir
+
+slopcc-libc-stage2: $(SLOPB_STAMP) slopcc-selfhost slopcc-stage-ir
 	@$(MAKE) --no-print-directory SLOPB=$(SLOPB2) SLOPB_OPT= SLOPB_TOOLS=$(SLOPCC2)-O0/bin \
 	    $(SLOPB2)/.built
 	@$(PYTHON) scripts/slopcc-build.py compare $(SLOPB) $(SLOPB2) \

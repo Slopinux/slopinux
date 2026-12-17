@@ -856,8 +856,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   1's. `slopcc-stage2-suites` runs 30 slopcc suites with stage 2's tools
   (`SLOPCC_TOOLS=build/slop-stage2-O0/bin`; their UBSan builds stay `build/bin`'s), then
   the eleven of `slopcc-opt-suites` with `SLOPCC_OPT=-O1` on stage 2 too; the stage-1
-  runs are its prerequisites. The last two fail until the evaluation-order bug of
-  README §19 is fixed.
+  runs are its prerequisites. `slopcc-stage-ir` compares stage 1 and stage 2
+  UBSan IR dumps for wide arithmetic, pointer checks and overflow builtins
+  as part of `slopcc-libc-stage2` (#227).
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.
