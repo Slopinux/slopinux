@@ -156,8 +156,24 @@ check_status "help" 0 "$BOX" --help
 cp "$BOX" binary-source
 "$BOX" cat binary-source >binary-copy 2>>"$log"
 check_file_equal "cat binary" binary-source binary-copy
+sh -c "'$BOX' cat <binary-source >binary-stdin-copy" 2>>"$log"
+check_file_equal "cat binary stdin" binary-source binary-stdin-copy
 check_output "cat stdin" "from-stdin" sh -c "printf from-stdin | '$BOX' cat"
+check_output "cat dash stdin" "from-stdin" sh -c "printf from-stdin | '$BOX' cat -"
 check_status "cat missing" 1 "$BOX" cat does-not-exist
+"$BOX" cat binary-source >/dev/full 2>cat-write-err
+cat_full_status=$?
+if [ "$cat_full_status" -eq 1 ] && grep -q 'write error' cat-write-err; then
+    pass
+else
+    fail "cat write error: status $cat_full_status or missing diagnostic"
+fi
+# Regression for issue #160: cat on a terminal writes each line before end of input.
+if "$PYTHON" "$root/scripts/tests/slopbox-cat-pty-test.py" "$BOX" >>"$log" 2>&1; then
+    pass
+else
+    fail "cat writes each line to a terminal before end of input"
+fi
 
 # pwd.
 mkdir pwd-dir

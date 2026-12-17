@@ -1039,8 +1039,7 @@ printf '<%s>' "${alias}" """)
             ("printf '%s\\n' \"${1}\" \"$#\"; exit 41", 41, b"one arg\n1\n"),
             ("printf '<%s>\\n' 'literal #;' a\\ b \"\\$1\"; :", 0,
              b"<literal #;>\n<a b>\n<$1>\n"),
-            # Slopbox wc prints lines, words and bytes whatever the option.
-            ("printf '%s' 'two words' | cat | wc -c", 0, b"0 2 9\n"),
+            ("printf '%s' 'two words' | cat | wc -c", 0, b"9\n"),
             ("printf '%s' first >file; printf '%s' second >>file; cat <file", 0,
              b"firstsecond"),
         ]

@@ -1,5 +1,5 @@
 /*
- * Slopinux single-threaded heap allocator (D-013, D-121).
+ * Slopinux mutex-protected heap allocator (D-013, D-121, D-157).
  *
  * One arena grown with brk(2). Every block starts with a header holding its payload
  * size and the payload size of the block physically before it (a boundary tag), so
@@ -35,6 +35,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "mutex.h"
 #include "slop_syscall.h"
 
 #define ALIGNMENT       16UL
@@ -117,19 +118,32 @@ unsigned long slop_malloc_test_poison_bytes;
 unsigned long slop_malloc_test_brk_limit;
 static unsigned long test_brk_base;
 #define TEST_VISIT() (slop_malloc_test_visits++)
-/*
- * The four entry points are compiled under other names; malloc-test-hooks.h defines
- * the public ones around them and records the most visits any single outermost call
- * made (a realloc that calls malloc and free inside counts once). Function-like macros
- * leave the `free` field of the header alone.
- */
-#define malloc(size) heap_malloc(size)
-#define free(ptr) heap_free(ptr)
-#define calloc(nmemb, size) heap_calloc(nmemb, size)
-#define realloc(ptr, size) heap_realloc(ptr, size)
+unsigned long slop_malloc_test_call_last;
+unsigned long slop_malloc_test_call_max;
+static unsigned long test_call_start;
 #else
 #define TEST_VISIT() ((void)0)
 #endif
+
+/* Take the non-recursive arena lock once per public call. Measurement also
+ * covers the internal allocate/copy/release steps of a moving realloc. */
+static void heap_enter(void)
+{
+    slop_mutex_lock(&slop_heap_mutex);
+#ifdef SLOP_MALLOC_TEST
+    test_call_start = slop_malloc_test_visits;
+#endif
+}
+
+static void heap_leave(void)
+{
+#ifdef SLOP_MALLOC_TEST
+    slop_malloc_test_call_last = slop_malloc_test_visits - test_call_start;
+    if (slop_malloc_test_call_last > slop_malloc_test_call_max)
+        slop_malloc_test_call_max = slop_malloc_test_call_last;
+#endif
+    slop_mutex_unlock(&slop_heap_mutex);
+}
 
 static size_t text_len(const char *text)
 {
@@ -703,6 +717,17 @@ static block *block_from_user(void *ptr)
     return (block *)a;
 }
 
+static block *obtain_block(size_t area)
+{
+    block *b;
+
+#ifdef SLOP_MALLOC_DEBUG
+    debug_check_free_blocks();
+#endif
+    b = take_free(area);
+    return b != NULL ? b : extend_heap(area);
+}
+
 /*
  * malloc, with a payload of at least `reserve` bytes when that is more than `size`
  * needs. For realloc (`moving` set), the block is cut from the top only when it comes
@@ -724,16 +749,9 @@ static void *allocate(size_t size, size_t reserve, int moving)
     if (reserve > area)
         area = reserve;
 
-#ifdef SLOP_MALLOC_DEBUG
-    debug_check_free_blocks();
-#endif
-
-    b = take_free(area);
-    if (b == NULL) {
-        b = extend_heap(area);
-        if (b == NULL)
-            return NULL;
-    }
+    b = obtain_block(area);
+    if (b == NULL)
+        return NULL;
     if (moving ? b == last_block : area >= HEAP_CHUNK)
         b = cut_top(b, area);
     b->free = 0;
@@ -743,7 +761,58 @@ static void *allocate(size_t size, size_t reserve, int moving)
 
 void *malloc(size_t size)
 {
-    return allocate(size, 0, 0);
+    heap_enter();
+    void *p = allocate(size, 0, 0);
+    heap_leave();
+    return p;
+}
+
+/* Leave a usable free block before the aligned block. Both pieces retain
+ * ordinary boundary tags, so free needs no special pointer decoding. */
+static void *allocate_aligned(size_t alignment, size_t size)
+{
+    size_t user;
+    size_t area;
+    size_t prefix = BLOCK_HEADER + ALIGNMENT;
+    unsigned long address;
+    block *b;
+
+    if (alignment <= ALIGNMENT)
+        return allocate(size, 0, 0);
+    /* Each term is bounded by the 47-bit arena before adding them. */
+    if (alignment > USER_ADDR_MAX || size_to_area(size, &user, &area) != 0 ||
+        area + prefix + alignment > USER_ADDR_MAX)
+        return NULL;
+    b = obtain_block(area + prefix + alignment - ALIGNMENT);
+    if (b == NULL)
+        return NULL;
+    address = (unsigned long)block_payload(b) + prefix;
+#ifdef SLOP_MALLOC_DEBUG
+    address += CANARY_SIZE;
+#endif
+    /* address is already 16-byte aligned, so padding is at most alignment - 16. */
+    prefix += -address & (alignment - 1);
+    b = cut_top(b, b->size - prefix);
+    b->free = 0;
+    split_block(b, area);
+    return take_block(b, size, user);
+}
+
+int posix_memalign(void **out, size_t alignment, size_t size)
+{
+    int saved = errno;
+    void *p;
+
+    if (out == NULL || alignment < sizeof(void *) || (alignment & (alignment - 1)) != 0)
+        return EINVAL;
+    heap_enter();
+    p = size == 0 ? NULL : allocate_aligned(alignment, size);
+    heap_leave();
+    errno = saved;
+    if (p == NULL && size != 0)
+        return ENOMEM;
+    *out = p;
+    return 0;
 }
 
 /*
@@ -771,7 +840,7 @@ static void *resized(block *b, void *ptr, size_t size, size_t user)
     return ptr;
 }
 
-void free(void *ptr)
+static void release_block(void *ptr)
 {
     block *b;
 #ifndef SLOP_MALLOC_DEBUG
@@ -827,6 +896,13 @@ void free(void *ptr)
 #endif
 }
 
+void free(void *ptr)
+{
+    heap_enter();
+    release_block(ptr);
+    heap_leave();
+}
+
 void *calloc(size_t nmemb, size_t size)
 {
     size_t total;
@@ -843,7 +919,7 @@ void *calloc(size_t nmemb, size_t size)
     return ptr;
 }
 
-void *realloc(void *ptr, size_t size)
+static void *resize_block(void *ptr, size_t size)
 {
     block *b;
     block *next;
@@ -855,9 +931,9 @@ void *realloc(void *ptr, size_t size)
     size_t room;
 
     if (ptr == NULL)
-        return malloc(size);
+        return allocate(size, 0, 0);
     if (size == 0) {
-        free(ptr);
+        release_block(ptr);
         return NULL;
     }
     if (size_to_area(size, &user, &area) != 0) {
@@ -947,8 +1023,16 @@ void *realloc(void *ptr, size_t size)
         return NULL;
     copy = old_user < size ? old_user : size;
     memcpy(replacement, ptr, copy);
-    free(ptr);
+    release_block(ptr);
     return replacement;
+}
+
+void *realloc(void *ptr, size_t size)
+{
+    heap_enter();
+    void *p = resize_block(ptr, size);
+    heap_leave();
+    return p;
 }
 
 #ifdef SLOP_MALLOC_TEST
