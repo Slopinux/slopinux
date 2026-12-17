@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-16. Only verified facts go here (see AGENTS.md §5).
 
+**Tests #190 (2026-12-16, branch `tests-spam-build-unix-socket`).**
+The socket case of `hostile_destdir()` in `scripts/tests/spam-build-test.py` now
+plants the socket node with `os.mknod(dd / "s", stat.S_IFSOCK | 0o600)` instead of
+binding a Unix domain socket at the absolute path under the build directory, which
+exceeded Linux's 108-byte `sun_path` limit from long checkout/worktree paths.
+Evidence from this worktree: the old script failed with `OSError: AF_UNIX path too
+long` at `hostile_destdir()`/`sock`; after the fix `make spam-build-run` PASS 2,360
+checks, 1 SKIP (the root refusal, not uid 0). **Not run:** `make check`, the QEMU
+suites and CI.
+
 **Issue #192 (2026-12-16):** fixed the stale comment in
 `spam/src/repo_transport.rs` (`archive_source`, `Location::Url`): it said an HTTP
 repository's update already fails on a full-URL entry. Since `2fea530` removed
