@@ -2,7 +2,73 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
-**Archive-location documentation alignment (PR #215, 2026-12-16; not merged).**
+**Live SPAM repository at https://spam.piwo.ovh (owner request, 2026-12-13).**
+The signed repository `main` is served at that URL (root SHA-256
+`3f787ea82c732012deffe4aba8425709f19231c2b957defa76821b8ef04cd6fb`). It holds
+`hello` 1.0.0 x86_64 (archive SHA-256
+`a4cddee0639158e197ee3acdd82a96d12e33d2b5d769cd2c2f2180e642821d74`, 3,785
+bytes), made from `build/bin/slophello` with `spam package` and published with
+`spam repo create`/`spam repo publish`. The TLS chain is `piwo.ovh` → GTS `WE1`
+→ `GTS Root R4`; the system's `GTS_Root_R4.pem` has SHA-256
+`7e8b80d078d3dd77d3ed2108dd2b33412c12d7d72cb0965741c70708691776a2`, and clients
+copy it with `cp -L` to a regular file before `--ca` because SPAM refuses the
+symbolic link at `/etc/ssl/certs/GTS_Root_R4.pem`. Targets, snapshot and
+timestamp expire 2027-12-31; root 2036-12-31. The role and package test keys
+are kept outside the tree (0700; no offline backup has been made). The first
+publishing run briefly kept a copy in the build tree; that copy and the
+extracted raw seed were removed, and a scan of the key directory, `build/` and
+`/tmp/opencode` found only the key files and test-generated keys. No rotation
+was made: there is no evidence the build copy left the publishing environment,
+and this is test infrastructure; a rotation runbook is in the live-repository
+document. Details, update procedure and the package signing-key rule (D-146)
+are in [docs/spam/LIVE-REPO.md](spam/LIVE-REPO.md). Evidence this session:
+locally, `repo add https://… --ca` with a `cp -L` regular copy of the anchor,
+`update`, `install hello`, running the installed binary and `check` PASS in a
+scratch state; the same commands also passed with the anchor copy before the CA
+symlink was found; a QEMU Slopinux image (slopinit, slopnet, virtio-net and
+`spam`) added the live repository in the system scope over HTTPS, installed
+`hello`, ran it as root and then as `alice`, and `scripts/run-qemu.sh test`
+reported PASS (banner, clean poweroff, no panic) in 62 s under KVM; report
+`build/spam-live-repo/reports/qemu-test-20261213T024548Z-320286.txt`. After the
+key-file security fixes, the same image rebuilt with the final `spam` binary
+re-ran PASS in 63 s (report
+`build/spam-live-repo/reports/qemu-test-20261213T033046Z-380388.txt`). This is
+test infrastructure, not a production trust root. The QEMU image and build
+script were ad hoc and are not committed. **Review fixes (2026-12-16):**
+`LIVE-REPO.md` and the references in `AGENTS.md`, `HANDOFF.md` and the SPAM
+README now say key location (no offline backup), the system-scope commands use
+a root shell and a root-owned CA copy, `ROOT` is explained, the upload uses the
+versioned-files allowlist with `repository.json.new` + rename, and the QEMU
+check is marked ad hoc.
+
+**Package signing keys accept `spam key generate` files (D-146, 2026-12-13).**
+`spam build --sign-key` and `spam package --sign-key` now also read the 97-byte
+private key file `spam key generate` writes, so one generated key file signs
+repository roles and packages; the README walkthrough generates
+`~/keys/packages`, packages with it and publishes the result. The 32-byte and
+64-hex forms stay accepted; a 97-byte file is parsed only with the key-file
+header and exact length, and a corrupt one is refused with no output and no
+cache entry. A `.pub` path, a 32-byte header-only file and a key inside a
+repository or SPAM state directory are refused too, the last with the publisher
+commands' key-hygiene rule; a missing key parent directory names the path. The
+docs no longer claim the key-file header rejects a renamed public key: a raw or
+64-hex public key renamed away from `.pub` and set to mode 0600 is still
+accepted as a legacy seed, which the README warns about and D-146 asks the
+owners to close. Evidence before the review fixes (local, uid 1000):
+`spam-unit-run` PASS 7,446 checks; `spam-build-test.py` PASS 2,380 checks
+through a short `BUILD=/tmp/opencode/sb` (the Makefile's `spam-build-run` path
+hit `OSError: AF_UNIX path too long` in the unchanged `hostile_destdir` socket
+case before the new package check, because this worktree's path is longer than
+the CI checkout); the real `build/bin/spam package` with the generated
+`packages` key file rebuilt the live `hello` archive byte-identically (SHA-256
+`a4cddee0…821d74`). After the review fixes (local, 2026-12-16, uid 1000):
+`spam-build-test.py` PASS 2,391 checks (a build with the 97-byte key file, a
+key inside a SPAM state directory refused, a missing key parent naming the
+path); Clippy for the spam library, `spam` and `spam-build-fixture` PASS; `make
+decisions-check` PASS. Not run: `spam-unit-run` after the review fixes, `make
+check`, `make run-tests`, the QEMU suites; CI runs them.
+
+**Archive-location documentation alignment (PR #215, 2026-12-16).**
 `docs/spam/README.md` now states consistently that package archives come only
 from the repository's own servers (a full URL is refused, D-118 171.b): the
 repository-metadata note no longer says the commands download absolute
@@ -3487,6 +3553,10 @@ untrusted ancestor treated as missing fails the six "refused" cases (and the
 older "symbolic link in the path" case); `spam-unit` 5,639 checks PASS; Clippy
 for `spam-library`, `spam`, `spam-fault` and `spam-unit` clean; `make
 decisions-check`. No CI: the PR conflicts with its base.
+
+**Review #213 (2026-12-17)** — docs: fix live repository publication order and version inventory. Tested Bash block outside REPO: public files copied, lock excluded, forced extraction failure kept the previous index.
+
+**Review #214 (2026-12-17)** — docs: clarify signing key formats and role rotation. spam-build-run PASS (2391 checks, root-only case skipped).
 
 **Review #215 (2026-12-17)** — docs: reconcile archive location notes with main. decisions-check PASS.
 

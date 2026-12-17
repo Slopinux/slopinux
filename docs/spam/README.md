@@ -1027,9 +1027,18 @@ and, with `--install`, `install`); the text answer adds one line per dependency,
 `build dependency: NAME@VERSION from repository REPO at /deps/NAME`.
 
 **Signing key.** A file of the user's own (single link, no group or other access) with
-the 32-byte Ed25519 seed: 32 raw bytes or 64 lowercase hex digits and an optional
-newline. SPAM reads it outside the sandbox, keeps the seed in memory only while it
-derives the public key or signs, and wipes it.
+the 32-byte Ed25519 seed: 32 raw bytes, 64 lowercase hex digits and an optional
+newline, or the 97-byte private key file `spam key generate` writes (the same file
+that signs repository roles; D-146). A public key is also 32 raw bytes or 64 hex
+digits, so never pass a public key (raw or `.pub`) as `--sign-key`, even after
+changing its mode: it would still be accepted as a legacy seed (D-146's open
+owner question). Use the 97-byte generated key file instead; its header
+distinguishes that file from the legacy shapes. A 32-byte file that is exactly
+the key-file header is refused as a truncated key file, and a key inside a
+repository or SPAM state directory is refused with the publisher commands'
+key-hygiene rule. SPAM reads it outside the
+sandbox, keeps the seed in memory only while it derives the public key or signs,
+and wipes it.
 
 **Build cache.** `STATE/build-cache/KEY.slpkg`, where KEY is the SHA-256 over
 `package.toml`, the script, every patch in order, the resolved options, the target
@@ -1706,12 +1715,16 @@ scope, profile or state is involved, they behave the same for every user (as roo
 the files are simply root's), and `--user`, `--system`, `--root`, `--profile` and
 `--dry-run` are refused. Dates are `YYYY-MM-DDTHH:MM:SSZ` (UTC). Slopinux crypto has
 had no independent review; do not treat these repositories as secure.
+The project's own live test repository, its client commands, its key location
+(no offline backup has been made) and the package signing-key format are
+described in [LIVE-REPO.md](LIVE-REPO.md).
 
-**A publisher's walk-through** (one key per role, as most repositories need):
+**A publisher's walk-through** (one key per role plus a package key, as most
+repositories need):
 
 ```sh
 mkdir -m 700 ~/keys                         # outside any repository or SPAM state
-for r in root timestamp snapshot targets; do spam key generate ~/keys/$r; done
+for r in root timestamp snapshot targets packages; do spam key generate ~/keys/$r; done
 spam repo create /srv/repo --name main \
     --role-key root=~/keys/root.pub --role-key timestamp=~/keys/timestamp.pub \
     --role-key snapshot=~/keys/snapshot.pub --role-key targets=~/keys/targets.pub \
@@ -1720,7 +1733,10 @@ spam repo create /srv/repo --name main \
     --signing-key ~/keys/root --signing-key ~/keys/timestamp \
     --signing-key ~/keys/snapshot --signing-key ~/keys/targets
 # prints: clients add the repository with: spam repo add main /srv/repo --root-sha256 HEX
-spam repo publish /srv/repo hello-1.0.0.slpkg libgreet-1.0.0.slpkg --root-sha256 HEX \
+# The archives are prepared trees packaged and signed with the package key:
+spam package ./hello-1.0.0 --sign-key ~/keys/packages
+spam package ./libgreet-1.0.0 --sign-key ~/keys/packages
+spam repo publish /srv/repo hello-1.0.0-x86_64.slpkg libgreet-1.0.0-x86_64.slpkg --root-sha256 HEX \
     --publisher-key ~/keys/packages.pub \
     --expires targets=2027-06-01T00:00:00Z --expires snapshot=2027-01-01T00:00:00Z \
     --expires timestamp=2026-12-31T00:00:00Z \
@@ -1748,7 +1764,9 @@ public key their signature must verify with.
 
 - `key generate FILE`: 32 bytes from the kernel (`getrandom`), `FILE` created
   exclusively with mode 0600 (never replaced, never widened), `FILE.pub` (0644).
-  Prints the paths and the public key, never the private key. Refuses a directory on
+  Prints the paths and the public key, never the private key. The private file is
+  accepted wherever SPAM reads a private key: repository roles, `spam build
+  --sign-key` and `spam package --sign-key` (D-116, D-146). Refuses a directory on
   the path that others can write, a symbolic link in the path, and a repository or
   SPAM state directory on the path (below).
 - `repo create DIR --name NAME --role-key ROLE=FILE.pub … [--threshold ROLE=M …]

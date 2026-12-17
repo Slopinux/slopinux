@@ -1964,7 +1964,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   out). Checked: usage errors; every refusal of a recipe, option, source (wrong
   SHA-256 local and downloaded, 404, nothing listening), patch (missing, wrong
   order), archive (two top directories, the same top directory twice, an escaping
-  link, mislabelled compression), key (format, size, group-readable, symbolic link)
+  link, mislabelled compression), key (format, size, group-readable, symbolic link,
+  the generated 97-byte keyfile accepted by `spam package` and `spam build`, a
+  corrupt 97-byte file refused, a 32-byte header-only file refused as truncated, a
+  `.pub` path refused, a key inside a repository or SPAM state directory refused
+  and a missing key parent directory naming the path)
   and output (already there), each with its message, with nothing run, nothing
   written to the output directory and no build directory left; `http://` sources
   from a loopback server; patch order; the fixed environment; byte-identical builds;
@@ -1992,9 +1996,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   storage: the shared folder reports symbolic links as mode 0755, which makes the
   installed package fail `spam check`'s comparison (Linux symbolic links are always
   0777). Metadata with the `[local-build]` table over 65,536 bytes is refused
-  before anything runs; exactly 65,536 bytes builds. 865 checks as an ordinary
-  user (2026-12-12) and 11 as root, about 5 s each in the
-  emulated container. Report in
+  before anything runs; exactly 65,536 bytes builds. 2,391 checks as an ordinary
+  user (2026-12-16, through a short `BUILD` path because the checkout path is
+  longer than an AF_UNIX socket allows); the root-only cases are skipped as an
+  ordinary user and run in the root CI job. Report in
   `build/reports/spam-build-*.txt`.
 - `make run-test-spam-build` (part of `make run-tests`) boots `spam-build-selftest`
   as PID 1 (`scripts/make-spam-build-initramfs.py`: the real `spam`, slopsh,
