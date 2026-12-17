@@ -325,6 +325,60 @@ def desktop_test(console, qmp, width, height):
     console.type(b"slopbox kill -15 " + clients[1] + b"\n")
     check("SIGTERM closes one counter and leaves the other visible",
           snapshot(COUNTER, [(x-270, y-24, blue), (x+150, y+128, (11, 22, 43))]))
+    key("alt", "f4")
+    check("Alt-F4 closes the focused survivor",
+          snapshot(COUNTER, [(x-270, y-24, (11, 22, 43))]))
+    key("esc")
+    finish(0)
+    clients = start_clients()
+    check("both windows visible before timed close",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]))
+    console.type(b"slopbox kill -19 " + clients[1] + b"; echo frozen=$?\n")
+    check("stop focused client before Alt-F4", console.wait_for(b"frozen=0", 3))
+    key("alt", "f4")
+    check("stopped client loses its window on timeout",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, (11, 22, 43))]))
+    key("ret")
+    check("keyboard focus returns to sibling after timed close",
+          snapshot(COUNTER, [(x-270, y-24, green)]))
+    key("esc")
+    finish(0)
+    start_clients()
+    check("initial counter frame before resize",
+          snapshot(COUNTER, [(x-10, y+128, blue), (x+330, y+128, (11, 22, 43))]))
+    move(100, 96)
+    move(100, 96)
+    move(100, 0)
+    button(True)
+    move(80, 60)
+    button(False)
+    check("corner drag extends the client button and the server frame",
+          snapshot(COUNTER, [(x+330, y+128, blue), (x+389, y+220, purple)]))
+    move(-50, -122)
+    button(True)
+    button(False)
+    check("newly exposed button receives local input",
+          snapshot(COUNTER, [(x+340, y+156, green)]))
+    move(6, -65)
+    move(0, -65)
+    button(True)
+    button(False)
+    check("title control maximises below the desktop panel and preserves count",
+          snapshot(COUNTER, [(4, 4, (25, 38, 64)), (4, 40, purple),
+                             (40, 180, green), (width-1, height-1, purple)]))
+    key("alt", "f10")
+    check("Alt-F10 restores the exact resized window and exposes sibling",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-46, y-14, purple),
+                             (x+340, y+156, green), (x+389, y+220, purple)]))
+    move(0, 65)
+    move(-6, 65)
+    move(50, 122)
+    button(True)
+    move(-120, -100)
+    button(False)
+    check("shrink clamps to minimum, preserves count and exposes wallpaper",
+          snapshot(COUNTER, [(x+330, y+128, (11, 22, 43)), (x-10, y+128, green),
+                             (x+309, y+180, purple)]))
     key("esc")
     finish(0)
     pid = start()

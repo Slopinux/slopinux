@@ -135,6 +135,50 @@ file; the rules and the index of all decisions are in
   scale is limited to 1..16 at the command line. A framebuffer terminal, a font
   atlas/viewer and key input are later (G4).
 
+## D-178 — Paired display slots and replacement releases
+
+- **Date:** 2026-12-17 · **Status:** implemented G5b, supersedes the
+  single-slot parts of D-175 and D-177 for the private profile.
+- **Problem:** a shared slot released immediately after snapshot cannot model
+  ownership of the visible frame while the client draws its replacement.
+- **Choice:** one sealed sparse memfd contains two disjoint fixed slots.
+  Protocol version 2 starts with slot zero. Keep the current slot reserved
+  until replacement or teardown; release a superseded resize instead of the
+  visible slot. Match releases to both slot and serial. Still retain a private
+  copy for damage comparison and isolation from mutable client pixels.
+- **Budget:** two maximal 4092×2086 surfaces need just over the provisional
+  64 MiB per client, so reserve under 66 MiB per private client, two clients
+  maximum. Only touched pages need backing. The framebuffer itself still
+  uses unsynchronised copies; RELEASE does not imply a hardware page flip.
+
+## D-177 — Serial-bound window resizing
+
+- **Date:** 2026-12-17 · **Status:** implemented G5b, supersedes the
+  356×182-only slot in D-175. The initial size remains the minimum.
+- **Problem:** resizing a mapped memfd risks invalidating a reader. Waiting
+  for the counter on each mouse report would stall the whole session.
+- **Choice:** one sparse, sealed slot per counter, sized for the largest
+  supported interior (4092×2086 XRGB pixels, under 33 MiB). Each retained
+  window has one display-sized RAM reservation. Only the server chooses
+  dimensions; packed row stride follows CONFIGURE. Its serial is the token.
+  Keep the old image until a matching COMMIT. Coalesce pending targets and
+  release superseded frames without showing them. Suspend new counter input
+  during negotiation so presses cannot be replayed against changed geometry.
+  Keep WM shortcuts and the sibling responsive. Two-slot pacing is separate.
+
+## D-176 — Bounded close for private display clients
+
+- **Date:** 2026-12-17 · **Status:** implemented, G5b. Supersedes D-175's
+  immediate termination on a window close.
+- **Problem:** a client needs a chance to clean up, but a stopped client
+  cannot hold the display loop or prevent closing its window.
+- **Choice:** X and left Alt-F4 discard pending input and request one terminal
+  CLOSE after any in-flight frame. Start a one-second monotonic deadline at
+  the initial gesture, including handshake and frame time. Watch SIGCHLD with
+  signalfd and reap without blocking. Socket hangup alone cannot prove exit.
+  At expiry kill and reap only that child. Session teardown stays immediate.
+  This policy is for disposable counters, not a save/discard contract for editors.
+
 ## D-174 — G4b local desktop on a supervised virtual terminal
 
 - **Date:** 2026-12-16 · **Status:** implemented in the dedicated graphics image.
