@@ -135,6 +135,17 @@ file; the rules and the index of all decisions are in
   scale is limited to 1..16 at the command line. A framebuffer terminal, a font
   atlas/viewer and key input are later (G4).
 
+## D-184 — Fixed software canvas and Bars port
+
+- **Date:** 2026-12-17 · **Status:** G8a.
+- **Choice:** expose a caller-owned XRGB8888 canvas and draw, press and
+  activate events. Scale the retained canvas to each writable client slot,
+  using the same integer mapping for pixels and clicks. Ignore presses in
+  the gutters. This keeps framebuffer-style source independent of the
+  display protocol and slot lifetime. No device access or new ABI.
+- **Evidence:** the fullscreen and windowed colour bars share `demo_draw`.
+  Compare the scaled result including pitch padding in both host suites.
+
 ## D-183 — Opt-in KMS scanout with completion fencing
 
 - **Date:** 2026-12-17 · **Status:** implemented G7b on QEMU bochs-drm.

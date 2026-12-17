@@ -18,6 +18,7 @@
 #include "desktop.h"
 #include "channel.h"
 #include "ui.h"
+#include "surface.h"
 
 static int failures;
 static int checks;
@@ -816,6 +817,33 @@ static void test_resize(void)
     check(!close(pair[0]) && !close(pair[1]), "close resize endpoints");
 }
 
+static void test_surface(void)
+{
+    static uint32_t src[320*180], dst[358*182];
+    struct gfx_surface a = {(unsigned char *)src,320,180,1280,32,{16,8},{8,8},{0,8}};
+    struct gfx_surface b = {(unsigned char *)dst,356,182,358*4,32,{16,8},{8,8},{0,8}};
+    unsigned phase = 0;
+    demo_draw(&a, 0);
+    memset(dst, 0xff, sizeof dst);
+    int ok = !demo_frame(&b, (struct message){CONFIGURE,1,356,182}, &phase);
+    for (unsigned y = 0; y < 182; y++)
+        for (unsigned x = 0; x < 358; x++) {
+            uint32_t expected = x >= 356 ? UINT32_MAX : 0x0b162b;
+            if (x >= 16 && x < 339)
+                expected = src[(y*180/182)*320+(x-16)*320/323];
+            ok &= dst[y*358+x] == expected;
+        }
+    check(ok, "windowed bars match scaled framebuffer demo including gutters and padding");
+    check(!demo_frame(&b, (struct message){ACTIVATE,2,0,0}, &phase) && phase == 1 &&
+          !demo_frame(&b, (struct message){PRESS,3,339,110}, &phase) && phase == 1 &&
+          !demo_frame(&b, (struct message){PRESS,4,338,181}, &phase) && phase == 7 &&
+          demo_frame(&b, (struct message){PRESS,5,356,0}, &phase) < 0 && phase == 7,
+          "bars Enter, gutter, final scaled pixel and invalid click");
+    b.stride = 4;
+    check(demo_frame(&b, (struct message){ACTIVATE,6,0,0}, &phase) < 0 && phase == 7,
+          "short surface pitch rejected before input");
+}
+
 static void test_scanout(void)
 {
     static uint32_t pages[2][641*480], reference[640*480];
@@ -1050,6 +1078,7 @@ int main(void)
     test_apps();
     test_grants();
     test_scanout();
+    test_surface();
     test_resize();
     check(lifecycle_fuzz(), "128 display lifetimes: resize, focus, invalid commits and exit");
     test_desktop();

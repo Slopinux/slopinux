@@ -24,13 +24,14 @@
 #include "hold.h"
 #include "image.h"
 #include "ui.h"
+#include "surface.h"
 
 static void usage(void)
 {
     (void)fputs("usage: slopgfx info\n"
                 "       slopgfx desktop [--kms] [--observe|--control N SCRIPT] [APP [APP]]\n"
                 "       slopgfx bench [--kms]\n"
-                "         N: 1 or 2; APP: counter or palette\n"
+                "         N: 1 or 2; APP: counter, palette or bars\n"
                 "       slopgfx mode\n"
                 "       slopgfx clear RRGGBB [--hold SECONDS]\n"
                 "       slopgfx image FILE.ppm [--hold SECONDS]\n"
@@ -348,14 +349,8 @@ static int command_image(int argc, char **argv)
 
 static int command_demo(int argc, char **argv)
 {
-    static const unsigned int colors[] = {
-        0xffffff, 0xffff00, 0x00ffff, 0x00ff00,
-        0xff00ff, 0xff0000, 0x0000ff, 0x000000
-    };
     struct fbdev fb;
     unsigned int hold = 0;
-    unsigned int bar;
-    unsigned int count = (unsigned int)(sizeof colors / sizeof colors[0]);
     int tty = -1;
     int interrupted;
 
@@ -377,17 +372,7 @@ static int command_demo(int argc, char **argv)
         unblock_hold_signals();
         return 1;
     }
-    gfx_fill(&fb.surface, gfx_pack(&fb.surface, 0x000000));
-    for (bar = 0; bar < count; bar++) {
-        unsigned int x = (unsigned int)((unsigned long)fb.surface.width * bar / count);
-        unsigned int next = (unsigned int)((unsigned long)fb.surface.width * (bar + 1) /
-                                           count);
-
-        gfx_fill_rect(&fb.surface, x, 0, next - x, fb.surface.height,
-                      gfx_pack(&fb.surface, colors[bar]));
-    }
-    gfx_line(&fb.surface, 0, 0, (int)fb.surface.width - 1,
-             (int)fb.surface.height - 1, gfx_pack(&fb.surface, 0xffffff));
+    demo_draw(&fb.surface, 0);
     (void)printf("slopgfx: drew %ux%u\n", fb.surface.width, fb.surface.height);
     (void)fflush(stdout);
     interrupted = hold > 0 ? hold_seconds(hold) : 0;

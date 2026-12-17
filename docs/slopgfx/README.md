@@ -49,9 +49,10 @@ At the serial prompt after `make run-gfx`:
 slopgfx desktop                  # two independent counters
 slopgfx desktop counter palette  # colour picker in front, counter behind
 slopgfx desktop palette          # one centred colour picker
+slopgfx desktop bars             # windowed slopgfx demo
 ```
 
-Choose one or two names from `counter` and `palette`. Repeating a name
+Choose one or two names from `counter`, `palette` and `bars`. Repeating a name
 starts independent instances. Paths, unknown names and extra arguments
 exit 2 before taking the VT. Use Esc between sessions.
 
@@ -81,6 +82,24 @@ The first version supports 32 bpp truecolour only (QEMU's normal bochs-drm mode)
 Any other format is refused with `EOPNOTSUPP`. `slopgfx` must be root because the
 image's `/dev/fb0` is root-only; permissions and a `video` group are a later decision.
 No image includes `slopgfx` except the dedicated framebuffer test image.
+
+## Application compatibility
+
+| Client | Pixels and lifecycle | Input | Semantic actions |
+|---|---|---|---|
+| Counter | Native, resize and close | Click, Enter | Inspect, wait, increment |
+| Palette | Native, resize and close | Swatch, Enter | None |
+| Bars | `slopgfx demo` source port; 320×180 aspect-fit, resize and close | Click a column to set its original colour first, Enter rotates | None |
+| Wayland, X11, external Linux apps | No guest bridge | None | None |
+
+`slopgfx/surface.h` is a source interface. Supply two disjoint, aligned
+XRGB8888 arrays of at least `stride * height` bytes each, with byte pitches
+divisible by four. Keep the canvas alive between frames. `surface_frame`
+calls the update function with draw, activate or canvas-local press and
+nearest-neighbour scales the result into the current slot. A press in a
+gutter copies the retained image without calling the application. See
+`slopgfx/demo.c` for the translation from private desktop events. The
+client receives no framebuffer fd.
 
 ## Script a Counter
 
@@ -208,7 +227,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (149 checks, including alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (152 checks, including Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
@@ -216,6 +235,6 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
   a SIGINTed background hold that restores text, desktop input, client and
   renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,
   pause, language changes, single and mixed sessions, Slopsh actions,
-  revocation, both benchmarks, KMS flips, fallback, VT restoration and a clean poweroff (121 checks).
+  revocation, Bars, both benchmarks, KMS flips, fallback, VT restoration and a clean poweroff (126 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

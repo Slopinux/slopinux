@@ -735,7 +735,7 @@ global keyboard injection from permission to press one button.
 | G5b session and WM (done, D-176–D-179) | Client damage, bounded close, corner resize/configure tokens, maximise/restore, deterministic lifecycle fuzzing, paired client buffers and private launch contract (one or two instances of Counter or Palette) |
 | G6 controls (done for Counter, D-180, D-181) | Scoped `slopui` inspect, wait and press; translated label, disabled, stale, denied, revoked and timed-out actions tested with Slopsh. The wider toolkit and interactive grant chooser are future work |
 | G7 presentation (done on bochs-drm, D-182, D-183) | [Frame measurements](slopgfx/README.md#frame-benchmark), opt-in KMS flips, explicit fbdev fallback and alternating-buffer damage tests |
-| G8 compatibility | Publish a per-client feature matrix and tests for each ladder step before claiming support |
+| G8 compatibility | [Client matrix](slopgfx/README.md#application-compatibility). G8a software canvas and Bars source port (D-184); next: isolated wire prototypes |
 
 ## Rust host workstream (owner request 2026-12-14)
 
