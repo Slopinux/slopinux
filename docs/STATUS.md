@@ -2,6 +2,38 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #280: thread-stack and Rust-port test gaps closed (2026-12-17, branch
+`tests-thread-rust-gaps`, DeepSeek V4.1 Flash).** New tests cover locks across
+`fork`/`slop_clone` (shared heap, pthread keys and timezone stress with a 2 s child
+limit; `test_shared_heap` also clones), reliable zone-worker overlap, environment
+retired-entry cleanup in a fork child (libc-test links with `-Wl,--wrap=free`),
+group/shadow userdb cleanup under 32 MiB, TLS mapping count/bytes and failed-clone
+cleanup, a synthetic static-TLS program-header rejection table with startup exit
+127 and limited-address-space failure, execvp EACCES/ENOEXEC/empty/default PATH
+cases, initial-thread `pthread_getattr_np` EOPNOTSUPP, randomized `posix_memalign`
+allocator traces, the `Sha256Ctx` C/Rust layout probe, `QEMU_SMP=2` for libc and
+Rust QEMU suites (with runner cases), Rust linker PC32/duplicate/TLS/TLSGD and
+relocated-value cases, one bad package-audit fixture per rule, native package
+pre-install absence and post-remove `lib/rustlib` checks, and the optional Rust
+std regressions (startup descriptors 0-2, connect deadline after signals, signal
+during `output()`, repeated `ReadDir` error). Evidence on this host (x86_64,
+rustc 1.100.1, kernel 7.3.7-zen1-1-zen): `make -j8 libc-test-run` PASS (four
+variants), `make -j8 rust-test-run` PASS (8 cases), `make -j8 malloc-test-run`
+PASS, `make rust-linker-test` PASS (linker and package policy), `make
+run-qemu-test` PASS (36 cases), and under KVM `run-test-libc`, `run-test-libc-ubsan`
+and `run-test-rust` PASS with `smp: 2` in their reports. Mutation checks in scratch
+edits (all reverted): removing the timezone locks fails `test_zone_workers` on one
+CPU (taskset) and multi-CPU, removing `slop_env_child_locked` fails the fork env
+test, removing either userdb group or shadow free fails the limited run, leaking
+the TLS mapping on join or skipping failed-start cleanup fails the thread test,
+removing the fork-path locks fails the fork/clone stress test, and disabling each
+new linker or package audit check fails `rust-linker-test`. Not run: full `make
+check`/`make run-tests`, opt-in `run-test-rust-std` and `run-test-rust-native`
+(no local `rust-src-1.100.1.tar.xz` or `rustc-1.100.1-src.tar.xz`; optional-init.c
+was compiled with `-Werror -fanalyzer` and optional-std.rs type-checked with host
+rustc metadata, but their guests were not executed). No #286 code fixes were
+made.
+
 **Fifteen more reviewed PRs combined with main (branch `merge-reviewed-prs-2`, 2026-12-17,
 owner request, Claude Opus 5.5).** #256, #258 to #260, #262, #264 to #267, #270, #275,
 #276, #279, #284 and #285, each re-reviewed and approved, are merged here in number
