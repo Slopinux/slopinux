@@ -1014,7 +1014,8 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `tests/slopgfx/lifecycle.c` runs 128 deterministic display sessions over
   socket pairs in both host builds. Each seed varies focus, resizes and input,
   ending with close, EOF, a stale serial or invalid commit arguments. It checks
-  retained first/last pixels after slot mutation, incremental versus full
+  alternating slot ownership, replacement and discard serials, retained
+  first/last pixels after slot mutation, incremental versus full
   composition and the surviving window's focus. Failures print the seed.
 - The normal and UBSan `slopgfx` host suites also link G4a's `scene.c`:
   compare 72 incremental moves with a full pixel reference, including stride

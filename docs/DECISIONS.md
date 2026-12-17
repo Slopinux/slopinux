@@ -177,6 +177,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-175 | Private display channels and fixed-size client buffers | project (this file) |
 | D-176 | Bounded close for private display clients | [slopgfx](slopgfx/DECISIONS.md) |
 | D-177 | Serial-bound window resizing | [slopgfx](slopgfx/DECISIONS.md) |
+| D-178 | Paired display slots and replacement releases | [slopgfx](slopgfx/DECISIONS.md) |
 
 ---
 

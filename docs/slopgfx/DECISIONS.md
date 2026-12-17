@@ -135,6 +135,22 @@ file; the rules and the index of all decisions are in
   scale is limited to 1..16 at the command line. A framebuffer terminal, a font
   atlas/viewer and key input are later (G4).
 
+## D-178 — Paired display slots and replacement releases
+
+- **Date:** 2026-12-17 · **Status:** implemented G5b, supersedes the
+  single-slot parts of D-175 and D-177 for the private profile.
+- **Problem:** a shared slot released immediately after snapshot cannot model
+  ownership of the visible frame while the client draws its replacement.
+- **Choice:** one sealed sparse memfd contains two disjoint fixed slots.
+  Protocol version 2 starts with slot zero. Keep the current slot reserved
+  until replacement or teardown; release a superseded resize instead of the
+  visible slot. Match releases to both slot and serial. Still retain a private
+  copy for damage comparison and isolation from mutable client pixels.
+- **Budget:** two maximal 4092×2086 surfaces need just over the provisional
+  64 MiB per client, so reserve under 66 MiB per private client, two clients
+  maximum. Only touched pages need backing. The framebuffer itself still
+  uses unsynchronised copies; RELEASE does not imply a hardware page flip.
+
 ## D-177 — Serial-bound window resizing
 
 - **Date:** 2026-12-17 · **Status:** implemented G5b, supersedes the
