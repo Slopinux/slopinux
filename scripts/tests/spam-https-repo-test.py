@@ -606,6 +606,50 @@ def mirror_moves(digest):
                   "lists each one's error")
 
 
+def refused_redirect(digest):
+    """Issue #194: two configured mirrors redirect to the same second name whose
+    certificate is from another CA; the good mirror after them serves every file.
+    The warning and its one-per-refused-server dedup key must name the redirect
+    target, not either configured mirror, in repo add, update and install --json."""
+    empty_dir = s.base / "empty-redirect"
+    empty_dir.mkdir(exist_ok=True)
+    main, redirector, redirector2, good = serve(empty_dir), serve(s.base), serve(s.base), serve(s.base)
+    # `server2` is signed by other-ca for DNS:repo2.test, which the test hosts
+    # file resolves to 127.0.0.1.
+    wrong = serve(s.base, "server2")
+    location = f"https://repo2.test:{wrong.port}/repo-secure/repository.json"
+    redirector.rule("/repo-secure/", "redirect", location)
+    redirector2.rule("/repo-secure/", "redirect", location)
+    mirrors = ["--mirror", f"{redirector.url}/repo-secure", "--mirror", f"{redirector2.url}/repo-secure",
+               "--mirror", f"{good.url}/repo-secure"]
+    target = f"repo2.test:{wrong.port}"
+    configured = [f"127.0.0.1:{redirector.port}", f"127.0.0.1:{redirector2.port}"]
+    for i, (server, source) in enumerate(zip((redirector, redirector2), configured)):
+        failure = s.error(s.state(f"redirect-only-{i}"), "repo", "add", "secure", f"{server.url}/repo-secure",
+                          "--root-sha256", digest, "--ca", CA, executable=fault, environment=dns)
+        assert f"{target} (redirected from {source})" in failure["message"], failure
+    state = s.state("refused-redirect")
+    added = s.value(state, "repo", "add", "secure", f"{main.url}/repo-secure", "--root-sha256", digest,
+                    "--ca", CA, *mirrors, executable=fault, environment=dns)
+    warnings = added["tls_warnings"]
+    assert len(warnings) == 1 and warnings[0].startswith(f"{target}: ") and "unknown CA" in warnings[0] \
+        and all(c not in warnings[0] for c in configured), (warnings, target, configured)
+    assert wrong.accepted >= 1 and wrong.handshakes == 0 and good.paths(), (wrong.accepted, wrong.handshakes, good.paths())
+    update = s.value(state, "update", executable=fault, environment=dns)
+    warned = update[0]["tls_warnings"]
+    assert len(warned) == 1 and warned[0].startswith(f"{target}: ") and "unknown CA" in warned[0] \
+        and all(c not in warned[0] for c in configured), (update, target, configured)
+    shown = invoke(["update", "--root", state], executable=fault, environment=dns, add_root=False)
+    lines = [l for l in shown.stdout.decode().splitlines() + shown.stderr.decode().splitlines() if "warning:" in l]
+    assert len(lines) == 1 and target in lines[0] and all(c not in lines[0] for c in configured), (lines, target, configured)
+    installed = s.value(state, "install", "hello@1", executable=fault, environment=dns)
+    warned = installed["tls_warnings"]
+    assert len(warned) == 1 and warned[0].startswith(f"secure: {target}: ") and "unknown CA" in warned[0] \
+        and all(c not in warned[0] for c in configured), (installed, target, configured)
+    matrix.append("issue #194: two mirrors redirecting to the same name with a certificate from another CA name "
+                  "the redirect target in repo add, update (text and --json) and install --json warnings, one per refused server")
+
+
 def skipped_certificates(digest):
     """A CA file with a certificate sloptls skips: warnings at repo add naming the
     file and line; the stored copy is the whole file; later commands are silent
@@ -1555,7 +1599,8 @@ try:
     only = [x for x in os.environ.get("SPAM_HTTPS_REPO_SECTIONS", "").split(",") if x]
     directory, digest = basics()
     sections = [("dns_name", lambda: dns_name(digest)), ("refusals", lambda: refusals(digest)),
-                ("mirror_moves", lambda: mirror_moves(digest)), ("skipped_certificates", lambda: skipped_certificates(digest)),
+                ("mirror_moves", lambda: mirror_moves(digest)), ("refused_redirect", lambda: refused_redirect(digest)),
+                ("skipped_certificates", lambda: skipped_certificates(digest)),
                 ("transfers", lambda: transfers(digest)), ("server_rules", server_rules), ("lifecycle", lambda: lifecycle(digest)),
                 ("certificate_change", lambda: certificate_change(digest)), ("damaged_ca", lambda: damaged_ca(digest)),
                 ("progress_ca_failure", progress_ca_failure), ("two_cas", two_cas),
