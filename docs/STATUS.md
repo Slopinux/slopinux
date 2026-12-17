@@ -2,6 +2,14 @@
 
 Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
+**`userdb-fuzz` time limit (branch `userdb-fuzz-limit`, 2026-12-17, owner request,
+Claude Opus 5.5).** Since `f26d3425` (PR #296) the debug build needs 70-126 s on this
+host, depending on the directory order of the corpus, and up to 75 s in CI's serial job;
+the old 90 s limit failed PR #340's parallel CI run 50148188065. The limit is now 510 s
+(D-081's rule; numbers in TESTING.md). On a deliberately overloaded host (24 busy loops
+on 12 CPUs) `make userdb-fuzz` failed with 90 s and passed with 510 s (debug build
+139 s). Sloplibc is unchanged.
+
 **Nine more reviewed PRs combined with main (branch `merge-reviewed-prs-3`, 2026-12-17,
 owner request, Claude Opus 5.5).** #292, #293, #296, #299, #302, #303, #304, #306 and
 #308, each reviewed and approved, are merged here on top of #298. Only this file
