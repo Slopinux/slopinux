@@ -214,6 +214,12 @@ def size_bound(v):
     error = s.error(st, "install", "bigb")
     assert "exceed 128 MiB" in error["message"], error
     assert srv.paths() == [], srv.paths()
+    listing = s.base / "oversized-import"
+    listing.write_bytes(b"# spam export 1\nbigb@1.0.0\n")
+    error = s.error(st, "import", str(listing))
+    assert error["code"] == "invalid" and "import" in error["message"], error
+    assert "128 MiB" in error["message"] and "smaller" in error["message"], error
+    assert not srv.paths() and not s.names(st), srv.paths()
     # One of them alone is within the bound: it is requested (and then refused,
     # since its real length differs from the signed one).
     srv.clear()
