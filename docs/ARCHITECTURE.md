@@ -122,7 +122,7 @@ before acquiring tty1 (D-179). No arguments means two counters. One app
 starts centred; two start back to front in argument order. Unknown names
 or extra arguments exit 2. Each catalogue entry binds a command name, a
 server-side title and a frame callback. The renderer starts each selected
-instance as `/bin/slopgfx counter` or `/bin/slopgfx palette` with an empty environment,
+instance as `/bin/slopgfx` with `counter`, `palette` or `bars`, an empty environment,
 no new privileges, a private `AF_UNIX/SOCK_SEQPACKET` on fd 3 and a fixed
 memfd on fd 4 with two 4092×2086-pixel XRGB8888 slots (D-178).
 Clients verify the size and seals before
@@ -221,6 +221,24 @@ whole scene. The completion cookie, event length, type and nonzero CRTC ID
 must match; zero CRTC is allowed for older event formats. A timeout or
 unexpected event ends the session rather than guessing which page is free.
 On normal teardown restore the initial framebuffer with a final confirmed flip.
+
+### G8 source port and host compatibility lab
+
+Bars uses the same drawing routine as the full-screen demo. A fixed
+320×180 software canvas survives slot rotation; `surface_frame` maps
+presses and output pixels with the same integer aspect-fit transform.
+Only the selected application receives local input (D-184).
+
+The Linux lab (D-185) is separate from the boot image. One inherited
+stream connects one client to one adapter. A second private stream carries
+only little-endian `u32 x,y,width,height` and packed XRGB8888 rows toward
+the relay and a local test click (`u32 x,y`) back. The companion compares
+full snapshots with the last acknowledged image and suppresses identical
+frames; X11 PutImage supplies its rectangle directly. The relay checks
+the entire record before passing it to the native RAM desktop fixture.
+Only the test harness reads the composed interior for pixel comparison.
+No object IDs, shared memory handles, screen contents or input devices
+are exported to another window. No network transport.
 
 ## 3. Kernel
 
@@ -898,7 +916,7 @@ sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopuser/    account tool, getty, login and passwd (Stage 6)
-slopgfx/     framebuffer drawing, desktop, private display channel, Counter and Palette
+slopgfx/     framebuffer drawing, desktop, private display channel, Counter, Palette and Bars
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/

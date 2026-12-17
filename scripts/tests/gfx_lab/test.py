@@ -8,7 +8,7 @@ import struct
 import subprocess
 import sys
 
-from window import H, W, read, require
+from window import H, W, Window, read, require
 from wayland import string, words
 
 HERE = Path(__file__).parent
@@ -39,9 +39,9 @@ def relay(endpoint, native):
                 read(native, 8+W*H*4)
             native.sendall(header+pixels)
             result = read(native, 8+W*H*4)
-            endpoint.sendall(result)
+            endpoint.sendall(result[:8])
             require(len(frames) < 8)
-            frames.append(result[8:])
+            frames.append(((x, y, w, h), result[8:]))
     except EOFError:
         return frames
 
@@ -78,7 +78,7 @@ def event(sock, obj, op, length):
 
 def wayland(native):
     pixels = words(0x123456)*(W*H)
-    with adapter("wayland", native, [pixels]) as (sock, bridge):
+    with adapter("wayland", native, [((0, 0, W, H), pixels)]) as (sock, bridge):
         send(sock, 1, 1, words(2))
         for i, name in enumerate(("wl_compositor", "wl_shm", "xdg_wm_base", "wl_seat"), 1):
             entry = words(i)+string(name)+words(1)
@@ -117,7 +117,7 @@ def x11(native, client=None):
     for i in range(2):
         start = ((22+i)*W+16)*4
         expected[start:start+8] = colors[i*8:i*8+8]
-    with adapter("x11", native, [expected]) as (sock, bridge):
+    with adapter("x11", native, [((16, 22, 2, 2), expected)]) as (sock, bridge):
         if client:
             with process(client, stdin=sock) as external:
                 require(external.wait(5) == 0)
@@ -145,6 +145,29 @@ def xsetup(sock):
     require(read(sock, 116)[32:36] == b"Slop")
 
 
+def companion(native):
+    a, b = socket.socketpair()
+    a.settimeout(4)
+    with a, b, ThreadPoolExecutor(1) as pool:
+        frames = pool.submit(relay, a, native)
+        win = Window(b.detach())
+        with win.sock:
+            image = bytearray(W*H*4)
+            expected = []
+            for changes, rect in [
+                ([], (0, 0, W, H)),
+                ([(0, 0)], (0, 0, 1, 1)),
+                ([(W-1, H-1)], (W-1, H-1, 1, 1)),
+                ([(17, 23), (20, 21), (16, 24)], (16, 21, 5, 4)),
+            ]:
+                for x, y in changes:
+                    image[4*(y*W+x)] = 255
+                require(win.snapshot(image) == (17, 23))
+                require(win.snapshot(image) is None)
+                expected.append((rect, bytes(image)))
+        require(frames.result(5) == expected)
+
+
 def main():
     a, b = socket.socketpair()
     a.settimeout(5)
@@ -154,13 +177,17 @@ def main():
             x11(a, sys.argv[3])
             print("gfx-lab: PASS external XCB setup, expose, upload, input and WM_DELETE_WINDOW")
         elif len(sys.argv) > 2:
-            expected = [struct.pack(f"<{W*H}I", *range(i*65536, i*65536+W*H))
-                        for i in (1, 2)]
+            initial = struct.pack(f"<{W*H}I", *range(65536, 65536+W*H))
+            changed = bytearray(initial)
+            for y in range(22, 25):
+                start = (W*y+16)*4
+                changed[start:start+12] = words(0x987654)*3
+            expected = [((0, 0, W, H), initial), ((16, 22, 3, 3), changed)]
             with adapter("wayland", a, expected) as (sock, bridge):
                 env = dict(os.environ, WAYLAND_SOCKET=str(sock.fileno()))
                 with process(sys.argv[2], env=env, pass_fds=(sock.fileno(),)) as client:
                     require(client.wait(6) == 0 and bridge.wait(5) == 0)
-            print("gfx-lab: PASS external libwayland-client, two padded frames and pointer")
+            print("gfx-lab: PASS Linux Wayland client, full frame then 36-byte click damage")
         else:
             for packet in (words(1, 4 << 16), words(98, 8 << 16), words(1, 12 << 16, 1)):
                 with adapter("wayland", a) as (sock, bridge):
@@ -180,6 +207,8 @@ def main():
                 require(bridge.wait(5) < 0 and desktop.poll() is None)
             x11(a)
             print("gfx-lab: PASS X11 malformed records, bridge death and fresh window")
+            companion(a)
+            print("gfx-lab: PASS local damage bounds, retained pixels and unchanged snapshots")
         a.sendall(bytes(16))
         require(desktop.wait(5) == 0)
 

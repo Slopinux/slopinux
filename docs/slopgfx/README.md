@@ -92,6 +92,7 @@ No image includes `slopgfx` except the dedicated framebuffer test image.
 | Bars | `slopgfx demo` source port; 320×180 aspect-fit, resize and close | Click a column to set its original colour first, Enter rotates | None |
 | Linux libwayland-client fixture (host lab only) | One 356×182 xdg toplevel, XRGB8888 shm, release, frame, destroy | Pointer enter and left button pair | None |
 | Linux XCB fixture (host lab only) | One 356×182 TrueColor window, map, expose, partial PutImage, WM_DELETE_WINDOW, destroy | Button 1 press and release | None |
+| Linux companion (host lab only) | Local full snapshot then bounded changes, unchanged frames suppressed | Window-local test click | None |
 | Other external Linux apps | No guest bridge | None | None |
 
 `slopgfx/surface.h` is a source interface. Supply two disjoint, aligned
@@ -125,6 +126,14 @@ The lab sends Expose on map, the native test click after upload and a
 scripted close request if registered. No extensions, fonts or X server
 socket. The normal host suite kills a bridge, then uses a new one on the
 same native desktop and checks the partial update against a blank window.
+
+The same Linux Wayland client exercises the local companion without
+knowing its transport. A first full frame carries 259,168 pixel bytes.
+The client paints a 3×3 square around the click; only 36 pixel bytes plus
+a 16-byte header cross the local channel. A third, identical commit still
+receives a release and frame callback but sends no rectangle or extra
+click. This tests a Linux application in a separate process, not running
+Linux toolkit binaries inside the guest.
 
 ## Script a Counter
 

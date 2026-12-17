@@ -12,6 +12,7 @@ static struct wl_shm *shm;
 static struct xdg_wm_base *wm;
 static struct wl_seat *seat;
 static int configured, released, completed, entered, pressed, lifted;
+static int click_x, click_y;
 
 static void global(void *data, struct wl_registry *r, uint32_t id, const char *name, uint32_t v)
 {
@@ -43,6 +44,8 @@ static void enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_s
                   wl_fixed_t x, wl_fixed_t y)
 {
     assert(s == data && wl_fixed_to_int(x) == 17 && wl_fixed_to_int(y) == 23);
+    click_x = wl_fixed_to_int(x);
+    click_y = wl_fixed_to_int(y);
     entered++;
 }
 
@@ -81,17 +84,22 @@ int main(void)
     struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 0, W, H, PITCH*4, WL_SHM_FORMAT_XRGB8888);
     wl_buffer_add_listener(b, &buf, NULL);
     wl_shm_pool_destroy(pool);
-    for (int i = 1; i <= 2; i++) {
-        for (int y = 0; y < H; y++)
-            for (int x = 0; x < PITCH; x++)
-                pixels[y][x] = i*65536 + y*W+x;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < PITCH; x++)
+            pixels[y][x] = 65536 + y*W+x;
+    for (int i = 1; i <= 3; i++) {
+        if (i == 2 && pressed)
+            for (int y = click_y-1; y <= click_y+1; y++)
+                for (int x = click_x-1; x <= click_x+1; x++)
+                    pixels[y][x] = 0x987654;
         assert(pwrite(fd, pixels, sizeof pixels, 0) == sizeof pixels);
         wl_surface_attach(s, b, 0, 0);
         wl_surface_damage(s, 0, 0, W, H);
         wl_callback_add_listener(wl_surface_frame(s), &frame, NULL);
         wl_surface_commit(s);
         assert(wl_display_roundtrip(d) >= 0 && released == i && completed == i);
-        assert(entered == 1 && pressed == i && lifted == i);
+        int clicks = i == 3 ? 2 : i;
+        assert(entered == 1 && pressed == clicks && lifted == clicks);
     }
     wl_buffer_destroy(b);
     xdg_toplevel_destroy(top);

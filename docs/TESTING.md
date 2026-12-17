@@ -1065,6 +1065,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   G8c checks malformed X11 lengths and IDs, bridge death, a fresh resource
   namespace and partial image upload on the same desktop. `make gfx-x11-test`
   exercises expose, button events and WM_DELETE_WINDOW via Linux XCB.
+  G8d compares complete images and exact transmitted bounds for one-pixel
+  corner updates, disjoint changes and identical snapshots. The external
+  Wayland test expects a 3×3 response to the click, then no third upload.
   Other sessions test Esc, renderer death (status 137), Ctrl-Z and F2
   followed by a switch back from tty2. Each must return to text
   before poweroff. No window is needed.
