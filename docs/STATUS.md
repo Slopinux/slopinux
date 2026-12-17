@@ -537,6 +537,12 @@ in `nm -g --defined-only` of `libsloplibc.a`, 76 absent) and 9 weak ones
 (1 name present). This measures names only, not a native target's requirements
 or ABI compatibility. Neither `std` nor `rustc` runs in the image yet.
 
+**Display G8c (2026-12-17, D-185):** `make gfx-x11-test` passed with
+a Linux XCB client, including partial image, expose, pointer and graceful
+close. Raw X11 cases passed including malformed requests and recovery
+after a killed bridge. Host lab only. G8 guest `make run-tests` passed.
+Next: local companion.
+
 **Display G8b (2026-12-17, D-185):** Linux host-only Wayland experiment
 passed `make gfx-wayland-test` (two padded frames, full pixel comparison,
 callbacks and pointer) and `slopgfx-test-run` wire cases. Both C host

@@ -34,6 +34,9 @@ def relay(endpoint, native):
             x, y, w, h = struct.unpack("<4I", header)
             require(0 <= x < x+w <= W and 0 <= y < y+h <= H)
             pixels = read(endpoint, w*h*4)
+            if not frames and (w, h) != (W, H):
+                native.sendall(words(0, 0, W, H)+bytes(W*H*4))
+                read(native, 8+W*H*4)
             native.sendall(header+pixels)
             result = read(native, 8+W*H*4)
             endpoint.sendall(result)
@@ -108,12 +111,49 @@ def wayland(native):
         require(bridge.wait(5) == 0)
 
 
+def x11(native, client=None):
+    expected = bytearray(W*H*4)
+    colors = words(0x112233, 0x445566, 0x778899, 0xaabbcc)
+    for i in range(2):
+        start = ((22+i)*W+16)*4
+        expected[start:start+8] = colors[i*8:i*8+8]
+    with adapter("x11", native, [expected]) as (sock, bridge):
+        if client:
+            with process(client, stdin=sock) as external:
+                require(external.wait(5) == 0)
+        else:
+            xsetup(sock)
+            win, gc = 0x200001, 0x200002
+            sock.sendall(struct.pack("<BBHIIhhHHHHIII", 1, 24, 9, win, 1, 0, 0, W, H,
+                                     0, 1, 3, 2048, 32780))
+            sock.sendall(struct.pack("<BBHIII", 55, 0, 4, gc, win, 0))
+            sock.sendall(struct.pack("<BBHI", 8, 0, 2, win))
+            require(read(sock, 32) == struct.pack("<BxHI5H14x", 12, 3, win, 0, 0, W, H, 0))
+            sock.sendall(struct.pack("<BBHIIHHhhBB2x", 72, 2, 10, win, gc, 2, 2,
+                                     16, 22, 0, 24)+colors)
+            for kind in (4, 5):
+                e = read(sock, 32)
+                require(e[:2] == bytes([kind, 1]) and e[12:16] == words(win)
+                        and e[24:28] == struct.pack("<hh", 17, 23))
+            sock.sendall(struct.pack("<BBHI", 4, 0, 2, win))
+        require(bridge.wait(5) == 0)
+
+
+def xsetup(sock):
+    sock.sendall(struct.pack("<BB5H", 108, 0, 11, 0, 0, 0, 0))
+    require(read(sock, 8) == struct.pack("<BBHHH", 1, 0, 11, 0, 29))
+    require(read(sock, 116)[32:36] == b"Slop")
+
+
 def main():
     a, b = socket.socketpair()
     a.settimeout(5)
     with a, b, process(sys.argv[1], "--window", stdin=b, stdout=b) as desktop:
         b.close()
-        if len(sys.argv) > 2:
+        if sys.argv[2:3] == ["--x11"]:
+            x11(a, sys.argv[3])
+            print("gfx-lab: PASS external XCB setup, expose, upload, input and WM_DELETE_WINDOW")
+        elif len(sys.argv) > 2:
             expected = [struct.pack(f"<{W*H}I", *range(i*65536, i*65536+W*H))
                         for i in (1, 2)]
             with adapter("wayland", a, expected) as (sock, bridge):
@@ -128,6 +168,18 @@ def main():
                     require(bridge.wait(5) == 1)
             wayland(a)
             print("gfx-lab: PASS Wayland configure, shm, frame, release and invalid records")
+            for packet in (bytes(4), struct.pack("<BBHI", 8, 0, 2, 0x200001),
+                           struct.pack("<BBH", 72, 2, 1)):
+                with adapter("x11", a) as (sock, bridge):
+                    xsetup(sock)
+                    sock.sendall(packet)
+                    require(bridge.wait(5) == 1)
+            with adapter("x11", a) as (sock, bridge):
+                xsetup(sock)
+                bridge.kill()
+                require(bridge.wait(5) < 0 and desktop.poll() is None)
+            x11(a)
+            print("gfx-lab: PASS X11 malformed records, bridge death and fresh window")
         a.sendall(bytes(16))
         require(desktop.wait(5) == 0)
 

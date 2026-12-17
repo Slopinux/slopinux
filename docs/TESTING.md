@@ -1062,6 +1062,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   Optional `make gfx-wayland-test` uses an external libwayland-client
   process and compares both complete composed frames against the expected
   patterns, checking pointer coordinates, releases and callback counts.
+  G8c checks malformed X11 lengths and IDs, bridge death, a fresh resource
+  namespace and partial image upload on the same desktop. `make gfx-x11-test`
+  exercises expose, button events and WM_DELETE_WINDOW via Linux XCB.
   Other sessions test Esc, renderer death (status 137), Ctrl-Z and F2
   followed by a switch back from tty2. Each must return to text
   before poweroff. No window is needed.

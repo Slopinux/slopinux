@@ -2018,7 +2018,12 @@ slopgfx-test-run: $(SLOPGFX_TEST_AUDIT)
 	@$(SLOPGFX_TEST)
 	@$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST)
 
-.PHONY: gfx-wayland-test
+.PHONY: gfx-wayland-test gfx-x11-test
+gfx-x11-test: $(SLOPGFX_TEST_AUDIT)
+	@mkdir -p $(GFX_LAB)
+	$(CC) -std=c17 -Wall -Wextra -Werror -x c scripts/tests/gfx_lab/xclient.c.in \
+	    -lxcb -o $(GFX_LAB)/xclient
+	$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST) --x11 $(GFX_LAB)/xclient
 GFX_LAB := $(BUILD)/gfx-lab
 XDG_XML ?= /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml
 gfx-wayland-test: $(SLOPGFX_TEST_AUDIT)
