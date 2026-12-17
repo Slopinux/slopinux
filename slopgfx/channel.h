@@ -4,11 +4,11 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-/* One fixed-extent XRGB slot. Active rows are packed at the configured width. */
+/* Two fixed-extent XRGB slots. Active rows are packed at the configured width. */
 enum {
     CLIENT_W = 356, CLIENT_H = 182,
     MAX_W = 4096-4, MAX_H = 2160-36-38, SLOT_BYTES = MAX_W * MAX_H * 4,
-    CHANNEL_FD = 3, SLOT_FD = 4,
+    POOL_BYTES = 2*SLOT_BYTES, CHANNEL_FD = 3, SLOT_FD = 4,
     HELLO = 1, CONFIGURE, PRESS, COMMIT, RELEASE, ACTIVATE, CLOSE
 };
 struct message { uint32_t op, serial, x, y; };
@@ -20,7 +20,9 @@ int counter_main(void);
 struct peer {
     int fd;
     pid_t pid;
-    const uint32_t *pixels;
+    const uint32_t *pixels[2];
+    uint32_t front_serial;
+    unsigned writable;
     uint32_t serial;
     unsigned width, height, wanted_w, wanted_h;
     int configuring;

@@ -9,7 +9,7 @@
 #include "desktop.h"
 
 enum { W = 640, H = 480 };
-static uint32_t screen[W*H], slot[W*H], reference[W*H];
+static uint32_t screen[W*H], buffers[2][W*H], reference[W*H];
 
 static unsigned random_word(unsigned *seed)
 {
@@ -30,13 +30,14 @@ static int matches_full(struct desktop *d)
 
 static int lifetime(struct desktop *d, int server, int *client, unsigned seed)
 {
-    struct peer p = {.fd = server, .pixels = slot};
+    struct peer p = {.fd = server, .pixels = {buffers[0],buffers[1]}};
+    unsigned writable = 0, front = 0;
     struct message m;
     unsigned id = 1 + (seed & 1);
     unsigned end = (seed >> 1) % 4;
     unsigned count = 3 + random_word(&seed) % 10;
     unsigned width = 0, height = 0;
-    if (channel_send(*client, (struct message){HELLO,1,1,1}) ||
+    if (channel_send(*client, (struct message){HELLO,1,2,2}) ||
         peer_dispatch(&p, d, id))
         return 0;
     for (unsigned serial = 1; serial <= count; serial++) {
@@ -70,14 +71,23 @@ static int lifetime(struct desktop *d, int server, int *client, unsigned seed)
         }
         unsigned last = width*height-1;
         uint32_t tag = random_word(&seed);
-        slot[0] = slot[last] = tag;
-        if (channel_send(*client, (struct message){COMMIT,serial,0,0}) ||
-            peer_dispatch(&p, d, id) || channel_read(*client, &m, MSG_DONTWAIT) ||
-            m.op != RELEASE || m.serial != serial)
-            return 0;
-        slot[0] = slot[last] = tag ^ 0xffffff;
+        uint32_t *slot = buffers[writable];
         int next_size = w != width || h != height;
-        if (!next_size) {
+        int discard = serial > 1 && m.op == CONFIGURE && next_size;
+        slot[0] = slot[last] = tag;
+        if (channel_send(*client, (struct message){COMMIT,serial,writable,0}) ||
+            peer_dispatch(&p, d, id))
+            return 0;
+        if (front && (channel_read(*client, &m, MSG_DONTWAIT) || m.op != RELEASE ||
+            m.serial != (discard ? serial : front) || m.y != (unsigned)discard ||
+            m.x != (discard ? writable : writable ^ 1U)))
+            return 0;
+        if (!discard) {
+            front = serial;
+            writable ^= 1;
+        }
+        slot[0] = slot[last] = tag ^ 0xffffff;
+        if (!discard) {
             struct plane image = d->scene.stack[desktop_focus(d) == id ? 2 : 1].image;
             if (image.width != (int)width+4 || image.height != (int)height+38 ||
                 image.pixels[36*image.stride+2] != tag ||
@@ -110,11 +120,11 @@ static int lifetime(struct desktop *d, int server, int *client, unsigned seed)
             return 0;
         *client = -1;
     } else {
-        struct message bad = {COMMIT, count, 0, 0};
+        struct message bad = {COMMIT, count, writable, 0};
         if (end == 2)
             bad.serial--;
         else
-            bad.x = 1 + random_word(&seed);
+            bad.x = 2 + random_word(&seed);
         if (channel_send(*client, bad))
             return 0;
     }

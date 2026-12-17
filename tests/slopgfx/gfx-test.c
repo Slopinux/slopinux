@@ -671,9 +671,10 @@ static void test_channel(void)
     check(ok, "reject malformed length, opcode/flags, object and serial");
 
     static uint32_t slot[CLIENT_W*CLIENT_H];
+    static uint32_t other[CLIENT_W*CLIENT_H];
     static uint32_t screen[640*480];
     struct desktop d;
-    struct peer p = {.fd = pair[0], .pixels = slot};
+    struct peer p = {.fd = pair[0], .pixels = {slot,other}};
     if (desktop_init(&d, (struct plane){screen,640*480,640,480,640})) {
         check(0, "channel desktop");
         goto done;
@@ -682,6 +683,9 @@ static void test_channel(void)
           peer_dispatch(&p, &d, 1) < 0 && !p.serial,
           "commit before handshake cannot map a surface");
     check(!channel_send(pair[1], (struct message){HELLO,1,1,1}) &&
+          peer_dispatch(&p, &d, 1) < 0 && !p.serial,
+          "single-buffer protocol cannot start a two-slot session");
+    check(!channel_send(pair[1], (struct message){HELLO,1,2,2}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
           m.op == CONFIGURE && m.x == CLIENT_W && m.y == CLIENT_H,
           "hello configures the server-sized slot");
@@ -689,25 +693,33 @@ static void test_channel(void)
     check(!peer_press(&p, 5, 6) && p.queued == 1 &&
           !channel_send(pair[1], (struct message){COMMIT,1,0,0}) &&
           !peer_dispatch(&p, &d, 1) &&
-          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE && m.serial == 1 &&
           !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == PRESS && m.serial == 2 &&
-          m.x == 5 && m.y == 6, "press queued until snapshot and release");
+          m.x == 5 && m.y == 6, "press follows first frame without releasing the visible slot");
     slot[0] = 0xffffff;
     check(!channel_send(pair[1], (struct message){COMMIT,1,0,0}) &&
           peer_dispatch(&p, &d, 1) < 0 &&
           d.scene.stack[1].image.pixels[36*360+2] == 0x112233 &&
           d.scene.stack[1].image.pixels[0] == 0x087f85,
           "stale frame and slot mutation cannot change retained content or decorations");
+    check(!channel_send(pair[1], (struct message){COMMIT,2,0,0}) &&
+          peer_dispatch(&p, &d, 1) < 0 &&
+          !channel_send(pair[1], (struct message){COMMIT,2,2,0}) &&
+          peer_dispatch(&p, &d, 1) < 0 && p.front_serial == 1 &&
+          d.scene.stack[1].image.pixels[36*360+2] == 0x112233,
+          "busy and out-of-range slots rejected before sampling");
     check(peer_press(&p, CLIENT_W, 0) < 0 && peer_press(&p, 0, CLIENT_H) < 0,
           "pointer coordinates bounded by client area");
     for (unsigned i = 0; i < 16; i++)
         ok &= !peer_press(&p, i, 0);
     check(ok && peer_press(&p, 1, 1) < 0, "stalled client input queue has a hard limit");
+    other[0] = 0x654321;
     check(!peer_close(&p, 25) && !peer_closing(&p) && !p.queued &&
           !peer_activate(&p) && !peer_close(&p, 500) && p.close_by == 1025 &&
-          !channel_send(pair[1], (struct message){COMMIT,2,0,0}) &&
+          !channel_send(pair[1], (struct message){COMMIT,2,1,0}) &&
           !peer_dispatch(&p, &d, 1) && peer_closing(&p) &&
-          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE && m.serial == 2 &&
+          d.scene.stack[1].image.pixels[36*360+2] == other[0] &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
+          m.serial == 1 && !m.x && !m.y &&
           !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CLOSE && m.serial == 3 &&
           !m.x && !m.y, "close drops queued input, keeps deadline and follows release");
     check(!peer_close(&p, 900) && !peer_press(&p, 1, 1) &&
@@ -715,6 +727,7 @@ static void test_channel(void)
           !channel_send(pair[1], (struct message){COMMIT,3,0,0}) &&
           peer_dispatch(&p, &d, 1) < 0, "close is terminal and idempotent");
     desktop_present(&d);
+    slot[0] = other[0];
     check(!desktop_commit(&d, 1, slot, CLIENT_W, CLIENT_H) && !d.scene.pending,
           "identical snapshot schedules no redraw");
     slot[0] = 0xabcdef;
@@ -736,7 +749,7 @@ done:
 
 static void test_resize(void)
 {
-    static uint32_t screen[640*480], pixels[640*480];
+    static uint32_t screen[640*480], pixels[640*480], initial[640*480];
     struct desktop d;
     int pair[2];
     if (desktop_init(&d, (struct plane){screen,640*480,640,480,640}) ||
@@ -744,31 +757,32 @@ static void test_resize(void)
         check(0, "resize setup");
         return;
     }
-    struct peer p = {.fd = pair[0], .pixels = pixels};
+    struct peer p = {.fd = pair[0], .pixels = {initial,pixels}};
     struct message m;
     desktop_present(&d);
-    check(!channel_send(pair[1], (struct message){HELLO,1,1,1}) &&
+    check(!channel_send(pair[1], (struct message){HELLO,1,2,2}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
           !channel_send(pair[1], (struct message){COMMIT,1,0,0}) &&
-          !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          !peer_dispatch(&p, &d, 1) &&
           !peer_resize(&p, 400, 200) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
           m.op == CONFIGURE && m.serial == 2 && m.x == 400 && m.y == 200,
           "resize uses a fresh configure serial");
     desktop_present(&d);
     check(!peer_resize(&p, 410, 210) && !peer_resize(&p, 420, 220) &&
-          !channel_send(pair[1], (struct message){COMMIT,2,0,0}) &&
+          !channel_send(pair[1], (struct message){COMMIT,2,1,0}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
-          m.op == RELEASE && m.serial == 2 && !d.scene.pending &&
+          m.op == RELEASE && m.serial == 2 && m.x == 1 && m.y == 1 && !d.scene.pending &&
           d.scene.stack[1].image.width == 360 &&
           !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CONFIGURE &&
           m.serial == 3 && m.x == 420 && m.y == 220,
           "superseded resize releases without display and coalesces drag targets");
     pixels[420*220-1] = 0xff00ff;
-    check(!channel_send(pair[1], (struct message){COMMIT,2,0,0}) &&
+    check(!channel_send(pair[1], (struct message){COMMIT,2,1,0}) &&
           peer_dispatch(&p, &d, 1) < 0 && !d.scene.pending &&
-          !channel_send(pair[1], (struct message){COMMIT,3,0,0}) &&
+          !channel_send(pair[1], (struct message){COMMIT,3,1,0}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
-          m.op == RELEASE && d.scene.stack[1].image.width == 424 &&
+          m.op == RELEASE && m.serial == 1 && !m.x && !m.y &&
+          d.scene.stack[1].image.width == 424 &&
           d.scene.stack[1].image.pixels[255*424+421] == 0xff00ff,
           "only matching resize serial latches full new stride and last pixel");
     check(peer_resize(&p, MAX_W+1, 200) < 0 && peer_resize(&p, 400, MAX_H+1) < 0 &&

@@ -89,7 +89,8 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 
 ## Limits and next work
 
-- One full-screen framebuffer, no double buffering, no vsync, no DRM dumb buffers.
+- Each client alternates two shared drawing buffers. The display still uses
+  one full-screen framebuffer, no vsync and no DRM dumb buffers.
 - Fills, rectangles, lines, P6 PPM images, RGB blits and 5x7 text; no image scaling,
   alpha, BMP or PNG yet. Text supports only printable ASCII, is centered and does not
   wrap; a framebuffer terminal is later.
@@ -102,7 +103,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (121 checks, including 128 deterministic display lifetimes,
+  builds (123 checks, including 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
