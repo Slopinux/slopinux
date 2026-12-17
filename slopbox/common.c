@@ -15,6 +15,18 @@
 
 const char *box_progname = "slopbox";
 
+/* A command and the final stdout check can observe the same failed write.
+ * Each slopbox process dispatches exactly one command. */
+void box_write_error(void)
+{
+    static int reported;
+
+    if (!reported) {
+        reported = 1;
+        box_error("write error");
+    }
+}
+
 void box_error(const char *format, ...)
 {
     va_list ap;

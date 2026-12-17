@@ -88,8 +88,19 @@ static const struct command commands[] = {
     { "whoami",   cmd_whoami,   "" },
 };
 
+static int finish_output(int status)
+{
+    /* A line-buffered write may already have failed and emptied the buffer. */
+    if (fflush(stdout) != 0 || ferror(stdout)) {
+        box_write_error();
+        return status == 0 ? 1 : status;
+    }
+    return status;
+}
+
 static int run_command(const struct command *command, int argc, char **argv)
 {
+    box_progname = command->name;
     if (argc == 2 && (strcmp(argv[1], "--help") == 0 ||
                       strcmp(argv[1], "-h") == 0)) {
         if (command->usage[0] != '\0')
@@ -97,10 +108,9 @@ static int run_command(const struct command *command, int argc, char **argv)
                           command->usage);
         else
             (void)fprintf(stdout, "usage: %s\n", command->name);
-        return 0;
+        return finish_output(0);
     }
-    box_progname = command->name;
-    return command->run(argc, argv);
+    return finish_output(command->run(argc, argv));
 }
 
 int main(int argc, char **argv)
@@ -131,7 +141,7 @@ int main(int argc, char **argv)
         for (i = 0; i < sizeof commands / sizeof commands[0]; i++)
             (void)fprintf(stdout, " %s", commands[i].name);
         (void)fputc('\n', stdout);
-        return 0;
+        return finish_output(0);
     }
     for (i = 0; i < sizeof commands / sizeof commands[0]; i++) {
         if (strcmp(name, commands[i].name) == 0)

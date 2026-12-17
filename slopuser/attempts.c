@@ -1,6 +1,6 @@
 /*
  * Shared per-account authentication-attempt policy for login and passwd
- * (issue #118, D-176).
+ * (issue #118, D-179).
  *
  * The state file is root-owned, mode 0600 and at most 64 KiB, with a fixed
  * header and sorted records:

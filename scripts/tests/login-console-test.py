@@ -419,7 +419,7 @@ def run(make):
               console.wait_for(b"account expired for 'expired'", 10))
         check("the shell survives sloplog", console.wait_for(SHELL_PROMPT))
 
-        # Issue #118 / D-176: the shared per-account failure policy, exercised
+        # Issue #118 / D-179: the shared per-account failure policy, exercised
         # through the real root-owned /etc files and real login/passwd binaries.
         start = len(console.output)
         console.type(b"stat /etc/.slopuser.attempts; ls -a /etc; "

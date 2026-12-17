@@ -4,7 +4,7 @@
  * user name, and login replaces itself with the shell after dropping privileges.
  * A failed attempt is journaled through the root-only ingest socket with the fixed
  * service name "login" and ends after a two-second delay. The shared per-account
- * attempt policy in attempts.c (D-176) bounds failures and adds cooldowns; the
+ * attempt policy in attempts.c (D-179) bounds failures and adds cooldowns; the
  * fixed delay remains friction. Exiting the shell ends the login process, so
  * slopinit restarts getty and the login prompt returns.
  */
@@ -212,7 +212,7 @@ static int authenticate(const char *user, const char *password,
         }
         if (state > 0) {
             /* Active cooldown: keep the uniform dummy work and failure delay, do
-             * not verify this password or count another failure (D-176). */
+             * not verify this password or count another failure (D-179). */
             auth_waste_time(password);
             *reason = "too many failed attempts";
             return 0;

@@ -137,7 +137,7 @@ D-161 supersedes single-threaded storage: lookup lifetimes are per thread.
   review; it is exercised by host tests on a scratch root and by the setuid path in the
   QEMU login image. Login does not journal successful sessions, has no login accounting,
   no password history/quality rules and no expiry enforcement. The fixed two-second
-  delay is friction, not a guessing limit; D-176 (2026-12-17) adds the shared
+  delay is friction, not a guessing limit; D-179 (2026-12-17) adds the shared
   per-account attempt policy for `login` and `passwd`. The test image's passwords and
   salts are public test data in `config/slop/login-overlay`; they are not a deployment
   recipe and the RAM image loses password changes at poweroff. A persistent root (#1/#9)
@@ -265,7 +265,7 @@ D-161 supersedes single-threaded storage: lookup lifetimes are per thread.
   host suite, its UBSan build, `run-test-login`, `run-test-login-ubsan` and
   `run-test-stage6-system-ubsan` are the behavioural evidence. (2026-12-06:
   `run-test-login-ubsan` booted the normal login image until then; see D-056.)
-- **Update 2026-12-17 — D-176:** the "no delay or rate limit on old-password
+- **Update 2026-12-17 — D-179:** the "no delay or rate limit on old-password
   failures" residual is superseded: `passwd` has had the fixed two-second delay since
   D-083 and now shares the bounded per-account attempt policy with `login`. The
   stopped-lock-holder residual and the independent-review requirement stand.
@@ -442,7 +442,7 @@ D-161 scopes the last database diagnostic to the calling thread.
 - **Consequences / residuals:**
   - The stopped-holder residual above.
   - The delay is per process and not a guessing limit (choice 2).
-  - **Update 2026-12-17 (D-176):** the shared per-account attempt policy now bounds guessing for `login` and `passwd`; the fixed two-second delay remains friction and is not the limit. The pending-verification record lock has a stopped-holder analogue recorded in D-176.
+  - **Update 2026-12-17 (D-179):** the shared per-account attempt policy now bounds guessing for `login` and `passwd`; the fixed two-second delay remains friction and is not the limit. The pending-verification record lock has a stopped-holder analogue recorded in D-179.
   - A stopped `slopuser` (root only) or a disk that hangs still delays other edits up to the 10 s limit per attempt.
   - A process killed by SIGKILL after the commit, or a failed fsync after it, leaves the change pending until the next locked edit. Readers see a consistent but unfinished state meanwhile, and `slopuser check` exits 1.
   - The home directory created by an `add` killed before its commit stays (empty, owned by the would-be uid).
@@ -499,7 +499,7 @@ D-161 scopes the last database diagnostic to the calling thread.
 
 ---
 
-## D-176 — Shared per-account authentication attempt policy for login and passwd
+## D-179 — Shared per-account authentication attempt policy for login and passwd
 
 - **Date:** 2026-12-17 · **Status:** implemented (issue #118, Stage 7).
 - **Problem:** `login` and `passwd` both waited a fixed two seconds after a wrong

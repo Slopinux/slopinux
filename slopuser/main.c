@@ -276,7 +276,7 @@ static int command_passwd(const char *root, int argc, char **argv)
         }
         report_recovery(&recovery, stderr, "");
         /* A successful password change clears the shared failure policy state
-         * (D-176); validate/reset before replacing the shadow file. */
+         * (D-179); validate/reset before replacing the shadow file. */
         if (auth_attempt_reset(root, argv[1], attempts_allow_owner()) != 0) {
             fprintf(stderr, "%s: cannot reset the attempt state: %s\n", program,
                     attempt_error_text(errno));

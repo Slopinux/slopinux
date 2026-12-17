@@ -48,7 +48,7 @@ static const char *program = "passwd";
  * Seconds to wait after a wrong old password before reporting it, as login does after
  * a failed login (D-083). This fixed delay is friction for someone typing guesses at
  * the prompt, not the guessing limit: a caller can still end it with a signal or run
- * several processes. The shared per-account failure policy in attempts.c (D-176)
+ * several processes. The shared per-account failure policy in attempts.c (D-179)
  * bounds guessing across both passwd and login; PBKDF2 is the cost per guess.
  */
 #define WRONG_PASSWORD_DELAY 2
@@ -648,7 +648,7 @@ int main(int argc, char **argv)
         }
     }
     /* A successful password change clears the account's failure policy state,
-     * including a root reset of an account that was in cooldown (D-176). Done
+     * including a root reset of an account that was in cooldown (D-179). Done
      * before the shadow write so a malformed state stops the change. */
     if (auth_attempt_reset(root, names, allow_owner()) != 0) {
         (void)fprintf(stderr, "%s: cannot reset the attempt state: %s\n", program,

@@ -5,7 +5,7 @@
 
 /*
  * Shared per-account authentication-attempt policy for login and passwd
- * (issue #118, D-176).
+ * (issue #118, D-179).
  *
  * State is the root-owned, mode-0600 file /etc/.slopuser.attempts: a versioned
  * header followed by sorted "NAME FAILURES LAST_UNIX_TIME" lines. A separate
