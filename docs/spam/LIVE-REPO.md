@@ -12,7 +12,8 @@ this repository and Slopinux crypto has had no independent review (AGENTS.md §8
 | Repository name | `main` |
 | Root metadata SHA-256 (the client's `--root-sha256`) | `3f787ea82c732012deffe4aba8425709f19231c2b957defa76821b8ef04cd6fb` |
 | Root version / expiry | 1 / 2036-12-31T00:00:00Z |
-| Targets, snapshot and timestamp | versions 2 / 2 / 2, expiring 2027-12-31T00:00:00Z |
+| Targets, snapshot and timestamp | versions 5 / 5 / 5, expiring 2027-12-31T00:00:00Z |
+| Package | `slopfetch` 0.1.0, 0.1.1 and 0.1.2 (`x86_64`); see [the package record](../slopfetch/README.md) |
 | Package | `hello` 1.0.0, `x86_64`, archive SHA-256 `a4cddee0639158e197ee3acdd82a96d12e33d2b5d769cd2c2f2180e642821d74` (3,785 bytes) |
 | Publisher key of the package | `0f5774b8f1681d6d159da3e6de670c0951eea39095155a37d3bf7b2461adf410` |
 | TLS certificate | `piwo.ovh` leaf through Google Trust Services `WE1` to `GTS Root R4`; the anchor is the system's `GTS_Root_R4.pem` (SHA-256 `7e8b80d078d3dd77d3ed2108dd2b33412c12d7d72cb0965741c70708691776a2`). On some systems `/etc/ssl/certs/GTS_Root_R4.pem` is a symbolic link, which SPAM refuses: copy it to a regular file with `cp -L` and pass that copy |
@@ -99,13 +100,22 @@ the root metadata SHA-256 printed by `spam repo create` (the client's
 allowlist: only versioned metadata and package archives first, then
 `repository.json` last through a temporary file and a rename. `.lock` is a
 publisher lock, and private keys, build files and symbolic links are not
-uploaded:
+uploaded. For example, with Bash, set `REPO` to the publisher's staging tree
+and `PUBLIC` to an absolute path on the mounted destination. Use a trusted,
+exclusive destination. For a remote transport replace the receiving `tar`
+and the final copy and rename with their remote equivalents.
 
-```sh
-# Upload the public files with the publisher's own transport:
-# metadata/root/*.json metadata/snapshot/*.json metadata/targets/*.json
-# and packages/*.slpkg first, then repository.json through a temporary file
-# and a rename. Never upload .lock, private keys, build files or symlinks.
+```bash
+set -eo pipefail
+: "${REPO:?}" "${PUBLIC:?}"
+cd -- "$REPO"
+files=(metadata/root/*.json metadata/snapshot/*.json metadata/targets/*.json packages/*.slpkg)
+for file in "${files[@]}" repository.json; do
+    [[ -f "$file" && ! -L "$file" ]] || exit 1
+done
+tar -cf - "${files[@]}" | tar -C "$PUBLIC" -xf -
+cp repository.json "$PUBLIC/.repository.json.new"
+mv "$PUBLIC/.repository.json.new" "$PUBLIC/repository.json"
 ```
 
 ## Updating and renewing
@@ -168,9 +178,10 @@ and log are under `build/test/spam-install-image` and `build/spam-live-repo`
   `--publisher-key KEYS/packages2.pub`, and unpublish or replace the archives
   that must no longer be offered. Existing versions stay verifiable with the old
   public key recorded in their targets entry.
-- **Role key compromised:** use `spam repo rotate-key` with the old and new key
-  for that role, then `spam repo sign` the documents that reference it. Clients
-  that update follow the trusted root chain.
+- **Role key compromised:** use `spam repo rotate-key` with the root key,
+  `--expires root=DATE` and the replacement role key. With the required keys
+  and expiry dates it re-signs the role and referencing metadata, so a separate
+  `repo sign` is normally unnecessary. Clients follow the trusted root chain.
 - **Root key compromised or lost:** with the single root key of this test repository
   there is no threshold recovery. A compromise needs a new root and a new
   fingerprint given to clients out of band; a lost root key cannot be recovered.

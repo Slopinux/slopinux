@@ -5050,7 +5050,11 @@ raised, its exit status and its class are unchanged. Host case
   2026-12-12 with `SPAM_TEST_HTTP_LIMITS=15000,30000,1500` against a server that
   sends 60 bytes over 6 s: one server gives that message; the same server with
   a mirror gives "download took too long". `attempt_timeout_ms` makes it easier
-  to reach. Reported to the project member who manages the PR stack.
+  to reach. Reported to the project member who manages the PR stack. Fixed in
+  issue #182 (2026-12-16): `over_servers` passes a per-file deadline only when the
+  repository has more than one server, as D-118's time limits and `download_all`
+  already state, and the host suites require the attempt-limit wording for one
+  server.
 
 ## D-134 — `spam outdated`, `spam upgrade [NAME]` and recommendations of optional dependencies
 
@@ -6214,7 +6218,7 @@ raised, its exit status and its class are unchanged. Host case
   is still accepted as a seed, so anyone holding only the public key can forge that
   publisher's packages. The README warns never to pass a public key, raw or `.pub`,
   as `--sign-key`; the owners' question below asks whether to close the ambiguity
-  by refusing a seed whose derived public key equals its own bytes. Key material is
+  by requiring the generated key format unless legacy input is explicit. Key material is
   read only through `fs::read_secret` (single-link regular file, owner, 0600/0400,
   trusted path), the key directory is checked with the publisher command's
   `keyfile::key_directory` rule (no key inside a repository or SPAM state), and the
@@ -6236,6 +6240,6 @@ raised, its exit status and its class are unchanged. Host case
   deprecation of the raw/hex form? A bare 32-byte or 64-hex public key renamed away
   from `.pub` and chmodded 600 is still accepted as a seed, so the README states the
   risk; should a future `--sign-key` require the 97-byte file (or an explicit
-  legacy flag), or refuse a seed whose derived public key equals its own bytes, to
+  legacy flag for raw and hex seeds) to
   close that ambiguity? The current choice changes no existing file and no existing
   signature.
