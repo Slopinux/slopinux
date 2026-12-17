@@ -24,12 +24,17 @@
  *   ENTRY <seq> <timestamp_ns> <pid> <uid> <gid> <origin> <service> <ident> <stream> <len>\n
  *   <len raw bytes>
  *   ...
- *   END <next_seq> <disk_drops> <oversized> <rate_limited> <spoofed> <no_credentials> <malformed>\n
+ *   END <next_seq> <disk_drops> <oversized> <rate_limited> <spoofed> <no_credentials> <malformed> <refused_ingest>\n
  *
  * origin is 0 for a managed service (service set, ident '-') and 1 for /dev/log
  * (service '-', ident set). service= filters managed records only; ident= filters
  * /dev/log records only. The END counters are cumulative since this sloplogd
- * started; disk_drops also counts a failed fsync.
+ * started; disk_drops also counts a failed fsync, and refused_ingest counts
+ * root-only ingest connections closed because all ingest slots were in use.
+ * New END fields are appended; a reader that does not see a trailing field
+ * keeps its previous value, and an older reader ignores fields after the ones it
+ * knows. sloplogd writes one stderr line per refusal burst (consecutive refused
+ * connections until an ingest connection is accepted).
  * Every field is ASCII. Managed service names contain no spaces and stream is "out"
  * or "err".
  */

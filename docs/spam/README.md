@@ -1961,7 +1961,8 @@ printed escaped like every other repository string.
   offers its name and version for this machine. The package stays installed and
   `check` still passes; a repository that cannot be read is skipped.
 - `spam info NAME` of an installed package adds `removal` (`null`, or `repository`
-  and `reason`). For a name that is not installed, `info` adds `removed` (`version`,
+  and `reason`; a damaged or unusable repository list leaves it `null` and the
+  installed package's info still prints). For a name that is not installed, `info` adds `removed` (`version`,
   `architecture`, `reason`) from the chosen repository's records, and its not-found
   message names removed versions with their reasons, from the repository that
   holds the name only.
@@ -2888,7 +2889,8 @@ lists it decides it (a later repository's version is never used), signed
 metadata, dependency discovery with claimed names, the resolver once per listed
 package, archive fetching and every check. Listed packages are explicit, the rest
 dependencies. All or nothing: every listed version its deciding repository does
-not offer is named and nothing is installed (`not-found`). The file adds no
+not offer is named (with the removal records when that repository removed every
+version of the name) and nothing is installed (`not-found`). The file adds no
 repository, key or archive. Pins, default versions, protection and
 `--with-optional` are not in the file and are not restored (D-135 (p)). Output as
 `install` plus `imported`; checkpoints those of `install NAME`.
@@ -2940,8 +2942,11 @@ checked); every configured repository's availability
 from its stored state (a failed last update or expired metadata, a damaged state:
 the reasons `repo list` shows); and the `repositories/` and `cache/` directories
 (states, retained states, owners and modes, cached archives against their names,
-`.tmp-` files of interrupted writes). It never contacts a repository. `--profile`
-and `--dry-run` are usage errors (doctor without `--fix` changes nothing).
+`.tmp-` files of interrupted writes). Notes also carry `spam check`'s warnings,
+including each installed package a usable repository no longer offers (with the
+profile named) in a profile that passes the audit. It never contacts a repository.
+`--profile` and `--dry-run` are usage errors (doctor without `--fix` changes
+nothing).
 
 `--fix --yes` makes only the repairs `check` or every change of a profile already
 makes, under the scope lock: it removes a checked pending pointer, brings
@@ -2952,8 +2957,10 @@ or type, a symbolic link out of the state) is reported and left alone. Without
 `--yes`, `--fix` prints the report and changes nothing; it fails `confirm` when
 something is repairable, and otherwise ends as doctor without `--fix` does
 (`problems` or PASS).
-Other problems are reported with a remedy (`spam repo update NAME`, remove and add
-a damaged repository, restore or move an unmanaged entry by hand).
+Other problems are reported with a remedy (`spam repo update NAME`, `spam repo
+set-ca NAME FILE` or remove and add with `--ca FILE` for damaged CA certificates,
+remove and add a damaged repository state, restore or move an unmanaged entry by
+hand).
 
 Output: JSON `ok`, `fix`, `problems` (each `area`: `state`, `profile`, `links`,
 `repository`, `repositories` or `cache`; `name`; `code`: the error code `check`
@@ -3048,8 +3055,7 @@ on others: `[dependencies] runtime = ['editor', 'compiler@>=2.0.0']` and no file
 `spam remove kit` leaves them, and `spam autoremove` removes those nothing else
 needs (an explicit or protected one stays, D-089). Every command already handled
 them; there is no new package field. `spam files kit --json` prints `[]`; the
-plain `spam files kit` prints one empty line (the base branch's output for an
-empty list, unchanged here).
+plain `spam files kit` prints nothing.
 
 Tests: `spam-unit` (`completion-cases`: the table against the parser, every
 position, hostile names), `make spam-core-run` (`spam-completion-test.py`: names
