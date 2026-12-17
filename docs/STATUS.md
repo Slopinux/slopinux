@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-12. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
 
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; not merged).** `stage8-12-management` (below) with `stage8-11-build`
@@ -1071,6 +1071,23 @@ fuzz phase, while other containers ran; the check alone and a full rerun passed)
 `slopcc-parse` PASS (320 runs of 283 sources, 64,603 declaration types equal to GCC's);
 `slopcc-sema` PASS (320 runs, 6,841 items of the sources and 446 of the cases equal to
 GCC's); `decisions-check` PASS. No C file changed, so no analyzer run.
+*Issue #224 fix (2026-12-17, PR #186 review follow-up):* a common symbol that replaced
+a weak undefined symbol in a later member of the same archive started another pass in
+slopld and linked an earlier archive member that defines the symbol strongly, though
+GNU ld starts another pass only when linking a member adds a symbol to its undefs
+list. `ld_add_symbols()` now records that condition for each object
+(`ld->undefs_grown`, `ldsym.c`) and `ld_scan_next()` starts a queued pass only after
+`ld_scan_rescan()`; README §12 and D-141 item 10 state the GNU ld rule. Five regression
+cases in `tests/slopcc/ld/symbols.cases` (`archive-common-after-weak`, `-reversed`,
+`-no-ref`, `-strong-undef`, `-new-common`) run with `--- run`, so the GNU ld member and
+symbol comparison covers them; the main case exited 7 with the old code and 0 with GNU
+ld. Evidence, 2026-12-17, this worktree: `slopld-test` PASS (626 checks, 0 skipped; 89
+cases, 479 relocations); `sloparc-test` PASS (133 checks);
+`slopld-fuzz` PASS (12,000 inputs: 10,800 links, 3,070 accepted, 400 saved; 3,770
+archives, 3,033 accepted; 8,895 relocations exact, 462,176 bytes); `slopld-diff` PASS
+(73 links, 26 runs identical; slopld 277,869 relocations exact, 17,381,360 bytes; GNU
+ld 125,011 exact, 152,858 by content); `decisions-check` PASS; `-fanalyzer` clean on
+the three changed C files.
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
 Rust gzip/DEFLATE, whole-archive Ed25519 verification, per-file SHA-256 checksums,

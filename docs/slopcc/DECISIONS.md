@@ -574,7 +574,8 @@ agent.*
   named `sloparc`, items 4, 13 and 23). Every choice below that the owners did not make
   is listed under "the agent's choices, awaiting the owners". Updated in the fix round
   after the independent review (2026-12-12): items 8, 10, 18, 20, 21 and 22 changed,
-  items 23 to 35 added.
+  items 23 to 35 added. Item 10's rescan condition was corrected for issue #224
+  (2026-12-17).
 - **Problem:** sub-item 14h must link the project's C programs without GNU ld and make
   its archives without GNU ar, so that 14i and 14j can build with slopcc's tools only.
   The output must pass the ELF audit (ARCHITECTURE.md §4.1) and behave like the
@@ -637,15 +638,21 @@ agent.*
       common symbol): a member is linked when its archive's index names a symbol that at
       that moment is undefined and strongly referenced, or common while the member
       defines it strongly (in a section or absolute; a weak or common definition in the
-      member does not link it); the index is scanned until a pass links nothing; earlier
-      archives are not scanned again; weak references pull nothing. `slopld-test` runs
-      each observed case against GNU ld (strong in `.data`, absolute, smaller, in a later
-      archive, in a rescan, common, weak, weak then strong). The rescans examine only
-      entries that can link a member (README §12), with the same result as scanning the
-      whole index each pass. Alternatives: rescan every archive until nothing changes
-      (`--start-group` semantics, or lld's order-independent rule), which could link
-      members GNU ld would not; the earlier rule (commons pull nothing), simpler but
-      unlike GNU ld.
+      member does not link it); the index is scanned again only when linking a member
+      adds a new undefined or common symbol to the linker's symbol table (GNU ld's
+      undefs-list rule: a new strong undefined reference, a strong undefined reference
+      upgrading a weak one, or a common definition of a name new to the table; a common
+      symbol that only replaces an existing weak undefined reference does not start a
+      pass, issue #224); earlier archives are not scanned again; weak references pull
+      nothing. `slopld-test` runs each observed case against GNU ld (strong in `.data`,
+      absolute, smaller, in a later archive, in a rescan, common, weak, weak then strong,
+      and the common-after-weak-reference case with its reversed-order, no-reference,
+      strong-undefined and new-common controls). The rescans examine only entries that
+      can link a member (README §12), with the same result as scanning the whole index
+      in each pass GNU ld starts. Alternatives: rescan every archive until nothing
+      changes (`--start-group` semantics, or lld's order-independent rule), which could
+      link members GNU ld would not; the earlier rule (commons pull nothing), simpler
+      but unlike GNU ld.
   11. **An archive without a symbol index is refused.** Alternative: read every
       member's symbol table instead.
   12. **Options:** exactly `-static` (accepted, no effect), `-Map=FILE`/`-Map FILE`,
@@ -751,6 +758,17 @@ agent.*
   35. **No warnings**: slopld and sloparc print only errors (GNU ld warns, for example,
       about a common symbol replaced by a smaller definition). Alternative: warnings
       on standard error that do not change the exit status.
+
+  **Issue #224 (2026-12-17, PR #186 review follow-up):** GNU ld's `elf_link_add_archive_symbols`
+  starts another pass only when linking a member changes `undefs_tail`, that is, adds a
+  name to its undefs list: a new strong undefined reference, a strong undefined
+  reference upgrading a weak undefined one, or a common definition of a name not yet in
+  the table. A common definition that only replaces an existing weak undefined symbol
+  does not add it again, so no pass starts and an earlier member that defines the symbol
+  strongly is not linked (observed with GNU ld 2.47). `slopld` records that condition
+  for each object added (`ld->undefs_grown` in `ldsym.c`, reset by `ld_add_symbols`)
+  and `ld_scan_next()` starts a queued pass only after `ld_scan_rescan()` was called for
+  one of them. `slopld-test` pins the case and controls against GNU ld.
 - **Why:** the survey bounds the work to what the build needs and makes every refusal a
   deliberate one; each layout and rule choice is the simplest one the ELF audit, the
   kernel's loader and the differential test against GNU ld accept; the arena and the
