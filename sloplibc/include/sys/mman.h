@@ -30,6 +30,7 @@ int munmap(void *addr, size_t length);
 
 /* Flags of memfd_create(2). */
 #define MFD_CLOEXEC 0x0001U
+#define MFD_ALLOW_SEALING 0x0002U
 
 /*
  * Create an anonymous file that lives in memory only (memfd_create(2)): a regular

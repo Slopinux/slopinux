@@ -4162,7 +4162,10 @@ raised, its exit status and its class are unchanged. Host case
     every successful `install --json`, absent from the other transaction commands'
     documents, and a failed install's error document has none. One warning per server
     and reason per command (fix round 1 of PR #130), however many files that server
-    failed; the server is still tried again for each file (answer 6).
+    failed; the server is still tried again for each file (answer 6). The server named
+    in a warning, and the one the de-duplication is keyed on, is the URL that failed
+    after redirects (the redirect target when one was refused), not the configured
+    mirror (issue #194).
   - **`repo set-ca NAME FILE` (answer 178.b).** FILE is positional, as the owners
     wrote it; `--ca` with `set-ca` is a usage error that names the command. FILE is
     read exactly as `repo add --ca` reads it (the `--key` path rules, at most 4 MiB,
@@ -5123,6 +5126,17 @@ raised, its exit status and its class are unchanged. Host case
     search with a larger bound or without the replaced versions: that is choice
     (o) option 2 or upgrading in several steps, not built (owners' question 1
     below).
+  - Archive limit (issue #198, 2026-12-16). The repository archives of one
+    upgrade may total at most 128 MiB, the same bound as `install NAME`
+    (`package::MAX_PACKAGE`). `upgrade::plan` sums the signed target lengths of
+    the selected repository entries before fetching and refuses an over-limit
+    upgrade (`invalid`, naming the total and the limit; nothing changed), as
+    `too_many` does for the 256-version package limit: without NAME it adds
+    "spam upgrade NAME upgrades one name at a time", while `upgrade NAME` over
+    the limit has no smaller step and gives no hint. Previously the refusal came
+    from `install::fetch_selected` as "repository archives of one install exceed
+    128 MiB", with no hint. The pure pre-check `upgrade::archive_limit` is
+    unit-tested with synthetic lengths (`upgrade-cases.rs`).
   - `outdated` takes the scope lock like the other queries, so it answers `busy`
     while an `upgrade` or `install` runs. Its `available` is never older than the
     newest installed version: when the version an upgrade would choose is older
@@ -5610,8 +5624,10 @@ raised, its exit status and its class are unchanged. Host case
   2. *What `--fix` repairs:* (a) as built: only the three repairs of decision 2;
      (b) also delete other leftovers (`profiles/.create-*`, `store/stage-*`,
      `.tmp-*` beside `links.json`, unused generations): these are directories or
-     data nothing deletes today, so they wait for cleanup (#12) or this answer.
-     Today `.create-*` is a note and the others are not reported.
+     data nothing deletes today (`spam clean` removes only old listed states,
+     keeping the current state and the 3 before it, D-131), so they wait for a
+     cleanup decision or command; today `.create-*` is a note and the others are
+     not reported.
   3. *Confirmation:* (a) as built: `--fix` without `--yes` prints the report and
      fails `confirm`, changing nothing, when there is something to repair; (b)
      `--fix` repairs at once, as `check` does.
@@ -5657,9 +5673,12 @@ raised, its exit status and its class are unchanged. Host case
   14. *The PATH entry:* (a) as built: `STATE/profiles/NAME/current/tree/bin`,
       through `current` like the `~/.local/bin` links (an install into the profile
       from inside the shell is visible at once), in front of the caller's PATH, or
-      alone when PATH is unset or empty; every other PATH entry stays; (b) the
-      generation's own directory, fixed for the shell's lifetime; (c) also the
-      profile's aliases.
+      followed by the shell's default `/bin:/usr/bin` (`SH_DEFAULT_PATH` in
+      `slopsh/shell.h`) when PATH is unset or empty, so system commands remain
+      reachable while nothing else is isolated (owners' answer 10; changed from
+      only the profile's directory by issue #199, 2026-12-16); every other PATH
+      entry stays; (b) the generation's own directory, fixed for the shell's
+      lifetime; (c) also the profile's aliases.
   15. *Marking the environment:* (a) as built: `SPAM_ENV=NAME` only; (b) more
       variables (scope, state) or a prompt change.
       *`spam` inside the shell:* (a) as built: `SPAM_ENV` is only a marker, so
@@ -5745,6 +5764,15 @@ raised, its exit status and its class are unchanged. Host case
 - **Stopped on:** nothing needed a new stored record or a repair that could destroy
   state; the deletion of retained data (choice 2 b) is the closest such point and is
   not built.
+- **Follow-up — issue #199 (2026-12-16):** choice 14(a)'s unset/empty PATH case
+  originally gave only the profile's bin, dropping `/bin:/usr/bin` and leaving a
+  default shell unable to find system commands such as `ls`. It now gives
+  `profile-bin:/bin:/usr/bin`: Slopsh's default path (`SH_DEFAULT_PATH` in
+  `slopsh/shell.h`) follows the profile's bin, matching answer 10 (the profile's
+  programs first, nothing else isolated). A set, non-empty PATH is unchanged
+  (`profile-bin:<caller PATH>`). Tests: `tests/spam/env-cases.rs` (no PATH, empty
+  PATH, PATHX/XPATH) and `scripts/tests/spam-doctor-test.py` (`env shell` with no
+  PATH). Validation is recorded in STATUS.md.
 - **Combined with the other #12 parts (`stage8-12-management`, 2026-12-12):** doctor
   reports no damage for history records (`previous.json`) after a rollback and a
   clean, a lockfile, an exported file or a user configuration file, and `--fix
@@ -6118,15 +6146,18 @@ raised, its exit status and its class are unchanged. Host case
   rename before removing it (a state is a tree) while `cache clean` removes single
   files with one `unlinkat` each; `clean` keeps a number of states (3 before the
   current), `cache clean` keeps nothing.
-- **Build caches: unfinished.** This base has no build cache. Stage 8 #11 part 3
-  (`stage8-11c-build`, unmerged, being written by another agent) adds one; this
-  command does not remove it until that branch and this one meet. What `cache clean`
-  needs from it: (1) the place and the name form of its entries (on that branch
-  today `STATE/build-cache/KEY.slpkg`, with a `STATE/build/` work area, owner-only
+- **Build caches: unfinished.** When this was written this base had no build cache;
+  Stage 8 #11 part 3 (`stage8-11c-build`, then unmerged, being written by another
+  agent) added one, now merged (`stage8-11-12-spam`, see "Combined with item 11"
+  below): `STATE/build-cache/KEY.slpkg` and the `STATE/build/` work area exist, and
+  this command leaves them until question 6 below is answered. What `cache clean`
+  needs from it: (1) the place and the name form of its entries (today
+  `STATE/build-cache/KEY.slpkg`, with a `STATE/build/` work area, owner-only
   modes), and which of them are re-creatable copies; (2) a way to tell an entry is
   not in use: a build that reads or writes the build cache holding the scope lock
-  for that time (the branch takes no scope lock today), or another lock `cache
-  clean` can take. The build agent proposed the second: a separate
+  for that time (today writes are never locked and only builds with build
+  dependencies hold the scope lock for reads), or another
+  lock `cache clean` can take. The build agent proposed the second: a separate
   `STATE/build/.lock`, held shared by every build and taken exclusive (nonblocking)
   by `cache clean`, which stops with "a build is running", instead of the scope lock
   for a whole build. Recorded here for the owners; not implemented.

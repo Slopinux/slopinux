@@ -349,7 +349,8 @@ last refreshed for #8 on `stage8-8-profiles`.
 
 - Per scope: `STATE/repositories/list.json` (format 1, the only file ever replaced:
   the commit point of `repo add|remove|update`), `STATE/repositories/s-HEX.json`
-  (immutable trusted states; superseded ones retained until #12),
+  (immutable trusted states; superseded files are deleted after each successful
+  update, D-114 round 2),
   `STATE/cache/<SHA-256>.slpkg` (verified archives only, re-verified on every use;
   a stale plain file is deleted and fetched again by a committing install).
   `list.json` is format 2 (`retained` states of removed repositories); format 1
@@ -513,8 +514,7 @@ CLI commands: `install FILE|NAME[@SPEC] [--key FILE] [--with FILE ...] [--with-o
 that is not installed, and `install NAME[@SPEC]` from repositories. JSON and mutation dry-run are
 implemented. `--key` is required exactly when an archive (FILE or `--with`) is
 supplied; all supplied candidates use it, installed versions keep their accepted
-keys. Scopes and profiles: D-093. Repositories, rollback/history and cleanup
-are not implemented. Unsupported operations fail;
+keys. Scopes and profiles: D-093. Repositories: D-114. History, rollback and cleanup: D-131. Unsupported operations fail;
 there are no installation scripts.
 
 ## Settled architecture and invariants
@@ -556,7 +556,7 @@ Do not break these boundaries while adding the resolver:
   ordinary claim that the old state is still active.
 - Hold the checked nonblocking state lock. Retry reads the actual pointer and
   removes only a checked pending pointer. Unpublished/old objects are retained;
-  the core has no recursive cleanup or history/rollback UI.
+  `clean` removes old listed states, not arbitrary objects.
 - Protection is separate from the explicit/dependency base reason. Explicit
   reinstall promotes a dependency; replacement preserves protection. Explicit
   remove is allowed; future autoremove must preserve protected/explicit packages.

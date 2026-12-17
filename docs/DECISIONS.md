@@ -170,8 +170,53 @@ one and mark the old one `Superseded by D-NNN`.
 | D-167 | Native Rust toolchain as an opt-in SPAM package | project (this file) |
 | D-168 | Opt-in native Rust `std` target and adapter boundary (R5) | project (this file) |
 | D-169 | Static Cranelift native Rust compiler, original rust-slopld linker and opt-in package (R6) | project (this file) |
+| D-170 | Expired or inactive accounts cannot change their password | [slopuser](slopuser/DECISIONS.md) |
+| D-172 | Shutdown detaches `/dev` lazily so PID 1's console does not block it | [slopinit](slopinit/DECISIONS.md) |
+| D-173 | Display sessions, window composition and scriptable controls | project (this file) |
+| D-174 | G4b local desktop on a supervised virtual terminal | [slopgfx](slopgfx/DECISIONS.md) |
+| D-175 | Private display channels and fixed-size client buffers | project (this file) |
 
 ---
+
+## D-175 — Private display channels and fixed-size client buffers
+
+- **Date:** 2026-12-16 · **Status:** implemented G5a, an experimental subset of D-173.
+- **Problem:** test independent drawing, input routing and client failure before
+  admitting arbitrary processes to a display session. Sending pixel data over a
+  socket would require large messages; trusting a resizable mapping risks SIGBUS.
+- **Choice:** two explicitly launched counter processes. Each receives only
+  its own connected Unix sequenced-packet socket and a server-sized, sealed
+  memfd across exec. Extend sloplibc's `fcntl` for `F_ADD_SEALS`/`F_GET_SEALS`.
+  The slot cannot shrink, grow or acquire more seals. One slot per demo client
+  plus an immediate compositor snapshot is simpler than retaining two shared
+  slots for this fixed-size, event-driven first profile. The extra copy is
+  bounded at 259168 bytes per commit. See ARCHITECTURE.md for the state machine.
+- **Limits:** no public endpoint, client discovery or stable binary ABI. The
+  renderer launches trusted in-tree clients after dropping credentials. They
+  have no inherited device handles or framebuffer mappings after exec, but share
+  a uid; this is fault containment, not a sandbox against malicious same-uid
+  programs. Closing a disposable demo terminates it, including a stopped one.
+  A graceful close protocol is required before admitting document applications.
+
+## D-173 — Display sessions, window composition and scriptable controls
+
+- **Date:** 2026-12-16 · **Status:** owner requested direction; proposed contracts,
+  only the local scene experiment implemented.
+- **Problem:** a program that owns the VT cannot share a desktop. We want smooth
+  independent windows, scripts that operate controls and a path for foreign clients.
+- **Options:** a global object tree with server drawing makes inspection easy but
+  couples rendering to round trips and exposes unrelated clients. Exchanging only
+  pixel buffers keeps rendering local but discards the meaning of controls.
+- **Choice:** local client drawing, atomic surface commits, and a separately
+  authorised tree of actions. Keep the useful X11 ideas (asynchronous requests,
+  inspectable objects, replaceable window policy and remote clients) without
+  global input authority. Borrow explicit buffer lifetime, frame feedback and
+  focused input from Wayland. Neither protocol is the native ABI.
+  See [the display plan](ROADMAP.md#display-session-design-d-173).
+- **Boundary:** one session owns devices. Ordinary apps cannot read other apps'
+  input, map their buffers or drive them. Automation, remote access and legacy
+  translation are distinct privileges. No network listener, new privileged
+  binary or third-party runtime is authorised by this decision.
 
 ## D-001 — Agent rules live in AGENTS.md
 
@@ -415,7 +460,10 @@ one and mark the old one `Superseded by D-NNN`.
   walks the staging tree in bytewise sorted order, assigns inode numbers in that order,
   writes uid/gid 0 and mtimes from `SOURCE_DATE_EPOCH` (default 0), stores symlinks as
   links, and accepts `--device PATH:MODE:MAJOR:MINOR` for device nodes that never exist
-  on the host. `--list` and `--extract` are used by the tests and skip device creation.
+  on the host. Since issue #140 it also accepts `--owner PATH:UID:GID`, validated as an
+  existing relative entry with decimal 32-bit IDs, for entries that need an explicit
+  owner (the login image's home directories). `--list` and `--extract` are used by the
+  tests and skip device creation.
   `scripts/make-initramfs.sh` (single-binary test images) and
   `scripts/make-slopinit-initramfs.sh` (Stage 3 image) both use it.
 - **Why:** the writer is small, reproducible, needs no privileges and supports exactly the
@@ -429,7 +477,8 @@ one and mark the old one `Superseded by D-NNN`.
   `scripts/tests/slopinit-initramfs-test.py` checks the real Stage 3 archive (including
   `/dev/console` 5:1) and `scripts/tests/repro-test.sh` compares all eight archives.
 - **Consequences:** `mkcpio.py` is now part of the build and must be changed with the newc
-  format tests. Compression and ownership policy beyond uid/gid 0 remain deferred.
+  format tests. Compression remains deferred, as does ownership policy beyond explicit
+  per-entry `--owner`.
 
 ## D-032 — Missing POSIX features join Stage 5; a stabilisation stage before packaging
 

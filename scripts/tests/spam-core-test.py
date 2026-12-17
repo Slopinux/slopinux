@@ -273,12 +273,34 @@ try:
     assert verify_error["code"] == "modified" and "mutation refused" not in verify_error["message"], verify_error
     remove_error = json.loads(run("remove", "alpha", status=1).stderr)["error"]
     assert remove_error["code"] == "modified" and remove_error["message"].endswith("; mutation refused"), remove_error
+    assert f"store/{db['packages'][0]['archive']}/root/bin/alpha" in verify_error["message"], verify_error
     assert stored.read_bytes() == b"user modification"
+    restore()
+    # Issue #177: a top-level mismatch in a store object names the object, its
+    # root directory and the first unexpected or missing entry.
+    object_root = state / "store" / db["packages"][0]["archive"] / "root"
+    for tree_root in (profile / "current/tree", object_root, profile / "current/aliases"):
+        malicious = tree_root / "x\ncheck: PASS"
+        malicious.write_bytes(b"x")
+        lines = invoke(["check"], status=1).stderr.splitlines()
+        assert any(b"unexpected entry" in line for line in lines), lines
+        assert not any(line.startswith(b"check: PASS") for line in lines), lines
+        malicious.unlink()
+    (object_root / "stray").write_bytes(b"x")
+    error = json.loads(run("check", status=1).stderr)["error"]
+    assert error["code"] == "modified", error
+    assert f"missing or unmanaged files in store/{db['packages'][0]['archive']}/root/: unexpected entry stray" in error["message"], error
+    restore()
+    shutil.rmtree(object_root / "bin")
+    error = json.loads(run("check", status=1).stderr)["error"]
+    assert error["code"] == "modified", error
+    assert f"missing or unmanaged files in store/{db['packages'][0]['archive']}/root/: missing entry bin" in error["message"], error
     restore()
     extra = profile / "current/tree/bin/user-data"
     extra.write_bytes(b"preserve me")
     check_error = json.loads(run("check", status=1).stderr)["error"]
     assert check_error["code"] == "modified" and "mutation refused" not in check_error["message"], check_error
+    assert f"missing or unmanaged active paths in {profile}/current/tree/bin/: unexpected entry user-data" in check_error["message"], check_error
     remove_error = json.loads(run("remove", "alpha", status=1).stderr)["error"]
     assert remove_error["code"] == "modified" and remove_error["message"].endswith("; mutation refused"), remove_error
     assert extra.read_bytes() == b"preserve me" and names() == {"alpha"}
@@ -288,9 +310,23 @@ try:
     list_error = json.loads(run("profile", "list", status=1).stderr)["error"]
     assert list_error["code"] == "modified" and "mutation refused" not in list_error["message"], list_error
     stray.rmdir()
+    # Issue #177: a mismatch at the root of the active tree names the profile,
+    # tree/ and the first unexpected or missing entry (never an empty path).
+    stray = profile / "current/tree/stray"
+    stray.write_bytes(b"x")
+    error = json.loads(run("check", status=1).stderr)["error"]
+    assert error["code"] == "modified", error
+    assert f"missing or unmanaged active paths in {profile}/current/tree/: unexpected entry stray" in error["message"], error
+    restore()
+    shutil.rmtree(profile / "current/tree/bin")
+    error = json.loads(run("check", status=1).stderr)["error"]
+    assert error["code"] == "modified", error
+    assert f"missing or unmanaged active paths in {profile}/current/tree/: missing entry bin" in error["message"], error
+    restore()
     link = profile / "current/tree/bin/alpha"
     link.unlink(); link.symlink_to(scratch / "outside")
-    run("verify", "alpha", status=1)
+    damaged = json.loads(run("verify", "alpha", status=1).stderr)["error"]
+    assert f"{profile}/current/tree/bin/alpha" in damaged["message"], damaged
     run("install", beta, "--key", key, status=1)
     assert os.readlink(link) == str(scratch / "outside")
     restore()

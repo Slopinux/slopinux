@@ -290,3 +290,24 @@ decision file; the rules and the index of all decisions are in
 - **Consequences:** `ttyS4` and higher serial ports are not accepted until a machine
   needs them; `tty0` is not a stable unit target. Both gettys run as root until login
   drops privileges, exactly like the existing serial getty.
+
+## D-172 — Shutdown detaches `/dev` lazily so PID 1's console does not block it
+
+- **Date:** 2026-12-16 · **Status:** implemented (#161).
+- **Problem:** `slopinit` opens `/dev/console` for descriptors 0–2 and keeps it for
+  the final shutdown log lines, so `umount2("/dev", 0)` failed with `EBUSY` on every
+  boot and logged `slopinit: umount /dev failed: errno 16`.
+- **Options:** close or redirect the console descriptors before unmounting `/dev`;
+  detach `/dev` lazily with `MNT_DETACH`; ignore and log `EBUSY` on `/dev` as expected.
+- **Choice:** detach `/dev` with `MNT_DETACH`; every other mount point keeps a normal
+  `umount2(..., 0)` and still reports failures. `scripts/run-qemu.sh` gains the
+  test-mode `UNEXPECTED_PATTERN` check, and every slopinit QEMU target sets it to
+  `slopinit: umount ` so a regression fails the boot suite.
+- **Why:** PID 1 still needs descriptor 1 for the final poweroff/reboot line and a
+  failed `reboot(2)` diagnostic. Closing the console descriptors would silence those
+  lines and require reopening `/dev/console` just to report an error; detaching
+  devtmpfs is the appropriate shutdown operation, and treating `EBUSY` as expected
+  would hide a genuine unmount failure on another mount point.
+- **Consequences:** `/dev` is lazily detached rather than synchronously unmounted at
+  shutdown; its superblock goes away with the last console reference or the reboot.
+  `UNEXPECTED_PATTERN` is part of the runner's test-mode interface.

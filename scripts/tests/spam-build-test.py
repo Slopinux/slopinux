@@ -1234,7 +1234,8 @@ def dependency_refusals(repo):
     obj = st / "store" / sha(PKGS["cc1"])
     remedy = ("If spam check passes, no profile uses it: remove that directory and build again (spam unpacks it again from its archive). "
               "If spam check reports it, a profile uses it too, and removing it would damage that profile\n")
-    check(err(res).splitlines()[-1] + "\n" == f"spam: the store object {obj} of build dependency cc@1.0 is damaged; the store audit reports: bin/cc. " + remedy,
+    check(err(res).splitlines()[-1] + "\n" == f"spam: the store object {obj} of build dependency cc@1.0 is damaged; "
+          f"the store audit reports: store/{obj.name}/root/bin/cc. " + remedy,
           f"refused: a modified store object names the package and the object {err(res)}")
     run(st, "check")
     shutil.rmtree(obj)
@@ -1251,9 +1252,11 @@ def dependency_refusals(repo):
     res = build_in(st, r, o, "--no-cache", status=1)
     check(b"\x1b" not in res.stderr and b"\x07" not in res.stderr, f"refused: an unmanaged store name reaches no terminal {res.stderr!r}")
     # One sentence: the audit's own text is not wrapped in a second "modified,
-    # missing or unmanaged".
+    # missing or unmanaged"; it names the object, its root/bin directory and the
+    # first unmanaged entry, whose control characters are escaped (issue #177).
+    escaped = r"x\u{1b}]0;PWNED\u{7}y"
     check(err(res).splitlines()[-1] + "\n" == f"spam: the store object {obj} of build dependency cc@1.0 is damaged; "
-          "the store audit reports: missing or unmanaged files in store/bin. " + remedy,
+          f"the store audit reports: missing or unmanaged files in store/{sha(PKGS['cc1'])}/root/bin/: unexpected entry {escaped}. " + remedy,
           f"refused: the damaged-object message reads as one sentence {err(res)}")
     shutil.rmtree(obj)
 
