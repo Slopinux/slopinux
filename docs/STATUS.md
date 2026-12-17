@@ -3495,6 +3495,10 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 **Review #256 (2026-12-17)** — tests: catch failed printf flush at an unknown escape. Pre-fix exit 2 with usage instead of write error; normal and UBSan slopbox PASS (230 each).
 
+**#288 (2026-12-17)** — slopbox checks stdout at dispatch completion and
+reports write failures once, including unterminated output and help. Normal
+and UBSan slopbox (239 each), slopsh (183) and QEMU slopinit passed.
+
 ## In progress
 
 | Agent / model | Since | Task |
