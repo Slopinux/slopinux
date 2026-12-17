@@ -137,9 +137,10 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                            {-1,POLLIN,0}, {-1,POLLIN,0}, {children,POLLIN,0}};
     int dropped = 0, alt = 0;
     desktop_present(d);
-    if (printf("slopgfx: desktop ready renderer=%d\nslopgfx: clients=%d,%d\n",
-               (int)getpid(), (int)peers[0].pid, (int)peers[1].pid) < 0 ||
-        fflush(stdout) != 0)
+    if (printf("slopgfx: desktop ready renderer=%d\nslopgfx: clients=%d",
+               (int)getpid(), (int)peers[0].pid) < 0 ||
+        (peers[1].fd >= 0 && printf(",%d", (int)peers[1].pid) < 0) ||
+        putchar('\n') < 0 || fflush(stdout) != 0)
         return 1;
     for (;;) {
         int timeout = close_timeout(d, peers);
@@ -216,7 +217,7 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
 }
 
 /* Only called in the child. _exit closes the mapped framebuffer and grabs. */
-static int renderer(int parent)
+static int renderer(int parent, const struct session *session)
 {
     struct fbdev fb;
     struct desktop d;
@@ -234,11 +235,12 @@ static int renderer(int parent)
         return 1;
     }
     struct plane p = {fb.map, fb.map_length/4, s.width, s.height, s.stride/4};
-    if (desktop_init(&d, p) < 0)
+    if (desktop_init(&d, p, session) < 0)
         return 1;
     struct peer peers[2] = {{.fd = -1}, {.fd = -1}};
     int result = 1;
-    if (!peer_start(&peers[0]) && !peer_start(&peers[1]))
+    if (!peer_start(&peers[0], session->apps[0]) &&
+        (!session->apps[1] || !peer_start(&peers[1], session->apps[1])))
         result = interact(&d, parent, keyboard, mouse, peers);
     peer_stop(&peers[0]);
     peer_stop(&peers[1]);
@@ -246,7 +248,7 @@ static int renderer(int parent)
     return result;
 }
 
-static int supervise(int tty, int signals, int *release)
+static int supervise(int tty, int signals, int *release, const struct session *session)
 {
     int pipefd[2], status;
     if (pipe2(pipefd, O_CLOEXEC) < 0)
@@ -260,7 +262,7 @@ static int supervise(int tty, int signals, int *release)
     if (!pid) {
         if (close(tty) || close(signals) || close(pipefd[1]))
             _exit(1);
-        int result = renderer(pipefd[0]);
+        int result = renderer(pipefd[0], session);
         if (result == 1)
             (void)fprintf(stderr, "slopgfx: renderer: %s\n", strerror(errno));
         _exit(result);
@@ -286,7 +288,7 @@ static int supervise(int tty, int signals, int *release)
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
-int desktop_session(void)
+int desktop_session(const struct session *session)
 {
     sigset_t mask;
     int tty = open("/dev/tty1", O_RDWR | O_CLOEXEC | O_NOCTTY);
@@ -308,7 +310,7 @@ int desktop_session(void)
         goto failed;
     if (!ioctl(tty, VT_GETSTATE, &state) && state.active == 1 &&
         !ioctl_int(tty, KDSETMODE, KD_GRAPHICS))
-        result = supervise(tty, signals, &release);
+        result = supervise(tty, signals, &release, session);
     if (ioctl_int(tty, KDSETMODE, KD_TEXT))
         result = 1;
     if (release && ioctl_int(tty, VT_RELDISP, 1))

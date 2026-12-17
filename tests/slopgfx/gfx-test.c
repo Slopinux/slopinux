@@ -675,7 +675,7 @@ static void test_channel(void)
     static uint32_t screen[640*480];
     struct desktop d;
     struct peer p = {.fd = pair[0], .pixels = {slot,other}};
-    if (desktop_init(&d, (struct plane){screen,640*480,640,480,640})) {
+    if (desktop_init(&d, (struct plane){screen,640*480,640,480,640}, &default_session)) {
         check(0, "channel desktop");
         goto done;
     }
@@ -752,7 +752,7 @@ static void test_resize(void)
     static uint32_t screen[640*480], pixels[640*480], initial[640*480];
     struct desktop d;
     int pair[2];
-    if (desktop_init(&d, (struct plane){screen,640*480,640,480,640}) ||
+    if (desktop_init(&d, (struct plane){screen,640*480,640,480,640}, &default_session) ||
         socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair)) {
         check(0, "resize setup");
         return;
@@ -796,11 +796,44 @@ static void test_resize(void)
     check(!close(pair[0]) && !close(pair[1]), "close resize endpoints");
 }
 
+static void test_apps(void)
+{
+    struct session session;
+    char *names[] = {"palette", "counter", "palette"};
+    check(!session_parse(&session, 0, NULL) && session.apps[0] == app_find("counter") &&
+          session.apps[1] == session.apps[0], "no app names starts two counters");
+    check(!session_parse(&session, 1, names) && session.apps[0] == app_find("palette") &&
+          !session.apps[1], "one explicit name starts only one app");
+    check(!session_parse(&session, 2, names) && session.apps[0] == app_find("palette") &&
+          session.apps[1] == app_find("counter"), "session preserves launch order");
+    names[1] = "/bin/slopgfx";
+    check(session_parse(&session, 3, names) < 0 && session_parse(&session, 2, names) < 0 &&
+          !app_find("") && !app_find("Palette") && !app_find("counter ") &&
+          session.apps[1] == app_find("counter"), "reject non-catalogue sessions atomically");
+
+    static uint32_t pixels[500*300];
+    struct gfx_surface s = {(unsigned char *)pixels, CLIENT_W, CLIENT_H, CLIENT_W*4,
+                            32, {16,8}, {8,8}, {0,8}};
+    unsigned state = 0;
+    check(!palette_frame(&s, (struct message){PRESS,1,333,151}, &state) &&
+          state == 5 && pixels[24*CLIENT_W+24] == 0xff88c2 &&
+          !palette_frame(&s, (struct message){PRESS,2,64,151}, &state) && state == 5,
+          "last swatch works and the gap between swatches is inert");
+    s.width = 500;
+    s.height = 300;
+    s.stride = s.width*4;
+    check(!palette_frame(&s, (struct message){CONFIGURE,3,500,300}, &state) &&
+          pixels[24*500+24] == 0xff88c2 &&
+          !palette_frame(&s, (struct message){ACTIVATE,4,0,0}, &state) &&
+          !state && pixels[24*500+24] == 0xff8066,
+          "palette selection survives resize and wraps on Enter");
+}
+
 static void test_desktop(void)
 {
     static uint32_t pixels[641*480];
     struct desktop d;
-    if (desktop_init(&d, (struct plane){pixels,641*480,640,480,641}) < 0) {
+    if (desktop_init(&d, (struct plane){pixels,641*480,640,480,641}, &default_session) < 0) {
         check(0, "desktop allocation");
         return;
     }
@@ -868,6 +901,7 @@ static void test_desktop(void)
 int main(void)
 {
     test_channel();
+    test_apps();
     test_resize();
     check(lifecycle_fuzz(), "128 display lifetimes: resize, focus, invalid commits and exit");
     test_desktop();

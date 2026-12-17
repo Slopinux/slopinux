@@ -10,12 +10,12 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "channel.h"
+#include "app.h"
 #include "desktop.h"
 
-static void launch(int connection, int slot)
+static void launch(int connection, int slot, const struct application *app)
 {
-    char *args[] = {"slopgfx", "counter", NULL};
+    char *args[] = {"slopgfx", app->name, NULL};
     char *env[] = {NULL};
     sigset_t empty;
     if (sigemptyset(&empty) || sigprocmask(SIG_SETMASK, &empty, NULL))
@@ -40,7 +40,7 @@ static void launch(int connection, int slot)
     _exit(127);
 }
 
-int peer_start(struct peer *p)
+int peer_start(struct peer *p, const struct application *app)
 {
     int sock[2];
     int fd = memfd_create("display", MFD_CLOEXEC | MFD_ALLOW_SEALING);
@@ -56,7 +56,7 @@ int peer_start(struct peer *p)
         goto unmap;
     pid_t pid = fork();
     if (!pid)
-        launch(sock[1], fd);
+        launch(sock[1], fd, app);
     (void)close(sock[1]);
     if (pid < 0) {
         (void)close(sock[0]);
@@ -79,7 +79,7 @@ void peer_stop(struct peer *p)
         return;
     (void)close(p->fd);
     (void)munmap((void *)p->pixels[0], POOL_BYTES);
-    /* Only unreaped children created above, including a stopped counter. */
+    /* Only unreaped children created above, including a stopped client. */
     if (p->pid > 0 && (!kill(p->pid, SIGKILL) || errno == ESRCH)) {
         while (waitpid(p->pid, NULL, 0) < 0 && errno == EINTR)
             continue;

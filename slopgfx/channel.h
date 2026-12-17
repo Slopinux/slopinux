@@ -15,7 +15,6 @@ struct message { uint32_t op, serial, x, y; };
 
 int channel_send(int fd, struct message m);
 int channel_read(int fd, struct message *m, int flags);
-int counter_main(void);
 
 struct peer {
     int fd;
@@ -33,7 +32,8 @@ struct peer {
 };
 
 struct desktop;
-int peer_start(struct peer *p);
+struct application;
+int peer_start(struct peer *p, const struct application *app);
 void peer_stop(struct peer *p);
 int peer_close(struct peer *p, int64_t now);
 int peer_closing(const struct peer *p);

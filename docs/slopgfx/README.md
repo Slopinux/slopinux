@@ -15,7 +15,7 @@ slopgfx clear RRGGBB [--hold SECONDS]
 slopgfx image FILE.ppm [--hold SECONDS]
 slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold SECONDS]
 slopgfx demo [--hold SECONDS]
-slopgfx desktop
+slopgfx desktop [APP [APP]]
 ```
 
 - `info` reports the visible resolution, bits per pixel and stride of `/dev/fb0`.
@@ -40,11 +40,25 @@ slopgfx desktop
 - `demo` draws eight vertical colour bars, a white diagonal line and prints the
   resolution.
 
+## Desktop
+
+At the serial prompt after `make run-gfx`:
+
+```sh
+slopgfx desktop                  # two independent counters
+slopgfx desktop counter palette  # colour picker in front, counter behind
+slopgfx desktop palette          # one centred colour picker
+```
+
+Choose one or two names from `counter` and `palette`. Repeating a name
+starts independent instances. Paths, unknown names and extra arguments
+exit 2 before taking the VT. Use Esc between sessions.
+
 `desktop` needs root, an active, free tty1 in text mode, an evdev keyboard
 and mouse, and XRGB8888 fb0 from 640x480 to 4096x2160. Drag with the left
 button on the title bar to move. Drag the white lower-right corner to
 resize between 360×220 and the space available down and right. The old
-frame stays visible until the counter redraws. Click the square beside X
+frame stays visible until the client redraws. Click the square beside X
 or use left Alt-F10 to maximise the focused window below the panel. Repeat
 to restore its previous position and size. Each window remembers its own
 geometry. If you manually stretch a window to fill the whole work area,
@@ -53,8 +67,10 @@ restores tty1 and switches to tty2. Both
 exit 0. Setup or restoration failure exits 1. A terminating signal returns
 128 plus its number (including Ctrl-Z, 148) after the supervisor restores
 text mode. Killing the supervisor with SIGKILL prevents that cleanup.
-Two independent counter clients run under the desktop. Alt-Tab changes
-focus, Enter activates the focused counter and SIGTERM closes a client
+Left Alt-Tab changes focus. In Counter, click **+ Increment** or press
+Enter to add one. In Palette, click a swatch or press Enter to cycle
+through six colours; the preview shows the selected RGB hex code.
+SIGTERM closes a client
 without closing its sibling. Click X or press left Alt-F4 to close the
 focused window. A client that fails to exit within one second is terminated.
 
@@ -103,13 +119,13 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (123 checks, including 128 deterministic display lifetimes,
+  builds (129 checks, including app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
   scaled green text screenshot with checked glyph pixels, `mode text` after each hold,
   a SIGINTed background hold that restores text, desktop input, client and
   renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,
-  VT restoration and a clean poweroff (72 checks).
+  single and mixed sessions, VT restoration and a clean poweroff (81 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

@@ -17,6 +17,7 @@
 
 #include "fb.h"
 #include "desktop.h"
+#include "app.h"
 #include "channel.h"
 #include "font.h"
 #include "gfx.h"
@@ -26,7 +27,7 @@
 static void usage(void)
 {
     (void)fputs("usage: slopgfx info\n"
-                "       slopgfx desktop\n"
+                "       slopgfx desktop [APP [APP]]  (counter or palette)\n"
                 "       slopgfx mode\n"
                 "       slopgfx clear RRGGBB [--hold SECONDS]\n"
                 "       slopgfx image FILE.ppm [--hold SECONDS]\n"
@@ -401,10 +402,19 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[1], "info") == 0 && argc == 2)
         return command_info();
-    if (strcmp(argv[1], "desktop") == 0 && argc == 2)
-        return desktop_session();
-    if (strcmp(argv[1], "counter") == 0 && argc == 2 && geteuid() != 0)
-        return counter_main();
+    if (strcmp(argv[1], "desktop") == 0) {
+        struct session session;
+        if (session_parse(&session, argc-2, argv+2)) {
+            usage();
+            return 2;
+        }
+        return desktop_session(&session);
+    }
+    if (argc == 2 && geteuid() != 0) {
+        const struct application *app = app_find(argv[1]);
+        if (app)
+            return client_main(app);
+    }
     if (strcmp(argv[1], "mode") == 0 && argc == 2)
         return command_mode();
     if (strcmp(argv[1], "clear") == 0)

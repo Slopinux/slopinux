@@ -20,13 +20,14 @@ static void label(struct gfx_surface *s, int x, int y, const char *text, int sca
     gfx_draw_text(s, &gfx_font_5x7, text, x, y, 0xf3f8ff, scale);
 }
 
-static void paint(struct plane p, int second, int maximised)
+static void paint(struct plane p, int second, int maximised, const char *title)
 {
     struct gfx_surface s = surface(p);
     uint32_t accent = second ? 0x9652df : 0x087f85;
     gfx_fill(&s, accent);
     gfx_fill_rect(&s, 2, BAR, p.width-4, p.height-BAR-2, 0x192640);
-    label(&s, 34, 11, second ? "02 / Counter" : "01 / Counter", 2);
+    label(&s, 34, 11, second ? "02 /" : "01 /", 2);
+    label(&s, 94, 11, title, 2);
     label(&s, p.width-24, 11, "X", 2);
     if (maximised) {
         gfx_fill_rect(&s, p.width-56, 9, 14, 14, 0xffffff);
@@ -65,7 +66,7 @@ int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels,
                 w.y = saved->top;
                 *saved = (struct region){0};
             }
-            paint(w.image, id == 2, saved->right != 0);
+            paint(w.image, id == 2, saved->right != 0, d->titles[id-1]);
             struct gfx_surface s = surface(w.image);
             gfx_fill_rect(&s, 12, 12, 12, 12, id == desktop_focus(d) ? 0xffffff : 0x192640);
             for (int y = 0; y < height; y++)
@@ -157,14 +158,14 @@ void desktop_disconnect(struct desktop *d, unsigned id)
         mark_focus(d);
 }
 
-int desktop_init(struct desktop *d, struct plane display)
+int desktop_init(struct desktop *d, struct plane display, const struct session *session)
 {
     int w = display.width, h = display.height;
     if (w < 640 || h < 480 || w > 4096 || h > 2160 ||
         scene_init(&d->scene, display) < 0)
         return -1;
     size_t n = (size_t)w * h;
-    uint32_t *mem = malloc(4*n * sizeof *mem);
+    uint32_t *mem = malloc((session->apps[1] ? 4 : 3)*n * sizeof *mem);
     if (!mem)
         return -1;
     *d = (struct desktop){.storage = mem, .display = display, .x = w/2, .y = h/2,
@@ -179,15 +180,20 @@ int desktop_init(struct desktop *d, struct plane display)
     gfx_fill_rect(&s, 0, 0, w, 36, 0x192640);
     label(&s, 16, 11, "Slopinux / Desktop", 2);
     if (w >= 880)
-        label(&s, w/2-178, 11, "Alt-Tab: focus  Enter: add", 2);
+        label(&s, w/2-178, 11, "Alt-Tab: focus  Enter: action", 2);
     label(&s, w-220, 11, "Esc: exit  F2: VT2", 2);
     if (scene_init(&d->scene, back) < 0 ||
         scene_put(&d->scene, (struct window){3,0,0,wallpaper}) < 0)
         goto fail;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 2 && session->apps[i]; i++) {
         struct plane p = {mem+(2+i)*n, n, WIDTH, HEIGHT, WIDTH};
-        paint(p, i, 0);
+        d->titles[i] = session->apps[i]->title;
+        paint(p, i, 0, d->titles[i]);
         struct window win = {i+1, w/2-310+i*260, h/2-170+i*152, p};
+        if (!session->apps[1]) {
+            win.x = (w-WIDTH)/2;
+            win.y = (h-HEIGHT)/2;
+        }
         if (scene_put(&d->scene, win) < 0)
             goto fail;
     }

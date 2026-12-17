@@ -1032,6 +1032,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   A corner drag grows a client and tests a click beyond its old bounds.
   Maximise via the title control and restore via Alt-F10 check panel bounds,
   the resized geometry and counter state. Shrink to minimum verifies exposure.
+  Reject an app path before leaving text mode, then run Counter beside Palette.
+  Check keyboard and swatch selection, close Palette and activate the surviving
+  counter. A single-app session must report just one client and centre its window.
   Other sessions test Esc, renderer death (status 137), Ctrl-Z and F2
   followed by a switch back from tty2. Each must return to text
   before poweroff. No window is needed.

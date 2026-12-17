@@ -112,18 +112,27 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
 - [Display session design (D-173)](ROADMAP.md#display-session-design-d-173):
   G4b (`slopgfx desktop`, D-174) renders `scene.c` into RAM and presents dirty
   rectangles to fb0. A supervisor owns tty1 and restores text on renderer death.
-  The renderer reads evdev, raises and drags two windows. G5a (D-175) adds
+  The renderer reads evdev, raises and drags windows. G5a (D-175) adds
   client IPC below; control automation is planned.
 
 ### G5 private display channel
 
-The renderer starts `/bin/slopgfx counter` twice with an empty environment,
+`slopgfx desktop [APP [APP]]` resolves exact names from `slopgfx/app.c`
+before acquiring tty1 (D-179). No arguments means two counters. One app
+starts centred; two start back to front in argument order. Unknown names
+or extra arguments exit 2. Each catalogue entry binds a command name, a
+server-side title and a frame callback. The renderer starts each selected
+instance as `/bin/slopgfx counter` or `/bin/slopgfx palette` with an empty environment,
 no new privileges, a private `AF_UNIX/SOCK_SEQPACKET` on fd 3 and a fixed
 memfd on fd 4 with two 4092×2086-pixel XRGB8888 slots (D-178).
 Clients verify the size and seals before
 mapping writable. The compositor maps read-only. The title, focus square,
 border and X are outside the client image. No device or serial fds survive
 exec. The socket itself selects the window; a client cannot name its sibling.
+`slopgfx/client.c` handles the handshake, slot ownership, resize, input
+validation and exit. On CONFIGURE, PRESS or ACTIVATE the app updates its
+own state and redraws the entire free slot. The next frame may use a
+different slot, so clients cannot assume any prior contents.
 
 Packets are exactly six little-endian 32-bit words on x86_64: byte length 24,
 opcode (upper 16 flag bits zero), object (0 for HELLO, 1 otherwise), nonzero
@@ -837,7 +846,7 @@ sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopuser/    account tool, getty, login and passwd (Stage 6)
-slopgfx/     framebuffer drawing, desktop, private display channel and counters
+slopgfx/     framebuffer drawing, desktop, private display channel, Counter and Palette
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/

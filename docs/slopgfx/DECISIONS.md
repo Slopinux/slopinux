@@ -135,6 +135,23 @@ file; the rules and the index of all decisions are in
   scale is limited to 1..16 at the command line. A framebuffer terminal, a font
   atlas/viewer and key input are later (G4).
 
+## D-179 — Private desktop application launch contract
+
+- **Date:** 2026-12-17 · **Status:** implemented G5b. Extends D-175's fixed
+  pair of counters to one or two independently selected in-tree clients.
+- **Problem:** prove application selection and independent state without
+  executing arbitrary binaries in the renderer's shared-uid trust domain.
+- **Choice:** resolve exact names from a compiled catalogue before acquiring
+  the VT. Default to two counters, allow duplicates and preserve order. Only
+  constant catalogue names reach exec; the executable path is fixed. Each
+  instance gets a fresh process, empty environment, private channel and sealed
+  pool under the existing privilege drop. No listener or runtime registration.
+  The renderer owns titles. The common client loop validates messages and
+  buffer releases; app code receives a validated event, writable surface and
+  private unsigned state. Counter and Palette exercise the same interface.
+- **Limit:** launch at session start only. This is a private contract for
+  trusted demos, not a sandbox or stable external application ABI.
+
 ## D-178 — Paired display slots and replacement releases
 
 - **Date:** 2026-12-17 · **Status:** implemented G5b, supersedes the
