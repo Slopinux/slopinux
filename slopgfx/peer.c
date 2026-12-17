@@ -141,10 +141,14 @@ int peer_close(struct peer *p, int64_t now)
     return next_request(p);
 }
 
+int peer_resizing(const struct peer *p)
+{
+    return p->configuring || p->wanted_w != p->width || p->wanted_h != p->height;
+}
+
 static int enqueue(struct peer *p, struct message m)
 {
-    if (p->close_by || p->configuring || p->wanted_w != p->width ||
-        p->wanted_h != p->height)
+    if (p->close_by || peer_resizing(p))
         return 0;
     if (p->queued == sizeof p->queue / sizeof p->queue[0])
         return -1;

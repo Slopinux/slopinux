@@ -44,7 +44,11 @@ slopgfx desktop
 and mouse, and XRGB8888 fb0 from 640x480 to 4096x2160. Drag with the left
 button on the title bar to move. Drag the white lower-right corner to
 resize between 360×220 and the space available down and right. The old
-frame stays visible until the counter redraws. Esc returns to text; F2
+frame stays visible until the counter redraws. Click the square beside X
+or use left Alt-F10 to maximise the focused window below the panel. Repeat
+to restore its previous position and size. Each window remembers its own
+geometry. If you manually stretch a window to fill the whole work area,
+the toggle returns it to minimum size. Esc returns to text; F2
 restores tty1 and switches to tty2. Both
 exit 0. Setup or restoration failure exits 1. A terminating signal returns
 128 plus its number (including Ctrl-Z, 148) after the supervisor restores
@@ -98,11 +102,12 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (114 checks, including damage, close ordering and resize tokens).
+  builds (120 checks, including damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
   scaled green text screenshot with checked glyph pixels, `mode text` after each hold,
   a SIGINTed background hold that restores text, desktop input, client and
-  renderer death, resize, Alt-F4, timeout recovery, Ctrl-Z, VT restoration and a clean poweroff (70 checks).
+  renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,
+  VT restoration and a clean poweroff (72 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

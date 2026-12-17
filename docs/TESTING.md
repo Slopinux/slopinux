@@ -1023,8 +1023,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   stops one counter, clicks the other, kills the stopped client, checks the
   surviving counter and closes it with X. G5b also closes a running and a
   stopped client with Alt-F4, checking focus and Enter on the survivor.
-  A corner drag grows a client, tests a click beyond its old bounds, then
-  shrinks it to the minimum and checks exposed wallpaper and counter state.
+  A corner drag grows a client and tests a click beyond its old bounds.
+  Maximise via the title control and restore via Alt-F10 check panel bounds,
+  the resized geometry and counter state. Shrink to minimum verifies exposure.
   Other sessions test Esc, renderer death (status 137), Ctrl-Z and F2
   followed by a switch back from tty2. Each must return to text
   before poweroff. No window is needed.

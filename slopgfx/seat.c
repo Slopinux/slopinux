@@ -84,6 +84,16 @@ static void request_close(struct desktop *d, struct peer peers[2], unsigned id)
         disconnect(d, peers, id);
 }
 
+static void toggle_window(struct desktop *d, struct peer peers[2], unsigned id)
+{
+    struct peer *p = &peers[id-1];
+    if (peer_resizing(p) || p->close_by)
+        return;
+    desktop_toggle(d);
+    if (d->resize_id && peer_resize(p, d->resize_w, d->resize_h))
+        disconnect(d, peers, id);
+}
+
 /* After CLOSE, wait for exit rather than treating socket hangup as a
  * reason to kill a child that may still be cleaning up. */
 static int close_timeout(struct desktop *d, struct peer peers[2])
@@ -172,6 +182,8 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                     if (d->resize_id &&
                         peer_resize(&peers[d->resize_id-1], d->resize_w, d->resize_h))
                         disconnect(d, peers, d->resize_id);
+                    if (d->toggle_id)
+                        toggle_window(d, peers, d->toggle_id);
                     if (d->close_id)
                         request_close(d, peers, d->close_id);
                     if (d->pressed &&
@@ -193,6 +205,8 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                     unsigned id = desktop_focus(d);
                     if (alt && e.code == 62 && id)
                         request_close(d, peers, id);
+                    if (alt && e.code == 68 && id)
+                        toggle_window(d, peers, id);
                     if (!alt && e.code == 28 && id && peer_activate(&peers[id-1]))
                         disconnect(d, peers, id);
                 }
