@@ -1618,10 +1618,14 @@ fresh and drops it. Read-only commands read the list again
 **Terminal-safe output.** Every human-readable line writes each control character
 (Unicode Cc), format character (Cf: bidirectional overrides, zero-width
 characters, the byte-order mark, …) and line or paragraph separator (Zl, Zp) as
-`\u{X}` (lowercase hex); other text, backslashes included, is unchanged. `--json`
-output writes the same characters as JSON `\uXXXX` escapes, so it decodes to the
-original text. The metadata rules still accept such characters (a format change
-would be the owner's decision).
+`\u{X}` (lowercase hex); other text, backslashes included, is unchanged. Every
+embedded name, path and message is escaped as one line before lines are joined,
+so a line break in it prints as `\u{a}` and cannot start a forged line; only
+line breaks SPAM itself adds between human output lines stay real, and standard
+error messages are one line. `--json` output keeps the original text and writes
+the same characters as JSON `\uXXXX` escapes, so it decodes to the original text.
+The metadata rules still accept such characters (a format change would be the
+owner's decision).
 
 **Errors** (exit 1 unless stated): `repository` (metadata verification failed at
 add or update; the message names the D-091 result), `unavailable`, `untrusted` (an

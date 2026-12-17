@@ -19,6 +19,31 @@ kernel 7.3.8-zen1-1-zen `run-test-slopinit`, `run-test-login` (51) and `run-test
 #274 still have changes requested, and #277 (approved) waits for #274. Follow-ups
 outside these PRs: #297, #300 and #301.
 
+**Issue #178: line breaks in names and paths stay inside one escaped line (2026-12-17,
+branch `spam-display-line-escapes`).** `cli::fail` now prints errors through
+`display::line` instead of `display::lines`, and every human output producer
+(`cli.rs`, `query.rs`, `repo_cli.rs`, `upgrade.rs`, `publish_cli.rs`, the direct
+certificate warnings of `repo_install.rs` and `build`'s cleanup error) escapes each
+embedded name, path or message with `display::line` before joining SPAM's own lines;
+`display::lines` remains only for line breaks SPAM itself adds. `--json` values and
+error messages are unchanged (raw text, JSON-escaped by the encoder). `display.rs`,
+docs/spam/README.md and D-114 state the rule. Regression tests: `line_breaks` in
+`scripts/tests/spam-profiles-test.py` (a HOME with a line break in `lock`'s human
+output and the exact `--json` path, an unmanaged profile entry `x<LF>check: PASS` on
+stderr and exact JSON error, and a state path with a line break in the old-layout
+error), and newline unmanaged entries in `repositories/` and `cache/` in
+`terminal_text` of `scripts/tests/spam-repo-rules-test.py`. Fail-before: the pre-fix
+tree failed `spam-core-run` in `line_breaks` on `lock`'s raw newline, and a pre-fix
+`spam check` printed `.../repositories/z` then a forged `check: PASS` line (same for
+`cache/`), while `--json` was one line with the exact newline. Evidence after the
+fix (native x86_64 host, uid 1001): `make spam-core-run` PASS 11,616 commands;
+`make spam-unit-run` PASS 7,457 checks; `make spam-config-run` PASS 187 commands;
+`make spam-http-repo-run` PASS 866 commands; Clippy PASS for `spam-library`, `spam`,
+`spam-unit`, `spam-fault`, `spam-core-fixture` and `spam-repo-fixture`;
+`make decisions-check` PASS. Not run locally: the full `make check` and `make
+run-tests`, QEMU suites, `spam-fuzz-run`, `spam-https-repo-run`, `spam-build-run`
+and `make analyze`; CI runs them.
+
 **Issue #142: passwd refuses expired and inactive non-root accounts (2026-12-16).**
 `auth_account_disabled()` in `slopuser/auth.c` now holds the shared shadow aging
 rule (D-170). `login` calls it only after a correct password (main did not yet
