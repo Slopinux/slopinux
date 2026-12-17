@@ -316,12 +316,28 @@ fn would_cycle(edges: &[Edge], from: usize, to: usize, count: usize) -> bool {
     }
     false
 }
+/// Whether `package` satisfies `req` under the claimed-name rule (D-114): on
+/// a name a repository lists as a package only a package of that very name
+/// matches, never another package's `provides`.
+pub fn satisfies_claimed(package: &Package, req: &Requirement, claimed: &BTreeSet<String>) -> bool {
+    if claimed.contains(&req.name) {
+        package.name == req.name && req.constraint.matches(&package.version)
+    } else {
+        package.satisfies(req)
+    }
+}
 /// Select a deterministic acyclic provider for every requirement. Backtracking
 /// can choose another virtual provider when the first one would create a cycle.
 pub fn graph(packages: &[Package]) -> Result<Graph> {
-    graph_with_budget(packages, &mut 0)
+    graph_with_budget(packages, &BTreeSet::new(), &mut 0)
 }
-fn graph_with_budget(packages: &[Package], steps: &mut usize) -> Result<Graph> {
+/// `graph` with the claimed-name rule applied to every requirement (D-114;
+/// issue #180: the still-needed checks of `remove` and `upgrade` use the same
+/// strict rule as `install`).
+pub fn graph_claimed(packages: &[Package], claimed: &BTreeSet<String>) -> Result<Graph> {
+    graph_with_budget(packages, claimed, &mut 0)
+}
+fn graph_with_budget(packages: &[Package], claimed: &BTreeSet<String>, steps: &mut usize) -> Result<Graph> {
     bounded(packages)?;
     if packages.len() > database::MAX_PACKAGES {
         return Err(Error::Invalid("package limit"));
@@ -336,7 +352,7 @@ fn graph_with_budget(packages: &[Package], steps: &mut usize) -> Result<Graph> {
             let mut providers: Vec<_> = packages
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| p.satisfies(r))
+                .filter(|(_, p)| satisfies_claimed(p, r, claimed))
                 .map(|(i, _)| i)
                 .collect();
             // Real names before virtual providers, then by name; among versions
@@ -412,8 +428,8 @@ struct Rule<'a> {
 }
 impl Rule<'_> {
     fn satisfies(&self, packages: &[Package], from: usize, by: usize, req: &Requirement) -> bool {
-        if !self.kept[from] && self.claimed.contains(&req.name) {
-            packages[by].name == req.name && req.constraint.matches(&packages[by].version)
+        if !self.kept[from] {
+            satisfies_claimed(&packages[by], req, self.claimed)
         } else {
             packages[by].satisfies(req)
         }
@@ -482,7 +498,7 @@ fn search(
     });
     let Some((from, req)) = missing else {
         let active: Vec<_> = selected.iter().map(|&i| packages[i].clone()).collect();
-        match graph_with_budget(&active, steps) {
+        match graph_with_budget(&active, &BTreeSet::new(), steps) {
             Ok(_) => return Ok(true),
             Err(Error::Dependency(message)) => *last = message,
             Err(e) => return Err(e),

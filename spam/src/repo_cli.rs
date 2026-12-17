@@ -73,6 +73,14 @@ pub(crate) fn snapshot(target: &Target, now: u64) -> Result<(Repos, Loaded)> {
     }
 }
 
+/// The scope's claimed package names for `spam remove`'s still-needed check
+/// (D-114; issue #180). Read without the lock, as `snapshot` does; a removing
+/// writer already holds the scope lock.
+pub fn claims(target: &Target) -> Result<repos::Claims> {
+    let (_repos, loaded) = snapshot(target, fs::now()?)?;
+    Ok(loaded.claims())
+}
+
 /// The configured repositories for a read-only command (no lock).
 fn reader(target: &Target) -> Result<Repos> {
     let policy = target.policy();

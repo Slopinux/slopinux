@@ -39,6 +39,7 @@ use crate::{
     store::Hook,
 };
 use alloc::{
+    collections::BTreeSet,
     format,
     rc::Rc,
     string::{String, ToString},
@@ -559,6 +560,15 @@ fn uncertain(e: Error) -> Error {
     }
 }
 
+/// Names claimed by a scope's configured repositories, for `spam remove`'s
+/// still-needed check (D-114; issue #180). `all`: a configured repository's
+/// names are unknown (damaged, or unavailable with no last trusted targets),
+/// so every requirement name is treated as claimed.
+pub struct Claims {
+    pub names: BTreeSet<String>,
+    pub all: bool,
+}
+
 /// The repositories of a scope as selection sees them at `now`. A repository
 /// whose state cannot be used (`damaged`) is, like one never updated,
 /// unavailable with unknown names: it blocks every name after it (D-091
@@ -586,6 +596,38 @@ impl Loaded {
             states: repos.list.entries.iter().map(|e| repos.load_state(e)).collect(),
             now,
         }
+    }
+
+    /// The names the configured repositories claim as packages for `spam
+    /// remove`'s claimed-name rule (D-114; issue #180): every usable package
+    /// entry of a repository in its current targets, or in its last trusted
+    /// targets while it is unavailable. `all` is true when a configured
+    /// repository's metadata cannot be read (damaged or never updated) or it
+    /// has no last trusted targets: like selection's blocking rule (D-091
+    /// decision 14), such a repository may list any name.
+    pub fn claims(&self) -> Claims {
+        let mut names = BTreeSet::new();
+        let mut all = false;
+        for (entry, state) in self.entries.iter().zip(&self.states) {
+            let targets = match state {
+                Ok(state) => match unavailable(entry, state, self.now) {
+                    None => state.targets(self.now).ok(),
+                    Some(_) => state.last_targets(),
+                },
+                Err(_) => None,
+            };
+            match targets {
+                Some(targets) => {
+                    for t in &targets.packages {
+                        if t.usable_on(ARCHITECTURE) {
+                            names.insert(t.name.clone());
+                        }
+                    }
+                }
+                None => all = true,
+            }
+        }
+        Claims { names, all }
     }
 
     /// Why repository `i` is unavailable now (`State` for a damaged state).
