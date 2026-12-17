@@ -362,10 +362,12 @@ SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o 
 SLOPGFX       := $(BIN)/slopgfx
 SLOPGFX_AUDIT := $(BUILD)/.audit-slopgfx
 SLOPGFX_TEST  := $(BIN)/slopgfx-test
-SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o \
+SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o $(OBJ)/tests/slopgfx/lifecycle.o \
+                    $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o \
                     $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o
 SLOPGFX_TEST_AUDIT := $(BUILD)/.audit-slopgfx-test
 SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
+                           $(OBJ)/ubsan/tests/slopgfx/lifecycle.o \
                            $(OBJ)/ubsan/slopgfx/scene.o \
                            $(OBJ)/ubsan/slopgfx/desktop.o \
                            $(OBJ)/ubsan/slopgfx/channel.o $(OBJ)/ubsan/slopgfx/peer.o \

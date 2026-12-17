@@ -996,6 +996,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and
   `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
   libc builds.
+- `tests/slopgfx/lifecycle.c` runs 128 deterministic display sessions over
+  socket pairs in both host builds. Each seed varies focus, resizes and input,
+  ending with close, EOF, a stale serial or invalid commit arguments. It checks
+  retained first/last pixels after slot mutation, incremental versus full
+  composition and the surviving window's focus. Failures print the seed.
 - The normal and UBSan `slopgfx` host suites also link G4a's `scene.c`:
   compare 72 incremental moves with a full pixel reference, including stride
   padding; check raise, idle, close, short buffers and damage-list overflow.
