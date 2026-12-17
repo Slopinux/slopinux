@@ -3,6 +3,7 @@ import gzip
 from pathlib import Path
 import runpy
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,86 @@ def check(expected=None):
 
 
 check()
+
+def clone_of(path):
+    return bytes(path.read_bytes())
+
+def patch_phdr_type(path, old_type, new_type):
+    data = bytearray(path.read_bytes())
+    phoff = struct.unpack_from("<Q", data, 32)[0]
+    phentsize = struct.unpack_from("<H", data, 54)[0]
+    phnum = struct.unpack_from("<H", data, 56)[0]
+    for i in range(phnum):
+        off = phoff + i * phentsize
+        if struct.unpack_from("<I", data, off)[0] == old_type:
+            struct.pack_into("<I", data, off, new_type)
+            path.write_bytes(data)
+            return
+    raise AssertionError(f"no program header type {old_type} in {path}")
+
+# One negative fixture per package-audit rule (#243): each must keep its code.
+rustc_path = tree / "bin/rustc"
+original = clone_of(rustc_path)
+# PT_INTERP: retag an existing program header as PT_INTERP.
+patch_phdr_type(rustc_path, 4, 3)  # PT_NOTE -> PT_INTERP
+check("E_INTERP")
+rustc_path.write_bytes(original)
+# PT_DYNAMIC: retag PT_GNU_STACK (0x6474e551) as PT_DYNAMIC.
+patch_phdr_type(rustc_path, 4, 2)  # PT_NOTE -> PT_DYNAMIC
+check("E_DYNAMIC")
+rustc_path.write_bytes(original)
+
+# Symlink at an unexpected path.
+link_path = tree / "bin/unexpected-link"
+link_path.symlink_to("rustc")
+check("E_SYMLINK")
+link_path.unlink()
+
+# Undefined symbol: clear the section index of one named symbol in .symtab.
+original = clone_of(rustc_path)
+data = bytearray(original)
+shoff = struct.unpack_from("<Q", data, 40)[0]
+shentsize = struct.unpack_from("<H", data, 58)[0]
+shnum = struct.unpack_from("<H", data, 60)[0]
+patched = False
+for i in range(shnum):
+    sh = shoff + i * shentsize
+    if struct.unpack_from("<I", data, sh + 4)[0] != 2:  # SHT_SYMTAB
+        continue
+    sym_off = struct.unpack_from("<Q", data, sh + 24)[0]
+    sym_size = struct.unpack_from("<Q", data, sh + 32)[0]
+    str_off = struct.unpack_from("<Q", data, shoff + struct.unpack_from("<I", data, sh + 40)[0] * shentsize + 24)[0]
+    for o in range(sym_off, sym_off + sym_size, 24):
+        name_off = struct.unpack_from("<I", data, o)[0]
+        shndx = struct.unpack_from("<H", data, o + 6)[0]
+        if name_off and shndx:
+            name = data[str_off + name_off:].split(b"\0", 1)[0]
+            if name:
+                struct.pack_into("<H", data, o + 6, 0)
+                patched = True
+                break
+    break
+if not patched:
+    raise AssertionError("no named symbol to mark undefined")
+rustc_path.write_bytes(data)
+check("E_UNDEFINED")
+rustc_path.write_bytes(original)
+
+# Host loader string appended to an expected executable.
+original = clone_of(rustc_path)
+rustc_path.write_bytes(original + b"libc.so\0")
+check("E_HOST_STRING")
+rustc_path.write_bytes(original)
+
+# Required file removed (licence file in the expected tree manifest).
+notice = licenses / policy["LICENSES"][0]
+notice_data = notice.read_bytes()
+notice.unlink()
+check("E_MISSING")
+notice.write_bytes(notice_data)
+notice.chmod(0o644)
+check()
+
 for path in ("bin/extra", "lib/libc.so.6", "lib/crt1.o", policy["ABI_LIB"] + "/libevil-0123456789abcdef.rlib"):
     shutil.copyfile(sys.executable, tree / path)
     check("E_PATH")
