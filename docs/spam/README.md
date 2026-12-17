@@ -2086,9 +2086,11 @@ the square of the number of states, from sloplibc's old first-fit allocator
 (measurements in D-131); D-121 bounds every allocator call, and they have not been
 re-measured since.
 
-**Unfinished:** `spam cache clean` (answer 5) is built by #12 part 7 (D-138) except
-its build-cache part (build caches come with item 11). Removing store objects no generation uses, abandoned generations and retired
-profiles is left to the owners' answers on D-131's questions.
+**Unfinished:** removing build caches with `spam cache clean`: `STATE/build-cache/`
+and `STATE/build/` exist (Stage 8 #11 part 3, D-133) and `cache clean` leaves them
+while D-138 question 6 (the lock) is open. Removing store objects no generation
+uses, abandoned generations and retired profiles is left to the owners' answers on
+D-131's questions.
 
 ### Development workflow
 
