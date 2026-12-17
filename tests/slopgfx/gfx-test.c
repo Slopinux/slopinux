@@ -815,6 +815,37 @@ static void test_desktop(void)
     desktop_mouse(&d, 1, 272, 0);
     desktop_mouse(&d, 0, 0, 0);
     check(d.scene.stack[2].id == 1 && !d.grab, "raise rear window and release");
+    desktop_toggle(&d);
+    check(d.resize_id == 1 && d.resize_w == 636 && d.resize_h == 406 &&
+          d.scene.stack[2].x == 10 && d.scene.stack[2].y == 70 &&
+          d.scene.stack[2].image.width == 360,
+          "maximise waits for commit without moving retained frame");
+    static uint32_t frame[636*406];
+    check(!desktop_commit(&d, 1, frame, 636, 406) &&
+          d.scene.stack[2].x == 0 && d.scene.stack[2].y == 36 &&
+          d.scene.stack[2].image.width == 640 && d.scene.stack[2].image.height == 444,
+          "maximise covers work area only");
+    desktop_mouse(&d, 2, 1, -30);
+    desktop_mouse(&d, 1, 272, 1);
+    desktop_mouse(&d, 0, 0, 0);
+    check(!d.grab, "maximised title does not start drag");
+    desktop_mouse(&d, 1, 272, 0);
+    desktop_mouse(&d, 0, 0, 0);
+    desktop_cycle(&d);
+    desktop_toggle(&d);
+    check(d.resize_id == 2 && !desktop_commit(&d, 2, frame, 636, 406),
+          "second window maximises independently");
+    desktop_cycle(&d);
+    desktop_toggle(&d);
+    check(d.resize_id == 1 && d.resize_w == CLIENT_W && d.resize_h == CLIENT_H &&
+          !desktop_commit(&d, 1, frame, CLIENT_W, CLIENT_H) &&
+          d.scene.stack[2].x == 10 && d.scene.stack[2].y == 70,
+          "restore geometry follows client through focus changes");
+    desktop_cycle(&d);
+    desktop_toggle(&d);
+    check(!desktop_commit(&d, 2, frame, CLIENT_W, CLIENT_H) &&
+          d.scene.stack[2].x == 210 && d.scene.stack[2].y == 222,
+          "restore remembers dragged position of second client");
     desktop_destroy(&d);
 }
 

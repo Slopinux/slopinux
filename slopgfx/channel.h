@@ -37,6 +37,7 @@ int peer_close(struct peer *p, int64_t now);
 int peer_closing(const struct peer *p);
 int peer_press(struct peer *p, unsigned x, unsigned y);
 int peer_resize(struct peer *p, unsigned width, unsigned height);
+int peer_resizing(const struct peer *p);
 int peer_activate(struct peer *p);
 int peer_dispatch(struct peer *p, struct desktop *d, unsigned id);
 

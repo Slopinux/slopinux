@@ -136,6 +136,9 @@ than the proposed public v1.
    must fit both the slot and the desktop work area. Each requires step 2;
    superseded sizes are released without display and followed by the latest
    target. A matching resize replaces the entire interior and decorations.
+   The title square and left Alt-F10 reuse this path to maximise below the
+   panel and restore. Saved bounds belong to the client ID, not stack order.
+   A drag or resize in flight inhibits toggling; maximised windows cannot drag.
 2. Client draws and sends COMMIT (4, 0/0). Server validates the outstanding
    serial, snapshots the interior, damages only the bounding rectangle of
    changed pixels (empty for an identical frame, computed by the server), and

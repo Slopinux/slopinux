@@ -20,7 +20,7 @@ static void label(struct gfx_surface *s, int x, int y, const char *text, int sca
     gfx_draw_text(s, &gfx_font_5x7, text, x, y, 0xf3f8ff, scale);
 }
 
-static void paint(struct plane p, int second)
+static void paint(struct plane p, int second, int maximised)
 {
     struct gfx_surface s = surface(p);
     uint32_t accent = second ? 0x9652df : 0x087f85;
@@ -28,8 +28,15 @@ static void paint(struct plane p, int second)
     gfx_fill_rect(&s, 2, BAR, p.width-4, p.height-BAR-2, 0x192640);
     label(&s, 34, 11, second ? "02 / Counter" : "01 / Counter", 2);
     label(&s, p.width-24, 11, "X", 2);
-    gfx_fill_rect(&s, p.width-16, p.height-2, 16, 2, 0xffffff);
-    gfx_fill_rect(&s, p.width-2, p.height-16, 2, 16, 0xffffff);
+    if (maximised) {
+        gfx_fill_rect(&s, p.width-56, 9, 14, 14, 0xffffff);
+        gfx_fill_rect(&s, p.width-54, 11, 10, 10, accent);
+    } else {
+        gfx_fill_rect(&s, p.width-16, p.height-2, 16, 2, 0xffffff);
+        gfx_fill_rect(&s, p.width-2, p.height-16, 2, 16, 0xffffff);
+    }
+    gfx_fill_rect(&s, p.width-60, 13, 14, 14, 0xffffff);
+    gfx_fill_rect(&s, p.width-58, 15, 10, 10, accent);
 }
 
 int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels,
@@ -51,7 +58,14 @@ int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels,
                 w.x = d->display.width - w.image.width;
             if (w.y + w.image.height > d->display.height)
                 w.y = d->display.height - w.image.height;
-            paint(w.image, id == 2);
+            struct region *saved = &d->restore[id-1];
+            if (saved->right && w.image.width == saved->right-saved->left &&
+                w.image.height == saved->bottom-saved->top) {
+                w.x = saved->left;
+                w.y = saved->top;
+                *saved = (struct region){0};
+            }
+            paint(w.image, id == 2, saved->right != 0);
             struct gfx_surface s = surface(w.image);
             gfx_fill_rect(&s, 12, 12, 12, 12, id == desktop_focus(d) ? 0xffffff : 0x192640);
             for (int y = 0; y < height; y++)
@@ -88,6 +102,32 @@ int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels,
 unsigned desktop_focus(const struct desktop *d)
 {
     return d->scene.count > 1 ? d->scene.stack[d->scene.count-1].id : 0;
+}
+
+/* Called only when no previous resize is outstanding for this window.
+ * The old geometry stays on screen until the matching commit. */
+void desktop_toggle(struct desktop *d)
+{
+    unsigned id = desktop_focus(d);
+    d->resize_id = 0;
+    if (!id || d->grab)
+        return;
+    struct window w = d->scene.stack[d->scene.count-1];
+    struct region *saved = &d->restore[id-1];
+    if (saved->right) {
+        d->resize_w = saved->right-saved->left-4;
+        d->resize_h = saved->bottom-saved->top-BAR-2;
+    } else if (w.image.width == d->display.width &&
+               w.image.height == d->display.height-BAR) {
+        /* A manual corner drag can also fill the work area. */
+        d->resize_w = CLIENT_W;
+        d->resize_h = CLIENT_H;
+    } else {
+        *saved = (struct region){w.x, w.y, w.x+w.image.width, w.y+w.image.height};
+        d->resize_w = d->display.width-4;
+        d->resize_h = d->display.height-2*BAR-2;
+    }
+    d->resize_id = id;
 }
 
 static void mark_focus(struct desktop *d)
@@ -146,7 +186,7 @@ int desktop_init(struct desktop *d, struct plane display)
         goto fail;
     for (int i = 0; i < 2; i++) {
         struct plane p = {mem+(2+i)*n, n, WIDTH, HEIGHT, WIDTH};
-        paint(p, i);
+        paint(p, i, 0);
         struct window win = {i+1, w/2-310+i*260, h/2-170+i*152, p};
         if (scene_put(&d->scene, win) < 0)
             goto fail;
@@ -210,9 +250,11 @@ static void report(struct desktop *d)
             d->offset_y = y;
             if (y < BAR && x >= width-BAR)
                 d->close_id = w.id;
+            else if (y < BAR && x >= width-2*BAR)
+                d->toggle_id = w.id;
             else if (y < BAR)
-                d->grab = MOVE;
-            else if (x >= width-16 && y >= height-16) {
+                d->grab = d->restore[w.id-1].right ? 0 : MOVE;
+            else if (!d->restore[w.id-1].right && x >= width-16 && y >= height-16) {
                 d->grab = RESIZE;
                 d->offset_x = width-x;
                 d->offset_y = height-y;
@@ -229,7 +271,7 @@ static void report(struct desktop *d)
 
 void desktop_mouse(struct desktop *d, unsigned type, unsigned code, int value)
 {
-    d->pressed = d->close_id = d->resize_id = 0;
+    d->pressed = d->close_id = d->resize_id = d->toggle_id = 0;
     if (type == 0 && code == 3) { /* SYN_DROPPED: cancel capture. */
         d->dropped = 1;
         d->dx = d->dy = d->grab = 0;

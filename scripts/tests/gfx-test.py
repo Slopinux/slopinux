@@ -359,6 +359,19 @@ def desktop_test(console, qmp, width, height):
     button(False)
     check("newly exposed button receives local input",
           snapshot(COUNTER, [(x+340, y+156, green)]))
+    move(6, -65)
+    move(0, -65)
+    button(True)
+    button(False)
+    check("title control maximises below the desktop panel and preserves count",
+          snapshot(COUNTER, [(4, 4, (25, 38, 64)), (4, 40, purple),
+                             (40, 180, green), (width-1, height-1, purple)]))
+    key("alt", "f10")
+    check("Alt-F10 restores the exact resized window and exposes sibling",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-46, y-14, purple),
+                             (x+340, y+156, green), (x+389, y+220, purple)]))
+    move(0, 65)
+    move(-6, 65)
     move(50, 122)
     button(True)
     move(-120, -100)
