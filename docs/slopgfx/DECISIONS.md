@@ -135,6 +135,21 @@ file; the rules and the index of all decisions are in
   scale is limited to 1..16 at the command line. A framebuffer terminal, a font
   atlas/viewer and key input are later (G4).
 
+## D-177 — Serial-bound window resizing
+
+- **Date:** 2026-12-17 · **Status:** implemented G5b, supersedes the
+  356×182-only slot in D-175. The initial size remains the minimum.
+- **Problem:** resizing a mapped memfd risks invalidating a reader. Waiting
+  for the counter on each mouse report would stall the whole session.
+- **Choice:** one sparse, sealed slot per counter, sized for the largest
+  supported interior (4092×2086 XRGB pixels, under 33 MiB). Each retained
+  window has one display-sized RAM reservation. Only the server chooses
+  dimensions; packed row stride follows CONFIGURE. Its serial is the token.
+  Keep the old image until a matching COMMIT. Coalesce pending targets and
+  release superseded frames without showing them. Suspend new counter input
+  during negotiation so presses cannot be replayed against changed geometry.
+  Keep WM shortcuts and the sibling responsive. Two-slot pacing is separate.
+
 ## D-176 — Bounded close for private display clients
 
 - **Date:** 2026-12-17 · **Status:** implemented, G5b. Supersedes D-175's

@@ -732,7 +732,7 @@ global keyboard injection from permission to press one button.
 | G4a scene experiment (done) | Host reference pixels for clipping, stacking, movement, close, idle and damage overflow (`slopgfx/scene.c`) |
 | G4b seat and recovery (done, D-174) | QMP keyboard and mouse move a cursor and drag two test windows; exit, VT switch and killed renderer restore text/input; serial rescue remains usable |
 | G5a private clients (done, D-175) | Two counter processes, fixed sealed slots, malformed packet cases, focus, shortcuts, stalled client, disconnect, ELF audit and QMP screenshots |
-| G5b session and WM | Server-derived client damage and bounded graceful close done. Remaining: resize/configure tokens, double buffering, lifecycle fuzzing and a launch contract for more applications |
+| G5b session and WM | Client damage, bounded close and corner resize/configure tokens done. Remaining: maximise/restore, double buffering, lifecycle fuzzing and a launch contract for more applications |
 | G6 controls | Counter story above; translated label, disabled, stale, denied and timed-out actions tested with Slopsh |
 | G7 presentation | Publish frame measurements, flip or documented fallback and alternating-buffer damage tests |
 | G8 compatibility | Publish a per-client feature matrix and tests for each ladder step before claiming support |

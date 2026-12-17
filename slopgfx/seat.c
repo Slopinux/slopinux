@@ -169,6 +169,9 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                 struct event e = batch[j];
                 if (i == 2) {
                     desktop_mouse(d, e.type, e.code, e.value);
+                    if (d->resize_id &&
+                        peer_resize(&peers[d->resize_id-1], d->resize_w, d->resize_h))
+                        disconnect(d, peers, d->resize_id);
                     if (d->close_id)
                         request_close(d, peers, d->close_id);
                     if (d->pressed &&

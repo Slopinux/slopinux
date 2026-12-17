@@ -9,12 +9,14 @@ struct desktop {
     int x, y, old_x, old_y, dx, dy;
     int grab, offset_x, offset_y, button, dropped;
     unsigned pressed, local_x, local_y, close_id;
+    unsigned resize_id, resize_w, resize_h;
     uint32_t *storage;
 };
 
 int desktop_init(struct desktop *d, struct plane display);
 void desktop_destroy(struct desktop *d);
-int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels);
+int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels,
+                   int width, int height);
 void desktop_disconnect(struct desktop *d, unsigned id);
 void desktop_cycle(struct desktop *d);
 unsigned desktop_focus(const struct desktop *d);
