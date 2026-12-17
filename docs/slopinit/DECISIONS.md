@@ -30,8 +30,13 @@ decision file; the rules and the index of all decisions are in
     frames and stops a single writer from taking the whole queue. Track names,
     not PIDs or unit pointers, across restart and reload; charge the full frame
     through its last send or discard. Keep only 64 unit slots plus PID 1 and
-    count refusals when full. This is a burst cap, not guaranteed delivery:
-    several busy units or a long outage can still exhaust the shared queue.
+    count refusals when full. When a frame does not fit its service's share or
+    the queue, try one non-blocking flush and recheck before dropping, so an
+    ordinary single-service burst larger than 16 KiB still passes while
+    `sloplogd` is healthy. The loss note names the services whose records were
+    dropped, as a bounded list plus an `other` total when the table is full.
+    This is a burst cap, not guaranteed delivery: several busy units or a long
+    outage can still exhaust the shared queue.
   - **Units:** one `key = value` file per service. Definitions live in
     `/etc/slop/services/available/<name>.conf`; an enabled service has a symlink in
     `/etc/slop/services/enabled/<name>.conf` pointing at `../available/<name>.conf`.
