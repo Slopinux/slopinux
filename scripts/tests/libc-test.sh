@@ -31,7 +31,7 @@ mkdir -p "$TMP" "$REPORTS" "$LOGS" || exit 1
 STDIN_FILE=$TMP/stdin.txt
 
 # A hung test (for example a stream list turned into a cycle) must fail, not stall
-# make check. Each build's per-run limit follows D-176 (D-081's rule on the slow
+# make check. Each build's per-run limit follows D-181 (D-081's rule on the slow
 # D-070 host): 4x the slowest measured run, rounded up to 30 s with a 60 s minimum.
 # Measured there: default 1-3 s, UBSan 1-2 s, debug 79-86 s, UBSan-debug 213-216 s.
 # RUN_TIMEOUT=N (command line or environment) overrides every run.

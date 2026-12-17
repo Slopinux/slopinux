@@ -175,11 +175,14 @@ one and mark the old one `Superseded by D-NNN`.
 | D-173 | Display sessions, window composition and scriptable controls | project (this file) |
 | D-174 | G4b local desktop on a supervised virtual terminal | [slopgfx](slopgfx/DECISIONS.md) |
 | D-175 | Private display channels and fixed-size client buffers | project (this file) |
-| D-176 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
+| D-176 | Bounded close for private display clients | [slopgfx](slopgfx/DECISIONS.md) |
+| D-177 | Serial-bound window resizing | [slopgfx](slopgfx/DECISIONS.md) |
+| D-178 | Paired display slots and replacement releases | [slopgfx](slopgfx/DECISIONS.md) |
+| D-181 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
 
 ---
 
-## D-176 — `libc-test` per-run limits follow D-081 and can be overridden
+## D-181 — `libc-test` per-run limits follow D-081 and can be overridden
 
 - **Date:** 2026-12-17 · **Status:** implemented (#163).
 - **Problem:** `scripts/tests/libc-test.sh` ran every build under one fixed

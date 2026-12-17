@@ -4,6 +4,7 @@
 #include <grp.h>
 #include <pwd.h>
 #include <shadow.h>
+#include <stddef.h>
 #include <sys/types.h>
 
 /* Kept separate so worker cleanup does not pull in the database parsers. */
@@ -11,8 +12,10 @@ struct slop_userdb_buffers {
     char *passwd;
     char *group;
     char *shadow;
+    size_t shadow_size;
 };
 extern _Thread_local struct slop_userdb_buffers slop_userdb_buffers;
+void slop_shadow_free(char *data, size_t size);
 void slop_userdb_thread_exit(void);
 
 /*

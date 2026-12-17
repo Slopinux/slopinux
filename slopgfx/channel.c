@@ -26,7 +26,7 @@ int channel_read(int fd, struct message *m, int flags)
         n = recvmsg(fd, &msg, flags);
     } while (n < 0 && errno == EINTR);
     if (n != sizeof words || (msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) ||
-        words[0] != sizeof words || words[1] < HELLO || words[1] > ACTIVATE ||
+        words[0] != sizeof words || words[1] < HELLO || words[1] > CLOSE ||
         words[2] != (words[1] == HELLO ? 0U : 1U) || !words[3])
         return -1;
     *m = (struct message){words[1], words[3], words[4], words[5]};
