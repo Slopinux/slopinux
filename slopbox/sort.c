@@ -344,7 +344,7 @@ int cmd_sort(int argc, char **argv)
         if (fwrite(lines.items[i].text, 1, lines.items[i].length, stdout) !=
                 lines.items[i].length ||
             fputc('\n', stdout) == EOF) {
-            box_error("write error");
+            box_write_error();
             result = 1;
             break;
         }
