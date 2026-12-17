@@ -325,6 +325,22 @@ def user_scope(s, directory, digest):
     error = run("check", status=1)
     assert link.is_symlink() and not temp.exists()
     assert str(cache) in error["message"] and "nothing was changed" not in error["message"], error
+    # Reuse the oversized directory to exercise profile discovery before update.
+    profiles = state / "profiles"
+    profiles.rename(state / "saved-profiles")
+    profiles.symlink_to("saved-profiles")
+    try:
+        error = run("repo", "update", status=1)
+        assert str(profiles) in error["message"], error
+    finally:
+        profiles.unlink()
+    cache.rename(profiles)
+    try:
+        error = run("repo", "update", status=1)
+        assert str(profiles) in error["message"] and "32,768" in error["message"], error
+    finally:
+        profiles.rename(cache)
+        (state / "saved-profiles").rename(profiles)
     for entry in cache.glob("extra-*"):
         entry.unlink()
     listed = lambda *extra: {(p["name"], p["version"]) for p in run("list", *extra)}

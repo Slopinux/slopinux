@@ -33,6 +33,7 @@ use alloc::{
     vec::Vec,
 };
 use sloptls::TrustAnchors;
+use sloplibc::ffi;
 
 fn text(s: &str) -> Json {
     Json::String(s.to_string())
@@ -818,7 +819,7 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
     let states: Vec<_> = repos.list.entries.iter().map(|e| repos.load_state(e)).collect();
     // Owners' answer 158.b of D-130: installed packages (every profile) that a
     // successful update makes disappear from their repository are reported.
-    let (packages, unread) = installed(&root, &target.shown_state(), target.policy());
+    let (packages, unread) = installed(&root, &target.shown_state(), target.policy())?;
     let mut disappeared: Vec<Vec<Gone>> = Vec::new();
     let mut failed = Vec::new();
     let mut report = Vec::new();
@@ -1193,17 +1194,21 @@ pub fn gone(target: &Target, db: &Database) -> Result<Vec<Gone>> {
     Ok(out)
 }
 
+type InstalledProfiles = (Vec<(String, database::Record)>, Vec<String>);
+
 /// The installed packages of every profile of the scope, read under the scope
 /// lock the caller holds (`repo update`). A profile that cannot be read is
 /// reported by name in the second list.
-fn installed(root: &Fd, state: &str, policy: fs::Policy) -> (Vec<(String, database::Record)>, Vec<String>) {
+fn installed(root: &Fd, state: &str, policy: fs::Policy) -> Result<InstalledProfiles> {
     let mut out = Vec::new();
     let mut unread = Vec::new();
-    let Ok(profiles) = root.managed_dir("profiles", false, policy) else {
-        return (out, unread);
-    };
     let shown = format!("{}/profiles", state);
-    for name in profiles.children(&shown).unwrap_or_default() {
+    let profiles = match root.managed_dir("profiles", false, policy) {
+        Ok(profiles) => profiles,
+        Err(Error::Io(ffi::ENOENT)) => return Ok((out, unread)),
+        Err(e) => return Err(repos::error("invalid", format!("cannot open {}: {}", shown, crate::cli::message(&e)))),
+    };
+    for name in profiles.children(&shown)? {
         if name.starts_with('.') || !crate::scope::valid_profile(&name) {
             continue;
         }
@@ -1215,7 +1220,7 @@ fn installed(root: &Fd, state: &str, policy: fs::Policy) -> (Vec<(String, databa
             Err(_) => unread.push(name),
         }
     }
-    (out, unread)
+    Ok((out, unread))
 }
 
 /// `spam info` of an installed package (owners' answer 161.b of D-130): when
