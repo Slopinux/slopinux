@@ -613,6 +613,20 @@ GFX_INITRAMFS        := $(BUILD)/gfx-initramfs.cpio
 ROOTFS_GFX           := $(BUILD)/rootfs-gfx
 GFX_CONFIG           := config/slop/services-gfx
 GFX_OVERLAY          := config/slop/gfx
+# make run-full (D-193): the shell, slopnet, slopgfx and spam in one interactive
+# image, with the network and display modules and the live repository's CA file.
+FULL_INITRAMFS       := $(BUILD)/full-initramfs.cpio
+ROOTFS_FULL          := $(BUILD)/rootfs-full
+FULL_CONFIG          := config/slop/services-full
+FULL_OVERLAY         := config/slop/full
+FULL_KMODS           := $(BUILD)/kmods-full
+FULL_CA_OVERLAY      := $(BUILD)/full-ca
+FULL_CA              := $(FULL_CA_OVERLAY)/etc/ssl/gts-root-r4.pem
+# GTS Root R4, the TLS anchor of https://spam.piwo.ovh (docs/spam/LIVE-REPO.md):
+# the SHA-256 of its DER encoding. FULL_CA_SOURCE only has to contain it.
+FULL_CA_SHA256       := 349dfa4058c5e263123b398ae795573c4e1313c83fe68f93556cd5e8031b3c7d
+FULL_CA_SOURCE       ?= /etc/ssl/certs/GTS_Root_R4.pem
+FULL_QEMU_MEM        ?= 512
 LIBC_TEST_INITRAMFS  := $(BUILD)/sloplibc-test-initramfs.cpio
 ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
 LIBC_TEST_UBSAN_INITRAMFS := $(BUILD)/sloplibc-test-ubsan-initramfs.cpio
@@ -644,6 +658,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
         slopinit-nolog-initramfs slopsh-initramfs login-initramfs login-initramfs-test \
         vga-initramfs vga-login-initramfs vga-login-initramfs-test gfx-initramfs \
+        full-initramfs run-full run-test-full run-test-full-online \
         slopinit-ubsan-initramfs login-ubsan-initramfs slopnet-initramfs \
         slopnet-dhcp-initramfs \
         slopinit-test-run sloplog-test \
@@ -2741,6 +2756,63 @@ run-gfx: $(GFX_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(GFX_INITRAMFS)" \
 	    QEMU_DISPLAY="$(QEMU_DISPLAY)" QEMU_PS2_ONLY=1 scripts/run-qemu.sh run
 
+# Everything interactive in one image (D-193): the serial root shell with the
+# system SPAM profile on PATH, slopnet on QEMU user networking, slopgfx with the
+# bochs framebuffer and PS/2 input in the QEMU window, and spam with the live
+# repository's CA file (add-live-repo). QEMU_DISPLAY defaults to gtk.
+full-initramfs: $(FULL_INITRAMFS)
+
+.PHONY: full-kernel-selection-force
+full-kernel-selection-force:
+
+$(FULL_KMODS)/selected-kernel: full-kernel-selection-force scripts/kernel-module.py
+	@$(PYTHON) scripts/kernel-module.py --select "$(KERNEL)" $(FULL_KMODS) $(NET_MODULES) $(GPU_MODULES)
+
+$(FULL_KMODS)/load-order: scripts/kernel-module.py scripts/kernel-version.py \
+                          $(FULL_KMODS)/selected-kernel $(wildcard $(KERNEL))
+	@$(BUILD_STEP) $(LOGS)/kmods-full.log \
+	    $(PYTHON) scripts/kernel-module.py "$(KERNEL)" $(FULL_KMODS) $(NET_MODULES) $(GPU_MODULES)
+
+$(FULL_CA): scripts/ca-anchor.py $(wildcard $(FULL_CA_SOURCE))
+	@$(PYTHON) scripts/ca-anchor.py $(FULL_CA_SHA256) "$(FULL_CA_SOURCE)" $@
+
+$(FULL_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+                   $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+                   $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(SLOPSH_SMOKE) \
+                   $(SLOPINIT_SELFTEST_AUDIT) $(SLOPINIT_SERVICE_AUDIT) \
+                   $(SLOPNET_AUDIT) $(SLOPGFX_AUDIT) $(BUILD)/.audit-spam \
+                   $(FULL_KMODS)/load-order $(FULL_CA) \
+                   scripts/make-slopinit-initramfs.sh scripts/mkcpio.py \
+                   $(wildcard $(FULL_CONFIG)/available/*.conf) \
+                   $(wildcard $(FULL_CONFIG)/enabled/*.conf) \
+                   $(shell find $(RUN_OVERLAY) $(FULL_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+	@$(BUILD_STEP) $(LOGS)/initramfs-full.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    SLOPINIT_EXTRA_BINS="slopnet slopgfx spam" \
+	    SLOPINIT_OVERLAY="$(RUN_OVERLAY) $(FULL_OVERLAY) $(FULL_CA_OVERLAY)" \
+	    SLOPINIT_KMODS=$(FULL_KMODS) \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(FULL_CONFIG) $@ $(ROOTFS_FULL)
+
+run-full: $(FULL_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(FULL_INITRAMFS)" \
+	    QEMU_NET="-nic user,model=virtio-net-pci" QEMU_DISPLAY="$(QEMU_DISPLAY)" \
+	    QEMU_QMP="$(QEMU_QMP)" QEMU_PS2_ONLY=1 QEMU_MEM="$(FULL_QEMU_MEM)" APPEND_EXTRA= \
+	    scripts/run-qemu.sh run
+
+# Headless acceptance of make run-full: network, framebuffer, desktop, spam state
+# and the CA file; no Internet access is needed.
+run-test-full: $(FULL_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(FULL_INITRAMFS)" \
+	    FULL_CA_SHA256=$(FULL_CA_SHA256) TIMEOUT="$(call qemu_timeout,180)" \
+	    $(PYTHON) scripts/tests/full-test.py "$(MAKE_COMMAND)"
+
+# Opt-in, needs the Internet and https://spam.piwo.ovh: the same suite, then
+# add-live-repo, spam install slopfetch and slopfetch. Not part of run-tests.
+run-test-full-online: $(FULL_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(FULL_INITRAMFS)" ONLINE=1 \
+	    FULL_CA_SHA256=$(FULL_CA_SHA256) TIMEOUT="$(call qemu_timeout,300)" \
+	    $(PYTHON) scripts/tests/full-test.py "$(MAKE_COMMAND)"
+
 run-slopsh: run
 
 run-login: $(LOGIN_INITRAMFS)
@@ -2945,7 +3017,7 @@ run-test-stage6-crash: stage6-root-image
 run-tests: run-test run-test-libc run-test-libc-ubsan run-test-slopinit \
            run-test-slopinit-reboot run-test-slopinit-sigterm run-test-slopinit-sigint \
            run-test-slopinit-nolog run-test-slopsh run-test-vga run-test-vga-shell \
-           run-test-gfx run-test-login run-test-slopnet run-test-slopnet-dhcp \
+           run-test-gfx run-test-full run-test-login run-test-slopnet run-test-slopnet-dhcp \
            run-test-stage6-disk run-test-stage6-system run-test-stage6-crash \
            run-test-userdb-recovery run-test-rust run-test-spam-unit run-test-spam-core \
            run-test-spam-sandbox run-test-spam-build run-test-spam-repo \

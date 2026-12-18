@@ -1093,6 +1093,19 @@ never end up in a runtime image, and the ELF audit enforces that.
   Other sessions test Esc, renderer death (status 137), Ctrl-Z and F2
   followed by a switch back from tty2. Each must return to text
   before poweroff. No window is needed.
+- `make run-test-full` (part of `run-tests`, D-193) — boots `full-initramfs` through
+  its real target `make run-full` with `QEMU_DISPLAY=none` and QMP
+  (`scripts/tests/full-test.py`). One boot checks the shell's PATH (the system SPAM
+  profile, then `/bin`), slopnet's `10.0.2.15/24` on eth0, the default route and
+  `nameserver 10.0.2.3`, `/dev/fb0` and `/dev/dri/card0`, `slopgfx info` and a red
+  `slopgfx clear` screendump, `slopgfx desktop` with both counter windows in a
+  screendump and Esc returning status 0 and text mode, `spam list` as root, the CA
+  file's mode, and the pinned certificate fingerprint of the CA file as `cat` prints it
+  in the guest. Then it powers off. No Internet access is needed.
+  `make run-test-full-online` (not in `run-tests`; needs the Internet and
+  `https://spam.piwo.ovh`) adds `add-live-repo`, `spam install slopfetch`,
+  `slopfetch --version` by name, and a `slopfetch` report that shows Slopinux and a
+  package count of at least one.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
   image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
   started through its real target `make run-vga-login` with `QEMU_DISPLAY=none`, a QMP
@@ -1247,14 +1260,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
   in the package).
-- `make run-tests` — runs every QEMU suite (thirty: `run-test`,
+- `make run-tests` — runs every QEMU suite (thirty-two: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
-  `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
+  `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-full`, `run-test-login`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
-  `run-test-spam-http`, `run-test-spam-publish` and the three UBSan images); it fails
+  `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish` and the three UBSan images); it fails
   if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 

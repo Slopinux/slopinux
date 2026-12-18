@@ -1,0 +1,10 @@
+#!/bin/slopsh
+# slopsh-version: 1
+# Add the live SPAM test repository (docs/spam/LIVE-REPO.md) to the system scope
+# and download its package list. The root metadata SHA-256 and the CA file are the
+# trust anchors recorded there; the CA file is checked at build time (D-193).
+spam repo add main https://spam.piwo.ovh \
+    --root-sha256 3f787ea82c732012deffe4aba8425709f19231c2b957defa76821b8ef04cd6fb \
+    --ca /etc/ssl/gts-root-r4.pem || exit 1
+spam update || exit 1
+echo "add-live-repo: ready; try: spam install slopfetch && slopfetch"

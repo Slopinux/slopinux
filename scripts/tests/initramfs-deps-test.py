@@ -36,6 +36,7 @@ TARGETS = [
     "slopnet-dhcp-initramfs",
     "vga-initramfs",
     "gfx-initramfs",
+    "full-initramfs",
     "{build}/run-initramfs.cpio",
 ]
 
@@ -76,10 +77,14 @@ def main():
                       f"the image recipe (exit {result.returncode})\n"
                       f"{result.stderr.strip()}")
                 continue
-            extra = re.search(r"SLOPINIT_EXTRA_BINS=(\S+)", result.stdout)
-            wanted = base + (extra.group(1).split() if extra else [])
+            # One name, or several in double quotes (make run-full, D-193).
+            extra = re.search(r'SLOPINIT_EXTRA_BINS=(?:"([^"]*)"|(\S+))', result.stdout)
+            wanted = base + ((extra.group(1) or extra.group(2) or "").split()
+                             if extra else [])
+            # C programs are linked with -o, Rust programs (spam) with rustc's
+            # --emit=link=PATH,dep-info=...
             built = set(re.findall(
-                rf"-o {re.escape(str(probe))}/bin/([A-Za-z0-9_-]+)(?=\s)",
+                rf"(?:-o |--emit=link=){re.escape(str(probe))}/bin/([A-Za-z0-9_-]+)(?=[\s,])",
                 result.stdout))
             missing = [binary for binary in wanted if binary not in built]
             checks += 1

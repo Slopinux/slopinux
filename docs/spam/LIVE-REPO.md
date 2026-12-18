@@ -25,6 +25,11 @@ The `hello` payload is `build/bin/slophello` (it prints `Slopinux slophello: boo
 
 ## Installing from it
 
+`make run-full` boots an image that already contains this CA file (checked by
+fingerprint at build time) and an `add-live-repo` command that runs the `repo add`
+and `update` below; then `spam install slopfetch` and `slopfetch` (D-193).
+`make run-test-full-online` is the committed QEMU check of that path.
+
 As an ordinary user (the user scope):
 
 ```sh

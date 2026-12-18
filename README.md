@@ -83,6 +83,9 @@ make run-vga-login  # login on ttyS0 (terminal) and tty1 (VGA window)
 make run-test-vga   # headless dual-console test: /dev/vcs1, QMP keys, screenshot, poweroff
 make run-test-vga-shell  # headless run-vga test: the shell stays on tty1 across a VT switch
 make run-gfx QEMU_DISPLAY=gtk  # then type slopgfx desktop at the serial prompt
+make run-full    # everything in one boot: shell, network, slopgfx desktop, spam
+make run-test-full         # headless check of the run-full image (no Internet needed)
+make run-test-full-online  # also installs slopfetch from the live SPAM repository
 make run-test-gfx   # headless: info, red fill, PPM fixture and text screenshots, poweroff
 make slopbox-test        # host tests for the slopbox commands
 make slopbox-guard-test  # unit test for the rm path guard
@@ -129,6 +132,24 @@ and the destination accepting ICMP; see [docs/slopnet/README.md](docs/slopnet/RE
 
 Every pull request and every push to `main` runs `make check` and `make run-tests` on
 GitHub Actions (`.github/workflows/ci.yml`, D-085).
+
+### Everything in one boot: `make run-full`
+
+`make run-full` boots one image with all of the above (D-193). The serial prompt stays
+in your terminal and the graphics appear in a QEMU window. Try:
+
+```sh
+slopnet ping -c 3 www.kernel.org   # network
+add-live-repo                       # trust https://spam.piwo.ovh (needs the Internet)
+spam install slopfetch              # signed install from the live repository
+slopfetch                           # runs by name
+slopgfx desktop                     # the desktop demo in the window; Esc exits
+slopctl poweroff                    # quit (or Ctrl-A X)
+```
+
+The build copies the live repository's CA certificate (GTS Root R4) from the host's
+`/etc/ssl/certs/GTS_Root_R4.pem` and checks its fingerprint. Set `FULL_CA_SOURCE` to
+another PEM file that contains it if your host keeps certificates elsewhere.
 
 If `/etc/passwd`, `/etc/group` or `/etc/shadow` is damaged or has unsafe permissions,
 nobody can log in. Boot once with `slop.rescue` added to the kernel command line: slopinit

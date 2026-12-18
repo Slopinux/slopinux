@@ -81,6 +81,7 @@ The host compiler below is a separate build dependency.
 | `debugfs` (e2fsprogs) | 1.47.4 | Reads `/etc/shadow`'s mode and owner back from each built tree-mode disk image; the build fails unless it is root:root with no group or other access (D-076) | yes | yes 2026-12-06 |
 | `fakeroot` | 1.37.2 | `/dev/console`, root ownership and fixed test-account homes in the disk images without root (D-046, D-054) | yes, from Stage 6 | yes 2026-12-05 |
 | GNU findutils (`find`) | 4.11.0 | Initramfs file list | yes | yes 2026-12-01 |
+| Host CA certificates (GTS Root R4 PEM, `FULL_CA_SOURCE`, default `/etc/ssl/certs/GTS_Root_R4.pem`) | Arch `ca-certificates` 20240618-1 / `ca-certificates-mozilla` 3.135-1 | Carries the live SPAM repository's TLS anchor into `full-initramfs`; `scripts/ca-anchor.py` keeps only the certificate with the pinned DER SHA-256 (D-193) | yes, for `full-initramfs` and so `run-tests` | yes 2026-12-18 |
 | GNU diffutils (`cmp`) | 3.12 | Exact-output and reproducibility tests | yes | yes 2026-12-01 |
 | GNU grep | 3.12 | Test assertions | yes | yes 2026-12-01 |
 | GNU sed | 4.10 | Test logs | yes | yes 2026-12-01 |
