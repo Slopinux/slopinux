@@ -489,6 +489,12 @@ impl Store {
     pub fn audit_record(&self, record: &Record) -> Result<()> {
         audit_object(&self.objects, &self.path, self.policy(), record)
     }
+    /// `spam check`: audit every object of the scope's store that this profile's
+    /// records did not already cover (the store is shared by all profiles).
+    pub fn audit_store(&self) -> Result<()> {
+        let covered: Vec<&str> = self.db.packages.iter().map(|p| p.archive.as_str()).collect();
+        audit_objects(&self.objects, &self.path, self.policy(), &covered)
+    }
     /// Audit every record, then (with an active generation) validate the expected
     /// alias trees' link graphs and compare `tree/` and `aliases/` exactly.
     pub fn audit(&self) -> Result<()> {
@@ -672,27 +678,189 @@ impl Store {
         Ok(sync.report())
     }
 }
-/// Check the store object of `record` in `objects` (`STATE/store`): its archive's
-/// digest and signature, its manifest and its unpacked `root/`.
-pub fn audit_object(objects: &Fd, state: &str, policy: Policy, record: &Record) -> Result<()> {
-    database::unhex32(&record.archive)?;
-    let object = objects.managed_dir(&record.archive, false, policy)?;
-    let raw = object.read("package.slpkg", package::MAX_PACKAGE, true)?;
-    if database::hex(&package::sha256(&raw)) != record.archive {
-        return Err(Error::Dirty(format!("archive checksum: {}", record.identity())));
+/// Whether `e` reports a missing store object or part of it (a missing object
+/// directory, `package.slpkg` or `root/`), as `rollback` reports even when the
+/// object of a target state is gone.
+pub fn missing_object(e: &Error, state: &str, archive: &str) -> bool {
+    match e {
+        Error::Io(ffi::ENOENT) => true,
+        Error::Dirty(m) => {
+            let path = format!("{state}/store/{archive}");
+            m == &format!("{path}: missing")
+                || m.strip_prefix(&path)
+                    .is_some_and(|rest| rest.starts_with('/') && rest.ends_with(": missing"))
+        }
+        _ => false,
     }
-    let verified = package::verify(&raw, &database::unhex32(&record.key)?)?;
-    let expected = Record::from_package(&verified, &record.archive, &record.key)?;
+}
+fn store_dir_error(path: &str, e: Error) -> Error {
+    match e {
+        Error::Io(ffi::ENOENT) => Error::Dirty(format!("{}: missing", path)),
+        Error::Io(n) => Error::Dirty(format!("{}: {} (errno {})", path, fs::errno_text(n), n)),
+        Error::Invalid(m) => Error::Dirty(format!("{}: {}", path, m)),
+        other => other,
+    }
+}
+fn open_object(objects: &Fd, state: &str, policy: Policy, digest: &str) -> Result<Fd> {
+    database::unhex32(digest)?;
+    objects
+        .managed_dir(digest, false, policy)
+        .map_err(|e| store_dir_error(&format!("{state}/store/{digest}"), e))
+}
+fn read_archive(object: &Fd, state: &str, digest: &str) -> Result<Vec<u8>> {
+    object
+        .read("package.slpkg", package::MAX_PACKAGE, true)
+        .map_err(|e| store_dir_error(&format!("{state}/store/{digest}/package.slpkg"), e))
+}
+fn object_root(object: &Fd, state: &str, policy: Policy, digest: &str) -> Result<Fd> {
+    object
+        .managed_dir("root", false, policy)
+        .map_err(|e| store_dir_error(&format!("{state}/store/{digest}/root"), e))
+}
+fn audit_object_entries(object: &Fd, state: &str, digest: &str) -> Result<()> {
+    let shown = format!("{state}/store/{digest}");
+    let actual = object.children(&shown).map_err(|e| store_dir_error(&shown, e))?;
+    let expected = ["package.slpkg", "root"];
+    if let Some(mismatch) = first_name_mismatch(&actual, &expected) {
+        return Err(Error::Dirty(format!(
+            "missing or unmanaged files in {shown}/: {mismatch}"
+        )));
+    }
+    Ok(())
+}
+fn archive_error(state: &str, digest: &str, e: package::Error) -> Error {
+    Error::Dirty(format!("{state}/store/{digest}/package.slpkg: {}", e.text()))
+}
+fn expected_record(state: &str, digest: &str, verified: &VerifiedPackage, key: &str) -> Result<Record> {
+    Record::from_package(verified, digest, key).map_err(|_| {
+        Error::Dirty(format!("{state}/store/{digest}/package.slpkg: the package metadata cannot be read"))
+    })
+}
+fn check_archive(raw: &[u8], state: &str, digest: &str, identity: Option<&str>) -> Result<()> {
+    if database::hex(&package::sha256(raw)) != digest {
+        let owner = identity.map(|i| format!(" of {}", i)).unwrap_or_default();
+        return Err(Error::Dirty(format!(
+            "{state}/store/{digest}/package.slpkg: the archive checksum{} does not match its directory name",
+            owner
+        )));
+    }
+    Ok(())
+}
+/// Check the store object of `record` in `objects` (`STATE/store`, shown as
+/// `state`): its archive's digest and signature, its manifest and its unpacked
+/// `root/`. Messages name full paths.
+pub fn audit_object(objects: &Fd, state: &str, policy: Policy, record: &Record) -> Result<()> {
+    let object = open_object(objects, state, policy, &record.archive)?;
+    let raw = read_archive(&object, state, &record.archive)?;
+    check_archive(&raw, state, &record.archive, Some(&record.identity()))?;
+    let verified = package::verify(&raw, &database::unhex32(&record.key)?)
+        .map_err(|e| archive_error(state, &record.archive, e))?;
+    let expected = expected_record(state, &record.archive, &verified, &record.key)?;
     if expected.name != record.name
         || expected.version != record.version
         || expected.files != record.files
     {
-        return Err(Error::Dirty(format!("database manifest: {}", record.identity())));
+        return Err(Error::Dirty(format!(
+            "{}/store/{}/package.slpkg: the database manifest does not match {}",
+            state,
+            record.archive,
+            record.identity()
+        )));
     }
-    let root = object.managed_dir("root", false, policy)?;
+    let root = object_root(&object, state, policy, &record.archive)?;
     let shown = format!("{}/store/{}/root", state, record.archive);
     audit_directory(&root, &record.files, policy.owner(), &shown)?;
+    audit_object_entries(&object, state, &record.archive)
+}
+/// Check an object no profile record covers: its archive's SHA-256 equals its
+/// directory name, its structure and checksums are valid (without a publisher
+/// key), and its `root/` matches the archive's manifest.
+fn audit_unprofiled_object(objects: &Fd, state: &str, policy: Policy, digest: &str) -> Result<()> {
+    let object = open_object(objects, state, policy, digest)?;
+    let raw = read_archive(&object, state, digest)?;
+    check_archive(&raw, state, digest, None)?;
+    let verified = package::inspect(&raw).map_err(|e| archive_error(state, digest, e))?;
+    let expected = expected_record(state, digest, &verified, "")?;
+    let root = object_root(&object, state, policy, digest)?;
+    let shown = format!("{state}/store/{digest}/root");
+    audit_directory(&root, &expected.files, policy.owner(), &shown)?;
+    audit_object_entries(&object, state, digest)
+}
+/// A retained staging directory (`stage-` and 32 lowercase hex digits).
+fn staging_name(name: &str) -> bool {
+    name.strip_prefix("stage-").is_some_and(|hex| {
+        hex.len() == 32
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+/// Audit every object directory in `objects` (`STATE/store/`, shown as
+/// `state`), skipping digests in `covered` (already audited with their profile
+/// record). Retained staging directories are ignored; any other entry is
+/// unmanaged. `children()` bounds the iteration at 32,768 entries.
+pub(crate) fn audit_objects(objects: &Fd, state: &str, policy: Policy, covered: &[&str]) -> Result<()> {
+    let shown = format!("{state}/store");
+    let names = objects.children(&shown).map_err(|e| store_dir_error(&shown, e))?;
+    for name in names {
+        if database::unhex32(&name).is_ok() {
+            if covered.contains(&name.as_str()) {
+                continue;
+            }
+            audit_unprofiled_object(objects, state, policy, &name)?;
+            continue;
+        }
+        if staging_name(&name) {
+            continue;
+        }
+        return Err(Error::Dirty(format!(
+            "unmanaged entry {shown}/{}",
+            crate::display::line(&name)
+        )));
+    }
     Ok(())
+}
+/// `spam check`: audit every object of the scope's store, also when the checked
+/// profile has no active generation (or the state has none). A missing store is
+/// empty.
+pub fn audit_scope_store(target: &Target, root: Option<&Fd>) -> Result<()> {
+    let policy = target.policy();
+    let opened;
+    let root = match root {
+        Some(fd) => fd,
+        None => match open_root(&target.state, policy, false, target.public)? {
+            Some(fd) => {
+                opened = fd;
+                &opened
+            }
+            None => return Ok(()),
+        },
+    };
+    let objects = match root.managed_dir("store", false, policy) {
+        Ok(fd) => fd,
+        Err(Error::Io(ffi::ENOENT)) => return Ok(()),
+        Err(e) => return Err(store_dir_error(&format!("{}/store", target.shown_state()), e)),
+    };
+    audit_objects(&objects, &target.shown_state(), policy, &[])
+}
+fn detail(e: &Error) -> String {
+    match e {
+        Error::Dirty(m) | Error::Store(m) | Error::Build(m) => m.clone(),
+        Error::Invalid(m) => m.to_string(),
+        Error::Io(n) => format!("{} (errno {})", fs::errno_text(*n), n),
+        Error::Package(p) => p.text().to_string(),
+        other => crate::cli::message(other),
+    }
+}
+fn reuse_error(state: &str, record: &Record, e: &Error) -> Error {
+    let path = format!("{}/store/{}", state, record.archive);
+    Error::Store(format!(
+        "the store object {}/ of package {} is damaged: {}; remove {}/ so the next install fetches the archive again",
+        path,
+        record.identity(),
+        detail(e),
+        path
+    ))
 }
 /// Prepare the store object of `record` in `objects` (`STATE/store`) privately
 /// and publish it under its digest; an existing object is audited instead. The
@@ -710,9 +878,9 @@ pub fn stage_object(
     hook("locked")?;
     database::unhex32(&record.archive)?;
     match objects.managed_dir(&record.archive, false, policy) {
-        Ok(_) => return audit_object(objects, state, policy, record),
+        Ok(_) => return audit_object(objects, state, policy, record).map_err(|e| reuse_error(state, record, &e)),
         Err(Error::Io(ffi::ENOENT)) => {}
-        Err(e) => return Err(e),
+        Err(e) => return Err(reuse_error(state, record, &e)),
     }
     let name = fs::random_name("stage-")?;
     let dir = objects.mkdir_mode(&name, policy.dir_mode())?;

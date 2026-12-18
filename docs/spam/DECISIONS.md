@@ -3461,7 +3461,9 @@ PR description.
   mutation refused". This predates this part (objects left by `spam remove`) and is
   open question 3. (A separate
   `STATE/build-deps/` area emptied after every build; a record of which build uses
-  which object.) **Recommend for #12:** a store cleanup removes objects no
+  which object.) *(Answered by the owner on 2026-12-16 and implemented in D-184:
+  `spam check` audits every store object with its digest/path; the reuse error names
+  the object, package and recovery.)* **Recommend for #12:** a store cleanup removes objects no
   generation references only under the scope lock and must not remove those of a
   running build, which holds no lock while its script runs (C6), e.g. by keeping a
   record in the build's private directory.
@@ -3605,7 +3607,9 @@ format is D-133's and was not extended in a merge). Owners' question: add
 3. *How should a damaged store object that no profile uses be reported and
    repaired?* By `spam check`, by the store cleanup of #12, or by the build itself
    (unpack it again from its archive)? Today only the build's message says what to
-   do (C5).
+   do (C5). **(Answered by the owner on 2026-12-16 and implemented in D-184:
+   `spam check` audits every store object and reports damage with its digest/path;
+   the reuse error names the object, package and recovery.)**
 4. *Should each `/deps/NAME/bin` be put on `PATH`?* (C4.)
 
 **Owners' question: how does a repository carry a recipe?** (`spam install --build
@@ -5804,6 +5808,10 @@ raised, its exit status and its class are unchanged. Host case
   (D-133 B10), or the store objects and cached archives of build dependencies
   (D-139 C5), and `--fix --yes` changes none of them (host case `management()` in
   `spam-build-test.py`). Reporting the leftovers is not built (B10 is open).
+  **Follow-up — issue #181 (D-184):** doctor now reports a damaged store object
+  no active profile covers (area `store`), including a build dependency's; sound
+  objects and cached archives still produce no finding, and `--fix --yes` still
+  changes none of them.
 - **Evidence:** STATUS.md (Stage 8 #12 part 5) and TESTING.md.
 
 ## D-137 — `spam completion`, the Slopsh completion hook, and metapackages
@@ -6292,3 +6300,79 @@ raised, its exit status and its class are unchanged. Host case
   legacy flag for raw and hex seeds) to
   close that ambiguity? The current choice changes no existing file and no existing
   signature.
+
+## D-184 — `spam check` audits every store object and names damaged reused objects
+
+- **Date:** 2026-12-16 owner decision; implemented 2026-12-17 on
+  `spam-check-store-objects`. **Status:** implemented (issue #181).
+- **Problem:** `Store::audit` audited only the store objects named by the checked
+  profile's database. Store objects are retained after `remove`/`autoremove` and
+  created by build dependencies with no profile at all, so a damaged object no
+  profile used was reported by nothing: `spam check` passed, and a later install or
+  build reusing the object failed with the generic `modified, missing or unmanaged
+  files: store/SHA/root/PATH; mutation refused`, naming neither the object, the
+  package nor any recovery. Only the build-dependency path had a special message,
+  which guessed whether `spam check` passed and gave conditional advice.
+- **Owner decision (2026-12-16):** "`spam check` audits every store object under
+  `STATE/store/`, including objects no profile uses, and reports damaged objects
+  with their digest/path. Also improve the store reuse error to name the object
+  digest, the package name/version when known, and the recovery (remove
+  `STATE/store/<sha>/` so the next install refetches it). Add tests for both."
+- **Check scope.** The store is shared by every profile of a scope, so `spam check`
+  audits it independently of `--profile` and of whether the selected profile has an
+  active generation. With an active checked profile, `Store::audit` still checks
+  its records/objects with their accepted keys (signature and database manifest)
+  and its `tree/`/`aliases/`; `Store::audit_store` then walks the remaining objects
+  in `STATE/store/`. When the state has no active profile (`Store::open` returns
+  None, as with build-dependency-only state or an inactive named profile),
+  `store::audit_scope_store` opens the root read-only and walks the whole store.
+  An ordinary user's read-only `check --system` performs the same object audit
+  without the lock or repairs. `spam doctor` reuses the walk for store objects no
+  active profile covers and reports the first damage once under area `store`
+  (D-136 follow-up); `--fix` still never removes store objects.
+- **Object audit.** `STATE/store/` entries are visited in sorted name order through
+  `Fd::children` (bounded at 32,768 entries). Valid object names are 64 lowercase
+  hex digits (`database::unhex32`); retained `stage-<32 lowercase hex>` directories
+  of interrupted operations are ignored; any other entry is unmanaged
+  (`store/NAME`). For an object directory the manager checks owner and mode as
+  before, `package.slpkg` is read bounded and no-follow, its SHA-256 must equal the
+  directory name, and `package::inspect` validates the archive header, index,
+  metadata, entry checksums and decompressed payload without a publisher key. Its
+  extracted `root/` is compared with the archive manifest by the same
+  `audit_directory` used for profile records. Damage errors are `modified` and name
+  the object path (`store/<sha>/package.slpkg`, `store/<sha>/root/...`,
+  `store/<sha>: ...`), stopping at the first damaged object in name order like the
+  rest of `check`. The accepted publisher key is not recorded for unprofiled
+  objects, so their signature cannot be re-verified; it was verified when staged,
+  and an archive whose bytes changed fails the digest check. Profiles' records still
+  verify their signature and manifest against the database.
+- **Reuse error.** `store::stage_object` wraps a failed audit of an existing object
+  in `Error::Store` (CLI code `modified`):
+  `the store object STATE/store/<sha>/ of package NAME@VERSION is damaged: DETAIL;
+  remove STATE/store/<sha>/ so the next install fetches the archive again`.
+  Installs return it directly; build dependencies map it to their existing `build`
+  error class with the same message. The old conditional build message ("If spam
+  check passes, no profile uses it...") is gone because `check` now reports every
+  damaged store object. Names come from the verified package record, so they are
+  safe identifiers.
+- **Behavior not changed:** mutations (`install`, `remove`, `verify`, `plan`, ...)
+  still audit only the checked profile's records/objects; an unrelated damaged
+  unused object does not block them, and `install` of the same archive reports the
+  reuse error. `spam clean` and `spam cache clean` still remove no store object;
+  cleanup of unused objects remains Stage 8 #12 work (D-139 C5). `check` does not
+  repair or delete a damaged object.
+- **Tests:** `scripts/tests/spam-core-test.py` removes a package, damages its unused
+  store object and requires `check` to fail with `store/<sha>/root/bin/beta` (and
+  no `check: PASS` line); reinstalling requires a `modified` error naming the
+  digest, `beta@1.0.0`, `remove STATE/store/<sha>/` and the next-install recovery;
+  removing the directory lets the install succeed; archive checksum, missing
+  archive, top-level stray entry and missing root damage all name
+  `store/<sha>/...`.
+  `scripts/tests/spam-build-test.py`'s `dependency_refusals()` now requires the
+  build reuse message to name the object/package/recovery and `spam check` to fail
+  on the damaged unprofiled object, then passes after removal. `spam-doctor-test.py`
+  adds `store_object()` (one `store` finding, digest/path, no `--fix` change).
+  On the pre-fix binary the new core check failed first: `spam check` returned ok
+  (exit 0) on the damaged unused object, and the same object's reuse error was
+  `modified, missing or unmanaged files: store/<sha>/root/bin/beta; mutation
+  refused` (no digest/package/recovery wording).

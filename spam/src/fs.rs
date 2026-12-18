@@ -42,6 +42,9 @@ pub enum Error {
     /// `spam build` or `spam package` refused a recipe, a source, the build's
     /// result or its environment (the complete message, D-133).
     Build(String),
+    /// A store object could not be reused (the complete message naming the
+    /// object, package and recovery; issue #181).
+    Store(String),
     /// A repository operation failed (Stage 8 #9 part 2, D-114): the CLI error
     /// code (`repository`, `unavailable`, `untrusted`, `fetch`, `unsupported`,
     /// `exists`, `not-found`, `invalid`; `ca` for a `--ca` file that cannot be

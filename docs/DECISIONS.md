@@ -182,6 +182,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-180 | slopnet DHCP removes lease state and restores the configured resolver | [slopnet](slopnet/DECISIONS.md) |
 | D-181 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
 | D-183 | slopbox applet help is declared per command | [slopbox](slopbox/DECISIONS.md) |
+| D-184 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
 | D-189 | CI runs the suites in parallel with make -j (amends D-085) | project (this file) |
 
 ---

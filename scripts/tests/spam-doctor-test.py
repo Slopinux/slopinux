@@ -261,6 +261,34 @@ def damaged_profiles(c):
     assert d.snap() == before
 
 
+def store_object(c):
+    """Issue #181: doctor reports a damaged store object no profile uses once,
+    with its digest and path, and leaves it alone with --fix."""
+    d = Doctor(c, "store-object")
+    d.install("dgkeep")
+    d.install("dgdrop")
+    db = json.loads((d.profile("default") / "current/database.json").read_text())
+    digest = next(p["archive"] for p in db["packages"] if p["name"] == "dgdrop")
+    d.val("remove", "dgdrop")
+    obj = d.state / "store" / digest
+    target = obj / "root/bin/dgdrop"
+    rewrite(target, lambda b: b + b"x")
+    before = d.snap()
+    report, err = d.doctor(status=1)
+    p = one(report, area="store")
+    assert p["code"] == "modified" and digest in p["message"], p
+    assert f"store/{digest}/root/bin/dgdrop" in p["message"], p
+    assert p["fix"] is None and p["remedy"] and not p["fixed"], p
+    assert report["remaining"] == len(report["problems"]) == 1 and err["code"] == "problems", report
+    error = d.error("check")
+    assert error["code"] == "modified" and digest in error["message"], error
+    report, _ = d.doctor("--fix", "--yes", status=1)
+    assert d.snap() == before and one(report, area="store")["fix"] is None, report
+    shutil.rmtree(obj)
+    report, _ = d.doctor()
+    assert report["ok"] and report["problems"] == [], report
+
+
 def links(c):
     """The default profile's ~/.local/bin (user scope, default state): each link
     repair spam check makes is reported, then made by --fix --yes, and nothing
@@ -807,6 +835,7 @@ def test(c):
     other_parts(c)
     pending_pointers(c)
     damaged_profiles(c)
+    store_object(c)
     links(c)
     hostile_pointer_links(c)
     leftovers(c)

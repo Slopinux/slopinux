@@ -1232,15 +1232,18 @@ def dependency_refusals(repo):
     res = build_in(st, r, o, "--no-cache", status=1)
     check("stand-in:" not in err(res) and not any(o.iterdir()), f"refused: a modified store object {err(res)}")
     obj = st / "store" / sha(PKGS["cc1"])
-    remedy = ("If spam check passes, no profile uses it: remove that directory and build again (spam unpacks it again from its archive). "
-              "If spam check reports it, a profile uses it too, and removing it would damage that profile\n")
-    check(err(res).splitlines()[-1] + "\n" == f"spam: the store object {obj} of build dependency cc@1.0 is damaged; "
-          f"the store audit reports: {obj}/root/bin/cc. " + remedy,
+    remedy = f"remove {obj}/ so the next install fetches the archive again\n"
+    check(err(res).splitlines()[-1] + "\n" == f"spam: the store object {obj}/ of package cc@1.0 is damaged: "
+          f"{obj}/root/bin/cc; " + remedy,
           f"refused: a modified store object names the package and the object {err(res)}")
-    run(st, "check")
+    chk = run(st, "check", "--json", status=1)
+    error = json.loads(chk.stderr)["error"]
+    check(error["code"] == "modified" and f"store/{obj.name}/root/bin/cc" in error["message"],
+          f"check reports the damaged object no profile uses: {error}")
     shutil.rmtree(obj)
     build_in(st, r, o, "--no-cache")
     check(f.read_bytes() == b"cc 1.0\n", "a removed store object is unpacked again")
+    run(st, "check")
     # An unmanaged name planted there never reaches the terminal: the store audit
     # names the directory that holds it, and no ESC or BEL byte is written.
     tree = obj / "root/bin"
@@ -1255,8 +1258,8 @@ def dependency_refusals(repo):
     # missing or unmanaged"; it names the object, its root/bin directory and the
     # first unmanaged entry, whose control characters are escaped (issue #177).
     escaped = r"x\u{1b}]0;PWNED\u{7}y"
-    check(err(res).splitlines()[-1] + "\n" == f"spam: the store object {obj} of build dependency cc@1.0 is damaged; "
-          f"the store audit reports: missing or unmanaged files in {obj}/root/bin/: unexpected entry {escaped}. " + remedy,
+    check(err(res).splitlines()[-1] + "\n" == f"spam: the store object {obj}/ of package cc@1.0 is damaged: "
+          f"missing or unmanaged files in {obj}/root/bin/: unexpected entry {escaped}; " + remedy,
           f"refused: the damaged-object message reads as one sentence {err(res)}")
     shutil.rmtree(obj)
 

@@ -220,7 +220,21 @@ rollback and clean" below).
 `verify NAME` checks the original archive signature, database manifest, stored
 bytes/types/modes/links and that package's active paths. `check` additionally
 validates the complete active tree, including missing and unmanaged entries,
-and the complete runtime/selected-optional dependency graph.
+and the complete runtime/selected-optional dependency graph. It also audits every
+store object under `STATE/store/<sha>/`, including objects no profile uses (the
+store is shared by all profiles of the scope, so `--profile NAME` does not narrow
+this audit): the archive name must equal its directory SHA-256, and its structure,
+checksums and extracted `root/` must be intact. For the checked profile's records
+the signature and manifest are verified against the database too; for objects no
+checked record names, no publisher key is recorded, so the archive is checked
+without one (its signature was checked when staged). A damaged object is reported
+with its digest and path. Reusing a damaged object fails with its digest, package
+name/version and recovery: remove `STATE/store/<sha>/` so the next install fetches
+it again. `spam check` without an active profile (after all profiles are removed
+or with only build-dependency objects) still audits the store. Retained
+`stage-<32 hex>` directories of interrupted operations are ignored; another entry
+in `store/` is unmanaged. The directory walk is bounded to 32,768 entries and
+stops at the first damaged object in name order, like the rest of `check`.
 Every mutation first requires a clean state; modified/unmanaged user files cause
 refusal, never automatic deletion, overwriting or hiding. Remove deactivates files
 without deleting old store data/generations. By owner decision, user-profile regular
@@ -506,7 +520,8 @@ whose files are never changed after publication (generations are only added;
 before it). So a query while root mutates gives the
 state before or after root's commit, never a mixture, and is never `busy`. State
 must still be root-owned with the system modes. `check` by an ordinary user
-audits that generation but repairs nothing: its JSON has `"read_only": true` and
+audits that generation and every store object (including objects no profile
+uses) but repairs nothing: its JSON has `"read_only": true` and
 `"pending_pointer"` (true when root's operation is running or was interrupted);
 the human output says that nothing was repaired. Root's own queries keep taking
 the lock (`busy` while another root command runs).
@@ -1104,10 +1119,10 @@ choice awaiting the owners (D-139 lists the alternatives).
   install permission rules, is kept in `STATE/cache/`, and is unpacked into
   `STATE/store/SHA-256/` exactly as an install stages it (an existing object is
   audited, and a modified one refuses the build with a message that names the object
-  and the package: if `spam check` passes, no profile uses it, and removing that
-  directory lets the next build unpack it again). At most 128 MiB of archives per
-  build. No profile, database or generation is written. The lock is released before
-  the build directory is created.
+  and the package, as an install does, and says to remove that directory so the next
+  build unpacks it again). At most 128 MiB of archives per build. No profile,
+  database or generation is written. The lock is released before the build
+  directory is created.
 - **What the script sees.** Each package's tree read-only (and `nosuid`, `nodev`) at
   `/deps/NAME`, e.g. `/deps/cc/bin/cc`. `PATH` stays `/bin`; there is no new
   environment variable. SPAM never runs, reads or follows anything of a
@@ -1120,11 +1135,13 @@ choice awaiting the owners (D-139 lists the alternatives).
   in no profile and are kept, like the objects `remove` leaves. `spam clean` (D-131)
   removes no store object, so a running build's objects stay; `spam cache clean`
   (D-138) removes the cached archives (fetched again by the next build) but not the
-  build cache; `spam doctor` reports none of them. No
-  command walks `STATE/store/`; `install`, `verify`, `autoremove` and `check` meet
-  such objects only when an install of the same archive reuses one (and audits it).
-  So a damaged object no profile uses is not reported by `spam check` and nothing
-  repairs it (D-139 C5, an open question).
+  build cache. `spam check` audits every store object under `STATE/store/`, including
+  those no profile uses, and reports damage with its digest and path (D-184);
+  `spam doctor` reports damaged objects no active profile covers once. An install or build
+  that reuses a damaged object names its digest, package name/version and recovery:
+  remove that `STATE/store/<sha>/` directory and the next install or build unpacks
+  the archive again. Removing store objects no generation uses is still #12 cleanup
+  work (D-139 C5, answered in D-184 for audit and reporting).
 - **Scope.** The scope the build runs in, which is always the user's (or `--root`'s):
   `spam build` refuses root and `--system` needs root. A user's build never uses the
   system scope's repositories.
@@ -2982,8 +2999,10 @@ runs `spam check`'s own checks once per area: the state root; every entry of
 `profiles/` (an invalid name or an unknown `.` entry is a problem, an interrupted
 `profile create` a note); per profile a pending pointer `current.next` (an
 interrupted operation), its directory and `generations/`, its active database and
-the complete audit (records, store objects, `tree/`, `aliases/`); for the default
-profile of the default user state `~/.local/bin` and `links.json` (only when that
+the complete audit (records, store objects, `tree/`, `aliases/`); the scope's
+store objects no active profile covers (same audit as `spam check`, reported once
+under area `store`); for the default profile of the default user state
+`~/.local/bin` and `links.json` (only when that
 profile is clean, as for `check`: it passes the audit and its `current.next` is
 absent or a pointer SPAM writes; otherwise a note says `~/.local/bin` was not
 checked); every configured repository's availability
@@ -3010,9 +3029,9 @@ set-ca NAME FILE` or remove and add with `--ca FILE` for damaged CA certificates
 remove and add a damaged repository state, restore or move an unmanaged entry by
 hand).
 
-Output: JSON `ok`, `fix`, `problems` (each `area`: `state`, `profile`, `links`,
-`repository`, `repositories` or `cache`; `name`; `code`: the error code `check`
-would give, `interrupted`, `links`, or a repository's reason code; `message`;
+Output: JSON `ok`, `fix`, `problems` (each `area`: `state`, `profile`, `store`,
+`links`, `repository`, `repositories` or `cache`; `name`; `code`: the error code
+`check` would give, `interrupted`, `links`, or a repository's reason code; `message`;
 `fix`: the repair `--fix` makes or null; `remedy` or null; `fixed`), `remaining`,
 `repairable`, `notes`, `profiles` (`name`, `packages`), `repositories`,
 `read_only`, `scope`, `state`. The human output has one `problem:` or `fixed:`
