@@ -1,6 +1,23 @@
 # Status
 
-Last updated: 2026-12-17. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-18. Only verified facts go here (see AGENTS.md §5).
+
+**Sixteen reviewed PRs combined with main (branch `merge-reviewed-prs-4`, 2026-12-18,
+owner request, Claude Opus 5.5).** #272, #274, #277, #295, #319, #320, #321, #322, #323,
+#325, #326, #328, #329, #332, #335 and #337, each reviewed and approved, are merged here
+on top of main (`f46f2966`, after #340-#342). STATUS and the decision index conflicted
+and keep both sides. #337 conflicted in code with #272: its store audit keeps #272's
+full paths, so every store message names `STATE/store/DIGEST/...` (the merge commit
+lists the details). Four decisions are renumbered because the open slopgfx stack holds
+D-179 to D-186: D-180 (#323) is D-187, D-183 (#325) D-190, D-181 (#335) D-191 and D-184
+(#337) D-192. Host PASS on the combined tree: `make all` with the ELF audit,
+`decisions-check`, `spam-unit-run` (7,460), `spam-core-run` (11,644 commands),
+`spam-build-run` (2,393), `spam-config-run` (187), Clippy for the spam library and
+`spam`, `slopinit-test-run`, `sloplog-test` (70), `logfwd-test-run` (8), `slopnet-test`
+(162), `slopnet-unit` (94), `slopbox-test` (260), `libc-test-run` (four variants),
+`slopsh-test` (183), `analyze` (259 C sources, 30 Rust crates) and `object-deps-test`
+(560). Not run locally: the full `make check` and `make run-tests` (CI runs them with
+the parallel suites of D-189).
 
 **CI suites run in parallel (branch `ci-parallel-make`, D-189, 2026-12-17, owner
 request, Claude Opus 5.5).** All three CI jobs use `make -j$(nproc) -k -Otarget`;
