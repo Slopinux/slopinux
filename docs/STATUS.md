@@ -4329,6 +4329,11 @@ damaged-state message (`Error::State`) now also names
 `--ca FILE for an https:// repository`; SPAM unit (7448), core (11,603
 commands), clippy for the spam library and CLI, and `decisions-check` passed.
 
+**#310 review (2026-12-18).** A queued abandoned wait broke inspect and press
+before the fix. Both host suites now pass 145 checks with the real `slopui`
+client. Graphics analysis (21 sources), dependency and decision checks and
+`run-test-gfx` (103) passed. D-181 details overlapping calls and child lifetime.
+
 ## In progress
 
 | Agent / model | Since | Task |

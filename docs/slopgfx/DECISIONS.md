@@ -162,6 +162,13 @@ file; the rules and the index of all decisions are in
   code with the renderer user's normal OS permissions, not sandboxed input.
   Revocation closes control access, not all other script activity.
 
+After interrupting a call, wait for its timeout before issuing another command.
+A second request while one is pending revokes the grant. Late replies with a
+different ID are discarded within the original time limit, without retries.
+Malformed packets, failure to queue a reply and requesting target closure also
+revoke access. Desktop teardown kills the script shell only; its descendants
+can keep running as uid 65534 with the serial console open. Avoid background jobs.
+
 ## D-180 — Counter controls and atomic snapshots
 
 - **Date:** 2026-12-17 · **Status:** implemented G6a. Extends D-178's
