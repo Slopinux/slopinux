@@ -301,6 +301,12 @@ def sources(s):
     assert rows(s, state)["lone"]["status"] == "not-offered"
     assert s.error(state, "upgrade", "lone")["code"] == "not-found"
     assert s.error(state, "upgrade", "absent")["code"] == "not-found"
+    # Issue #206 / D-134: a name no repository lists is not held by a full
+    # upgrade (only a repository removal of every version is; see the
+    # unpublish suite).
+    dry = s.value(state, "upgrade", "--dry-run")
+    assert dry["upgrades"] == [] and {h["name"]: h["status"] for h in dry["held"]} == {
+        "shared": "other-source", "tool": "other-source"}, dry
 
 
 def hostile(s):
@@ -396,7 +402,8 @@ def limits(s):
     two names with 257 listed versions each are upgraded together. A full
     upgrade whose planning would hold more than 256 package versions (the
     installed ones and the new ones together) is refused with the limit, the
-    numbers and `spam upgrade NAME`; `upgrade NAME` works and nothing changes."""
+    numbers and `spam upgrade NAME` when several names are outdated; `upgrade
+    NAME` works and nothing changes."""
     names = ["la", "lb"]
     first = [archive(s, n, "1.0.0", path=f"bin/{n}") for n in names]
     directory, digest = repository(s, "upbound", first)
@@ -438,6 +445,37 @@ def limits(s):
     one = s.value(state, "upgrade", "pl000")
     assert [u["name"] for u in one["upgrades"]] == ["pl000"] and ("pl000", "1.1.0") in s.names(state), one
     assert s.value(state, "check")["ok"]
+
+    # Issue #301: a full upgrade with one outdated package at the installed
+    # limit cannot be split by NAME (`upgrade NAME` plans the same set), so
+    # neither `outdated` nor the refusal may suggest `spam upgrade NAME`.
+    count = 255
+    small = [f"sg{k:03d}" for k in range(count)]
+    v1 = [archive(s, n, "1.0.0", path="-") for n in small]
+    meta = archive(s, "sgall", "1.0.0", path="-", dependency=";".join(f"{n}@*" for n in small))
+    directory, digest = repository(s, "upfull", v1 + [meta])
+    state = s.state("up-full")
+    add(s, state, "upfull", directory, digest)
+    s.value(state, "install", "sgall")
+    installed = s.names(state)
+    assert len(installed) == 256, len(installed)
+    new = archive(s, "sg000", "1.1.0", path="-")
+    release(s, directory, "upfull", v1 + [new, meta], 2)
+    s.value(state, "update")
+    found = rows(s, state)
+    assert [n for n, r in found.items() if r["status"] == "outdated"] == ["sg000"], found
+    out, _ = human(s, state, "outdated")
+    assert "1 package(s) can be upgraded" in out and "more than 256" in out, out
+    assert "spam upgrade NAME" not in out, out
+    before = s.snapshot(state / "profiles")
+    for args in (["upgrade", "--dry-run"], ["upgrade"], ["upgrade", "sg000"]):
+        error = s.error(state, *args)
+        assert error["code"] == "invalid", (args, error)
+        message = error["message"]
+        assert "256" in message and "256 installed" in message and "1" in message, message
+        assert "nothing was changed" in message, message
+        assert "spam upgrade NAME" not in message, (args, message)
+    assert s.snapshot(state / "profiles") == before
 
 
 def needed_by_name(s):

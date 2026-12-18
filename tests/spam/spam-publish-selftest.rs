@@ -134,7 +134,7 @@ fn lstat(path: &str) -> Option<ffi::Stat> {
 
 /// Every entry below `dir` except `skip`: type, mode, owner, size, mtime, link.
 fn walk(dir: &Fd, prefix: &str, skip: &[&str], out: &mut Vec<String>) -> Result<()> {
-    for name in dir.children()? {
+    for name in dir.children(".")? {
         let path = format!("{}/{}", prefix, name);
         if skip.contains(&path.as_str()) {
             continue;
@@ -185,7 +185,7 @@ fn put(path: &str, bytes: &[u8]) -> Result<()> {
 /// Copies the tree `from` to a new directory `to` (root, 0755/0644).
 fn copy_tree(from: &Fd, parent: &Fd, name: &str) -> Result<()> {
     let to = parent.mkdir_mode(name, 0o755)?;
-    for child in from.children()? {
+    for child in from.children(".")? {
         if child == ".lock" {
             continue;
         }
@@ -212,7 +212,7 @@ fn flip(path: &str, needle: &[u8]) -> Result<()> {
 fn newest(path: &str) -> Result<String> {
     let d = dir(path)?;
     let mut best = 0u64;
-    for name in d.children()? {
+    for name in d.children(".")? {
         if let Some(n) = name.strip_suffix(".json").and_then(|n| n.parse::<u64>().ok()) {
             best = best.max(n);
         }

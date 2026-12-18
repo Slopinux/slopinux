@@ -53,9 +53,12 @@ pub enum Status {
     /// A newer version is offered by a repository the installed version did not
     /// come from (a local archive, or another repository): it is held.
     Source,
-    /// No configured repository lists the name, or the first that has it
-    /// removed every version of it (D-130; `message` says so).
+    /// No configured repository lists the name.
     Absent,
+    /// The first repository that has the name removed every version of it
+    /// (D-130; `message` says so). Reported as `not-offered`, but a full
+    /// upgrade holds it (D-134, owner decision 2026-12-16).
+    Removed,
     /// The repository that decides the name is unavailable (D-091 decision 11).
     Unavailable,
     /// The name is listed only in entries this version does not read.
@@ -72,11 +75,22 @@ impl Status {
             Status::Outdated => "outdated",
             Status::Pinned => "pinned",
             Status::Source => "other-source",
-            Status::Absent => "not-offered",
+            Status::Absent | Status::Removed => "not-offered",
             Status::Unavailable => "unavailable",
             Status::Unsupported => "unsupported",
             Status::Locked => "locked",
         }
+    }
+
+    /// Whether a full `spam upgrade` lists the name under `held` (D-134).
+    /// `Absent` (no repository lists the name) is not held; only a repository
+    /// that removed every version of an installed name is (owner decision
+    /// 2026-12-16).
+    pub fn held(self) -> bool {
+        matches!(
+            self,
+            Status::Pinned | Status::Source | Status::Unsupported | Status::Locked | Status::Removed
+        )
     }
 }
 
@@ -144,10 +158,11 @@ pub fn compare(db: &Database, loaded: &Loaded, lock: Option<&Lock>) -> Result<Ve
             Selection::Absent => {}
             // The first repository that has the name removed every version of
             // it (D-130): still not offered, never taken from a later
-            // repository, but named as install NAME names it (the agent's
-            // choice under D-134, awaiting the owners).
+            // repository, named as install NAME names it, and held by a full
+            // upgrade (D-134, owner decision 2026-12-16).
             Selection::Removed(i, records) => {
                 let e = entry(i)?;
+                row.status = Status::Removed;
                 row.repository = Some(e.name.clone());
                 row.message = Some(format!(
                     "repository {} removed every version of it: {}; a later repository's package of that name is not used",
@@ -312,7 +327,7 @@ fn row_text(row: &Row) -> String {
             Some(m) => format!("{} current: {}", what, m),
             None => format!("{} current", what),
         },
-        Status::Absent => match &row.message {
+        Status::Absent | Status::Removed => match &row.message {
             Some(m) => format!("{} not offered: {}", what, m),
             None => format!("{} not offered by any configured repository", what),
         },
@@ -374,20 +389,27 @@ pub fn outdated(target: &Target) -> Result<Answer> {
     let rows = compare(&db, &loaded, lock.as_ref())?;
     let (repositories, mut lines) = ages(&loaded);
     let mut shown = 0;
-    for row in rows.iter().filter(|r| r.status != Status::Current && r.status != Status::Absent) {
+    for row in rows
+        .iter()
+        .filter(|r| !matches!(r.status, Status::Current | Status::Absent | Status::Removed))
+    {
         lines.push(row_text(row));
         shown += 1;
     }
-    for row in rows.iter().filter(|r| matches!(r.status, Status::Current | Status::Absent) && r.message.is_some()) {
+    for row in rows.iter().filter(|r| {
+        r.status == Status::Removed
+            || matches!(r.status, Status::Current | Status::Absent) && r.message.is_some()
+    }) {
         lines.push(row_text(row));
     }
     let count = rows.iter().filter(|r| r.status == Status::Outdated).count();
     if count > 0 && db.packages.len() + count > database::MAX_PACKAGES {
         lines.push(format!(
-            "a full spam upgrade of these {} is refused: with the {} installed package version(s) it would plan more than {} package versions at once; spam upgrade NAME upgrades one name at a time",
+            "a full spam upgrade of these {} is refused: with the {} installed package version(s) it would plan more than {} package versions at once{}",
             count,
             db.packages.len(),
-            database::MAX_PACKAGES
+            database::MAX_PACKAGES,
+            if count == 1 { "" } else { "; spam upgrade NAME upgrades one name at a time" }
         ));
     }
     lines.push(match (count, shown) {
@@ -437,8 +459,10 @@ pub struct Upgrade {
 /// `install::fetch_selected` and `repo_install::fetch_all` enforce the same
 /// bound, but their error names an install and gives no way out; this check
 /// runs first with the signed lengths, before any archive is read, and, for a
-/// full upgrade with multiple roots, points to `spam upgrade NAME`.
-pub fn archive_limit(lengths: &[u64], named: bool) -> Result<()> {
+/// full upgrade with multiple roots, points to `spam upgrade NAME`. `single` is
+/// true when the upgrade named a package or a full upgrade has one outdated
+/// root: `upgrade NAME` plans the same set, so there is no hint to give.
+pub fn archive_limit(lengths: &[u64], single: bool) -> Result<()> {
     let mut total: u64 = 0;
     for &length in lengths {
         total = total.checked_add(length).ok_or(Error::Invalid("candidate size overflow"))?;
@@ -452,7 +476,7 @@ pub fn archive_limit(lengths: &[u64], named: bool) -> Result<()> {
             "nothing was changed: an upgrade is refused, because its repository archives total {} bytes, more than the {} MiB limit of archives in one install{}",
             total,
             package::MAX_PACKAGE / (1024 * 1024),
-            if named { "" } else { "; spam upgrade NAME upgrades one name at a time" }
+            if single { "" } else { "; spam upgrade NAME upgrades one name at a time" }
         ),
     ))
 }
@@ -460,8 +484,8 @@ pub fn archive_limit(lengths: &[u64], named: bool) -> Result<()> {
 /// The refusal of an upgrade that would plan more package versions than a
 /// profile may hold (review of D-134, P2-1): the old versions stay in the plan
 /// until every new version is solved (choice (o)), so the installed versions
-/// and the new ones are counted together.
-fn too_many(installed: usize, upgraded: usize, named: bool) -> Error {
+/// and the new ones are counted together. `single` as in `archive_limit`.
+fn too_many(installed: usize, upgraded: usize, single: bool) -> Error {
     repos::error(
         "invalid",
         format!(
@@ -469,7 +493,7 @@ fn too_many(installed: usize, upgraded: usize, named: bool) -> Error {
             upgraded,
             installed,
             database::MAX_PACKAGES,
-            if named { "" } else { "; spam upgrade NAME upgrades one name at a time" }
+            if single { "" } else { "; spam upgrade NAME upgrades one name at a time" }
         ),
     )
 }
@@ -489,10 +513,9 @@ fn refused(row: &Row) -> Option<Error> {
         Status::Locked => Some(repos::error("locked", message)),
         Status::Unsupported => Some(repos::error("unsupported", message)),
         Status::Unavailable => Some(repos::error("unavailable", message)),
-        Status::Absent => Some(match &row.message {
+        Status::Absent | Status::Removed => Some(match &row.message {
             // Installed, but its repository removed every version of it (D-130):
-            // the refusal names the package as installed (the agent's choice
-            // under D-134, awaiting the owners).
+            // the refusal names the package as installed (D-134).
             Some(m) => repos::error("not-found", format!("{} is installed, but {}", row.name, m)),
             None => repos::error("not-found", format!("{} is installed, but no configured repository lists it", row.name)),
         }),
@@ -505,7 +528,8 @@ fn refused(row: &Row) -> Option<Error> {
 /// its dependencies as `install NAME` does, then remove each replaced version
 /// unless it is protected or still needed (owners' answer 6; pinned names are
 /// not upgraded at all). A name whose repository is unavailable refuses the
-/// whole upgrade; pinned names and names from another source are held.
+/// whole upgrade; pinned names, names from another source and names whose
+/// repository removed every version are held.
 pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads) -> Result<Upgrade> {
     let access = if dry { Access::Read } else { Access::Write };
     let opened = store::open_scope(target, access)?;
@@ -555,9 +579,10 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
         }
     };
     let roots: Vec<&Row> = wanted.into_iter().filter(|r| r.status == Status::Outdated).collect();
-    let limit = |e: Error| if package_limit(&e) { too_many(s.db.packages.len(), roots.len(), name.is_some()) } else { e };
+    let single = name.is_some() || roots.len() == 1;
+    let limit = |e: Error| if package_limit(&e) { too_many(s.db.packages.len(), roots.len(), single) } else { e };
     if s.db.packages.len() + roots.len() > database::MAX_PACKAGES {
-        return Err(too_many(s.db.packages.len(), roots.len(), name.is_some()));
+        return Err(too_many(s.db.packages.len(), roots.len(), single));
     }
     let mut installed = Vec::new();
     for record in &s.db.packages {
@@ -680,7 +705,7 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
         .iter()
         .filter_map(|&i| candidates[i].offer.as_ref().map(|(_, target)| target.length))
         .collect();
-    archive_limit(&lengths, name.is_some() || roots.len() == 1)?;
+    archive_limit(&lengths, single)?;
     let cache = if roots_at.is_empty() {
         None
     } else {

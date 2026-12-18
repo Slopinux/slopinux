@@ -206,8 +206,10 @@ def run(make):
         return 1
     started = time.monotonic()
     try:
+        # --output-sync=none: under `make -j -Otarget` the nested make would otherwise hold
+        # back the whole console until the guest has ended (D-189).
         process = subprocess.Popen(
-            [make, "--no-print-directory", RUN_TARGET], cwd=ROOT,
+            [make, "--no-print-directory", "--output-sync=none", RUN_TARGET], cwd=ROOT,
             start_new_session=True, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except OSError as error:
