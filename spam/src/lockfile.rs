@@ -353,7 +353,7 @@ pub fn remove(home: &Fd, policy: Policy, path: &str, dry: bool, hook: Hook) -> R
 /// be usable. Returns the removed names.
 pub fn check_profile(home: &Fd, policy: Policy, profile_dir: &str, repair: bool) -> Result<Vec<String>> {
     let mut removed = Vec::new();
-    for name in home.children()? {
+    for name in home.children(profile_dir)? {
         if repos::leftover(&name) {
             repos::remove_leftover(home, &name, profile_dir, policy, repair, crate::store::no_fault)?;
             if repair {

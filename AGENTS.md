@@ -122,6 +122,9 @@ an ignored directory).
 
 - One task per claim, one logical change per commit. Commit message prefix is the component:
   `sloplibc: add strtok`, `build: add ELF audit`, `docs: …`.
+- Commit review fixes as ordinary commits with their own message; a merge commit only
+  resolves the merge (conflict resolution is fine, new changes are not). Review fixes for
+  a stacked PR go into the lowest PR they belong to and are merged upward.
 - Add a trailer naming the agent/model, e.g. `Co-Authored-By: <model name> <noreply@…>`.
 - Do not work on a component another agent has claimed in STATUS.md. A claim with no related
   commits for 7 days may be taken over; note that in STATUS.md.
@@ -198,6 +201,7 @@ decisions in `DECISIONS.md`), named after its top-level source directory.
 | `docs/spam/README.md` | SPAM package manager: the owners' specification and the implementation notes |
 | `docs/sloptls/README.md` | sloptls TLS library: API for the handshake and `spam`, limits, accepted algorithms, the RFC 5280 path-validation table, host names, trust-anchor files |
 | `docs/spam/HANDOFF.md` | Current SPAM session handoff: PR stack, CI blocker, next-item entry points and validation workflow |
+| `docs/spam/LIVE-REPO.md` | The live test repository at `https://spam.piwo.ovh`: contents, root fingerprint, client and publisher commands, key location (no offline backup), expiry and the verified QEMU system install |
 
 These files were derived from an original project brief that is no longer kept in the
 repository; everything still relevant from it is captured here and in `docs/`.

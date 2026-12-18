@@ -65,7 +65,8 @@ Build: build DIR --sign-key FILE [--output DIR] [--option NAME=VALUE]... [--no-c
        [--time-limit SECONDS] [--install [--profile NAME]]; package DIR --sign-key FILE [--output DIR].
 build runs DIR/package.toml's recipe in the build sandbox and writes NAME-VERSION-ARCH.slpkg;
 package signs DIR/payload/ with DIR/package.toml. Neither runs as root. --sign-key FILE is a
-private Ed25519 seed (32 raw bytes or 64 lowercase hex digits, mode 0600).
+private Ed25519 seed (32 raw bytes, 64 lowercase hex digits, or a 97-byte key file from
+spam key generate; mode 0600).
 Publishing (a repository directory and key files; no scope, profile or state):
           key generate FILE (FILE mode 0600 and FILE.pub),
           repo create DIR --name NAME --role-key ROLE=FILE.pub ... [--threshold ROLE=M]
@@ -843,16 +844,7 @@ fn upgrade(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     let held: Vec<&crate::upgrade::Row> = up
         .rows
         .iter()
-        .filter(|r| {
-            matches!(
-                r.status,
-                crate::upgrade::Status::Pinned
-                    | crate::upgrade::Status::Source
-                    | crate::upgrade::Status::Unsupported
-                    | crate::upgrade::Status::Locked
-            )
-                && name.is_none_or(|n| n == r.name)
-        })
+        .filter(|r| r.status.held() && name.is_none_or(|n| n == r.name))
         .collect();
     let mut lines = up.repositories.1.clone();
     for s in &up.steps {
@@ -1129,7 +1121,10 @@ fn profiles(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     };
     let (action, packages) = match o.sub.as_deref() {
         Some("list") => {
-            let rows = profile::list(target)?;
+            let rows = profile::list(target).map_err(|e| match e {
+                Error::TooManyEntries(_) => crate::repos::error("invalid", format!("{}; nothing was changed", message(&e))),
+                other => other,
+            })?;
             let human = rows
                 .iter()
                 .map(|r| {
@@ -1920,11 +1915,14 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
             let mut pending = false;
             if let Some(s) = &store {
                 s.audit()?;
+                s.audit_store()?;
                 if reader {
                     pending = s.pending_pointer()?;
                 } else {
                     report = s.repair_links()?;
                 }
+            } else {
+                store::audit_scope_store(&target, _held.0.as_ref())?;
             }
             // The scope's repositories and cache: a writer removes interrupted
             // `.tmp-` writes; damaged entries fail the check (D-114).
@@ -2022,7 +2020,7 @@ pub fn code(e: &Error) -> &'static str {
     match e {
         Error::Io(_) => "io",
         Error::Invalid(_) => "invalid",
-        Error::Dirty(_) => "modified",
+        Error::Dirty(_) | Error::Store(_) => "modified",
         Error::Missing(_) => "not-found",
         Error::Conflict(_) => "conflict",
         Error::Dependency(_) => "dependency",
@@ -2038,6 +2036,7 @@ pub fn code(e: &Error) -> &'static str {
         Error::LinksIncomplete(_) => "links-incomplete",
         Error::NoState(_) => "not-found",
         Error::History(_) => "invalid",
+        Error::TooManyEntries(_) => "invalid",
         Error::Links(_) | Error::LinkDirectory(_) => "invalid",
         Error::Build(_) => "build",
         Error::Repo(code, _) => code,
@@ -2139,6 +2138,10 @@ pub fn message(e: &Error) -> String {
         ),
         Error::Invalid(message) => (*message).to_string(),
         Error::Missing(name) => format!("not installed or not owned: {}", name),
+        Error::TooManyEntries(path) => format!(
+            "{} holds more than 32,768 entries, the most spam reads from one directory; move only entries spam did not create before retrying",
+            path
+        ),
         Error::Dependency(message)
         | Error::NoState(message)
         | Error::History(message)
@@ -2149,7 +2152,8 @@ pub fn message(e: &Error) -> String {
         | Error::Confirm(message)
         | Error::Links(message)
         | Error::LinkDirectory(message)
-        | Error::Build(message) => message.clone(),
+        | Error::Build(message)
+        | Error::Store(message) => message.clone(),
         Error::Exists(name) => format!("profile already exists: {}", name),
         Error::OldLayout(path) => format!(
             "unsupported state layout: {} is from a SPAM development build before profiles; this version neither reads nor migrates it (move the state directory away and reinstall)",

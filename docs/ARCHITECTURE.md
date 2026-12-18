@@ -235,7 +235,11 @@ link:    -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
 ### 4.1 ELF audit (required for every runtime binary)
 
 *Implemented in Stage 0 (`scripts/elf-audit.py`, D-008); every finding fails the build.*
-The build fails unless every runtime binary passes all of these checks:
+The build fails unless every runtime binary passes all of these checks. The only exception
+is the opt-in Rust toolchain package permitted by D-167, which is never part of default
+images or base binaries and has a separate package audit
+(`scripts/rust-package-audit.py`). The base audit also rejects linker inputs under
+`build/rust-port/` and `build/r6/` (see below).
 
 1. **Linker map allowlist (primary check):** every binary is linked with `-Wl,-Map=…`.
    GNU ld prints one `LOAD <path>` line per input object or archive; the rest of the line
@@ -277,6 +281,11 @@ With `--rust-sysroot DIR` (every Rust binary), check 1 also admits exactly
 `DIR/lib/rustlib/x86_64-unknown-linux-gnu/lib/lib{core,alloc,compiler_builtins}-<hash>.rlib`,
 judged by resolved path; `std`, `libc`, `panic_unwind`, `unwind` and every other file
 stay foreign, and the report names the Rust runtime libraries it accepted.
+
+Check 1 rejects any input under `build/rust-port/` or `build/r6/`, even inside `build/`:
+those trees hold optional Rust port and toolchain inputs (D-167, D-168, D-169), never base
+runtime inputs. `--rust-std-guest` lifts that rejection only for the R5 guest audit whose
+resolved binary path ends in `rust-port/guest`; the base build never passes it.
 
 The audit is itself tested by `make check`: `scripts/tests/map-parser-test.py` unit-tests
 the map and symbol parsers (dotted paths, repeated slashes, archive members, linker script
@@ -464,7 +473,10 @@ Common conventions every component follows. Expanded as components appear.
   SPAM is meant to run on other distributions too.
 - **Logging:** slopinit captures each service's stdout/stderr through non-blocking pipes
   and sends framed records to `sloplogd` over `/run/slop/log.sock`. Each record carries a
-  timestamp, pid, service name and stream. `login` writes failed-attempt records to the
+  timestamp, pid, service name and stream, and for a unit with a non-root resolved
+  identity its uid and gid in optional `uid=`/`gid=` header fields (D-171); `sloplogd`
+  attributes and, for a non-root uid, rate-limits those records through the same per-uid
+  table as `/dev/log`, while root writers stay unlimited. `login` writes failed-attempt records to the
   same root-only socket with the fixed service name `login` (D-048); `sloplogd` accepts
   up to four concurrent ingest connections so no writer displaces PID 1. `sloplog`
   queries `/run/slop/logq.sock` and supports service filtering, the last N records and
@@ -496,7 +508,8 @@ Common conventions every component follows. Expanded as components appear.
   (absolute path), `user` and `group` (Stage 6 #4; names resolved through the passwd
   database at unit load with `getpwnam`/`getgrnam`; `group` without `user` is invalid;
   the child sets `HOME`/`USER`/`LOGNAME`/`SHELL` and drops identity with
-  `initgroups`/`setgroups`, `setgid`, `setuid` before `exec`, D-050), `console = yes|no|interactive` (`interactive`: the console's tty is the
+  `setgroups` from the load-time group snapshot, `setgid`, `setuid` before `exec`,
+  D-050/D-052), `console = yes|no|interactive` (`interactive`: the console's tty is the
   service's stdin/stdout/stderr and controlling terminal, output is not journaled;
   simple units only, D-025), `tty = ttyN|ttySN` (interactive only; `tty1`..`tty63`
   or `ttyS0`..`ttyS3` selects an explicit terminal instead of the active console,
@@ -689,7 +702,8 @@ network drivers are requested (D-100).
   (used by the reproducibility test); anything else is rejected.
 - Reproducibility is implemented: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
   inputs, and `scripts/mkcpio.py` writing sorted newc entries with fixed inode order,
-  mtimes from `SOURCE_DATE_EPOCH` (0) and uid/gid 0. The disk images use a fixed UUID and
+  mtimes from `SOURCE_DATE_EPOCH` (0) and uid/gid 0 unless `--owner` sets an entry's
+  owner explicitly. The disk images use a fixed UUID and
   directory hash seed, `E2FSPROGS_FAKE_TIME`, and fixed source mtimes. `make check` builds
   twice into different `BUILD=` directories and requires every compared binary, both
   Stage 6 disk images and all ten initramfs archives to be byte-identical.
@@ -705,9 +719,9 @@ network drivers are requested (D-100).
   a malicious build host.
 - **Privilege boundaries:** the kernel enforces them; Slopinux must not weaken them.
   PID 1 runs as root and stays minimal. Units without `user` run as root; a unit with
-  `user`/`group` (Stage 6 #4, D-050) resolves the names at load and drops
-  `initgroups`/`setgroups`, `setgid`, `setuid` before `exec`; a failed drop fails the
-  unit, never falls back to root. `/etc/shadow` is 0600 root; `login` reads it
+  `user`/`group` (Stage 6 #4, D-050) resolves the names and supplementary group
+  snapshot at load and drops `setgroups`, `setgid`, `setuid` before `exec`; a failed
+  drop fails the unit, never falls back to root. `/etc/shadow` is 0600 root; `login` reads it
   before dropping privileges. `slopuser` is root-only. `passwd` is the only setuid-root
   binary (D-045, D-048): it checks the real uid, re-authenticates non-root users, refuses
   symlinked/hard-linked or group/world-writable shadow files, writes a temporary file in
@@ -791,7 +805,10 @@ network drivers are requested (D-100).
   the least recently used one (D-078). The ident is not a managed service name: only a
   root-only writer on `/run/slop/log.sock` (PID 1 forwarding and the fixed `login`
   writer) can assign one, so a local sender cannot make a record appear to come from
-  `sloplogd` or another unit. `sloplogd` accepts up to four concurrent ingest
+  `sloplogd` or another unit. Managed records from a unit with a non-root resolved
+  identity carry its `uid=`/`gid=` and share the per-uid token bucket, so PID 1's
+  forwarding does not bypass `/dev/log`'s limiter; root units and the fixed `login`
+  writer omit the fields and stay unlimited (D-171). `sloplogd` accepts up to four concurrent ingest
   connections and never drops PID 1's connection to make room for another writer
   (D-053). The enabled-unit
   symlink is
