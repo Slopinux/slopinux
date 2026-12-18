@@ -761,6 +761,27 @@ static void test_channel(void)
     desktop_present(&d);
     check(screen[287*640+367] == 0x123456, "raise reveals retained damage");
     desktop_destroy(&d);
+    {
+        const struct application *pal = app_find("palette");
+        struct session ps = {.apps = {pal, pal}};
+        struct desktop pd;
+        struct peer pp = {.fd = pair[0], .pixels = {slot, other}};
+        if (!pal || desktop_init(&pd, (struct plane){screen,640*480,640,480,640}, &ps)) {
+            check(0, "palette channel desktop");
+        } else {
+            check(!channel_send(pair[1], (struct message){HELLO,1,3,3}) &&
+                  !peer_dispatch(&pp, &pd, 1) &&
+                  !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CONFIGURE &&
+                  !channel_send(pair[1], (struct message){COMMIT,1,0,1}) &&
+                  peer_dispatch(&pp, &pd, 1) < 0 && pp.waiting && !pp.front_serial &&
+                  !pp.snapshot && !pp.writable &&
+                  !channel_send(pair[1], (struct message){COMMIT,1,0,0}) &&
+                  !peer_dispatch(&pp, &pd, 1) && !pp.waiting &&
+                  pp.front_serial == 1 && !pp.snapshot,
+                  "palette rejects a nonzero snapshot and accepts zero");
+            desktop_destroy(&pd);
+        }
+    }
 done:
     check(!close(pair[0]) && !close(pair[1]), "close private endpoints");
 }
