@@ -94,7 +94,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and
-  kills a hung run at its build's limit (D-181): 60 s for the default and UBSan builds,
+  kills a hung run at its build's limit (D-191): 60 s for the default and UBSan builds,
   360 s for `libc-test-debug` and 870 s for `libc-test-ubsan-debug`, derived by D-081's
   rule from the slow D-070 host's measured times (default 1-3 s, UBSan 1-2 s, debug
   79-86 s, UBSan-debug 213-216 s). `RUN_TIMEOUT=N` (command line or environment)
@@ -1042,7 +1042,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   DHCP configuration also has a static `nameserver = 10.0.2.4` fallback. At the end
   the guest stops the `dhcp` unit with `slopctl stop dhcp` and checks that the lease
   address and default route are gone and that `/etc/resolv.conf` lists `10.0.2.4`
-  instead of the lease's `10.0.2.3` (issue #138, D-180).
+  instead of the lease's `10.0.2.3` (issue #138, D-187).
 - `make slopgfx-test-run` (part of `make check`) — host tests for `slopgfx`'s colour
   parser and packing (XRGB and 16-bit channels), full-surface fill, clipped
   rectangles, Bresenham lines, P6 PPM decoding (comments, `maxval` scaling, truncation,

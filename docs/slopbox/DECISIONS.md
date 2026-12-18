@@ -78,7 +78,7 @@ decision file; the rules and the index of all decisions are in
   negative id; `df` does not resolve mount sources; `mount`/`umount` are privileged
   commands with host tests limited to usage errors.
 
-## D-183 — slopbox applet help is declared per command
+## D-190 — slopbox applet help is declared per command
 
 - **Date:** 2026-12-17 · **Status:** accepted.
 - **Problem:** the dispatcher answered both `--help` and `-h` for every applet before

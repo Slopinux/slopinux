@@ -3461,7 +3461,7 @@ PR description.
   mutation refused". This predates this part (objects left by `spam remove`) and is
   open question 3. (A separate
   `STATE/build-deps/` area emptied after every build; a record of which build uses
-  which object.) *(Answered by the owner on 2026-12-16 and implemented in D-184:
+  which object.) *(Answered by the owner on 2026-12-16 and implemented in D-192:
   `spam check` audits every store object with its digest/path; the reuse error names
   the object, package and recovery.)* **Recommend for #12:** a store cleanup removes objects no
   generation references only under the scope lock and must not remove those of a
@@ -3607,7 +3607,7 @@ format is D-133's and was not extended in a merge). Owners' question: add
 3. *How should a damaged store object that no profile uses be reported and
    repaired?* By `spam check`, by the store cleanup of #12, or by the build itself
    (unpack it again from its archive)? Today only the build's message says what to
-   do (C5). **(Answered by the owner on 2026-12-16 and implemented in D-184:
+   do (C5). **(Answered by the owner on 2026-12-16 and implemented in D-192:
    `spam check` audits every store object and reports damage with its digest/path;
    the reuse error names the object, package and recovery.)**
 4. *Should each `/deps/NAME/bin` be put on `PATH`?* (C4.)
@@ -5808,7 +5808,7 @@ raised, its exit status and its class are unchanged. Host case
   (D-133 B10), or the store objects and cached archives of build dependencies
   (D-139 C5), and `--fix --yes` changes none of them (host case `management()` in
   `spam-build-test.py`). Reporting the leftovers is not built (B10 is open).
-  **Follow-up — issue #181 (D-184):** doctor now reports a damaged store object
+  **Follow-up — issue #181 (D-192):** doctor now reports a damaged store object
   no active profile covers (area `store`), including a build dependency's; sound
   objects and cached archives still produce no finding, and `--fix --yes` still
   changes none of them.
@@ -6301,7 +6301,7 @@ raised, its exit status and its class are unchanged. Host case
   close that ambiguity? The current choice changes no existing file and no existing
   signature.
 
-## D-184 — `spam check` audits every store object and names damaged reused objects
+## D-192 — `spam check` audits every store object and names damaged reused objects
 
 - **Date:** 2026-12-16 owner decision; implemented 2026-12-17 on
   `spam-check-store-objects`. **Status:** implemented (issue #181).

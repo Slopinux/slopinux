@@ -1570,7 +1570,7 @@ thread-fault-test: $(THREAD_FAULT)
 	@dir=$$(mktemp -d "$(BUILD)/thread-fault.XXXXXX") || exit 1; \
 	    trap 'rm -rf "$$dir"' EXIT; cd "$$dir" && timeout 10 "$<"
 
-# D-181: each libc-test build has its own measured per-run limit (debug and
+# D-191: each libc-test build has its own measured per-run limit (debug and
 # UBSan-debug are much slower on the D-070 host); RUN_TIMEOUT=N overrides every run.
 libc-test-run: thread-fault-test $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
                $(LIBC_TEST_UBSAN_DEBUG_AUDIT)

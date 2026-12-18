@@ -179,15 +179,15 @@ one and mark the old one `Superseded by D-NNN`.
 | D-176 | Bounded close for private display clients | [slopgfx](slopgfx/DECISIONS.md) |
 | D-177 | Serial-bound window resizing | [slopgfx](slopgfx/DECISIONS.md) |
 | D-178 | Paired display slots and replacement releases | [slopgfx](slopgfx/DECISIONS.md) |
-| D-180 | slopnet DHCP removes lease state and restores the configured resolver | [slopnet](slopnet/DECISIONS.md) |
-| D-181 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
-| D-183 | slopbox applet help is declared per command | [slopbox](slopbox/DECISIONS.md) |
-| D-184 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
+| D-187 | slopnet DHCP removes lease state and restores the configured resolver | [slopnet](slopnet/DECISIONS.md) |
 | D-189 | CI runs the suites in parallel with make -j (amends D-085) | project (this file) |
+| D-190 | slopbox applet help is declared per command | [slopbox](slopbox/DECISIONS.md) |
+| D-191 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
+| D-192 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
 
 ---
 
-## D-181 — `libc-test` per-run limits follow D-081 and can be overridden
+## D-191 — `libc-test` per-run limits follow D-081 and can be overridden
 
 - **Date:** 2026-12-17 · **Status:** implemented (#163).
 - **Problem:** `scripts/tests/libc-test.sh` ran every build under one fixed
