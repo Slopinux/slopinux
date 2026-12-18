@@ -77,3 +77,19 @@ decision file; the rules and the index of all decisions are in
   `ps` shows only the short command name; `kill` cannot signal a process group by a
   negative id; `df` does not resolve mount sources; `mount`/`umount` are privileged
   commands with host tests limited to usage errors.
+
+## D-183 — slopbox applet help is declared per command
+
+- **Date:** 2026-12-17 · **Status:** accepted.
+- **Problem:** the dispatcher answered both `--help` and `-h` for every applet before
+  running it, so `df -h` printed usage instead of human-readable sizes and `echo -h` /
+  `echo --help` printed usage instead of their text (issue #313).
+- **Choice:** each command table entry declares which lone second argument the
+  dispatcher answers as help. Most applets keep both `--help` and `-h`; `df` declares
+  only `--help` and handles `-h` itself; `echo` declares neither because its non-option
+  arguments are text. The dispatcher still answers top-level `slopbox --help` and `-h`.
+- **Why:** the shared help path avoids duplicating usage handling in every applet while
+  letting applets whose options or operands use `-h` or `--help` own those arguments.
+- **Consequences:** an applet that adds its own `-h` option or treats `--help` as data
+  must clear the matching flag in its command table entry. Other applets keep printing
+  `usage: NAME ...` on stdout with status 0 for `-h` and `--help`.
