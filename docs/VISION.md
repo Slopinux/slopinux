@@ -2,7 +2,7 @@
 
 ## What we are building
 
-A complete, bootable x86_64 Linux system where the kernel is stock Linux and every userspace
+A complete, bootable x86_64 Linux system where the kernel is stock Linux and every base userspace
 program and library is original, AI-written Slopinux code. It should be small, understandable
 and honest about what works.
 
@@ -16,6 +16,8 @@ and honest about what works.
 
 **Secondary**
 - Users, groups, permissions, logging, configuration and service management.
+- A VGA text console beside the serial console, and later a small framebuffer
+  graphics layer (colours, shapes, bitmaps) with original fonts (D-123).
 - A package manager, SPAM (`spam`, [docs/spam/README.md](spam/README.md)), with signed, verified `.slpkg`
   packages, per-user and system installs, multiple versions and repositories.
 - Networking: interface and address configuration, routes, DNS, diagnostics.
@@ -28,15 +30,17 @@ and honest about what works.
 
 ## Non-negotiable requirements
 
-- Kernel is the only pre-existing runtime component (see AGENTS.md §3).
-- All code is AI-written, implemented from specifications, not ported from other projects.
+- Kernel is the only pre-existing system component in the default installation
+  (AGENTS.md §3). The native Rust toolchain is planned as an optional SPAM
+  package only (D-167).
+- All base userspace code is AI-written, implemented from specifications, not ported from other projects.
 - Every claim about the system is backed by a test that was actually run.
 
 ## Forbidden approaches
 
 - Basing on or assembling from an existing distribution (Debian, Arch, Alpine, …).
 - Using or bundling any existing libc, BusyBox/toybox, GNU userland, existing shell, init,
-  package manager, crypto library or other third-party runtime library.
+  package manager, crypto library or other third-party runtime library outside D-167.
 - Copying or transliterating source from other projects.
 - Inventing cryptographic algorithms. Slopinux implements established standards only.
 
@@ -69,6 +73,7 @@ and honest about what works.
 | slopcrypto | Crypto | SHA-256/HMAC/PBKDF2 for login in Stage 6 #5a; signatures (e.g. Ed25519), kernel randomness (`getrandom`) and package verification in Stage 8 |
 | slopnet | Networking tools | Uses kernel interfaces (netlink, sockets) |
 | slopuser | Users, groups and login | `slopuser` account tool (Stage 6 #3); `getty`, `login`, `passwd` in #5b |
+| slopgfx | Framebuffer graphics | `info`/`clear`/`image`/`text`/`demo`, 32 bpp colours, fills, rectangles, lines, bounded P6 PPM blits and an original 5x7 bitmap font on `/dev/fb0` (D-126–D-128); image scaling, input and a GUI are later |
 | Later | slopservice, slopconf, slopinstaller, slopupdate, sloptest | Only after the core is working |
 
 Package downloads work over a local directory, then plain HTTP, then HTTPS with an

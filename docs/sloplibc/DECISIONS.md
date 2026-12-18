@@ -8,7 +8,8 @@ decision file; the rules and the index of all decisions are in
 
 ## D-013 — Single-threaded first-fit heap on brk(2)
 
-- **Date:** 2026-12-01 · **Status:** accepted
+- **Date:** 2026-12-01 · **Status:** accepted; superseded in part by D-121 (placement,
+  free lists, debug header size, corruption checks)
 - **Problem:** Stage 2 needs `malloc`/`calloc`/`realloc`/`free`; the kernel offers `brk` and
   `mmap`.
 - **Options:** a `brk`-based arena; per-allocation `mmap`; a size-class/thread-cache design.
@@ -18,7 +19,8 @@ decision file; the rules and the index of all decisions are in
   realloc moves and shrinks, zeroing, ENOMEM and coalescing). Memory is never returned to
   the kernel. `malloc(0)` returns NULL; `free(NULL)` is a no-op; an invalid `free()` is a
   silent no-op in the default build.
-- **Debug mode:** building `stdlib.c` with `-DSLOP_MALLOC_DEBUG=1` (targets
+- **Debug mode:** building `stdlib.c` (since D-121 `sloplibc/src/malloc.c`) with
+  `-DSLOP_MALLOC_DEBUG=1` (targets
   `malloc-debug`, `libc-test-debug`) uses 48-byte headers that also store the exact
   requested size, so guard canaries cover the alignment slack as well as the bytes past the
   request. Freed payloads are poisoned, coalescing is skipped so each freed block keeps its
@@ -38,7 +40,7 @@ decision file; the rules and the index of all decisions are in
 
 ## D-014 — Strings and ctype: "C" locale only, defined out-of-range behaviour
 
-- **Date:** 2026-12-02 · **Status:** accepted
+- **Date:** 2026-12-02 · **Status:** accepted; `strtok` storage superseded by D-159.
 - **Problem:** Stage 2 #3 needs `<string.h>` string functions and `<ctype.h>`. The
   standard leaves several things to the implementation: locales, what the `is*` functions
   do with an argument that is neither `EOF` nor an `unsigned char` value (undefined
@@ -70,6 +72,8 @@ decision file; the rules and the index of all decisions are in
   future locale or wide-character support needs its own decision.
 
 ## D-015 — stdio: buffering rules, exact printf, close-on-exec streams
+
+D-162 adds stream synchronization and child handling at process copy.
 
 - **Date:** 2026-12-02 · **Status:** accepted. A first version left floating point out;
   the owner decided on PR #9 that printf must have it, exactly rounded, in the same PR.
@@ -161,8 +165,9 @@ decision file; the rules and the index of all decisions are in
 
 - **Date:** 2026-12-02 · **Status:** accepted. The owner set the scope of Stage 2 #5
   on 2026-12-02: "basic maths" means the functions with one exact result, and "time
-  interfaces" means the full set, with time zones.
-- **Environment.**
+  interfaces" means the full set, with time zones. D-159 supersedes the
+  single-threaded calendar and time-zone storage policy.
+- **Environment.** D-160 adds synchronization and managed result retention.
   - `getenv` matches whole names only.
   - The first `setenv` copies `environ`'s pointer array to the heap and records which
     strings it allocated; only those are ever freed.
@@ -171,7 +176,7 @@ decision file; the rules and the index of all decisions are in
     the debug-allocator run crash.
   - `unsetenv` removes every duplicate in place and never allocates.
   - An empty, NULL or `=`-containing name, or a NULL value, fails with `EINVAL`.
-- **Termination.**
+- **Termination.** D-163 adds concurrency and TLS destruction.
   - `exit` runs up to 32 `atexit` handlers (C17's minimum) in reverse order of
     registration, then the stdio flush hook (D-015), then `_exit`. A handler
     registered during `exit` is the newest, so it runs next (C17 7.22.4.4).
@@ -602,7 +607,7 @@ decision file; the rules and the index of all decisions are in
 - **Why:** keying the check to the effective uid makes the safe path the default for every privileged program, including future ones and library code, with nothing to forget. The switch only exists so unprivileged test builds can run the same code.
 - **No image ships an accessible shadow file (asked for in the PR #90 review, 2026-12-06).** Refusing a group- or world-accessible `/etc/shadow` locks every login, so every shadow file the project produces was traced:
   - Sources: only `config/slop/login-overlay/etc/shadow` and `config/slop/stage6-overlay/etc/shadow` exist (git stores them 0644, so every builder sets the mode itself). `tests/slopinit/` supplies passwd and group, no shadow; the slopnet guest overlays have no `/etc/shadow`.
-  - `scripts/make-slopinit-initramfs.sh` (the login image and its UBSan build, the only initramfs with an overlay that has a shadow file) copies overlay files as 0644 and then sets `/etc/shadow` to 0600; `scripts/mkcpio.py` stores `st_mode & 07777` and uid/gid 0 for every entry. `scripts/make-initramfs.sh` (slophello, libc-test, rust-test, spam-unit) packs one binary and no `/etc`.
+  - `scripts/make-slopinit-initramfs.sh` (the login image and its UBSan build, the only initramfs with an overlay that has a shadow file) copies overlay files as 0644 and then sets `/etc/shadow` to 0600; `scripts/mkcpio.py` stores `st_mode & 07777` and uid/gid 0 for every entry except home directories explicitly assigned through `--owner` (issue #140); the shadow file itself stays 0:0. `scripts/make-initramfs.sh` (slophello, libc-test, rust-test, spam-unit) packs one binary and no `/etc`.
   - `scripts/make-stage6-root-image.sh` sets 0600; `scripts/make-disk-image.sh --tree` sets 0600 again and chowns the whole tree to 0:0 inside fakeroot before `mke2fs -d`. This covers `build/stage6-root.img`, its UBSan build and the copies that `run-test-stage6-crash` and `run-test-userdb-recovery` boot. The probe image of `run-test-stage6-disk` has no `/etc`. Agent C saw mode 0600 in the built root image with `debugfs stat` on 2026-12-06.
   - Writers: `slopuser` and `passwd` write shadow only through `slopuser/db.c`, always with mode 0600: `stage_file()` creates the temporary file with `O_CREAT|O_EXCL` under `umask(0)` and mode 0600, then `fchown`s it to the old file's owner and `fchmod`s it to 0600 before any data is written, and renames it over the old file. A new file gets the effective uid (root in the installed tools).
   - Going forward: `make-disk-image.sh` now reads `/etc/shadow` back from every tree-mode image with `debugfs` and fails the build (removing the image) unless it is a regular file owned 0:0 with no group or other bit. Shown failing on 2026-12-06 in the dev container of D-070: a copy of the script without its `chmod 0600` built images with shadow 0640, 0604 and 0660, and each was refused (0600 and 0400 passed). Every console suite also covers it at run time, because each root login is a trusted read of the shadow file: an image with an accessible shadow could not pass any of them. `run-test-login` and `run-test-stage6-system` additionally assert root:root, 0600 and one link after `passwd` (D-083).
@@ -614,3 +619,690 @@ decision file; the rules and the index of all decisions are in
   - An administrator who runs `chmod 644 /etc/shadow` locks every login until it is fixed (through `slop.rescue`, D-077).
   - A root process cannot read a database it knows to be unsafe; `slopuser check` reports why.
   - The directory and symlink limits above remain.
+
+## D-121 — The heap allocator scales with the number of blocks (supersedes part of D-013)
+
+- **Date:** 2026-12-07 · **Status:** accepted; the owner's decisions of 2026-12-07 are
+  recorded at the end (amended the same day after the PR #128 review). Amended
+  2026-12-11: the free last block is used when it fits (the review finding of
+  2026-12-07 on the bounded search), and the owners' answers on PID 1 (point 5 at the
+  end). The single-thread restriction is superseded by D-157.
+  Numbers D-110 to D-139 are reserved for the effort this belongs to; D-110 to D-120 are
+  taken by open pull requests, hence the gap after D-101 on `main`.
+- **Problem:** D-013's allocator costs time proportional to the number of heap blocks
+  on almost every call, so a program that keeps many allocations live is quadratic. It
+  was found through SPAM: parsing a repository targets document of 1,024 entries took
+  8.5 s and one of 2,048 took 38 s under Rosetta (branch `stage8-9a-repo-metadata`), and
+  the format's 16,384 would take about 40 minutes, so a large or hostile repository
+  could stall a client. Where the cost came from (verified in the code, counted with
+  the instrumentation below):
+  - `malloc`: first fit walks the single list of *all* blocks, live and free, from the
+    first one until a free block fits: O(blocks before the first fit), O(all blocks)
+    when nothing fits and the heap grows.
+  - `free`: marks the block and then calls `coalesce()`, which walks *every* block of
+    the heap to merge free neighbours: O(all blocks), always.
+  - `realloc`: O(1) when shrinking or growing into a free successor, otherwise
+    `malloc` + copy + `free`, so O(all blocks) twice. `calloc` is `malloc`.
+  - Debug build: no coalescing; every `malloc`, `free` and `realloc` first walks all
+    blocks (`debug_check_free_blocks`) and re-checks every byte of every freed payload,
+    then `malloc` walks all blocks again for a first fit. So per call O(all blocks +
+    freed bytes).
+  Measured (headers examined, `malloc-test scale`, default build): 4,000 small blocks
+  allocated and freed in order took 16.0 million visits for 8,002 calls; 64,000 took
+  4.10 billion for 128,002 calls (2,000 and 32,000 per call). The package-manager
+  pattern (`vector`) went from 115 million to 29.3 billion visits.
+- **Options:**
+  1. *Keep first fit, make only `free` O(1)* with boundary tags: `malloc` stays
+     O(blocks) whenever many live blocks precede the first fit (the SPAM pattern).
+  2. *Address-ordered free list* (first fit over free blocks only): `free` must find
+     its place in the list, O(free blocks), and a fragmented heap still makes `malloc`
+     linear in the free blocks.
+  3. *Boundary tags plus segregated free lists with a class bitmap* (chosen): every
+     call bounded by a constant, same header size, about 550 more lines than D-013 (`malloc.c` and `malloc-debug.h`: 1,025 against 470).
+  4. *A balanced tree of free blocks by size* (exact best fit in O(log n)): more code
+     and more metadata to validate, and no measured need.
+  5. *Size-class slabs plus `mmap` for large blocks*: changes D-013's one-arena model
+     and the ENOMEM behaviour under a limited `brk`; much larger.
+- **Choice (option 3), as amended after the PR #128 review (2026-12-07):**
+  - *Files:* `sloplibc/src/malloc.c` (the allocator; until 2026-12-07 `stdlib.c`, which
+    held nothing else), `malloc-debug.h` (debug-mode checks) and `malloc-test-hooks.h`
+    (test-only hooks); both headers are included only by `malloc.c`, so each build is
+    one translation unit (the move was proven object-identical in all eight builds).
+  - *Header (default build), 32 bytes as before:* magic, payload size, payload size of
+    the physically previous block (0 for the first), free flag. No pointers. A free
+    block's list links (next, previous) sit in the first 16 bytes of its own payload;
+    every payload has at least 16 bytes, so the minimum block stays 48 bytes and the
+    overhead per allocation is unchanged: 32 bytes plus rounding to 16. The debug
+    header grows from 48 to 64 bytes (the links move into the header so the poison in
+    the freed payload stays intact): 16 bytes more per debug allocation.
+  - *Free lists:* 171 classes: one per 16 bytes from 16 to 240, then four per power of
+    two up to the largest possible payload (below 2^47: class 170). A bitmap of three
+    64-bit words marks the non-empty classes; the first non-empty class at or above a
+    given one costs at most three word tests and a count-trailing-zeros. `size_class`
+    clamps to the table whatever it is given, so no header value can index outside it.
+    New free blocks go to the front of their list.
+  - *`malloc`:* when the request's own class may hold blocks too small for it (classes
+    from 256 bytes up, request above the class's lower bound), its first 8 entries are
+    tried; then the first block of the first non-empty class whose blocks all fit is
+    taken. Nothing further is searched: a fitting block deeper in the own class is
+    passed over and the heap grows instead, except the free last block: when it fits,
+    `extend_heap` unlinks it and uses it as it is (2026-12-11). Requests of 64 KiB or
+    more are cut from the top of the chosen free block, smaller ones from its bottom.
+  - *The free last block (review finding of 2026-12-07, fixed 2026-12-11):* eight
+    smaller entries of the request's class can hide a free last block of the same class
+    that fits. Before the fix `extend_heap` then extended that block by "request minus
+    its size", an unsigned difference that wrapped; the wrapped value failed
+    `page_round`, so `malloc` returned ENOMEM with the break unrestricted and room in
+    the heap (the debug build, which never extends a free last block, appended a new
+    block instead, or returned ENOMEM under a limited break). Now `extend_heap` first
+    validates the last block as before (sane header, ends exactly at the heap end), then
+    unlinks and returns it when it is free and fits, in both builds; it extends it only
+    when it is smaller than the request, so the difference cannot wrap.
+  - *`free`:* both neighbours are reached through the boundary tags and merged at once
+    when free (default build), so no two free blocks are ever adjacent and there are at
+    most (live blocks + 1) free blocks. A merged-away header has its magic wiped. The
+    debug build still never merges.
+  - *`realloc`:* shrinks in place, giving back the rest only when it exceeds an eighth;
+    grows into a free successor; when the block ends the heap (or only a free last block
+    follows) and no free block elsewhere fits, grows the heap under it; otherwise moves.
+    A block realloc has to grow gets an eighth more than asked (headroom), so a block
+    grown in small steps moves or grows only once per eighth of its size; a moved block
+    is cut from the top only when it comes from the last block, so it ends the heap and
+    grows there next time. Copies use the old block's capacity, as in D-013.
+  - *Growth:* the heap grows from its end with `brk(2)` by at least 64 KiB; when that
+    fails it retries with just what the request needs, and (default build) a free last
+    block is extended instead of leaving a gap. Memory is still never returned.
+- **The checking invariant.** No size read from a header is used to compute an address,
+  to choose a list or to decide a fit until the boundary information on both sides of
+  what is touched agrees: the block's size against the next block's previous-size
+  record (or, for the block that ends the heap, `last_block` being that block), and its
+  previous-size record against the previous block's size when the previous block is
+  touched. Where each header field is read:
+  - `free`/`realloc` on a pointer: the magic first (else "not a block"); then
+    `header_sane` (size and previous size within the arena) and `next_block` (successor
+    agreement) and `prev_block` (predecessor agreement) before anything is changed; a
+    free successor's own successor is checked before its size is merged
+    (`absorb_next`, realloc's grow path); a free predecessor was checked by `prev_block`.
+  - `malloc`: every list entry probed or taken passes `check_listed`: in the arena,
+    sane, free, of its list's class, back link matching, and `next_block` (successor
+    agreement) before its size decides the fit; this covers the exact-fit and
+    no-split paths (`nosplit-exact`, `nosplit-near`). `cut_top`/`split_block` then use
+    that checked size.
+  - `extend_heap` and realloc's growth at the end: `last_block` must be sane and end
+    exactly at the heap end before its size is used, to decide a fit (the free last
+    block reused as it is, then unlinked by `bin_remove`) or the growth.
+  - `bin_remove`: list neighbours must be free blocks with the magic inside the arena
+    and point back before any write (safe unlink); a list walk checks each back link.
+  - The debug build's per-call walk uses `check_listed` too.
+- **Per-call bound** (headers, list entries and bitmap words examined; copying and
+  zeroing not counted): `malloc`/`calloc` at most 24 (3 bitmap words, 8 probes of 2,
+  one entry of 2 plus its unlink, the split's successor, a merge of the rest with a free
+  successor: 2 + 1; the free last block reused after the probes costs 3 + 16 + 1 for
+  its unlink = 20, and its split has no successor to check); `free` at most 5; `realloc` at most 59 (its own 2 checks, 1 for a
+  free successor, 3 bitmap words, an allocation with headroom that fails, one without,
+  and the `free`); in practice 35 when the heap can grow. No sequence of calls exceeds
+  these, including under exhaustion: the price is that ENOMEM can be returned while a
+  free block of the request's own class (each smaller than 5/4 of the request's class
+  bound) that fits lies beyond the 8 probes. The test asserts at most 64 after every
+  call; measured maxima below.
+- **Heap bound.** The heap grows only when no free block of a class above the
+  request's, none of the 8 probed and not the free last block fits. Every free block is then smaller than 5/4
+  of the largest request's class bound, and there are at most (live blocks + 1) of
+  them, so: heap ≤ live payload × 9/8 (realloc headroom) + 32 × live blocks +
+  (live blocks + 1) × (5/4 × largest request + 48) + 64 KiB. A bounded live set
+  therefore bounds the heap; `straddle` and `creep` assert this formula.
+- **Measurements** (2026-12-07, `malloc-test`, identical in the build container and the
+  test VM; D-013 = D-013's allocator built with the same hooks; "max/call" is the most
+  any single call examined):
+
+  | workload | calls | D-013 visits | new visits | new max/call | D-013 heap | new heap |
+  |---|---|---|---|---|---|---|
+  | fifo 4k / 64k | 8,002 / 128,002 | 16.0 M / 4,096 M | 20,018 / 320,243 | 4 / 4 | 0.52 / 7.91 MB | 0.52 / 7.91 MB |
+  | lifo 4k / 64k | 8,002 / 128,002 | 16.0 M / 4,096 M | 20,018 / 320,282 | 4 / 4 | 0.52 / 7.91 MB | 0.52 / 7.91 MB |
+  | random 4k / 64k | 8,004 / 128,004 | 18.7 M / 4,778 M | 22,033 / 352,185 | 5 / 5 | 0.59 / 8.43 MB | 0.59 / 8.39 MB |
+  | vector 4k / 64k | 28,016 / 448,020 | 115 M / 29,284 M | 107,558 / 1,717,411 | 11 / 11 | 1.51 / 23.33 MB | 1.57 / 24.90 MB |
+  | steady 4k / 64k | 8,002 / 128,002 | 5.66 M / 117 M | 25,854 / 432,109 | 20 / 20 | 3.34 / 4.00 MB | 3.15 / 4.06 MB |
+  | frag 4k / 64k | 10,004 / 160,004 | 29.0 M / 7,430 M | 27,026 / 432,344 | 5 / 5 | 0.79 / 12.10 MB | 0.79 / 12.08 MB |
+  | large 4k / 64k | 8,034 / 128,502 | 12.3 M / 3,988 M | 26,406 / 447,181 | 5 / 13 | 15.1 / 34.5 MB | 15.1 / 44.9 MB |
+  | scan 1k / 4k / 16k | 10,010 / 40,014 / 160,014 | — | 43,140 / 172,507 / 689,893 | 20 / 20 / 20 | 3.01 / 11.67 / 45.40 MB | 3.87 / 15.40 / 61.26 MB |
+  | straddle 1k / 4k / 16k | 2,002 / 8,002 / 32,002 | — | 5,998 / 31,430 / 138,159 | 6 / 20 / 20 | 0.85 / 1.31 / 1.31 MB | 0.85 / 1.31 / 1.38 MB |
+  | creep 1k / 4k / 16k | 2,002 / 8,002 / 32,002 | — | 18,532 / 79,392 / 331,199 | 20 / 20 / 20 | 7.45 / 12.05 / 12.23 MB | 7.30 / 11.71 / 12.17 MB |
+  | ladder 1k / 4k / 16k | 3,001 / 12,001 / 48,001 | — | 8,417 / 31,794 / 126,257 | 8 / 8 / 11 | 0.13 / 0.20 / 0.67 MB | 0.13 / 0.26 / 0.55 MB |
+
+  `scan` is the review's adversary: n blocks of 1,264 bytes freed, n of 1,024 freed on
+  top of them in the same class, larger free space used up, then n requests of 1,264.
+  The first-round allocator examined 1,006 / 4,006 / 16,006 headers in one call there;
+  now 20, and the heap grows instead (1.28–1.35 times D-013's). `straddle` (1,024 live
+  blocks replaced by alternately 1,024 and 1,264 bytes) and `creep` (64 live blocks of
+  64–128 KiB creeping up) aim at the "pass over deeper own-class blocks" rule with a
+  bounded live set: their heaps stay at D-013's and well within the bound above.
+  `ladder` (one block grown by 16 bytes per call between short-lived 16-byte blocks)
+  reached 6 to 10 times D-013's heap before the headroom and growth-at-the-end rules.
+  The large-block trace (`large`) uses 30 % more heap than D-013 at 64,000 (44.9 against
+  34.5 MB; equal at 4,000), the figure the owner accepted. The differential traces peak
+  at 22–31 per call. Rust (`malloc-scale-rust`, 1,024 / 2,048 / 16,384 / 131,072
+  entries): 68,402 / 122,714 / 1,034,824 / 8,770,309 visits, at most 9 in one call;
+  D-013: 50.1 M / 200 M / 12.8 G / not run. Wall clock in the container under Rosetta,
+  same program, for the record only: D-013 130 ms / 352 ms / 19.4 s, new 68 ms / 72 ms
+  / 78 ms and 224 ms for 131,072 entries.
+  Debug build (2,000 blocks; visits and freed bytes re-checked): the re-checked bytes
+  are as in D-013 (fifo 214 MB, vector 1.5 GB, large 36.8 GB; every call re-checks every
+  freed byte, compared eight at a time); visits are now O(free blocks) per call, with a
+  successor check per free block.
+- **What stays as in D-013:** single-threaded; one arena grown with `brk(2)`; 16-byte
+  payload alignment; `malloc(0)` returns NULL; `free(NULL)` is a no-op; an invalid
+  `free()` (outside the arena, misaligned or without the magic) and a second `free()`
+  of a block are silent no-ops in the default build; `calloc` zeroes and checks the
+  product for overflow; `realloc(NULL, n)`, `realloc(p, 0)`, the old block untouched when
+  `realloc` fails; ENOMEM with `errno` under a limited `brk`; memory is never returned to
+  the kernel; the 32-byte default header; every detection of the debug build (canary
+  overwrite, double free, write into freed memory, `realloc` of a freed pointer, invalid
+  free), each aborting with its diagnostic and status 134; `malloc-debug-test.sh`'s
+  assertions (two modes added: a write to the first and to the last byte of a freed
+  payload).
+- **What changes (caller-visible only for misuse, corruption or exhaustion):**
+  - Detected corruption ends the process in the default build too (decided by the owner).
+  - `realloc` of a block that was already freed ends the process with
+    "realloc of freed memory" and status 134 (the owner's decision; until this round it
+    returned EINVAL). "Already freed" is recognised by the block's free flag after its
+    magic, its header and both neighbours' boundary tags have passed the checks. A
+    pointer that is not a block (outside the arena, misaligned, no magic) still gets
+    EINVAL from `realloc` and a silent no-op from `free` (D-013); that includes a freed
+    block that has since been merged into the block before it, whose magic was wiped:
+    it cannot be told apart from any other non-block pointer. The debug build, which
+    never merges, has always aborted here; both builds now agree.
+  - If something other than the allocator moves the program break, further growth
+    fails with ENOMEM (accepted by the owner).
+  - Under exhaustion `malloc` may return ENOMEM although a fitting block of the
+    request's own class lies beyond its 8 probes (see the per-call bound); never when
+    that block is the free last block (2026-12-11).
+  - `realloc` keeps up to an eighth of headroom; a shrink by less than that gives
+    nothing back.
+  - Placement differs from address-ordered first fit; one `libc-test` check assumed it
+    and now verifies its premise (first round).
+  - The debug header is 64 bytes instead of 48.
+  - The allocator no longer reads memory outside its arena to check an invalid
+    pointer (D-013 read the 32 bytes before any pointer passed to `free`).
+- **Security analysis** (probes in `malloc-test-probe.c`, run against D-013's
+  allocator, the first round of this PR and the current code; "detected" means the
+  diagnostic and status 134 at the next call that touches the damaged header):
+  - *Overflow of 1, 8, 16, 17 or 32 bytes of zeros or of 'A's from one block into the
+    next, in use or free* (20 cases). D-013: 14 went unnoticed with no overlap; two
+    (16 and 17 bytes of 'A's into a free block) gave a block overlapping live data; 17
+    zero bytes (into a live or a free block) made the allocator walk without end (no
+    result within the probe's 20 s limit); 32 'A's (live or free) crashed with SIGSEGV.
+    The first round and now: all 20 detected, no overlap.
+  - *One forged size, magic intact, no addresses known* (`size-inside`, `size-skip`,
+    `end-size`, `free-grow`, `nosplit-exact`, `nosplit-near`, `realloc-merge`, the last
+    block's size: `last-shrink`, `last-grow`, sizes just past the arena) and *one forged
+    previous size* (`prev-size`, `prev-skip`, `prev-past-start`): D-013 gave an
+    overlapping block in five, crashed in three and noticed nothing in the rest; the
+    first round still gave an overlap in six and crashed in one (`last-grow` wrote past
+    the heap end); now all are detected.
+  - *A consistent forger*: an overflow that rewrites a whole header together with the
+    matching boundary record beyond it. Kept inside the damaged block (`forge-small`):
+    no overlap. Spanning the next block (`forge-large`: q's header, r's header as it
+    was, t's previous size; 216 bytes written, layout known, no addresses): the
+    allocator hands out a block that overlaps the live block r, undetected. D-013 under
+    the same probe crashed; but D-013 also let a 24-byte overflow that forges one header
+    with a `next` pointer make `malloc` return an arbitrary address outside the heap (a
+    scratch probe of D-013's layout returned a static variable's address).
+  - *Write after free of a free block's list links*: without addresses (zeros, 'A's):
+    zeros change nothing (no overlap), 'A's are detected. With heap addresses and two
+    attacker-controlled blocks around a victim (`uaf-forge`: the link points at a fake
+    free block whose size reaches a forged boundary record in the second block): the
+    allocator hands out a block overlapping the victim, undetected, inside the arena.
+    (D-013 keeps its links in the header, not the payload, so that probe does not apply
+    to it; its header pointer is the arbitrary-address case above.)
+  - *What holds:* no pointer the allocator follows, writes through or returns lies
+    outside [heap start, heap end): every computed address and every list link is
+    checked against the arena first. Overflows of the kinds above that do not rewrite
+    consistent boundary information are detected. What does not hold: a forger who
+    rewrites consistent headers (216 bytes here) or who knows heap addresses and
+    controls block contents can obtain an overlapping block inside the arena. There is
+    no secret cookie; this is hardening, not a guarantee (AGENTS.md §8a).
+  - *Cost:* the checks are part of the visit counts above. `malloc.o` is 5,079 bytes of
+    code and 1,424 bytes of zero-initialised data (D-013's `stdlib.o`: 1,446 and 16), so
+    each of the 12 runtime binaries that link the allocator (getty, login, passwd,
+    slopbox, slopctl, slopinit, sloplog, sloplogd, slopnet, slopsh, slopuser, spam) has
+    3,633 bytes more code (about 43.6 KB in all) and 1,408 bytes more zero-initialised
+    data per process (no file space). Computed from the objects, not by relinking.
+  - *Defined behaviour:* addresses are compared as integers (`unsigned long`), never as
+    pointers into different objects; a pointer passed in is converted to a header
+    address with integer arithmetic and checked against the arena before it is
+    dereferenced; headers are only accessed through the `block` type at 16-byte
+    aligned addresses; the list links, which share bytes with the program's data, and
+    the debug poison words are read and written with `__builtin_memcpy`, which GCC
+    inlines as plain loads and stores (still a builtin under `-fno-builtin`; the object
+    calls `memcpy` only from `realloc`). Size arithmetic is bounded: requests above the
+    user address space fail with ENOMEM before any sum, every size read from the heap is
+    checked against the arena before it is added, and `size_class` clamps. The UBSan
+    builds run every workload, the differential traces and every probe without a trap.
+- **Tests** (all in `make check` through `malloc-test-run` and `malloc-debug-run`; work
+  is counted, not timed, D-081): see TESTING.md. The instrumented build counts visits
+  per outermost call (public entry points renamed by function-like macros in the test
+  build only); the script checks with `nm` that none of the four libraries contains it.
+  History: the first-round tests and the review-round tests were committed before their
+  fixes; before this round's fix the per-call checks failed on `scan` (1,006 to 16,006
+  in one call), `ladder` exceeded twice D-013's heap, and eight corruption probes
+  overlapped, crashed or returned EINVAL. Of the review's 18 mutants, the four that
+  survived (M10 a header bound loosened by 32 bytes, M13 the debug poison check skipping
+  the last 8 bytes, M15 unbounded own-class probes, M18 `next_block` without the
+  boundary-tag comparison) now fail: M10 in `size-past-end16`/`32` (wrong diagnostic),
+  M13 in `malloc-debug`'s `uaf-last`, M15 in `scan` (per-call budget), M18 in
+  `size-skip`. The free-last-block case (`malloc-test tail unlimited|pinned`, all four
+  builds) was committed before its fix and failed on the unfixed allocator: the default
+  and UBSan builds returned ENOMEM (errno 12) in both modes, the debug builds grew the
+  heap by 65,536 bytes (unrestricted) or returned ENOMEM (pinned break).
+- **Evidence (review round, 2026-12-07, arm64 Mac: build container, test VM and QEMU
+  under TCG):** `malloc-test-run` and `malloc-debug-run` PASS in the container and in the
+  test VM as root; `libc-test-run` PASS in all four builds in the test VM as an
+  ordinary user (127 s) and as root (129 s; the usual `finit_module` SKIP);
+  `make run-test-libc` and `make run-test-libc-ubsan` (`TIMEOUT=300`) PASS (10 s each);
+  `ubsan-trap-run` PASS in the container; `slopsh-test` PASS (171 tests) and
+  `spam-unit-run` PASS (3,113 checks) in the VM; `-fanalyzer` clean on `malloc.c` (four
+  builds), `malloc-test.c`, `malloc-test-probe.c` (with its two documented exemptions)
+  and `malloc-debug.c`; Clippy clean on `malloc-scale-rust`. The file move was checked
+  object for object (eight builds) and with identical suite output. Not run locally:
+  `make check`, `make run-tests`, `repro-check`, the full `make analyze` (CI).
+- **Evidence (free last block, 2026-12-11, build container on the arm64 Mac, after
+  merging `main`):** `malloc-test-run` FAIL before the fix with exactly the eight new
+  `tail` runs failing, PASS after it; every other line of its log (each workload, the
+  Rust test, each differential trace, in all four builds) is identical before and
+  after, so the measurements and maxima above are unchanged; the reused last block's
+  call examined 20 in the default and UBSan builds (41 in the debug builds, which walk
+  every free block). `malloc-debug-run` PASS; `-fanalyzer` clean on `malloc.c` (default
+  and debug), `malloc-test.c`, `malloc-test-probe.c` and `libc-test.c` (debug), run
+  through `scripts/analyze.sh` with `ANALYZE_ROOTS`. Not run locally: `libc-test-run`,
+  `make check`, `make run-tests`, `repro-check`, the full `make analyze` (CI).
+- **Consequences:** still not thread-safe; memory is never returned to the kernel; the
+  debug build remains O(freed bytes) per call by design. The consistent-forger and
+  known-address residuals above remain.
+- **The owner's decisions (2026-12-07, relayed by the project member who forwards them;
+  the owner's wording):**
+  1. Detected heap corruption in the normal build: "the process prints the message and
+     exits with status 134" (as implemented). Confirmed. What callers see: the
+     allocator calls `_exit(134)`, so the parent sees a normal exit with status 134, not a
+     death by SIGABRT; shells and slopinit report an exit code, not "Aborted". The debug
+     build has always exited this way; it is the same `heap_fatal` path. Reviewer's note:
+     it only earns its keep with the boundary checks of this round in place.
+  2. `realloc` of a block that was already freed: "treated as corruption: the message and
+     exit 134". Implemented in this round (it returned EINVAL before); the reviewer had
+     recommended the same, since in practice it is a use after free.
+  3. A moved program break makes further growth fail with ENOMEM: accepted.
+  4. Workloads with very large blocks may use up to about 30 % more heap: accepted. The
+     figure after this round is the same: `large` 44.9 MB against D-013's 34.5 MB (30 %);
+     the new adversarial traces stay within 1.35 times (`scan`).
+  5. Because detected corruption ends the process, "code running as PID 1 does not
+     allocate" becomes a project rule (ARCHITECTURE.md §2). **Finding:** it does allocate
+     today. `slopinit` links the allocator and calls it in PID 1: `logfwd.c` mallocs and
+     frees every journal record it forwards from a service's output, `main.c` calls
+     `setenv` for the default environment (sloplibc copies `environ` to the heap), and
+     unit loading calls `opendir`, `slop_config_parse_file`, `getpwnam` and `getgrnam`,
+     which allocate in sloplibc (`supervise.c`'s `setenv`/`initgroups` run in the forked
+     child and do not count). So a detected heap corruption in PID 1 ends PID 1 and the
+     kernel panics. The premise "it does not today" was wrong; no build-time check was
+     added, because it would fail now; making slopinit allocation-free (a fixed record
+     queue, environment and unit loading without the heap) is a separate task in
+     STATUS.md.
+     *The owners' answers (relayed by the project member who forwards the owners'
+     decisions, 2026-12-11):* until slopinit is allocation-free, a heap corruption
+     detected in PID 1 "ends like every other process (the system stops)": no exception
+     for PID 1, which is what is built. Making slopinit allocation-free (a separate pull
+     request in `slopinit`): "Do it now". That work has not been started.
+
+## D-125 — `ioctl_int` for virtual-terminal requests that take an integer
+
+- **Date:** 2026-12-10 · **Status:** implemented (display workstream, phase G1a).
+- **Problem:** D-055 fixed `ioctl(fd, request, void *arg)` because every existing caller
+  passed a pointer. The virtual-terminal requests `KDSETMODE` and `VT_ACTIVATE` take a
+  mode or number as an integer value, not an address; passing a pointer would hand the
+  kernel the pointer's value.
+- **Options:** change `ioctl` to a variadic function; cast an integer to a pointer at
+  each call site; add a second named wrapper for integer arguments.
+- **Choice:** add `int ioctl_int(int fd, unsigned long request, unsigned long arg)`.
+  `ioctl` keeps its pointer contract. `slopgfx` uses `ioctl_int` for `KDSETMODE` on
+  `/dev/tty0` to enter `KD_GRAPHICS` and restore `KD_TEXT`.
+- **Why:** this keeps the common wrapper type-safe and makes the unusual calling
+  convention explicit at the call site instead of hiding a pointer/integer cast.
+- **Evidence (2026-12-10):** `libc-test` passes on the host and in QEMU with `ioctl_int`
+  returning `EBADF` for a bad descriptor and `ENOTTY` for a regular file, and
+  `run-test-gfx` uses `KDSETMODE` successfully in the booted guest.
+- **Consequences:** there are two ioctl entry points, and a future caller must choose
+  the one matching the request's argument type. Neither accepts variadic arguments.
+
+---
+
+## D-153 — Shared aligned allocation for C and Rust
+
+- **Date:** 2026-12-14 · **Status:** accepted; supersedes the over-aligned allocation
+  part of D-065.
+- **Problem:** Rust stored a private base pointer before each over-aligned object.
+  A POSIX caller must be able to pass the returned pointer directly to `free`.
+- **Choice:** implement `posix_memalign` in the D-121 heap. Above 16 bytes, reserve
+  space for a free prefix and alignment padding, split at the aligned user address
+  (including the debug guard offset), and return unused space to the bins. This
+  costs some extra space during placement but keeps ordinary headers, guard checks
+  and `free` instead of adding a second pointer format or mapping each object.
+  A valid zero-size request returns NULL successfully. Errors leave the output
+  and errno intact. Rust still grows over-aligned blocks by allocating, copying
+  and freeing because plain `realloc` need only preserve 16-byte alignment.
+
+---
+
+## D-154 — Initial-thread static TLS on x86_64
+
+- **Date:** 2026-12-14 · **Status:** accepted for Slopinux static ET_EXEC;
+  D-156 extends the initial-thread design to private workers.
+- **Problem:** local-exec thread-local variables require a thread pointer before
+  their first access. Linux supplies ELF metadata but no userspace TLS runtime.
+- **Choice:** use the kernel's `AT_PHDR`, `AT_PHENT` and `AT_PHNUM` at startup,
+  not linker-specific section symbols. With no `PT_TLS`, leave FS alone.
+  For one GNU ld aligned TLS segment, use an anonymous zero-filled mapping,
+  copy only the file-backed prefix from a readable load segment, and keep it
+  for process lifetime. No ordinary heap allocation or `errno` before FS setup.
+- **Layout:** x86_64 variant II. Place the template at the thread pointer minus
+  `p_memsz` rounded up to `p_align`; the thread pointer itself is aligned to
+  at least 16 and contains its own address at offset zero. Use `ARCH_SET_FS`.
+  This supports both a single `.tbss` byte and over-page alignment. No dynamic
+  modules, DTV, shared libraries, secondary threads or TLS destructors.
+- **Errors:** reject inconsistent metadata, unsupported alignment, length
+  overflow and syscall failures before `main`. Attempt a raw diagnostic and
+  `_exit(127)`; process exit also releases a mapping if setting FS failed.
+  The inputs are the running executable's kernel-provided headers, not ELF
+  files supplied by callers.
+
+---
+
+## D-155 — One thread-local errno slot for C and Rust
+
+- **Date:** 2026-12-14 · **Status:** accepted for the D-154 static runtime.
+- **Problem:** a process-global `errno` shares errors across TLS contexts.
+  Rust's `extern` data declaration cannot access a C TLS object as ordinary data.
+- **Choice:** C's `errno` is a writable macro dereferencing `__errno_location()`.
+  The function returns the address of a private `_Thread_local int`. Rust calls
+  the same accessor on every read and write instead of caching an address or
+  defining a second slot. Unknown-number `strerror` formatting also uses TLS.
+  The raw syscall convention is unchanged.
+- **Consequences:** rebuild objects referencing the old global symbol; even
+  `slophello` now needs a TLS image. No calls that use errno before FS setup.
+  A fork inherits the caller's error value; a newly initialized TLS image starts
+  at zero. This does not make the allocator or other shared libc state thread-safe.
+
+---
+
+## D-156 — Internal joinable workers with guarded stacks and static TLS
+
+- **Date:** 2026-12-14 · **Status:** accepted, internal only; extends D-154.
+  D-157 supersedes the restriction on heap use. D-158 adds key destructors.
+- **Problem:** a second thread must start with a fresh TLS image, a different
+  stack and a way to return without terminating the process. The ordinary
+  syscall wrapper returns through its caller's stack. The namespace `slop_clone`
+  deliberately creates processes and cannot serve this purpose.
+- **Choice:** separate TLS image preparation from setting FS. Map a 256 KiB
+  stack above an inaccessible page and pass the new thread pointer to
+  `clone` with `CLONE_SETTLS`. An x86_64 trampoline enters C on the new
+  stack and uses `exit`, not `exit_group`. No heap or global thread registry.
+- **Ownership:** one creator, one stable zeroed handle, one join. The kernel
+  sets the TID before the worker runs and clears it on exit. Never write the
+  returned ID back over a possible zero. Wait on this word with shared
+  `FUTEX_WAIT` (kernel wake on clear), rechecking after races and interrupts.
+  A separate release/acquire flag publishes callback writes. Only after both
+  events may the creator reclaim TLS and stack and reuse the handle.
+- **Failed launch (#281, 2026-12-17):** no worker exists to join. Attempt
+  both unmaps independently, clear the handle and return the launch error.
+  A mapping the kernel refuses to unmap can remain until process exit.
+  A failed join instead retains ownership so the caller can retry.
+- **Limits:** no public pthread interface, cancellation, detach, TLS destructors
+  or general thread safety. Internal callbacks must return normally, not retain
+  pointers into worker storage, and avoid the heap, stdio and other shared state.
+  The Rust callback bridge lives only in the test fixture. D-163 and D-164
+  supersede the lifecycle limits and remove that bridge.
+
+---
+
+## D-157 — Private futex mutex for the shared heap
+
+- **Date:** 2026-12-14 · **Status:** accepted; amends D-121 and D-156.
+- **Problem:** independent TLS does not isolate a shared `brk` arena. A worker
+  could observe a half-updated free list, and a process copy could inherit a
+  lock owned by a thread that does not exist in the child.
+- **Choice:** one non-recursive, process-private mutex per arena rather than
+  per-bin locks or thread-local caches. The fast path uses acquire CAS (0 to 1).
+  Slow contenders exchange 2, sleeping only if still contended. An unlock
+  releases to 0 and wakes one private futex waiter if it replaced 2. A woken
+  winner keeps state 2 so other sleepers get a turn. Retry interruptions and
+  value races; unexpected futex errors terminate rather than access unlocked
+  metadata. There is no fairness guarantee.
+- **Boundaries:** `malloc`, `free`, `realloc` and `posix_memalign` lock once;
+  internal release and allocation never reacquire. `calloc` zeroes its own
+  unpublished allocation after `malloc` returns. Both `fork` and namespace
+  `slop_clone` hold the lock over process copying and release on both sides.
+  This protects only the arena. No async-signal safety, general pthread API,
+  or synchronization of stdio, environment or other shared libc state.
+- **Cost:** one lock serializes heap metadata and moving realloc copies. D-121
+  bounds metadata visits, not elapsed time under contention. Test builds
+  record visits inside the critical section.
+
+---
+
+## D-158 — Thread-specific keys and worker exit destructors
+
+- **Date:** 2026-12-14 · **Status:** accepted for the key subset of `pthread.h`.
+- **Problem:** Rust and C callbacks need per-thread values with cleanup before
+  join. Deleting a key must invalidate associations even in other live threads.
+- **Choice:** 128 process-wide slots protected by a private mutex. An unsigned
+  key combines slot and generation; retire a slot before generation wrap.
+  Static TLS stores a key and pointer per slot (2048 bytes per thread on
+  x86_64 when linked). This avoids allocation on lookup, a thread registry
+  and scanning foreign TLS on deletion. Fork paths lock keys before the heap
+  and release in reverse order.
+- **Lifetime:** on normal worker return, clear a binding only when dispatching
+  its destructor, before invoking it outside the mutex. Keys without a destructor
+  remain readable throughout teardown (#281). Revisit bindings for at most four
+  passes. Publish completion afterwards. Deletion or replacement never invokes
+  cleanup; callers manage the displaced value and must coordinate deletion
+  with any destructor already selected for dispatch. Process exit is not worker
+  return. This does not implement native Rust TLS destructors, `pthread_exit`,
+  cancellation or public thread creation.
+
+---
+
+## D-159 — Per-thread token and calendar results with a locked zone cache
+
+- **Date:** 2026-12-14 · **Status:** accepted; supersedes the relevant storage
+  choices in D-014 and D-016.
+- **Problem:** a worker could redirect another thread's `strtok` cursor,
+  overwrite `gmtime` and `localtime` results, and change `tm_zone` even for
+  caller-owned `localtime_r` output when reloading the process zone.
+- **Choice:** delegate `strtok` to `strtok_r` with a TLS cursor. Use separate
+  TLS calendar results and copy names into the caller thread's storage. Keep
+  distinct slots for standard and daylight rules and preserve TZif string
+  offsets (including suffix sharing). UTC is a literal. Do not copy the large
+  transition arrays or 64 KiB file buffer into each thread.
+- **Synchronization:** hold a private mutex for `tzset`, `localtime_r` and
+  the entire `mktime` search including its final conversion. Internal helpers
+  never reacquire it. Both process-copy paths lock zone, keys, then heap.
+  Open zone paths nonblocking and check the opened descriptor for a regular
+  file before reading, so a FIFO cannot stall the lock waiting for a peer (#281).
+- **Limits:** copy names before thread exit or a conversion with different
+  rules on that thread. Applications must still serialize environment writes
+  with lookups and direct reads of `tzname`, `timezone` and `daylight` with
+  updates. `strtok_r` remains necessary for nested scans in a single thread.
+
+---
+
+## D-160 — Locked environment and one retained lookup per thread
+
+- **Date:** 2026-12-14 · **Status:** accepted; extends D-016 and D-159.
+- **Problem:** a lock around `getenv` alone cannot stop a writer from freeing
+  the returned string after unlock. Copying on lookup can fail under memory
+  pressure and breaks pointer comparisons in `slopsh`; keeping every obsolete
+  value forever makes memory use depend on the entire write history.
+- **Choice:** serialize lookups, updates and ownership metadata. A TLS record
+  per reader links its last managed entry into a list under the environment
+  mutex. On removal, transfer responsibility for freeing the string to one
+  reader; on release, pass it to another reader of that string or free it.
+  At most one obsolete string per reader is retained. Lookup and removal
+  need no allocation, at the cost of scanning readers. Release after key
+  destructors and before join. Fork and namespace clone lock zone, environment,
+  keys, heap in that order. The child drops absent readers after unlocking the
+  heap, retaining its own lookup.
+- **Contract:** the latest `getenv` result survives libc writers until this
+  thread calls `getenv` again (even a miss) or exits. Copy for longer use.
+  Internal queries do not consume that guarantee. Direct `environ` traversal
+  still requires excluding writers; caller-provided arrays and strings remain
+  caller-managed. Rust's pointer accessor locks the read, not dereferences.
+- **Time zones:** snapshot both `TZ` and the effective `TZDIR` under one
+  environment lock and release before any file I/O. Either can invalidate
+  the cache. An oversized directory fails relative lookup without truncation.
+
+---
+
+## D-161 — Thread-local account lookup results and process-wide trust policy
+
+- **Date:** 2026-12-14 · **Status:** accepted; amends D-047, D-076 and D-077.
+- **Problem:** a lock around the parser would not keep an earlier caller's
+  record, strings, group members or diagnostic alive after the lock is released.
+  Making the trust switch local would let workers miss a process requirement.
+- **Choice:** keep the three record types, group member arrays, failure record
+  and three heap buffer pointers plus the shadow byte count in static TLS. Each lookup still reads the
+  whole file and invalidates only this thread's result for that database.
+  The one MiB bound applies per database per thread; file contents are not
+  preallocated in TLS. Free all three buffers after key destructors and before
+  publishing worker completion, including after failed parsing. Keep the
+  pointers and cleanup in a separate object so thread teardown alone does
+  not link the parsers. Callers must copy results before worker return.
+- **Shadow lifetime (#281, 2026-12-17):** wipe the full input length with
+  volatile stores before freeing any shadow copy, including partial reads,
+  validation, replacement and teardown. Growth allocates and copies before
+  wiping the old block; `realloc` could free it internally. Parsing inserts
+  NULs, so string length cannot measure the data to erase.
+- **Trust:** publish the process-wide enabled bit and 32-bit owner in a single
+  atomic word. Each file check reads one snapshot. Effective uid zero still
+  requires root ownership regardless of the switch. Set policy before
+  dependent reads; changes do not retroactively invalidate returned results.
+
+---
+
+## D-162 — Per-stream stdio locking and fork handling
+
+- **Date:** 2026-12-14 · **Status:** accepted; extends D-015.
+- **Problem:** shared writes could mix the pieces of one formatted record,
+  while flush-all could walk a freed stream. One global I/O lock would let
+  an input wait block unrelated output, including a write that can unblock it.
+- **Choice:** one private mutex per stream. Hold it over a complete operation,
+  including all formatted fragments or the newline in `puts`. The prompt path
+  nests stdin then stdout. The registry mutex protects insertion, removal and
+  flush-all traversal. Under it, skip non-writing streams via atomic state,
+  then try each lock and recheck direction on contention and acquisition.
+  A blocked output flush holds the registry, so `fork`, `fopen` and `fclose`
+  in other threads can also wait for that output.
+  Complete direct uses before `fclose`; it flushes first, then takes registry
+  and stream locks before unlinking, and frees only after unlocking.
+- **Process copy:** take the registry before zone, environment, keys and heap.
+  Do not acquire every stream mutex. Before first use, stdio atomically
+  publishes a child hook. Only in the child, discard the buffers of busy
+  streams, set the error indicator and reset orphaned locks. Idle locks and
+  the parent are untouched. This does not synchronize shared descriptor
+  offsets or make stdio async-signal-safe. The exit flush hook also uses
+  atomic publication, retaining the optional link dependency of D-015.
+
+---
+
+## D-163 — Serialized process exit and static TLS destructors
+
+- **Date:** 2026-12-15 · **Status:** accepted; extends D-016 and D-158.
+- **Problem:** process handlers share a stack, but Rust TLS objects require
+  per-thread cleanup. Holding a registry lock across a callback deadlocks if
+  it registers another callback. A pthread key alone has a four-pass limit
+  and does not provide reverse registration order.
+- **Choice:** protect `atexit` push, pop and the final registration cutoff
+  with a mutex. One process exit owner runs callbacks outside it. A recursive
+  exit continues the remaining stack; other callers wait for `exit_group`.
+  A fork child forgets an absent owner. Preserve the 32-handler limit.
+- **Static ABI:** `__cxa_thread_atexit_impl` pushes a heap node on this
+  thread's TLS stack or fails with -1. No DSOs can unload. Pop and free
+  before calling, including registrations from a destructor. On thread exit
+  drain TLS, then pthread keys, then any newly registered TLS callbacks,
+  before releasing libc buffers. `exit` drains only the calling thread's TLS
+  before process handlers and stdio. `_exit` bypasses cleanup.
+
+---
+
+## D-164 — Public x86_64 pthread lifecycle, join ownership and detached teardown
+
+- **Date:** 2026-12-15 · **Status:** accepted for R3; extends D-156.
+- **Problem:** public handles cannot borrow the creator's stack. Both joining
+  and detaching must work after a fast return, without dereferencing stale
+  pointers or unmapping a stack that is still in use.
+- **Choice:** monotonically assigned unsigned-long IDs with a locked registry
+  of heap records. Fail closed on ID wrap. Reserve one joiner, unlock before
+  the kernel wait, then remove the record after successful reclamation.
+  The public default is a 2 MiB stack plus a 4 KiB guard. Check sizes and
+  round each up independently to pages; zero guard is an explicit opt-out.
+  The private fixture API retains its 256 KiB stack.
+- **Detach:** if teardown has already selected the join path, the detacher
+  collects the result itself. Otherwise the worker unlinks its record, blocks
+  signals and disables the kernel clear-TID address before freeing the record.
+  A register-only x86_64 tail unmaps TLS and stack then exits the thread.
+  Returning from a worker and `pthread_exit` share cleanup. The final live
+  thread calls `exit(0)` and stays counted while running callbacks, which
+  can create and join workers. Returning from `main` terminates the process.
+- **Credentials:** `setuid`, `setgid` and related setters affect only the
+  calling thread. Drop privileges before starting workers; existing peers
+  retain their credentials.
+- **Fork:** registry lock order is streams, exit callbacks, zone, environment,
+  thread handles, keys, heap. The child retains only the caller's identity;
+  other handles are invalid. It does not walk and free other threads' copied
+  stacks, TLS or heap allocations; those copies persist until exec or exit.
+- **Scope:** handle operations target threads created by `pthread_create`.
+  No cancellation, unwinding, custom stack addresses, scheduling attributes
+  or general POSIX thread compatibility. Return normally from Rust callbacks:
+  direct `pthread_exit` does not unwind Rust stack locals. Integration with
+  upstream `std` and its actual TLS registration path is R5.
+
+---
+
+## D-165 — Returning x86_64 signal handlers and alternate stacks
+
+- **Date:** 2026-12-15 · **Status:** accepted; supersedes the disposition-only
+  restriction of D-030. Existing event loops still use signalfd.
+- **Problem:** a synchronous stack fault cannot wait for an event loop.
+  Rust 1.96 `sys/pal/unix/stack_overflow.rs` needs a fault address, a working
+  signal stack and the usable stack boundary. Blocking I/O must expose EINTR.
+- **Choice:** retain the native eight-byte mask. Translate `sigaction` to the
+  kernel layout, install an internal `rt_sigreturn` assembly trampoline and
+  hide `SA_RESTORER` on readback. Accept `SA_SIGINFO`, `SA_ONSTACK` and
+  `SA_RESTART`; reject unknown bits. Expose the sender and synchronous fault
+  variants of x86_64 siginfo. `raise` targets this thread via tgkill.
+- **Ownership:** the caller installs a `sigaltstack` per thread, keeps it alive
+  until disabled and uses only async-signal-safe operations in handlers.
+  `pthread_getattr_np` reports the current worker's actual page-rounded usable
+  stack and guard separately. `pthread_attr_t` gains a query-only base pointer;
+  rebuild C and Rust together. Return EOPNOTSUPP for peers and the initial
+  stack: neither RLIMIT_STACK nor the current stack pointer gives its exact
+  low boundary. The port must handle an unknown main-thread guard.
+
+---
+
+## D-166 — Native Unix I/O, process, path and lookup contract for Rust
+
+- **Date:** 2026-12-15 · **Status:** accepted for R4.
+- **Problem:** Rust's Unix platform layer has multiple OS-specific branches.
+  A static Slopinux target needs one tested route, not every GNU alias.
+- **Choice:** one syscall per vector or positional operation, with native
+  signed 64-bit offsets, short counts and EINTR visible. Use the `fork` +
+  child setup + `execvp` path, not `posix_spawn`. Lock the environment across
+  PATH search and exec; default `/bin:/usr/bin`, empty entry means current
+  directory. Preserve EACCES across misses. ENOEXEC is returned directly:
+  no implicit shell. `execvp` is not async-signal-safe.
+- **Paths:** `realpath` walks components without requiring procfs. Resolve
+  symlinks before `..`, cap expansion at 40 links and 4096 bytes including
+  NUL. NULL output transfers a heap string. This is path formatting, not
+  protection against concurrent filesystem changes.
+- **Lookup:** adapt the existing D-074 hosts/DNS resolver, not a second
+  implementation. A list owns its socket addresses; `freeaddrinfo` frees it.
+  Limit 64 addresses, TCP/UDP, IPv4/IPv6, numeric service or NULL. No service
+  database, canonical names, scope IDs or address sorting. Return EAI codes,
+  with errno for EAI_SYSTEM. The default resolver trust limits still apply.

@@ -43,6 +43,7 @@ version_of() {
     case "$1" in
         mke2fs|mke2fs\ *) mke2fs -V 2>&1 | head -n 1 ;;
         debugfs) debugfs -V 2>&1 | head -n 1 ;;
+        openssl) openssl version 2>/dev/null | head -n 1 ;;
         # shellcheck disable=SC2086
         *) $1 --version 2>/dev/null | head -n 1 ;;
     esac
@@ -111,11 +112,11 @@ check_rust() {
     fi
     printf '  %-22s %s\n' "$RUSTC" "$version"
     found=$((found + 1))
-    # clippy-driver prints "clippy 0.1.MINOR (...)" for rustc 1.MINOR.PATCH.
+    # Rustup includes build metadata; Arch can print just "clippy 0.1.MINOR".
     clippy_series=${rust_release%.*}
     version=$("$CLIPPY" --version 2>/dev/null)
     case "$version" in
-        "clippy 0.$clippy_series "*)
+        "clippy 0.$clippy_series"|"clippy 0.$clippy_series "*)
             printf '  %-22s %s\n' "$CLIPPY" "$version"
             found=$((found + 1))
             ;;
@@ -196,6 +197,7 @@ report cpio     yes "analyze-test tree copy"       || true
 report mke2fs   yes "Stage 6 disk images"          || true
 report fakeroot yes "Stage 6 /dev/console in disk images" || true
 report debugfs  yes "Stage 6 image shadow check"   || true
+report openssl  yes "sloptls loopback test peer, D-117" || true
 check_test_groups                     || true
 check_group "shell utilities" env grep timeout find sort cmp sed tee date cp chmod head realpath truncate awk mknod mkfifo sha256sum || true
 check_static_file crt1.o              || true

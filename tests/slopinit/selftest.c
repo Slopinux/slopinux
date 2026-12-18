@@ -245,9 +245,12 @@ static void test_mounts_and_environment(void)
     check(stat("/dev/null", &st) == 0 && S_ISCHR(st.st_mode),
           "devtmpfs provides /dev/null");
     check(stat("/run", &st) == 0 && S_ISDIR(st.st_mode), "/run exists");
+    /* The tmpfs default is 1777; /run must not be world-writable (STATUS audit). */
     check(stat("/run", &st) == 0 && (st.st_mode & 07777) == 0755 &&
               st.st_uid == 0 && st.st_gid == 0,
-          "/run is root:root mode 0755");
+          "/run is root:root 0755, not world-writable");
+    check(stat("/tmp", &st) == 0 && (st.st_mode & 07777) == 01777,
+          "/tmp is sticky and world-writable (1777)");
     {
         struct statfs fs;
         FILE *meminfo = fopen("/proc/meminfo", "r");
@@ -613,6 +616,89 @@ static void write_text(const char *path, const char *text)
     (void)close(fd);
 }
 
+static int read_text_file(const char *path, char *buffer, size_t cap)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    size_t used = 0;
+
+    if (fd < 0)
+        return -1;
+    for (;;) {
+        ssize_t n;
+
+        if (used + 1 >= cap) {
+            (void)close(fd);
+            return -1;
+        }
+        n = read(fd, buffer + used, cap - used - 1);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            (void)close(fd);
+            return -1;
+        }
+        if (n == 0)
+            break;
+        used += (size_t)n;
+    }
+    (void)close(fd);
+    buffer[used] = '\0';
+    return 0;
+}
+
+static int proc_status_contains(pid_t pid, const char *needle)
+{
+    char path[64];
+    char buffer[4096];
+    ssize_t n;
+    int fd;
+
+    if (snprintf(path, sizeof path, "/proc/%d/status", (int)pid) >=
+        (int)sizeof path)
+        return 0;
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return 0;
+    n = read(fd, buffer, sizeof buffer - 1);
+    (void)close(fd);
+    if (n <= 0)
+        return 0;
+    buffer[n] = '\0';
+    return contains(buffer, needle);
+}
+
+static int proc_environ_has(pid_t pid, const char *entry)
+{
+    char path[64];
+    char buffer[4096];
+    size_t entry_len = strlen(entry);
+    size_t start = 0;
+    size_t i;
+    ssize_t n;
+    int fd;
+
+    if (snprintf(path, sizeof path, "/proc/%d/environ", (int)pid) >=
+        (int)sizeof path)
+        return 0;
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return 0;
+    n = read(fd, buffer, sizeof buffer);
+    (void)close(fd);
+    if (n <= 0)
+        return 0;
+    for (i = 0; i < (size_t)n; i++) {
+        if (buffer[i] == '\0') {
+            if (i - start == entry_len &&
+                memcmp(buffer + start, entry, entry_len) == 0)
+                return 1;
+            start = i + 1;
+        }
+    }
+    return (size_t)n - start == entry_len &&
+           memcmp(buffer + start, entry, entry_len) == 0;
+}
+
 static int status_field_int(const char *text, const char *key)
 {
     const char *p = strstr(text, key);
@@ -890,6 +976,287 @@ static void test_reload(void)
     (void)unlink("/etc/slop/services/available/reload-b.conf");
 }
 
+/* A simple service is running from fork; wait for its post-exec environment. */
+static int identity_ready(int pid, const char *uid, const char *home)
+{
+    for (int i = 0; pid > 0 && i < 100; i++) {
+        if (proc_status_contains(pid, uid) && proc_environ_has(pid, home))
+            return 1;
+        sleep_ms(20);
+    }
+    return 0;
+}
+
+static void test_reload_identity(void)
+{
+    static char passwd_original[4096];
+    static char passwd_changed[4096];
+    static char group_original[32768];
+    static char group_changed[32768];
+    char output[8192];
+    int first_pid;
+    int second_pid;
+    int third_pid;
+
+    check(read_text_file("/etc/passwd", passwd_original,
+                         sizeof passwd_original) == 0 &&
+              read_text_file("/etc/group", group_original,
+                             sizeof group_original) == 0,
+          "the identity reload test reads the account databases");
+    (void)snprintf(passwd_changed, sizeof passwd_changed,
+                   "%s"
+                   "reloaduser:x:1010:1010:Reload First:/home/reload-first:"
+                   "/bin/slopsh\n"
+                   "reloadnext:x:1011:1011:Reload Next:/home/reload-next:"
+                   "/bin/slopsh\n",
+                   passwd_original);
+    write_text("/etc/passwd", passwd_changed);
+    (void)snprintf(group_changed, sizeof group_changed,
+                   "%s"
+                   "extraid:x:1023:reloaduser\n"
+                   "extraid2:x:1024:reloaduser\n"
+                   "reloadgrp:x:1020:\n"
+                   "reloadgrpnext:x:1021:\n",
+                   group_original);
+    write_text("/etc/group", group_changed);
+
+    (void)unlink("/etc/slop/services/enabled/reload-id.conf");
+    (void)unlink("/etc/slop/services/available/reload-id.conf");
+    write_text("/etc/slop/services/available/reload-id.conf",
+               "description = Reload identity test service\n"
+               "exec = /bin/slopinit-test-service\n"
+               "arg = sleeper\n"
+               "type = simple\n"
+               "restart = no\n"
+               "stop_timeout = 1\n"
+               "console = no\n"
+               "user = reloaduser\n"
+               "group = reloadgrp\n");
+    check(symlink("../available/reload-id.conf",
+                  "/etc/slop/services/enabled/reload-id.conf") == 0,
+          "the identity reload test writes its enabled link");
+    check(run("/bin/slopctl", "reload", NULL, output, sizeof output) == 0 &&
+              contains(output, "reload-id\tstarted"),
+          "RELOAD starts the identity reload test unit");
+    check(run("/bin/slopctl", "status", "reload-id", output,
+              sizeof output) == 0 &&
+              contains(output, "state=running"),
+          "the identity reload unit is running");
+    first_pid = status_field_int(output, "pid=");
+    check(identity_ready(first_pid, "Uid:\t1010\t", "HOME=/home/reload-first") &&
+              proc_status_contains(first_pid, "Gid:\t1020\t"),
+          "the identity reload unit initially has the resolved uid and gid");
+    check(proc_environ_has(first_pid, "HOME=/home/reload-first") &&
+              proc_environ_has(first_pid, "SHELL=/bin/slopsh"),
+          "the identity reload unit initially has the resolved home and shell");
+    check(proc_status_contains(first_pid, "Groups:\t1020 1023 1024 "),
+          "the first service has both supplementary groups in gid order");
+    (void)snprintf(group_changed, sizeof group_changed,
+                   "%s"
+                   "extraid2:x:1024:reloaduser\n"
+                   "extraid:x:1023:reloaduser\n"
+                   "reloadgrp:x:1020:\n"
+                   "reloadgrpnext:x:1021:\n",
+                   group_original);
+    write_text("/etc/group", group_changed);
+    check(run("/bin/slopctl", "reload", "reload-id", output, sizeof output) == 0 &&
+              contains(output, "reload-id\tunchanged"),
+          "reordering only supplementary group lines leaves the unit unchanged");
+    check(run("/bin/slopctl", "status", "reload-id", output, sizeof output) == 0 &&
+              status_field_int(output, "pid=") == first_pid,
+          "reordering /etc/group keeps the running pid");
+    check(identity_ready(first_pid, "Uid:\t1010\t", "HOME=/home/reload-first") &&
+              proc_status_contains(first_pid, "Groups:\t1020 1023 1024 "),
+          "the kept process keeps both supplementary groups after reordering");
+    (void)snprintf(group_changed, sizeof group_changed,
+                   "%sextraid:x:1023:\n"
+                   "extraid2:x:1024:reloaduser\n"
+                   "reloadgrp:x:1020:\n"
+                   "reloadgrpnext:x:1021:\n",
+                   group_original);
+    write_text("/etc/group", group_changed);
+    check(run("/bin/slopctl", "reload", "reload-id", output, sizeof output) == 0 &&
+              contains(output, "reload-id\trestarted"),
+          "removing only a supplementary membership restarts the unit");
+    check(run("/bin/slopctl", "status", "reload-id", output, sizeof output) == 0,
+          "identity status after membership removal");
+    int replacement = status_field_int(output, "pid=");
+    check(replacement != first_pid &&
+              identity_ready(replacement, "Uid:\t1010\t", "HOME=/home/reload-first") &&
+              proc_status_contains(replacement, "Groups:\t1020 1024 \n"),
+          "the replacement no longer has the revoked group");
+    first_pid = replacement;
+
+    /* A unit without an explicit group= key has the same resolved gid through the
+     * passwd entry, so a damaged /etc/group line hits only its supplementary list. */
+    (void)unlink("/etc/slop/services/enabled/reload-nogroup.conf");
+    (void)unlink("/etc/slop/services/available/reload-nogroup.conf");
+    write_text("/etc/slop/services/available/reload-nogroup.conf",
+               "description = Reload identity no-group test service\n"
+               "exec = /bin/slopinit-test-service\n"
+               "arg = sleeper\n"
+               "type = simple\n"
+               "restart = no\n"
+               "stop_timeout = 1\n"
+               "console = no\n"
+               "user = reloaduser\n");
+    check(symlink("../available/reload-nogroup.conf",
+                  "/etc/slop/services/enabled/reload-nogroup.conf") == 0,
+          "the no-group identity unit writes its enabled link");
+    check(run("/bin/slopctl", "reload", "reload-nogroup", output,
+              sizeof output) == 0 &&
+              contains(output, "reload-nogroup\tstarted"),
+          "RELOAD starts the no-group identity unit");
+    check(run("/bin/slopctl", "status", "reload-nogroup", output,
+              sizeof output) == 0 &&
+              contains(output, "state=running"),
+          "the no-group identity unit is running");
+    int nogroup_pid = status_field_int(output, "pid=");
+    check(identity_ready(nogroup_pid, "Uid:\t1010\t", "HOME=/home/reload-first") &&
+              proc_status_contains(nogroup_pid, "Gid:\t1010\t") &&
+              proc_status_contains(nogroup_pid, "Groups:\t1010 1024 \n"),
+          "the no-group identity unit has the passwd gid and supplementary group");
+
+    (void)snprintf(group_changed, sizeof group_changed,
+                   "%s"
+                   "brokengroup:x:not-a-gid:\n"
+                   "extraid:x:1023:\n"
+                   "extraid2:x:1024:reloaduser\n"
+                   "reloadgrp:x:1020:\n"
+                   "reloadgrpnext:x:1021:\n",
+                   group_original);
+    write_text("/etc/group", group_changed);
+    check(run("/bin/slopctl", "reload", "reload-nogroup", output,
+              sizeof output) == 0 &&
+              contains(output, "reload-nogroup\tunchanged"),
+          "a malformed unrelated group line leaves the running unit unchanged");
+    check(run("/bin/slopctl", "status", "reload-nogroup", output,
+              sizeof output) == 0 &&
+              contains(output, "state=running") &&
+              status_field_int(output, "pid=") == nogroup_pid,
+          "the unit keeps its pid after a failed group lookup on reload");
+    check(identity_ready(nogroup_pid, "Uid:\t1010\t",
+                         "HOME=/home/reload-first") &&
+              proc_status_contains(nogroup_pid, "Groups:\t1010 1024 \n"),
+          "the kept process keeps its group list after the failed lookup");
+    {
+        int logged = 0;
+        int attempt;
+
+        for (attempt = 0; attempt < 20 && !logged; attempt++) {
+            static char *const log_argv[] = { (char *)"/bin/sloplog",
+                                              (char *)"-u", (char *)"slopinit",
+                                              (char *)"-n", (char *)"50", NULL };
+
+            if (run_capture(log_argv[0], log_argv, output,
+                            sizeof output) == 0 &&
+                contains(output, "group list lookup failed: /etc/group:") &&
+                contains(output, "keeping the running group list"))
+                logged = 1;
+            else
+                sleep_ms(100);
+        }
+        check(logged, "PID 1 logs the failed group lookup reason on reload");
+    }
+    /* Restore the pre-malformed membership file and prove the table kept the valid
+     * snapshot: restart must not fail with the error of the earlier reload. */
+    (void)snprintf(group_changed, sizeof group_changed,
+                   "%sextraid:x:1023:\n"
+                   "extraid2:x:1024:reloaduser\n"
+                   "reloadgrp:x:1020:\n"
+                   "reloadgrpnext:x:1021:\n",
+                   group_original);
+    write_text("/etc/group", group_changed);
+    check(run("/bin/slopctl", "restart", "reload-nogroup", output,
+              sizeof output) == 0,
+          "restart succeeds after the repaired group file");
+    check(run("/bin/slopctl", "status", "reload-nogroup", output,
+              sizeof output) == 0 &&
+              contains(output, "state=running"),
+          "the restarted no-group unit runs with the kept snapshot");
+    {
+        int restarted = status_field_int(output, "pid=");
+
+        check(restarted > 0 && restarted != nogroup_pid &&
+                  identity_ready(restarted, "Uid:\t1010\t",
+                                 "HOME=/home/reload-first") &&
+                  proc_status_contains(restarted, "Groups:\t1010 1024 \n"),
+              "the restarted unit still has the valid group snapshot");
+    }
+    check(run("/bin/slopctl", "stop", "reload-nogroup", output,
+              sizeof output) == 0,
+          "the temporary no-group unit stops");
+    (void)unlink("/etc/slop/services/enabled/reload-nogroup.conf");
+    (void)unlink("/etc/slop/services/available/reload-nogroup.conf");
+
+    (void)snprintf(passwd_changed, sizeof passwd_changed,
+                   "%s"
+                   "reloaduser:x:1012:1012:Reload Second:/home/reload-second:"
+                   "/bin/reload-shell\n"
+                   "reloadnext:x:1011:1011:Reload Next:/home/reload-next:"
+                   "/bin/slopsh\n",
+                   passwd_original);
+    write_text("/etc/passwd", passwd_changed);
+    (void)snprintf(group_changed, sizeof group_changed,
+                   "%s"
+                   "reloadgrp:x:1022:\n"
+                   "reloadgrpnext:x:1021:\n",
+                   group_original);
+    write_text("/etc/group", group_changed);
+    check(run("/bin/slopctl", "reload", "reload-id", output,
+              sizeof output) == 0 &&
+              contains(output, "reload-id\trestarted"),
+          "RELOAD restarts a unit whose resolved uid, gid, home and shell changed");
+    check(run("/bin/slopctl", "status", "reload-id", output,
+              sizeof output) == 0 &&
+              contains(output, "state=running"),
+          "the identity reload unit is running after its account changed");
+    second_pid = status_field_int(output, "pid=");
+    check(second_pid > 0 && second_pid != first_pid,
+          "the reloaded identity unit has a new pid");
+    check(identity_ready(second_pid, "Uid:\t1012\t", "HOME=/home/reload-second") &&
+              proc_status_contains(second_pid, "Gid:\t1022\t"),
+          "the reloaded unit has the new resolved uid and gid");
+    check(proc_environ_has(second_pid, "HOME=/home/reload-second") &&
+              proc_environ_has(second_pid, "SHELL=/bin/reload-shell"),
+          "the reloaded unit has the new resolved home and shell");
+
+    write_text("/etc/slop/services/available/reload-id.conf",
+               "description = Reload identity test service\n"
+               "exec = /bin/slopinit-test-service\n"
+               "arg = sleeper\n"
+               "type = simple\n"
+               "restart = no\n"
+               "stop_timeout = 1\n"
+               "console = no\n"
+               "user = reloadnext\n"
+               "group = reloadgrpnext\n");
+    check(run("/bin/slopctl", "reload", "reload-id", output,
+              sizeof output) == 0 &&
+              contains(output, "reload-id\trestarted"),
+          "RELOAD restarts a unit whose user and group names changed");
+    check(run("/bin/slopctl", "status", "reload-id", output,
+              sizeof output) == 0 &&
+              contains(output, "state=running"),
+          "the renamed identity unit is running");
+    third_pid = status_field_int(output, "pid=");
+    check(third_pid > 0 && third_pid != second_pid,
+          "the renamed identity unit has a new pid");
+    check(identity_ready(third_pid, "Uid:\t1011\t", "HOME=/home/reload-next") &&
+              proc_status_contains(third_pid, "Gid:\t1021\t") &&
+              proc_environ_has(third_pid, "HOME=/home/reload-next"),
+          "the renamed unit has the new user and group identity");
+
+    check(unlink("/etc/slop/services/enabled/reload-id.conf") == 0,
+          "the identity reload test removes the enabled link");
+    check(run("/bin/slopctl", "reload", NULL, output, sizeof output) == 0 &&
+              contains(output, "reload-id\tstopped"),
+          "RELOAD stops the removed identity reload unit");
+    (void)unlink("/etc/slop/services/available/reload-id.conf");
+    write_text("/etc/passwd", passwd_original);
+    write_text("/etc/group", group_original);
+}
+
 static void test_enable_now(void)
 {
     char output[4096];
@@ -1017,13 +1384,100 @@ static int status_pid(const char *output)
     return value;
 }
 
+static int read_line_fd(int fd, char *buffer, size_t cap)
+{
+    size_t used = 0;
+
+    while (used + 1 < cap) {
+        char c;
+        ssize_t n = read(fd, &c, 1);
+
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        if (n == 0)
+            return -1;
+        if (c == '\n')
+            break;
+        buffer[used++] = c;
+    }
+    buffer[used] = '\0';
+    return (int)used;
+}
+
+/* Ask the query socket directly whether the last record of SERVICE carries UID/GID;
+ * sloplog's text output does not print the identity of managed records. */
+static int query_has_identity(const char *service, unsigned int uid,
+                              unsigned int gid)
+{
+    struct sockaddr_un addr;
+    char request[128];
+    char line[512];
+    char uid_text[16];
+    char gid_text[16];
+    socklen_t len;
+    int fd;
+    int found = 0;
+    int n;
+
+    (void)snprintf(uid_text, sizeof uid_text, "%u", uid);
+    (void)snprintf(gid_text, sizeof gid_text, "%u", gid);
+    n = snprintf(request, sizeof request, "QUERY service=%s tail=1\n", service);
+    if (n <= 0 || (size_t)n >= sizeof request)
+        return 0;
+    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return 0;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    (void)strcpy(addr.sun_path, "/run/slop/logq.sock");
+    len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) +
+                      strlen(addr.sun_path) + 1);
+    if (connect(fd, (struct sockaddr *)&addr, len) != 0 ||
+        send(fd, request, (size_t)n, MSG_NOSIGNAL) != n) {
+        (void)close(fd);
+        return 0;
+    }
+    for (;;) {
+        if (read_line_fd(fd, line, sizeof line) < 0)
+            break;
+        if (strncmp(line, "END ", 4) == 0)
+            break;
+        if (strncmp(line, "ENTRY ", 6) == 0) {
+            char *save = NULL;
+            char *tokens[11];
+            int count = 0;
+            char *token = strtok_r(line, " ", &save);
+
+            while (token != NULL) {
+                if (count < 11)
+                    tokens[count] = token;
+                count++;
+                token = strtok_r(NULL, " ", &save);
+            }
+            if (count == 11 && strcmp(tokens[4], uid_text) == 0 &&
+                strcmp(tokens[5], gid_text) == 0 &&
+                strcmp(tokens[7], service) == 0)
+                found = 1;
+        }
+    }
+    (void)close(fd);
+    return found;
+}
+
 static void test_persistent_journal(void)
 {
     char output[16384];
+    char outage_output[16384];
     struct stat st;
     int attempts;
     int survived = 0;
+    int flushed = 0;
+    int note = 0;
     int logger_pid;
+    int restarted_pid;
 
     check(stat("/dev/log", &st) == 0 && S_ISSOCK(st.st_mode),
           "/dev/log is a Unix socket");
@@ -1051,15 +1505,64 @@ static void test_persistent_journal(void)
     logger_pid = status_pid(output);
     check(logger_pid > 1 && kill(logger_pid, SIGTERM) == 0,
           "the journal daemon can be terminated");
-    for (attempts = 0; attempts < 100 && !survived; attempts++) {
-        if (run("/bin/sloplog", "-i", "selftest-devlog", output,
-                sizeof output) == 0 &&
-            contains(output, "devlog record before restart"))
-            survived = 1;
-        else
-            sleep_ms(50);
+    /* Once PID 1 has reaped the daemon it waits two seconds (the logger unit's
+     * restart_delay) before restarting it. Starting the outage unit now
+     * (synchronously, so PID 1 stays inside the control handler and its restart
+     * timer cannot run) queues a service record and overflows the 64 KiB forwarding
+     * queue while the daemon is down (#163). */
+    {
+        int gone = 0;
+
+        for (attempts = 0; attempts < 500 && !gone; attempts++) {
+            if (kill(logger_pid, 0) != 0 && errno == ESRCH)
+                gone = 1;
+            else
+                sleep_ms(10);
+        }
+        check(gone, "PID 1 reaps the terminated journal daemon");
+    }
+    check(run("/bin/slopctl", "start", "outage", output, sizeof output) == 0,
+          "the outage service runs while sloplogd is down");
+    check(run("/bin/slopctl", "status", "outage", output, sizeof output) == 0 &&
+              contains(output, "state=exited") && contains(output, "exit=0\n"),
+          "the outage service completes during the gap");
+    {
+        char *outage_argv[] = { (char *)"/bin/sloplog", (char *)"-u",
+                                (char *)"outage", NULL };
+        char *note_argv[] = { (char *)"/bin/sloplog", (char *)"-u",
+                              (char *)"slopinit", (char *)"-n", (char *)"20",
+                              NULL };
+
+        for (attempts = 0; attempts < 200 &&
+                           (!survived || !flushed || !note); attempts++) {
+            if (!survived &&
+                run("/bin/sloplog", "-i", "selftest-devlog", output,
+                    sizeof output) == 0 &&
+                contains(output, "devlog record before restart"))
+                survived = 1;
+            if (!flushed &&
+                run_capture(outage_argv[0], outage_argv, outage_output,
+                            sizeof outage_output) == 0 &&
+                contains(outage_output, "outage: queued during sloplogd outage"))
+                flushed = 1;
+            if (!note &&
+                run_capture(note_argv[0], note_argv, output,
+                            sizeof output) == 0 &&
+                contains(output, "bytes dropped while unavailable"))
+                note = 1;
+            if (!survived || !flushed || !note)
+                sleep_ms(50);
+        }
     }
     check(survived, "a /dev/log record survives a sloplogd restart");
+    check(flushed,
+          "a record written while sloplogd was down reaches the restarted journal");
+    check(note, "the dropped-bytes note reaches the restarted journal");
+    check(run("/bin/slopctl", "status", "logger", output, sizeof output) == 0,
+          "slopctl reports the restarted journal daemon");
+    restarted_pid = status_pid(output);
+    check(restarted_pid > 1 && restarted_pid != logger_pid,
+          "sloplogd restarted with a new pid");
     check(run("/bin/sloplog", "-u", "hello", output, sizeof output) == 0 &&
               contains(output, "hello: service output"),
           "a managed record survives a sloplogd restart");
@@ -1096,6 +1599,8 @@ static void test_journal(void)
               "the unprivileged service cannot create files in /run");
         check(status == 0 && contains(output, "root=denied group=denied"),
               "the service cannot regain root or its old group");
+        check(query_has_identity("serviceuser", 1000, 1002),
+              "the serviceuser journal record carries uid=1000 gid=1002");
     }
     check(run("/bin/sloplog", "-u", "badpriv", output, sizeof output) == 0 &&
               contains(output, "initgroups failed: errno 7") &&
@@ -1252,6 +1757,7 @@ int main(void)
         test_notify();
         test_required_failure();
         test_reload();
+        test_reload_identity();
         test_enable_now();
         test_service_lifecycle();
         test_journal();

@@ -9,7 +9,8 @@
 #define SEEK_CUR 1
 #define SEEK_END 2
 
-/* Process environment, set up by the startup code from the initial stack. */
+/* Direct access, including traversal, requires excluding environment writers.
+ * Serialize pointer replacement against all environment users. */
 extern char **environ;
 
 /*
@@ -19,7 +20,17 @@ extern char **environ;
  */
 ssize_t read(int fd, void *buf, size_t count);
 ssize_t write(int fd, const void *buf, size_t count);
+ssize_t pread(int fd, void *buf, size_t count, off_t offset);
+ssize_t pwrite(int fd, const void *buf, size_t count, off_t offset);
 int close(int fd);
+/*
+ * Closes every descriptor from `first` to `last` inclusive (close_range(2)); with
+ * CLOSE_RANGE_CLOEXEC it marks them close-on-exec instead. Returns 0, or -1 with
+ * errno set (EINVAL when first > last or for an unknown flag).
+ */
+#define CLOSE_RANGE_UNSHARE 2U
+#define CLOSE_RANGE_CLOEXEC 4U
+int close_range(unsigned int first, unsigned int last, unsigned int flags);
 off_t lseek(int fd, off_t offset, int whence);
 int unlink(const char *path);
 int unlinkat(int dirfd, const char *path, int flags);
@@ -31,6 +42,10 @@ int link(const char *oldpath, const char *newpath);
 int chown(const char *path, uid_t owner, gid_t group);
 int fchown(int fd, uid_t owner, gid_t group);
 int chdir(const char *path);
+/* Changes the root directory (chroot(2)); needs CAP_SYS_CHROOT. */
+int chroot(const char *path);
+/* Sets the UTS namespace's host name; `len` at most 64 (sethostname(2)). */
+int sethostname(const char *name, size_t len);
 char *getcwd(char *buf, size_t size);
 uid_t getuid(void);
 gid_t getgid(void);
@@ -38,6 +53,8 @@ uid_t geteuid(void);
 gid_t getegid(void);
 
 /* Identity changes (Stage 6 #2b). Each returns 0, or -1 with errno set. */
+/* Linux credentials are per thread here: setuid, setgid and related
+ * setters do not update existing peers. Drop privileges before threading. */
 int setuid(uid_t uid);
 int setgid(gid_t gid);
 int seteuid(uid_t uid);
@@ -83,6 +100,8 @@ int access(const char *path, int mode);
 /* Process control (D-019). execve does not search PATH; use an absolute path. */
 pid_t fork(void);
 int execve(const char *path, char *const argv[], char *const envp[]);
+/* Search PATH unless file contains '/'. ENOEXEC never invokes a shell. */
+int execvp(const char *file, char *const argv[]);
 int dup2(int oldfd, int newfd);
 int pipe(int pipefd[2]);
 int pipe2(int pipefd[2], int flags);

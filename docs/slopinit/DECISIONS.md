@@ -107,18 +107,20 @@ decision file; the rules and the index of all decisions are in
     Without `group`, the GID is the passwd entry's primary GID. A database change while
     PID 1 runs needs the Stage 6 #8 reload; this version fixes the IDs at load.
   - In the forked child, just before `execve`, set `HOME`, `USER`, `LOGNAME` and `SHELL`
-    from the passwd entry, then call `initgroups(user, gid)` (which calls `setgroups`),
-    `setgid(gid)` and `setuid(uid)`. Any failure writes a diagnostic to stderr and exits
-    127; the parent sees the failure and marks only that unit failed. There is no root
-    fallback. `PATH`, `TERM` and `PWD` stay as PID 1 set them unless the unit overrides
-    them through the environment it inherits.
+    from the passwd entry, then call `setgroups` with the load-time supplementary group
+    snapshot, `setgid(gid)` and `setuid(uid)`. *(Amended by D-052: PID 1 resolves the
+    checked snapshot at load; the child no longer calls `initgroups`.)* Any failure
+    writes a diagnostic to stderr and exits 127; the parent sees the failure and marks
+    only that unit failed. There is no root fallback. `PATH`, `TERM` and `PWD` stay as
+    PID 1 set them unless the unit overrides them through the environment it inherits.
   - The normal self-test image carries a fixed test `/etc/passwd` and `/etc/group`
     (uid/gid 1000 plus a supplementary group) and a mode-0600 root-only file. A oneshot
     reports its IDs, groups, environment and the denied reads; a second account is in
-    256 supplementary groups so `initgroups` fails with `E2BIG`, and the selftest checks
-    that it exits before `exec` while only its unit fails. Units naming a missing user or
-    group are also failed while PID 1 keeps serving the control socket. These are test
-    fixtures, not the Stage 6 #9 account database.
+    256 supplementary groups so the checked group-list lookup fails with `E2BIG`, and
+    the selftest checks that the child reports the saved failure before `exec` while
+    only its unit fails. Units naming a missing user or group are also failed while PID 1
+    keeps serving the control socket. These are test fixtures, not the Stage 6 #9
+    account database.
   - Services without `user` keep the previous root behaviour; this item does not make
     root implicit for a unit that names an account.
 - **Why:** resolving at load keeps all privileged database access in PID 1's
@@ -169,8 +171,21 @@ decision file; the rules and the index of all decisions are in
     a running unit whose definition changed is restarted; an unchanged unit keeps its pid,
     pipes, timers and readiness socket. A changed definition of a stopped unit only
     updates the table. Comparing definitions covers description, exec/args, type,
-    restart/delay/deadlines, workdir, console, after/requires and parse/cycle validity;
-    it ignores enabled/state/pid.
+    restart/delay/deadlines, workdir, console, after/requires, parse/cycle validity,
+    user/group names, resolved uid/gid, home, shell and the supplementary group
+    snapshot (primary gid first, the remaining entries sorted, so reordering
+    `/etc/group` does not restart a unit); it ignores enabled/state/pid. Amending
+    D-050, PID 1 resolves the checked group list at load; the child applies that
+    exact snapshot with `setgroups` or reports the saved lookup failure before exec
+    (including E2BIG), so only that unit fails. On reload, if the new group-list
+    lookup fails for a reason other than E2BIG while the running unit has the same
+    user and primary gid and a valid list, the fresh definition keeps the running
+    list, the unit plans `unchanged`, the process is left running and PID 1 logs the
+    lookup failure reason (`FILE:LINE` when available); boot failures, a changed
+    user or gid and E2BIG remain per-unit failures. The list is read only at load
+    and reload: `slopctl restart` uses the snapshot already in the table and does
+    not pick up `/etc/group` membership changes, so an administrator removing a
+    membership must use `reload`.
   - **Dependent cascade.** When a running required unit is stopped or restarted by reload,
     its active dependents (transitively, via `requires`) are stopped and restarted too, in
     reverse dependency order; if the requirement was disabled or removed they are stopped
@@ -198,12 +213,13 @@ decision file; the rules and the index of all decisions are in
   action. The failure cascade keeps the "required means required" promise from boot time
   after boot.
 - **Consequences:** `/run/slop/notify` joins the runtime layout; `slopinit-test` covers
-  parsing, definition equality and the pure reconciliation plan; the QEMU suite covers
-  readiness, timeout, cross-unit rejection, full and named reload, required-unit failure
-  and `enable --now`. Notify timeouts are final until an operator acts; a service that is
-  slow to start should raise `ready_timeout`. Reload is best-effort: a failed start is
-  reported as `failed` and is not retried automatically. Socket activation, targets and
-  cgroups remain out of scope (D-045).
+  parsing, definition equality, the kept group snapshot after a failed lookup and the
+  pure reconciliation plan; the QEMU suite covers readiness, timeout, cross-unit
+  rejection, full and named reload, changed identities and group membership, required-unit
+  failure and `enable --now`. Notify timeouts are final until an operator acts; a service
+  that is slow to start should raise `ready_timeout`. Reload is best-effort: a failed
+  start is reported as `failed` and is not retried automatically. Socket activation,
+  targets and cgroups remain out of scope (D-045).
 
 ## D-061 — A shutdown request interrupts a start wait; `ready_timeout` must be at least 1 s
 
@@ -253,3 +269,61 @@ decision file; the rules and the index of all decisions are in
   - sloplog's link line depends on `slopinit/util.o` (a cross-component object).
   - A misconfigured loop now fails cleanly instead of crashing PID 1, and its units' dependents fail with it. `service_order()` cycle marking is still the first line of defence.
   - #68 (same change set, no decision needed): the regular and UBSan variants of the slopuser, passwd, Slopbox and sloplog suites, and `analyze`/`analyze-test`, no longer share scratch paths, and `passwd-test-run` has its prerequisites. The racing pairs failed 11 of 12 `make -j2` runs before and passed 12 of 12 after (PR #90 branch, 2026-12-05).
+
+## D-124 — `tty` unit key selects a terminal for `console = interactive`
+
+- **Date:** 2026-12-10 · **Status:** implemented (display workstream, phase T).
+- **Problem:** D-025 gives every `console = interactive` unit the active console. A
+  second, independent terminal (the VGA `tty1` beside the serial `ttyS0`) needs an
+  explicit target without changing the serial behaviour.
+- **Options:** (a) let `getty` open its TTY argument itself; (b) add a per-unit `tty`
+  key; (c) change the kernel's preferred console and run only one interactive session.
+- **Choice:** (b). `tty = ttyN` (N 1..63) or `tty = ttySN` (N 0..3) is accepted only
+  together with `console = interactive`; the child opens `/dev/<tty>` instead of the
+  active console. Without the key the old active-console behaviour is unchanged.
+  `tty0` is rejected because it follows the current VT; a leading zero is rejected
+  because the device name would not exist. Two enabled interactive units with the same
+  explicit `tty` are rejected after loading (the later one fails); a unit without
+  `tty` still follows the active console, which cannot be compared at load time. The
+  field is part of `service_definition_equal`, so a reload restarts a unit whose
+  terminal changed.
+- **Why:** PID 1 already creates the child session and owns the controlling-terminal
+  setup (D-025). Keeping it there leaves `getty`/`login` unchanged and gives every
+  interactive unit the same semantics; letting `getty` open the tty would move a
+  security-relevant operation into a program that currently only formats a prompt.
+  Explicit terminals also avoid depending on the order of `console=` on the kernel
+  command line.
+- **Evidence (2026-12-10):** `slopinit-test` PASS, 162 checks, including valid
+  `tty1`/`tty63`/`ttyS0`, rejected `tty0`/`tty64`/`ttyS4`/`ttyS00`/empty/duplicate,
+  `tty` without `console = interactive`, two enabled units with the same explicit tty,
+  a disabled duplicate and two different ttys, and definition equality for a changed
+  terminal.
+  `run-test-vga` runs a `ttyS0` getty and a `tty1` getty in the same boot, logs in on
+  both, and types a command on the VGA console; its 11 checks pass under KVM.
+  `run-test-vga-shell` switches the foreground VT to `tty2`, lets the `run-vga` shell
+  exit and requires the restart on `tty1`; its 8 checks pass, and three fail when the
+  unit's `tty = tty1` is removed (the old `/dev/tty0` behaviour).
+- **Consequences:** `ttyS4` and higher serial ports are not accepted until a machine
+  needs them; `tty0` is not a stable unit target. Both gettys run as root until login
+  drops privileges, exactly like the existing serial getty.
+
+## D-172 — Shutdown detaches `/dev` lazily so PID 1's console does not block it
+
+- **Date:** 2026-12-16 · **Status:** implemented (#161).
+- **Problem:** `slopinit` opens `/dev/console` for descriptors 0–2 and keeps it for
+  the final shutdown log lines, so `umount2("/dev", 0)` failed with `EBUSY` on every
+  boot and logged `slopinit: umount /dev failed: errno 16`.
+- **Options:** close or redirect the console descriptors before unmounting `/dev`;
+  detach `/dev` lazily with `MNT_DETACH`; ignore and log `EBUSY` on `/dev` as expected.
+- **Choice:** detach `/dev` with `MNT_DETACH`; every other mount point keeps a normal
+  `umount2(..., 0)` and still reports failures. `scripts/run-qemu.sh` gains the
+  test-mode `UNEXPECTED_PATTERN` check, and every slopinit QEMU target sets it to
+  `slopinit: umount ` so a regression fails the boot suite.
+- **Why:** PID 1 still needs descriptor 1 for the final poweroff/reboot line and a
+  failed `reboot(2)` diagnostic. Closing the console descriptors would silence those
+  lines and require reopening `/dev/console` just to report an error; detaching
+  devtmpfs is the appropriate shutdown operation, and treating `EBUSY` as expected
+  would hide a genuine unmount failure on another mount point.
+- **Consequences:** `/dev` is lazily detached rather than synchronously unmounted at
+  shutdown; its superblock goes away with the last console reference or the reboot.
+  `UNEXPECTED_PATTERN` is part of the runner's test-mode interface.

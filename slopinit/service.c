@@ -113,6 +113,30 @@ static int parse_seconds(const char *value, unsigned int *ms)
     return 0;
 }
 
+/* Virtual terminals are tty1..tty63; tty0 is the current VT, not a stable target
+ * for a service. The x86 serial ports exposed by QEMU are ttyS0..ttyS3. A leading
+ * zero would name a device that does not exist. */
+static int valid_tty_name(const char *name)
+{
+    unsigned int number;
+    const char *digits;
+
+    if (strncmp(name, "tty", 3) != 0)
+        return 0;
+    digits = name + 3;
+    if (*digits == 'S') {
+        digits++;
+        if (slop_parse_uint(digits, &number) != 0)
+            return 0;
+        return number <= 3 && (digits[0] != '0' || digits[1] == '\0');
+    }
+    if (*digits == '\0' || *digits == '0')
+        return 0;
+    if (slop_parse_uint(digits, &number) != 0)
+        return 0;
+    return number >= 1 && number <= 63;
+}
+
 /* The same conservative account-name syntax as the identity database parser (D-047). */
 static int valid_account_name(const char *name)
 {
@@ -142,6 +166,24 @@ static const char *lookup_failure(char *buffer, size_t size, int error)
     if (slop_userdb_error(buffer, size) != 0)
         (void)snprintf(buffer, size, "%s", strerror(error));
     return buffer;
+}
+
+/* The group list's primary gid stays first; sorting the rest keeps a definition
+ * comparison independent of the order of lines in /etc/group (D-052). */
+static void sort_supplementary_groups(struct service *svc)
+{
+    int i;
+
+    for (i = 2; i < svc->group_count; i++) {
+        gid_t value = svc->groups[i];
+        int j = i - 1;
+
+        while (j >= 1 && svc->groups[j] > value) {
+            svc->groups[j + 1] = svc->groups[j];
+            j--;
+        }
+        svc->groups[j + 1] = value;
+    }
 }
 
 /*
@@ -200,6 +242,21 @@ static int resolve_identity(struct service *svc, const char *path,
         }
         svc->gid = gr->gr_gid;
     }
+    svc->group_count = slop_getgrouplist_checked_file(
+        "/etc/group", svc->user, svc->gid, svc->groups,
+        sizeof svc->groups / sizeof svc->groups[0]);
+    /* Preserve the per-unit failure path and its journal diagnostic (D-050). */
+    if (svc->group_count < 0) {
+        int error = errno;
+
+        svc->group_error = error;
+        if (slop_userdb_error(svc->group_error_reason,
+                              sizeof svc->group_error_reason) != 0)
+            (void)snprintf(svc->group_error_reason,
+                           sizeof svc->group_error_reason, "%s", strerror(error));
+    } else {
+        sort_supplementary_groups(svc);
+    }
     return 0;
 }
 
@@ -217,6 +274,7 @@ struct unit_parser {
     int saw_user;
     int saw_group;
     int saw_console;
+    int saw_tty;
 };
 
 static int parse_unit_line(void *context, const struct slop_config_entry *entry)
@@ -353,6 +411,18 @@ static int parse_unit_line(void *context, const struct slop_config_entry *entry)
                       path, line);
             return 1;
         }
+    } else if (strcmp(key, "tty") == 0) {
+        if (parser->saw_tty++) {
+            set_error(table, "%s:%zu: duplicate tty", path, line);
+            return 1;
+        }
+        if (!valid_tty_name(value)) {
+            set_error(table, "%s:%zu: tty must be tty1..tty63 or ttyS0..ttyS3",
+                      path, line);
+            return 1;
+        }
+        (void)snprintf(svc->tty, sizeof svc->tty, "%s", value);
+        svc->has_tty = 1;
     } else if (strcmp(key, "after") == 0) {
         if (parse_deps(svc->after, &svc->after_count, value) != 0) {
             set_error(table, "%s:%zu: invalid after list", path, line);
@@ -396,6 +466,10 @@ static int parse_unit(struct service *svc, const char *path,
         /* Boot waits for a oneshot/notify unit; an interactive one would hold PID 1. */
         set_error(table, "%s: console = interactive is only valid for simple services",
                   path);
+        return -1;
+    }
+    if (svc->has_tty && svc->console != SERVICE_CONSOLE_INTERACTIVE) {
+        set_error(table, "%s: tty requires console = interactive", path);
         return -1;
     }
     if (svc->type == SERVICE_ONESHOT) {
@@ -593,6 +667,34 @@ static int load_enabled(struct service_table *table, const char *directory)
     return 0;
 }
 
+/* Two enabled interactive units must not fight over one terminal. The active console
+ * of a unit without `tty` is resolved only at start time, so this check covers the
+ * explicit `tty` values; the default images use either none or one each. */
+static void check_duplicate_ttys(struct service_table *table)
+{
+    int i;
+    int j;
+
+    for (i = 0; i < table->count; i++) {
+        struct service *first = &table->services[i];
+
+        if (!first->enabled || first->config_error ||
+            first->console != SERVICE_CONSOLE_INTERACTIVE || !first->has_tty)
+            continue;
+        for (j = i + 1; j < table->count; j++) {
+            struct service *second = &table->services[j];
+
+            if (second->enabled && !second->config_error &&
+                second->console == SERVICE_CONSOLE_INTERACTIVE && second->has_tty &&
+                strcmp(first->tty, second->tty) == 0) {
+                second->config_error = 1;
+                set_error(table, "%s: tty %s is already used by enabled unit %s",
+                          second->name, second->tty, first->name);
+            }
+        }
+    }
+}
+
 int service_load(struct service_table *table, const char *available,
                  const char *enabled)
 {
@@ -607,6 +709,7 @@ int service_load(struct service_table *table, const char *available,
         service_build_argv(&table->services[i]);
     if (load_enabled(table, enabled) != 0)
         result = -1;
+    check_duplicate_ttys(table);
     return result == 0 ? table->count : -1;
 }
 
@@ -736,12 +839,24 @@ int service_definition_equal(const struct service *a, const struct service *b)
         strcmp(a->description, b->description) != 0 ||
         strcmp(a->exec, b->exec) != 0 ||
         strcmp(a->workdir, b->workdir) != 0 ||
+        a->has_user != b->has_user ||
+        (a->has_user &&
+         (strcmp(a->user, b->user) != 0 ||
+          strcmp(a->home, b->home) != 0 ||
+          strcmp(a->shell, b->shell) != 0)) ||
+        a->has_group != b->has_group ||
+        (a->has_group && strcmp(a->group, b->group) != 0) ||
+        a->uid != b->uid || a->gid != b->gid ||
+        a->group_error != b->group_error || a->group_count != b->group_count ||
+        (a->group_count > 0 && memcmp(a->groups, b->groups,
+                                      (size_t)a->group_count * sizeof(gid_t)) != 0) ||
         a->type != b->type || a->restart != b->restart ||
         a->restart_delay_ms != b->restart_delay_ms ||
         a->stop_timeout_ms != b->stop_timeout_ms ||
         a->start_timeout_ms != b->start_timeout_ms ||
         a->ready_timeout_ms != b->ready_timeout_ms ||
-        a->console != b->console ||
+        a->console != b->console || a->has_tty != b->has_tty ||
+        (a->has_tty && strcmp(a->tty, b->tty) != 0) ||
         a->config_error != b->config_error || a->cycle != b->cycle ||
         a->arg_count != b->arg_count)
         return 0;

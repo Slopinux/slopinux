@@ -185,8 +185,19 @@ static void handle_signals(int *shutdown_request)
 
 static void shutdown_system(int command)
 {
-    static const char *const mount_points[] = { "/run", "/dev", "/sys", "/proc",
-                                                "/tmp" };
+    /* PID 1 keeps its console descriptors open on /dev/console for the final
+     * log lines, which holds devtmpfs busy; detach /dev instead of failing
+     * with EBUSY (#161). */
+    static const struct {
+        const char *path;
+        int flags;
+    } mount_points[] = {
+        { "/run", 0 },
+        { "/dev", MNT_DETACH },
+        { "/sys", 0 },
+        { "/proc", 0 },
+        { "/tmp", 0 }
+    };
     size_t i;
 
     shutting_down = 1;
@@ -195,10 +206,10 @@ static void shutdown_system(int command)
     supervise_stop_all(&table, order, order_count);
     control_close();
     for (i = 0; i < sizeof mount_points / sizeof mount_points[0]; i++) {
-        if (umount2(mount_points[i], 0) != 0 && errno != EINVAL &&
-            errno != ENOENT)
-            slop_log("slopinit: umount %s failed: errno %d\n", mount_points[i],
-                     errno);
+        if (umount2(mount_points[i].path, mount_points[i].flags) != 0 &&
+            errno != EINVAL && errno != ENOENT)
+            slop_log("slopinit: umount %s failed: errno %d\n",
+                     mount_points[i].path, errno);
     }
     sync();
     slop_log("slopinit: %s\n", command == 2 ? "rebooting" : "powering off");

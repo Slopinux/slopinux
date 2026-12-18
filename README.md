@@ -4,11 +4,20 @@
 
 # Slopinux
 
-An experimental Linux distribution whose entire userspace is written from scratch by AI.
+An experimental Linux distribution whose base userspace is written from scratch by AI.
 
-The Linux kernel is the only pre-existing piece of the running system. Everything above it —
+The Linux kernel is the only pre-existing system component in the default installation. Everything above it —
 the C library, init, shell, core utilities, package manager, networking tools — is original
 Slopinux code. No glibc, no musl, no BusyBox, no GNU userland, no systemd.
+
+A native Rust toolchain is an optional SPAM package (D-167, D-169). The opt-in
+R5 `std` cross-build guest is tested through `make run-test-rust-std` (D-168);
+the R6 static-Cranelift native `rustc` and original `rust-slopld` linker package,
+its distinct package audit and clean-guest install/compile/run/remove test are
+built and tested only on request by `make rust-native-package` and
+`make run-test-rust-native` (D-169). Neither is part of default images,
+`make check` or `make run-tests`; the acceptance package uses a test signing key
+and is not a distributed release.
 
 The project owner directs and reviews; AI agents write all of the code, build scripts, tests
 and documentation.
@@ -19,9 +28,18 @@ and documentation.
 users, console login and a persistent journal).** Stage 9 (networking) is implemented and tested. sloplibc has startup code, syscall
 wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
-`long double`. `make` builds sloplibc, slophello, slopinit, `slopctl`, the journal
+`long double`. `make` builds sloplibc, slophello, slopfetch, slopinit, `slopctl`, the journal
 (`sloplogd`, `sloplog`), `slopbox`, `slopsh`, `slopnet` and `spam`. `make run` boots slopinit as PID 1 in
-QEMU and opens the Slopsh prompt on the serial console. slopinit mounts `/proc`,
+QEMU and opens the Slopsh prompt on the serial console; `make run-vga` shows the
+kernel's VGA text console (`tty1`) in a QEMU window, and `make run-vga-login` puts a
+login on both consoles (D-123, D-124). `make run-gfx` goes further: it loads QEMU's
+`bochs-drm` module, exposes `/dev/fb0` and runs `slopgfx info/clear/image/text/demo`
+for colours, rectangles, lines, bounded P6 PPM images and an original bitmap font
+(D-125–D-128). Enter `slopgfx desktop` at the serial prompt to try two overlapping
+counter processes (D-174, D-175). Drag a title bar, click **+ Increment**,
+use left Alt-Tab to switch focus (white square) and Enter to increment the
+focused counter. Click X to close a demo, press Esc to exit or F2 to
+exit to tty2 (Alt-F1 returns to tty1). slopinit mounts `/proc`,
 `/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
 `slopctl list/status/start/stop/restart/reload/enable/disable/poweroff/reboot` and a
 disk-backed journal queried with `sloplog [-u NAME] [-i IDENT] [-n N] [-f]`
@@ -60,6 +78,12 @@ make check       # host tests (incl. debug allocator, UBSan traps, slopinit unit
 make slopinit-initramfs  # build/slopinit-initramfs.cpio with slopinit as /init
 make run         # boot to the Slopsh prompt in QEMU; quit with `slopctl poweroff` or Ctrl-A X
 make run-slopsh  # alias for make run
+make run-vga     # VGA shell image (tty1) in a QEMU window; serial keeps the kernel log
+make run-vga-login  # login on ttyS0 (terminal) and tty1 (VGA window)
+make run-test-vga   # headless dual-console test: /dev/vcs1, QMP keys, screenshot, poweroff
+make run-test-vga-shell  # headless run-vga test: the shell stays on tty1 across a VT switch
+make run-gfx QEMU_DISPLAY=gtk  # then type slopgfx desktop at the serial prompt
+make run-test-gfx   # headless: info, red fill, PPM fixture and text screenshots, poweroff
 make slopbox-test        # host tests for the slopbox commands
 make slopbox-guard-test  # unit test for the rm path guard
 make slopsh-test         # shell syntax, Slopbox integration, and PTY tests
@@ -117,6 +141,7 @@ its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9
 | Component | Role |
 |---|---|
 | sloplibc | Original C library and syscall layer |
+| slopfetch | System-information tool with an original slop-bowl logo; installable through SPAM |
 | slopinit | PID 1: mounts, service supervision, control socket, shutdown |
 | sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
 | slopbox | Multi-call core utilities (filesystem, text, process, disk and kernel-log commands) |

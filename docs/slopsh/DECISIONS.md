@@ -215,7 +215,8 @@ decision file; the rules and the index of all decisions are in
 
 ## D-030 — Slopsh signals, traps and job control without signal handlers
 
-- **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #6).
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #6); the disposition-only
+  `sigaction` restriction is superseded in part by D-165.
 - **Problem:** `trap`, Ctrl-C at the prompt and job control (`&`, `jobs`, `fg`,
   `bg`, Ctrl-Z) need the shell to react to signals, and sloplibc deliberately has no
   asynchronous signal handlers (D-019: components block signals and read them from a
@@ -742,3 +743,10 @@ decision file; the rules and the index of all decisions are in
   Tiny 1/11/12-column terminals are tested too. `make -j4 check` PASS, including
   171 tests in each shell build, analysis, audits, fuzzing and reproducibility.
   Final QEMU and CI evidence is recorded in STATUS.md.
+
+## Recorded in other files
+
+- D-137 (Stage 8 #12 part 6): Slopsh's Tab asks `spam completion` for the
+  arguments of `spam` through a bounded helper run (`slopsh/complete-hook.c`).
+  The record, its bounds and the open questions are in
+  [docs/spam/DECISIONS.md](../spam/DECISIONS.md#d-137--spam-completion-the-slopsh-completion-hook-and-metapackages).

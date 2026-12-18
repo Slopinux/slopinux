@@ -15,6 +15,12 @@ void test_strings(void);
 void test_ctype(void);
 void test_files(void);
 void test_process(void);
+void test_paths(const char *binary);
+void test_thread(void);
+void test_keys(void);
+void test_pthread(void);
+int test_parallel_exit(void);
+void test_last_thread(void);
 void test_signals(void);
 void test_sockets(void);
 void test_inet(void);
@@ -26,10 +32,13 @@ void test_time(void);
 void test_printf(void);
 void test_float(void);
 void test_stdio(void);
+void test_stdio_threads(void);
 void test_std_streams(void);
 void test_userdb(void);
 void test_identity(void);
 void test_config(void);
+void test_sandbox(void);
+void test_mman(void);
 
 /* Host-only fuzz harness for build/bin/libc-test: parse every file in DIR. */
 int libc_test_config_fuzz(const char *directory);

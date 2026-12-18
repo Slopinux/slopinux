@@ -1,11 +1,15 @@
 #include <errno.h>
 
-/* Slopinux errno storage (single-threaded for now). */
-int errno = 0;
+/* Initialized by static TLS startup. Both C and Rust use this accessor. */
+int *__errno_location(void)
+{
+    static _Thread_local int value;
+    return &value;
+}
 
 char *strerror(int error)
 {
-    static char unknown[32];
+    static _Thread_local char unknown[32];
 
     switch (error) {
     case 0: return "Success";
@@ -37,6 +41,7 @@ char *strerror(int error)
     case EROFS: return "Read-only file system";
     case EPIPE: return "Broken pipe";
     case ERANGE: return "Numerical result out of range";
+    case EDEADLK: return "Resource deadlock avoided";
     case ENAMETOOLONG: return "File name too long";
     case ENOSYS: return "Function not implemented";
     case ENOTEMPTY: return "Directory not empty";
@@ -44,6 +49,7 @@ char *strerror(int error)
     case EPROTO: return "Protocol error";
     case EBADMSG: return "Bad message";
     case EOVERFLOW: return "Value too large for defined data type";
+    case EUSERS: return "Too many users";
     case ENOTSOCK: return "Socket operation on non-socket";
     case EMSGSIZE: return "Message too long";
     case EPROTOTYPE: return "Protocol wrong type for socket";

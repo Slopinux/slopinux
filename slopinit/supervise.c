@@ -42,7 +42,8 @@ static void emit(struct service *svc, const char *stream, const char *data,
 {
     if (len == 0)
         return;
-    logfwd_record(svc->name, (int)svc->pid, stream, data, len);
+    logfwd_record_identity(svc->name, (int)svc->pid, stream, svc->uid, svc->gid,
+                           data, len);
     if (svc->console) {
         char prefix[SLOP_NAME_MAX + 4];
         int n = snprintf(prefix, sizeof prefix, "[%s] ", svc->name);
@@ -431,7 +432,7 @@ static void child_fail(struct service *svc, const char *what, int error)
 /*
  * Child side of a unit with user = NAME. HOME/USER/LOGNAME/SHELL replace PID 1's
  * root environment with the resolved passwd entry, then the identity is dropped in
- * the order initgroups (which calls setgroups), setgid, setuid. Any failure exits the
+ * the order setgroups (load-time snapshot), setgid, setuid. Any failure exits the
  * child; it never falls back to running as root (D-050).
  */
 static void child_set_identity_environment(struct service *svc)
@@ -452,7 +453,9 @@ static void child_drop_identity(struct service *svc)
 {
     if (!svc->has_user)
         return;
-    if (initgroups(svc->user, svc->gid) != 0)
+    if (svc->group_count <= 0)
+        child_fail(svc, "initgroups", svc->group_error);
+    if (setgroups((size_t)svc->group_count, svc->groups) != 0)
         child_fail(svc, "initgroups", errno);
     if (setgid(svc->gid) != 0)
         child_fail(svc, "setgid", errno);
@@ -463,11 +466,22 @@ static void child_drop_identity(struct service *svc)
 /* -fanalyzer does not model dup2 replacing the standard descriptors. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wanalyzer-fd-leak"
+static int open_service_tty(const struct service *svc)
+{
+    char path[16];
+
+    if (!svc->has_tty)
+        return slop_open_console_tty();
+    (void)snprintf(path, sizeof path, "/dev/%s", svc->tty);
+    return open(path, O_RDWR);
+}
+
 /*
- * Child side of a console = interactive unit: fds 0-2 are the console's tty. The child
- * becomes a new session leader, and PID 1 opened the console with O_NOCTTY, so opening
- * the tty here without O_NOCTTY makes it this session's controlling terminal: Ctrl-C
- * reaches the service, never PID 1.
+ * Child side of a console = interactive unit: fds 0-2 are the selected tty. The child
+ * becomes a new session leader, and PID 1 opened the primary console with O_NOCTTY, so
+ * opening the tty here without O_NOCTTY makes it this session's controlling terminal:
+ * Ctrl-C reaches the service, never PID 1. An explicit `tty = ttyN` selects a virtual
+ * terminal; otherwise the active console is used.
  */
 static void child_exec_interactive(struct service *svc)
 {
@@ -479,7 +493,7 @@ static void child_exec_interactive(struct service *svc)
     if (sigemptyset(&empty) != 0 ||
         sigprocmask(SIG_SETMASK, &empty, NULL) != 0)
         child_fail(svc, "sigprocmask", errno);
-    console = slop_open_console_tty();
+    console = open_service_tty(svc);
     if (console < 0)
         child_fail(svc, "open the console", errno);
     /*
@@ -505,8 +519,9 @@ static void child_exec_interactive(struct service *svc)
             child_fail(svc, "ignore SIGHUP for vhangup", errno);
         if (vhangup() != 0)
             child_fail(svc, "vhangup the console", errno);
-        (void)close(console);
-        console = slop_open_console_tty();
+        if (close(console) != 0)
+            child_fail(svc, "close hung-up tty", errno);
+        console = open_service_tty(svc);
         if (console < 0)
             child_fail(svc, "reopen the console", errno);
         if (sigaction(SIGHUP, &previous, NULL) != 0)

@@ -1,12 +1,13 @@
 /*
- * Signal mask and signalfd tests (D-019). No asynchronous handlers are installed:
- * signals are blocked, delivered as signalfd records and decoded by the test.
+ * Test both synchronous signalfd delivery and asynchronous handler return.
  */
 
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <time.h>
 #include <sys/signalfd.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -107,19 +108,62 @@ static void test_signalfd(void)
     expect(errno == ESRCH, "kill of a missing pid sets ESRCH");
 }
 
-/* Dispositions: SIG_IGN survives a real signal, SIG_DFL is restored, handlers are refused. */
+static volatile sig_atomic_t caught;
+static unsigned char alternate[SIGSTKSZ];
+
 static void handler(int signum)
 {
-    (void)signum;
+    caught = signum;
+}
+
+static void detailed(int sig, siginfo_t *info, void *ctx)
+{
+    int saved = errno;
+    stack_t current;
+    sigset_t mask;
+    if (sig == SIGUSR1 && info->si_signo == sig && info->si_pid == getpid() && ctx &&
+        (uintptr_t)&current - (uintptr_t)alternate < sizeof alternate &&
+        sigaltstack(NULL, &current) == 0 && (current.ss_flags & SS_ONSTACK) &&
+        sigprocmask(SIG_SETMASK, NULL, &mask) == 0 && sigismember(&mask, SIGUSR2) == 1)
+        caught = 1;
+    errno = saved;
+}
+
+static int interrupt_read(int restart)
+{
+    int fds[2], status;
+    if (pipe(fds) != 0)
+        return 0;
+    pid_t parent = getpid(), child = fork();
+    if (child == 0) {
+        const struct timespec delay = {0, 10000000};
+        for (int i = 0; i < 3; i++)
+            if (nanosleep(&delay, NULL) != 0 || kill(parent, SIGUSR1) != 0)
+                _exit(1);
+        _exit(!restart || write(fds[1], "x", 1) == 1 ? 0 : 1);
+    }
+    if (close(fds[1]) != 0 || child < 0) {
+        if (close(fds[0]) != 0)
+            _exit(1);
+        return 0;
+    }
+    char byte;
+    ssize_t n = read(fds[0], &byte, 1);
+    int ok = (restart ? n == 1 && byte == 'x' : n == -1 && errno == EINTR) && caught == SIGUSR1;
+    pid_t ret;
+    do {
+        ret = waitpid(child, &status, 0);
+    } while (ret < 0 && errno == EINTR);
+    return close(fds[0]) == 0 && ok && ret == child && WIFEXITED(status) && !WEXITSTATUS(status);
 }
 
 static void test_sigaction(void)
 {
-    struct sigaction ignore = {SIG_IGN, {0}, 0};
-    struct sigaction defaults = {SIG_DFL, {0}, 0};
+    struct sigaction ignore = {.sa_handler = SIG_IGN};
+    struct sigaction defaults = {.sa_handler = SIG_DFL};
     struct sigaction old;
-    struct sigaction catcher = {handler, {0}, 0};
-    struct sigaction flagged = {SIG_IGN, {0}, 1};
+    struct sigaction catcher = {.sa_handler = handler};
+    struct sigaction flagged = {.sa_handler = SIG_IGN, .sa_flags = 1};
 
     expect(sigaction(SIGUSR1, NULL, &old) == 0, "sigaction reads a disposition");
     expect(old.sa_handler == SIG_DFL, "SIGUSR1 starts with SIG_DFL");
@@ -148,8 +192,27 @@ static void test_sigaction(void)
            WTERMSIG(status) == SIGUSR1, "SIG_DFL SIGUSR1 terminates a child");
 
     errno = 0;
-    expect(sigaction(SIGUSR1, &catcher, NULL) == -1 && errno == EINVAL,
-           "sigaction refuses a function handler with EINVAL");
+    expect(sigaction(SIGUSR1, &catcher, NULL) == 0 && interrupt_read(0),
+           "returning handler interrupts blocking read with EINTR");
+    catcher.sa_flags = SA_RESTART;
+    caught = 0;
+    expect(sigaction(SIGUSR1, &catcher, NULL) == 0 && interrupt_read(1),
+           "SA_RESTART lets the same read complete after signals");
+    stack_t stack = {alternate, 0, sizeof alternate}, previous;
+    struct sigaction detail = {.sa_sigaction = detailed, .sa_flags = SA_SIGINFO | SA_ONSTACK};
+    caught = 0;
+    if (sigaltstack(&stack, &previous) == 0) {
+        expect(sigaddset(&detail.sa_mask, SIGUSR2) == 0 &&
+               sigaction(SIGUSR1, &detail, &old) == 0 && old.sa_handler == handler &&
+               raise(SIGUSR1) == 0 && caught == 1 &&
+               sigaction(SIGUSR1, NULL, &old) == 0 && old.sa_flags == detail.sa_flags &&
+               old.sa_sigaction == detailed && old.sa_mask.bits == detail.sa_mask.bits,
+               "SA_SIGINFO receives sender, mask and alternate stack");
+        expect(sigaltstack(&previous, NULL) == 0, "restore signal stack");
+    } else {
+        expect(0, "install signal stack");
+    }
+    expect(sigaction(SIGUSR1, &defaults, NULL) == 0, "remove handler");
     errno = 0;
     expect(sigaction(SIGUSR1, &flagged, NULL) == -1 && errno == EINVAL,
            "sigaction refuses sa_flags with EINVAL");

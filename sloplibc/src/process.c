@@ -10,6 +10,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "mutex.h"
 #include "slop_syscall.h"
 
 static long result(long ret)
@@ -23,7 +24,12 @@ static long result(long ret)
 
 pid_t fork(void)
 {
-    return (pid_t)result(slop_syscall0(SLOP_SYS_fork));
+    long ret;
+    slop_before_fork();
+    ret = slop_syscall0(SLOP_SYS_fork);
+    /* Each process unlocks its own copy, including the parent's failure path. */
+    slop_after_fork(ret == 0);
+    return (pid_t)result(ret);
 }
 
 int execve(const char *path, char *const argv[], char *const envp[])

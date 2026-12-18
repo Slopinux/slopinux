@@ -71,11 +71,21 @@ static void clear_tree(void)
         AVAILABLE "/notify-interactive.conf",
         AVAILABLE "/notify-start-timeout.conf", AVAILABLE "/type-bad.conf",
         AVAILABLE "/same.conf",
+        AVAILABLE "/tty-valid.conf", AVAILABLE "/tty-last.conf",
+        AVAILABLE "/tty-no-console.conf", AVAILABLE "/tty-zero.conf",
+        AVAILABLE "/tty-high.conf", AVAILABLE "/tty-serial-valid.conf",
+        AVAILABLE "/tty-serial-high.conf", AVAILABLE "/tty-serial-zero.conf",
+        AVAILABLE "/tty-empty.conf", AVAILABLE "/tty-dup.conf",
+        AVAILABLE "/tty-console-no.conf",
+        AVAILABLE "/tty-conflict-a.conf", AVAILABLE "/tty-conflict-b.conf",
+        AVAILABLE "/tty-conflict-c.conf",
         AVAILABLE "/keep.conf", AVAILABLE "/change.conf", AVAILABLE "/drop.conf",
         AVAILABLE "/disable.conf", AVAILABLE "/dependent.conf",
         AVAILABLE "/dependent2.conf", AVAILABLE "/gone.conf",
         AVAILABLE "/enable-me.conf", AVAILABLE "/newunit.conf",
         ENABLED "/alpha.conf", ENABLED "/beta.conf", ENABLED "/gamma.conf",
+        ENABLED "/tty-conflict-a.conf", ENABLED "/tty-conflict-b.conf",
+        ENABLED "/tty-conflict-c.conf",
         ENABLED "/notify.conf", ENABLED "/notify-default.conf",
         ENABLED "/same.conf", ENABLED "/keep.conf", ENABLED "/change.conf",
         ENABLED "/drop.conf", ENABLED "/disable.conf", ENABLED "/dependent.conf",
@@ -415,6 +425,172 @@ static void test_interactive_console(void)
           "console=interactive is parsed for a simple unit");
 }
 
+static void test_tty_units(void)
+{
+    struct service_table table;
+    int count;
+    int index;
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/tty-valid.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    write_text(AVAILABLE "/tty-last.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty63\n");
+    write_text(AVAILABLE "/tty-no-console.conf",
+               "exec = /bin/console\n"
+               "tty = tty1\n");
+    write_text(AVAILABLE "/tty-zero.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty0\n");
+    write_text(AVAILABLE "/tty-high.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty64\n");
+    write_text(AVAILABLE "/tty-serial-valid.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = ttyS0\n");
+    write_text(AVAILABLE "/tty-serial-high.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = ttyS4\n");
+    write_text(AVAILABLE "/tty-serial-zero.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = ttyS00\n");
+    write_text(AVAILABLE "/tty-empty.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty =\n");
+    write_text(AVAILABLE "/tty-dup.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty1\n"
+               "tty = tty2\n");
+    write_text(AVAILABLE "/tty-console-no.conf",
+               "exec = /bin/console\n"
+               "console = no\n"
+               "tty = tty1\n");
+
+    count = service_load(&table, AVAILABLE, ENABLED);
+    check(count == 11, "all tty test units load, even invalid ones");
+    check(table.errors == 8, "every invalid tty unit is reported");
+
+    index = service_find(&table, "tty-valid");
+    check(index >= 0 && table.services[index].config_error == 0 &&
+              table.services[index].has_tty == 1 &&
+              strcmp(table.services[index].tty, "tty1") == 0 &&
+              table.services[index].console == SERVICE_CONSOLE_INTERACTIVE,
+          "console=interactive with tty=tty1 is valid");
+    index = service_find(&table, "tty-last");
+    check(index >= 0 && table.services[index].config_error == 0 &&
+              strcmp(table.services[index].tty, "tty63") == 0,
+          "tty=tty63 is the highest valid virtual terminal");
+    index = service_find(&table, "tty-no-console");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "tty without console=interactive is invalid");
+    index = service_find(&table, "tty-zero");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "tty=tty0 is invalid");
+    index = service_find(&table, "tty-high");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "tty=tty64 is invalid");
+    index = service_find(&table, "tty-serial-valid");
+    check(index >= 0 && table.services[index].config_error == 0 &&
+              table.services[index].has_tty == 1 &&
+              strcmp(table.services[index].tty, "ttyS0") == 0,
+          "tty=ttyS0 is a valid serial terminal");
+    index = service_find(&table, "tty-serial-high");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "tty=ttyS4 is invalid");
+    index = service_find(&table, "tty-serial-zero");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "tty=ttyS00 is invalid");
+    index = service_find(&table, "tty-empty");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "an empty tty is invalid");
+    index = service_find(&table, "tty-dup");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "a duplicate tty is invalid");
+    index = service_find(&table, "tty-console-no");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "tty with console=no is invalid");
+}
+
+static void test_tty_conflicts(void)
+{
+    struct service_table table;
+    int index;
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/tty-conflict-a.conf",
+               "exec = /bin/console-a\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    write_text(AVAILABLE "/tty-conflict-b.conf",
+               "exec = /bin/console-b\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    write_text(AVAILABLE "/tty-conflict-c.conf",
+               "exec = /bin/console-c\n"
+               "console = interactive\n"
+               "tty = tty2\n");
+    link_unit("tty-conflict-a");
+    link_unit("tty-conflict-b");
+    (void)service_load(&table, AVAILABLE, ENABLED);
+    index = service_find(&table, "tty-conflict-a");
+    check(index >= 0 && table.services[index].config_error == 0,
+          "the first unit keeps its explicit tty");
+    index = service_find(&table, "tty-conflict-b");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "a second enabled unit with the same tty is rejected");
+    check(table.errors == 1, "the duplicate tty is one configuration error");
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/tty-conflict-a.conf",
+               "exec = /bin/console-a\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    write_text(AVAILABLE "/tty-conflict-c.conf",
+               "exec = /bin/console-c\n"
+               "console = interactive\n"
+               "tty = tty2\n");
+    link_unit("tty-conflict-a");
+    link_unit("tty-conflict-c");
+    (void)service_load(&table, AVAILABLE, ENABLED);
+    index = service_find(&table, "tty-conflict-a");
+    check(index >= 0 && table.services[index].config_error == 0,
+          "different explicit ttys are allowed (first)");
+    index = service_find(&table, "tty-conflict-c");
+    check(index >= 0 && table.services[index].config_error == 0,
+          "different explicit ttys are allowed (second)");
+    check(table.errors == 0, "different explicit ttys have no errors");
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/tty-conflict-a.conf",
+               "exec = /bin/console-a\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    write_text(AVAILABLE "/tty-conflict-b.conf",
+               "exec = /bin/console-b\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    link_unit("tty-conflict-a");
+    (void)service_load(&table, AVAILABLE, ENABLED);
+    index = service_find(&table, "tty-conflict-b");
+    check(index >= 0 && table.services[index].config_error == 0,
+          "a disabled duplicate tty is ignored");
+}
+
 static void test_unit_diagnostics(void)
 {
     struct service_table table;
@@ -643,6 +819,29 @@ static void test_definition_equality(void)
     check(service_load(&second, AVAILABLE, ENABLED) == 1, "notify copy two loads");
     check(!service_definition_equal(&first.services[0], &second.services[0]),
           "a different ready_timeout is a definition change");
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    link_unit("same");
+    check(service_load(&first, AVAILABLE, ENABLED) == 1, "tty copy one loads");
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty2\n");
+    check(service_load(&second, AVAILABLE, ENABLED) == 1, "tty copy two loads");
+    check(!service_definition_equal(&first.services[0], &second.services[0]),
+          "a different tty is a definition change");
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/console\n"
+               "console = interactive\n"
+               "tty = tty1\n");
+    check(service_load(&second, AVAILABLE, ENABLED) == 1, "tty copy three loads");
+    check(service_definition_equal(&first.services[0], &second.services[0]),
+          "the same tty is not a definition change");
 }
 
 static void expect_action(struct reload_plan *plan, const char *name,
@@ -651,6 +850,274 @@ static void expect_action(struct reload_plan *plan, const char *name,
     struct reload_entry *entry = reload_plan_find(plan, name);
 
     check(entry != NULL && entry->action == action && !entry->failed, what);
+}
+
+static void expect_identity_restart(const struct service *base,
+                                    const struct service *changed,
+                                    const char *what)
+{
+    struct service_table old;
+    struct service_table fresh;
+    struct reload_plan plan;
+    struct reload_entry *entry;
+    char error[128];
+    char label[192];
+
+    (void)snprintf(label, sizeof label,
+                   "changed %s is a definition change", what);
+    check(!service_definition_equal(base, changed), label);
+
+    memset(&old, 0, sizeof old);
+    memset(&fresh, 0, sizeof fresh);
+    old.count = 1;
+    old.services[0] = *base;
+    old.services[0].state = SERVICE_RUNNING;
+    old.services[0].pid = 4242;
+    fresh.count = 1;
+    fresh.services[0] = *changed;
+    entry = NULL;
+    if (reload_plan_one(&old, &fresh, base->name, &plan, error,
+                        sizeof error) == 0)
+        entry = reload_plan_find(&plan, base->name);
+    (void)snprintf(label, sizeof label,
+                   "changed %s restarts a running unit on reload", what);
+    check(entry != NULL && entry->action == RELOAD_RESTART, label);
+}
+
+static void test_identity_definition(void)
+{
+    struct service_table first;
+    struct service_table second;
+    struct service base;
+    struct service changed;
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/id\n"
+               "user = root\n"
+               "group = root\n");
+    link_unit("same");
+    check(service_load(&first, AVAILABLE, ENABLED) == 1,
+          "identity unit copy one loads");
+    check(service_load(&second, AVAILABLE, ENABLED) == 1,
+          "identity unit copy two loads");
+    base = first.services[0];
+    check(base.has_user && base.has_group && base.config_error == 0 &&
+              service_definition_equal(&base, &second.services[0]),
+          "identical resolved identities are equal");
+
+    changed = base;
+    (void)snprintf(changed.user, sizeof changed.user, "slopinit-other-user");
+    expect_identity_restart(&base, &changed, "user name");
+
+    changed = base;
+    changed.has_user = 0;
+    expect_identity_restart(&base, &changed, "user presence");
+
+    changed = base;
+    (void)snprintf(changed.group, sizeof changed.group, "slopinit-other-group");
+    expect_identity_restart(&base, &changed, "group name");
+
+    changed = base;
+    changed.has_group = 0;
+    expect_identity_restart(&base, &changed, "group presence");
+
+    changed = base;
+    changed.uid = base.uid + 1;
+    expect_identity_restart(&base, &changed, "resolved uid");
+
+    changed = base;
+    base.group_count = 2;
+    base.groups[1] = 1234;
+    changed = base;
+    changed.groups[1]++;
+    expect_identity_restart(&base, &changed, "supplementary group membership");
+    changed = base;
+    changed.group_count--;
+    expect_identity_restart(&base, &changed, "supplementary group removal");
+
+    changed = base;
+    changed.gid = base.gid + 1;
+    expect_identity_restart(&base, &changed, "resolved gid");
+
+    changed = base;
+    (void)snprintf(changed.home, sizeof changed.home, "/home/slopinit-other");
+    expect_identity_restart(&base, &changed, "resolved home");
+
+    changed = base;
+    (void)snprintf(changed.shell, sizeof changed.shell, "/bin/slopinit-other");
+    expect_identity_restart(&base, &changed, "resolved shell");
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/id\n"
+               "user = slopinit-no-such-user-a\n");
+    link_unit("same");
+    check(service_load(&first, AVAILABLE, ENABLED) == 1,
+          "an unresolved user unit copy one loads");
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/id\n"
+               "user = slopinit-no-such-user-b\n");
+    check(service_load(&second, AVAILABLE, ENABLED) == 1,
+          "an unresolved user unit copy two loads");
+    check(first.services[0].has_user && second.services[0].has_user &&
+              first.services[0].config_error &&
+              second.services[0].config_error &&
+              strcmp(first.services[0].user, second.services[0].user) != 0,
+          "the unresolved-user units differ only in the user name");
+    check(!service_definition_equal(&first.services[0], &second.services[0]),
+          "a changed user in a unit is a definition change");
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/id\n"
+               "user = root\n"
+               "group = slopinit-no-such-group-a\n");
+    link_unit("same");
+    check(service_load(&first, AVAILABLE, ENABLED) == 1,
+          "an unresolved group unit copy one loads");
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/id\n"
+               "user = root\n"
+               "group = slopinit-no-such-group-b\n");
+    check(service_load(&second, AVAILABLE, ENABLED) == 1,
+          "an unresolved group unit copy two loads");
+    check(first.services[0].has_group && second.services[0].has_group &&
+              first.services[0].config_error &&
+              second.services[0].config_error &&
+              strcmp(first.services[0].group, second.services[0].group) != 0,
+          "the unresolved-group units differ only in the group name");
+    check(!service_definition_equal(&first.services[0], &second.services[0]),
+          "a changed group in a unit is a definition change");
+}
+
+struct kept_callback_log {
+    int calls;
+    char name[SLOP_NAME_MAX];
+    char reason[SLOP_PATH_MAX + 128];
+};
+
+static void record_kept_group_snapshot(void *context, const char *name,
+                                       const char *reason)
+{
+    struct kept_callback_log *log = context;
+
+    log->calls++;
+    (void)snprintf(log->name, sizeof log->name, "%s", name);
+    (void)snprintf(log->reason, sizeof log->reason, "%s", reason);
+}
+
+static void test_group_snapshot_reload(void)
+{
+    struct service_table old;
+    struct service_table fresh;
+    struct reload_plan plan;
+    struct kept_callback_log log;
+    char error[128];
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/id\n"
+               "user = root\n"
+               "group = root\n");
+    link_unit("same");
+    check(service_load(&old, AVAILABLE, ENABLED) == 1,
+          "the group snapshot unit loads");
+    old.services[0].state = SERVICE_RUNNING;
+    old.services[0].pid = 4242;
+    old.services[0].group_error = 0;
+    old.services[0].group_count = 3;
+    old.services[0].groups[0] = old.services[0].gid;
+    old.services[0].groups[1] = 1234;
+    old.services[0].groups[2] = 2345;
+    old.services[0].group_error_reason[0] = '\0';
+
+    fresh = old;
+    fresh.services[0].state = SERVICE_STOPPED;
+    fresh.services[0].pid = 0;
+    fresh.services[0].group_count = -1;
+    fresh.services[0].group_error = EINVAL;
+    (void)snprintf(fresh.services[0].group_error_reason,
+                   sizeof fresh.services[0].group_error_reason,
+                   "/etc/group:3: invalid gid");
+    memset(&log, 0, sizeof log);
+    check(reload_keep_running_groups(&fresh, &old, "other",
+                                     record_kept_group_snapshot, &log) == 0 &&
+              log.calls == 0,
+          "the group snapshot pass ignores units other than the named one");
+    check(reload_keep_running_groups(&fresh, &old, "same",
+                                     record_kept_group_snapshot, &log) == 1,
+          "a running unit keeps its valid group snapshot when the new lookup fails");
+    check(log.calls == 1 && strcmp(log.name, "same") == 0 &&
+              strstr(log.reason, "/etc/group:3: invalid gid") != NULL,
+          "the kept group snapshot reports the new lookup failure reason");
+    check(fresh.services[0].group_count == 3 &&
+              fresh.services[0].group_error == 0 &&
+              fresh.services[0].groups[0] == old.services[0].groups[0] &&
+              fresh.services[0].groups[1] == 1234 &&
+              fresh.services[0].groups[2] == 2345 &&
+              fresh.services[0].group_error_reason[0] == '\0',
+          "the fresh definition adopts the running group snapshot");
+    check(reload_plan_all(&old, &fresh, &plan) == 0,
+          "a plan builds after keeping the running group snapshot");
+    expect_action(&plan, "same", RELOAD_UNCHANGED,
+                  "a group lookup failure on a running unit plans unchanged");
+    check(reload_plan_one(&old, &fresh, "same", &plan, error,
+                          sizeof error) == 0,
+          "a named plan builds after keeping the running group snapshot");
+    expect_action(&plan, "same", RELOAD_UNCHANGED,
+                  "a named reload plans unchanged after keeping the group list");
+
+    fresh = old;
+    fresh.services[0].state = SERVICE_STOPPED;
+    fresh.services[0].pid = 0;
+    fresh.services[0].group_count = -1;
+    fresh.services[0].group_error = E2BIG;
+    memset(&log, 0, sizeof log);
+    check(reload_keep_running_groups(&fresh, &old, NULL,
+                                     record_kept_group_snapshot, &log) == 0 &&
+              log.calls == 0 && fresh.services[0].group_count == -1 &&
+              fresh.services[0].group_error == E2BIG,
+          "an E2BIG group lookup failure is not hidden by the running snapshot");
+    check(reload_plan_one(&old, &fresh, "same", &plan, error,
+                          sizeof error) == 0,
+          "a plan builds with an E2BIG group lookup failure");
+    expect_action(&plan, "same", RELOAD_RESTART,
+                  "an E2BIG group lookup failure still changes the definition");
+
+    fresh = old;
+    fresh.services[0].state = SERVICE_STOPPED;
+    fresh.services[0].pid = 0;
+    fresh.services[0].group_count = -1;
+    fresh.services[0].group_error = EINVAL;
+    fresh.services[0].gid++;
+    check(reload_keep_running_groups(&fresh, &old, NULL, NULL, NULL) == 0 &&
+              fresh.services[0].group_count == -1,
+          "a failed lookup for another primary gid keeps the failure");
+    fresh = old;
+    fresh.services[0].state = SERVICE_STOPPED;
+    fresh.services[0].pid = 0;
+    fresh.services[0].group_count = -1;
+    fresh.services[0].group_error = EINVAL;
+    (void)snprintf(fresh.services[0].user, sizeof fresh.services[0].user,
+                   "slopinit-other-user");
+    check(reload_keep_running_groups(&fresh, &old, NULL, NULL, NULL) == 0 &&
+              fresh.services[0].group_count == -1,
+          "a failed lookup for another user keeps the failure");
+
+    old.services[0].state = SERVICE_STOPPED;
+    old.services[0].pid = 0;
+    fresh = old;
+    fresh.services[0].group_count = -1;
+    fresh.services[0].group_error = EINVAL;
+    check(reload_keep_running_groups(&fresh, &old, NULL, NULL, NULL) == 0 &&
+              fresh.services[0].group_count == -1,
+          "a stopped unit does not adopt the old group snapshot after a lookup failure");
+    clear_tree();
 }
 
 static void test_reload_planning(void)
@@ -1159,11 +1626,15 @@ int main(void)
     test_disabled_and_invalid();
     test_service_identity();
     test_interactive_console();
+    test_tty_units();
+    test_tty_conflicts();
     test_unit_diagnostics();
     test_missing_directories();
     test_state_names();
     test_notify_units();
     test_definition_equality();
+    test_identity_definition();
+    test_group_snapshot_reload();
     test_reload_planning();
     test_requires_depth();
     test_requires_depth_dependents();

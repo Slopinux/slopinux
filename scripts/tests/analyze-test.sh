@@ -7,6 +7,9 @@
 #    also be discovered by the default whole-repository search and rejected.
 # 3. A root with no C sources must fail cleanly: a named reason, a written report and
 #    no shell error.
+# 4. An unreadable directory under the search root must make source discovery fail
+#    with the cause named, not silently analyse fewer files, in both the
+#    ANALYZE_ROOTS branch and the default repository search.
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -22,13 +25,17 @@ CC=${CC:-gcc}
 CFLAGS=${CFLAGS:-}
 TMP=$BUILD/test/analyze-src
 TREE=$BUILD/test/analyze-tree
+LOCKED=$BUILD/test/analyze-locked
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 report="$REPORTS/analyze-test-$stamp.txt"
 log="$LOGS/analyze-test-scratch-$stamp.log"
 tree_log="$LOGS/analyze-test-tree-$stamp.log"
+locked_log="$LOGS/analyze-test-locked-root-$stamp.log"
+locked_repo_log="$LOGS/analyze-test-locked-repo-$stamp.log"
 failures=0
+locked_skipped=0
 
 mkdir -p "$TMP" "$REPORTS" "$LOGS" || exit 1
 
@@ -51,7 +58,7 @@ EOF
 # 1. Explicit root, as used by the self-test hook.
 bad_source "$TMP/bad.c"
 # Its own BUILD: `make analyze` may run at the same time under make -j and writes the
-# same $BUILD/test/analyze/stdlib-debug.o and libc-test-debug.o (#68).
+# same $BUILD/test/analyze/malloc-debug.o and libc-test-debug.o (#68).
 if ANALYZE_ROOTS="$TMP" BUILD="$BUILD/test/analyze-root" CC="$CC" CFLAGS="$CFLAGS" \
         scripts/analyze.sh >"$log" 2>&1; then
     fail "analyze accepted a scratch source with a NULL dereference"
@@ -106,6 +113,99 @@ else
     fi
 fi
 
+# 4. Unreadable directory: a valid source outside it would let the run pass while
+#    silently skipping the C source inside it unless source search fails.
+unlock_fixture() {
+    if [ -d "$LOCKED/root/locked" ]; then
+        chmod 0755 "$LOCKED/root/locked" || exit 1
+    fi
+}
+unlock_fixture
+trap unlock_fixture EXIT
+trap 'exit 1' HUP INT TERM
+rm -rf "$LOCKED"
+mkdir -p "$LOCKED/root/locked" "$LOCKED/root/scripts" || exit 1
+cat >"$LOCKED/root/ok.c" <<'EOF'
+int ok(void)
+{
+    return 0;
+}
+EOF
+bad_source "$LOCKED/root/locked/hidden.c"
+cp scripts/analyze.sh "$LOCKED/root/scripts/analyze.sh" || exit 1
+chmod 0755 "$LOCKED/root/scripts/analyze.sh"
+chmod 0000 "$LOCKED/root/locked"
+# Skip only where this host does not enforce directory permissions (root or a mount).
+if find "$LOCKED/root/locked" -type f -name '*.c' >/dev/null 2>&1; then
+    locked_skipped=1
+    echo "analyze-test: SKIP unreadable-directory cases (permissions are not enforced)" >&2
+else
+    if ANALYZE_ROOTS="$LOCKED/root" BUILD="$LOCKED/build-root" CC="$CC" CFLAGS="$CFLAGS" \
+            scripts/analyze.sh >"$locked_log" 2>&1; then
+        fail "ANALYZE_ROOTS discovery accepted an unreadable directory"
+    else
+        if ! grep -q 'analyze: FAIL: source search failed under: ' "$locked_log"; then
+            fail "ANALYZE_ROOTS failure does not name a failed source search"
+        fi
+        if ! grep -q "$LOCKED/root/locked" "$locked_log"; then
+            fail "ANALYZE_ROOTS failure does not name the unreadable directory"
+        fi
+        if ! grep -q 'reason: source search failed under: ' \
+                "$LOCKED"/build-root/reports/analyze-*.txt 2>/dev/null; then
+            fail "ANALYZE_ROOTS failure wrote no report naming the failed source search"
+        fi
+    fi
+    if BUILD="$LOCKED/build-repo" CC="$CC" CFLAGS="$CFLAGS" \
+            "$LOCKED/root/scripts/analyze.sh" >"$locked_repo_log" 2>&1; then
+        fail "default repository discovery accepted an unreadable directory"
+    else
+        if ! grep -q 'analyze: FAIL: source search failed under: the repository' "$locked_repo_log"; then
+            fail "repository-search failure does not name a failed source search"
+        fi
+        if ! grep -q '\./locked' "$locked_repo_log"; then
+            fail "repository-search failure does not name the unreadable directory"
+        fi
+        if ! grep -q 'reason: source search failed under: the repository' \
+                "$LOCKED"/build-repo/reports/analyze-*.txt 2>/dev/null; then
+            fail "repository-search failure wrote no report naming the failed source search"
+        fi
+    fi
+fi
+unlock_fixture
+trap - EXIT HUP INT TERM
+
+# 5. Rust discovery must distinguish a non-crate from a failed read. A fake
+# find also exercises a Rust-only failure on hosts that bypass permissions.
+rust_log="$LOGS/analyze-test-rust-$stamp.log"
+rust="$LOCKED/root/module with spaces.rs"
+rm -f "$LOCKED/root/locked/hidden.c"
+printf '#![no_std]\n' >"$rust" || exit 1
+chmod 0000 "$rust" || exit 1
+if [ ! -r "$rust" ]; then
+    if BUILD="$LOCKED/rust" CC="$CC" CFLAGS="$CFLAGS" \
+            "$LOCKED/root/scripts/analyze.sh" >"$rust_log" 2>&1 ||
+            ! grep -Fq 'FAIL: cannot read Rust source: module with spaces.rs' "$rust_log"; then
+        fail "Rust discovery did not report the unreadable file"
+    fi
+fi
+chmod 0644 "$rust" || exit 1
+mkdir -p "$LOCKED/bin" || exit 1
+real_find=$(command -v find) || exit 1
+cat >"$LOCKED/bin/find" <<'EOF'
+#!/bin/sh
+case "$*" in
+    *'*.rs'*) echo 'Rust lookup interrupted' >&2; exit 7 ;;
+esac
+exec "$REAL_FIND" "$@"
+EOF
+chmod 0755 "$LOCKED/bin/find" || exit 1
+if REAL_FIND="$real_find" PATH="$LOCKED/bin:$PATH" BUILD="$LOCKED/rust-find" \
+        CC="$CC" CFLAGS="$CFLAGS" "$LOCKED/root/scripts/analyze.sh" >"$rust_log" 2>&1 ||
+        ! grep -q 'Rust lookup interrupted' "$rust_log" ||
+        ! grep -q 'find exited with status 7' "$LOCKED"/rust-find/reports/analyze-*.txt; then
+    fail "Rust-only find failure not reported"
+fi
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -117,14 +217,19 @@ fi
     echo "when: $stamp"
     echo "scratch root: $TMP"
     echo "copied tree: $TREE (with slopfoo/bad.c)"
-    echo "checks: known bad sources are discovered and rejected by both roots; an empty root fails cleanly"
+    echo "unreadable-directory case: $(if [ "$locked_skipped" -eq 1 ]; then echo 'SKIP (permissions are not enforced)'; else echo 'ran (ANALYZE_ROOTS and repository searches)'; fi)"
+    echo "checks: known bad sources, empty root, unreadable directory, Rust find failure and unreadable Rust source where permissions apply"
     echo "result: $result"
-    echo "logs: $log, $tree_log, $empty_log"
+    echo "logs: $log, $tree_log, $empty_log, $locked_log, $locked_repo_log, $rust_log"
 } >"$report"
 
 if [ "$failures" -ne 0 ]; then
     echo "analyze-test: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "analyze-test: PASS (scratch, whole-tree and empty-root cases); report: $report"
+if [ "$locked_skipped" -eq 1 ]; then
+    echo "analyze-test: PASS (scratch, whole-tree and empty-root cases; unreadable-directory cases SKIP: permissions are not enforced); report: $report"
+else
+    echo "analyze-test: PASS (scratch, whole-tree, empty-root and unreadable-directory cases); report: $report"
+fi
 exit 0

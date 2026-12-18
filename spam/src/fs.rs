@@ -39,11 +39,61 @@ pub enum Error {
     Links(String),
     /// ~/.local/bin cannot hold SPAM's links (the reason, or the full refusal).
     LinkDirectory(String),
+    /// `spam build` or `spam package` refused a recipe, a source, the build's
+    /// result or its environment (the complete message, D-133).
+    Build(String),
+    /// A store object could not be reused (the complete message naming the
+    /// object, package and recovery; issue #181).
+    Store(String),
+    /// A repository operation failed (Stage 8 #9 part 2, D-114): the CLI error
+    /// code (`repository`, `unavailable`, `untrusted`, `fetch`, `unsupported`,
+    /// `exists`, `not-found`, `invalid`; `ca` for a `--ca` file that cannot be
+    /// used, D-120) and the message.
+    Repo(&'static str, String),
+    /// A state `spam history` does not list or cannot reach (Stage 8 #12, D-131).
+    NoState(String),
+    /// A damaged history, or `clean`'s generations directory above the shared
+    /// reader's bound (code `invalid`; the message names the path, D-131).
+    History(String),
+    /// A directory holds more entries than SPAM reads (32,768); the string is
+    /// the shown directory path. The CLI message names the directory and the
+    /// limit and advises moving only entries spam did not create; callers add
+    /// that nothing was changed only where that is true.
+    TooManyEntries(String),
 }
 pub type Result<T> = core::result::Result<T, Error>;
+/// unlinkat(2) flag: remove a directory instead of a file (Linux value).
+const AT_REMOVEDIR: i32 = 0x200;
 impl From<crate::package::Error> for Error {
     fn from(e: crate::package::Error) -> Self {
         Self::Package(e)
+    }
+}
+/// Linux errno values (sloplibc/include/errno.h) SPAM tells apart.
+pub const ENXIO: i32 = 6;
+pub const EACCES: i32 = 13;
+pub const ENOTDIR: i32 = 20;
+pub const EISDIR: i32 = 21;
+pub const ENOSPC: i32 = 28;
+pub const EROFS: i32 = 30;
+pub const ELOOP: i32 = 40;
+/// A short description of an errno value for messages (the number is added
+/// by the caller where useful).
+pub fn errno_text(n: i32) -> &'static str {
+    match n {
+        ffi::ENOENT => "no such file or directory",
+        ffi::EIO => "an input/output error",
+        ENXIO => "not a regular file (a socket or device)",
+        ffi::ENOMEM => "out of memory",
+        EACCES => "permission denied",
+        ffi::EEXIST => "the file already exists",
+        ENOTDIR => "a path component is not a directory",
+        EISDIR => "it is a directory",
+        ENOSPC => "no space left on the device",
+        EROFS => "the file system is read-only",
+        ELOOP => "a symbolic link where none is allowed",
+        ffi::EAGAIN => "the resource is busy",
+        _ => "a system call failed",
     }
 }
 pub fn cvt(n: i32) -> Result<i32> {
@@ -227,6 +277,18 @@ impl Fd {
         fd.close()?;
         self.sync()
     }
+    /// Replace `name` atomically: write a new `.tmp-` file exclusively with
+    /// exactly `mode` and sync it, run `step` (a fault checkpoint), then rename
+    /// it over `name`. The rename is the commit point: the caller syncs this
+    /// directory afterwards and treats a failure from then on as uncertain. A
+    /// failure before the rename leaves `name` unchanged (and at most a
+    /// `.tmp-` file, which `spam check` removes).
+    pub fn replace(&self, name: &str, bytes: &[u8], mode: u32, step: &dyn Fn() -> Result<()>) -> Result<()> {
+        let temporary = random_name(".tmp-")?;
+        self.write_new_mode(&temporary, bytes, mode)?;
+        step()?;
+        self.rename(&temporary, self, name)
+    }
     pub fn read(&self, path: &str, max: usize, trusted: bool) -> Result<Vec<u8>> {
         let fd = self.open(path, 0)?;
         let st = fd.stat()?;
@@ -242,11 +304,17 @@ impl Fd {
         if trusted && (st.st_uid != 0 && st.st_uid != uid() || st.st_mode & 0o022 != 0) {
             return Err(Error::Invalid("unsafe file owner or permissions"));
         }
+        let data = fd.read_to_end(max)?;
+        fd.close()?;
+        Ok(data)
+    }
+    /// Reads this descriptor to its end, refusing more than `max` bytes.
+    pub fn read_to_end(&self, max: usize) -> Result<Vec<u8>> {
         let mut data = Vec::new();
         let mut buffer = [0; 8192];
         loop {
             // SAFETY: buffer is writable for exactly its length.
-            let n = unsafe { ffi::read(fd.0, buffer.as_mut_ptr().cast(), buffer.len()) };
+            let n = unsafe { ffi::read(self.0, buffer.as_mut_ptr().cast(), buffer.len()) };
             if n < 0 {
                 if ffi::errno() == ffi::EINTR {
                     continue;
@@ -261,7 +329,6 @@ impl Fd {
             }
             data.extend_from_slice(&buffer[..n as usize]);
         }
-        fd.close()?;
         Ok(data)
     }
     pub fn link(&self, path: &str, target: &str) -> Result<()> {
@@ -303,7 +370,15 @@ impl Fd {
         // SAFETY: path is terminated, only a leaf is removed, never a directory tree.
         cvt(unsafe { ffi::unlinkat(self.0, path.as_ptr(), 0) }).map(|_| ())
     }
-    pub fn children(&self) -> Result<Vec<String>> {
+    /// Remove the empty directory `path` (one leaf, never followed).
+    pub fn remove_dir(&self, path: &str) -> Result<()> {
+        let path = cstr(path)?;
+        // SAFETY: path is terminated; AT_REMOVEDIR removes only an empty directory.
+        cvt(unsafe { ffi::unlinkat(self.0, path.as_ptr(), AT_REMOVEDIR) }).map(|_| ())
+    }
+    /// Read the entries of this directory in name order. `shown` is the path
+    /// the error names when the directory exceeds the 32,768-entry bound.
+    pub fn children(&self, shown: &str) -> Result<Vec<String>> {
         let copy = self.dir(".")?;
         // SAFETY: copy owns a readable directory fd. fdopendir takes ownership on success.
         let dir = unsafe { ffi::fdopendir(copy.0) };
@@ -314,7 +389,8 @@ impl Fd {
         let result = (|| {
             let mut names = Vec::new();
             loop {
-                // SAFETY: errno is single-threaded; dir remains valid until closedir.
+                // SAFETY: startup initialized this thread's errno slot (D-155);
+                // SPAM has no signal handlers or other threads.
                 unsafe {
                     ffi::set_errno(0);
                 }
@@ -351,8 +427,11 @@ impl Fd {
                 if text == "." || text == ".." {
                     continue;
                 }
-                if text.contains('/') || text.is_empty() || names.len() >= 32768 {
-                    return Err(Error::Invalid("invalid or oversized directory"));
+                if text.contains('/') || text.is_empty() {
+                    return Err(Error::Invalid("invalid directory entry name"));
+                }
+                if names.len() >= 32768 {
+                    return Err(Error::TooManyEntries(shown.to_string()));
                 }
                 names.push(text.to_string());
             }
@@ -418,38 +497,99 @@ pub fn absolute_with(path: &str, create: bool, policy: Policy, public: bool) -> 
     }
     Ok(fd)
 }
+/// The directory holding a key file named on the command line, opened along the
+/// state-path rule, and the file's name in it.
+fn trusted_location(path: &str) -> Result<(Fd, String)> {
+    if path.is_empty() || path.ends_with('/') {
+        return Err(Error::Invalid("expected a trusted key file"));
+    }
+    let absolute_path = if path.starts_with('/') {
+        path.to_string()
+    } else {
+        let mut buffer = [0u8; 4096];
+        // SAFETY: buffer is writable for exactly its length; getcwd returns
+        // a terminated string on success or NULL on error.
+        if unsafe { ffi::getcwd(buffer.as_mut_ptr().cast(), buffer.len()) }.is_null() {
+            return Err(Error::Io(ffi::errno()));
+        }
+        let cwd = CStr::from_bytes_until_nul(&buffer)
+            .map_err(|_| Error::Invalid("unterminated working directory"))?
+            .to_str()
+            .map_err(|_| Error::Invalid("working directory is not UTF-8"))?;
+        format!("{}/{}", cwd, path)
+    };
+    let mut components: Vec<&str> = absolute_path
+        .split('/')
+        .filter(|p| !p.is_empty() && *p != ".")
+        .collect();
+    if components.contains(&"..") {
+        return Err(Error::Invalid("parent components in trusted key path"));
+    }
+    let leaf = components
+        .pop()
+        .ok_or(Error::Invalid("expected key file"))?;
+    let directory = absolute(&format!("/{}", components.join("/")), false)?;
+    Ok((directory, leaf.to_string()))
+}
+/// Read a signing key file: its directories follow the state-path rule (as for
+/// trusted public keys) and the file must be this user's own single-link regular
+/// file that neither group nor others may read or write (D-133).
+pub fn read_secret(path: &str, max: usize) -> Result<Vec<u8>> {
+    let (directory, leaf) = trusted_location(path)?;
+    let fd = directory.open(&leaf, 0)?;
+    let st = fd.stat()?;
+    if st.st_mode & ffi::S_IFMT != ffi::S_IFREG || st.st_nlink != 1 {
+        return Err(Error::Invalid("the signing key must be a single-link regular file"));
+    }
+    if st.st_uid != uid() || st.st_mode & 0o077 != 0 {
+        return Err(Error::Invalid(
+            "the signing key file must belong to you and be readable by nobody else (chmod 600)",
+        ));
+    }
+    if st.st_size < 0 || st.st_size as u64 > max as u64 {
+        return Err(Error::Invalid("the signing key file is too large"));
+    }
+    // One buffer, never grown, so no copy of the key is left in freed memory; the
+    // caller wipes all of it (`wipe`).
+    let mut data = alloc::vec![0u8; max + 1];
+    let mut len = 0;
+    while len < data.len() {
+        // SAFETY: the pointer and length lie inside `data`.
+        let n = unsafe { ffi::read(fd.0, data[len..].as_mut_ptr().cast(), data.len() - len) };
+        if n < 0 {
+            if ffi::errno() == ffi::EINTR {
+                continue;
+            }
+            let e = ffi::errno();
+            wipe(&mut data);
+            return Err(Error::Io(e));
+        }
+        if n == 0 {
+            break;
+        }
+        len += n as usize;
+    }
+    if len > max {
+        wipe(&mut data);
+        return Err(Error::Invalid("the signing key file is too large"));
+    }
+    data.truncate(len);
+    Ok(data)
+}
+/// Overwrite all of a secret buffer, its unused capacity included, then empty it.
+pub fn wipe(data: &mut Vec<u8>) {
+    data.resize(data.capacity(), 0);
+    for b in data.iter_mut() {
+        // SAFETY: b is a valid, aligned byte of the buffer; volatile so the
+        // compiler keeps the store although the buffer is dropped afterwards.
+        unsafe { core::ptr::write_volatile(b, 0) };
+    }
+    data.clear();
+}
 pub fn read_external(path: &str, max: usize, trusted: bool) -> Result<Vec<u8>> {
     if trusted {
-        if path.is_empty() || path.ends_with('/') {
-            return Err(Error::Invalid("expected a trusted key file"));
-        }
-        let absolute_path = if path.starts_with('/') {
-            path.to_string()
-        } else {
-            let mut buffer = [0u8; 4096];
-            // SAFETY: buffer is writable for exactly its length; getcwd returns
-            // a terminated string on success or NULL on error.
-            if unsafe { ffi::getcwd(buffer.as_mut_ptr().cast(), buffer.len()) }.is_null() {
-                return Err(Error::Io(ffi::errno()));
-            }
-            let cwd = CStr::from_bytes_until_nul(&buffer)
-                .map_err(|_| Error::Invalid("unterminated working directory"))?
-                .to_str()
-                .map_err(|_| Error::Invalid("working directory is not UTF-8"))?;
-            format!("{}/{}", cwd, path)
-        };
-        let mut components: Vec<&str> = absolute_path
-            .split('/')
-            .filter(|p| !p.is_empty() && *p != ".")
-            .collect();
-        if components.contains(&"..") {
-            return Err(Error::Invalid("parent components in trusted key path"));
-        }
-        let leaf = components
-            .pop()
-            .ok_or(Error::Invalid("expected key file"))?;
-        let directory = absolute(&format!("/{}", components.join("/")), false)?;
-        return directory.read(leaf, max, true);
+        let (directory, leaf) = trusted_location(path)?;
+        return directory.read(&leaf, max, true);
     }
     let dot = cstr(".")?;
     // SAFETY: fixed current-directory path. Archives are untrusted bytes; final
@@ -463,6 +603,14 @@ pub fn read_external(path: &str, max: usize, trusted: bool) -> Result<Vec<u8>> {
     })?);
     fd.read(path, max, false)
 }
+/// The wall clock in whole seconds since the Unix epoch (repository metadata
+/// expiry and clock checks, D-091). A clock before 1970 is an error.
+pub fn now() -> Result<u64> {
+    let mut ts = ffi::Timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: ts is a writable C timespec; CLOCK_REALTIME is a valid clock id.
+    cvt(unsafe { ffi::clock_gettime(ffi::CLOCK_REALTIME, &mut ts) })?;
+    u64::try_from(ts.tv_sec).map_err(|_| Error::Invalid("the system clock is before 1970"))
+}
 pub fn random_name(prefix: &str) -> Result<String> {
     let mut bytes = [0u8; 16];
     // SAFETY: output array is writable for exactly bytes.len() bytes.
@@ -475,7 +623,9 @@ pub fn random_name(prefix: &str) -> Result<String> {
 }
 pub fn environment(name: &str) -> Option<String> {
     let name = CString::new(name).ok()?;
-    // SAFETY: name is terminated; getenv returns a process-lifetime C string.
+    // SAFETY: name is terminated. getenv returns a string readable until this
+    // thread's next getenv or exit (D-160; caller-installed environ arrays stay
+    // caller-managed), and it is copied below before either event.
     let value = unsafe { ffi::getenv(name.as_ptr()) };
     if value.is_null() {
         return None;

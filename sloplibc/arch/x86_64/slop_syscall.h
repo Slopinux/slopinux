@@ -20,12 +20,24 @@
 #define SLOP_SYS_lstat      6L
 #define SLOP_SYS_poll       7L
 #define SLOP_SYS_lseek      8L
+#define SLOP_SYS_mmap       9L
+#define SLOP_SYS_mprotect   10L
+#define SLOP_SYS_munmap     11L
 #define SLOP_SYS_brk        12L
 #define SLOP_SYS_rt_sigaction   13L
 #define SLOP_SYS_rt_sigprocmask 14L
+#define SLOP_SYS_rt_sigreturn 15
+#define SLOP_SYS_sigaltstack 131L
 #define SLOP_SYS_rt_sigpending  127L
 #define SLOP_SYS_ioctl      16L
+#define SLOP_SYS_pread64    17L
+#define SLOP_SYS_pwrite64   18L
+#define SLOP_SYS_readv      19L
+#define SLOP_SYS_writev     20L
+#define SLOP_SYS_preadv     295L
+#define SLOP_SYS_pwritev    296L
 #define SLOP_SYS_access     21L
+#define SLOP_SYS_sched_yield 24L
 #define SLOP_SYS_dup2       33L
 #define SLOP_SYS_nanosleep  35L
 #define SLOP_SYS_getpid     39L
@@ -45,10 +57,13 @@
 #define SLOP_SYS_setsockopt 54L
 #define SLOP_SYS_getsockopt 55L
 #define SLOP_SYS_fork       57L
+#define SLOP_SYS_clone      56
 #define SLOP_SYS_execve     59L
+#define SLOP_SYS_exit       60
 #define SLOP_SYS_wait4      61L
 #define SLOP_SYS_kill       62L
 #define SLOP_SYS_uname      63L
+#define SLOP_SYS_getrlimit  97L
 #define SLOP_SYS_fcntl      72L
 #define SLOP_SYS_flock      73L
 #define SLOP_SYS_fsync      74L
@@ -86,17 +101,27 @@
 #define SLOP_SYS_setresgid  119L
 #define SLOP_SYS_getresgid  120L
 #define SLOP_SYS_getpgrp    111L
+#define SLOP_SYS_capget     125L
+#define SLOP_SYS_capset     126L
 #define SLOP_SYS_setsid     112L
 #define SLOP_SYS_mknod      133L
 #define SLOP_SYS_statfs     137L
 #define SLOP_SYS_fstatfs    138L
 #define SLOP_SYS_vhangup    153L
 #define SLOP_SYS_sync       162L
+#define SLOP_SYS_pivot_root 155L
+#define SLOP_SYS_setrlimit  160L
+#define SLOP_SYS_prctl      157L
+#define SLOP_SYS_arch_prctl 158L
+#define SLOP_SYS_chroot     161L
 #define SLOP_SYS_mount      165L
 #define SLOP_SYS_umount2    166L
 #define SLOP_SYS_reboot     169L
+#define SLOP_SYS_sethostname 170L
 #define SLOP_SYS_gettid     186L
+#define SLOP_SYS_futex      202L
 #define SLOP_SYS_getdents64 217L
+#define SLOP_SYS_set_tid_address 218L
 #define SLOP_SYS_clock_gettime 228L
 #define SLOP_SYS_exit_group 231L
 #define SLOP_SYS_tgkill     234L
@@ -107,16 +132,20 @@
 #define SLOP_SYS_renameat     264L
 #define SLOP_SYS_symlinkat    266L
 #define SLOP_SYS_readlinkat   267L
+#define SLOP_SYS_unshare    272L
 #define SLOP_SYS_accept4    288L
 #define SLOP_SYS_signalfd4  289L
 #define SLOP_SYS_utimensat  280L
 #define SLOP_SYS_pipe2      293L
 #define SLOP_SYS_finit_module 313L
 #define SLOP_SYS_getrandom  318L
+#define SLOP_SYS_memfd_create 319L
+#define SLOP_SYS_close_range 436L
 
 /* The kernel returns results in -4095..-1 on error (ARCHITECTURE.md §5). */
 #define SLOP_SYSCALL_ERR_MAX 4095L
 
+#ifndef __ASSEMBLER__
 static inline int slop_syscall_failed(long result)
 {
     return result < 0 && result >= -SLOP_SYSCALL_ERR_MAX;
@@ -155,5 +184,6 @@ static inline long slop_syscall5(long number, long a1, long a2, long a3, long a4
 {
     return slop_syscall6(number, a1, a2, a3, a4, a5, 0);
 }
+#endif
 
 #endif

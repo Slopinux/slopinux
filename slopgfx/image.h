@@ -1,0 +1,34 @@
+#ifndef SLOPGFX_IMAGE_H
+#define SLOPGFX_IMAGE_H
+
+#include <stddef.h>
+
+#include "gfx.h"
+
+/* An 8-bit RGB bitmap decoded from a P6 PPM. */
+struct gfx_image {
+    unsigned int width;
+    unsigned int height;
+    unsigned char *rgb;
+    size_t length;
+};
+
+/* 16 million pixels (48 MiB of RGB data) is the first-version bound. */
+#define GFX_IMAGE_MAX_PIXELS (16U * 1024U * 1024U)
+#define GFX_IMAGE_MAX_BYTES  (64U * 1024U * 1024U)
+
+/* Parse a complete P6 PPM image; returns 0 or -1 with a reason in `error`. */
+int gfx_image_parse_ppm(const unsigned char *data, size_t length,
+                        struct gfx_image *image, char *error, size_t error_size);
+
+/* Read and parse a P6 PPM file; returns 0 or -1 with a reason in `error`. */
+int gfx_image_load_ppm(const char *path, struct gfx_image *image, char *error,
+                       size_t error_size);
+
+void gfx_image_free(struct gfx_image *image);
+
+/* Copy an RGB bitmap to the surface at (x, y), clipping at the screen edges. */
+void gfx_blit_rgb(struct gfx_surface *surface, const struct gfx_image *image,
+                  unsigned int x, unsigned int y);
+
+#endif

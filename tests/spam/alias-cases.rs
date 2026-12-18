@@ -33,8 +33,7 @@ fn file(spec: &str) -> File {
         kind: kind.to_string(),
         mode,
         size: target.len(),
-        // Not read by the alias planner; empty to keep the large cases cheap
-        // under sloplibc's first-fit allocator.
+        // Not read by the alias planner; empty to keep the large cases cheap.
         hash: String::new(),
         target: target.to_string(),
     }
@@ -51,6 +50,7 @@ fn record(name: &str, version: &str, files: &[&str]) -> Record {
         protected: false,
         with_optional: false,
         files,
+        repository: None,
     }
 }
 /// One installed package: identity, dependencies, provided capabilities, files.

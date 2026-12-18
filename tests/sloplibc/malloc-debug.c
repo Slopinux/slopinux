@@ -84,6 +84,24 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    /* The first and the last byte of a freed payload: the front canary's first byte
+     * and the rear canary's last (payload 16 + 32 + 16 bytes for malloc(32)). */
+    if (streq(argv[1], "uaf-first") || streq(argv[1], "uaf-last")) {
+        p = malloc(32);
+        if (p == NULL)
+            return 1;
+        free(p);
+        if (streq(argv[1], "uaf-first"))
+            p[-16] = 1;
+        else
+            p[47] = 1;
+        q = malloc(32);
+        if (q == NULL)
+            return 1;
+        free(q);
+        return 0;
+    }
+
     if (streq(argv[1], "uaf")) {
         p = malloc(32);
         if (p == NULL)

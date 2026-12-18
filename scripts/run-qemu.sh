@@ -11,7 +11,8 @@
 # D-081) and is printed in run mode and recorded in the test-mode report. Test mode
 # also prints and records one "qemu-timing: accel=A duration=Ns deadline=Ns LABEL"
 # line per boot, so a run's accelerator and its margin to the deadline can be
-# checked from the console output or the report alone.
+# checked from the console output or the report alone. In test mode
+# UNEXPECTED_PATTERN (fixed string) fails the run if it appears in the serial log.
 set -u
 
 mode=${1:-test}
@@ -34,11 +35,20 @@ BANNER=${BANNER:-'Slopinux slophello: boot ok'}
 BANNER_PREFIX=${BANNER_PREFIX:-}
 BANNER_WHOLE=${BANNER_WHOLE:-0}
 FAIL_PATTERN=${FAIL_PATTERN:-}
+UNEXPECTED_PATTERN=${UNEXPECTED_PATTERN:-}
 EXPECT=${EXPECT:-poweroff}
 # QEMU_NET: network options for both modes, split into words, e.g.
 # "-nic user,model=virtio-net-pci" (Stage 9 #7); empty keeps QEMU's default.
-# APPEND_EXTRA: words added to the kernel command line in test mode.
+# QEMU_DISPLAY: empty keeps the serial-only -nographic boot. none keeps the serial
+# console on this terminal without a window (used by the headless VGA test). gtk or sdl
+# opens a QEMU window for the VGA console and keeps the serial console on this terminal.
+# curses is deliberately not accepted here: it owns the terminal that -serial mon:stdio
+# needs. QEMU_QMP: optional QMP socket path (server mode) for a test harness.
+# APPEND_EXTRA: words added to the kernel command line in both modes.
 QEMU_NET=${QEMU_NET:-}
+QEMU_DISPLAY=${QEMU_DISPLAY:-}
+QEMU_QMP=${QEMU_QMP:-}
+QEMU_MEM=${QEMU_MEM:-256}
 APPEND_EXTRA=${APPEND_EXTRA:-}
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -77,19 +87,56 @@ if [ "$mode" = run ]; then
         exit 2
     fi
     accel=${accel_line%% *}
+    case "$QEMU_DISPLAY" in
+        "") display_args="-nographic" ;;
+        none) display_args="-display none -serial mon:stdio" ;;
+        gtk|sdl) display_args="-display $QEMU_DISPLAY -serial mon:stdio" ;;
+        *)
+            echo "run: QEMU_DISPLAY must be empty, none, gtk or sdl (got '$QEMU_DISPLAY')" >&2
+            exit 2
+            ;;
+    esac
+    qmp_args=""
+    if [ -n "$QEMU_QMP" ]; then
+        # Keep the word safe for the unquoted expansion below: no whitespace, glob
+        # characters or other shell-special bytes.
+        case "$QEMU_QMP" in
+            *[!A-Za-z0-9_./:-]*)
+                echo "run: QEMU_QMP has unsupported characters: '$QEMU_QMP'" >&2
+                exit 2
+                ;;
+        esac
+        qmp_args="-qmp unix:$QEMU_QMP,server=on,wait=off"
+    fi
     echo "run: booting $KERNEL with $INITRAMFS (Ctrl-A X quits QEMU)"
     echo "run: accelerator: $accel_line"
+    case "$QEMU_DISPLAY" in
+        "") echo "run: display: none (serial only)" ;;
+        none) echo "run: display: none (serial console on this terminal)" ;;
+        *) echo "run: display: $QEMU_DISPLAY (VGA in the window, serial in this terminal)" ;;
+    esac
     statusfile="$BUILD/logs/qemu-run-$stamp.status"
     exec 3>"$statusfile"
+    # G4b uses relative PS/2 events. The default VMware port can redirect them
+    # to a second, absolute evdev device after psmouse loads.
+    mouse_args=
+    if [ "${QEMU_PS2_ONLY:-}" = 1 ]; then
+        mouse_args="-machine vmport=off"
+    fi
+    # display_args and qmp_args are built above from validated values; QEMU_NET is
+    # intentionally split into words by its caller (Makefile).
+    # shellcheck disable=SC2086
     { qemu-system-x86_64 \
         -accel "$accel" \
         -kernel "$KERNEL" \
         -initrd "$INITRAMFS" \
-        -nographic \
+        $display_args \
+        $mouse_args \
+        $qmp_args \
         -no-reboot \
-        -m 256 \
+        -m "$QEMU_MEM" \
         $QEMU_NET \
-        -append "console=ttyS0 panic=1" 2>&1; echo $? >&3; } | tee "$log"
+        -append "console=ttyS0 panic=1${APPEND_EXTRA:+ $APPEND_EXTRA}" 2>&1; echo $? >&3; } | tee "$log"
     exec 3>&-
     status=$(cat "$statusfile" 2>/dev/null || echo 1)
     rm -f "$statusfile"
@@ -117,6 +164,7 @@ if [ -n "$KERNEL" ] && [ -f "$KERNEL" ]; then
 fi
 banner_lines=0
 fail_lines=0
+unexpected_lines=0
 panic_lines=0
 powerdown_lines=0
 restart_lines=0
@@ -148,7 +196,7 @@ else
         -initrd "$INITRAMFS" \
         -nographic \
         -no-reboot \
-        -m 256 \
+        -m "$QEMU_MEM" \
         $QEMU_NET \
         -append "console=ttyS0 panic=1${APPEND_EXTRA:+ $APPEND_EXTRA}" >"$log" 2>&1
     qemu_status=$?
@@ -165,13 +213,17 @@ else
     if [ -n "$FAIL_PATTERN" ]; then
         fail_lines=$(grep -cF -- "$FAIL_PATTERN" "$log")
     fi
+    if [ -n "$UNEXPECTED_PATTERN" ]; then
+        unexpected_lines=$(grep -cF -- "$UNEXPECTED_PATTERN" "$log")
+    fi
     panic_lines=$(grep -cF -- "Kernel panic" "$log")
     powerdown_lines=$(grep -cF -- "reboot: Power down" "$log")
     restart_lines=$(grep -cF -- "reboot: Restarting system" "$log")
 
     if ! is_uint "$qemu_status" || ! is_uint "$banner_lines" ||
-       ! is_uint "$fail_lines" || ! is_uint "$panic_lines" ||
-       ! is_uint "$powerdown_lines" || ! is_uint "$restart_lines"; then
+       ! is_uint "$fail_lines" || ! is_uint "$unexpected_lines" ||
+       ! is_uint "$panic_lines" || ! is_uint "$powerdown_lines" ||
+       ! is_uint "$restart_lines"; then
         result=FAIL
         reason="could not read the QEMU result or serial-log counts (missing grep?)"
     elif [ "$qemu_status" -eq 124 ]; then
@@ -186,6 +238,9 @@ else
     elif [ "$fail_lines" -ne 0 ]; then
         result=FAIL
         reason="serial log contains a failure line"
+    elif [ "$unexpected_lines" -ne 0 ]; then
+        result=FAIL
+        reason="serial log contains an unexpected line"
     elif [ "$panic_lines" -ne 0 ]; then
         result=FAIL
         reason="serial log contains a kernel panic"
@@ -225,6 +280,8 @@ fi
     echo "qemu exit: $qemu_status"
     echo "banner lines: $banner_lines"
     echo "failure lines: $fail_lines"
+    [ -n "$UNEXPECTED_PATTERN" ] && echo "unexpected pattern: $UNEXPECTED_PATTERN"
+    echo "unexpected lines: $unexpected_lines"
     echo "kernel panic lines: $panic_lines"
     echo "power-down lines: $powerdown_lines"
     echo "restart lines: $restart_lines"

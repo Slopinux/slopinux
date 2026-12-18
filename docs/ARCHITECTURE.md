@@ -9,7 +9,7 @@ verify them in the stage noted and then remove the marker.
  ┌──────────────────────────────────────────────┐
  │ Slopinux userspace (all original code)        │
  │  slopinit · sloplog · slopsh · slopbox ·      │
- │  spam · slopnet · slopcrypto · …               │
+ │  spam · sloptls · slopnet · slopcrypto · …     │
  │  └── sloplibc (C)  /  Rust no_std components  │
  ├──────────────────── syscall ABI ──────────────┤
  │ Linux kernel (stock, only pre-existing part)  │
@@ -24,7 +24,9 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
 ## 2. Boot flow
 
 - **Stages 1–5 (development):** QEMU loads the kernel directly (`-kernel`, `-initrd`),
-  kernel unpacks the initramfs, runs `/init` (slopinit). Serial console on `ttyS0`.
+  kernel unpacks the initramfs, runs `/init` (slopinit). Serial console on `ttyS0`;
+  the kernel's VGA text console is available as `tty1` and can be shown with
+  `make run-vga` (D-123).
 - **Stage 6:** the system image boots an ext4 root on a virtio disk (`root=/dev/vda`,
   D-046, D-054) so `/etc` and `/var` persist; the Stage 1–5 regression, shell and login
   suites keep their initramfs images. `make stage6-root-image` builds the real root from
@@ -55,6 +57,109 @@ persistent journal under `/var/log/slop/` (D-053). The kernel command-line word
 before any unit or account file is read, to repair a broken account database; exiting
 it ends whatever the shell left running and continues the normal boot (D-077, procedure
 in §9).
+
+**Rule for PID 1 (the owner, 2026-12-07, D-121): code that runs as PID 1 does not
+allocate from the heap.** The allocator ends the process with status 134 when it detects
+heap corruption (D-121), and PID 1 ending makes the kernel panic. Code that runs in a
+child after `fork` is not PID 1. **Not met yet:** slopinit links the allocator and calls
+it in PID 1 (`logfwd.c` queues each forwarded journal record with `malloc`; `main.c`'s
+`setenv`; unit loading's `opendir`, `slop_config_parse_file`, `getpwnam`, `getgrnam`).
+Making slopinit allocation-free is a task in STATUS.md; when it is done, a build-time
+check is cheap and sound (slopinit's linker map must not include sloplibc's `malloc.o`)
+and goes into the ELF audit or the slopinit suite. It is not there yet because it would
+fail today.
+
+### 2.1 Display and terminals
+
+The kernel owns the display drivers and the text console. Slopinux uses only the tty
+interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-123).
+
+- `console=ttyS0` and `console=tty0` may both be present. The kernel writes its own log
+  to every registered console; `/dev/console` follows the last `console=` parameter.
+  A unit that needs a specific terminal names it with `tty = ttyN` or `tty = ttySN`
+  under `console = interactive` (D-124), so userspace does not depend on that order.
+- The VGA text console is the kernel's `vgacon` at 80x25: the kernel draws characters,
+  owns the font, cursor, scrolling, VT switching and the PS/2 keyboard. Slopsh and
+  getty/login see an ordinary tty and their ANSI/termios code is unchanged.
+- `make run-vga` boots `vga-initramfs` (logger plus Slopsh on an explicit `tty1`, no
+  network) with `console=tty0` for the kernel log and requires a QEMU GTK/SDL window
+  (`QEMU_DISPLAY=none` is accepted only for its headless test);
+  `make run-vga-login` boots the login image with one getty on `ttyS0` and one on
+  `tty1`. The serial suites keep `-nographic` and are unaffected. The plain
+  `run`/`run-login`/`run-slophello` recipes clear inherited `QEMU_DISPLAY`,
+  `QEMU_QMP` and `APPEND_EXTRA` so a developer's shell cannot change them.
+- `make run-test-vga` uses `-display none` and a QMP socket. It logs in as root on the
+  serial console, reads `/dev/vcs1` (the kernel's snapshot of `tty1`), sends keys to the
+  VGA console with QMP `send-key`, checks a screenshot, and powers off cleanly.
+- `make run-test-vga-shell` boots the `make run-vga` image the same way. With no serial
+  shell, commands typed on `tty1` redirect their output to `/dev/ttyS0`; it switches the
+  foreground VT to `tty2`, lets the shell exit and requires the restart on `tty1`.
+- **Graphics (phase G0/G1a, G2a and G3):** `make gfx-initramfs` stages QEMU's `bochs`
+  module from the booting kernel (D-071), loads it with `slopbox insmod` and ships
+  `slopgfx` (D-126). The kernel exposes `/dev/fb0` (1280x800, 32 bpp in the normal
+  QEMU mode) and `/dev/dri/card0`. `slopgfx` reads the mode through
+  `FBIOGET_VSCREENINFO`/`FBIOGET_FSCREENINFO`, maps with `mmap`, packs colours from the
+  driver's bitfields and writes pixels. Before drawing it puts `/dev/tty0` into
+  `KDSETMODE KD_GRAPHICS` so `fbcon` does not repaint, and restores `KD_TEXT` on exit.
+  `make run-test-gfx` proves the path with QMP `screendump`. G2a adds a bounded P6 PPM
+  decoder (16M pixels/64 MiB, comments, `maxval` scaling), centered RGB blits,
+  Bresenham lines and `slopgfx image FILE.ppm --hold N` (D-127). G3 adds an original
+  5x7 bitmap font (95 printable ASCII glyphs, 6x8 advance, `?` fallback, clipped
+  rendering and saturating dimensions) and `slopgfx text [--] TEXT [--color RRGGBB]
+  [--scale 1..16] [--hold N]`, centered on black (D-128). Image scaling/alpha,
+  BMP/PNG, Unicode text, a framebuffer terminal and DRM buffers are later.
+  `0xB8000` is still text memory, not a graphics framebuffer.
+- [Display session design (D-173)](ROADMAP.md#display-session-design-d-173):
+  G4b (`slopgfx desktop`, D-174) renders `scene.c` into RAM and presents dirty
+  rectangles to fb0. A supervisor owns tty1 and restores text on renderer death.
+  The renderer reads evdev, raises and drags two windows. G5a (D-175) adds
+  client IPC below; control automation is planned.
+
+### G5 private display channel
+
+The renderer starts `/bin/slopgfx counter` twice with an empty environment,
+no new privileges, a private `AF_UNIX/SOCK_SEQPACKET` on fd 3 and a fixed
+memfd on fd 4 with two 4092×2086-pixel XRGB8888 slots (D-178).
+Clients verify the size and seals before
+mapping writable. The compositor maps read-only. The title, focus square,
+border and X are outside the client image. No device or serial fds survive
+exec. The socket itself selects the window; a client cannot name its sibling.
+
+Packets are exactly six little-endian 32-bit words on x86_64: byte length 24,
+opcode (upper 16 flag bits zero), object (0 for HELLO, 1 otherwise), nonzero
+serial and two arguments. Truncated, oversized, ancillary or out-of-state
+packets disconnect that client. The internal profile is deliberately narrower
+than the proposed public v1.
+
+1. Client sends HELLO (1, arguments 2/2); server sends CONFIGURE (2, width
+   and height, initially 356×182), both at serial 1. Later CONFIGUREs use
+   the next serial and change packed stride to width × 4 bytes. Dimensions
+   must fit both the slot and the desktop work area. Each requires step 2;
+   superseded sizes are released without display and followed by the latest
+   target. A matching resize replaces the entire interior and decorations.
+   The title square and left Alt-F10 reuse this path to maximise below the
+   panel and restore. Saved bounds belong to the client ID, not stack order.
+   A drag or resize in flight inhibits toggling; maximised windows cannot drag.
+2. Client fully draws slot 0 first, then the free slot, and sends COMMIT
+   (4, slot/0). Server checks the outstanding serial and expected writable
+   slot before sampling. The first frame holds slot 0 without a RELEASE.
+   Replacement snapshots damage the bounding rectangle of changed pixels
+   and release the old slot with its original serial (5, slot/0). A discarded
+   resize instead releases the incoming slot and serial (5, slot/1), preserving
+   the visible frame. Never write a submitted slot until released.
+3. Each subsequent PRESS (3, local x/y) or ACTIVATE (6, 0/0, focused Enter)
+   advances the serial and requires step 2. Never wrap to zero. A title drag
+   uses the retained image and requires no round trip. Left Alt-Tab rotates
+   the stack outside a drag; the top window owns keyboard focus.
+4. The server uses nonblocking sends, reads at most one packet per peer per
+   poll turn and queues up to 16 inputs per busy peer. Overflow, transport
+   failure or client death removes just that window and cancels its grab.
+   The parent reaps its child and unmaps both slots. There is no global listener.
+5. X or left Alt-F4 starts a one-second close deadline (D-176). Drop queued
+   input and ignore new client input. After the outstanding frame, send CLOSE
+   (7, 0/0) with the next serial instead of another input. The client exits
+   without a COMMIT. Repeated requests do not extend the deadline. The server
+   watches for exit via signalfd and forces termination on timeout.
 
 ## 3. Kernel
 
@@ -94,7 +199,11 @@ link:    -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
 ### 4.1 ELF audit (required for every runtime binary)
 
 *Implemented in Stage 0 (`scripts/elf-audit.py`, D-008); every finding fails the build.*
-The build fails unless every runtime binary passes all of these checks:
+The build fails unless every runtime binary passes all of these checks. The only exception
+is the opt-in Rust toolchain package permitted by D-167, which is never part of default
+images or base binaries and has a separate package audit
+(`scripts/rust-package-audit.py`). The base audit also rejects linker inputs under
+`build/rust-port/` and `build/r6/` (see below).
 
 1. **Linker map allowlist (primary check):** every binary is linked with `-Wl,-Map=…`.
    GNU ld prints one `LOAD <path>` line per input object or archive; the rest of the line
@@ -137,6 +246,11 @@ With `--rust-sysroot DIR` (every Rust binary), check 1 also admits exactly
 judged by resolved path; `std`, `libc`, `panic_unwind`, `unwind` and every other file
 stay foreign, and the report names the Rust runtime libraries it accepted.
 
+Check 1 rejects any input under `build/rust-port/` or `build/r6/`, even inside `build/`:
+those trees hold optional Rust port and toolchain inputs (D-167, D-168, D-169), never base
+runtime inputs. `--rust-std-guest` lifts that rejection only for the R5 guest audit whose
+resolved binary path ends in `rust-port/guest`; the base build never passes it.
+
 The audit is itself tested by `make check`: `scripts/tests/map-parser-test.py` unit-tests
 the map and symbol parsers (dotted paths, repeated slashes, archive members, linker script
 patterns, hex sizes, malformed lines), and `scripts/tests/elf-audit-test.sh` must accept the
@@ -174,6 +288,80 @@ return `Result<(), Errno>`), `args` and `entry!`. A program is one `rustc` invoc
 `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a `#![no_std]` crate root
 has no Clippy target.
 
+The second Rust library is `sloptls/` (crate `sloptls`, `build/lib/libsloptls.rlib`,
+D-115): X.509 parsing, chain validation and host names, later the TLS 1.3 client. It
+links like `spam` (rlib plus `libslopcrypto.a`), declares its slopcrypto functions in the
+shared `sloplibc/rust/ffi.rs`, and keeps all its `unsafe` code in `sloptls/src/verify.rs`.
+Its API, limits and RFC 5280 step table are in [docs/sloptls/README.md](sloptls/README.md).
+
+### Rust host workstream: initial x86_64 contract
+
+D-167 confines the upstream port to an explicitly installed SPAM package.
+The base build, its link-map rules and its `std` rejection tests stay in force.
+Port experiments use separate targets and guest fixtures; an opt-in package
+audit must validate the exact toolchain inputs before publication.
+
+Use the CI minimum **Rust 1.96.0** as the first porting reference (D-099);
+newer compilers can still build the existing programs. The current bootstrap
+target selects prebuilt `core` and `alloc`, **not** a GNU libc ABI. Use the
+x86_64 SysV C calling convention, little-endian LP64, ELF64 static executables
+and Slopinux startup/link inputs above. An application enters through `entry!`
+and C `main`; no host CRT, dynamic loader or unwinder. A future target must
+rebuild platform-dependent Rust libraries rather than link a GNU `libstd`.
+
+The shared interface is the Slopinux headers and the `ffi` and `net` modules.
+`rust-test` compares independently compiled C and Rust layouts (see TESTING).
+Key constraints for the opt-in platform layer (R5, D-168):
+
+| Area | Current contract | R5 status |
+|---|---|---|
+| Allocation | 16-byte `malloc`, `posix_memalign` for larger alignments, shared `free` (D-153), private heap lock (D-157) | `rust-port/alloc.rs` uses the contract |
+| Virtual memory | `AT_PAGESZ` from `getauxval`, private anonymous `mmap`, `mprotect`, `munmap`, configurable worker guard pages | Adapter does not install a `std` SIGSEGV overflow handler |
+| Threads and errors | Static TLS (D-154), shared C/Rust `__errno_location()` (D-155), workers (D-156), private mutex (D-157), keys (D-158), static TLS destructors and public pthread lifecycle (D-163/164) | pthread create/join, futex sync and TLS destructors tested from upstream `std` |
+| Shared libc state | Per-thread tokenizer/calendar results (D-159); synchronized environment (D-160); per-thread account records and diagnostics (D-161); per-stream stdio locks (D-162); serialized exit (D-163) | Adapters use the synchronized calls; raw environment/zone globals still need caller coordination |
+| Signals | `sigaction`, `sigaltstack`, `raise`, worker stack queries (D-165) | Direct C/no_std use is tested; upstream `std` overflow reporting is not connected |
+| Files and processes | Signed 64-bit `off_t`, native `stat`/`dirent`, readv/writev, pread/pwrite, preadv/pwritev, realpath and fork/execvp (D-166) | `rust-port` fs/pipe/Command adapters tested; unsupported operations return errors |
+| Networking | Slopinux socket layouts, `getaddrinfo`/`freeaddrinfo`, `gai_strerror` (D-166) | TCP/UDP loopback and `ToSocketAddrs` tested; multicast returns Unsupported |
+
+R4/R5 reference: Rust 1.96.0 sources were inspected for the initial contract,
+while the verified R5 cross-build uses official Rust 1.100.1 (matching the
+installed host rustc). `rust-port/build.py` extracts only the checked
+`rust-src-1.100.1.tar.xz` under `build/`, injects `rust-port/*.rs` into the
+target-specific selectors and builds a separate `std` sysroot; `rust-port/platform.c`
+is the original C ABI shim. The link map is checked against the exact 13
+target rlibs plus the port objects/start/libc, and a guest must pass the
+normal ELF audit. No upstream `libc` crate implementation or GNU `libstd` is
+linked. The target deliberately has no `cfg(unix)`: `std::os::unix` APIs and
+libc bindings remain absent, and unsupported platform methods report errors.
+
+The shared static contract remains for base `no_std` components. Host import
+counts alone do not define required entry points. R5 is verified in the
+dedicated guest described in TESTING. R6 (D-169) adds the opt-in native
+compiler: `rust-port/compiler.py` extracts the checked
+`rustc-1.100.1-src.tar.xz` under `build/r6/src`, applies the R6 source patches
+from the repository without vendoring upstream code, and builds a static
+`rustc` with the in-tree Cranelift backend and a built-in
+`x86_64-unknown-slopinux` target (`Os::Slopinux`, panic abort, static
+relocation, local-exec TLS). The original `rust-port/rust-slopld.rs` static ELF
+linker replaces GNU `ld` for guest links and appends the package's
+`self-contained` startup/platform/sloplibc objects. The `rust` package carries
+stripped `rustc` and `rust-slopld`, the public target rlibs, gzip-compressed
+standalone `.rmeta` files (decompressed by the patched metadata loader) and the
+native objects; the separate `scripts/rust-package-audit.py` checks its static
+ELF inputs and payload size. Default images, `make`, `make check` and
+`make run-tests` do not build, install or link this package. Limits: no
+proc-macro loading, Cargo, self-hosting, unwinding or guest inline assembly
+(no assembler is packaged); the acceptance package uses a test signing key.
+
+R3 shared-state review (2026-12-15, C sources and writable objects in
+`libsloplibc.a`): heap, environment, keys, thread handles, timezone cache,
+streams and process callbacks have internal locks. IDs, live count, hooks
+and account trust policy use atomic publication; startup auxv is immutable.
+Callers must still coordinate raw `environ` traversal, direct timezone globals,
+standard stream pointer replacement, stream close and shared caller-owned
+objects such as directory iterators. Credential changes are Linux per-thread
+syscalls: do not use them for a process-wide privilege change after spawning.
+
 ## 5. Syscall layer
 
 - Lives in `sloplibc/` (C), `arch/x86_64/` subdirectory for the arch-specific parts.
@@ -185,7 +373,9 @@ has no Clippy target.
   `-1` per the usual C conventions.
 - `_start` captures `argc`, `argv` and `envp` from the initial stack and calls
   `slop_start_main` (C), which sets `environ`, points the internal `slop_auxv` at the auxv
-  array and calls `exit(main(argc, argv, envp))`: `exit` runs the `atexit` handlers, then
+  array and installs the initial thread's static TLS if `PT_TLS` is present
+  (D-154). Only then does it call `exit(main(argc, argv, envp))`: `exit` runs
+  the caller's static TLS destructors, the `atexit` handlers, then
   the `slop_exit_flush` hook if stdio has set it (D-015, D-016), then `_exit`.
 - Syscall numbers and kernel structures are defined by Slopinux itself (no UAPI headers),
   in one table per architecture, each with a reference to the kernel documentation.
@@ -193,6 +383,28 @@ has no Clippy target.
   `slopconfig.h` (the configuration parser, D-049), `slopresolv.h` (name resolution and
   TCP connect with a time limit, re-entrant, for C callers and Rust through FFI, D-074)
   and `slopcursor.h` (the bounds-checked reader the network parsers use).
+- SPAM's build sandbox (D-112) adds `sched.h` (`CLONE_NEW*`, `unshare`, and the
+  Slopinux call `slop_clone(flags)`: a fork whose child starts in new namespaces; any
+  flag other than a namespace flag is refused with EINVAL), `pivot_root` in
+  `sys/mount.h`, `chroot`, `sethostname` and `close_range` in `unistd.h`,
+  `sys/prctl.h` (`prctl` with four explicit arguments), `sys/capability.h`
+  (`capget`/`capset`, version 3 structures), `sys/resource.h`
+  (`getrlimit`/`setrlimit`), `O_PATH` and `EUSERS`.
+- The heap (`sloplibc/src/malloc.c` with `malloc-debug.h` and `malloc-test-hooks.h`,
+  D-013 as amended by D-121): one arena grown with `brk(2)`, 32-byte headers with
+  boundary tags (own size, previous block's size), free blocks on 171 size-class lists
+  with a bitmap, links inside the free payload. Every call examines a bounded number of
+  headers (at most 24 for `malloc`, 5 for `free`, 59 for `realloc`): `malloc` probes 8
+  entries of its own class, then takes the first block of a larger class, else grows
+  the heap; `free` merges with free neighbours at once; `realloc` keeps an eighth of
+  headroom and grows a block that ends the heap in place. Blocks of 64 KiB or more are
+  cut from the top of a free block. No size read from a header is used before the
+  boundary tags on both sides agree, and every list link is checked against the arena
+  and its back link; detected corruption (and `realloc` of a freed block) ends the
+  process with a diagnostic and status 134 (`_exit`, not SIGABRT). `-DSLOP_MALLOC_DEBUG=1`
+  adds canaries, poisoning and per-call re-checks (64-byte headers);
+  `-DSLOP_MALLOC_TEST=1` adds the visit counters and the consistency checker that only
+  the `malloc-test` programs link.
 
 ## 6. Slopinux System Interface (SSI) — draft conventions
 
@@ -225,7 +437,10 @@ Common conventions every component follows. Expanded as components appear.
   SPAM is meant to run on other distributions too.
 - **Logging:** slopinit captures each service's stdout/stderr through non-blocking pipes
   and sends framed records to `sloplogd` over `/run/slop/log.sock`. Each record carries a
-  timestamp, pid, service name and stream. `login` writes failed-attempt records to the
+  timestamp, pid, service name and stream, and for a unit with a non-root resolved
+  identity its uid and gid in optional `uid=`/`gid=` header fields (D-171); `sloplogd`
+  attributes and, for a non-root uid, rate-limits those records through the same per-uid
+  table as `/dev/log`, while root writers stay unlimited. `login` writes failed-attempt records to the
   same root-only socket with the fixed service name `login` (D-048); `sloplogd` accepts
   up to four concurrent ingest connections so no writer displaces PID 1. `sloplog`
   queries `/run/slop/logq.sock` and supports service filtering, the last N records and
@@ -257,9 +472,12 @@ Common conventions every component follows. Expanded as components appear.
   (absolute path), `user` and `group` (Stage 6 #4; names resolved through the passwd
   database at unit load with `getpwnam`/`getgrnam`; `group` without `user` is invalid;
   the child sets `HOME`/`USER`/`LOGNAME`/`SHELL` and drops identity with
-  `initgroups`/`setgroups`, `setgid`, `setuid` before `exec`, D-050), `console = yes|no|interactive` (`interactive`: the console's tty is the
+  `setgroups` from the load-time group snapshot, `setgid`, `setuid` before `exec`,
+  D-050/D-052), `console = yes|no|interactive` (`interactive`: the console's tty is the
   service's stdin/stdout/stderr and controlling terminal, output is not journaled;
-  simple units only, D-025), `after` and `requires` (space-separated names). `after`
+  simple units only, D-025), `tty = ttyN|ttySN` (interactive only; `tty1`..`tty63`
+  or `ttyS0`..`ttyS3` selects an explicit terminal instead of the active console,
+  D-124), `after` and `requires` (space-separated names). `after`
   orders startup; `requires` also gates it.
   PID 1 starts enabled units in topological order, treats a `oneshot` as started when it
   exits 0, waits for `notify` readiness up to `ready_timeout`, restarts according to
@@ -324,7 +542,8 @@ existing log-and-continue behavior; this is not a fail-closed boot guarantee.
                         socket 0600, owned by the unit's uid/gid)
 /tmp            tmpfs
 /var/lib/slop/  persistent state (package database, …)
-/var/lib/spam/  SPAM system scope (D-093): store/, profiles/NAME/{current,generations};
+/var/lib/spam/  SPAM system scope (D-093): store/, profiles/NAME/{current,generations},
+                repositories/ (list.json, trusted states) and cache/ (D-114);
                 root-owned, directories 0755, files 0644, .lock 0600;
                 profiles/default/current/tree/bin is on every login PATH
 ~/.local/share/spam/  SPAM user scope (same layout, private 0700/0600)
@@ -358,6 +577,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make analyze` | GCC `-fanalyzer` over the C sources (part of `make check`) | 2 |
 | `make libc-test-debug` | Build and audit the libc test suite against the debug allocator (run by `make check`) | 2 |
 | `make malloc-debug` / `make malloc-debug-run` | Build and audit / run the allocator debug-mode probes (run by `make check`) | 2 |
+| `make malloc-test` / `make malloc-test-run` | Build and audit / run the allocator scaling, differential and corruption tests in all four allocator builds and through Rust (D-121, run by `make check`) | 2 |
 | `make libc-test-ubsan` / `make libc-test-ubsan-debug` / `make malloc-debug-ubsan` | Build and audit the libc test suite (default or debug allocator) and the allocator probes with sloplibc built with UBSan traps, D-017 (run by `make check`) | 2 |
 | `make ubsan-trap` / `make ubsan-trap-run` | Build and audit / run the UBSan trap probes (run by `make check`) | 2 |
 | `make math-consts-check` | Regenerate the maths constant tables and compare with the committed file, D-018 (run by `make check`) | 2 |
@@ -371,10 +591,19 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit Slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
 | `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the slopcrypto vector suite (SHA-256/HMAC/PBKDF2; SHA-512/Ed25519, D-066; the TLS 1.3 primitives, D-094; P-256 ECDH, ECDSA and RSA verification, D-110) in normal and UBSan-trap builds; run it with the disassembly branch checks | 6 |
+| `make sloptls-test-run` / `sloptls-fuzz-run` | Build/audit the sloptls suite (normal, and over the UBSan-trap sloplibc and slopcrypto) and fuzz program; run them (D-115) | 8 |
 | `make slopuser` / `slopuser-test` / `slopuser-test-run` | Build/audit the account tool and its scratch-root test build; run the host suite | 6 |
 | `make getty` / `login` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, setuid password tool and hash test binary | 6 |
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
 | `make login-initramfs` / `login-initramfs-test` | Assemble the console-login image and check its accounts, units and 4755 `passwd` | 6 |
+| `make vga-initramfs` | Assemble the VGA shell image: logger plus Slopsh on an explicit `tty1` (no network) | display (D-123, D-124) |
+| `make vga-login-initramfs` / `vga-login-initramfs-test` | Assemble the dual-console image (getty on `ttyS0` and `tty1`) and check its archive contents | display (D-123, D-124) |
+| `make run-vga` / `run-vga-login` | Boot the VGA shell or login image with the VGA text console in a QEMU GTK/SDL window | display (D-123) |
+| `make run-test-vga` | Drive the dual-console image headlessly: serial and VGA login, `/dev/vcs1`, QMP keys and screenshot, poweroff | display (D-123, D-124) |
+| `make run-test-vga-shell` | Drive the `run-vga` image headlessly: commands on `tty1`, its terminal, a restart on `tty1` after a VT switch, poweroff | display (D-124) |
+| `make gfx-initramfs` / `make run-gfx` | Assemble/boot the framebuffer image: the booting kernel's `bochs` module, a serial shell and `slopgfx` | display (D-125, D-126) |
+| `make slopgfx` / `slopgfx-ubsan` / `slopgfx-test-run` | Build/audit the framebuffer tool and its UBSan build; run the host colour/fill/clip/font/text tests | display |
+| `make run-test-gfx` | Boot the framebuffer image headlessly: `/dev/fb0` + `/dev/dri/card0`, `slopgfx info`, red screenshot, the centered PPM fixture's pixels, a centered text screenshot and clean poweroff | display (D-126–D-128) |
 | `make run-login` / `run-test-login` | Boot the login image interactively / drive the serial login, logout, failure, lock, journal and `passwd` checks | 6 |
 | `make slopnet` / `slopnet-test` / `slopnet-parser-test` / `slopnet-unit` / `slopnet-fuzz` | Build/audit slopnet; run its host suite; build the UBSan trap netlink/DHCP parser test and run its hand-made cases or 12,000 generated inputs per parser (all run by `make check`) | 9 |
 | `make resolv-test` / `resolv-unit` / `resolv-fuzz` / `resolv-host-test` | Build/audit the UBSan trap test of sloplibc's resolver (`slopresolv.h`); run its DNS and API cases, 12,000 generated DNS replies, and the lookup/TCP connect suite against a scripted DNS server on loopback (all run by `make check`, D-074) | 9 |
@@ -451,7 +680,8 @@ network drivers are requested (D-100).
   (used by the reproducibility test); anything else is rejected.
 - Reproducibility is implemented: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
   inputs, and `scripts/mkcpio.py` writing sorted newc entries with fixed inode order,
-  mtimes from `SOURCE_DATE_EPOCH` (0) and uid/gid 0. The disk images use a fixed UUID and
+  mtimes from `SOURCE_DATE_EPOCH` (0) and uid/gid 0 unless `--owner` sets an entry's
+  owner explicitly. The disk images use a fixed UUID and
   directory hash seed, `E2FSPROGS_FAKE_TIME`, and fixed source mtimes. `make check` builds
   twice into different `BUILD=` directories and requires every compared binary, both
   Stage 6 disk images and all ten initramfs archives to be byte-identical.
@@ -467,9 +697,9 @@ network drivers are requested (D-100).
   a malicious build host.
 - **Privilege boundaries:** the kernel enforces them; Slopinux must not weaken them.
   PID 1 runs as root and stays minimal. Units without `user` run as root; a unit with
-  `user`/`group` (Stage 6 #4, D-050) resolves the names at load and drops
-  `initgroups`/`setgroups`, `setgid`, `setuid` before `exec`; a failed drop fails the
-  unit, never falls back to root. `/etc/shadow` is 0600 root; `login` reads it
+  `user`/`group` (Stage 6 #4, D-050) resolves the names and supplementary group
+  snapshot at load and drops `setgroups`, `setgid`, `setuid` before `exec`; a failed
+  drop fails the unit, never falls back to root. `/etc/shadow` is 0600 root; `login` reads it
   before dropping privileges. `slopuser` is root-only. `passwd` is the only setuid-root
   binary (D-045, D-048): it checks the real uid, re-authenticates non-root users, refuses
   symlinked/hard-linked or group/world-writable shadow files, writes a temporary file in
@@ -480,8 +710,12 @@ network drivers are requested (D-100).
   limit on guessing). Its real uid stays the caller's, so the caller can signal it,
   also while it holds the lock; other edits then give up after 10 s (D-083). The
   console `getty` unit (`console = interactive`) hands its controlling
-  terminal to `/bin/getty`; `login` constructs the user environment from scratch and
-  never execs the shell while still root. Neither getty nor login is setuid. Login and
+  terminal to `/bin/getty`; the dual-console image runs the same getty on `ttyS0` and
+  on the VGA `tty1`, each with an explicit `tty` key (D-124). `login` constructs the
+  user environment from scratch and never execs the shell while still root. Neither
+  getty nor login is setuid. The VGA text console has no extra privilege path: it is an
+  ordinary tty, the device is root-only in the image, and login drops privileges as on
+  serial. Login and
   `slopuser` never become setuid. Passwords are read with `read(2)`, never through
   stdio; `login`, `passwd` and `slopuser` wipe every plaintext copy, derived key and its
   hex encoding with `slop_wipe` on every path, before a failure delay, a journal record
@@ -549,7 +783,10 @@ network drivers are requested (D-100).
   the least recently used one (D-078). The ident is not a managed service name: only a
   root-only writer on `/run/slop/log.sock` (PID 1 forwarding and the fixed `login`
   writer) can assign one, so a local sender cannot make a record appear to come from
-  `sloplogd` or another unit. `sloplogd` accepts up to four concurrent ingest
+  `sloplogd` or another unit. Managed records from a unit with a non-root resolved
+  identity carry its `uid=`/`gid=` and share the per-uid token bucket, so PID 1's
+  forwarding does not bypass `/dev/log`'s limiter; root units and the fixed `login`
+  writer omit the fields and stay unlimited (D-171). `sloplogd` accepts up to four concurrent ingest
   connections and never drops PID 1's connection to make room for another writer
   (D-053). The enabled-unit
   symlink is
@@ -565,6 +802,25 @@ network drivers are requested (D-100).
   be readable by everyone and contain nothing group- or other-writable, since their
   programs are on every login `PATH`. SPAM changes only symlinks it created in
   `~/.local/bin`, and refuses an install whose program name is taken there.
+- **Build scripts (D-112):** run only through `spam::sandbox::run`, never as root
+  (uid/gid 0 is refused before anything is created), as the fixed build ID 7000 (uid
+  and gid, mapped to the caller's own; the same on every machine) in new
+  user, PID, mount, network, UTS and IPC namespaces, inside a fresh read-only tmpfs
+  root after `pivot_root` with the host's mount tree detached: only the declared
+  inputs (read-only), one writable build area, a minimal `/dev` and a private
+  `/proc`. No capabilities (empty bounding set, locked securebits), `no_new_privs`,
+  `nosuid` everywhere, no nested user namespace, no network, a new session, all
+  other descriptors closed, the exact environment given. Every process of the
+  sandbox ends with the call (the sandbox's PID 1 exits or is killed at the time
+  limit). Any failed setup step stops the build; there is no unsandboxed mode.
+  The caller's descriptors never reach the script (its stdout/stderr are a pipe the
+  sandbox copies into the caller's regular file or pipe, and a write error there
+  stops the build with `Output(errno)`; stdin is the sandbox's `/dev/null`); the
+  specification's resource limits bind the script, not the copying init; the base
+  system's `/bin` is refused unless it and every entry are root's and not writable by
+  group or others; every host path must follow SPAM's state-path ownership rule and the
+  build area must be the caller's mode-0700 directory, whose contents are untrusted
+  after a run (D-112).
 - **Network:** no listening services by default. Any listener needs a security review entry
   in DECISIONS.md. Name lookup and outgoing TCP (sloplibc `slopresolv.h`, D-074) work for
   ordinary users: the resolver reads its hosts file and resolv.conf only if they are
@@ -577,6 +833,16 @@ network drivers are requested (D-100).
   It never blocks opening them, reads no environment variables and keeps no global
   state; DNS replies need the random ID, the connected source address and port and
   the repeated question. Changing interfaces, addresses and routes needs root.
+- **Display:** the VGA text console is an ordinary tty with the same getty/login as
+  serial; a unit can select it only through the trusted unit file (`tty`, D-124), and
+  the device nodes are root-only in the images. `gfx-initramfs` exposes `/dev/fb0` and
+  `/dev/dri/card0` root-only and ships `slopgfx`; the default images do not load the
+  graphics module. Nothing exposes `/dev/mem` or writes `0xB8000`. `slopgfx` changes
+  `KDSETMODE`/`KD_TEXT` on `/dev/tty0`, so it is root-only; P6 images go through the
+  bounded parser and fuzz tests (G2), and text uses an original in-tree bitmap font
+  with no font-file parser (G3). A future viewer of untrusted image files still needs
+  a security review and more format fuzzing. G4b uses tty1 directly and drops
+  renderer credentials after device setup (D-174); only the supervisor retains root.
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
   from the kernel (sloplibc's `getrandom` wrapper, the only one, D-074). The first increment (Stage 6 #5a) is SHA-256, HMAC and
   PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Stage 8 #13 adds
@@ -600,7 +866,9 @@ docs/        project documentation; docs/<component>/ holds one component's refe
 scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
+sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopuser/    account tool, getty, login and passwd (Stage 6)
+slopgfx/     framebuffer drawing, desktop, private display channel and counters
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/

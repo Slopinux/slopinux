@@ -139,6 +139,14 @@ write_long_shadow() {
     } >"$path"
 }
 
+if SLOPUSER_TEST_FAIL_CHOWN=1 run add orphan || [ -e "$ETC/home/orphan" ] ||
+        grep -q '^orphan:' "$ETC/passwd"; then
+    fail "a failed chown left a new account or home behind"
+fi
+mkdir "$ETC/home/adopted" || exit 1
+if SLOPUSER_TEST_FAIL_CHOWN=1 run add adopted || [ ! -d "$ETC/home/adopted" ]; then
+    fail "a failed chown did not preserve the pre-existing home"
+fi
 if ! run add alice; then
     fail "add alice"
 fi
@@ -146,6 +154,10 @@ expect_ok grep -q '^alice:x:1000:1000:alice:' "$ETC/passwd"
 expect_ok grep -q '^alice:x:1000:$' "$ETC/group"
 expect_ok grep -q '^alice:!:19000:' "$ETC/shadow"
 expect_ok test -d "$ETC/home/alice"
+alice_home_mode=$(stat -c %a "$ETC/home/alice")
+if [ "$alice_home_mode" != 700 ]; then
+    fail "add created alice's home with mode $alice_home_mode, want 700"
+fi
 
 if run add alice; then
     fail "duplicate user was accepted"
@@ -769,6 +781,15 @@ if [ "$status" -ne 2 ] ||
         ! grep -qF '143 (SIGTERM) when a SIGTERM' "$WRITE_OUT" ||
         ! grep -qF 'the edit was completed before slopuser ended' "$WRITE_OUT"; then
     fail "the usage text does not explain exit status 143 (status $status): $(cat "$WRITE_OUT")"
+fi
+
+# STATUS audit 2026-12-10: the test build must never fall back to the real /etc.
+# `check` only reads, so the unfixed build read the host database instead.
+"$BIN" check >"$WRITE_OUT" 2>&1
+status=$?
+cat "$WRITE_OUT" >>"$log"
+if [ "$status" -ne 2 ] || ! grep -qF 'the test build requires --root DIR' "$WRITE_OUT"; then
+    fail "the test build ran without --root (status $status): $(cat "$WRITE_OUT")"
 fi
 
 # A damaged intent record stops every edit until it is repaired by hand.

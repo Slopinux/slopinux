@@ -99,10 +99,10 @@ jobs:
           pacman -Suu --noconfirm --needed \
               gcc binutils make python git cpio diffutils grep sed gawk findutils \
               coreutils e2fsprogs fakeroot qemu-system-x86 qemu-system-x86-firmware \
-              linux-zen rustup
+              linux-zen rustup openssl
           # linux-zen's mkinitcpio hook installs D-010's default kernel path.
           test -f /boot/vmlinuz-linux-zen
-          pacman -Q gcc binutils python qemu-system-x86 linux-zen fakeroot rustup
+          pacman -Q gcc binutils python qemu-system-x86 linux-zen fakeroot rustup openssl
 
       - uses: actions/checkout@v7
         with:
@@ -215,7 +215,14 @@ jobs:
                   *) echo "qemu_accel must be kvm or tcg, got '$REQUESTED_ACCEL'" >&2; exit 1 ;;
               esac
           fi
-          "${as_user[@]}" env "${accel[@]}" make ${{ matrix.target }}
+          # The suites run side by side (D-189): -k so one failure does not hide the
+          # others, -Otarget so each suite's output stays in one piece. A TCG run stays
+          # serial: its times are what the QEMU deadlines are derived from (D-081).
+          parallel=(-j"$(nproc)" -k -Otarget)
+          if [ "$REQUESTED_ACCEL" = tcg ] && [ "${{ matrix.target }}" = run-tests ]; then
+              parallel=(-k)
+          fi
+          "${as_user[@]}" env "${accel[@]}" make "${parallel[@]}" ${{ matrix.target }}
 
       - name: Upload reports and logs
         if: always()
