@@ -140,7 +140,7 @@ int lifecycle_fuzz(void)
     for (unsigned i = 0; i < 128; i++) {
         struct desktop d;
         int pair[2];
-        if (desktop_init(&d, (struct plane){screen,W*H,W,H,W}))
+        if (desktop_init(&d, (struct plane){screen,W*H,W,H,W}, &default_session))
             return 0;
         if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair)) {
             desktop_destroy(&d);

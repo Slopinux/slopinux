@@ -214,8 +214,8 @@ def ppm_red(path):
 
 
 def desktop_test(console, qmp, width, height):
-    def start():
-        console.type(b"slopgfx desktop &\n")
+    def start(apps=b""):
+        console.type(b"slopgfx desktop" + apps + b" &\n")
         if not console.wait_for(b"slopgfx: desktop ready renderer=", 8):
             raise OSError("desktop did not start")
         start = console.seen
@@ -245,15 +245,15 @@ def desktop_test(console, qmp, width, height):
               console.wait_for(f"desktop-status={status}".encode(), 6) and
               console.wait_for(b"slopgfx: mode text", 4))
 
-    def start_clients():
-        renderer = start()
+    def start_clients(apps=b"", count=2):
+        renderer = start(apps)
         if not console.wait_for(b"slopgfx: clients=", 2):
             raise OSError("missing client list")
         offset = console.seen
         if not console.wait_for(b"\n", 2):
             raise OSError("incomplete client list")
         clients = console.output[offset:console.seen].strip().split(b",")
-        if (len(clients) != 2 or len(set(clients + [renderer])) != 3 or
+        if (len(clients) != count or len(set(clients + [renderer])) != count+1 or
                 not all(p.isdigit() and int(p) > 1 for p in clients)):
             raise OSError("invalid client pids")
         return clients
@@ -379,6 +379,35 @@ def desktop_test(console, qmp, width, height):
     check("shrink clamps to minimum, preserves count and exposes wallpaper",
           snapshot(COUNTER, [(x+330, y+128, (11, 22, 43)), (x-10, y+128, green),
                              (x+309, y+180, purple)]))
+    key("esc")
+    finish(0)
+    console.type(b"slopgfx desktop counter /bin/slopgfx; echo bad-app=$?; slopgfx mode\n")
+    check("unknown app path rejected before taking the VT",
+          console.wait_for(b"bad-app=2", 4) and console.wait_for(b"slopgfx: mode text", 4))
+    coral, yellow = (255, 128, 102), (255, 206, 101)
+    start_clients(b" counter palette")
+    check("mixed session has a counter and a palette",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-15, y+52, coral)]))
+    key("ret")
+    check("Enter cycles only the focused palette",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-15, y+52, yellow)]))
+    move(86, 74)
+    move(0, 74)
+    button(True)
+    button(False)
+    check("palette swatch click updates preview",
+          snapshot(COUNTER, [(x-15, y+52, green)]))
+    key("alt", "f4")
+    check("closing palette uncovers its sibling",
+          snapshot(COUNTER, [(x-15, y+52, (11, 22, 43)), (x-270, y-24, blue)]))
+    key("ret")
+    check("surviving counter still responds after palette exits",
+          snapshot(COUNTER, [(x-270, y-24, green)]))
+    key("esc")
+    finish(0)
+    start_clients(b" palette", 1)
+    check("single app is centred with a fresh palette",
+          snapshot(COUNTER, [(x-150, y-40, coral), (x-270, y-24, (11, 22, 43))]))
     key("esc")
     finish(0)
     pid = start()
