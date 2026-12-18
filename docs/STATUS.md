@@ -3624,6 +3624,12 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 **Review #285 (2026-12-17)** — slopgfx: reset client signal masks and allow extra kernel seals. Reproduced ignored TERM; KVM graphics PASS (59), graphics host PASS (102), libc PASS in four builds.
 
+**#315 review (2026-12-18).** Raw Wayland tests now distinguish header and
+request rejection from adapter failure. Removing the header, alignment, pool,
+buffer, fd or stride checks individually failed the suite. Both host suites
+passed 152 checks on this base; the optional client also passed with and
+without NDEBUG. D-185 remains assigned to this older graphics PR.
+
 ## In progress
 
 | Agent / model | Since | Task |

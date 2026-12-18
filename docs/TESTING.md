@@ -1059,6 +1059,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   the full-screen drawing routine. QMP checks Enter, click and maximise.
   G8b `slopgfx-test-run` also sends malformed records and a complete
   Wayland lifecycle over private streams to a separate host adapter.
+  The raw client uses padded rows and checks deliberate rejection (66 for
+  headers, 65 for requests), including pool and buffer limits, extra fds and
+  unaligned sizes. An adapter crash, transport failure or timeout fails the test.
   Optional `make gfx-wayland-test` uses an external libwayland-client
   process and compares both complete composed frames against the expected
   patterns, checking pointer coordinates, releases and callback counts.
