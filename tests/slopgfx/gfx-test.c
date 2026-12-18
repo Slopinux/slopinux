@@ -750,7 +750,7 @@ static void test_channel(void)
     desktop_destroy(&d);
     {
         const struct application *pal = app_find("palette");
-        struct session ps = {{pal, pal}};
+        struct session ps = {.apps = {pal, pal}};
         struct desktop pd;
         struct peer pp = {.fd = pair[0], .pixels = {slot, other}};
         if (!pal || desktop_init(&pd, (struct plane){screen,640*480,640,480,640}, &ps)) {
