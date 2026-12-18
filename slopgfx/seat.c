@@ -225,6 +225,25 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
 }
 
 /* Only called in the child. _exit closes the mapped framebuffer and grabs. */
+/* Poll even on a late frame so loss of the supervisor cannot go unnoticed. */
+int bench_cancelled(int parent, int keyboard, int ms)
+{
+    struct pollfd fds[] = {{parent, POLLIN, 0}, {keyboard, POLLIN, 0}};
+    if (poll(fds, 2, ms) < 0 || fds[0].revents)
+        return 1;
+    if (!fds[1].revents)
+        return 0;
+    struct event batch[64];
+    ssize_t n = read(keyboard, batch, sizeof batch);
+    if (n <= 0 || (size_t)n % sizeof batch[0])
+        return 1;
+    for (size_t i = 0; i < (size_t)n / sizeof batch[0]; i++)
+        if (batch[i].type == 1 && batch[i].value == 1 &&
+            (batch[i].code == 1 || batch[i].code == 60))
+            return 1;
+    return 0;
+}
+
 static int renderer(int parent, const struct session *session)
 {
     struct fbdev fb;
@@ -254,7 +273,7 @@ static int renderer(int parent, const struct session *session)
     if (!peer_start(&peers[0], session->apps[0], session->target == 1 ? grant[0] : -1) &&
         (!session->apps[1] || !peer_start(&peers[1], session->apps[1],
                                          session->target == 2 ? grant[0] : -1)))
-        result = session->benchmark ? desktop_bench(&d, peers) :
+        result = session->benchmark ? desktop_bench(&d, peers, parent, keyboard) :
                  interact(&d, parent, keyboard, mouse, peers, &ui, session);
     ui_stop(&ui);
     if (grant[0] >= 0)
@@ -280,7 +299,7 @@ static int supervise(int tty, int signals, int *release, const struct session *s
         if (close(tty) || close(signals) || close(pipefd[1]))
             _exit(1);
         int result = renderer(pipefd[0], session);
-        if (result == 1)
+        if (result == 1 && !session->benchmark)
             (void)fprintf(stderr, "slopgfx: renderer: %s\n", strerror(errno));
         _exit(result);
     }
@@ -301,7 +320,7 @@ static int supervise(int tty, int signals, int *release, const struct session *s
         if (errno != EINTR)
             return 1;
     if (sig != SIGCHLD)
-        return *release ? 0 : sig ? 128 + sig : 1;
+        return *release ? session->benchmark : sig ? 128 + sig : 1;
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 

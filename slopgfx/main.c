@@ -29,8 +29,8 @@ static void usage(void)
 {
     (void)fputs("usage: slopgfx info\n"
                 "       slopgfx desktop [--observe|--control N SCRIPT] [APP [APP]]\n"
-                "       slopgfx bench\n"
                 "         N: 1 or 2; APP: counter or palette\n"
+                "       slopgfx bench\n"
                 "       slopgfx mode\n"
                 "       slopgfx clear RRGGBB [--hold SECONDS]\n"
                 "       slopgfx image FILE.ppm [--hold SECONDS]\n"
