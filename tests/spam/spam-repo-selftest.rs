@@ -149,7 +149,7 @@ fn names(path: &str) -> Result<Vec<String>> {
     let fd = Fd(fs::cvt(unsafe {
         ffi::openat(ffi::AT_FDCWD, path.as_ptr(), ffi::O_DIRECTORY | ffi::O_CLOEXEC | ffi::O_NOFOLLOW)
     })?);
-    fd.children()
+    fd.children(".")
 }
 
 fn kind(path: &str) -> Option<u32> {
@@ -159,7 +159,7 @@ fn kind(path: &str) -> Option<u32> {
 /// Every entry below `dir` except the paths in `skip`: type and mode, owner,
 /// size, modification time and link text.
 fn walk(dir: &Fd, prefix: &str, skip: &[&str], out: &mut Vec<String>) -> Result<()> {
-    for name in dir.children()? {
+    for name in dir.children(".")? {
         let path = format!("{}/{}", prefix, name);
         if skip.contains(&path.as_str()) {
             continue;
@@ -358,7 +358,7 @@ fn system(c: &mut Checks, digest: &str) -> Result<()> {
     c.check(mode("/var/lib/spam/repositories/list.json") == Some((0, 0o644)), "system: list.json is root 0644");
     c.check(mode("/var/lib/spam/cache") == Some((0, 0o755)), "system: cache/ is root 0755");
     let cache = fs::absolute("/var/lib/spam/cache", false)?;
-    let files = cache.children()?;
+    let files = cache.children(".")?;
     c.check(
         files.len() == 2 && files.iter().all(|f| mode(&format!("/var/lib/spam/cache/{}", f)) == Some((0, 0o644))),
         "system: two cached archives, root 0644",
@@ -384,14 +384,14 @@ fn system(c: &mut Checks, digest: &str) -> Result<()> {
     // Stage 8 #12 part 7 (D-138): cache clean removes the downloaded archives only.
     spam(c, None, &["cache", "clean"], 1, "system: cache clean without --yes is refused");
     spam(c, None, &["cache", "clean", "--dry-run", "--yes"], 0, "system: cache clean dry run");
-    c.check(cache.children()?.len() == 2, "system: the dry run removed nothing");
+    c.check(cache.children(".")?.len() == 2, "system: the dry run removed nothing");
     spam(c, None, &["cache", "clean", "--yes"], 0, "system: root cleans the cache");
-    c.check(cache.children()?.is_empty(), "system: the cache is empty");
+    c.check(cache.children(".")?.is_empty(), "system: the cache is empty");
     c.check(mode("/var/lib/spam/cache") == Some((0, 0o755)), "system: cache/ stays, root 0755");
     c.check(mode("/var/lib/spam/repositories/list.json") == Some((0, 0o644)), "system: the repository list stays");
     spam(c, None, &["check"], 0, "system: check after cache clean");
     spam(c, None, &["install", "hello@2"], 0, "system: install fetches into the cache again");
-    c.check(cache.children()?.len() == 1, "system: one archive fetched again");
+    c.check(cache.children(".")?.len() == 1, "system: one archive fetched again");
     spam(c, None, &["repo", "remove", NAME], 0, "system: root removes the repository");
     spam(c, None, &["info", "hello"], 0, "system: the installed package stays");
     Ok(())

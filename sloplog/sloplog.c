@@ -162,6 +162,9 @@ static void print_prefix(unsigned long long timestamp, int pid, unsigned int uid
     if (origin == 1)
         (void)printf("devlog:%s[%d] uid=%u gid=%u%s: ", ident, pid, uid, gid,
                      strcmp(stream, "err") == 0 ? "!" : "");
+    else if (uid != 0 || gid != 0)
+        (void)printf("%s[%d] uid=%u gid=%u%s: ", service, pid, uid, gid,
+                     strcmp(stream, "err") == 0 ? "!" : "");
     else
         (void)printf("%s[%d]%s: ", service, pid,
                      strcmp(stream, "err") == 0 ? "!" : "");
@@ -189,7 +192,7 @@ static void print_stats(const struct stats *old, const struct stats *stats)
                               "rejected\n",
                       stats->oversized - old->oversized);
     if (stats->rate_limited > old->rate_limited)
-        (void)fprintf(stderr, "sloplog: %llu /dev/log record(s) rate-limited\n",
+        (void)fprintf(stderr, "sloplog: %llu journal record(s) rate-limited\n",
                       stats->rate_limited - old->rate_limited);
     if (stats->spoofed > old->spoofed)
         (void)fprintf(stderr,

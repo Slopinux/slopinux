@@ -472,9 +472,9 @@ fn setting(c: &mut Checks) {
                 "config set: a failure after the rename is commit-uncertain",
             );
         }
-        let names = dir.children().unwrap_or_default();
+        let names = dir.children(".").unwrap_or_default();
         c.check(names.len() <= 2, "config set: at most one leftover");
-        c.check(set(1, 9).is_ok() && dir.children().unwrap_or_default() == vec!["config.toml".to_string()], "config set: a retry cleans up");
+        c.check(set(1, 9).is_ok() && dir.children(".").unwrap_or_default() == vec!["config.toml".to_string()], "config set: a retry cleans up");
     }
     // Refusals: an invalid file, a form it cannot rewrite, a symbolic link, the lock.
     c.check(write(&dir, "config.toml", b"[download]\nfoo = 1\n", 0o600), "config set: write");
@@ -510,7 +510,7 @@ fn setting(c: &mut Checks) {
     pf::remove_tree(&home, ".config");
     c.check(top.mkdir_mode("elsewhere", 0o700).is_ok() && home.link(".config", "../elsewhere").is_ok(), "config set: link");
     c.check(matches!(set(1, 3), Err(Error::Repo("invalid", m)) if m.contains("symbolic link")), "config set: ~/.config as a link is refused");
-    c.check(mode_of(&top, "elsewhere").is_some() && top.dir("elsewhere").is_ok_and(|d| d.children().unwrap_or_default().is_empty()), "config set: nothing created through the link");
+    c.check(mode_of(&top, "elsewhere").is_some() && top.dir("elsewhere").is_ok_and(|d| d.children(".").unwrap_or_default().is_empty()), "config set: nothing created through the link");
     let _ = home.unlink(".config");
     c.check(home.mkdir_mode(".config", 0o777).is_ok(), "config set: an unsafe ~/.config");
     c.check(
