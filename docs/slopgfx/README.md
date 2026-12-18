@@ -91,7 +91,8 @@ No image includes `slopgfx` except the dedicated framebuffer test image.
 | Palette | Native, resize and close | Swatch, Enter | None |
 | Bars | `slopgfx demo` source port; 320×180 aspect-fit, resize and close | Click a column to set its original colour first, Enter rotates | None |
 | Linux libwayland-client fixture (host lab only) | One 356×182 xdg toplevel, XRGB8888 shm, release, frame, destroy | Pointer enter and left button pair | None |
-| X11, external Linux apps | No guest bridge | None | None |
+| Linux XCB fixture (host lab only) | One 356×182 TrueColor window, map, expose, partial PutImage, WM_DELETE_WINDOW, destroy | Button 1 press and release | None |
+| Other external Linux apps | No guest bridge | None | None |
 
 `slopgfx/surface.h` is a source interface. Supply two disjoint, aligned
 XRGB8888 arrays of at least `stride * height` bytes each, with byte pitches
@@ -113,6 +114,17 @@ the fixture's request subset: one fixed surface, configure/ack, one memfd
 pool (4 MiB maximum), one reusable padded buffer, full damage, one pending
 callback and pointer only. Unsupported requests end that peer. No toolkit
 support, keyboard, clipboard, guest Wayland socket or remote transport.
+
+`make gfx-x11-test` runs a separate Linux XCB client. Each peer starts
+with its own IDs, one root, 24-bit TrueColor, one GC and one window.
+Supported requests are little-endian setup without authentication on an
+inherited stream, CreateWindow with the fixture's event mask, CreateGC,
+InternAtom for WM_PROTOCOLS and WM_DELETE_WINDOW, ChangeProperty for the
+delete protocol, MapWindow, ZPixmap PutImage (32 bits/pixel), DestroyWindow.
+The lab sends Expose on map, the native test click after upload and a
+scripted close request if registered. No extensions, fonts or X server
+socket. The normal host suite kills a bridge, then uses a new one on the
+same native desktop and checks the partial update against a blank window.
 
 ## Script a Counter
 
