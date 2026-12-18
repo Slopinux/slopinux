@@ -9,6 +9,7 @@
 
 struct binding {
     pthread_key_t key;
+    pthread_key_t plain;
     int calls;
     int repeat;
     int failed;
@@ -19,6 +20,8 @@ static void destroy(void *arg)
     struct binding *b = arg;
     b->calls++;
     if (pthread_getspecific(b->key) != NULL)
+        b->failed = 1;
+    if (b->plain && pthread_getspecific(b->plain) != b)
         b->failed = 1;
     if (b->repeat && pthread_setspecific(b->key, b) != 0)
         b->failed = 1;
@@ -32,6 +35,9 @@ static int bind_value(struct binding *b)
 
 static void *bind_worker(void *arg)
 {
+    struct binding *b = arg;
+    if (b->plain && pthread_setspecific(b->plain, b) != 0)
+        return NULL;
     return bind_value(arg) ? arg : NULL;
 }
 
@@ -83,6 +89,7 @@ void test_keys(void)
            pthread_setspecific(0, &parent) == EINVAL && pthread_getspecific(0) == NULL,
            "invalid key arguments");
     test_capacity();
+    expect(pthread_key_create(&worker.plain, NULL) == 0, "create earlier key without destructor");
     if (pthread_key_create(&parent.key, destroy) != 0) {
         expect(0, "create key after freeing all slots");
         return;
@@ -94,7 +101,7 @@ void test_keys(void)
            "clearing a value does not destroy it");
     expect(run(bind_worker, &worker) && worker.calls == 1 && !worker.failed &&
            pthread_getspecific(parent.key) == &parent && !parent.calls,
-           "worker destructor sees NULL and finishes before join");
+           "destructor sees its cleared key and the earlier key without destructor");
     worker.calls = 0;
     worker.repeat = 1;
     expect(run(bind_worker, &worker) && worker.calls == PTHREAD_DESTRUCTOR_ITERATIONS &&
@@ -105,4 +112,5 @@ void test_keys(void)
            pthread_getspecific(parent.key) == NULL && pthread_getspecific(worker.key) == NULL,
            "key reuse invalidates values in both threads without destruction");
     expect(pthread_key_delete(worker.key) == 0, "delete replacement key");
+    expect(pthread_key_delete(worker.plain) == 0, "delete key without destructor");
 }

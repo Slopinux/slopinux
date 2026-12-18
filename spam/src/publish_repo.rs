@@ -178,9 +178,9 @@ fn lock(dir: &Fd) -> Result<Fd> {
 
 /// Removes a release directory `name` below `parent` if it holds only release
 /// files; returns whether it did.
-fn remove_release_dir(parent: &Fd, name: &str) -> Result<bool> {
+fn remove_release_dir(parent: &Fd, name: &str, shown: &str) -> Result<bool> {
     let dir = parent.dir(name)?;
-    let children = dir.children()?;
+    let children = dir.children(shown)?;
     if !children.iter().all(|c| release_file(c)) {
         return Ok(false);
     }
@@ -210,13 +210,16 @@ impl Opened {
     /// digits) in the repository, its metadata, package and pending directories,
     /// and temporary or retired release directories that hold only release files.
     fn cleanup(&mut self) -> Result<()> {
-        for name in self.dir.children()? {
+        for name in self.dir.children(&self.path)? {
             let st = fs::lstat(&self.dir, &name)?;
             let kind = st.st_mode & ffi::S_IFMT;
             if kind == ffi::S_IFREG && temporary(&name, ".tmp-") {
                 self.dir.unlink(&name)?;
                 self.removed.push(name);
-            } else if kind == ffi::S_IFDIR && (temporary(&name, ".tmp-") || temporary(&name, ".old-")) && remove_release_dir(&self.dir, &name)? {
+            } else if kind == ffi::S_IFDIR
+                && (temporary(&name, ".tmp-") || temporary(&name, ".old-"))
+                && remove_release_dir(&self.dir, &name, &format!("{}/{}", self.path, name))?
+            {
                 self.removed.push(name);
             }
         }
@@ -225,7 +228,8 @@ impl Opened {
             let Ok(Some(d)) = self.sub(&parts, false) else {
                 continue;
             };
-            for name in d.children()? {
+            let shown = format!("{}/{}", self.path, sub);
+            for name in d.children(&shown)? {
                 if temporary(&name, ".tmp-") && fs::lstat(&d, &name)?.st_mode & ffi::S_IFMT == ffi::S_IFREG {
                     d.unlink(&name)?;
                     self.removed.push(format!("{}/{}", sub, name));
@@ -240,7 +244,7 @@ impl Opened {
 
     /// Whether the directory holds nothing but `.lock` (`create`).
     fn empty(&self) -> Result<bool> {
-        Ok(self.dir.children()?.iter().all(|n| n == ".lock"))
+        Ok(self.dir.children(&self.path)?.iter().all(|n| n == ".lock"))
     }
 
     fn sub(&self, parts: &[&str], create: bool) -> Result<Option<Fd>> {
@@ -292,7 +296,8 @@ impl Opened {
             Err(e) => return Err(io("pending", e)),
         };
         let bad = |what: &str| refuse("repository", format!("the pending release in pending/ cannot be used: {}", what));
-        for name in dir.children()? {
+        let shown = format!("{}/{}", self.path, PENDING);
+        for name in dir.children(&shown)? {
             if !release_file(&name) {
                 return Err(bad(&format!("it contains an unknown entry {}", name)));
             }
@@ -421,7 +426,7 @@ impl Opened {
         self.dir.rename(PENDING, &self.dir, &retired)?;
         self.dir.sync()?;
         hook("pending-retired")?;
-        remove_release_dir(&self.dir, &retired)?;
+        remove_release_dir(&self.dir, &retired, &format!("{}/{}", self.path, retired))?;
         hook("pending-removed")
     }
 }

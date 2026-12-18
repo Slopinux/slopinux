@@ -139,6 +139,14 @@ write_long_shadow() {
     } >"$path"
 }
 
+if SLOPUSER_TEST_FAIL_CHOWN=1 run add orphan || [ -e "$ETC/home/orphan" ] ||
+        grep -q '^orphan:' "$ETC/passwd"; then
+    fail "a failed chown left a new account or home behind"
+fi
+mkdir "$ETC/home/adopted" || exit 1
+if SLOPUSER_TEST_FAIL_CHOWN=1 run add adopted || [ ! -d "$ETC/home/adopted" ]; then
+    fail "a failed chown did not preserve the pre-existing home"
+fi
 if ! run add alice; then
     fail "add alice"
 fi

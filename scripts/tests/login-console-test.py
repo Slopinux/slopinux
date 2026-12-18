@@ -206,8 +206,10 @@ def run(make):
         return 1
     started = time.monotonic()
     try:
+        # --output-sync=none: under `make -j -Otarget` the nested make would otherwise hold
+        # back the whole console until the guest has ended (D-189).
         process = subprocess.Popen(
-            [make, "--no-print-directory", RUN_TARGET], cwd=ROOT,
+            [make, "--no-print-directory", "--output-sync=none", RUN_TARGET], cwd=ROOT,
             start_new_session=True, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except OSError as error:
@@ -242,6 +244,8 @@ def run(make):
         # A locked account is refused even with the right password.
         failed, _ = login(console, b"locked", b"secret")
         check("a locked account is refused", failed is True)
+        failed, _ = login(console, b"expired", b"secret")
+        check("an expired account is refused", failed is True)
 
         # Successful login: uid/gid, passwd-backed names, environment and tty.
         failed, _ = login(console, b"alice", b"secret", "successful login")
@@ -253,12 +257,13 @@ def run(make):
         check("login sets HOME/USER/LOGNAME/SHELL/TERM/PWD",
               console.wait_for(b"/home/alice|alice|alice|/bin/slopsh|linux|"
                                b"/home/alice\r\n"))
-        # D-093 decision 11 and owner answer (d): ~/.local/bin only for a home the
-        # account owns. Every entry of this initramfs belongs to uid 0 (mkcpio.py),
-        # so alice's home is root's and PATH is the system SPAM profile, then /bin.
+        # D-093 decision 11 and owner answer (d): ~/.local/bin is on PATH because
+        # alice owns /home/alice (issue #140), before the system SPAM profile and /bin.
         console.type(b"printf '%s\\n' \"$PATH\"\n")
-        check("login leaves ~/.local/bin out of PATH for a home alice does not own",
-              console.wait_for(b"\r\n/var/lib/spam/profiles/default/current/tree/bin:/bin\r\n"))
+        check("login sets PATH with ~/.local/bin for alice's own home",
+              console.wait_for(b"/home/alice/.local/bin:"
+                               b"/var/lib/spam/profiles/default/current/tree/bin:"
+                               b"/bin\r\n"))
         console.type(b"id\n")
         check("id resolves alice through /etc/passwd",
               console.wait_for(b"uid=1000(alice) gid=1000(alice)"))
@@ -270,6 +275,14 @@ def run(make):
         console.type(b"readlink /proc/self/fd/0\n")
         check("the session has a terminal on stdin",
               console.wait_for(b"/dev/ttyS0\r\n"))
+        console.type(b"touch /home/alice/writetest; echo touch-status=$?\n")
+        check("alice can write in her own home",
+              console.wait_for(b"touch-status=0\r\n"))
+        start = console.seen
+        console.type(b"ls /home/locked; echo ls-status=$?\n")
+        check("alice cannot list another account's home",
+              console.wait_for(b"ls-status=1\r\n") and
+              b"Permission denied" in console.output[start:console.seen])
 
         # passwd is setuid root but only changes the caller's own password.
         console.type(b"passwd root\n")
@@ -334,8 +347,8 @@ def run(make):
             return 1
         # The shipped iteration count: the fixtures and the hash passwd just wrote.
         hashes = shadow_hashes(console) or {}
-        check("root can read /etc/shadow with root, alice and locked hashes",
-              set(hashes) == {b"root", b"alice", b"locked"})
+        check("root can read /etc/shadow with root, alice, locked and expired hashes",
+              set(hashes) == {b"root", b"alice", b"locked", b"expired"})
         check("every stored hash uses 600,000 PBKDF2 iterations",
               bool(hashes) and all(h.lstrip(b"!").startswith(SHIPPED_HASH_PREFIX)
                                    for h in hashes.values()))
@@ -351,6 +364,8 @@ def run(make):
               console.wait_for(b"authentication failure for 'alice'", 10))
         check("the journal records the locked account",
               console.wait_for(b"account is locked for 'locked'", 10))
+        check("the journal records the expired account",
+              console.wait_for(b"account expired for 'expired'", 10))
         check("the shell survives sloplog", console.wait_for(SHELL_PROMPT))
 
         console.type(b"slopctl poweroff\n")
@@ -416,6 +431,7 @@ def main():
         + "".join(line + "\n" for line in lines) +
         "checks: login prompt, unknown user, wrong password and two-second delay, "
         "locked account, correct login environment and passwd-backed id/whoami, "
+        "home writable by its owner and private from another account, "
         "terminal, setuid passwd and cross-user refusal, two-second wrong-old-password "
         "delay, password change, root:root 0600 single-link "
         "shadow after passwd, logout, "

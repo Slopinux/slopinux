@@ -4,7 +4,8 @@
 //! handling needed by `rustc` with the Cranelift backend: static ET_EXEC output
 //! from ELF64 relocatable objects and GNU ar archives (`.rlib`/`.a`).  It is not
 //! a general-purpose linker: dynamic objects, linker scripts, LTO and COMDAT
-//! group deduplication are unsupported and rejected or ignored only where safe.
+//! group deduplication are unsupported; unsupported options and inputs are
+//! rejected, and unpaired TLSGD or `__tls_get_addr` calls are refused.
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 

@@ -150,6 +150,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-137 | `spam completion`, the Slopsh completion hook, and metapackages | [spam](spam/DECISIONS.md) |
 | D-138 | `spam cache clean` (Stage 8 #12 part 7) | [spam](spam/DECISIONS.md) |
 | D-139 | Build dependencies from repositories (Stage 8 #11 part 4) | [spam](spam/DECISIONS.md) |
+| D-146 | `spam build` and `spam package` accept the `spam key generate` key file | [spam](spam/DECISIONS.md) |
 | D-147 | sloplogd creates missing journal parents 0755 and keeps the journal directory 0700 | [sloplog](sloplog/DECISIONS.md) |
 | D-148 | slopfetch: an original system-information tool | [slopfetch](slopfetch/DECISIONS.md) |
 | D-153 | Shared aligned allocation for C and Rust | [sloplibc](sloplibc/DECISIONS.md) |
@@ -169,6 +170,9 @@ one and mark the old one `Superseded by D-NNN`.
 | D-167 | Native Rust toolchain as an opt-in SPAM package | project (this file) |
 | D-168 | Opt-in native Rust `std` target and adapter boundary (R5) | project (this file) |
 | D-169 | Static Cranelift native Rust compiler, original rust-slopld linker and opt-in package (R6) | project (this file) |
+| D-170 | Expired or inactive accounts cannot change their password | [slopuser](slopuser/DECISIONS.md) |
+| D-171 | Managed journal records carry and rate-limit a unit's non-root identity | project (this file) |
+| D-172 | Shutdown detaches `/dev` lazily so PID 1's console does not block it | [slopinit](slopinit/DECISIONS.md) |
 | D-173 | Display sessions, window composition and scriptable controls | project (this file) |
 | D-174 | G4b local desktop on a supervised virtual terminal | [slopgfx](slopgfx/DECISIONS.md) |
 | D-175 | Private display channels and fixed-size client buffers | project (this file) |
@@ -180,8 +184,45 @@ one and mark the old one `Superseded by D-NNN`.
 | D-181 | Scoped Slopsh control of one display client | [slopgfx](slopgfx/DECISIONS.md) |
 | D-182 | Frame measurements and exposed-strip damage | [slopgfx](slopgfx/DECISIONS.md) |
 | D-183 | Opt-in KMS scanout with completion fencing | [slopgfx](slopgfx/DECISIONS.md) |
+| D-187 | slopnet DHCP removes lease state and restores the configured resolver | [slopnet](slopnet/DECISIONS.md) |
+| D-189 | CI runs the suites in parallel with make -j (amends D-085) | project (this file) |
+| D-190 | slopbox applet help is declared per command | [slopbox](slopbox/DECISIONS.md) |
+| D-191 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
+| D-192 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
 
 ---
+
+## D-191 — `libc-test` per-run limits follow D-081 and can be overridden
+
+- **Date:** 2026-12-17 · **Status:** implemented (#163).
+- **Problem:** `scripts/tests/libc-test.sh` ran every build under one fixed
+  `RUN_TIMEOUT=60`. On the slowest supported host (the emulated x86_64 setup of D-070),
+  `libc-test-debug` takes 79-86 s and `libc-test-ubsan-debug` 213-216 s, so both debug
+  allocator runs were killed even though the tests passed.
+- **Options:** raise every run to one large fixed value; derive per-build limits from the
+  slow-host measurements by D-081's rule; make the limit overridable; or do both.
+- **Choice:** both. Each build gets a limit from D-081's rule: 4x the slowest measured
+  run, rounded up to 30 s with a 60 s minimum. The recorded D-070 test-VM measurements
+  are: default 1-3 s, UBSan 1-2 s, debug 79-86 s (86 s on the base branch),
+  UBSan-debug 213-216 s. That gives 60 s for the default and UBSan builds, 360 s for
+  debug (4 x 86 = 344 -> 360) and 870 s for UBSan-debug (4 x 216 = 864 -> 870).
+  `RUN_TIMEOUT=N` on the `make` command line or in the environment overrides every run;
+  anything other than a positive integer is refused before any run starts. The script
+  logs each build's limit.
+- **Why:** one 900 s limit would weaken hang detection for the fast builds, while a fixed
+  60 s fails proven slow hosts. D-081 already defines how to turn measurements into a
+  failure detector, and the override lets a slower host or a debugging session raise the
+  guard without editing the script.
+- **Consequences:** a hung default or UBSan libc run still fails within 60 s; the debug
+  builds get the measured slow-host margin; `make libc-test-run RUN_TIMEOUT=N` changes
+  all four. `docs/TESTING.md` lists the values and measurements.
+- **Evidence (2026-12-17):** native x86_64 host, `make libc-test-run` PASS in all four
+  builds; its log records `normal per-run timeout: 60s`, `debug per-run timeout: 360s`,
+  `ubsan per-run timeout: 60s`, `ubsan-debug per-run timeout: 870s`.
+  `RUN_TIMEOUT=300 make libc-test-run` PASS and records 300 s for all four;
+  `RUN_TIMEOUT=abc scripts/tests/libc-test.sh` exits 2 with the refusal before running.
+  No slow-host run was repeated here (the 79-86 s and 213-216 s figures are the recorded
+  D-070 measurements).
 
 ## D-175 — Private display channels and fixed-size client buffers
 
@@ -465,7 +506,10 @@ one and mark the old one `Superseded by D-NNN`.
   walks the staging tree in bytewise sorted order, assigns inode numbers in that order,
   writes uid/gid 0 and mtimes from `SOURCE_DATE_EPOCH` (default 0), stores symlinks as
   links, and accepts `--device PATH:MODE:MAJOR:MINOR` for device nodes that never exist
-  on the host. `--list` and `--extract` are used by the tests and skip device creation.
+  on the host. Since issue #140 it also accepts `--owner PATH:UID:GID`, validated as an
+  existing relative entry with decimal 32-bit IDs, for entries that need an explicit
+  owner (the login image's home directories). `--list` and `--extract` are used by the
+  tests and skip device creation.
   `scripts/make-initramfs.sh` (single-binary test images) and
   `scripts/make-slopinit-initramfs.sh` (Stage 3 image) both use it.
 - **Why:** the writer is small, reproducible, needs no privileges and supports exactly the
@@ -479,7 +523,8 @@ one and mark the old one `Superseded by D-NNN`.
   `scripts/tests/slopinit-initramfs-test.py` checks the real Stage 3 archive (including
   `/dev/console` 5:1) and `scripts/tests/repro-test.sh` compares all eight archives.
 - **Consequences:** `mkcpio.py` is now part of the build and must be changed with the newc
-  format tests. Compression and ownership policy beyond uid/gid 0 remain deferred.
+  format tests. Compression remains deferred, as does ownership policy beyond explicit
+  per-entry `--owner`.
 
 ## D-032 — Missing POSIX features join Stage 5; a stabilisation stage before packaging
 
@@ -1494,6 +1539,51 @@ one and mark the old one `Superseded by D-NNN`.
   GTK or SDL; the tests use `-display none` and QMP. Text on a non-active VT blocks in
   `read()` until that VT becomes active; the default active VT is `tty1`.
 
+## D-171 — Managed journal records carry and rate-limit a unit's non-root identity
+
+- **Date:** 2026-12-16 · **Status:** implemented (#136). Amends D-053's managed-record
+  attribution and rate limit.
+- **Problem:** PID 1 forwarded every service's output over the root-only managed ingest
+  socket with the same `RECORD` header regardless of the unit's resolved `user=`/`group=`.
+  `sloplogd` attributed every managed record to its own uid/gid and applied the per-uid
+  token bucket only to `/dev/log`, so an unprivileged unit owner could write at disk
+  speed without the limiter and have its output look root-owned (issue #136).
+- **Options:** (a) rely only on socket peer credentials, which are always PID 1's root
+  and lose the unit's identity; (b) add optional `uid=<uid> gid=<gid>` managed-header
+  fields for non-root units and share the existing per-uid token bucket; (c) rate-limit
+  every managed writer, which would throttle root units and the fixed `login` writer.
+  Chosen: (b).
+- **Choice:** The managed header is
+  `RECORD <timestamp_ns> <pid> <service> <stream> <len> [uid=<uid> gid=<gid>]\n`.
+  `slopinit` adds the fields only when the unit's resolved identity is not root
+  (`svc->uid` or `svc->gid` non-zero); root units, the fixed `login` writer and
+  `stage6-journal-record` omit them. `sloplogd` requires both fields or neither,
+  rejects incomplete identities and attributes
+  the record to that uid/gid, and calls the existing `rate_allow()` table for an explicit
+  non-root uid before appending; a dropped record increments the existing `rate_limited`
+  counter. An absent `uid=` and `uid=0` stay trusted and unlimited, so the existing
+  root-only managed bursts still work. `sloplog` prints the uid and gid on managed
+  records whose uid or gid is non-zero and reports the counter as
+  `journal record(s) rate-limited`.
+- **Why:** This closes the bypass with one optional wire extension and no second rate
+  table. Only PID 1 and the root-only writers can send on `/run/slop/log.sock`, so a
+  non-root unit cannot omit its identity or claim another uid; a unit that stays within
+  the per-uid limit retains the same retention behaviour as `/dev/log` (#115 is
+  unchanged).
+- **Evidence (2026-12-16):** `make sloplog-test` on the unmodified fix base failed 3 of
+  59 checks (`a non-root managed identity is rate-limited`, `a managed record carries
+  its unit uid/gid, not the daemon's`, `rate-limited managed records are counted`) with
+  `0` accepted records and `rate_limited` unchanged; after the fix `make sloplog-test`
+  and `make sloplog-test-ubsan` PASS 59 checks, including the existing 600/1000-record
+  root-managed bursts. `make logfwd-test-run` PASS 8 checks (the non-root record header
+  carries `uid=1000 gid=1002`, the root record omits the fields); `make
+  slopinit-test-run` PASS; `make run-test-slopinit` PASS in QEMU (KVM, 12 s), including
+  the new guest check that the `serviceuser` record carries uid 1000 gid 1002.
+- **Consequences:** A non-root unit's managed records share the 64-slot per-uid bucket
+  with its `/dev/log` traffic; root units and the `login` writer remain unlimited. The
+  counter is now shared by both channels and survives only until `sloplogd` restarts,
+  like the limiter table itself.
+
 ---
 
 ## D-167 — Native Rust toolchain as an opt-in SPAM package
@@ -1549,9 +1639,10 @@ one and mark the old one `Superseded by D-NNN`.
   address lookup, startup arguments, environment, paths and time. The shim
   keeps `pthread_attr_t`, `stat`, `dirent`, `sockaddr` and `iovec` layouts
   identical to sloplibc; `std::process::exit` calls sloplibc `exit`. The path
-  adapter treats Slopinux root paths as POSIX absolute paths. Missing kernel
-  features return errors (for example no-follow chmod/timestamps, creation
-  time, multicast); they never report success.
+  adapter treats Slopinux root paths as POSIX absolute paths. Unimplemented
+  adapters return errors (for example no-follow chmod and timestamps, creation
+  time, multicast); these are adapter gaps, not missing kernel features, and
+  they never report success.
 - **Boundary:** this is a dedicated opt-in guest, not part of default images,
   `make check`, or `make run-tests`. Unsupported areas remain: dynamic loading,
   unwinding (`panic=abort`), `std::os::unix::*` extension APIs, asynchronous
@@ -1627,23 +1718,28 @@ one and mark the old one `Superseded by D-NNN`.
 - **Linker:** `rust-port/rust-slopld.rs` is an original static ELF64 x86_64
   linker implementing the Rust/Cranelift link subset: ELF64 REL objects and
   GNU ar/rlib archives with lazy extraction, `--wrap`, `-Map`, GOT/
-  GOTPCREL, static local-exec TLS (`TPOFF`/GOTTPOFF) and relaxation of
-  Cranelift's 16-byte TLSGD sequence to local-exec when `__tls_get_addr` is
-  not available. It appends the package's `self-contained` `start.o`,
-  `platform.o` and `libsloplibc.a` from its install tree. Dynamic objects,
-  linker scripts, LTO and COMDAT group deduplication are outside its scope
-  and are rejected or ignored only where safe; it is not a general-purpose
-  linker.
+  GOTPCREL, static local-exec TLS (`TPOFF`/GOTTPOFF) and relaxation of a
+  recognized Cranelift TLSGD/`__tls_get_addr` call pair to local-exec.
+  Unpaired TLSGD or `__tls_get_addr` calls are refused. `rust-port/platform.c`
+  also defines `__tls_get_addr` for the one static TLS module using the same
+  rounded PT_TLS span as sloplibc (see Owner review), because GNU ld retains
+  the symbol in unstripped programs. It appends the package's `self-contained`
+  `start.o`, `platform.o` and `libsloplibc.a` from its install tree. Dynamic
+  objects, linker scripts, LTO and COMDAT group deduplication are outside its
+  scope and are rejected; it is not a general-purpose linker.
 - **Package:** the opt-in `rust-1.100.1-x86_64.slpkg` payload contains
   stripped `bin/rustc` and `bin/rust-slopld`, the 26 public target `std` rlibs,
   gzip-compressed standalone `.rmeta` files (the `rustc_metadata` loader
   decompresses gzip via the already-linked `flate2`), and
   `lib/rustlib/x86_64-unknown-slopinux/lib/self-contained/{start.o,
-  platform.o,libsloplibc.a}`. Compression keeps the unpacked payload under
-  SPAM's 256 MiB limit. `scripts/rust-package-audit.py` checks the static
-  executables (ELF64 ET_EXEC, no interpreter/dynamic sections/relocations/
-  undefined symbols), native objects, rlib archives and compressed metadata,
-  and the unpacked size. The package is built and installed only by opt-in
+  platform.o,libsloplibc.a}`, and the licence files
+  `share/licenses/rust/{LICENSE-MIT,LICENSE-APACHE,LICENSE-Cranelift,
+  LLVM-exception.txt}` (Rust and Cranelift texts plus the LLVM exception).
+  Compression keeps the unpacked payload under SPAM's 256 MiB limit.
+  `scripts/rust-package-audit.py` checks the static executables (ELF64 ET_EXEC,
+  no interpreter/dynamic sections/relocations/undefined symbols), native
+  objects, rlib archives, compressed metadata, licence files and the unpacked
+  size. The package is built and installed only by opt-in
   `make rust-native-package` / `make run-test-rust-native`, never by base
   `make`, `make check` or `make run-tests`.
 - **Acceptance and limits:** `tests/rust/native-init.c` boots as PID 1 in a
@@ -1670,3 +1766,42 @@ one and mark the old one `Superseded by D-NNN`.
   poweroff. A 1 GiB guest OOM-killed `spam install`; 2 GiB is the tested
   memory size. Base build, audit and `make check`/`run-tests` do not
   reference this package.
+
+## D-189 — CI runs the suites in parallel with make -j (amends D-085)
+
+- **Date:** 2026-12-17 · **Status:** implemented (owner request). Amends D-085; the
+  jobs, users and accelerator of D-081, D-085, D-087 and D-088 are unchanged.
+- **Problem:** `make check` took 24 min in each check job and `make run-tests` 7 min
+  (run 50099588175), because only the build used `-j`. A run cost about 60
+  job-minutes, and with many pull requests open, jobs also waited up to 32 min for a
+  runner. The slowest suites were `repro-check` (256 s), `spam-fuzz` (156 s),
+  `spam-core` (137 s) and the two HTTP repository suites (236 s, nearly all of it
+  waiting for time limits), run one after the other.
+- **Options considered:**
+  - More jobs, each with a part of `make check`. Not now: every job repeats about
+    2 min of setup and build and takes another runner, which lengthens the queue.
+    It remains possible if this is not enough.
+  - `make -j` within the existing jobs. Chosen.
+- **Choices:**
+  - The three jobs run `make -j$(nproc) -k -Otarget`. `-k` reports every failing
+    suite instead of the first; `-Otarget` keeps each suite's output in one piece.
+  - `run-tests` lists its suites as prerequisites instead of one sub-make per line,
+    so `-j` applies. Without `-j` it still runs them one at a time, in order.
+  - `spam-http-run` and `spam-https-run` bound wall-clock times tightly (for example
+    1.4 to 2.0 s). They follow `.WAIT` in `check`, so each runs alone at the end. The two
+    slopsh suites run there too, beside each other only: they give job control fixed
+    0.2 s pauses, and in this PR's first CI run (50148188065, root job) a loaded machine
+    needed longer, which failed `test_interactive_job_control`.
+  - The console harnesses start their nested make with `--output-sync=none`. With the
+    inherited `-Otarget` it held the whole console back until QEMU had ended, so the
+    harness never saw a prompt. Removing `MAKEFLAGS` instead would lose variables
+    given on the command line, such as `RUN_INITRAMFS`.
+  - A manual TCG run keeps `run-tests` serial: its times set the deadlines (D-081).
+- **Consequences:** a suite must not share a scratch path or a fixed port with another
+  one. With `-Otarget` a suite's output appears when it ends, not while it runs.
+- **Evidence (2026-12-17, ordinary user, 4 CPUs of the x86_64 host, KVM):** from a clean
+  build, `make -j4 -k -Otarget check` PASS in 708 s (a disk with slow `fsync`, which
+  `spam-fuzz` and `spam-core` call about 190,000 times) and `run-tests` with the same
+  options PASS in 105 s, no guest above 25 % of its deadline. `console-image-test`
+  fails its three new cases with the old harnesses and passes all 9 with the new ones.
+  Not run locally: the root job (D-087); the pull request's CI run covers it.
