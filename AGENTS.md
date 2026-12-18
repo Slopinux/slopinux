@@ -122,6 +122,9 @@ an ignored directory).
 
 - One task per claim, one logical change per commit. Commit message prefix is the component:
   `sloplibc: add strtok`, `build: add ELF audit`, `docs: …`.
+- Commit review fixes as ordinary commits with their own message; a merge commit only
+  resolves the merge (conflict resolution is fine, new changes are not). Review fixes for
+  a stacked PR go into the lowest PR they belong to and are merged upward.
 - Add a trailer naming the agent/model, e.g. `Co-Authored-By: <model name> <noreply@…>`.
 - Do not work on a component another agent has claimed in STATUS.md. A claim with no related
   commits for 7 days may be taken over; note that in STATUS.md.

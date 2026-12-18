@@ -706,13 +706,16 @@ host. Separate BUILD directories when running full host and QEMU jobs concurrent
 never overlap two runners using the same scratch directory. The exhaustive unit
 image has `SPAM_UNIT_TIMEOUT=180`; the core image also has a 180-second budget.
 
-## Other open follow-ups
+## Other follow-ups
 
-#81 stays open and non-blocking: `-N` packaging revisions are interpreted as
-pre-releases (a new revision field needs owner approval). #79 (Ed25519 local
-signature wipe), #80 (`BadSemver` names its cause) and #82 (cross-style pre-release
-constraints documented and pinned in `spam-unit`) were fixed on `main` and came in
-when `main` was merged into this stack on 2026-12-06.
+#81 is resolved by the owners' decision of 2026-12-16 (Option 1): appending `-N`
+packaging revisions is not supported because SemVer reads `-N` as a pre-release
+identifier (`2.4.1-1` sorts before `2.4.1` and is not matched by `*`, `>=2.4` or
+`2.4.1`); no package revision field is added. docs/spam/README.md ("Formats and
+versions") documents this. #79 (Ed25519 local signature wipe), #80 (`BadSemver`
+names its cause) and #82 (cross-style pre-release constraints documented and pinned
+in `spam-unit`) were fixed on `main` and came in when `main` was merged into this
+stack on 2026-12-06.
 PR #78's competing C sloppkg is closed without merging and was not reused. Networking
 and resolver/TCP APIs from #67 are merged, as are #84–#88 fixes; do not duplicate
 that work. HTTP must set its own I/O time limits and heap-allocate the 64 KiB

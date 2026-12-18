@@ -215,6 +215,20 @@ def serve(directory, cert="server", tls12=False, alpn=True):
     return server
 
 
+def wait_tls_settled(server, timeout=2.0):
+    """Wait until the fixture's connection threads have counted every accepted
+    TLS connection as a completed handshake or a refusal. `accepted` is
+    incremented when a connection arrives, `handshakes`/`refused` only later in
+    the connection's own thread (for a refusal, after handling the client's
+    alert), which can be after `spam` has exited (issue #300). On a server whose
+    connections are all refused this waits for `refused == accepted`."""
+    deadline = time.monotonic() + timeout
+    while server.accepted != server.handshakes + server.refused and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert server.accepted == server.handshakes + server.refused, \
+        (server.port, server.accepted, server.handshakes, server.refused)
+
+
 # ------------------------------------------------------------------ the suite
 payload = (build / "bin/slophello").read_bytes()
 made = subprocess.run([fixture, "key"], capture_output=True, timeout=10, check=True)
@@ -503,6 +517,7 @@ def mirror_moves(digest):
         assert f"127.0.0.1:{bad.port}" in error["message"] and text in error["message"] \
             and "mirrors are not asked while the main address is down" in error["message"], (cert, error)
         assert good.paths() == [] and bad.paths() == [] and not state.exists(), (cert, good.paths())
+        wait_tls_settled(bad)
         bad.accepted = bad.refused = 0
         state = s.state("move")
         mirrors = ["--mirror", f"{bad.url}/repo-secure", "--mirror", f"{good.url}/repo-secure"]
@@ -510,9 +525,11 @@ def mirror_moves(digest):
                         "--ca", CA, *mirrors)
         warnings = added["tls_warnings"]
         assert any(f"127.0.0.1:{bad.port}" in w and text in w for w in warnings), (cert, added)
+        wait_tls_settled(bad)
         assert bad.paths() == [] and bad.handshakes == 0 and bad.accepted == bad.refused >= 1, (cert, bad.accepted, bad.refused)
         # One connection to the refused server per file fetched (the first try).
         files = len([p for p in good.paths()])
+        wait_tls_settled(bad)
         assert bad.accepted == files, (cert, bad.accepted, files, good.paths())
         assert added["repository"]["last_update"] == "ok", added
         # Fix round 1 of PR #130 (R3): one warning per server and reason per
@@ -524,12 +541,15 @@ def mirror_moves(digest):
                             *mirrors, "--root", again], add_root=False)
             lines = [l for l in shown.stdout.decode().splitlines() + shown.stderr.decode().splitlines() if "warning:" in l]
             assert len(lines) == 1 and f"127.0.0.1:{bad.port}" in lines[0], lines
+        wait_tls_settled(bad)
         bad.accepted = bad.refused = 0
         good.clear()
         [row] = s.value(state, "update")
         updated = len(good.paths())
         assert row["last_update"] == "ok" and len(row["tls_warnings"]) == 1 and updated >= 1, (cert, row, good.paths())
+        wait_tls_settled(bad)
         assert bad.accepted == updated, (cert, bad.accepted, updated)
+        wait_tls_settled(bad)
         bad.accepted = bad.refused = 0
         good.clear()
         shown = invoke(["update", "--root", state], add_root=False)
@@ -538,12 +558,14 @@ def mirror_moves(digest):
         # An install moves on the same way: the main URL's 404, the refused
         # mirror, then the serving one.
         bad.clear()
+        wait_tls_settled(bad)
         bad.accepted = bad.refused = 0
         good.clear()
         result = invoke(["install", "hello@1", "--root", state], add_root=False)
         assert b"warning:" in result.stderr and text.encode() in result.stderr, (cert, result.stderr)
         # R3: two archives failed on the refused server, one warning.
         assert result.stderr.count(b"warning:") == 1, (cert, result.stderr)
+        wait_tls_settled(bad)
         assert bad.accepted == 2 and sorted(good.paths()) == ["/repo-secure/packages/hello-1.0.0.slpkg",
                                                               "/repo-secure/packages/libgreet-1.0.0.slpkg"], (bad.accepted, good.paths())
         # Owners' answer 184.b: install --json carries the same warnings as the
@@ -575,13 +597,16 @@ def mirror_moves(digest):
     # in a download run of its own (to check each answer against the pin), and the
     # library's memory is per run's job, so the second mirror on the refused server
     # is asked once more there (D-120 S, the agent's choice awaiting the owners).
+    wait_tls_settled(bad)
     assert added["repository"]["last_update"] == "ok" and files > 1 and bad.accepted == files + 1, \
         (bad.accepted, files, good.paths())
     assert len(added["tls_warnings"]) == 1 and f"127.0.0.1:{bad.port}: unknown CA" in added["tls_warnings"][0], added
+    wait_tls_settled(bad)
     bad.accepted = bad.refused = 0
     good.clear()
     result = invoke(["install", "hello@1", "--json", "--root", state], add_root=False)
     warned = json.loads(result.stdout)["tls_warnings"]
+    wait_tls_settled(bad)
     assert bad.accepted == 2 and len(warned) == 1 and warned[0].startswith(f"secure: 127.0.0.1:{bad.port}: "), \
         (bad.accepted, warned)
     bad.stop()
@@ -634,6 +659,7 @@ def refused_redirect(digest):
     warnings = added["tls_warnings"]
     assert len(warnings) == 1 and warnings[0].startswith(f"{target}: ") and "unknown CA" in warnings[0] \
         and all(c not in warnings[0] for c in configured), (warnings, target, configured)
+    wait_tls_settled(wrong)
     assert wrong.accepted >= 1 and wrong.handshakes == 0 and good.paths(), (wrong.accepted, wrong.handshakes, good.paths())
     update = s.value(state, "update", executable=fault, environment=dns)
     warned = update[0]["tls_warnings"]
@@ -921,6 +947,7 @@ def set_ca(digest):
     before = s.value(st, "repo", "list")[0]
     state_before = json.loads((st / "repositories/list.json").read_text())["repositories"][0]
     server.clear()
+    wait_tls_settled(server)
     server.handshakes = server.accepted = server.refused = 0
     changed = s.value(st, "repo", "set-ca", "secure", CA2)
     new_digest = hashlib.sha256(CA2.read_bytes()).hexdigest()
@@ -1045,6 +1072,7 @@ def certificate_change(digest):
     row = s.value(st, "repo", "list")[0]
     assert row["last_update"] == "transport:root:net-tls-unknown-ca" and "unknown CA" in error["message"], (row, error)
     assert row["versions"] == rows_before[0]["versions"] and repositories(st) == state_before, row
+    wait_tls_settled(server)
     assert server.paths() == [] and server.refused >= 1, server.paths()
     assert s.error(st, "install", "hello@1")["code"] == "unavailable"
     server.tls = context("server")

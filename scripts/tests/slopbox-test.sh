@@ -142,6 +142,8 @@ check_output "echo basic" "hello world" "$BOX" echo hello world
 check_output "echo -n" "hello" "$BOX" echo -n hello
 check_output "echo escapes" "a
 b" "$BOX" echo -e 'a\nb'
+check_output "echo -h is text" "-h" "$BOX" echo -h
+check_output "echo --help is text" "--help" "$BOX" echo --help
 printf 'x\ny\n' >echo-expected
 "$BOX" echo -e 'x\ny' >echo-actual 2>>"$log"
 check_file_equal "echo exact" echo-expected echo-actual
@@ -149,8 +151,16 @@ check_file_equal "echo exact" echo-expected echo-actual
 # Symlink dispatch.
 ln -s "$BOX" echo
 check_output "symlink dispatch" "hi" ./echo hi
+check_output "symlink echo -h is text" "-h" ./echo -h
+check_output "symlink echo --help is text" "--help" ./echo --help
 check_status "unknown command" 2 "$BOX" definitely-not-a-command
 check_status "help" 0 "$BOX" --help
+check_status "short help" 0 "$BOX" -h
+check_output "applet --help" "usage: ls [-a] [-1] [-d] [-l] [PATH...]" "$BOX" ls --help
+check_output "applet -h" "usage: ls [-a] [-1] [-d] [-l] [PATH...]" "$BOX" ls -h
+check_output "empty usage applet --help" "usage: pwd" "$BOX" pwd --help
+check_output "empty usage applet -h" "usage: pwd" "$BOX" pwd -h
+check_output "df --help" "usage: df [-h] [PATH...]" "$BOX" df --help
 
 # cat, binary safe.
 cp "$BOX" binary-source
@@ -350,6 +360,9 @@ check_output "wc -l stdin" "2" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -l
 check_output "wc -w stdin" "3" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -w"
 check_output "wc -c stdin" "14" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -c"
 check_output "wc -l explicit stdin" "2" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -l -"
+check_output "wc -- FILE" "2 3 14" "$BOX" wc -- words
+cp words ./-words
+check_output "wc -l -- -words" "2" "$BOX" wc -l -- -words
 check_status "wc missing" 1 "$BOX" wc missing
 
 # touch/chmod/chown.
@@ -607,6 +620,9 @@ check_contains "df header" "Filesystem" "$BOX" df
 check_contains "df root" "/" "$BOX" df /
 check_contains "df use percent" "Use%" "$BOX" df /
 check_contains "df -h header" "Size" "$BOX" df -h /
+check_contains "df -h no path human header" "Filesystem           Size" "$BOX" df -h
+check_contains "df -h no path root" "/" "$BOX" df -h
+check_not_contains "df -h no path not 1K" "1K-blocks" "$BOX" df -h
 check_status "df missing path" 1 "$BOX" df no-such-path
 check_status "df unknown option" 2 "$BOX" df -x
 check_status "df reports a write error" 1 sh -c "'$BOX' df / >/dev/full"

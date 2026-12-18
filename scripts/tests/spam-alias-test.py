@@ -180,9 +180,9 @@ def test(c, name="default"):
         ("changed nested mode", lambda: (aliases / "engine@1.0.0/lib").chmod(0o750)),
     ]
     root_mismatch = {
-        "missing directory": "missing or unmanaged active paths in aliases/launch@1.0.0/: missing entry lib",
-        "extra top entry": "missing or unmanaged active paths in aliases/launch@1.0.0/: unexpected entry extra",
-        "extra nested entry": "missing or unmanaged active paths in aliases/launch@1.0.0/lib/: unexpected entry extra",
+        "missing directory": f"missing or unmanaged active paths in {aliases}/launch@1.0.0/: missing entry lib",
+        "extra top entry": f"missing or unmanaged active paths in {aliases}/launch@1.0.0/: unexpected entry extra",
+        "extra nested entry": f"missing or unmanaged active paths in {aliases}/launch@1.0.0/lib/: unexpected entry extra",
     }
     for label, change in tampering:
         restore()

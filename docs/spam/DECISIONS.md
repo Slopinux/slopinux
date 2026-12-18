@@ -1481,8 +1481,9 @@ decision file; the rules and the index of all decisions are in
     `waitpid(-1)` elsewhere, or a SIGCHLD handler that reaps): the result then still
     comes from the init's report, but the time-limit kill could in theory reach a
     reused PID in the moment between the init's end and the report pipe's end of
-    file. sloplibc's `sigaction` installs no handlers, so a Slopinux caller cannot do
-    this by accident; only the robustness is tested (`conclude`, host suite).
+    file. Sloplibc supports signal handlers since D-165, so a Slopinux caller can
+    do this deliberately or by accident; callers must avoid it. Only the robustness
+    is tested (`conclude`, host suite).
 - **Tests:** `libc-test` cases for every new sloplibc call (all four host builds and
   the QEMU images); `make spam-sandbox-run` (host: named specification cases, 12,000
   generated specifications and 12,000 paths against an independent oracle, the uid-0
@@ -3461,7 +3462,9 @@ PR description.
   mutation refused". This predates this part (objects left by `spam remove`) and is
   open question 3. (A separate
   `STATE/build-deps/` area emptied after every build; a record of which build uses
-  which object.) **Recommend for #12:** a store cleanup removes objects no
+  which object.) *(Answered by the owner on 2026-12-16 and implemented in D-192:
+  `spam check` audits every store object with its digest/path; the reuse error names
+  the object, package and recovery.)* **Recommend for #12:** a store cleanup removes objects no
   generation references only under the scope lock and must not remove those of a
   running build, which holds no lock while its script runs (C6), e.g. by keeping a
   record in the build's private directory.
@@ -3605,7 +3608,9 @@ format is D-133's and was not extended in a merge). Owners' question: add
 3. *How should a damaged store object that no profile uses be reported and
    repaired?* By `spam check`, by the store cleanup of #12, or by the build itself
    (unpack it again from its archive)? Today only the build's message says what to
-   do (C5).
+   do (C5). **(Answered by the owner on 2026-12-16 and implemented in D-192:
+   `spam check` audits every store object and reports damage with its digest/path;
+   the reuse error names the object, package and recovery.)**
 4. *Should each `/deps/NAME/bin` be put on `PATH`?* (C4.)
 
 **Owners' question: how does a repository carry a recipe?** (`spam install --build
@@ -5121,23 +5126,27 @@ raised, its exit status and its class are unchanged. Host case
     (256 versions in a profile) is applied by the resolver to everything a plan
     holds while it is solved, and the replaced versions stay in it until every
     new version is solved (choice (o)); so an upgrade with more than 256 installed
-    plus upgraded versions is refused (`invalid`, naming the limit, both numbers
-    and `spam upgrade NAME`, nothing changed), and `outdated` says so in its human
-    output. Applying the limit to the final state only would need the resolver to
-    search with a larger bound or without the replaced versions: that is choice
-    (o) option 2 or upgrading in several steps, not built (owners' question 1
-    below).
-  - Archive limit (issue #198, 2026-12-16). The repository archives of one
-    upgrade may total at most 128 MiB, the same bound as `install NAME`
-    (`package::MAX_PACKAGE`). `upgrade::plan` sums the signed target lengths of
-    the selected repository entries before fetching and refuses an over-limit
-    upgrade (`invalid`, naming the total and the limit; nothing changed), as
-    `too_many` does for the 256-version package limit: without NAME it adds
-    "spam upgrade NAME upgrades one name at a time", while `upgrade NAME` over
-    the limit has no smaller step and gives no hint. Previously the refusal came
-    from `install::fetch_selected` as "repository archives of one install exceed
-    128 MiB", with no hint. The pure pre-check `upgrade::archive_limit` is
-    unit-tested with synthetic lengths (`upgrade-cases.rs`).
+    plus upgraded versions is refused (`invalid`, naming the limit, both numbers,
+    nothing changed), and `outdated` says so in its human output. A full upgrade
+    with multiple outdated names adds `spam upgrade NAME`; `upgrade NAME` and a
+    full upgrade with only one outdated name have no smaller step (`upgrade NAME`
+    plans the same set), so neither refusal nor `outdated` gives that hint (issue
+    #301, 2026-12-17). Applying the limit to the final state only would need the
+    resolver to search with a larger bound or without the replaced versions: that
+    is choice (o) option 2 or upgrading in several steps, not built (owners'
+    question 1 below).
+  - Archive limit (issue #198, 2026-12-16; issue #301, 2026-12-17). The
+    repository archives of one upgrade may total at most 128 MiB, the same bound
+    as `install NAME` (`package::MAX_PACKAGE`). `upgrade::plan` sums the signed
+    target lengths of the selected repository entries before fetching and refuses
+    an over-limit upgrade (`invalid`, naming the total and the limit; nothing
+    changed). As for the 256-version package limit, only a full upgrade with
+    multiple outdated names adds "spam upgrade NAME upgrades one name at a time";
+    `upgrade NAME` and a single-outdated-name full upgrade give no hint. Previously
+    the refusal came from `install::fetch_selected` as "repository archives of one
+    install exceed 128 MiB", with no hint. The pure pre-check
+    `upgrade::archive_limit` is unit-tested with synthetic lengths
+    (`upgrade-cases.rs`), and the host upgrade suite covers the single-root case.
   - `outdated` takes the scope lock like the other queries, so it answers `busy`
     while an `upgrade` or `install` runs. Its `available` is never older than the
     newest installed version: when the version an upgrade would choose is older
@@ -5302,9 +5311,9 @@ raised, its exit status and its class are unchanged. Host case
   `outdated` shows), P3-6 (the recommendation line); P2-1 made a clear refusal
   (choice (s)); P3-3, P3-2, P3-4, P3-5 listed as choices (g), (p), (q), (r);
   P3-7 test gaps closed; P3-8 recorded as a known limit; P3-9 corrected above.
-- **Combined with D-130 (`stage8-12-management`, 2026-12-12), the agent's choice,
-  awaiting the owners:** when the first repository that lists an installed name
-  removed every version of it (`repo unpublish`, D-130), `outdated` keeps the
+- **Combined with D-130 (`stage8-12-management`, 2026-12-12), amended by the owner
+  on 2026-12-16 (issue #206):** when the first repository that lists an installed
+  name removed every version of it (`repo unpublish`, D-130), `outdated` keeps the
   status `not-offered` (no new status value) and names the repository and the
   removal records in `repository` and `message`; its human output shows the row
   (`app 1.0.0 not offered: repository main removed every version of it: 1.0.0
@@ -5312,10 +5321,22 @@ raised, its exit status and its class are unchanged. Host case
   repository main removed every version of it: 1.0.0 (REASON), …; a later
   repository's package of that name is not used` (review of the joint PR: it first
   gave `install NAME`'s "not installed or not owned: app (…)", untrue for an
-  installed package); a full `upgrade` leaves the name alone; a later repository's package of
-  that name is never taken. Before, the row said only that no repository offers
-  the name, and `upgrade NAME` that no configured repository lists it. Host case:
-  `spam-unpublish-test.py` `basics()`.
+  installed package); a later repository's package of that name is never taken.
+  Before, the row said only that no repository offers the name, and `upgrade NAME`
+  that no configured repository lists it. Initially a full `upgrade` left the
+  name alone silently. **Owner decision (2026-12-16):** a full `spam upgrade` must
+  show a package whose repository removed every version of it as a `held`
+  entry/step in both human and JSON output, with the removal reason (consistent
+  with `outdated` and `upgrade NAME`). Implemented with a separate internal
+  `Status::Removed` (JSON status stays `not-offered`, with the same `message`,
+  `repository` and other row fields as `outdated`) so that only names whose
+  repository removed every version are held; names no repository lists (`Absent`)
+  are not. The human line is `held NAME: repository R removed every version of
+  it: …`; `upgrade NAME` still refuses `not-found` as above and the name is not
+  upgraded. Host case: `spam-unpublish-test.py` `basics()` pins the full
+  `upgrade --dry-run` JSON `held` row and human `held` line;
+  `spam-upgrade-test.py` `sources()` pins that an absent name is not held;
+  `upgrade-cases.rs` checks the status text and `Status::held`.
 - **Question for the owners (D-120 meets this decision and D-135):** `install
   --json` carries the TLS warnings (`tls_warnings`, answer 184.b); `upgrade` and
   `import` print them on standard error in human output, but their `--json`
@@ -5788,6 +5809,10 @@ raised, its exit status and its class are unchanged. Host case
   (D-133 B10), or the store objects and cached archives of build dependencies
   (D-139 C5), and `--fix --yes` changes none of them (host case `management()` in
   `spam-build-test.py`). Reporting the leftovers is not built (B10 is open).
+  **Follow-up — issue #181 (D-192):** doctor now reports a damaged store object
+  no active profile covers (area `store`), including a build dependency's; sound
+  objects and cached archives still produce no finding, and `--fix --yes` still
+  changes none of them.
 - **Evidence:** STATUS.md (Stage 8 #12 part 5) and TESTING.md.
 
 ## D-137 — `spam completion`, the Slopsh completion hook, and metapackages
@@ -6262,10 +6287,11 @@ raised, its exit status and its class are unchanged. Host case
   path is refused even at mode 600, and a key inside a repository or SPAM state
   directory is refused with the publisher key-hygiene message; a missing parent
   directory names the key path. After the 2026-12-16 review fixes the script
-  passes 2,391 checks through a short `BUILD=/tmp/opencode/sb214` path (the
-  repository path is too long for the unchanged `hostile_destdir` AF_UNIX socket
-  case); `clippy-spam-library`, `clippy-spam` and `clippy-spam-build-fixture` are
-  clean; `make decisions-check` passes.
+  passes 2,391 checks; that run used a short `BUILD=/tmp/opencode/sb214` path
+  because the repository path was too long for the `hostile_destdir` AF_UNIX
+  socket case before #254 fixed the test (it now creates the socket node without
+  `bind()`); `clippy-spam-library`, `clippy-spam` and
+  `clippy-spam-build-fixture` are clean; `make decisions-check` passes.
 - **Question for the owners:** is accepting the generated key file in `--sign-key`
   the wanted compatibility rule, or should there be a separate publisher-key
   generation mode (for example `spam key generate --format seed FILE`) and a
@@ -6275,3 +6301,79 @@ raised, its exit status and its class are unchanged. Host case
   legacy flag for raw and hex seeds) to
   close that ambiguity? The current choice changes no existing file and no existing
   signature.
+
+## D-192 — `spam check` audits every store object and names damaged reused objects
+
+- **Date:** 2026-12-16 owner decision; implemented 2026-12-17 on
+  `spam-check-store-objects`. **Status:** implemented (issue #181).
+- **Problem:** `Store::audit` audited only the store objects named by the checked
+  profile's database. Store objects are retained after `remove`/`autoremove` and
+  created by build dependencies with no profile at all, so a damaged object no
+  profile used was reported by nothing: `spam check` passed, and a later install or
+  build reusing the object failed with the generic `modified, missing or unmanaged
+  files: store/SHA/root/PATH; mutation refused`, naming neither the object, the
+  package nor any recovery. Only the build-dependency path had a special message,
+  which guessed whether `spam check` passed and gave conditional advice.
+- **Owner decision (2026-12-16):** "`spam check` audits every store object under
+  `STATE/store/`, including objects no profile uses, and reports damaged objects
+  with their digest/path. Also improve the store reuse error to name the object
+  digest, the package name/version when known, and the recovery (remove
+  `STATE/store/<sha>/` so the next install refetches it). Add tests for both."
+- **Check scope.** The store is shared by every profile of a scope, so `spam check`
+  audits it independently of `--profile` and of whether the selected profile has an
+  active generation. With an active checked profile, `Store::audit` still checks
+  its records/objects with their accepted keys (signature and database manifest)
+  and its `tree/`/`aliases/`; `Store::audit_store` then walks the remaining objects
+  in `STATE/store/`. When the state has no active profile (`Store::open` returns
+  None, as with build-dependency-only state or an inactive named profile),
+  `store::audit_scope_store` opens the root read-only and walks the whole store.
+  An ordinary user's read-only `check --system` performs the same object audit
+  without the lock or repairs. `spam doctor` reuses the walk for store objects no
+  active profile covers and reports the first damage once under area `store`
+  (D-136 follow-up); `--fix` still never removes store objects.
+- **Object audit.** `STATE/store/` entries are visited in sorted name order through
+  `Fd::children` (bounded at 32,768 entries). Valid object names are 64 lowercase
+  hex digits (`database::unhex32`); retained `stage-<32 lowercase hex>` directories
+  of interrupted operations are ignored; any other entry is unmanaged
+  (`store/NAME`). For an object directory the manager checks owner and mode as
+  before, `package.slpkg` is read bounded and no-follow, its SHA-256 must equal the
+  directory name, and `package::inspect` validates the archive header, index,
+  metadata, entry checksums and decompressed payload without a publisher key. Its
+  extracted `root/` is compared with the archive manifest by the same
+  `audit_directory` used for profile records. Damage errors are `modified` and name
+  the object path (`store/<sha>/package.slpkg`, `store/<sha>/root/...`,
+  `store/<sha>: ...`), stopping at the first damaged object in name order like the
+  rest of `check`. The accepted publisher key is not recorded for unprofiled
+  objects, so their signature cannot be re-verified; it was verified when staged,
+  and an archive whose bytes changed fails the digest check. Profiles' records still
+  verify their signature and manifest against the database.
+- **Reuse error.** `store::stage_object` wraps a failed audit of an existing object
+  in `Error::Store` (CLI code `modified`):
+  `the store object STATE/store/<sha>/ of package NAME@VERSION is damaged: DETAIL;
+  remove STATE/store/<sha>/ so the next install fetches the archive again`.
+  Installs return it directly; build dependencies map it to their existing `build`
+  error class with the same message. The old conditional build message ("If spam
+  check passes, no profile uses it...") is gone because `check` now reports every
+  damaged store object. Names come from the verified package record, so they are
+  safe identifiers.
+- **Behavior not changed:** mutations (`install`, `remove`, `verify`, `plan`, ...)
+  still audit only the checked profile's records/objects; an unrelated damaged
+  unused object does not block them, and `install` of the same archive reports the
+  reuse error. `spam clean` and `spam cache clean` still remove no store object;
+  cleanup of unused objects remains Stage 8 #12 work (D-139 C5). `check` does not
+  repair or delete a damaged object.
+- **Tests:** `scripts/tests/spam-core-test.py` removes a package, damages its unused
+  store object and requires `check` to fail with `store/<sha>/root/bin/beta` (and
+  no `check: PASS` line); reinstalling requires a `modified` error naming the
+  digest, `beta@1.0.0`, `remove STATE/store/<sha>/` and the next-install recovery;
+  removing the directory lets the install succeed; archive checksum, missing
+  archive, top-level stray entry and missing root damage all name
+  `store/<sha>/...`.
+  `scripts/tests/spam-build-test.py`'s `dependency_refusals()` now requires the
+  build reuse message to name the object/package/recovery and `spam check` to fail
+  on the damaged unprofiled object, then passes after removal. `spam-doctor-test.py`
+  adds `store_object()` (one `store` finding, digest/path, no `--fix` change).
+  On the pre-fix binary the new core check failed first: `spam check` returned ok
+  (exit 0) on the damaged unused object, and the same object's reuse error was
+  `modified, missing or unmanaged files: store/<sha>/root/bin/beta; mutation
+  refused` (no digest/package/recovery wording).
