@@ -5,6 +5,7 @@
 #include "desktop.h"
 #include "channel.h"
 #include "font.h"
+#include "terminal.h"
 
 enum { WIDTH = 360, HEIGHT = 220, BAR = 36, CURSOR = 20, MOVE = 1, RESIZE };
 _Static_assert(WIDTH == CLIENT_W+4 && HEIGHT == CLIENT_H+BAR+2, "client inset");
@@ -200,12 +201,20 @@ int desktop_init(struct desktop *d, struct plane display, const struct session *
         goto fail;
     for (int i = 0; i < 2 && session->apps[i]; i++) {
         struct plane p = {mem+(2+i)*n, n, WIDTH, HEIGHT, WIDTH};
+        if (!session->apps[1] && session->apps[i]->frame == terminal_frame) {
+            int width = 80*CELL_W+2*PAD+4;
+            int height = 24*CELL_H+2*PAD+BAR+2;
+            p.width = p.stride = width < w ? width : w;
+            p.height = height < h-BAR ? height : h-BAR;
+        }
         d->titles[i] = session->apps[i]->title;
         paint(p, i, 0, d->titles[i]);
         struct window win = {i+1, w/2-310+i*260, h/2-170+i*152, p};
         if (!session->apps[1]) {
-            win.x = (w-WIDTH)/2;
-            win.y = (h-HEIGHT)/2;
+            win.x = (w-p.width)/2;
+            win.y = (h-p.height)/2;
+            if (win.y < BAR)
+                win.y = BAR;
         }
         if (scene_put(&d->scene, win) < 0)
             goto fail;

@@ -1,11 +1,13 @@
 #include <string.h>
 
 #include "app.h"
+#include "terminal.h"
 
 static const struct application catalogue[] = {
     {"counter", "Counter", counter_frame},
     {"palette", "Palette", palette_frame},
     {"bars", "Color Bars", demo_frame},
+    {"terminal", "Slopsh", terminal_frame},
 };
 
 const struct session default_session = {.apps = {&catalogue[0], &catalogue[0]}};

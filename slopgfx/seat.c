@@ -15,6 +15,7 @@
 #include "channel.h"
 #include "fb.h"
 #include "ui.h"
+#include "terminal.h"
 
 /* Linux x86_64 evdev and vt_ioctl(4), D-006. */
 struct event {
@@ -129,6 +130,7 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                            {-1,POLLIN,0}, {-1,POLLIN,0}, {children,POLLIN,0},
                            {-1,POLLIN,0}, {-1,POLLIN,0}};
     int dropped = 0, alt = 0;
+    unsigned mods = 0;
     int showing = 0;
     if (printf("slopgfx: desktop ready renderer=%d\nslopgfx: clients=%d",
                (int)getpid(), (int)peers[0].pid) < 0 ||
@@ -229,11 +231,23 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                         disconnect(d, peers, d->pressed);
                 } else if (!e.type && (e.code == 3 || !e.code)) {
                     dropped = e.code == 3;
-                    if (dropped)
+                    if (dropped) {
                         alt = 0;
+                        mods = 0;
+                    }
                 } else if (!dropped && e.type == 1 && e.code == 56) {
                     alt = e.value != 0;
-                } else if (!dropped && e.type == 1 && e.value == 1) {
+                } else if (!dropped && e.type == 1 &&
+                           (e.code == 42 || e.code == 54 || e.code == 29 || e.code == 97)) {
+                    unsigned bit = e.code == 42 ? 1 : e.code == 54 ? 2 : e.code == 29 ? 4 : 8;
+                    mods = e.value ? mods | bit : mods & ~bit;
+                } else if (!dropped && e.type == 1 && (e.value == 1 || e.value == 2)) {
+                    unsigned focus = desktop_focus(d);
+                    if (!alt && focus && peers[focus-1].terminal &&
+                        peer_key(&peers[focus-1], e.code, mods & 3, mods & 12))
+                        disconnect(d, peers, focus);
+                    if (e.value == 2)
+                        continue;
                     if (e.code == 1)
                         return 0;
                     if (e.code == 60)
@@ -247,7 +261,8 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                         request_close(d, peers, id);
                     if (alt && e.code == 68 && id)
                         toggle_window(d, peers, id);
-                    if (!alt && e.code == 28 && id && peer_activate(&peers[id-1]))
+                    if (!alt && e.code == 28 && id && !peers[id-1].terminal &&
+                        peer_activate(&peers[id-1]))
                         disconnect(d, peers, id);
                 }
             }

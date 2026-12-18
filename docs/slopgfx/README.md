@@ -50,9 +50,11 @@ slopgfx desktop                  # two independent counters
 slopgfx desktop counter palette  # colour picker in front, counter behind
 slopgfx desktop palette          # one centred colour picker
 slopgfx desktop bars             # windowed slopgfx demo
+slopgfx desktop terminal         # Slopsh in a centred PTY window
+slopgfx desktop --kms counter terminal
 ```
 
-Choose one or two names from `counter`, `palette` and `bars`. Repeating a name
+Choose one or two names from `counter`, `palette`, `bars` and `terminal`. Repeating a name
 starts independent instances. Paths, unknown names and extra arguments
 exit 2 before taking the VT. Use Esc between sessions.
 
@@ -83,6 +85,28 @@ Any other format is refused with `EOPNOTSUPP`. `slopgfx` must be root because th
 image's `/dev/fb0` is root-only; permissions and a `video` group are a later decision.
 No image includes `slopgfx` except the dedicated framebuffer test image.
 
+## Terminal
+
+At the serial prompt run `slopgfx desktop terminal`. Click the graphical
+display to send keys to the focused window. Try `id -u`, `pwd`, `ls /bin`
+or `cat` followed by Ctrl-C. The new shell runs as uid 65534 with
+`PATH=/bin`, `HOME=/` and `TERM=slopterm`. It is independent of the
+root serial shell. `exit` or Ctrl-D at an empty prompt closes the window;
+Esc exits the desktop. `slopgfx desktop terminal terminal` opens two
+separate PTYs. Use left Alt-Tab to switch between them.
+
+- A single window starts at 80×24 cells if space permits. With a sibling
+  each starts at 29×10. Drag a corner or use left Alt-F10 to resize.
+  The terminal updates the PTY size, keeping the cursor line on shrink.
+  Existing lines do not reflow.
+- US keyboard, Shift, Ctrl, arrows, Home/End, Insert/Delete, Tab and
+  Backspace. Shift-Page Up and Shift-Page Down browse up to 256 lines.
+  Typing returns to live output. Desktop shortcuts remain reserved.
+- Printable ASCII, wrapping, tab stops, line and screen erase, cursor
+  movement, visibility and 16 colours. This is a subset of ANSI terminal
+  behaviour for Slopsh, not a full xterm. No Unicode, clipboard or mouse
+  reporting. Unrecognised non-ASCII bytes appear as `?`.
+
 ## Application compatibility
 
 | Client | Pixels and lifecycle | Input | Semantic actions |
@@ -90,6 +114,7 @@ No image includes `slopgfx` except the dedicated framebuffer test image.
 | Counter | Native, resize and close | Click, Enter | Inspect, wait, increment |
 | Palette | Native, resize and close | Swatch, Enter | None |
 | Bars | `slopgfx demo` source port; 320×180 aspect-fit, resize and close | Click a column to set its original colour first, Enter rotates | None |
+| Terminal | Native Slopsh PTY, asynchronous output, resize and close | Focused keyboard and local scrollback | None |
 | Linux libwayland-client fixture (host lab only) | One 356×182 xdg toplevel, XRGB8888 shm, release, frame, destroy | Pointer enter and left button pair | None |
 | Linux XCB fixture (host lab only) | One 356×182 TrueColor window, map, expose, partial PutImage, WM_DELETE_WINDOW, destroy | Button 1 press and release | None |
 | Linux companion (host lab only) | Local full snapshot then bounded changes, unchanged frames suppressed | Window-local test click | None |
@@ -257,18 +282,18 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - Each client alternates two shared drawing buffers. Default fbdev has no
   vsync. `--kms` uses a separate pair of scanout buffers.
 - Fills, rectangles, lines, P6 PPM images, RGB blits and 5x7 text; no image scaling,
-  alpha, BMP or PNG yet. Text supports only printable ASCII, is centered and does not
-  wrap; a framebuffer terminal is later.
+  alpha, BMP or PNG yet. The standalone `text` command supports only
+  printable ASCII, is centered and does not wrap.
 - A process killed by SIGKILL while `KD_GRAPHICS` is active can leave the VT in
   graphics mode until a VT switch or `KD_TEXT`; SIGINT/SIGTERM restore `KD_TEXT` first.
-- BMP/PNG, a key-driven viewer and a framebuffer terminal are later.
+- BMP/PNG and a key-driven viewer are later.
 
 ## Tests
 
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (152 checks, including Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (167 checks, including terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
@@ -276,6 +301,6 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
   a SIGINTed background hold that restores text, desktop input, client and
   renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,
   pause, language changes, single and mixed sessions, Slopsh actions,
-  revocation, Bars, both benchmarks, KMS flips, fallback, VT restoration and a clean poweroff (126 checks).
+  revocation, Bars, PTY interaction, both benchmarks, KMS flips, fallback, VT restoration and a clean poweroff (139 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

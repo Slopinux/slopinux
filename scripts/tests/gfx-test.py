@@ -410,6 +410,72 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(x-150, y-40, coral), (x-270, y-24, (11, 22, 43))]))
     key("esc")
     finish(0)
+    def type_keys(*chars):
+        for ch in chars:
+            key("spc" if ch == " " else ch)
+            time.sleep(0.045)
+
+    def terminal_output(left, top, digits):
+        shapes = {"4": [2, 6, 10, 18, 31, 2], "2": [14, 17, 1, 2, 4, 31],
+                  "7": [31, 1, 2, 4, 8, 8], "6": [14, 16, 30, 17, 17, 14],
+                  "5": [31, 16, 30, 1, 1, 30], "3": [30, 1, 14, 1, 1, 30]}
+        deadline = min(console.deadline, time.monotonic()+4)
+        while time.monotonic() < deadline:
+            qmp.screendump(COUNTER)
+            ok, stride, _, pixels = ppm_pixels(COUNTER)
+            if ok:
+                for row in range(10):
+                    def lit(i, j):
+                        pos = 3*((top+row*16+j*2)*stride + left+i*2)
+                        return pixels[pos:pos+3] != bytes((16, 24, 39))
+                    if all(lit(k*6+i, j) == bool(bits & (16 >> i))
+                           for k, digit in enumerate(digits)
+                           for j, bits in enumerate(shapes[digit]) for i in range(5)):
+                        return True
+            time.sleep(0.08)
+        return False
+
+    start_clients(b" terminal", 1)
+    tx = (width-min(width, 972))//2+6
+    ty = max(36, (height-min(height-36, 430))//2)+40
+    check("terminal client draws a PTY window",
+          snapshot(COUNTER, [(tx-1, ty-2, (16, 24, 39))]))
+    type_keys(*"echo 43", "backspace", "2", "ret")
+    check("edited Slopsh command prints 42 in the terminal",
+          terminal_output(tx, ty, "42"))
+    key("alt", "f10")
+    check("maximised terminal retains shell output", terminal_output(6, 76, "42"))
+    type_keys(*"id", " ", "minus", "u", "ret")
+    check("terminal shell runs as uid 65534", terminal_output(6, 76, "65534"))
+    type_keys(*"slopbox sleep 1", "semicolon", *"echo 27", "ret")
+    check("delayed PTY output repaints without another key", terminal_output(6, 76, "27"))
+    type_keys(*"cat", "ret")
+    time.sleep(0.15)
+    key("ctrl", "c")
+    time.sleep(0.15)
+    type_keys(*"echo 77", "ret")
+    check("Ctrl-C interrupts cat and returns to Slopsh", terminal_output(6, 76, "77"))
+    type_keys(*"exit", "ret")
+    check("shell exit closes the terminal window",
+          snapshot(COUNTER, [(8, 77, (11, 22, 43))]))
+    key("esc")
+    finish(0)
+    start_clients(b" counter terminal")
+    check("terminal shares a desktop with a counter",
+          snapshot(COUNTER, [(x-45, y+20, (16, 24, 39)), (x-270, y-24, blue)]))
+    key("alt", "tab")
+    key("ret")
+    check("Enter on the counter does not go to the terminal",
+          snapshot(COUNTER, [(x-270, y-24, green)]))
+    key("alt", "tab")
+    type_keys(*"echo 4", "left", "2", "ret")
+    check("refocused terminal edits with Left and prints 24",
+          terminal_output(x-44, y+22, "24"))
+    key("alt", "f4")
+    check("closing a live terminal leaves its sibling",
+          snapshot(COUNTER, [(x-270, y-24, green), (x+90, y+50, (11, 22, 43))]))
+    key("esc")
+    finish(0)
     start_clients(b" bars", 1)
     check("windowed framebuffer demo has gutters and scaled bars",
           snapshot(COUNTER, [(x-170, y+40, (11, 22, 43)), (x-140, y+40, (255, 255, 255)),

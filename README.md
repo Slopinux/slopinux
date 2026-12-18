@@ -38,7 +38,10 @@ for colours, rectangles, lines, bounded P6 PPM images and an original bitmap fon
 (D-125–D-128). Enter `slopgfx desktop` at the serial prompt to try two overlapping
 counter processes, or `slopgfx desktop counter palette` to try the colour
 picker alongside a counter (D-174–D-179). `slopgfx desktop bars` opens the
-framebuffer demo in a resizable window. The [compatibility lab](docs/slopgfx/README.md#linux-compatibility-lab)
+framebuffer demo in a resizable window. Run `slopgfx desktop terminal` for
+an [interactive Slopsh window](docs/slopgfx/README.md#terminal) or
+`slopgfx desktop terminal terminal` for two independent sessions.
+The [compatibility lab](docs/slopgfx/README.md#linux-compatibility-lab)
 tests Wayland and X11 clients separately on the Linux host. Drag a title bar to move, drag
 the lower-right corner to resize and use left Alt-F10 to maximise or restore.
 Left Alt-Tab switches focus (white square); Enter increments the counter

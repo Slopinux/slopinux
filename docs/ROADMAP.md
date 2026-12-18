@@ -707,8 +707,8 @@ global keyboard injection from permission to press one button.
 
 1. Provide a small software surface/event API, then a source adapter for
    framebuffer-style programs. Port a real sample and compare pixels and input.
-   No direct `/dev/fb0` access for clients. Existing Slopsh apps later run in a
-   native terminal through a PTY.
+   No direct `/dev/fb0` access for clients. Slopsh now runs in a native
+   terminal through a PTY (D-186).
 2. Prototype an isolated, original Wayland wire adapter for `wl_shm`, `xdg-shell`,
    seat and frame callbacks. Test a simple external client in a separate Linux
    test environment. Translate lifecycle and buffers, advertise only implemented

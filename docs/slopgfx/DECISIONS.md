@@ -135,6 +135,28 @@ file; the rules and the index of all decisions are in
   scale is limited to 1..16 at the command line. A framebuffer terminal, a font
   atlas/viewer and key input are later (G4).
 
+## D-186 — Windowed Slopsh over a private PTY
+
+- **Date:** 2026-12-17 · **Status:** implemented in the graphics image.
+- **Problem:** a shell needs a controlling terminal, foreground process
+  groups and output independent of keyboard events. The display has no
+  unsolicited commit path and the renderer must not block on a shell.
+- **Choice:** mount devpts in the graphics boot service (nosuid, noexec,
+  slave mode 0600). A `terminal` client starts its own session leader on
+  a PTY after dropping privileges. Only slave stdin/stdout/stderr reach
+  `/bin/slopsh`. Set the initial window size before exec and update it
+  on CONFIGURE. Keep the existing desktop shortcuts and route keyboard
+  bytes only to a focused terminal. No automation selector for shell input.
+- **Scheduling:** poll the master, display channel and shell exit. One
+  numbered readiness notice requests a read. Only a matching display
+  request authorises up to 8192 bytes and a normal two-slot COMMIT.
+  Keep the original close deadline, bounded input queue and no idle timer.
+- **Scope:** trusted same-uid desktop (65534), not a login boundary.
+  Close the master on teardown, reap the direct shell on normal close,
+  and set a parent-death signal. Detached jobs are not supervised by the
+  terminal. Bounded ASCII cells and history, no terminal control strings
+  affecting host state, no executable extensions or new runtime libraries.
+
 ## D-185 — Local application compatibility lab
 
 - **Date:** 2026-12-17 · **Status:** host prototype, not installed.

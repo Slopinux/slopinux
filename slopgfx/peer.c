@@ -12,6 +12,7 @@
 
 #include "app.h"
 #include "desktop.h"
+#include "terminal.h"
 
 static void launch(int connection, int slot, const struct application *app, int grant)
 {
@@ -69,6 +70,7 @@ int peer_start(struct peer *p, const struct application *app, int grant)
     }
     (void)close(fd);
     *p = (struct peer){.pid = pid, .fd = sock[0], .counter = app->frame == counter_frame,
+                       .terminal = app->frame == terminal_frame,
                        .pixels = {pixels, pixels + MAX_W*MAX_H}};
     return 0;
 unmap:
@@ -108,6 +110,8 @@ static int next_request(struct peer *p)
         m = p->queue[0];
     else if (p->width != p->wanted_w || p->height != p->wanted_h)
         m = (struct message){CONFIGURE,0,p->wanted_w,p->wanted_h};
+    else if (p->readable)
+        m = (struct message){TERM_READ,0,p->notice,0};
     else
         return 0;
     m.serial = ++p->serial;
@@ -115,7 +119,9 @@ static int next_request(struct peer *p)
         return -1;
     if (p->close_by)
         return 0;
-    if (m.op == CONFIGURE) {
+    if (m.op == TERM_READ) {
+        p->readable = 0;
+    } else if (m.op == CONFIGURE) {
         p->configuring = 1;
         p->width = m.x;
         p->height = m.y;
@@ -154,7 +160,7 @@ int peer_resizing(const struct peer *p)
 
 static int enqueue(struct peer *p, struct message m)
 {
-    if (p->close_by || peer_resizing(p))
+    if (p->close_by || (peer_resizing(p) && m.op != TERM_KEY))
         return 0;
     if (p->queued == sizeof p->queue / sizeof p->queue[0])
         return -1;
@@ -178,6 +184,17 @@ int peer_activate(struct peer *p)
     return enqueue(p, (struct message){ACTIVATE, 0, 0, 0});
 }
 
+int peer_key(struct peer *p, unsigned code, int shift, int ctrl)
+{
+    if (p->terminal && shift && (code == 104 || code == 109))
+        return enqueue(p, (struct message){TERM_SCROLL,0,code == 104,0});
+    uint32_t bytes;
+    unsigned n = term_key(code, shift, ctrl, &bytes);
+    if (!p->terminal || !n)
+        return 0;
+    return enqueue(p, (struct message){TERM_KEY,0,n,bytes});
+}
+
 int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
 {
     struct message m;
@@ -190,11 +207,21 @@ int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
         p->waiting = 1;
         p->width = CLIENT_W;
         p->height = CLIENT_H;
-        if (!p->wanted_w) {
-            p->wanted_w = CLIENT_W;
-            p->wanted_h = CLIENT_H;
+        if (p->terminal && d->scene.count == 2 && d->scene.stack[1].id == id) {
+            p->width = d->scene.stack[1].image.width-4;
+            p->height = d->scene.stack[1].image.height-38;
         }
-        return channel_send(p->fd, (struct message){CONFIGURE, 1, CLIENT_W, CLIENT_H});
+        if (!p->wanted_w) {
+            p->wanted_w = p->width;
+            p->wanted_h = p->height;
+        }
+        return channel_send(p->fd, (struct message){CONFIGURE, 1, p->width, p->height});
+    }
+    if (p->terminal && m.op == TERM_READY && p->front_serial &&
+        !p->readable && m.serial == p->notice+1 && !m.x && !m.y) {
+        p->notice = m.serial;
+        p->readable = 1;
+        return next_request(p);
     }
     if (!p->waiting || m.op != COMMIT || m.serial != p->serial ||
         m.x != p->writable || (!p->counter && m.y))

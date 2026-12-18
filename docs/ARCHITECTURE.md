@@ -107,7 +107,7 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   5x7 bitmap font (95 printable ASCII glyphs, 6x8 advance, `?` fallback, clipped
   rendering and saturating dimensions) and `slopgfx text [--] TEXT [--color RRGGBB]
   [--scale 1..16] [--hold N]`, centered on black (D-128). Image scaling/alpha,
-  BMP/PNG, Unicode text and a framebuffer terminal are later.
+  BMP/PNG and Unicode text are later. A PTY-backed terminal is available (D-186).
   `0xB8000` is still text memory, not a graphics framebuffer.
 - [Display session design (D-173)](ROADMAP.md#display-session-design-d-173):
   G4b (`slopgfx desktop`, D-174) renders `scene.c` into RAM and presents dirty
@@ -122,7 +122,7 @@ before acquiring tty1 (D-179). No arguments means two counters. One app
 starts centred; two start back to front in argument order. Unknown names
 or extra arguments exit 2. Each catalogue entry binds a command name, a
 server-side title and a frame callback. The renderer starts each selected
-instance as `/bin/slopgfx` with `counter`, `palette` or `bars`, an empty environment,
+instance as `/bin/slopgfx` with `counter`, `palette`, `bars` or `terminal`, an empty environment,
 no new privileges, a private `AF_UNIX/SOCK_SEQPACKET` on fd 3 and a fixed
 memfd on fd 4 with two 4092×2086-pixel XRGB8888 slots (D-178).
 Clients verify the size and seals before
@@ -141,7 +141,8 @@ packets disconnect that client. The internal profile is deliberately narrower
 than the proposed public v1.
 
 1. Client sends HELLO (1, arguments 3/3); server sends CONFIGURE (2, width
-   and height, initially 356×182), both at serial 1. Later CONFIGUREs use
+   and height, initially 356×182 except a single terminal, up to 968×392),
+   both at serial 1. Later CONFIGUREs use
    the next serial and change packed stride to width × 4 bytes. Dimensions
    must fit both the slot and the desktop work area. Each requires step 2;
    superseded sizes are released without display and followed by the latest
@@ -171,6 +172,25 @@ than the proposed public v1.
    (7, 0/0) with the next serial instead of another input. The client exits
    without a COMMIT. Repeated requests do not extend the deadline. The server
    watches for exit via signalfd and forces termination on timeout.
+
+### Terminal client (D-186)
+
+The graphics boot service mounts devpts at `/dev/pts`. The unprivileged
+client opens `/dev/pts/ptmx`, unlocks its slave and sets `TIOCSWINSZ`.
+The child uses `setsid` and `TIOCSCTTY`, clears the signal mask, attaches
+all three standard streams to the slave and closes higher fds before exec.
+The shell inherits `no_new_privs`. No VT, display channel or graphics
+memory fd reaches the shell. The serial shell remains independent.
+
+Private terminal-only messages extend the built-in profile. TERM_KEY
+carries length 1–4 and packed little-endian bytes. TERM_SCROLL carries
+direction (1 up, 0 down) and zero. TERM_READY uses a separate increasing
+nonzero notice serial and zero arguments. The server may receive it during
+an outstanding key or configure. TERM_READ carries the notice number and
+zero, following queued input and pending resizes. Like TERM_KEY and
+TERM_SCROLL, it consumes a display serial and requires a COMMIT. The
+terminal polls the PTY only when no notice is outstanding. With no
+output or input the renderer and client both sleep.
 
 ### G6 private Counter automation
 
@@ -933,7 +953,7 @@ sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopuser/    account tool, getty, login and passwd (Stage 6)
-slopgfx/     framebuffer drawing, desktop, private display channel, Counter, Palette and Bars
+slopgfx/     framebuffer drawing, desktop, private display channel, Counter, Palette, Bars and terminal
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/

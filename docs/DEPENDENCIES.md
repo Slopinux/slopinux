@@ -27,6 +27,7 @@ Bash, tar, cp and mv. These are publisher tools only.
 | Linux kernel `vgacon`/VT (`CONFIG_VT`, `VGA_CONSOLE`, `KEYBOARD_ATKBD`) | built into the booting kernel | VGA text console on `tty1` beside the serial console (D-123, D-124) | yes — part of the Linux kernel | yes, QEMU 2026-12-10 (kernel 7.3.7-zen1-1-zen), `run-test-vga` 11 checks |
 | Linux kernel `bochs` DRM/fbdev driver and its module dependencies | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-071) | `/dev/fb0` + `/dev/dri/card0` for `slopgfx` in `gfx-initramfs` (D-126) | yes — part of the Linux kernel | yes, QEMU 2026-12-10 (kernel 7.3.7-zen1-1-zen), `run-test-gfx` 12 checks |
 | Linux kernel `i8042`, `atkbd`, `evdev`, `psmouse` | built in or staged like `bochs` | relative PS/2 input for `slopgfx desktop` (D-174) | yes — kernel drivers | yes, QEMU 2026-12-16 (7.3.8-zen1-1-zen) |
+| Linux UNIX98 PTYs and `devpts` | booting kernel | `slopgfx desktop terminal` in the graphics image (D-186) | yes — kernel facility | yes, QEMU 2026-12-17 (7.3.7-zen1-1-zen) |
 | Rust `core` / `alloc` / `compiler_builtins` | the selected toolchain's prebuilt rlibs (Rust >= 1.96.0, D-099) | Language runtime for Rust components only (D-003, D-065) | yes, Rust components only | yes 2026-12-05 (`check-env`, ELF audit of `rust-test`) |
 
 Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
