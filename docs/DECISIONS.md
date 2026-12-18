@@ -180,10 +180,43 @@ one and mark the old one `Superseded by D-NNN`.
 | D-177 | Serial-bound window resizing | [slopgfx](slopgfx/DECISIONS.md) |
 | D-178 | Paired display slots and replacement releases | [slopgfx](slopgfx/DECISIONS.md) |
 | D-180 | slopnet DHCP removes lease state and restores the configured resolver | [slopnet](slopnet/DECISIONS.md) |
+| D-181 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
 | D-183 | slopbox applet help is declared per command | [slopbox](slopbox/DECISIONS.md) |
 | D-189 | CI runs the suites in parallel with make -j (amends D-085) | project (this file) |
 
 ---
+
+## D-181 — `libc-test` per-run limits follow D-081 and can be overridden
+
+- **Date:** 2026-12-17 · **Status:** implemented (#163).
+- **Problem:** `scripts/tests/libc-test.sh` ran every build under one fixed
+  `RUN_TIMEOUT=60`. On the slowest supported host (the emulated x86_64 setup of D-070),
+  `libc-test-debug` takes 79-86 s and `libc-test-ubsan-debug` 213-216 s, so both debug
+  allocator runs were killed even though the tests passed.
+- **Options:** raise every run to one large fixed value; derive per-build limits from the
+  slow-host measurements by D-081's rule; make the limit overridable; or do both.
+- **Choice:** both. Each build gets a limit from D-081's rule: 4x the slowest measured
+  run, rounded up to 30 s with a 60 s minimum. The recorded D-070 test-VM measurements
+  are: default 1-3 s, UBSan 1-2 s, debug 79-86 s (86 s on the base branch),
+  UBSan-debug 213-216 s. That gives 60 s for the default and UBSan builds, 360 s for
+  debug (4 x 86 = 344 -> 360) and 870 s for UBSan-debug (4 x 216 = 864 -> 870).
+  `RUN_TIMEOUT=N` on the `make` command line or in the environment overrides every run;
+  anything other than a positive integer is refused before any run starts. The script
+  logs each build's limit.
+- **Why:** one 900 s limit would weaken hang detection for the fast builds, while a fixed
+  60 s fails proven slow hosts. D-081 already defines how to turn measurements into a
+  failure detector, and the override lets a slower host or a debugging session raise the
+  guard without editing the script.
+- **Consequences:** a hung default or UBSan libc run still fails within 60 s; the debug
+  builds get the measured slow-host margin; `make libc-test-run RUN_TIMEOUT=N` changes
+  all four. `docs/TESTING.md` lists the values and measurements.
+- **Evidence (2026-12-17):** native x86_64 host, `make libc-test-run` PASS in all four
+  builds; its log records `normal per-run timeout: 60s`, `debug per-run timeout: 360s`,
+  `ubsan per-run timeout: 60s`, `ubsan-debug per-run timeout: 870s`.
+  `RUN_TIMEOUT=300 make libc-test-run` PASS and records 300 s for all four;
+  `RUN_TIMEOUT=abc scripts/tests/libc-test.sh` exits 2 with the refusal before running.
+  No slow-host run was repeated here (the 79-86 s and 213-216 s figures are the recorded
+  D-070 measurements).
 
 ## D-175 — Private display channels and fixed-size client buffers
 
