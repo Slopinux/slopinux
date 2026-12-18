@@ -2,6 +2,11 @@
 
 Last updated: 2026-12-18. Only verified facts go here (see AGENTS.md §5).
 
+**#309 review fix (2026-12-18).** `test_channel` now checks that a Palette COMMIT
+with snapshot 1 is rejected without changing the peer's waiting, slot or snapshot
+state, and that a later snapshot 0 succeeds. Removing the snapshot check fails
+that assertion; restoring it gives 134/134 in both host graphics suites.
+
 **#307 review (2026-12-18).** GCC reported an out-of-bounds store in
 `session_parse` before the loop bound was explicit. Targeted `-fanalyzer` on
 `app.c`, both host graphics suites (129 checks each), `run-test-gfx` (81),
@@ -1201,7 +1206,7 @@ One trusted script and one Counter per grant. G7 presentation is next.
 
 **Display G6a, counter controls (2026-12-17, D-180):** Counter has Pause,
 Resume and English/Polish labels. Protocol 3 pairs its state and revision
-with the accepted frame. Both host suites passed 133 checks, both ELF
+with the accepted frame. Both host suites passed 134 checks, both ELF
 audits and `decisions-check` passed and `run-test-gfx` passed 86 checks
 (KVM, 7.3.7-zen1-1-zen). Scoped script actions are next.
 
@@ -1214,7 +1219,9 @@ The common client loop handles protocol 2 for both. Both host suites passed
 passed 81 checks (KVM, 7.3.7-zen1-1-zen), including mixed focus, palette
 clicks and closing one app before interacting with the other. The original CI checks failed on the
 `app.c` analyzer diagnostic, addressed in the review update above. G5b is complete;
-G6 controls and script grants are next.
+G6 controls and script grants are next. Review follow-up 2026-12-18: `test_channel`
+now sends a nonzero Palette snapshot, checks rejection leaves its protocol state
+unchanged, then accepts zero.
 
 **Display G5b, paired buffers (2026-12-17, D-178):** each private client
 has two sealed-pool slots. Protocol 2 releases the previous frame on
