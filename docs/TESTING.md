@@ -2507,15 +2507,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   with no reason), and error and self-SIGKILL at both checkpoints of `repo clean`.
 
 - Stage 8 #10 part 2 (D-118, HTTP repositories in the commands). `spam-unit`
-  (`http-repo-cases`): repository URL rules (stored forms, 16 refusals, the 4,095-byte
-  bound), `https://` refused naming the HTTPS item, publisher directories still
-  local-only, mirror rules (order, normalisation, local and `https://` mirrors,
-  duplicates, 8 and 9), list format 1 unchanged for local-only lists and format 2 with
-  `mirrors` and the reserved `"ca":null` (16 refused edits, a CA file refused by name,
-  the 64 KiB bound), every network result code reading back, the classification of
-  failed downloads (404/410 on any server is "missing", the last attempt otherwise)
-  and their messages naming every server, archive sources (URL then mirrors in order,
-  absolute URLs alone, `https://` unsupported), the progress renderer against exact
+  (`http-repo-cases`): repository URL rules (stored forms, 33 refusals, the 4,095-byte
+  bound), `https://` accepted (D-120; the command line requires `--ca`), publisher
+  directories still local-only, mirror rules (order, normalisation, local and
+  `https://` mirrors refused, duplicates, 8 and 9), list format 1 unchanged for
+  local-only lists and format 2 with `mirrors` and the reserved `"ca":null` (16
+  refused edits, a CA file refused by name, the 64 KiB bound), every network result
+  code reading back, the classification of failed downloads (404/410 on any server is
+  "missing", the last attempt otherwise) and their messages naming every server,
+  archive sources (a relative path below the URL then each mirror in order, a local
+  relative path, full `http://` and `https://` URLs unsupported in HTTP and local
+  repositories with no request from a local one, and a path that is no URL path
+  unsupported over HTTP), the progress renderer against exact
   bytes (cut to the width less one column, escaped names, a one-column terminal), an
   unreachable server, and signature-before-parse (a badly signed, malformed
   `repository.json` is a signature error). The existing `repo-config-cases` changed in

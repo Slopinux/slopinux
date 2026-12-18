@@ -85,6 +85,18 @@ commands; `make spam-config-run` PASS 187 commands; `make spam-build-run` PASS
 `spam-http-test` and `spam-https-test`; `make decisions-check` PASS. Not run
 locally: full `make check`, QEMU suites and `repro-check`; CI runs them.
 
+**Issue #278: `TESTING.md` archive-source and HTTPS entries (2026-12-17, branch
+`docs-testing-archive-sources`).** The `http-repo-cases` entry in `docs/TESTING.md`
+now matches the current unit cases: 33 repository URL refusals, `https://` accepted
+(D-120; the command line requires `--ca`), local and `https://` mirrors refused, and
+archive sources (a relative path below the URL then each mirror in order, a local
+relative path, full `http://` and `https://` URLs unsupported in HTTP and local
+repositories with no request from a local one, and a path that is no URL path
+unsupported over HTTP). The outdated comment in `spam/src/repo_transport.rs` was
+already fixed by #192 (commit e72dbe19); no code changed. Verification: `make
+decisions-check` PASS; no links check target exists; no build or test suite was run
+(documentation only).
+
 **Nine more reviewed PRs combined with main (branch `merge-reviewed-prs-3`, 2026-12-17,
 owner request, Claude Opus 5.5).** #292, #293, #296, #299, #302, #303, #304, #306 and
 #308, each reviewed and approved, are merged here on top of #298. Only this file
