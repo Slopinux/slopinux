@@ -249,10 +249,8 @@ test, removing either userdb group or shadow free fails the limited run, leaking
 the TLS mapping on join or skipping failed-start cleanup fails the thread test,
 removing the fork-path locks fails the fork/clone stress test, and disabling each
 new linker or package audit check fails `rust-linker-test`. Not run: full `make
-check`/`make run-tests`, opt-in `run-test-rust-std` and `run-test-rust-native`
-(no local `rust-src-1.100.1.tar.xz` or `rustc-1.100.1-src.tar.xz`; optional-init.c
-was compiled with `-Werror -fanalyzer` and optional-std.rs type-checked with host
-rustc metadata, but their guests were not executed). No #286 code fixes were
+check`/`make run-tests`, opt-in `run-test-rust-native` (no local
+`rustc-1.100.1-src.tar.xz`). `run-test-rust-std` was run on 2026-12-18 as above. No #286 code fixes were
 made.
 
 **Nine more reviewed PRs combined with main (branch `merge-reviewed-prs-3`, 2026-12-17,

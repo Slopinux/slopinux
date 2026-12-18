@@ -157,6 +157,7 @@ static unsigned long parse_hex(const char *p, const char **end)
  * unavailable. In QEMU the initramfs has no /proc yet, so PID 1 mounts it once. */
 static int mapping_stats(int *count, unsigned long *bytes)
 {
+    static int proc_mounted;
     char buf[4096];
     char line[256];
     size_t used = 0;
@@ -165,9 +166,11 @@ static int mapping_stats(int *count, unsigned long *bytes)
     unsigned long total = 0;
     ssize_t n;
 
-    if (libc_test_is_init) {
+    if (libc_test_is_init && !proc_mounted) {
         (void)mkdir("/proc", 0555);
-        (void)mount("proc", "/proc", "proc", 0, NULL);
+        if (mount("proc", "/proc", "proc", 0, NULL) != 0 && errno != EBUSY)
+            return -1;
+        proc_mounted = 1;
     }
     fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
     if (fd < 0)
@@ -194,7 +197,8 @@ static int mapping_stats(int *count, unsigned long *bytes)
             }
         }
     }
-    if (n < 0 || close(fd) != 0)
+    int failed = n < 0;
+    if (close(fd) != 0 || failed)
         return -1;
     *count = lines;
     *bytes = total;

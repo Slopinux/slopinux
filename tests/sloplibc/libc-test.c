@@ -83,11 +83,12 @@ static void expect_startup_127(const char *what, const struct slop_phdr *headers
     pid = fork();
     if (pid == 0) {
         (void)close(fds[0]);
-        if (dup2(fds[1], 2) != 2)
+        int output = dup2(fds[1], 2);
+        if (output != 2)
             _exit(99);
         (void)close(fds[1]);
         slop_start_main(0, NULL, (char **)&startup.envp);
-        _exit(98);
+        _exit(close(output) == 0 ? 98 : 97);
     }
     (void)close(fds[1]);
     if (pid > 0) {
@@ -203,7 +204,7 @@ static void test_static_tls(void)
     expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare rejects a misaligned TLS vaddr");
     headers[0] = load; headers[1] = pt_tls;
     headers[1].filesz = 0; headers[1].vaddr = (uint64_t)tls_source;
-    headers[1].memsz = SIZE_MAX; headers[1].align = 4096;
+    headers[1].memsz = SIZE_MAX; headers[1].align = 64;
     expect(prepare_headers(headers, 2, &tls) == -EINVAL, "TLS prepare rejects a memsz alignment overflow");
     headers[1].memsz = (size_t)INTPTR_MAX + 1;
     headers[1].align = 16;

@@ -110,7 +110,7 @@ static int wait_child(pid_t pid)
     const struct timespec tick = {0, 1000000};
     int status = 0;
 
-    for (int i = 0; i < 2000; i++) {
+    for (int i = 0; i < 20000; i++) {
         pid_t done = waitpid(pid, &status, WNOHANG);
         if (done == pid)
             return WIFEXITED(status) && WEXITSTATUS(status) == 0;

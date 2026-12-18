@@ -435,8 +435,14 @@ void test_paths(const char *binary)
                 char out[16];
                 size_t used = 0;
 
-                if (pipe(outp) != 0 || pipe(errp) != 0) {
-                    expect(0, "create execvp case pipes");
+                if (pipe2(outp, O_CLOEXEC) != 0) {
+                    expect(0, "create execvp output pipe");
+                    break;
+                }
+                if (pipe2(errp, O_CLOEXEC) != 0) {
+                    (void)close(outp[0]);
+                    (void)close(outp[1]);
+                    expect(0, "create execvp error pipe");
                     break;
                 }
                 pid_t cpid = fork();
@@ -444,19 +450,22 @@ void test_paths(const char *binary)
                     char *cargs[3] = {(char *)cases[c].file, (char *)cases[c].arg, NULL};
                     (void)close(outp[0]);
                     (void)close(errp[0]);
-                    if (dup2(outp[1], 1) < 0)
+                    int output = dup2(outp[1], 1);
+                    if (output < 0)
                         _exit(126);
                     (void)close(outp[1]);
                     if (setenv("R4_CHILD", "ok", 1) != 0)
-                        _exit(126);
+                        _exit(close(output) == 0 ? 126 : 125);
                     if (cases[c].unset_path)
                         (void)unsetenv("PATH");
                     else if (setenv("PATH", cases[c].path, 1) != 0)
-                        _exit(126);
+                        _exit(close(output) == 0 ? 126 : 125);
                     execvp(cargs[0], cargs);
                     child_err = errno;
-                    (void)write(errp[1], &child_err, sizeof child_err);
-                    _exit(127);
+                    if (write(errp[1], &child_err, sizeof child_err) !=
+                        (ssize_t)sizeof child_err)
+                        _exit(close(output) == 0 ? 124 : 125);
+                    _exit(close(output) == 0 ? 127 : 125);
                 }
                 (void)close(outp[1]);
                 (void)close(errp[1]);
@@ -505,21 +514,32 @@ void test_paths(const char *binary)
                 char out[16];
                 size_t used = 0;
 
-                expect(pipe(outp) == 0 && pipe(errp) == 0, "create default PATH pipes");
+                int pipes_ok = pipe2(outp, O_CLOEXEC) == 0;
+                if (pipes_ok && pipe2(errp, O_CLOEXEC) != 0) {
+                    (void)close(outp[0]);
+                    (void)close(outp[1]);
+                    pipes_ok = 0;
+                }
+                expect(pipes_ok, "create default PATH pipes");
+                if (!pipes_ok) {
+                    free(prog);
+                    return;
+                }
                 pid_t cpid = fork();
                 if (cpid == 0) {
                     (void)close(outp[0]);
                     (void)close(errp[0]);
-                    if (dup2(outp[1], 1) < 0)
+                    int output = dup2(outp[1], 1);
+                    if (output < 0)
                         _exit(126);
                     (void)close(outp[1]);
-                    if (setenv("R4_CHILD", "ok", 1) != 0)
-                        _exit(126);
-                    (void)unsetenv("PATH");
+                    if (setenv("R4_CHILD", "ok", 1) != 0 || unsetenv("PATH") != 0)
+                        _exit(close(output) == 0 ? 126 : 125);
                     execvp(default_file, use_args);
                     int e = errno;
-                    (void)write(errp[1], &e, sizeof e);
-                    _exit(127);
+                    if (write(errp[1], &e, sizeof e) != (ssize_t)sizeof e)
+                        _exit(close(output) == 0 ? 124 : 125);
+                    _exit(close(output) == 0 ? 127 : 125);
                 }
                 (void)close(outp[1]);
                 (void)close(errp[1]);

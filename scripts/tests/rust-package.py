@@ -70,7 +70,7 @@ original = clone_of(rustc_path)
 patch_phdr_type(rustc_path, 4, 3)  # PT_NOTE -> PT_INTERP
 check("E_INTERP")
 rustc_path.write_bytes(original)
-# PT_DYNAMIC: retag PT_GNU_STACK (0x6474e551) as PT_DYNAMIC.
+# PT_DYNAMIC: retag an existing PT_NOTE header as PT_DYNAMIC.
 patch_phdr_type(rustc_path, 4, 2)  # PT_NOTE -> PT_DYNAMIC
 check("E_DYNAMIC")
 rustc_path.write_bytes(original)

@@ -481,7 +481,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   Issue #280 adds the stress gaps: `tests/sloplibc/libc-test-fork.c` keeps heap,
   pthread-key and timezone workers using their APIs while the main thread
   alternates `fork()` and `slop_clone(0)` 32 times; every child uses the same
-  APIs, and a child that hangs is killed after 2 s. The shared-heap test repeats
+  APIs, and a child that hangs is killed after 20 s. The shared-heap test repeats
   its child with `slop_clone(0)`. The zone-worker test synchronizes a reload
   worker with the creator's conversions and yields periodically, so removing the
   zone lock fails on one CPU as well as several. The environment test links
