@@ -183,8 +183,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   plus a 0600 root-only file: a oneshot reports its uid/gid/groups and
   `HOME`/`USER`/`LOGNAME`/`SHELL`, proves it cannot read the file or `setuid(0)`, units
   naming a missing user or group are failed while PID 1 stays up, and a user in 256
-  supplementary groups makes `initgroups` fail with `E2BIG`, failing only that unit
-  before `exec` (D-050). Stage 6 #5b adds the console-login image and suite, the
+  supplementary groups makes the checked group-list lookup fail with `E2BIG`, failing
+  only that unit before `exec` (D-050). Stage 6 #5b adds the console-login image and suite, the
   hash/lock host tests and the scratch-root `passwd` suite (D-048). Stage 6 #9 adds
   `run-test-stage6-system`, a two-boot suite on the real ext4 root (two users, a
   per-user service, passwd-backed `id`/`whoami`, a persistent journal record, and a
@@ -211,14 +211,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   the validator and the file check; `slopuser-test` covers `slopuser check` and refused
   writes of a damaged database.
 - Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
-  `slopinit-test-run` (162 checks on 2026-12-10) parses `type = notify` and
+  `slopinit-test-run` (208 checks on 2026-12-17) parses `type = notify` and
   `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
   `console = interactive` on notify, parses the display workstream's `tty` key
   (`tty1`/`tty63`/`ttyS0` valid; `tty0`, `tty64`, `ttyS4`, `ttyS00`, empty, duplicate
   and `tty` without `console = interactive` rejected; a changed tty is a definition
   change; two enabled interactive units with the same explicit tty are rejected while
   a disabled duplicate or two different ttys are allowed, D-124), compares definitions
-  field by field and exercises
+  field by field (including user/group names, uid/gid, home, shell and supplementary
+  groups), and checks the reload group-snapshot reconciliation: a running unit with a
+  valid list keeps it when the new lookup fails for a reason other than `E2BIG` (the
+  named pass is restricted to that unit, the callback receives the `FILE:LINE` reason,
+  and both full and named plans are unchanged), while `E2BIG`, a changed user or gid
+  and a stopped unit keep the failure and still plan a restart. The guest changes only
+  a membership, verifies the replacement's `Groups:` after exec, reorders the group
+  lines and checks the pid and sorted groups are kept, and writes a malformed unrelated
+  group line to check a no-group unit keeps its pid and group list, logs the reason,
+  and restarts with the kept snapshot after repair. The host also exercises
   the pure reconciliation plan: new/newly enabled → start, disabled/removed → stop,
   changed running → restart, unchanged → untouched, changed stopped → definition only,
   dependent cascades, and `RELOAD NAME` for unchanged/start/restart/disabled/unknown.
@@ -240,7 +249,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   uid/gid and removed on stop; a readiness message from a process outside the unit's
   session is rejected; full reload starts/stops/restarts and lists actions while leaving
   unchanged units with their pid and stopping a removed running unit; `RELOAD NAME`
-  rejects disabled and unknown names;
+  rejects disabled and unknown names; identity reload changes restart a running unit
+  with the resolved uid/gid/home/shell and supplementary groups while reordering the
+  group lines leaves it unchanged, and a malformed unrelated group line keeps a running
+  unit's pid and logs the lookup reason;
   a required unit that fails after starting stops and fails its dependent while PID 1
   keeps serving; and `slopctl enable --now` (both argument orders) enables and starts
   while an unknown name fails. The no-journal image keeps its own three-unit config and
