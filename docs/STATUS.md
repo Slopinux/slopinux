@@ -1190,8 +1190,8 @@ Next: DRM flip probe and alternating-buffer correctness.
 three GCC `-Wanalyzer-fd-leak` errors on `dup2` in `automation.c` and
 `peer.c`. Failed launches now explicitly close the remapped stdin, script
 channel and grant descriptors before `_exit`. `make ANALYZE_ROOTS=slopgfx
-analyze` passed (19 sources), the two host suites passed 142 checks each,
-ELF audits passed and KVM `run-test-gfx` passed 103 checks after the change.
+analyze` passed (19 sources), the two host suites passed 143 checks each (with the Palette snapshot
+regression), ELF audits passed and KVM `run-test-gfx` passed 103 checks after the change.
 Full suites restarted with an absolute build path for `check`.
 
 **Display G6b, scoped Counter actions (2026-12-17, D-181):** try
