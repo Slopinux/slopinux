@@ -2031,6 +2031,19 @@ slopgfx-test: $(SLOPGFX_TEST_AUDIT)
 
 slopgfx-test-run: $(SLOPGFX_TEST_AUDIT)
 	@$(SLOPGFX_TEST)
+	@$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST)
+
+.PHONY: gfx-wayland-test
+GFX_LAB := $(BUILD)/gfx-lab
+XDG_XML ?= /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml
+gfx-wayland-test: $(SLOPGFX_TEST_AUDIT)
+	@mkdir -p $(GFX_LAB)
+	wayland-scanner client-header $(XDG_XML) $(GFX_LAB)/xdg.h
+	wayland-scanner private-code $(XDG_XML) $(GFX_LAB)/xdg.c
+	$(CC) -std=c17 -Wall -Wextra -Werror -Wno-unused-parameter -I$(GFX_LAB) \
+	    -x c scripts/tests/gfx_lab/client.c.in $(GFX_LAB)/xdg.c \
+	    -lwayland-client -o $(GFX_LAB)/client
+	$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST) $(GFX_LAB)/client
 
 $(OBJ)/ubsan/tests/slopgfx/%.o: tests/slopgfx/%.c
 	@mkdir -p $(dir $@)

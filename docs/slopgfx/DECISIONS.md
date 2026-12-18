@@ -135,6 +135,21 @@ file; the rules and the index of all decisions are in
   scale is limited to 1..16 at the command line. A framebuffer terminal, a font
   atlas/viewer and key input are later (G4).
 
+## D-185 — Local application compatibility lab
+
+- **Date:** 2026-12-17 · **Status:** host prototype, not installed.
+- **Choice:** exercise wire formats in original Python host test processes
+  over inherited socketpairs. Each adapter has one peer and one window.
+  A relay validates and buffers a whole damage record before forwarding
+  it to an audited `slopgfx-test --window` process. That fixture runs the
+  native desktop in RAM, returns its hit-test and, for comparison only,
+  the composed window interior. No global input or display devices.
+- **Limits:** no public socket, network, guest launcher or binary ABI.
+  The Linux Wayland client library and scanner are optional independent
+  test inputs only. The adapter copies bounded shared pixels with `pread`
+  and releases a buffer after composition. No shared handle crosses the
+  window channel. A real guest adapter would need separate runtime design.
+
 ## D-184 — Fixed software canvas and Bars port
 
 - **Date:** 2026-12-17 · **Status:** G8a.

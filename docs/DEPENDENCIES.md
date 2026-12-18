@@ -72,6 +72,8 @@ The host compiler below is a separate build dependency.
 | GNU ld | 2.47 (binutils) | Linker | yes | yes 2026-12-01 |
 | GNU make | 4.4.1 | Build orchestration | yes | yes 2026-12-01 |
 | Python 3 | 3.14.10 | Build/test scripts | yes | yes 2026-12-01 |
+| Python 3.10+ `socket`, `fcntl`, `os.memfd_create`, `concurrent.futures` | Linux host standard library | G8 socketpair lab in `make check` | host tests only | yes 2026-12-17 |
+| `wayland-scanner`, stable `xdg-shell.xml`, host libwayland-client headers and library | installed Linux host tools | optional `make gfx-wayland-test` external client; generated files under `build/` | host test client only, never linked into Slopinux | yes 2026-12-17 |
 | binutils (`as`, `ar`, `readelf`, `objdump`, `nm`, `strip`) | 2.47 | Host linker fixtures, static archives, ELF audit and stripping the opt-in package executables | yes | yes 2026-12-01 |
 | git | 2.56.1 | Version control | yes | yes 2026-12-01 |
 | GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, `mknod`, `mkfifo`, `sha256sum`, …) | 9.12 | Test runner, initramfs and disk-image assembly | yes | yes 2026-12-01 |

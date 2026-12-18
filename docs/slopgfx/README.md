@@ -90,7 +90,8 @@ No image includes `slopgfx` except the dedicated framebuffer test image.
 | Counter | Native, resize and close | Click, Enter | Inspect, wait, increment |
 | Palette | Native, resize and close | Swatch, Enter | None |
 | Bars | `slopgfx demo` source port; 320×180 aspect-fit, resize and close | Click a column to set its original colour first, Enter rotates | None |
-| Wayland, X11, external Linux apps | No guest bridge | None | None |
+| Linux libwayland-client fixture (host lab only) | One 356×182 xdg toplevel, XRGB8888 shm, release, frame, destroy | Pointer enter and left button pair | None |
+| X11, external Linux apps | No guest bridge | None | None |
 
 `slopgfx/surface.h` is a source interface. Supply two disjoint, aligned
 XRGB8888 arrays of at least `stride * height` bytes each, with byte pitches
@@ -100,6 +101,18 @@ nearest-neighbour scales the result into the current slot. A press in a
 gutter copies the retained image without calling the application. See
 `slopgfx/demo.c` for the translation from private desktop events. The
 client receives no framebuffer fd.
+
+### Linux compatibility lab
+
+`make slopgfx-test-run` exercises a private Wayland wire peer and the
+native compositor in RAM. `make gfx-wayland-test` additionally runs a
+separate Linux client using the host library and generated xdg bindings.
+The experimental adapter in `scripts/tests/gfx_lab` advertises version 1
+of `wl_compositor`, `wl_shm`, `xdg_wm_base` and `wl_seat` only. It accepts
+the fixture's request subset: one fixed surface, configure/ack, one memfd
+pool (4 MiB maximum), one reusable padded buffer, full damage, one pending
+callback and pointer only. Unsupported requests end that peer. No toolkit
+support, keyboard, clipboard, guest Wayland socket or remote transport.
 
 ## Script a Counter
 

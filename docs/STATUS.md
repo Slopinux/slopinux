@@ -1178,6 +1178,11 @@ in `nm -g --defined-only` of `libsloplibc.a`, 76 absent) and 9 weak ones
 (1 name present). This measures names only, not a native target's requirements
 or ABI compatibility. Neither `std` nor `rustc` runs in the image yet.
 
+**Display G8b (2026-12-17, D-185):** Linux host-only Wayland experiment
+passed `make gfx-wayland-test` (two padded frames, full pixel comparison,
+callbacks and pointer) and `slopgfx-test-run` wire cases. Both C host
+suites passed 152 checks each. No guest Wayland service. Next: X11 subset.
+
 **Display G8a (2026-12-17, D-184):** `slopgfx desktop bars` runs the
 framebuffer demo on a fixed software canvas. Normal and UBSan host
 suites passed 152 checks each, `decisions-check` passed and KVM passed
@@ -4294,6 +4299,11 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 **Review #285 (2026-12-17)** — slopgfx: reset client signal masks and allow extra kernel seals. Reproduced ignored TERM; KVM graphics PASS (59), graphics host PASS (102), libc PASS in four builds.
 
+**#315 review (2026-12-18).** Raw Wayland tests now distinguish header and
+request rejection from adapter failure. Removing the header, alignment, pool,
+buffer, fd or stride checks individually failed the suite. Both host suites
+passed 152 checks on this base; the optional client also passed with and
+without NDEBUG. D-185 remains assigned to this older graphics PR.
 **Review #279 (2026-12-17)** — spam: retry orphan cleanup with no repositories and exercise the real parser. Regression caught retained CA and local removal of cache profile guard. Unit (7453), full fuzz and library Clippy PASS.
 
 **Review #276 (2026-12-17)** — slopuser: recheck expiry under lock and renew the last-change day. Reproduced three failures; passwd normal and UBSan, auth, KVM login (49) PASS.
