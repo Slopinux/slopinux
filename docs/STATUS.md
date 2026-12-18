@@ -1187,8 +1187,8 @@ paired run). Default is still fbdev. Normal and UBSan host suites passed
 master fallback, killed renderer, cursor repair and both benchmarks.
 Full suites and a TCG run started separately. Next: G8 source adapters.
 
-**Display G7a (2026-12-17, D-182):** `slopgfx bench` measures idle and
-600 drag reports over eight windows with a stopped client. Exposed-strip
+**Display G7a (2026-12-17, D-182):** `slopgfx bench` measures
+600 synthetic drag reports over eight retained windows. Exposed-strip
 damage reduced copied pixels from 95,121,200 to 48,503,426. See the
 [benchmark table](slopgfx/README.md#frame-benchmark). Normal and UBSan
 host suites passed 145 checks each, ELF audits, graphics analysis and
@@ -4345,6 +4345,17 @@ QEMU spam-repo and Stage 6 system (54) passed. Review follow-up: the generic
 damaged-state message (`Error::State`) now also names
 `--ca FILE for an https:// repository`; SPAM unit (7448), core (11,603
 commands), clippy for the spam library and CLI, and `decisions-check` passed.
+
+**#310 review (2026-12-18).** A queued abandoned wait broke inspect and press
+before the fix. Both host suites now pass 145 checks with the real `slopui`
+client. Graphics analysis (21 sources), dependency and decision checks and
+`run-test-gfx` (103) passed. D-181 details overlapping calls and child lifetime.
+
+**#311 review (2026-12-18).** The timed workload uses retained images. Idle
+wakeups, repaints and stalled-client measurements remain open in G7. Esc/F2
+cancel the benchmark, and release of the VT no longer reports success. The new
+QEMU assertions failed before the change; 108 now pass. Host suites: 147 each;
+analysis (22 sources), decision and dependency checks passed.
 
 ## In progress
 

@@ -1,10 +1,8 @@
 /* Reproducible fbdev workload. Only the dedicated bench command runs a timer. */
 #include <poll.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
 #include <time.h>
 
 #include "desktop.h"
@@ -19,16 +17,18 @@ static long now(int clock)
     return ts.tv_sec * NS + ts.tv_nsec;
 }
 
-static int until(long deadline)
+static int until(long deadline, int parent, int keyboard)
 {
-    long t = now(CLOCK_MONOTONIC);
-    if (t < 0)
-        return -1;
-    long delay = deadline-t;
-    if (delay <= 0)
-        return 0;
-    struct timespec pause = {delay/NS, delay%NS};
-    return nanosleep(&pause, NULL);
+    for (;;) {
+        long t = now(CLOCK_MONOTONIC);
+        if (t < 0)
+            return -1;
+        int ms = deadline > t ? (int)((deadline-t+999999)/1000000) : 0;
+        if (bench_cancelled(parent, keyboard, ms))
+            return -1;
+        if (!ms)
+            return 0;
+    }
 }
 
 static int distribution(const char *label, long samples[FRAMES])
@@ -46,7 +46,7 @@ static int distribution(const char *label, long samples[FRAMES])
                   samples[299]/1000, samples[569]/1000, samples[593]/1000);
 }
 
-static int drag(struct desktop *d)
+static int drag(struct desktop *d, int parent, int keyboard)
 {
     long compose[FRAMES], latency[FRAMES], completion[FRAMES];
     int w = d->display.width, h = d->display.height;
@@ -66,8 +66,7 @@ static int drag(struct desktop *d)
     }
     if (!k)
         desktop_present(d);
-    long idle = now(CLOCK_MONOTONIC);
-    if (idle < 0 || until(idle+NS) || d->scene.pending || desktop_copy(d, 0))
+    if (puts("bench: starting drag") < 0 || fflush(stdout))
         return 1;
     desktop_mouse(d, 1, 272, 1);
     desktop_mouse(d, 0, 0, 0);
@@ -79,7 +78,7 @@ static int drag(struct desktop *d)
     size_t pixels = 0;
     int late = 0;
     for (long i = 0; i < FRAMES; i++) {
-        if (until(start+i*NS/HZ))
+        if (until(start+i*NS/HZ, parent, keyboard))
             return 1;
         long input = now(CLOCK_MONOTONIC);
         /* Triangle path stays within the 640x480 minimum work area. */
@@ -109,11 +108,11 @@ static int drag(struct desktop *d)
         }
         late += end > start+(i+1)*NS/HZ;
     }
-    if (until(start+10L*NS))
+    if (until(start+10L*NS, parent, keyboard))
         return 1;
     long end_cpu = now(CLOCK_PROCESS_CPUTIME_ID), finish = now(CLOCK_MONOTONIC);
     if (end_cpu < cpu || finish < start ||
-        printf("bench: %s %dx%d windows=8 stopped=1 idle_pixels=0 frames=%d\n",
+        printf("bench: %s %dx%d windows=8 frames=%d\n",
                k ? "kms" : "fbdev",w,h,FRAMES) < 0 ||
         printf("bench: elapsed_us=%ld cpu_us=%ld copied_pixels=%zu late=%d\n",
                (finish-start)/1000, (end_cpu-cpu)/1000, pixels, late) < 0 ||
@@ -124,7 +123,7 @@ static int drag(struct desktop *d)
     return 0;
 }
 
-int desktop_bench(struct desktop *d, struct peer peers[2])
+int desktop_bench(struct desktop *d, struct peer peers[2], int parent, int keyboard)
 {
     for (unsigned i = 0; i < 2; i++) {
         struct pollfd fd = {peers[i].fd, POLLIN, 0};
@@ -133,17 +132,7 @@ int desktop_bench(struct desktop *d, struct peer peers[2])
                 peer_dispatch(&peers[i], d, i+1))
                 return 1;
     }
-    int status;
-    if (kill(peers[0].pid, SIGSTOP) ||
-        waitpid(peers[0].pid, &status, WUNTRACED) != peers[0].pid)
-        return 1;
-    if (!WIFSTOPPED(status)) {
-        peers[0].pid = 0;
-        return 1;
-    }
-    if (peer_activate(&peers[0]))
-        return 1;
-    /* Six distinct retained snapshots behind the live front counter. */
+    /* The timed drag uses only retained images, not the client event loop. */
     struct window top = d->scene.stack[2];
     size_t bytes = (size_t)top.image.width * top.image.height * sizeof(uint32_t);
     unsigned char *storage = malloc(6*bytes);
@@ -163,7 +152,7 @@ int desktop_bench(struct desktop *d, struct peer peers[2])
             goto out;
     }
     if (!scene_put(&d->scene, top))
-        result = drag(d);
+        result = drag(d, parent, keyboard);
 out:
     free(storage);
     return result;

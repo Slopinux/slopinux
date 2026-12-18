@@ -1103,7 +1103,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   outcome after dispatch. Resume the client and verify only one physical
   Enter is counted. Socket-pair host tests use an explicit clock to check
   expiry, no retries and timeout before versus after dispatch.
-  G7a runs `slopgfx bench` in the same VM and checks idle, frame count,
+  G7a runs `slopgfx bench` in the same VM and checks Esc interruption, frame count,
   metric fields, successful exit and text restoration. Timings are not
   pass/fail thresholds. Host tests check the exact area and visible pixels
   after a diagonal drag and a shrink.
