@@ -188,8 +188,8 @@ file; the rules and the index of all decisions are in
 - **Choice:** subtract the new rectangle from the old before invalidation.
   At most four exposed strips plus the new footprint; retain the bounded
   queue's full-screen fallback. No tile map or framebuffer reads. A dedicated
-  supervised benchmark uses two real clients (one stopped with work pending)
-  and six retained snapshots, not eight processes. It measures the compositor
+  supervised benchmark uses eight retained images after initial client
+  setup. Interactive idle and stalled-client measurements remain open in G7. It measures the compositor
   and fbdev copy, not monitor latency. No timer on the interactive path.
 
 ## D-181 — Scoped Slopsh control of one display client
@@ -218,6 +218,13 @@ file; the rules and the index of all decisions are in
   As in D-175 these are trusted same-uid demos. The command is real shell
   code with the renderer user's normal OS permissions, not sandboxed input.
   Revocation closes control access, not all other script activity.
+
+After interrupting a call, wait for its timeout before issuing another command.
+A second request while one is pending revokes the grant. Late replies with a
+different ID are discarded within the original time limit, without retries.
+Malformed packets, failure to queue a reply and requesting target closure also
+revoke access. Desktop teardown kills the script shell only; its descendants
+can keep running as uid 65534 with the serial console open. Avoid background jobs.
 
 ## D-180 — Counter controls and atomic snapshots
 

@@ -39,7 +39,8 @@ void desktop_mouse(struct desktop *d, unsigned type, unsigned code, int value);
 void desktop_present(struct desktop *d);
 size_t desktop_copy(struct desktop *d, unsigned regions);
 size_t desktop_scanout(struct desktop *d, unsigned regions, int index, struct plane dst);
-int desktop_bench(struct desktop *d, struct peer peers[2]);
+int bench_cancelled(int parent, int keyboard, int ms);
+int desktop_bench(struct desktop *d, struct peer peers[2], int parent, int keyboard);
 void desktop_grant(struct desktop *d, unsigned target, int invoke);
 int desktop_session(const struct session *session);
 

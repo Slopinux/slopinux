@@ -5,11 +5,60 @@
  * the table, then starts) so this half can be unit-tested on the host.
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "reload.h"
 #include "service.h"
+
+static int can_keep_running_groups(const struct service *old,
+                                   const struct service *fresh)
+{
+    if (!fresh->enabled || fresh->group_count >= 0 ||
+        fresh->group_error == E2BIG)
+        return 0;
+    if (!fresh->has_user || !old->has_user || !service_is_active(old))
+        return 0;
+    if (old->group_count <= 0 || old->group_error != 0 ||
+        old->group_count > (int)(sizeof old->groups / sizeof old->groups[0]))
+        return 0;
+    return strcmp(old->user, fresh->user) == 0 && old->gid == fresh->gid;
+}
+
+int reload_keep_running_groups(struct service_table *fresh,
+                               const struct service_table *old, const char *only,
+                               reload_group_kept_fn kept, void *context)
+{
+    int kept_count = 0;
+    int i;
+
+    for (i = 0; i < fresh->count; i++) {
+        struct service *svc = &fresh->services[i];
+        const struct service *running;
+        char reason[sizeof svc->group_error_reason];
+        int old_index;
+
+        if (only != NULL && strcmp(svc->name, only) != 0)
+            continue;
+        old_index = service_find(old, svc->name);
+        if (old_index < 0)
+            continue;
+        running = &old->services[old_index];
+        if (!can_keep_running_groups(running, svc))
+            continue;
+        (void)snprintf(reason, sizeof reason, "%s", svc->group_error_reason);
+        memcpy(svc->groups, running->groups,
+               (size_t)running->group_count * sizeof running->groups[0]);
+        svc->group_count = running->group_count;
+        svc->group_error = 0;
+        svc->group_error_reason[0] = '\0';
+        kept_count++;
+        if (kept != NULL)
+            kept(context, svc->name, reason);
+    }
+    return kept_count;
+}
 
 static int add_entry(struct reload_plan *plan, const char *name,
                      enum reload_action action)
