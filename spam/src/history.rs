@@ -54,7 +54,12 @@ const EACCES: i32 = 13;
 const ENOTDIR: i32 = 20;
 const ELOOP: i32 = 40;
 /// `clean` above the shared directory reader's bound (`Fd::children`).
-const OVERSIZED: &str = "spam clean reads at most 32,768 entries of a profile's generations directory and this one has more (earlier states and generations abandoned by interrupted operations); nothing was removed. A generation that spam history does not list and that is not the current one is not used by spam and can be moved out of that directory by hand (D-131)";
+fn oversized(shown: &str) -> Error {
+    Error::History(format!(
+        "spam clean reads at most 32,768 entries of a profile's generations directory ({}) and this one has more (earlier states and generations abandoned by interrupted operations); nothing was removed. A generation that spam history does not list and that is not the current one is not used by spam and can be moved out of that directory by hand (D-131)",
+        shown
+    ))
+}
 
 /// `previous.json` of a new generation: `{"format":1,"previous":ID-or-null}`.
 pub fn encode_previous(previous: Option<&str>) -> Vec<u8> {
@@ -383,14 +388,17 @@ impl Store {
         };
         let old = self.state_database(&id)?;
         for p in &old.packages {
-            self.audit_record(p).map_err(|e| match e {
-                Error::Io(ffi::ENOENT) => Error::NoState(format!(
-                    "the store object of {} ({}) that state {} uses is missing",
-                    p.identity(),
-                    p.archive,
-                    id
-                )),
-                e => e,
+            self.audit_record(p).map_err(|e| {
+                if store::missing_object(&e, &self.path, &p.archive) {
+                    Error::NoState(format!(
+                        "the store object of {} ({}) that state {} uses is missing",
+                        p.identity(),
+                        p.archive,
+                        id
+                    ))
+                } else {
+                    e
+                }
             })?;
         }
         let mut db = self.db.clone();
@@ -414,8 +422,9 @@ impl Store {
             retired: Vec::new(),
             unlisted: Vec::new(),
         };
-        let names = match self.generations.children() {
-            Err(Error::Invalid("invalid or oversized directory")) => return Err(Error::Invalid(OVERSIZED)),
+        let generations_shown = format!("{}/generations", self.target.shown_profile());
+        let names = match self.generations.children(&generations_shown) {
+            Err(Error::TooManyEntries(_)) => return Err(oversized(&generations_shown)),
             other => other?,
         };
         for name in names {
@@ -434,10 +443,10 @@ impl Store {
         }
         let policy = self.target.policy();
         for id in &plan.remove {
-            inspect(&self.generations, id, policy, false)?;
+            inspect(&self.generations, id, &generations_shown, policy, false)?;
         }
         for name in &plan.retired {
-            inspect(&self.generations, name, policy, true)?;
+            inspect(&self.generations, name, &generations_shown, policy, true)?;
         }
         Ok(plan)
     }
@@ -447,9 +456,10 @@ impl Store {
     /// removed, and `generation-removed`).
     pub fn apply_clean(&self, plan: &Cleanup, hook: Hook) -> Result<()> {
         let policy = self.target.policy();
+        let generations_shown = format!("{}/generations", self.target.shown_profile());
         hook("checked")?;
         for name in &plan.retired {
-            remove_tree(&self.generations, name, policy, hook)?;
+            remove_tree(&self.generations, name, &generations_shown, policy, hook)?;
             self.generations.sync()?;
             hook("generation-removed")?;
         }
@@ -458,7 +468,7 @@ impl Store {
             self.generations.rename(id, &self.generations, &retired)?;
             self.generations.sync()?;
             hook("generation-retired")?;
-            remove_tree(&self.generations, &retired, policy, hook)?;
+            remove_tree(&self.generations, &retired, &generations_shown, policy, hook)?;
             self.generations.sync()?;
             hook("generation-removed")?;
         }
@@ -484,7 +494,7 @@ fn open_same(parent: &Fd, name: &str, st: &ffi::Stat) -> Result<Fd> {
 /// entry belongs to the scope's owner and lies on the same file system as the
 /// generation (no mount point is crossed). `partial`: a retired generation whose
 /// removal was interrupted may lack any of them.
-fn inspect(generations: &Fd, name: &str, policy: Policy, partial: bool) -> Result<()> {
+fn inspect(generations: &Fd, name: &str, shown_generations: &str, policy: Policy, partial: bool) -> Result<()> {
     let owner = policy.owner();
     let st = fs::lstat(generations, name)?;
     if st.st_mode & ffi::S_IFMT != ffi::S_IFDIR || st.st_uid != owner {
@@ -492,9 +502,10 @@ fn inspect(generations: &Fd, name: &str, policy: Policy, partial: bool) -> Resul
     }
     let dir = open_same(generations, name, &st)?;
     let dev = st.st_dev;
+    let shown = format!("{}/{}", shown_generations, name);
     let mut count = 0usize;
     let mut names = BTreeSet::new();
-    for child in dir.children()? {
+    for child in dir.children(&shown)? {
         let cst = fs::lstat(&dir, &child)?;
         let path = format!("generations/{}/{}", name, child);
         if cst.st_uid != owner || cst.st_dev != dev {
@@ -505,7 +516,7 @@ fn inspect(generations: &Fd, name: &str, policy: Policy, partial: bool) -> Resul
                 if cst.st_mode & ffi::S_IFMT == ffi::S_IFREG && cst.st_nlink == 1 => {}
             "tree" | "aliases" if cst.st_mode & ffi::S_IFMT == ffi::S_IFDIR => {
                 let sub = open_same(&dir, &child, &cst)?;
-                inspect_links(&sub, &path, owner, dev, 1, &mut count)?;
+                inspect_links(&sub, &path, &format!("{}/{}", shown, child), owner, dev, 1, &mut count)?;
             }
             _ => return Err(Error::Dirty(format!("unexpected entry {}", path))),
         }
@@ -520,11 +531,11 @@ fn inspect(generations: &Fd, name: &str, policy: Policy, partial: bool) -> Resul
 
 /// Below `tree/` and `aliases/`: only directories and symbolic links, owned by
 /// `owner` on device `dev`, within the depth and entry bounds.
-fn inspect_links(dir: &Fd, path: &str, owner: u32, dev: u64, depth: usize, count: &mut usize) -> Result<()> {
+fn inspect_links(dir: &Fd, path: &str, shown: &str, owner: u32, dev: u64, depth: usize, count: &mut usize) -> Result<()> {
     if depth > MAX_DEPTH {
         return Err(Error::Invalid("a generation is nested too deeply to be removed"));
     }
-    for child in dir.children()? {
+    for child in dir.children(shown)? {
         *count += 1;
         if *count > MAX_ENTRIES {
             return Err(Error::Invalid("a generation has too many entries to be removed"));
@@ -538,7 +549,7 @@ fn inspect_links(dir: &Fd, path: &str, owner: u32, dev: u64, depth: usize, count
             ffi::S_IFLNK => {}
             ffi::S_IFDIR => {
                 let sub = open_same(dir, &child, &st)?;
-                inspect_links(&sub, &here, owner, dev, depth + 1, count)?;
+                inspect_links(&sub, &here, &format!("{}/{}", shown, child), owner, dev, depth + 1, count)?;
             }
             _ => return Err(Error::Dirty(format!("unexpected entry {}", here))),
         }
@@ -551,14 +562,15 @@ fn inspect_links(dir: &Fd, path: &str, owner: u32, dev: u64, depth: usize, count
 /// and checked to be the one lstat saw; every entry must belong to the scope's
 /// owner and lie on the parent's file system, else the removal stops (the
 /// already removed part of a retired generation stays removed).
-fn remove_tree(parent: &Fd, name: &str, policy: Policy, hook: Hook) -> Result<()> {
+fn remove_tree(parent: &Fd, name: &str, shown_generations: &str, policy: Policy, hook: Hook) -> Result<()> {
     let owner = policy.owner();
     let st = fs::lstat(parent, name)?;
     if st.st_mode & ffi::S_IFMT != ffi::S_IFDIR || st.st_uid != owner {
         return Err(Error::Dirty(format!("generations/{} is not a directory owned by the scope's owner", name)));
     }
     let dir = open_same(parent, name, &st)?;
-    empty(&dir, owner, st.st_dev, 0, Some(hook))?;
+    let shown = format!("{}/{}", shown_generations, name);
+    empty(&dir, &shown, owner, st.st_dev, 0, Some(hook))?;
     drop(dir);
     parent.remove_dir(name)
 }
@@ -566,14 +578,14 @@ fn remove_tree(parent: &Fd, name: &str, policy: Policy, hook: Hook) -> Result<()
 /// Remove everything below `dir`. `first`: the checkpoint `generation-emptying`
 /// after the first entry of a generation is gone (a fault there leaves a
 /// half-removed generation, which is never a listed one: it was renamed first).
-fn empty(dir: &Fd, owner: u32, dev: u64, depth: usize, mut first: Option<Hook>) -> Result<()> {
+fn empty(dir: &Fd, shown: &str, owner: u32, dev: u64, depth: usize, mut first: Option<Hook>) -> Result<()> {
     if depth > MAX_DEPTH + 1 {
         return Err(Error::Invalid("a generation is nested too deeply to be removed"));
     }
     // A package directory may lack the owner's write bit; this directory is
     // being removed, so it is made writable for its owner first.
     dir.mode(0o700)?;
-    for child in dir.children()? {
+    for child in dir.children(shown)? {
         let st = fs::lstat(dir, &child)?;
         if st.st_uid != owner || st.st_dev != dev {
             return Err(Error::Dirty(format!("{}: foreign owner or another file system", child)));
@@ -581,7 +593,7 @@ fn empty(dir: &Fd, owner: u32, dev: u64, depth: usize, mut first: Option<Hook>) 
         match st.st_mode & ffi::S_IFMT {
             ffi::S_IFDIR => {
                 let sub = open_same(dir, &child, &st)?;
-                empty(&sub, owner, dev, depth + 1, None)?;
+                empty(&sub, &format!("{}/{}", shown, child), owner, dev, depth + 1, None)?;
                 drop(sub);
                 dir.remove_dir(&child)?;
             }

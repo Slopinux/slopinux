@@ -292,17 +292,32 @@ fn ranked(classes: &[FetchError]) -> Option<FetchError> {
 }
 
 /// Every attempt of a failed download in words, naming each server (host and
-/// port) and the reason, for messages: `host:port: reason; …`.
-pub fn describe(urls: &[Url], failure: &Failure) -> String {
+/// port) and the reason, for messages: `host:port: reason; …`. `failed` gives
+/// the URL each attempt actually failed on (after redirects), in attempt order;
+/// an attempt without one is named by its mirror's configured URL.
+fn describe_attempts(urls: &[Url], failure: &Failure, failed: &[Url]) -> String {
     let mut parts: Vec<String> = Vec::new();
-    for (mirror, error) in &failure.attempts {
-        let server = urls.get(*mirror).map_or_else(|| "?".to_string(), host_port);
-        parts.push(format!("{}: {}", server, error));
+    for (i, (mirror, error)) in failure.attempts.iter().enumerate() {
+        let server = failed
+            .get(i)
+            .or_else(|| urls.get(*mirror))
+            .map_or_else(|| "?".to_string(), host_port);
+        if let Some(source) = urls.get(*mirror).map(host_port).filter(|s| *s != server) {
+            parts.push(format!("{} (redirected from {}): {}", server, source, error));
+        } else {
+            parts.push(format!("{}: {}", server, error));
+        }
     }
     if parts.is_empty() {
         return "not downloaded: another download failed first".to_string();
     }
     parts.join("; ")
+}
+
+/// Every attempt of a failed download in words, naming each configured server
+/// (host and port) and the reason, for messages: `host:port: reason; …`.
+pub fn describe(urls: &[Url], failure: &Failure) -> String {
+    describe_attempts(urls, failure, &[])
 }
 
 /// `host:port` of a URL (IPv6 in brackets), the scheme's default port too.
@@ -451,7 +466,9 @@ impl HttpRepository {
     /// deadline beyond the per-attempt limits is passed, as in `download_all`.
     /// The root lookups that ask one server at a time and the later passes of an
     /// update draw on the same limit (review of PR #130's remark).
-    fn over_servers(&mut self, from: usize, to: usize, path: &str, content: Content) -> Result<Got, Failed> {
+    fn over_servers(
+        &mut self, from: usize, to: usize, path: &str, content: Content, refused: &mut Vec<String>,
+    ) -> Result<Got, Failed> {
         let urls = self.urls(path).map_err(|e| (e, "invalid path".to_string()))?;
         let clock = |e: i32| (FetchError::Io(local_errno(e)), "reading the clock failed".to_string());
         let limit = (self.bases.len() > 1).then(|| job_limit_ms(limits(), self.bases.len()));
@@ -462,7 +479,13 @@ impl HttpRepository {
         }
         let request = Request { urls: urls[from..to].to_vec(), content };
         let started = crate::net::now_ms().map_err(clock)?;
-        let results = download(core::slice::from_ref(&request), 1, &[left], self.anchors.clone(), &mut |_| {});
+        let results = download(core::slice::from_ref(&request), 1, &[left], self.anchors.clone(), &mut |event| {
+            if let Event::MirrorFailed { url, error, .. } = event {
+                if let Some(warning) = certificate_warning(url, error) {
+                    refused.push(warning);
+                }
+            }
+        });
         let ended = crate::net::now_ms().map_err(clock)?;
         if limit.is_some() {
             self.spent.insert(path.to_string(), spent.saturating_add(ended.saturating_sub(started)));
@@ -480,6 +503,7 @@ impl HttpRepository {
         self.delivered = None;
         let (first, n) = (self.first, self.bases.len());
         let root = path.starts_with("metadata/root/");
+        let mut refused = Vec::new();
         let result = match (root, self.pin) {
             (true, Some(pin)) => {
                 let mut other: Option<Got> = None;
@@ -487,7 +511,7 @@ impl HttpRepository {
                 let mut found = None;
                 let mut stop = None;
                 for i in first..n {
-                    match self.over_servers(i, i + 1, path, content) {
+                    match self.over_servers(i, i + 1, path, content, &mut refused) {
                         Ok(got) if crate::package::sha256(&got.bytes) == pin => {
                             found = Some(got);
                             break;
@@ -505,42 +529,36 @@ impl HttpRepository {
                 }
                 match (stop, found.or(other)) {
                     (Some(failed), _) => Err(failed),
-                    (None, Some(mut got)) => {
-                        got.warnings.extend(refused(&failures));
-                        Ok(got)
-                    }
+                    (None, Some(got)) => Ok(got),
                     (None, None) => Err(combine(failures)),
                 }
             }
-            (true, None) => match self.over_servers(first, first + 1, path, content) {
+            (true, None) => match self.over_servers(first, first + 1, path, content, &mut refused) {
                 Err((FetchError::NotFound, why)) => Err((FetchError::NotFound, why)),
                 Err(head) if first == 0 && down(head.0) => Err(main_down(head, n > 1)),
-                Err(head) if first + 1 < n => match self.over_servers(first + 1, n, path, content) {
-                    Ok(mut got) => {
-                        got.warnings.extend(refused(core::slice::from_ref(&head)));
-                        Ok(got)
-                    }
+                Err(head) if first + 1 < n => match self.over_servers(first + 1, n, path, content, &mut refused) {
+                    Ok(got) => Ok(got),
                     Err(rest) => Err(combine(alloc::vec![head, rest])),
                 },
                 other => other,
             },
             // The main address first on its own, so that the mirrors are asked
             // only when it answered (170.b).
-            _ if first == 0 && n > 1 => match self.over_servers(0, 1, path, content) {
+            _ if first == 0 && n > 1 => match self.over_servers(0, 1, path, content, &mut refused) {
                 Err(head) if down(head.0) => Err(main_down(head, true)),
                 Err(head) => {
-                    self.over_servers(1, n, path, content).map_err(|rest| combine(alloc::vec![head, rest]))
+                    self.over_servers(1, n, path, content, &mut refused).map_err(|rest| combine(alloc::vec![head, rest]))
                 }
                 other => other,
             },
-            _ => self.over_servers(first, n, path, content),
+            _ => self.over_servers(first, n, path, content, &mut refused),
         };
         match result {
             Ok(got) => {
                 self.delivered = Some(got.server);
                 // One warning per server and reason per command (fix round 1 of
                 // PR #130): the server is still tried again for each file.
-                for w in got.warnings {
+                for w in refused {
                     if !self.warnings.contains(&w) {
                         self.warnings.push(w);
                     }
@@ -555,13 +573,11 @@ impl HttpRepository {
     }
 }
 
-/// The descriptions of the failures that were a refused server certificate.
-fn refused(failures: &[Failed]) -> Vec<String> {
-    failures
-        .iter()
-        .filter(|(e, _)| matches!(e, FetchError::Network(Net::Tls(t)) if t.certificate()))
-        .map(|(_, why)| format!("{} (another server was used)", why))
-        .collect()
+/// Warnings identify the refusing endpoint alone, even when root bootstrap
+/// tried each configured URL in a separate download.
+fn certificate_warning(url: &Url, error: &HttpError) -> Option<String> {
+    matches!(error, HttpError::Tls { error: TlsError::Certificate(_), .. })
+        .then(|| format!("{}: {} (another server was used)", host_port(url), error))
 }
 
 /// Several failed fetches as one: missing if any was missing (D-118 F), else
@@ -664,15 +680,17 @@ fn download(
         })
         .collect();
     // A refused certificate fails that server only (owners' answer, D-120): the
-    // ones a later server made up for become warnings of the file.
+    // ones a later server made up for become warnings of the file. The server
+    // named is the URL the attempt failed on (after redirects, the target), not
+    // the configured mirror (issue #194).
     let mut refusals: Vec<Vec<String>> = requests.iter().map(|_| Vec::new()).collect();
+    let mut failed_urls: Vec<Vec<Url>> = requests.iter().map(|_| Vec::new()).collect();
     let mut watch = |event: Event<'_>| {
-        if let Event::MirrorFailed { job, mirror, error } = &event {
-            let certificate = matches!(error, HttpError::Tls { error: TlsError::Certificate(_), .. });
-            if let (true, Some(list), Some(url)) =
-                (certificate, refusals.get_mut(*job), requests.get(*job).and_then(|r| r.urls.get(*mirror)))
-            {
-                let warning = format!("{}: {} (another server was used)", host_port(url), error);
+        if let Event::MirrorFailed { job, url, error, .. } = &event {
+            if let Some(failed) = failed_urls.get_mut(*job) {
+                failed.push((*url).clone());
+            }
+            if let (Some(warning), Some(list)) = (certificate_warning(url, error), refusals.get_mut(*job)) {
                 if !list.contains(&warning) {
                     list.push(warning);
                 }
@@ -690,7 +708,7 @@ fn download(
                 .map(|bytes| Got { bytes, server: done.mirror, warnings: core::mem::take(&mut refusals[i]) })
                 .map_err(|n| (FetchError::Io(local_errno(n)), format!("reading the downloaded file failed (errno {})", n))),
             Ok(_) => Err((FetchError::Io(ffi::EIO), "the downloaded file exceeds its bound".to_string())),
-            Err(failure) => Err((classify(&failure), describe(&request.urls, &failure))),
+            Err(failure) => Err((classify(&failure), describe_attempts(&request.urls, &failure, &failed_urls[i]))),
         });
         // `sink` is dropped here: the in-memory file is released before the next
         // one is read, so at most one file exists twice (memory and bytes).

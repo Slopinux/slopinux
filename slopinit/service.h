@@ -67,6 +67,12 @@ struct service {
     int has_group;
     uid_t uid;
     gid_t gid;
+    /* Supplementary group snapshot: the primary gid first, the remaining entries
+     * sorted by gid (D-052). Bounded by the initgroups limit. */
+    gid_t groups[256];
+    int group_count;
+    int group_error;
+    char group_error_reason[SLOP_PATH_MAX + 128]; /* FILE:LINE when available */
     char home[SLOP_ID_PATH_MAX];
     char shell[SLOP_ID_PATH_MAX];
     enum service_type type;

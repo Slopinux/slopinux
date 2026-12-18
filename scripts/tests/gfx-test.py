@@ -447,8 +447,10 @@ def run(make):
     environment["QEMU_QMP"] = str(QMP_SOCKET)
     started = time.monotonic()
     try:
+        # --output-sync=none: under `make -j -Otarget` the nested make would otherwise hold
+        # back the whole console until the guest has ended (D-189).
         process = subprocess.Popen(
-            [make, "--no-print-directory", RUN_TARGET, "QEMU_DISPLAY=none",
+            [make, "--no-print-directory", "--output-sync=none", RUN_TARGET, "QEMU_DISPLAY=none",
              f"KERNEL={KERNEL}", f"BUILD={BUILD}"],
             cwd=ROOT, env=environment, start_new_session=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
