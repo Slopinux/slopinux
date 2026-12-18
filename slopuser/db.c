@@ -1875,6 +1875,10 @@ static int prepare_home(const char *home, uid_t uid, gid_t gid,
         return -1;
     change->chowned = 1;
 #else
+    if (getenv("SLOPUSER_TEST_FAIL_CHOWN") != NULL) {
+        errno = EPERM;
+        return -1;
+    }
     (void)uid;
     (void)gid;
 #endif
@@ -1961,8 +1965,13 @@ int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
 
     if (check_three(passwd_path, &passwd, shadow_path, &shadow, group_path, &group) != 0)
         goto fail;
-    if (prepare_home(home, uid, gid, &home_change) != 0)
+    if (prepare_home(home, uid, gid, &home_change) != 0) {
+        int saved = errno;
+
+        undo_home(home, &home_change);
+        errno = saved;
         goto fail;
+    }
     /* The group and the locked shadow entry are published before the passwd line, so
      * until the change is complete the account does not exist (D-083). */
     files[0].name = "group";

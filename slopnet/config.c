@@ -386,3 +386,23 @@ int net_config_dhcp_iface(char *name, size_t size)
     }
     return found;
 }
+
+int net_config_nameservers_dir(const char *dir, struct slop_addr *ns, int max)
+{
+    static struct net_conf conf;
+    int count;
+
+    if (max < 0 || (max > 0 && ns == NULL))
+        return -1;
+    if (load_config(&conf, dir) < 0)
+        return -1;
+    count = conf.nns < max ? conf.nns : max;
+    for (int i = 0; i < count; i++)
+        ns[i] = conf.ns[i];
+    return count;
+}
+
+int net_config_nameservers(struct slop_addr *ns, int max)
+{
+    return net_config_nameservers_dir(CONFIG_DIR, ns, max);
+}

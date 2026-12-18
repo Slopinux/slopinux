@@ -146,10 +146,23 @@ pub(super) fn run(c: &mut Checks) {
         (Status::Pinned, "pinned"),
         (Status::Source, "other-source"),
         (Status::Absent, "not-offered"),
+        (Status::Removed, "not-offered"),
         (Status::Unavailable, "unavailable"),
         (Status::Unsupported, "unsupported"),
     ];
     c.check(statuses.iter().all(|(s, t)| s.text() == *t), "upgrade: status codes");
+    c.check(
+        Status::Pinned.held()
+            && Status::Source.held()
+            && Status::Unsupported.held()
+            && Status::Locked.held()
+            && Status::Removed.held()
+            && !Status::Absent.held()
+            && !Status::Current.held()
+            && !Status::Outdated.held()
+            && !Status::Unavailable.held(),
+        "upgrade: held includes a repository removal, never an absent name",
+    );
 
     // Issue #198: the one-install archive limit is checked for the upgrade before
     // any archive is fetched, with an upgrade-specific refusal and, for a full

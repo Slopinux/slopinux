@@ -328,6 +328,8 @@ SLOPNET_AUDIT := $(BUILD)/.audit-slopnet
 SLOPNET_PARSER_TEST_OBJS := $(OBJ)/ubsan/slopnet/netlink.o \
                             $(OBJ)/ubsan/slopnet/dhcpmsg.o $(OBJ)/ubsan/slopnet/dhcp.o \
                             $(OBJ)/ubsan/slopnet/resolvfile.o $(OBJ)/ubsan/slopnet/util.o \
+                            $(OBJ)/ubsan/slopnet/config.o $(OBJ)/ubsan/slopnet/link.o \
+                            $(OBJ)/ubsan/slopnet/addr.o $(OBJ)/ubsan/slopnet/route.o \
                             $(OBJ)/ubsan/tests/slopnet/parser-test.o
 SLOPNET_PARSER_TEST       := $(BIN)/slopnet-parser-test
 SLOPNET_PARSER_TEST_AUDIT := $(BUILD)/.audit-slopnet-parser-test
@@ -1568,9 +1570,11 @@ thread-fault-test: $(THREAD_FAULT)
 	@dir=$$(mktemp -d "$(BUILD)/thread-fault.XXXXXX") || exit 1; \
 	    trap 'rm -rf "$$dir"' EXIT; cd "$$dir" && timeout 10 "$<"
 
+# D-191: each libc-test build has its own measured per-run limit (debug and
+# UBSan-debug are much slower on the D-070 host); RUN_TIMEOUT=N overrides every run.
 libc-test-run: thread-fault-test $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
                $(LIBC_TEST_UBSAN_DEBUG_AUDIT)
-	@BUILD="$(BUILD)" scripts/tests/libc-test.sh
+	@BUILD="$(BUILD)" RUN_TIMEOUT="$(RUN_TIMEOUT)" scripts/tests/libc-test.sh
 
 $(OBJ)/tests-debug/sloplibc/%.o: tests/sloplibc/%.c
 	@mkdir -p $(dir $@)

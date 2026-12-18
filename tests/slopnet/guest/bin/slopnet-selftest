@@ -362,6 +362,20 @@ if [ "$mode" = static ]; then
     done
 fi
 
+if [ "$mode" = dhcp ]; then
+    # Stopping the DHCP client must remove the lease's address and default route
+    # and put the configured static nameserver back (issue #138).
+    expect 0 "stop the DHCP client" slopctl stop dhcp
+    lacks "the DHCP address is removed when the client stops" "10.0.2.15" \
+        slopnet addr show eth0
+    lacks "the DHCP default route is removed when the client stops" "inet default" \
+        slopnet route
+    lacks "the DHCP nameservers are removed when the client stops" \
+        "nameserver 10.0.2.3" cat /etc/resolv.conf
+    has "the configured nameserver is restored when the client stops" \
+        "nameserver 10.0.2.4" cat /etc/resolv.conf
+fi
+
 if [ "$failures" -eq 0 ]; then
     printf 'slopnet-selftest: PASS\n'
 else

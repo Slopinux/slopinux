@@ -112,7 +112,7 @@ pub fn scratch(name: &str) -> Option<(Fd, String)> {
 /// Removes a directory tree created by these tests (no symbolic links followed).
 pub fn remove_tree(parent: &Fd, name: &str) {
     if let Ok(dir) = parent.dir(name) {
-        for child in dir.children().unwrap_or_default() {
+        for child in dir.children(".").unwrap_or_default() {
             let is_dir = fs::lstat(&dir, &child).map(|s| s.st_mode & sloplibc::ffi::S_IFMT == sloplibc::ffi::S_IFDIR).unwrap_or(false);
             if is_dir {
                 remove_tree(&dir, &child);
