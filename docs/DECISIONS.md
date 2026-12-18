@@ -179,6 +179,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-176 | Bounded close for private display clients | [slopgfx](slopgfx/DECISIONS.md) |
 | D-177 | Serial-bound window resizing | [slopgfx](slopgfx/DECISIONS.md) |
 | D-178 | Paired display slots and replacement releases | [slopgfx](slopgfx/DECISIONS.md) |
+| D-180 | slopnet DHCP removes lease state and restores the configured resolver | [slopnet](slopnet/DECISIONS.md) |
 | D-189 | CI runs the suites in parallel with make -j (amends D-085) | project (this file) |
 
 ---
