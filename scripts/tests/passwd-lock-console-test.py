@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""Drive the real setuid passwd lock-holder acceptance test in QEMU (issue #119).
-
-The test uses a test-only initramfs (the login image plus passwd-lock-probe) and two
-CPUs. It runs /bin/passwd (mode 4755, unmodified production binary) as alice, stops it
-with SIGSTOP from the unprivileged caller at the prompt, while holding the lock before
-staging, while its staged shadow file exists, and just after the rename, then checks
-concurrent edits, the 10 s timeout, readers and /bin/login, secret exposure, and the
-stop/continue/kill recovery and cleanup for each stage.
-"""
+"""Test caller signal denial and root-controlled recovery of real passwd in QEMU."""
 
 import os
 import re
@@ -32,7 +24,7 @@ LOGIN_TIMEOUT = float(os.environ.get("LOGIN_TIMEOUT") or "25")
 FAILED_LOGIN_TIMEOUT = float(os.environ.get("FAILED_LOGIN_TIMEOUT") or "25")
 STOP_TIMEOUT = float(os.environ.get("STOP_TIMEOUT") or "90")
 EDIT_TIMEOUT = float(os.environ.get("EDIT_TIMEOUT") or "90")
-LABEL = os.environ.get("LABEL", "passwd lock-holder acceptance (make run-test-passwd-lock)")
+LABEL = os.environ.get("LABEL", "passwd lock-holder protection (make run-test-passwd-lock)")
 STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}"
 REPORT = BUILD / "reports" / f"passwd-lock-{STAMP}.txt"
 LOG = BUILD / "logs" / f"passwd-lock-{STAMP}.log"
@@ -204,6 +196,10 @@ def stop_scenario(console, stage, old_password, new_password):
     console.type(f"/bin/passwd-lock-probe stop {stage} {old_password} "
                  f"{new_password} &\n".encode())
     started = time.monotonic()
+    if stage != "prompt":
+        permission = wait_probe(console, "permission", STOP_TIMEOUT)
+        check(f"alice cannot SIGSTOP the {stage} holder",
+              permission is not None and permission.get("denied") == "1")
     fields = wait_probe(console, "stopped", STOP_TIMEOUT)
     elapsed = time.monotonic() - started
     if fields is not None:
@@ -288,8 +284,7 @@ def run():
             return 1
 
         # Root session: verify the setuid binary, enlarge shadow for observable
-        # transaction stages, and start the root helper that will inspect/login while
-        # alice's stopped passwd holds the lock.
+        # transaction stages.
         failed, _ = login(console, b"root", b"rootpw", "successful login (root)")
         check("root can log in", failed is None)
         if failed is not None:
@@ -301,8 +296,6 @@ def run():
         grow = wait_probe(console, "grow", 30)
         check("the test enlarges /etc/shadow below the 1 MiB parser limit",
               grow is not None and 900000 < int(grow.get("size", "0")) < 1048576)
-        console.type(b"/bin/passwd-lock-probe root-helper &\n")
-        time.sleep(0.3)
         console.type(b"logout\n")
         check("logout from root returns to the login prompt",
               console.wait_for(PROMPT, 15) >= 0)
@@ -362,6 +355,15 @@ def run():
                   done is not None and done.get("updated") == "1" and
                   done.get("code") == "0")
 
+        # Root can still freeze a transaction for deterministic recovery tests.
+        # The probe always runs passwd as alice, then tests her signal permission.
+        console.type(b"logout\n")
+        check("alice logs out", console.wait_for(PROMPT, 15) >= 0)
+        failed, _ = login(console, b"root", b"rootpw", "root supervisor")
+        check("root can supervise the lock tests", failed is None)
+        if failed is not None:
+            return 1
+
         # ---- locked stage: waiter times out, SIGCONT completes ----------------------
         stopped = stop_scenario(console, "locked", "promptpass", "lockedpass")
         expect_fields(
@@ -374,7 +376,7 @@ def run():
         locked_pid = stopped.get("pid") if stopped else None
         locked_inode = stopped.get("old_inode") if stopped else None
         if locked_pid is not None:
-            ok, out = run_command_capture(console, b"cat /etc/passwd", 15)
+            ok, out = run_command_capture(console, b"/bin/passwd-lock-probe as-alice cat /etc/passwd", 15)
             check("readers work while a stopped holder holds the lock",
                   ok and b"alice:x:1000:1000:" in out)
             edit, _ = wait_edit(console, "promptpass", "waiterpass")
@@ -386,13 +388,18 @@ def run():
                   edit is not None and edit.get("lock_timeout") == "1" and
                   int(edit.get("elapsed_ms", "0")) >= 9000)
             if locked_inode is not None:
-                console.type(f"/bin/passwd-lock-probe inspect {locked_pid} "
+                console.type(f"/bin/passwd-lock-probe as-alice /bin/passwd-lock-probe inspect {locked_pid} "
                              f"{locked_inode}\n".encode())
                 inspect = wait_probe(console, "inspect", 10)
                 expect_fields(
                     "inspect locked holder", inspect, state="T", missing=0,
                     lock=1, temp=0, shadow_changed=0, mem_open=0)
+            console.type(b"slopuser groupadd lockwait 3456 &\n")
+            time.sleep(0.3)
             done = send_signal(console, locked_pid, "CONT")
+            ok, groups = run_command_capture(console, b"wait; cat /etc/group", 15)
+            check("a waiting root edit succeeds after the protected change",
+                  ok and b"lockwait:x:3456:" in groups)
             expect_fields(
                 "locked continue", done, exited=1, code=0, signaled=0,
                 updated=1, lock=0, temp=0, shadow_changed=1)
@@ -428,13 +435,13 @@ def run():
         staged_pid = stopped.get("pid") if stopped else None
         staged_inode = stopped.get("old_inode") if stopped else None
         if staged_pid is not None:
-            ok, out = run_command_capture(console, b"id", 15)
+            ok, out = run_command_capture(console, b"/bin/passwd-lock-probe as-alice id", 15)
             check("readers work while the staged shadow file exists",
                   ok and b"uid=1000(alice) gid=1000(alice)" in out)
-            ok, out = run_command_capture(console, b"cat /etc/shadow", 15)
+            ok, out = run_command_capture(console, b"/bin/passwd-lock-probe as-alice cat /etc/shadow", 15)
             check("alice still cannot read /etc/shadow while passwd is stopped",
                   ok and b"Permission denied" in out)
-            console.type(b"passwd root\n")
+            console.type(b"/bin/passwd-lock-probe as-alice passwd root\n")
             check("alice still cannot change another user's password",
                   console.wait_for(b"only root may change another user's password", 15) >= 0)
             check("the shell survives the refused cross-user passwd",
@@ -448,22 +455,11 @@ def run():
                   edit is not None and edit.get("lock_timeout") == "1" and
                   int(edit.get("elapsed_ms", "0")) >= 9000)
             if staged_inode is not None:
-                console.type(f"echo {staged_pid} {staged_inode} stagedpass alice "
-                             f"lockedpass > /tmp/root-helper.request\n".encode())
-                ok, out = run_command_capture(
-                    console,
-                    b"while [ ! -s /tmp/root-helper.result ]; do "
-                    b"/bin/slopbox sleep 1; done; cat /tmp/root-helper.result",
-                    30)
-                text = out.decode("utf-8", "replace")
-                inspect_line = next(
-                    (line for line in text.splitlines()
-                     if "passwd-lock-probe: inspect" in line), None)
-                login_line = next(
-                    (line for line in text.splitlines()
-                     if "passwd-lock-probe: login" in line), None)
-                root_inspect = parse_line(inspect_line) if inspect_line else None
-                login_fields = parse_line(login_line) if login_line else None
+                console.type(f"/bin/passwd-lock-probe inspect {staged_pid} "
+                             f"{staged_inode} stagedpass\n".encode())
+                root_inspect = wait_probe(console, "inspect", 10)
+                console.type(b"/bin/passwd-lock-probe login-check alice lockedpass\n")
+                login_fields = wait_probe(console, "login", 30)
                 expect_fields(
                     "root inspect of staged holder", root_inspect, state="T",
                     missing=0, lock=1, temp=1, temp_uid=0, temp_mode=600,
@@ -528,7 +524,7 @@ def run():
               stopped.get("temp") == "0")
         renamed_pid = stopped.get("pid") if stopped else None
         if renamed_pid is not None:
-            ok, out = run_command_capture(console, b"whoami", 15)
+            ok, out = run_command_capture(console, b"/bin/passwd-lock-probe as-alice whoami", 15)
             check("readers work after the rename while the holder is stopped",
                   ok and b"alice\r\n" in out)
             # The new hash is already active at the rename, so the waiter
@@ -654,7 +650,7 @@ def main():
         f"edit {EDIT_TIMEOUT:g}s\n"
         + "".join(line + "\n" for line in lines) +
         f"checks: {CHECKS - FAILURES} of {CHECKS} passed; real setuid passwd "
-        "stopped by the caller at prompt, locked, staged and renamed stages; "
+        "caller stop at prompt only; root stop and caller denial during transaction; "
         "concurrent edit timeout and no-lock edit, readers, /bin/login, root "
         "inspection of the staged secret, no attacker read of /etc/shadow, "
         "temp or /proc/PID/mem, SIGCONT/SIGKILL recovery and cleanup, final "

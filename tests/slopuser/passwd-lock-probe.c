@@ -4,10 +4,9 @@
  *
  * This program is installed only in the test-only `passwd-lock-initramfs` image; it is
  * never part of a default image. It does not change `passwd`'s code or add a hook to
- * it: it runs `/bin/passwd` as a child, uses the caller's kill(2) permission (the real
- * uid of the setuid child is the caller's), and inspects the public metadata of
- * /etc/shadow, /etc/.slopuser.lock and /proc. It never reads /etc/shadow as the
- * unprivileged caller.
+ * it. Root freezes a real transaction at a known stage. The parent then
+ * permanently drops to alice before attempting SIGSTOP itself and checking
+ * permissions. At the prompt alice can still stop her own process.
  *
  * Commands:
  *   stop STAGE OLD NEW   Start /bin/passwd, stop it with SIGSTOP at STAGE
@@ -197,6 +196,14 @@ static void child_drain_output(struct child_io *child)
     }
 }
 
+static int become_alice(void)
+{
+    if (getuid() == 0 && (setgroups(0, NULL) != 0 || setgid(1000) != 0 ||
+                          setuid(1000) != 0))
+        return -1;
+    return getuid() == 1000 && geteuid() == 1000 ? 0 : -1;
+}
+
 static int spawn_program(const char *path, char *const arguments[],
                          struct child_io *child)
 {
@@ -233,8 +240,12 @@ static int spawn_program(const char *path, char *const arguments[],
 
         (void)close(input[1]);
         (void)close(output[0]);
-        if (dup2(input[0], 0) < 0 || dup2(output[1], 1) < 0 ||
-            dup2(output[1], 2) < 0)
+        int in = dup2(input[0], 0);
+        int out = dup2(output[1], 1);
+        int err = dup2(output[1], 2);
+        if (in != 0 || out != 1 || err != 2)
+            _exit(127);
+        if (strcmp(path, "/bin/passwd") == 0 && become_alice() != 0)
             _exit(127);
         if (input[0] > 2)
             (void)close(input[0]);
@@ -801,6 +812,13 @@ static int command_stop(const char *stage, const char *old_password,
             return 1;
         }
     }
+    if (become_alice() != 0)
+        return 1;
+    if (strcmp(stage, "prompt") != 0) {
+        /* Signal permission is checked even when root already stopped it. */
+        int denied = kill(child.pid, SIGSTOP) < 0 && errno == EPERM;
+        emit("passwd-lock-probe: permission stage=%s denied=%d", stage, denied);
+    }
     inspect_process(child.pid, old_inode, NULL, &info);
     emit_inspect("stopped", stage, child.pid, old_inode, &info);
 
@@ -1016,107 +1034,6 @@ static int command_login_check(const char *user, const char *password)
     return result.ok ? 0 : 1;
 }
 
-/*
- * Root helper for the QEMU suite: started as root before the root session logs out,
- * it waits for /tmp/root-helper.request
- * ("PID OLD_INODE FORBIDDEN LOGINUSER LOGINPASSWORD"), inspects the stopped holder
- * with root privileges (including reading its staged shadow file), runs the real
- * /bin/login with those credentials, and writes both result lines to
- * /tmp/root-helper.result for the unprivileged session to read.
- */
-static int command_root_helper(void)
-{
-    char request[512];
-    char *tokens[6];
-    char *save = NULL;
-    char *token;
-    size_t count = 0;
-    unsigned long long pid_value = 0;
-    unsigned long long inode_value = 0;
-    long long deadline;
-    int ready = 0;
-    struct inspect_info info;
-    struct login_result login;
-    char inspect_line[768];
-    char result_text[2048];
-    int length;
-    int fd;
-
-    if (geteuid() != 0) {
-        emit("passwd-lock-probe: error root-helper needs root");
-        return 1;
-    }
-    deadline = now_ms() + 240000;
-    for (;;) {
-        if (read_proc_file("/tmp/root-helper.request", request,
-                           sizeof request) == 0) {
-            char *p = request;
-
-            while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
-                p++;
-            if (*p != '\0') {
-                ready = 1;
-                memmove(request, p, strlen(p) + 1);
-                break;
-            }
-        }
-        if (now_ms() > deadline)
-            break;
-        {
-            struct timespec pause;
-
-            pause.tv_sec = 0;
-            pause.tv_nsec = 10000000L;
-            while (nanosleep(&pause, &pause) != 0 && errno == EINTR)
-                ;
-        }
-    }
-    if (!ready) {
-        emit("passwd-lock-probe: error root-helper timed out waiting for a request");
-        return 1;
-    }
-    token = strtok_r(request, " \t\r\n", &save);
-    while (token != NULL && count < 6) {
-        tokens[count++] = token;
-        token = strtok_r(NULL, " \t\r\n", &save);
-    }
-    if (count != 5 || parse_unsigned(tokens[0], &pid_value) != 0 ||
-        parse_unsigned(tokens[1], &inode_value) != 0 ||
-        pid_value > 0x7fffffffULL) {
-        emit("passwd-lock-probe: error root-helper bad request");
-        return 1;
-    }
-    inspect_process((pid_t)pid_value, inode_value, tokens[2], &info);
-    run_login_check(tokens[3], tokens[4], &login);
-    if (format_inspect(inspect_line, sizeof inspect_line, "inspect", "",
-                       (pid_t)pid_value, inode_value, &info) < 0)
-        inspect_line[0] = '\0';
-    length = snprintf(result_text, sizeof result_text,
-                      "%s\n"
-                      "passwd-lock-probe: login user=%s exited=%d code=%d "
-                      "signaled=%d sig=%d ok=%d uid=%d incorrect=%d\n",
-                      inspect_line, tokens[3], login.exited, login.code,
-                      login.signaled, login.sig, login.ok, login.uid,
-                      login.incorrect);
-    if (length < 0 || (size_t)length >= sizeof result_text) {
-        emit("passwd-lock-probe: error root-helper result too long");
-        return 1;
-    }
-    fd = open("/tmp/root-helper.result.tmp",
-              O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0 ||
-        write_all_fd(fd, result_text, (size_t)length) != 0 ||
-        fsync(fd) != 0 ||
-        close(fd) != 0 ||
-        rename("/tmp/root-helper.result.tmp", "/tmp/root-helper.result") != 0) {
-        emit("passwd-lock-probe: error root-helper cannot write the result: %s",
-             strerror(errno));
-        return 1;
-    }
-    emit("passwd-lock-probe: root-helper done");
-    return 0;
-}
-
 static int command_inspect(pid_t pid, unsigned long long old_inode,
                            const char *forbidden)
 {
@@ -1226,7 +1143,7 @@ static int usage(void)
                   "       passwd-lock-probe inspect PID OLD_INODE [FORBIDDEN]\n"
                   "       passwd-lock-probe grow-shadow LINES\n"
                   "       passwd-lock-probe login-check USER PASSWORD\n"
-                  "       passwd-lock-probe root-helper\n");
+                  "       passwd-lock-probe as-alice /bin/COMMAND [ARG...]\n");
     return 2;
 }
 
@@ -1276,10 +1193,11 @@ int main(int argc, char **argv)
             return usage();
         return command_login_check(argv[2], argv[3]);
     }
-    if (strcmp(argv[1], "root-helper") == 0) {
-        if (argc != 2)
-            return usage();
-        return command_root_helper();
+    if (strcmp(argv[1], "as-alice") == 0 && argc >= 3) {
+        if (become_alice() != 0)
+            return 1;
+        execvp(argv[2], &argv[2]);
+        return 1;
     }
     return usage();
 }

@@ -581,7 +581,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopuser` / `slopuser-test` / `slopuser-test-run` | Build/audit the account tool and its scratch-root test build; run the host suite | 6 |
 | `make getty` / `login` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, setuid password tool and hash test binary | 6 |
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
-| `make passwd-lock-probe` / `passwd-lock-initramfs` / `run-test-passwd-lock` | Build/audit the test-only lock-holder probe, assemble the console-login image plus the probe, and reproduce the accepted stopped-lock-holder residual with the real setuid `passwd` in QEMU (issue #119, D-083) | 6 |
+| `make passwd-lock-probe` / `passwd-lock-initramfs` / `run-test-passwd-lock` | Build/audit the test-only lock-holder probe, assemble the console-login image plus the probe, and test caller signal denial and root-controlled recovery with the real setuid `passwd` in QEMU (issue #119, D-196) | 6 |
 | `make login-initramfs` / `login-initramfs-test` | Assemble the console-login image and check its accounts, units and 4755 `passwd` | 6 |
 | `make vga-initramfs` | Assemble the VGA shell image: logger plus Slopsh on an explicit `tty1` (no network) | display (D-123, D-124) |
 | `make vga-login-initramfs` / `vga-login-initramfs-test` | Assemble the dual-console image (getty on `ttyS0` and `tty1`) and check its archive contents | display (D-123, D-124) |
@@ -694,8 +694,9 @@ network drivers are requested (D-100).
   write and runs no external command. It reads every password before taking
   `/etc/.slopuser.lock` and re-checks the account and the stored hash under it, and it
   waits two seconds after a wrong old password, as `login` does (friction only, not a
-  limit on guessing). Its real uid stays the caller's, so the caller can signal it,
-  also while it holds the lock; other edits then give up after 10 s (D-083). The
+  limit on guessing). After prompting, before locking, `passwd` switches all uids to
+  root and ignores terminal job-control and interrupt signals (D-196). Authorization
+  and the final privilege drop use the saved caller identity. The
   console `getty` unit (`console = interactive`) hands its controlling
   terminal to `/bin/getty`; the dual-console image runs the same getty on `ttyS0` and
   on the VGA `tty1`, each with an explicit `tty` key (D-124). `login` constructs the

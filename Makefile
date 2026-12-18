@@ -2570,13 +2570,13 @@ login-initramfs-test: $(LOGIN_INITRAMFS)
 	    $(LOGIN_INITRAMFS) $(LOGIN_CONFIG) $(LOGIN_OVERLAY)
 
 # Issue #119: console-login image plus the test-only passwd-lock-probe helper, used
-# by run-test-passwd-lock to stop the real setuid passwd from the unprivileged caller.
+# by run-test-passwd-lock to test signal permissions on the real setuid passwd.
 passwd-lock-initramfs: $(PASSWD_LOCK_INITRAMFS)
 
 $(PASSWD_LOCK_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                           $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
                           $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
-                          $(PASSWD_LOCK_PROBE_AUDIT) $(SLOPSH_SMOKE) \
+                          $(PASSWD_LOCK_PROBE_AUDIT) $(SLOPUSER_AUDIT) $(SLOPSH_SMOKE) \
                           $(SLOPINIT_SELFTEST_AUDIT) $(SLOPINIT_SERVICE_AUDIT) \
                           scripts/make-slopinit-initramfs.sh scripts/mkcpio.py \
                           $(wildcard $(LOGIN_CONFIG)/available/*.conf) \
@@ -2584,7 +2584,7 @@ $(PASSWD_LOCK_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                           $(shell find $(LOGIN_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
 	@$(BUILD_STEP) $(LOGS)/initramfs-passwd-lock.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" SLOPINIT_EXTRA_BINS=passwd-lock-probe \
+	    SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" SLOPINIT_EXTRA_BINS="passwd-lock-probe slopuser" \
 	    scripts/make-slopinit-initramfs.sh $(BIN) $(LOGIN_CONFIG) $@ $(ROOTFS_PASSWD_LOCK)
 
 # Dual-console login image: the same accounts and login, with one getty on ttyS0
@@ -2908,8 +2908,8 @@ run-test-login: $(LOGIN_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,360)" $(PYTHON) scripts/tests/login-console-test.py \
 	    "$(MAKE_COMMAND)"
 
-# Issue #119: the real setuid passwd stopped by its caller while it holds the account
-# lock (D-083 accepted residual), driven through the test-only passwd-lock-probe in
+# Issue #119: the real setuid passwd protected from its caller while it holds the account
+# lock (D-196), driven through the test-only passwd-lock-probe in
 # QEMU with two CPUs.
 run-test-passwd-lock: $(PASSWD_LOCK_INITRAMFS)
 	@if [ -z "$(KERNEL)" ]; then \
@@ -3231,3 +3231,5 @@ clean:
 # make object-deps-test fails for a C or assembly object whose .d file is not read here.
 -include $(STAGE6_JOURNAL_RECORD_OBJ:.o=.d) $(STAGE6_CRASH_WRITER_OBJ:.o=.d) \
          $(SANDBOX_PROBE_OBJ:.o=.d) $(OBJ)/tests/rust/native-init.d
+
+-include $(PASSWD_LOCK_PROBE_OBJ:.o=.d)
