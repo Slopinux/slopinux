@@ -37,7 +37,7 @@ static int lifetime(struct desktop *d, int server, int *client, unsigned seed)
     unsigned end = (seed >> 1) % 4;
     unsigned count = 3 + random_word(&seed) % 10;
     unsigned width = 0, height = 0;
-    if (channel_send(*client, (struct message){HELLO,1,2,2}) ||
+    if (channel_send(*client, (struct message){HELLO,1,3,3}) ||
         peer_dispatch(&p, d, id))
         return 0;
     for (unsigned serial = 1; serial <= count; serial++) {

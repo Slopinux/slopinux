@@ -63,7 +63,7 @@ int peer_start(struct peer *p, const struct application *app)
         goto unmap;
     }
     (void)close(fd);
-    *p = (struct peer){.pid = pid, .fd = sock[0],
+    *p = (struct peer){.pid = pid, .fd = sock[0], .counter = app->frame == counter_frame,
                        .pixels = {pixels, pixels + MAX_W*MAX_H}};
     return 0;
 unmap:
@@ -179,7 +179,7 @@ int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
     if (channel_read(p->fd, &m, MSG_DONTWAIT))
         return -1;
     if (!p->serial) {
-        if (m.op != HELLO || m.serial != 1 || m.x != 2 || m.y != 2)
+        if (m.op != HELLO || m.serial != 1 || m.x != 3 || m.y != 3)
             return -1;
         p->serial = 1;
         p->waiting = 1;
@@ -192,7 +192,7 @@ int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
         return channel_send(p->fd, (struct message){CONFIGURE, 1, CLIENT_W, CLIENT_H});
     }
     if (!p->waiting || m.op != COMMIT || m.serial != p->serial ||
-        m.x != p->writable || m.y)
+        m.x != p->writable || (!p->counter && m.y))
         return -1;
     /* A newer drag target supersedes an unlatched configure. Release
      * the old serial without exposing an intermediate window size. */
@@ -207,6 +207,7 @@ int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
             channel_send(p->fd, (struct message){RELEASE, p->front_serial, p->writable, 0}))
             return -1;
         p->front_serial = m.serial;
+        p->snapshot = m.y;
     }
     p->configuring = 0;
     p->waiting = 0;

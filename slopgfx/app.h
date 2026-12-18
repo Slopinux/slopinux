@@ -20,6 +20,11 @@ extern const struct session default_session;
 const struct application *app_find(const char *name);
 int session_parse(struct session *session, int count, char **names);
 int client_main(const struct application *app);
+/* Counter snapshot: the upper two bits describe the increment control. */
+#define COUNTER_PL (1U << 31)
+#define COUNTER_PAUSED (1U << 30)
+#define COUNTER_VALUE (COUNTER_PAUSED - 1U)
+const char *counter_label(unsigned state);
 int counter_frame(struct gfx_surface *s, struct message m, unsigned *state);
 int palette_frame(struct gfx_surface *s, struct message m, unsigned *state);
 

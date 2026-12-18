@@ -135,6 +135,20 @@ file; the rules and the index of all decisions are in
   scale is limited to 1..16 at the command line. A framebuffer terminal, a font
   atlas/viewer and key input are later (G4).
 
+## D-180 — Counter controls and atomic snapshots
+
+- **Date:** 2026-12-17 · **Status:** implemented G6a. Extends D-178's
+  private protocol; both ends require version 3.
+- **Problem:** automation must observe the same state as the displayed
+  counter without interpreting pixels or translated text.
+- **Choice:** publish the value in bits 0–29, pause in bit 30 and language
+  in bit 31 of COMMIT's second argument for Counter only. The unsigned
+  count wraps modulo 2³⁰. Palette still requires zero. The server latches
+  these bits with the corresponding accepted frame; its non-reused serial
+  identifies this revision within the connection. A discarded configure
+  changes neither. Mouse and Enter use one enabled-state check and action.
+  Pause and language selection remain local controls.
+
 ## D-179 — Private desktop application launch contract
 
 - **Date:** 2026-12-17 · **Status:** implemented G5b. Extends D-175's fixed

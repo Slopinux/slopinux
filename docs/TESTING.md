@@ -1093,6 +1093,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   Reject an app path before leaving text mode, then run Counter beside Palette.
   Check keyboard and swatch selection, close Palette and activate the surviving
   counter. A single-app session must report just one client and centre its window.
+  Pause a single counter, try Enter, change language, resume and verify
+  both the unchanged value and the next enabled activation.
   Other sessions test Esc, renderer death (status 137), Ctrl-Z and F2
   followed by a switch back from tty2. Each must return to text
   before poweroff. No window is needed.
