@@ -2,6 +2,11 @@
 
 Last updated: 2026-12-18. Only verified facts go here (see AGENTS.md §5).
 
+**#307 review (2026-12-18).** GCC reported an out-of-bounds store in
+`session_parse` before the loop bound was explicit. Targeted `-fanalyzer` on
+`app.c`, both host graphics suites (129 checks each), `run-test-gfx` (81),
+`decisions-check` and `object-deps-test` passed after the change.
+
 **Sixteen reviewed PRs combined with main (branch `merge-reviewed-prs-4`, 2026-12-18,
 owner request, Claude Opus 5.5).** #272, #274, #277, #295, #319, #320, #321, #322, #323,
 #325, #326, #328, #329, #332, #335 and #337, each reviewed and approved, are merged here
@@ -1175,8 +1180,8 @@ picker. The catalogue rejects paths and unknown names before taking the VT.
 The common client loop handles protocol 2 for both. Both host suites passed
 129 checks, both ELF audits and `decisions-check` passed and `run-test-gfx`
 passed 81 checks (KVM, 7.3.7-zen1-1-zen), including mixed focus, palette
-clicks and closing one app before interacting with the other. Full `check`
-and `run-tests` started separately. G5b's private profile is complete;
+clicks and closing one app before interacting with the other. The original CI checks failed on the
+`app.c` analyzer diagnostic, addressed in the review update above. G5b is complete;
 G6 controls and script grants are next.
 
 **Display G5b, paired buffers (2026-12-17, D-178):** each private client
