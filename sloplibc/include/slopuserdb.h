@@ -64,4 +64,8 @@ long slop_userdb_validate(int kind, const char *path, const char *data, size_t l
 long slop_userdb_check_file(int kind, const char *path,
                             slop_userdb_report_fn report, void *context);
 
+/* Trusted membership snapshot, including base. Returns count or -1. */
+int slop_getgrouplist_checked_file(const char *path, const char *user, gid_t base,
+                                   gid_t *list, int max);
+
 #endif

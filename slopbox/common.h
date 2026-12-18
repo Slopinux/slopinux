@@ -10,6 +10,7 @@ extern const char *box_progname;
 
 void box_error(const char *format, ...) __attribute__((format(printf, 1, 2)));
 void box_perror(const char *path);
+void box_write_error(void);
 int box_usage(const char *usage);
 
 int box_parse_uint(const char *text, unsigned int *value);

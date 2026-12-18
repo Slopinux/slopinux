@@ -193,6 +193,21 @@ pub fn plan(target: &Target, wanted: &[Line], dry: bool, downloads: Downloads) -
             &lock_path,
         )
     })?;
+    // Include dependencies, but count each selected archive only once.
+    let total = selected.iter().try_fold(0u64, |sum, &i| {
+        let length = candidates[i].offer.as_ref().map_or(0, |(_, target)| target.length);
+        sum.checked_add(length).ok_or(Error::Invalid("candidate size overflow"))
+    })?;
+    if total > crate::package::MAX_PACKAGE as u64 {
+        return Err(repos::error(
+            "invalid",
+            format!(
+                "nothing was imported: the selected archives including dependencies total {} bytes, over the {} MiB import limit; use a smaller export or install packages individually",
+                total,
+                crate::package::MAX_PACKAGE / (1024 * 1024)
+            ),
+        ));
+    }
     let cache = Cache::open(root, &target.shown_state(), target.policy(), false)?;
     let tls_warnings = install::fetch_selected(
         &mut candidates,

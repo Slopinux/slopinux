@@ -20,8 +20,9 @@ void free(void *ptr);
 
 /* Environment (D-016, D-160). Names are non-empty and contain no '='.
  * The latest getenv result stays readable across setenv/unsetenv until
- * this thread's next getenv (even a miss) or exit. Copy for longer use.
- * Do not modify the returned string. */
+ * this thread's next getenv (even a miss) or exit; if the program installs
+ * its own environ array, those arrays and strings remain caller-managed
+ * (D-160). Copy for longer use. Do not modify the returned string. */
 char *getenv(const char *name);
 int setenv(const char *name, const char *value, int overwrite);
 int unsetenv(const char *name);

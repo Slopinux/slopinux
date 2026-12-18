@@ -62,7 +62,8 @@ static int emit_escape(FILE *out, const char **cursor, int *stop)
             return fputc('x', out) == EOF ? -1 : 0;
         return fputc(value, out) == EOF ? -1 : 0;
     default:
-        (void)fputc('\\', out);
+        if (fputc('\\', out) == EOF)
+            return -1;
         return fputc(c, out) == EOF ? -1 : 0;
     }
 }
@@ -191,7 +192,7 @@ int cmd_cat(int argc, char **argv)
                 done += (size_t)written;
             }
             if (write_failed) {
-                box_error("write error");
+                box_write_error();
                 result = 1;
                 break;
             }
@@ -242,7 +243,7 @@ int cmd_head(int argc, char **argv)
         }
         while (seen < lines && (c = fgetc(in)) != EOF) {
             if (fputc(c, stdout) == EOF) {
-                box_error("write error");
+                box_write_error();
                 result = 1;
                 break;
             }
@@ -326,7 +327,7 @@ int cmd_tail(int argc, char **argv)
         }
         if (length > start &&
             fwrite(data + start, 1, length - start, stdout) != length - start) {
-            box_error("write error");
+            box_write_error();
             result = 1;
         }
         free(data);
@@ -343,6 +344,10 @@ int cmd_wc(int argc, char **argv)
     int result = 0;
 
     while (first < argc && argv[first][0] == '-' && argv[first][1] != '\0') {
+        if (strcmp(argv[first], "--") == 0) {
+            first++;
+            break;
+        }
         for (const char *p = argv[first] + 1; *p != '\0'; p++) {
             if (*p == 'l')
                 do_lines = 1;
@@ -360,7 +365,9 @@ int cmd_wc(int argc, char **argv)
     if (first == argc) {
         static char *dash[] = { (char *)"wc", (char *)"-" };
 
-        return cmd_wc(2, dash);
+        argv = dash;
+        argc = 2;
+        first = 1;
     }
     for (int i = first; i < argc; i++) {
         FILE *in;
@@ -436,6 +443,12 @@ static int parse_printf_arg(const char *text, long long *value)
     return 0;
 }
 
+static int printf_write_error(void)
+{
+    box_write_error();
+    return 1;
+}
+
 /*
  * One pass over FORMAT, consuming arguments from *argp onwards. Sets *stopp when a
  * \c escape ends all output. Returns 0, 1 after a write or argument error, or the
@@ -451,23 +464,24 @@ static int printf_pass(const char *format, int argc, char **argv, int *argp,
         if (*format == '\\') {
             format++;
             if (*format == '\0') {
-                (void)fputc('\\', stdout);
+                if (fputc('\\', stdout) == EOF)
+                    return printf_write_error();
                 break;
             }
             if (emit_escape(stdout, &format, &stop) != 0)
-                return 1;
+                return printf_write_error();
             continue;
         }
         if (*format != '%') {
             if (fputc(*format++, stdout) == EOF)
-                return 1;
+                return printf_write_error();
             continue;
         }
         format++;
         if (*format == '%') {
             format++;
             if (fputc('%', stdout) == EOF)
-                return 1;
+                return printf_write_error();
             continue;
         }
         {
@@ -509,10 +523,10 @@ static int printf_pass(const char *format, int argc, char **argv, int *argp,
                 fmt[used] = '\0';
                 if (conversion == 'd' || conversion == 'i') {
                     if (printf(fmt, value) < 0)
-                        return 1;
+                        return printf_write_error();
                 } else {
                     if (printf(fmt, (unsigned long long)value) < 0)
-                        return 1;
+                        return printf_write_error();
                 }
             } else if (conversion == 's') {
                 char fmt[140];
@@ -524,7 +538,7 @@ static int printf_pass(const char *format, int argc, char **argv, int *argp,
                 fmt[used++] = 's';
                 fmt[used] = '\0';
                 if (printf(fmt, text) < 0)
-                    return 1;
+                    return printf_write_error();
             } else if (conversion == 'c') {
                 const char *text = arg < argc ? argv[arg] : "";
 
@@ -537,7 +551,7 @@ static int printf_pass(const char *format, int argc, char **argv, int *argp,
                     fmt[used++] = 'c';
                     fmt[used] = '\0';
                     if (printf(fmt, (int)(unsigned char)text[0]) < 0)
-                        return 1;
+                        return printf_write_error();
                 }
             } else {
                 return box_usage("FORMAT [ARG...]");
@@ -567,6 +581,11 @@ int cmd_printf(int argc, char **argv)
         if (status != 0)
             return status;
         if (stop || arg >= argc || arg == before)
-            return 0;
+            break;
     }
+    if (fflush(stdout) != 0) {
+        box_write_error();
+        return 1;
+    }
+    return 0;
 }

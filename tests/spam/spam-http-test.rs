@@ -275,7 +275,7 @@ fn report(event: Event<'_>, started: u64) {
             Some(total) => outln!("event progress {} {} {}", job, done, total),
             None => outln!("event progress {} {} -", job, done),
         },
-        Event::MirrorFailed { job, mirror, error } => outln!("event failed {} {} {}", job, mirror, describe(error))
+        Event::MirrorFailed { job, mirror, url: _, error } => outln!("event failed {} {} {}", job, mirror, describe(error))
             .and_then(|_| outln!("event message {} {} {}", job, mirror, error)),
         Event::Finished { job } => {
             let at = spam::net::now_ms().unwrap_or(0).saturating_sub(started);
