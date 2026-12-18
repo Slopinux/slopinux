@@ -142,8 +142,9 @@ pub enum Event<'a> {
     /// The sink now holds `done` bytes; `total` once the response tells it. Also
     /// sent after a failed attempt, with the length the sink was cut back to.
     Progress { job: usize, done: u64, total: Option<u64> },
-    /// An attempt failed; another mirror may follow.
-    MirrorFailed { job: usize, mirror: usize, error: &'a Error },
+    /// An attempt failed; another mirror may follow. `url` is the URL on which it
+    /// failed (after redirects, the redirect target).
+    MirrorFailed { job: usize, mirror: usize, url: &'a Url, error: &'a Error },
     /// The job is finished: see its result.
     Finished { job: usize },
 }
@@ -362,7 +363,7 @@ impl Runner<'_, '_> {
             match started {
                 Ok(transfer) => return Some(Active { job, mirror, transfer, attempts, refused, revents: 0, retried }),
                 Err(error) => {
-                    (self.observer)(Event::MirrorFailed { job, mirror, error: &error });
+                    (self.observer)(Event::MirrorFailed { job, mirror, url, error: &error });
                     let last = error.is_final();
                     attempts.push((mirror, error));
                     if last {
@@ -408,7 +409,12 @@ impl Runner<'_, '_> {
     /// from zero, so it is never retried again: a job makes at most `2 x mirrors`
     /// attempts.
     fn failed(&mut self, mut active: Active, error: Error) -> Option<Active> {
-        (self.observer)(Event::MirrorFailed { job: active.job, mirror: active.mirror, error: &error });
+        (self.observer)(Event::MirrorFailed {
+            job: active.job,
+            mirror: active.mirror,
+            url: active.transfer.url(),
+            error: &error,
+        });
         let job = active.job;
         let retry = error == Error::Mismatch && active.transfer.continued() && !active.retried;
         // D-119 (the maintainer's P2 of 2026-12-07): a refused certificate is never

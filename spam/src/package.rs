@@ -277,7 +277,8 @@ enum Memo {
     },
 }
 /// The resolution state shared by all links of one tree. Nothing is allocated
-/// per link: sloplibc's allocator walks every block on each call (D-129).
+/// per link: sloplibc's allocator walked every block on each call when this was
+/// written (before D-121; D-129).
 struct Links<'s, 'a> {
     nodes: &'s [Node<'a>],
     /// (parent, name, entry), sorted by parent and name.
@@ -555,10 +556,9 @@ pub fn verify(bytes: &[u8], key: &[u8; 32]) -> Result<VerifiedPackage, Error> {
     verify_any(bytes, core::slice::from_ref(key)).map(|(verified, _)| verified)
 }
 
-/// Verify against the first of several externally trusted keys whose signature is
-/// valid, hashing the archive once; returns that key's position. `Signature` if no
-/// key made the signature; every other error is the archive's own, as for `verify`.
-pub fn verify_any(bytes: &[u8], keys: &[[u8; 32]]) -> Result<(VerifiedPackage, usize), Error> {
+/// The header checks and the signed part's length: the index length and the
+/// offset where the 64-byte signature begins.
+fn archive_layout(bytes: &[u8]) -> Result<(usize, usize), Error> {
     if bytes.len() > MAX_PACKAGE {
         return Err(Error::Limit);
     }
@@ -587,22 +587,13 @@ pub fn verify_any(bytes: &[u8], keys: &[[u8; 32]]) -> Result<(VerifiedPackage, u
     if end.checked_add(64) != Some(bytes.len()) {
         return Err(Error::Length);
     }
-    let message = signed_message(&bytes[..end]);
-    let signed = |key: &[u8; 32]| {
-        // SAFETY: key and signature have exactly the C API's fixed sizes; message is valid.
-        let status = unsafe {
-            ffi::slop_ed25519_verify(
-                key.as_ptr(),
-                message.as_ptr().cast(),
-                message.len(),
-                bytes[end..].as_ptr(),
-            )
-        };
-        status == 1
-    };
-    let Some(which) = keys.iter().position(signed) else {
-        return Err(Error::Signature);
-    };
+    Ok((index_len, end))
+}
+
+/// Parse and validate the index, metadata, entries, checksums and decompressed
+/// payload of an archive whose header and signature bytes were already checked
+/// (or, by `inspect`, deliberately not checked).
+fn parse_archive(bytes: &[u8], index_len: usize, end: usize) -> Result<VerifiedPackage, Error> {
     let index = json::parse(&bytes[32..32 + index_len]).map_err(|_| Error::Index)?;
     if !matches!(&index, Json::Object(m) if m.len() == 2) {
         return Err(Error::Index);
@@ -669,11 +660,40 @@ pub fn verify_any(bytes: &[u8], keys: &[[u8; 32]]) -> Result<(VerifiedPackage, u
         return Err(Error::Offset);
     }
     validate_entries(&entries)?;
-    Ok((
-        VerifiedPackage {
-            metadata: package_toml.to_string(),
-            entries,
-        },
-        which,
-    ))
+    Ok(VerifiedPackage {
+        metadata: package_toml.to_string(),
+        entries,
+    })
+}
+
+/// Verify against the first of several externally trusted keys whose signature is
+/// valid, hashing the archive once; returns that key's position. `Signature` if no
+/// key made the signature; every other error is the archive's own, as for `verify`.
+pub fn verify_any(bytes: &[u8], keys: &[[u8; 32]]) -> Result<(VerifiedPackage, usize), Error> {
+    let (index_len, end) = archive_layout(bytes)?;
+    let message = signed_message(&bytes[..end]);
+    let signed = |key: &[u8; 32]| {
+        // SAFETY: key and signature have exactly the C API's fixed sizes; message is valid.
+        let status = unsafe {
+            ffi::slop_ed25519_verify(
+                key.as_ptr(),
+                message.as_ptr().cast(),
+                message.len(),
+                bytes[end..].as_ptr(),
+            )
+        };
+        status == 1
+    };
+    let Some(which) = keys.iter().position(signed) else {
+        return Err(Error::Signature);
+    };
+    parse_archive(bytes, index_len, end).map(|verified| (verified, which))
+}
+
+/// Parse an archive without checking its publisher signature. Only for auditing a
+/// store object whose directory name is already the archive's SHA-256 and whose
+/// signature was checked when it was staged; never grants trust to an archive.
+pub fn inspect(bytes: &[u8]) -> Result<VerifiedPackage, Error> {
+    let (index_len, end) = archive_layout(bytes)?;
+    parse_archive(bytes, index_len, end)
 }

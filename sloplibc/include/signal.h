@@ -7,7 +7,9 @@
 /*
  * Signals and the kernel signal mask (signal(7), sigprocmask(2)). Slopinux components
  * that need events prefer signalfd(2) and poll(2). Asynchronous handlers
- * must only use async-signal-safe operations.
+ * must only use async-signal-safe operations. fork() is not async-signal-safe
+ * here: it takes the heap lock and other internal libc locks. POSIX listed it
+ * as async-signal-safe until the 2024 edition.
  */
 
 typedef struct {

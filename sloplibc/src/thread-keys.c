@@ -91,12 +91,13 @@ void slop_thread_destroy_values(void)
             slop_mutex_lock(&slop_keys_mutex);
             void (*destroy)(void *) = NULL;
             void *value = NULL;
-            if (keys[i].active && keys[i].key == values[i].key) {
+            if (keys[i].active && keys[i].key == values[i].key && keys[i].destroy != NULL) {
                 destroy = keys[i].destroy;
                 value = values[i].value;
+                /* Other destructors may still consult keys without callbacks. */
+                values[i].key = 0;
+                values[i].value = NULL;
             }
-            values[i].key = 0;
-            values[i].value = NULL;
             slop_mutex_unlock(&slop_keys_mutex);
             /* A destructor may use this key again or allocate/free memory. */
             if (destroy != NULL) {
