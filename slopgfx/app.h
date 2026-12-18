@@ -32,5 +32,6 @@ int client_main(const struct application *app);
 const char *counter_label(unsigned state);
 int counter_frame(struct gfx_surface *s, struct message m, unsigned *state);
 int palette_frame(struct gfx_surface *s, struct message m, unsigned *state);
+int demo_frame(struct gfx_surface *s, struct message m, unsigned *state);
 
 #endif

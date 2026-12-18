@@ -357,7 +357,8 @@ SLOPBOX_PS_RACE_TEST_OBJ := $(OBJ)/tests/slopbox/ps-race-test.o
 SLOPBOX_PS_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-ps-race-test
 
 # Display workstream (D-123): framebuffer tooling.
-SLOPGFX_APPS := $(OBJ)/slopgfx/app.o $(OBJ)/slopgfx/counter.o $(OBJ)/slopgfx/palette.o
+SLOPGFX_APPS := $(OBJ)/slopgfx/app.o $(OBJ)/slopgfx/counter.o $(OBJ)/slopgfx/palette.o \
+                $(OBJ)/slopgfx/surface.o $(OBJ)/slopgfx/demo.o
 SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o \
                 $(OBJ)/slopgfx/bench.o $(OBJ)/slopgfx/kms.o \
                 $(OBJ)/slopgfx/automation.o $(OBJ)/slopgfx/slopui.o \

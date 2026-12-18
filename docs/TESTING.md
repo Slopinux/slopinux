@@ -1113,6 +1113,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   DRM, renderer death and a subsequent fbdev session. Holding card0 in the
   serial shell forces fallback. After releasing it the benchmark must report
   `input_to_event_us`, not just the fbdev metrics.
+  G8a compares every scaled Bars pixel, gutters and row padding against
+  the full-screen drawing routine. QMP checks Enter, click and maximise.
   Other sessions test Esc, renderer death (status 137), Ctrl-Z and F2
   followed by a switch back from tty2. Each must return to text
   before poweroff. No window is needed.

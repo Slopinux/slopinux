@@ -410,6 +410,22 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(x-150, y-40, coral), (x-270, y-24, (11, 22, 43))]))
     key("esc")
     finish(0)
+    start_clients(b" bars", 1)
+    check("windowed framebuffer demo has gutters and scaled bars",
+          snapshot(COUNTER, [(x-170, y+40, (11, 22, 43)), (x-140, y+40, (255, 255, 255)),
+                             (x-100, y+40, (255, 255, 0))]))
+    key("ret")
+    check("Enter rotates the bars", snapshot(COUNTER, [(x-140, y+40, (255, 255, 0))]))
+    move(66, 40)
+    button(True)
+    button(False)
+    check("scaled click selects red as the first bar",
+          snapshot(COUNTER, [(x-140, y+40, (255, 0, 0))]))
+    key("alt", "f10")
+    check("maximise preserves bar selection",
+          snapshot(COUNTER, [(x-width//3, y+40, (0, 0, 255))]))
+    key("esc")
+    finish(0)
     start_clients(b" counter", 1)
     check("single counter starts enabled", snapshot(COUNTER, [(x-140, y+40, blue)]))
     move(-90, -4)
