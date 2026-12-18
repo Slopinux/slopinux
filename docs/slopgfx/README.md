@@ -15,8 +15,8 @@ slopgfx clear RRGGBB [--hold SECONDS]
 slopgfx image FILE.ppm [--hold SECONDS]
 slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold SECONDS]
 slopgfx demo [--hold SECONDS]
-slopgfx desktop [--observe|--control N SCRIPT] [APP [APP]]
-slopgfx bench
+slopgfx desktop [--kms] [--observe|--control N SCRIPT] [APP [APP]]
+slopgfx bench [--kms]
 ```
 
 - `info` reports the visible resolution, bits per pixel and stride of `/dev/fb0`.
@@ -128,6 +128,16 @@ Malformed packets, failure to queue a reply and requesting target closure also
 revoke access. Desktop teardown kills the script shell only; its descendants
 can keep running as uid 65534 with the serial console open. Avoid background jobs.
 
+## DRM/KMS presentation
+
+`slopgfx desktop --kms counter palette` requests event-driven page flips
+on the active output. The console prints `KMS flip event received` on
+the first confirmed flip. Setup or first-submit failure explicitly falls
+back to unsynchronised fbdev. A lost event during operation ends the session
+instead of reusing a potentially busy buffer. Esc restores the original
+framebuffer and text console. Tested on QEMU bochs-drm, one active CRTC
+matching the fbdev mode. No mode or output selection.
+
 ## Frame benchmark
 
 Run `slopgfx bench` at the graphics image's serial prompt. It uses the
@@ -150,6 +160,20 @@ had late frames.
 |---|---:|---:|---|---|
 | Old and new rectangles | 95,121,200 | 604,872 | 675 / 1063 / 1115 | 906 / 1433 / 1659 |
 | Exposed strips + new rectangle | 48,503,426 | 180,099 | 115 / 154 / 187 | 236 / 482 / 543 |
+
+`slopgfx bench --kms` additionally reports `input_to_event_us`, from the
+synthetic mouse report to receipt of the driver's completion event. `late`
+then uses event receipt instead of copy completion. A paired run on the
+same setup (600 samples each, zero late frames):
+
+| Backend | Copied pixels | CPU µs | Compose p50/95/99 µs | Input to copy µs | Input to event µs |
+|---|---:|---:|---|---|---|
+| fbdev | 48,503,426 | 150,917 | 95 / 119 / 137 | 197 / 423 / 446 | unavailable |
+| KMS | 97,710,678 | 187,883 | 106 / 133 / 147 | 280 / 322 / 352 | 7337 / 13807 / 13926 |
+
+KMS copies more because each alternating page also needs the previous
+frame's damage. Event latency includes scheduling; it is not a physical
+monitor measurement. The measured p95 is under two 60 Hz refresh periods.
 
 ## Image
 
@@ -177,8 +201,8 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 
 ## Limits and next work
 
-- Each client alternates two shared drawing buffers. The display still uses
-  one full-screen framebuffer, no vsync and no DRM dumb buffers.
+- Each client alternates two shared drawing buffers. Default fbdev has no
+  vsync. `--kms` uses a separate pair of scanout buffers.
 - Fills, rectangles, lines, P6 PPM images, RGB blits and 5x7 text; no image scaling,
   alpha, BMP or PNG yet. Text supports only printable ASCII, is centered and does not
   wrap; a framebuffer terminal is later.
@@ -191,7 +215,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (144 checks, including script grants, app selection, 128 deterministic display lifetimes,
+  builds (149 checks, including alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
@@ -199,6 +223,6 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
   a SIGINTed background hold that restores text, desktop input, client and
   renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,
   pause, language changes, single and mixed sessions, Slopsh actions,
-  revocation, frame benchmark, VT restoration and a clean poweroff (106 checks).
+  revocation, both benchmarks, KMS flips, fallback, VT restoration and a clean poweroff (121 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

@@ -1107,6 +1107,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   metric fields, successful exit and text restoration. Timings are not
   pass/fail thresholds. Host tests check the exact area and visible pixels
   after a diagonal drag and a shrink.
+  G7b checks 32 alternating, padded scanouts against full redraws and
+  rejects stale or wrong-CRTC completion records. On bochs-drm, QMP checks
+  a KMS client update, cursor-only flip, drag, normal restoration, reacquiring
+  DRM, renderer death and a subsequent fbdev session. Holding card0 in the
+  serial shell forces fallback. After releasing it the benchmark must report
+  `input_to_event_us`, not just the fbdev metrics.
   Other sessions test Esc, renderer death (status 137), Ctrl-Z and F2
   followed by a switch back from tty2. Each must return to text
   before poweroff. No window is needed.

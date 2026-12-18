@@ -28,9 +28,9 @@
 static void usage(void)
 {
     (void)fputs("usage: slopgfx info\n"
-                "       slopgfx desktop [--observe|--control N SCRIPT] [APP [APP]]\n"
+                "       slopgfx desktop [--kms] [--observe|--control N SCRIPT] [APP [APP]]\n"
                 "         N: 1 or 2; APP: counter or palette\n"
-                "       slopgfx bench\n"
+                "       slopgfx bench [--kms]\n"
                 "       slopgfx mode\n"
                 "       slopgfx clear RRGGBB [--hold SECONDS]\n"
                 "       slopgfx image FILE.ppm [--hold SECONDS]\n"
@@ -407,9 +407,10 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[1], "info") == 0 && argc == 2)
         return command_info();
-    if (!strcmp(argv[1], "bench") && argc == 2) {
+    if (!strcmp(argv[1], "bench") && (argc == 2 || (argc == 3 && !strcmp(argv[2], "--kms")))) {
         struct session session = default_session;
         session.benchmark = 1;
+        session.kms = argc == 3;
         return desktop_session(&session);
     }
     if (strcmp(argv[1], "desktop") == 0) {

@@ -838,6 +838,66 @@ static void test_resize(void)
     check(!close(pair[0]) && !close(pair[1]), "close resize endpoints");
 }
 
+static void test_scanout(void)
+{
+    static uint32_t pages[2][641*480], reference[640*480];
+    struct desktop d;
+    if (desktop_init(&d, (struct plane){reference,640*480,640,480,640}, &default_session)) {
+        check(0, "scanout desktop");
+        return;
+    }
+    memset(pages, 0xff, sizeof pages);
+    int ok = 1;
+    for (unsigned i = 0; i < 32; i++) {
+        int index = i & 1;
+        struct plane dst = {pages[index],641*480,640,480,641};
+        if (i%3 != 1) {
+            d.x = (i*37)%640;
+            d.y = (i*91)%480;
+        }
+        if (!(i%5))
+            desktop_cycle(&d);
+        if (i%3 != 2) {
+            struct window w = d.scene.stack[2];
+            w.image.pixels[40*w.image.stride+5+i] = 0xaa00+i;
+            scene_damage(&d.scene, (struct region){w.x+5+(int)i,w.y+40,w.x+6+(int)i,w.y+41});
+        }
+        unsigned n = d.scene.pending;
+        scene_render(&d.scene);
+        size_t copied = desktop_scanout(&d, n, index, dst);
+        if (i < 2)
+            ok &= copied == 640*480;
+        if (i == 8)
+            ok &= copied < 1000;
+        scene_damage(&d.scene, (struct region){0,0,640,480});
+        desktop_present(&d);
+        for (int y = 0; y < 480; y++)
+            ok &= !memcmp(pages[index]+641*y, reference+640*y, 640*4) &&
+                  pages[index][641*y+640] == UINT32_MAX;
+    }
+    check(ok, "32 alternating padded scanouts match full redraw including cursor and old damage");
+    desktop_destroy(&d);
+
+    int fds[2];
+    if (pipe(fds)) {
+        check(0, "flip event fixture");
+        return;
+    }
+    struct kms k = {.fd=fds[0], .crtc=5, .pending=1, .serial=42};
+    uint32_t words[8] = {2,32,41,0,0,0,0,5};
+    check(write(fds[1], words, sizeof words) == sizeof words && kms_complete(&k) < 0 &&
+          k.pending && !k.next, "stale flip event cannot free a busy page");
+    words[2] = 42;
+    words[7] = 6;
+    check(write(fds[1], words, sizeof words) == sizeof words && kms_complete(&k) < 0 &&
+          k.pending && !k.next, "wrong CRTC cannot advance scanout");
+    words[7] = 5;
+    check(write(fds[1], words, sizeof words) == sizeof words && !kms_complete(&k) &&
+          !k.pending && k.next == 1 && kms_complete(&k) < 0,
+          "matching completion advances exactly once");
+    check(!close(fds[0]) && !close(fds[1]), "close flip fixtures");
+}
+
 static void test_grants(void)
 {
     struct session session;
@@ -1040,6 +1100,7 @@ int main(void)
     test_channel();
     test_apps();
     test_grants();
+    test_scanout();
     test_resize();
     check(lifecycle_fuzz(), "128 display lifetimes: resize, focus, invalid commits and exit");
     test_desktop();

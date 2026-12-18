@@ -519,6 +519,49 @@ def desktop_test(console, qmp, width, height):
           console.wait_for(b"recovered", 4) and snapshot(COUNTER, [(x-140, y+40, green)]))
     key("esc")
     finish(0)
+    start_clients(b" --kms")
+    check("KMS desktop receives a real flip event and displays both clients",
+          console.wait_for(b"slopgfx: KMS flip event received", 4) and
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]))
+    key("ret")
+    check("KMS replacement frame includes updated content",
+          snapshot(COUNTER, [(x-10, y+128, green)]))
+    move(-80, -45)
+    check("KMS cursor move keeps the prior update on the other page",
+          snapshot(COUNTER, [(x-80, y-45, (2, 8, 23)), (x-10, y+128, green)]))
+    move(80, 45)
+    button(True)
+    move(-100, -60)
+    button(False)
+    check("KMS drag exposes the old footprint and moves the cursor",
+          snapshot(COUNTER, [(x-146, y-74, purple), (x-100, y-60, (2, 8, 23)),
+                             (x+286, y+100, (11, 22, 43))]))
+    key("esc")
+    finish(0)
+    pid = start(b" --kms")
+    check("KMS can be reacquired after restoring the original framebuffer",
+          console.wait_for(b"slopgfx: KMS flip event received", 4))
+    console.type(b"slopbox kill -KILL " + pid + b"\n")
+    finish(137)
+    start_clients()
+    check("fbdev still displays clients after a killed KMS renderer",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]))
+    key("esc")
+    finish(0)
+    # Keep DRM master in the serial shell so the renderer's first flip
+    # is refused. No device or kernel configuration changes are needed.
+    console.type(b"exec 8</dev/dri/card0; echo held=$?\n")
+    check("hold DRM master for the fallback case", console.wait_for(b"held=0", 3))
+    mark = console.seen
+    start_clients(b" --kms")
+    check("busy DRM master reports unsynchronised fallback and renders both clients",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]) and
+          (b"fallback fbdev (unsynchronised)" in console.output[mark:] or
+           console.wait_for(b"fallback fbdev (unsynchronised)", 3)))
+    key("esc")
+    finish(0)
+    console.type(b"exec 8<&-; echo released=$?\n")
+    check("release DRM master before the next session", console.wait_for(b"released=0", 3))
     pid = start()
     console.type(b"slopbox kill -KILL " + pid + b"\n")
     finish(137)
@@ -728,6 +771,13 @@ def run(make):
                    b"p95=", b"p99=", b"input_to_copy_us p50=", b"p95=", b"p99=")))
         check("benchmark exits successfully and restores text",
               console.wait_for(b"bench-status=0", 3) and console.wait_for(b"slopgfx: mode text", 3))
+        console.type(b"slopgfx bench --kms; echo kms-status=$?; slopgfx mode\n")
+        check("KMS benchmark measures matching events separately from copies",
+              console.wait_for(b"bench: kms ", 40) and
+              console.wait_for(b"input_to_event_us p50=", 3) and
+              console.wait_for(b"p95=", 3) and console.wait_for(b"p99=", 3))
+        check("KMS benchmark exits successfully and restores text",
+              console.wait_for(b"kms-status=0", 40) and console.wait_for(b"slopgfx: mode text", 3))
         console.type(b"slopctl poweroff\n")
         check("slopctl poweroff powers the VM down",
               console.wait_for(b"reboot: Power down", 30))
