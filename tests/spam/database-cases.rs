@@ -351,7 +351,7 @@ pub(super) fn run(c: &mut Checks) {
     }
     expected.sort();
     c.check(
-        dir.children().ok() == Some(expected),
+        dir.children(".").ok() == Some(expected),
         "fs: bounded directory records across buffer boundaries",
     );
     let bad = fs::cstr("bad\0path");

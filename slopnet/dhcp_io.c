@@ -21,9 +21,11 @@
 #include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/random.h>
+#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -48,6 +50,31 @@ static void to_addr(const uint8_t b[4], struct slop_addr *a)
     memset(a, 0, sizeof *a);
     a->family = AF_INET;
     memcpy(a->bytes, b, 4);
+}
+
+/* Whether this process replaced /etc/resolv.conf with a lease's nameservers. */
+static int wrote_resolv;
+
+/* Put the nameservers configured in /etc/slop/slopnet back. If the configuration
+ * cannot be read, an empty file is safer than leaving a lease's nameservers in
+ * place. */
+static void restore_resolver(void)
+{
+    struct slop_addr ns[DHCP_MAX_DNS];
+    int count;
+    int ret;
+
+    if (!wrote_resolv)
+        return;
+    count = net_config_nameservers(ns, DHCP_MAX_DNS);
+    if (count < 0)
+        count = 0;
+    ret = net_write_resolv(ns, count);
+    if (ret < 0) {
+        net_error("dhcp: restoring /etc/resolv.conf: %s", strerror(-ret));
+        return;
+    }
+    wrote_resolv = 0;
 }
 
 static int open_socket(const char *iface)
@@ -101,6 +128,10 @@ static void apply(const char *iface, unsigned int index, const struct dhcp_lease
         ret = net_write_resolv(dns, l->ndns);
         if (ret < 0)
             net_error("dhcp: writing /etc/resolv.conf: %s", strerror(-ret));
+        else
+            wrote_resolv = 1;
+    } else {
+        restore_resolver();
     }
     (void)printf("slopnet dhcp: %s: bound %s/%d", iface, net_addr_text(&addr, text),
                  l->prefix);
@@ -121,6 +152,9 @@ static void remove_lease(const char *iface, unsigned int index, const struct dhc
     char text[INET6_ADDRSTRLEN];
     int ret;
 
+    /* Restore the configured resolver first: if a slow cleanup is interrupted
+     * during the netlink requests, the lease's nameservers must not remain. */
+    restore_resolver();
     to_addr(l->addr, &addr);
     if (l->have_router) {
         to_addr(l->router, &router);
@@ -179,6 +213,29 @@ static uint32_t new_xid(void)
     return xid;
 }
 
+/* Block SIGTERM and SIGINT and return a signalfd that reports them. */
+static int open_signal_fd(void)
+{
+    sigset_t set;
+    int fd;
+
+    if (sigemptyset(&set) < 0 || sigaddset(&set, SIGTERM) < 0 ||
+        sigaddset(&set, SIGINT) < 0) {
+        net_error("dhcp: signal set: %s", strerror(errno));
+        return -1;
+    }
+    if (sigprocmask(SIG_BLOCK, &set, NULL) < 0) {
+        net_error("dhcp: blocking signals: %s", strerror(errno));
+        return -1;
+    }
+    fd = signalfd(-1, &set, SFD_CLOEXEC | SFD_NONBLOCK);
+    if (fd < 0) {
+        net_error("dhcp: signalfd: %s", strerror(errno));
+        return -1;
+    }
+    return fd;
+}
+
 int cmd_dhcp(int argc, char **argv)
 {
     static struct dhcp_client c;
@@ -188,6 +245,8 @@ int cmd_dhcp(int argc, char **argv)
     uint8_t mac[16];
     unsigned int index;
     int fd;
+    int sigfd;
+    int stopped = 0;
     int ret;
 
     if (argc > 2 || (argc == 2 && argv[1][0] == '-'))
@@ -225,10 +284,15 @@ int cmd_dhcp(int argc, char **argv)
         net_error("dhcp: %s: socket: %s", iface, strerror(-fd));
         return NET_FAIL;
     }
+    sigfd = open_signal_fd();
+    if (sigfd < 0) {
+        (void)close(fd);
+        return NET_FAIL;
+    }
     dhcp_start(&c, mac, new_xid(), now_ms());
     for (;;) {
         long long now = now_ms();
-        struct pollfd pfd = { fd, POLLIN, 0 };
+        struct pollfd pfd[2] = { { fd, POLLIN, 0 }, { sigfd, POLLIN, 0 } };
         long long wait;
         ssize_t n;
 
@@ -240,13 +304,19 @@ int cmd_dhcp(int argc, char **argv)
             continue;
         }
         wait = c.wake_ms - now;
-        ret = poll(&pfd, 1, wait > 3600000 ? 3600000 : (int)wait);
-        if (ret < 0 && errno != EINTR) {
+        ret = poll(pfd, 2, wait > 3600000 ? 3600000 : (int)wait);
+        if (ret < 0) {
+            if (errno == EINTR)
+                continue;
             net_error("dhcp: poll: %s", strerror(errno));
             break;
         }
-        if (ret <= 0)
+        if (ret == 0)
             continue;
+        if (pfd[1].revents != 0) {
+            stopped = 1;
+            break;
+        }
         n = recv(fd, buf, sizeof buf, 0);
         if (n < 0) {
             if (errno == EINTR || errno == EAGAIN)
@@ -257,6 +327,11 @@ int cmd_dhcp(int argc, char **argv)
         dhcp_receive(&c, now_ms(), buf, (size_t)n, &a);
         act(fd, iface, index, &c, &a);
     }
+    if (c.have_lease)
+        remove_lease(iface, index, &c.lease);
+    else
+        restore_resolver();
+    (void)close(sigfd);
     (void)close(fd);
-    return NET_FAIL;
+    return stopped ? NET_OK : NET_FAIL;
 }

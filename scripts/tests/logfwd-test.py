@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host regression test for the partial-record drop count (Stage 3 #9)."""
+"""Host regression test for the partial-record drop count and identity header."""
 
 import os
 import shutil
@@ -30,6 +30,83 @@ def check(name, condition, detail=""):
         failures += 1
         print(f"logfwd-test: FAIL: {name}{': ' + detail if detail else ''}",
               file=sys.stderr)
+
+
+def parse_records(data):
+    records = []
+    position = 0
+    while position < len(data):
+        newline = data.find(b"\n", position)
+        if newline < 0:
+            raise ValueError("record header without newline")
+        header = data[position:newline].decode()
+        fields = header.split(" ")
+        if len(fields) < 6 or fields[0] != "RECORD":
+            raise ValueError(f"bad record header: {header!r}")
+        length = int(fields[5])
+        start = newline + 1
+        payload = data[start:start + length]
+        if len(payload) != length:
+            raise ValueError("truncated record payload")
+        records.append((fields, payload))
+        position = start + length
+    return records
+
+
+def test_identity(binary):
+    identity_dir = WORK / "identity"
+    identity_dir.mkdir()
+    socket_path = identity_dir / "log.sock"
+    if len(str(socket_path)) >= 108:
+        check("identity socket path fits", False, str(socket_path))
+        return
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(socket_path))
+    server.listen(1)
+    env = os.environ.copy()
+    env["SLOPLOG_SOCKET_DIR"] = str(identity_dir)
+    process = subprocess.Popen([str(binary), "identity"], cwd=ROOT, env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    data = b""
+    try:
+        server.settimeout(5)
+        conn, _ = server.accept()
+        while True:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        conn.close()
+    except Exception as exc:
+        check("identity server receives records", False, str(exc))
+    finally:
+        server.close()
+    try:
+        out, err = process.communicate(timeout=5)
+        check("identity test binary exits 0", process.returncode == 0,
+              f"status {process.returncode}, stderr {err.decode(errors='replace')}")
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        check("identity test binary exits 0", False, "timeout")
+    try:
+        records = parse_records(data)
+    except ValueError as exc:
+        check("identity records are well formed", False, str(exc))
+        return
+    check("two identity records are received", len(records) == 2, str(records))
+    if len(records) != 2:
+        return
+    fields, payload = records[0]
+    check("a non-root record carries uid=<uid> gid=<gid>",
+          fields[3] == "unitsvc" and fields[4] == "out" and
+          fields[6:] == ["uid=1000", "gid=1002"] and
+          payload == b"unit line\n", repr((fields, payload)))
+    fields, payload = records[1]
+    check("a root record omits the identity fields",
+          fields[3] == "slopinit" and fields[4] == "err" and
+          fields[6:] == [] and payload == b"unit line\n",
+          repr((fields, payload)))
 
 
 def main():
@@ -96,6 +173,8 @@ def main():
                 dropped = 0
     check("dropped tail is counted", dropped > 0, f"dropped={dropped}")
 
+    test_identity(BIN)
+
     REPORTS.mkdir(parents=True, exist_ok=True)
     LOG.parent.mkdir(parents=True, exist_ok=True)
     with LOG.open("a") as stream:
@@ -104,7 +183,7 @@ def main():
         stream.write(f"stderr: {err.decode(errors='replace')}\n")
     report = REPORTS / f"logfwd-test-{os.getpid()}.txt"
     report.write_text(
-        "test: logfwd partial-record drop\n"
+        "test: logfwd partial-record drop and identity header\n"
         f"checks: {checks}\n"
         f"result: {'FAIL' if failures else 'PASS'}\n"
         f"log: {LOG}\n"
