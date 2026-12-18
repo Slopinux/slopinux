@@ -27,16 +27,24 @@ static int number(const char *s, uint32_t *out)
 
 static int exchange(unsigned op, uint32_t arg, unsigned timeout, struct message *reply)
 {
+    int64_t start = milliseconds();
     uint32_t id;
-    if (getrandom(&id, sizeof id, 0) != sizeof id || !id ||
+    if (start < 0 || getrandom(&id, sizeof id, 0) != sizeof id || !id ||
         channel_send(UI_FD, (struct message){op,id,arg,timeout}))
         return UI_DENIED;
     struct pollfd fd = {UI_FD, POLLIN, 0};
-    if (poll(&fd, 1, (int)timeout+500) != 1 || !(fd.revents & POLLIN) ||
-        channel_read(UI_FD, reply, MSG_DONTWAIT) || reply->serial != id ||
-        reply->op < UI_DONE || reply->op > UI_READ_ONLY)
-        return op == UI_PRESS ? UI_UNKNOWN : UI_DENIED;
-    return reply->op == UI_READ_ONLY && op == UI_INSPECT ? UI_DONE : (int)reply->op;
+    /* An interrupted caller may have left its reply on this shared channel.
+     * Ignore it without extending the deadline or resending an action. */
+    for (;;) {
+        int64_t now = milliseconds();
+        if (now < start || now-start >= timeout+500 ||
+            poll(&fd, 1, (int)(timeout+500-(now-start))) != 1 || !(fd.revents & POLLIN) ||
+            channel_read(UI_FD, reply, MSG_DONTWAIT) ||
+            reply->op < UI_DONE || reply->op > UI_READ_ONLY)
+            return op == UI_PRESS ? UI_UNKNOWN : UI_DENIED;
+        if (reply->serial == id)
+            return reply->op == UI_READ_ONLY && op == UI_INSPECT ? UI_DONE : (int)reply->op;
+    }
 }
 
 static int usage(void)

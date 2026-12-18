@@ -165,6 +165,13 @@ Exit codes: 0 success, 1 denied, disabled, stale, timeout or unknown outcome,
 action may already have run; check the value rather than repeating blindly.
 Standalone invocations from the serial shell have no grant.
 
+After interrupting a call, wait for its timeout before issuing another command.
+A second request while one is pending revokes the grant. Late replies with a
+different ID are discarded within the original time limit, without retries.
+Malformed packets, failure to queue a reply and requesting target closure also
+revoke access. Desktop teardown kills the script shell only; its descendants
+can keep running as uid 65534 with the serial console open. Avoid background jobs.
+
 ## DRM/KMS presentation
 
 `slopgfx desktop --kms counter palette` requests event-driven page flips
@@ -178,10 +185,10 @@ matching the fbdev mode. No mode or output selection.
 ## Frame benchmark
 
 Run `slopgfx bench` at the graphics image's serial prompt. It uses the
-supervised desktop, waits one second at idle, then drives 600 synthetic
-mouse reports at 60 Hz over ten seconds. Eight overlapping windows comprise
-two live counters and six retained snapshots. One counter is stopped with
-a pending activation; the other is dragged. The command restores text.
+supervised desktop and drives 600 synthetic mouse reports at 60 Hz over ten
+seconds. The drag uses eight retained images after two counters supply their
+initial frames. It does not measure the interactive event loop. Esc or F2
+cancels the run with nonzero status and restores text on tty1.
 
 `cpu_us` is renderer process CPU time during the drag. `copied_pixels`
 counts region copies including cursor restoration, excluding cursor drawing.
@@ -190,8 +197,8 @@ refresh misses. Nearest-rank percentiles measure composition alone and
 synthetic input through completed fbdev copy. There is no flip timestamp here.
 
 2026-12-17, QEMU/KVM bochs-drm 1280×800, Linux 7.3.7-zen1-1-zen,
-Intel i7-1185G7. One run each; timings vary with host load. Idle copies
-and late frames were zero in both.
+Intel i7-1185G7. One run each; timings vary with host load. Neither run
+had late frames.
 
 | Damage | Copied pixels | CPU µs | Compose p50/95/99 µs | Input to copy p50/95/99 µs |
 |---|---:|---:|---|---|
@@ -201,7 +208,7 @@ and late frames were zero in both.
 `slopgfx bench --kms` additionally reports `input_to_event_us`, from the
 synthetic mouse report to receipt of the driver's completion event. `late`
 then uses event receipt instead of copy completion. A paired run on the
-same setup (600 samples each, zero late frames or idle copies):
+same setup (600 samples each, zero late frames):
 
 | Backend | Copied pixels | CPU µs | Compose p50/95/99 µs | Input to copy µs | Input to event µs |
 |---|---:|---:|---|---|---|

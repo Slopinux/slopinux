@@ -1,10 +1,12 @@
 /* Optional Linux test client. Compiled in build/ with host Wayland only. */
 #define _GNU_SOURCE
-#include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include "xdg.h"
+
+#define CHECK(expr) do { if (!(expr)) exit(EXIT_FAILURE); } while (0)
 
 enum { W = 356, H = 182, PITCH = W+3 };
 static struct wl_compositor *compositor;
@@ -15,7 +17,7 @@ static int configured, released, completed, entered, pressed, lifted;
 
 static void global(void *data, struct wl_registry *r, uint32_t id, const char *name, uint32_t v)
 {
-    assert(v == 1);
+    CHECK(v == 1);
     if (!strcmp(name, "wl_compositor"))
         compositor = wl_registry_bind(r, id, &wl_compositor_interface, 1);
     if (!strcmp(name, "wl_shm"))
@@ -42,14 +44,14 @@ static void done(void *data, struct wl_callback *cb, uint32_t time)
 static void enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s,
                   wl_fixed_t x, wl_fixed_t y)
 {
-    assert(s == data && wl_fixed_to_int(x) == 17 && wl_fixed_to_int(y) == 23);
+    CHECK(s == data && wl_fixed_to_int(x) == 17 && wl_fixed_to_int(y) == 23);
     entered++;
 }
 
 static void button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time,
                    uint32_t code, uint32_t state)
 {
-    assert(entered && code == 272);
+    CHECK(entered && code == 272);
     if (state == WL_POINTER_BUTTON_STATE_PRESSED)
         pressed++;
     else
@@ -64,19 +66,19 @@ int main(void)
     static const struct wl_callback_listener frame = {.done=done};
     static const struct wl_pointer_listener ptr = {.enter=enter, .button=button};
     struct wl_display *d = wl_display_connect(NULL);
-    assert(d);
+    CHECK(d);
     wl_registry_add_listener(wl_display_get_registry(d), &reg, NULL);
-    assert(wl_display_roundtrip(d) >= 0 && compositor && wm && seat && shm);
+    CHECK(wl_display_roundtrip(d) >= 0 && compositor && wm && seat && shm);
     struct wl_surface *s = wl_compositor_create_surface(compositor);
     wl_pointer_add_listener(wl_seat_get_pointer(seat), &ptr, s);
     struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm, s);
     xdg_surface_add_listener(xs, &role, NULL);
     struct xdg_toplevel *top = xdg_surface_get_toplevel(xs);
     wl_surface_commit(s);
-    assert(wl_display_roundtrip(d) >= 0 && configured == 1);
+    CHECK(wl_display_roundtrip(d) >= 0 && configured == 1);
     int fd = memfd_create("lab", MFD_CLOEXEC);
     uint32_t pixels[H][PITCH];
-    assert(fd >= 0 && !ftruncate(fd, sizeof pixels));
+    CHECK(fd >= 0 && !ftruncate(fd, sizeof pixels));
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, sizeof pixels);
     struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 0, W, H, PITCH*4, WL_SHM_FORMAT_XRGB8888);
     wl_buffer_add_listener(b, &buf, NULL);
@@ -85,19 +87,19 @@ int main(void)
         for (int y = 0; y < H; y++)
             for (int x = 0; x < PITCH; x++)
                 pixels[y][x] = i*65536 + y*W+x;
-        assert(pwrite(fd, pixels, sizeof pixels, 0) == sizeof pixels);
+        CHECK(pwrite(fd, pixels, sizeof pixels, 0) == sizeof pixels);
         wl_surface_attach(s, b, 0, 0);
         wl_surface_damage(s, 0, 0, W, H);
         wl_callback_add_listener(wl_surface_frame(s), &frame, NULL);
         wl_surface_commit(s);
-        assert(wl_display_roundtrip(d) >= 0 && released == i && completed == i);
-        assert(entered == 1 && pressed == i && lifted == i);
+        CHECK(wl_display_roundtrip(d) >= 0 && released == i && completed == i);
+        CHECK(entered == 1 && pressed == i && lifted == i);
     }
     wl_buffer_destroy(b);
     xdg_toplevel_destroy(top);
     xdg_surface_destroy(xs);
     wl_surface_destroy(s);
-    assert(wl_display_flush(d) >= 0 && !close(fd));
+    CHECK(wl_display_flush(d) >= 0 && !close(fd));
     wl_display_disconnect(d);
     return 0;
 }
