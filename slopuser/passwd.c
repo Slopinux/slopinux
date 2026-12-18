@@ -48,8 +48,8 @@ static const char *program = "passwd";
  * Seconds to wait after a wrong old password before reporting it, as login does after
  * a failed login (D-083). This fixed delay is friction for someone typing guesses at
  * the prompt, not the guessing limit: a caller can still end it with a signal or run
- * several processes. The shared per-account failure policy in attempts.c (D-179)
- * bounds guessing across both passwd and login; PBKDF2 is the cost per guess.
+ * several processes. The shared per-account failure policy in attempts.c (D-194)
+ * bounds non-root reauthentication in passwd; PBKDF2 is the cost per guess.
  */
 #define WRONG_PASSWORD_DELAY 2
 
@@ -61,6 +61,7 @@ static uid_t test_euid;
 static int have_test_uid;
 static int have_test_euid;
 static int fail_drop;
+static int interrupt_verify;
 
 static uid_t real_uid(void)
 {
@@ -377,6 +378,13 @@ static int verify_old_password(const char *root_dir, const char *hash, const cha
         return -1;
     }
     status = auth_verify_password(password, hash) == 1;
+#ifdef SLOPPASSWD_TEST
+    if (interrupt_verify) {
+        if (kill(getpid(), SIGKILL) != 0)
+            _exit(125);
+        _exit(126);
+    }
+#endif
     if (auth_attempt_finish_now(root_dir, name, allow_owner(), status, &attempt) != 0) {
         state_error = errno;
         slop_wipe(password, sizeof password);
@@ -453,6 +461,10 @@ int main(int argc, char **argv)
             break;
         }
 #ifdef SLOPPASSWD_TEST
+        if (strcmp(option, "--interrupt-verify") == 0) {
+            interrupt_verify = 1;
+            continue;
+        }
         if (strcmp(option, "--root") == 0 && index + 1 < argc) {
             root = argv[++index];
             have_test_root = 1;
@@ -648,7 +660,7 @@ int main(int argc, char **argv)
         }
     }
     /* A successful password change clears the account's failure policy state,
-     * including a root reset of an account that was in cooldown (D-179). Done
+     * including a root reset of an account that was in cooldown (D-194). Done
      * before the shadow write so a malformed state stops the change. */
     if (auth_attempt_reset(root, names, allow_owner()) != 0) {
         (void)fprintf(stderr, "%s: cannot reset the attempt state: %s\n", program,

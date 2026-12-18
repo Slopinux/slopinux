@@ -4,8 +4,8 @@
 #include <time.h>
 
 /*
- * Shared per-account authentication-attempt policy for login and passwd
- * (issue #118, D-179).
+ * Per-account policy for non-root passwd reauthentication
+ * (issue #118, D-194).
  *
  * State is the root-owned, mode-0600 file /etc/.slopuser.attempts: a versioned
  * header followed by sorted "NAME FAILURES LAST_UNIX_TIME" lines. A separate
@@ -34,7 +34,7 @@ unsigned long auth_attempt_cooldown(unsigned long failures);
 
 /*
  * Begin a verification for `name`: take the per-account pending lock, then
- * inspect the state under the state lock and release the state lock again.
+ * durably charge an allowed attempt before releasing the state lock.
  * Returns 1 when the account is in an active cooldown (the caller must not
  * run PBKDF2 and must not count the attempt), 0 when verification may proceed
  * (the pending lock stays held in `attempt` until finish or abort), or -1 on
@@ -49,7 +49,7 @@ int auth_attempt_begin_now(const char *root, const char *name,
                            struct auth_attempt *attempt);
 
 /*
- * Finish an allowed attempt: record a failure when `success` is 0, reset the
+ * Finish an allowed attempt: retain the charge when `success` is 0, reset the
  * account when `success` is nonzero, persist the state, and release the
  * pending lock. Returns 0, or -1 (errno set; the lock is still released).
  */

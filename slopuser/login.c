@@ -3,10 +3,8 @@
  * (Stage 6 #5b). slopinit runs getty on the console; getty execs login with the
  * user name, and login replaces itself with the shell after dropping privileges.
  * A failed attempt is journaled through the root-only ingest socket with the fixed
- * service name "login" and ends after a two-second delay. The shared per-account
- * attempt policy in attempts.c (D-179) bounds failures and adds cooldowns; the
- * fixed delay remains friction. Exiting the shell ends the login process, so
- * slopinit restarts getty and the login prompt returns.
+ * service name "login" and ends after a two-second delay. Exiting the shell ends
+ * the login process, so slopinit restarts getty and the login prompt returns.
  */
 
 #include <errno.h>
@@ -21,13 +19,11 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "attempts.h"
 #include "auth.h"
 #include "slopcrypto.h"
 
 #define PASSWD_FILE "/etc/passwd"
 #define SHADOW_FILE "/etc/shadow"
-#define ATTEMPTS_FILE "/etc/.slopuser.attempts"
 #define DEFAULT_SHELL "/bin/slopsh"
 #define FAILURE_DELAY 2
 
@@ -118,23 +114,6 @@ static const char *unsafe_database(const char *path, int error)
     return database_reason;
 }
 
-static const char *attempt_state_failure(int error)
-{
-    const char *detail;
-
-    if (error == EINVAL)
-        detail = "malformed state";
-    else if (error == EPERM)
-        detail = "unsafe state file";
-    else if (error == E2BIG)
-        detail = "state file too large";
-    else
-        detail = strerror(error);
-    (void)snprintf(database_reason, sizeof database_reason,
-                   "unsafe attempt state: %s: %s", ATTEMPTS_FILE, detail);
-    return database_reason;
-}
-
 /* Return 1 on success with the passwd entry copied to `account`, 0 on failure with a
  * journal reason in *reason, -1 when the identity database itself is unsafe or cannot
  * be read. Every failure does the same dummy PBKDF2 work or a real verification, and
@@ -200,33 +179,7 @@ static int authenticate(const char *user, const char *password,
         *reason = "account is locked";
         return 0;
     }
-    {
-        struct auth_attempt attempt;
-        int state;
-
-        state = auth_attempt_begin_now("/etc", user, 0, &attempt);
-        if (state < 0) {
-            auth_waste_time(password);
-            *reason = attempt_state_failure(errno);
-            return 0;
-        }
-        if (state > 0) {
-            /* Active cooldown: keep the uniform dummy work and failure delay, do
-             * not verify this password or count another failure (D-179). */
-            auth_waste_time(password);
-            *reason = "too many failed attempts";
-            return 0;
-        }
-        verified = auth_verify_password(password, sp->sp_pwdp);
-        if (auth_attempt_finish_now("/etc", user, 0, verified == 1, &attempt) != 0) {
-            if (verified == 1) {
-                *reason = attempt_state_failure(errno);
-                return 0;
-            }
-            *reason = verified < 0 ? "invalid password hash" : "authentication failure";
-            return 0;
-        }
-    }
+    verified = auth_verify_password(password, sp->sp_pwdp);
     if (verified != 1) {
         *reason = verified < 0 ? "invalid password hash" : "authentication failure";
         return 0;

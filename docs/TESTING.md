@@ -363,7 +363,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   (`SLOPUSER_TEST_FAIL_SYNC=staged`) changes nothing and leaves nothing; and the usage
   text explains exit status 143. It also checks that a successful `slopuser passwd`
   resets the target's `/etc/.slopuser.attempts` record and that malformed attempt
-  state refuses the change untouched (D-179). Report in
+  state refuses the change untouched (D-194). Report in
   `build/reports/slopuser-*.txt` (#3).
 - `make slopuser-auth-test-run` (part of `make check`) — the D-045 hash format against
   fixed PBKDF2 vectors, malformed iteration/salt/digest fields, the `!`/`*` lock
@@ -373,7 +373,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopuser` and their UBSan builds still calls `slop_wipe` (D-082); and
   `scripts/check-no-test-hooks.sh`, which the audit of those six binaries runs, passing
   on them and failing on `slopuser-test`, `passwd-test` and their UBSan builds (D-083).
-  The shared attempt-policy section (D-179, 153 checks total) covers the cooldown
+  The shared attempt-policy section (D-194, 154 checks total) covers the cooldown
   schedule, failed/parallel pending-lock serialization with fork and poll, success
   reset, the 15-minute expiry boundary, future-timestamp liveness, stale temporary
   cleanup and malformed/mode/symlink/hard-link/oversize/lock tampering. Report in
@@ -391,7 +391,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `passwd` stopped while it holds the lock (`SLOPUSER_TEST_STOP_AT=staged:shadow`):
   another change gives up after the lock wait and writes nothing, the caller kills it
   and the next change removes its staged file, or continues it and the change
-  completes (D-083). D-179 adds six parallel wrong old-password attempts bounded to
+  completes (D-083). D-194 checks SIGKILL after verification preserves the charge and adds six parallel wrong old-password attempts bounded to
   one recorded failure after a seeded count of four, cooldown refusal of a correct
   password with unchanged state, the 30 s/60 s expiry boundaries, success reset,
   15-minute reset, root reset, and symlink/malformed/mode/hard-link/oversize/lock
@@ -1136,15 +1136,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   shipped count, D-045), a wrong old password refused only after at least 1.8 s and,
   after alice's `passwd`, `/etc/shadow` root:root, mode 0600, one link, with no
   temporary file or intent record left in `/etc` (D-083), the `login` failure records
-  in `sloplog`, and a clean poweroff (D-048). D-179 adds checks through the real
+  in `sloplog`, and a clean poweroff (D-048). D-194 adds checks through the real
   `login`/`passwd` binaries: `/etc/.slopuser.attempts` root:root 0600 single-link with
-  no temporary file and no leftover records, six parallel wrong logins bounded to
-  count 5, a correct password refused during cooldown with unchanged record, an
-  expired record allowing login and cleared on success, and symlink/malformed/
-  non-root-owned state refused with the state unchanged. The report records the
+  no temporary file and no leftover records, six parallel login failures with no state,
+  successful login despite expired, malformed, symlinked and non-root-owned state,
+  and no mutation by login. The report records the
   accelerator, the deadlines and the time of each PBKDF2 step (D-081), and the
   requested and booted image; the first check is that they are the same file
-  (74 checks).
+  (72 checks).
 - `make run-test-slopinit-ubsan` (part of `run-tests`) — the slopinit self-test image
   rebuilt with `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan` and
   `slopsh-ubsan`; it must print the normal 144-check `slopinit-selftest: PASS` banner,
@@ -1152,7 +1151,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-login-ubsan` (part of `run-tests`) — the console-login image with
   `login-ubsan`, `passwd-ubsan`, `slopbox-ubsan`, `slopsh-ubsan`, `slopinit-ubsan` and
   `sloplogd-ubsan`, booted through its own target `make run-login-ubsan`
-  (`RUN_TARGET`); all 74 login/passwd checks must pass, including that QEMU got the
+  (`RUN_TARGET`); all 72 login/passwd checks must pass, including that QEMU got the
   UBSan image. Both UBSan console suites get 70 s per PBKDF2 step instead of 25 s (see
   "QEMU accelerator and deadlines"). Until 2026-12-06 this suite started `make
   run-login`, whose recipe sets the normal image itself, so it booted the normal login

@@ -23,7 +23,7 @@ for binary in "$@"; do
         status=2
         continue
     fi
-    found=$(LC_ALL=C grep -a -o -e 'SLOPUSER_TEST_[A-Z_]*' -e '--euid' -e '--fail-drop' \
+    found=$(LC_ALL=C grep -a -o -e 'SLOPUSER_TEST_[A-Z_]*' -e '--euid' -e '--fail-drop' -e '--interrupt-verify' \
         "$binary" | LC_ALL=C sort -u | tr '\n' ' ')
     if [ -n "$found" ]; then
         echo "check-no-test-hooks: $binary contains test-only hooks: $found" >&2

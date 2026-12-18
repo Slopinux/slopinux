@@ -1,6 +1,6 @@
 /*
- * Shared per-account authentication-attempt policy for login and passwd
- * (issue #118, D-179).
+ * Per-account policy for non-root passwd reauthentication
+ * (issue #118, D-194).
  *
  * The state file is root-owned, mode 0600 and at most 64 KiB, with a fixed
  * header and sorted records:
@@ -9,7 +9,7 @@
  *     NAME FAILURES LAST_UNIX_TIME
  *
  * It is always read and written under a short exclusive flock(2) on
- * .slopuser.attempts.lock and replaced atomically through db_write_atomic().
+ * .slopuser.attempts.lock and replaced atomically through write_state_atomic().
  * A byte-range record lock on the same lock file (one byte chosen by a hash
  * of the account name) is held for the duration of one account's password
  * verification, so concurrent attempts for that account serialize and see
@@ -760,11 +760,11 @@ static int write_state_atomic(const char *path, const char *data, size_t length,
             return -1;
         }
         owner = source.st_uid;
-        group = source.st_gid;
+        group = allow_nonroot_owner ? source.st_gid : 0;
         (void)close(source_fd);
     } else if (errno == ENOENT) {
         owner = geteuid();
-        group = getegid();
+        group = allow_nonroot_owner ? getegid() : 0;
     } else {
         return -1;
     }
@@ -859,6 +859,29 @@ static int attempt_begin(const char *root, const char *name, int allow_nonroot_o
         if (elapsed < (unsigned long long)seconds)
             cooldown = 1;
     }
+    /* Commit the charge before the caller can learn the verification result.
+     * Only success reverses it; abort, death and I/O errors fail closed. */
+    if (!cooldown) {
+        char *charged = NULL;
+        size_t size = 0;
+        int changed = 0;
+        unsigned long failures = 1;
+
+        if (exists && target.name != NULL && !entry_stale(now, target.last))
+            failures = target.failures < AUTH_ATTEMPTS_FAILURE_CAP ?
+                       target.failures + 1 : AUTH_ATTEMPTS_FAILURE_CAP;
+        if (build_state(data, length, exists, name, 1, failures,
+                        (unsigned long long)now, now, 1, &charged, &size,
+                        &changed) != 0)
+            goto cleanup;
+        int status = write_state_atomic(state_path, charged, size, allow_nonroot_owner);
+        saved = errno;
+        free(charged);
+        if (status != 0) {
+            errno = saved;
+            goto cleanup;
+        }
+    }
     free(data);
     data = NULL;
     if (flock(fd, LOCK_UN) != 0)
@@ -906,7 +929,6 @@ static int attempt_finish(const char *root, const char *name,
     int exists = 0;
     int changed = 0;
     struct parsed_line target;
-    unsigned long new_failures = 1;
     int fd;
     int saved_errno = 0;
 
@@ -914,6 +936,8 @@ static int attempt_finish(const char *root, const char *name,
         return errno = EINVAL, -1;
     fd = attempt->lock_fd;
     attempt->lock_fd = -1;
+    if (!success)
+        return close(fd); /* The charge is already durable. */
     if (root == NULL || !valid_name_string(name) ||
         (!use_wall_clock && now < 0)) {
         (void)close(fd);
@@ -942,14 +966,7 @@ static int attempt_finish(const char *root, const char *name,
         saved_errno = errno;
         goto fail_unlock;
     }
-    if (!success && exists && target.name != NULL &&
-        !entry_stale(now, target.last)) {
-        if (target.failures < AUTH_ATTEMPTS_FAILURE_CAP)
-            new_failures = target.failures + 1;
-        else
-            new_failures = AUTH_ATTEMPTS_FAILURE_CAP;
-    }
-    if (build_state(old_data, old_length, exists, name, !success, new_failures,
+    if (build_state(old_data, old_length, exists, name, 0, 0,
                     (unsigned long long)now, now, 1, &new_data, &new_length,
                     &changed) != 0) {
         saved_errno = errno;

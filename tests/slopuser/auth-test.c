@@ -611,6 +611,8 @@ static void test_attempt_policy(void)
     check(auth_attempt_begin(root, "alice", 1, (time_t)last + 2, &attempt) == 0,
           "attempt policy: a reset account can begin again");
     auth_attempt_abort(&attempt);
+    check(state_is(state, "slopuser-attempts 1\nalice 1 1000002\n"),
+          "attempt policy: an interrupted verification stays charged");
 
     (void)unlink(state);
     if (attempt_fail_n(root, "alice", (time_t)last, 5) != 0)

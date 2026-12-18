@@ -209,7 +209,7 @@ if run unlock alice; then
     fail "double unlock was accepted"
 fi
 
-# Issue #118 / D-179: a successful slopuser password change clears the account's
+# Issue #118 / D-194: a successful slopuser password change clears the account's
 # shared failure record; malformed attempt state refuses the change untouched.
 attempts=$ETC/.slopuser.attempts
 printf 'slopuser-attempts 1\nalice 9 %s\n' "$(date +%s)" >"$attempts"
@@ -880,7 +880,7 @@ fi
     echo "test: slopuser account administration"
     echo "when: $stamp"
     echo "root: $ETC"
-    echo "checks: accounts, groups, locks, password hashes, crash-safe edits, lock waits, attempt-state reset and tamper refusal (D-179)"
+    echo "checks: accounts, groups, locks, password hashes, crash-safe edits, lock waits, attempt-state reset and tamper refusal (D-194)"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

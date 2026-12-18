@@ -421,7 +421,7 @@ def run(make):
               console.wait_for(b"account expired for 'expired'", 10))
         check("the shell survives sloplog", console.wait_for(SHELL_PROMPT))
 
-        # Issue #118 / D-179: the shared per-account failure policy, exercised
+        # Issue #118 / D-194: the shared per-account failure policy, exercised
         # through the real root-owned /etc files and real login/passwd binaries.
         start = len(console.output)
         console.type(b"stat /etc/.slopuser.attempts; ls -a /etc; "
@@ -440,9 +440,7 @@ def run(make):
         check("successful logins and password changes left no attempt records",
               entries == {})
 
-        # Six parallel wrong logins for alice: with one pending verification per
-        # account, five verify and set count 5/cooldown 30 s; the sixth is refused
-        # by the cooldown without adding a failure.
+        # Local login has no budget, even in parallel.
         parallel_command = (
             b"rm -f /etc/.slopuser.attempts; "
             b"(printf 'wrong\\n' | /bin/login alice >/tmp/par1.out 2>&1) & "
@@ -463,22 +461,10 @@ def run(make):
             b"parallel-output", 30)
         check("all six parallel wrong logins say Login incorrect",
               par_done and par_out.count(b"Login incorrect") == 6)
-        entries = read_attempts(console)
-        check("six parallel failures record count 5 once and enter cooldown",
-              entries is not None and set(entries) == {"alice"} and
-              entries["alice"][0] == 5)
-        before_cooldown = entries
-
-        status, out = login_from_root_shell(
-            console, b"alice", b"newsecret", b"cooldown",
-            max(60, int(LOGIN_TIMEOUT)))
-        check("the correct password is refused during the 30 s cooldown",
-              status == 1 and b"Login incorrect" in out)
-        check("a cooldown refusal leaves the failure record unchanged",
-              read_attempts(console) == before_cooldown)
+        check("console failures create no attempt state", read_attempts(console) is None)
 
         # A stale record (last failure 15+ minutes ago) no longer blocks: the correct
-        # password logs in and clears the record.
+        # password logs in without touching the record.
         ok = write_fixture(
             console,
             b"printf 'slopuser-attempts 1\\nalice 5 1\\n' "
@@ -490,11 +476,11 @@ def run(make):
             max(60, int(LOGIN_TIMEOUT)))
         check("an expired attempts record allows the correct password",
               status == 0 and b"Login incorrect" not in out)
-        check("a successful login clears the expired attempts record",
-              read_attempts(console) == {})
+        check("a successful login preserves the expired attempts record",
+              read_attempts(console) == {"alice": (5, 1)})
 
         # Tampering: symlinked, malformed and non-root-owned state files are
-        # refused through the real login privilege boundary and left unchanged.
+        # irrelevant to console login and must remain untouched.
         ok = write_fixture(
             console,
             b"rm -f /etc/.slopuser.attempts; "
@@ -506,8 +492,8 @@ def run(make):
         status, out = login_from_root_shell(
             console, b"alice", b"newsecret", b"tamper-link",
             max(60, int(LOGIN_TIMEOUT)))
-        check("login refuses a symlinked attempts state",
-              status == 1 and b"Login incorrect" in out)
+        check("console login ignores a symlinked attempts state",
+              status == 0 and b"Login incorrect" not in out)
         link_out, link_done = run_marked(
             console, b"readlink /etc/.slopuser.attempts; "
                      b"cat /tmp/attempts.target", b"link-check", 15)
@@ -527,8 +513,8 @@ def run(make):
         status, out = login_from_root_shell(
             console, b"alice", b"newsecret", b"tamper-bad",
             max(60, int(LOGIN_TIMEOUT)))
-        check("login refuses a malformed attempts state",
-              status == 1 and b"Login incorrect" in out)
+        check("console login ignores a malformed attempts state",
+              status == 0 and b"Login incorrect" not in out)
         bad_out, bad_done = run_marked(
             console, b"cat /etc/.slopuser.attempts", b"bad-check", 15)
         check("a malformed attempts state is left unchanged",
@@ -544,8 +530,8 @@ def run(make):
         status, out = login_from_root_shell(
             console, b"alice", b"newsecret", b"tamper-owner",
             max(60, int(LOGIN_TIMEOUT)))
-        check("login refuses an attempts state not owned by root",
-              status == 1 and b"Login incorrect" in out)
+        check("console login ignores an attempts state not owned by root",
+              status == 0 and b"Login incorrect" not in out)
         owner_out, owner_done = run_marked(
             console, b"stat /etc/.slopuser.attempts; "
                      b"cat /etc/.slopuser.attempts", b"owner-check", 15)
@@ -631,8 +617,8 @@ def main():
         "shadow after passwd, logout, "
         "old/new password, root login, 600,000-iteration hashes in /etc/shadow, "
         "failure journal, root:root 0600 /etc/.slopuser.attempts, six parallel "
-        "failures bounded to count 5, cooldown refusal, expiry/recovery, "
-        "symlink/malformed/non-root-owned tamper refusal, poweroff\n"
+        "failures without counting, expired record preserved, "
+        "symlink/malformed/non-root-owned state ignored, poweroff\n"
         f"result: {'PASS' if result == 0 else 'FAIL'}\n"
         f"log: {LOG}\n")
     if result == 0:

@@ -693,8 +693,9 @@ network drivers are requested (D-100).
   write and runs no external command. It reads every password before taking
   `/etc/.slopuser.lock` and re-checks the account and the stored hash under it, and it
   waits two seconds after a wrong old password, as `login` does; that fixed delay is
-  friction, not the limit on guessing. Both `login` and `passwd` enforce the shared
-  per-account failure policy of D-179 in `/etc/.slopuser.attempts` (root:root 0600,
+  friction, not the limit on guessing. Root and console `login` are exempt. Non-root
+  `passwd` charges before verification and removes the charge on success under the
+  per-account failure policy of D-194 in `/etc/.slopuser.attempts` (root:root 0600,
   regular, single-linked, bounded at 64 KiB, versioned sorted records, atomic
   `fsync`+rename writes): five failures impose cooldowns of 30 s, 60 s, 2 min, 4 min
   and then 5 min (capped), reset by successful authentication or password change or
@@ -703,8 +704,8 @@ network drivers are requested (D-100).
   updates take a short exclusive `flock` on `/etc/.slopuser.attempts.lock`, and one
   per-account `fcntl` byte-range lock is held during PBKDF2 so parallel verifications
   for an account serialize without holding the state lock across PBKDF2. Unsafe or
-  malformed attempt state fails closed; the console still says only `Login
-  incorrect`. Its real uid stays the caller's, so the caller can signal it,
+  malformed attempt state refuses password changes but never blocks console
+  login. The real uid of `passwd` stays the caller's, so the caller can signal it,
   also while it holds the lock; other edits then give up after 10 s (D-083). The
   console `getty` unit (`console = interactive`) hands its controlling
   terminal to `/bin/getty`; the dual-console image runs the same getty on `ttyS0` and
@@ -748,7 +749,7 @@ network drivers are requested (D-100).
   including a pending intent record or a leftover temporary file, slopinit names the
   line when a unit's `user`/`group` cannot be resolved, and `login` journals it while
   the console only says `Login incorrect`. `/etc/.slopuser.attempts` is the shared
-  account-attempt state (D-179); it has its own lock file and atomic writer, stale
+  account-attempt state (D-194); it has its own lock file and atomic writer, stale
   `.slopuser.attempts.tmp.PID.RANDOM` files are removed under that lock, and a
   malformed or unsafe attempts file fails closed until root removes it (for example
   from the `slop.rescue` shell); `slopuser check` does not validate it. The test builds' fault hooks

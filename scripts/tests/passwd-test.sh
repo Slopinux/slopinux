@@ -693,7 +693,7 @@ else
 fi
 reset_database
 
-# Issue #118 / D-179: shared per-account failure policy. A seeded count of four
+# Issue #118 / D-194: shared per-account failure policy. A seeded count of four
 # lets six parallel wrong attempts race for the same account's pending verification
 # lock: at most one can verify and move the count to five (active 30 s cooldown), the
 # other five must be refused without adding failures.
@@ -735,6 +735,13 @@ tamper_refused() {
     fi
 }
 reset_database
+write_attempts
+rc=0
+printf 'wrong\n' | "$BIN" --root "$ETC" --uid 1000 --euid 0 --interrupt-verify alice \
+    >"$SCRATCH/interrupted.out" 2>&1 || rc=$?
+if [ "$rc" != 137 ] || [ "$(attempt_count alice)" != 1 ]; then
+    fail "a kill after verification must leave one charged attempt (status $rc)"
+fi
 now=$(date +%s)
 write_attempts "alice 4 $now"
 par_pids=
@@ -925,7 +932,7 @@ fi
     echo "test: passwd on a scratch /etc (Stage 6 #5b)"
     echo "when: $stamp"
     echo "root: $ETC"
-    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, expired/inactive account refusal with no state leak and root reset, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock, 2 s wrong-password delay, stale temporary file removed by the next change, SIGTERM deferred until the change is complete, a stopped lock holder: waiters give up, the caller kills or continues it, shared per-account attempt policy: parallel failures, cooldown schedule and bypass refusal, success reset, expiry/recovery, state and lock tampering (D-179)"
+    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, expired/inactive account refusal with no state leak and root reset, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock, 2 s wrong-password delay, stale temporary file removed by the next change, SIGTERM deferred until the change is complete, a stopped lock holder: waiters give up, the caller kills or continues it, shared per-account attempt policy: parallel failures, cooldown schedule and bypass refusal, success reset, expiry/recovery, state and lock tampering (D-194)"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

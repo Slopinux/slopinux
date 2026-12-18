@@ -235,8 +235,7 @@ GETTY := $(BIN)/getty
 GETTY_OBJS := $(OBJ)/slopuser/getty.o $(SLOPUSER_AUTH_OBJ)
 GETTY_AUDIT := $(BUILD)/.audit-getty
 LOGIN := $(BIN)/login
-LOGIN_OBJS := $(OBJ)/slopuser/login.o $(SLOPUSER_AUTH_OBJ) \
-              $(SLOPUSER_ATTEMPTS_OBJ)
+LOGIN_OBJS := $(OBJ)/slopuser/login.o $(SLOPUSER_AUTH_OBJ)
 LOGIN_AUDIT := $(BUILD)/.audit-login
 PASSWD := $(BIN)/passwd
 PASSWD_OBJS := $(OBJ)/slopuser/passwd.o $(OBJ)/slopuser/db.o \
