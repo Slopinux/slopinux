@@ -23,11 +23,13 @@
 #include "gfx.h"
 #include "hold.h"
 #include "image.h"
+#include "ui.h"
 
 static void usage(void)
 {
     (void)fputs("usage: slopgfx info\n"
-                "       slopgfx desktop [APP [APP]]  (counter or palette)\n"
+                "       slopgfx desktop [--observe|--control N SCRIPT] [APP [APP]]\n"
+                "         N: 1 or 2; APP: counter or palette\n"
                 "       slopgfx mode\n"
                 "       slopgfx clear RRGGBB [--hold SECONDS]\n"
                 "       slopgfx image FILE.ppm [--hold SECONDS]\n"
@@ -396,6 +398,8 @@ static int command_demo(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+    if (argc && (!strcmp(argv[0], "slopui") || !strcmp(argv[0], "/bin/slopui")))
+        return slopui_main(argc, argv);
     if (argc < 2) {
         usage();
         return 2;

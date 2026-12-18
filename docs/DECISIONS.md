@@ -181,6 +181,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-178 | Paired display slots and replacement releases | [slopgfx](slopgfx/DECISIONS.md) |
 | D-179 | Private desktop application launch contract | [slopgfx](slopgfx/DECISIONS.md) |
 | D-180 | Counter controls and atomic snapshots | [slopgfx](slopgfx/DECISIONS.md) |
+| D-181 | Scoped Slopsh control of one display client | [slopgfx](slopgfx/DECISIONS.md) |
 | D-187 | slopnet DHCP removes lease state and restores the configured resolver | [slopnet](slopnet/DECISIONS.md) |
 | D-189 | CI runs the suites in parallel with make -j (amends D-085) | project (this file) |
 | D-190 | slopbox applet help is declared per command | [slopbox](slopbox/DECISIONS.md) |

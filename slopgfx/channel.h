@@ -9,12 +9,16 @@ enum {
     CLIENT_W = 356, CLIENT_H = 182,
     MAX_W = 4096-4, MAX_H = 2160-36-38, SLOT_BYTES = MAX_W * MAX_H * 4,
     POOL_BYTES = 2*SLOT_BYTES, CHANNEL_FD = 3, SLOT_FD = 4,
-    HELLO = 1, CONFIGURE, PRESS, COMMIT, RELEASE, ACTIVATE, CLOSE
+    GRANT_FD = 5, UI_FD = 9,
+    HELLO = 1, CONFIGURE, PRESS, COMMIT, RELEASE, ACTIVATE, CLOSE, INVOKE,
+    UI_INSPECT, UI_ENABLED, UI_PAUSED, UI_EQUALS, UI_PRESS,
+    UI_DONE, UI_DENIED, UI_DISABLED, UI_STALE, UI_TIMEOUT, UI_UNKNOWN, UI_READ_ONLY
 };
 struct message { uint32_t op, serial, x, y; };
 
 int channel_send(int fd, struct message m);
 int channel_read(int fd, struct message *m, int flags);
+int64_t milliseconds(void);
 
 struct peer {
     int fd;
@@ -34,7 +38,7 @@ struct peer {
 
 struct desktop;
 struct application;
-int peer_start(struct peer *p, const struct application *app);
+int peer_start(struct peer *p, const struct application *app, int grant);
 void peer_stop(struct peer *p);
 int peer_close(struct peer *p, int64_t now);
 int peer_closing(const struct peer *p);

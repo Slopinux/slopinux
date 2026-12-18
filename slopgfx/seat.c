@@ -9,12 +9,12 @@
 #include <sys/ioctl.h>
 #include <sys/signalfd.h>
 #include <sys/wait.h>
-#include <time.h>
 #include <unistd.h>
 
 #include "desktop.h"
 #include "channel.h"
 #include "fb.h"
+#include "ui.h"
 
 /* Linux x86_64 evdev and vt_ioctl(4), D-006. */
 struct event {
@@ -69,14 +69,6 @@ static void disconnect(struct desktop *d, struct peer peers[2], unsigned id)
     peer_stop(&peers[id-1]);
 }
 
-static int64_t milliseconds(void)
-{
-    struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts))
-        return -1;
-    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static void request_close(struct desktop *d, struct peer peers[2], unsigned id)
 {
     int64_t now = milliseconds();
@@ -125,7 +117,7 @@ static int close_timeout(struct desktop *d, struct peer peers[2])
 }
 
 static int interact(struct desktop *d, int parent, int keyboard, int mouse,
-                    struct peer peers[2])
+                    struct peer peers[2], struct automation *ui, const struct session *session)
 {
     sigset_t mask;
     if (sigemptyset(&mask) || sigaddset(&mask, SIGCHLD))
@@ -134,22 +126,36 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
     if (children < 0)
         return 1;
     struct pollfd fds[] = {{parent,POLLIN,0}, {keyboard,POLLIN,0}, {mouse,POLLIN,0},
-                           {-1,POLLIN,0}, {-1,POLLIN,0}, {children,POLLIN,0}};
+                           {-1,POLLIN,0}, {-1,POLLIN,0}, {children,POLLIN,0},
+                           {-1,POLLIN,0}};
     int dropped = 0, alt = 0;
+    int showing = 0;
     desktop_present(d);
     if (printf("slopgfx: desktop ready renderer=%d\nslopgfx: clients=%d",
                (int)getpid(), (int)peers[0].pid) < 0 ||
         (peers[1].fd >= 0 && printf(",%d", (int)peers[1].pid) < 0) ||
-        putchar('\n') < 0 || fflush(stdout) != 0)
+        putchar('\n') < 0 || fflush(stdout) != 0 || ui_start(ui, session, peers))
         return 1;
     for (;;) {
         int timeout = close_timeout(d, peers);
+        int next = ui_step(ui, fds[6].revents, milliseconds());
+        if (showing != (ui->fd >= 0)) {
+            showing = ui->fd >= 0;
+            desktop_grant(d, showing ? session->target : 0, session->invoke);
+        }
+        fds[6].revents = 0;
+        if (next >= 0 && (timeout < 0 || next < timeout))
+            timeout = next;
+        fds[6].fd = ui->fd;
+        fds[6].events = ui->request.op ? 0 : POLLIN;
         desktop_present(d);
         for (unsigned i = 0; i < 2; i++)
             fds[3+i].fd = peer_closing(&peers[i]) ? -1 : peers[i].fd;
-        if (poll(fds, 6, timeout) < 0) {
-            if (errno == EINTR)
+        if (poll(fds, 7, timeout) < 0) {
+            if (errno == EINTR) {
+                fds[6].revents = 0;
                 continue;
+            }
             return 1;
         }
         if (fds[0].revents)
@@ -201,6 +207,8 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                         return 0;
                     if (e.code == 60)
                         return SWITCH;
+                    if (e.code == 66)
+                        ui_revoke(ui);
                     if (alt && e.code == 15)
                         desktop_cycle(d);
                     unsigned id = desktop_focus(d);
@@ -238,10 +246,18 @@ static int renderer(int parent, const struct session *session)
     if (desktop_init(&d, p, session) < 0)
         return 1;
     struct peer peers[2] = {{.fd = -1}, {.fd = -1}};
+    int grant[2] = {-1,-1};
+    if (session->invoke && pipe2(grant, O_CLOEXEC))
+        return 1;
+    struct automation ui = {.fd = -1, .writer = grant[1]};
     int result = 1;
-    if (!peer_start(&peers[0], session->apps[0]) &&
-        (!session->apps[1] || !peer_start(&peers[1], session->apps[1])))
-        result = interact(&d, parent, keyboard, mouse, peers);
+    if (!peer_start(&peers[0], session->apps[0], session->target == 1 ? grant[0] : -1) &&
+        (!session->apps[1] || !peer_start(&peers[1], session->apps[1],
+                                         session->target == 2 ? grant[0] : -1)))
+        result = interact(&d, parent, keyboard, mouse, peers, &ui, session);
+    ui_stop(&ui);
+    if (grant[0] >= 0)
+        (void)close(grant[0]);
     peer_stop(&peers[0]);
     peer_stop(&peers[1]);
     desktop_destroy(&d);

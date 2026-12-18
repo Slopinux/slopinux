@@ -433,6 +433,92 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(x-140, y+40, green)]))
     key("esc")
     finish(0)
+    start_clients(b" --control 1 'slopui wait counter/main/increment --enabled && "
+                  b"slopui press counter/main/increment && "
+                  b"slopui wait counter/main/value --equals 1 && echo ui-ok; "
+                  b"slopui press counter/main/increment --generation 1; echo stale=$?'")
+    check("Slopsh waits and presses by stable ID on the rear counter",
+          console.wait_for(b"ui-ok", 6) and
+          snapshot(COUNTER, [(x-270, y-24, green), (x-10, y+128, blue),
+                             (x-34, y-2, (255, 255, 255))]))
+    check("an old generation is stale and returns failure",
+          console.wait_for(b"slopui: stale", 3) and console.wait_for(b"stale=1", 3))
+    key("alt", "f4")
+    check("the updated rear counter survives closing the focused sibling",
+          snapshot(COUNTER, [(x-270, y-24, green), (x-10, y+128, (11, 22, 43))]))
+    key("esc")
+    finish(0)
+    start_clients(b" --observe 2 'slopui inspect; slopui press counter/main/increment; "
+                  b"echo denied=$?; slopui wait counter/main/value --equals 8 --timeout-ms 50; "
+                  b"echo timeout=$?'")
+    check("read-only grant exposes roles but denies invocation",
+          console.wait_for(b"counter/main/increment role=button enabled=1", 5) and
+          console.wait_for(b"counter/main/value role=value value=0", 3) and
+          console.wait_for(b"slopui: denied", 3) and console.wait_for(b"denied=1", 3))
+    check("unmet wait times out without mutating either counter",
+          console.wait_for(b"slopui: timeout", 3) and console.wait_for(b"timeout=1", 3) and
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]))
+    key("esc")
+    finish(0)
+    start_clients(b" --control 1 'slopui wait counter/main/increment --disabled; "
+                  b"slopui inspect; slopui press counter/main/increment; echo paused=$?; "
+                  b"slopui wait counter/main/increment --enabled && "
+                  b"slopui press counter/main/increment && echo translated-ok' counter", 1)
+    check("script target is ready for local changes",
+          snapshot(COUNTER, [(x-140, y+40, blue)]))
+    move(90, -4)
+    button(True)
+    button(False)
+    move(-90, 0)
+    move(-90, 0)
+    button(True)
+    button(False)
+    check("translated disabled control retains its stable ID and refuses press",
+          console.wait_for(b"counter/main/increment role=button enabled=0", 4) and
+          console.wait_for(b'label="+ Dodaj"', 3) and
+          console.wait_for(b"slopui: disabled", 3) and console.wait_for(b"paused=1", 3))
+    button(True)
+    button(False)
+    check("resume wakes wait and invokes the translated control",
+          console.wait_for(b"translated-ok", 4) and
+          snapshot(COUNTER, [(x-140, y+40, green)]))
+    key("esc")
+    finish(0)
+    start_clients(b" --control 1 'slopui inspect; slopui wait counter/main/value "
+                  b"--equals 5 --timeout-ms 10000; slopui press counter/main/increment; "
+                  b"echo revoked=$?'")
+    check("revocable script sees the initial counter",
+          console.wait_for(b"counter/main/value role=value value=0", 4) and
+          snapshot(COUNTER, [(4, 4, (125, 64, 23))]))
+    key("f8")
+    check("F8 revokes the waiting script and denies further actions",
+          console.wait_for(b"revoked=1", 4) and
+          snapshot(COUNTER, [(4, 4, (25, 38, 64)), (x-270, y-24, blue), (x-10, y+128, blue)]))
+    key("esc")
+    finish(0)
+    # Stop the script itself at a barrier after the first snapshot. The
+    # serial shell can then stall the client before releasing the script.
+    clients = start_clients(b" --control 1 'slopui inspect; echo barrier=$$; "
+                            b"slopbox kill -19 $$; slopui press counter/main/increment "
+                            b"--timeout-ms 150; echo late=$?; slopui wait counter/main/value "
+                            b"--equals 1 && echo recovered' counter", 1)
+    if not console.wait_for(b"barrier=", 4):
+        raise OSError("script barrier not reached")
+    offset = console.seen
+    if not console.wait_for(b"\n", 2):
+        raise OSError("missing script pid")
+    script = console.output[offset:console.seen].strip()
+    if not script.isdigit() or int(script) <= 1 or script in clients:
+        raise OSError("invalid script pid")
+    console.type(b"slopbox kill -19 " + clients[0] + b" && slopbox kill -18 " + script + b"\n")
+    check("press dispatched to stopped client reports unknown outcome",
+          console.wait_for(b"slopui: outcome unknown", 4) and console.wait_for(b"late=1", 3))
+    console.type(b"slopbox kill -18 " + clients[0] + b"\n")
+    key("ret")
+    check("expired press is not replayed on resume; physical Enter increments once",
+          console.wait_for(b"recovered", 4) and snapshot(COUNTER, [(x-140, y+40, green)]))
+    key("esc")
+    finish(0)
     pid = start()
     console.type(b"slopbox kill -KILL " + pid + b"\n")
     finish(137)

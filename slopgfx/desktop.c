@@ -158,6 +158,19 @@ void desktop_disconnect(struct desktop *d, unsigned id)
         mark_focus(d);
 }
 
+void desktop_grant(struct desktop *d, unsigned target, int invoke)
+{
+    struct gfx_surface s = surface(d->scene.stack[0].image);
+    gfx_fill_rect(&s, 0, 0, 256, BAR, target ? 0x7d4017 : 0x192640);
+    if (target) {
+        label(&s, 10, 11, target == 1 ? "#1" : "#2", 2);
+        label(&s, 46, 11, invoke ? "Act / F8: revoke" : "Read / F8: revoke", 2);
+    } else {
+        label(&s, 16, 11, "Slopinux / Desktop", 2);
+    }
+    scene_damage(&d->scene, (struct region){0,0,256,BAR});
+}
+
 int desktop_init(struct desktop *d, struct plane display, const struct session *session)
 {
     int w = display.width, h = display.height;

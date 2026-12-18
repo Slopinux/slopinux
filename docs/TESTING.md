@@ -1095,6 +1095,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   counter. A single-app session must report just one client and centre its window.
   Pause a single counter, try Enter, change language, resume and verify
   both the unchanged value and the next enabled activation.
+  G6 runs `slopui` from Slopsh against the partially covered counter and
+  checks the focused sibling's marker and value before closing it. Test
+  stale generation, read-only denial, wait timeout, translation while paused,
+  disabled press, wake on resume and F8 revocation including the panel marker.
+  Stop the script at a barrier and then the client to force an unknown
+  outcome after dispatch. Resume the client and verify only one physical
+  Enter is counted. Socket-pair host tests use an explicit clock to check
+  expiry, no retries and timeout before versus after dispatch.
   Other sessions test Esc, renderer death (status 137), Ctrl-Z and F2
   followed by a switch back from tty2. Each must return to text
   before poweroff. No window is needed.

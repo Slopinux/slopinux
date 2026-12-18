@@ -15,7 +15,7 @@ slopgfx clear RRGGBB [--hold SECONDS]
 slopgfx image FILE.ppm [--hold SECONDS]
 slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold SECONDS]
 slopgfx demo [--hold SECONDS]
-slopgfx desktop [APP [APP]]
+slopgfx desktop [--observe|--control N SCRIPT] [APP [APP]]
 ```
 
 - `info` reports the visible resolution, bits per pixel and stride of `/dev/fb0`.
@@ -81,6 +81,52 @@ Any other format is refused with `EOPNOTSUPP`. `slopgfx` must be root because th
 image's `/dev/fb0` is root-only; permissions and a `video` group are a later decision.
 No image includes `slopgfx` except the dedicated framebuffer test image.
 
+## Script a Counter
+
+Run these examples separately at the serial prompt. The quoted argument is
+a Slopsh command. The first example increments the rear window without
+changing focus; the second prints the front window's controls.
+
+```sh
+slopgfx desktop --control 1 'slopui wait counter/main/increment --enabled && slopui press counter/main/increment && slopui wait counter/main/value --equals 1'
+slopgfx desktop --observe 2 'slopui inspect'
+```
+
+Choose **1** or **2** by launch order. Only Counter is eligible. The
+amber panel shows the window number and **Read** or **Act**. **F8**
+revokes access. It also ends after 30 seconds, when the script or target
+exits or on desktop teardown. The desktop stays open after the script.
+Use trusted scripts: the shell runs as the unprivileged display user;
+`--observe` limits `slopui`, not other shell commands.
+
+Within that script use one command at a time:
+
+```sh
+slopui inspect
+slopui wait counter/main/increment --enabled
+slopui wait counter/main/increment --disabled
+slopui press counter/main/increment
+slopui press counter/main/increment --generation 3
+slopui wait counter/main/value --equals 1 --timeout-ms 2000
+```
+
+`inspect` lists roles, current label, enabled state, permitted action,
+generation and value. IDs do not change with language. A press without
+`--generation` obtains a fresh generation before sending. Any replacement
+frame can make an earlier generation stale. The timeout defaults to 2000 ms;
+use `--timeout-ms 1` through `--timeout-ms 10000` as the last option.
+Exit codes: 0 success, 1 denied, disabled, stale, timeout or unknown outcome,
+2 invalid syntax or unsupported selector. **Outcome unknown** means an
+action may already have run; check the value rather than repeating blindly.
+Standalone invocations from the serial shell have no grant.
+
+After interrupting a call, wait for its timeout before issuing another command.
+A second request while one is pending revokes the grant. Late replies with a
+different ID are discarded within the original time limit, without retries.
+Malformed packets, failure to queue a reply and requesting target closure also
+revoke access. Desktop teardown kills the script shell only; its descendants
+can keep running as uid 65534 with the serial console open. Avoid background jobs.
+
 ## Image
 
 `make gfx-initramfs` builds an initramfs with the journal, a oneshot that loads the
@@ -121,13 +167,14 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (133 checks, including app selection, 128 deterministic display lifetimes,
+  builds (142 checks, including script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
   scaled green text screenshot with checked glyph pixels, `mode text` after each hold,
   a SIGINTed background hold that restores text, desktop input, client and
   renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,
-  pause, language changes, single and mixed sessions, VT restoration and a clean poweroff (86 checks).
+  pause, language changes, single and mixed sessions, Slopsh actions,
+  revocation, VT restoration and a clean poweroff (103 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

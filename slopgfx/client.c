@@ -1,5 +1,6 @@
 /* Shared unprivileged client loop. Only the two inherited fds are required. */
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 
@@ -32,6 +33,16 @@ int client_main(const struct application *app)
             s.width = m.x;
             s.height = m.y;
             s.stride = m.x*4;
+        } else if (m.op == INVOKE && app->frame == counter_frame) {
+            /* The renderer grants only the selected counter an open pipe.
+             * A stopped client can wake after revocation or the deadline. */
+            struct pollfd grant = {GRANT_FD, POLLIN, 0};
+            int64_t now = milliseconds();
+            uint32_t remaining = m.y - (uint32_t)now;
+            if (m.x == front && !(state & COUNTER_PAUSED) && now >= 0 &&
+                remaining && remaining <= 10000 && !poll(&grant, 1, 0))
+                m.op = ACTIVATE;
+            /* Otherwise draw the unchanged state for this serial. */
         } else if (m.op == CLOSE && !m.x && !m.y) {
             return 0;
         } else if (!(m.op == ACTIVATE && !m.x && !m.y) &&
