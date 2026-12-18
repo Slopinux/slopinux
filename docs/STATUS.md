@@ -1182,7 +1182,7 @@ or ABI compatibility. Neither `std` nor `rustc` runs in the image yet.
 DRM dumb buffers on the current single CRTC. `slopgfx bench --kms` reports
 event receipt separately from copying (p95 13,807 µs in the documented
 paired run). Default is still fbdev. Normal and UBSan host suites passed
-149 checks each; both ELF audits and `decisions-check` passed. KVM
+150 checks each; both ELF audits and `decisions-check` passed. KVM
 `run-test-gfx` passed 121 checks on 7.3.7-zen1-1-zen, including a busy
 master fallback, killed renderer, cursor repair and both benchmarks.
 Full suites and a TCG run started separately. Next: G8 source adapters.
