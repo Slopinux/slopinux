@@ -103,14 +103,15 @@ class Display:
         data = os.pread(self.pool, self.pitch*H, self.offset)
         require(len(data) == self.pitch*H)
         pixels = b"".join(data[i*self.pitch:i*self.pitch+W*4] for i in range(H))
-        x, y = self.window.present((0, 0, W, H), pixels)
+        hit = self.window.snapshot(pixels)
         self.emit(self.attached, 0)
         self.attached = None
         if self.callback:
             self.done(self.callback)
             self.callback = None
         ptr = self.find("wl_pointer")
-        if ptr:
+        if ptr and hit:
+            x, y = hit
             self.serial += 3
             if not self.entered:
                 self.emit(ptr, 0, words(self.serial, surface, x*256, y*256))

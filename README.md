@@ -37,7 +37,9 @@ login on both consoles (D-123, D-124). `make run-gfx` goes further: it loads QEM
 for colours, rectangles, lines, bounded P6 PPM images and an original bitmap font
 (D-125–D-128). Enter `slopgfx desktop` at the serial prompt to try two overlapping
 counter processes, or `slopgfx desktop counter palette` to try the colour
-picker alongside a counter (D-174–D-179). Drag a title bar to move, drag
+picker alongside a counter (D-174–D-179). `slopgfx desktop bars` opens the
+framebuffer demo in a resizable window. The [compatibility lab](docs/slopgfx/README.md#linux-compatibility-lab)
+tests Wayland and X11 clients separately on the Linux host. Drag a title bar to move, drag
 the lower-right corner to resize and use left Alt-F10 to maximise or restore.
 Left Alt-Tab switches focus (white square); Enter increments the counter
 or cycles colours. Try `slopgfx desktop --kms` for event-driven DRM page
