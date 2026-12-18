@@ -6,7 +6,21 @@ import struct
 import sys
 import time
 
-from window import H, W, Window, require
+from window import H, W, Window
+
+
+class Rejected(Exception):
+    """An explicit protocol check failed, not an adapter or transport error."""
+
+
+class BadHeader(Rejected):
+    """The object ID or packet length is invalid."""
+
+
+def require(condition):
+    if not condition:
+        raise Rejected
+
 
 GLOBALS = {1: "wl_compositor", 2: "wl_shm", 3: "xdg_wm_base", 4: "wl_seat"}
 
@@ -35,7 +49,9 @@ class Display:
         while len(data) < size:
             chunk, anc, flags, _ = self.client.recvmsg(
                 size-len(data), socket.CMSG_SPACE(4), socket.MSG_CMSG_CLOEXEC)
-            require(chunk and not flags & socket.MSG_CTRUNC)
+            if not chunk:
+                raise EOFError
+            require(not flags & socket.MSG_CTRUNC)
             for level, kind, value in anc:
                 require(level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS
                         and len(value) == 4 and self.fd is None)
@@ -108,7 +124,8 @@ class Display:
         while True:
             obj, header = struct.unpack("<II", self.receive(8))
             size, op = header >> 16, header & 65535
-            require(obj in self.ids and 8 <= size <= 1024 and size % 4 == 0)
+            if obj not in self.ids or not 8 <= size <= 1024 or size % 4:
+                raise BadHeader
             body = self.receive(size-8)
             args = struct.unpack(f"<{len(body)//4}I", body)
             match self.ids[obj], op, args:
@@ -136,7 +153,8 @@ class Display:
                 case "wl_shm", 0, (i, size):
                     require(self.fd is not None and self.pool is None and 0 < size <= 4*1024*1024)
                     require(os.fstat(self.fd).st_size >= size)
-                    fcntl.fcntl(self.fd, fcntl.F_GET_SEALS)
+                    # Probe seal support, not immutability: copy with pread and reject short reads.
+                    require(fcntl.fcntl(self.fd, fcntl.F_GET_SEALS) >= 0)
                     self.pool, self.fd, self.limit = self.fd, None, size
                     self.new(i, "wl_shm_pool")
                 case "wl_shm_pool", 0, (i, off, w, h, pitch, 1):
@@ -168,7 +186,7 @@ class Display:
                     require(not self.find("xdg_surface") and not self.callback)
                     return
                 case _:
-                    raise ValueError("unsupported request")
+                    raise Rejected("unsupported request")
 
 
 if __name__ == "__main__":
@@ -176,5 +194,9 @@ if __name__ == "__main__":
         sock = socket.socket(fileno=int(sys.argv[1]))
         sock.settimeout(4)
         Display(sock, Window(int(sys.argv[2]))).run()
-    except (OSError, EOFError, ValueError):
+    except BadHeader:
+        sys.exit(66)
+    except Rejected:
+        sys.exit(65)
+    except (OSError, EOFError):
         sys.exit(1)

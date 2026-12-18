@@ -1,24 +1,24 @@
 /*
- * /dev/log rate limiter: one token bucket per sender uid (D-053), `rate` tokens per
+ * Shared /dev/log and non-root managed limiter: one token bucket per sender uid (D-053), `rate` tokens per
  * second up to `burst`, in a table of RATE_SLOTS slots.
  *
  * Slot choice for a uid that has no slot (D-078, #69):
  *   1. a free slot;
  *   2. else a slot whose bucket has refilled to `burst`. Dropping it loses no state:
  *      if that uid comes back it starts with a full burst, which it already had;
- *   3. else the least recently used slot (the uid whose last datagram, allowed or
- *      not, is the oldest). Ties cannot happen: every datagram takes a new tick.
+ *   3. else the least recently used slot (the uid whose last record, allowed or
+ *      not, is the oldest). Ties cannot happen: every record takes a new tick.
  * Steps 2 and 3 pick the least recently used candidate, so the choice is
  * deterministic. A uid is therefore never refused only because the table is full.
  *
  * Trade-off: an evicted uid comes back with a fresh burst. It can only be evicted
- * again after RATE_SLOTS other uids have sent a datagram since its last one, so it
+ * again after RATE_SLOTS other uids have sent a record since its last one, so it
  * gets at most one fresh burst per such eviction cycle, and a uid that keeps sending
  * (even while refused) is never the least recently used. Cycling more than RATE_SLOTS
- * uids does get round the per-uid limit, but the uid is the kernel's SCM_CREDENTIALS
- * value: an unprivileged sender cannot claim another uid, so this needs root (or
- * CAP_SETUID) or control of more than RATE_SLOTS accounts. Root can already write to
- * the root-only ingest socket without any limit.
+ * uids does get round the per-uid limit, but /dev/log uses kernel
+ * SCM_CREDENTIALS and managed records use the unit identity from PID 1 on
+ * the root-only socket. A sender cannot freely choose another uid. Managed
+ * records with no identity or uid 0 bypass the bucket (D-171).
  */
 
 #include <string.h>

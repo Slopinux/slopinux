@@ -42,7 +42,7 @@ int session_parse(struct session *session, int count, char **names)
         return -1;
     if (!count)
         result.apps[0] = result.apps[1] = default_session.apps[0];
-    for (int i = 0; i < count; i++) {
+    for (int i = 0; i < count && i < 2; i++) {
         result.apps[i] = app_find(names[i]);
         if (!result.apps[i])
             return -1;

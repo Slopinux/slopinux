@@ -177,6 +177,14 @@ static const char *trust_problem(int kind, const struct stat *st, uid_t owner)
     return NULL;
 }
 
+static void discard(int kind, char *data, size_t size)
+{
+    if (kind == SLOP_USERDB_SHADOW)
+        slop_shadow_free(data, size);
+    else
+        free(data);
+}
+
 /*
  * Read the whole regular file into *slot, NUL-terminated, replacing the previous
  * buffer. At most USERDB_MAX_FILE bytes. Non-regular files fail without blocking.
@@ -196,7 +204,7 @@ static int load_file(int kind, const char *path, const char *where, char **slot,
     int saved;
 
     if (path == NULL) {
-        free(*slot);
+        discard(kind, *slot, *slot_size);
         *slot = NULL;
         *slot_size = 0;
         record_failure(where, 0, "no database path", EINVAL);
@@ -206,7 +214,7 @@ static int load_file(int kind, const char *path, const char *where, char **slot,
     /* Open before freeing: the internal path argument may alias the slot. O_NONBLOCK
      * keeps a FIFO without a writer from blocking before the regular-file check. */
     fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    free(*slot);
+    discard(kind, *slot, *slot_size);
     *slot = NULL;
     *slot_size = 0;
     if (fd < 0) {
@@ -252,7 +260,16 @@ static int load_file(int kind, const char *path, const char *where, char **slot,
                 reason = "larger than 1 MiB";
                 goto fail;
             }
-            grown = realloc(data, newcap);
+            /* realloc may release the old allocation before we can wipe it. */
+            if (kind == SLOP_USERDB_SHADOW) {
+                grown = malloc(newcap);
+                if (grown != NULL && data != NULL) {
+                    memcpy(grown, data, size);
+                    slop_shadow_free(data, size);
+                }
+            } else {
+                grown = realloc(data, newcap);
+            }
             if (grown == NULL)
                 goto fail;
             data = grown;
@@ -289,7 +306,7 @@ fail:
     saved = errno;
     if (fd >= 0)
         (void)close(fd);
-    free(data);
+    discard(kind, data, size);
     record_failure(where, 0, reason, saved);
     return -1;
 }
@@ -605,7 +622,7 @@ static int scan_database(int kind, const char *path, int forced, visit_fn visit,
 {
     char where[USERDB_PATH_MAX];
     char **slot;
-    size_t size;
+    size_t size = 0;
     char *cursor;
     char *line;
     unsigned long number = 0;
@@ -619,12 +636,16 @@ static int scan_database(int kind, const char *path, int forced, visit_fn visit,
         break;
     default:
         slot = &slop_userdb_buffers.shadow;
+        size = slop_userdb_buffers.shadow_size;
+        slop_userdb_buffers.shadow_size = 0;
         break;
     }
     /* `path` may alias *slot, which load_file() replaces: records use the copy. */
     copy_path(where, path);
     if (load_file(kind, path, where, slot, &size, forced) != 0)
         return -1;
+    if (kind == SLOP_USERDB_SHADOW)
+        slop_userdb_buffers.shadow_size = size;
 
     cursor = *slot;
     for (;;) {
@@ -1015,7 +1036,7 @@ long slop_userdb_validate(int kind, const char *path, const char *data, size_t l
         memcpy(copy, data, length);
     copy[length] = '\0';
     problems = validate_buffer(kind, where, copy, length, report, context);
-    free(copy);
+    discard(kind, copy, length);
     return problems;
 }
 
@@ -1043,6 +1064,6 @@ long slop_userdb_check_file(int kind, const char *path,
         return 1;
     }
     problems = validate_buffer(kind, where, data, size, report, context);
-    free(data);
+    discard(kind, data, size);
     return problems;
 }

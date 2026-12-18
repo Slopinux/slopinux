@@ -681,8 +681,10 @@ def run(make):
     environment["QEMU_QMP"] = str(QMP_SOCKET)
     started = time.monotonic()
     try:
+        # --output-sync=none: under `make -j -Otarget` the nested make would otherwise hold
+        # back the whole console until the guest has ended (D-189).
         process = subprocess.Popen(
-            [make, "--no-print-directory", RUN_TARGET, "QEMU_DISPLAY=none",
+            [make, "--no-print-directory", "--output-sync=none", RUN_TARGET, "QEMU_DISPLAY=none",
              f"KERNEL={KERNEL}", f"BUILD={BUILD}"],
             cwd=ROOT, env=environment, start_new_session=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -837,9 +839,14 @@ def run(make):
               console.wait_for(b"slopgfx: mode text", 10))
 
         desktop_test(console, qmp, screen_width, screen_height)
+        console.type(b"slopgfx bench; echo interrupted=$?; slopgfx mode\n")
+        check("benchmark starts drag", console.wait_for(b"bench: starting drag", 8))
+        qmp.command("send-key", {"keys": [{"type": "qcode", "data": "esc"}]})
+        check("Esc interrupts benchmark with failure and restores text",
+              console.wait_for(b"interrupted=1", 4) and console.wait_for(b"slopgfx: mode text", 3))
         console.type(b"slopgfx bench; echo bench-status=$?; slopgfx mode\n")
-        check("eight-window benchmark reports zero idle copies and 600 frames",
-              console.wait_for(b"windows=8 stopped=1 idle_pixels=0 frames=600", 40))
+        check("eight-window benchmark reports 600 synthetic drag frames",
+              console.wait_for(b"windows=8 frames=600", 40))
         check("benchmark records CPU, copied pixels, deadlines and distributions",
               all(console.wait_for(field, 3) for field in
                   (b"cpu_us=", b"copied_pixels=", b"late=", b"compose_us p50=",

@@ -28,21 +28,22 @@ void slop_thread_run(struct slop_thread *t)
     pthread_exit(t->run(t->arg));
 }
 
-static int release(struct slop_thread *t)
+static int release(struct slop_thread *t, int failed_start)
 {
-    long ret;
+    long tls_error = 0;
 
     if (t->tls.base != NULL) {
-        ret = slop_syscall2(SLOP_SYS_munmap, (long)t->tls.base, (long)t->tls.length);
-        if (ret != 0)
-            return (int)ret;
-        t->tls.base = NULL;
+        tls_error = slop_syscall2(SLOP_SYS_munmap, (long)t->tls.base, (long)t->tls.length);
+        if (tls_error != 0 && !failed_start)
+            return (int)tls_error;
+        if (tls_error == 0)
+            t->tls.base = NULL;
     }
-    ret = slop_syscall2(SLOP_SYS_munmap, (long)t->stack, (long)t->length);
-    if (ret != 0)
+    long ret = slop_syscall2(SLOP_SYS_munmap, (long)t->stack, (long)t->length);
+    if (ret != 0 && !failed_start)
         return (int)ret;
     *t = (struct slop_thread){0};
-    return 0;
+    return (int)(tls_error != 0 ? tls_error : ret);
 }
 
 int slop_thread_start(struct slop_thread *t, void *(*run)(void *), void *arg)
@@ -58,7 +59,6 @@ int slop_thread_launch(struct slop_thread *t, void *(*run)(void *), void *arg,
                        CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID;
     size_t page = getauxval(AT_PAGESZ);
     long base, ret;
-    int cleanup;
 
     if (t == NULL || run == NULL || page != 4096 || stack < PTHREAD_STACK_MIN ||
         stack > INTPTR_MAX - page || guard > INTPTR_MAX - page)
@@ -92,8 +92,10 @@ int slop_thread_launch(struct slop_thread *t, void *(*run)(void *), void *arg,
             return 0;
         __atomic_sub_fetch(&slop_live_threads, 1, __ATOMIC_RELAXED);
     }
-    cleanup = release(t);
-    return cleanup != 0 ? cleanup : (int)ret;
+    /* No worker exists. Unlike join, there is no owner to retry a failed
+     * cleanup. Attempt both mappings and preserve the original start error. */
+    (void)release(t, 1);
+    return (int)ret;
 }
 
 int slop_thread_join(struct slop_thread *t, void **result)
@@ -113,7 +115,7 @@ int slop_thread_join(struct slop_thread *t, void **result)
     if (!__atomic_load_n(&t->finished, __ATOMIC_ACQUIRE))
         return -EIO;
     value = t->result;
-    ret = release(t);
+    ret = release(t, 0);
     if (ret == 0 && result != NULL)
         *result = value;
     return ret;
